@@ -119,7 +119,7 @@
       "href": "/registry/changelog/2026-12-05-floating-toolbar-selection-card.json",
       "status": "draft",
       "kind": "behavior",
-      "summary": "Render the desktop floating toolbar as a vertical selection card",
+      "summary": "Render the desktop floating toolbar as one horizontal bar above the selection",
       "change": {
         "type": "source",
         "date": "2026-12-05",

@@ -5739,7 +5739,6 @@
       "title": "Floating Toolbar Buttons",
       "description": "Default formatting buttons and kit for the floating toolbar.",
       "dependencies": [
-        "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs",
         "remark-parse@^11.0.0",
@@ -5748,7 +5747,6 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/ai-toolbar-button.json",
-        "https://platejs.org/r/clear-formatting-toolbar-button.json",
         "https://platejs.org/r/comment.json",
         "https://platejs.org/r/comment-toolbar-button.json",
         "https://platejs.org/r/editor.json",
@@ -5758,10 +5756,10 @@
         "https://platejs.org/r/font-color-toolbar-button.json",
         "https://platejs.org/r/link-toolbar-button.json",
         "https://platejs.org/r/mark-toolbar-button.json",
-        "https://platejs.org/r/more-toolbar-button.json",
         "https://platejs.org/r/suggestion-toolbar-button.json",
         "https://platejs.org/r/toolbar.json",
-        "https://platejs.org/r/turn-into-toolbar-button.json"
+        "https://platejs.org/r/turn-into-toolbar-button.json",
+        "https://platejs.org/r/use-shortcut-props.json"
       ],
       "files": [
         {

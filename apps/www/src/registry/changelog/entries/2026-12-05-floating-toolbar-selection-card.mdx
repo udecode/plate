@@ -3,7 +3,7 @@ id: 2026-12-05-floating-toolbar-selection-card
 date: 2026-12-05
 status: draft
 kind: behavior
-summary: 'Render the desktop floating toolbar as a vertical selection card'
+summary: 'Render the desktop floating toolbar as one horizontal bar above the selection'
 change: { 'type': 'source', 'date': '2026-12-05', 'commits': [] }
 release: { 'status': 'unresolved' }
 diagnostics: []
@@ -11,8 +11,8 @@ diagnostics: []
 
 <!-- entry: {"id":"2026-12-05-floating-toolbar-render-desktop-vertical-selection-6ff1356b","kind":"behavior","migrationNotes":[]} -->
 
-- **`floating-toolbar`**: On desktop, opens below the selection (`bottom-start`) as a rounded card with no open animation, portaled to `document.body` with fixed viewport positioning so a scrolling editor container cannot clip it, and provides `useFloatingToolbarSurface()` (`'card'` or `'keyboard'`) to its children. The touch keyboard dock is unchanged.
-- **`floating-toolbar-buttons`**: In the desktop card, renders a turn-into row, two 5-icon formatting rows (text color, bold, italic, underline, clear formatting; link, strikethrough, code, inline equation, more), a Comment / reaction / Suggest row, `Quick actions` AI presets, and an `Edit with AI` footer. Controls whose plugin is missing are left out. The touch dock keeps the horizontal strip. Now depends on `use-chat` to submit the AI presets.
+- **`floating-toolbar`**: On desktop, opens above the selection (`top`, flipping below when there is no room) as a single-row bar with no open animation, portaled to `document.body` with fixed viewport positioning so a scrolling editor container cannot clip it. The bar carries `data-slot="floating-toolbar"`. The touch keyboard dock is unchanged.
+- **`floating-toolbar-buttons`**: Renders one row of groups: `Ask AI`, turn into, bold / italic / underline / strikethrough / code, text color / link / inline equation, Comment / Suggest, and a `More` menu. With the inline AI chat available, `Ask AI` opens a menu with `Ask AI…` and seven `Quick actions` presets that submit through the chat. `More` holds clear formatting, keyboard input, superscript, subscript, alignment, and emoji reactions, each shown only when its plugin is installed, and the button hides when none are. Read-only editors show only Comment. No longer depends on `clear-formatting-toolbar-button` or `more-toolbar-button`.
 - **`turn-into-toolbar-button`**: Adds `variant="card"`, a full-width row with the block icon, label, and a chevron that opens the menu to the right.
 - **`font-color-toolbar-button`**: `TextColorToolbarButton` adds `variant="swatch"` (a boxed "A" showing the current colors) and `className`; `children` is now optional.
 - **`comment-toolbar-button`**, **`suggestion-toolbar-button`**, **`more-toolbar-button`**: Accept `className`; `CommentToolbarButton` also accepts `children`, and `MoreToolbarButton` accepts `variant="card"` to open its menu without animation.

@@ -1,30 +1,43 @@
 'use client';
 
-import { cn } from 'cn';
 import {
+  AlignCenterIcon,
+  AlignJustifyIcon,
+  AlignLeftIcon,
+  AlignRightIcon,
   BaselineIcon,
   BoldIcon,
+  CheckIcon,
   Code2Icon,
   ItalicIcon,
+  KeyboardIcon,
   MessageSquareTextIcon,
-  SmilePlusIcon,
+  MoreHorizontalIcon,
+  RemoveFormattingIcon,
   SparklesIcon,
   StrikethroughIcon,
+  SubscriptIcon,
+  SuperscriptIcon,
   UnderlineIcon,
 } from 'lucide-react';
-import { RangeApi } from 'platejs';
+import { ElementApi, RangeApi } from 'platejs';
 import { AIPlugin } from 'platejs/ai/react';
 import { CommentsPlugin } from 'platejs/comments/react';
 import {
   BoldPlugin,
   CodePlugin,
   definePlugin,
+  FormattingPlugin,
   ItalicPlugin,
+  KbdPlugin,
+  ScriptPlugin,
   StrikethroughPlugin,
+  TextAlignPlugin,
   UnderlinePlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
+  useSelectionFragmentProp,
 } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
@@ -32,106 +45,41 @@ import * as React from 'react';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import {
   ToolbarButton,
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
+import {
+  useFormatShortcut,
+  useShortcutProps,
+} from '@/registry/hooks/use-shortcut-props';
 
 import {
   AIToolbarButton,
+  type InlineAIChat,
   InlineAIChatContext,
   type InlineAIIntent,
 } from './ai-toolbar-button';
-import { ClearFormattingToolbarButton } from './clear-formatting-toolbar-button';
 import { createCommentValue } from './comment';
 import { CommentToolbarButton } from './comment-toolbar-button';
 import { useEditorActionGuard } from './editor';
 import { InlineEquationToolbarButton } from './equation-toolbar-button';
-import { FloatingToolbar, useFloatingToolbarSurface } from './floating-toolbar';
+import { FloatingToolbar } from './floating-toolbar';
 import { TextColorToolbarButton } from './font-color-toolbar-button';
 import { LinkToolbarButton } from './link-toolbar-button';
 import { MarkToolbarButton } from './mark-toolbar-button';
-import { MoreToolbarButton } from './more-toolbar-button';
 import { SuggestionToolbarButton } from './suggestion-toolbar-button';
 import { TurnIntoToolbarButton } from './turn-into-toolbar-button';
 
-/**
- * Renders a vertical selection card in the desktop floating toolbar and a
- * single horizontal strip in the touch keyboard dock.
- */
-export function FloatingToolbarButtons() {
-  return useFloatingToolbarSurface() === 'card' ? (
-    <SelectionCard />
-  ) : (
-    <SelectionStrip />
-  );
-}
-
-function SelectionStrip() {
-  const readOnly = useEditorReadOnly();
-
-  return (
-    <>
-      {!readOnly && (
-        <ToolbarGroup>
-          <AIToolbarButton tooltip="AI commands" />
-        </ToolbarGroup>
-      )}
-
-      {!readOnly && (
-        <ToolbarGroup>
-          <TurnIntoToolbarButton />
-          <StyleButtons />
-          <TextColorToolbarButton>
-            <BaselineIcon />
-          </TextColorToolbarButton>
-          <InlineEquationToolbarButton />
-          <LinkToolbarButton />
-        </ToolbarGroup>
-      )}
-
-      <ToolbarGroup>
-        <CommentToolbarButton />
-        <SuggestionToolbarButton />
-
-        {!readOnly && <MoreToolbarButton />}
-      </ToolbarGroup>
-    </>
-  );
-}
-
-function StyleButtons() {
-  return (
-    <>
-      <MarkToolbarButton plugin={BoldPlugin} tooltip="Bold">
-        <BoldIcon />
-      </MarkToolbarButton>
-
-      <MarkToolbarButton plugin={ItalicPlugin} tooltip="Italic">
-        <ItalicIcon />
-      </MarkToolbarButton>
-
-      <MarkToolbarButton plugin={UnderlinePlugin} tooltip="Underline">
-        <UnderlineIcon />
-      </MarkToolbarButton>
-
-      <MarkToolbarButton plugin={StrikethroughPlugin} tooltip="Strikethrough">
-        <StrikethroughIcon />
-      </MarkToolbarButton>
-
-      <MarkToolbarButton plugin={CodePlugin} tooltip="Code">
-        <Code2Icon />
-      </MarkToolbarButton>
-    </>
-  );
-}
-
-// The pressed fill is a foreground tint so it stays distinct from bg-popover in dark mode.
-const CELL =
-  'h-7 w-full min-w-0 justify-center rounded-md px-0 transition-none hover:bg-foreground/6 aria-pressed:bg-foreground/10 data-[state=on]:bg-foreground/10';
+const MENU_CONTENT =
+  'ignore-click-outside/toolbar animate-none! rounded-lg border border-border bg-popover p-1 shadow-md transition-none!';
 
 const QUICK_ACTIONS: ReadonlyArray<{
   intent: InlineAIIntent;
@@ -182,11 +130,15 @@ const QUICK_ACTIONS: ReadonlyArray<{
 
 const REACTIONS = ['👍', '❤️', '🎉', '👀', '😂', '🚀'] as const;
 
-function CardDivider() {
-  return <div aria-hidden="true" className="mx-1.5 my-1 h-px bg-border/70" />;
-}
+const ALIGNMENTS = [
+  { icon: <AlignLeftIcon />, label: 'Left', value: 'left' },
+  { icon: <AlignCenterIcon />, label: 'Center', value: 'center' },
+  { icon: <AlignRightIcon />, label: 'Right', value: 'right' },
+  { icon: <AlignJustifyIcon />, label: 'Justify', value: 'justify' },
+] as const;
 
-function SelectionCard() {
+/** One row of selection actions: AI, block type, marks, inserts, collaboration, and an overflow menu. */
+export function FloatingToolbarButtons() {
   const readOnly = useEditorReadOnly();
   const aiInstalled = useEditorSelector(
     (current) => current.plugin(AIPlugin).installed,
@@ -194,105 +146,176 @@ function SelectionCard() {
   );
 
   return (
-    // 202px plus the container's p-1.5 and 1px border makes a 216px card.
-    <div
-      className="flex w-[202px] max-w-full flex-col items-stretch"
-      data-slot="floating-toolbar-card"
-    >
-      {!readOnly && (
-        <>
-          <TurnIntoToolbarButton variant="card" />
-          <CardDivider />
-          <div
-            aria-label="Text formatting"
-            className="grid grid-cols-5 gap-0.5"
-            role="group"
-          >
-            <TextColorToolbarButton className={CELL} variant="swatch" />
-            <MarkToolbarButton
-              className={CELL}
-              plugin={BoldPlugin}
-              tooltip="Bold"
-            >
-              <BoldIcon />
-            </MarkToolbarButton>
-            <MarkToolbarButton
-              className={CELL}
-              plugin={ItalicPlugin}
-              tooltip="Italic"
-            >
-              <ItalicIcon />
-            </MarkToolbarButton>
-            <MarkToolbarButton
-              className={CELL}
-              plugin={UnderlinePlugin}
-              tooltip="Underline"
-            >
-              <UnderlineIcon />
-            </MarkToolbarButton>
-            <ClearFormattingToolbarButton className={CELL} />
-            <LinkToolbarButton className={CELL} />
-            <MarkToolbarButton
-              className={CELL}
-              plugin={StrikethroughPlugin}
-              tooltip="Strikethrough"
-            >
-              <StrikethroughIcon />
-            </MarkToolbarButton>
-            <MarkToolbarButton
-              className={CELL}
-              plugin={CodePlugin}
-              tooltip="Code"
-            >
-              <Code2Icon />
-            </MarkToolbarButton>
-            <InlineEquationToolbarButton className={CELL} />
-            <MoreToolbarButton className={CELL} variant="card" />
-          </div>
-        </>
-      )}
-
-      {/* Comment, reaction, and suggest each hide themselves when unavailable, so the band collapses with its divider. */}
-      <div
-        className="hidden flex-col has-[button]:flex"
-        data-slot="floating-toolbar-collaboration"
-      >
-        {!readOnly && <CardDivider />}
-        <div className="flex items-center gap-0.5">
-          <CommentToolbarButton className="h-7 min-w-0 flex-1 justify-start gap-2 px-2 text-[13px] font-normal transition-none hover:bg-foreground/6">
-            <MessageSquareTextIcon className="size-3.5 shrink-0" />
-            <span>Comment</span>
-          </CommentToolbarButton>
-          {!readOnly && <ReactionToolbarButton />}
-          <SuggestionToolbarButton className={cn(CELL, 'w-8 shrink-0')} />
-        </div>
-      </div>
-
+    <>
       {!readOnly && aiInstalled && (
-        <>
-          <CardDivider />
-          <QuickActions />
-          <AIToolbarButton
-            className="h-8 w-full justify-start gap-2 px-2 text-[13px] font-medium transition-none hover:bg-foreground/6"
-            tooltip="Edit with AI"
-          >
-            <SparklesIcon className="size-3.5 shrink-0 text-purple-600 dark:text-purple-400" />
-            <span>Edit with AI</span>
-          </AIToolbarButton>
-        </>
+        <ToolbarGroup>
+          <AskAIToolbarButton />
+        </ToolbarGroup>
       )}
-    </div>
+
+      {!readOnly && (
+        <ToolbarGroup>
+          <TurnIntoToolbarButton />
+        </ToolbarGroup>
+      )}
+
+      {!readOnly && (
+        <ToolbarGroup>
+          <MarkToolbarButton plugin={BoldPlugin} tooltip="Bold">
+            <BoldIcon />
+          </MarkToolbarButton>
+          <MarkToolbarButton plugin={ItalicPlugin} tooltip="Italic">
+            <ItalicIcon />
+          </MarkToolbarButton>
+          <MarkToolbarButton plugin={UnderlinePlugin} tooltip="Underline">
+            <UnderlineIcon />
+          </MarkToolbarButton>
+          <MarkToolbarButton
+            plugin={StrikethroughPlugin}
+            tooltip="Strikethrough"
+          >
+            <StrikethroughIcon />
+          </MarkToolbarButton>
+          <MarkToolbarButton plugin={CodePlugin} tooltip="Code">
+            <Code2Icon />
+          </MarkToolbarButton>
+        </ToolbarGroup>
+      )}
+
+      {!readOnly && (
+        <ToolbarGroup>
+          <TextColorToolbarButton>
+            <BaselineIcon />
+          </TextColorToolbarButton>
+          <LinkToolbarButton />
+          <InlineEquationToolbarButton />
+        </ToolbarGroup>
+      )}
+
+      <ToolbarGroup>
+        <CommentToolbarButton className="gap-1.5 px-2 text-[13px] font-normal">
+          <MessageSquareTextIcon className="size-3.5 shrink-0" />
+          <span>Comment</span>
+        </CommentToolbarButton>
+        <SuggestionToolbarButton />
+      </ToolbarGroup>
+
+      {!readOnly && <FloatingMoreToolbarButton />}
+    </>
   );
 }
 
-function ReactionToolbarButton() {
+function AskAIToolbarButton() {
+  const chat = React.use(InlineAIChatContext);
+
+  if (!chat) {
+    return (
+      <AIToolbarButton
+        className="h-7 gap-1.5 px-2 text-[13px] font-medium [&_svg]:text-current dark:[&_svg]:text-current"
+        tooltip="Ask AI"
+      />
+    );
+  }
+
+  return <AskAIMenu chat={chat} />;
+}
+
+function AskAIMenu({ chat }: { chat: InlineAIChat }) {
+  const editor = useEditor();
+  const guard = useEditorActionGuard();
+  const [open, setOpen] = React.useState(false);
+  const ai = editor.plugin(AIPlugin);
+  const shortcutProps = useShortcutProps(
+    { tooltip: 'Ask AI' },
+    ai.installed ? ai.shortcuts.show?.keys : undefined
+  );
+
+  const showAI = () => {
+    const current = editor.plugin(AIPlugin);
+
+    if (!current.installed || (guard && !guard('ai'))) return null;
+
+    current.api.show();
+
+    return current;
+  };
+
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
+      <DropdownMenuTrigger>
+        <ToolbarButton
+          tooltip="Ask AI"
+          {...shortcutProps}
+          className="h-7 gap-1.5 px-2 text-[13px] font-medium text-foreground"
+          data-slot="ai-toolbar-button"
+          pressed={open}
+        >
+          <SparklesIcon />
+          Ask AI
+        </ToolbarButton>
+      </DropdownMenuTrigger>
+
+      <DropdownMenuContent
+        align="start"
+        className={`${MENU_CONTENT} min-w-[220px]`}
+        data-editor-keep-selection-visible=""
+        sideOffset={6}
+      >
+        <DropdownMenuItem finalFocus={false} onSelect={() => showAI()}>
+          <SparklesIcon className="text-muted-foreground" />
+          Ask AI…
+        </DropdownMenuItem>
+
+        <DropdownMenuSeparator />
+
+        <DropdownMenuGroup aria-label="Quick actions">
+          <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
+            Quick actions
+          </DropdownMenuLabel>
+          {QUICK_ACTIONS.map((action) => (
+            <DropdownMenuItem
+              key={action.label}
+              finalFocus={false}
+              onSelect={() => {
+                // show() clears the menu error, so it runs before a refused submit sets one.
+                if (!showAI()) return;
+
+                chat.submit(action.prompt, { editor, intent: action.intent });
+              }}
+            >
+              {action.label}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function FloatingMoreToolbarButton() {
   const editor = useEditor();
   const guard = useEditorActionGuard();
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
-  const commentsInstalled = useEditorSelector(
-    (current) => current.plugin(CommentsPlugin).installed,
-    { dependsOn: 'configuration' }
+  const [open, setOpen] = React.useState(false);
+  const formatShortcut = useFormatShortcut();
+  const installed = useEditorSelector(
+    (current) => ({
+      align: current.plugin(TextAlignPlugin).installed,
+      comments: current.plugin(CommentsPlugin).installed,
+      formatting: current.plugin(FormattingPlugin).installed,
+      kbd: current.plugin(KbdPlugin).installed,
+      script: current.plugin(ScriptPlugin).installed,
+    }),
+    {
+      dependsOn: 'configuration',
+      equalityFn: (a, b) =>
+        a.align === b.align &&
+        a.comments === b.comments &&
+        a.formatting === b.formatting &&
+        a.kbd === b.kbd &&
+        a.script === b.script,
+    }
   );
   const expanded = useEditorSelector(
     (current) => {
@@ -302,11 +325,56 @@ function ReactionToolbarButton() {
     },
     { dependsOn: 'selection' }
   );
+  const marks = useEditorSelector(
+    (current) => {
+      const kbd = current.plugin(KbdPlugin);
+      const script = current.plugin(ScriptPlugin);
+
+      return {
+        kbd: kbd.installed && kbd.read.isActive(),
+        script: script.installed
+          ? script.read.isActive('sup')
+            ? 'sup'
+            : script.read.isActive('sub')
+              ? 'sub'
+              : null
+          : null,
+      };
+    },
+    {
+      dependsOn: ['document', 'selection', 'marks'],
+      equalityFn: (a, b) => a.kbd === b.kbd && a.script === b.script,
+    }
+  );
+  const align = useSelectionFragmentProp({
+    getProp: (node) =>
+      ElementApi.isElement(node) ? (node.textAlign ?? 'default') : undefined,
+  });
   const syncReadOnly =
     syncApi !== null &&
     (syncStatus.connection === 'stopped' || syncStatus.access === 'read');
+  const reactions = installed.comments && !syncReadOnly;
+  const formatting = editor.plugin(FormattingPlugin);
+  const script = editor.plugin(ScriptPlugin);
+  const clear = formatShortcut(
+    installed.formatting ? formatting.shortcuts.clear?.keys : undefined
+  );
+  const superscript = formatShortcut(
+    installed.script ? script.shortcuts.superscript?.keys : undefined
+  );
+  const subscript = formatShortcut(
+    installed.script ? script.shortcuts.subscript?.keys : undefined
+  );
 
-  if (!commentsInstalled || syncReadOnly) return null;
+  if (
+    !installed.formatting &&
+    !reactions &&
+    !installed.align &&
+    !installed.kbd &&
+    !installed.script
+  ) {
+    return null;
+  }
 
   const react = async (emoji: string) => {
     if (guard && !guard('comment')) return;
@@ -327,83 +395,187 @@ function ReactionToolbarButton() {
     }
   };
 
-  return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger>
-        <ToolbarButton
-          className={cn(CELL, 'w-8 shrink-0')}
-          disabled={!expanded}
-          tooltip="Add reaction"
-        >
-          <SmilePlusIcon />
-        </ToolbarButton>
-      </DropdownMenuTrigger>
+  const hasTextItems =
+    installed.formatting || installed.kbd || installed.script;
 
-      <DropdownMenuContent
-        align="start"
-        className="ignore-click-outside/toolbar flex w-auto min-w-0 animate-none! gap-0.5 rounded-xl border border-border/80 p-1 transition-none!"
-        data-editor-keep-selection-visible=""
-        data-slot="reaction-menu"
-      >
-        {REACTIONS.map((emoji) => (
-          <DropdownMenuItem
-            key={emoji}
-            aria-label={`React with ${emoji}`}
-            className="size-8 justify-center rounded-md p-0 text-base"
-            onSelect={() => {
-              void react(emoji);
-            }}
-          >
-            {emoji}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+  return (
+    <ToolbarGroup>
+      <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
+        <DropdownMenuTrigger>
+          <ToolbarButton aria-label="More" pressed={open} tooltip="More">
+            <MoreHorizontalIcon />
+          </ToolbarButton>
+        </DropdownMenuTrigger>
+
+        <DropdownMenuContent
+          align="end"
+          className={`${MENU_CONTENT} flex min-w-[200px] flex-col`}
+          data-editor-keep-selection-visible=""
+          sideOffset={6}
+          onFinalFocus={(event) => {
+            event.preventDefault();
+            editor.api.dom.focus();
+          }}
+        >
+          {installed.formatting && (
+            <DropdownMenuItem
+              aria-keyshortcuts={clear?.ariaKeyShortcuts}
+              onSelect={() => {
+                if (editor.read.view.isReadOnly()) return;
+
+                editor.plugin(FormattingPlugin).update.clear();
+                editor.api.dom.focus();
+              }}
+            >
+              <RemoveFormattingIcon />
+              Clear formatting
+              {clear && (
+                <DropdownMenuShortcut aria-hidden="true">
+                  {clear.label}
+                </DropdownMenuShortcut>
+              )}
+            </DropdownMenuItem>
+          )}
+
+          {(installed.kbd || installed.script) && (
+            <DropdownMenuGroup>
+              {installed.kbd && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    if (editor.read.view.isReadOnly()) return;
+
+                    editor.update((tx) => {
+                      tx.plugin(KbdPlugin).toggle();
+                      tx.selection.collapse({ edge: 'end' });
+                    });
+                  }}
+                >
+                  <KeyboardIcon />
+                  Keyboard input
+                  {marks.kbd && <CheckIcon className="ms-auto" />}
+                </DropdownMenuItem>
+              )}
+              {installed.script && (
+                <>
+                  <DropdownMenuItem
+                    aria-keyshortcuts={superscript?.ariaKeyShortcuts}
+                    onSelect={() => {
+                      if (editor.read.view.isReadOnly()) return;
+
+                      editor.plugin(ScriptPlugin).update.toggle('sup');
+                    }}
+                  >
+                    <SuperscriptIcon />
+                    Superscript
+                    <MarkState
+                      active={marks.script === 'sup'}
+                      shortcut={superscript?.label}
+                    />
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    aria-keyshortcuts={subscript?.ariaKeyShortcuts}
+                    onSelect={() => {
+                      if (editor.read.view.isReadOnly()) return;
+
+                      editor.plugin(ScriptPlugin).update.toggle('sub');
+                    }}
+                  >
+                    <SubscriptIcon />
+                    Subscript
+                    <MarkState
+                      active={marks.script === 'sub'}
+                      shortcut={subscript?.label}
+                    />
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuGroup>
+          )}
+
+          {installed.align && (
+            <DropdownMenuGroup aria-label="Align">
+              {hasTextItems && <DropdownMenuSeparator />}
+              <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
+                Align
+              </DropdownMenuLabel>
+              <div className="flex gap-0.5 px-1 pb-0.5">
+                {ALIGNMENTS.map((item) => {
+                  const active = align === item.value;
+
+                  return (
+                    <DropdownMenuItem
+                      key={item.value}
+                      aria-checked={active}
+                      aria-label={`Align ${item.label.toLowerCase()}`}
+                      className="size-8 justify-center rounded-md p-0 aria-checked:bg-foreground/10"
+                      role="menuitemradio"
+                      onSelect={() => {
+                        if (editor.read.view.isReadOnly()) return;
+
+                        const textAlign = editor.plugin(TextAlignPlugin);
+
+                        if (active) textAlign.update.clear();
+                        else textAlign.update.set(item.value);
+                      }}
+                    >
+                      {item.icon}
+                    </DropdownMenuItem>
+                  );
+                })}
+              </div>
+            </DropdownMenuGroup>
+          )}
+
+          {reactions && (
+            <DropdownMenuGroup aria-label="React">
+              {(hasTextItems || installed.align) && <DropdownMenuSeparator />}
+              <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
+                React
+              </DropdownMenuLabel>
+              <div
+                className="flex gap-0.5 px-1 pb-0.5"
+                data-slot="reaction-menu"
+              >
+                {REACTIONS.map((emoji) => (
+                  <DropdownMenuItem
+                    key={emoji}
+                    aria-label={`React with ${emoji}`}
+                    className="size-8 justify-center rounded-md p-0 text-base"
+                    disabled={!expanded}
+                    onSelect={() => {
+                      void react(emoji);
+                    }}
+                  >
+                    {emoji}
+                  </DropdownMenuItem>
+                ))}
+              </div>
+            </DropdownMenuGroup>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </ToolbarGroup>
   );
 }
 
-function QuickActions() {
-  const editor = useEditor();
-  const chat = React.use(InlineAIChatContext);
-  const guard = useEditorActionGuard();
-
-  if (!chat) return null;
+function MarkState({
+  active,
+  shortcut,
+}: {
+  active: boolean;
+  shortcut: string | undefined;
+}) {
+  if (!active && !shortcut) return null;
 
   return (
-    <div className="mb-0.5 border-b border-border/60 pb-1">
-      <div className="px-2 pt-1 pb-0.5 text-xs font-medium text-muted-foreground select-none">
-        Quick actions
-      </div>
-      <div className="relative">
-        <div
-          aria-label="Quick actions"
-          className="flex max-h-[108px] flex-col overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          role="group"
-        >
-          {QUICK_ACTIONS.map((action) => (
-            <ToolbarButton
-              key={action.label}
-              className="h-7 w-full shrink-0 justify-start px-2 text-[13px] font-normal transition-none hover:bg-foreground/6"
-              onClick={() => {
-                const ai = editor.plugin(AIPlugin);
-
-                if (!ai.installed || (guard && !guard('ai'))) return;
-
-                // show() clears the menu error, so it runs before a refused submit sets one.
-                ai.api.show();
-                chat.submit(action.prompt, { editor, intent: action.intent });
-              }}
-            >
-              {action.label}
-            </ToolbarButton>
-          ))}
-        </div>
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-linear-to-t from-popover to-transparent"
-        />
-      </div>
-    </div>
+    <span className="ms-auto flex items-center gap-2">
+      {active && <CheckIcon />}
+      {shortcut && (
+        <DropdownMenuShortcut aria-hidden="true" className="ms-0">
+          {shortcut}
+        </DropdownMenuShortcut>
+      )}
+    </span>
   );
 }
 

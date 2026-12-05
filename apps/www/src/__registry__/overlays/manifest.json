@@ -969,7 +969,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "8fdd13b0497cbd23ff821a31a10f3b007653275a69c7197ab4b8dd7694359075",
+  "generation": "12ea304aba3829d6fdaf971cf81f3c47779704af25ad47b2be683fff4c3b93e8",
   "itemCount": 369,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -1982,8 +1982,8 @@
     "r/fixed-toolbar-buttons.json": "ab389ef48e7a187a22b0ea1ccfd20db3946677a38ff68f48f25f956fc8a9aa37",
     "r/fixed-toolbar.json": "df4a1d10bcbec92dd3b7419842f43e2fadbb3105041e6d95482dd8da323d6b55",
     "r/floating-popover.json": "4b1e9229aee76d6ce36b9a64fe8acd842198db23396d2e47dcf8e575c6fad2c6",
-    "r/floating-toolbar-buttons.json": "bd9cbec39cfec212a5a65666e018b0e623835dd586876e6eebefbd11fd3ba22f",
-    "r/floating-toolbar.json": "d5145e58cc55afdde15dbd923d8453d977bf8a67c45fc4559af3eff17544a2a4",
+    "r/floating-toolbar-buttons.json": "c0a9fb72235c3c1fdf76c3acf606949a48555f8719e94d0777ac822cdb42e012",
+    "r/floating-toolbar.json": "f6f887a52161624779a055e889c38b2061a0e2f7cb58ddca35d2cfc1375f6e9a",
     "r/font-color-toolbar-button.json": "19b2fa6f34323252488d880fca1fc801e61be65b9a6d79e9f0e662c86a1f279f",
     "r/font-size-toolbar-button.json": "e1fe37ad19caa470aedba0b20f8a4b4921b0f0e0fcc65672e1ed674bede2e6f0",
     "r/font-static.json": "ac2ff1999e1b8f894bb73e0700fda64d3b7bf420ae6da71f2900085d07cff7ff",
@@ -2116,7 +2116,7 @@
     "r/recovery-kit-sheet.json": "3edb7d64a4efe43ce504e93ddfdb84f7dbee323920864c8c831c25cd003072f3",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "e1df0cdd6f0cdeec4d7601ead2117f0209b4eb5b8b1ad8d10f7f676f0add4400",
-    "r/registry.json": "c929e919197c53c43bc9bc6deee984342598801bc6357f377baaae2efe715db5",
+    "r/registry.json": "b8ac0fb46fff8dfad58b2ecfa9e508276ac303c010eff2925b99afac8e2f35ad",
     "r/remote-cursor-overlay.json": "5cced0356411abb147594946d641470d4d5182deace81a3e946c51cf68f08d22",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/row-automations-demo.json": "1d146aed91f868a5a15602fca49155e56f5e08f1b85df2ae041b25c9fa3fbdf4",
