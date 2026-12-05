@@ -10705,10 +10705,22 @@
             "type": "(pageId: string) => void"
           },
           {
+            "name": "onPendingAskHandled",
+            "required": false,
+            "type": "(id: number) => void",
+            "description": "Called once the drawer has taken `pendingAsk`, so the host can clear it."
+          },
+          {
             "name": "open",
             "required": false,
             "type": "boolean",
             "description": "Controls whether the drawer is open; pair with `onOpenChange`."
+          },
+          {
+            "name": "pendingAsk",
+            "required": false,
+            "type": "Readonly<{ id: number; pageIds?: readonly string[]; query: string; }> | null",
+            "description": "A question asked from outside the drawer; each new `id` sends once."
           },
           {
             "name": "policy",

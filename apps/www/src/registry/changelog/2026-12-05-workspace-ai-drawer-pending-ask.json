@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-workspace-ai-drawer-pending-ask",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-workspace-ai-drawer-pending-ask.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add pendingAsk prop to workspace-ai-drawer for external Ask AI handoffs",
+  "targets": [
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
+        "apps/www/src/registry/lib/workspace-ai-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-workspace-ai-drawer-pendingask-prop-external-ask-ec8f440d",
+      "kind": "new",
+      "summary": "Add pendingAsk prop to workspace-ai-drawer for external Ask AI handoffs",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["workspace-ai-drawer"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-workspace-ai-drawer-pending-ask",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

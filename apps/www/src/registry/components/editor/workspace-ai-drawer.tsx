@@ -1096,8 +1096,10 @@ export function WorkspaceAiDrawer({
   onInsertText,
   onOpenChange,
   onOpenPage,
+  onPendingAskHandled,
   onSearchOpenChange,
   open: openProp,
+  pendingAsk,
   policy,
   respond,
   searchOpen,
@@ -1126,9 +1128,17 @@ export function WorkspaceAiDrawer({
   onInsertText?: (text: string) => void;
   onOpenChange?: (open: boolean) => void;
   onOpenPage?: (pageId: string) => void;
+  /** Called once the drawer has taken `pendingAsk`, so the host can clear it. */
+  onPendingAskHandled?: (id: number) => void;
   onSearchOpenChange: (open: boolean) => void;
   /** Controls whether the drawer is open; pair with `onOpenChange`. */
   open?: boolean;
+  /** A question asked from outside the drawer; each new `id` sends once. */
+  pendingAsk?: Readonly<{
+    id: number;
+    pageIds?: readonly string[];
+    query: string;
+  }> | null;
   policy?: WorkspaceAiPolicy;
   respond: WorkspaceAiRespond;
   searchOpen: boolean;
@@ -1397,6 +1407,30 @@ export function WorkspaceAiDrawer({
       setPendingThreadId(null);
     }
   };
+
+  const [shownAskId, setShownAskId] = React.useState<number | null>(null);
+
+  if (pendingAsk && pendingAsk.id !== shownAskId) {
+    setShownAskId(pendingAsk.id);
+    setTab('chat');
+  }
+
+  const handledAskIdRef = React.useRef<number | null>(null);
+  const sendPendingAsk = React.useEffectEvent(
+    (ask: NonNullable<typeof pendingAsk>) => {
+      onPendingAskHandled?.(ask.id);
+      void send(ask.query, ask.pageIds ?? []);
+    }
+  );
+
+  React.useEffect(() => {
+    if (!pendingAsk || busy || handledAskIdRef.current === pendingAsk.id) {
+      return;
+    }
+
+    handledAskIdRef.current = pendingAsk.id;
+    sendPendingAsk(pendingAsk);
+  }, [busy, pendingAsk]);
 
   const resolvePending = (
     threadId: string,
