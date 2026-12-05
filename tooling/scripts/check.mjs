@@ -2875,11 +2875,21 @@ export const steps = [
   {
     name: 'manifests',
     land: true,
+    quick: true,
     run: 'pnpm test:manifests',
-    fix: 'Fix workspace:* dependency ownership in packages/*/package.json or package names in .changeset/*.md',
+    fix: 'Fix workspace:* dependency ownership in packages/*/package.json, package names in .changeset/*.md, or run pnpm install --no-frozen-lockfile to sync pnpm-lock.yaml',
     invariant:
-      'Workspace package manifests declare valid internal dependencies and every changeset targets an existing workspace package.',
-    affected: touches('.changeset/', 'packages/'),
+      'Workspace package manifests declare valid internal dependencies, match pnpm-lock.yaml, and every changeset targets an existing workspace package.',
+    affected: (files) =>
+      files.some(
+        (file) =>
+          file.startsWith('.changeset/') ||
+          file.startsWith('packages/') ||
+          file === 'pnpm-lock.yaml' ||
+          file === 'pnpm-workspace.yaml' ||
+          file === 'package.json' ||
+          /^apps\/[^/]+\/package\.json$/u.test(file)
+      ),
     key: [],
   },
   {
