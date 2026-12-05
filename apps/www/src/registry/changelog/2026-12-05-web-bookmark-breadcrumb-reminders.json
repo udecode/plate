@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-web-bookmark-breadcrumb-reminders",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-web-bookmark-breadcrumb-reminders.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Web bookmark and breadcrumb blocks, date chips with time and reminders, and Date and New page groups in the @ menu",
+  "targets": [
+    {
+      "name": "web-bookmark",
+      "files": ["apps/www/src/registry/components/editor/web-bookmark.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "web-bookmark-static",
+      "files": [
+        "apps/www/src/registry/components/editor/web-bookmark-plugin.ts",
+        "apps/www/src/registry/components/editor/web-bookmark-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "breadcrumb-block",
+      "files": ["apps/www/src/registry/components/editor/breadcrumb.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "breadcrumb-block-static",
+      "files": [
+        "apps/www/src/registry/components/editor/breadcrumb-plugin.ts",
+        "apps/www/src/registry/components/editor/breadcrumb-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "date",
+      "files": ["apps/www/src/registry/components/editor/date.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "date-static",
+      "files": ["apps/www/src/registry/components/editor/date-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "date-reminder",
+      "files": ["apps/www/src/registry/lib/date-reminder.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "mention",
+      "files": ["apps/www/src/registry/components/editor/mention.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-web-bookmark-breadcrumb-reminders",
+      "kind": "new",
+      "summary": "Add a web bookmark block. Paste a link to get a preview card with title, description, image and site icon, and open, copy, edit or delete it from the card's action bar. Pass `fetchMetadata` to `WebBookmarkProvider` to fill the preview; links are limited to `http(s)`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["web-bookmark", "web-bookmark-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-web-bookmark-breadcrumb-reminders",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-web-bookmark-breadcrumb-reminders-2",
+      "kind": "new",
+      "summary": "Add a breadcrumb block that shows the page path with clickable ancestors. The trail and navigation come from `BreadcrumbBlockProvider` or the plugin's `items` state.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["breadcrumb-block", "breadcrumb-block-static"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-web-bookmark-breadcrumb-reminders",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-web-bookmark-breadcrumb-reminders-3",
+      "kind": "behavior",
+      "summary": "Date chips can include a time and a reminder, stored in the date value as `YYYY-MM-DD HH:mm [remind:<preset>]`. Reminders show in blue with an alarm icon, or red once past due. The picker adds a Today button, an Include time switch, a time select and a Remind select.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["date", "date-static", "date-reminder"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-web-bookmark-breadcrumb-reminders",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-web-bookmark-breadcrumb-reminders-4",
+      "kind": "behavior",
+      "summary": "The `@` menu shows a Date group (Today, Remind me, and Tomorrow or Yesterday when typed) and, with `onCreateSubPage` or `MentionSubPageProvider`, a New page group. The slash menu adds Web bookmark and Breadcrumb.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["mention", "slash"],
+      "source": {
+        "line": 26,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-web-bookmark-breadcrumb-reminders",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

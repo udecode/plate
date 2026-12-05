@@ -191,6 +191,34 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-web-bookmark-breadcrumb-reminders",
+      "href": "/registry/changelog/2026-12-05-web-bookmark-breadcrumb-reminders.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Web bookmark and breadcrumb blocks, date chips with time and reminders, and Date and New page groups in the @ menu",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "web-bookmark",
+        "web-bookmark-static",
+        "breadcrumb-block",
+        "breadcrumb-block-static",
+        "date",
+        "date-static",
+        "date-reminder",
+        "mention",
+        "slash"
+      ],
+      "entries": 4,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-workspace-ai-drawer-controls",
       "href": "/registry/changelog/2026-12-05-workspace-ai-drawer-controls.json",
       "status": "draft",

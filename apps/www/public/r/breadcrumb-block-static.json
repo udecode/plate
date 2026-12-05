@@ -1,0 +1,34 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "breadcrumb-block-static",
+  "title": "Breadcrumb Block Static",
+  "description": "Server plugin and zero-JS renderer for breadcrumb blocks, with HTML, Markdown and plain-text codecs.",
+  "dependencies": [
+    "cn",
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
+  ],
+  "files": [
+    {
+      "path": "src/registry/components/editor/breadcrumb-plugin.ts",
+      "content": "import {\n  definePlugin,\n  type ElementOf,\n  ElementApi,\n  type Node,\n  txLocate,\n} from 'platejs';\n\nexport const BREADCRUMB_BLOCK_TYPE = 'breadcrumb';\n\nexport type BreadcrumbItem = Readonly<{\n  /** Emoji or app icon key, rendered by the host. */\n  icon?: string | null;\n  id: string;\n  title: string;\n}>;\n\n/**\n * Breadcrumb block: a void marker that shows where the page sits. The trail\n * comes from the host (plugin state or a React provider), never from the\n * document, so moving a page never leaves a stale path behind.\n */\nexport const BaseBreadcrumbBlockPlugin = definePlugin('breadcrumbBlock', {\n  initialState: {\n    /** The page trail, root first, ending with the current page. */\n    items: [] as readonly BreadcrumbItem[],\n  },\n  schema: {\n    element: {\n      blockContent: true,\n      type: BREADCRUMB_BLOCK_TYPE,\n      void: 'block',\n    },\n  },\n  update: ({ tx }) => {\n    const insert = (options: Readonly<{ select?: boolean }> = {}): boolean => {\n      const block = tx.nodes.block();\n\n      if (!block) return false;\n\n      const inserted = tx.blocks.insert(\n        { children: [{ text: '' }], type: BREADCRUMB_BLOCK_TYPE },\n        {\n          after: block[1],\n          replaceEmpty: true,\n          select: options.select ?? true,\n        }\n      );\n\n      return inserted !== undefined;\n    };\n\n    return {\n      /** Inserts a breadcrumb after the selected block. */\n      insert: txLocate(false, insert),\n      /** Inserts a breadcrumb unless the page already has one. */\n      upsert: txLocate(\n        false,\n        (options: Readonly<{ select?: boolean }> = {}): boolean =>\n          !tx.nodes.some({\n            at: [],\n            match: (node: Node) =>\n              ElementApi.isElementType(node, BREADCRUMB_BLOCK_TYPE),\n          }) && insert(options)\n      ),\n    };\n  },\n  formats: ({ defineFormats, schema: { type } }) =>\n    defineFormats({\n      docx: {\n        dropped:\n          'Breadcrumbs show the live page path and are not written to .docx files.',\n        text: () => '',\n      },\n      html: {\n        decode: ({ preserve }) => {\n          preserve('data-breadcrumb');\n\n          return { children: [{ text: '' }] };\n        },\n        encode: ({ content }) => ({\n          attributes: { 'aria-label': 'Breadcrumb', 'data-breadcrumb': 'true' },\n          children: content,\n          tag: 'nav',\n        }),\n        match: [{ attributes: { 'data-breadcrumb': true }, tag: 'nav' }],\n        priority: 28,\n      },\n      markdown: {\n        decode: () => ({ children: [{ text: '' }], type }),\n        encode: () => ({\n          attributes: [],\n          children: [],\n          name: type,\n          type: 'mdxJsxFlowElement',\n        }),\n        priority: 0,\n        tag: type,\n      },\n      plainText: {\n        encode: () => '',\n      },\n    }),\n});\n\nexport type BreadcrumbBlockElement = ElementOf<\n  typeof BaseBreadcrumbBlockPlugin\n>;\n",
+      "type": "registry:lib",
+      "target": "@components/editor/breadcrumb-plugin.ts"
+    },
+    {
+      "path": "src/registry/components/editor/breadcrumb-static.tsx",
+      "content": "import { cn } from 'cn';\nimport { type EditorElementProps, EditorElement } from 'platejs/static';\nimport * as React from 'react';\n\nimport { BaseBreadcrumbBlockPlugin } from './breadcrumb-plugin';\n\nexport function BreadcrumbBlockElementStatic(\n  props: EditorElementProps<typeof BaseBreadcrumbBlockPlugin>\n) {\n  const items = props.editor\n    .plugin(BaseBreadcrumbBlockPlugin)\n    .store.get('items');\n\n  return (\n    <EditorElement {...props} className=\"py-1\" data-slot=\"breadcrumb\">\n      <nav\n        aria-label=\"Breadcrumb\"\n        className=\"flex flex-wrap items-center gap-1 text-sm text-muted-foreground\"\n        contentEditable={false}\n      >\n        {items.length === 0 ? (\n          <span>Breadcrumb</span>\n        ) : (\n          items.map((item, index) => (\n            <React.Fragment key={item.id}>\n              {index > 0 ? (\n                <span aria-hidden=\"true\" className=\"text-muted-foreground/50\">\n                  /\n                </span>\n              ) : null}\n              <span\n                aria-current={index === items.length - 1 ? 'page' : undefined}\n                className={cn(\n                  'max-w-[200px] truncate px-1',\n                  index === items.length - 1 && 'font-medium text-foreground'\n                )}\n              >\n                {item.title || 'Untitled'}\n              </span>\n            </React.Fragment>\n          ))\n        )}\n      </nav>\n      {props.children}\n    </EditorElement>\n  );\n}\n\nexport const BreadcrumbBlockStaticKit = [\n  BaseBreadcrumbBlockPlugin.configure({\n    component: BreadcrumbBlockElementStatic,\n  }),\n] as const;\n",
+      "type": "registry:component",
+      "target": "@components/editor/breadcrumb-static.tsx"
+    }
+  ],
+  "meta": {
+    "docs": [
+      {
+        "route": "/docs/toc",
+        "title": "Table of Contents"
+      }
+    ]
+  },
+  "type": "registry:component"
+}

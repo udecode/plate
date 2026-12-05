@@ -3,8 +3,10 @@
 import { cn } from 'cn';
 import {
   AudioLinesIcon,
+  BookmarkIcon,
   CalendarIcon,
   ChevronRightIcon,
+  ChevronsRightIcon,
   Code2,
   Columns2Icon,
   Columns3Icon,
@@ -85,6 +87,7 @@ import {
 } from '@/registry/lib/turn-into-block';
 
 import { BaseAiBlockPlugin } from './ai-block-plugin';
+import { BaseBreadcrumbBlockPlugin } from './breadcrumb-plugin';
 import { CommandArgumentPopover } from './command-argument-popover';
 import {
   type CommandArgument,
@@ -107,6 +110,7 @@ import {
   INLINE_TAB_ITEM_TYPE,
 } from './inline-tabs-plugin';
 import { MediaUrlPlugin, type MediaUrlTarget } from './media-url-dialog';
+import { BaseWebBookmarkPlugin } from './web-bookmark-plugin';
 
 type CanTransaction = Omit<PluginTransaction, 'dom' | 'history' | 'plugins'>;
 
@@ -588,6 +592,15 @@ const groups: Group[] = [
           openMediaUrl(editor, BaseMediaEmbedPlugin);
         },
       },
+      {
+        focusEditor: false,
+        icon: <BookmarkIcon />,
+        isAvailable: (editor) => editor.plugin(BaseWebBookmarkPlugin).installed,
+        keywords: ['bookmark', 'web', 'link', 'card', 'preview', 'url'],
+        label: 'Web bookmark',
+        onSelect: (_editor, tx) =>
+          tx.plugin(BaseWebBookmarkPlugin).insert({}, { select: true }),
+      },
     ],
   },
   {
@@ -600,6 +613,17 @@ const groups: Group[] = [
         label: 'Table of contents',
         onSelect: (_editor, tx) =>
           tx.plugin(BaseTocPlugin).upsert({}, { select: true }),
+      },
+      {
+        icon: <ChevronsRightIcon />,
+        isAvailable: (editor) =>
+          editor.plugin(BaseBreadcrumbBlockPlugin).installed,
+        keywords: ['breadcrumb', 'path', 'navigation', 'location', 'ancestors'],
+        label: 'Breadcrumb',
+        // A page keeps one breadcrumb; choosing it again just closes the menu.
+        onSelect: (_editor, tx) => {
+          tx.plugin(BaseBreadcrumbBlockPlugin).upsert({ select: true });
+        },
       },
       columnsItem(2),
       columnsItem(3),

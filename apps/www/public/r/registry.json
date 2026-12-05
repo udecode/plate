@@ -3855,8 +3855,12 @@
     {
       "name": "date-static",
       "dependencies": [
+        "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/date-reminder.json"
       ],
       "files": [
         {
@@ -5300,10 +5304,12 @@
         "platejs"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/date-reminder.json",
         "https://platejs.org/r/suggestion-style.json",
         "button",
         "popover",
-        "select"
+        "select",
+        "switch"
       ],
       "files": [
         {
@@ -6076,6 +6082,7 @@
         "platejs"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/date-reminder.json",
         "https://platejs.org/r/floating-popover.json",
         "https://platejs.org/r/inline-combobox.json",
         "https://platejs.org/r/suggestion-style.json",
@@ -6150,11 +6157,13 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/ai-block-static.json",
+        "https://platejs.org/r/breadcrumb-block-static.json",
         "https://platejs.org/r/command-argument-popover.json",
         "https://platejs.org/r/inline-combobox.json",
         "https://platejs.org/r/inline-tabs-static.json",
         "https://platejs.org/r/media-url-dialog.json",
-        "https://platejs.org/r/turn-into-block.json"
+        "https://platejs.org/r/turn-into-block.json",
+        "https://platejs.org/r/web-bookmark-static.json"
       ],
       "files": [
         {
@@ -8219,6 +8228,129 @@
       "type": "registry:component"
     },
     {
+      "name": "web-bookmark",
+      "title": "Web Bookmark",
+      "description": "Web bookmark block: paste a link to get a preview card with title, description, image and site icon, plus open, copy, edit and delete actions. Metadata loading is injected through WebBookmarkProvider.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/web-bookmark-static.json",
+        "button",
+        "input",
+        "popover"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/web-bookmark.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/web-bookmark.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/media",
+            "title": "Media"
+          }
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "web-bookmark-static",
+      "title": "Web Bookmark Static",
+      "description": "Server plugin and zero-JS renderer for web bookmarks: http(s)-only URLs, bounded metadata, and symmetric HTML, Markdown, DOCX and plain-text codecs.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/web-bookmark-plugin.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/web-bookmark-plugin.ts"
+        },
+        {
+          "path": "src/registry/components/editor/web-bookmark-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/web-bookmark-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/media",
+            "title": "Media"
+          }
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "breadcrumb-block",
+      "title": "Breadcrumb Block",
+      "description": "Breadcrumb block: shows the page path with clickable ancestors. The trail and navigation come from BreadcrumbBlockProvider or plugin state, never from the document.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/breadcrumb-block-static.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/breadcrumb.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/breadcrumb.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/toc",
+            "title": "Table of Contents"
+          }
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "breadcrumb-block-static",
+      "title": "Breadcrumb Block Static",
+      "description": "Server plugin and zero-JS renderer for breadcrumb blocks, with HTML, Markdown and plain-text codecs.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/breadcrumb-plugin.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/breadcrumb-plugin.ts"
+        },
+        {
+          "path": "src/registry/components/editor/breadcrumb-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/breadcrumb-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/toc",
+            "title": "Table of Contents"
+          }
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "page-ai-menu",
       "title": "Page AI Menu",
       "description": "Page header actions: Copy page as Markdown and Use with AI (ChatGPT, Claude, Copy Markdown for AI), turned off with a shield badge on CloudSafe-private or secret-bearing pages.",
@@ -9280,6 +9412,20 @@
       "files": [
         {
           "path": "src/registry/lib/ai-block-engine.ts",
+          "type": "registry:lib"
+        }
+      ],
+      "type": "registry:lib"
+    },
+    {
+      "name": "date-reminder",
+      "description": "Date chip value helpers: optional time and reminder presets stored inside the date value string, relative chip labels, and past-due checks.",
+      "dependencies": [
+        "platejs"
+      ],
+      "files": [
+        {
+          "path": "src/registry/lib/date-reminder.ts",
           "type": "registry:lib"
         }
       ],

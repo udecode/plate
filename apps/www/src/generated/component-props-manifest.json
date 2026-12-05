@@ -2353,6 +2353,90 @@
         "description": "Animated expressive SVG sprite representing one board agent fairy."
       }
     ],
+    "breadcrumb-block": [
+      {
+        "name": "BreadcrumbBlockElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/breadcrumb.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "breadcrumb"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BreadcrumbBlockPlugin>"
+        ]
+      },
+      {
+        "name": "BreadcrumbBlockItem",
+        "props": [
+          {
+            "name": "current",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "item",
+            "required": true,
+            "type": "BreadcrumbItem"
+          },
+          {
+            "name": "icon",
+            "required": false,
+            "type": "React.ReactNode"
+          },
+          {
+            "name": "onNavigate",
+            "required": false,
+            "type": "(item: BreadcrumbItem) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/breadcrumb.tsx"
+      },
+      {
+        "name": "BreadcrumbBlockProvider",
+        "props": [
+          {
+            "name": "items",
+            "required": true,
+            "type": "readonly BreadcrumbItem[]"
+          },
+          {
+            "name": "onNavigate",
+            "required": false,
+            "type": "(item: BreadcrumbItem) => void"
+          },
+          {
+            "name": "renderIcon",
+            "required": false,
+            "type": "(item: BreadcrumbItem) => React.ReactNode"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/breadcrumb.tsx",
+        "description": "Supplies the live page trail and navigation to every breadcrumb block."
+      }
+    ],
+    "breadcrumb-block-static": [
+      {
+        "name": "BreadcrumbBlockElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/breadcrumb-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "breadcrumb"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseBreadcrumbBlockPlugin>"
+        ]
+      }
+    ],
     "callout": [
       {
         "name": "CalloutElement",
@@ -6315,6 +6399,12 @@
         "name": "MentionCombobox",
         "props": [
           {
+            "name": "onCreateSubPage",
+            "required": false,
+            "type": "CreateSubPage",
+            "description": "Creates a sub-page titled with the query and links to it."
+          },
+          {
             "name": "sources",
             "required": false,
             "type": "readonly MentionContextSource[]",
@@ -6360,6 +6450,30 @@
         "extends": [
           "EditorElementProps<typeof MentionPlugin>"
         ]
+      },
+      {
+        "name": "MentionSubPageGroup",
+        "props": [
+          {
+            "name": "onCreateSubPage",
+            "required": false,
+            "type": "CreateSubPage"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/mention.tsx",
+        "description": "`New page` group, shown only when a sub-page creator is available."
+      },
+      {
+        "name": "MentionSubPageProvider",
+        "props": [
+          {
+            "name": "onCreateSubPage",
+            "required": false,
+            "type": "CreateSubPage"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/mention.tsx",
+        "description": "Lets the `@` menu create a sub-page and link to it."
       }
     ],
     "mention-static": [
@@ -10523,6 +10637,116 @@
           }
         ],
         "description": "Multi-document voice vault: one live Plate editor per workspace file, plus a cross-doc take that stages tracked edits in every named file inside one `workspace.branch()` and lands them with a single atomic `branch.merge()`."
+      }
+    ],
+    "web-bookmark": [
+      {
+        "name": "WebBookmarkElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/web-bookmark.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "web-bookmark"
+            ]
+          },
+          {
+            "name": "data-visible"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof WebBookmarkPlugin>"
+        ]
+      },
+      {
+        "name": "WebBookmarkProvider",
+        "props": [
+          {
+            "name": "fetchMetadata",
+            "required": false,
+            "type": "FetchBookmarkMetadata"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/web-bookmark.tsx",
+        "description": "Supplies the metadata loader that fills a bookmark's title, image and icon."
+      }
+    ],
+    "web-bookmark-static": [
+      {
+        "name": "WebBookmarkCard",
+        "props": [
+          {
+            "name": "bookmark",
+            "required": true,
+            "type": "WebBookmarkProps & { url: string }"
+          },
+          {
+            "name": "hideFavicon",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "hideImage",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "onFaviconError",
+            "required": false,
+            "type": "() => void"
+          },
+          {
+            "name": "onImageError",
+            "required": false,
+            "type": "() => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/web-bookmark-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "web-bookmark-card"
+            ]
+          }
+        ],
+        "description": "Preview card body shared by the live and static bookmark.",
+        "extends": [
+          "Omit<React.ComponentProps<'div'>, 'children'>"
+        ]
+      },
+      {
+        "name": "WebBookmarkElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/web-bookmark-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "web-bookmark"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseWebBookmarkPlugin>"
+        ]
+      },
+      {
+        "name": "WebBookmarkEmptyState",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/web-bookmark-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "web-bookmark-empty"
+            ]
+          }
+        ],
+        "extends": [
+          "React.ComponentProps<'div'>"
+        ]
       }
     ],
     "workspace-ai-drawer": [

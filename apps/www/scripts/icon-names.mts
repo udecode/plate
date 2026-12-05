@@ -3,6 +3,13 @@ import type { IconLibrary } from '../src/lib/registry-icon-placeholder.ts';
 type IconNames = Record<IconLibrary, string>;
 
 const ICON_NAMES: Record<string, IconNames> = {
+  AlarmClock: {
+    hugeicons: 'AlarmClockIcon',
+    lucide: 'AlarmClockIcon',
+    phosphor: 'AlarmIcon',
+    remixicon: 'RiAlarmLine',
+    tabler: 'IconAlarm',
+  },
   Album: {
     hugeicons: 'BookBookmark01Icon',
     lucide: 'Album',
@@ -171,6 +178,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiBold',
     tabler: 'IconBold',
   },
+  Bookmark: {
+    hugeicons: 'Bookmark01Icon',
+    lucide: 'BookmarkIcon',
+    phosphor: 'BookmarkSimpleIcon',
+    remixicon: 'RiBookmarkLine',
+    tabler: 'IconBookmark',
+  },
   BookOpenCheck: {
     hugeicons: 'BookOpen02Icon',
     lucide: 'BookOpenCheck',
@@ -248,6 +262,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiArrowRightSLine',
     tabler: 'IconChevronRight',
   },
+  ChevronsRight: {
+    hugeicons: 'ArrowRightDoubleIcon',
+    lucide: 'ChevronsRightIcon',
+    phosphor: 'CaretDoubleRightIcon',
+    remixicon: 'RiArrowRightDoubleLine',
+    tabler: 'IconChevronsRight',
+  },
   ChevronUp: {
     hugeicons: 'ArrowUp01Icon',
     lucide: 'ChevronUp',
@@ -282,6 +303,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'ClipboardTextIcon',
     remixicon: 'RiClipboardLine',
     tabler: 'IconClipboardText',
+  },
+  Clock: {
+    hugeicons: 'Clock01Icon',
+    lucide: 'ClockIcon',
+    phosphor: 'ClockIcon',
+    remixicon: 'RiTimeLine',
+    tabler: 'IconClock',
   },
   Cloud: {
     hugeicons: 'CloudIcon',
@@ -409,6 +437,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiFileCodeLine',
     tabler: 'IconFileCode',
   },
+  FilePlus2: {
+    hugeicons: 'FileAddIcon',
+    lucide: 'FilePlus2Icon',
+    phosphor: 'FilePlusIcon',
+    remixicon: 'RiFileAddLine',
+    tabler: 'IconFilePlus',
+  },
   FileText: {
     hugeicons: 'File01Icon',
     lucide: 'FileTextIcon',
@@ -464,6 +499,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'GitForkIcon',
     remixicon: 'RiGitForkLine',
     tabler: 'IconGitFork',
+  },
+  Globe: {
+    hugeicons: 'Globe02Icon',
+    lucide: 'GlobeIcon',
+    phosphor: 'GlobeIcon',
+    remixicon: 'RiGlobalLine',
+    tabler: 'IconWorld',
   },
   Grid2X2: {
     hugeicons: 'LayoutGridIcon',

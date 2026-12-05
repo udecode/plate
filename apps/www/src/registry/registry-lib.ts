@@ -144,6 +144,19 @@ export const registryLib: Registry['items'] = [
   {
     dependencies: [],
     description:
+      'Date chip value helpers: optional time and reminder presets stored inside the date value string, relative chip labels, and past-due checks.',
+    files: [
+      {
+        path: 'lib/date-reminder.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'date-reminder',
+    type: 'registry:lib',
+  },
+  {
+    dependencies: [],
+    description:
       'Zero-dependency document sharing and review policy engine: Viewer/Commenter/Editor/Owner role lattice, expiring guest share links, disableExport gating, comment-task validation, auto-grouped Named Version History, and zero-oracle Two-Doc Compare ACLs.',
     files: [
       {

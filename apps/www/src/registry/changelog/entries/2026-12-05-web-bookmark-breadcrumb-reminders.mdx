@@ -1,0 +1,26 @@
+---
+id: 2026-12-05-web-bookmark-breadcrumb-reminders
+date: 2026-12-05
+status: draft
+kind: new
+summary: 'Web bookmark and breadcrumb blocks, date chips with time and reminders, and Date and New page groups in the @ menu'
+change: { 'type': 'source', 'date': '2026-12-05', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-05-web-bookmark-breadcrumb-reminders","kind":"new","migrationNotes":[]} -->
+
+- **`web-bookmark`**, **`web-bookmark-static`**: Add a web bookmark block. Paste a link to get a preview card with title, description, image and site icon, and open, copy, edit or delete it from the card's action bar. Pass `fetchMetadata` to `WebBookmarkProvider` to fill the preview; links are limited to `http(s)`.
+
+<!-- entry: {"id":"2026-12-05-web-bookmark-breadcrumb-reminders-2","kind":"new","migrationNotes":[]} -->
+
+- **`breadcrumb-block`**, **`breadcrumb-block-static`**: Add a breadcrumb block that shows the page path with clickable ancestors. The trail and navigation come from `BreadcrumbBlockProvider` or the plugin's `items` state.
+
+<!-- entry: {"id":"2026-12-05-web-bookmark-breadcrumb-reminders-3","kind":"behavior","migrationNotes":[]} -->
+
+- **`date`**, **`date-static`**, **`date-reminder`**: Date chips can include a time and a reminder, stored in the date value as `YYYY-MM-DD HH:mm [remind:<preset>]`. Reminders show in blue with an alarm icon, or red once past due. The picker adds a Today button, an Include time switch, a time select and a Remind select.
+
+<!-- entry: {"id":"2026-12-05-web-bookmark-breadcrumb-reminders-4","kind":"behavior","migrationNotes":[]} -->
+
+- **`mention`**, **`slash`**: The `@` menu shows a Date group (Today, Remind me, and Tomorrow or Yesterday when typed) and, with `onCreateSubPage` or `MentionSubPageProvider`, a New page group. The slash menu adds Web bookmark and Breadcrumb.

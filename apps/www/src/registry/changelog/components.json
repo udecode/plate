@@ -354,6 +354,7 @@
     "format-blocks-demo": ["2026-12-05-format-blocks"],
     "mention": [
       "2026-12-05-format-blocks",
+      "2026-12-05-web-bookmark-breadcrumb-reminders",
       "2026-12-03-prompt-editor-paste-and-preview-focus",
       "2026-12-01-context-chips-command-bar",
       "2026-12-01-inline-void-chip-drag",
@@ -499,6 +500,7 @@
     ],
     "slash": [
       "2026-12-05-slash-menu-craft",
+      "2026-12-05-web-bookmark-breadcrumb-reminders",
       "2026-12-04-inline-tabs-ai-block",
       "2026-12-04-notion-grade-editor-menus",
       "2026-12-03-slash-turn-into-actions-elevation",
@@ -530,6 +532,33 @@
       "2026-09-08-inline-combobox-input",
       "2026-08-17-flat-editor-registry"
     ],
+    "web-bookmark": ["2026-12-05-web-bookmark-breadcrumb-reminders"],
+    "web-bookmark-static": ["2026-12-05-web-bookmark-breadcrumb-reminders"],
+    "breadcrumb-block": ["2026-12-05-web-bookmark-breadcrumb-reminders"],
+    "breadcrumb-block-static": ["2026-12-05-web-bookmark-breadcrumb-reminders"],
+    "date": [
+      "2026-12-05-web-bookmark-breadcrumb-reminders",
+      "2026-12-03-ui-sdk-default-base",
+      "2026-12-01-inline-void-chip-drag",
+      "2026-11-29-date-readonly-and-picker",
+      "2026-11-27-fix-base-and-phosphor-installs",
+      "2026-11-17-cn-package",
+      "2026-11-17-fix-date-picker-month",
+      "2026-10-20-date-copied-labels",
+      "2026-09-05-editor-feature-lifetimes",
+      "2026-08-30-fix-date-calendar-single-click",
+      "2026-08-25-base-first-registry",
+      "2026-08-18-complete-v54-ast-contracts",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "date-static": [
+      "2026-12-05-web-bookmark-breadcrumb-reminders",
+      "2026-10-20-date-copied-labels",
+      "2026-10-08-registry-install-dependencies",
+      "2026-08-18-complete-v54-ast-contracts",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "date-reminder": ["2026-12-05-web-bookmark-breadcrumb-reminders"],
     "ai-block": [
       "2026-12-05-workspace-ai-drawer-controls",
       "2026-12-04-inline-tabs-ai-block"
@@ -1464,20 +1493,6 @@
       "2026-09-09-navigation-view-feedback",
       "2026-09-08-inline-combobox-input",
       "2026-09-07-footnote-target-attributes",
-      "2026-08-25-base-first-registry",
-      "2026-08-18-complete-v54-ast-contracts",
-      "2026-08-17-flat-editor-registry"
-    ],
-    "date": [
-      "2026-12-03-ui-sdk-default-base",
-      "2026-12-01-inline-void-chip-drag",
-      "2026-11-29-date-readonly-and-picker",
-      "2026-11-27-fix-base-and-phosphor-installs",
-      "2026-11-17-cn-package",
-      "2026-11-17-fix-date-picker-month",
-      "2026-10-20-date-copied-labels",
-      "2026-09-05-editor-feature-lifetimes",
-      "2026-08-30-fix-date-calendar-single-click",
       "2026-08-25-base-first-registry",
       "2026-08-18-complete-v54-ast-contracts",
       "2026-08-17-flat-editor-registry"
@@ -2816,12 +2831,6 @@
       "2026-04-29-codex-fix-discussion-suggestion-regressions",
       "2026-01-20-add-docx-file-import-word-export-support",
       "2025-10-17-fix-react-decouple"
-    ],
-    "date-static": [
-      "2026-10-20-date-copied-labels",
-      "2026-10-08-registry-install-dependencies",
-      "2026-08-18-complete-v54-ast-contracts",
-      "2026-08-17-flat-editor-registry"
     ],
     "code-block-diagram-flowchart": [
       "2026-10-20-pin-diagram-engines",

@@ -1,11 +1,21 @@
 'use client';
 
 import { cn } from 'cn';
-import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
+import {
+  AlarmClockIcon,
+  CalendarIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ClockIcon,
+  FilePlus2Icon,
+} from 'lucide-react';
 import { type PluginTransaction, IS_APPLE, RangeApi } from 'platejs';
+import { formatDateValue } from 'platejs/date';
+import { DatePlugin } from 'platejs/date/react';
 import { MentionPlugin } from 'platejs/mention/react';
 import {
   type EditableSiblingProps,
+  type Editor,
   type EditorElementProps,
   EditorElement,
   useEditor,
@@ -16,6 +26,10 @@ import {
 import * as React from 'react';
 
 import { useMounted } from '@/registry/hooks/use-mounted';
+import {
+  createTomorrowReminderValue,
+  formatDateChipLabel,
+} from '@/registry/lib/date-reminder';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 
 import {
@@ -325,6 +339,131 @@ export function MentionElement(
 
 const MENTION_PREVIOUS_CHAR_PATTERN = /^$|^[\s"']$/;
 
+const dayValue = (offset: number) => {
+  const now = new Date();
+
+  return formatDateValue(
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, 12)
+  );
+};
+
+/**
+ * `Date` group: `Today` and `Remind me` up front, plus `Tomorrow` and
+ * `Yesterday` once the query matches them. Inserts a date chip.
+ */
+export function MentionDateGroup() {
+  const query = useInlineComboboxQuery();
+  const searching = query.trim().length > 0;
+  const options = [
+    {
+      icon: <ClockIcon />,
+      keywords: ['date', 'now'],
+      label: 'Today',
+      value: dayValue(0),
+    },
+    {
+      icon: <AlarmClockIcon />,
+      keywords: ['reminder', 'alarm', 'remind'],
+      label: 'Remind me',
+      value: createTomorrowReminderValue(),
+    },
+    ...(searching
+      ? [
+          {
+            icon: <CalendarIcon />,
+            keywords: ['date'],
+            label: 'Tomorrow',
+            value: dayValue(1),
+          },
+          {
+            icon: <CalendarIcon />,
+            keywords: ['date'],
+            label: 'Yesterday',
+            value: dayValue(-1),
+          },
+        ]
+      : []),
+  ];
+  const ranked = rankOptions(options, query);
+
+  if (ranked.length === 0) return null;
+
+  return (
+    <InlineComboboxGroup>
+      <InlineComboboxGroupLabel>Date</InlineComboboxGroupLabel>
+      {ranked.map((option) => (
+        <InlineComboboxItem
+          key={option.label}
+          onSelect={(tx) => {
+            tx.plugin(DatePlugin).insert({ value: option.value });
+          }}
+        >
+          <span className="me-2 flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
+            {option.icon}
+          </span>
+          <span className="truncate">{option.label}</span>
+          <span className="ms-auto ps-3 text-xs whitespace-nowrap text-muted-foreground">
+            {formatDateChipLabel(option.value, {
+              relative: option.label === 'Remind me',
+            })}
+          </span>
+        </InlineComboboxItem>
+      ))}
+    </InlineComboboxGroup>
+  );
+}
+
+type CreateSubPage = (editor: Editor, title: string) => void;
+
+const MentionSubPageContext = React.createContext<CreateSubPage | undefined>(
+  undefined
+);
+
+/** Lets the `@` menu create a sub-page and link to it. */
+export function MentionSubPageProvider({
+  children,
+  onCreateSubPage,
+}: {
+  children: React.ReactNode;
+  onCreateSubPage?: CreateSubPage;
+}) {
+  return (
+    <MentionSubPageContext.Provider value={onCreateSubPage}>
+      {children}
+    </MentionSubPageContext.Provider>
+  );
+}
+
+export const useMentionSubPage = () => React.useContext(MentionSubPageContext);
+
+/** `New page` group, shown only when a sub-page creator is available. */
+export function MentionSubPageGroup({
+  onCreateSubPage,
+}: {
+  onCreateSubPage?: CreateSubPage;
+}) {
+  const editor = useEditor();
+  const query = useInlineComboboxQuery();
+  const contextCreate = useMentionSubPage();
+  const create = onCreateSubPage ?? contextCreate;
+
+  if (!create) return null;
+
+  const title = query.trim();
+
+  return (
+    <InlineComboboxGroup>
+      <InlineComboboxGroupLabel>New page</InlineComboboxGroupLabel>
+      <InlineComboboxItem onClick={() => create(editor, title)}>
+        <FilePlus2Icon className="me-2 size-4 shrink-0 text-muted-foreground" />
+        <span className="truncate">
+          {title ? `Add "${title}" as sub-page` : 'Add new sub-page'}
+        </span>
+      </InlineComboboxItem>
+    </InlineComboboxGroup>
+  );
+}
+
 const selectSourceItem = (tx: PluginTransaction, item: MentionSourceItem) => {
   if (item.onSelect) {
     item.onSelect(tx);
@@ -338,8 +477,11 @@ const selectSourceItem = (tx: PluginTransaction, item: MentionSourceItem) => {
 
 export function MentionCombobox({
   editableRef,
+  onCreateSubPage,
   sources,
 }: EditableSiblingProps & {
+  /** Creates a sub-page titled with the query and links to it. */
+  onCreateSubPage?: CreateSubPage;
   /** Optional multi-source context groups (`Files`, `Diffs`, `Docs`, `People`). */
   sources?: readonly MentionContextSource[];
 }) {
@@ -369,6 +511,7 @@ export function MentionCombobox({
         drillState={drillState}
         setDrillState={setDrillState}
         sources={sources}
+        onCreateSubPage={onCreateSubPage}
       />
     </InlineCombobox>
   );
@@ -377,10 +520,12 @@ export function MentionCombobox({
 function MentionComboboxContent({
   activeSourceRef,
   drillState,
+  onCreateSubPage,
   setDrillState,
   sources,
 }: {
   activeSourceRef: React.RefObject<string | null>;
+  onCreateSubPage?: CreateSubPage;
   drillState: { anchorKey: string; sourceId: string } | null;
   setDrillState: React.Dispatch<
     React.SetStateAction<{ anchorKey: string; sourceId: string } | null>
@@ -390,6 +535,7 @@ function MentionComboboxContent({
   const editor = useEditor();
   const query = useInlineComboboxQuery();
   const match = useInlineComboboxMatch();
+  const dateInstalled = editor.plugin(DatePlugin).installed;
   const anchorKey = match
     ? `${match.range.anchor.path.join(',')}:${match.range.anchor.offset}`
     : '';
@@ -498,6 +644,7 @@ function MentionComboboxContent({
     return (
       <InlineComboboxContent className="my-1.5">
         <InlineComboboxEmpty>No results</InlineComboboxEmpty>
+        {dateInstalled ? <MentionDateGroup /> : null}
         {showCategories ? (
           <InlineComboboxGroup>
             <InlineComboboxGroupLabel>Sources</InlineComboboxGroupLabel>
@@ -540,6 +687,7 @@ function MentionComboboxContent({
             </InlineComboboxItem>
           ))}
         </InlineComboboxGroup>
+        <MentionSubPageGroup onCreateSubPage={onCreateSubPage} />
       </InlineComboboxContent>
     );
   }
@@ -547,6 +695,8 @@ function MentionComboboxContent({
   return (
     <InlineComboboxContent className="my-1.5">
       <InlineComboboxEmpty>No results</InlineComboboxEmpty>
+
+      {dateInstalled ? <MentionDateGroup /> : null}
 
       <InlineComboboxGroup>
         {rankOptions(MENTIONABLES, query).map((item) => (
@@ -566,6 +716,8 @@ function MentionComboboxContent({
           </InlineComboboxItem>
         ))}
       </InlineComboboxGroup>
+
+      <MentionSubPageGroup onCreateSubPage={onCreateSubPage} />
     </InlineComboboxContent>
   );
 }

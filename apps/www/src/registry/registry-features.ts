@@ -2466,6 +2466,78 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
+      'Web bookmark block: paste a link to get a preview card with title, description, image and site icon, plus open, copy, edit and delete actions. Metadata loading is injected through WebBookmarkProvider.',
+    files: [
+      {
+        path: 'components/editor/web-bookmark.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/media', title: 'Media' }],
+    },
+    name: 'web-bookmark',
+    title: 'Web Bookmark',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Server plugin and zero-JS renderer for web bookmarks: http(s)-only URLs, bounded metadata, and symmetric HTML, Markdown, DOCX and plain-text codecs.',
+    files: [
+      {
+        path: 'components/editor/web-bookmark-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/web-bookmark-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/media', title: 'Media' }],
+    },
+    name: 'web-bookmark-static',
+    title: 'Web Bookmark Static',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Breadcrumb block: shows the page path with clickable ancestors. The trail and navigation come from BreadcrumbBlockProvider or plugin state, never from the document.',
+    files: [
+      {
+        path: 'components/editor/breadcrumb.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/toc', title: 'Table of Contents' }],
+    },
+    name: 'breadcrumb-block',
+    title: 'Breadcrumb Block',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Server plugin and zero-JS renderer for breadcrumb blocks, with HTML, Markdown and plain-text codecs.',
+    files: [
+      {
+        path: 'components/editor/breadcrumb-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/breadcrumb-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/toc', title: 'Table of Contents' }],
+    },
+    name: 'breadcrumb-block-static',
+    title: 'Breadcrumb Block Static',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Page header actions: Copy page as Markdown and Use with AI (ChatGPT, Claude, Copy Markdown for AI), turned off with a shield badge on CloudSafe-private or secret-bearing pages.',
     files: [
       {

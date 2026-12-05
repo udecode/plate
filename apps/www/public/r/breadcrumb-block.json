@@ -1,0 +1,31 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "breadcrumb-block",
+  "title": "Breadcrumb Block",
+  "description": "Breadcrumb block: shows the page path with clickable ancestors. The trail and navigation come from BreadcrumbBlockProvider or plugin state, never from the document.",
+  "dependencies": [
+    "cn",
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
+  ],
+  "registryDependencies": [
+    "https://platejs.org/r/breadcrumb-block-static.json"
+  ],
+  "files": [
+    {
+      "path": "src/registry/components/editor/breadcrumb.tsx",
+      "content": "'use client';\n\nimport { cn } from 'cn';\nimport { IconPlaceholder } from '@/components/icon-placeholder';\nimport {\n  type EditorElementProps,\n  EditorElement,\n  toReactPlugin,\n  useEditorFocused,\n  useElementSelected,\n  usePluginStore,\n} from 'platejs/react';\nimport * as React from 'react';\n\nimport {\n  BaseBreadcrumbBlockPlugin,\n  type BreadcrumbItem,\n} from './breadcrumb-plugin';\n\nexport const BreadcrumbBlockPlugin = toReactPlugin(BaseBreadcrumbBlockPlugin);\n\ntype BreadcrumbBlockContextValue = {\n  items: readonly BreadcrumbItem[];\n  onNavigate?: (item: BreadcrumbItem) => void;\n  renderIcon?: (item: BreadcrumbItem) => React.ReactNode;\n};\n\nconst BreadcrumbBlockContext =\n  React.createContext<BreadcrumbBlockContextValue | null>(null);\n\n/** Supplies the live page trail and navigation to every breadcrumb block. */\nexport function BreadcrumbBlockProvider({\n  children,\n  items,\n  onNavigate,\n  renderIcon,\n}: BreadcrumbBlockContextValue & { children: React.ReactNode }) {\n  const value = React.useMemo(\n    () => ({ items, onNavigate, renderIcon }),\n    [items, onNavigate, renderIcon]\n  );\n\n  return (\n    <BreadcrumbBlockContext.Provider value={value}>\n      {children}\n    </BreadcrumbBlockContext.Provider>\n  );\n}\n\nexport function BreadcrumbBlockItem({\n  current,\n  icon,\n  item,\n  onNavigate,\n}: {\n  current: boolean;\n  icon?: React.ReactNode;\n  item: BreadcrumbItem;\n  onNavigate?: (item: BreadcrumbItem) => void;\n}) {\n  const content = (\n    <>\n      {icon ? (\n        <span className=\"flex size-4 shrink-0 items-center justify-center\">\n          {icon}\n        </span>\n      ) : null}\n      <span className=\"truncate\">{item.title || 'Untitled'}</span>\n    </>\n  );\n  const className = 'flex h-6 max-w-[200px] items-center gap-1 rounded-sm px-1';\n\n  if (current || !onNavigate) {\n    return (\n      <span\n        aria-current={current ? 'page' : undefined}\n        className={cn(className, current && 'font-medium text-foreground')}\n      >\n        {content}\n      </span>\n    );\n  }\n\n  return (\n    <button\n      className={cn(\n        className,\n        'cursor-pointer transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'\n      )}\n      type=\"button\"\n      onClick={() => onNavigate(item)}\n      onMouseDown={(event) => event.preventDefault()}\n    >\n      {content}\n    </button>\n  );\n}\n\nconst EMPTY_ITEMS: readonly BreadcrumbItem[] = [];\n\nexport function BreadcrumbBlockElement(\n  props: EditorElementProps<typeof BreadcrumbBlockPlugin>\n) {\n  const context = React.useContext(BreadcrumbBlockContext);\n  const stateItems = usePluginStore(BreadcrumbBlockPlugin, 'items');\n  const selected = useElementSelected({ mode: 'object' });\n  const focused = useEditorFocused();\n  const items = context?.items ?? stateItems ?? EMPTY_ITEMS;\n\n  return (\n    <EditorElement {...props} className=\"py-1\" data-slot=\"breadcrumb\">\n      <nav\n        aria-label=\"Breadcrumb\"\n        className={cn(\n          'flex flex-wrap items-center gap-0.5 rounded-md text-sm text-muted-foreground',\n          selected && focused && 'ring-2 ring-ring ring-offset-2'\n        )}\n        contentEditable={false}\n      >\n        {items.length === 0 ? (\n          <span className=\"flex h-6 items-center gap-1.5 px-1\">\n            <IconPlaceholder lucide=\"FileTextIcon\" tabler=\"IconFileText\" hugeicons=\"File01Icon\" phosphor=\"FileTextIcon\" remixicon=\"RiFileTextLine\" className=\"size-4\" />\n            Breadcrumb shows this page's location\n          </span>\n        ) : (\n          items.map((item, index) => (\n            <React.Fragment key={item.id}>\n              {index > 0 ? (\n                <span\n                  aria-hidden=\"true\"\n                  className=\"px-0.5 text-muted-foreground/50\"\n                >\n                  /\n                </span>\n              ) : null}\n              <BreadcrumbBlockItem\n                current={index === items.length - 1}\n                icon={context?.renderIcon?.(item)}\n                item={item}\n                onNavigate={context?.onNavigate}\n              />\n            </React.Fragment>\n          ))\n        )}\n      </nav>\n      {props.children}\n    </EditorElement>\n  );\n}\n\nexport const BreadcrumbBlockKit = [\n  BreadcrumbBlockPlugin.configure({ component: BreadcrumbBlockElement }),\n];\n",
+      "type": "registry:component",
+      "target": "@components/editor/breadcrumb.tsx"
+    }
+  ],
+  "meta": {
+    "docs": [
+      {
+        "route": "/docs/toc",
+        "title": "Table of Contents"
+      }
+    ]
+  },
+  "type": "registry:component"
+}

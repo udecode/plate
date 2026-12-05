@@ -2,7 +2,11 @@
 
 import * as CalendarPrimitive from '@ui-sdk/react/calendar';
 import { cn } from 'cn';
-import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
+import {
+  AlarmClockIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+} from 'lucide-react';
 import { formatDateValue, parseCanonicalDateValue } from 'platejs/date';
 import { DatePlugin } from 'platejs/date/react';
 import {
@@ -12,7 +16,7 @@ import {
 } from 'platejs/react';
 import * as React from 'react';
 
-import { buttonVariants } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import {
   Popover,
   PopoverContent,
@@ -25,27 +29,131 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
+import {
+  type DateReminderValue,
+  type ReminderPreset,
+  formatDateChipLabel,
+  formatDateReminderValue,
+  isReminderPastDue,
+  parseDateReminderValue,
+  REMINDER_PRESETS,
+  TIME_OPTIONS,
+} from '@/registry/lib/date-reminder';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 
-const DAY_MS = 86_400_000;
-const RELATIVE_DAYS: Partial<Record<number, string>> = {
-  [-1]: 'Yesterday',
-  0: 'Today',
-  1: 'Tomorrow',
-};
-const dateFormat = new Intl.DateTimeFormat('en-US', {
-  dateStyle: 'long',
-  timeZone: 'UTC',
-});
+// Without a time, only day-based reminders make sense.
+const DAY_REMINDER_PRESETS = new Set<ReminderPreset>(['on-day', '1d']);
+const DEFAULT_TIME = '09:00';
 
-const getDateLabel = (value: string) => {
-  if (!parseCanonicalDateValue(value)) return value;
+function DateReminderControls({
+  value,
+  onChange,
+}: {
+  value: DateReminderValue;
+  onChange: (next: DateReminderValue) => void;
+}) {
+  const timeSwitchId = React.useId();
+  const presets = value.time
+    ? REMINDER_PRESETS
+    : REMINDER_PRESETS.filter((preset) =>
+        DAY_REMINDER_PRESETS.has(preset.value)
+      );
 
-  const day = Date.parse(value);
-  const today = Date.parse(formatDateValue(new Date()));
+  return (
+    <div className="flex flex-col gap-2 border-t px-3 py-2.5 text-sm">
+      <div className="flex h-7 items-center justify-between gap-2">
+        <label className="text-muted-foreground" htmlFor={timeSwitchId}>
+          Include time
+        </label>
+        <Switch
+          checked={value.time !== undefined}
+          id={timeSwitchId}
+          size="sm"
+          onCheckedChange={(checked) => {
+            onChange({
+              ...value,
+              remind:
+                !checked &&
+                value.remind &&
+                !DAY_REMINDER_PRESETS.has(value.remind)
+                  ? 'on-day'
+                  : value.remind,
+              time: checked ? (value.time ?? DEFAULT_TIME) : undefined,
+            });
+          }}
+        />
+      </div>
+      {value.time ? (
+        <div className="flex h-7 items-center justify-between gap-2">
+          <span className="text-muted-foreground">Time</span>
+          <Select
+            value={value.time}
+            onValueChange={(time) => {
+              if (typeof time === 'string') onChange({ ...value, time });
+            }}
+          >
+            <SelectTrigger
+              aria-label="Time"
+              className="h-7 gap-1 px-2 data-[size=sm]:h-7 [&_svg]:size-3.5"
+              size="sm"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="max-h-60">
+              {TIME_OPTIONS.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      ) : null}
+      <div className="flex h-7 items-center justify-between gap-2">
+        <span className="text-muted-foreground">Remind</span>
+        <Select
+          value={value.remind ?? 'none'}
+          onValueChange={(remind) => {
+            if (typeof remind !== 'string') return;
 
-  return RELATIVE_DAYS[(day - today) / DAY_MS] ?? dateFormat.format(day);
-};
+            onChange({
+              ...value,
+              remind:
+                remind === 'none' ? undefined : (remind as ReminderPreset),
+            });
+          }}
+        >
+          <SelectTrigger
+            aria-label="Remind"
+            className="h-7 gap-1 px-2 data-[size=sm]:h-7 [&_svg]:size-3.5"
+            size="sm"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="none">None</SelectItem>
+            {presets.map((preset) => (
+              <SelectItem key={preset.value} value={preset.value}>
+                {preset.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      {value.remind ? (
+        <Button
+          className="h-7 justify-start px-2 text-muted-foreground"
+          size="sm"
+          variant="ghost"
+          onClick={() => onChange({ ...value, remind: undefined })}
+        >
+          Clear reminder
+        </Button>
+      ) : null}
+    </div>
+  );
+}
 
 function DateCalendarDropdown({
   controller,
@@ -115,8 +223,11 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
   const [calendarController] = React.useState(() =>
     CalendarPrimitive.createCalendarController()
   );
-  const selectedDate = parseCanonicalDateValue(element.value);
-  const selectedIso = selectedDate ? element.value : null;
+  const parsed = parseDateReminderValue(element.value);
+  const selectedIso = parsed?.date ?? null;
+  const selectedDate = selectedIso
+    ? parseCanonicalDateValue(selectedIso)
+    : undefined;
   const year = new Date().getFullYear();
   const selectedYear = selectedDate?.getFullYear() ?? year;
   const minIso = `${Math.min(year - 100, selectedYear)}-01-01`;
@@ -138,8 +249,12 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
   }, [calendarController, open]);
 
   const confirmDate = React.useCallback(
-    (value: string) => {
+    (day: string) => {
       const point = editor.read.points.after(element);
+      const value = formatDateReminderValue({
+        ...parseDateReminderValue(element.value),
+        date: day,
+      });
 
       // Move the selection before saving, so undoing the save
       // keeps the caret outside the chip.
@@ -153,11 +268,25 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
     [editor, element, setOpenState]
   );
 
+  const reminder = parsed?.remind !== undefined;
   const className = cn(
-    'w-fit rounded-sm bg-muted px-1 text-muted-foreground',
+    'w-fit rounded-sm px-1',
+    reminder
+      ? cn(
+          'inline-flex items-center gap-1',
+          isReminderPastDue(element.value)
+            ? 'bg-destructive/10 text-destructive'
+            : 'bg-blue-500/10 text-blue-600 hover:bg-blue-500/15 dark:bg-blue-500/15 dark:text-blue-400'
+        )
+      : 'bg-muted text-muted-foreground',
     inlineSuggestionVariants({ on: 'parent' })
   );
-  const label = getDateLabel(element.value);
+  const label = (
+    <>
+      {reminder ? <AlarmClockIcon className="size-3.5 shrink-0" /> : null}
+      {formatDateChipLabel(element.value)}
+    </>
+  );
 
   return (
     <EditorElement
@@ -204,11 +333,26 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
             {label}
           </PopoverTrigger>
           <PopoverContent
-            className="w-auto p-0"
+            className="w-72 p-0"
             onClick={(event) => event.stopPropagation()}
           >
+            <div className="flex items-center justify-between gap-2 border-b px-3 py-2 text-sm">
+              <span className="truncate font-medium">
+                {parsed
+                  ? formatDateChipLabel(element.value, { relative: false })
+                  : element.value}
+              </span>
+              <Button
+                className="h-7 px-2"
+                size="sm"
+                variant="ghost"
+                onClick={() => confirmDate(formatDateValue(new Date()))}
+              >
+                Today
+              </Button>
+            </div>
             <CalendarPrimitive.Calendar
-              className="group/calendar w-fit bg-transparent p-3 [--cell-radius:var(--radius-md)] [--cell-size:--spacing(8)]"
+              className="group/calendar w-full bg-transparent p-3 [--cell-radius:var(--radius-md)] [--cell-size:--spacing(8)]"
               controller={calendarController}
               deselectable={false}
               max={maxIso}
@@ -310,6 +454,17 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
                 </CalendarPrimitive.CalendarGrid>
               </div>
             </CalendarPrimitive.Calendar>
+            {parsed ? (
+              <DateReminderControls
+                value={parsed}
+                onChange={(next) => {
+                  editor.update.nodes.set(
+                    { value: formatDateReminderValue(next) },
+                    { at: element }
+                  );
+                }}
+              />
+            ) : null}
           </PopoverContent>
         </Popover>
       )}
