@@ -1015,6 +1015,129 @@
         "description": "Dictation with local dictionary cleanup. Each press plays the next spoken sample, so the cleanup works without a microphone."
       }
     ],
+    "agent-memory": [
+      {
+        "name": "MemoryPanel",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/agent-memory.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "memory-panel"
+            ]
+          },
+          {
+            "name": "data-state",
+            "values": [
+              "active",
+              "paused"
+            ]
+          }
+        ],
+        "extends": [
+          "Readonly<{ allowGlobalMemory?: boolean; className?: string; /** Extra controls rendered at the end of the panel header, such as a close button. */ headerActions?: React.ReactNode; incognito: boolean; memories: readonly AgentMemoryEntry[]; /** Every edit the panel makes. Pass it to `applyMemoryAction` or your API. */ onAction: (action: MemoryPanelAction) => void; onSelectSource?: (provenance: MemoryProvenance) => void; ownerId: string; projectId: string | null; tenantId: string; /** Threads used to title a memory's source when its provenance has no label. */ threads?: readonly AgentWorkspaceThreadItem[]; }>"
+        ]
+      },
+      {
+        "name": "MemoryPanelSheet",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/agent-memory.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "memory-panel-trigger"
+            ]
+          }
+        ],
+        "description": "The memory panel as a right slide-over, with a header trigger that counts items awaiting review.",
+        "extends": [
+          "Readonly<{ allowGlobalMemory?: boolean; className?: string; /** Extra controls rendered at the end of the panel header, such as a close button. */ headerActions?: React.ReactNode; incognito: boolean; memories: readonly AgentMemoryEntry[]; /** Every edit the panel makes. Pass it to `applyMemoryAction` or your API. */ onAction: (action: MemoryPanelAction) => void; onSelectSource?: (provenance: MemoryProvenance) => void; ownerId: string; projectId: string | null; tenantId: string; /** Threads used to title a memory's source when its provenance has no label. */ threads?: readonly AgentWorkspaceThreadItem[]; }>"
+        ]
+      },
+      {
+        "name": "ProjectWorkspaceShell",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/agent-memory.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "incognito-banner",
+              "incognito-toggle",
+              "project-workspace-shell"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "extends": [
+          "Readonly<{ activeProjectId: string | null; activeThreadId: string | null; children: React.ReactNode; className?: string; /** Extra controls rendered in the workspace header, before the Incognito toggle. */ headerActions?: React.ReactNode; incognito: boolean; onCreateProject?: (name: string) => void; onIncognitoChange: (incognito: boolean) => void; onProjectInstructionsChange?: ( projectId: string, instructions: string ) => void; onSelectProject: (projectId: string | null) => void; onSelectThread: (threadId: string) => void; projects: readonly AgentProject[]; threads: readonly AgentWorkspaceThreadItem[]; }>"
+        ]
+      },
+      {
+        "name": "ThreadBranchTree",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/agent-memory.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "checkpoint-version",
+              "fork-here",
+              "thread-branch",
+              "thread-branch-tree"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "extends": [
+          "Readonly<{ activeBranchId: string; branches: readonly ThreadBranchNode[]; className?: string; /** The message a new branch forks from. Omit to hide the Fork here trigger. */ forkTarget?: ThreadBranchForkTarget | null; incognito: boolean; /** Called with the updated branch list after `forkThreadBranch` accepts the fork. */ onFork?: (result: ThreadBranchForkResult) => void; onSelectBranch: (branchId: string) => void; }>"
+        ]
+      }
+    ],
+    "agent-memory-static": [
+      {
+        "name": "AgentMemorySummaryStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/agent-memory-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "agent-memory-summary-static"
+            ]
+          }
+        ],
+        "description": "Server-rendered summary of a project's context, memory and branch lineage.",
+        "extends": [
+          "Readonly<{ activeBranchId?: string | null; branches?: readonly ThreadBranchNode[]; className?: string; memories: readonly AgentMemoryEntry[]; project: AgentProject; }>"
+        ]
+      },
+      {
+        "name": "MemoryProvenancePill",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/agent-memory-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "memory-provenance-pill"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "extends": [
+          "Readonly<{ provenance: MemoryProvenance; className?: string }>"
+        ]
+      }
+    ],
     "agent-starter": [
       {
         "name": "AgentStarterQuestionnaireCard",

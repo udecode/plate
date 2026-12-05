@@ -56,6 +56,12 @@ type ArtifactCopy = { description: string; infra?: string; title: string };
 type SliceCopy = { description: string; infra: string; title: string };
 
 const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
+  'agent-memory': {
+    description:
+      '无 platejs 依赖的 Cloudflare Worker 与 D1/Postgres 持久化存储，提供项目指令与文件作用域、FTS5 长期记忆检索与溯源引用、外部记忆导入、无痕模式零持久化会话与线程分支检查点同步。',
+    infra: 'Cloudflare Workers + D1 / Postgres（无需 platejs 运行时）',
+    title: '智能体项目空间、长期记忆与线程分支 Worker',
+  },
   'agent-starter': {
     description:
       '开箱即用的 Next.js 16 + AI SDK v7 + @shadcn/react 智能体工作区套件：D1/Postgres 原子持久化、Upstash 限流、默认拒绝认证、collab-do 同步令牌、多问题人工确认与升级生成器。',
@@ -291,7 +297,7 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
 
 const PRO_SKILL_DESC_CN: Readonly<Record<string, string>> = {
   'plate-deploy-cloudflare':
-    '一条命令部署 Cloudflare Workers、Durable Objects、D1、R2 与 Browser Rendering（v1.41.0），并执行 doc-audio、format-blocks、/press/page-chrome/* 与工作区在线冒烟验证。',
+    '一条命令部署 Cloudflare Workers、Durable Objects、D1、R2 与 Browser Rendering（v1.42.0），并执行 agent-memory、doc-audio、format-blocks、/press/page-chrome/* 与工作区在线冒烟验证。',
   'plate-deploy-expo':
     '通过 Expo EAS 构建、校验并提交自托管的 Expo + react-native-webview Potion Mobile 伴侣应用。',
   'plate-deploy-vercel':
@@ -305,6 +311,8 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
     '智能体产物章节锁、托管策略上限、零存在性泄露分享与签名回执',
   'agent-composer-security': '智能体输入器技能、DLP 与操控回执',
   'agent-confinement': '仅建议模式智能体写入隔离',
+  'agent-memory-firewall-taint-isolation-incognito-gdpr':
+    '智能体记忆污点追踪防投毒、项目与租户隔离、无痕模式零读写证明、CloudSafe/PII 脱敏与 GDPR 遗忘 pam1. 回执',
   'agent-starter-trust-boundary': '智能体入门套件租户、人工确认与交接边界',
   'agent-workspace-trust-kernel': '智能体工作区信任内核与托管策略',
   'artifact-ux-share-remix-security':

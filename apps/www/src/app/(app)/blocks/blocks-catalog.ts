@@ -40,6 +40,7 @@ export const BLOCK_TAB_LABELS: Record<BlockTab, { cn: string; en: string }> = {
 };
 
 const BUSINESS_SLICE_NAMES = new Set([
+  'agent-memory',
   'approvals',
   'branch-review',
   'context-chips',
@@ -78,6 +79,11 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
       description:
         'Rich PromptEditor with live Markdown styling, $ skills, # PR/issue refs, {{slot}} Tab-fill and Queue & Steer.',
       title: 'Agent composer',
+    },
+    'agent-projects-memory-demo': {
+      description:
+        'Switch Projects with scoped instructions and files, confirm or forget persistent memories with provenance citations, toggle Incognito zero-persistence mode, and fork thread branches synced with artifact checkpoints.',
+      title: 'Agent projects & memory',
     },
     'board-demo': {
       description:
@@ -511,6 +517,7 @@ const CATEGORY_LEAD_SLUGS: Partial<Record<BlockTab, readonly string[]>> = {
   publishing: ['page-chrome-demo', 'doc-audio-demo'],
   workspace: [
     'agent-starter-demo',
+    'agent-projects-memory-demo',
     'inline-tabs-ai-block-demo',
     'ai-autofill-views-demo',
     'mobile-webview-bridge-demo',

@@ -1,5 +1,5 @@
 {
-  "generation": "b457ffb54cfa36ceb50dd47e6a36ee6988b68ed7d03098695f768a77b00fe906",
+  "generation": "ef14fa9b0755dd2d07611a34df2f2f2ef1aacbe9334d39397b03782f32eb0079",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -8124,6 +8124,75 @@
           ]
         },
         {
+          "description": "Project workspace shell with scoped instructions and pinned files, inspectable MemoryPanel and MemoryPanelSheet with provenance citations, Edit/Pin/Forget, pending-review confirmation, memory import, Incognito zero-persistence toggle, and ThreadBranchTree synced with artifact checkpoints.",
+          "files": [
+            {
+              "path": "components/editor/agent-memory.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-memory.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/agent-memory",
+                "title": "Agent Memory"
+              }
+            ],
+            "examples": [
+              "agent-projects-memory-demo"
+            ]
+          },
+          "name": "agent-memory",
+          "title": "Agent Projects & Memory",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/agent-memory-engine",
+            "@plate/agent-memory-static",
+            "button",
+            "input",
+            "popover",
+            "sheet",
+            "tabs",
+            "textarea"
+          ]
+        },
+        {
+          "description": "Zero-JS React Server Component summary rendering Project instructions, pinned files, active memories with provenance citations, and thread branch lineage.",
+          "files": [
+            {
+              "path": "components/editor/agent-memory-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-memory-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/agent-memory",
+                "title": "Agent Memory"
+              }
+            ],
+            "examples": [
+              "agent-projects-memory-demo"
+            ]
+          },
+          "name": "agent-memory-static",
+          "title": "Agent Memory Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/agent-memory-engine"
+          ]
+        },
+        {
           "description": "A persistent AI block: a prompt and context scope whose body refreshes as a tracked suggestion you accept or reject, with CloudSafe pages locked.",
           "files": [
             {
@@ -9324,6 +9393,18 @@
             }
           ],
           "name": "doc-audio-engine",
+          "type": "registry:lib"
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-import agent projects, persistent memory, and thread branching engine: pure memory normalization, taint-tracked anti-poisoning screening, CloudSafe/PII/secret/directive scrubbing, deterministic FTS5 query tokenization, ChatGPT/Claude/Markdown memory importer, Incognito zero-persistence helpers, thread branch DAG lineage, and embedded SHA-256/HMAC-SHA-256.",
+          "files": [
+            {
+              "path": "lib/agent-memory-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "agent-memory-engine",
           "type": "registry:lib"
         },
         {
@@ -11063,6 +11144,38 @@
             "@plate/editor",
             "@plate/list",
             "button"
+          ]
+        },
+        {
+          "description": "Switch Projects with scoped instructions and files, confirm or forget persistent memories with provenance citations, toggle Incognito for zero-persistence turns, and fork thread branches synced with artifact checkpoints.",
+          "files": [
+            {
+              "path": "examples/agent-projects-memory-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/agent-memory",
+                "title": "Agent Memory"
+              }
+            ]
+          },
+          "name": "agent-projects-memory-demo",
+          "title": "Agent projects & memory",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/agent-memory",
+            "@plate/agent-memory-engine",
+            "@plate/basic-nodes",
+            "@plate/editor"
           ]
         },
         {
@@ -22956,6 +23069,75 @@
           ]
         },
         {
+          "description": "Project workspace shell with scoped instructions and pinned files, inspectable MemoryPanel and MemoryPanelSheet with provenance citations, Edit/Pin/Forget, pending-review confirmation, memory import, Incognito zero-persistence toggle, and ThreadBranchTree synced with artifact checkpoints.",
+          "files": [
+            {
+              "path": "components/editor/agent-memory.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-memory.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/agent-memory",
+                "title": "Agent Memory"
+              }
+            ],
+            "examples": [
+              "agent-projects-memory-demo"
+            ]
+          },
+          "name": "agent-memory",
+          "title": "Agent Projects & Memory",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/agent-memory-engine",
+            "@plate/agent-memory-static",
+            "button",
+            "input",
+            "popover",
+            "sheet",
+            "tabs",
+            "textarea"
+          ]
+        },
+        {
+          "description": "Zero-JS React Server Component summary rendering Project instructions, pinned files, active memories with provenance citations, and thread branch lineage.",
+          "files": [
+            {
+              "path": "components/editor/agent-memory-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-memory-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/agent-memory",
+                "title": "Agent Memory"
+              }
+            ],
+            "examples": [
+              "agent-projects-memory-demo"
+            ]
+          },
+          "name": "agent-memory-static",
+          "title": "Agent Memory Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/agent-memory-engine"
+          ]
+        },
+        {
           "description": "A persistent AI block: a prompt and context scope whose body refreshes as a tracked suggestion you accept or reject, with CloudSafe pages locked.",
           "files": [
             {
@@ -24156,6 +24338,18 @@
             }
           ],
           "name": "doc-audio-engine",
+          "type": "registry:lib"
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-import agent projects, persistent memory, and thread branching engine: pure memory normalization, taint-tracked anti-poisoning screening, CloudSafe/PII/secret/directive scrubbing, deterministic FTS5 query tokenization, ChatGPT/Claude/Markdown memory importer, Incognito zero-persistence helpers, thread branch DAG lineage, and embedded SHA-256/HMAC-SHA-256.",
+          "files": [
+            {
+              "path": "lib/agent-memory-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "agent-memory-engine",
           "type": "registry:lib"
         },
         {
@@ -25895,6 +26089,38 @@
             "@plate/editor",
             "@plate/list",
             "button"
+          ]
+        },
+        {
+          "description": "Switch Projects with scoped instructions and files, confirm or forget persistent memories with provenance citations, toggle Incognito for zero-persistence turns, and fork thread branches synced with artifact checkpoints.",
+          "files": [
+            {
+              "path": "examples/agent-projects-memory-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/agent-memory",
+                "title": "Agent Memory"
+              }
+            ]
+          },
+          "name": "agent-projects-memory-demo",
+          "title": "Agent projects & memory",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/agent-memory",
+            "@plate/agent-memory-engine",
+            "@plate/basic-nodes",
+            "@plate/editor"
           ]
         },
         {
@@ -37786,6 +38012,75 @@
           ]
         },
         {
+          "description": "Project workspace shell with scoped instructions and pinned files, inspectable MemoryPanel and MemoryPanelSheet with provenance citations, Edit/Pin/Forget, pending-review confirmation, memory import, Incognito zero-persistence toggle, and ThreadBranchTree synced with artifact checkpoints.",
+          "files": [
+            {
+              "path": "components/editor/agent-memory.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-memory.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/agent-memory",
+                "title": "Agent Memory"
+              }
+            ],
+            "examples": [
+              "agent-projects-memory-demo"
+            ]
+          },
+          "name": "agent-memory",
+          "title": "Agent Projects & Memory",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/agent-memory-engine",
+            "@plate/agent-memory-static",
+            "button",
+            "input",
+            "popover",
+            "sheet",
+            "tabs",
+            "textarea"
+          ]
+        },
+        {
+          "description": "Zero-JS React Server Component summary rendering Project instructions, pinned files, active memories with provenance citations, and thread branch lineage.",
+          "files": [
+            {
+              "path": "components/editor/agent-memory-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-memory-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/agent-memory",
+                "title": "Agent Memory"
+              }
+            ],
+            "examples": [
+              "agent-projects-memory-demo"
+            ]
+          },
+          "name": "agent-memory-static",
+          "title": "Agent Memory Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/agent-memory-engine"
+          ]
+        },
+        {
           "description": "A persistent AI block: a prompt and context scope whose body refreshes as a tracked suggestion you accept or reject, with CloudSafe pages locked.",
           "files": [
             {
@@ -38986,6 +39281,18 @@
             }
           ],
           "name": "doc-audio-engine",
+          "type": "registry:lib"
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-import agent projects, persistent memory, and thread branching engine: pure memory normalization, taint-tracked anti-poisoning screening, CloudSafe/PII/secret/directive scrubbing, deterministic FTS5 query tokenization, ChatGPT/Claude/Markdown memory importer, Incognito zero-persistence helpers, thread branch DAG lineage, and embedded SHA-256/HMAC-SHA-256.",
+          "files": [
+            {
+              "path": "lib/agent-memory-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "agent-memory-engine",
           "type": "registry:lib"
         },
         {
@@ -40725,6 +41032,38 @@
             "@plate/editor",
             "@plate/list",
             "button"
+          ]
+        },
+        {
+          "description": "Switch Projects with scoped instructions and files, confirm or forget persistent memories with provenance citations, toggle Incognito for zero-persistence turns, and fork thread branches synced with artifact checkpoints.",
+          "files": [
+            {
+              "path": "examples/agent-projects-memory-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/agent-memory",
+                "title": "Agent Memory"
+              }
+            ]
+          },
+          "name": "agent-projects-memory-demo",
+          "title": "Agent projects & memory",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/agent-memory",
+            "@plate/agent-memory-engine",
+            "@plate/basic-nodes",
+            "@plate/editor"
           ]
         },
         {

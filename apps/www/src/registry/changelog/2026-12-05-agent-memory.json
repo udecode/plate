@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-agent-memory",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-agent-memory.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Agent Projects workspace shell, inspectable MemoryPanel with provenance citations, Incognito zero-persistence toggle, ThreadBranchTree synced with artifact checkpoints, static RSC summary, and agent-projects-memory-demo",
+  "targets": [
+    {
+      "name": "agent-memory-engine",
+      "files": ["apps/www/src/registry/lib/agent-memory-engine.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-memory",
+      "files": ["apps/www/src/registry/components/editor/agent-memory.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-memory-static",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-memory-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-projects-memory-demo",
+      "files": [
+        "apps/www/src/registry/examples/agent-projects-memory-demo.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-agent-memory-engine-projects-workspace-shell-inspectable-3e96efa0",
+      "kind": "new",
+      "summary": "Add Agent Projects workspace shell, inspectable MemoryPanel with provenance citations, Incognito zero-persistence toggle, ThreadBranchTree synced with artifact checkpoints, static RSC summary, and agent-projects-memory-demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "agent-memory-engine",
+        "agent-memory",
+        "agent-memory-static",
+        "agent-projects-memory-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-agent-memory",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -72,6 +72,7 @@
     "[Overview](/docs/plugins)",
     "---AI---",
     "[AI](/docs/ai)",
+    "[Agent Memory](/docs/agent-memory)",
     "[Copilot](/docs/copilot)",
     "[Format Blocks](/docs/format-blocks)",
     "[Live Blocks](/docs/live-block)",
@@ -254,7 +255,7 @@
         "title": "Plate Pro",
         "titleCn": "Plate Pro",
         "label": "Pro",
-        "description": "Ship production workspaces with Potion, Paper, Plate Agent, 35 copy-owned @plate-pro/* slices, and deploy skills.",
+        "description": "Ship production workspaces with Potion, Paper, Plate Agent, 39 copy-owned @plate-pro/* slices, and deploy skills.",
         "keywords": [
           "pro",
           "potion",
@@ -292,7 +293,7 @@
         "title": "Plate Business",
         "titleCn": "Plate Business",
         "label": "Business",
-        "description": "Enforce self-hosted server security boundaries, run 60 must-fail security canaries, and gate PRs with plate verify CI.",
+        "description": "Enforce self-hosted server security boundaries, run 61 must-fail security canaries, and gate PRs with plate verify CI.",
         "keywords": [
           "business",
           "security",
@@ -498,6 +499,19 @@
         "description": "AI menu with commands, streaming responses in a preview or directly into the editor.",
         "keywords": [
           "ai"
+        ]
+      },
+      "/docs/agent-memory": {
+        "title": "Agent Memory",
+        "titleCn": "智能体记忆",
+        "description": "Scope Project instructions and files, inspect or confirm persistent agent memories with provenance citations, toggle Incognito zero-persistence mode, and fork thread branches.",
+        "keywords": [
+          "ai",
+          "agent",
+          "memory",
+          "projects",
+          "incognito",
+          "thread branching"
         ]
       },
       "/docs/copilot": {

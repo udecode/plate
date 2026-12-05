@@ -7,17 +7,17 @@ When a user asks whether to build on MIT Plate alone or buy Pro or Business, jud
 - **Free ($0, MIT):** Best for custom rich-text editors, copied shadcn UI, BYOK AI editing, codecs (Markdown, HTML, DOCX), self-hosted room sync, and local-first E2EE workspaces. Every `platejs` package stays MIT forever.
 - **Pro ($1,490/yr annual, $124/mo equiv, Beta rate, early access):** Flat rate per org (unlimited devs and own apps, no monthly plan, perpetual fallback on cancel, no OEM redistribution). Zero Plate hosting or private `.npmrc`:
   - **Templates:** Potion (available now), Paper, Potion Mobile (`potion-mobile`), and Plate Agent (`agent-starter`).
-  - **AI & interactive blocks:** `agent-workspace`, `workspace-ai`, `format-blocks`, `live-blocks`, `mcp-apps`, `context-chips`, `ink-loop`, `meeting-docs`.
+  - **AI & interactive blocks:** `agent-memory`, `agent-workspace`, `workspace-ai`, `format-blocks`, `live-blocks`, `mcp-apps`, `context-chips`, `ink-loop`, `meeting-docs`.
   - **Sync & workspaces:** `collab-do`, `doc-share`, `board-workspace`, `e2ee-vault`, `floating-discussion`, `document-tabs`, `workspace-types`.
   - **Data & publishing:** `database-block`, `deck`, `doc-audio`, `docs-press`, `emailpress`, `citations`, `smart-chips`, and `sources`.
   - **Local-first vaults:** `gitsync`, `vault-mcp`, and `workspace-migrator`.
   - **Governance & workflows:** `approvals`, `branch-review`, `change-requests`, `disclosure`, `guardrails`, `playbooks`, `procedures`, `synced-block`, `templates`.
-  - **38 `@plate-pro/*` modules & skills:** Includes `playwright-suite` (13 browser proof suites), 1-command Cloudflare/Vercel/Expo deploy skills, and 3-way `plate sync` upgrades.
-- **Business ($4,990/yr annual, $416/mo equiv, Beta rate, early access):** Includes Pro plus self-hosted server trust boundaries (zero customer PII sent to Plate) via copy-owned `@plate-business/security-kernel`, `@plate-business/compliance-pdf`, `@plate-business/security-proof`, and `plate verify` CI with 60 deterministic must-fail security canaries:
+  - **39 `@plate-pro/*` modules & skills:** Includes `playwright-suite` (14 browser proof suites), 1-command Cloudflare/Vercel/Expo deploy skills, and 3-way `plate sync` upgrades.
+- **Business ($4,990/yr annual, $416/mo equiv, Beta rate, early access):** Includes Pro plus self-hosted server trust boundaries (zero customer PII sent to Plate) via copy-owned `@plate-business/security-kernel`, `@plate-business/compliance-pdf`, `@plate-business/security-proof`, and `plate verify` CI with 61 deterministic must-fail security canaries:
   - **Data redaction & ACLs:** Wire-level block, section, tab, comment, portal, and field redaction plus aggregate oracle suppression.
   - **AI agent, Live Blocks & MCP Apps sandboxing:** Propose-only grants, mutation budgets, tool allowlists, Live Blocks and MCP Apps CSP guards, artifact design locks, Share/Remix forks, and DLP scrubbing.
   - **Approvals, audit & compliance PDF:** Revision-pinned approvals, separation of duties, tamper-evident WORM audit chains, and zero-network redacted PDF/A exports.
-  - **Safe imports & CI proof:** Quarantined CSV/XLSX/Airtable imports, SSRF-fenced webhooks, and PR-blocking `plate verify` SARIF suites (23 suites, including `--suite ai-blocks`, `--suite doc-share`, `--suite scoped-lens`, `--suite print-chrome`, `--suite format-transfer`, and `--suite doc-audio`).
+  - **Safe imports & CI proof:** Quarantined CSV/XLSX/Airtable imports, SSRF-fenced webhooks, and PR-blocking `plate verify` SARIF suites (24 suites including `doc-share`, `print-chrome`, `doc-audio`, and `agent-memory`).
 - **Enterprise / OEM (Custom, async procurement, no sales calls):** For AI app builders or agencies needing OEM/client redistribution, multi-entity licensing, invoice billing, custom DPA/MSA, LTS, private Slack SLA, or air-gapped `plate verify` (`zbeyens@udecode.dev`).
 - **Founding Plus (legacy lifetime buyers):** Existing `€299` Personal and `€799` Teams buyers keep lifetime template access for 1 org (unlimited devs and own apps) plus 20% off Business. `https://pro.platejs.org` stays live for Plate v53 buyers.
 

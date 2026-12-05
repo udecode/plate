@@ -193,4 +193,17 @@ export const registryLib: Registry['items'] = [
     name: 'doc-audio-engine',
     type: 'registry:lib',
   },
+  {
+    dependencies: [],
+    description:
+      'Zero-import agent projects, persistent memory, and thread branching engine: pure memory normalization, taint-tracked anti-poisoning screening, CloudSafe/PII/secret/directive scrubbing, deterministic FTS5 query tokenization, ChatGPT/Claude/Markdown memory importer, Incognito zero-persistence helpers, thread branch DAG lineage, and embedded SHA-256/HMAC-SHA-256.',
+    files: [
+      {
+        path: 'lib/agent-memory-engine.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'agent-memory-engine',
+    type: 'registry:lib',
+  },
 ];

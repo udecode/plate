@@ -793,6 +793,23 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'Switch Projects with scoped instructions and files, confirm or forget persistent memories with provenance citations, toggle Incognito for zero-persistence turns, and fork thread branches synced with artifact checkpoints.',
+    files: [
+      {
+        path: 'examples/agent-projects-memory-demo.tsx',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      containerClassName: 'h-dvh',
+      docs: [{ route: '/docs/agent-memory', title: 'Agent Memory' }],
+    },
+    name: 'agent-projects-memory-demo',
+    title: 'Agent projects & memory',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Search a 12-document release workspace through SQLite in the browser: type in the editor and BM25 hits update live, filter by team or priority, page with keyset cursors, and flip a deliverable status to move the budget rollup.',
     files: [
       {

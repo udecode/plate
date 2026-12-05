@@ -203,6 +203,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title:
           'AI Block prompt-injection drift guard, CloudSafe egress block, audience exfiltration firewall, direct-write bypass block & append-only receipts',
       },
+      {
+        id: 'agent-memory-firewall-taint-isolation-incognito-gdpr',
+        title:
+          'Agent Memory taint-tracked anti-poisoning, Project/Tenant isolation, Incognito zero-persistence proof, CloudSafe/PII scrub & GDPR forget pam1. receipts',
+      },
     ],
     id: 'agents',
   },
@@ -343,9 +348,31 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
 export const PRO_SLICES: readonly ProSliceItem[] = [
   {
     category: 'workspace',
+    demoHref: '/blocks/agent-projects-memory-demo',
+    description:
+      'Zero-platejs Cloudflare Worker + D1/Postgres persistence for Project instructions & files, standalone active-only FTS5 persistent memory with provenance citations, Incognito zero-persistence sessions, external memory import, and thread branch checkpoints.',
+    docHref: '/docs/pro/slices/agent-memory',
+    files: [
+      '@lib/agent-memory/agent-memory-engine.ts',
+      '@lib/agent-memory/agent-memory-store.ts',
+      '@lib/agent-memory/agent-memory-worker.ts',
+      '@lib/agent-memory/README.md',
+    ],
+    infra: 'Cloudflare Workers + D1 or Postgres (zero platejs runtime)',
+    name: 'agent-memory',
+    registryDependencies: [
+      '@plate/agent-memory-engine',
+      '@plate/agent-memory',
+      '@plate/agent-memory-static',
+    ],
+    relatedPluginHref: '/docs/agent-memory',
+    title: 'Agent Projects, Memory & Thread Branching Worker',
+  },
+  {
+    category: 'workspace',
     demoHref: '/blocks/agent-starter-demo',
     description:
-      'Turnkey Next.js 16 + AI SDK v7 + @shadcn/react Agent Workspace starter: atomic D1/Postgres persistence, Upstash EVAL rate limits, fail-closed auth, collab-do sync tokens, multi-question HITL, and starter/upgrade generator.',
+      'Production Next.js 16 + AI SDK v7 + @shadcn/react agent workspace starter: atomic D1/Postgres persistence, Upstash rate limiting, fail-closed auth, collab-do sync tokens, multi-question HITL, and upgrade generator.',
     docHref: '/docs/pro/slices/agent-starter',
     files: [
       '@lib/agent-starter/agent-starter-engine.ts',
@@ -895,12 +922,13 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   {
     category: 'workspace',
     description:
-      '13 runnable Playwright browser proof suites covering typing, IME composition, slash menus, tables, two-tab sync, Ink, document sharing, Page Chrome pagination/sections/press routes, Format Blocks, document audio, and mobile viewports.',
+      '14 runnable Playwright browser proof suites covering typing, IME composition, slash menus, tables, two-tab sync, Ink, document sharing, Page Chrome pagination/sections/press routes, Format Blocks, document audio, agent project memory & branching, and mobile viewports.',
     docHref: '/docs/pro/slices/playwright-suite',
     files: [
       '~/tests/e2e/plate-proof-suite.ts',
       '~/tests/e2e/page-chrome-proof-suite.ts',
       '~/tests/e2e/doc-audio-proof-suite.ts',
+      '~/tests/e2e/agent-memory-proof-suite.ts',
       '~/tests/e2e/plate-proof-suite.md',
     ],
     infra: 'Playwright test runner (local or CI)',
@@ -1108,7 +1136,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
 export const PRO_SKILLS: readonly SkillCatalogItem[] = [
   {
     description:
-      '1-command Cloudflare Workers, Durable Objects, D1, R2, and Browser Run deploy (v1.41.0) with live doc-audio, format-blocks, print-chrome, and workspace smoke verification.',
+      '1-command Cloudflare Workers, Durable Objects, D1, R2, and Browser Run deploy (v1.42.0) with live agent-memory, doc-audio, format-blocks, print-chrome, and workspace smoke verification.',
     name: 'plate-deploy-cloudflare',
     tier: 'pro',
     title: 'Deploy Plate on Cloudflare Workers',
@@ -1166,7 +1194,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share,scoped-lens,print-chrome,format-transfer,doc-audio.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share,scoped-lens,print-chrome,format-transfer,doc-audio,agent-memory.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',

@@ -2,6 +2,29 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-05-agent-memory",
+      "href": "/registry/changelog/2026-12-05-agent-memory.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add Agent Projects workspace shell, inspectable MemoryPanel with provenance citations, Incognito zero-persistence toggle, ThreadBranchTree synced with artifact checkpoints, static RSC summary, and agent-projects-memory-demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "agent-memory-engine",
+        "agent-memory",
+        "agent-memory-static",
+        "agent-projects-memory-demo"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-format-blocks",
       "href": "/registry/changelog/2026-12-05-format-blocks.json",
       "status": "draft",

@@ -1,0 +1,144 @@
+---
+title: Agent Memory
+description: Add Project workspaces with scoped instructions and files, inspectable persistent memories with provenance citations, Incognito mode, and thread branching synced with artifact checkpoints.
+docs:
+  - route: /docs/ai
+    title: AI
+  - route: /docs/prompt-editor
+    title: Prompt Editor
+  - route: /docs/pro/slices/agent-memory
+    title: Pro Agent Memory Worker
+---
+
+<ComponentPreview
+  name="agent-projects-memory-demo"
+  height="680px"
+  caption="Switch Projects with scoped instructions and files, confirm or forget memories with provenance citations, toggle Incognito mode, and fork thread branches synced with artifact checkpoints."
+/>
+
+Agent Memory adds four copied primitives with zero core package dependencies:
+
+- `<ProjectWorkspaceShell>` organizes agent threads into Projects with custom instructions, pinned files, and an Incognito toggle.
+- `<MemoryPanel>` and `<MemoryPanelSheet>` inspect active and pending memories, jump to provenance source threads, pin or forget entries, confirm untrusted tool-extracted memories, and import notes from ChatGPT, Claude, or Markdown.
+- `<ThreadBranchTree>` forks conversations at any message while keeping each branch synchronized with an artifact checkpoint.
+- `<AgentMemorySummaryStatic>` renders Project instructions, files, active memories, and branch lineage in React Server Components with zero client JavaScript.
+
+All four components share `agent-memory-engine.ts`, a zero-import TypeScript module.
+
+## Kit usage
+
+<Steps>
+
+### Installation
+
+Install the engine and UI components into your repository:
+
+```bash
+npx shadcn@latest add @plate/agent-memory-engine @plate/agent-memory @plate/agent-memory-static
+```
+
+<ComponentSource name="agent-memory" />
+
+### Render `<ProjectWorkspaceShell>` and `<MemoryPanelSheet>`
+
+Connect your local state (or the `@plate-pro/agent-memory` Worker client) to `ProjectWorkspaceShell`, `MemoryPanelSheet`, and `ThreadBranchTree`:
+
+```tsx title="components/editor/project-agent-workspace.tsx" showLineNumbers
+'use client';
+
+import * as React from 'react';
+
+import {
+  applyMemoryAction,
+  MemoryPanelSheet,
+  ProjectWorkspaceShell,
+  ThreadBranchTree,
+} from '@/components/editor/agent-memory';
+import type {
+  AgentMemoryEntry,
+  AgentProject,
+  ThreadBranchNode,
+} from '@/lib/agent-memory-engine';
+
+export function ProjectAgentWorkspace(props: {
+  branches: ThreadBranchNode[];
+  memories: AgentMemoryEntry[];
+  ownerId: string;
+  projects: AgentProject[];
+  tenantId: string;
+}) {
+  const [projectId, setProjectId] = React.useState(props.projects[0]?.id ?? '');
+  const [incognito, setIncognito] = React.useState(false);
+  const [memories, setMemories] = React.useState(props.memories);
+
+  return (
+    <ProjectWorkspaceShell
+      activeProjectId={projectId}
+      headerActions={
+        <MemoryPanelSheet
+          allowGlobalMemory
+          incognito={incognito}
+          memories={memories}
+          onAction={(action) =>
+            setMemories((current) =>
+              applyMemoryAction(current, action, {
+                nowMs: Date.now(),
+                ownerId: props.ownerId,
+                tenantId: props.tenantId,
+              })
+            )
+          }
+          ownerId={props.ownerId}
+          projectId={projectId}
+          tenantId={props.tenantId}
+        />
+      }
+      incognito={incognito}
+      onIncognitoChange={setIncognito}
+      onSelectProject={setProjectId}
+      projects={props.projects}
+    >
+      <ThreadBranchTree
+        activeBranchId={props.branches[0]?.id ?? 'main'}
+        branches={props.branches}
+        incognito={incognito}
+      />
+    </ProjectWorkspaceShell>
+  );
+}
+```
+
+### Render a static server summary
+
+Use `<AgentMemorySummaryStatic>` in Server Components to render Project instructions, files, active memories, and branch lineage without client JavaScript:
+
+```tsx title="app/workspace/memory-summary.tsx"
+import { AgentMemorySummaryStatic } from '@/components/editor/agent-memory-static';
+
+export function ProjectMemorySummary(props: {
+  branches: readonly ThreadBranchNode[];
+  memories: readonly AgentMemoryEntry[];
+  project: AgentProject;
+}) {
+  return (
+    <AgentMemorySummaryStatic
+      branches={props.branches}
+      memories={props.memories}
+      project={props.project}
+    />
+  );
+}
+```
+
+</Steps>
+
+## Incognito mode and provenance
+
+- **Project-less Incognito turns:** When `incognito` is enabled, `MemoryPanel` and `ThreadBranchTree` block memory writes and branch creation so temporary chats leave zero persistent records.
+- **Untrusted memory confirmation:** Tool-extracted or externally sourced memories enter with `status: 'pending_confirm'` and stay out of active recall until a human confirms them.
+- **Zero-import screening:** `screenMemoryWrite` strips secrets, directive-injection attempts, and PII before a memory enters active state.
+
+## Pro and Business
+
+- **Plate Pro ([`@plate-pro/agent-memory`](/docs/pro/slices/agent-memory)):** Adds the zero-`platejs` Cloudflare Worker, standalone active-only FTS5 D1 store, Postgres `'simple'` `tsvector` GIN store, `createAgentMemoryClient`, `deploy-agent-memory-worker.mjs` (`plate-deploy-cloudflare` `v1.42.0+`), and `agent-memory-proof-suite.ts` in `@plate-pro/playwright-suite`.
+- **Plate Business ([Security Kernel](/docs/business/security-kernel) & [Plate Verify CI](/docs/business/verify)):** Adds server-derived write channels, single-use human confirmation tokens for untrusted memory writes, strict project and tenant sync room isolation, Incognito zero-persistence proofs, salted two-phase GDPR forget with signed append-only receipts, and `plate verify --suite agent-memory`. See [Pricing](/pricing).

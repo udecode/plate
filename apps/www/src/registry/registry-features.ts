@@ -2360,6 +2360,40 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
+      'Project workspace shell with scoped instructions and pinned files, inspectable MemoryPanel and MemoryPanelSheet with provenance citations, Edit/Pin/Forget, pending-review confirmation, memory import, Incognito zero-persistence toggle, and ThreadBranchTree synced with artifact checkpoints.',
+    files: [
+      {
+        path: 'components/editor/agent-memory.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/agent-memory', title: 'Agent Memory' }],
+      examples: ['agent-projects-memory-demo'],
+    },
+    name: 'agent-memory',
+    title: 'Agent Projects & Memory',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Zero-JS React Server Component summary rendering Project instructions, pinned files, active memories with provenance citations, and thread branch lineage.',
+    files: [
+      {
+        path: 'components/editor/agent-memory-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/agent-memory', title: 'Agent Memory' }],
+      examples: ['agent-projects-memory-demo'],
+    },
+    name: 'agent-memory-static',
+    title: 'Agent Memory Static',
+    type: 'registry:component',
+  },
+  {
+    description:
       'A persistent AI block: a prompt and context scope whose body refreshes as a tracked suggestion you accept or reject, with CloudSafe pages locked.',
     files: [
       {
