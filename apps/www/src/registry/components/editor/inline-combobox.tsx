@@ -349,6 +349,17 @@ const useInlineComboboxContext = () => {
   return context;
 };
 
+/**
+ * Where combobox menus portal: the editable's `body` by default, or a
+ * container that moves with the editor, such as a transformed canvas. `null`
+ * holds the menu until that container mounts.
+ */
+const InlineComboboxPortalRootContext = React.createContext<
+  HTMLElement | null | undefined
+>(undefined);
+
+const InlineComboboxPortalRoot = InlineComboboxPortalRootContext.Provider;
+
 /** The text typed after the trigger, or `''` when no trigger is active. */
 const useInlineComboboxQuery = () =>
   useInlineComboboxContext().match?.query ?? '';
@@ -858,6 +869,7 @@ const InlineComboboxContent = ({
 
   const isAnchored = open && isPositioned && hasAnchorRect;
 
+  const portalRootOverride = React.useContext(InlineComboboxPortalRootContext);
   const [portalRoot, setPortalRoot] = React.useState<HTMLElement | undefined>(
     undefined
   );
@@ -867,7 +879,10 @@ const InlineComboboxContent = ({
   }, [editableRef, open]);
 
   return (
-    <FloatingPortal preserveTabOrder={false} root={portalRoot}>
+    <FloatingPortal
+      preserveTabOrder={false}
+      root={portalRootOverride === undefined ? portalRoot : portalRootOverride}
+    >
       <div
         ref={floatingRef}
         className={cn(
@@ -1073,6 +1088,7 @@ export {
   InlineComboboxGroup,
   InlineComboboxGroupLabel,
   InlineComboboxItem,
+  InlineComboboxPortalRoot,
   type RankedOption,
   rankOptions,
   useInlineComboboxDismiss,

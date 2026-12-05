@@ -51,6 +51,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-inline-combobox-portal-root-and-eager-diagrams",
+      "href": "/registry/changelog/2026-12-05-inline-combobox-portal-root-and-eager-diagrams.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add InlineComboboxPortalRoot and eager diagram rendering",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["inline-combobox", "code-block-diagram"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-notion-ai-parity",
       "href": "/registry/changelog/2026-12-05-notion-ai-parity.json",
       "status": "draft",

@@ -293,10 +293,17 @@ const emptyPicture: DiagramPicture = { error: null, url: null };
 
 const normalizeLanguage = (language: string) => language.trim().toLowerCase();
 
-/** Draw the code blocks whose language one of `renderers` claims. */
+/**
+ * Draw the code blocks whose language one of `renderers` claims. Pictures
+ * draw once a block nears the viewport; `eager` draws them on mount, for
+ * surfaces that move blocks into view without scrolling.
+ */
 export function withDiagrams(
   Element: CodeBlockComponent,
-  { renderers }: { renderers: readonly DiagramRenderer[] }
+  {
+    eager = false,
+    renderers,
+  }: { eager?: boolean; renderers: readonly DiagramRenderer[] }
 ): CodeBlockComponent {
   const rendererByLanguage = new Map<string, DiagramRenderer>();
 
@@ -395,6 +402,7 @@ export function withDiagrams(
                   {renderer && (
                     <DiagramPreview
                       containerRef={containerRef}
+                      eager={eager}
                       element={props.element}
                       onEditSource={
                         hideSource && !readOnly
@@ -418,6 +426,7 @@ export function withDiagrams(
 
 function DiagramPreview({
   containerRef,
+  eager,
   element,
   onEditSource,
   onExportUrl,
@@ -425,6 +434,7 @@ function DiagramPreview({
   view,
 }: {
   containerRef: React.RefObject<HTMLDivElement | null>;
+  eager: boolean;
   element: CodeBlockElementProps['element'];
   onEditSource?: () => void;
   onExportUrl: React.Dispatch<
@@ -442,7 +452,7 @@ function DiagramPreview({
   const picture = useDiagramPicture(
     renderer,
     source,
-    showPreview && nearViewport
+    showPreview && (eager || nearViewport)
   );
 
   const walkthrough = React.useMemo(
