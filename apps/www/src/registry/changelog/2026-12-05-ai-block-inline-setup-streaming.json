@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-ai-block-inline-setup-streaming",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-ai-block-inline-setup-streaming.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Set up AI blocks inline, target a heading section, preview the stream, and review the refresh in place",
+  "targets": [
+    {
+      "name": "ai-block",
+      "files": ["apps/www/src/registry/components/editor/ai-block.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-ai-block-inline-setup",
+      "kind": "behavior",
+      "summary": "Replace the prompt popover with an inline setup form (prompt starters, `Cmd+Enter` to generate), a neutral card with a scope badge, a Stop button, a live streaming preview, and Accept and Reject on the pending refresh.",
+      "details": [],
+      "migrationNotes": [
+        "`AiBlockElement` no longer renders a popover, so `@/components/ui/popover` is no longer imported by `ai-block`."
+      ],
+      "targets": ["ai-block"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-ai-block-inline-setup-streaming",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-ai-block-heading-target-streaming-api",
+      "kind": "behavior",
+      "summary": "Let a block read any heading section through `contextTargetId` and `listAiBlockHeadingSections`, pass `prompt`, `sections`, `contextScope` and `onChunk` to `onRefresh`, and parse a Markdown result into blocks when `MarkdownPlugin` is installed.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ai-block"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-ai-block-inline-setup-streaming",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-slash-ai-block-focus",
+      "kind": "behavior",
+      "summary": "Focus the new AI block's prompt after inserting it, and match it on `ai`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["slash"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-ai-block-inline-setup-streaming",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

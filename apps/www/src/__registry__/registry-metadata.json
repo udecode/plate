@@ -1,5 +1,5 @@
 {
-  "generation": "6f945b0c118f5c5d63e9671e74dc258db33bd9bac8f3ecc289be96870827881c",
+  "generation": "36cd9dc0bebc70dbb5cb78ca7f2c052706dc0eff0ff1a153597971ef22822df5",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -8434,14 +8434,16 @@
             "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
-            "platejs"
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
           ],
           "registryDependencies": [
             "@plate/ai-block-engine",
             "@plate/ai-block-static",
             "@plate/editor-dropdown-menu",
             "button",
-            "popover",
             "textarea"
           ]
         },
@@ -23787,14 +23789,16 @@
             "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
-            "platejs"
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
           ],
           "registryDependencies": [
             "@plate/ai-block-engine",
             "@plate/ai-block-static",
             "@plate/editor-dropdown-menu",
             "button",
-            "popover",
             "textarea"
           ]
         },
@@ -39138,14 +39142,16 @@
             "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
-            "platejs"
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
           ],
           "registryDependencies": [
             "@plate/ai-block-engine",
             "@plate/ai-block-static",
             "@plate/editor-dropdown-menu",
             "button",
-            "popover",
             "textarea"
           ]
         },

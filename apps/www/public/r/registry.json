@@ -8277,14 +8277,16 @@
       "dependencies": [
         "cn",
         "diff-match-patch-ts@^0.6.0",
-        "platejs"
+        "platejs",
+        "remark-parse@^11.0.0",
+        "remark-stringify@^11.0.0",
+        "unified@^11.0.5"
       ],
       "registryDependencies": [
         "https://platejs.org/r/ai-block-engine.json",
         "https://platejs.org/r/ai-block-static.json",
         "https://platejs.org/r/editor-dropdown-menu.json",
         "button",
-        "popover",
         "textarea"
       ],
       "files": [

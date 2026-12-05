@@ -647,11 +647,13 @@ const groups: Group[] = [
           }),
       },
       {
+        // The new block's prompt field takes focus.
+        focusEditor: false,
         icon: <SparklesIcon />,
         isAvailable: (editor) =>
           editor.plugin(BaseAiBlockPlugin).installed &&
           !editor.read.nodes.above({ type: BaseAiBlockPlugin }),
-        keywords: ['ai block', 'prompt', 'refresh', 'summary'],
+        keywords: ['ai', 'ai block', 'prompt', 'refresh', 'summary'],
         label: 'AI block',
         onSelect: (_editor, tx) =>
           tx.plugin(BaseAiBlockPlugin).insert({}, { select: true }),

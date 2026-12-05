@@ -7,6 +7,7 @@ import {
   PencilIcon,
   RefreshCwIcon,
   SparklesIcon,
+  SquareIcon,
 } from 'lucide-react';
 import {
   createEditorView,
@@ -19,6 +20,7 @@ import {
   PLUGINS,
 } from 'platejs';
 import { type AuthoredChange, AuthoredPlugin } from 'platejs/authored';
+import { MarkdownPlugin } from 'platejs/markdown';
 import {
   type EditorElementProps,
   EditorElement,
@@ -29,17 +31,14 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
 import { Textarea } from '@/components/ui/textarea';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import {
@@ -53,20 +52,32 @@ import {
   inspectAiBlockCloudSafe,
 } from '@/registry/lib/ai-block-engine';
 
-import { AI_BLOCK_TYPE, BaseAiBlockPlugin } from './ai-block-plugin';
+import {
+  AI_BLOCK_TYPE,
+  BaseAiBlockPlugin,
+  flattenNestedAiBlocks,
+} from './ai-block-plugin';
 
 export const AiBlockPlugin = toReactPlugin(BaseAiBlockPlugin);
 
 export type AiBlockRefreshRequest = Readonly<{
   blockId: string;
+  contextScope: AiBlockContextScope;
+  /** The heading section the block reads, when it targets one by id. */
+  contextTargetId?: string;
   includedSectionIds: readonly string[];
+  prompt: string;
+  /** The sections `includedSectionIds` names, for a server that compiles its own context. */
+  sections: readonly AiBlockContextSection[];
   signal?: AbortSignal;
   spotlitContext: string;
   spotlitPrompt: string;
   systemPreamble: string;
+  /** Reports the Markdown generated so far, for a live preview. */
+  onChunk?: (accumulatedMarkdown: string) => void;
 }>;
 
-/** Returns the new body: Markdown-ish text (blank lines split paragraphs) or one string per paragraph. */
+/** Returns the new body: Markdown, or one string per paragraph. */
 export type AiBlockRefreshHandler = (
   request: AiBlockRefreshRequest
 ) => Promise<string | readonly string[]> | string | readonly string[];
@@ -85,6 +96,8 @@ export type AiBlockRefreshOptions = Readonly<{
   signal?: AbortSignal;
   spaceId?: string;
   onRefresh?: AiBlockRefreshHandler;
+  /** Receives the Markdown `onRefresh` has streamed so far. Nothing is written to the document until it resolves. */
+  onStreamChunk?: (markdown: string) => void;
 }>;
 
 export type AiBlockRefreshOutcome =
@@ -116,14 +129,82 @@ const isHeading = (node: Node) =>
   ElementApi.isElement(node) &&
   (node.type === PLUGINS.heading || typeof node.level === 'number');
 
+/** A heading keeps its node id as its section id, so a stored target survives edits above it. */
+const sectionIdOf = (node: Node, index: number) =>
+  isHeading(node) &&
+  ElementApi.isElement(node) &&
+  typeof node.id === 'string' &&
+  node.id
+    ? node.id
+    : `section-${index}`;
+
+type PageSection = {
+  hasBlock: boolean;
+  markdown: string;
+  sectionId: string;
+  title?: string;
+};
+
+/** Splits the page into heading-led sections. AI block bodies are left out. */
+const splitPageSections = (
+  editor: Editor,
+  blockIndex: number | undefined
+): PageSection[] => {
+  const sections: PageSection[] = [];
+
+  (editor.read.value().children as Node[]).forEach((node, index) => {
+    let current = sections.at(-1);
+
+    if (!current || isHeading(node)) {
+      current = {
+        hasBlock: false,
+        markdown: '',
+        sectionId: sectionIdOf(node, index),
+        title: isHeading(node) ? NodeApi.string(node) : undefined,
+      };
+      sections.push(current);
+      if (isHeading(node)) return;
+    }
+
+    if (index === blockIndex) current.hasBlock = true;
+    if (isAiBlock(node)) return;
+    current.markdown = `${current.markdown}\n${textOf(node)}`.trim();
+  });
+
+  return sections;
+};
+
+export type AiBlockHeadingSection = Readonly<{
+  /** Whether the AI block sits in this section. */
+  hasBlock: boolean;
+  markdown: string;
+  sectionId: string;
+  title: string;
+}>;
+
+/** Lists the page's titled heading sections, which an AI block can target by `sectionId`. */
+export const listAiBlockHeadingSections = (
+  editor: Editor,
+  blockId: string
+): AiBlockHeadingSection[] =>
+  splitPageSections(editor, findAiBlock(editor, blockId)?.[1][0]).flatMap(
+    (section) => {
+      const title = section.title?.trim();
+
+      return title ? [{ ...section, title }] : [];
+    }
+  );
+
 /**
- * Splits the page into heading-led sections for the refresh context. The AI
- * block's own body never feeds back into its next refresh.
+ * Collects the sections a refresh may read. `section` scope reads the heading
+ * section `contextTargetId` names, or the block's own section without one. The
+ * AI block's own body never feeds back into its next refresh.
  */
 export const collectAiBlockSections = (
   editor: Editor,
   blockId: string,
-  scope: AiBlockContextScope
+  scope: AiBlockContextScope,
+  contextTargetId?: string
 ): AiBlockContextSection[] => {
   const entry = findAiBlock(editor, blockId);
 
@@ -157,35 +238,14 @@ export const collectAiBlockSections = (
     }
   }
 
-  const topLevel = editor.read.value().children as Node[];
-  const sections: Array<{
-    hasBlock: boolean;
-    markdown: string;
-    sectionId: string;
-    title?: string;
-  }> = [];
+  const targetId = scope === 'section' ? contextTargetId : undefined;
 
-  topLevel.forEach((node, index) => {
-    let current = sections.at(-1);
-
-    if (!current || isHeading(node)) {
-      current = {
-        hasBlock: false,
-        markdown: '',
-        sectionId: `section-${index}`,
-        title: isHeading(node) ? NodeApi.string(node) : undefined,
-      };
-      sections.push(current);
-      if (isHeading(node)) return;
-    }
-
-    if (index === blockPath[0]) current.hasBlock = true;
-    if (isAiBlock(node)) return;
-    current.markdown = `${current.markdown}\n${textOf(node)}`.trim();
-  });
-
-  return sections
-    .filter((section) => scope === 'page' || section.hasBlock)
+  return splitPageSections(editor, blockPath[0])
+    .filter((section) =>
+      targetId
+        ? section.sectionId === targetId
+        : scope === 'page' || section.hasBlock
+    )
     .filter((section) => section.markdown.length > 0)
     .map(({ hasBlock: _hasBlock, ...section }) => ({ ...section, scope }));
 };
@@ -199,6 +259,26 @@ const toParagraphs = (output: string | readonly string[]): Descendant[] => {
     children: [{ text }],
     type: PLUGINS.paragraph,
   }));
+};
+
+/** Parses model Markdown into blocks when the editor has Markdown, else splits it into paragraphs. */
+const toRefreshBody = (
+  editor: Editor,
+  output: string | readonly string[]
+): Descendant[] => {
+  const markdown = editor.plugin(MarkdownPlugin);
+
+  if (typeof output === 'string' && markdown.installed) {
+    // Parse as a slice (not a full document) so inserted nodes carry no `fill.*`
+    // ids that a synced room would refuse; lossy output falls back to paragraphs.
+    const parsed = markdown.api.parseSlice(output);
+
+    if (parsed.ok && parsed.slice.content.length > 0) {
+      return flattenNestedAiBlocks(parsed.slice.content);
+    }
+  }
+
+  return toParagraphs(output);
 };
 
 const firstSentence = (text: string) =>
@@ -298,18 +378,28 @@ export const refreshAiBlock = async (
 
   const block = entry[0];
   const scope = (block.contextScope as AiBlockContextScope) ?? 'page';
-  const sections = collectAiBlockSections(editor, blockId, scope);
+  const contextTargetId =
+    typeof block.contextTargetId === 'string' && block.contextTargetId
+      ? block.contextTargetId
+      : undefined;
+  const prompt = typeof block.prompt === 'string' ? block.prompt : '';
+  const sections = collectAiBlockSections(
+    editor,
+    blockId,
+    scope,
+    contextTargetId
+  );
   const payload = await compileAiBlockRefreshPayload({
     approvedApprovalDigestSha256: options.approvedApprovalDigestSha256,
     blockId,
     canReadSection: () => true,
     contextScope: scope,
-    contextTargetId: block.contextTargetId as string | undefined,
+    contextTargetId,
     docMeta: options.docMeta,
     frontmatter: options.frontmatter,
     nonce: crypto.randomUUID().replaceAll('-', ''),
     pageId: options.pageId ?? 'page',
-    prompt: typeof block.prompt === 'string' ? block.prompt : '',
+    prompt,
     requireApprovedDigest: !!options.approvedApprovalDigestSha256,
     sections,
     spaceId: options.spaceId ?? 'local',
@@ -323,11 +413,16 @@ export const refreshAiBlock = async (
   const output = options.onRefresh
     ? await options.onRefresh({
         blockId,
+        contextScope: scope,
+        contextTargetId,
         includedSectionIds: payload.includedSectionIds,
+        prompt,
+        sections: included,
         signal: options.signal,
         spotlitContext: payload.spotlitContext,
         spotlitPrompt: payload.spotlitPrompt,
         systemPreamble: payload.systemPreamble,
+        onChunk: options.onStreamChunk,
       })
     : synthesizeLocally(included);
 
@@ -337,7 +432,7 @@ export const refreshAiBlock = async (
   const changeId = applyAiBlockRefresh(
     editor,
     blockId,
-    toParagraphs(output),
+    toRefreshBody(editor, output),
     refreshedAt
   );
 
@@ -346,7 +441,10 @@ export const refreshAiBlock = async (
     : { reason: 'proposal-refused', status: 'refused' };
 };
 
-type AiBlockRefreshContextValue = Omit<AiBlockRefreshOptions, 'signal'>;
+type AiBlockRefreshContextValue = Omit<
+  AiBlockRefreshOptions,
+  'onStreamChunk' | 'signal'
+>;
 
 const AiBlockRefreshContext = React.createContext<AiBlockRefreshContextValue>(
   {}
@@ -368,6 +466,20 @@ const SCOPE_LABELS: Record<AiBlockContextScope, string> = {
   tab: 'This tab',
 };
 
+const HEADING_VALUE_PREFIX = 'heading:';
+
+const PROMPT_STARTERS = [
+  {
+    label: 'Summarize',
+    prompt: 'Summarize the key points in concise bullets.',
+  },
+  {
+    label: 'Action items',
+    prompt: 'Extract action items with owners and dates.',
+  },
+  { label: 'Key risks', prompt: 'List the main risks and open questions.' },
+];
+
 const REFUSAL_COPY: Record<string, string> = {
   'cloudsafe-blocked': 'This page is CloudSafe-private, so AI is off.',
   'invalid-prompt': 'Write a prompt first.',
@@ -379,6 +491,20 @@ const REFUSAL_COPY: Record<string, string> = {
 const formatTime = (ms: number) =>
   new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
+const findSectionTitle = (editor: Editor, sectionId: string) => {
+  const heading = (editor.read.value().children as Node[]).find(
+    (node, index) => isHeading(node) && sectionIdOf(node, index) === sectionId
+  );
+
+  return heading ? NodeApi.string(heading).trim() : null;
+};
+
+type AiBlockPromptConfig = {
+  contextScope: AiBlockContextScope;
+  contextTargetId: string | undefined;
+  prompt: string;
+};
+
 export function AiBlockElement(
   props: EditorElementProps<typeof AiBlockPlugin>
 ) {
@@ -388,9 +514,18 @@ export function AiBlockElement(
   const blockId = typeof element.blockId === 'string' ? element.blockId : '';
   const prompt = typeof element.prompt === 'string' ? element.prompt : '';
   const scope = (element.contextScope ?? 'page') as AiBlockContextScope;
+  const targetId =
+    scope === 'section' &&
+    typeof element.contextTargetId === 'string' &&
+    element.contextTargetId
+      ? element.contextTargetId
+      : undefined;
   const readOnly = useEditorSelector(
     (current) => current.read.view.isReadOnly(),
     { dependsOn: 'readOnly' }
+  );
+  const targetTitle = useEditorSelector((current) =>
+    targetId ? findSectionTitle(current, targetId) : null
   );
   const pendingAt = useEditorSelector(
     (current) => {
@@ -413,13 +548,18 @@ export function AiBlockElement(
     { dependsOn: 'authored' }
   );
   const [busy, setBusy] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
+  const [streamingMarkdown, setStreamingMarkdown] = React.useState('');
+  const [failure, setFailure] = React.useState<string | null>(null);
+  const [editing, setEditing] = React.useState(false);
   const [reviewedPrompt, setReviewedPrompt] = React.useState(prompt);
   const [promptEdited, setPromptEdited] = React.useState(false);
+  const abortRef = React.useRef<AbortController | null>(null);
   const cloudSafe = inspectAiBlockCloudSafe({
     docMeta: refreshContext.docMeta,
     frontmatter: refreshContext.frontmatter,
   });
+  const hasPrompt = prompt.trim().length > 0;
+  const showForm = !readOnly && (editing || !hasPrompt);
 
   React.useEffect(() => {
     let live = true;
@@ -436,213 +576,445 @@ export function AiBlockElement(
     };
   }, [prompt, reviewedPrompt]);
 
-  const refresh = async () => {
+  React.useEffect(() => () => abortRef.current?.abort(), []);
+
+  const refresh = async (nextPrompt = prompt) => {
+    const controller = new AbortController();
+
+    abortRef.current = controller;
     setBusy(true);
-    setError(null);
+    setFailure(null);
+    setStreamingMarkdown('');
     try {
-      const outcome = await refreshAiBlock(editor, blockId, refreshContext);
+      const outcome = await refreshAiBlock(editor, blockId, {
+        ...refreshContext,
+        signal: controller.signal,
+        onStreamChunk: setStreamingMarkdown,
+      });
 
       if (outcome.status === 'proposed') {
         setLastRefresh(outcome);
-        setReviewedPrompt(prompt);
-      } else {
-        setError(REFUSAL_COPY[outcome.reason] ?? 'Refresh was refused.');
+        setReviewedPrompt(nextPrompt);
+      } else if (outcome.reason !== 'aborted') {
+        setFailure(REFUSAL_COPY[outcome.reason] ?? 'Refresh was refused.');
       }
-    } catch {
-      setError('Refresh failed. Try again.');
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setFailure(
+          error instanceof Error && error.message
+            ? error.message
+            : 'Refresh failed. Try again.'
+        );
+      }
     } finally {
       setBusy(false);
+      setStreamingMarkdown('');
     }
   };
 
-  const status =
-    pendingAt !== null
-      ? `Refreshed ${formatTime(pendingAt)} · review below`
+  const saveConfig = (next: AiBlockPromptConfig) => {
+    setEditing(false);
+
+    if (
+      next.prompt === prompt &&
+      next.contextScope === scope &&
+      next.contextTargetId === targetId
+    ) {
+      return;
+    }
+
+    editor.update((tx) => {
+      tx.plugin(BaseAiBlockPlugin).setConfig(blockId, next);
+    });
+    setReviewedPrompt(next.prompt);
+    void refresh(next.prompt);
+  };
+
+  const decide = (action: 'accept' | 'reject') => {
+    const changes = getAiBlockRefreshChanges(editor, blockId);
+
+    if (changes.length === 0) return;
+
+    editor.update((tx) => {
+      tx.plugin(AuthoredPlugin).decide([{ action, changes }]);
+    });
+  };
+
+  const scopeLabel = targetId
+    ? targetTitle
+      ? `Section · ${targetTitle}`
+      : 'Section not found'
+    : SCOPE_LABELS[scope];
+  const status = busy
+    ? null
+    : pendingAt !== null
+      ? `Refreshed ${formatTime(pendingAt)} · Proposed update`
       : lastRefresh && lastOutcome === 'accepted'
         ? `Updated ${formatTime(lastRefresh.refreshedAt)}`
         : lastRefresh && lastOutcome === 'rejected'
           ? 'Last refresh rejected'
           : null;
+  const canReview = pendingAt !== null && !readOnly && !busy;
 
   return (
     <EditorElement
       {...props}
-      className="group/ai-block my-2 rounded-lg border border-violet-500/20 bg-violet-500/[0.03] dark:border-violet-400/20"
+      className="group/ai-block my-2 overflow-hidden rounded-lg border border-border bg-card shadow-2xs"
       data-slot="ai-block"
     >
-      <div
-        className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-violet-500/15 px-3 py-1.5 text-sm"
-        contentEditable={false}
-        data-slot="ai-block-header"
-      >
-        <SparklesIcon className="size-4 shrink-0 text-violet-600 dark:text-violet-400" />
-        <span
-          className={cn(
-            'min-w-0 flex-1 truncate',
-            prompt ? 'text-foreground/90' : 'text-muted-foreground italic'
-          )}
-          title={prompt}
-        >
-          {prompt || 'Ask AI to write and keep this block up to date…'}
-        </span>
-        <span className="shrink-0 text-xs text-muted-foreground">
-          {SCOPE_LABELS[scope]}
-        </span>
-        {readOnly ? null : (
-          <AiBlockPromptEditor
+      {/* The editor reverts DOM it does not own, so everything that mounts or
+          unmounts lives inside a contentEditable={false} container that stays. */}
+      <div contentEditable={false} data-slot="ai-block-chrome">
+        {showForm ? (
+          <AiBlockPromptForm
+            blockId={blockId}
+            editing={editing}
             prompt={prompt}
             scope={scope}
-            onSave={(next) => {
-              editor.update((tx) => {
-                tx.plugin(BaseAiBlockPlugin).setConfig(blockId, next);
-              });
-            }}
+            targetId={targetId}
+            onCancel={hasPrompt ? () => setEditing(false) : undefined}
+            onSubmit={saveConfig}
           />
-        )}
-        {readOnly ? null : (
-          <Button
-            className="h-7 gap-1.5 px-2 text-xs"
-            data-ai-block-action="refresh"
-            disabled={busy || !cloudSafe.allowed || !prompt.trim()}
-            size="sm"
-            title={
-              cloudSafe.allowed
-                ? 'Refresh as a tracked suggestion'
-                : 'CloudSafe blocks AI on this page'
-            }
-            type="button"
-            variant="ghost"
-            onClick={() => void refresh()}
-            onMouseDown={(event) => event.preventDefault()}
+        ) : (
+          <div
+            className="flex flex-col gap-1.5 border-b border-border/80 bg-muted/30 px-3 py-2 sm:flex-row sm:items-center sm:gap-2"
+            data-slot="ai-block-header"
           >
-            {cloudSafe.allowed ? (
-              busy ? (
-                <RefreshCwIcon className="animate-spin" />
-              ) : (
-                <RefreshCwIcon />
-              )
-            ) : (
-              <LockIcon />
-            )}
-            Refresh
-          </Button>
+            <div className="flex min-w-0 flex-1 items-start gap-2 sm:items-center">
+              <SparklesIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground sm:mt-0" />
+              <span
+                className={cn(
+                  'line-clamp-2 min-w-0 flex-1 text-sm sm:line-clamp-1',
+                  hasPrompt
+                    ? 'font-medium text-foreground/90'
+                    : 'text-muted-foreground'
+                )}
+                title={prompt}
+              >
+                {hasPrompt ? prompt : 'AI block without a prompt'}
+              </span>
+            </div>
+            <div className="flex items-center gap-1 sm:shrink-0">
+              <span
+                className="max-w-56 truncate rounded-md border border-border/80 bg-background px-1.5 py-0.5 text-xs text-muted-foreground"
+                data-slot="ai-block-scope"
+              >
+                {scopeLabel}
+              </span>
+              {readOnly ? null : (
+                <div className="ms-auto flex items-center gap-0.5">
+                  <Button
+                    aria-label="Edit AI prompt"
+                    className="extend-touch-target size-7 text-muted-foreground"
+                    disabled={busy}
+                    size="icon"
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setEditing(true)}
+                    onMouseDown={(event) => event.preventDefault()}
+                  >
+                    <PencilIcon />
+                  </Button>
+                  {busy ? (
+                    <Button
+                      className="extend-touch-target h-7 gap-1.5 px-2 text-xs"
+                      data-ai-block-action="stop"
+                      size="sm"
+                      type="button"
+                      variant="ghost"
+                      onClick={() => abortRef.current?.abort()}
+                      onMouseDown={(event) => event.preventDefault()}
+                    >
+                      <SquareIcon className="fill-current" />
+                      Stop
+                    </Button>
+                  ) : (
+                    <Button
+                      className="extend-touch-target h-7 gap-1.5 px-2 text-xs"
+                      data-ai-block-action="refresh"
+                      disabled={!cloudSafe.allowed}
+                      size="sm"
+                      title={
+                        cloudSafe.allowed
+                          ? 'Refresh as a tracked suggestion'
+                          : 'CloudSafe blocks AI on this page'
+                      }
+                      type="button"
+                      variant="ghost"
+                      onClick={() => void refresh()}
+                      onMouseDown={(event) => event.preventDefault()}
+                    >
+                      {cloudSafe.allowed ? <RefreshCwIcon /> : <LockIcon />}
+                      Refresh
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
         )}
+        {busy ? (
+          <div
+            className="border-b border-border/70 px-3 py-2"
+            data-slot="ai-block-stream"
+          >
+            <div
+              className="flex items-center gap-1.5 text-xs text-muted-foreground motion-safe:animate-pulse"
+              role="status"
+            >
+              <SparklesIcon className="size-3" />
+              Generating…
+            </div>
+            {streamingMarkdown ? (
+              <div className="mt-1.5 text-sm/6 whitespace-pre-wrap text-foreground/90">
+                {streamingMarkdown}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
-      {!cloudSafe.allowed || promptEdited || status || error ? (
-        <div
-          aria-live="polite"
-          className="flex flex-wrap gap-x-3 px-3 pt-1.5 text-xs text-muted-foreground"
-          contentEditable={false}
-          data-slot="ai-block-status"
-        >
-          {cloudSafe.allowed ? null : (
-            <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
-              <LockIcon className="size-3" />
-              CloudSafe: AI refresh is off for this page
-            </span>
-          )}
-          {promptEdited ? (
-            <span className="text-amber-700 dark:text-amber-400">
-              Prompt edited — review before refreshing
-            </span>
-          ) : null}
-          {status ? <span>{status}</span> : null}
-          {error ? <span className="text-destructive">{error}</span> : null}
-        </div>
-      ) : null}
-      <div className="px-3 py-1.5">{props.children}</div>
+      <div
+        className={cn('px-3 py-2', busy && 'pointer-events-none opacity-40')}
+      >
+        {props.children}
+      </div>
+      <div contentEditable={false}>
+        {!cloudSafe.allowed || promptEdited || status || failure ? (
+          <div
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/70 bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
+            data-slot="ai-block-status"
+          >
+            <div
+              aria-live="polite"
+              className="flex min-w-0 flex-1 flex-wrap gap-x-3 gap-y-1"
+            >
+              {cloudSafe.allowed ? null : (
+                <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
+                  <LockIcon className="size-3" />
+                  CloudSafe: AI refresh is off for this page
+                </span>
+              )}
+              {promptEdited ? (
+                <span className="text-amber-700 dark:text-amber-400">
+                  Prompt edited. Review it before refreshing.
+                </span>
+              ) : null}
+              {status ? <span>{status}</span> : null}
+              {failure ? (
+                <span className="text-destructive">{failure}</span>
+              ) : null}
+            </div>
+            {canReview ? (
+              <div className="ms-auto flex items-center gap-1.5">
+                <Button
+                  className="extend-touch-target h-7 px-2 text-xs"
+                  data-ai-block-action="reject"
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                  onClick={() => decide('reject')}
+                  onMouseDown={(event) => event.preventDefault()}
+                >
+                  Reject
+                </Button>
+                <Button
+                  className="extend-touch-target h-7 px-2.5 text-xs"
+                  data-ai-block-action="accept"
+                  size="sm"
+                  type="button"
+                  variant={showForm ? 'outline' : 'default'}
+                  onClick={() => decide('accept')}
+                  onMouseDown={(event) => event.preventDefault()}
+                >
+                  Accept
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
     </EditorElement>
   );
 }
 
-function AiBlockPromptEditor({
-  onSave,
+function AiBlockPromptForm({
+  blockId,
+  editing,
+  onCancel,
+  onSubmit,
   prompt,
   scope,
+  targetId,
 }: {
+  blockId: string;
+  /** The user opened the form, as opposed to a block that has no prompt yet. */
+  editing: boolean;
   prompt: string;
   scope: AiBlockContextScope;
-  onSave: (next: { contextScope: AiBlockContextScope; prompt: string }) => void;
+  targetId: string | undefined;
+  onSubmit: (next: AiBlockPromptConfig) => void;
+  onCancel?: () => void;
 }) {
-  const [open, setOpen] = React.useState(false);
+  const editor = useEditor();
+  const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const [draft, setDraft] = React.useState(prompt);
-  const [draftScope, setDraftScope] = React.useState(scope);
+  const [context, setContext] = React.useState<string>(
+    targetId ? `${HEADING_VALUE_PREFIX}${targetId}` : scope
+  );
+  // The form mounts when it opens, so the page is read once per open.
+  const [page] = React.useState(() => {
+    const selected = editor.read.nodes.above({ type: AI_BLOCK_TYPE })?.[0];
+    const path = editor.read.nodes
+      .toArray({
+        at: [],
+        match: (node: Node) => isAiBlock(node) && node.blockId === blockId,
+      })
+      .at(0)?.[1];
+
+    return {
+      headings: listAiBlockHeadingSections(editor, blockId),
+      insideTab:
+        !!path &&
+        !!editor.read.nodes.above({ at: path, type: INLINE_TAB_ITEM_TYPE }),
+      // A block the slash menu just inserted holds the selection.
+      takesFocus:
+        editing || (isAiBlock(selected) && selected.blockId === blockId),
+    };
+  });
+
+  React.useEffect(() => {
+    const textarea = textareaRef.current;
+
+    if (!page.takesFocus || !textarea) return;
+
+    textarea.focus();
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+  }, [page.takesFocus]);
+  const contextHeading = context.startsWith(HEADING_VALUE_PREFIX)
+    ? context.slice(HEADING_VALUE_PREFIX.length)
+    : undefined;
+  const contextTitle = page.headings.find(
+    (section) => section.sectionId === contextHeading
+  )?.title;
 
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        if (next) {
-          setDraft(prompt);
-          setDraftScope(scope);
-        }
-        setOpen(next);
+    <form
+      className="flex flex-col gap-2 border-b border-border/80 bg-muted/30 p-3"
+      data-slot="ai-block-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit({
+          contextScope: contextHeading
+            ? 'section'
+            : (context as AiBlockContextScope),
+          contextTargetId: contextHeading,
+          prompt: draft.trim(),
+        });
       }}
     >
-      <PopoverTrigger asChild>
-        <Button
-          aria-label="Edit AI prompt"
-          className="size-7 text-muted-foreground"
-          size="icon"
-          type="button"
-          variant="ghost"
-          onMouseDown={(event) => event.preventDefault()}
-        >
-          <PencilIcon />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-80">
-        <form
-          className="flex flex-col gap-2"
-          onSubmit={(event) => {
+      <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+        <SparklesIcon className="size-3.5" />
+        AI block
+      </div>
+      <Textarea
+        ref={textareaRef}
+        aria-label="Prompt"
+        className="min-h-20 resize-none bg-background text-sm [@media(pointer:coarse)]:text-base"
+        maxLength={AI_BLOCK_MAX_PROMPT_CHARS}
+        placeholder="Describe what this AI block should write or keep updated…"
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
-            onSave({ contextScope: draftScope, prompt: draft });
-            setOpen(false);
-          }}
-        >
-          <Textarea
-            aria-label="Prompt"
-            className="min-h-24 text-sm [@media(pointer:coarse)]:text-base"
-            maxLength={AI_BLOCK_MAX_PROMPT_CHARS}
-            placeholder="Summarize the open rollout risks in 3 bullets."
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-          />
-          <div className="flex items-center gap-2">
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger>
-                <button
-                  aria-label="Context"
-                  className="flex h-8 min-w-0 flex-1 items-center justify-between gap-2 rounded-md border border-input bg-background px-2.5 text-sm shadow-xs outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50"
-                  data-value={draftScope}
-                  type="button"
-                >
-                  <span className="truncate">{SCOPE_LABELS[draftScope]}</span>
-                  <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="min-w-40">
-                <DropdownMenuRadioGroup
-                  value={draftScope}
-                  onValueChange={(next) =>
-                    setDraftScope(next as AiBlockContextScope)
-                  }
-                >
-                  {Object.entries(SCOPE_LABELS).map(([key, label]) => (
-                    <DropdownMenuRadioItem key={key} value={key}>
-                      {label}
+            event.currentTarget.form?.requestSubmit();
+          } else if (event.key === 'Escape' && onCancel) {
+            event.preventDefault();
+            onCancel();
+          }
+        }}
+      />
+      {draft.trim() ? null : (
+        <div className="flex flex-wrap gap-1.5" data-slot="ai-block-starters">
+          {PROMPT_STARTERS.map((starter) => (
+            <Button
+              key={starter.label}
+              className="extend-touch-target h-7 rounded-full px-2.5 text-xs font-normal text-muted-foreground"
+              size="sm"
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setDraft(starter.prompt);
+                textareaRef.current?.focus();
+              }}
+            >
+              {starter.label}
+            </Button>
+          ))}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger>
+            <button
+              aria-label="Context"
+              className="flex h-8 max-w-full min-w-0 items-center gap-2 rounded-md border border-input bg-background px-2.5 text-sm shadow-xs outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+              data-value={context}
+              type="button"
+            >
+              <span className="truncate">
+                {contextHeading
+                  ? `Section · ${contextTitle ?? 'not found'}`
+                  : SCOPE_LABELS[context as AiBlockContextScope]}
+              </span>
+              <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="start"
+            className="max-w-72 min-w-44 animate-none!"
+          >
+            <DropdownMenuRadioGroup value={context} onValueChange={setContext}>
+              <DropdownMenuRadioItem value="page">
+                {SCOPE_LABELS.page}
+              </DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="section">
+                {SCOPE_LABELS.section}
+              </DropdownMenuRadioItem>
+              {page.insideTab || scope === 'tab' ? (
+                <DropdownMenuRadioItem value="tab">
+                  {SCOPE_LABELS.tab}
+                </DropdownMenuRadioItem>
+              ) : null}
+              {page.headings.length > 0 ? (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel>Heading sections</DropdownMenuLabel>
+                  {page.headings.map((section) => (
+                    <DropdownMenuRadioItem
+                      key={section.sectionId}
+                      value={`${HEADING_VALUE_PREFIX}${section.sectionId}`}
+                    >
+                      <span className="truncate">{section.title}</span>
                     </DropdownMenuRadioItem>
                   ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <Button size="sm" type="submit">
-              Save
+                </>
+              ) : null}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <div className="ms-auto flex items-center gap-1.5">
+          {onCancel ? (
+            <Button size="sm" type="button" variant="ghost" onClick={onCancel}>
+              Cancel
             </Button>
-          </div>
-        </form>
-      </PopoverContent>
-    </Popover>
+          ) : null}
+          <Button disabled={!draft.trim()} size="sm" type="submit">
+            {prompt.trim() ? 'Update' : 'Generate'}
+          </Button>
+        </div>
+      </div>
+    </form>
   );
 }
 

@@ -1493,15 +1493,21 @@
           {
             "name": "data-ai-block-action",
             "values": [
-              "refresh"
+              "accept",
+              "refresh",
+              "reject",
+              "stop"
             ]
           },
           {
             "name": "data-slot",
             "values": [
               "ai-block",
+              "ai-block-chrome",
               "ai-block-header",
-              "ai-block-status"
+              "ai-block-scope",
+              "ai-block-status",
+              "ai-block-stream"
             ]
           }
         ],
