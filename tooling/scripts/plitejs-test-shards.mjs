@@ -1,3 +1,6 @@
+import { statSync } from 'node:fs';
+import path from 'node:path';
+
 export const PLITEJS_TEST_SHARDS = Object.freeze([
   Object.freeze({
     cores: 4,
@@ -27,7 +30,7 @@ export const PLITEJS_TEST_SHARDS = Object.freeze([
     ownsPackageManifests: false,
     partitions: ['authored', 'history'],
   }),
-  ...['1/3', '2/3', '3/3'].map((vitestShard, index) =>
+  ...['1/4', '2/4', '3/4', '4/4'].map((vitestShard, index) =>
     Object.freeze({
       cores: 4,
       extraOwns: [],
@@ -56,3 +59,45 @@ const shardsByName = new Map(
 
 export const isPlitejsTestStep = (name) =>
   name === 'plitejs-test' || shardsByName.has(name);
+
+// Heavy jsdom/scale suites whose runtime exceeds byte length; keeps the four
+// heaviest suites on distinct shards without reading mutable plate-test-times.json.
+const VITEST_SHARD_WEIGHT_OVERRIDES = Object.freeze({
+  'test/react/android-editable.test.tsx': 300_000,
+  'test/react/composition-lease.test.tsx': 300_000,
+  'test/react/content-root-node-selection-focus.test.tsx': 120_000,
+  'test/react/external-text-contract.test.tsx': 200_000,
+  'test/react/use-plite-history-scale.test.tsx': 120_000,
+  'test/react/view-carets-native-input.test.tsx': 240_000,
+  'test/react/view-carets.test.tsx': 240_000,
+});
+
+export const vitestShardFileWeight = (packageRoot, relativeFile) =>
+  VITEST_SHARD_WEIGHT_OVERRIDES[relativeFile] ??
+  statSync(path.join(packageRoot, relativeFile), { throwIfNoEntry: false })
+    ?.size ??
+  0;
+
+/**
+ * Deterministically assigns sorted test files across `total` shards via
+ * longest-processing-time-first (LPT) bin packing and returns shard `index`
+ * (1-based) ordered heaviest-first.
+ */
+export const partitionVitestShard = (files, index, total, weightOf) => {
+  const weighted = files
+    .map((file) => ({ file, weight: weightOf(file) }))
+    .sort((a, b) => b.weight - a.weight || a.file.localeCompare(b.file));
+  const buckets = Array.from({ length: total }, () => ({
+    files: [],
+    weight: 0,
+  }));
+  for (const item of weighted) {
+    let lightest = buckets[0];
+    for (let i = 1; i < buckets.length; i += 1) {
+      if (buckets[i].weight < lightest.weight) lightest = buckets[i];
+    }
+    lightest.weight += item.weight;
+    lightest.files.push(item.file);
+  }
+  return buckets[index - 1]?.files ?? [];
+};

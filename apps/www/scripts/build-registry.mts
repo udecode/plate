@@ -495,7 +495,9 @@ if (recoverToken !== null) {
   process.exit(0);
 }
 
-const checkOnly = process.argv.includes('--check');
+const checkOnly =
+  process.argv.includes('--check') ||
+  process.env.PLATE_WWW_REGISTRY_CHECK === '1';
 await verifyVendoredShadcn();
 const deriveRegistries = (
   transformSource?: DeriveRegistryDependenciesOptions['transformSource']

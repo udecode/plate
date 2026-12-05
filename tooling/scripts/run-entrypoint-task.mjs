@@ -19,6 +19,10 @@ import {
 import { commonDir } from './check-steps.mjs';
 import { usesMockModule } from './import-graph.mjs';
 import { runTraced } from './load-trace.mjs';
+import {
+  partitionVitestShard,
+  vitestShardFileWeight,
+} from './plitejs-test-shards.mjs';
 
 // Bun gives a module its test globals when it transpiles it, and reuses a
 // transpile a plain `bun` run cached for a file over 4 KB, so a test helper a
@@ -251,7 +255,9 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
 
     const workers =
       coreBudget !== null
-        ? Math.max(1, Math.min(4, Math.floor(coreBudget / 2)))
+        ? vitestShard && coreBudget >= 4
+          ? Math.min(4, coreBudget - 1)
+          : Math.max(1, Math.min(4, Math.floor(coreBudget / 2)))
         : Math.max(1, Math.min(6, Math.floor(availableParallelism() / 3)));
 
     return [`--maxWorkers=${workers}`];
@@ -367,8 +373,11 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
       .filter((filename) => suiteOf(filename) === suite)
       .sort((left, right) => left.localeCompare(right));
     const vitestFiles = vitestShard
-      ? matchedFiles.filter(
-          (_, index) => index % vitestShard.total === vitestShard.index - 1
+      ? partitionVitestShard(
+          matchedFiles,
+          vitestShard.index,
+          vitestShard.total,
+          (filename) => vitestShardFileWeight(packageRoot, filename)
         )
       : matchedFiles;
 

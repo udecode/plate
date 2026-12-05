@@ -39,6 +39,8 @@ const DAY = 24 * HOUR;
 const WRITE_GRACE = HOUR;
 const RESULT_ENV =
   /^(?:CI|TZ|LANG|LC_ALL|LC_COLLATE|NODE_ENV|NODE_OPTIONS|BUN_OPTIONS|FAST_CHECK_SEED|BENCH_MEASURE|LIFT_LIST|TURBO_ENV_MODE|COMPONENTS_BASE_URL|https_proxy|(?:PLATE|PLITE|FILL_LAW|AUTOFORMAT_RULES|AUTHORED_ORDER|NEXT_PUBLIC|PLAYWRIGHT|STRESS|TEST_LOAD_TRACE)_\w+)$/u;
+// Logging and failure-reporting controls never change whether a passing check passes.
+const NON_RESULT_ENV = new Set(['PLATE_CHECK_RUN', 'PLITE_BROWSER_KEEP_GOING']);
 
 /**
  * @typedef {{ public: string, private: string | null }} Trees
@@ -322,7 +324,7 @@ const globalPart = (root, env) => {
     bun: bunVersion,
     dotenv: dotenv(root),
     env: Object.entries(env)
-      .filter(([name]) => RESULT_ENV.test(name))
+      .filter(([name]) => RESULT_ENV.test(name) && !NON_RESULT_ENV.has(name))
       .sort(([a], [b]) => byCodeUnit(a, b)),
     lock: installed.get(root),
     node: process.version,

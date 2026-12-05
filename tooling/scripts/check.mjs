@@ -813,6 +813,199 @@ const directPackageTestImporters = (files) => {
   ].sort((a, b) => a.localeCompare(b));
 };
 
+const OXLINT_IGNORED_PREFIXES = [
+  '.agents/',
+  '.changeset/',
+  '.claude/',
+  '.codex/',
+  'apps/www/public/',
+  'apps/www/src/__registry__/',
+  'apps/www/src/components/ui/',
+  'benchmarks/slate-v2/donor/',
+  'content/',
+  'docs/',
+  'private-apps/',
+  'skills/',
+  'templates/',
+  'tooling/plite/donor/',
+  'tooling/scripts/__fixtures__/load-trace/',
+];
+const isOxlintIgnored = (file) =>
+  isProse(file) ||
+  FORMATTER_ONLY.has(file) ||
+  OXLINT_IGNORED_PREFIXES.some((prefix) => file.startsWith(prefix)) ||
+  /^apps\/www\/src\/registry\/bases\/[^/]+\/ui\//u.test(file);
+const isLintTypeAwareGlobal = (file) =>
+  !file.includes('/') ||
+  file === 'oxlint.config.ts' ||
+  file.startsWith('tooling/oxlint/') ||
+  file.startsWith('tooling/config/') ||
+  file.startsWith('config/') ||
+  file.startsWith('tooling/entrypoints/') ||
+  RESOLVER_CONFIG.test(file) ||
+  /\.d\.[cm]?ts$/u.test(file);
+const collapseTargetPaths = (targets) => {
+  const sorted = [...targets].sort((a, b) => a.localeCompare(b));
+  const kept = [];
+  for (const target of sorted) {
+    if (
+      kept.some(
+        (parent) => target === parent || target.startsWith(`${parent}/`)
+      )
+    ) {
+      continue;
+    }
+    kept.push(target);
+  }
+  return kept;
+};
+const lintTypeAwareAffected = (files, retargeted = []) => {
+  const relevant = files.filter(
+    (file) =>
+      !isOxlintIgnored(file) &&
+      (TYPED.test(file) || !existsSync(join(root, file))) &&
+      reachesProduct(file)
+  );
+  if (relevant.length === 0) return [];
+  if (
+    retargeted.some(
+      (file) => !isOxlintIgnored(file) && isLintTypeAwareGlobal(file)
+    ) ||
+    relevant.some(isLintTypeAwareGlobal)
+  ) {
+    return true;
+  }
+  const targets = new Set();
+  for (const file of relevant) {
+    if (file.startsWith('packages/plitejs/src/') && !TEST.test(file)) {
+      return true;
+    }
+    if (TEST.test(file) && existsSync(join(root, file))) {
+      targets.add(file);
+      continue;
+    }
+    if (file.startsWith('apps/www/tests/')) {
+      targets.add('apps/www/tests');
+    } else if (file.startsWith('apps/www/scripts/')) {
+      targets.add(
+        file === 'apps/www/scripts/page-load.ts'
+          ? 'apps/www'
+          : 'apps/www/scripts'
+      );
+    } else if (file.startsWith('apps/www/')) {
+      targets.add('apps/www');
+    } else if (file.startsWith('apps/plite/')) {
+      targets.add('apps/plite');
+    } else if (file.startsWith('packages/plitejs/')) {
+      targets.add('packages/plitejs');
+    } else if (file.startsWith('packages/platejs/src/') && !TEST.test(file)) {
+      targets.add('packages/platejs');
+      targets.add('packages/cli');
+      targets.add('packages/test');
+      targets.add('apps/www');
+      targets.add('apps/plite');
+    } else if (file.startsWith('packages/platejs/')) {
+      targets.add('packages/platejs');
+    } else if (file.startsWith('packages/cli/')) {
+      targets.add('packages/cli');
+    } else if (file.startsWith('packages/test/')) {
+      targets.add('packages/test');
+      targets.add('packages/platejs');
+      targets.add('packages/plitejs');
+      targets.add('apps/plite');
+      targets.add('apps/www');
+    } else if (file.startsWith('tooling/')) {
+      targets.add('tooling');
+      if (
+        file === 'tooling/scripts/docs-sources.mjs' ||
+        file === 'tooling/scripts/finding-baseline.mjs'
+      ) {
+        targets.add('apps/www/scripts');
+      }
+    } else if (file.startsWith('benchmarks/')) {
+      targets.add('benchmarks');
+    } else if (file.startsWith('api/')) {
+      targets.add('api');
+    } else if (file.startsWith('business/')) {
+      targets.add('business');
+    } else {
+      return true;
+    }
+  }
+  return collapseTargetPaths(targets);
+};
+const WWW_BUILD_SCRIPTS = new Set([
+  'apps/www/scripts/build-next.mjs',
+  'apps/www/scripts/build-registry.mts',
+  'apps/www/scripts/check-page-load.mts',
+  'apps/www/scripts/create-preview-trees.mts',
+  'apps/www/scripts/icon-names.mts',
+  'apps/www/scripts/icon-placeholders.mts',
+  'apps/www/scripts/lucide-icons.mts',
+  'apps/www/scripts/page-load.ts',
+  'apps/www/scripts/registry-build-publication.mts',
+  'apps/www/scripts/registry-build-targets.mts',
+  'apps/www/scripts/registry-imports.mts',
+  'apps/www/scripts/registry-index.mts',
+  'apps/www/scripts/registry-package-dependencies.mts',
+  'apps/www/scripts/registry-style-materializer.mts',
+  'apps/www/scripts/registry-style-transform.mts',
+  'apps/www/scripts/tsconfig.scripts.json',
+  'apps/www/scripts/vendored-shadcn.mts',
+]);
+const WWW_BUILD_TOOLING_SCRIPTS = new Set([
+  'tooling/scripts/check-package-build-artifacts.mjs',
+  'tooling/scripts/check-package-declaration-brands.mjs',
+  'tooling/scripts/finalize-plate-declarations.mjs',
+  'tooling/scripts/fix-declaration-specifiers.mjs',
+  'tooling/scripts/plite-internal-symbols.mjs',
+]);
+const wwwBuildAffected = (files) =>
+  files.some((file) => {
+    if (
+      TEST.test(file) ||
+      /(?:^|\/)(?:__snapshots__|__tests__|__deferred__)\//u.test(file)
+    ) {
+      return false;
+    }
+    if (file.startsWith('apps/www/')) {
+      if (
+        file.startsWith('apps/www/tests/') ||
+        /^apps\/www\/playwright[^/]*\.config\.ts$/u.test(file)
+      ) {
+        return false;
+      }
+      if (file.startsWith('apps/www/scripts/')) {
+        return WWW_BUILD_SCRIPTS.has(file);
+      }
+      return !PROSE.test(file);
+    }
+    if (
+      file.startsWith('content/') ||
+      file.startsWith('skills/plate/') ||
+      file.startsWith('tooling/entrypoints/')
+    ) {
+      return true;
+    }
+    if (WWW_BUILD_TOOLING_SCRIPTS.has(file)) {
+      return true;
+    }
+    if (
+      isPackageCodeOrConfig('plitejs')(file) ||
+      isPackageCodeOrConfig('platejs')(file) ||
+      isPackageCodeOrConfig('cli')(file) ||
+      isPackageCodeOrConfig('test')(file)
+    ) {
+      return (
+        !file.startsWith('packages/plitejs/scripts/') &&
+        !file.startsWith('packages/plitejs/type-tests/') &&
+        !file.startsWith('packages/platejs/scripts/') &&
+        !file.startsWith('packages/platejs/type-tests/')
+      );
+    }
+    return false;
+  });
+
 export const steps = [
   {
     name: 'lint',
@@ -835,10 +1028,12 @@ export const steps = [
       'packages/test/dist',
     ],
     run: 'pnpm lint:type-aware',
+    scopedRun:
+      'pnpm exec oxlint --disable-nested-config --type-aware --threads=2 --report-unused-disable-directives-severity=error',
     fix: 'Fix reported type-aware Oxlint errors and rerun pnpm lint:type-aware',
     invariant:
       'Type-aware Oxlint rules pass across built workspace declarations.',
-    affected: source,
+    affected: lintTypeAwareAffected,
     key: ['date'],
     filesOnly: true,
     standaloneLockfiles: true,
@@ -2763,12 +2958,25 @@ export const steps = [
   },
   {
     name: 'www-build',
-    alone: 'rewrites tracked files',
-    run: 'pnpm build:www:ci && pnpm --filter www check:page-load',
+    cores: 4,
+    holds: [
+      'packages/plitejs/dist',
+      'packages/platejs/dist',
+      'packages/cli/dist',
+      'packages/test/dist',
+      'apps/www/.source',
+      'apps/www/.source-async',
+      'apps/www/.next',
+    ],
+    after: ['www', 'public-types'],
+    run: 'PLATE_WWW_REGISTRY_CHECK=1 pnpm build:www:ci && pnpm --filter www check:page-load',
     fix: 'Fix www production build or page-load bundle leak and rerun pnpm check www-build',
     invariant:
       'www builds cleanly for production and keeps create-preview chunks isolated from marketing/docs pages.',
     optIn: '--build',
+    affected: wwwBuildAffected,
+    key: [],
+    filesOnly: true,
   },
   {
     // It reruns the Node scripts of every keyed step concurrently within its
@@ -2968,7 +3176,7 @@ const needs = (files, retargeted, versions) => {
 };
 const commandFor = (step, need) =>
   Array.isArray(need)
-    ? `${step.run} ${need.map((file) => `'${file}'`).join(' ')}`
+    ? `${step.scopedRun ?? step.run} ${need.map((file) => `'${file}'`).join(' ')}`
     : step.run;
 
 /**

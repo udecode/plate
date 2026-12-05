@@ -67,6 +67,7 @@
         "$TURBO_ROOT$/tooling/scripts/check-steps.mjs",
         "$TURBO_ROOT$/tooling/scripts/import-graph.mjs",
         "$TURBO_ROOT$/tooling/scripts/load-trace.mjs",
+        "$TURBO_ROOT$/tooling/scripts/plitejs-test-shards.mjs",
         "$TURBO_ROOT$/tooling/scripts/run-entrypoint-task.mjs"
       ],
       "outputLogs": "errors-only",
@@ -98,6 +99,7 @@
         "$TURBO_ROOT$/tooling/scripts/check-steps.mjs",
         "$TURBO_ROOT$/tooling/scripts/import-graph.mjs",
         "$TURBO_ROOT$/tooling/scripts/load-trace.mjs",
+        "$TURBO_ROOT$/tooling/scripts/plitejs-test-shards.mjs",
         "$TURBO_ROOT$/tooling/scripts/run-entrypoint-task.mjs"
       ],
       "outputLogs": "errors-only",
@@ -129,6 +131,7 @@
         "$TURBO_ROOT$/tooling/scripts/check-steps.mjs",
         "$TURBO_ROOT$/tooling/scripts/import-graph.mjs",
         "$TURBO_ROOT$/tooling/scripts/load-trace.mjs",
+        "$TURBO_ROOT$/tooling/scripts/plitejs-test-shards.mjs",
         "$TURBO_ROOT$/tooling/scripts/run-entrypoint-task.mjs"
       ],
       "outputLogs": "errors-only",
@@ -170,6 +173,7 @@
         "$TURBO_ROOT$/tooling/scripts/check-steps.mjs",
         "$TURBO_ROOT$/tooling/scripts/import-graph.mjs",
         "$TURBO_ROOT$/tooling/scripts/load-trace.mjs",
+        "$TURBO_ROOT$/tooling/scripts/plitejs-test-shards.mjs",
         "$TURBO_ROOT$/tooling/scripts/run-entrypoint-task.mjs"
       ],
       "outputLogs": "errors-only",
@@ -305,6 +309,7 @@
         "$TURBO_ROOT$/tooling/scripts/check-steps.mjs",
         "$TURBO_ROOT$/tooling/scripts/import-graph.mjs",
         "$TURBO_ROOT$/tooling/scripts/load-trace.mjs",
+        "$TURBO_ROOT$/tooling/scripts/plitejs-test-shards.mjs",
         "$TURBO_ROOT$/tooling/scripts/run-entrypoint-task.mjs",
         "$TURBO_ROOT$/bunfig.toml",
         "$TURBO_ROOT$/config/*",
@@ -349,6 +354,7 @@
         "$TURBO_ROOT$/tooling/scripts/check-steps.mjs",
         "$TURBO_ROOT$/tooling/scripts/import-graph.mjs",
         "$TURBO_ROOT$/tooling/scripts/load-trace.mjs",
+        "$TURBO_ROOT$/tooling/scripts/plitejs-test-shards.mjs",
         "$TURBO_ROOT$/tooling/scripts/run-entrypoint-task.mjs",
         "$TURBO_ROOT$/bunfig.toml",
         "$TURBO_ROOT$/config/*",
@@ -410,6 +416,7 @@
         "$TURBO_ROOT$/tooling/scripts/check-steps.mjs",
         "$TURBO_ROOT$/tooling/scripts/import-graph.mjs",
         "$TURBO_ROOT$/tooling/scripts/load-trace.mjs",
+        "$TURBO_ROOT$/tooling/scripts/plitejs-test-shards.mjs",
         "$TURBO_ROOT$/tooling/scripts/run-entrypoint-task.mjs",
         "$TURBO_ROOT$/bunfig.toml",
         "$TURBO_ROOT$/config/*",
