@@ -3,7 +3,7 @@ id: 2026-12-05-block-handle-menu
 date: 2026-12-05
 status: draft
 kind: behavior
-summary: 'Block menus: leading icons, block type header, page footer, copy block link, Suggest edits, and compact drags'
+summary: 'Block menus: quick action row, Layout submenu, block type header, page footer, copy block link, Suggest edits, and compact drags'
 change: { 'type': 'source', 'date': '2026-12-05', 'commits': [] }
 release: { 'status': 'unresolved' }
 diagnostics: []
@@ -11,5 +11,5 @@ diagnostics: []
 
 <!-- entry: {"id":"2026-12-05-block-handle-menu","kind":"behavior","migrationNotes":[]} -->
 
-- **`dnd`**: The handle menu names the selected block type above its items and shows the selected blocks' word and character counts below them, with who last edited the page and when through the new `BlockMenuMetadataProvider`. Add `Copy link to block` (`copyBlockLink`, bound to ⌘⌃L / Ctrl+Alt+L) and bind Duplicate to `mod+d` while blocks are selected. Pointing at or focusing a handle, or opening its menu, outlines its block. Tables, media and other blocks taller than 140px drag as a compact card. The menu opens without animation, is 256px wide, and scrolls inside the viewport on phones.
-- **`block-menu`**: Give every row a leading icon, add `Copy link to block` and `Suggest edits` (shown where the user can propose changes), group rows with separators, and render the same header and footer in the context menu. Menus and submenus open without animation.
+- **`dnd`**: The handle menu names the selected block type above its items and shows the selected blocks' word and character counts below them, with who last edited the page and when through the new `BlockMenuMetadataProvider`. Below the block type, a row of icon tiles runs Duplicate, Copy link and Delete, and each tile's tooltip names the action and its hotkey. Move up, Move down and Move beside sit in a `Layout` submenu. While the menu search has text, the tiles and the `Layout` items show as labeled rows in the list. Add `Copy link to block` (`copyBlockLink`, bound to ⌘⌃L / Ctrl+Alt+L) and bind Duplicate to `mod+d` while blocks are selected. Pointing at or focusing a handle, or opening its menu, outlines its block in the neutral `accent` and `ring` colors, and node-selected blocks use a neutral tint instead of blue. Tables, media and other blocks taller than 140px drag as a compact card. The menu opens without animation, is 256px wide, and scrolls inside the viewport on phones. `BlockHandleMenuContext` now takes `{ quickActions, start, layout, end }` slots, and the new `BlockMenuQuickActions`, `BlockMenuQuickAction` and `BlockMenuLayout` render the tile row and the submenu with the dropdown or context menu primitives.
+- **`block-menu`**: Give every row a leading icon, add Comment and Ask AI to the quick action row, add `Copy link to block` and `Suggest edits` (shown where the user can propose changes), and render the same header, quick action row and footer in the context menu. Align, Indent, Outdent and the numbering actions move into the `Layout` submenu, and alignment is a radio group inside it. Menus, submenus and tooltips open without animation.

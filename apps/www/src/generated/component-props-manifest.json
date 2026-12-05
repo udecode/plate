@@ -4150,6 +4150,19 @@
     ],
     "dnd": [
       {
+        "name": "BlockMenuLayout",
+        "props": [
+          {
+            "name": "parts",
+            "required": false,
+            "type": "BlockMenuParts",
+            "default": "dropdownParts"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/dnd.tsx",
+        "description": "The Layout submenu: moves, then any alignment, indent and numbering items. While the search filters, its items render flat in the list instead."
+      },
+      {
         "name": "BlockMenuMetadataProvider",
         "props": [
           {
@@ -4160,6 +4173,86 @@
         ],
         "source": "apps/www/src/registry/components/editor/dnd.tsx",
         "description": "Provides page facts to the block menus of the editor around it."
+      },
+      {
+        "name": "BlockMenuQuickAction",
+        "props": [
+          {
+            "name": "icon",
+            "required": true,
+            "type": "React.ReactNode"
+          },
+          {
+            "name": "label",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "disabled",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "finalFocus",
+            "required": false,
+            "type": "() => void",
+            "description": "Runs after the menu closes, such as to move focus into a popover."
+          },
+          {
+            "name": "keys",
+            "required": false,
+            "type": "ShortcutKeys",
+            "description": "A bound hotkey, printed for the current platform."
+          },
+          {
+            "name": "onSelect",
+            "required": false,
+            "type": "() => void"
+          },
+          {
+            "name": "parts",
+            "required": false,
+            "type": "BlockMenuParts",
+            "default": "dropdownParts"
+          },
+          {
+            "name": "searchLabel",
+            "required": false,
+            "type": "string",
+            "default": "label"
+          },
+          {
+            "name": "shortcut",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "variant",
+            "required": false,
+            "type": "'default' | 'destructive'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/dnd.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-quick-action"
+          }
+        ],
+        "description": "One quick action: an icon tile whose tooltip names it and its hotkey, or a row labeled `searchLabel` while the search filters."
+      },
+      {
+        "name": "BlockMenuQuickActions",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/dnd.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "block-menu-quick-actions"
+            ]
+          }
+        ],
+        "description": "The row of `BlockMenuQuickAction` tiles under the block menu header. While the search filters, its actions render as labeled rows instead."
       },
       {
         "name": "BlockMenuSearch",

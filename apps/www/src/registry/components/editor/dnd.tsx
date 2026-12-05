@@ -12,6 +12,7 @@ import {
   LockOpenIcon,
   PlusIcon,
   ScissorsIcon,
+  SlidersHorizontalIcon,
   Trash2Icon,
 } from 'lucide-react';
 import { type Element, ElementApi } from 'platejs';
@@ -58,6 +59,9 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import {
@@ -464,11 +468,13 @@ export function BlockMenuFooter() {
  * complete menu.
  */
 export type BlockHandleMenuExtension = {
-  /** After Delete, such as Comment and Ask AI. */
-  actions?: React.ReactNode;
-  /** After the moves, such as Align and Indent. */
+  /** Before Cut, such as Suggest edits. */
   end?: React.ReactNode;
-  /** Before Duplicate, such as Turn into and Color. */
+  /** Inside Layout after the moves, such as Align and Indent. */
+  layout?: React.ReactNode;
+  /** Quick actions between Copy link and Delete, such as Comment and Ask AI. */
+  quickActions?: React.ReactNode;
+  /** Before Layout, such as Turn into and Color. */
   start?: React.ReactNode;
 };
 
@@ -525,7 +531,7 @@ export function BlockMenuSearch({
         <input
           ref={inputRef}
           aria-label="Search actions"
-          className="h-7 w-full rounded-md border border-border/80 bg-muted/40 px-2 text-sm outline-none placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 [@media(pointer:coarse)]:text-base"
+          className="h-7 w-full rounded-md border border-border/80 bg-muted/40 px-2 text-sm outline-none placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 [@media(pointer:coarse)]:text-base"
           placeholder="Search actions..."
           type="text"
           value={query}
@@ -592,6 +598,182 @@ export function BlockMenuSeparator() {
   return useBlockMenuQuery() ? null : <DropdownMenuSeparator />;
 }
 
+const hiddenWhenClosed = 'data-closed:hidden data-[state=closed]:hidden';
+
+/**
+ * The menu primitives the block menu quick actions and Layout submenu render
+ * with: the handle menu's dropdown by default, or the context menu's.
+ */
+export type BlockMenuParts = {
+  Item: React.ComponentType<{
+    'aria-keyshortcuts'?: string;
+    children: React.ReactNode;
+    className?: string;
+    disabled?: boolean;
+    finalFocus?: () => void;
+    onSelect?: () => void;
+    variant?: 'default' | 'destructive';
+  }>;
+  Shortcut: React.ComponentType<{ children: React.ReactNode }>;
+  Sub: React.ComponentType<{ children: React.ReactNode }>;
+  SubContent: React.ComponentType<{
+    children: React.ReactNode;
+    className?: string;
+  }>;
+  SubTrigger: React.ComponentType<{
+    children: React.ReactNode;
+    disabled?: boolean;
+  }>;
+};
+
+const dropdownParts: BlockMenuParts = {
+  Item: DropdownMenuItem,
+  Shortcut: DropdownMenuShortcut,
+  Sub: DropdownMenuSub,
+  SubContent: DropdownMenuSubContent,
+  SubTrigger: DropdownMenuSubTrigger,
+};
+
+/**
+ * The row of `BlockMenuQuickAction` tiles under the block menu header. While
+ * the search filters, its actions render as labeled rows instead.
+ */
+export function BlockMenuQuickActions({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const query = useBlockMenuQuery();
+
+  if (query) return children;
+
+  return (
+    <TooltipProvider>
+      <div
+        aria-label="Quick actions"
+        className="flex gap-0.5 px-1 pb-1"
+        data-slot="block-menu-quick-actions"
+        role="group"
+      >
+        {children}
+      </div>
+    </TooltipProvider>
+  );
+}
+
+/**
+ * One quick action: an icon tile whose tooltip names it and its hotkey, or a
+ * row labeled `searchLabel` while the search filters.
+ */
+export function BlockMenuQuickAction({
+  disabled,
+  finalFocus,
+  icon,
+  keys,
+  label,
+  onSelect,
+  parts: { Item, Shortcut } = dropdownParts,
+  searchLabel = label,
+  shortcut,
+  variant,
+}: {
+  disabled?: boolean;
+  /** Runs after the menu closes, such as to move focus into a popover. */
+  finalFocus?: () => void;
+  icon: React.ReactNode;
+  /** A bound hotkey, printed for the current platform. */
+  keys?: ShortcutKeys;
+  label: string;
+  onSelect?: () => void;
+  parts?: BlockMenuParts;
+  searchLabel?: string;
+  shortcut?: string;
+  variant?: 'default' | 'destructive';
+}) {
+  const query = useBlockMenuQuery();
+  const hotkey = useFormatShortcut()(keys);
+  const visible = useBlockMenuMatch(label, searchLabel);
+
+  if (!visible) return null;
+
+  const hint = hotkey?.label ?? shortcut;
+
+  if (query) {
+    return (
+      <Item
+        aria-keyshortcuts={hotkey?.ariaKeyShortcuts}
+        disabled={disabled}
+        finalFocus={finalFocus}
+        variant={variant}
+        onSelect={onSelect}
+      >
+        {icon}
+        {searchLabel}
+        {hint && <Shortcut aria-hidden="true">{hint}</Shortcut>}
+      </Item>
+    );
+  }
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="flex flex-1">
+          <Item
+            aria-keyshortcuts={hotkey?.ariaKeyShortcuts}
+            aria-label={label}
+            className={cn(
+              'flex h-8! w-full flex-1 items-center justify-center rounded-md px-0! py-0! text-muted-foreground hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground [@media(pointer:coarse)]:h-9!',
+              variant === 'destructive' &&
+                'hover:bg-destructive/10 hover:text-destructive focus:bg-destructive/10 focus:text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive'
+            )}
+            data-quick-action=""
+            disabled={disabled}
+            finalFocus={finalFocus}
+            variant={variant}
+            onSelect={onSelect}
+          >
+            {icon}
+          </Item>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent
+        className={cn('animate-none! transition-none!', hiddenWhenClosed)}
+      >
+        {label}
+        {hint && <span className="ms-2 opacity-60">{hint}</span>}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/**
+ * The Layout submenu: moves, then any alignment, indent and numbering items.
+ * While the search filters, its items render flat in the list instead.
+ */
+export function BlockMenuLayout({
+  children,
+  parts: { Sub, SubContent, SubTrigger } = dropdownParts,
+}: {
+  children: React.ReactNode;
+  parts?: BlockMenuParts;
+}) {
+  const query = useBlockMenuQuery();
+
+  if (query) return children;
+
+  return (
+    <Sub>
+      <SubTrigger>
+        <SlidersHorizontalIcon />
+        Layout
+      </SubTrigger>
+      <SubContent className="w-52 animate-none! transition-none! data-[state=closed]:animate-none! data-[state=open]:animate-none! data-open:animate-none! data-closed:animate-none!">
+        {children}
+      </SubContent>
+    </Sub>
+  );
+}
+
 /**
  * A drag handle's actions. The handle opens it on click, which a drag never
  * fires, so the anchor stays out of pointer events.
@@ -637,7 +819,7 @@ export function HandleActionsMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
-        className="flex max-h-[min(78dvh,640px)] w-[256px] max-w-[calc(100vw-16px)] animate-none! flex-col overflow-hidden rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] transition-none! data-[state=closed]:animate-none! data-[state=open]:animate-none! dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] data-open:animate-none! data-closed:animate-none! [&_[role^=menuitem]]:h-7 [&_[role^=menuitem]]:py-0 [&_svg:not([class*=size-])]:size-4"
+        className="flex max-h-[min(78dvh,640px)] w-[256px] max-w-[calc(100vw-16px)] animate-none! flex-col overflow-hidden rounded-xl border border-border/80 p-1 shadow-md transition-none! data-[state=closed]:animate-none! data-[state=open]:animate-none! data-open:animate-none! data-closed:animate-none! [&_[role^=menuitem]]:h-7 [&_[role^=menuitem]]:py-0 [&_svg:not([class*=size-])]:size-4"
         data-editor-keep-selection-visible=""
         side={rtl ? 'right' : 'left'}
         onFinalFocus={(event) => {
@@ -714,8 +896,6 @@ const addBlockBelow = (editor: Editor, element: Element) => {
 };
 
 type HandleMenuState = DndBlockActions & { rtl: boolean };
-
-const hiddenWhenClosed = 'data-closed:hidden data-[state=closed]:hidden';
 
 function Draggable(props: RenderNodeWrapperProps) {
   const { children, editor, element, renderPath } = props;
@@ -830,7 +1010,9 @@ function Draggable(props: RenderNodeWrapperProps) {
       ref={draggableRef}
       className={cn(
         'editor-draggable relative data-hovered:[&>.editor-gutterLeft]:opacity-100 [&>.editor-blockWrapper>[data-editor-dragging]]:opacity-50',
-        '[&:is([data-actions-open],:has(>.editor-gutterLeft_button:is(:hover,:focus-visible)))>.editor-blockWrapper]:rounded-md [&:is([data-actions-open],:has(>.editor-gutterLeft_button:is(:hover,:focus-visible)))>.editor-blockWrapper]:bg-editor-primary/3 [&:is([data-actions-open],:has(>.editor-gutterLeft_button:is(:hover,:focus-visible)))>.editor-blockWrapper]:outline-1 [&:is([data-actions-open],:has(>.editor-gutterLeft_button:is(:hover,:focus-visible)))>.editor-blockWrapper]:outline-offset-2 [&:is([data-actions-open],:has(>.editor-gutterLeft_button:is(:hover,:focus-visible)))>.editor-blockWrapper]:outline-editor-primary/40',
+        '[&:is([data-actions-open],:has(>.editor-gutterLeft_button:is(:hover,:focus-visible)))>.editor-blockWrapper]:rounded-md [&:is([data-actions-open],:has(>.editor-gutterLeft_button:is(:hover,:focus-visible)))>.editor-blockWrapper]:bg-accent/70 [&:is([data-actions-open],:has(>.editor-gutterLeft_button:is(:hover,:focus-visible)))>.editor-blockWrapper]:outline-1 [&:is([data-actions-open],:has(>.editor-gutterLeft_button:is(:hover,:focus-visible)))>.editor-blockWrapper]:outline-offset-2 [&:is([data-actions-open],:has(>.editor-gutterLeft_button:is(:hover,:focus-visible)))>.editor-blockWrapper]:outline-ring/50',
+        // The open menu's block outline already marks the selection.
+        '[--node-selection-tint:color-mix(in_oklab,var(--foreground)_7%,transparent)] dark:[--node-selection-tint:color-mix(in_oklab,var(--foreground)_12%,transparent)] [&[data-actions-open]]:[--node-selection-tint:transparent]',
         isTable &&
           'isolate [&:is(:hover,[data-hover-grace])>.editor-gutterLeft]:opacity-100',
         renderPath.length > 1 &&
@@ -909,66 +1091,69 @@ function Draggable(props: RenderNodeWrapperProps) {
               onOpenChange={setActionsOpen}
             >
               <BlockMenuHeader />
+              <BlockMenuQuickActions>
+                <BlockMenuQuickAction
+                  disabled={!menu.canDuplicate}
+                  icon={<CopyIcon />}
+                  keys={DUPLICATE_BLOCK_KEYS}
+                  label="Duplicate"
+                  onSelect={() => {
+                    const at = blockSelection();
+
+                    if (at) {
+                      editor.update((tx) => {
+                        tx.blocks.duplicate({ at });
+                      });
+                    }
+                  }}
+                />
+                <BlockMenuQuickAction
+                  icon={<Link2Icon />}
+                  keys={BLOCK_LINK_KEYS}
+                  label="Copy link"
+                  searchLabel="Copy link to block"
+                  onSelect={() => {
+                    void copyBlockLink(editor, element);
+                  }}
+                />
+                {menuExtension?.quickActions}
+                <BlockMenuQuickAction
+                  disabled={!menu.canRemove}
+                  icon={<Trash2Icon />}
+                  label="Delete"
+                  shortcut="Del"
+                  variant="destructive"
+                  onSelect={() => {
+                    const at = blockSelection();
+
+                    if (at) editor.update.nodes.remove({ at });
+                  }}
+                />
+              </BlockMenuQuickActions>
+              <BlockMenuSeparator />
               {menuExtension?.start}
-              <HandleActionItems
-                actions={[
-                  {
-                    icon: <Link2Icon />,
-                    keys: BLOCK_LINK_KEYS,
-                    label: 'Copy link to block',
-                    run: () => {
-                      void copyBlockLink(editor, element);
+              <BlockMenuLayout>
+                <HandleActionItems
+                  actions={[
+                    {
+                      disabled: !menu.canMoveUp,
+                      icon: <ArrowUpIcon />,
+                      label: 'Move up',
+                      run: () => move('previous', 'Moved up'),
                     },
-                  },
-                  {
-                    disabled: !menu.canDuplicate,
-                    icon: <CopyIcon />,
-                    keys: DUPLICATE_BLOCK_KEYS,
-                    label: 'Duplicate',
-                    run: () => {
-                      const at = blockSelection();
-
-                      if (at) {
-                        editor.update((tx) => {
-                          tx.blocks.duplicate({ at });
-                        });
-                      }
+                    {
+                      disabled: !menu.canMoveDown,
+                      icon: <ArrowDownIcon />,
+                      label: 'Move down',
+                      run: () => move('next', 'Moved down'),
                     },
-                  },
-                  {
-                    disabled: !menu.canRemove,
-                    icon: <Trash2Icon />,
-                    label: 'Delete',
-                    run: () => {
-                      const at = blockSelection();
-
-                      if (at) editor.update.nodes.remove({ at });
-                    },
-                    shortcut: 'Del',
-                  },
-                ]}
-              />
-              {menuExtension?.actions}
+                    ...besideActions,
+                  ]}
+                />
+                {menuExtension?.layout}
+              </BlockMenuLayout>
               <BlockMenuSeparator />
-              <HandleActionItems
-                actions={[
-                  {
-                    disabled: !menu.canMoveUp,
-                    icon: <ArrowUpIcon />,
-                    label: 'Move up',
-                    run: () => move('previous', 'Moved up'),
-                  },
-                  {
-                    disabled: !menu.canMoveDown,
-                    icon: <ArrowDownIcon />,
-                    label: 'Move down',
-                    run: () => move('next', 'Moved down'),
-                  },
-                  ...besideActions,
-                ]}
-              />
               {menuExtension?.end}
-              <BlockMenuSeparator />
               <HandleActionItems
                 actions={[
                   {

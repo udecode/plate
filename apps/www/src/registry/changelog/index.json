@@ -29,7 +29,7 @@
       "href": "/registry/changelog/2026-12-05-block-handle-menu.json",
       "status": "draft",
       "kind": "behavior",
-      "summary": "Block menus: leading icons, block type header, page footer, copy block link, Suggest edits, and compact drags",
+      "summary": "Block menus: quick action row, Layout submenu, block type header, page footer, copy block link, Suggest edits, and compact drags",
       "change": {
         "type": "source",
         "date": "2026-12-05",

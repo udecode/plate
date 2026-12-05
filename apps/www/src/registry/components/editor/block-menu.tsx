@@ -2,7 +2,6 @@
 
 import { cn } from 'cn';
 import {
-  AlignLeftIcon,
   ArrowDownIcon,
   ArrowUpIcon,
   CopyIcon,
@@ -68,6 +67,10 @@ import {
   BlockHandleMenuContext,
   BlockMenuFooter,
   BlockMenuHeader,
+  BlockMenuLayout,
+  type BlockMenuParts,
+  BlockMenuQuickAction,
+  BlockMenuQuickActions,
   BlockMenuSearch,
   BlockMenuSeparator,
   copyBlockLink,
@@ -253,21 +256,13 @@ function useBlockMenuState() {
 type BlockMenuState = ReturnType<typeof useBlockMenuState>;
 
 /** The menu primitives a block menu renders with: context menu or dropdown. */
-type MenuParts = {
+type MenuParts = BlockMenuParts & {
   CheckboxItem: React.ComponentType<{
     'aria-keyshortcuts'?: string;
     checked: boolean;
     children: React.ReactNode;
     disabled?: boolean;
     onSelect: () => void;
-  }>;
-  Group: React.ComponentType<{ children: React.ReactNode }>;
-  Item: React.ComponentType<{
-    'aria-keyshortcuts'?: string;
-    children: React.ReactNode;
-    disabled?: boolean;
-    finalFocus?: () => void;
-    onSelect?: () => void;
   }>;
   RadioGroup: React.ComponentType<{
     children: React.ReactNode;
@@ -281,16 +276,6 @@ type MenuParts = {
     value: string;
   }>;
   Separator: React.ComponentType;
-  Shortcut: React.ComponentType<{ children: React.ReactNode }>;
-  Sub: React.ComponentType<{ children: React.ReactNode }>;
-  SubContent: React.ComponentType<{
-    children: React.ReactNode;
-    className?: string;
-  }>;
-  SubTrigger: React.ComponentType<{
-    children: React.ReactNode;
-    disabled?: boolean;
-  }>;
 };
 
 function ContextMenuBlockSeparator() {
@@ -299,7 +284,6 @@ function ContextMenuBlockSeparator() {
 
 const contextMenuParts: MenuParts = {
   CheckboxItem: ContextMenuCheckboxItem,
-  Group: ContextMenuGroup,
   Item: ContextMenuItem,
   RadioGroup: ContextMenuRadioGroup,
   RadioItem: ContextMenuRadioItem,
@@ -312,7 +296,6 @@ const contextMenuParts: MenuParts = {
 
 const dropdownMenuParts: MenuParts = {
   CheckboxItem: DropdownMenuCheckboxItem,
-  Group: DropdownMenuGroup,
   Item: DropdownMenuItem,
   RadioGroup: DropdownMenuRadioGroup,
   RadioItem: DropdownMenuRadioItem,
@@ -606,8 +589,9 @@ function SuggestEditsItem({ Item }: { Item: MenuParts['Item'] }) {
   );
 }
 
-function ActionItems({
-  parts: { Item, Separator, Shortcut },
+// Both open their own popover, so they act once the menu has moved focus back.
+function QuickActionItems({
+  parts,
   state,
 }: {
   parts: MenuParts;
@@ -615,137 +599,114 @@ function ActionItems({
 }) {
   const editor = useEditor();
   const guard = useEditorActionGuard();
-  const formatShortcut = useFormatShortcut();
   const comments = editor.plugin(CommentsPlugin);
   const ai = editor.plugin(AIPlugin);
-  const authoredInstalled = editor.plugin(AuthoredReactPlugin).installed;
-  const commentShortcut = formatShortcut(
-    comments.installed ? comments.shortcuts.comment?.keys : undefined
-  );
-  const aiShortcut = formatShortcut(
-    ai.installed ? ai.shortcuts.show?.keys : undefined
-  );
 
   return (
     <>
-      {(comments.installed || authoredInstalled || ai.installed) && (
-        <Separator />
-      )}
       {comments.installed && (
-        <MenuMatch terms={['Comment']}>
-          <Item
-            aria-keyshortcuts={commentShortcut?.ariaKeyShortcuts}
-            disabled={!state.hasSelection}
-            finalFocus={() => {
-              editor.api.dom.focus();
+        <BlockMenuQuickAction
+          disabled={!state.hasSelection}
+          finalFocus={() => {
+            editor.api.dom.focus();
 
-              if (guard && !guard('comment')) return;
+            if (guard && !guard('comment')) return;
 
-              editor.plugin(CommentsPlugin).api.begin();
-            }}
-          >
-            <MessageSquareIcon />
-            Comment
-            {commentShortcut && (
-              <Shortcut aria-hidden="true">{commentShortcut.label}</Shortcut>
-            )}
-          </Item>
-        </MenuMatch>
+            editor.plugin(CommentsPlugin).api.begin();
+          }}
+          icon={<MessageSquareIcon />}
+          keys={comments.shortcuts.comment?.keys}
+          label="Comment"
+          parts={parts}
+        />
       )}
-      {authoredInstalled && <SuggestEditsItem Item={Item} />}
       {ai.installed && (
-        <MenuMatch terms={['Ask AI']}>
-          <Item
-            aria-keyshortcuts={aiShortcut?.ariaKeyShortcuts}
-            disabled={!state.hasSelection || !state.editable}
-            finalFocus={() => {
-              editor.api.dom.focus();
+        <BlockMenuQuickAction
+          disabled={!state.hasSelection || !state.editable}
+          finalFocus={() => {
+            editor.api.dom.focus();
 
-              const current = editor.plugin(AIPlugin);
+            const current = editor.plugin(AIPlugin);
 
-              if (
-                !current.installed ||
-                editor.read.view.isReadOnly() ||
-                (guard && !guard('ai'))
-              ) {
-                return;
-              }
+            if (
+              !current.installed ||
+              editor.read.view.isReadOnly() ||
+              (guard && !guard('ai'))
+            ) {
+              return;
+            }
 
-              current.api.show();
-            }}
-          >
-            <SparklesIcon />
-            Ask AI
-            {aiShortcut && (
-              <Shortcut aria-hidden="true">{aiShortcut.label}</Shortcut>
-            )}
-          </Item>
-        </MenuMatch>
+            current.api.show();
+          }}
+          icon={<SparklesIcon />}
+          keys={ai.shortcuts.show?.keys}
+          label="Ask AI"
+          parts={parts}
+        />
       )}
     </>
   );
 }
 
-function FormatItems({
-  parts: { Group, Item, RadioGroup, RadioItem, Sub, SubContent, SubTrigger },
+// The Layout submenu's items after the moves. Alignment stays a flat radio
+// group so it never opens a third menu level.
+function LayoutItems({
+  parts: { Item, RadioGroup, RadioItem, Separator },
   state,
 }: {
   parts: MenuParts;
   state: BlockMenuState;
 }) {
   const editor = useEditor();
+  const query = useBlockMenuQuery();
+  const indentOrNumbering = state.indentInstalled || state.numberedActive;
 
-  if (
-    !state.indentInstalled &&
-    !state.alignInstalled &&
-    !state.numberedActive
-  ) {
-    return null;
-  }
+  if (!state.alignInstalled && !indentOrNumbering) return null;
 
   return (
-    <Group>
+    <>
+      <Separator />
       {state.alignInstalled && (
-        <MenuMatch terms={['Align', ...alignItems.map((item) => item.label)]}>
-          <Sub>
-            <SubTrigger disabled={!state.editable}>
-              <AlignLeftIcon />
+        <>
+          {!query && (
+            <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground select-none">
               Align
-            </SubTrigger>
-            <SubContent className={cn('w-48', subContentClassName)}>
-              <RadioGroup
-                value={
-                  alignItems.find((item) => item.value === state.alignValue)
-                    ?.value ?? ''
-                }
-                onValueChange={(value) => {
-                  const textAlign = editor.plugin(BaseTextAlignPlugin);
-                  const item = alignItems.find(
-                    (candidate) => candidate.value === value
-                  );
+            </div>
+          )}
+          <RadioGroup
+            value={
+              alignItems.find((item) => item.value === state.alignValue)
+                ?.value ?? ''
+            }
+            onValueChange={(value) => {
+              const textAlign = editor.plugin(BaseTextAlignPlugin);
+              const item = alignItems.find(
+                (candidate) => candidate.value === value
+              );
 
-                  if (
-                    !item ||
-                    !textAlign.installed ||
-                    !readBlocks(editor).length ||
-                    editor.read.view.isReadOnly()
-                  ) {
-                    return;
-                  }
+              if (
+                !item ||
+                !textAlign.installed ||
+                !readBlocks(editor).length ||
+                editor.read.view.isReadOnly()
+              ) {
+                return;
+              }
 
-                  if (item.value === 'default') textAlign.update.clear();
-                  else textAlign.update.set(item.value);
-                }}
-              >
-                {alignItems.map((item) => (
-                  <RadioItem key={item.value} value={item.value}>
-                    {item.label}
-                  </RadioItem>
-                ))}
-              </RadioGroup>
-            </SubContent>
-          </Sub>
-        </MenuMatch>
+              if (item.value === 'default') textAlign.update.clear();
+              else textAlign.update.set(item.value);
+            }}
+          >
+            {alignItems.map((item) => (
+              <MenuMatch key={item.value} terms={['Align', item.label]}>
+                <RadioItem disabled={!state.editable} value={item.value}>
+                  {query ? `Align: ${item.label}` : item.label}
+                </RadioItem>
+              </MenuMatch>
+            ))}
+          </RadioGroup>
+          {indentOrNumbering && <Separator />}
+        </>
       )}
 
       {state.indentInstalled && (
@@ -829,12 +790,12 @@ function FormatItems({
           </MenuMatch>
         </>
       )}
-    </Group>
+    </>
   );
 }
 
-// Rendered only while the context menu is open, so the dry runs cost nothing
-// on each edit.
+// Rendered only while the Layout submenu is open or the search filters, so the
+// dry runs cost nothing on each edit.
 function MoveItems({ editable }: { editable: boolean }) {
   const editor = useEditor();
   const admits = (to: 'next' | 'previous') =>
@@ -870,44 +831,43 @@ function MoveItems({ editable }: { editable: boolean }) {
 
 // The block handle menu's extra items. The handle has already selected its
 // blocks, so they act on the selection like the context menu. Each slot is
-// rendered only while the menu is open.
+// rendered only while the menu, or its Layout submenu, is open.
+function BlockHandleMenuQuickActions() {
+  const state = useBlockMenuState();
+
+  return <QuickActionItems parts={dropdownMenuParts} state={state} />;
+}
+
 function BlockHandleMenuStart() {
   const state = useBlockMenuState();
 
   return (
-    <>
-      <DropdownMenuGroup>
-        <TurnIntoItems parts={dropdownMenuParts} state={state} />
-        <ColorItems parts={dropdownMenuParts} state={state} />
-      </DropdownMenuGroup>
-      <BlockMenuSeparator />
-    </>
+    <DropdownMenuGroup>
+      <TurnIntoItems parts={dropdownMenuParts} state={state} />
+      <ColorItems parts={dropdownMenuParts} state={state} />
+    </DropdownMenuGroup>
   );
 }
 
-function BlockHandleMenuActions() {
+function BlockHandleMenuLayout() {
   const state = useBlockMenuState();
 
-  return <ActionItems parts={dropdownMenuParts} state={state} />;
+  return <LayoutItems parts={dropdownMenuParts} state={state} />;
 }
 
 function BlockHandleMenuEnd() {
-  const state = useBlockMenuState();
+  const editor = useEditor();
 
-  return (
-    <>
-      {(state.indentInstalled ||
-        state.alignInstalled ||
-        state.numberedActive) && <BlockMenuSeparator />}
-      <FormatItems parts={dropdownMenuParts} state={state} />
-    </>
-  );
+  return editor.plugin(AuthoredReactPlugin).installed ? (
+    <SuggestEditsItem Item={DropdownMenuItem} />
+  ) : null;
 }
 
 // One value for every render, so providing it re-renders no block handle.
 const blockHandleMenuExtension: BlockHandleMenuExtension = {
-  actions: <BlockHandleMenuActions />,
   end: <BlockHandleMenuEnd />,
+  layout: <BlockHandleMenuLayout />,
+  quickActions: <BlockHandleMenuQuickActions />,
   start: <BlockHandleMenuStart />,
 };
 
@@ -1039,7 +999,7 @@ export function BlockContextMenu({ children }: WrapContentProps) {
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent
-        className="flex max-h-[min(78dvh,640px)] w-[256px] max-w-[calc(100vw-16px)] animate-none! flex-col overflow-hidden rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] transition-none! data-[state=closed]:animate-none! data-[state=open]:animate-none! dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] data-open:animate-none! data-closed:animate-none! [&_[role^=menuitem]]:h-7 [&_[role^=menuitem]]:gap-2 [&_[role^=menuitem]]:py-0 [&_svg:not([class*=size-])]:size-4"
+        className="flex max-h-[min(78dvh,640px)] w-[256px] max-w-[calc(100vw-16px)] animate-none! flex-col overflow-hidden rounded-xl border border-border/80 p-1 shadow-md transition-none! data-[state=closed]:animate-none! data-[state=open]:animate-none! data-open:animate-none! data-closed:animate-none! [&_[role^=menuitem]]:h-7 [&_[role^=menuitem]]:gap-2 [&_[role^=menuitem]]:py-0 [&_svg:not([class*=size-])]:size-4"
         data-editor-keep-selection-visible=""
         onFinalFocus={(event) => {
           event.preventDefault();
@@ -1094,97 +1054,73 @@ function BlockContextMenuItems() {
   );
   const { canToggle, isSelectionAllLocked, isSelectionOwnLocked } =
     selectionLock;
-  const formatShortcut = useFormatShortcut();
   // The hotkeys are DndPlugin's, so they show only where it binds them.
   const dndInstalled = editor.plugin(DndPlugin).installed;
-  const linkShortcut = formatShortcut(
-    dndInstalled ? BLOCK_LINK_KEYS : undefined
-  );
-  const duplicateShortcut = formatShortcut(
-    dndInstalled ? DUPLICATE_BLOCK_KEYS : undefined
-  );
 
   return (
     <BlockMenuSearch footer={<BlockMenuFooter />}>
       <BlockMenuHeader />
+      <BlockMenuQuickActions>
+        <BlockMenuQuickAction
+          disabled={!can.duplicate}
+          icon={<CopyIcon />}
+          keys={dndInstalled ? DUPLICATE_BLOCK_KEYS : undefined}
+          label="Duplicate"
+          parts={contextMenuParts}
+          onSelect={() => {
+            if (editor.read.view.isReadOnly()) return;
+
+            editor.update((tx) => {
+              tx.blocks.duplicate();
+            });
+          }}
+        />
+        <BlockMenuQuickAction
+          disabled={!hasSelection}
+          icon={<Link2Icon />}
+          keys={dndInstalled ? BLOCK_LINK_KEYS : undefined}
+          label="Copy link"
+          parts={contextMenuParts}
+          searchLabel="Copy link to block"
+          onSelect={() => {
+            const block = readBlocks(editor)[0]?.[0];
+
+            if (ElementApi.isElement(block)) {
+              void copyBlockLink(editor, block);
+            }
+          }}
+        />
+        <QuickActionItems parts={contextMenuParts} state={state} />
+        <BlockMenuQuickAction
+          disabled={!can.remove}
+          icon={<Trash2Icon />}
+          label="Delete"
+          parts={contextMenuParts}
+          shortcut="Del"
+          variant="destructive"
+          onSelect={() => {
+            if (editor.read.view.isReadOnly()) return;
+
+            editor.update.nodes.remove();
+          }}
+        />
+      </BlockMenuQuickActions>
+      <ContextMenuBlockSeparator />
+
       <ContextMenuGroup>
         <TurnIntoItems parts={contextMenuParts} state={state} />
         <ColorItems parts={contextMenuParts} state={state} />
+        <BlockMenuLayout parts={contextMenuParts}>
+          <MoveItems editable={editable} />
+          <LayoutItems parts={contextMenuParts} state={state} />
+        </BlockMenuLayout>
       </ContextMenuGroup>
       <ContextMenuBlockSeparator />
 
       <ContextMenuGroup>
-        <MenuMatch terms={['Copy link to block']}>
-          <ContextMenuItem
-            aria-keyshortcuts={linkShortcut?.ariaKeyShortcuts}
-            disabled={!hasSelection}
-            onSelect={() => {
-              const block = readBlocks(editor)[0]?.[0];
-
-              if (ElementApi.isElement(block)) {
-                void copyBlockLink(editor, block);
-              }
-            }}
-          >
-            <Link2Icon />
-            Copy link to block
-            {linkShortcut && (
-              <ContextMenuShortcut aria-hidden="true">
-                {linkShortcut.label}
-              </ContextMenuShortcut>
-            )}
-          </ContextMenuItem>
-        </MenuMatch>
-        <MenuMatch terms={['Duplicate']}>
-          <ContextMenuItem
-            aria-keyshortcuts={duplicateShortcut?.ariaKeyShortcuts}
-            disabled={!can.duplicate}
-            onSelect={() => {
-              if (editor.read.view.isReadOnly()) return;
-
-              editor.update((tx) => {
-                tx.blocks.duplicate();
-              });
-            }}
-          >
-            <CopyIcon />
-            Duplicate
-            {duplicateShortcut && (
-              <ContextMenuShortcut aria-hidden="true">
-                {duplicateShortcut.label}
-              </ContextMenuShortcut>
-            )}
-          </ContextMenuItem>
-        </MenuMatch>
-        <MenuMatch terms={['Delete']}>
-          <ContextMenuItem
-            disabled={!can.remove}
-            onSelect={() => {
-              if (editor.read.view.isReadOnly()) return;
-
-              editor.update.nodes.remove();
-            }}
-          >
-            <Trash2Icon />
-            Delete
-            <ContextMenuShortcut aria-hidden="true">Del</ContextMenuShortcut>
-          </ContextMenuItem>
-        </MenuMatch>
-      </ContextMenuGroup>
-
-      <ActionItems parts={contextMenuParts} state={state} />
-      <ContextMenuBlockSeparator />
-      <ContextMenuGroup>
-        <MoveItems editable={editable} />
-      </ContextMenuGroup>
-
-      {(state.indentInstalled ||
-        state.alignInstalled ||
-        state.numberedActive) && <ContextMenuBlockSeparator />}
-      <FormatItems parts={contextMenuParts} state={state} />
-      <ContextMenuBlockSeparator />
-
-      <ContextMenuGroup>
+        {editor.plugin(AuthoredReactPlugin).installed && (
+          <SuggestEditsItem Item={ContextMenuItem} />
+        )}
         <MenuMatch terms={['Cut']}>
           <ContextMenuItem
             disabled={!can.remove}
