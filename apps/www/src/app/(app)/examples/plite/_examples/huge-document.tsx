@@ -388,39 +388,15 @@ const HugeDocumentExample = () => {
   );
 };
 
-const Heading = ({
-  children,
-  style: styleProp,
-  showSelectedHeadings = false,
-  ref,
-  ...props
-}: React.ComponentProps<'h1'> & {
-  showSelectedHeadings: boolean;
-  ref?: React.Ref<HTMLHeadingElement>;
-}) => {
-  if (showSelectedHeadings) {
-    return <SelectedHeading ref={ref} style={styleProp} {...props} />;
-  }
-
-  return (
-    <h1 ref={ref} {...props} style={styleProp}>
-      {children}
-    </h1>
-  );
-};
-
 const SelectedHeading = ({
   children,
   style: styleProp,
-  ref,
   ...props
-}: React.ComponentProps<'h1'> & {
-  ref?: React.Ref<HTMLHeadingElement>;
-}) => {
+}: React.ComponentProps<'h1'>) => {
   const selected = useElementSelected();
   const style = { ...styleProp, color: selected ? 'green' : undefined };
   return (
-    <h1 ref={ref} {...props} style={style}>
+    <h1 {...props} style={style}>
       {children}
     </h1>
   );
@@ -438,14 +414,18 @@ const Element = ({ attributes, children, element }: RenderElementProps) => {
 
   switch (element.type) {
     case 'heading-one': {
+      if (showSelectedHeadings) {
+        return (
+          <SelectedHeading {...attributes} style={style}>
+            {children}
+          </SelectedHeading>
+        );
+      }
+
       return (
-        <Heading
-          {...attributes}
-          showSelectedHeadings={showSelectedHeadings}
-          style={style}
-        >
+        <h1 {...attributes} style={style}>
           {children}
-        </Heading>
+        </h1>
       );
     }
     default: {
