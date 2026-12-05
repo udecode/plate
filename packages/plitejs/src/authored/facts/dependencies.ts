@@ -41,8 +41,10 @@ export type Dependencies = ContextLookup &
 
 export const createDependencies = (
   facts: ContextLookup,
-  carried: Carried = () => 0
+  carried: Carried = () => 0,
+  options: Readonly<{ mint?: boolean }> = {}
 ): Dependencies => {
+  const { mint = true } = options;
   const added = new Map<string, ContextRecord>();
   const minted: ContextRecord[] = [];
   const recording: ContextLookup = {
@@ -76,6 +78,24 @@ export const createDependencies = (
       return true;
     });
     const inserts = unique.filter(isContextInsertion);
+    const held: AuthoredMember[] = fresh
+      ? []
+      : readMembers(target).filter(
+          (member) =>
+            member.kind === 'held' ||
+            member.kind === 'reserve' ||
+            member.kind === 'as' ||
+            member.kind === 'end'
+        );
+
+    if (!mint) {
+      return withMembers(target, [
+        ...unique.filter((mark) => !isContextInsertion(mark)),
+        ...inserts,
+        ...held,
+      ]);
+    }
+
     const claim = inserts.at(-1);
     const { ctx, records } = contextFor(
       recording,
@@ -86,16 +106,6 @@ export const createDependencies = (
       added.set(record.ctx, record);
       minted.push(record);
     }
-
-    const held: AuthoredMember[] = fresh
-      ? []
-      : readMembers(target).filter(
-          (member) =>
-            member.kind === 'held' ||
-            member.kind === 'reserve' ||
-            member.kind === 'as' ||
-            member.kind === 'end'
-        );
 
     return withMembers(target, [
       ...unique.filter((mark) => !isContextInsertion(mark)),

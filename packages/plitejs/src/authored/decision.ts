@@ -753,12 +753,15 @@ export const decide = (
   if (resolution.unplaceable) return { status: 'invalid' };
 
   const decision = token();
+  const decided =
+    windowed &&
+    windowedValue(value, windowed, actions, resolveSchema.ownership);
   const beforeFacts = factsOf(value);
-  const facts = windowed ? beforeFacts : null;
+  const afterFacts = decided ? factsOf(decided.value) : null;
   const markStaysStored = (id: string) =>
     windowed
       ? windowed.windows.some(
-          ({ after }) => claimIn(after, getDefined(facts), id) !== null
+          ({ after }) => claimIn(after, getDefined(afterFacts), id) !== null
         )
       : !!claimOf(getDefined(whole).value, id);
   const taken = takenWithoutVerdict(
@@ -797,9 +800,6 @@ export const decide = (
     ),
     resolution.resolvedOf
   );
-  const decided =
-    windowed &&
-    windowedValue(value, windowed, actions, resolveSchema.ownership);
   const written = verdicts.map((record) =>
     record.verdict === 'accept'
       ? {

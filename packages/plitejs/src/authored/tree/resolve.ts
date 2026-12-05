@@ -1358,6 +1358,7 @@ export const resolveAuthoredChildren = (
  * left half the deciding run found. It stops once it has the verdict.
  */
 type Probe = {
+  active: ReadonlySet<string | Node>;
   othersPending: ReadonlySet<string>;
   key: string | Node;
   left: Node;
@@ -1427,7 +1428,9 @@ const resolveIn = (
 ): AuthoredResolution | null => {
   const {
     facts = NO_FACTS,
-    dependencies = createDependencies(facts),
+    // Callers that omit `dependencies` do not collect minted context records,
+    // so keep stacked insertions inline rather than emitting dangling `in` refs.
+    dependencies = createDependencies(facts, undefined, { mint: false }),
     stores = false,
     withdraws = false,
     part,
@@ -1905,6 +1908,18 @@ const resolveIn = (
 
     return values;
   };
+  const probeCutWaits = new Set<string>();
+  const settleProbe = (settled: Settled): Settled =>
+    probeCutWaits.size === 0
+      ? settled
+      : {
+          waits: [
+            ...new Set([
+              ...('waits' in settled ? settled.waits : []),
+              ...probeCutWaits,
+            ]),
+          ],
+        };
   const probed = new Map<string | Node, Map<string, Settled>>();
   const probeUnder = (
     assignment: Assignment,
@@ -1922,6 +1937,7 @@ const resolveIn = (
     if (known) return known;
 
     const run: Probe = {
+      active: new Set([...(probe?.active ?? []), key]),
       othersPending,
       key,
       left,
@@ -2028,21 +2044,23 @@ const resolveIn = (
         around,
         {
           pendingOf: pendingOf && ((node) => pendingOf(node).filter(undecided)),
-          probe: probe
-            ? null
-            : (assignment) =>
-                probeUnder(
-                  assignment,
-                  key,
-                  storedLeft,
-                  (rightKeys ??= rightKeysOf(halves)),
-                  othersPending
-                ),
+          probe:
+            probe && (probe.active.has(key) || probe.active.size >= 4)
+              ? null
+              : (assignment) =>
+                  probeUnder(
+                    assignment,
+                    key,
+                    storedLeft,
+                    (rightKeys ??= rightKeysOf(halves)),
+                    othersPending
+                  ),
           survives,
         }
       );
     };
-    let othersPending = probe?.othersPending ?? new Set<string>();
+    let othersPending =
+      probe?.key === key ? probe.othersPending : new Set<string>();
     let result = settleWithOthersPending(othersPending);
 
     if (probe?.key !== key) {
@@ -2059,17 +2077,21 @@ const resolveIn = (
     }
 
     if (probe?.key === key) {
-      probe.settled =
+      probe.settled = settleProbe(
         probe.left !== storedLeft
           ? { verdict: 'apart' }
           : 'verdict' in result &&
               result.verdict === 'together' &&
               !joinKeeps(key, halves, probe.rightKeys)
             ? { waits: [] }
-            : result;
+            : result
+      );
     }
     if ('waits' in result) {
-      for (const change of result.waits) waits.add(change);
+      for (const change of result.waits) {
+        waits.add(change);
+        if (probe && probe.key !== key) probeCutWaits.add(change);
+      }
 
       return 'wait';
     }
@@ -2793,7 +2815,9 @@ const resolveIn = (
   });
 
   if (probe && typeof probe.key !== 'string') {
-    probe.settled ??= { verdict: survives(probe.left) ? 'apart' : 'gone' };
+    probe.settled ??= settleProbe({
+      verdict: survives(probe.left) ? 'apart' : 'gone',
+    });
 
     return null;
   }
@@ -3308,8 +3332,9 @@ const resolveIn = (
                 : { verdict: piecesStand ? 'apart' : 'gone' };
 
             if (probe?.key === cut.cut) {
-              probe.settled =
-                probe.left === original ? settles : { verdict: 'apart' };
+              probe.settled = settleProbe(
+                probe.left === original ? settles : { verdict: 'apart' }
+              );
             }
             for (const change of pendingRemovals) waits.add(change);
 
@@ -4117,7 +4142,9 @@ const resolveIn = (
   );
 
   if (probe) {
-    probe.settled ??= { verdict: survives(probe.left) ? 'apart' : 'gone' };
+    probe.settled ??= settleProbe({
+      verdict: survives(probe.left) ? 'apart' : 'gone',
+    });
 
     return null;
   }
