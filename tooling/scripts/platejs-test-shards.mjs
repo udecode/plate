@@ -94,6 +94,8 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'date-react',
       'details',
       'details-react',
+      'dnd',
+      'dnd-react',
       'field',
       'field-react',
       'find',

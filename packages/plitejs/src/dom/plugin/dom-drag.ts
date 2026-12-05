@@ -11,6 +11,7 @@ import {
 } from '../..';
 import {
   checkFilesLanding,
+  checkInsertLanding,
   checkTransfer,
   transferEntries,
 } from '../../core/transfer';
@@ -75,6 +76,8 @@ export type DOMDropTargetOptions = Readonly<{
   files?: EditorElement | readonly EditorElement[];
   /** Source view of `nodes` or `range`; defaults to the drag session's. */
   from?: AnyEditor;
+  /** External block or blocks to insert; resolves through schema and transfer vetoes. */
+  insert?: EditorElement | readonly EditorElement[];
   nodes?: readonly NodeKey[];
   range?: Range;
 }>;
@@ -688,7 +691,13 @@ export const resolveDOMDropTarget = (
       ? (session.source.anchor.resolve() ?? undefined)
       : undefined);
 
-  if (!options.files && !options.nodes && textRange && from) {
+  if (
+    !options.files &&
+    !options.insert &&
+    !options.nodes &&
+    textRange &&
+    from
+  ) {
     const point = pointAt(editor, input);
 
     if (!point) return null;
@@ -709,8 +718,16 @@ export const resolveDOMDropTarget = (
   const hasFiles = Array.isArray(options.files)
     ? options.files.length > 0
     : Boolean(options.files);
+  const insertOption = options.insert;
+  const insertFit = Array.isArray(insertOption)
+    ? insertOption.length > 0
+      ? insertOption
+      : null
+    : insertOption
+      ? [insertOption]
+      : null;
 
-  if (!hasFiles && !nodes) return null;
+  if (!hasFiles && !insertFit && !nodes) return null;
 
   const types = input.dataTransfer ? Array.from(input.dataTransfer.types) : [];
   const filesOption = options.files;
@@ -769,7 +786,9 @@ export const resolveDOMDropTarget = (
 
     return fileFit
       ? checkFilesLanding(editor, types, fileFit, to)
-      : checkTransfer(editor, { from, nodes, to }, intent);
+      : insertFit
+        ? checkInsertLanding(editor, insertFit, to)
+        : checkTransfer(editor, { from, nodes, to }, intent);
   };
   const landed = (
     check: TransferCheck,
@@ -793,7 +812,7 @@ export const resolveDOMDropTarget = (
   // container's band overlaps them, so grabbing and releasing moves nothing.
   // A handle's gutter sits outside its block's host, so the resolved anchor
   // counts too while the pointer is alongside it.
-  if (!copy && !fileFit && nodes) {
+  if (!copy && !fileFit && !insertFit && nodes) {
     const dragged = (candidate: Candidate | null) =>
       !!candidate && nodes.includes(candidate.key);
     const alongside = (candidate: Candidate) => {
@@ -849,7 +868,7 @@ export const resolveDOMDropTarget = (
     return landed(winner.check, 'y');
   }
 
-  if (anchor && nodes && !copy && !fileFit) {
+  if (anchor && nodes && !copy && !fileFit && !insertFit) {
     const side =
       (level.path.length === 0 && paddingSide(root, anchor.host, input)) ||
       (inEndStrip(anchor.host, input) ? ('end' as const) : null);

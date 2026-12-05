@@ -7,6 +7,7 @@
     "agent-projects-memory-demo": ["2026-12-05-agent-memory"],
     "dnd": [
       "2026-12-05-block-handle-menu",
+      "2026-12-05-dnd-core-extraction",
       "2026-12-05-dnd-external-drop",
       "2026-12-04-notion-grade-editor-menus",
       "2026-12-04-ui-async-resilience",

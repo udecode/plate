@@ -112,6 +112,16 @@
       "import": "./dist/react/features/details/index.js",
       "default": "./dist/react/features/details/index.js"
     },
+    "./dnd": {
+      "types": "./dist/features/dnd/index.d.ts",
+      "import": "./dist/features/dnd/index.js",
+      "default": "./dist/features/dnd/index.js"
+    },
+    "./dnd/react": {
+      "types": "./dist/react/features/dnd/index.d.ts",
+      "import": "./dist/react/features/dnd/index.js",
+      "default": "./dist/react/features/dnd/index.js"
+    },
     "./diff": {
       "types": "./dist/diff/index.d.ts",
       "import": "./dist/diff/index.js",
@@ -439,6 +449,8 @@
     "lint:partition:date-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs date-react",
     "lint:partition:details": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs details",
     "lint:partition:details-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs details-react",
+    "lint:partition:dnd": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs dnd",
+    "lint:partition:dnd-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs dnd-react",
     "lint:partition:docx-export": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs docx-export",
     "lint:partition:docx-html": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs docx-html",
     "lint:partition:docx-import": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs docx-import",
@@ -525,6 +537,8 @@
     "test:partition:date": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs date",
     "test:partition:details": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs details",
     "test:partition:details-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs details-react",
+    "test:partition:dnd": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs dnd",
+    "test:partition:dnd-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs dnd-react",
     "test:partition:docx-export": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-export",
     "test:partition:docx-html": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-html",
     "test:partition:docx-import": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-import",

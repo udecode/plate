@@ -38,6 +38,8 @@
         "../platejs/src/react/features/details/index.ts"
       ],
       "platejs/diff": ["../platejs/src/diff/index.ts"],
+      "platejs/dnd": ["../platejs/src/features/dnd/index.ts"],
+      "platejs/dnd/react": ["../platejs/src/react/features/dnd/index.ts"],
       "platejs/docx/export": ["../platejs/src/docx/export/index.ts"],
       "platejs/docx/import": ["../platejs/src/docx/import/index.ts"],
       "platejs/docx/paste": ["../platejs/src/docx/paste/index.ts"],

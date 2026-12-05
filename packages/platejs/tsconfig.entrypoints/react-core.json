@@ -27,6 +27,7 @@
     "../src/react/features/comments/**/*",
     "../src/react/features/date/**/*",
     "../src/react/features/details/**/*",
+    "../src/react/features/dnd/**/*",
     "../src/react/features/upload/**/*",
     "../src/react/features/field/**/*",
     "../src/react/features/footnote/**/*",

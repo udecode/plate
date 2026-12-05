@@ -3688,18 +3688,6 @@
         "description": "A search field over a block menu's items. Items call `useBlockMenuMatch` to hide themselves; Enter runs the first match."
       },
       {
-        "name": "DndExternalDropProvider",
-        "props": [
-          {
-            "name": "handler",
-            "required": true,
-            "type": "ExternalDropHandler | null"
-          }
-        ],
-        "source": "apps/www/src/registry/components/editor/dnd.tsx",
-        "description": "Routes external drags over this editor to `handler` while mounted. Pass `null` to turn external drops off."
-      },
-      {
         "name": "HandleActionItems",
         "props": [
           {

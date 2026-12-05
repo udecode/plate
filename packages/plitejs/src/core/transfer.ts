@@ -1362,6 +1362,40 @@ export const checkFilesLanding = (
   }
 };
 
+export const checkInsertLanding = (
+  editor: AnyEditor,
+  fit: readonly Element[],
+  to: TransferEdge
+): TransferCheck => {
+  try {
+    if (editor.read.view.isReadOnly()) refuse('read-only-target');
+
+    return {
+      admitted: true,
+      to: landAt(
+        editor,
+        {
+          fit,
+          from: editor,
+          intent: 'copy',
+          moving: null,
+          payload: {
+            kind: 'nodes',
+            nodes: fit,
+            parentKeys: fit.map(() => null),
+          },
+          relation: 'independent',
+        },
+        to
+      ).edge,
+    };
+  } catch (error) {
+    if (!(error instanceof TransferRefusalError)) throw error;
+
+    return { admitted: false, reason: error.reason };
+  }
+};
+
 /** The `editor.read.transfer` group. */
 export type TransferRead = Readonly<{
   /**

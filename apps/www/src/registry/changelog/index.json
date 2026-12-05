@@ -61,6 +61,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-dnd-core-extraction",
+      "href": "/registry/changelog/2026-12-05-dnd-core-extraction.json",
+      "status": "draft",
+      "kind": "wiring",
+      "summary": "Move shared drag-and-drop engine to platejs/dnd and platejs/dnd/react",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["dnd"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-dnd-external-drop",
       "href": "/registry/changelog/2026-12-05-dnd-external-drop.json",
       "status": "draft",

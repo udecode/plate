@@ -62,6 +62,10 @@
         "../../packages/platejs/src/react/features/details/index.ts"
       ],
       "platejs/diff": ["../../packages/platejs/src/diff/index.ts"],
+      "platejs/dnd": ["../../packages/platejs/src/features/dnd/index.ts"],
+      "platejs/dnd/react": [
+        "../../packages/platejs/src/react/features/dnd/index.ts"
+      ],
       "platejs/docx/export": [
         "../../packages/platejs/src/docx/export/index.ts"
       ],
