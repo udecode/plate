@@ -8359,6 +8359,171 @@
       "type": "registry:component"
     },
     {
+      "name": "dropdown-chip",
+      "title": "Dropdown Chip",
+      "description": "Inline color-toned status pills bound to org presets or ad-hoc option sets, with a keyboard-accessible option menu and HTML, Markdown, DOCX and plain-text codecs that never forge a preset on paste.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/editor-dropdown-menu.json",
+        "https://platejs.org/r/use-mounted.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/lib/format-blocks-engine.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/registry/components/editor/dropdown-chip-plugin.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/dropdown-chip-plugin.ts"
+        },
+        {
+          "path": "src/registry/components/editor/dropdown-chip-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/dropdown-chip-static.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/dropdown-chip.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/dropdown-chip.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/format-blocks",
+            "title": "Format Blocks"
+          }
+        ],
+        "examples": [
+          "format-blocks-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "dropdown-chip-static",
+      "title": "Dropdown Chip Static",
+      "description": "Zero-JS server renderer for dropdown status pills with tone and org-preset lock badge.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "files": [
+        {
+          "path": "src/registry/lib/format-blocks-engine.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/registry/components/editor/dropdown-chip-plugin.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/dropdown-chip-plugin.ts"
+        },
+        {
+          "path": "src/registry/components/editor/dropdown-chip-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/dropdown-chip-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/format-blocks",
+            "title": "Format Blocks"
+          }
+        ],
+        "examples": [
+          "format-blocks-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "format-blocks",
+      "title": "Format Blocks",
+      "description": "Building Blocks picker with save-selection-as-block, @ mention sources for status pills and blocks, and a bottom-bar or side-panel Format AI composer that proposes Match doc format and Match writing style as tracked suggestions.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/dropdown-chip.json",
+        "https://platejs.org/r/suggestion.json",
+        "https://platejs.org/r/mention.json",
+        "button",
+        "input",
+        "popover"
+      ],
+      "files": [
+        {
+          "path": "src/registry/lib/format-blocks-engine.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/registry/components/editor/format-blocks-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/format-blocks-static.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/format-blocks.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/format-blocks.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/format-blocks",
+            "title": "Format Blocks"
+          }
+        ],
+        "examples": [
+          "format-blocks-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "format-blocks-static",
+      "title": "Format Blocks Static",
+      "description": "Zero-JS server summary of a style blueprint, approved org Building Blocks, and dropdown status presets.",
+      "dependencies": [
+        "cn"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/dropdown-chip-static.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/lib/format-blocks-engine.ts",
+          "type": "registry:lib"
+        },
+        {
+          "path": "src/registry/components/editor/format-blocks-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/format-blocks-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/format-blocks",
+            "title": "Format Blocks"
+          }
+        ],
+        "examples": [
+          "format-blocks-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "ai-api",
       "dependencies": [
         "@ai-sdk/gateway@4",
@@ -8914,6 +9079,18 @@
       "files": [
         {
           "path": "src/registry/lib/page-chrome-engine.ts",
+          "type": "registry:lib"
+        }
+      ],
+      "type": "registry:lib"
+    },
+    {
+      "name": "format-blocks-engine",
+      "description": "Zero-import Format & Style Transfer engine: preset-bound and ad-hoc dropdown chip data, Building Block allowlist sanitizing, structure-only style blueprints, lossless match-format plans, and exemplar bleed scanning.",
+      "dependencies": [],
+      "files": [
+        {
+          "path": "src/registry/lib/format-blocks-engine.ts",
           "type": "registry:lib"
         }
       ],
@@ -10551,6 +10728,50 @@
           {
             "route": "/docs/pagination",
             "title": "Pagination"
+          }
+        ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "format-blocks-demo",
+      "title": "Format blocks & status pills",
+      "description": "A launch spec with inline status pills, @ inserted dropdowns and Building Blocks, and a Format AI composer that proposes Match doc format and Match writing style as tracked suggestions, blocking rewrites that leak exemplar codenames.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/align.json",
+        "https://platejs.org/r/basic-nodes.json",
+        "https://platejs.org/r/callout.json",
+        "https://platejs.org/r/dropdown-chip.json",
+        "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/format-blocks.json",
+        "https://platejs.org/r/line-height.json",
+        "https://platejs.org/r/mention.json",
+        "https://platejs.org/r/suggestion.json",
+        "https://platejs.org/r/suggestion-review-bar.json",
+        "https://platejs.org/r/user-directory.json",
+        "button",
+        "native-select"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/format-blocks-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/format-blocks-value.ts",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "containerClassName": "h-dvh",
+        "docs": [
+          {
+            "route": "/docs/format-blocks",
+            "title": "Format Blocks"
           }
         ]
       },

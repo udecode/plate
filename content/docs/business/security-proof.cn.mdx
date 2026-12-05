@@ -1,23 +1,23 @@
 ---
 title: 安全验证包
-description: 在发布变更前于 CI 中运行 58 项确定性必拦安全金丝雀测试并校验实时安全配置。
+description: 在发布变更前于 CI 中运行 59 项确定性必拦安全金丝雀测试并校验实时安全配置。
 ---
 
 <BusinessModuleInfo name="security-proof" />
 
-`@plate-business/security-proof` 将自有源码的验证套件安装到 `src/server/plate-security/security-proof/`。它会检查你的实时 `PlateSecurityKernel` 配置是否已开启核心防护，并针对真实策略与 PDF 渲染器运行全部 58 项必拦安全金丝雀测试。
+`@plate-business/security-proof` 将自有源码的验证套件安装到 `src/server/plate-security/security-proof/`。它会检查你的实时 `PlateSecurityKernel` 配置是否已开启核心防护，并针对真实策略与 PDF 渲染器运行全部 59 项必拦安全金丝雀测试。
 
 ## 强制保障内容
 
 - **快速失败的配置就绪门禁：** `assertSecurityProfileReady(kernel.profile)` 在 CI 运行更深层套件之前，先拒绝缺少非空 `policyVersion`、脱敏规则、仅建议式智能体限制、审计哈希链、审批门禁或媒体白名单的策略。
-- **58 项确定性必拦安全金丝雀（`runPlateSecurityCanaries`）：** 覆盖四大安全类别：
+- **59 项确定性必拦安全金丝雀（`runPlateSecurityCanaries`）：** 覆盖四大安全类别：
   - **数据脱敏与 ACL：** 线上级区块、章节、标签页、评论、数据库门户、行所有者、字段、多文档 Workspace Shape 与 Markdown 知识库 `[[wikilink]]`/`![[embed]]` 脱敏，以及聚合查询小分桶防推断抑制、CloudSafe Frontmatter/FolderAuthorityLock 围栏与本地 E2EE 密钥纪元/零明文校验。
   - **AI 智能体、Live Blocks 与 MCP Apps 沙箱：** 智能体限制、托管工作区策略、输入器 DLP、Live Blocks 与 MCP Apps CSP 守卫、产物锁定、分享/二创分支与白板隔离。
   - **审批与审计追踪：** 修订版锁定审批、职责分离、投票法定人数、签署包、手写审阅门禁与防篡改 WORM 审计链。
   - **安全导入与导出：** 隔离 CSV/XLSX/Airtable 导入、脱敏 Excel 工作簿、防 SSRF Webhook、Git 合并前门禁与零网络合规 PDF。
 - **成对正负对照校验：** 每项金丝雀都同时验证两件事：启用你的防护配置时未授权行为被拦截，以及移除或遗漏防护时检查失败，防止 CI 出现静默假绿。
 - **面向 CI 日志的单行配置摘要：** `describeSecurityProfile(kernel.profile)` 输出紧凑的键值摘要，清晰展示生效的安全边界，便于构建日志留档与合规取证。
-- **直接接入 `plate verify` CI：** 直接将 `kernel.profile` 导出到 `plate-verify.config.ts`，让 `plate verify --suite sync-security,ai-sandbox` 及可选领域套件（含 `workspace-query`、`workspace-blobs`、`voice-compliance`、`workspace-schemas`、`e2ee-recovery`、`workspace-migration`、`workspace-ai`、`ai-blocks`、`doc-share`、`scoped-lens` 与 `print-chrome`）在每个拉取请求上探测完全一致的实时策略。
+- **直接接入 `plate verify` CI：** 直接将 `kernel.profile` 导出到 `plate-verify.config.ts`，让 `plate verify --suite sync-security,ai-sandbox` 及可选领域套件（含 `workspace-query`、`workspace-blobs`、`voice-compliance`、`workspace-schemas`、`e2ee-recovery`、`workspace-migration`、`workspace-ai`、`ai-blocks`、`doc-share`、`scoped-lens`、`print-chrome` 与 `format-transfer`）在每个拉取请求上探测完全一致的实时策略。
 - **诚实的适用范围：** 金丝雀仅验证接入 `SecurityProofTarget` 的策略、脱敏规则、存储与渲染器；如果应用其他外部路由绕过了内核，该套件无法捕获那些外部绕过。
 
 ## 快速开始

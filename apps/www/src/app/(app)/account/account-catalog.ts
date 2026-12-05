@@ -284,6 +284,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title:
           'Print Chrome classification anti-strip, first-page/odd-even/root-redirection locks, locked legal line numbers, server viewer watermarks, redacted caption/cross-ref consistency & append-only receipts',
       },
+      {
+        id: 'format-transfer-canary-bleed-and-org-block-lock',
+        title:
+          'Structural-only style blueprint isolation, exemplar canary-bleed firewall, org building-block & dropdown preset separation-of-duties locks, chip admission integrity & signed WORM receipts',
+      },
     ],
     id: 'publishing',
   },
@@ -690,6 +695,29 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     title: 'Floating Discussion & Comment Sync',
   },
   {
+    category: 'workspace',
+    demoHref: '/blocks/format-blocks-demo',
+    description:
+      'Standalone Cloudflare Worker and D1 CAS store for org Building Blocks with SoD approval, org Dropdown status presets, structural-only StyleBlueprint extraction, BYOK Match doc format / Match writing style transfer with exemplar canary-bleed scanning, and a Paper-ready client.',
+    docHref: '/docs/pro/slices/format-blocks',
+    files: [
+      '@lib/format-blocks/format-blocks-engine.ts',
+      '@lib/format-blocks/format-blocks-store.ts',
+      '@lib/format-blocks/format-blocks-worker.ts',
+      '@lib/format-blocks/README.md',
+    ],
+    infra: 'Cloudflare Workers + D1 (zero platejs runtime)',
+    name: 'format-blocks',
+    registryDependencies: [
+      '@plate/dropdown-chip',
+      '@plate/format-blocks',
+      '@plate/format-blocks-static',
+      '@plate/format-blocks-engine',
+    ],
+    relatedPluginHref: '/docs/format-blocks',
+    title: 'Org Building Blocks, Dropdown Presets & Style Transfer Worker',
+  },
+  {
     category: 'publishing',
     demoHref: '/blocks/gitsync-demo',
     description:
@@ -1051,7 +1079,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
 export const PRO_SKILLS: readonly SkillCatalogItem[] = [
   {
     description:
-      '1-command Cloudflare Workers, Durable Objects, D1, R2, and Browser Run deploy (v1.39.0) with live print-chrome and workspace smoke verification.',
+      '1-command Cloudflare Workers, Durable Objects, D1, R2, and Browser Run deploy (v1.40.0) with live format-blocks, print-chrome, and workspace smoke verification.',
     name: 'plate-deploy-cloudflare',
     tier: 'pro',
     title: 'Deploy Plate on Cloudflare Workers',
@@ -1109,7 +1137,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share,scoped-lens,print-chrome.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share,scoped-lens,print-chrome,format-transfer.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',

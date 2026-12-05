@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-format-blocks",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-format-blocks.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Format Blocks engine, inline Dropdown status chips, Building Blocks picker, @ mention onSelect hook, bottom-bar/side-panel Format AI composer, static RSC summaries, and format-blocks-demo",
+  "targets": [
+    {
+      "name": "format-blocks-engine",
+      "files": ["apps/www/src/registry/lib/format-blocks-engine.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "dropdown-chip",
+      "files": [
+        "apps/www/src/registry/components/editor/dropdown-chip-plugin.ts",
+        "apps/www/src/registry/components/editor/dropdown-chip-static.tsx",
+        "apps/www/src/registry/components/editor/dropdown-chip.tsx",
+        "apps/www/src/registry/lib/format-blocks-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "dropdown-chip-static",
+      "files": [
+        "apps/www/src/registry/components/editor/dropdown-chip-plugin.ts",
+        "apps/www/src/registry/components/editor/dropdown-chip-static.tsx",
+        "apps/www/src/registry/lib/format-blocks-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "format-blocks",
+      "files": [
+        "apps/www/src/registry/components/editor/format-blocks-static.tsx",
+        "apps/www/src/registry/components/editor/format-blocks.tsx",
+        "apps/www/src/registry/lib/format-blocks-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "format-blocks-static",
+      "files": [
+        "apps/www/src/registry/components/editor/format-blocks-static.tsx",
+        "apps/www/src/registry/lib/format-blocks-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "format-blocks-demo",
+      "files": [
+        "apps/www/src/registry/examples/format-blocks-demo.tsx",
+        "apps/www/src/registry/examples/values/format-blocks-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "mention",
+      "files": ["apps/www/src/registry/components/editor/mention.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-format-blocks-dropdown-chips-building-blocks-style-transfer",
+      "kind": "new",
+      "summary": "Add inline Dropdown status chips, reusable Building Blocks picker, `@` mention `onSelect` hook, bottom-bar/side-panel Format AI composer (`Match doc format` / `Match writing style` with tracked diffs), zero-JS RSC summaries, and `/blocks/format-blocks-demo`",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "format-blocks-engine",
+        "dropdown-chip",
+        "dropdown-chip-static",
+        "format-blocks",
+        "format-blocks-static",
+        "format-blocks-demo",
+        "mention"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-format-blocks",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -274,6 +274,12 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
       'Cloudflare Workers + D1 + Durable Object 房间令牌（无需 platejs 运行时）',
     title: '角色权限分享链接、评论任务与命名版本对比 Worker',
   },
+  'format-blocks': {
+    description:
+      '独立 Cloudflare D1 与风格迁移 Worker（无需 platejs 运行时），提供组织级构建块库与职责分离审批、共享下拉状态预设、仅结构 StyleBlueprint 提取、带金丝雀防泄漏防火墙的格式/写作风格迁移以及通用 Paper 客户端。',
+    infra: 'Cloudflare Workers + D1（无需 platejs 运行时）',
+    title: '组织构建块、下拉预设与格式风格迁移 Worker',
+  },
 };
 
 const PRO_SKILL_DESC_CN: Readonly<Record<string, string>> = {
@@ -310,6 +316,8 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
     '主权 E2EE M-of-N 受托人托管、职责分离设备吊销、WORM per1. 回执与 .platevault.enc 零明文不透明性',
   'emailpress-paywall-and-broadcast-isolation': 'EmailPress 付费墙与群发隔离',
   'formal-approvals-governance': '正式审批与签名回执',
+  'format-transfer-canary-bleed-and-org-block-lock':
+    '仅结构样式蓝图隔离、示例金丝雀防泄漏防火墙、组织构建块与下拉预设职责分离锁、状态标签准入围栏与签名 WORM 回执',
   'gitsync-premerge-security': 'Git/MDX 合并前安全门禁',
   'guardrail-enforcement': '合规护栏实时拦截',
   'immutable-audit-chain': '不可篡改 WORM 审计链',

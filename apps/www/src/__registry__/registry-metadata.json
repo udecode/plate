@@ -1,5 +1,5 @@
 {
-  "generation": "4b526f2b991d7aae78081ce7270c66067b567cb606d87ed9b8a9f96ab8078ce1",
+  "generation": "7f1a1a927aa90e43a5048041d668d53a806daf227bacb186f873ca082d48a227",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -8497,6 +8497,175 @@
           "type": "registry:component"
         },
         {
+          "description": "Inline color-toned status pills bound to org presets or ad-hoc option sets, with a keyboard-accessible option menu and HTML, Markdown, DOCX and plain-text codecs that never forge a preset on paste.",
+          "files": [
+            {
+              "path": "lib/format-blocks-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/dropdown-chip-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/dropdown-chip-plugin.ts"
+            },
+            {
+              "path": "components/editor/dropdown-chip-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/dropdown-chip-static.tsx"
+            },
+            {
+              "path": "components/editor/dropdown-chip.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/dropdown-chip.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/format-blocks",
+                "title": "Format Blocks"
+              }
+            ],
+            "examples": [
+              "format-blocks-demo"
+            ]
+          },
+          "name": "dropdown-chip",
+          "title": "Dropdown Chip",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor-dropdown-menu",
+            "@plate/use-mounted"
+          ]
+        },
+        {
+          "description": "Zero-JS server renderer for dropdown status pills with tone and org-preset lock badge.",
+          "files": [
+            {
+              "path": "lib/format-blocks-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/dropdown-chip-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/dropdown-chip-plugin.ts"
+            },
+            {
+              "path": "components/editor/dropdown-chip-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/dropdown-chip-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/format-blocks",
+                "title": "Format Blocks"
+              }
+            ],
+            "examples": [
+              "format-blocks-demo"
+            ]
+          },
+          "name": "dropdown-chip-static",
+          "title": "Dropdown Chip Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ]
+        },
+        {
+          "description": "Building Blocks picker with save-selection-as-block, @ mention sources for status pills and blocks, and a bottom-bar or side-panel Format AI composer that proposes Match doc format and Match writing style as tracked suggestions.",
+          "files": [
+            {
+              "path": "lib/format-blocks-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/format-blocks-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/format-blocks-static.tsx"
+            },
+            {
+              "path": "components/editor/format-blocks.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/format-blocks.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/format-blocks",
+                "title": "Format Blocks"
+              }
+            ],
+            "examples": [
+              "format-blocks-demo"
+            ]
+          },
+          "name": "format-blocks",
+          "title": "Format Blocks",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/dropdown-chip",
+            "@plate/suggestion",
+            "@plate/mention",
+            "button",
+            "input",
+            "popover"
+          ]
+        },
+        {
+          "description": "Zero-JS server summary of a style blueprint, approved org Building Blocks, and dropdown status presets.",
+          "files": [
+            {
+              "path": "lib/format-blocks-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/format-blocks-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/format-blocks-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/format-blocks",
+                "title": "Format Blocks"
+              }
+            ],
+            "examples": [
+              "format-blocks-demo"
+            ]
+          },
+          "name": "format-blocks-static",
+          "title": "Format Blocks Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/dropdown-chip-static"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -9057,6 +9226,18 @@
             }
           ],
           "name": "page-chrome-engine",
+          "type": "registry:lib"
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-import Format & Style Transfer engine: preset-bound and ad-hoc dropdown chip data, Building Block allowlist sanitizing, structure-only style blueprints, lossless match-format plans, and exemplar bleed scanning.",
+          "files": [
+            {
+              "path": "lib/format-blocks-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "format-blocks-engine",
           "type": "registry:lib"
         },
         {
@@ -10716,6 +10897,51 @@
             "@plate/table",
             "button",
             "dropdown-menu"
+          ]
+        },
+        {
+          "description": "A launch spec with inline status pills, @ inserted dropdowns and Building Blocks, and a Format AI composer that proposes Match doc format and Match writing style as tracked suggestions, blocking rewrites that leak exemplar codenames.",
+          "files": [
+            {
+              "path": "examples/format-blocks-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/format-blocks-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/format-blocks",
+                "title": "Format Blocks"
+              }
+            ]
+          },
+          "name": "format-blocks-demo",
+          "title": "Format blocks & status pills",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/align",
+            "@plate/basic-nodes",
+            "@plate/callout",
+            "@plate/dropdown-chip",
+            "@plate/editor",
+            "@plate/format-blocks",
+            "@plate/line-height",
+            "@plate/mention",
+            "@plate/suggestion",
+            "@plate/suggestion-review-bar",
+            "@plate/user-directory",
+            "button",
+            "native-select"
           ]
         },
         {
@@ -22982,6 +23208,175 @@
           "type": "registry:component"
         },
         {
+          "description": "Inline color-toned status pills bound to org presets or ad-hoc option sets, with a keyboard-accessible option menu and HTML, Markdown, DOCX and plain-text codecs that never forge a preset on paste.",
+          "files": [
+            {
+              "path": "lib/format-blocks-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/dropdown-chip-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/dropdown-chip-plugin.ts"
+            },
+            {
+              "path": "components/editor/dropdown-chip-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/dropdown-chip-static.tsx"
+            },
+            {
+              "path": "components/editor/dropdown-chip.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/dropdown-chip.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/format-blocks",
+                "title": "Format Blocks"
+              }
+            ],
+            "examples": [
+              "format-blocks-demo"
+            ]
+          },
+          "name": "dropdown-chip",
+          "title": "Dropdown Chip",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor-dropdown-menu",
+            "@plate/use-mounted"
+          ]
+        },
+        {
+          "description": "Zero-JS server renderer for dropdown status pills with tone and org-preset lock badge.",
+          "files": [
+            {
+              "path": "lib/format-blocks-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/dropdown-chip-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/dropdown-chip-plugin.ts"
+            },
+            {
+              "path": "components/editor/dropdown-chip-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/dropdown-chip-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/format-blocks",
+                "title": "Format Blocks"
+              }
+            ],
+            "examples": [
+              "format-blocks-demo"
+            ]
+          },
+          "name": "dropdown-chip-static",
+          "title": "Dropdown Chip Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ]
+        },
+        {
+          "description": "Building Blocks picker with save-selection-as-block, @ mention sources for status pills and blocks, and a bottom-bar or side-panel Format AI composer that proposes Match doc format and Match writing style as tracked suggestions.",
+          "files": [
+            {
+              "path": "lib/format-blocks-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/format-blocks-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/format-blocks-static.tsx"
+            },
+            {
+              "path": "components/editor/format-blocks.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/format-blocks.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/format-blocks",
+                "title": "Format Blocks"
+              }
+            ],
+            "examples": [
+              "format-blocks-demo"
+            ]
+          },
+          "name": "format-blocks",
+          "title": "Format Blocks",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/dropdown-chip",
+            "@plate/suggestion",
+            "@plate/mention",
+            "button",
+            "input",
+            "popover"
+          ]
+        },
+        {
+          "description": "Zero-JS server summary of a style blueprint, approved org Building Blocks, and dropdown status presets.",
+          "files": [
+            {
+              "path": "lib/format-blocks-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/format-blocks-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/format-blocks-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/format-blocks",
+                "title": "Format Blocks"
+              }
+            ],
+            "examples": [
+              "format-blocks-demo"
+            ]
+          },
+          "name": "format-blocks-static",
+          "title": "Format Blocks Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/dropdown-chip-static"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -23542,6 +23937,18 @@
             }
           ],
           "name": "page-chrome-engine",
+          "type": "registry:lib"
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-import Format & Style Transfer engine: preset-bound and ad-hoc dropdown chip data, Building Block allowlist sanitizing, structure-only style blueprints, lossless match-format plans, and exemplar bleed scanning.",
+          "files": [
+            {
+              "path": "lib/format-blocks-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "format-blocks-engine",
           "type": "registry:lib"
         },
         {
@@ -25201,6 +25608,51 @@
             "@plate/table",
             "button",
             "dropdown-menu"
+          ]
+        },
+        {
+          "description": "A launch spec with inline status pills, @ inserted dropdowns and Building Blocks, and a Format AI composer that proposes Match doc format and Match writing style as tracked suggestions, blocking rewrites that leak exemplar codenames.",
+          "files": [
+            {
+              "path": "examples/format-blocks-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/format-blocks-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/format-blocks",
+                "title": "Format Blocks"
+              }
+            ]
+          },
+          "name": "format-blocks-demo",
+          "title": "Format blocks & status pills",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/align",
+            "@plate/basic-nodes",
+            "@plate/callout",
+            "@plate/dropdown-chip",
+            "@plate/editor",
+            "@plate/format-blocks",
+            "@plate/line-height",
+            "@plate/mention",
+            "@plate/suggestion",
+            "@plate/suggestion-review-bar",
+            "@plate/user-directory",
+            "button",
+            "native-select"
           ]
         },
         {
@@ -37465,6 +37917,175 @@
           "type": "registry:component"
         },
         {
+          "description": "Inline color-toned status pills bound to org presets or ad-hoc option sets, with a keyboard-accessible option menu and HTML, Markdown, DOCX and plain-text codecs that never forge a preset on paste.",
+          "files": [
+            {
+              "path": "lib/format-blocks-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/dropdown-chip-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/dropdown-chip-plugin.ts"
+            },
+            {
+              "path": "components/editor/dropdown-chip-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/dropdown-chip-static.tsx"
+            },
+            {
+              "path": "components/editor/dropdown-chip.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/dropdown-chip.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/format-blocks",
+                "title": "Format Blocks"
+              }
+            ],
+            "examples": [
+              "format-blocks-demo"
+            ]
+          },
+          "name": "dropdown-chip",
+          "title": "Dropdown Chip",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor-dropdown-menu",
+            "@plate/use-mounted"
+          ]
+        },
+        {
+          "description": "Zero-JS server renderer for dropdown status pills with tone and org-preset lock badge.",
+          "files": [
+            {
+              "path": "lib/format-blocks-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/dropdown-chip-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/dropdown-chip-plugin.ts"
+            },
+            {
+              "path": "components/editor/dropdown-chip-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/dropdown-chip-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/format-blocks",
+                "title": "Format Blocks"
+              }
+            ],
+            "examples": [
+              "format-blocks-demo"
+            ]
+          },
+          "name": "dropdown-chip-static",
+          "title": "Dropdown Chip Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ]
+        },
+        {
+          "description": "Building Blocks picker with save-selection-as-block, @ mention sources for status pills and blocks, and a bottom-bar or side-panel Format AI composer that proposes Match doc format and Match writing style as tracked suggestions.",
+          "files": [
+            {
+              "path": "lib/format-blocks-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/format-blocks-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/format-blocks-static.tsx"
+            },
+            {
+              "path": "components/editor/format-blocks.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/format-blocks.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/format-blocks",
+                "title": "Format Blocks"
+              }
+            ],
+            "examples": [
+              "format-blocks-demo"
+            ]
+          },
+          "name": "format-blocks",
+          "title": "Format Blocks",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/dropdown-chip",
+            "@plate/suggestion",
+            "@plate/mention",
+            "button",
+            "input",
+            "popover"
+          ]
+        },
+        {
+          "description": "Zero-JS server summary of a style blueprint, approved org Building Blocks, and dropdown status presets.",
+          "files": [
+            {
+              "path": "lib/format-blocks-engine.ts",
+              "type": "registry:lib"
+            },
+            {
+              "path": "components/editor/format-blocks-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/format-blocks-static.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/format-blocks",
+                "title": "Format Blocks"
+              }
+            ],
+            "examples": [
+              "format-blocks-demo"
+            ]
+          },
+          "name": "format-blocks-static",
+          "title": "Format Blocks Static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/dropdown-chip-static"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -38025,6 +38646,18 @@
             }
           ],
           "name": "page-chrome-engine",
+          "type": "registry:lib"
+        },
+        {
+          "dependencies": [],
+          "description": "Zero-import Format & Style Transfer engine: preset-bound and ad-hoc dropdown chip data, Building Block allowlist sanitizing, structure-only style blueprints, lossless match-format plans, and exemplar bleed scanning.",
+          "files": [
+            {
+              "path": "lib/format-blocks-engine.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "format-blocks-engine",
           "type": "registry:lib"
         },
         {
@@ -39684,6 +40317,51 @@
             "@plate/table",
             "button",
             "dropdown-menu"
+          ]
+        },
+        {
+          "description": "A launch spec with inline status pills, @ inserted dropdowns and Building Blocks, and a Format AI composer that proposes Match doc format and Match writing style as tracked suggestions, blocking rewrites that leak exemplar codenames.",
+          "files": [
+            {
+              "path": "examples/format-blocks-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/format-blocks-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/format-blocks",
+                "title": "Format Blocks"
+              }
+            ]
+          },
+          "name": "format-blocks-demo",
+          "title": "Format blocks & status pills",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/align",
+            "@plate/basic-nodes",
+            "@plate/callout",
+            "@plate/dropdown-chip",
+            "@plate/editor",
+            "@plate/format-blocks",
+            "@plate/line-height",
+            "@plate/mention",
+            "@plate/suggestion",
+            "@plate/suggestion-review-bar",
+            "@plate/user-directory",
+            "button",
+            "native-select"
           ]
         },
         {

@@ -1,0 +1,177 @@
+---
+title: Format Blocks
+description: Add inline status pills, reusable Building Blocks, and Match doc format or Match writing style suggestions with copied Plate UI.
+docs:
+  - route: /docs/suggestion
+    title: Suggestions
+  - route: /docs/mention
+    title: Mention
+  - route: /docs/callout
+    title: Callout
+---
+
+<ComponentPreview
+  name="format-blocks-demo"
+  height="680px"
+  caption="Type @dropdown for a status pill or @meeting for a Building Block, then run Match doc format or Match writing style and review each result as a tracked suggestion."
+/>
+
+Format Blocks has three parts:
+
+- `DropdownChipKit` renders inline, color-toned status pills. A pill is bound to an org preset (`{ presetId, selectedValue }`) or carries its own options (`{ label?, options, selectedValue }`).
+- `<BuildingBlocksPicker>` and the `@` mention sources insert reusable Building Blocks, such as meeting notes or a decision log.
+- `<FormatAiComposer>` reads a structure-only `StyleBlueprint` from an exemplar document and proposes changes to the current document through `AuthoredPlugin`. Reviewers accept or reject each change in `<SuggestionReviewBar>`.
+
+All three parts use `format-blocks-engine.ts`, a pure module with no imports.
+
+## Kit usage
+
+<Steps>
+
+### Installation
+
+Start with an [Editor](/docs/editor), [Suggestions](/docs/suggestion), and [Mention](/docs/mention). Then add the components:
+
+```bash
+npx shadcn@latest add @plate/dropdown-chip @plate/format-blocks
+```
+
+<ComponentSource name="format-blocks" />
+
+### Add status pills
+
+Add `DropdownChipKit` to your plugins. Preset-bound pills read their options from `DropdownChipPresetContext`, which defaults to `BUILTIN_DROPDOWN_PRESETS`. Provide your org's approved presets to replace them:
+
+```tsx title="components/editor/spec-editor.tsx" showLineNumbers
+'use client';
+
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { BasicNodesKit } from '@/components/editor/basic-nodes';
+import {
+  DropdownChipKit,
+  DropdownChipPresetContext,
+} from '@/components/editor/dropdown-chip';
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import { SuggestionKit } from '@/components/editor/suggestion';
+import { BUILTIN_DROPDOWN_PRESETS } from '@/lib/format-blocks-engine';
+
+const PLUGINS = [...BasicNodesKit, ...DropdownChipKit, ...SuggestionKit];
+
+export function SpecEditor() {
+  const editor = useCreateEditor({ plugins: PLUGINS });
+
+  return (
+    <DropdownChipPresetContext.Provider value={BUILTIN_DROPDOWN_PRESETS}>
+      <EditorRoot editor={editor}>
+        <EditorContainer>
+          <Editor />
+        </EditorContainer>
+      </EditorRoot>
+    </DropdownChipPresetContext.Provider>
+  );
+}
+```
+
+To insert a pill from code, call `insertDropdownChip`. To change its value, call `setDropdownChipValue`:
+
+```tsx
+editor.update((tx) => {
+  tx.plugin(BaseDropdownChipPlugin).insertDropdownChip(
+    { presetId: 'project-status', selectedValue: 'in-progress' },
+    { trailingSpace: true }
+  );
+});
+```
+
+### Insert pills and blocks from `@`
+
+`createDropdownMentionSource` and `createBuildingBlockMentionSource` return `MentionContextSource` objects. Each item sets `onSelect`, so `MentionCombobox` inserts a pill or a block instead of a mention:
+
+```tsx title="components/editor/format-mention-kit.tsx" showLineNumbers
+'use client';
+
+import { MentionPlugin } from 'platejs/mention/react';
+import type { EditableSiblingProps } from 'platejs/react';
+
+import {
+  createBuildingBlockMentionSource,
+  createDropdownMentionSource,
+} from '@/components/editor/format-blocks';
+import { MentionCombobox, MentionElement } from '@/components/editor/mention';
+
+const SOURCES = [
+  createDropdownMentionSource(),
+  createBuildingBlockMentionSource(),
+];
+
+function FormatMentionCombobox(props: EditableSiblingProps) {
+  return <MentionCombobox {...props} sources={SOURCES} />;
+}
+
+export const FormatMentionKit = [
+  MentionPlugin.configure({
+    component: MentionElement,
+    slots: { afterEditable: FormatMentionCombobox },
+  }),
+];
+```
+
+### Add the composer and the picker
+
+Render `<BuildingBlocksPicker>` in your toolbar. Render `<FormatAiComposer>` inside a `relative` container beside the editor. Set `dockMode` to `'bottom-bar'` for a floating bar over the editor, or to `'side-panel'` for a panel beside it:
+
+```tsx
+<BuildingBlocksPicker blocks={blocks} onBlocksChange={setBlocks} />
+
+<div className="relative flex min-h-0 flex-1">
+  <EditorContainer className="flex-1">
+    <Editor />
+  </EditorContainer>
+  <FormatAiComposer
+    dockMode={dockMode}
+    exemplar={exemplar}
+    onDockModeChange={setDockMode}
+    rewriteStyle={rewriteStyle}
+  />
+</div>
+```
+
+`Match writing style` needs a `rewriteStyle` function that calls your model. The function gets the exemplar-free prompt from `buildSafeFormatTransferPrompt` and the target blocks. It returns the same blocks with rewritten text. If you omit `rewriteStyle`, the button is disabled.
+
+### Server-rendered summary
+
+Use `<FormatBlocksSummaryStatic>` and `DropdownChipStaticKit` in Server Components. They render the blueprint tokens, the approved org blocks, the status presets, and the pills without client JavaScript:
+
+```tsx title="app/workspace/format-summary.tsx"
+import { FormatBlocksSummaryStatic } from '@/components/editor/format-blocks-static';
+import {
+  BUILTIN_BUILDING_BLOCKS,
+  BUILTIN_DROPDOWN_PRESETS,
+} from '@/lib/format-blocks-engine';
+
+export function FormatSummary() {
+  return (
+    <FormatBlocksSummaryStatic
+      blocks={BUILTIN_BUILDING_BLOCKS}
+      presets={BUILTIN_DROPDOWN_PRESETS}
+    />
+  );
+}
+```
+
+</Steps>
+
+## Runtime contracts
+
+- **Pill data:** A pill never stores `locked`, because `BaseLockPlugin` owns that key. A preset-bound pill stores no options. The lock badge comes from the preset (`locked: true` and `allowCustomValues: false`).
+- **Paste and import:** HTML and Markdown exports write the portable form (`label`, `options`, `selectedValue`) and never write `presetId`. On decode, the plugin drops any `presetId`, so pasted content cannot claim an org preset. Invalid pill data decodes as plain text.
+- **Building Blocks:** `sanitizeBuildingBlockNodes` checks every block against an allowlist of block types, properties, and URLs before insert or save. Before insert, the composer and the picker also drop marks and properties that your editor's schema does not declare.
+- **Match doc format:** `applyStyleBlueprint` changes only heading levels, block alignment, line height, and callout variants. It can also insert an empty status-pill row. The document text stays the same. The whole result is one tracked change by `agent:format-transfer`.
+- **Match writing style:** Before any rewrite is proposed, `scanTransferOutputForExemplarBleed` checks it for exemplar phrases, canaries (also when encoded), identifiers, and secret-like values. A rewrite that fails the scan is blocked and is not applied. The scan finds copied text only. It does not detect paraphrase, translation, or look-alike characters.
+- **Client checks are not authorization:** In this copied UI, the exemplar is read in the browser. To keep exemplars on the server and enforce presets for each change, use the Pro and Business layers below.
+
+## Pro and Business
+
+- **Plate Pro (`@plate-pro/format-blocks`):** A self-hosted Cloudflare Worker and D1 store for org Building Blocks and dropdown presets, with approval checks and server-side blueprint extraction. See [Format Blocks Pro Slice](/docs/pro/slices/format-blocks).
+- **Plate Business (`@plate-business/security-kernel` + `plate verify --suite format-transfer`):** The server checks that each preset-bound pill value is one of its preset's options. It also accepts format-transfer changes only as suggestions and signs receipts. See [Security Kernel](/docs/business/security-kernel), [Plate Verify CI](/docs/business/verify), and [Pricing](/pricing).

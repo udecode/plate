@@ -3658,6 +3658,25 @@
         ]
       }
     ],
+    "dropdown-chip": [
+      {
+        "name": "DropdownChipElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/dropdown-chip.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "dropdown-chip-lock",
+              "dropdown-chip-pill"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof DropdownChipPlugin>"
+        ]
+      }
+    ],
     "e2ee-room-console": [
       {
         "name": "E2eeRoomConsole",
@@ -4822,6 +4841,128 @@
         ],
         "extends": [
           "EditorElementProps<typeof BaseFootnotePlugin>"
+        ]
+      }
+    ],
+    "format-blocks": [
+      {
+        "name": "BuildingBlocksPicker",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/format-blocks.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "building-blocks-list",
+              "building-blocks-trigger"
+            ]
+          }
+        ],
+        "description": "Inserts personal and org-approved Building Blocks, and saves the selected blocks as a new personal draft block.",
+        "extends": [
+          "Readonly<{ authorId?: string; blocks: readonly BuildingBlockDefinition[]; onBlocksChange?: (blocks: BuildingBlockDefinition[]) => void; }>"
+        ]
+      },
+      {
+        "name": "FormatAiComposer",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/format-blocks.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-action",
+            "values": [
+              "toggle-dock"
+            ]
+          },
+          {
+            "name": "data-dock"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "format-ai-composer",
+              "format-ai-status"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Format AI composer docked as a bottom bar or side panel. Every result lands as a tracked suggestion by `agent:format-transfer` for Accept or Reject.",
+        "extends": [
+          "Readonly<{ blocks?: readonly BuildingBlockDefinition[]; className?: string; dockMode: FormatComposerDockMode; exemplar: FormatExemplar | null; onDockModeChange?: (mode: FormatComposerDockMode) => void; rewriteStyle?: FormatStyleRewriter; }>"
+        ]
+      },
+      {
+        "name": "FormatBlocksSummaryStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/format-blocks-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "format-blocks-summary-static"
+            ]
+          }
+        ],
+        "description": "Server-rendered summary of a workspace's style, blocks and status presets.",
+        "extends": [
+          "Readonly<{ blocks: readonly BuildingBlockDefinition[]; blueprint?: StyleBlueprint | null; className?: string; presets: readonly DropdownPreset[]; }>"
+        ]
+      },
+      {
+        "name": "StyleBlueprintTokens",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/format-blocks-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "style-blueprint-outline",
+              "style-blueprint-tokens"
+            ]
+          }
+        ],
+        "description": "Lists a blueprint's tokens. A `StyleBlueprint` holds only enums and buckets, so nothing here can echo exemplar text.",
+        "extends": [
+          "Readonly<{ blueprint: StyleBlueprint; className?: string }>"
+        ]
+      }
+    ],
+    "format-blocks-static": [
+      {
+        "name": "FormatBlocksSummaryStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/format-blocks-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "format-blocks-summary-static"
+            ]
+          }
+        ],
+        "description": "Server-rendered summary of a workspace's style, blocks and status presets.",
+        "extends": [
+          "Readonly<{ blocks: readonly BuildingBlockDefinition[]; blueprint?: StyleBlueprint | null; className?: string; presets: readonly DropdownPreset[]; }>"
+        ]
+      },
+      {
+        "name": "StyleBlueprintTokens",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/format-blocks-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "style-blueprint-outline",
+              "style-blueprint-tokens"
+            ]
+          }
+        ],
+        "description": "Lists a blueprint's tokens. A `StyleBlueprint` holds only enums and buckets, so nothing here can echo exemplar text.",
+        "extends": [
+          "Readonly<{ blueprint: StyleBlueprint; className?: string }>"
         ]
       }
     ],

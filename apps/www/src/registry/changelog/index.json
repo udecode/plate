@@ -2,6 +2,32 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-05-format-blocks",
+      "href": "/registry/changelog/2026-12-05-format-blocks.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add Format Blocks engine, inline Dropdown status chips, Building Blocks picker, @ mention onSelect hook, bottom-bar/side-panel Format AI composer, static RSC summaries, and format-blocks-demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "format-blocks-engine",
+        "dropdown-chip",
+        "dropdown-chip-static",
+        "format-blocks",
+        "format-blocks-static",
+        "format-blocks-demo",
+        "mention"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-04-agent-artifact-workspace-extensions",
       "href": "/registry/changelog/2026-12-04-agent-artifact-workspace-extensions.json",
       "status": "draft",

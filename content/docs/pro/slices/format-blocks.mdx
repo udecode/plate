@@ -1,0 +1,73 @@
+---
+title: Format & Building Blocks
+description: Run a self-hosted Cloudflare Worker with D1 for Match doc format and Match writing style transfers, governed org Building Blocks, and locked inline Dropdown presets.
+---
+
+<ComponentPreview
+  name="format-blocks-demo"
+  caption="Insert color-toned @dropdown chips and reusable Building Blocks, toggle the AI composer between bottom bar and side panel, preview closed StyleBlueprints, and apply Match doc format or Match writing style as tracked diffs."
+/>
+
+<ProSliceInfo name="format-blocks" />
+
+## What it solves
+
+- Runs a zero-editor-runtime Cloudflare Worker (`createFormatBlocksWorker`) over five tenant-scoped D1 tables (`createD1FormatBlocksStore`, `FORMAT_BLOCKS_D1_SCHEMA_SQL`) with atomic compare-and-swap updates, single-use transfer job tracking, and atomic pending idempotency reservations.
+- Extracts strictly closed structural `StyleBlueprint` tokens server-side via `resolveDocForCaller`, rejects client-supplied `exemplarNodes`, `blueprint`, or `targetNodes` with HTTP `400`, stores zero exemplar prose or n-grams in D1, and returns uniform `404 exemplar-unavailable` for missing, ACL-denied, and CloudSafe-denied exemplars.
+- Applies deterministic lossless `Match doc format` (`applyStyleBlueprint`) or BYOK `Match writing style` (`createByokFormatTransferAdapter` with explicit `allowedByokHosts` SSRF checks, `redirect: 'manual'`, and byte/timeout caps), then validates output through the strict Building Block allowlist and `scanTransferOutputForExemplarBleed`.
+- Enforces separation of duties (`contributorIds`), revision and `contentDigestSha256` pinning, CloudSafe source gating, and locked immutability on org Building Blocks and Dropdown Presets.
+- Ships a generic client (`createFormatBlocksClient`) plus a Paper integration recipe, `deploy-format-blocks-worker.mjs` in `plate-deploy-cloudflare` (`v1.39.0+`), and `format-blocks-proof-suite.ts` in `@plate-pro/playwright-suite`.
+- Pairs directly with `@plate-business/security-kernel` and `plate verify --suite format-transfer` CI for job-bound suggest-only transfer fencing, preset-bound dropdown option-set integrity, and signed audit receipts.
+
+## Quickstart
+
+```ts
+import { createD1FormatBlocksStore } from '@/lib/format-blocks/format-blocks-store';
+import { createFormatBlocksWorker } from '@/lib/format-blocks/format-blocks-worker';
+
+function buildWorker(env: {
+  BYOK_API_KEY: string;
+  DB: D1Database;
+  EXEMPLAR_BINDING_SECRET: string;
+}) {
+  return createFormatBlocksWorker({
+    allowedByokHosts: ['api.openai.com'],
+    allowedOrigins: ['https://app.example.com'],
+    authenticate: async (req) => verifySession(req),
+    businessGuard: securityKernel.createBusinessFormatBlocksGuard(),
+    byokApiKey: env.BYOK_API_KEY,
+    byokEndpointUrl: 'https://api.openai.com/v1/chat/completions',
+    exemplarBindingSecret: env.EXEMPLAR_BINDING_SECRET,
+    requireBusinessGuard: true,
+    resolveDocForCaller: async ({ caller, docId }) =>
+      loadAuthorizedDoc(caller, docId),
+    store: createD1FormatBlocksStore(env.DB),
+  });
+}
+
+export default {
+  fetch(
+    request: Request,
+    env: {
+      BYOK_API_KEY: string;
+      DB: D1Database;
+      EXEMPLAR_BINDING_SECRET: string;
+    }
+  ) {
+    return buildWorker(env).fetch(request);
+  },
+};
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/format-blocks` or `npx @platejs/cli sync @plate-pro/format-blocks` copies `@lib/format-blocks/README.md` into your repository with the 5-table D1 schema SQL, BYOK SSRF allowlist rules, `plate-deploy-cloudflare` (`v1.39.0+`) deploy and smoke commands, Business guard wiring, and the Paper integration recipe.
+
+## Related
+
+- [Format & Building Blocks](/docs/format-blocks)
+- [Workspace AI](/docs/pro/slices/workspace-ai)
+- [Security Kernel](/docs/business/security-kernel)
+- [Plate Verify CI](/docs/business/verify)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

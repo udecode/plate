@@ -755,6 +755,27 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'A launch spec with inline status pills, @ inserted dropdowns and Building Blocks, and a Format AI composer that proposes Match doc format and Match writing style as tracked suggestions, blocking rewrites that leak exemplar codenames.',
+    files: [
+      {
+        path: 'examples/format-blocks-demo.tsx',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/format-blocks-value.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      containerClassName: 'h-dvh',
+      docs: [{ route: '/docs/format-blocks', title: 'Format Blocks' }],
+    },
+    name: 'format-blocks-demo',
+    title: 'Format blocks & status pills',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Search a 12-document release workspace through SQLite in the browser: type in the editor and BM25 hits update live, filter by team or priority, page with keyset cursors, and flip a deliverable status to move the budget rollup.',
     files: [
       {

@@ -2590,4 +2590,106 @@ export const registryFeatures: Registry['items'] = [
     title: 'Workspace Migrator Static',
     type: 'registry:component',
   },
+  {
+    description:
+      'Inline color-toned status pills bound to org presets or ad-hoc option sets, with a keyboard-accessible option menu and HTML, Markdown, DOCX and plain-text codecs that never forge a preset on paste.',
+    files: [
+      {
+        path: 'lib/format-blocks-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/dropdown-chip-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/dropdown-chip-static.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/dropdown-chip.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/format-blocks', title: 'Format Blocks' }],
+      examples: ['format-blocks-demo'],
+    },
+    name: 'dropdown-chip',
+    title: 'Dropdown Chip',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Zero-JS server renderer for dropdown status pills with tone and org-preset lock badge.',
+    files: [
+      {
+        path: 'lib/format-blocks-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/dropdown-chip-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/dropdown-chip-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/format-blocks', title: 'Format Blocks' }],
+      examples: ['format-blocks-demo'],
+    },
+    name: 'dropdown-chip-static',
+    title: 'Dropdown Chip Static',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Building Blocks picker with save-selection-as-block, @ mention sources for status pills and blocks, and a bottom-bar or side-panel Format AI composer that proposes Match doc format and Match writing style as tracked suggestions.',
+    files: [
+      {
+        path: 'lib/format-blocks-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/format-blocks-static.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/format-blocks.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/format-blocks', title: 'Format Blocks' }],
+      examples: ['format-blocks-demo'],
+    },
+    name: 'format-blocks',
+    registryDependencies: ['@plate/dropdown-chip', '@plate/suggestion'],
+    title: 'Format Blocks',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Zero-JS server summary of a style blueprint, approved org Building Blocks, and dropdown status presets.',
+    files: [
+      {
+        path: 'lib/format-blocks-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/format-blocks-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/format-blocks', title: 'Format Blocks' }],
+      examples: ['format-blocks-demo'],
+    },
+    name: 'format-blocks-static',
+    registryDependencies: ['@plate/dropdown-chip-static'],
+    title: 'Format Blocks Static',
+    type: 'registry:component',
+  },
 ];

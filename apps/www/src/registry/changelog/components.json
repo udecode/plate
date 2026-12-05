@@ -1,6 +1,29 @@
 {
   "schemaVersion": 1,
   "components": {
+    "format-blocks-engine": ["2026-12-05-format-blocks"],
+    "dropdown-chip": ["2026-12-05-format-blocks"],
+    "dropdown-chip-static": ["2026-12-05-format-blocks"],
+    "format-blocks": ["2026-12-05-format-blocks"],
+    "format-blocks-static": ["2026-12-05-format-blocks"],
+    "format-blocks-demo": ["2026-12-05-format-blocks"],
+    "mention": [
+      "2026-12-05-format-blocks",
+      "2026-12-03-prompt-editor-paste-and-preview-focus",
+      "2026-12-01-context-chips-command-bar",
+      "2026-12-01-inline-void-chip-drag",
+      "2026-11-30-mention-trailing-space-and-span",
+      "2026-11-28-inline-combobox-trigger-props",
+      "2026-11-17-cn-package",
+      "2026-11-13-rank-menu-matches",
+      "2026-10-19-slash-local-plugin",
+      "2026-10-14-block-void-selection",
+      "2026-10-01-ordinary-text-combobox",
+      "2026-09-08-inline-combobox-input",
+      "2026-08-18-complete-v54-ast-contracts",
+      "2026-08-17-colocate-editor-component-families",
+      "2026-08-17-flat-editor-registry"
+    ],
     "agent-artifact-workspace": [
       "2026-12-04-agent-artifact-workspace-extensions",
       "2026-12-03-add-agent-artifact-workspace",
@@ -1086,22 +1109,6 @@
       "2026-12-03-polish-reference-demo",
       "2026-12-02-simplify-workflow-demos",
       "2026-12-01-reference-wikilinks-backlinks"
-    ],
-    "mention": [
-      "2026-12-03-prompt-editor-paste-and-preview-focus",
-      "2026-12-01-context-chips-command-bar",
-      "2026-12-01-inline-void-chip-drag",
-      "2026-11-30-mention-trailing-space-and-span",
-      "2026-11-28-inline-combobox-trigger-props",
-      "2026-11-17-cn-package",
-      "2026-11-13-rank-menu-matches",
-      "2026-10-19-slash-local-plugin",
-      "2026-10-14-block-void-selection",
-      "2026-10-01-ordinary-text-combobox",
-      "2026-09-08-inline-combobox-input",
-      "2026-08-18-complete-v54-ast-contracts",
-      "2026-08-17-colocate-editor-component-families",
-      "2026-08-17-flat-editor-registry"
     ],
     "agent-chat": [
       "2026-12-03-prompt-editor-queue-steer-quote",

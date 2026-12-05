@@ -167,4 +167,17 @@ export const registryLib: Registry['items'] = [
     name: 'page-chrome-engine',
     type: 'registry:lib',
   },
+  {
+    dependencies: [],
+    description:
+      'Zero-import Format & Style Transfer engine: preset-bound and ad-hoc dropdown chip data, Building Block allowlist sanitizing, structure-only style blueprints, lossless match-format plans, and exemplar bleed scanning.',
+    files: [
+      {
+        path: 'lib/format-blocks-engine.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'format-blocks-engine',
+    type: 'registry:lib',
+  },
 ];

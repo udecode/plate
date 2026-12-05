@@ -73,6 +73,7 @@
     "---AI---",
     "[AI](/docs/ai)",
     "[Copilot](/docs/copilot)",
+    "[Format Blocks](/docs/format-blocks)",
     "[Live Blocks](/docs/live-block)",
     "[Prompt Editor](/docs/prompt-editor)",
     "---Collaboration & Review---",
@@ -291,7 +292,7 @@
         "title": "Plate Business",
         "titleCn": "Plate Business",
         "label": "Business",
-        "description": "Enforce self-hosted server security boundaries, run 58 must-fail security canaries, and gate PRs with plate verify CI.",
+        "description": "Enforce self-hosted server security boundaries, run 59 must-fail security canaries, and gate PRs with plate verify CI.",
         "keywords": [
           "business",
           "security",

@@ -485,6 +485,15 @@ const MIT_BLOCKS: Block[] = [
     tier: 'MIT',
     title: 'Local-first sync & E2EE',
   },
+  {
+    category: 'workspace',
+    description:
+      'Inline status pills from @dropdown, reusable Building Blocks, and Match doc format or Match writing style as tracked suggestions.',
+    docHref: '/docs/format-blocks',
+    slug: 'format-blocks-demo',
+    tier: 'MIT',
+    title: 'Format blocks & status pills',
+  },
 ];
 
 export const BLOCKS = [...SLICE_BLOCKS, ...MIT_BLOCKS, ...VIRAL_BLOCKS];

@@ -1,0 +1,331 @@
+import {
+  type ElementOf,
+  type NodeInsertOptions,
+  type Path,
+  ElementApi,
+  PathApi,
+  TextApi,
+  definePlugin,
+  locateAt,
+  property,
+  txLocate,
+} from 'platejs';
+
+import {
+  type DropdownChipNodeData,
+  type DropdownOption,
+  type DropdownPreset,
+  BUILTIN_DROPDOWN_PRESETS,
+  DROPDOWN_CHIP_TYPE,
+  isPresetBoundDropdownChip,
+  normalizeDropdownOptions,
+  parseDropdownChipNodeData,
+} from '@/registry/lib/format-blocks-engine';
+
+export { DROPDOWN_CHIP_TYPE };
+
+const HTML_DROPDOWN_CHIP_ATTR = 'data-editor-html-dropdown-chip';
+const HTML_DROPDOWN_CHIP_DATA_ATTR = 'data-editor-dropdown-chip-data';
+const MARKDOWN_URL_PREFIX = 'dropdown:';
+const PRESET_ID_PATTERN = /^[a-zA-Z0-9._:-]{1,80}$/u;
+
+export type DropdownChipInsertOptions = NodeInsertOptions & {
+  /** Insert a trailing space when the chip lands at the end of a block. */
+  trailingSpace?: boolean;
+};
+
+export type ResolvedDropdownChip = Readonly<{
+  label?: string;
+  /** True when a locked org preset backs the chip (no custom values). */
+  locked: boolean;
+  options: readonly DropdownOption[];
+  preset?: DropdownPreset;
+  selected?: DropdownOption;
+  selectedValue: string;
+}>;
+
+/** JSON-shaped twin of `DropdownOption` for the schema's JSON guard. */
+type DropdownOptionJson = Readonly<{
+  label: string;
+  tone: DropdownOption['tone'];
+  value: string;
+}>;
+
+const isDropdownOptionList = (
+  value: unknown
+): value is readonly DropdownOptionJson[] =>
+  Array.isArray(value) &&
+  value.length > 0 &&
+  normalizeDropdownOptions(value).length === value.length;
+
+const readChipData = (node: Readonly<Record<string, unknown>>) =>
+  parseDropdownChipNodeData({
+    label: node.label,
+    options: node.options,
+    presetId: node.presetId,
+    selectedValue: node.selectedValue,
+  });
+
+/**
+ * Resolves a chip's visible options. Preset-bound chips read the live preset
+ * list; an unknown preset shows the raw value with no options.
+ */
+export function resolveDropdownChip(
+  node: Readonly<Record<string, unknown>>,
+  presets: readonly DropdownPreset[] = BUILTIN_DROPDOWN_PRESETS
+): ResolvedDropdownChip {
+  const data = readChipData(node);
+  const selectedValue =
+    typeof node.selectedValue === 'string' ? node.selectedValue : '';
+  if (!data) return { locked: false, options: [], selectedValue };
+
+  if (isPresetBoundDropdownChip(data)) {
+    const preset = presets.find((p) => p.presetId === data.presetId);
+    return {
+      label: preset?.label,
+      locked: preset?.locked === true,
+      options: preset?.options ?? [],
+      preset,
+      selected: preset?.options.find((o) => o.value === data.selectedValue),
+      selectedValue: data.selectedValue,
+    };
+  }
+
+  return {
+    label: data.label,
+    locked: false,
+    options: data.options,
+    selected: data.options.find((o) => o.value === data.selectedValue),
+    selectedValue: data.selectedValue,
+  };
+}
+
+/** `Label: Option` (or just the option) for text exports. */
+export function formatDropdownChipText(chip: ResolvedDropdownChip): string {
+  const option = chip.selected?.label ?? chip.selectedValue;
+  return chip.label ? `${chip.label}: ${option}` : option;
+}
+
+/**
+ * Portable ad-hoc form for HTML and Markdown. It never carries `presetId`, so
+ * exported content cannot claim an org preset when pasted elsewhere.
+ */
+const toPortableChipData = (
+  chip: ResolvedDropdownChip
+): DropdownChipNodeData | null =>
+  chip.options.length > 0 && chip.selected
+    ? parseDropdownChipNodeData({
+        label: chip.label,
+        options: chip.options,
+        selectedValue: chip.selectedValue,
+      })
+    : null;
+
+/**
+ * Untrusted input decodes only to an ad-hoc chip: any `presetId` is dropped,
+ * and data that fails validation falls back to the visible text.
+ */
+export function decodeUntrustedDropdownChip(
+  raw: unknown
+): DropdownChipNodeData | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const { presetId: _presetId, ...rest } = raw as Record<string, unknown>;
+  const data = parseDropdownChipNodeData(rest);
+  return data && !isPresetBoundDropdownChip(data) ? data : null;
+}
+
+const parseJson = (raw: string | null | undefined): unknown => {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+};
+
+const decodeUriComponentSafe = (value: string): string | null => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Server-safe copied plugin for inline color-toned status pills
+ * (`dropdownChip`). A chip is either preset-bound `{ presetId, selectedValue }`
+ * or ad-hoc `{ label?, options, selectedValue }`. It never stores `locked`,
+ * which belongs to `BaseLockPlugin`.
+ */
+export const BaseDropdownChipPlugin = definePlugin(DROPDOWN_CHIP_TYPE, {
+  formats: ({ defineFormats, schema: { type } }) =>
+    defineFormats({
+      docx: {
+        encode: ({ node }) => ({
+          kind: 'text' as const,
+          text: formatDropdownChipText(resolveDropdownChip(node)),
+        }),
+      },
+      html: {
+        decode: ({ element, preserve }) => {
+          const data = decodeUntrustedDropdownChip(
+            parseJson(element.getAttribute(HTML_DROPDOWN_CHIP_DATA_ATTR))
+          );
+          if (!data) return undefined;
+          preserve(HTML_DROPDOWN_CHIP_ATTR, HTML_DROPDOWN_CHIP_DATA_ATTR);
+
+          return { ...data, children: [{ text: '' }] };
+        },
+        encode: ({ content, node, preserve }) => {
+          const chip = resolveDropdownChip(node);
+          const text = formatDropdownChipText(chip);
+          const portable = toPortableChipData(chip);
+          if (!portable) return { children: [content, { text }], tag: 'span' };
+          preserve('selectedValue');
+          if (chip.label) preserve('label');
+          if (node.options) preserve('options');
+
+          return {
+            attributes: {
+              [HTML_DROPDOWN_CHIP_ATTR]: '',
+              [HTML_DROPDOWN_CHIP_DATA_ATTR]: JSON.stringify(portable),
+            },
+            children: [content, { text }],
+            tag: 'span',
+          };
+        },
+        match: [
+          { attributes: { [HTML_DROPDOWN_CHIP_ATTR]: true }, tag: 'span' },
+        ],
+        priority: 16,
+      },
+      markdown: {
+        decode: ({ marks, node }) => {
+          if (!node.url.startsWith(MARKDOWN_URL_PREFIX)) return undefined;
+          const json = decodeUriComponentSafe(
+            node.url.slice(MARKDOWN_URL_PREFIX.length)
+          );
+          const data = decodeUntrustedDropdownChip(parseJson(json));
+          if (!data) return undefined;
+
+          return { ...data, children: [{ ...marks, text: '' }], type };
+        },
+        encode: ({ encodePhrasing, node, preserve }) => {
+          const chip = resolveDropdownChip(node);
+          const text = formatDropdownChipText(chip);
+          const first = node.children[0];
+          const leaf = TextApi.isText(first) ? { ...first, text } : { text };
+          const portable = toPortableChipData(chip);
+          if (!portable) return encodePhrasing([leaf]);
+          preserve('selectedValue');
+          if (chip.label) preserve('label');
+          if (node.options) preserve('options');
+
+          return {
+            children: encodePhrasing([leaf]),
+            type: 'link' as const,
+            url: `${MARKDOWN_URL_PREFIX}${encodeURIComponent(JSON.stringify(portable))}`,
+          };
+        },
+        node: 'link',
+        priority: 13,
+      },
+      plainText: {
+        encode: ({ node }) => formatDropdownChipText(resolveDropdownChip(node)),
+      },
+    }),
+  schema: {
+    element: {
+      properties: {
+        label: property.string({
+          validate: (value): value is string =>
+            typeof value === 'string' && value.length <= 64,
+          validationVersion: 1,
+        }),
+        options: property.json({
+          validate: isDropdownOptionList,
+          validationVersion: 1,
+        }),
+        presetId: property.string({
+          validate: (value): value is string =>
+            typeof value === 'string' && PRESET_ID_PATTERN.test(value),
+          validationVersion: 1,
+        }),
+        selectedValue: property.string({
+          required: true,
+          validate: (value): value is string =>
+            typeof value === 'string' &&
+            value.trim().length > 0 &&
+            value.length <= 64,
+          validationVersion: 1,
+        }),
+      },
+      void: 'markable-inline',
+    },
+  },
+  update: ({ schema: { type }, tx }) => ({
+    insertDropdownChip: txLocate(
+      locateAt(1),
+      (
+        input: DropdownChipNodeData,
+        options: DropdownChipInsertOptions = {}
+      ) => {
+        const data = parseDropdownChipNodeData(input);
+        if (!data) return false;
+        const { trailingSpace, ...insertOptions } = options;
+        tx.nodes.insert(
+          { ...data, children: [{ text: '' }], type },
+          insertOptions
+        );
+
+        if (insertOptions.at !== undefined || insertOptions.select === false) {
+          return true;
+        }
+        const caret = tx.selection();
+        const chip = caret && tx.nodes.above({ at: caret.focus, type });
+        const after = chip && tx.points.after(chip[0]);
+        if (!after) return true;
+        tx.selection.set(after);
+
+        const block = tx.nodes.above({
+          at: after,
+          match: (node) =>
+            ElementApi.isElement(node) && tx.schema.isBlock(node),
+        });
+        const blockEnd = block && tx.points.end(block[0]);
+        if (
+          trailingSpace &&
+          blockEnd &&
+          PathApi.equals(after.path, blockEnd.path) &&
+          after.offset === blockEnd.offset
+        ) {
+          tx.text.insert(' ');
+        }
+
+        return true;
+      }
+    ),
+    setDropdownChipValue: txLocate(
+      locateAt(1),
+      (selectedValue: string, options: Readonly<{ at: Path }>) => {
+        const entry = tx.nodes.get(options.at, { type });
+        if (!entry) return false;
+        const [node] = entry;
+        const data = readChipData(node);
+        if (!data || data.selectedValue === selectedValue) return false;
+        if (
+          !isPresetBoundDropdownChip(data) &&
+          !data.options.some((o) => o.value === selectedValue)
+        ) {
+          return false;
+        }
+        tx.nodes.set({ selectedValue }, { at: options.at });
+
+        return true;
+      }
+    ),
+  }),
+});
+
+/** Dropdown chip element shape derived from {@link BaseDropdownChipPlugin}. */
+export type DropdownChipElementNode = ElementOf<typeof BaseDropdownChipPlugin>;

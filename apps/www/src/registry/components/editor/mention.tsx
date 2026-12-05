@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
-import { IS_APPLE, RangeApi } from 'platejs';
+import { type PluginTransaction, IS_APPLE, RangeApi } from 'platejs';
 import { MentionPlugin } from 'platejs/mention/react';
 import {
   type EditableSiblingProps,
@@ -45,6 +45,8 @@ export type MentionSourceItem = {
   group?: string;
   keywords?: readonly string[];
   label: string;
+  /** Replaces the default mention insert, e.g. to insert a chip or block. */
+  onSelect?: (tx: PluginTransaction) => void;
   preview?: string;
   ref: string;
 };
@@ -323,6 +325,17 @@ export function MentionElement(
 
 const MENTION_PREVIOUS_CHAR_PATTERN = /^$|^[\s"']$/;
 
+const selectSourceItem = (tx: PluginTransaction, item: MentionSourceItem) => {
+  if (item.onSelect) {
+    item.onSelect(tx);
+    return;
+  }
+  tx.plugin(MentionPlugin).insert(
+    { label: item.label, ref: item.ref },
+    { trailingSpace: true }
+  );
+};
+
 export function MentionCombobox({
   editableRef,
   sources,
@@ -445,12 +458,7 @@ function MentionComboboxContent({
               <InlineComboboxItem
                 key={item.ref}
                 className="h-auto flex-col items-start gap-0 py-1"
-                onSelect={(tx) => {
-                  tx.plugin(MentionPlugin).insert(
-                    { label: item.label, ref: item.ref },
-                    { trailingSpace: true }
-                  );
-                }}
+                onSelect={(tx) => selectSourceItem(tx, item)}
               >
                 <span className="max-w-full truncate">{item.label}</span>
                 {item.description ? (
@@ -521,12 +529,7 @@ function MentionComboboxContent({
             <InlineComboboxItem
               key={item.ref}
               className="h-auto flex-col items-start gap-0 py-1"
-              onSelect={(tx) => {
-                tx.plugin(MentionPlugin).insert(
-                  { label: item.label, ref: item.ref },
-                  { trailingSpace: true }
-                );
-              }}
+              onSelect={(tx) => selectSourceItem(tx, item)}
             >
               <span className="max-w-full truncate">{item.label}</span>
               {item.description ? (
