@@ -789,10 +789,14 @@ export function CommentThreadCard({
             autoFocus={replyVersion > 0}
             focusRef={replyFocusRef}
             key={replyVersion}
-            onCancel={() => {
-              setReplyInteraction(false);
-              setReplyVersion((version) => version + 1);
-            }}
+            onCancel={
+              interactions.has('reply')
+                ? () => {
+                    setReplyInteraction(false);
+                    setReplyVersion((version) => version + 1);
+                  }
+                : undefined
+            }
             onInteractionChange={setReplyInteraction}
             onSubmit={(body) => comments.reply(id, body)}
             placeholder="Write a reply..."

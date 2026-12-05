@@ -968,6 +968,7 @@ export function SuggestionDiscussionCard({
   const interactionsRef = React.useRef<Set<string>>(new Set());
   const unmountedRef = React.useRef(false);
   const [composerVersion, setComposerVersion] = React.useState(0);
+  const [composerDirty, setComposerDirty] = React.useState(false);
   const interactionChangeRef = React.useRef(onInteractionChange);
   React.useEffect(() => {
     interactionChangeRef.current = onInteractionChange;
@@ -1307,13 +1308,19 @@ export function SuggestionDiscussionCard({
         autoFocus={composerVersion > 0}
         className="mt-2 border-t border-border/60 pt-2"
         key={composerVersion}
-        onCancel={() => {
-          setChildInteraction('composer', false);
-          setComposerVersion((version) => version + 1);
-        }}
-        onInteractionChange={(blocked) =>
-          setChildInteraction('composer', blocked)
+        onCancel={
+          composerDirty
+            ? () => {
+                setComposerDirty(false);
+                setChildInteraction('composer', false);
+                setComposerVersion((version) => version + 1);
+              }
+            : undefined
         }
+        onInteractionChange={(blocked) => {
+          setComposerDirty(blocked);
+          setChildInteraction('composer', blocked);
+        }}
         onSubmit={(body) => {
           const members =
             authored.read.groupMembers(group.id)?.map((member) => ({
