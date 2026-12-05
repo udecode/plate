@@ -1,5 +1,6 @@
 'use client';
 
+import { cn } from 'cn';
 import {
   CheckIcon,
   MessageSquareTextIcon,
@@ -1470,6 +1471,56 @@ const DiscussionBlockSlot: RenderNodeWrapperDescriptor<typeof CommentsPlugin> =
     match: ({ renderPath }) => renderPath.length === 1,
   };
 
+// Room for the text column beside a 284px margin, with the column centered
+// when the page is wide enough.
+const PENDING_MARGIN_STYLE = `
+[data-document-surface]:has([data-discussion-root][data-pending-margin="true"]) > [data-node-selection-start],
+*:has(> [data-discussion-root][data-pending-margin="true"]) [data-editor="true"][data-variant="default"]:not([data-discussion-popover] *),
+*:has(> [data-discussion-root][data-pending-margin="true"]) [data-editor="true"][data-variant="demo"]:not([data-discussion-popover] *),
+*:has(> [data-discussion-root][data-pending-margin="true"]) > [contenteditable="true"]:not([data-variant="comment"]):not([data-variant="fullWidth"]) {
+  padding-inline-start: max(64px, calc(100% - 700px - max(284px, calc(50% - 350px)))) !important;
+  padding-inline-end: max(284px, calc(50% - 350px)) !important;
+}`;
+
+/**
+ * Whether a new comment's composer opens in the right margin beside its text,
+ * as on wide desktop pages, instead of in a popover below the text.
+ */
+const useMarginComposer = (
+  editableRef: EditableSiblingProps['editableRef'],
+  enabled: boolean
+) => {
+  const [fits, setFits] = React.useState(false);
+
+  React.useLayoutEffect(() => {
+    const editable = editableRef.current;
+    const view = editable?.ownerDocument.defaultView;
+
+    if (!enabled || !editable || !view) return undefined;
+
+    const measure = () =>
+      setFits(
+        view.innerWidth >= 1200 &&
+          editable.dataset.variant !== 'fullWidth' &&
+          (Number.parseFloat(view.getComputedStyle(editable).paddingRight) >=
+            268 ||
+            editable.clientWidth >= 900)
+      );
+    const observer = new view.ResizeObserver(measure);
+
+    observer.observe(editable);
+    view.addEventListener('resize', measure);
+    measure();
+
+    return () => {
+      observer.disconnect();
+      view.removeEventListener('resize', measure);
+    };
+  }, [editableRef, enabled]);
+
+  return enabled && fits;
+};
+
 function DiscussionPopover({
   activeSuggestionId,
   editableRef,
@@ -1711,6 +1762,7 @@ function DiscussionPopover({
     }
   );
   const pending = pendingRange ? rawPending : null;
+  const marginComposer = useMarginComposer(editableRef, Boolean(pending));
   const target = !pending && activeItems.length === 0 ? snapshot.target : null;
   const [pagination, setPagination] = React.useState<{
     count: number;
@@ -1805,7 +1857,7 @@ function DiscussionPopover({
         ? editor
         : createEditorView(editor, { readOnly: true, root });
 
-    return () => {
+    const measureRange = () => {
       const rangeView =
         root === viewRoot
           ? editor
@@ -1833,10 +1885,40 @@ function DiscussionPopover({
 
       return rangeRect ? [rangeRect] : [];
     };
+
+    if (!marginComposer) return measureRange;
+
+    // A zero-width box at the margin's left edge, level with the text's first
+    // line, so the composer opens to its right.
+    return () => {
+      const editable = editableRef.current;
+      const rects = measureRange();
+
+      if (!editable || rects.length === 0) return rects;
+
+      const editableRect = editable.getBoundingClientRect();
+      const contentRight =
+        editableRect.right -
+        Number.parseFloat(getComputedStyle(editable).paddingRight);
+      const firstLine = rects.reduce((first, rect) =>
+        rect.top < first.top ? rect : first
+      );
+
+      return [
+        DOMRectReadOnly.fromRect({
+          height: Math.max(24, firstLine.height),
+          width: 0,
+          x: contentRight + 16,
+          y: Math.max(editableRect.top, firstLine.top - 12),
+        }),
+      ];
+    };
   }, [
     anchorBlockKey,
     anchorRange,
+    editableRef,
     editor,
+    marginComposer,
     nestedView,
     store,
     targetElement,
@@ -1926,7 +2008,15 @@ function DiscussionPopover({
   );
 
   return (
-    <div data-discussion-root="">
+    <div
+      data-discussion-root=""
+      data-pending-margin={marginComposer || undefined}
+    >
+      {marginComposer && (
+        <style href="discussion-pending-margin" precedence="default">
+          {PENDING_MARGIN_STYLE}
+        </style>
+      )}
       <FloatingPopover
         insideElement={editorDecidesOpen ? rootElement : null}
         isInside={isBlockTrigger}
@@ -1946,11 +2036,16 @@ function DiscussionPopover({
       >
         {anchorElement && <FloatingPopoverAnchor element={anchorElement} />}
         <FloatingPopoverContent
-          align="center"
+          align={marginComposer ? 'start' : 'center'}
           anchorHidden={hidden}
           key={popoverContentKey}
           aria-label={pending ? 'New comment' : 'Discussion items'}
-          className="max-h-[min(50dvh,calc(-24px+var(--floating-popover-available-height)))] w-[380px] max-w-[calc(100vw-24px)] min-w-[130px] gap-0 overflow-y-auto overscroll-contain rounded-xl p-0 data-[state=closed]:opacity-0"
+          className={cn(
+            'max-h-[min(50dvh,calc(-24px+var(--floating-popover-available-height)))] gap-0 overflow-y-auto overscroll-contain rounded-xl p-0 data-[state=closed]:opacity-0',
+            marginComposer
+              ? 'w-[264px] max-w-[288px] min-w-[248px] border-border bg-popover shadow-md ring-1 ring-ring/15'
+              : 'w-[380px] max-w-[calc(100vw-24px)] min-w-[130px]'
+          )}
           data-discussion-popover=""
           data-editor-keep-selection-visible
           ref={popoverRef}
@@ -1993,7 +2088,8 @@ function DiscussionPopover({
           onPlaced={() => {
             if (pending) setPlacedPending(pending);
           }}
-          side="bottom"
+          side={marginComposer ? 'right' : 'bottom'}
+          sideOffset={marginComposer ? 0 : undefined}
         >
           {pending ? (
             <NewComment

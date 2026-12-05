@@ -5084,6 +5084,7 @@
         "https://platejs.org/r/basic-marks-static.json",
         "https://platejs.org/r/editor.json",
         "https://platejs.org/r/editor-dropdown-menu.json",
+        "https://platejs.org/r/highlight-style.json",
         "https://platejs.org/r/user-directory.json",
         "avatar",
         "button"
@@ -5145,6 +5146,7 @@
       "title": "Discussion",
       "description": "A Floating Discussion surface that combines each block's comment threads and authored-change reviews.",
       "dependencies": [
+        "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs"
       ],
@@ -7217,6 +7219,7 @@
       "description": "A table of contents component with links to document headings.",
       "dependencies": [
         "class-variance-authority",
+        "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs"
       ],

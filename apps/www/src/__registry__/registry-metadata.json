@@ -1,5 +1,5 @@
 {
-  "generation": "60964e97c4a188a5576cd8f1b3a4f373b5d3fb2b14a59fb9a24d8e6f1bde578c",
+  "generation": "ed17d7b315ad33a9b1f1921f620dc23c077e0c1432b9f0fe4fa8daf602120f8e",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -5190,6 +5190,7 @@
             "@plate/basic-marks-static",
             "@plate/editor",
             "@plate/editor-dropdown-menu",
+            "@plate/highlight-style",
             "@plate/user-directory",
             "avatar",
             "button"
@@ -5248,6 +5249,7 @@
           "title": "Discussion",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -7355,6 +7357,7 @@
           },
           "dependencies": [
             "class-variance-authority",
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],
@@ -20496,6 +20499,7 @@
             "@plate/basic-marks-static",
             "@plate/editor",
             "@plate/editor-dropdown-menu",
+            "@plate/highlight-style",
             "@plate/user-directory",
             "avatar",
             "button"
@@ -20554,6 +20558,7 @@
           "title": "Discussion",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -22661,6 +22666,7 @@
           },
           "dependencies": [
             "class-variance-authority",
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],
@@ -35800,6 +35806,7 @@
             "@plate/basic-marks-static",
             "@plate/editor",
             "@plate/editor-dropdown-menu",
+            "@plate/highlight-style",
             "@plate/user-directory",
             "avatar",
             "button"
@@ -35858,6 +35865,7 @@
           "title": "Discussion",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -37965,6 +37973,7 @@
           },
           "dependencies": [
             "class-variance-authority",
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],

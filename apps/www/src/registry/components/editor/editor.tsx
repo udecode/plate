@@ -136,6 +136,7 @@ export function Editor({
           }),
           className
         )}
+        data-variant={variant ?? 'default'}
         disabled={disabled}
         disableDefaultStyles
         {...props}
@@ -187,6 +188,7 @@ export function EditorView({
     <EditorPreview
       {...props}
       className={cn(editorVariants({ variant }), className)}
+      data-variant={variant ?? 'default'}
     />
   );
 }

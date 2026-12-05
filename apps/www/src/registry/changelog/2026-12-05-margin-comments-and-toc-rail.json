@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-margin-comments-and-toc-rail",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-margin-comments-and-toc-rail.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Open new comments in the right margin on wide pages and add a left-rail table of contents",
+  "targets": [
+    {
+      "name": "discussion",
+      "files": ["apps/www/src/registry/components/editor/discussion.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "comment",
+      "files": ["apps/www/src/registry/components/editor/comment.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "toc",
+      "files": ["apps/www/src/registry/components/editor/toc.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor",
+      "files": ["apps/www/src/registry/components/editor/editor.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-discussion-new-comment-right-margin",
+      "kind": "behavior",
+      "summary": "Open a new comment's composer in the right margin beside its text on desktop pages at least 1200px wide, making room for it when needed. Narrow and full-width pages keep the popover below the text.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["discussion"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-margin-comments-and-toc-rail",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-comment-two-row-composer",
+      "kind": "fix",
+      "summary": "Put the comment composer's buttons on a second row, so the placeholder no longer wraps or clips in narrow cards, and paint comment highlights with the `highlight` color.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["comment"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-margin-comments-and-toc-rail",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-toc-sidebar-left-rail",
+      "kind": "new",
+      "summary": "Add `TocSidebar`, a rail of heading ticks in the editor's left gutter that opens the outline on hover or focus and hides when the gutter is too narrow.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["toc"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-margin-comments-and-toc-rail",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-editor-data-variant",
+      "kind": "wiring",
+      "summary": "Expose the editor variant as `data-variant` on the editable.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor"],
+      "source": {
+        "line": 26,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-margin-comments-and-toc-rail",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -4951,6 +4951,11 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/editor.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-variant"
+          }
+        ],
         "extends": [
           "EditorContentProps"
         ]
@@ -5027,6 +5032,11 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/editor.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-variant"
+          }
+        ],
         "extends": [
           "EditorPreviewProps<unknown>"
         ]
@@ -10739,6 +10749,38 @@
         "extends": [
           "EditorElementProps<typeof TocPlugin>"
         ]
+      },
+      {
+        "name": "TocSidebar",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "maxShowCount",
+            "required": false,
+            "type": "number",
+            "default": "20"
+          },
+          {
+            "name": "topOffset",
+            "required": false,
+            "type": "number",
+            "default": "80"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/toc.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "toc-sidebar"
+            ]
+          }
+        ],
+        "description": "A rail of heading ticks in the editor's left gutter. Hovering or focusing it opens the outline. The rail hides when the gutter is too narrow for it."
       }
     ],
     "tone-morph": [

@@ -185,6 +185,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-05-margin-comments-and-toc-rail",
+      "href": "/registry/changelog/2026-12-05-margin-comments-and-toc-rail.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Open new comments in the right margin on wide pages and add a left-rail table of contents",
+      "change": {
+        "type": "source",
+        "date": "2026-12-05",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["discussion", "comment", "toc", "editor"],
+      "entries": 4,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-notion-ai-parity",
       "href": "/registry/changelog/2026-12-05-notion-ai-parity.json",
       "status": "draft",

@@ -1,0 +1,26 @@
+---
+id: 2026-12-05-margin-comments-and-toc-rail
+date: 2026-12-05
+status: draft
+kind: behavior
+summary: 'Open new comments in the right margin on wide pages and add a left-rail table of contents'
+change: { 'type': 'source', 'date': '2026-12-05', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-05-discussion-new-comment-right-margin","kind":"behavior","migrationNotes":[]} -->
+
+- **`discussion`**: Open a new comment's composer in the right margin beside its text on desktop pages at least 1200px wide, making room for it when needed. Narrow and full-width pages keep the popover below the text.
+
+<!-- entry: {"id":"2026-12-05-comment-two-row-composer","kind":"fix","migrationNotes":[]} -->
+
+- **`comment`**: Put the comment composer's buttons on a second row, so the placeholder no longer wraps or clips in narrow cards, and paint comment highlights with the `highlight` color.
+
+<!-- entry: {"id":"2026-12-05-toc-sidebar-left-rail","kind":"new","migrationNotes":[]} -->
+
+- **`toc`**: Add `TocSidebar`, a rail of heading ticks in the editor's left gutter that opens the outline on hover or focus and hides when the gutter is too narrow.
+
+<!-- entry: {"id":"2026-12-05-editor-data-variant","kind":"wiring","migrationNotes":[]} -->
+
+- **`editor`**: Expose the editor variant as `data-variant` on the editable.

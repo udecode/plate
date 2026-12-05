@@ -60,7 +60,7 @@ import { useUser, useUserDirectory } from './user-directory';
 
 export const commentDecorationAttributes: DecorationAttributes = {
   className:
-    'border-b-2 border-b-amber-400/80 bg-amber-300/25 transition-colors hover:bg-amber-300/40 data-comment-active:border-b-amber-500! data-comment-active:bg-amber-300/50! dark:border-b-amber-400/70 dark:bg-amber-400/20 dark:hover:bg-amber-400/30 dark:data-comment-active:bg-amber-400/35! [&_[data-comment-id]]:border-b-amber-500/90 [&_[data-comment-id]]:bg-amber-300/40',
+    'border-b-2 border-b-highlight/70 bg-highlight/20 transition-colors hover:bg-highlight/30 data-comment-active:border-b-highlight! data-comment-active:bg-highlight/40! dark:border-b-highlight/60 dark:bg-highlight/15 dark:hover:bg-highlight/25 dark:data-comment-active:bg-highlight/30! [&_[data-comment-id]]:border-b-highlight/80 [&_[data-comment-id]]:bg-highlight/30',
 };
 
 export const CommentKit = [
@@ -364,6 +364,41 @@ function CommentInput({
       );
     }
   };
+  const editorField = (
+    <Editor
+      aria-keyshortcuts={onCancel ? 'Escape' : undefined}
+      aria-label={ariaLabel}
+      autoComplete="off"
+      autoFocus={autoFocus}
+      enterKeyHint="send"
+      className={
+        showAvatar
+          ? 'min-h-[24px] w-full py-0.5 leading-5 **:data-editor-placeholder:top-0.5! **:data-editor-placeholder:translate-y-0!'
+          : 'min-h-[24px] min-w-0 grow basis-0 py-0.5 leading-5'
+      }
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && onCancel && !submitting.current) {
+          event.preventDefault();
+          cancel();
+          return true;
+        }
+        if (
+          event.key === 'Enter' &&
+          !event.shiftKey &&
+          !event.nativeEvent.isComposing &&
+          // oxlint-disable-next-line typescript/no-deprecated -- Safari sends the Enter that confirms an input method candidate after compositionend, with only key code 229 to tell it apart.
+          event.keyCode !== 229
+        ) {
+          event.preventDefault();
+          void submit();
+          return true;
+        }
+        return undefined;
+      }}
+      placeholder={placeholder}
+      variant="comment"
+    />
+  );
 
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Keyboard shortcut container: Escape cancels from any control inside the composer, not only the editor.
@@ -376,7 +411,7 @@ function CommentInput({
           'rounded-lg border border-border/80 bg-muted/30 px-2.5 py-1.5 transition-colors focus-within:border-foreground/20',
         showAvatar &&
           variant === 'card' &&
-          'rounded-xl border border-border/80 bg-popover px-3 py-2 shadow-xs transition-colors focus-within:border-foreground/20',
+          'rounded-xl border border-border bg-popover px-3 py-2 shadow-sm transition-colors focus-within:border-foreground/25 focus-within:ring-1 focus-within:ring-ring/20',
         showAvatar && variant === 'inline' && 'bg-transparent',
         className
       )}
@@ -402,15 +437,6 @@ function CommentInput({
         void submit();
       }}
     >
-      {showAvatar && (
-        <Avatar className="size-6 shrink-0 self-start">
-          <AvatarImage alt={currentUser?.name} src={currentUser?.avatarUrl} />
-          <AvatarFallback className="text-xs">
-            {currentUser?.name?.[0] ?? '?'}
-          </AvatarFallback>
-        </Avatar>
-      )}
-
       <div className="relative flex min-w-0 grow flex-col gap-1">
         <EditorRoot
           editor={commentEditor}
@@ -426,72 +452,63 @@ function CommentInput({
             formRef={formRef}
             restoreTick={focusRestoreTick}
           />
-          <EditorContainer variant="comment">
-            <Editor
-              aria-keyshortcuts={onCancel ? 'Escape' : undefined}
-              aria-label={ariaLabel}
-              autoComplete="off"
-              autoFocus={autoFocus}
-              enterKeyHint="send"
-              className="min-h-[24px] min-w-0 grow basis-0 py-0.5 leading-5"
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && onCancel && !submitting.current) {
-                  event.preventDefault();
-                  cancel();
-                  return true;
-                }
-                if (
-                  event.key === 'Enter' &&
-                  !event.shiftKey &&
-                  !event.nativeEvent.isComposing &&
-                  // oxlint-disable-next-line typescript/no-deprecated -- Safari sends the Enter that confirms an input method candidate after compositionend, with only key code 229 to tell it apart.
-                  event.keyCode !== 229
-                ) {
-                  event.preventDefault();
-                  void submit();
-                  return true;
-                }
-                return undefined;
-              }}
-              placeholder={placeholder}
-              variant="comment"
-            />
+          {showAvatar ? (
+            <div className="flex items-start gap-2">
+              <Avatar className="mt-0.5 size-6 shrink-0">
+                <AvatarImage
+                  alt={currentUser?.name}
+                  src={currentUser?.avatarUrl}
+                />
+                <AvatarFallback className="text-xs">
+                  {currentUser?.name?.[0] ?? '?'}
+                </AvatarFallback>
+              </Avatar>
+              <EditorContainer className="min-w-0 flex-1 p-0" variant="comment">
+                {editorField}
+              </EditorContainer>
+            </div>
+          ) : (
+            <EditorContainer variant="comment">
+              {editorField}
 
-            {!showAvatar && onCancel && (
-              <div className="flex shrink-0 items-center gap-1 self-end">
-                <Button
-                  aria-label="Cancel comment"
-                  className="extend-touch-target size-6 text-muted-foreground hover:text-foreground"
-                  data-ink-passthrough=""
-                  disabled={saving}
-                  onClick={cancel}
-                  size="icon"
-                  title="Cancel (Esc)"
-                  type="button"
-                  variant="ghost"
-                >
-                  <XIcon className="size-3.5 stroke-[2.5]" />
-                </Button>
-                <Button
-                  aria-label="Send comment"
-                  className="extend-touch-target size-6 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
-                  data-ink-passthrough=""
-                  disabled={!canSubmit || saving}
-                  size="icon"
-                  type="submit"
-                  variant="ghost"
-                >
-                  {saving ? (
-                    <Loader2Icon className="size-3.5 animate-spin" />
-                  ) : (
-                    <CheckIcon className="size-3.5 stroke-[2.5]" />
-                  )}
-                </Button>
-              </div>
-            )}
+              {onCancel && (
+                <div className="flex shrink-0 items-center gap-1 self-end">
+                  <Button
+                    aria-label="Cancel comment"
+                    className="extend-touch-target size-6 text-muted-foreground hover:text-foreground"
+                    data-ink-passthrough=""
+                    disabled={saving}
+                    onClick={cancel}
+                    size="icon"
+                    title="Cancel (Esc)"
+                    type="button"
+                    variant="ghost"
+                  >
+                    <XIcon className="size-3.5 stroke-[2.5]" />
+                  </Button>
+                  <Button
+                    aria-label="Send comment"
+                    className="extend-touch-target size-6 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
+                    data-ink-passthrough=""
+                    disabled={!canSubmit || saving}
+                    size="icon"
+                    type="submit"
+                    variant="ghost"
+                  >
+                    {saving ? (
+                      <Loader2Icon className="size-3.5 animate-spin" />
+                    ) : (
+                      <CheckIcon className="size-3.5 stroke-[2.5]" />
+                    )}
+                  </Button>
+                </div>
+              )}
+            </EditorContainer>
+          )}
 
-            {showAvatar && (
-              <div className="flex shrink-0 items-center gap-0.5 self-end">
+          {showAvatar && (
+            <div className="mt-0.5 flex items-center justify-between gap-1 ps-8">
+              <div className="flex items-center gap-0.5">
                 <input
                   aria-hidden="true"
                   className="hidden"
@@ -577,24 +594,24 @@ function CommentInput({
                     <AtSignIcon className="size-3.5" />
                   </Button>
                 )}
-                <Button
-                  aria-label="Send comment"
-                  className="extend-touch-target ms-0.5 size-6 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
-                  data-ink-passthrough=""
-                  disabled={!canSubmit || saving}
-                  size="icon"
-                  type="submit"
-                  variant="ghost"
-                >
-                  {saving ? (
-                    <Loader2Icon className="size-3.5 animate-spin" />
-                  ) : (
-                    <ArrowUpIcon className="size-3.5 stroke-[2.5]" />
-                  )}
-                </Button>
               </div>
-            )}
-          </EditorContainer>
+              <Button
+                aria-label="Send comment"
+                className="extend-touch-target size-6 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
+                data-ink-passthrough=""
+                disabled={!canSubmit || saving}
+                size="icon"
+                type="submit"
+                variant="ghost"
+              >
+                {saving ? (
+                  <Loader2Icon className="size-3.5 animate-spin" />
+                ) : (
+                  <ArrowUpIcon className="size-3.5 stroke-[2.5]" />
+                )}
+              </Button>
+            </div>
+          )}
         </EditorRoot>
         {failure && <CommentError message={failure} />}
       </div>
@@ -1035,7 +1052,7 @@ function CommentMessageRow({
           {threadLength > 1 && (
             <div className="absolute start-3 top-[5px] h-full w-0.5 shrink-0 bg-muted" />
           )}
-          <div className="my-px w-[3px] shrink-0 rounded-full bg-amber-400/80 dark:bg-amber-400/60" />
+          <div className="my-px w-[3px] shrink-0 rounded-full bg-highlight/75 dark:bg-highlight/60" />
           {excerpt && (
             <div className="ms-2 line-clamp-3 min-w-0">{excerpt}</div>
           )}
