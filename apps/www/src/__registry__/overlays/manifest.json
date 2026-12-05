@@ -932,8 +932,8 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "431ea5a1243c831494b5edbb620863bd2bf5f864c0d07d0beea0b094adc34ac8",
-  "itemCount": 369,
+  "generation": "cf082d1d0c61240e23f91c52b34352dfa9e36fdc026d254d28187d465eb580f5",
+  "itemCount": 370,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
     "overlays/base-luma/agent-composer.json": "17a7b2e959985e587be2a3277a49ea7efe755e33a56563be8c2794b4109ac4ad",
@@ -2042,7 +2042,7 @@
     "r/recovery-kit-sheet.json": "3edb7d64a4efe43ce504e93ddfdb84f7dbee323920864c8c831c25cd003072f3",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "e1df0cdd6f0cdeec4d7601ead2117f0209b4eb5b8b1ad8d10f7f676f0add4400",
-    "r/registry.json": "f780ff9362772d2ffe9250a3911e00f3a290498394d05e3a7e637151b01cfed4",
+    "r/registry.json": "4e43a647b8997828060d45d0235b03f425e4bb7e8c0e6bed225e2c784e9b60c3",
     "r/remote-cursor-overlay.json": "5cced0356411abb147594946d641470d4d5182deace81a3e946c51cf68f08d22",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/row-automations-demo.json": "1d146aed91f868a5a15602fca49155e56f5e08f1b85df2ae041b25c9fa3fbdf4",
@@ -2098,6 +2098,7 @@
     "r/use-mounted.json": "be95a23d5c78e90277cecc10c6ae626001ade3386ae360451fe7941a3cf1755a",
     "r/use-object-url.json": "4e14a2a767649ed8d68f2c397fb9335edeeeee1556aab45942bf5e80436804b6",
     "r/use-shortcut-props.json": "fbeed740492791bbd47b2af6a701e9bb3b15e0b382505703ef7831576cee2235",
+    "r/use-title-editor-navigation.json": "390c623bcce38fe21378b2579360600fd7f1dc710f4daff638073097b7ed550b",
     "r/use-visible-anchor.json": "42c7a5cca9b2a965a7da485795367cb9a017e18703b397f5ec3c8a7f01a0e9ae",
     "r/user-directory.json": "ee59e2aa989e713d94e7722c362f78a1a52096c2ba98b2bb3c3d203171b49b4f",
     "r/vault-bridge-workbench-demo.json": "a1f4b27f2baf76ed33c37dca127b412548fb3e973af25790ec871bc039202fc2",

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-05-use-title-editor-navigation",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-05-use-title-editor-navigation.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-05",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add use-title-editor-navigation hook for title-to-editor keyboard navigation",
+  "targets": [
+    {
+      "name": "use-title-editor-navigation",
+      "files": ["apps/www/src/registry/hooks/use-title-editor-navigation.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-hooks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-use-title-editor-navigation-hook-keyboard-caret-transitions-821dc18f",
+      "kind": "new",
+      "summary": "Add hook for keyboard caret transitions (`Enter`, `ArrowDown`, `ArrowUp`, `ArrowRight`, `ArrowLeft`) between a document title `<textarea>` and Plate editor body while preserving horizontal column alignment.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["use-title-editor-navigation"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-05",
+          "entry": "2026-12-05-use-title-editor-navigation",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

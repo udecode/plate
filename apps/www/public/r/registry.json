@@ -9809,6 +9809,20 @@
       "type": "registry:hook"
     },
     {
+      "name": "use-title-editor-navigation",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "files": [
+        {
+          "path": "src/registry/hooks/use-title-editor-navigation.ts",
+          "type": "registry:hook"
+        }
+      ],
+      "type": "registry:hook"
+    },
+    {
       "name": "upload-demo",
       "title": "Upload Files",
       "description": "Upload files through a browser-local or R2-backed gateway.",

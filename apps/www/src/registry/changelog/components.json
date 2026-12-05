@@ -838,6 +838,7 @@
       "2026-12-03-multi-sector-demo-presets",
       "2026-12-02-simplify-workflow-demos"
     ],
+    "use-title-editor-navigation": ["2026-12-05-use-title-editor-navigation"],
     "web-bookmark": ["2026-12-05-web-bookmark-breadcrumb-reminders"],
     "web-bookmark-static": ["2026-12-05-web-bookmark-breadcrumb-reminders"],
     "breadcrumb-block": ["2026-12-05-web-bookmark-breadcrumb-reminders"],

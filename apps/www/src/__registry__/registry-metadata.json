@@ -1,5 +1,5 @@
 {
-  "generation": "431ea5a1243c831494b5edbb620863bd2bf5f864c0d07d0beea0b094adc34ac8",
+  "generation": "cf082d1d0c61240e23f91c52b34352dfa9e36fdc026d254d28187d465eb580f5",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -9962,6 +9962,20 @@
           ],
           "registryDependencies": [
             "@plate/use-mounted"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "hooks/use-title-editor-navigation.ts",
+              "type": "registry:hook"
+            }
+          ],
+          "name": "use-title-editor-navigation",
+          "type": "registry:hook",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ]
         },
         {
@@ -25319,6 +25333,20 @@
           ]
         },
         {
+          "files": [
+            {
+              "path": "hooks/use-title-editor-navigation.ts",
+              "type": "registry:hook"
+            }
+          ],
+          "name": "use-title-editor-navigation",
+          "type": "registry:hook",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ]
+        },
+        {
           "description": "Upload files through a browser-local or R2-backed gateway.",
           "files": [
             {
@@ -40668,6 +40696,20 @@
           ],
           "registryDependencies": [
             "@plate/use-mounted"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "hooks/use-title-editor-navigation.ts",
+              "type": "registry:hook"
+            }
+          ],
+          "name": "use-title-editor-navigation",
+          "type": "registry:hook",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ]
         },
         {

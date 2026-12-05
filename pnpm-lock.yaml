@@ -902,7 +902,7 @@ importers:
         version: 19.2.8(react@19.2.8)
       vitest:
         specifier: ^4.1.0
-        version: 4.1.9(@types/node@24.12.0)(@vitest/browser-playwright@4.1.9)(happy-dom@20.11.15)(jiti@2.6.1)(jsdom@20.0.3)(lightningcss@1.33.0)(sass@1.89.2)(tsx@4.20.1)(yaml@2.9.0)
+        version: 4.1.9(@types/node@24.12.0)(@vitest/browser-playwright@4.1.9)(happy-dom@20.11.15)(jsdom@20.0.3)(vite@7.3.5(@types/node@24.12.0)(jiti@2.6.1)(lightningcss@1.33.0)(sass@1.89.2)(tsx@4.20.1)(yaml@2.9.0))
 
   packages/test:
     dependencies:
@@ -945,7 +945,7 @@ importers:
         version: 7.3.5(@types/node@24.12.0)(jiti@2.6.1)(lightningcss@1.33.0)(sass@1.89.2)(tsx@4.20.1)(yaml@2.9.0)
       vitest:
         specifier: ^4.1.0
-        version: 4.1.9(@types/node@24.12.0)(@vitest/browser-playwright@4.1.9)(happy-dom@20.11.15)(jiti@2.6.1)(jsdom@20.0.3)(lightningcss@1.33.0)(sass@1.89.2)(tsx@4.20.1)(yaml@2.9.0)
+        version: 4.1.9(@types/node@24.12.0)(@vitest/browser-playwright@4.1.9)(happy-dom@20.11.15)(jsdom@20.0.3)(vite@7.3.5(@types/node@24.12.0)(jiti@2.6.1)(lightningcss@1.33.0)(sass@1.89.2)(tsx@4.20.1)(yaml@2.9.0))
 
 packages:
 
@@ -10010,6 +10010,7 @@ packages:
       '@vitest/ui': 4.1.9
       happy-dom: 20.11.15
       jsdom: '*'
+      vite: ^6.0.0 || ^7.0.0 || ^8.0.0
     peerDependenciesMeta:
       '@edge-runtime/vm':
         optional: true
@@ -11010,7 +11011,7 @@ snapshots:
       cjs-module-lexer: 1.2.3
       esbuild: 0.28.2
       miniflare: 5.20261023.2-beta(@types/node@24.12.0)
-      vitest: 4.1.9(@types/node@24.12.0)(@vitest/browser-playwright@4.1.9)(happy-dom@20.11.15)(jiti@2.6.1)(jsdom@20.0.3)(lightningcss@1.33.0)(sass@1.89.2)(tsx@4.20.1)(yaml@2.9.0)
+      vitest: 4.1.9(@types/node@24.12.0)(@vitest/browser-playwright@4.1.9)(happy-dom@20.11.15)(jsdom@20.0.3)(vite@7.3.5(@types/node@24.12.0)(jiti@2.6.1)(lightningcss@1.33.0)(sass@1.89.2)(tsx@4.20.1)(yaml@2.9.0))
       wrangler: 4.155.0(@cloudflare/workers-types@5.20261028.1)(@types/node@24.12.0)
       zod: 4.6.6
     transitivePeerDependencies:
@@ -14094,7 +14095,7 @@ snapshots:
       '@vitest/mocker': 4.1.9(vite@7.3.5(@types/node@24.12.0)(jiti@2.6.1)(lightningcss@1.33.0)(sass@1.89.2)(tsx@4.20.1)(yaml@2.9.0))
       playwright: 1.61.0
       tinyrainbow: 3.1.0
-      vitest: 4.1.9(@types/node@24.12.0)(@vitest/browser-playwright@4.1.9)(happy-dom@20.11.15)(jiti@2.6.1)(jsdom@20.0.3)(lightningcss@1.33.0)(sass@1.89.2)(tsx@4.20.1)(yaml@2.9.0)
+      vitest: 4.1.9(@types/node@24.12.0)(@vitest/browser-playwright@4.1.9)(happy-dom@20.11.15)(jsdom@20.0.3)(vite@7.3.5(@types/node@24.12.0)(jiti@2.6.1)(lightningcss@1.33.0)(sass@1.89.2)(tsx@4.20.1)(yaml@2.9.0))
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -14110,7 +14111,7 @@ snapshots:
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.1.0
-      vitest: 4.1.9(@types/node@24.12.0)(@vitest/browser-playwright@4.1.9)(happy-dom@20.11.15)(jiti@2.6.1)(jsdom@20.0.3)(lightningcss@1.33.0)(sass@1.89.2)(tsx@4.20.1)(yaml@2.9.0)
+      vitest: 4.1.9(@types/node@24.12.0)(@vitest/browser-playwright@4.1.9)(happy-dom@20.11.15)(jsdom@20.0.3)(vite@7.3.5(@types/node@24.12.0)(jiti@2.6.1)(lightningcss@1.33.0)(sass@1.89.2)(tsx@4.20.1)(yaml@2.9.0))
       ws: 8.19.0
     transitivePeerDependencies:
       - bufferutil
@@ -20068,7 +20069,7 @@ snapshots:
       tsx: 4.20.1
       yaml: 2.9.0
 
-  vitest@4.1.9(@types/node@24.12.0)(@vitest/browser-playwright@4.1.9)(happy-dom@20.11.15)(jiti@2.6.1)(jsdom@20.0.3)(lightningcss@1.33.0)(sass@1.89.2)(tsx@4.20.1)(yaml@2.9.0):
+  vitest@4.1.9(@types/node@24.12.0)(@vitest/browser-playwright@4.1.9)(happy-dom@20.11.15)(jsdom@20.0.3)(vite@7.3.5(@types/node@24.12.0)(jiti@2.6.1)(lightningcss@1.33.0)(sass@1.89.2)(tsx@4.20.1)(yaml@2.9.0)):
     dependencies:
       '@vitest/expect': 4.1.9
       '@vitest/mocker': 4.1.9(vite@7.3.5(@types/node@24.12.0)(jiti@2.6.1)(lightningcss@1.33.0)(sass@1.89.2)(tsx@4.20.1)(yaml@2.9.0))
@@ -20096,17 +20097,7 @@ snapshots:
       happy-dom: 20.11.15
       jsdom: 20.0.3
     transitivePeerDependencies:
-      - jiti
-      - less
-      - lightningcss
       - msw
-      - sass
-      - sass-embedded
-      - stylus
-      - sugarss
-      - terser
-      - tsx
-      - yaml
 
   w3c-keyname@2.2.8: {}
 

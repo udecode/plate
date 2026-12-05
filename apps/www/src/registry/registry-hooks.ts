@@ -71,4 +71,14 @@ export const registryHooks: Registry['items'] = [
     name: 'use-shortcut-props',
     type: 'registry:hook',
   },
+  {
+    files: [
+      {
+        path: 'hooks/use-title-editor-navigation.ts',
+        type: 'registry:hook',
+      },
+    ],
+    name: 'use-title-editor-navigation',
+    type: 'registry:hook',
+  },
 ];
