@@ -8,7 +8,7 @@ import {
   type HeightMapEntryInput,
 } from '../../core/height-map';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
-import { requestMeasure } from '../request-measure';
+import { flushMeasure, requestMeasure } from '../request-measure';
 import { canUseWindowAsScrollRoot, parseCSSPixels } from '../scroll-root';
 import {
   type HeightMapAnchorHost,
@@ -194,7 +194,7 @@ export const reconcileHeightMapKeys = (
   // Carry over measured heights for moved/reordered keys inside the changed window.
   const reusedByKey = new Map<NodeKey, HeightMapEntryInput>();
 
-  if (deleteCount > 0 && insertCount > 0 && deleteCount <= 256) {
+  if (deleteCount > 0 && insertCount > 0) {
     map.forEachRange(prefix, prefix + deleteCount - 1, (block) => {
       if (block.measured || block.estimatedHeight !== null) {
         reusedByKey.set(block.key, {
@@ -224,6 +224,113 @@ export const reconcileHeightMapKeys = (
   map = map.splice(prefix, deleteCount, insertEntries);
 
   return map;
+};
+
+const syncObservedRowElements = (
+  observer: ResizeObserver | null,
+  mountedRows: Map<HTMLElement, NodeKey>,
+  observedRows: Set<HTMLElement>,
+  pendingMeasurements: Map<HTMLElement, number | null>
+) => {
+  for (const existing of Array.from(mountedRows.keys())) {
+    if (!existing.isConnected) {
+      mountedRows.delete(existing);
+      pendingMeasurements.delete(existing);
+      if (observedRows.delete(existing)) {
+        observer?.unobserve(existing);
+      }
+    }
+  }
+
+  if (!observer) return;
+
+  for (const el of Array.from(mountedRows.keys())) {
+    if (el.isConnected && !observedRows.has(el)) {
+      observer.observe(el, { box: 'border-box' });
+      observedRows.add(el);
+    }
+  }
+};
+
+const readEntryBlockSize = (entry: ResizeObserverEntry): number | null => {
+  const { borderBoxSize } = entry;
+  const box = Array.isArray(borderBoxSize) ? borderBoxSize[0] : borderBoxSize;
+  const size =
+    box && typeof box === 'object' && 'blockSize' in box
+      ? box.blockSize
+      : undefined;
+
+  return typeof size === 'number' && Number.isFinite(size) && size > 0
+    ? size
+    : null;
+};
+
+const readElementHeight = (
+  el: HTMLElement,
+  observedBlockSize: number | null
+): number => {
+  if (
+    observedBlockSize !== null &&
+    Number.isFinite(observedBlockSize) &&
+    observedBlockSize > 0
+  ) {
+    return observedBlockSize;
+  }
+
+  const rectHeight = el.getBoundingClientRect().height;
+
+  if (Number.isFinite(rectHeight) && rectHeight > 0) {
+    return rectHeight;
+  }
+
+  return el.offsetHeight > 0 ? el.offsetHeight : 0;
+};
+
+type ScrollAlign = 'auto' | 'center' | 'end' | 'start';
+
+type PendingScrollToTarget = {
+  align: ScrollAlign;
+  attemptsRemaining: number;
+  index: number;
+  key: NodeKey;
+};
+
+const MAX_SCROLL_TO_PATH_CORRECTIONS = 4;
+
+const computeScrollToBlockOffset = ({
+  align,
+  blockBottom,
+  blockHeight,
+  blockTop,
+  currentHeight,
+  currentTop,
+}: {
+  align: ScrollAlign;
+  blockBottom: number;
+  blockHeight: number;
+  blockTop: number;
+  currentHeight: number;
+  currentTop: number;
+}): number | null => {
+  const currentBottom = currentTop + currentHeight;
+
+  if (align === 'start') {
+    return Math.max(0, blockTop);
+  }
+  if (align === 'end') {
+    return Math.max(0, blockBottom - currentHeight);
+  }
+  if (align === 'center') {
+    return Math.max(0, blockTop - (currentHeight - blockHeight) / 2);
+  }
+  if (blockTop < currentTop) {
+    return Math.max(0, blockTop);
+  }
+  if (blockBottom > currentBottom) {
+    return Math.max(0, blockBottom - currentHeight);
+  }
+
+  return null;
 };
 
 const readScrollOffset = (
@@ -357,7 +464,6 @@ export const useHeightMapViewport = ({
   const [viewportHeight, setViewportHeight] = React.useState(
     estimatedBlockSize * 8
   );
-  const [observedRowToken, setObservedRowToken] = React.useState(0);
 
   const heightMapRef = React.useRef<HeightMap>(heightMap);
   const keysRef = React.useRef<readonly NodeKey[]>(topLevelNodeKeys);
@@ -367,7 +473,15 @@ export const useHeightMapViewport = ({
   const viewportHeightRef = React.useRef(viewportHeight);
   const caretBlockIndexRef = React.useRef<number | null>(null);
   const mountedRowsRef = React.useRef<Map<HTMLElement, NodeKey>>(new Map());
-  const pendingMeasureElementsRef = React.useRef<Set<HTMLElement>>(new Set());
+  const observedRowsRef = React.useRef<Set<HTMLElement>>(new Set());
+  const rowObserverRef = React.useRef<ResizeObserver | null>(null);
+  const pendingMeasurementsRef = React.useRef<Map<HTMLElement, number | null>>(
+    new Map()
+  );
+  const pendingScrollToRef = React.useRef<PendingScrollToTarget | null>(null);
+  const pendingScrollTargetRef = React.useRef<number | null>(null);
+  const lastProgrammaticScrollRef = React.useRef<number | null>(null);
+  const scheduleRowMeasureRef = React.useRef<() => void>(() => {});
   const measureKeyRef = React.useRef<object>({});
   const cancelMeasureRef = React.useRef<(() => void) | null>(null);
 
@@ -494,6 +608,49 @@ export const useHeightMapViewport = ({
     useWindowScroll,
   ]);
 
+  const applyScrollOffset = React.useCallback(
+    (nextScroll: number) => {
+      const clamped = Math.max(0, nextScroll);
+
+      scrollOffsetRef.current = clamped;
+      writeScrollOffset(scrollElement, rootElement, useWindowScroll, clamped);
+
+      const actual = readScrollOffset(
+        scrollElement,
+        rootElement,
+        useWindowScroll
+      );
+
+      lastProgrammaticScrollRef.current = actual;
+      pendingScrollTargetRef.current =
+        Math.abs(actual - clamped) > 1 ? clamped : null;
+      setScrollOffset((prev) => (prev === clamped ? prev : clamped));
+    },
+    [rootElement, scrollElement, useWindowScroll]
+  );
+
+  // Re-apply a programmatic scroll target once a larger totalSize commits.
+  useIsomorphicLayoutEffect(() => {
+    if (!hasActiveScroll) return;
+
+    const pendingTarget = pendingScrollTargetRef.current;
+
+    if (pendingTarget === null) return;
+    pendingScrollTargetRef.current = null;
+    scrollOffsetRef.current = pendingTarget;
+    writeScrollOffset(
+      scrollElement,
+      rootElement,
+      useWindowScroll,
+      pendingTarget
+    );
+    lastProgrammaticScrollRef.current = readScrollOffset(
+      scrollElement,
+      rootElement,
+      useWindowScroll
+    );
+  }, [hasActiveScroll, heightMap, rootElement, scrollElement, useWindowScroll]);
+
   useIsomorphicLayoutEffect(() => {
     if (!hasActiveScroll) return undefined;
 
@@ -522,10 +679,27 @@ export const useHeightMapViewport = ({
       );
 
       if (next === scrollOffsetRef.current) return;
+
+      const isProgrammaticEcho =
+        Math.abs(next - scrollOffsetRef.current) <= 1 ||
+        (lastProgrammaticScrollRef.current !== null &&
+          Math.abs(next - lastProgrammaticScrollRef.current) <= 1);
+
+      if (!isProgrammaticEcho) {
+        pendingScrollToRef.current = null;
+        pendingScrollTargetRef.current = null;
+      }
+      lastProgrammaticScrollRef.current = null;
+
       scrollOffsetRef.current = next;
       flushSync(() => {
         setScrollOffset((prev) => (prev === next ? prev : next));
       });
+      if (pendingMeasurementsRef.current.size > 0) {
+        flushSync(() => {
+          flushMeasure(editor);
+        });
+      }
     };
 
     syncScrollOffset();
@@ -534,7 +708,7 @@ export const useHeightMapViewport = ({
     return () => {
       target.removeEventListener('scroll', onScroll);
     };
-  }, [hasActiveScroll, rootElement, scrollElement, useWindowScroll]);
+  }, [editor, hasActiveScroll, rootElement, scrollElement, useWindowScroll]);
 
   // Native scrollbar thumb drag overscan protection.
   React.useEffect(() => {
@@ -557,35 +731,49 @@ export const useHeightMapViewport = ({
     };
   }, [enabled, scrollElement]);
 
+  const pruneDisconnectedRows = React.useCallback(() => {
+    const observer = rowObserverRef.current;
+    const observedRows = observedRowsRef.current;
+    const pendingMeasurements = pendingMeasurementsRef.current;
+
+    for (const existing of Array.from(mountedRowsRef.current.keys())) {
+      if (!existing.isConnected) {
+        mountedRowsRef.current.delete(existing);
+        pendingMeasurements.delete(existing);
+        if (observedRows.delete(existing)) {
+          observer?.unobserve(existing);
+        }
+      }
+    }
+  }, []);
+
   const scheduleRowMeasure = React.useCallback(() => {
     if (!enabled) return;
 
     cancelMeasureRef.current = requestMeasure(editor, {
       key: measureKeyRef.current,
       read: () => {
-        if (pendingMeasureElementsRef.current.size === 0) {
+        if (pendingMeasurementsRef.current.size === 0) {
           return null;
         }
 
-        const elements = Array.from(pendingMeasureElementsRef.current);
+        const entries = Array.from(pendingMeasurementsRef.current.entries());
 
-        pendingMeasureElementsRef.current.clear();
+        pendingMeasurementsRef.current.clear();
 
         const updates: Array<{ height: number; index: number; key: NodeKey }> =
           [];
         const keys = keysRef.current;
 
-        for (const el of elements) {
+        for (const [el, observedBlockSize] of entries) {
           if (!el.isConnected) continue;
           const index = Number(el.dataset.index);
 
           if (!Number.isInteger(index) || index < 0 || index >= keys.length) {
             continue;
           }
-          const measured =
-            el.offsetHeight > 0
-              ? el.offsetHeight
-              : Math.round(el.getBoundingClientRect().height);
+
+          const measured = readElementHeight(el, observedBlockSize);
 
           // Ignore zero-height readings (for example inside hidden tabs) to preserve cached heights.
           if (measured <= 0) continue;
@@ -614,50 +802,85 @@ export const useHeightMapViewport = ({
           0,
           currentScroll - scrollMarginRef.current
         );
-        const anchorBlock =
-          hasActiveScroll && relativeScroll > 0
-            ? map.blockAtY(relativeScroll, 'flow')
-            : null;
-        const anchorIndex = anchorBlock?.index ?? null;
-        const anchorTopBefore = anchorBlock?.naturalTop ?? 0;
+        const caretBlockIndex = caretBlockIndexRef.current;
 
         let nextMap = map;
+        let anchorDelta = 0;
 
         for (const update of updates) {
-          nextMap = nextMap.setMeasured(update.index, update.key, {
+          const beforeBlock = map.blockAtIndex(update.index);
+
+          if (!beforeBlock || beforeBlock.key !== update.key) continue;
+
+          const updatedMap = nextMap.setMeasured(update.index, update.key, {
             height: update.height,
           });
+
+          if (updatedMap === nextMap) continue;
+          nextMap = updatedMap;
+
+          if (
+            hasActiveScroll &&
+            relativeScroll > 0 &&
+            beforeBlock.naturalTop < relativeScroll &&
+            !(
+              update.index === caretBlockIndex &&
+              beforeBlock.naturalBottom > relativeScroll
+            )
+          ) {
+            anchorDelta += update.height - beforeBlock.height;
+          }
         }
 
-        if (nextMap === map) return;
+        const pendingScrollTo = pendingScrollToRef.current;
+
+        if (nextMap === map) {
+          if (pendingScrollTo) {
+            const targetBlock = map.blockAtIndex(pendingScrollTo.index);
+
+            if (
+              !targetBlock ||
+              targetBlock.key !== pendingScrollTo.key ||
+              targetBlock.measured
+            ) {
+              pendingScrollToRef.current = null;
+            }
+          }
+          return;
+        }
 
         heightMapRef.current = nextMap;
 
-        if (
-          anchorIndex !== null &&
-          anchorIndex > 0 &&
-          anchorIndex !== caretBlockIndexRef.current
-        ) {
-          const anchorAfter = nextMap.blockAtIndex(anchorIndex);
+        if (hasActiveScroll && pendingScrollTo) {
+          const targetBlock = nextMap.blockAtIndex(pendingScrollTo.index);
 
-          if (anchorAfter) {
-            const delta = anchorAfter.naturalTop - anchorTopBefore;
+          if (!targetBlock || targetBlock.key !== pendingScrollTo.key) {
+            pendingScrollToRef.current = null;
+          } else {
+            const corrected = computeScrollToBlockOffset({
+              align: pendingScrollTo.align,
+              blockBottom: scrollMarginRef.current + targetBlock.naturalBottom,
+              blockHeight: targetBlock.height,
+              blockTop: scrollMarginRef.current + targetBlock.naturalTop,
+              currentHeight: viewportHeightRef.current,
+              currentTop: currentScroll,
+            });
 
-            if (Math.abs(delta) > 0.5) {
-              const nextScroll = Math.max(0, currentScroll + delta);
-
-              scrollOffsetRef.current = nextScroll;
-              writeScrollOffset(
-                scrollElement,
-                rootElement,
-                useWindowScroll,
-                nextScroll
-              );
-              setScrollOffset((prev) =>
-                prev === nextScroll ? prev : nextScroll
-              );
+            if (
+              corrected !== null &&
+              Math.abs(corrected - currentScroll) > 0.5
+            ) {
+              applyScrollOffset(corrected);
+              pendingScrollTo.attemptsRemaining -= 1;
+              if (pendingScrollTo.attemptsRemaining <= 0) {
+                pendingScrollToRef.current = null;
+              }
+            } else if (targetBlock.measured) {
+              pendingScrollToRef.current = null;
             }
           }
+        } else if (hasActiveScroll && Math.abs(anchorDelta) > 0.5) {
+          applyScrollOffset(Math.max(0, currentScroll + anchorDelta));
         }
 
         const latestKeys = keysRef.current;
@@ -667,6 +890,7 @@ export const useHeightMapViewport = ({
       },
     });
   }, [
+    applyScrollOffset,
     editor,
     enabled,
     hasActiveScroll,
@@ -676,64 +900,89 @@ export const useHeightMapViewport = ({
     useWindowScroll,
   ]);
 
-  // Dedicated ResizeObserver managed cleanly inside an effect with explicit disconnect cleanup.
   useIsomorphicLayoutEffect(() => {
-    if (!enabled) return undefined;
+    scheduleRowMeasureRef.current = scheduleRowMeasure;
+    if (enabled && pendingMeasurementsRef.current.size > 0) {
+      scheduleRowMeasure();
+    }
+  }, [enabled, scheduleRowMeasure]);
 
-    const view = rootElement?.ownerDocument.defaultView;
+  // Persistent ResizeObserver with incremental per-row observe/unobserve.
+  useIsomorphicLayoutEffect(() => {
+    if (!enabled) {
+      rowObserverRef.current = null;
+      observedRowsRef.current.clear();
+      mountedRowsRef.current.clear();
+      pendingMeasurementsRef.current.clear();
+      pendingScrollToRef.current = null;
+      pendingScrollTargetRef.current = null;
+      return undefined;
+    }
+
+    if (!rootElement) return undefined;
+
+    const view = rootElement.ownerDocument.defaultView;
     const ResizeObserverConstructor =
       view?.ResizeObserver ??
       (typeof ResizeObserver === 'undefined' ? null : ResizeObserver);
 
     if (!ResizeObserverConstructor) return undefined;
 
-    const pendingElements = pendingMeasureElementsRef.current;
+    const pendingMeasurements = pendingMeasurementsRef.current;
+    const observedRows = observedRowsRef.current;
     const observer = new ResizeObserverConstructor((entries) => {
       let dirty = false;
 
       for (const entry of entries) {
         const { target } = entry;
 
-        if (target instanceof HTMLElement && target.isConnected) {
-          pendingElements.add(target);
-          dirty = true;
+        if (!(target instanceof HTMLElement) || !target.isConnected) continue;
+
+        const observedHeight = readEntryBlockSize(entry);
+
+        if (observedHeight !== null) {
+          pendingMeasurements.set(target, observedHeight);
+        } else if (!pendingMeasurements.has(target)) {
+          pendingMeasurements.set(target, null);
         }
+        dirty = true;
       }
+
       if (dirty) {
-        scheduleRowMeasure();
+        scheduleRowMeasureRef.current();
       }
     });
 
-    for (const el of mountedRowsRef.current.keys()) {
-      if (el.isConnected) {
-        observer.observe(el);
-      }
+    rowObserverRef.current = observer;
+    syncObservedRowElements(
+      observer,
+      mountedRowsRef.current,
+      observedRows,
+      pendingMeasurements
+    );
+
+    if (pendingMeasurements.size > 0) {
+      scheduleRowMeasureRef.current();
     }
 
     return () => {
+      rowObserverRef.current = null;
       cancelMeasureRef.current?.();
       cancelMeasureRef.current = null;
       observer.disconnect();
-      pendingElements.clear();
+      observedRows.clear();
+      pendingMeasurements.clear();
+      pendingScrollToRef.current = null;
+      pendingScrollTargetRef.current = null;
     };
-  }, [enabled, observedRowToken, rootElement, scheduleRowMeasure]);
+  }, [enabled, rootElement]);
 
   const measureElement = React.useCallback(
     (element: HTMLElement | null) => {
       if (!enabled) return;
 
       if (!element) {
-        let removed = false;
-
-        for (const existing of Array.from(mountedRowsRef.current.keys())) {
-          if (!existing.isConnected) {
-            mountedRowsRef.current.delete(existing);
-            removed = true;
-          }
-        }
-        if (removed) {
-          setObservedRowToken((v) => v + 1);
-        }
+        pruneDisconnectedRows();
         return;
       }
 
@@ -746,32 +995,14 @@ export const useHeightMapViewport = ({
 
       if (!key) return;
 
-      const isNewElement = !mountedRowsRef.current.has(element);
-
       mountedRowsRef.current.set(element, key);
-      if (isNewElement) {
-        setObservedRowToken((v) => v + 1);
+
+      if (!pendingMeasurementsRef.current.has(element)) {
+        pendingMeasurementsRef.current.set(element, null);
       }
-
-      const map = heightMapRef.current;
-
-      if (element.offsetHeight > 0) {
-        const nextMap = map.setMeasured(index, key, {
-          height: element.offsetHeight,
-        });
-
-        if (nextMap !== map) {
-          heightMapRef.current = nextMap;
-          setHeightMapState({ keys, map: nextMap });
-          notifyAnchorListeners();
-          return;
-        }
-      }
-
-      pendingMeasureElementsRef.current.add(element);
-      scheduleRowMeasure();
+      scheduleRowMeasureRef.current();
     },
-    [enabled, notifyAnchorListeners, scheduleRowMeasure]
+    [enabled, pruneDisconnectedRows]
   );
 
   const effectiveOverscan = nativeScrollbarDrag
@@ -817,6 +1048,16 @@ export const useHeightMapViewport = ({
     viewportHeight,
   ]);
 
+  useIsomorphicLayoutEffect(() => {
+    if (!enabled) return;
+    syncObservedRowElements(
+      rowObserverRef.current,
+      mountedRowsRef.current,
+      observedRowsRef.current,
+      pendingMeasurementsRef.current
+    );
+  }, [enabled, topLevelNodeKeys, visibleIndexes]);
+
   const scrollToPath: EditableViewportPlan['scrollToPath'] = React.useCallback(
     (path, align = 'auto') => {
       const index = path[0];
@@ -831,38 +1072,38 @@ export const useHeightMapViewport = ({
 
       if (!block) return false;
 
-      const blockTop = scrollMarginRef.current + block.naturalTop;
-      const blockBottom = scrollMarginRef.current + block.naturalBottom;
-      const currentTop = scrollOffsetRef.current;
-      const currentHeight = viewportHeightRef.current;
-      const currentBottom = currentTop + currentHeight;
-      let targetScroll = currentTop;
+      const targetScroll = computeScrollToBlockOffset({
+        align,
+        blockBottom: scrollMarginRef.current + block.naturalBottom,
+        blockHeight: block.height,
+        blockTop: scrollMarginRef.current + block.naturalTop,
+        currentHeight: viewportHeightRef.current,
+        currentTop: scrollOffsetRef.current,
+      });
 
-      if (align === 'start') {
-        targetScroll = blockTop;
-      } else if (align === 'end') {
-        targetScroll = blockBottom - currentHeight;
-      } else if (align === 'center') {
-        targetScroll = blockTop - (currentHeight - block.height) / 2;
-      } else {
-        if (blockTop < currentTop) {
-          targetScroll = blockTop;
-        } else if (blockBottom > currentBottom) {
-          targetScroll = blockBottom - currentHeight;
-        } else {
-          return true;
-        }
+      if (targetScroll === null) {
+        pendingScrollToRef.current = block.measured
+          ? null
+          : {
+              align,
+              attemptsRemaining: MAX_SCROLL_TO_PATH_CORRECTIONS,
+              index,
+              key: block.key,
+            };
+        return true;
       }
 
-      const clamped = Math.max(0, targetScroll);
-
-      scrollOffsetRef.current = clamped;
-      writeScrollOffset(scrollElement, rootElement, useWindowScroll, clamped);
-      setScrollOffset((prev) => (prev === clamped ? prev : clamped));
+      pendingScrollToRef.current = {
+        align,
+        attemptsRemaining: MAX_SCROLL_TO_PATH_CORRECTIONS,
+        index,
+        key: block.key,
+      };
+      applyScrollOffset(targetScroll);
 
       return true;
     },
-    [hasActiveScroll, rootElement, scrollElement, useWindowScroll]
+    [applyScrollOffset, hasActiveScroll]
   );
 
   const basePlan = React.useMemo(
