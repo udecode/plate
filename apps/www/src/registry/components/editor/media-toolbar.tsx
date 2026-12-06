@@ -102,7 +102,8 @@ function MediaToolbarContent({
   const wrapSide =
     imageTextAlign === 'right' || imageTextAlign === 'end' ? 'right' : 'left';
   const supportsTextAlign = Boolean(
-    isImage && editor.read.schema.element(element.type)?.properties?.textAlign
+    isImage &&
+    editor.read.schema.element(element.type)?.propertyIds.includes('textAlign')
   );
   const initialLink =
     'sourceUrl' in element && typeof element.sourceUrl === 'string'

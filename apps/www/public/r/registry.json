@@ -1083,6 +1083,7 @@
       "title": "Media Toolbar",
       "description": "A toolbar interface for media settings.",
       "dependencies": [
+        "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs",
         "sonner"

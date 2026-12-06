@@ -1,5 +1,5 @@
 {
-  "generation": "619e078a4188d915b79191b626d85c81d014f66e7a09eb3a0754b19fcf72ebfd",
+  "generation": "f052978ac4ed7fe50307e6d3388705fa0e359fe5f3c01c6a7346b5c7536d2db6",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -1125,6 +1125,7 @@
           "title": "Media Toolbar",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs",
@@ -16682,6 +16683,7 @@
           "title": "Media Toolbar",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs",
@@ -32236,6 +32238,7 @@
           "title": "Media Toolbar",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs",

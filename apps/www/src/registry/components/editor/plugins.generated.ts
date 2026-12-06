@@ -187,6 +187,7 @@ export interface ImageElement extends Element {
   readonly alt?: string;
   readonly authored?: readonly (EditorJsonValue)[];
   readonly checked?: boolean;
+  readonly crop?: { readonly bottom: number; readonly left: number; readonly right: number; readonly top: number; };
   readonly indent?: number;
   readonly listId?: string;
   readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; }; };
@@ -200,6 +201,8 @@ export interface ImageElement extends Element {
   readonly title?: string;
   readonly url: string;
   readonly width?: number | string;
+  readonly wrapMargin?: number;
+  readonly wrapMode?: "inline" | "wrap" | "break" | "behind" | "in-front";
 }
 
 export interface InlineEquationElement extends Element {

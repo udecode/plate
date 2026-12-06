@@ -934,6 +934,7 @@
             "element:alt@92916bfcb7519666",
             "element:authored@0b98e5d9806e5194",
             "element:checked@27aba7d85c07a755",
+            "element:crop@7de2160d5de7caa5",
             "element:indent@61aa182cc298c12d",
             "element:listId@9b99fbe8f1961aa5",
             "element:listLevels@58103d60961fa48f",
@@ -946,7 +947,9 @@
             "element:textAlign@871f1e8366351f0d",
             "element:title@d5a05c180883db8d",
             "element:url@c30b8cbe3fb07184",
-            "element:width@3d370e3647a01043"
+            "element:width@3d370e3647a01043",
+            "element:wrapMargin@eaef5a95d1c639d9",
+            "element:wrapMode@d71e7bb32718be72"
           ]
         },
         "groups": [
@@ -960,6 +963,7 @@
           "element:alt@92916bfcb7519666",
           "element:authored@0b98e5d9806e5194",
           "element:checked@27aba7d85c07a755",
+          "element:crop@7de2160d5de7caa5",
           "element:indent@61aa182cc298c12d",
           "element:listId@9b99fbe8f1961aa5",
           "element:listLevels@58103d60961fa48f",
@@ -972,7 +976,9 @@
           "element:textAlign@871f1e8366351f0d",
           "element:title@d5a05c180883db8d",
           "element:url@c30b8cbe3fb07184",
-          "element:width@3d370e3647a01043"
+          "element:width@3d370e3647a01043",
+          "element:wrapMargin@eaef5a95d1c639d9",
+          "element:wrapMode@d71e7bb32718be72"
         ],
         "slice": {
           "preserveContext": false,
@@ -1856,10 +1862,10 @@
       ]
     ]
   },
-  "fingerprint": "fnv1a64:f862d365181970c5",
+  "fingerprint": "fnv1a64:dec2353338146172",
   "formatVersion": 2,
   "identity": {
-    "fingerprint": "fnv1a64:f862d365181970c5",
+    "fingerprint": "fnv1a64:dec2353338146172",
     "kind": "derived"
   },
   "primaryRoot": {
@@ -2170,6 +2176,31 @@
         "target": {
           "kind": "type",
           "type": "table"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:crop@7de2160d5de7caa5",
+        "key": "crop",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "split": "preserve",
+          "typeChange": "drop"
+        },
+        "merge": "replace",
+        "owner": "image",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "kind": "type",
+          "type": "image"
         }
       },
       {
@@ -3621,6 +3652,62 @@
         "target": {
           "kind": "type",
           "type": "audio"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:wrapMargin@eaef5a95d1c639d9",
+        "key": "wrapMargin",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "split": "preserve",
+          "typeChange": "drop"
+        },
+        "merge": "replace",
+        "owner": "image",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "enum",
+          "omitDefault": false,
+          "required": false,
+          "values": [
+            "inline",
+            "wrap",
+            "break",
+            "behind",
+            "in-front"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:wrapMode@d71e7bb32718be72",
+        "key": "wrapMode",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "split": "preserve",
+          "typeChange": "drop"
+        },
+        "merge": "replace",
+        "owner": "image",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "kind": "type",
+          "type": "image"
         }
       },
       {

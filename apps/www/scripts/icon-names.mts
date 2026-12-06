@@ -395,6 +395,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiCornerUpLeftLine',
     tabler: 'IconCornerUpLeft',
   },
+  Crop: {
+    hugeicons: 'CropIcon',
+    lucide: 'CropIcon',
+    phosphor: 'CropIcon',
+    remixicon: 'RiCropLine',
+    tabler: 'IconCrop',
+  },
   Diamond: {
     hugeicons: 'RhombusIcon',
     lucide: 'Diamond',
