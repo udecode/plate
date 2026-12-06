@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-table-batch-unmerge-and-split-cell",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-table-batch-unmerge-and-split-cell.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add batch unmerge and 1x1 cell split controls to table menus",
+  "targets": [
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/table-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-table-batch-unmerge-1x1-cell-da17b6fd",
+      "kind": "behavior",
+      "summary": "Add batch unmerge and 1x1 cell split controls to table menus",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["table", "table-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-table-batch-unmerge-and-split-cell",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

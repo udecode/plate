@@ -575,6 +575,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-table-batch-unmerge-and-split-cell",
+      "href": "/registry/changelog/2026-12-06-table-batch-unmerge-and-split-cell.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add batch unmerge and 1x1 cell split controls to table menus",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["table", "table-toolbar-button"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-table-lock-gating-and-grid-suggestion-parts",
       "href": "/registry/changelog/2026-12-06-table-lock-gating-and-grid-suggestion-parts.json",
       "status": "draft",

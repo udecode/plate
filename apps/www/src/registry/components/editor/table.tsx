@@ -28,6 +28,7 @@ import {
   GripHorizontal,
   GripVertical,
   ItalicIcon,
+  MinusIcon,
   PaintBucketIcon,
   PlusIcon,
   Rows3Icon,
@@ -36,6 +37,7 @@ import {
   TableIcon,
   Trash2Icon,
   UnderlineIcon,
+  UngroupIcon,
   XIcon,
 } from 'lucide-react';
 import { ElementApi, type NodeKey, SelectionApi } from 'platejs';
@@ -184,8 +186,11 @@ export type TableLockState = Readonly<{
   rowInsertBeforeLocked: boolean;
   selectionContentLocked: boolean;
   sortLocked: boolean;
+  splitCellColumnsLocked: boolean;
+  splitCellRowsLocked: boolean;
   tableContainsLocked: boolean;
   tableLocked: boolean;
+  unmergeLocked: boolean;
 }>;
 
 const UNLOCKED_TABLE_STATE: TableLockState = Object.freeze({
@@ -205,8 +210,11 @@ const UNLOCKED_TABLE_STATE: TableLockState = Object.freeze({
   rowInsertBeforeLocked: false,
   selectionContentLocked: false,
   sortLocked: false,
+  splitCellColumnsLocked: false,
+  splitCellRowsLocked: false,
   tableContainsLocked: false,
   tableLocked: false,
+  unmergeLocked: false,
 });
 
 export const tableLockStateEqual = (
@@ -226,6 +234,9 @@ export const tableLockStateEqual = (
     left.columnInsertAfterLocked === right.columnInsertAfterLocked &&
     left.columnDeleteLocked === right.columnDeleteLocked &&
     left.sortLocked === right.sortLocked &&
+    left.splitCellColumnsLocked === right.splitCellColumnsLocked &&
+    left.splitCellRowsLocked === right.splitCellRowsLocked &&
+    left.unmergeLocked === right.unmergeLocked &&
     left.borderTopLocked === right.borderTopLocked &&
     left.borderBottomLocked === right.borderBottomLocked &&
     left.borderLeftLocked === right.borderLeftLocked &&
@@ -448,6 +459,46 @@ export function readTableLockState(
           cell.row <= maxRow &&
           cell.row + cell.rowSpan - 1 >= minRow
       ));
+  const rowLockedAt = (rowIndex: number) => {
+    if (tableLocked) return true;
+    const rowNode = rows[rowIndex];
+    const rowKey = rowNode ? editor.key(rowNode) : null;
+
+    return Boolean(rowKey && lock.read.isLocked(rowKey));
+  };
+  const unmergeLocked =
+    tableLocked ||
+    selectedCellMeta.some((cell) => {
+      if (cell.colSpan === 1 && cell.rowSpan === 1) return false;
+      if (cell.isLocked) return true;
+      for (let r = cell.row; r < cell.row + cell.rowSpan; r += 1) {
+        if (rowLockedAt(r)) return true;
+      }
+
+      return false;
+    });
+  const splitCellRowsLocked =
+    tableLocked ||
+    cellFormatLocked ||
+    (hasSelected &&
+      allCells.some(
+        (cell) =>
+          cell.isLocked &&
+          cell.row <= minRow &&
+          cell.row + cell.rowSpan - 1 >= minRow
+      ));
+  const splitCellColumnsLocked =
+    tableLocked ||
+    cellFormatLocked ||
+    (hasSelected &&
+      (rowLockedAt(minRow) ||
+        allCells.some(
+          (cell) =>
+            cell.isLocked &&
+            cell.col <= minCol &&
+            cell.col + cell.colSpan - 1 >= minCol
+        )));
+
   const borderRightLocked = cellFormatLocked;
   const borderBottomLocked = cellFormatLocked;
   const borderNoneLocked = borderTopLocked || borderLeftLocked;
@@ -470,8 +521,11 @@ export function readTableLockState(
     rowInsertBeforeLocked,
     selectionContentLocked,
     sortLocked,
+    splitCellColumnsLocked,
+    splitCellRowsLocked,
     tableContainsLocked,
     tableLocked,
+    unmergeLocked,
   };
 }
 
@@ -1982,12 +2036,20 @@ function TableFloatingToolbarContent({
   const canMergeSelection = useEditorSelector((innerEditor) =>
     innerEditor.plugin(TablePlugin).read.canMerge()
   );
-  const canSplitSelection = useEditorSelector((innerEditor) =>
+  const canUnmergeSelection = useEditorSelector((innerEditor) =>
     innerEditor.plugin(TablePlugin).read.canSplit()
+  );
+  const canSubdivideSelection = useEditorSelector((innerEditor) =>
+    innerEditor.plugin(TablePlugin).read.canSplit({ columns: 2 })
   );
   const canMerge =
     !singleCell && canMergeSelection && !lockState.selectionContentLocked;
-  const canSplit = canSplitSelection && !lockState.selectionContentLocked;
+  const canUnmerge = canUnmergeSelection && !lockState.unmergeLocked;
+  const canSplitRows =
+    singleCell && canSubdivideSelection && !lockState.splitCellRowsLocked;
+  const canSplitColumns =
+    singleCell && canSubdivideSelection && !lockState.splitCellColumnsLocked;
+  const canSplitCell = canSplitRows || canSplitColumns;
   const canFormatCell = !gridLocked && !lockState.cellFormatLocked;
   const canInsertRowBefore = !lockState.rowInsertBeforeLocked;
   const canInsertRowAfter = !lockState.rowInsertAfterLocked;
@@ -2033,16 +2095,22 @@ function TableFloatingToolbarContent({
               <CombineIcon />
             </ToolbarButton>
           )}
-          {canSplit && (
+          {canUnmerge && (
             <ToolbarButton
               onClick={() => {
                 editor.plugin(TablePlugin).update.split();
                 editor.api.dom.focus();
               }}
-              tooltip="Split cell"
+              tooltip="Unmerge cells"
             >
-              <SquareSplitHorizontalIcon />
+              <UngroupIcon />
             </ToolbarButton>
+          )}
+          {canSplitCell && (
+            <TableSplitCellDropdownMenu
+              columnsLocked={!canSplitColumns}
+              rowsLocked={!canSplitRows}
+            />
           )}
 
           {canFormatCell && (
@@ -2180,6 +2248,193 @@ function TableFloatingToolbarContent({
         </ToolbarGroup>
       </Toolbar>
     </FloatingPopoverContent>
+  );
+}
+
+const SPLIT_CELL_MAX = 10;
+
+const stopMenuKeyDown = (event: React.KeyboardEvent) => {
+  if (event.key !== 'Escape') {
+    event.stopPropagation();
+  }
+};
+
+export function TableSplitCellPicker({
+  columnsLocked = false,
+  onSplit,
+  rowsLocked = false,
+}: {
+  columnsLocked?: boolean;
+  onSplit: () => void;
+  rowsLocked?: boolean;
+}) {
+  const editor = useEditor();
+  const [rows, setRows] = React.useState(columnsLocked && !rowsLocked ? 2 : 1);
+  const [columns, setColumns] = React.useState(columnsLocked ? 1 : 2);
+  const effectiveRows = rowsLocked ? 1 : rows;
+  const effectiveColumns = columnsLocked ? 1 : columns;
+
+  const applySplit = (nextRows: number, nextColumns: number) => {
+    if (editor.read.view.isReadOnly()) return;
+    if (nextRows <= 1 && nextColumns <= 1) return;
+
+    editor.plugin(TablePlugin).update.split({
+      columns: nextColumns,
+      rows: nextRows,
+    });
+    onSplit();
+    editor.api.dom.focus();
+  };
+
+  return (
+    <>
+      <DropdownMenuGroup>
+        <DropdownMenuItem
+          disabled={columnsLocked}
+          onSelect={() => applySplit(1, 2)}
+        >
+          2 columns
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          disabled={rowsLocked}
+          onSelect={() => applySplit(2, 1)}
+        >
+          2 rows
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          disabled={rowsLocked || columnsLocked}
+          onSelect={() => applySplit(2, 2)}
+        >
+          2 × 2
+        </DropdownMenuItem>
+      </DropdownMenuGroup>
+      <DropdownMenuSeparator />
+      <div
+        aria-label="Custom split dimensions"
+        className="flex flex-col gap-2 p-2"
+        role="group"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-xs text-muted-foreground">Rows</span>
+          <div className="flex items-center gap-1">
+            <Button
+              aria-label="Decrease rows"
+              disabled={rowsLocked || effectiveRows <= 1}
+              size="icon-xs"
+              type="button"
+              variant="outline"
+              onClick={() => setRows((value) => Math.max(1, value - 1))}
+              onKeyDown={stopMenuKeyDown}
+            >
+              <MinusIcon />
+            </Button>
+            <span
+              aria-live="polite"
+              className="w-5 text-center text-xs tabular-nums"
+              data-slot="table-split-rows"
+            >
+              {effectiveRows}
+            </span>
+            <Button
+              aria-label="Increase rows"
+              disabled={rowsLocked || effectiveRows >= SPLIT_CELL_MAX}
+              size="icon-xs"
+              type="button"
+              variant="outline"
+              onClick={() =>
+                setRows((value) => Math.min(SPLIT_CELL_MAX, value + 1))
+              }
+              onKeyDown={stopMenuKeyDown}
+            >
+              <PlusIcon />
+            </Button>
+          </div>
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-xs text-muted-foreground">Columns</span>
+          <div className="flex items-center gap-1">
+            <Button
+              aria-label="Decrease columns"
+              disabled={columnsLocked || effectiveColumns <= 1}
+              size="icon-xs"
+              type="button"
+              variant="outline"
+              onClick={() => setColumns((value) => Math.max(1, value - 1))}
+              onKeyDown={stopMenuKeyDown}
+            >
+              <MinusIcon />
+            </Button>
+            <span
+              aria-live="polite"
+              className="w-5 text-center text-xs tabular-nums"
+              data-slot="table-split-columns"
+            >
+              {effectiveColumns}
+            </span>
+            <Button
+              aria-label="Increase columns"
+              disabled={columnsLocked || effectiveColumns >= SPLIT_CELL_MAX}
+              size="icon-xs"
+              type="button"
+              variant="outline"
+              onClick={() =>
+                setColumns((value) => Math.min(SPLIT_CELL_MAX, value + 1))
+              }
+              onKeyDown={stopMenuKeyDown}
+            >
+              <PlusIcon />
+            </Button>
+          </div>
+        </div>
+        <Button
+          className="h-7 w-full text-xs"
+          disabled={effectiveRows === 1 && effectiveColumns === 1}
+          size="sm"
+          type="button"
+          onClick={() => applySplit(effectiveRows, effectiveColumns)}
+          onKeyDown={stopMenuKeyDown}
+        >
+          Split cell
+        </Button>
+      </div>
+    </>
+  );
+}
+
+function TableSplitCellDropdownMenu({
+  columnsLocked,
+  rowsLocked,
+}: {
+  columnsLocked: boolean;
+  rowsLocked: boolean;
+}) {
+  const editor = useEditor();
+  const [open, setOpen] = React.useState(false);
+
+  return (
+    <DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger>
+        <ToolbarButton tooltip="Split cell" isDropdown>
+          <SquareSplitHorizontalIcon />
+        </ToolbarButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuPortal>
+        <DropdownMenuContent
+          align="start"
+          className="w-[180px]"
+          onFinalFocus={(event) => {
+            event.preventDefault();
+            editor.api.dom.focus();
+          }}
+        >
+          <TableSplitCellPicker
+            columnsLocked={columnsLocked}
+            rowsLocked={rowsLocked}
+            onSplit={() => setOpen(false)}
+          />
+        </DropdownMenuContent>
+      </DropdownMenuPortal>
+    </DropdownMenu>
   );
 }
 

@@ -17,6 +17,7 @@ import {
   Combine,
   Grid3x3Icon,
   SlidersHorizontalIcon,
+  SquareSplitHorizontalIcon,
   Table,
   Trash2Icon,
   Ungroup,
@@ -46,6 +47,7 @@ import { MenuRootContext } from '@/registry/components/editor/menu-close-focus';
 import {
   readTableLockState,
   tableLockStateEqual,
+  TableSplitCellPicker,
 } from '@/registry/components/editor/table';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { getOwnerWindow } from '@/registry/components/editor/toolbar-overlay';
@@ -91,11 +93,19 @@ export function TableToolbarButton() {
     },
     { dependsOn: ['document', 'selection', 'authored'] }
   );
-  const canSplitSelection = useEditorSelector(
+  const canUnmergeSelection = useEditorSelector(
     (current) => {
       const table = current.plugin(TablePlugin);
 
       return table.installed && table.read.canSplit();
+    },
+    { dependsOn: ['document', 'selection', 'authored'] }
+  );
+  const canSubdivideSelection = useEditorSelector(
+    (current) => {
+      const table = current.plugin(TablePlugin);
+
+      return table.installed && table.read.canSplit({ columns: 2 });
     },
     { dependsOn: ['document', 'selection', 'authored'] }
   );
@@ -138,9 +148,17 @@ export function TableToolbarButton() {
   const canAlignCell = canMutateTable && !lockState.cellFormatLocked;
   const canMerge =
     canMutateTable && canMergeSelection && !lockState.selectionContentLocked;
-  const canSplit =
-    canMutateTable && canSplitSelection && !lockState.selectionContentLocked;
-  const canMutateCellMenu = canMerge || canSplit || canAlignCell;
+  const canUnmerge =
+    canMutateTable && canUnmergeSelection && !lockState.unmergeLocked;
+  const canSplitRows =
+    canMutateTable && canSubdivideSelection && !lockState.splitCellRowsLocked;
+  const canSplitColumns =
+    canMutateTable &&
+    canSubdivideSelection &&
+    !lockState.splitCellColumnsLocked;
+  const canSplitCell = canSplitRows || canSplitColumns;
+  const canMutateCellMenu =
+    canMerge || canUnmerge || canSplitCell || canAlignCell;
   const canInsertRowBefore = canMutateTable && !lockState.rowInsertBeforeLocked;
   const canInsertRowAfter = canMutateTable && !lockState.rowInsertAfterLocked;
   const canDeleteRow = canMutateTable && !lockState.rowDeleteLocked;
@@ -257,7 +275,7 @@ export function TableToolbarButton() {
               </DropdownMenuItem>
               <DropdownMenuItem
                 className="min-w-[180px]"
-                disabled={!canSplit}
+                disabled={!canUnmerge}
                 onSelect={() => {
                   if (editor.read.view.isReadOnly()) return;
 
@@ -265,8 +283,24 @@ export function TableToolbarButton() {
                 }}
               >
                 <Ungroup />
-                Split cell
+                Unmerge cells
               </DropdownMenuItem>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger
+                  className="min-w-[180px] gap-2 data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
+                  disabled={!canSplitCell}
+                >
+                  <SquareSplitHorizontalIcon className="size-4" />
+                  <span>Split cell</span>
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="w-[180px]">
+                  <TableSplitCellPicker
+                    columnsLocked={!canSplitColumns}
+                    rowsLocked={!canSplitRows}
+                    onSplit={() => setOpen(false)}
+                  />
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
               <DropdownMenuSeparator />
               {VERTICAL_ALIGN_ITEMS.map((item) => (
                 <DropdownMenuItem

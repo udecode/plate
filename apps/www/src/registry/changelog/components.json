@@ -324,6 +324,7 @@
     ],
     "table": [
       "2026-12-06-fix-paged-table-chrome",
+      "2026-12-06-table-batch-unmerge-and-split-cell",
       "2026-12-06-table-lock-gating-and-grid-suggestion-parts",
       "2026-12-06-ui-overlay-and-export-unification",
       "2026-12-05-field-table-toolbar-and-mobile-popover",
@@ -680,11 +681,8 @@
       "2026-11-30-sync-ui-parity",
       "2026-11-29-native-sync-collaboration-ui"
     ],
-    "mobile-diff": [
-      "2026-12-06-table-lock-gating-and-grid-suggestion-parts",
-      "2026-12-02-mobile-diff-demo"
-    ],
     "table-toolbar-button": [
+      "2026-12-06-table-batch-unmerge-and-split-cell",
       "2026-12-06-table-lock-gating-and-grid-suggestion-parts",
       "2026-12-03-table-ux-craft",
       "2026-12-02-ui-toolbar-escape-and-parity",
@@ -703,6 +701,10 @@
       "2026-08-16-direct-react-component-families",
       "2026-08-12-table-toolbar-focus",
       "2025-11-20-biome-ultracite"
+    ],
+    "mobile-diff": [
+      "2026-12-06-table-lock-gating-and-grid-suggestion-parts",
+      "2026-12-02-mobile-diff-demo"
     ],
     "use-floating-rect": [
       "2026-12-06-ui-overlay-and-export-unification",

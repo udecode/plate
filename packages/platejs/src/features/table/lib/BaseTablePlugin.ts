@@ -23,6 +23,7 @@ import {
   type NamedRootKey,
   type Node,
   NodeApi,
+  type NodeKey,
   type Path,
   PathApi,
   PLUGINS,
@@ -166,6 +167,7 @@ import type {
   TableSetBordersOptions,
   TableSortColumnOptions,
   TableSortColumnTargetOptions,
+  TableSplitOptions,
   TableStyleOptions,
   TableTargetOptions,
   TableToggleBordersOptions,
@@ -523,6 +525,34 @@ const contentTable = (
 const isTableCell = (editor: Editor, node: Node): node is TableCellElement =>
   ElementApi.isElement(node) &&
   node.type === editor.plugin(BaseTableCellPlugin).schema.type;
+
+const isHeaderTableRow = (row: TableRowElement) =>
+  row.children.length > 0 &&
+  (row.children as readonly TableCellElement[]).every(
+    (cell) => ElementApi.isElement(cell) && cell.header === true
+  );
+
+const resolveSplitSubdivision = (
+  options: TableSplitOptions
+): Readonly<{ columns: number; rows: number }> | null => {
+  if (options.rows === undefined && options.columns === undefined) return null;
+
+  const rows = options.rows ?? 1;
+  const columns = options.columns ?? 1;
+
+  if (
+    !Number.isSafeInteger(rows) ||
+    rows <= 0 ||
+    !Number.isSafeInteger(columns) ||
+    columns <= 0
+  ) {
+    throw new TypeError(
+      'Table cell split requires positive safe integer rows and columns.'
+    );
+  }
+
+  return { columns, rows };
+};
 
 const createTableCell = (
   editor: Editor,
@@ -2009,7 +2039,9 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
             toPublicTableSelection(view).rectangular
           );
         },
-        canSplit: (options: TableTargetOptions = {}) => {
+        canSplit: (options: TableSplitOptions = {}) => {
+          const subdivision = resolveSplitSubdivision(options);
+
           if (
             !store.get().allowCellSpanEditing ||
             !canMutateTableStructure(viewEditor, state)
@@ -2018,11 +2050,24 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
           }
           const view = selectionView(options);
 
-          return (
-            !!view &&
-            canMutateTableStructure(viewEditor, state, view.table) &&
-            view.anchors.length === 1 &&
-            (view.anchor.colSpan > 1 || view.anchor.rowSpan > 1)
+          if (
+            !view ||
+            !canMutateTableStructure(viewEditor, state, view.table)
+          ) {
+            return false;
+          }
+          if (subdivision !== null) {
+            return (
+              (subdivision.rows > 1 || subdivision.columns > 1) &&
+              view.grid.problems.length === 0 &&
+              view.anchors.length === 1 &&
+              view.anchor.colSpan === 1 &&
+              view.anchor.rowSpan === 1
+            );
+          }
+
+          return view.anchors.some(
+            (anchor) => anchor.colSpan > 1 || anchor.rowSpan > 1
           );
         },
         canMoveColumn: (options: TableAxisMoveOptions) =>
@@ -2630,7 +2675,9 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
           ),
           split: txLocate(
             locateAt(0),
-            (options: TableTargetOptions = {}): boolean => {
+            (options: TableSplitOptions = {}): boolean => {
+              const subdivision = resolveSplitSubdivision(options);
+
               if (
                 tx.view.isReadOnly() ||
                 isAuthoredPreviewView(activeEditor) ||
@@ -2640,67 +2687,275 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               }
               const view = selectionView(options);
 
-              if (
-                !view ||
-                view.anchors.length !== 1 ||
-                (view.anchor.colSpan === 1 && view.anchor.rowSpan === 1)
-              ) {
-                return false;
+              if (!view) return false;
+              const atPath = (path: Path): Location =>
+                view.root === undefined
+                  ? path
+                  : { offset: 0, path, root: view.root };
+              const insertOptions = (path: Path) =>
+                view.root === undefined
+                  ? { at: path }
+                  : { at: path, root: view.root };
+
+              if (subdivision !== null) {
+                if (
+                  (subdivision.rows === 1 && subdivision.columns === 1) ||
+                  view.grid.problems.length > 0 ||
+                  view.anchors.length !== 1 ||
+                  view.anchor.colSpan !== 1 ||
+                  view.anchor.rowSpan !== 1
+                ) {
+                  return false;
+                }
+
+                const selected = view.anchor;
+                const selectedKey =
+                  view.cellKeys[view.anchors.indexOf(selected)];
+
+                if (!selectedKey) return false;
+
+                const rowSiblings: Array<{ key: NodeKey; rowSpan: number }> =
+                  [];
+                const colSiblings: Array<{ colSpan: number; key: NodeKey }> =
+                  [];
+
+                for (const anchor of view.grid.anchors) {
+                  if (anchor === selected) continue;
+                  const coversRow =
+                    subdivision.rows > 1 &&
+                    anchor.row <= selected.row &&
+                    selected.row < anchor.row + anchor.rowSpan;
+                  const coversCol =
+                    subdivision.columns > 1 &&
+                    anchor.col <= selected.col &&
+                    selected.col < anchor.col + anchor.colSpan;
+
+                  if (!coversRow && !coversCol) continue;
+                  const siblingKey = tx.key(
+                    atPath(view.tablePath.concat(anchor.path))
+                  );
+
+                  if (!siblingKey) return false;
+                  if (coversRow) {
+                    rowSiblings.push({
+                      key: siblingKey,
+                      rowSpan: anchor.rowSpan + subdivision.rows - 1,
+                    });
+                  }
+                  if (coversCol) {
+                    colSiblings.push({
+                      colSpan: anchor.colSpan + subdivision.columns - 1,
+                      key: siblingKey,
+                    });
+                  }
+                }
+
+                for (const sibling of rowSiblings) {
+                  tx.nodes.set(
+                    { rowSpan: sibling.rowSpan },
+                    { at: sibling.key }
+                  );
+                }
+                for (const sibling of colSiblings) {
+                  tx.nodes.set(
+                    { colSpan: sibling.colSpan },
+                    { at: sibling.key }
+                  );
+                }
+
+                const header = selected.cell.header === true;
+
+                if (subdivision.columns > 1) {
+                  tx.nodes.insert(
+                    Array.from({ length: subdivision.columns - 1 }, () =>
+                      createTableCell(editor, { header })
+                    ),
+                    insertOptions(
+                      view.tablePath.concat(
+                        selected.row,
+                        selected.cellIndex + 1
+                      )
+                    )
+                  );
+                }
+
+                if (subdivision.rows > 1) {
+                  tx.nodes.insert(
+                    Array.from({ length: subdivision.rows - 1 }, () =>
+                      createTableRow(editor, {
+                        columns: subdivision.columns,
+                        header,
+                      })
+                    ),
+                    insertOptions(view.tablePath.concat(selected.row + 1))
+                  );
+                }
+
+                if (subdivision.columns > 1) {
+                  const currentWidths = getTableColumnSizes(view.table);
+
+                  if (currentWidths) {
+                    const currentWidth = currentWidths[selected.col] ?? null;
+                    const splitWidths: Array<number | null> =
+                      typeof currentWidth === 'number'
+                        ? computeEqualColumnWidths(
+                            subdivision.columns,
+                            currentWidth,
+                            store.get().minColumnWidth
+                          )
+                        : Array.from(
+                            { length: subdivision.columns },
+                            () => null
+                          );
+                    const nextWidths = Array.from(
+                      { length: view.grid.width },
+                      (_, index) => currentWidths[index] ?? null
+                    );
+
+                    nextWidths.splice(selected.col, 1, ...splitWidths);
+                    tx.nodes.set(
+                      { columnWidths: nextWidths },
+                      { at: view.tableKey }
+                    );
+                  }
+                }
+
+                const selEntry = tx.nodes.get(selectedKey);
+
+                if (selEntry) {
+                  tx.selection.set(
+                    SelectionApi.grid({
+                      anchorCellPath: selEntry[1],
+                      focusCellPath: selEntry[1],
+                      ...(view.root === undefined ? {} : { root: view.root }),
+                    })
+                  );
+                } else {
+                  tx.selection.setNodes([selectedKey], {
+                    anchor: selectedKey,
+                    focus: selectedKey,
+                  });
+                }
+
+                return true;
               }
 
-              const selected = view.anchor;
-              const selectedKey = view.cellKeys[view.anchors.indexOf(selected)];
+              const mergedEntries = view.anchors
+                .map((anchor, index) => ({
+                  anchor,
+                  key: view.cellKeys[index],
+                }))
+                .filter(
+                  (entry): entry is { anchor: TableGridAnchor; key: NodeKey } =>
+                    Boolean(entry.key) &&
+                    (entry.anchor.colSpan > 1 || entry.anchor.rowSpan > 1)
+                );
 
-              if (!selectedKey) return false;
-              tx.nodes.unset(['colSpan', 'rowSpan'], { at: selectedKey });
-              for (
-                let { row } = selected;
-                row < selected.row + selected.rowSpan;
-                row++
-              ) {
+              if (mergedEntries.length === 0) return false;
+
+              for (const { key } of mergedEntries) {
+                tx.nodes.unset(['colSpan', 'rowSpan'], { at: key });
+              }
+
+              const insertionsByRow = new Map<number, TableGridAnchor[]>();
+
+              for (const { anchor } of mergedEntries) {
+                for (
+                  let { row } = anchor;
+                  row < anchor.row + anchor.rowSpan;
+                  row++
+                ) {
+                  const rowList = insertionsByRow.get(row) ?? [];
+
+                  rowList.push(anchor);
+                  insertionsByRow.set(row, rowList);
+                }
+              }
+
+              for (const [row, rowMergedAnchors] of insertionsByRow) {
                 const rowNode = view.table.children[row] as
                   | TableRowElement
                   | undefined;
 
                 if (!rowNode) return false;
-                const anchors = view.context.grid.anchorsByRow[row] ?? [];
-                const insertionIndex =
-                  row === selected.row
-                    ? selected.cellIndex + 1
-                    : (anchors.find((anchor) => anchor.col >= selected.col)
-                        ?.cellIndex ?? rowNode.children.length);
-                const count =
-                  row === selected.row
-                    ? selected.colSpan - 1
-                    : selected.colSpan;
+                const rowHeader = isHeaderTableRow(rowNode);
+                const existingAnchors =
+                  view.context.grid.anchorsByRow[row] ?? [];
+                const descending = [...rowMergedAnchors].sort(
+                  (left, right) => right.col - left.col
+                );
 
-                if (count > 0) {
-                  tx.nodes.insert(
-                    Array.from({ length: count }, () =>
-                      createTableCell(editor, {
-                        header: selected.cell.header === true,
-                        row: rowNode,
-                      })
-                    ),
-                    { at: view.tablePath.concat(row, insertionIndex) }
-                  );
+                for (const merged of descending) {
+                  const insertionIndex =
+                    row === merged.row
+                      ? merged.cellIndex + 1
+                      : (existingAnchors.find(
+                          (anchor) => anchor.col >= merged.col
+                        )?.cellIndex ?? rowNode.children.length);
+                  const count =
+                    row === merged.row ? merged.colSpan - 1 : merged.colSpan;
+
+                  if (count > 0) {
+                    tx.nodes.insert(
+                      Array.from({ length: count }, () =>
+                        createTableCell(editor, {
+                          header: rowHeader,
+                          row: rowNode,
+                        })
+                      ),
+                      insertOptions(view.tablePath.concat(row, insertionIndex))
+                    );
+                  }
                 }
               }
-              const selEntry = tx.nodes.get(selectedKey);
 
-              if (selEntry) {
-                tx.selection.set(
-                  SelectionApi.grid({
-                    anchorCellPath: selEntry[1],
-                    focusCellPath: selEntry[1],
-                    ...(view.root === undefined ? {} : { root: view.root }),
-                  })
-                );
+              if (view.anchors.length === 1) {
+                const selectedKey = mergedEntries[0]?.key;
+                const selEntry = selectedKey ? tx.nodes.get(selectedKey) : null;
+
+                if (selEntry) {
+                  tx.selection.set(
+                    SelectionApi.grid({
+                      anchorCellPath: selEntry[1],
+                      focusCellPath: selEntry[1],
+                      ...(view.root === undefined ? {} : { root: view.root }),
+                    })
+                  );
+                } else if (selectedKey) {
+                  tx.selection.setNodes([selectedKey], {
+                    anchor: selectedKey,
+                    focus: selectedKey,
+                  });
+                }
               } else {
-                tx.selection.setNodes([selectedKey], {
-                  anchor: selectedKey,
-                  focus: selectedKey,
-                });
+                const updatedTableEntry = tx.nodes.get(view.tableKey);
+                const updatedGrid =
+                  updatedTableEntry &&
+                  ElementApi.isElement(updatedTableEntry[0])
+                    ? compileTableGrid(updatedTableEntry[0])
+                    : null;
+                const startAnchor =
+                  updatedGrid?.slots[view.bounds.minRow]?.[
+                    view.bounds.minCol
+                  ] ?? null;
+                const endAnchor =
+                  updatedGrid?.slots[view.bounds.maxRow]?.[
+                    view.bounds.maxCol
+                  ] ?? null;
+
+                if (updatedTableEntry && startAnchor && endAnchor) {
+                  tx.selection.set(
+                    SelectionApi.grid({
+                      anchorCellPath: updatedTableEntry[1].concat(
+                        startAnchor.path
+                      ),
+                      focusCellPath: updatedTableEntry[1].concat(
+                        endAnchor.path
+                      ),
+                      ...(view.root === undefined ? {} : { root: view.root }),
+                    })
+                  );
+                }
               }
 
               return true;

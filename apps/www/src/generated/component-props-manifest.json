@@ -11683,6 +11683,38 @@
         "extends": [
           "EditorElementProps<typeof TableRowPlugin>"
         ]
+      },
+      {
+        "name": "TableSplitCellPicker",
+        "props": [
+          {
+            "name": "onSplit",
+            "required": true,
+            "type": "() => void"
+          },
+          {
+            "name": "columnsLocked",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          },
+          {
+            "name": "rowsLocked",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/table.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "table-split-columns",
+              "table-split-rows"
+            ]
+          }
+        ]
       }
     ],
     "table-static": [

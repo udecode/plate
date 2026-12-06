@@ -62,6 +62,12 @@ export type TableTargetOptions = {
   at?: NodeSelection | TableNodeTarget;
 };
 
+/** Options for checking or splitting table cells via `read.canSplit` and `update.split`. */
+export type TableSplitOptions = TableTargetOptions & {
+  columns?: number;
+  rows?: number;
+};
+
 /** Options for reading cell metadata via `read.cell`. */
 export type TableCellReadOptions = {
   at?: TableCellTarget;
