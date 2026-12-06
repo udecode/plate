@@ -42,6 +42,9 @@ export type SqliteQueryDriver = Readonly<{
 /** Allowlisted FTS5 tokenizer presets. */
 export type FtsTokenizerSpec = 'porter' | 'trigram' | 'unicode61';
 
+/** Searchable FTS5 document columns (`['title']` provides native title-only FTS5 matching). */
+export type DocSearchField = 'aliases' | 'body' | 'tags' | 'title';
+
 /** Typed JSON1 generated column definition accelerated with a SQLite B-tree index. */
 export type GeneratedColumnSpec = Readonly<{
   /** Safe SQL identifier suffix (`[A-Za-z_][A-Za-z0-9_]{0,48}` -> column `gc_<name>`). */
@@ -80,7 +83,7 @@ export type CreateWorkspaceQueryStoreOptions = Readonly<{
   tokenizer?: FtsTokenizerSpec;
 }>;
 
-/** Structured predicate AST for querying `#1` CRDT records in SQLite. */
+/** Structured predicate AST for querying `#1` CRDT records and joined IVM rows. */
 export type RecordFilter =
   | Readonly<{
       field: string;
@@ -93,7 +96,7 @@ export type RecordFilter =
   | Readonly<{ filters: readonly RecordFilter[]; op: 'and' | 'or' }>
   | Readonly<{ filter: RecordFilter; op: 'not' }>;
 
-/** Sort directive for `queryDocs` and `queryRecords`. */
+/** Sort directive for `queryDocs`, `searchDocs`, `queryRecords`, and `watch`. */
 export type QuerySortSpec = Readonly<{
   direction?: 'asc' | 'desc';
   field: string;
@@ -117,7 +120,7 @@ export type DocQueryPage = Readonly<{
   totalCount?: number;
 }>;
 
-/** BM25 column weights for `searchDocs` (`title`, `body`, `tags`, `aliases`). */
+/** BM25 column weights for `searchDocs` (`title`, `body`, `tags`, `aliases`; finite numbers in `0..1_000_000`). */
 export type DocSearchWeights = Readonly<{
   aliases?: number;
   body?: number;
@@ -151,8 +154,14 @@ export type DocSearchHit = Readonly<{
 /** Full-text BM25 search specification for `WorkspaceQueryStore.searchDocs`. */
 export type DocSearchSpec = Readonly<{
   cursor?: string;
+  /** Optional subset of FTS5 columns to match (e.g. `['title']` for title-only search). Defaults to all four columns. */
+  fields?: readonly DocSearchField[];
   includeTotal?: boolean;
   limit?: number;
+  /** Optional offset pagination (mutually exclusive with `cursor`); safe across live index updates. */
+  offset?: number;
+  /** Optional sort order supporting `'score'` (BM25 rank, `asc` = best relevance) and doc fields (`max 4` terms). */
+  orderBy?: readonly QuerySortSpec[];
   prefix?: boolean;
   query: string;
   signal?: AbortSignal;
@@ -161,12 +170,52 @@ export type DocSearchSpec = Readonly<{
   where?: ShapeFilter;
 }>;
 
-/** Keyset-paginated BM25 search page returned by `WorkspaceQueryStore.searchDocs`. */
+/** Keyset- or offset-paginated BM25 search page returned by `WorkspaceQueryStore.searchDocs`. */
 export type DocSearchPage = Readonly<{
   indexGeneration: number;
   items: readonly DocSearchHit[];
   nextCursor: string | null;
   totalCount?: number;
+}>;
+
+/** Direction for recursive CTE hierarchy traversal. */
+export type DocHierarchyDirection = 'ancestors' | 'descendants';
+
+/** Specification for `WorkspaceQueryStore.queryHierarchy`. */
+export type DocHierarchySpec = Readonly<{
+  direction: DocHierarchyDirection;
+  /** One or more starting document IDs (batched in one recursive CTE). */
+  docIds: readonly DocId[];
+  /** Include starting documents at `depth: 0` (default `false`). */
+  includeSelf?: boolean;
+  /** Global row cap for `descendants` (default `200`, max `2_000`). */
+  limit?: number;
+  /** Maximum traversal depth (default `32`, max `128`). */
+  maxDepth?: number;
+  /** Required `properties.<path>` field storing parent `DocId` text (e.g. `'properties.parentDocumentId'`). */
+  parentField: string;
+  signal?: AbortSignal;
+  /** Optional `ShapeFilter` enforced on both starting anchors (`depth = 0`) and traversed nodes. */
+  where?: ShapeFilter;
+}>;
+
+/** Single document node returned by `WorkspaceQueryStore.queryHierarchy`. */
+export type DocHierarchyNode = Readonly<{
+  depth: number;
+  docId: DocId;
+  originId: DocId;
+  parentId: DocId | null;
+  summary: DocSummary;
+}>;
+
+/** Result returned by `WorkspaceQueryStore.queryHierarchy`. */
+export type DocHierarchyResult = Readonly<{
+  /** Ordered nodes keyed by each requested `originId` (`ancestors`: parent -> root; `descendants`: depth -> docId). */
+  byOrigin: Readonly<Record<DocId, readonly DocHierarchyNode[]>>;
+  /** Store write generation captured atomically with this hierarchy snapshot. */
+  indexGeneration: number;
+  /** `true` when `limit` capped the traversal before exhausting all descendants. */
+  truncated: boolean;
 }>;
 
 /** Query specification for `WorkspaceQueryStore.queryRecords`. */
@@ -196,14 +245,20 @@ export type RecordQueryPage = Readonly<{
   totalCount?: number;
 }>;
 
-/** Supported SQL aggregate functions for `aggregateRecords`. */
-export type RecordAggregateFn = 'avg' | 'count' | 'max' | 'min' | 'sum';
+/** Supported aggregate functions for `aggregateRecords` and live IVM `watch` rollups. */
+export type RecordAggregateFn =
+  | 'avg'
+  | 'count'
+  | 'countDistinct'
+  | 'max'
+  | 'min'
+  | 'sum';
 
-/** Single aggregate metric definition in `RecordAggregateSpec`. */
+/** Single aggregate metric definition in `RecordAggregateSpec` and `LiveQueryAggregateSpec`. */
 export type RecordAggregateMetricSpec = Readonly<{
   /** Safe output key (`[A-Za-z_][A-Za-z0-9_]{0,48}`). */
   as: string;
-  /** Target field path (required for `sum`/`avg`/`min`/`max`; optional for `count`). */
+  /** Target field path (required for `sum`/`avg`/`min`/`max`/`countDistinct`; optional for `count`). */
   field?: string;
   fn: RecordAggregateFn;
 }>;
@@ -222,7 +277,7 @@ export type RecordAggregateSpec = Readonly<{
   where?: RecordFilter;
 }>;
 
-/** Single grouped metric row returned by `WorkspaceQueryStore.aggregateRecords`. */
+/** Single grouped metric row returned by `WorkspaceQueryStore.aggregateRecords` and live aggregates. */
 export type RecordAggregateGroup = Readonly<{
   count: number;
   /** Reconstructed JS value of `groupBy` (`undefined` when missing or ungrouped). */
@@ -233,6 +288,133 @@ export type RecordAggregateGroup = Readonly<{
 /** Result returned by `WorkspaceQueryStore.aggregateRecords`. */
 export type RecordAggregateResult = Readonly<{
   groups: readonly RecordAggregateGroup[];
+}>;
+
+/** Source relation for a declarative live IVM query or join leg. */
+export type LiveQuerySourceSpec =
+  | Readonly<{ kind: 'docs'; where?: ShapeFilter }>
+  | Readonly<{
+      docId?: DocId;
+      kind: 'records';
+      recordSet: string;
+      where?: RecordFilter;
+    }>;
+
+/** Declarative equijoin stage (inner or left outer; supports chained multi-way joins and array FKs). */
+export type LiveQueryJoinSpec = Readonly<{
+  /** Safe output alias (`[A-Za-z_][A-Za-z0-9_]{0,31}`, never `'base'`). */
+  as: string;
+  kind?: 'inner' | 'left';
+  /** Join key field on the left side (`base.<path>` or `<priorAlias>.<path>`). */
+  leftField: string;
+  /** When `true`, an array at `leftField` fans out across unique scalar IDs (Airtable linked-record relations). */
+  leftMulti?: boolean;
+  right: LiveQuerySourceSpec;
+  /** Join key field on the right source (`id`/`properties.*` for docs; `docId`/`recordId`/`data.*` for records). */
+  rightField: string;
+}>;
+
+/** Declarative incremental grouping and rollup stage inside `LiveQuerySpec`. */
+export type LiveQueryAggregateSpec = Readonly<{
+  aggregates: readonly RecordAggregateMetricSpec[];
+  groupBy?: string;
+}>;
+
+/** Joined output row with an injective stable `key` for React lists. */
+export type JoinedQueryRow<
+  TBase = DocSummary | QueryRecordRow,
+  TJoined extends Readonly<Record<string, DocSummary | QueryRecordRow | null>> =
+    Readonly<Record<string, DocSummary | QueryRecordRow | null>>,
+> = Readonly<{
+  base: TBase;
+  joined: TJoined;
+  key: string;
+}>;
+
+/** Projected output row with an injective stable `key` for React lists. */
+export type ProjectedQueryRow = Readonly<{
+  key: string;
+  values: Readonly<Record<string, EditorJsonValue | null>>;
+}>;
+
+/** Single unified JSON-serializable specification for `WorkspaceQueryStore.watch`. */
+export type LiveQuerySpec = Readonly<{
+  aggregate?: LiveQueryAggregateSpec;
+  from: LiveQuerySourceSpec;
+  joins?: readonly LiveQueryJoinSpec[];
+  /** Window size (default `200`, max `10_000`; `0` allowed for count-only views). */
+  limit?: number;
+  /** Window offset (default `0`). */
+  offset?: number;
+  orderBy?: readonly QuerySortSpec[];
+  /** Post-sort field projection (`outputKey -> fieldPath`), allowing sorting on unprojected fields. */
+  project?: Readonly<Record<string, string>>;
+  /** Optional post-join filter (`base.*` / `<alias>.*` when `joins` is present; source paths otherwise). */
+  where?: RecordFilter;
+}>;
+
+/** Inferred element row type for a `LiveQuerySpec`. */
+export type InferLiveQueryRow<TSpec extends LiveQuerySpec> =
+  TSpec extends Readonly<{ aggregate: LiveQueryAggregateSpec }>
+    ? RecordAggregateGroup
+    : TSpec extends Readonly<{ project: Readonly<Record<string, string>> }>
+      ? ProjectedQueryRow
+      : TSpec extends Readonly<{
+            joins: readonly [LiveQueryJoinSpec, ...LiveQueryJoinSpec[]];
+          }>
+        ? JoinedQueryRow<
+            TSpec['from'] extends Readonly<{ kind: 'docs' }>
+              ? DocSummary
+              : QueryRecordRow
+          >
+        : TSpec extends Readonly<{ joins: readonly [] }>
+          ? TSpec['from'] extends Readonly<{ kind: 'docs' }>
+            ? DocSummary
+            : QueryRecordRow
+          : TSpec extends Readonly<{ joins: readonly LiveQueryJoinSpec[] }>
+            ?
+                | JoinedQueryRow<
+                    TSpec['from'] extends Readonly<{ kind: 'docs' }>
+                      ? DocSummary
+                      : QueryRecordRow
+                  >
+                | (TSpec['from'] extends Readonly<{ kind: 'docs' }>
+                    ? DocSummary
+                    : QueryRecordRow)
+            : TSpec['from'] extends Readonly<{ kind: 'docs' }>
+              ? DocSummary
+              : QueryRecordRow;
+
+/** Inferred materialized data array for a `LiveQuerySpec`. */
+export type InferLiveQueryData<TSpec extends LiveQuerySpec> = ReadonlyArray<
+  InferLiveQueryRow<TSpec>
+>;
+
+/** Lifecycle status of a `WorkspaceLiveQuery` or `useWorkspaceQuery` result. */
+export type WorkspaceLiveQueryStatus =
+  | 'closed'
+  | 'error'
+  | 'idle'
+  | 'loading'
+  | 'ready';
+
+/** Immutable snapshot exposed by `WorkspaceLiveQuery.snapshot()`. */
+export type WorkspaceLiveQuerySnapshot<TData> = Readonly<{
+  data: TData | undefined;
+  error: unknown;
+  /** Generation of the last published change to this view (unchanged on irrelevant commits). */
+  indexGeneration: number;
+  status: WorkspaceLiveQueryStatus;
+  totalCount: number;
+}>;
+
+/** Live incrementally maintained query handle backed by pure-TS Z-set IVM inside `WorkspaceQueryStore`. */
+export type WorkspaceLiveQuery<TData> = Readonly<{
+  close: () => void;
+  /** Resolves with the first `'ready'` snapshot, or rejects if the view errors or closes first. */
+  ready: () => Promise<WorkspaceLiveQuerySnapshot<TData>>;
+  snapshot: () => WorkspaceLiveQuerySnapshot<TData>;
+  subscribe: (listener: () => void) => () => void;
 }>;
 
 /** Explicit `#1` record ingestion mode for one document in `WorkspaceQueryIngestBatch`. */
@@ -315,7 +497,7 @@ export type WorkspaceQueryAttachOptions = Readonly<{
   reconcile?: boolean;
 }>;
 
-/** Disposable, runtime-neutral SQLite query store for workspaces. */
+/** Disposable, runtime-neutral SQLite and reactive IVM query store for workspaces. */
 export type WorkspaceQueryStore = Readonly<{
   aggregateRecords: (
     spec: RecordAggregateSpec
@@ -335,6 +517,8 @@ export type WorkspaceQueryStore = Readonly<{
   /** Applies an atomic batch of upserts, removals, and content invalidations directly. */
   ingest: (batch: WorkspaceQueryIngestBatch) => Promise<void>;
   queryDocs: (spec?: DocQuerySpec) => Promise<DocQueryPage>;
+  /** Traverses parent-child document hierarchies (`ancestors` breadcrumbs or `descendants` subtrees) via recursive CTE. */
+  queryHierarchy: (spec: DocHierarchySpec) => Promise<DocHierarchyResult>;
   queryRecords: (spec?: RecordQuerySpec) => Promise<RecordQueryPage>;
   /**
    * Drops and rebuilds all derived tables atomically from an authoritative `Workspace`
@@ -351,6 +535,13 @@ export type WorkspaceQueryStore = Readonly<{
   ) => () => void;
   /** Runs strict SQLite FTS5 `integrity-check` (`rank = 1`) and metadata validation. */
   verifyIntegrity: () => Promise<Readonly<{ ok: boolean; reason?: string }>>;
+  /**
+   * Opens a refcounted, incrementally maintained Z-set IVM view over this store.
+   * Assumes a single writer owns mutations to the backing SQLite database.
+   */
+  watch: <const TSpec extends LiveQuerySpec>(
+    spec: TSpec
+  ) => WorkspaceLiveQuery<InferLiveQueryData<TSpec>>;
 }>;
 
 /** Structural `MessagePort` / `Worker` interface (DOM-free for headless bundles). */

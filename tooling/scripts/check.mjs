@@ -1920,6 +1920,22 @@ export const steps = [
     key: [],
   },
   {
+    name: 'workspace-ivm-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:workspace-ivm-invariants',
+    light: 'pnpm check:workspace-ivm-invariants --light',
+    invariant:
+      'Pure-TS Z-set IVM (filter, project, inner/left/leftMulti hashJoin, overflow-safe Shewchuk aggregate, O(log N) sortTopK) matches an independent batch oracle across random mutations, native FTS5 fields/orderBy/offset and recursive CTE queryHierarchy hold with/without generated columns, exec-only failures and revocations fail closed, and 100k-record delta updates execute in O(log N) comparisons with early cutoff.',
+    fix: 'Fix packages/plitejs/src/workspace/query/ (or ivm/*) and rerun pnpm check:workspace-ivm-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/workspace-ivm-invariants.ts',
+      'packages/plitejs/src/workspace/query/',
+      'packages/plitejs/src/workspace/react/query.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'markdown-bridge-invariants',
     cores: 2,
     private: true,

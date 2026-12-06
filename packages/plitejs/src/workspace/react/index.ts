@@ -296,6 +296,12 @@ export {
   useMultiBuffer,
   useMultiBufferAnchorGeometry,
 } from './multibuffer';
+export {
+  type InferWorkspaceQueryData,
+  useWorkspaceQuery,
+  type UseWorkspaceQueryResult,
+  type UseWorkspaceQuerySpec,
+} from './query';
 
 /**
  * Read-only React subscription to a `WorkspaceTransclusionController` snapshot

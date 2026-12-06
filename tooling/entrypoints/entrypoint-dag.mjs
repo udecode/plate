@@ -642,9 +642,14 @@ export const entrypointDags = {
         directory('workspace/server', ['root', 'workspace', 'sync-wire'])
       ),
       'workspace/react': client(
-        directory('workspace/react', ['root', 'react', 'workspace'], [], {
-          peerDependencies: ['react'],
-        })
+        directory(
+          'workspace/react',
+          ['root', 'react', 'workspace', 'workspace/query'],
+          [],
+          {
+            peerDependencies: ['react'],
+          }
+        )
       ),
     },
     packageRoot: 'packages/plitejs',

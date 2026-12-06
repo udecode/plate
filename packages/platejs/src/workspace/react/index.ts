@@ -1,5 +1,6 @@
 export {
   createMultiBufferDecorationSource,
+  type InferWorkspaceQueryData,
   type MultiBufferDecorationOptions,
   resolveMultiBufferAnchorTarget,
   useDocHandle,
@@ -8,6 +9,9 @@ export {
   useWorkspace,
   useWorkspaceGraph,
   useWorkspaceIndex,
+  useWorkspaceQuery,
+  type UseWorkspaceQueryResult,
+  type UseWorkspaceQuerySpec,
   useWorkspaceShape,
   useWorkspaceTransclusion,
   WorkspaceProvider,

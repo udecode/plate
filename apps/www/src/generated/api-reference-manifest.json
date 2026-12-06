@@ -44582,12 +44582,12 @@
         },
         "platejs/workspace/query:compileFts5Query": {
           "aliases": [],
-          "documentation": "Safely compiles arbitrary user search input into an FTS5 `MATCH` expression that\nnever throws SQLite FTS5 syntax errors (even on quotes, operators, punctuation, or NUL bytes).\nReturns `null` when no searchable tokens remain (or for `< 3`-codepoint trigram queries).",
+          "documentation": "Safely compiles arbitrary user search input into an FTS5 `MATCH` expression that\nnever throws SQLite FTS5 syntax errors (even on quotes, operators, punctuation, or NUL bytes).\nSupports optional column scoping via `fields` (e.g. `['title']` -> `{title} : (\"tok\"*)`).\nReturns `null` when no searchable tokens remain (or for `< 3`-codepoint trigram queries).",
           "entrypoint": "platejs/workspace/query",
           "kind": "const",
           "name": "compileFts5Query",
           "runtime": true,
-          "signature": "compileFts5Query: (rawQuery: string, options?: Readonly<{\n  prefix?: boolean;\n  tokenizer?: FtsTokenizerSpec;\n}>) => string | null",
+          "signature": "compileFts5Query: (rawQuery: string, options?: Readonly<{\n  fields?: readonly DocSearchField[];\n  prefix?: boolean;\n  tokenizer?: FtsTokenizerSpec;\n}>) => string | null",
           "source": null,
           "typeParameters": []
         },
@@ -44657,6 +44657,50 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace/query:DocHierarchyDirection": {
+          "aliases": [],
+          "documentation": "Direction for recursive CTE hierarchy traversal.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "DocHierarchyDirection",
+          "runtime": false,
+          "signature": "type DocHierarchyDirection = 'ancestors' | 'descendants';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/query:DocHierarchyNode": {
+          "aliases": [],
+          "documentation": "Single document node returned by `WorkspaceQueryStore.queryHierarchy`.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "DocHierarchyNode",
+          "runtime": false,
+          "signature": "type DocHierarchyNode = Readonly<{\n  depth: number;\n  docId: DocId;\n  originId: DocId;\n  parentId: DocId | null;\n  summary: DocSummary;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/query:DocHierarchyResult": {
+          "aliases": [],
+          "documentation": "Result returned by `WorkspaceQueryStore.queryHierarchy`.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "DocHierarchyResult",
+          "runtime": false,
+          "signature": "type DocHierarchyResult = Readonly<{\n  /** Ordered nodes keyed by each requested `originId` (`ancestors`: parent -> root; `descendants`: depth -> docId). */\n  byOrigin: Readonly<Record<DocId, readonly DocHierarchyNode[]>>;\n  /** Store write generation captured atomically with this hierarchy snapshot. */\n  indexGeneration: number;\n  /** `true` when `limit` capped the traversal before exhausting all descendants. */\n  truncated: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/query:DocHierarchySpec": {
+          "aliases": [],
+          "documentation": "Specification for `WorkspaceQueryStore.queryHierarchy`.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "DocHierarchySpec",
+          "runtime": false,
+          "signature": "type DocHierarchySpec = Readonly<{\n  direction: DocHierarchyDirection;\n  /** One or more starting document IDs (batched in one recursive CTE). */\n  docIds: readonly DocId[];\n  /** Include starting documents at `depth: 0` (default `false`). */\n  includeSelf?: boolean;\n  /** Global row cap for `descendants` (default `200`, max `2_000`). */\n  limit?: number;\n  /** Maximum traversal depth (default `32`, max `128`). */\n  maxDepth?: number;\n  /** Required `properties.<path>` field storing parent `DocId` text (e.g. `'properties.parentDocumentId'`). */\n  parentField: string;\n  signal?: AbortSignal;\n  /** Optional `ShapeFilter` enforced on both starting anchors (`depth = 0`) and traversed nodes. */\n  where?: ShapeFilter;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace/query:DocQueryPage": {
           "aliases": [],
           "documentation": "Keyset-paginated result returned by `WorkspaceQueryStore.queryDocs`.",
@@ -44679,6 +44723,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace/query:DocSearchField": {
+          "aliases": [],
+          "documentation": "Searchable FTS5 document columns (`['title']` provides native title-only FTS5 matching).",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "DocSearchField",
+          "runtime": false,
+          "signature": "type DocSearchField = 'aliases' | 'body' | 'tags' | 'title';",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace/query:DocSearchHit": {
           "aliases": [],
           "documentation": "Single ranked BM25 hit returned by `WorkspaceQueryStore.searchDocs`.",
@@ -44692,7 +44747,7 @@
         },
         "platejs/workspace/query:DocSearchPage": {
           "aliases": [],
-          "documentation": "Keyset-paginated BM25 search page returned by `WorkspaceQueryStore.searchDocs`.",
+          "documentation": "Keyset- or offset-paginated BM25 search page returned by `WorkspaceQueryStore.searchDocs`.",
           "entrypoint": "platejs/workspace/query",
           "kind": "type",
           "name": "DocSearchPage",
@@ -44730,18 +44785,29 @@
           "kind": "type",
           "name": "DocSearchSpec",
           "runtime": false,
-          "signature": "type DocSearchSpec = Readonly<{\n  cursor?: string;\n  includeTotal?: boolean;\n  limit?: number;\n  prefix?: boolean;\n  query: string;\n  signal?: AbortSignal;\n  snippet?: DocSearchSnippetOptions;\n  weights?: DocSearchWeights;\n  where?: ShapeFilter;\n}>;",
+          "signature": "type DocSearchSpec = Readonly<{\n  cursor?: string;\n  /** Optional subset of FTS5 columns to match (e.g. `['title']` for title-only search). Defaults to all four columns. */\n  fields?: readonly DocSearchField[];\n  includeTotal?: boolean;\n  limit?: number;\n  /** Optional offset pagination (mutually exclusive with `cursor`); safe across live index updates. */\n  offset?: number;\n  /** Optional sort order supporting `'score'` (BM25 rank, `asc` = best relevance) and doc fields (`max 4` terms). */\n  orderBy?: readonly QuerySortSpec[];\n  prefix?: boolean;\n  query: string;\n  signal?: AbortSignal;\n  snippet?: DocSearchSnippetOptions;\n  weights?: DocSearchWeights;\n  where?: ShapeFilter;\n}>;",
           "source": null,
           "typeParameters": []
         },
         "platejs/workspace/query:DocSearchWeights": {
           "aliases": [],
-          "documentation": "BM25 column weights for `searchDocs` (`title`, `body`, `tags`, `aliases`).",
+          "documentation": "BM25 column weights for `searchDocs` (`title`, `body`, `tags`, `aliases`; finite numbers in `0..1_000_000`).",
           "entrypoint": "platejs/workspace/query",
           "kind": "type",
           "name": "DocSearchWeights",
           "runtime": false,
           "signature": "type DocSearchWeights = Readonly<{\n  aliases?: number;\n  body?: number;\n  tags?: number;\n  title?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/query:evaluateRecordFilter": {
+          "aliases": [],
+          "documentation": "Evaluates a `RecordFilter` over a `QueryRecordRow` with exact 2-valued SQLite parity.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "const",
+          "name": "evaluateRecordFilter",
+          "runtime": true,
+          "signature": "evaluateRecordFilter: (row: QueryRecordRow, filter: RecordFilter) => boolean",
           "source": null,
           "typeParameters": []
         },
@@ -44789,6 +44855,101 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace/query:InferLiveQueryData": {
+          "aliases": [],
+          "documentation": "Inferred materialized data array for a `LiveQuerySpec`.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "InferLiveQueryData",
+          "runtime": false,
+          "signature": "type InferLiveQueryData<TSpec extends LiveQuerySpec> = ReadonlyArray<InferLiveQueryRow<TSpec>>;",
+          "source": null,
+          "typeParameters": [
+            "TSpec extends LiveQuerySpec"
+          ]
+        },
+        "platejs/workspace/query:InferLiveQueryRow": {
+          "aliases": [],
+          "documentation": "Inferred element row type for a `LiveQuerySpec`.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "InferLiveQueryRow",
+          "runtime": false,
+          "signature": "type InferLiveQueryRow<TSpec extends LiveQuerySpec> = TSpec extends Readonly<{\n  aggregate: LiveQueryAggregateSpec;\n}> ? RecordAggregateGroup : TSpec extends Readonly<{\n  project: Readonly<Record<string, string>>;\n}> ? ProjectedQueryRow : TSpec extends Readonly<{\n  joins: readonly [LiveQueryJoinSpec, ...LiveQueryJoinSpec[]];\n}> ? JoinedQueryRow<TSpec['from'] extends Readonly<{\n  kind: 'docs';\n}> ? DocSummary : QueryRecordRow> : TSpec extends Readonly<{\n  joins: readonly [];\n}> ? TSpec['from'] extends Readonly<{\n  kind: 'docs';\n}> ? DocSummary : QueryRecordRow : TSpec extends Readonly<{\n  joins: readonly LiveQueryJoinSpec[];\n}> ? JoinedQueryRow<TSpec['from'] extends Readonly<{\n  kind: 'docs';\n}> ? DocSummary : QueryRecordRow> | (TSpec['from'] extends Readonly<{\n  kind: 'docs';\n}> ? DocSummary : QueryRecordRow) : TSpec['from'] extends Readonly<{\n  kind: 'docs';\n}> ? DocSummary : QueryRecordRow;",
+          "source": null,
+          "typeParameters": [
+            "TSpec extends LiveQuerySpec"
+          ]
+        },
+        "platejs/workspace/query:JoinedQueryRow": {
+          "aliases": [],
+          "documentation": "Joined output row with an injective stable `key` for React lists.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "JoinedQueryRow",
+          "runtime": false,
+          "signature": "type JoinedQueryRow<TBase = DocSummary | QueryRecordRow, TJoined extends Readonly<Record<string, DocSummary | QueryRecordRow | null>> = Readonly<Record<string, DocSummary | QueryRecordRow | null>>> = Readonly<{\n  base: TBase;\n  joined: TJoined;\n  key: string;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TBase = DocSummary | QueryRecordRow",
+            "TJoined extends Readonly<Record<string, DocSummary | QueryRecordRow | null>> = Readonly<Record<string, DocSummary | QueryRecordRow | null>>"
+          ]
+        },
+        "platejs/workspace/query:LiveQueryAggregateSpec": {
+          "aliases": [],
+          "documentation": "Declarative incremental grouping and rollup stage inside `LiveQuerySpec`.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "LiveQueryAggregateSpec",
+          "runtime": false,
+          "signature": "type LiveQueryAggregateSpec = Readonly<{\n  aggregates: readonly RecordAggregateMetricSpec[];\n  groupBy?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/query:LiveQueryJoinSpec": {
+          "aliases": [],
+          "documentation": "Declarative equijoin stage (inner or left outer; supports chained multi-way joins and array FKs).",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "LiveQueryJoinSpec",
+          "runtime": false,
+          "signature": "type LiveQueryJoinSpec = Readonly<{\n  /** Safe output alias (`[A-Za-z_][A-Za-z0-9_]{0,31}`, never `'base'`). */\n  as: string;\n  kind?: 'inner' | 'left';\n  /** Join key field on the left side (`base.<path>` or `<priorAlias>.<path>`). */\n  leftField: string;\n  /** When `true`, an array at `leftField` fans out across unique scalar IDs (Airtable linked-record relations). */\n  leftMulti?: boolean;\n  right: LiveQuerySourceSpec;\n  /** Join key field on the right source (`id`/`properties.*` for docs; `docId`/`recordId`/`data.*` for records). */\n  rightField: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/query:LiveQuerySourceSpec": {
+          "aliases": [],
+          "documentation": "Source relation for a declarative live IVM query or join leg.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "LiveQuerySourceSpec",
+          "runtime": false,
+          "signature": "type LiveQuerySourceSpec = Readonly<{\n  kind: 'docs';\n  where?: ShapeFilter;\n}> | Readonly<{\n  docId?: DocId;\n  kind: 'records';\n  recordSet: string;\n  where?: RecordFilter;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/query:LiveQuerySpec": {
+          "aliases": [],
+          "documentation": "Single unified JSON-serializable specification for `WorkspaceQueryStore.watch`.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "LiveQuerySpec",
+          "runtime": false,
+          "signature": "type LiveQuerySpec = Readonly<{\n  aggregate?: LiveQueryAggregateSpec;\n  from: LiveQuerySourceSpec;\n  joins?: readonly LiveQueryJoinSpec[];\n  /** Window size (default `200`, max `10_000`; `0` allowed for count-only views). */\n  limit?: number;\n  /** Window offset (default `0`). */\n  offset?: number;\n  orderBy?: readonly QuerySortSpec[];\n  /** Post-sort field projection (`outputKey -> fieldPath`), allowing sorting on unprojected fields. */\n  project?: Readonly<Record<string, string>>;\n  /** Optional post-join filter (`base.*` / `<alias>.*` when `joins` is present; source paths otherwise). */\n  where?: RecordFilter;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/query:ProjectedQueryRow": {
+          "aliases": [],
+          "documentation": "Projected output row with an injective stable `key` for React lists.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "ProjectedQueryRow",
+          "runtime": false,
+          "signature": "type ProjectedQueryRow = Readonly<{\n  key: string;\n  values: Readonly<Record<string, EditorJsonValue | null>>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace/query:QueryErrorCode": {
           "aliases": [],
           "documentation": "Machine-readable error code carried by `WorkspaceQueryError`.",
@@ -44824,7 +44985,7 @@
         },
         "platejs/workspace/query:QuerySortSpec": {
           "aliases": [],
-          "documentation": "Sort directive for `queryDocs` and `queryRecords`.",
+          "documentation": "Sort directive for `queryDocs`, `searchDocs`, `queryRecords`, and `watch`.",
           "entrypoint": "platejs/workspace/query",
           "kind": "type",
           "name": "QuerySortSpec",
@@ -44835,18 +44996,18 @@
         },
         "platejs/workspace/query:RecordAggregateFn": {
           "aliases": [],
-          "documentation": "Supported SQL aggregate functions for `aggregateRecords`.",
+          "documentation": "Supported aggregate functions for `aggregateRecords` and live IVM `watch` rollups.",
           "entrypoint": "platejs/workspace/query",
           "kind": "type",
           "name": "RecordAggregateFn",
           "runtime": false,
-          "signature": "type RecordAggregateFn = 'avg' | 'count' | 'max' | 'min' | 'sum';",
+          "signature": "type RecordAggregateFn = 'avg' | 'count' | 'countDistinct' | 'max' | 'min' | 'sum';",
           "source": null,
           "typeParameters": []
         },
         "platejs/workspace/query:RecordAggregateGroup": {
           "aliases": [],
-          "documentation": "Single grouped metric row returned by `WorkspaceQueryStore.aggregateRecords`.",
+          "documentation": "Single grouped metric row returned by `WorkspaceQueryStore.aggregateRecords` and live aggregates.",
           "entrypoint": "platejs/workspace/query",
           "kind": "type",
           "name": "RecordAggregateGroup",
@@ -44857,12 +45018,12 @@
         },
         "platejs/workspace/query:RecordAggregateMetricSpec": {
           "aliases": [],
-          "documentation": "Single aggregate metric definition in `RecordAggregateSpec`.",
+          "documentation": "Single aggregate metric definition in `RecordAggregateSpec` and `LiveQueryAggregateSpec`.",
           "entrypoint": "platejs/workspace/query",
           "kind": "type",
           "name": "RecordAggregateMetricSpec",
           "runtime": false,
-          "signature": "type RecordAggregateMetricSpec = Readonly<{\n  /** Safe output key (`[A-Za-z_][A-Za-z0-9_]{0,48}`). */\n  as: string;\n  /** Target field path (required for `sum`/`avg`/`min`/`max`; optional for `count`). */\n  field?: string;\n  fn: RecordAggregateFn;\n}>;",
+          "signature": "type RecordAggregateMetricSpec = Readonly<{\n  /** Safe output key (`[A-Za-z_][A-Za-z0-9_]{0,48}`). */\n  as: string;\n  /** Target field path (required for `sum`/`avg`/`min`/`max`/`countDistinct`; optional for `count`). */\n  field?: string;\n  fn: RecordAggregateFn;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -44890,7 +45051,7 @@
         },
         "platejs/workspace/query:RecordFilter": {
           "aliases": [],
-          "documentation": "Structured predicate AST for querying `#1` CRDT records in SQLite.",
+          "documentation": "Structured predicate AST for querying `#1` CRDT records and joined IVM rows.",
           "entrypoint": "platejs/workspace/query",
           "kind": "type",
           "name": "RecordFilter",
@@ -44962,6 +45123,43 @@
           "name": "SqliteValue",
           "runtime": false,
           "signature": "type SqliteValue = Uint8Array | number | string | null;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/query:WorkspaceLiveQuery": {
+          "aliases": [],
+          "documentation": "Live incrementally maintained query handle backed by pure-TS Z-set IVM inside `WorkspaceQueryStore`.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "WorkspaceLiveQuery",
+          "runtime": false,
+          "signature": "type WorkspaceLiveQuery<TData> = Readonly<{\n  close: () => void;\n  /** Resolves with the first `'ready'` snapshot, or rejects if the view errors or closes first. */\n  ready: () => Promise<WorkspaceLiveQuerySnapshot<TData>>;\n  snapshot: () => WorkspaceLiveQuerySnapshot<TData>;\n  subscribe: (listener: () => void) => () => void;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TData"
+          ]
+        },
+        "platejs/workspace/query:WorkspaceLiveQuerySnapshot": {
+          "aliases": [],
+          "documentation": "Immutable snapshot exposed by `WorkspaceLiveQuery.snapshot()`.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "WorkspaceLiveQuerySnapshot",
+          "runtime": false,
+          "signature": "type WorkspaceLiveQuerySnapshot<TData> = Readonly<{\n  data: TData | undefined;\n  error: unknown;\n  /** Generation of the last published change to this view (unchanged on irrelevant commits). */\n  indexGeneration: number;\n  status: WorkspaceLiveQueryStatus;\n  totalCount: number;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TData"
+          ]
+        },
+        "platejs/workspace/query:WorkspaceLiveQueryStatus": {
+          "aliases": [],
+          "documentation": "Lifecycle status of a `WorkspaceLiveQuery` or `useWorkspaceQuery` result.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "WorkspaceLiveQueryStatus",
+          "runtime": false,
+          "signature": "type WorkspaceLiveQueryStatus = 'closed' | 'error' | 'idle' | 'loading' | 'ready';",
           "source": null,
           "typeParameters": []
         },
@@ -45044,12 +45242,12 @@
         },
         "platejs/workspace/query:WorkspaceQueryStore": {
           "aliases": [],
-          "documentation": "Disposable, runtime-neutral SQLite query store for workspaces.",
+          "documentation": "Disposable, runtime-neutral SQLite and reactive IVM query store for workspaces.",
           "entrypoint": "platejs/workspace/query",
           "kind": "type",
           "name": "WorkspaceQueryStore",
           "runtime": false,
-          "signature": "type WorkspaceQueryStore = Readonly<{\n  aggregateRecords: (spec: RecordAggregateSpec) => Promise<RecordAggregateResult>;\n  /**\n   * Attaches to a live `Workspace` via `subscribeDeltas()`.\n   * At most one workspace may be attached per store at a time.\n   * Returns a synchronous `detach()` callback.\n   */\n  attach: <TEditor extends EditorRuntimeCarrier = Editor>(workspace: Workspace<TEditor>, options?: WorkspaceQueryAttachOptions) => () => void;\n  close: () => Promise<void>;\n  /** Awaits completion of all queued ingestion and rebuild writes. */\n  flush: () => Promise<void>;\n  /** Applies an atomic batch of upserts, removals, and content invalidations directly. */\n  ingest: (batch: WorkspaceQueryIngestBatch) => Promise<void>;\n  queryDocs: (spec?: DocQuerySpec) => Promise<DocQueryPage>;\n  queryRecords: (spec?: RecordQuerySpec) => Promise<RecordQueryPage>;\n  /**\n   * Drops and rebuilds all derived tables atomically from an authoritative `Workspace`\n   * or explicit list of `WorkspaceQueryIngestDoc` snapshots.\n   */\n  rebuild: <TEditor extends EditorRuntimeCarrier = Editor>(source: Workspace<TEditor> | readonly WorkspaceQueryIngestDoc[]) => Promise<void>;\n  searchDocs: (spec: DocSearchSpec) => Promise<DocSearchPage>;\n  status: () => Promise<WorkspaceQueryStoreStatus>;\n  /** Subscribes to committed mutations for reactive UI / Worker invalidation. */\n  subscribe: (listener: (event: WorkspaceQueryChangeEvent) => void) => () => void;\n  /** Runs strict SQLite FTS5 `integrity-check` (`rank = 1`) and metadata validation. */\n  verifyIntegrity: () => Promise<Readonly<{\n    ok: boolean;\n    reason?: string;\n  }>>;\n}>;",
+          "signature": "type WorkspaceQueryStore = Readonly<{\n  aggregateRecords: (spec: RecordAggregateSpec) => Promise<RecordAggregateResult>;\n  /**\n   * Attaches to a live `Workspace` via `subscribeDeltas()`.\n   * At most one workspace may be attached per store at a time.\n   * Returns a synchronous `detach()` callback.\n   */\n  attach: <TEditor extends EditorRuntimeCarrier = Editor>(workspace: Workspace<TEditor>, options?: WorkspaceQueryAttachOptions) => () => void;\n  close: () => Promise<void>;\n  /** Awaits completion of all queued ingestion and rebuild writes. */\n  flush: () => Promise<void>;\n  /** Applies an atomic batch of upserts, removals, and content invalidations directly. */\n  ingest: (batch: WorkspaceQueryIngestBatch) => Promise<void>;\n  queryDocs: (spec?: DocQuerySpec) => Promise<DocQueryPage>;\n  /** Traverses parent-child document hierarchies (`ancestors` breadcrumbs or `descendants` subtrees) via recursive CTE. */\n  queryHierarchy: (spec: DocHierarchySpec) => Promise<DocHierarchyResult>;\n  queryRecords: (spec?: RecordQuerySpec) => Promise<RecordQueryPage>;\n  /**\n   * Drops and rebuilds all derived tables atomically from an authoritative `Workspace`\n   * or explicit list of `WorkspaceQueryIngestDoc` snapshots.\n   */\n  rebuild: <TEditor extends EditorRuntimeCarrier = Editor>(source: Workspace<TEditor> | readonly WorkspaceQueryIngestDoc[]) => Promise<void>;\n  searchDocs: (spec: DocSearchSpec) => Promise<DocSearchPage>;\n  status: () => Promise<WorkspaceQueryStoreStatus>;\n  /** Subscribes to committed mutations for reactive UI / Worker invalidation. */\n  subscribe: (listener: (event: WorkspaceQueryChangeEvent) => void) => () => void;\n  /** Runs strict SQLite FTS5 `integrity-check` (`rank = 1`) and metadata validation. */\n  verifyIntegrity: () => Promise<Readonly<{\n    ok: boolean;\n    reason?: string;\n  }>>;\n  /**\n   * Opens a refcounted, incrementally maintained Z-set IVM view over this store.\n   * Assumes a single writer owns mutations to the backing SQLite database.\n   */\n  watch: <const TSpec extends LiveQuerySpec>(spec: TSpec) => WorkspaceLiveQuery<InferLiveQueryData<TSpec>>;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -45096,6 +45294,19 @@
           "signature": "createMultiBufferDecorationSource: <TCompositeEditor extends Editor = Editor>(multiBuffer: MultiBuffer<TCompositeEditor>, options?: MultiBufferDecorationOptions) => DecorationSource<TCompositeEditor, ReactNode>",
           "source": null,
           "typeParameters": []
+        },
+        "platejs/workspace/react:InferWorkspaceQueryData": {
+          "aliases": [],
+          "documentation": "Inferred `data` type returned by `useWorkspaceQuery`.",
+          "entrypoint": "platejs/workspace/react",
+          "kind": "type",
+          "name": "InferWorkspaceQueryData",
+          "runtime": false,
+          "signature": "type InferWorkspaceQueryData<TSpec extends UseWorkspaceQuerySpec> = TSpec extends Readonly<{\n  kind: 'search';\n}> ? DocSearchPage : TSpec extends Readonly<{\n  kind: 'hierarchy';\n}> ? DocHierarchyResult : TSpec extends LiveQuerySpec ? InferLiveQueryData<TSpec> : never;",
+          "source": null,
+          "typeParameters": [
+            "TSpec extends UseWorkspaceQuerySpec"
+          ]
         },
         "platejs/workspace/react:MultiBufferDecorationOptions": {
           "aliases": [],
@@ -45187,6 +45398,43 @@
             "TValue",
             "TEditor extends EditorRuntimeCarrier = Editor"
           ]
+        },
+        "platejs/workspace/react:useWorkspaceQuery": {
+          "aliases": [],
+          "documentation": "Single StrictMode-safe React subscription hook over `WorkspaceQueryStore`.\n- `LiveQuerySpec` runs via `store.watch(spec)` (refcounted pure-TS Z-set IVM, `useSyncExternalStore`).\n- `{ kind: 'search' }` and `{ kind: 'hierarchy' }` run single-flight reactive SQLite queries with 1 trailing run.\n- Passing `null` or `undefined` for `store` or `spec` returns a stable `'idle'` result.",
+          "entrypoint": "platejs/workspace/react",
+          "kind": "function",
+          "name": "useWorkspaceQuery",
+          "runtime": true,
+          "signature": "declare function useWorkspaceQuery<const TSpec extends UseWorkspaceQuerySpec>(store: WorkspaceQueryStore | null | undefined, spec: TSpec | null | undefined): UseWorkspaceQueryResult<InferWorkspaceQueryData<TSpec>>;",
+          "source": null,
+          "typeParameters": [
+            "const TSpec extends UseWorkspaceQuerySpec"
+          ]
+        },
+        "platejs/workspace/react:UseWorkspaceQueryResult": {
+          "aliases": [],
+          "documentation": "Immutable snapshot returned by `useWorkspaceQuery`.",
+          "entrypoint": "platejs/workspace/react",
+          "kind": "type",
+          "name": "UseWorkspaceQueryResult",
+          "runtime": false,
+          "signature": "type UseWorkspaceQueryResult<TData> = Readonly<{\n  data: TData | undefined;\n  error: unknown;\n  indexGeneration: number;\n  isFetching: boolean;\n  status: WorkspaceLiveQueryStatus;\n  totalCount: number | undefined;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TData"
+          ]
+        },
+        "platejs/workspace/react:UseWorkspaceQuerySpec": {
+          "aliases": [],
+          "documentation": "Reactive query spec accepted by `useWorkspaceQuery`.",
+          "entrypoint": "platejs/workspace/react",
+          "kind": "type",
+          "name": "UseWorkspaceQuerySpec",
+          "runtime": false,
+          "signature": "type UseWorkspaceQuerySpec = LiveQuerySpec | Readonly<{\n  kind: 'search';\n} & Omit<DocSearchSpec, 'cursor' | 'signal'>> | Readonly<{\n  kind: 'hierarchy';\n} & Omit<DocHierarchySpec, 'signal'>>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/workspace/react:useWorkspaceShape": {
           "aliases": [],

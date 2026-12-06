@@ -19,6 +19,7 @@ import {
   isPublicQueryRecordSet,
   serializeSummaryJson,
 } from './extract';
+import { createLiveViewHost, type LiveViewHost } from './ivm/host';
 import {
   assertSupportedSqliteVersion,
   assertUtf8SqliteEncoding,
@@ -31,6 +32,7 @@ import {
 import {
   buildKeysetCursorPredicate,
   buildOrderBySql,
+  buildSearchSortPlan,
   buildSortTerms,
   compileFts5Query,
   compileRecordFilterToSql,
@@ -39,17 +41,24 @@ import {
   createSnippetSentinels,
   decodeQueryCursor,
   encodeQueryCursor,
+  normalizeFtsSearchFields,
   parseSnippetSegments,
 } from './sql-compiler';
 import { compileAggregateRecordsQuery } from './store-aggregate';
+import { compileHierarchyQuery, decodeHierarchyRows } from './store-hierarchy';
 import type {
   BodyTextExtractor,
   CreateWorkspaceQueryStoreOptions,
+  DocHierarchyResult,
+  DocHierarchySpec,
   DocQueryPage,
   DocQuerySpec,
+  DocSearchField,
   DocSearchHit,
   DocSearchPage,
   DocSearchSpec,
+  InferLiveQueryData,
+  LiveQuerySpec,
   QueryRecordRow,
   RecordAggregateResult,
   RecordAggregateSpec,
@@ -58,6 +67,7 @@ import type {
   SqliteRow,
   SqliteStatement,
   SqliteValue,
+  WorkspaceLiveQuery,
   WorkspaceQueryAttachOptions,
   WorkspaceQueryCacheState,
   WorkspaceQueryChangeEvent,
@@ -369,9 +379,11 @@ export const createWorkspaceQueryStore = async (
   let closed = false;
   let closing = false;
   let closePromise: Promise<void> | null = null;
+  let liveViewHost: LiveViewHost | null = null;
 
-  const markNeedsRebuildBestEffort = async (): Promise<void> => {
+  const markNeedsRebuildBestEffort = async (cause?: unknown): Promise<void> => {
     cacheState = 'rebuilding';
+    liveViewHost?.onNeedsRebuild(cause);
     if (closed) return;
     try {
       await driver.exec(
@@ -418,7 +430,7 @@ export const createWorkspaceQueryStore = async (
         await runDriverExec(stmt.sql, stmt.params);
       }
     } catch (error) {
-      await markNeedsRebuildBestEffort();
+      await markNeedsRebuildBestEffort(error);
       throw error;
     }
   };
@@ -893,7 +905,11 @@ export const createWorkspaceQueryStore = async (
   };
 
   const applyIngestInternal = async (
-    batch: WorkspaceQueryIngestBatch
+    batch: WorkspaceQueryIngestBatch,
+    ingestOptions?: Readonly<{
+      silentLiveCommit?: boolean;
+      suppressNotifications?: boolean;
+    }>
   ): Promise<void> => {
     const clearAll = batch.clear === true;
     const upserts = batch.upserts ?? [];
@@ -1076,26 +1092,62 @@ export const createWorkspaceQueryStore = async (
       sql: `INSERT OR REPLACE INTO "${p}meta" (key, value) VALUES (?, ?)`,
     });
 
+    const liveCommitPlan =
+      liveViewHost?.hasActiveViews() &&
+      (!ingestOptions?.suppressNotifications || ingestOptions?.silentLiveCommit)
+        ? {
+            clearAll,
+            effectiveInvalidations: JSON.parse(
+              JSON.stringify(effectiveInvalidations)
+            ) as readonly DocSummary[],
+            effectiveUpserts: JSON.parse(
+              JSON.stringify(effectiveUpserts)
+            ) as readonly WorkspaceQueryIngestDoc[],
+            removes: [...removes],
+          }
+        : null;
+
     await executeStatements(stmts, false);
     indexGeneration = nextGen;
 
-    notifyListeners(
-      Object.freeze({
-        changedDocIds: Object.freeze([...changedDocIds]),
-        changedRecordSets: Object.freeze([...changedRecordSets]),
-        indexGeneration,
-        rebuilt: false,
-      })
-    );
+    if (ingestOptions?.silentLiveCommit && liveCommitPlan !== null) {
+      try {
+        liveViewHost?.applySilentCommit(liveCommitPlan, indexGeneration);
+      } catch (error) {
+        await markNeedsRebuildBestEffort(error);
+        throw error;
+      }
+    } else if (!ingestOptions?.suppressNotifications) {
+      if (liveCommitPlan !== null) {
+        try {
+          liveViewHost?.onCommit(liveCommitPlan, indexGeneration);
+        } catch (error) {
+          await markNeedsRebuildBestEffort(error);
+          throw error;
+        }
+      }
+      notifyListeners(
+        Object.freeze({
+          changedDocIds: Object.freeze([...changedDocIds]),
+          changedRecordSets: Object.freeze([...changedRecordSets]),
+          indexGeneration,
+          rebuilt: false,
+        })
+      );
+    }
   };
 
   const applyStagedPacket = async (
     workspace: Workspace<EditorRuntimeCarrier>,
-    packet: StagedDeltaPacket
+    packet: StagedDeltaPacket,
+    ingestOptions?: Readonly<{
+      silentLiveCommit?: boolean;
+      suppressNotifications?: boolean;
+    }>
   ): Promise<void> => {
     if (closed) return;
     if (packet.extractionError !== undefined) {
-      await markNeedsRebuildBestEffort();
+      await markNeedsRebuildBestEffort(packet.extractionError);
       throw packet.extractionError instanceof Error
         ? packet.extractionError
         : new WorkspaceQueryError(
@@ -1121,13 +1173,16 @@ export const createWorkspaceQueryStore = async (
       ) {
         return;
       }
-      await applyIngestInternal({
-        clear,
-        grantGeneration: packet.grantGeneration,
-        invalidateContent,
-        removes,
-        upserts,
-      });
+      await applyIngestInternal(
+        {
+          clear,
+          grantGeneration: packet.grantGeneration,
+          invalidateContent,
+          removes,
+          upserts,
+        },
+        ingestOptions
+      );
       clear = false;
       upserts = [];
       removes = [];
@@ -1247,56 +1302,117 @@ export const createWorkspaceQueryStore = async (
   };
 
   const performRebuildDocs = async (
-    docs: readonly WorkspaceQueryIngestDoc[]
-  ): Promise<void> => {
+    docs: readonly WorkspaceQueryIngestDoc[],
+    rebuildOptions?: Readonly<{ deferPublish?: boolean }>
+  ): Promise<
+    Readonly<{
+      changedDocIds: readonly DocId[];
+      changedRecordSets: readonly string[];
+    }>
+  > => {
     await awaitActiveReads();
     const nextGen = indexGeneration + 1;
 
-    await resetSchema('rebuilding', false, indexGeneration);
+    try {
+      await resetSchema('rebuilding', false, indexGeneration);
 
-    const stmts: SqliteStatement[] = [];
-    const changedDocIds: DocId[] = [];
-    const changedRecordSets = new Set<string>();
+      const stmts: SqliteStatement[] = [];
+      const changedDocIds: DocId[] = [];
+      const changedRecordSets = new Set<string>();
 
-    for (const doc of docs) {
-      changedDocIds.push(doc.summary.id);
-      const built = buildDocUpsertStatements(doc, true, 0);
+      for (const doc of docs) {
+        changedDocIds.push(doc.summary.id);
+        const built = buildDocUpsertStatements(doc, true, 0);
 
-      stmts.push(...built.statements);
-      for (const s of built.recordSets) changedRecordSets.add(s);
-    }
-
-    if (config.fts) {
-      stmts.push({
-        sql: `INSERT INTO "${p}docs_fts"("${p}docs_fts") VALUES ('rebuild')`,
-      });
-      stmts.push(...buildFtsTriggerStatements(p));
-    }
-
-    stmts.push(
-      {
-        params: ['index_generation', String(nextGen)],
-        sql: `INSERT OR REPLACE INTO "${p}meta" (key, value) VALUES (?, ?)`,
-      },
-      {
-        params: ['state', 'ready'],
-        sql: `INSERT OR REPLACE INTO "${p}meta" (key, value) VALUES (?, ?)`,
+        stmts.push(...built.statements);
+        for (const s of built.recordSets) changedRecordSets.add(s);
       }
-    );
 
-    await executeStatements(stmts, true);
-    indexGeneration = nextGen;
-    cacheState = 'ready';
+      if (config.fts) {
+        stmts.push({
+          sql: `INSERT INTO "${p}docs_fts"("${p}docs_fts") VALUES ('rebuild')`,
+        });
+        stmts.push(...buildFtsTriggerStatements(p));
+      }
 
-    notifyListeners(
-      Object.freeze({
-        changedDocIds: Object.freeze(changedDocIds),
-        changedRecordSets: Object.freeze([...changedRecordSets]),
-        indexGeneration,
-        rebuilt: true,
-      })
-    );
+      stmts.push(
+        {
+          params: ['index_generation', String(nextGen)],
+          sql: `INSERT OR REPLACE INTO "${p}meta" (key, value) VALUES (?, ?)`,
+        },
+        {
+          params: ['state', 'ready'],
+          sql: `INSERT OR REPLACE INTO "${p}meta" (key, value) VALUES (?, ?)`,
+        }
+      );
+
+      await executeStatements(stmts, true);
+      indexGeneration = nextGen;
+      cacheState = 'ready';
+
+      const frozenDocIds = Object.freeze(changedDocIds);
+      const frozenRecordSets = Object.freeze([...changedRecordSets]);
+
+      if (!rebuildOptions?.deferPublish) {
+        await liveViewHost?.onRebuildComplete(indexGeneration);
+        notifyListeners(
+          Object.freeze({
+            changedDocIds: frozenDocIds,
+            changedRecordSets: frozenRecordSets,
+            indexGeneration,
+            rebuilt: true,
+          })
+        );
+      }
+
+      return {
+        changedDocIds: frozenDocIds,
+        changedRecordSets: frozenRecordSets,
+      };
+    } catch (error) {
+      await markNeedsRebuildBestEffort(error);
+      throw error;
+    }
   };
+
+  liveViewHost = createLiveViewHost({
+    assertOpen,
+    getCacheState: () => cacheState,
+    getIndexGeneration: () => indexGeneration,
+    hasPendingWrites: () => pendingWriteCount > 0,
+    loadDocsSnapshot: async () => {
+      const rows = await runDriverQuery<{ summary_json: SqliteValue }>(
+        `SELECT summary_json FROM "${p}docs"`
+      );
+
+      return rows.map(
+        (row) => JSON.parse(String(row.summary_json)) as DocSummary
+      );
+    },
+    loadRecordSetSnapshot: async (recordSet: string) => {
+      const rows = await runDriverQuery<{
+        data_json: SqliteValue;
+        doc_id: SqliteValue;
+        record_id: SqliteValue;
+        record_set: SqliteValue;
+      }>(
+        `SELECT doc_id, record_set, record_id, data_json FROM "${p}records" WHERE record_set = ? COLLATE BINARY`,
+        [recordSet]
+      );
+
+      return rows.map((row) =>
+        Object.freeze({
+          data: JSON.parse(String(row.data_json)) as Readonly<
+            Record<string, EditorJsonValue>
+          >,
+          docId: String(row.doc_id) as DocId,
+          recordId: String(row.record_id),
+          recordSet: String(row.record_set),
+        })
+      );
+    },
+    withReadGuard,
+  });
 
   return Object.freeze({
     aggregateRecords: async (
@@ -1539,6 +1655,7 @@ export const createWorkspaceQueryStore = async (
         await awaitWriteBarrier();
         await awaitActiveReads();
         closed = true;
+        liveViewHost?.onClose();
         listeners.clear();
         if (typeof driver.close === 'function') {
           await driver.close();
@@ -1883,31 +2000,108 @@ export const createWorkspaceQueryStore = async (
             });
           }
 
-          await performRebuildDocs(docs);
+          const rebuildMeta = await performRebuildDocs(docs, {
+            deferPublish: true,
+          });
 
           let maxSeq = rebuildSnapshotSeq;
 
           try {
-            for (const packet of bufferedPackets) {
-              if (packet.deltaSeq > maxSeq) maxSeq = packet.deltaSeq;
-              await applyStagedPacket(untypedWs, packet);
+            while (bufferedPackets.length > 0) {
+              const batch = bufferedPackets.splice(0);
+
+              for (const packet of batch) {
+                if (packet.deltaSeq > maxSeq) maxSeq = packet.deltaSeq;
+                await applyStagedPacket(untypedWs, packet, {
+                  suppressNotifications: true,
+                });
+              }
+            }
+            if (maxSeq > lastRebuiltDeltaSeq) {
+              lastRebuiltDeltaSeq = maxSeq;
+            }
+
+            await liveViewHost?.hydrateRebuildSources(indexGeneration);
+
+            // Drain any workspace deltas that arrived while hydrateRebuildSources awaited SQLite,
+            // updating SQLite + hydrated source tables silently before publishing any view snapshots.
+            while (bufferedPackets.length > 0) {
+              const lateBatch = bufferedPackets.splice(0);
+
+              for (const packet of lateBatch) {
+                if (packet.deltaSeq > maxSeq) maxSeq = packet.deltaSeq;
+                await applyStagedPacket(untypedWs, packet, {
+                  silentLiveCommit: true,
+                  suppressNotifications: true,
+                });
+              }
+              if (maxSeq > lastRebuiltDeltaSeq) {
+                lastRebuiltDeltaSeq = maxSeq;
+              }
             }
           } catch (error) {
-            await markNeedsRebuildBestEffort();
+            await markNeedsRebuildBestEffort(error);
             throw error;
           }
-          if (maxSeq > lastRebuiltDeltaSeq) {
-            lastRebuiltDeltaSeq = maxSeq;
-          }
+
+          stopRebuildDelta();
+          activeRebuildWorkspace = null;
+          liveViewHost?.publishRebuildViews(indexGeneration);
+
+          notifyListeners(
+            Object.freeze({
+              changedDocIds: rebuildMeta.changedDocIds,
+              changedRecordSets: rebuildMeta.changedRecordSets,
+              indexGeneration,
+              rebuilt: true,
+            })
+          );
         } catch (error) {
           if (bufferedPackets.length > 0) {
-            await markNeedsRebuildBestEffort();
+            await markNeedsRebuildBestEffort(error);
           }
           throw error;
         } finally {
           stopRebuildDelta();
           activeRebuildWorkspace = null;
         }
+      });
+    },
+
+    queryHierarchy: async (
+      spec: DocHierarchySpec
+    ): Promise<DocHierarchyResult> => {
+      assertOpen();
+      const plan = compileHierarchyQuery(spec, {
+        generatedColumns: config.generatedColumns,
+        tablePrefix: p,
+      });
+
+      return withReadGuard(spec.signal, async (snapshotGen) => {
+        if (plan.chunks.length === 0) {
+          return Object.freeze({
+            byOrigin: Object.freeze({}) as Readonly<
+              Record<DocId, readonly never[]>
+            >,
+            indexGeneration: snapshotGen,
+            truncated: false,
+          });
+        }
+
+        const allRows: SqliteRow[] = [];
+
+        for (const chunk of plan.chunks) {
+          const rows = await runDriverQuery(chunk.sql, chunk.params);
+
+          for (const row of rows) {
+            allRows.push(row);
+          }
+          if (plan.direction === 'descendants' && allRows.length > plan.limit) {
+            break;
+          }
+        }
+
+        return decodeHierarchyRows(plan, allRows, snapshotGen);
       });
     },
 
@@ -1920,6 +2114,23 @@ export const createWorkspaceQueryStore = async (
         );
       }
       const limit = clampLimit(spec.limit);
+
+      if (spec.cursor !== undefined && spec.offset !== undefined) {
+        throw new WorkspaceQueryError(
+          'invalid-query',
+          'searchDocs cannot specify both cursor and offset.'
+        );
+      }
+      const { offset } = spec;
+
+      if (offset !== undefined && (!Number.isInteger(offset) || offset < 0)) {
+        throw new WorkspaceQueryError(
+          'invalid-query',
+          `searchDocs offset must be a non-negative integer, got ${String(offset)}.`
+        );
+      }
+
+      const MAX_BM25_WEIGHT = 1_000_000;
       const weights = {
         aliases: spec.weights?.aliases ?? 4,
         body: spec.weights?.body ?? 1,
@@ -1931,11 +2142,12 @@ export const createWorkspaceQueryStore = async (
         if (
           typeof weight !== 'number' ||
           !Number.isFinite(weight) ||
-          weight < 0
+          weight < 0 ||
+          weight > MAX_BM25_WEIGHT
         ) {
           throw new WorkspaceQueryError(
             'invalid-query',
-            `BM25 weight "${label}" must be a finite number >= 0.`
+            `BM25 weight "${label}" must be a finite number between 0 and ${MAX_BM25_WEIGHT}.`
           );
         }
       }
@@ -1952,10 +2164,30 @@ export const createWorkspaceQueryStore = async (
       const highlightEnd = spec.snippet?.highlightEnd ?? ']';
       const ellipsis = spec.snippet?.ellipsis ?? '...';
 
+      const normalizedFields = normalizeFtsSearchFields(spec.fields);
+      const sortPlan = buildSearchSortPlan({
+        alias: 'd',
+        generatedColumns: config.generatedColumns,
+        orderBy: spec.orderBy,
+        where: spec.where,
+      });
+
       const ftsMatch = compileFts5Query(spec.query, {
+        fields: spec.fields,
         prefix: spec.prefix ?? true,
         tokenizer: config.tokenizer,
       });
+
+      const SNIPPET_COL_INDEX: Readonly<Record<DocSearchField, number>> = {
+        aliases: 3,
+        body: 1,
+        tags: 2,
+        title: 0,
+      };
+      const snippetColIdx =
+        normalizedFields !== null && normalizedFields.length === 1
+          ? SNIPPET_COL_INDEX[normalizedFields[0]]
+          : -1;
 
       return withReadGuard(spec.signal, async (queryGen) => {
         if (ftsMatch === null) {
@@ -1982,7 +2214,9 @@ export const createWorkspaceQueryStore = async (
         }
 
         const queryFp = computeQueryFingerprint({
+          fields: normalizedFields ?? 'all',
           kind: 'search',
+          orderBy: sortPlan.normalizedOrderBy,
           prefix: spec.prefix ?? true,
           query: ftsMatch,
           weights,
@@ -1994,21 +2228,17 @@ export const createWorkspaceQueryStore = async (
 
         if (spec.cursor !== undefined) {
           const cursorVals = decodeQueryCursor(spec.cursor, queryFp, queryGen);
+          const pred = buildKeysetCursorPredicate(
+            sortPlan.outerTerms,
+            cursorVals,
+            cursorParams
+          );
 
-          if (
-            cursorVals.length !== 2 ||
-            typeof cursorVals[0] !== 'number' ||
-            typeof cursorVals[1] !== 'string'
-          ) {
-            throw new WorkspaceQueryError(
-              'invalid-cursor',
-              'Invalid BM25 search cursor.'
-            );
-          }
-          cursorWhereSql =
-            ' WHERE (score > ?) OR (score = ? AND doc_id > ? COLLATE BINARY)';
-          cursorParams.push(cursorVals[0], cursorVals[0], cursorVals[1]);
+          cursorWhereSql = ` WHERE ${pred}`;
         }
+
+        const orderParams: SqliteValue[] = [];
+        const orderBySql = buildOrderBySql(sortPlan.outerTerms, orderParams);
 
         const sentinels = createSnippetSentinels(ellipsis);
         const cteParams: SqliteValue[] = [
@@ -2022,12 +2252,32 @@ export const createWorkspaceQueryStore = async (
           maxTokens,
           ...whereParams,
         ];
-        const sql = `WITH hits AS (SELECT d.doc_id, d.summary_json, bm25("${p}docs_fts", ?, ?, ?, ?) AS score, snippet("${p}docs_fts", -1, ?, ?, ?, ?) AS raw_snippet FROM "${p}docs_fts" JOIN "${p}docs" d ON d.rowid = "${p}docs_fts".rowid WHERE ${whereParts.join(' AND ')}) SELECT doc_id, summary_json, score, raw_snippet FROM hits${cursorWhereSql} ORDER BY score ASC, doc_id COLLATE BINARY ASC LIMIT ?`;
-        const rows = await runDriverQuery(sql, [
+        const cteExtraCols =
+          sortPlan.cteSelectCols.length > 0
+            ? `, ${sortPlan.cteSelectCols.join(', ')}`
+            : '';
+        const outerKeyCols = sortPlan.outerTerms
+          .filter((t) => t.alias !== 'score' && t.alias !== 'doc_id')
+          .map((t) => `, "${t.alias}"`)
+          .join('');
+        const offsetSql = offset !== undefined ? ' OFFSET ?' : '';
+        const queryParams: SqliteValue[] = [
           ...cteParams,
           ...cursorParams,
+          ...orderParams,
           limit + 1,
-        ]);
+          ...(offset !== undefined ? [offset] : []),
+        ];
+
+        if (queryParams.length > 90) {
+          throw new WorkspaceQueryError(
+            'invalid-query',
+            `searchDocs compiled query exceeds SQLite/D1 90-parameter budget (${queryParams.length} params); simplify where or orderBy.`
+          );
+        }
+
+        const sql = `WITH hits AS (SELECT d.doc_id, d.summary_json, bm25("${p}docs_fts", ?, ?, ?, ?) AS score, snippet("${p}docs_fts", ${snippetColIdx}, ?, ?, ?, ?) AS raw_snippet${cteExtraCols} FROM "${p}docs_fts" JOIN "${p}docs" d ON d.rowid = "${p}docs_fts".rowid WHERE ${whereParts.join(' AND ')}) SELECT doc_id, summary_json, score, raw_snippet${outerKeyCols} FROM hits${cursorWhereSql} ORDER BY ${orderBySql} LIMIT ?${offsetSql}`;
+        const rows = await runDriverQuery(sql, queryParams);
 
         const hasMore = rows.length > limit;
         const pageRows = hasMore ? rows.slice(0, limit) : rows;
@@ -2040,10 +2290,16 @@ export const createWorkspaceQueryStore = async (
               sentinels.open,
               sentinels.close
             );
+            const rawScore = Number(row.score ?? 0);
+            const score = Number.isFinite(rawScore)
+              ? rawScore === 0
+                ? 0
+                : rawScore
+              : 0;
 
             return Object.freeze({
               docId: String(row.doc_id) as DocId,
-              score: Number(row.score ?? 0),
+              score,
               snippet: parsedSnippet.text,
               snippetSegments: parsedSnippet.segments,
               summary: JSON.parse(String(row.summary_json)) as DocSummary,
@@ -2053,14 +2309,23 @@ export const createWorkspaceQueryStore = async (
 
         let nextCursor: string | null = null;
 
-        if (hasMore && pageRows.length > 0) {
+        if (offset === undefined && hasMore && pageRows.length > 0) {
           const last = pageRows.at(-1);
 
           if (last !== undefined) {
             nextCursor = encodeQueryCursor({
               fp: queryFp,
               gen: queryGen,
-              v: [Number(last.score ?? 0), String(last.doc_id)],
+              v: sortPlan.outerTerms.map((term) => {
+                const val = last[term.alias] ?? null;
+
+                if (typeof val === 'number') {
+                  return Number.isFinite(val) ? (val === 0 ? 0 : val) : 0;
+                }
+                if (typeof val === 'string') return val;
+
+                return null;
+              }),
             });
           }
         }
@@ -2153,5 +2418,19 @@ export const createWorkspaceQueryStore = async (
         },
         { allowWhileRebuilding: true }
       ),
+
+    watch: <const TSpec extends LiveQuerySpec>(
+      spec: TSpec
+    ): WorkspaceLiveQuery<InferLiveQueryData<TSpec>> => {
+      assertOpen();
+      if (liveViewHost === null) {
+        throw new WorkspaceQueryError(
+          'closed',
+          'WorkspaceQueryStore live view host is unavailable.'
+        );
+      }
+
+      return liveViewHost.watch(spec);
+    },
   });
 };

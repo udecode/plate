@@ -1,5 +1,6 @@
 export { type QueryErrorCode, WorkspaceQueryError } from './errors';
 export { extractDocumentBodyText } from './extract';
+export { evaluateRecordFilter } from './ivm/values';
 export {
   type CompiledSqlPredicate,
   compileFts5Query,
@@ -11,8 +12,13 @@ export { createWorkspaceQueryStore } from './store';
 export type {
   BodyTextExtractor,
   CreateWorkspaceQueryStoreOptions,
+  DocHierarchyDirection,
+  DocHierarchyNode,
+  DocHierarchyResult,
+  DocHierarchySpec,
   DocQueryPage,
   DocQuerySpec,
+  DocSearchField,
   DocSearchHit,
   DocSearchPage,
   DocSearchSnippetOptions,
@@ -21,6 +27,14 @@ export type {
   DocSearchWeights,
   FtsTokenizerSpec,
   GeneratedColumnSpec,
+  InferLiveQueryData,
+  InferLiveQueryRow,
+  JoinedQueryRow,
+  LiveQueryAggregateSpec,
+  LiveQueryJoinSpec,
+  LiveQuerySourceSpec,
+  LiveQuerySpec,
+  ProjectedQueryRow,
   QueryMessagePortLike,
   QueryRecordRow,
   QuerySortSpec,
@@ -36,6 +50,9 @@ export type {
   SqliteRow,
   SqliteStatement,
   SqliteValue,
+  WorkspaceLiveQuery,
+  WorkspaceLiveQuerySnapshot,
+  WorkspaceLiveQueryStatus,
   WorkspaceQueryAttachOptions,
   WorkspaceQueryCacheState,
   WorkspaceQueryChangeEvent,

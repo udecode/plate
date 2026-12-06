@@ -132,7 +132,7 @@ export const compileAggregateRecordsQuery = (
 
   type MetricDecoder = Readonly<{
     as: string;
-    fn: 'avg' | 'count' | 'max' | 'min' | 'sum';
+    fn: 'avg' | 'count' | 'countDistinct' | 'max' | 'min' | 'sum';
     kind: 'json-minmax' | 'scalar';
   }>;
   const decoders: MetricDecoder[] = [];
@@ -165,6 +165,41 @@ export const compileAggregateRecordsQuery = (
         selectParams.push(jp);
       }
       decoders.push({ as: metric.as, fn: 'count', kind: 'scalar' });
+      continue;
+    }
+
+    if (metric.fn === 'countDistinct') {
+      const { field } = metric;
+
+      if (field === undefined) continue;
+      if (field === 'docId' || field === 'recordSet' || field === 'recordId') {
+        const col =
+          field === 'docId'
+            ? 'r.doc_id'
+            : field === 'recordSet'
+              ? 'r.record_set'
+              : 'r.record_id';
+
+        selectCols.push(`COUNT(DISTINCT ${col}) AS "${colAlias}"`);
+      } else {
+        const pathLit = quoteSqlStringLiteral(
+          encodeJson1Path(parseJsonFieldPath(field, 'data.'))
+        );
+
+        selectCols.push(
+          `COUNT(DISTINCT CASE json_type(r.data_json, ${pathLit}) ` +
+            `WHEN 'null' THEN 'n' ` +
+            `WHEN 'false' THEN 'b:0' ` +
+            `WHEN 'true' THEN 'b:1' ` +
+            `WHEN 'integer' THEN CAST(json_extract(r.data_json, ${pathLit}) AS REAL) ` +
+            `WHEN 'real' THEN CAST(json_extract(r.data_json, ${pathLit}) AS REAL) ` +
+            `WHEN 'text' THEN 's:' || json_extract(r.data_json, ${pathLit}) ` +
+            `WHEN 'array' THEN 'a:' || json_extract(r.data_json, ${pathLit}) ` +
+            `WHEN 'object' THEN 'o:' || json_extract(r.data_json, ${pathLit}) ` +
+            `ELSE NULL END) AS "${colAlias}"`
+        );
+      }
+      decoders.push({ as: metric.as, fn: 'countDistinct', kind: 'scalar' });
       continue;
     }
 

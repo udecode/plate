@@ -14,16 +14,24 @@ import {
   extractPublicDocumentRecords,
   serializeSummaryJson,
 } from './extract';
+import { normalizeLiveQuerySpec } from './ivm/plan';
 import type {
   BodyTextExtractor,
+  DocHierarchyResult,
+  DocHierarchySpec,
   DocQueryPage,
   DocQuerySpec,
   DocSearchPage,
   DocSearchSpec,
+  InferLiveQueryData,
+  LiveQuerySpec,
   RecordAggregateResult,
   RecordAggregateSpec,
   RecordQueryPage,
   RecordQuerySpec,
+  WorkspaceLiveQuery,
+  WorkspaceLiveQuerySnapshot,
+  WorkspaceLiveQueryStatus,
   WorkspaceQueryAttachOptions,
   WorkspaceQueryChangeEvent,
   WorkspaceQueryIngestBatch,
@@ -40,7 +48,7 @@ const isBenignColdReadError = (error: unknown): boolean =>
     error.code === 'doc-not-found' ||
     error.code === 'doc-unavailable');
 
-const RPC_CHANNEL = 'workspace-query-v1';
+const RPC_CHANNEL = 'workspace-query-v2';
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_REBUILD_TIMEOUT_MS = 0;
 const DEFAULT_REBUILD_CHUNK_SIZE = 250;
@@ -55,11 +63,13 @@ type RpcRequestMessage = Readonly<{
     | 'flush'
     | 'ingest'
     | 'queryDocs'
+    | 'queryHierarchy'
     | 'queryRecords'
     | 'rebuild-abort'
     | 'rebuild-begin'
     | 'rebuild-chunk'
     | 'rebuild-commit'
+    | 'rebuild-finalize'
     | 'searchDocs'
     | 'status'
     | 'verifyIntegrity';
@@ -89,9 +99,53 @@ type RpcEventMessage = Readonly<{
   kind: 'event';
 }>;
 
+type RpcWatchOpenMessage = Readonly<{
+  channel: typeof RPC_CHANNEL;
+  kind: 'watch-open';
+  spec: LiveQuerySpec;
+  viewId: number;
+}>;
+
+type RpcWatchCloseMessage = Readonly<{
+  channel: typeof RPC_CHANNEL;
+  kind: 'watch-close';
+  viewId: number;
+}>;
+
+type RpcWatchAckMessage = Readonly<{
+  channel: typeof RPC_CHANNEL;
+  kind: 'watch-ack';
+  seq: number;
+  viewId: number;
+}>;
+
+type RpcWireWatchSnapshot = Readonly<{
+  data: unknown;
+  errorCode?: QueryErrorCode;
+  errorMessage?: string;
+  indexGeneration: number;
+  status: WorkspaceLiveQueryStatus;
+  totalCount: number;
+}>;
+
+type RpcWatchSnapshotMessage = Readonly<{
+  channel: typeof RPC_CHANNEL;
+  kind: 'watch-snapshot';
+  seq: number;
+  snapshot: RpcWireWatchSnapshot;
+  viewId: number;
+}>;
+
 const isRpcMessage = (
   value: unknown
-): value is RpcEventMessage | RpcRequestMessage | RpcResponseMessage =>
+): value is
+  | RpcEventMessage
+  | RpcRequestMessage
+  | RpcResponseMessage
+  | RpcWatchAckMessage
+  | RpcWatchCloseMessage
+  | RpcWatchOpenMessage
+  | RpcWatchSnapshotMessage =>
   typeof value === 'object' &&
   value !== null &&
   (value as { channel?: unknown }).channel === RPC_CHANNEL;
@@ -254,13 +308,40 @@ export const createWorkspaceQueryWorkerHost = (
   let closed = false;
   let storeClosePromise: Promise<void> | null = null;
   let activeRebuildChunks: WorkspaceQueryIngestDoc[] | null = null;
+  let watchPublishDeferred = false;
+  const deferredEvents: WorkspaceQueryChangeEvent[] = [];
 
-  const closeOwnedStoreOnce = async (): Promise<void> => {
-    if (!ownsStore) return;
-    if (storeClosePromise === null) {
-      storeClosePromise = store.close();
+  interface HostWatchEntry {
+    inFlight: boolean;
+    pending: RpcWireWatchSnapshot | null;
+    seq: number;
+    unsub: () => void;
+    view: WorkspaceLiveQuery<unknown>;
+  }
+  const activeWatches = new Map<number, HostWatchEntry>();
+
+  const toWireSnapshot = (
+    snap: WorkspaceLiveQuerySnapshot<unknown>
+  ): RpcWireWatchSnapshot => {
+    if (snap.status === 'error') {
+      const { errorCode, errorMessage } = toWireError(snap.error);
+
+      return {
+        data: undefined,
+        errorCode,
+        errorMessage,
+        indexGeneration: snap.indexGeneration,
+        status: 'error',
+        totalCount: 0,
+      };
     }
-    await storeClosePromise;
+
+    return {
+      data: snap.status === 'ready' ? snap.data : undefined,
+      indexGeneration: snap.indexGeneration,
+      status: snap.status,
+      totalCount: snap.totalCount,
+    };
   };
 
   const safePost = (message: unknown): void => {
@@ -271,8 +352,93 @@ export const createWorkspaceQueryWorkerHost = (
     }
   };
 
+  const closeAllHostWatches = (): void => {
+    for (const [viewId, entry] of activeWatches) {
+      activeWatches.delete(viewId);
+      entry.unsub();
+      const { indexGeneration } = entry.view.snapshot();
+
+      entry.view.close();
+      entry.seq += 1;
+      const closedMsg: RpcWatchSnapshotMessage = {
+        channel: RPC_CHANNEL,
+        kind: 'watch-snapshot',
+        seq: entry.seq,
+        snapshot: {
+          data: undefined,
+          indexGeneration,
+          status: 'closed',
+          totalCount: 0,
+        },
+        viewId,
+      };
+
+      safePost(closedMsg);
+    }
+  };
+
+  const closeOwnedStoreOnce = async (): Promise<void> => {
+    closeAllHostWatches();
+    if (!ownsStore) return;
+    if (storeClosePromise === null) {
+      storeClosePromise = store.close();
+    }
+    await storeClosePromise;
+  };
+
+  const flushHostWatch = (viewId: number, entry: HostWatchEntry): void => {
+    if (
+      closed ||
+      watchPublishDeferred ||
+      entry.inFlight ||
+      entry.pending === null
+    ) {
+      return;
+    }
+    const snapshot = entry.pending;
+
+    entry.pending = null;
+    entry.inFlight = true;
+    entry.seq += 1;
+    const msg: RpcWatchSnapshotMessage = {
+      channel: RPC_CHANNEL,
+      kind: 'watch-snapshot',
+      seq: entry.seq,
+      snapshot,
+      viewId,
+    };
+
+    safePost(msg);
+  };
+
+  const releaseDeferredPublishes = (): void => {
+    if (!watchPublishDeferred) return;
+    watchPublishDeferred = false;
+    for (const [viewId, entry] of activeWatches) {
+      flushHostWatch(viewId, entry);
+    }
+    if (deferredEvents.length > 0 && !closed) {
+      const pendingEvents = deferredEvents.splice(0);
+
+      for (const event of pendingEvents) {
+        const msg: RpcEventMessage = {
+          channel: RPC_CHANNEL,
+          event,
+          kind: 'event',
+        };
+
+        safePost(msg);
+      }
+    }
+  };
+
   const stopStoreSub = store.subscribe((event) => {
     if (closed) return;
+    if (watchPublishDeferred) {
+      deferredEvents.push(event);
+
+      return;
+    }
     const msg: RpcEventMessage = {
       channel: RPC_CHANNEL,
       event,
@@ -290,7 +456,85 @@ export const createWorkspaceQueryWorkerHost = (
     if (closed) return;
     const msg = event.data;
 
-    if (!isRpcMessage(msg) || msg.kind !== 'request') return;
+    if (!isRpcMessage(msg)) return;
+
+    if (msg.kind === 'watch-open') {
+      const existing = activeWatches.get(msg.viewId);
+
+      if (existing !== undefined) {
+        activeWatches.delete(msg.viewId);
+        existing.unsub();
+        existing.view.close();
+      }
+      try {
+        const view = store.watch(msg.spec);
+        const entry: HostWatchEntry = {
+          inFlight: false,
+          pending: null,
+          seq: 0,
+          unsub: () => {},
+          view,
+        };
+
+        activeWatches.set(msg.viewId, entry);
+        entry.unsub = view.subscribe(() => {
+          if (closed || !activeWatches.has(msg.viewId)) return;
+          entry.pending = toWireSnapshot(view.snapshot());
+          flushHostWatch(msg.viewId, entry);
+        });
+        const initialSnap = view.snapshot();
+
+        if (initialSnap.status !== 'loading') {
+          entry.pending = toWireSnapshot(initialSnap);
+          flushHostWatch(msg.viewId, entry);
+        }
+      } catch (error) {
+        const { errorCode, errorMessage } = toWireError(error);
+        const errMsg: RpcWatchSnapshotMessage = {
+          channel: RPC_CHANNEL,
+          kind: 'watch-snapshot',
+          seq: 1,
+          snapshot: {
+            data: undefined,
+            errorCode,
+            errorMessage,
+            indexGeneration: 0,
+            status: 'error',
+            totalCount: 0,
+          },
+          viewId: msg.viewId,
+        };
+
+        safePost(errMsg);
+      }
+
+      return;
+    }
+
+    if (msg.kind === 'watch-close') {
+      const entry = activeWatches.get(msg.viewId);
+
+      if (entry !== undefined) {
+        activeWatches.delete(msg.viewId);
+        entry.unsub();
+        entry.view.close();
+      }
+
+      return;
+    }
+
+    if (msg.kind === 'watch-ack') {
+      const entry = activeWatches.get(msg.viewId);
+
+      if (entry !== undefined && msg.seq >= entry.seq) {
+        entry.inFlight = false;
+        flushHostWatch(msg.viewId, entry);
+      }
+
+      return;
+    }
+
+    if (msg.kind !== 'request') return;
 
     const replyOk = (result: unknown) => {
       if (closed) return;
@@ -325,6 +569,9 @@ export const createWorkspaceQueryWorkerHost = (
         case 'queryDocs': {
           return store.queryDocs(msg.payload as DocQuerySpec | undefined);
         }
+        case 'queryHierarchy': {
+          return store.queryHierarchy(msg.payload as DocHierarchySpec);
+        }
         case 'searchDocs': {
           return store.searchDocs(msg.payload as DocSearchSpec);
         }
@@ -352,6 +599,12 @@ export const createWorkspaceQueryWorkerHost = (
         }
         case 'rebuild-begin': {
           activeRebuildChunks = [];
+          const opts = msg.payload as
+            | Readonly<{ deferWatchPublish?: boolean }>
+            | undefined;
+
+          watchPublishDeferred = opts?.deferWatchPublish === true;
+          deferredEvents.length = 0;
 
           return null;
         }
@@ -364,12 +617,15 @@ export const createWorkspaceQueryWorkerHost = (
           }
           const docs = msg.payload as readonly WorkspaceQueryIngestDoc[];
 
-          activeRebuildChunks.push(...docs);
+          for (const doc of docs) {
+            activeRebuildChunks.push(doc);
+          }
 
           return null;
         }
         case 'rebuild-abort': {
           activeRebuildChunks = null;
+          releaseDeferredPublishes();
 
           return null;
         }
@@ -383,14 +639,30 @@ export const createWorkspaceQueryWorkerHost = (
           const docs = activeRebuildChunks;
 
           activeRebuildChunks = null;
-          await store.rebuild(docs);
+          try {
+            await store.rebuild(docs);
+          } catch (error) {
+            releaseDeferredPublishes();
+            throw error;
+          }
+
+          return null;
+        }
+        case 'rebuild-finalize': {
+          releaseDeferredPublishes();
+
+          return null;
+        }
+        case 'close': {
+          await closeOwnedStoreOnce();
 
           return null;
         }
         default: {
-          await closeOwnedStoreOnce();
-
-          return null;
+          throw new WorkspaceQueryError(
+            'worker-error',
+            `Unknown Worker RPC method "${String(msg.method)}".`
+          );
         }
       }
     };
@@ -458,6 +730,7 @@ export const createWorkspaceQueryWorkerClient = (
   let closePromise: Promise<void> | null = null;
   let fatalPortError: WorkspaceQueryError | null = null;
   let nextReqId = 0;
+  let nextViewId = 0;
 
   type PendingRequest = {
     reject: (error: Error) => void;
@@ -466,6 +739,78 @@ export const createWorkspaceQueryWorkerClient = (
   };
   const pending = new Map<number, PendingRequest>();
   const listeners = new Set<(event: WorkspaceQueryChangeEvent) => void>();
+
+  interface ClientWatchWaiter {
+    reject: (error: Error) => void;
+    resolve: (snapshot: WorkspaceLiveQuerySnapshot<unknown>) => void;
+  }
+  interface ClientWatchEntry {
+    canonicalKey: string;
+    closed: boolean;
+    deferredWireSnapshot?: RpcWireWatchSnapshot;
+    handleCount: number;
+    lastSeq: number;
+    listeners: Set<() => void>;
+    openedOnHost: boolean;
+    readyWaiters: Set<ClientWatchWaiter>;
+    snapshot: WorkspaceLiveQuerySnapshot<unknown>;
+    spec: LiveQuerySpec;
+    viewId: number;
+  }
+  const watchesById = new Map<number, ClientWatchEntry>();
+  const watchesByKey = new Map<string, ClientWatchEntry>();
+  let clientDeferWatchSnapshots = false;
+
+  const notifyClientWatch = (entry: ClientWatchEntry): void => {
+    for (const listener of [...entry.listeners]) {
+      try {
+        listener();
+      } catch {
+        // Isolate subscriber errors.
+      }
+    }
+  };
+
+  const settleClientWatchWaiters = (
+    entry: ClientWatchEntry,
+    mode: 'reject' | 'resolve',
+    value: unknown
+  ): void => {
+    if (entry.readyWaiters.size === 0) return;
+    const waiters = [...entry.readyWaiters];
+
+    entry.readyWaiters.clear();
+    for (const waiter of waiters) {
+      if (mode === 'resolve') {
+        waiter.resolve(value as WorkspaceLiveQuerySnapshot<unknown>);
+      } else {
+        waiter.reject(
+          value instanceof Error ? value : new Error(String(value))
+        );
+      }
+    }
+  };
+
+  const failAllClientWatches = (
+    status: 'closed' | 'error',
+    error: WorkspaceQueryError
+  ): void => {
+    for (const entry of [...watchesById.values()]) {
+      entry.closed = true;
+      watchesById.delete(entry.viewId);
+      watchesByKey.delete(entry.canonicalKey);
+      entry.snapshot = Object.freeze({
+        data: undefined,
+        error: status === 'error' ? error : null,
+        indexGeneration: entry.snapshot.indexGeneration,
+        status,
+        totalCount: 0,
+      });
+      settleClientWatchWaiters(entry, 'reject', error);
+      notifyClientWatch(entry);
+      entry.listeners.clear();
+    }
+  };
 
   // Main-thread serialized posting queue so `flush()` and reads wait for local `attach()` extractions.
   let localPostTail: Promise<void> = Promise.resolve();
@@ -513,11 +858,100 @@ export const createWorkspaceQueryWorkerClient = (
     }
   };
 
+  const applyWireWatchSnapshot = (
+    entry: ClientWatchEntry,
+    wire: RpcWireWatchSnapshot
+  ): void => {
+    if (entry.closed) return;
+    const err =
+      wire.status === 'error'
+        ? new WorkspaceQueryError(
+            wire.errorCode ?? 'worker-error',
+            wire.errorMessage ?? 'Worker live query failed.'
+          )
+        : null;
+    const nextSnap: WorkspaceLiveQuerySnapshot<unknown> = Object.freeze({
+      data: wire.status === 'ready' ? wire.data : undefined,
+      error: err,
+      indexGeneration: wire.indexGeneration,
+      status: wire.status,
+      totalCount: wire.totalCount,
+    });
+
+    entry.snapshot = nextSnap;
+    if (wire.status === 'ready') {
+      settleClientWatchWaiters(entry, 'resolve', nextSnap);
+    } else if (wire.status === 'error') {
+      settleClientWatchWaiters(entry, 'reject', err);
+    } else if (wire.status === 'closed') {
+      entry.closed = true;
+      watchesById.delete(entry.viewId);
+      watchesByKey.delete(entry.canonicalKey);
+      settleClientWatchWaiters(
+        entry,
+        'reject',
+        new WorkspaceQueryError('closed', 'Worker live query closed.')
+      );
+      notifyClientWatch(entry);
+      entry.listeners.clear();
+
+      return;
+    }
+    notifyClientWatch(entry);
+  };
+
+  const flushDeferredClientWatchSnapshots = (): void => {
+    for (const entry of [...watchesById.values()]) {
+      const deferred = entry.deferredWireSnapshot;
+
+      if (deferred === undefined) continue;
+      entry.deferredWireSnapshot = undefined;
+      if (!clientNeedsRebuild || deferred.status === 'closed') {
+        applyWireWatchSnapshot(entry, deferred);
+      }
+    }
+  };
+
   const handleMessage = (event: Readonly<{ data?: unknown }>): void => {
     if (closed) return;
     const msg = event.data;
 
     if (!isRpcMessage(msg)) return;
+    if (msg.kind === 'watch-snapshot') {
+      const entry = watchesById.get(msg.viewId);
+
+      if (entry === undefined || entry.closed) return;
+      if (msg.seq <= entry.lastSeq) return;
+      entry.lastSeq = msg.seq;
+
+      try {
+        const ack: RpcWatchAckMessage = {
+          channel: RPC_CHANNEL,
+          kind: 'watch-ack',
+          seq: msg.seq,
+          viewId: msg.viewId,
+        };
+
+        port.postMessage(ack);
+      } catch {
+        // Ignore post errors if port closed.
+      }
+
+      const wire = msg.snapshot;
+
+      // Hold the client rebuild fence: ack for host flow control, but drop non-closed snapshots.
+      if (clientNeedsRebuild && wire.status !== 'closed') {
+        return;
+      }
+      if (clientDeferWatchSnapshots && wire.status !== 'closed') {
+        entry.deferredWireSnapshot = wire;
+
+        return;
+      }
+      applyWireWatchSnapshot(entry, wire);
+
+      return;
+    }
     if (msg.kind === 'event') {
       for (const listener of [...listeners]) {
         try {
@@ -554,18 +988,35 @@ export const createWorkspaceQueryWorkerClient = (
 
     fatalPortError = err;
     rejectAllPending(err);
+    failAllClientWatches('error', err);
   };
 
   const handleMessageError = (
     event: Readonly<{ error?: unknown; message?: string }>
   ): void => {
-    rejectAllPending(
-      new WorkspaceQueryError(
-        'worker-error',
-        event.message ?? 'Worker query port failed to deserialize message.',
-        { cause: event.error }
-      )
+    const err = new WorkspaceQueryError(
+      'worker-error',
+      event.message ?? 'Worker query port failed to deserialize message.',
+      { cause: event.error }
     );
+
+    rejectAllPending(err);
+    for (const entry of [...watchesById.values()]) {
+      if (entry.openedOnHost && !closed) {
+        try {
+          const closeMsg: RpcWatchCloseMessage = {
+            channel: RPC_CHANNEL,
+            kind: 'watch-close',
+            viewId: entry.viewId,
+          };
+
+          port.postMessage(closeMsg);
+        } catch {
+          // Ignore post failure on closed port.
+        }
+      }
+    }
+    failAllClientWatches('error', err);
   };
 
   port.addEventListener('message', handleMessage);
@@ -816,6 +1267,104 @@ export const createWorkspaceQueryWorkerClient = (
   let lastRebuiltDeltaSeq = -1;
   let clientNeedsRebuild = false;
 
+  const markClientNeedsRebuild = (error?: unknown): void => {
+    clientNeedsRebuild = true;
+    const err =
+      error instanceof WorkspaceQueryError
+        ? error
+        : new WorkspaceQueryError(
+            'rebuilding',
+            'WorkspaceQueryStore worker client requires rebuild() after an ingestion or reconciliation error.',
+            error !== undefined ? { cause: error } : undefined
+          );
+
+    for (const entry of watchesById.values()) {
+      if (entry.closed) continue;
+      entry.deferredWireSnapshot = undefined;
+      entry.snapshot = Object.freeze({
+        data: undefined,
+        error: err,
+        indexGeneration: entry.snapshot.indexGeneration,
+        status: 'error',
+        totalCount: 0,
+      });
+      settleClientWatchWaiters(entry, 'reject', err);
+      notifyClientWatch(entry);
+    }
+  };
+
+  const reopenFencedClientWatches = (): void => {
+    if (closed || closing || fatalPortError !== null) return;
+    for (const entry of [...watchesById.values()]) {
+      if (entry.closed) continue;
+      if (entry.snapshot.status !== 'error') continue;
+
+      const prevViewId = entry.viewId;
+
+      if (entry.openedOnHost) {
+        try {
+          const closeMsg: RpcWatchCloseMessage = {
+            channel: RPC_CHANNEL,
+            kind: 'watch-close',
+            viewId: prevViewId,
+          };
+
+          port.postMessage(closeMsg);
+        } catch {
+          // Ignore close failure on dead port.
+        }
+      }
+
+      watchesById.delete(prevViewId);
+      nextViewId += 1;
+      const newViewId = nextViewId;
+
+      entry.viewId = newViewId;
+      entry.openedOnHost = true;
+      entry.lastSeq = 0;
+      entry.deferredWireSnapshot = undefined;
+      watchesById.set(newViewId, entry);
+
+      entry.snapshot = Object.freeze({
+        data: undefined,
+        error: null,
+        indexGeneration: entry.snapshot.indexGeneration,
+        status: 'loading',
+        totalCount: 0,
+      });
+      notifyClientWatch(entry);
+
+      const openMsg: RpcWatchOpenMessage = {
+        channel: RPC_CHANNEL,
+        kind: 'watch-open',
+        spec: entry.spec,
+        viewId: newViewId,
+      };
+
+      try {
+        port.postMessage(openMsg);
+      } catch (error) {
+        const err = new WorkspaceQueryError(
+          'worker-error',
+          error instanceof Error
+            ? error.message
+            : 'Failed to reopen Worker live query after rebuild.',
+          { cause: error }
+        );
+
+        entry.snapshot = Object.freeze({
+          data: undefined,
+          error: err,
+          indexGeneration: entry.snapshot.indexGeneration,
+          status: 'error',
+          totalCount: 0,
+        });
+        settleClientWatchWaiters(entry, 'reject', err);
+        notifyClientWatch(entry);
+      }
+    }
+  };
+
   const assertClientReadyForQuery = (): void => {
     if (clientNeedsRebuild) {
       throw new WorkspaceQueryError(
@@ -840,7 +1389,7 @@ export const createWorkspaceQueryWorkerClient = (
       if (packet.deltaSeq <= lastRebuiltDeltaSeq) return;
       await sendStagedPacket(workspace, packet);
     }).catch((error: unknown) => {
-      clientNeedsRebuild = true;
+      markClientNeedsRebuild(error);
       onError?.(error);
     });
   };
@@ -1021,7 +1570,7 @@ export const createWorkspaceQueryWorkerClient = (
             await callRpc('ingest', { invalidateContent, removes, upserts });
           }
         }).catch((error: unknown) => {
-          clientNeedsRebuild = true;
+          markClientNeedsRebuild(error);
           onError?.(error);
         });
       }
@@ -1047,12 +1596,13 @@ export const createWorkspaceQueryWorkerClient = (
           }
         }
         closed = true;
-        rejectAllPending(
-          new WorkspaceQueryError(
-            'closed',
-            'WorkspaceQueryStore worker client closed.'
-          )
+        const closeErr = new WorkspaceQueryError(
+          'closed',
+          'WorkspaceQueryStore worker client closed.'
         );
+
+        rejectAllPending(closeErr);
+        failAllClientWatches('closed', closeErr);
         listeners.clear();
         port.removeEventListener('message', handleMessage);
         port.removeEventListener('error', handlePortError);
@@ -1089,6 +1639,19 @@ export const createWorkspaceQueryWorkerClient = (
       assertClientReadyForQuery();
 
       return callRpc<DocQueryPage>('queryDocs', stripSignal(spec), spec.signal);
+    },
+
+    queryHierarchy: async (spec: DocHierarchySpec) => {
+      assertOpen();
+      await awaitLocalPostBarrier(spec.signal);
+      assertOpen();
+      assertClientReadyForQuery();
+
+      return callRpc<DocHierarchyResult>(
+        'queryHierarchy',
+        stripSignal(spec),
+        spec.signal
+      );
     },
 
     queryRecords: async (spec: RecordQuerySpec = {}) => {
@@ -1132,7 +1695,9 @@ export const createWorkspaceQueryWorkerClient = (
 
         try {
           try {
-            await callRpc('rebuild-begin');
+            await callRpc('rebuild-begin', {
+              deferWatchPublish: untypedWs !== null,
+            });
             beginSent = true;
             if (untypedWs === null) {
               const docs = source as readonly WorkspaceQueryIngestDoc[];
@@ -1232,7 +1797,7 @@ export const createWorkspaceQueryWorkerClient = (
                 // Ignore abort failure if port died.
               }
             }
-            clientNeedsRebuild = true;
+            markClientNeedsRebuild(error);
             throw error;
           }
 
@@ -1240,20 +1805,53 @@ export const createWorkspaceQueryWorkerClient = (
             let maxSeq = rebuildSnapshotSeq;
 
             try {
-              for (const packet of bufferedPackets) {
-                if (packet.deltaSeq > maxSeq) maxSeq = packet.deltaSeq;
-                await sendStagedPacket(untypedWs, packet);
+              while (bufferedPackets.length > 0) {
+                const batch = bufferedPackets.splice(0);
+
+                for (const packet of batch) {
+                  if (packet.deltaSeq > maxSeq) maxSeq = packet.deltaSeq;
+                  await sendStagedPacket(untypedWs, packet);
+                }
+              }
+              if (maxSeq > lastRebuiltDeltaSeq) {
+                lastRebuiltDeltaSeq = maxSeq;
+              }
+              clientDeferWatchSnapshots = true;
+              await callRpc('rebuild-finalize');
+
+              // Drain any deltas that arrived while rebuild-finalize was in flight,
+              // keeping client snapshots deferred so pre-replay rows never flash.
+              while (bufferedPackets.length > 0) {
+                const lateBatch = bufferedPackets.splice(0);
+
+                for (const packet of lateBatch) {
+                  if (packet.deltaSeq > maxSeq) maxSeq = packet.deltaSeq;
+                  await sendStagedPacket(untypedWs, packet);
+                }
+                if (maxSeq > lastRebuiltDeltaSeq) {
+                  lastRebuiltDeltaSeq = maxSeq;
+                }
+                await callRpc('flush');
               }
             } catch (error) {
-              clientNeedsRebuild = true;
+              clientDeferWatchSnapshots = false;
+              markClientNeedsRebuild(error);
+              try {
+                await callRpc('rebuild-finalize');
+              } catch {
+                // Ignore finalize failure if port died.
+              }
               throw error;
             }
-            if (maxSeq > lastRebuiltDeltaSeq) {
-              lastRebuiltDeltaSeq = maxSeq;
-            }
           }
+          stopRebuildDelta?.();
+          activeRebuildWorkspace = null;
           clientNeedsRebuild = false;
+          clientDeferWatchSnapshots = false;
+          flushDeferredClientWatchSnapshots();
+          reopenFencedClientWatches();
         } finally {
+          clientDeferWatchSnapshots = false;
           stopRebuildDelta?.();
           activeRebuildWorkspace = null;
         }
@@ -1309,6 +1907,220 @@ export const createWorkspaceQueryWorkerClient = (
       return callRpc<Readonly<{ ok: boolean; reason?: string }>>(
         'verifyIntegrity'
       );
+    },
+
+    watch: <const TSpec extends LiveQuerySpec>(
+      spec: TSpec
+    ): WorkspaceLiveQuery<InferLiveQueryData<TSpec>> => {
+      assertOpen();
+      const plan = normalizeLiveQuerySpec(spec);
+
+      let entry = watchesByKey.get(plan.canonicalKey);
+
+      if (entry !== undefined) {
+        entry.handleCount += 1;
+      } else {
+        nextViewId += 1;
+        const viewId = nextViewId;
+
+        entry = {
+          canonicalKey: plan.canonicalKey,
+          closed: false,
+          handleCount: 1,
+          lastSeq: 0,
+          listeners: new Set(),
+          openedOnHost: false,
+          readyWaiters: new Set(),
+          snapshot: Object.freeze({
+            data: undefined,
+            error: null,
+            indexGeneration: 0,
+            status: 'loading',
+            totalCount: 0,
+          }),
+          spec,
+          viewId,
+        };
+        watchesById.set(viewId, entry);
+        watchesByKey.set(plan.canonicalKey, entry);
+
+        const targetEntry = entry;
+
+        void awaitLocalPostBarrier()
+          .then(() => {
+            if (closed || closing || targetEntry.closed) return;
+            if (fatalPortError !== null) {
+              throw fatalPortError;
+            }
+            if (clientNeedsRebuild) {
+              throw new WorkspaceQueryError(
+                'rebuilding',
+                'WorkspaceQueryStore worker client requires rebuild() before watching.'
+              );
+            }
+            targetEntry.openedOnHost = true;
+            const openMsg: RpcWatchOpenMessage = {
+              channel: RPC_CHANNEL,
+              kind: 'watch-open',
+              spec,
+              viewId,
+            };
+
+            port.postMessage(openMsg);
+          })
+          .catch((error: unknown) => {
+            if (closed || targetEntry.closed) return;
+            const err =
+              error instanceof WorkspaceQueryError
+                ? error
+                : new WorkspaceQueryError(
+                    'worker-error',
+                    error instanceof Error
+                      ? error.message
+                      : 'Failed to open Worker live query.',
+                    { cause: error }
+                  );
+
+            targetEntry.snapshot = Object.freeze({
+              data: undefined,
+              error: err,
+              indexGeneration: 0,
+              status: 'error',
+              totalCount: 0,
+            });
+            settleClientWatchWaiters(targetEntry, 'reject', err);
+            notifyClientWatch(targetEntry);
+          });
+      }
+
+      const shared = entry;
+      let handleClosed = false;
+      let closedSnapshot: WorkspaceLiveQuerySnapshot<
+        InferLiveQueryData<TSpec>
+      > | null = null;
+      const handleListeners = new Set<() => void>();
+      const handleWaiters = new Set<ClientWatchWaiter>();
+
+      return Object.freeze({
+        close: () => {
+          if (handleClosed) return;
+          handleClosed = true;
+          closedSnapshot = Object.freeze({
+            data: undefined,
+            error: null,
+            indexGeneration: shared.snapshot.indexGeneration,
+            status: 'closed',
+            totalCount: 0,
+          });
+          for (const wrapped of handleListeners) {
+            shared.listeners.delete(wrapped);
+          }
+          handleListeners.clear();
+          const closeErr = new WorkspaceQueryError(
+            'closed',
+            'WorkspaceLiveQuery closed before becoming ready.'
+          );
+
+          for (const waiter of handleWaiters) {
+            shared.readyWaiters.delete(waiter);
+            waiter.reject(closeErr);
+          }
+          handleWaiters.clear();
+          shared.handleCount -= 1;
+          if (shared.handleCount <= 0 && !shared.closed) {
+            shared.closed = true;
+            watchesById.delete(shared.viewId);
+            watchesByKey.delete(shared.canonicalKey);
+            settleClientWatchWaiters(shared, 'reject', closeErr);
+            shared.listeners.clear();
+            if (shared.openedOnHost && !closed) {
+              try {
+                const closeMsg: RpcWatchCloseMessage = {
+                  channel: RPC_CHANNEL,
+                  kind: 'watch-close',
+                  viewId: shared.viewId,
+                };
+
+                port.postMessage(closeMsg);
+              } catch {
+                // Ignore post failure on closed port.
+              }
+            }
+          }
+        },
+
+        ready: () => {
+          if (handleClosed) {
+            return Promise.reject(
+              new WorkspaceQueryError('closed', 'WorkspaceLiveQuery is closed.')
+            );
+          }
+          if (shared.snapshot.status === 'error') {
+            return Promise.reject(
+              shared.snapshot.error instanceof Error
+                ? shared.snapshot.error
+                : new Error(String(shared.snapshot.error))
+            );
+          }
+          if (shared.closed) {
+            return Promise.reject(
+              new WorkspaceQueryError('closed', 'WorkspaceLiveQuery is closed.')
+            );
+          }
+          if (shared.snapshot.status === 'ready') {
+            return Promise.resolve(
+              shared.snapshot as WorkspaceLiveQuerySnapshot<
+                InferLiveQueryData<TSpec>
+              >
+            );
+          }
+
+          return new Promise<
+            WorkspaceLiveQuerySnapshot<InferLiveQueryData<TSpec>>
+          >((resolve, reject) => {
+            const waiter: ClientWatchWaiter = {
+              reject: (err) => {
+                handleWaiters.delete(waiter);
+                reject(err);
+              },
+              resolve: (snap) => {
+                handleWaiters.delete(waiter);
+                resolve(
+                  snap as WorkspaceLiveQuerySnapshot<InferLiveQueryData<TSpec>>
+                );
+              },
+            };
+
+            handleWaiters.add(waiter);
+            shared.readyWaiters.add(waiter);
+          });
+        },
+
+        snapshot: () => {
+          if (handleClosed && closedSnapshot !== null) {
+            return closedSnapshot;
+          }
+
+          return shared.snapshot as WorkspaceLiveQuerySnapshot<
+            InferLiveQueryData<TSpec>
+          >;
+        },
+
+        subscribe: (listener) => {
+          if (handleClosed || shared.closed) return () => {};
+          const wrapped = () => {
+            listener();
+          };
+
+          handleListeners.add(wrapped);
+          shared.listeners.add(wrapped);
+
+          return () => {
+            handleListeners.delete(wrapped);
+            shared.listeners.delete(wrapped);
+          };
+        },
+      });
     },
   });
 };

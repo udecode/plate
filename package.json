@@ -78,6 +78,7 @@
     "check:workspace-transclusion-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/workspace-transclusion-invariants.ts",
     "check:blob-store-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/blob-store-invariants.ts",
     "check:workspace-query-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/workspace-query-invariants.ts",
+    "check:workspace-ivm-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/workspace-ivm-invariants.ts",
     "check:markdown-bridge-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/markdown-bridge-invariants.ts",
     "check:sync-simulation": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/sync-simulation.ts",
     "check:core": "node tooling/scripts/check-core.mjs",

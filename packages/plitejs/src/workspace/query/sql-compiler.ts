@@ -15,6 +15,7 @@ import {
   validateTablePrefix,
 } from './schema';
 import type {
+  DocSearchField,
   DocSearchSnippetSegment,
   FtsTokenizerSpec,
   GeneratedColumnSpec,
@@ -952,15 +953,64 @@ export const compileRecordFilterToSql = (
   });
 };
 
+const FTS_FIELD_TO_COLUMN: Readonly<Record<DocSearchField, string>> = {
+  aliases: 'aliases_text',
+  body: 'body_text',
+  tags: 'tags_text',
+  title: 'title',
+};
+const CANONICAL_FTS_FIELDS: readonly DocSearchField[] = [
+  'title',
+  'body',
+  'tags',
+  'aliases',
+];
+
+/** Validates and canonicalizes `DocSearchSpec.fields` (returns `null` when all four columns are searched). */
+export const normalizeFtsSearchFields = (
+  fields: readonly DocSearchField[] | undefined
+): readonly DocSearchField[] | null => {
+  if (fields === undefined) return null;
+  if (!Array.isArray(fields) || fields.length === 0) {
+    throw new WorkspaceQueryError(
+      'invalid-query',
+      'searchDocs fields must be a non-empty array of "title", "body", "tags", or "aliases".'
+    );
+  }
+
+  const seen = new Set<DocSearchField>();
+
+  for (const field of fields) {
+    if (!Object.hasOwn(FTS_FIELD_TO_COLUMN, field)) {
+      throw new WorkspaceQueryError(
+        'invalid-query',
+        `Unknown FTS5 search field "${String(field)}".`
+      );
+    }
+    seen.add(field);
+  }
+
+  if (seen.size === CANONICAL_FTS_FIELDS.length) return null;
+
+  return Object.freeze(CANONICAL_FTS_FIELDS.filter((f) => seen.has(f)));
+};
+
 /**
  * Safely compiles arbitrary user search input into an FTS5 `MATCH` expression that
  * never throws SQLite FTS5 syntax errors (even on quotes, operators, punctuation, or NUL bytes).
+ * Supports optional column scoping via `fields` (e.g. `['title']` -> `{title} : ("tok"*)`).
  * Returns `null` when no searchable tokens remain (or for `< 3`-codepoint trigram queries).
  */
 export const compileFts5Query = (
   rawQuery: string,
-  options: Readonly<{ prefix?: boolean; tokenizer?: FtsTokenizerSpec }> = {}
+  options: Readonly<{
+    fields?: readonly DocSearchField[];
+    prefix?: boolean;
+    tokenizer?: FtsTokenizerSpec;
+  }> = {}
 ): string | null => {
+  const normalizedFields = normalizeFtsSearchFields(options.fields);
+
   if (typeof rawQuery !== 'string') return null;
   const tokenizer = options.tokenizer ?? 'unicode61';
   const stripped = rawQuery.replaceAll('\0', ' ');
@@ -975,21 +1025,29 @@ export const compileFts5Query = (
 
   if (!rawTokens || rawTokens.length === 0) return null;
 
+  let baseExpr: string;
+
   if (tokenizer === 'trigram') {
     const valid = rawTokens.filter((tok) => Array.from(tok).length >= 3);
 
     if (valid.length === 0) return null;
 
-    return valid.map((tok) => `"${tok.replaceAll('"', '""')}"`).join(' ');
+    baseExpr = valid.map((tok) => `"${tok.replaceAll('"', '""')}"`).join(' ');
+  } else {
+    baseExpr = rawTokens
+      .map((tok) => {
+        const escaped = tok.replaceAll('"', '""');
+
+        return prefix ? `"${escaped}"*` : `"${escaped}"`;
+      })
+      .join(' ');
   }
 
-  return rawTokens
-    .map((tok) => {
-      const escaped = tok.replaceAll('"', '""');
+  if (normalizedFields === null) return baseExpr;
 
-      return prefix ? `"${escaped}"*` : `"${escaped}"`;
-    })
-    .join(' ');
+  const cols = normalizedFields.map((f) => FTS_FIELD_TO_COLUMN[f]).join(' ');
+
+  return `{${cols}} : (${baseExpr})`;
 };
 
 let sentinelCounter = 0;
@@ -1372,6 +1430,199 @@ export const buildSortTerms = (
   return Object.freeze(terms);
 };
 
+const MAX_SEARCH_ORDER_BY_TERMS = 4;
+
+export type SearchSortPlan = Readonly<{
+  cteSelectCols: readonly string[];
+  normalizedOrderBy: ReadonlyArray<Required<QuerySortSpec>>;
+  outerTerms: readonly SortKeyTerm[];
+}>;
+
+/**
+ * Builds projected CTE sort columns and outer `SortKeyTerm[]` for `searchDocs`.
+ * Supports `'score'` (BM25 rank, `asc` = best relevance) plus all doc sort fields,
+ * capping at 4 user sort clauses to stay well within Cloudflare D1 parameter limits.
+ */
+export const buildSearchSortPlan = (
+  args: Readonly<{
+    alias: string;
+    generatedColumns: readonly NormalizedGeneratedColumn[];
+    orderBy?: readonly QuerySortSpec[];
+    where?: ShapeFilter;
+  }>
+): SearchSortPlan => {
+  const rawOrderBy =
+    args.orderBy !== undefined && args.orderBy.length > 0
+      ? args.orderBy
+      : [{ direction: 'asc' as const, field: 'score', nulls: 'last' as const }];
+
+  if (rawOrderBy.length > MAX_SEARCH_ORDER_BY_TERMS) {
+    throw new WorkspaceQueryError(
+      'invalid-query',
+      `searchDocs supports at most ${MAX_SEARCH_ORDER_BY_TERMS} orderBy terms.`
+    );
+  }
+
+  const normalizedOrderBy: Array<Required<QuerySortSpec>> = [];
+  const cteSelectCols: string[] = [];
+  const outerTerms: SortKeyTerm[] = [];
+  let termIdx = 0;
+
+  const pushProjectedTerm = (
+    cteExpr: string,
+    meta: Omit<SortKeyTerm, 'alias' | 'exprSql' | 'params'>
+  ) => {
+    const colAlias = `__sk${termIdx}`;
+
+    termIdx += 1;
+    cteSelectCols.push(`${cteExpr} AS "${colAlias}"`);
+    outerTerms.push(
+      Object.freeze({
+        ...meta,
+        alias: colAlias,
+        exprSql: `"${colAlias}"`,
+        params: [],
+      })
+    );
+  };
+
+  for (const item of rawOrderBy) {
+    const direction = item.direction ?? 'asc';
+    const nulls = item.nulls ?? 'last';
+
+    if (direction !== 'asc' && direction !== 'desc') {
+      throw new WorkspaceQueryError(
+        'invalid-query',
+        `Invalid orderBy direction "${String(direction)}".`
+      );
+    }
+    if (nulls !== 'first' && nulls !== 'last') {
+      throw new WorkspaceQueryError(
+        'invalid-query',
+        `Invalid orderBy nulls "${String(nulls)}".`
+      );
+    }
+
+    normalizedOrderBy.push({ direction, field: item.field, nulls });
+
+    if (item.field === 'score') {
+      outerTerms.push(
+        Object.freeze({
+          alias: 'score',
+          collation: 'NONE',
+          direction,
+          exprSql: 'score',
+          nullable: false,
+          nulls,
+          params: [],
+        })
+      );
+      continue;
+    }
+
+    if (item.field === 'id') {
+      outerTerms.push(
+        Object.freeze({
+          alias: 'doc_id',
+          collation: 'BINARY',
+          direction,
+          exprSql: 'doc_id',
+          nullable: false,
+          nulls,
+          params: [],
+        })
+      );
+      continue;
+    }
+
+    if (item.field === 'title') {
+      pushProjectedTerm(`${args.alias}.title`, {
+        collation: 'BINARY',
+        direction,
+        nullable: false,
+        nulls,
+      });
+      continue;
+    }
+
+    if (item.field === 'summaryRevision') {
+      pushProjectedTerm(`${args.alias}.summary_revision`, {
+        collation: 'NONE',
+        direction,
+        nullable: false,
+        nulls,
+      });
+      continue;
+    }
+
+    if (item.field === 'collection') {
+      pushProjectedTerm(`${args.alias}.collection`, {
+        collation: 'BINARY',
+        direction,
+        nullable: true,
+        nulls,
+      });
+      continue;
+    }
+
+    const segments = parseJsonFieldPath(item.field, 'properties.');
+    const matchingGcs = args.generatedColumns.filter(
+      (col) => col.table === 'docs' && col.path === item.field
+    );
+    const [gc] = matchingGcs;
+
+    if (
+      matchingGcs.length === 1 &&
+      gc !== undefined &&
+      filterGuaranteesFieldType(args.where, item.field, gc.type)
+    ) {
+      pushProjectedTerm(`${args.alias}."${gc.columnName}"`, {
+        collation: gc.type === 'text' ? 'BINARY' : 'NONE',
+        direction,
+        nullable: false,
+        nulls,
+      });
+      continue;
+    }
+
+    const pathLit = quoteSqlStringLiteral(encodeJson1Path(segments));
+    const jsonCol = `${args.alias}.properties_json`;
+
+    pushProjectedTerm(
+      `CASE json_type(${jsonCol}, ${pathLit}) WHEN 'false' THEN 1 WHEN 'true' THEN 2 WHEN 'integer' THEN 3 WHEN 'real' THEN 3 WHEN 'text' THEN 4 WHEN 'array' THEN 5 WHEN 'object' THEN 6 ELSE NULL END`,
+      { collation: 'NONE', direction, nullable: true, nulls }
+    );
+    pushProjectedTerm(
+      `CASE WHEN json_type(${jsonCol}, ${pathLit}) IN ('integer', 'real') THEN CAST(json_extract(${jsonCol}, ${pathLit}) AS REAL) ELSE NULL END`,
+      { collation: 'NONE', direction, nullable: true, nulls }
+    );
+    pushProjectedTerm(
+      `CASE WHEN json_type(${jsonCol}, ${pathLit}) IN ('text', 'array', 'object') THEN json_extract(${jsonCol}, ${pathLit}) ELSE NULL END`,
+      { collation: 'BINARY', direction, nullable: true, nulls }
+    );
+  }
+
+  const tieDir: 'asc' | 'desc' = normalizedOrderBy[0]?.direction ?? 'asc';
+
+  outerTerms.push(
+    Object.freeze({
+      alias: 'doc_id',
+      collation: 'BINARY',
+      direction: tieDir,
+      exprSql: 'doc_id',
+      nullable: false,
+      nulls: 'last',
+      params: [],
+    })
+  );
+
+  return Object.freeze({
+    cteSelectCols: Object.freeze(cteSelectCols),
+    normalizedOrderBy: Object.freeze(normalizedOrderBy),
+    outerTerms: Object.freeze(outerTerms),
+  });
+};
+
 export const buildOrderBySql = (
   terms: readonly SortKeyTerm[],
   params: SqliteValue[]
@@ -1610,6 +1861,7 @@ export const validateAggregateSpec = (spec: RecordAggregateSpec): void => {
 
     if (
       metric.fn !== 'count' &&
+      metric.fn !== 'countDistinct' &&
       metric.fn !== 'sum' &&
       metric.fn !== 'avg' &&
       metric.fn !== 'min' &&

@@ -10943,6 +10943,7 @@
         "source-hash:partition:reference",
         "source-hash:partition:root",
         "source-hash:partition:workspace",
+        "source-hash:partition:workspace-query",
         "source-hash:partition:workspace-react",
         "source-hash:partition:workspace-server"
       ],
