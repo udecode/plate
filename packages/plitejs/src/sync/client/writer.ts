@@ -933,8 +933,28 @@ export const createWriter = ({
 
   if (fresh) save({ confirmed: record.confirmed, head: record.head });
 
+  let delegatedRevocationPending = false;
+
+  const isDelegatedInFlightPendingRevocation = (): boolean => {
+    if (!delegatedRevocationPending || handedOnConnection) return false;
+
+    const sent = inFlight();
+
+    return (
+      sent !== undefined &&
+      sent.submitActor !== undefined &&
+      sent.submitActor !== record.head.actor
+    );
+  };
+
   const release = () => {
-    if (access === 'read' || awaitingProjectedSnapshot) return;
+    if (
+      access === 'read' ||
+      awaitingProjectedSnapshot ||
+      isDelegatedInFlightPendingRevocation()
+    ) {
+      return;
+    }
 
     const sent = inFlight();
 
@@ -1303,8 +1323,6 @@ export const createWriter = ({
       return false;
     }
   };
-
-  let delegatedRevocationPending = false;
 
   const convertRevokedDelegatedDrafts = () => {
     if (
@@ -2483,13 +2501,7 @@ export const createWriter = ({
           convertRevokedDelegatedDrafts();
           if (
             event.access === 'read' ||
-            (delegatedRevocationPending &&
-              record.batches.some(
-                (batch) =>
-                  batch.state !== 'kept' &&
-                  batch.submitActor !== undefined &&
-                  batch.submitActor !== record.head.actor
-              ))
+            isDelegatedInFlightPendingRevocation()
           ) {
             holdOnLink(null);
           } else {
@@ -2691,12 +2703,7 @@ export const createWriter = ({
             delegatedRevocationPending = true;
             if (
               event.access === 'read' ||
-              record.batches.some(
-                (batch) =>
-                  batch.state !== 'kept' &&
-                  batch.submitActor !== undefined &&
-                  batch.submitActor !== record.head.actor
-              )
+              isDelegatedInFlightPendingRevocation()
             ) {
               holdOnLink(null);
             } else {
@@ -2801,13 +2808,7 @@ export const createWriter = ({
           convertRevokedDelegatedDrafts();
           if (
             event.access === 'read' ||
-            (delegatedRevocationPending &&
-              record.batches.some(
-                (batch) =>
-                  batch.state !== 'kept' &&
-                  batch.submitActor !== undefined &&
-                  batch.submitActor !== record.head.actor
-              ))
+            isDelegatedInFlightPendingRevocation()
           ) {
             holdOnLink(null);
           } else {

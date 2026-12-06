@@ -210,6 +210,21 @@ const ABUSE_REFUSALS: ReadonlySet<string> = new Set<SyncSubmitRefusal>([
   'reused',
   'writer',
 ]);
+const TERMINAL_PEER_REFUSALS: ReadonlySet<string> = new Set<SyncSubmitRefusal>([
+  'digest',
+  'expired',
+  'grant',
+  'invalid',
+  'lease',
+  'lost',
+  'normalized',
+  'policy',
+  'record',
+  'root-lifecycle',
+  'size',
+  'writer',
+]);
+const MAX_CACHED_PEER_REFUSALS = 256;
 
 const REMOTE = { tags: ['collaboration', 'history-skip'] } as const;
 const SERVER_ADMIT = {
@@ -6074,6 +6089,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         ? { epoch: keptJoined.epoch, schema: keptJoined.schema }
         : null;
     let refused = keptJoined?.refused ?? 0;
+    const refusedSubmits = new Map<
+      string,
+      Readonly<{ code?: string; reason: SyncSubmitRefusal }>
+    >();
     let queue: Promise<unknown> = Promise.resolve();
     const waiting: Array<Readonly<{ bytes: number; data: string }>> = [];
     let waitingBytes = 0;
@@ -6562,6 +6581,24 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             return;
           }
 
+          const refusalKey = `${activeRoom.epoch}\0${message.writer}\0${message.seq}\0${message.digest}`;
+          const priorRefusal = refusedSubmits.get(refusalKey);
+
+          if (priorRefusal) {
+            peer.deliver(
+              refusal(
+                message,
+                priorRefusal.reason,
+                peer.lens !== null
+                  ? peer.lensVersion
+                  : (slot.room?.head ?? activeRoom.head),
+                priorRefusal.code
+              )
+            );
+
+            return;
+          }
+
           const startGrant = peer.grant;
           const member: Member = { ...joined, grant: peer.grant };
           const outcome = await settleIn(
@@ -6648,6 +6685,24 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         }
 
         if (receipt.status === 'refused') {
+          if (
+            receipt.reason !== 'epoch' &&
+            TERMINAL_PEER_REFUSALS.has(receipt.reason)
+          ) {
+            const refusalKey = `${activeRoom.epoch}\0${message.writer}\0${message.seq}\0${message.digest}`;
+
+            if (refusedSubmits.size >= MAX_CACHED_PEER_REFUSALS) {
+              const oldest = refusedSubmits.keys().next().value;
+
+              if (oldest !== undefined) refusedSubmits.delete(oldest);
+            }
+            refusedSubmits.set(refusalKey, {
+              ...('code' in receipt && receipt.code !== undefined
+                ? { code: receipt.code }
+                : {}),
+              reason: receipt.reason,
+            });
+          }
           const isAbuse = countAbuse && ABUSE_REFUSALS.has(receipt.reason);
 
           if (isAbuse) {

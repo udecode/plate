@@ -862,107 +862,100 @@ const BOARD_STICKIES: readonly BoardSticky[] = [
 
 const BOARD_SURFACE = 'board';
 
-const RemoteBoardCursorPeer = React.memo(
-  ({
-    containerRef,
-    onBurst,
-    peer,
-  }: {
-    readonly containerRef: React.RefObject<HTMLDivElement | null>;
-    readonly onBurst: (request: BurstRequest) => void;
-    readonly peer: string;
-  }) => {
-    const editor = useEditor();
-    const remotePointer = useSyncRemotePointer(peer, {
-      editor,
-      surface: BOARD_SURFACE,
+function RemoteBoardCursorPeer({
+  containerRef,
+  onBurst,
+  peer,
+}: {
+  readonly containerRef: React.RefObject<HTMLDivElement | null>;
+  readonly onBurst: (request: BurstRequest) => void;
+  readonly peer: string;
+}) {
+  const editor = useEditor();
+  const remotePointer = useSyncRemotePointer(peer, {
+    editor,
+    surface: BOARD_SURFACE,
+  });
+  const user = useUser(remotePointer?.actor);
+  const chat = parseCursorChatMeta(remotePointer?.meta);
+  const lastBurstSeqRef = React.useRef(0);
+  const seedRef = React.useRef(500);
+
+  const bx = remotePointer?.pointer.x;
+  const by = remotePointer?.pointer.y;
+
+  React.useEffect(() => {
+    if (!chat || !chat.burstEmoji || chat.burstSeq <= 0) return;
+    if (chat.burstSeq <= lastBurstSeqRef.current) return;
+
+    lastBurstSeqRef.current = chat.burstSeq;
+    seedRef.current += 1;
+
+    const rect = containerRef.current?.getBoundingClientRect();
+    const originX =
+      rect && bx !== undefined ? rect.left + bx : rect ? rect.left + 140 : 200;
+    const originY =
+      rect && by !== undefined ? rect.top + by : rect ? rect.top + 90 : 180;
+
+    onBurst({
+      emoji: chat.burstEmoji,
+      originX,
+      originY,
+      particles: resolveEmoteParticles(chat.burstEmoji),
+      seed: seedRef.current + chat.burstSeq * 23,
     });
-    const user = useUser(remotePointer?.actor);
-    const chat = parseCursorChatMeta(remotePointer?.meta);
-    const lastBurstSeqRef = React.useRef(0);
-    const seedRef = React.useRef(500);
+  }, [bx, by, chat, containerRef, onBurst]);
 
-    const bx = remotePointer?.pointer.x;
-    const by = remotePointer?.pointer.y;
+  if (!remotePointer || bx === undefined || by === undefined) return null;
 
-    React.useEffect(() => {
-      if (!chat || !chat.burstEmoji || chat.burstSeq <= 0) return;
-      if (chat.burstSeq <= lastBurstSeqRef.current) return;
+  const { color, labelColor } = resolveRemoteCursorStyle(remotePointer.actor);
+  const name = user?.name?.trim() || remotePointer.actor || peer;
+  const preview = chat ? findPreviewEmote(chat.text) : null;
+  const hasBubble =
+    chat !== null && (chat.text.length > 0 || chat.phase === 'typing');
 
-      lastBurstSeqRef.current = chat.burstSeq;
-      seedRef.current += 1;
-
-      const rect = containerRef.current?.getBoundingClientRect();
-      const originX =
-        rect && bx !== undefined
-          ? rect.left + bx
-          : rect
-            ? rect.left + 140
-            : 200;
-      const originY =
-        rect && by !== undefined ? rect.top + by : rect ? rect.top + 90 : 180;
-
-      onBurst({
-        emoji: chat.burstEmoji,
-        originX,
-        originY,
-        particles: resolveEmoteParticles(chat.burstEmoji),
-        seed: seedRef.current + chat.burstSeq * 23,
-      });
-    }, [bx, by, chat, containerRef, onBurst]);
-
-    if (!remotePointer || bx === undefined || by === undefined) return null;
-
-    const { color, labelColor } = resolveRemoteCursorStyle(remotePointer.actor);
-    const name = user?.name?.trim() || remotePointer.actor || peer;
-    const preview = chat ? findPreviewEmote(chat.text) : null;
-    const hasBubble =
-      chat !== null && (chat.text.length > 0 || chat.phase === 'typing');
-
-    return (
-      <div
-        className="pointer-events-none absolute z-30 transition-[left,top] duration-75"
-        data-remote-actor={remotePointer.actor}
-        data-remote-peer={peer}
-        data-slot="board-cursor-chat-remote"
-        style={{ left: bx, top: by }}
+  return (
+    <div
+      className="pointer-events-none absolute z-30 transition-[left,top] duration-75"
+      data-remote-actor={remotePointer.actor}
+      data-remote-peer={peer}
+      data-slot="board-cursor-chat-remote"
+      style={{ left: bx, top: by }}
+    >
+      <svg
+        aria-hidden="true"
+        className="size-4 drop-shadow-xs"
+        fill={color}
+        viewBox="0 0 18 18"
       >
-        <svg
-          aria-hidden="true"
-          className="size-4 drop-shadow-xs"
-          fill={color}
-          viewBox="0 0 18 18"
-        >
-          <path
-            d="M2.5 2.2L15.2 7.4L9.7 9.8L7.3 15.3L2.5 2.2Z"
-            stroke="white"
-            strokeLinejoin="round"
-            strokeWidth="1.4"
-          />
-        </svg>
-        <div
-          className="mt-0.5 ml-2.5 inline-flex max-w-52 items-center gap-1 rounded-2xl rounded-tl-xs px-2.5 py-1 text-xs font-medium shadow-md ring-1 ring-black/10"
-          style={{ backgroundColor: color, color: labelColor }}
-        >
-          <span className="shrink-0 font-semibold opacity-85">{name}</span>
-          {hasBubble &&
-            chat !== null &&
-            (chat.text.length > 0 ? (
-              <span className="truncate">{chat.text}</span>
-            ) : (
-              <TypingDots color={labelColor} />
-            ))}
-          {preview && (
-            <span aria-hidden className="shrink-0 text-sm leading-none">
-              {preview.emoji}
-            </span>
-          )}
-        </div>
+        <path
+          d="M2.5 2.2L15.2 7.4L9.7 9.8L7.3 15.3L2.5 2.2Z"
+          stroke="white"
+          strokeLinejoin="round"
+          strokeWidth="1.4"
+        />
+      </svg>
+      <div
+        className="mt-0.5 ml-2.5 inline-flex max-w-52 items-center gap-1 rounded-2xl rounded-tl-xs px-2.5 py-1 text-xs font-medium shadow-md ring-1 ring-black/10"
+        style={{ backgroundColor: color, color: labelColor }}
+      >
+        <span className="shrink-0 font-semibold opacity-85">{name}</span>
+        {hasBubble &&
+          chat !== null &&
+          (chat.text.length > 0 ? (
+            <span className="truncate">{chat.text}</span>
+          ) : (
+            <TypingDots color={labelColor} />
+          ))}
+        {preview && (
+          <span aria-hidden className="shrink-0 text-sm leading-none">
+            {preview.emoji}
+          </span>
+        )}
       </div>
-    );
-  }
-);
-RemoteBoardCursorPeer.displayName = 'RemoteBoardCursorPeer';
+    </div>
+  );
+}
 
 function RemoteBoardPeers({
   containerRef,
