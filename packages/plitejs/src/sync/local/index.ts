@@ -34,6 +34,7 @@ export {
   versionVectorMerge,
 } from './coordinates';
 export {
+  ancestorEpochsOf,
   createGenesisKeyEpoch,
   decryptEnvelope,
   deriveEpochBits,
@@ -41,11 +42,16 @@ export {
   type DeviceIdentity,
   type DevicePublicIdentity,
   type E2eeEpochMember,
+  type E2eeMemberInput,
   type E2eeMemberRole,
   encodeInjectiveFields,
   encryptEnvelope,
   type EncryptedEnvelope,
+  type EnvelopeAuditMetadata,
   type EnvelopeKind,
+  type EnvelopeLagStatus,
+  type EpochConflictResolution,
+  type EpochMembershipOp,
   exportDeviceIdentity,
   generateDeviceIdentity,
   importDeviceIdentity,
@@ -53,16 +59,20 @@ export {
   type KeyEpochId,
   type KeyEpochRecord,
   type KeyEpochResult,
+  type LaggingWriterSummary,
   parseKeyEpochId,
+  type RatchetTreePathEntry,
+  type RatchetTreeUpdate,
   rotateKeyEpoch,
   type SerializedDeviceIdentity,
+  type TreePathCiphertext,
   type UnreadableEnvelope,
   type UnreadableEnvelopeReason,
   unwrapEpochKey,
+  type VerifiedKeyEpochGraph,
   verifyEnvelopeSignature,
-  verifyKeyEpochChain,
-  type VerifyKeyEpochChainResult,
-  type WrappedEpochKey,
+  verifyKeyEpochGraph,
+  type VerifyKeyEpochGraphResult,
 } from './crypto';
 export { LocalSyncError, type LocalSyncErrorCode } from './errors';
 export {
@@ -95,6 +105,7 @@ export {
   type LocalSyncPlugin,
   type LocalSyncPluginOptions,
   type LocalSyncStatus,
+  type MergeEpochsOptions,
 } from './plugin';
 export {
   type BlindRelay,

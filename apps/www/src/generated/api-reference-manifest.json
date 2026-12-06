@@ -38561,6 +38561,118 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/cloudflare:appendOnlySqliteStorage": {
+          "aliases": [],
+          "documentation": "Creates a strictly append-only `StorageAdapter` backed by Cloudflare Durable Object SQLite.\nUses a single `transactionSync` (`INSERT OR IGNORE` + `SELECT` byte-equality check) so\nconcurrent saves can never overwrite an existing key with different bytes, and deletions fail closed.",
+          "entrypoint": "platejs/sync/cloudflare",
+          "kind": "const",
+          "name": "appendOnlySqliteStorage",
+          "runtime": true,
+          "signature": "appendOnlySqliteStorage: (storage: RoomStorage, options?: AppendOnlySqliteStorageOptions) => StorageAdapter",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/cloudflare:AppendOnlySqliteStorageOptions": {
+          "aliases": [],
+          "documentation": "Options for `appendOnlySqliteStorage`.",
+          "entrypoint": "platejs/sync/cloudflare",
+          "kind": "type",
+          "name": "AppendOnlySqliteStorageOptions",
+          "runtime": false,
+          "signature": "type AppendOnlySqliteStorageOptions = Readonly<{\n  tableName?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/cloudflare:BLIND_RELAY_PROTOCOL": {
+          "aliases": [],
+          "documentation": "Wire subprotocol identifier negotiated on v2 causal BeeKEM blind-relay WebSockets and `/health`.",
+          "entrypoint": "platejs/sync/cloudflare",
+          "kind": "const",
+          "name": "BLIND_RELAY_PROTOCOL",
+          "runtime": true,
+          "signature": "BLIND_RELAY_PROTOCOL = \"blind-relay.2\"",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/cloudflare:BlindRelayAuthorizeContext": {
+          "aliases": [],
+          "documentation": "Request context supplied to `BlindRelayRoomHostOptions.authorize`.",
+          "entrypoint": "platejs/sync/cloudflare",
+          "kind": "type",
+          "name": "BlindRelayAuthorizeContext",
+          "runtime": false,
+          "signature": "type BlindRelayAuthorizeContext = Readonly<{\n  docId: string;\n  documentId: string;\n  isWebSocketUpgrade: boolean;\n  request: Request;\n  spaceId: string;\n  token: string | null;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/cloudflare:BlindRelayAuthorizedSession": {
+          "aliases": [],
+          "documentation": "Session returned by `BlindRelayRoomHostOptions.authorize`.",
+          "entrypoint": "platejs/sync/cloudflare",
+          "kind": "type",
+          "name": "BlindRelayAuthorizedSession",
+          "runtime": false,
+          "signature": "type BlindRelayAuthorizedSession = Readonly<{\n  access: 'edit' | 'read' | 'suggest';\n  actor: string;\n  /** Token expiration timestamp in Unix seconds. */\n  exp: number;\n  jti?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/cloudflare:blindRelayRoom": {
+          "aliases": [],
+          "documentation": "Creates a Cloudflare Durable Object class backed by append-only DO SQLite storage\nand hibernatable WebSockets for one zero-knowledge E2EE blind-relay room.",
+          "entrypoint": "platejs/sync/cloudflare",
+          "kind": "const",
+          "name": "blindRelayRoom",
+          "runtime": true,
+          "signature": "blindRelayRoom: <TEnv = unknown>(options: BlindRelayRoomOptions<TEnv>) => new (state: RoomState, env: TEnv) => BlindRelayRoomHost",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/cloudflare:BlindRelayRoomHost": {
+          "aliases": [],
+          "documentation": "First-class Cloudflare Durable Object host for zero-knowledge E2EE blind relay rooms.\nStores only signed v2 causal BeeKEM `KeyEpochRecord`s and ciphertext `EncryptedEnvelope`s\nin append-only DO SQLite, enforces fail-closed authorization and revocation checks,\nmanages hibernatable WebSockets with alarm-driven expiry (preserving external alarms),\nand never receives, derives, or persists any plaintext or DEK.",
+          "entrypoint": "platejs/sync/cloudflare",
+          "kind": "class",
+          "name": "BlindRelayRoomHost",
+          "runtime": true,
+          "signature": "declare class BlindRelayRoomHost {\n  #private;\n  readonly docId: string;\n  readonly documentId: string;\n  readonly relay: BlindRelay;\n  readonly spaceId: string;\n  constructor(state: RoomState, options: BlindRelayRoomHostOptions);\n  listEpochs(): Promise<readonly KeyEpochRecord[]>;\n  listEnvelopes(options?: Readonly<{\n    cursor?: string;\n    limit?: number;\n  }>): Promise<BlindRelayEnvelopePage>;\n  publishEpoch(record: unknown): Promise<BlindRelayEpochResult>;\n  publishEnvelope(envelope: unknown): Promise<BlindRelayPublishResult>;\n  subscribe(listener: (event: BlindRelayEvent) => void): () => void;\n  /** Verifies the persisted SQLite causal `KeyEpochRecord` DAG against genesis. */\n  verifyEpochIntegrity(): Promise<VerifyKeyEpochGraphResult | Readonly<{\n    epochs: readonly KeyEpochRecord[];\n    ok: true;\n  }>>;\n  /**\n   * Enforces hibernatable WebSocket token expirations (`4401`) and rearms the next\n   * earliest socket deadline without clobbering an earlier external/subclass alarm.\n   */\n  alarm(): Promise<void>;\n  fetch(request: Request): Promise<Response>;\n  webSocketMessage(ws: RoomSocket, message: ArrayBuffer | string): Promise<void>;\n  webSocketClose(ws: RoomSocket): void;\n  webSocketError(ws: RoomSocket): void;\n  dispose(): void;\n}",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/cloudflare:BlindRelayRoomHostOptions": {
+          "aliases": [],
+          "documentation": "Options for `BlindRelayRoomHost`.",
+          "entrypoint": "platejs/sync/cloudflare",
+          "kind": "type",
+          "name": "BlindRelayRoomHostOptions",
+          "runtime": false,
+          "signature": "type BlindRelayRoomHostOptions = Readonly<{\n  /**\n   * Allowed browser origins for CORS and DNS-rebinding defense.\n   * When omitted, any request carrying an `Origin` header returns HTTP 403.\n   */\n  allowedOrigins?: readonly string[] | ((origin: string, request: Request) => boolean);\n  /** Whether a fresh room without `trustedGenesisEpochId` may accept its first genesis epoch (defaults to `true` when `trustedGenesisEpochId` is omitted, `false` otherwise). */\n  allowBootstrapGenesis?: boolean;\n  /**\n   * Required fail-closed authorizer evaluated on every HTTP request and WebSocket upgrade.\n   * Returning `null` or throwing denies with HTTP 401.\n   */\n  authorize: (context: BlindRelayAuthorizeContext) => BlindRelayAuthorizedSession | null | Promise<BlindRelayAuthorizedSession | null>;\n  /** Custom 101 WebSocket response builder for non-workerd test harnesses. */\n  createUpgradeResponse?: (client: unknown, headers: Headers) => Response;\n  /** Custom WebSocketPair factory for non-workerd test harnesses. */\n  createWebSocketPair?: () => Readonly<{\n    client: unknown;\n    server: RoomSocket;\n  }>;\n  /** E2EE document ID pinned to this Durable Object instance. */\n  docId?: string;\n  /** Application document ID bound to this DO (defaults to `state.id.name ?? docId`). */\n  documentId?: string;\n  /**\n   * Optional revocation hook checked on HTTP requests, WebSocket messages, fan-out, and alarms.\n   * When configured, every authorized session MUST carry a non-empty `jti` (fail-closed).\n   */\n  isRevoked?: (jti: string) => boolean | Promise<boolean>;\n  /** Maximum concurrent causal DAG heads admitted before requiring a merge epoch (defaults to `16`). */\n  maxConcurrentHeads?: number;\n  /** Maximum canonical UTF-8 byte length of one stored `EncryptedEnvelope` (defaults to `256 KiB`). */\n  maxEnvelopeBytes?: number;\n  /** Maximum canonical UTF-8 byte length of one stored `KeyEpochRecord` (defaults to `1 MiB`). */\n  maxEpochBytes?: number;\n  /** Maximum envelopes returned per cursor page (defaults to `500`). */\n  maxPageLimit?: number;\n  /** Maximum streaming HTTP or WebSocket message byte length (defaults to `1 MiB`). */\n  maxRequestBytes?: number;\n  /** Maximum allowed causal depth lag for non-revoked writers (defaults to `0`). */\n  maxStaleEpochLag?: number;\n  /** E2EE workspace/space ID pinned to this Durable Object instance (defaults to `'default'`). */\n  spaceId?: string;\n  /** Optional SQLite table name for append-only blind relay chunks. */\n  tableName?: string;\n  /** Optional pinned genesis `KeyEpochId` enforced on first epoch publication and integrity checks. */\n  trustedGenesisEpochId?: KeyEpochId;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/cloudflare:BlindRelayRoomOptions": {
+          "aliases": [],
+          "documentation": "Options or per-instance factory accepted by `blindRelayRoom(options)`.",
+          "entrypoint": "platejs/sync/cloudflare",
+          "kind": "type",
+          "name": "BlindRelayRoomOptions",
+          "runtime": false,
+          "signature": "type BlindRelayRoomOptions<TEnv = unknown> = BlindRelayRoomHostOptions | ((state: RoomState, env: TEnv) => BlindRelayRoomHostOptions);",
+          "source": null,
+          "typeParameters": [
+            "TEnv = unknown"
+          ]
+        },
+        "platejs/sync/cloudflare:BlindRelaySocketAttachment": {
+          "aliases": [],
+          "documentation": "Hibernation-safe attachment persisted on each authenticated blind-relay WebSocket.",
+          "entrypoint": "platejs/sync/cloudflare",
+          "kind": "type",
+          "name": "BlindRelaySocketAttachment",
+          "runtime": false,
+          "signature": "type BlindRelaySocketAttachment = Readonly<{\n  access: 'edit' | 'read' | 'suggest';\n  actor: string;\n  /** Token expiration timestamp in Unix seconds. */\n  exp: number;\n  jti?: string;\n  version: 1;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/cloudflare:RoomSocket": {
           "aliases": [],
           "documentation": "Hibernatable WebSocket interface accepted by a Cloudflare Durable Object room.",
@@ -38668,6 +38780,17 @@
             "TEditor extends AnyEditor = Editor<V, TPlugins>"
           ]
         },
+        "platejs/sync/local:ancestorEpochsOf": {
+          "aliases": [],
+          "documentation": "Extracts the minimal causal ancestry subgraph (`Anc([epochId]) U {epochId}`) from `epochs`.\nUsed by `#11` `workspace/blobs` so historical content-addressed blobs remain readable across DAG branches.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "const",
+          "name": "ancestorEpochsOf",
+          "runtime": true,
+          "signature": "ancestorEpochsOf: (epochs: readonly KeyEpochRecord[], epochId: KeyEpochId) => readonly KeyEpochRecord[]",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/local:BlameSpan": {
           "aliases": [],
           "documentation": "Attributed UTF-16 text span inside a block returned by `LocalOplog.blame`.",
@@ -38681,7 +38804,7 @@
         },
         "platejs/sync/local:BlindRelay": {
           "aliases": [],
-          "documentation": "Content-blind zero-knowledge relay authority (Automerge Keyhive `relay` tier).\nVerifies hash-chained `KeyEpochRecord` admin signatures, writer membership/role,\nstale-epoch write policy, and envelope Ed25519 signatures without ever holding a DEK\nor reading plaintext document content.\n\nThreat-model note: provides document-content confidentiality and cryptographic write\nauthenticity; by construction the relay observes routing and epoch metadata\n(`spaceId`, `docId`, `epochId`, `members`/`roles`, `writerDeviceId`, envelope byte size).",
+          "documentation": "Content-blind zero-knowledge relay authority supporting causal BeeKEM key-epoch DAGs.\nVerifies signed `KeyEpochRecord` graphs, writer roles, concurrent revocation safety,\nlagging-writer depth limits, and envelope Ed25519 signatures without ever holding a DEK.",
           "entrypoint": "platejs/sync/local",
           "kind": "type",
           "name": "BlindRelay",
@@ -38703,12 +38826,12 @@
         },
         "platejs/sync/local:BlindRelayEpochResult": {
           "aliases": [],
-          "documentation": "Result of publishing a signed `KeyEpochRecord` to a `BlindRelay`.",
+          "documentation": "Result of publishing a signed v2 `KeyEpochRecord` to a `BlindRelay`.",
           "entrypoint": "platejs/sync/local",
           "kind": "type",
           "name": "BlindRelayEpochResult",
           "runtime": false,
-          "signature": "type BlindRelayEpochResult = Readonly<{\n  ok: true;\n}> | Readonly<{\n  headEpochId?: KeyEpochId;\n  headSeq?: number;\n  message: string;\n  ok: false;\n  reason: 'epoch-conflict' | 'invalid-epoch-chain' | 'unauthorized';\n}>;",
+          "signature": "type BlindRelayEpochResult = Readonly<{\n  hasConcurrentHeads: boolean;\n  headEpochIds: readonly KeyEpochId[];\n  ok: true;\n}> | Readonly<{\n  headDepth?: number;\n  headEpochIds?: readonly KeyEpochId[];\n  message: string;\n  ok: false;\n  reason: 'epoch-conflict' | 'invalid-epoch-chain' | 'size' | 'stale-heads' | 'too-many-heads' | 'unauthorized';\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38730,7 +38853,7 @@
           "kind": "type",
           "name": "BlindRelayOptions",
           "runtime": false,
-          "signature": "type BlindRelayOptions = Readonly<{\n  maxEnvelopeBytes?: number;\n  rejectStaleEpochWrites?: boolean;\n  storage?: StorageAdapter;\n}>;",
+          "signature": "type BlindRelayOptions = Readonly<{\n  /** Allow the first published genesis epoch to bootstrap the trust anchor when `trustedGenesisEpochId` is omitted (defaults to `true`). */\n  allowBootstrapGenesis?: boolean;\n  /** Cap on simultaneous unmerged concurrent DAG heads (defaults to `16`). */\n  maxConcurrentHeads?: number;\n  /** Maximum canonical UTF-8 byte length of one stored `EncryptedEnvelope`. */\n  maxEnvelopeBytes?: number;\n  /** Maximum canonical UTF-8 byte length of one stored `KeyEpochRecord` (defaults to `1 MiB`). */\n  maxEpochBytes?: number;\n  /**\n   * Maximum allowed epoch depth lag behind the latest DAG head for still-authorized non-revoked writers.\n   * Defaults to `0` (reject writes targeting superseded ancestor epochs); set to `> 0` for lagging-writer grace.\n   */\n  maxStaleEpochLag?: number;\n  storage?: StorageAdapter;\n  /** Optional pinned genesis `KeyEpochId` trust anchor. */\n  trustedGenesisEpochId?: KeyEpochId;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38741,7 +38864,7 @@
           "kind": "type",
           "name": "BlindRelayPublishResult",
           "runtime": false,
-          "signature": "type BlindRelayPublishResult = Readonly<{\n  envelopeId: string;\n  ok: true;\n}> | Readonly<{\n  message: string;\n  ok: false;\n  reason: 'invalid-epoch-chain' | 'invalid-signature' | 'key-pending' | 'size' | 'stale-epoch' | 'unauthorized' | 'unsupported-version';\n}>;",
+          "signature": "type BlindRelayPublishResult = Readonly<{\n  audit: EnvelopeAuditMetadata;\n  envelopeId: string;\n  ok: true;\n}> | Readonly<{\n  headEpochIds?: readonly KeyEpochId[];\n  message: string;\n  ok: false;\n  reason: 'invalid-epoch-chain' | 'invalid-signature' | 'key-pending' | 'size' | 'stale-epoch' | 'unauthorized' | 'unsupported-version';\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38835,12 +38958,12 @@
         },
         "platejs/sync/local:createGenesisKeyEpoch": {
           "aliases": [],
-          "documentation": "Creates genesis (`seq = 0`) content-addressed `KeyEpochRecord` signed by an admin device.",
+          "documentation": "Creates a genesis (`depth = 0`, `version = 2`) BeeKEM `KeyEpochRecord` signed by an admin device.",
           "entrypoint": "platejs/sync/local",
           "kind": "const",
           "name": "createGenesisKeyEpoch",
           "runtime": true,
-          "signature": "createGenesisKeyEpoch: (options: Readonly<{\n  adminIdentity: DeviceIdentity;\n  createdAt?: number;\n  docId: string;\n  members: readonly E2eeEpochMember[];\n  spaceId: string;\n}>) => Promise<KeyEpochResult>",
+          "signature": "createGenesisKeyEpoch: (options: Readonly<{\n  adminIdentity: DeviceIdentity;\n  createdAt?: number;\n  docId: string;\n  members: readonly E2eeMemberInput[];\n  spaceId: string;\n}>) => Promise<KeyEpochResult>",
           "source": null,
           "typeParameters": []
         },
@@ -38868,12 +38991,12 @@
         },
         "platejs/sync/local:decryptEnvelope": {
           "aliases": [],
-          "documentation": "Verifies Ed25519 signature and writer authorization (including post-revocation epoch rules)\nBEFORE deriving the per-envelope AES-256-GCM key and decrypting `ciphertext`.",
+          "documentation": "Pure deterministic envelope verification and decryption against a verified causal epoch DAG.\nNever rejects based on `maxEpochLag` on the read path (lag is relay admission policy + audit metadata only).",
           "entrypoint": "platejs/sync/local",
           "kind": "const",
           "name": "decryptEnvelope",
           "runtime": true,
-          "signature": "decryptEnvelope: (options: Readonly<{\n  allowRevokedWithCutoff?: boolean;\n  envelope: EncryptedEnvelope;\n  expectedDocId: string;\n  expectedSpaceId: string;\n  identity: DeviceIdentity;\n  verifiedChain: readonly KeyEpochRecord[];\n}>) => Promise<Readonly<{\n  plaintext: Uint8Array;\n  revokedCutoff?: VersionVector;\n  role: 'admin' | 'edit';\n  ok: true;\n}> | Readonly<{\n  ok: false;\n  reason: UnreadableEnvelopeReason;\n}>>",
+          "signature": "decryptEnvelope: (options: Readonly<{\n  allowRevokedWithCutoff?: boolean;\n  envelope: EncryptedEnvelope;\n  epochs?: readonly KeyEpochRecord[];\n  expectedDocId: string;\n  expectedSpaceId: string;\n  identity: DeviceIdentity;\n  verifiedGraph?: VerifiedKeyEpochGraph;\n}>) => Promise<Readonly<{\n  audit: EnvelopeAuditMetadata;\n  ok: true;\n  plaintext: Uint8Array;\n  revokedCutoff?: VersionVector;\n  role: 'admin' | 'edit';\n}> | Readonly<{\n  audit?: EnvelopeAuditMetadata;\n  ok: false;\n  reason: UnreadableEnvelopeReason;\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -38923,12 +39046,23 @@
         },
         "platejs/sync/local:E2eeEpochMember": {
           "aliases": [],
-          "documentation": "Authorized member entry inside a `KeyEpochRecord`.",
+          "documentation": "Materialized authorized member entry with assigned BeeKEM `leafIndex`.",
           "entrypoint": "platejs/sync/local",
           "kind": "type",
           "name": "E2eeEpochMember",
           "runtime": false,
-          "signature": "type E2eeEpochMember = DevicePublicIdentity & Readonly<{\n  role: E2eeMemberRole;\n}>;",
+          "signature": "type E2eeEpochMember = DevicePublicIdentity & Readonly<{\n  leafIndex: number;\n  role: E2eeMemberRole;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:E2eeMemberInput": {
+          "aliases": [],
+          "documentation": "Member input accepted by `createGenesisKeyEpoch` and `rotateKeyEpoch` (`addMembers`).",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "E2eeMemberInput",
+          "runtime": false,
+          "signature": "type E2eeMemberInput = Readonly<{\n  agreementPublicKey: string;\n  algorithm?: 'ed25519-x25519';\n  deviceId: string;\n  role: E2eeMemberRole;\n  signingPublicKey: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38956,23 +39090,34 @@
         },
         "platejs/sync/local:EncryptedEnvelope": {
           "aliases": [],
-          "documentation": "Pure-TS WebCrypto authenticated envelope (`HKDF-SHA-256` per-envelope key +\n`AES-256-GCM` + domain-separated `Ed25519` Encrypt-then-Sign).\nCausal frontiers stay encrypted inside `ciphertext` so blind relays never observe\nper-peer op counters or document content.",
+          "documentation": "Pure-TS WebCrypto authenticated envelope (`HKDF-SHA-256` per-envelope key +\n`AES-256-GCM` + domain-separated `Ed25519` Encrypt-then-Sign).",
           "entrypoint": "platejs/sync/local",
           "kind": "type",
           "name": "EncryptedEnvelope",
           "runtime": false,
-          "signature": "type EncryptedEnvelope = Readonly<{\n  algorithm: 'aes-256-gcm+hkdf+ed25519';\n  ciphertext: string;\n  docId: string;\n  epochId: KeyEpochId;\n  /** Strictly 12-byte random IV encoded as base64url. */\n  iv: string;\n  kind: EnvelopeKind;\n  /** Strictly 16-byte random HKDF salt encoded as base64url (unique key per envelope). */\n  salt: string;\n  sig: string;\n  spaceId: string;\n  version: 1;\n  writerDeviceId: string;\n}>;",
+          "signature": "type EncryptedEnvelope = Readonly<{\n  algorithm: 'aes-256-gcm+hkdf+ed25519';\n  ciphertext: string;\n  docId: string;\n  epochId: KeyEpochId;\n  iv: string;\n  kind: EnvelopeKind;\n  salt: string;\n  sig: string;\n  spaceId: string;\n  version: 1;\n  writerDeviceId: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
         "platejs/sync/local:encryptEnvelope": {
           "aliases": [],
-          "documentation": "Encrypts and signs a plaintext payload under `epochRecord` using a fresh 128-bit\nHKDF salt + 96-bit IV (eliminating cross-tab GCM nonce reuse) and Ed25519 Encrypt-then-Sign.",
+          "documentation": "Encrypts and signs a plaintext payload under `epochRecord` using a fresh 128-bit\nHKDF salt + 96-bit IV and Ed25519 Encrypt-then-Sign.",
           "entrypoint": "platejs/sync/local",
           "kind": "const",
           "name": "encryptEnvelope",
           "runtime": true,
-          "signature": "encryptEnvelope: (options: Readonly<{\n  docId: string;\n  epochKey: CryptoKey;\n  epochRecord: KeyEpochRecord;\n  identity: DeviceIdentity;\n  kind: EnvelopeKind;\n  plaintext: Uint8Array;\n  spaceId: string;\n}>) => Promise<EncryptedEnvelope>",
+          "signature": "encryptEnvelope: (options: Readonly<{\n  docId: string;\n  epochKey: CryptoKey;\n  epochRecord: KeyEpochRecord;\n  identity: DeviceIdentity;\n  kind: EnvelopeKind;\n  members?: readonly E2eeEpochMember[];\n  plaintext: Uint8Array;\n  spaceId: string;\n}>) => Promise<EncryptedEnvelope>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:EnvelopeAuditMetadata": {
+          "aliases": [],
+          "documentation": "Audit metadata attached to verified/decrypted envelopes.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "EnvelopeAuditMetadata",
+          "runtime": false,
+          "signature": "type EnvelopeAuditMetadata = Readonly<{\n  epochDepth: number;\n  epochId: KeyEpochId;\n  epochLag: number;\n  headEpochIds: readonly KeyEpochId[];\n  status: EnvelopeLagStatus;\n  writerAuthorizedAtHead: boolean;\n  writerDeviceId: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38984,6 +39129,39 @@
           "name": "EnvelopeKind",
           "runtime": false,
           "signature": "type EnvelopeKind = 'blob' | 'inc' | 'shallow' | 'snap';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:EnvelopeLagStatus": {
+          "aliases": [],
+          "documentation": "Jazz-style lagging-writer / concurrent-branch delivery classification.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "EnvelopeLagStatus",
+          "runtime": false,
+          "signature": "type EnvelopeLagStatus = 'concurrent-branch' | 'current' | 'lagging' | 'revoked-cutoff';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:EpochConflictResolution": {
+          "aliases": [],
+          "documentation": "Deterministic conflict-resolution audit entry produced by causal DAG convergence.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "EpochConflictResolution",
+          "runtime": false,
+          "signature": "type EpochConflictResolution = Readonly<{\n  deviceId: string;\n  kind: RatchetConflictResolution['kind'];\n  winningEpochId: KeyEpochId;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:EpochMembershipOp": {
+          "aliases": [],
+          "documentation": "Explicit signed membership operation recorded in a v2 `KeyEpochRecord`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "EpochMembershipOp",
+          "runtime": false,
+          "signature": "type EpochMembershipOp = Readonly<{\n  kind: 'add';\n  member: RatchetMemberInput;\n}> | Readonly<{\n  deviceId: string;\n  kind: 'revoke';\n}> | Readonly<{\n  deviceId: string;\n  kind: 'set-role';\n  role: E2eeMemberRole;\n}> | Readonly<{\n  agreementPublicKey: string;\n  deviceId: string;\n  kind: 'rotate-leaf-key';\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -39132,12 +39310,12 @@
         },
         "platejs/sync/local:KeyEpochRecord": {
           "aliases": [],
-          "documentation": "Side-channel signed membership and key-rotation record stored outside document ASTs.",
+          "documentation": "Side-channel signed causal DAG membership and BeeKEM key-rotation record (version 2).",
           "entrypoint": "platejs/sync/local",
           "kind": "type",
           "name": "KeyEpochRecord",
           "runtime": false,
-          "signature": "type KeyEpochRecord = Readonly<{\n  checkpointEnvelopeId?: string;\n  createdAt: number;\n  docId: string;\n  /** Content-addressed SHA-256 hex digest of the canonical unsigned epoch record. */\n  epochId: KeyEpochId;\n  members: readonly E2eeEpochMember[];\n  prevEpochId: KeyEpochId | null;\n  revokedCutoff?: VersionVector;\n  revokedDeviceIds: readonly string[];\n  seq: number;\n  sig: string;\n  signerDeviceId: string;\n  spaceId: string;\n  wrappedKeys: readonly WrappedEpochKey[];\n}>;",
+          "signature": "type KeyEpochRecord = Readonly<{\n  checkpointEnvelopeId?: string;\n  conflictResolutions?: readonly EpochConflictResolution[];\n  createdAt: number;\n  /** Causal DAG depth (`0` for genesis, `max(parent.depth) + 1` for rotations/merges). */\n  depth: number;\n  docId: string;\n  /** Content-addressed SHA-256 hex digest of the canonical unsigned epoch record. */\n  epochId: KeyEpochId;\n  /** SHA-256 digest of the canonical materialized member table after applying this epoch. */\n  membersHash: string;\n  /** Explicit signed membership deltas applied by this epoch. */\n  ops: readonly EpochMembershipOp[];\n  /** Causal parent epoch IDs (`[]` for genesis, `[p]` for rotation, sorted `[p1, p2, ...]` for merge). */\n  parentEpochIds: readonly KeyEpochId[];\n  revokedCutoff?: VersionVector;\n  revokedDeviceIds: readonly string[];\n  sig: string;\n  signerDeviceId: string;\n  spaceId: string;\n  tree: RatchetTreeUpdate;\n  version: 2;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -39148,7 +39326,18 @@
           "kind": "type",
           "name": "KeyEpochResult",
           "runtime": false,
-          "signature": "type KeyEpochResult = Readonly<{\n  /** Non-extractable HKDF `CryptoKey` (`['deriveKey', 'deriveBits']`) for envelope and `#11` blob subkeys. */\n  epochKey: CryptoKey;\n  epochRecord: KeyEpochRecord;\n}>;",
+          "signature": "type KeyEpochResult = Readonly<{\n  /** Non-extractable HKDF `CryptoKey` (`['deriveKey', 'deriveBits']`) for envelope and `#11` blob subkeys. */\n  epochKey: CryptoKey;\n  epochRecord: KeyEpochRecord;\n  members: readonly E2eeEpochMember[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:LaggingWriterSummary": {
+          "aliases": [],
+          "documentation": "Aggregated lagging-writer audit record exposed by `localSync.laggingWriters()`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "LaggingWriterSummary",
+          "runtime": false,
+          "signature": "type LaggingWriterSummary = EnvelopeAuditMetadata & Readonly<{\n  count: number;\n  docId: string;\n  firstRecordedAt: number;\n  lastRecordedAt: number;\n  latestEnvelopeId: string;\n  outcome: 'accepted' | 'rejected';\n  reason?: UnreadableEnvelopeReason | 'delivery-failed' | 'rotation-check-failed';\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -39181,7 +39370,7 @@
           "kind": "type",
           "name": "LocalSyncApi",
           "runtime": false,
-          "signature": "type LocalSyncApi = Readonly<{\n  compact: (options?: OplogCompactOptions) => Promise<OplogCompactResult>;\n  conflicts: () => readonly EditorBranchConflict[];\n  export: (mode: OplogExportMode) => Promise<Uint8Array>;\n  flush: () => Promise<void>;\n  frontiers: () => Frontiers;\n  importBatch: (payloads: readonly Uint8Array[], options?: OplogImportOptions) => Promise<OplogImportResult>;\n  resolveConflicts: (resolutions: Readonly<Record<string, EditorBranchConflictChoice>>) => Promise<void>;\n  rotateEpoch: (record: KeyEpochRecord) => Promise<void>;\n  status: () => LocalSyncStatus;\n  subscribe: (listener: () => void) => () => void;\n  unreadable: () => readonly UnreadableEnvelope[];\n  versionVector: () => VersionVector;\n  whenReady: () => Promise<void>;\n}>;",
+          "signature": "type LocalSyncApi = Readonly<{\n  compact: (options?: OplogCompactOptions) => Promise<OplogCompactResult>;\n  conflicts: () => readonly EditorBranchConflict[];\n  export: (mode: OplogExportMode) => Promise<Uint8Array>;\n  flush: () => Promise<void>;\n  frontiers: () => Frontiers;\n  importBatch: (payloads: readonly Uint8Array[], options?: OplogImportOptions) => Promise<OplogImportResult>;\n  laggingWriters: () => readonly LaggingWriterSummary[];\n  mergeEpochs: (options?: MergeEpochsOptions) => Promise<KeyEpochRecord | null>;\n  resolveConflicts: (resolutions: Readonly<Record<string, EditorBranchConflictChoice>>) => Promise<void>;\n  rotateEpoch: (record: KeyEpochRecord) => Promise<void>;\n  status: () => LocalSyncStatus;\n  subscribe: (listener: () => void) => () => void;\n  unreadable: () => readonly UnreadableEnvelope[];\n  versionVector: () => VersionVector;\n  whenReady: () => Promise<void>;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -39203,7 +39392,7 @@
           "kind": "type",
           "name": "LocalSyncErrorCode",
           "runtime": false,
-          "signature": "type LocalSyncErrorCode = 'destroyed' | 'epoch-fork' | 'invalid-epoch-chain' | 'invalid-key' | 'invalid-payload' | 'invalid-peer-id' | 'invalid-storage-key' | 'missing-base' | 'relay-rejected' | 'schema-mismatch' | 'shallow-root-mismatch' | 'storage-error' | 'unauthorized' | 'unsupported-crypto';",
+          "signature": "type LocalSyncErrorCode = 'destroyed' | 'invalid-epoch-chain' | 'invalid-key' | 'invalid-payload' | 'invalid-peer-id' | 'invalid-storage-key' | 'missing-base' | 'relay-rejected' | 'schema-mismatch' | 'shallow-root-mismatch' | 'storage-error' | 'unauthorized' | 'unsupported-crypto';",
           "source": null,
           "typeParameters": []
         },
@@ -39214,7 +39403,7 @@
           "kind": "const",
           "name": "LocalSyncPlugin",
           "runtime": true,
-          "signature": "LocalSyncPlugin: BasePluginFactory<LocalSyncPluginFactoryType, Readonly<{\n  compactAfterOps?: number;\n  coordinator?: MultiTabCoordinator;\n  docId: string;\n  e2ee?: LocalE2eeConfig;\n  mergeStrategy?: ColdMergeStrategy;\n  namespace?: string;\n  peerId?: PeerId;\n  schemaLenses?: SchemaLensGraph;\n  storage: StorageAdapter;\n}>>",
+          "signature": "LocalSyncPlugin: BasePluginFactory<LocalSyncPluginFactoryType, Readonly<{\n  autoMergeEpochs?: boolean;\n  compactAfterOps?: number;\n  coordinator?: MultiTabCoordinator;\n  docId: string;\n  e2ee?: LocalE2eeConfig;\n  mergeStrategy?: ColdMergeStrategy;\n  namespace?: string;\n  peerId?: PeerId;\n  schemaLenses?: SchemaLensGraph;\n  storage: StorageAdapter;\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -39225,7 +39414,7 @@
           "kind": "type",
           "name": "LocalSyncPluginOptions",
           "runtime": false,
-          "signature": "type LocalSyncPluginOptions = Readonly<{\n  compactAfterOps?: number;\n  /** Optional multi-tab coordinator relaying flushed oplog deltas and epoch rotations across tabs. */\n  coordinator?: MultiTabCoordinator;\n  docId: string;\n  e2ee?: LocalE2eeConfig;\n  mergeStrategy?: ColdMergeStrategy;\n  namespace?: string;\n  peerId?: PeerId;\n  schemaLenses?: SchemaLensGraph;\n  storage: StorageAdapter;\n}>;",
+          "signature": "type LocalSyncPluginOptions = Readonly<{\n  /** When `true` and this device is an active admin (and multi-tab leader when coordinated), automatically merges concurrent epoch heads. */\n  autoMergeEpochs?: boolean;\n  compactAfterOps?: number;\n  /** Optional multi-tab coordinator relaying flushed oplog deltas and epoch rotations across tabs. */\n  coordinator?: MultiTabCoordinator;\n  docId: string;\n  e2ee?: LocalE2eeConfig;\n  mergeStrategy?: ColdMergeStrategy;\n  namespace?: string;\n  peerId?: PeerId;\n  schemaLenses?: SchemaLensGraph;\n  storage: StorageAdapter;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -39236,7 +39425,7 @@
           "kind": "type",
           "name": "LocalSyncStatus",
           "runtime": false,
-          "signature": "type LocalSyncStatus = Readonly<{\n  activeEpochId: KeyEpochId | null;\n  conflictCount: number;\n  epochForked: boolean;\n  frontiers: Frontiers;\n  pendingDepsCount: number;\n  unreadableCount: number;\n}> & (Readonly<{\n  error?: undefined;\n  phase: 'hydrating' | 'ready';\n}> | Readonly<{\n  error: Error;\n  phase: 'error';\n}>);",
+          "signature": "type LocalSyncStatus = Readonly<{\n  activeEpochId: KeyEpochId | null;\n  conflictCount: number;\n  frontiers: Frontiers;\n  headEpochIds: readonly KeyEpochId[];\n  laggingWriterCount: number;\n  needsEpochMerge: boolean;\n  pendingDepsCount: number;\n  unreadableCount: number;\n}> & (Readonly<{\n  error?: undefined;\n  phase: 'hydrating' | 'ready';\n}> | Readonly<{\n  error: Error;\n  phase: 'error';\n}>);",
           "source": null,
           "typeParameters": []
         },
@@ -39259,6 +39448,17 @@
           "name": "memoryStorageAdapter",
           "runtime": true,
           "signature": "memoryStorageAdapter: () => StorageAdapter",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:MergeEpochsOptions": {
+          "aliases": [],
+          "documentation": "Optional membership deltas applied alongside `localSync.mergeEpochs()`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "MergeEpochsOptions",
+          "runtime": false,
+          "signature": "type MergeEpochsOptions = Readonly<{\n  addMembers?: readonly E2eeMemberInput[];\n  createdAt?: number;\n  revokedCutoff?: VersionVector;\n  revokeDeviceIds?: readonly string[];\n  rotateLeafKeys?: Readonly<Record<string, string>>;\n  updateRoles?: Readonly<Record<string, E2eeMemberRole>>;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -39511,7 +39711,7 @@
           "kind": "type",
           "name": "OplogLoadResult",
           "runtime": false,
-          "signature": "type OplogLoadResult = Readonly<{\n  appliedCount: number;\n  document: EditorDocumentValue;\n  frontiers: Frontiers;\n  pendingCount: number;\n  status: 'empty' | 'loaded';\n  unreadable: readonly UnreadableEnvelope[];\n  versionVector: VersionVector;\n}> | Readonly<{\n  document: EditorDocumentValue;\n  frontiers: Frontiers;\n  missingDeps: Frontiers;\n  pendingCount: number;\n  status: 'pending';\n  unreadable: readonly UnreadableEnvelope[];\n  versionVector: VersionVector;\n}> | Readonly<{\n  conflicts: readonly [EditorBranchConflict, ...EditorBranchConflict[]];\n  document: EditorDocumentValue;\n  frontiers: Frontiers;\n  mergeBase: EditorDocumentValue;\n  pendingCount: number;\n  remoteDocument: EditorDocumentValue;\n  status: 'conflict';\n  unreadable: readonly UnreadableEnvelope[];\n  versionVector: VersionVector;\n}> | Readonly<{\n  missingFrontiers: Frontiers;\n  shallowRoot: Frontiers;\n  status: 'shallow-root-mismatch';\n  unreadable: readonly UnreadableEnvelope[];\n}> | Readonly<{\n  actualSchema: string;\n  expectedSchema: string;\n  status: 'schema-mismatch';\n  unreadable: readonly UnreadableEnvelope[];\n}> | Readonly<{\n  conflictingEpochIds: readonly KeyEpochId[];\n  status: 'epoch-fork';\n  unreadable: readonly UnreadableEnvelope[];\n}>;",
+          "signature": "type OplogLoadResult = Readonly<{\n  appliedCount: number;\n  document: EditorDocumentValue;\n  frontiers: Frontiers;\n  pendingCount: number;\n  status: 'empty' | 'loaded';\n  unreadable: readonly UnreadableEnvelope[];\n  versionVector: VersionVector;\n}> | Readonly<{\n  document: EditorDocumentValue;\n  frontiers: Frontiers;\n  missingDeps: Frontiers;\n  pendingCount: number;\n  status: 'pending';\n  unreadable: readonly UnreadableEnvelope[];\n  versionVector: VersionVector;\n}> | Readonly<{\n  conflicts: readonly [EditorBranchConflict, ...EditorBranchConflict[]];\n  document: EditorDocumentValue;\n  frontiers: Frontiers;\n  mergeBase: EditorDocumentValue;\n  pendingCount: number;\n  remoteDocument: EditorDocumentValue;\n  status: 'conflict';\n  unreadable: readonly UnreadableEnvelope[];\n  versionVector: VersionVector;\n}> | Readonly<{\n  missingFrontiers: Frontiers;\n  shallowRoot: Frontiers;\n  status: 'shallow-root-mismatch';\n  unreadable: readonly UnreadableEnvelope[];\n}> | Readonly<{\n  actualSchema: string;\n  expectedSchema: string;\n  status: 'schema-mismatch';\n  unreadable: readonly UnreadableEnvelope[];\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -39603,14 +39803,36 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/local:RatchetTreePathEntry": {
+          "aliases": [],
+          "documentation": "One internal path update entry inside a BeeKEM `RatchetTreeUpdate`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "RatchetTreePathEntry",
+          "runtime": false,
+          "signature": "type RatchetTreePathEntry = Readonly<{\n  ciphertexts: readonly TreePathCiphertext[];\n  derivedFromChild?: number;\n  nodeIndex: number;\n  publicKey: string;\n  secretCommit: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:RatchetTreeUpdate": {
+          "aliases": [],
+          "documentation": "Compact O(log N) BeeKEM ratchet-tree update committed by one `KeyEpochRecord`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "RatchetTreeUpdate",
+          "runtime": false,
+          "signature": "type RatchetTreeUpdate = Readonly<{\n  activeRootIndex: number;\n  capacity: number;\n  path: readonly RatchetTreePathEntry[];\n  senderLeafIndex: number;\n  senderWrap?: TreePathCiphertext;\n  treeHash: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/local:rotateKeyEpoch": {
           "aliases": [],
-          "documentation": "Rotates a key epoch to `seq + 1` with a brand-new 256-bit root secret wrapped only\nfor surviving and newly added members, signed by an `'admin'` from `previousEpoch`.",
+          "documentation": "Rotates a key epoch (or merges concurrent offline DAG heads) in O(log N) WebCrypto X25519 operations.\nAccepts the verified ancestor epochs (`previousEpochs`) and optionally pins `parentEpochIds`\n(defaulting to all current DAG heads of `previousEpochs`).",
           "entrypoint": "platejs/sync/local",
           "kind": "const",
           "name": "rotateKeyEpoch",
           "runtime": true,
-          "signature": "rotateKeyEpoch: (options: Readonly<{\n  addMembers?: readonly E2eeEpochMember[];\n  adminIdentity: DeviceIdentity;\n  checkpointEnvelopeId?: string;\n  createdAt?: number;\n  previousEpoch: KeyEpochRecord;\n  revokedCutoff?: VersionVector;\n  revokeDeviceIds?: readonly string[];\n}>) => Promise<KeyEpochResult>",
+          "signature": "rotateKeyEpoch: (options: Readonly<{\n  addMembers?: readonly E2eeMemberInput[];\n  adminIdentity: DeviceIdentity;\n  checkpointEnvelopeId?: string;\n  createdAt?: number;\n  parentEpochIds?: readonly KeyEpochId[];\n  previousEpochs: readonly KeyEpochRecord[];\n  revokedCutoff?: VersionVector;\n  revokeDeviceIds?: readonly string[];\n  rotateLeafKeys?: Readonly<Record<string, string>>;\n  trustedGenesisEpochId?: KeyEpochId;\n  updateRoles?: Readonly<Record<string, E2eeMemberRole>>;\n}>) => Promise<KeyEpochResult>",
           "source": null,
           "typeParameters": []
         },
@@ -39713,6 +39935,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/local:TreePathCiphertext": {
+          "aliases": [],
+          "documentation": "One encrypted 32-byte path/node secret targeting a BeeKEM tree node.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "TreePathCiphertext",
+          "runtime": false,
+          "signature": "type TreePathCiphertext = Readonly<{\n  ciphertext: string;\n  ephemeralPublicKey: string;\n  iv: string;\n  targetNodeEpochId: KeyEpochId | 'leaf' | 'self';\n  targetNodeIndex: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/local:UnreadableEnvelope": {
           "aliases": [],
           "documentation": "Diagnostics entry surfaced whenever an encrypted envelope cannot be opened.",
@@ -39726,7 +39959,7 @@
         },
         "platejs/sync/local:UnreadableEnvelopeReason": {
           "aliases": [],
-          "documentation": "Typed unreadable reasons for E2EE envelope processing (Jazz 2-inspired).",
+          "documentation": "Typed unreadable reasons for E2EE envelope processing.",
           "entrypoint": "platejs/sync/local",
           "kind": "type",
           "name": "UnreadableEnvelopeReason",
@@ -39737,12 +39970,12 @@
         },
         "platejs/sync/local:unwrapEpochKey": {
           "aliases": [],
-          "documentation": "Unwraps an epoch's 32-byte root secret for `identity` into a non-extractable HKDF `CryptoKey`.",
+          "documentation": "Unwraps an epoch's non-extractable HKDF `CryptoKey` for `identity` via O(1) warm cache\nor O(log N) BeeKEM tree traversal.",
           "entrypoint": "platejs/sync/local",
           "kind": "const",
           "name": "unwrapEpochKey",
           "runtime": true,
-          "signature": "unwrapEpochKey: (epochRecord: KeyEpochRecord, identity: DeviceIdentity) => Promise<Readonly<{\n  epochKey: CryptoKey;\n  ok: true;\n  role: E2eeMemberRole;\n}> | Readonly<{\n  ok: false;\n  reason: 'invalid-ciphertext' | 'key-unavailable';\n}>>",
+          "signature": "unwrapEpochKey: (epochRecord: KeyEpochRecord, identity: DeviceIdentity, options?: Readonly<{\n  epochs?: readonly KeyEpochRecord[];\n  verifiedGraph?: VerifiedKeyEpochGraph;\n}>) => Promise<Readonly<{\n  epochKey: CryptoKey;\n  ok: true;\n  role: E2eeMemberRole;\n}> | Readonly<{\n  ok: false;\n  reason: 'invalid-ciphertext' | 'key-unavailable';\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -39757,6 +39990,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/local:VerifiedKeyEpochGraph": {
+          "aliases": [],
+          "documentation": "Verified causal epoch DAG state returned by `verifyKeyEpochGraph`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "VerifiedKeyEpochGraph",
+          "runtime": false,
+          "signature": "type VerifiedKeyEpochGraph = Readonly<{\n  conflictResolutions: readonly EpochConflictResolution[];\n  convergedMembers: readonly E2eeEpochMember[];\n  epochs: readonly KeyEpochRecord[];\n  excludedEpochIds: ReadonlySet<KeyEpochId>;\n  hasConcurrentHeads: boolean;\n  heads: readonly KeyEpochRecord[];\n  latestEpoch: KeyEpochRecord;\n  membersByEpochId: ReadonlyMap<KeyEpochId, readonly E2eeEpochMember[]>;\n  ok: true;\n  /** Highest-depth non-excluded head whose member set contains zero concurrently revoked devices, or `null` when merge is required before writing. */\n  safeWriteHead: KeyEpochRecord | null;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/local:verifyEnvelopeSignature": {
           "aliases": [],
           "documentation": "Verifies envelope version, writer write-role authorization (`'admin' | 'edit'`,\nrejecting `'read'` writers!), salt/IV lengths, and Ed25519 signature without holding any DEK.",
@@ -39764,29 +40008,29 @@
           "kind": "const",
           "name": "verifyEnvelopeSignature",
           "runtime": true,
-          "signature": "verifyEnvelopeSignature: (envelope: EncryptedEnvelope, epochRecord: KeyEpochRecord) => Promise<Readonly<{\n  ok: true;\n  role: 'admin' | 'edit';\n}> | Readonly<{\n  ok: false;\n  reason: 'invalid-signature' | 'unauthorized' | 'unsupported-version';\n}>>",
+          "signature": "verifyEnvelopeSignature: (envelope: EncryptedEnvelope, epochRecord: KeyEpochRecord, membersOrGraph?: readonly E2eeEpochMember[] | VerifiedKeyEpochGraph) => Promise<Readonly<{\n  ok: true;\n  role: 'admin' | 'edit';\n}> | Readonly<{\n  ok: false;\n  reason: 'invalid-signature' | 'unauthorized' | 'unsupported-version';\n}>>",
           "source": null,
           "typeParameters": []
         },
-        "platejs/sync/local:verifyKeyEpochChain": {
+        "platejs/sync/local:verifyKeyEpochGraph": {
           "aliases": [],
-          "documentation": "Verifies a signed `KeyEpochRecord` chain against a pinned `trustedGenesisEpochId`,\nenforcing contiguous `seq`, admin continuity, unique identities, content-addressed\n`epochId`, Ed25519 signatures, and explicit fork detection.",
+          "documentation": "Verifies a causal DAG of signed v2 BeeKEM `KeyEpochRecord`s anchored at `trustedGenesisEpochId`.\nValidates schema, parent acyclicity, monotonic depths, content-addressed `epochId`s,\ndeterministic seniority-ordered authority convergence, `membersHash`, Ed25519 admin signatures,\nrevoked-setter blanking, and RFC 9420 §7.8 Merkle `treeHash`es.",
           "entrypoint": "platejs/sync/local",
           "kind": "const",
-          "name": "verifyKeyEpochChain",
+          "name": "verifyKeyEpochGraph",
           "runtime": true,
-          "signature": "verifyKeyEpochChain: (records: readonly KeyEpochRecord[], options: Readonly<{\n  docId: string;\n  spaceId: string;\n  trustedGenesisEpochId: KeyEpochId;\n}>) => Promise<VerifyKeyEpochChainResult>",
+          "signature": "verifyKeyEpochGraph: (records: readonly KeyEpochRecord[], options: Readonly<{\n  docId: string;\n  spaceId: string;\n  trustedGenesisEpochId: KeyEpochId;\n}>) => Promise<VerifyKeyEpochGraphResult>",
           "source": null,
           "typeParameters": []
         },
-        "platejs/sync/local:VerifyKeyEpochChainResult": {
+        "platejs/sync/local:VerifyKeyEpochGraphResult": {
           "aliases": [],
-          "documentation": "Discriminated verification outcome for `verifyKeyEpochChain`.",
+          "documentation": "Discriminated verification outcome for `verifyKeyEpochGraph`.",
           "entrypoint": "platejs/sync/local",
           "kind": "type",
-          "name": "VerifyKeyEpochChainResult",
+          "name": "VerifyKeyEpochGraphResult",
           "runtime": false,
-          "signature": "type VerifyKeyEpochChainResult = Readonly<{\n  latestEpoch: KeyEpochRecord;\n  ok: true;\n  ordered: readonly KeyEpochRecord[];\n}> | Readonly<{\n  conflictingEpochIds: readonly KeyEpochId[];\n  ok: false;\n  reason: 'epoch-fork';\n  seq: number;\n}> | Readonly<{\n  failedSeq: number;\n  message: string;\n  ok: false;\n  reason: 'invalid';\n}>;",
+          "signature": "type VerifyKeyEpochGraphResult = VerifiedKeyEpochGraph | Readonly<{\n  failedEpochId?: KeyEpochId;\n  message: string;\n  ok: false;\n  reason: 'invalid';\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -39831,17 +40075,6 @@
           "name": "versionVectorMerge",
           "runtime": true,
           "signature": "versionVectorMerge: (left: VersionVector, right: VersionVector) => VersionVector",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/sync/local:WrappedEpochKey": {
-          "aliases": [],
-          "documentation": "Per-device wrapped 32-byte epoch root secret using ephemeral X25519 + HKDF-SHA-256 + AES-256-GCM.",
-          "entrypoint": "platejs/sync/local",
-          "kind": "type",
-          "name": "WrappedEpochKey",
-          "runtime": false,
-          "signature": "type WrappedEpochKey = Readonly<{\n  deviceId: string;\n  ephemeralPublicKey: string;\n  iv: string;\n  wrappedKey: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -45237,7 +45470,7 @@
           "kind": "type",
           "name": "BlobE2eeConfig",
           "runtime": false,
-          "signature": "type BlobE2eeConfig = Readonly<{\n  /** Returns the current active `KeyEpochRecord` for writes. */\n  activeEpoch: () => KeyEpochRecord;\n  /** Authorization domain ID matching `KeyEpochRecord.docId` (one document or one shared-membership vault domain). */\n  domainId: string;\n  /** Returns all known `KeyEpochRecord`s in this chain for verification and historical lookup. */\n  epochs: () => readonly KeyEpochRecord[];\n  /** Device cryptographic identity used to unwrap epoch keys and Ed25519-sign writes, rewraps, and re-encrypts. */\n  identity: DeviceIdentity;\n  /** Optional epoch key cache/resolver; defaults to unwrapping from `epochs()` using `identity`. */\n  resolveEpochKey?: (epochId: KeyEpochId) => CryptoKey | null | Promise<CryptoKey | null>;\n  spaceId: string;\n  /** Pinned genesis `KeyEpochId` anchoring `verifyKeyEpochChain`. */\n  trustedGenesisEpochId: KeyEpochId;\n}>;",
+          "signature": "type BlobE2eeConfig = Readonly<{\n  /** Returns the current active `KeyEpochRecord` for writes. */\n  activeEpoch: () => KeyEpochRecord;\n  /** Authorization domain ID matching `KeyEpochRecord.docId` (one document or one shared-membership vault domain). */\n  domainId: string;\n  /** Returns all known `KeyEpochRecord`s in this chain for verification and historical lookup. */\n  epochs: () => readonly KeyEpochRecord[];\n  /** Device cryptographic identity used to unwrap epoch keys and Ed25519-sign writes, rewraps, and re-encrypts. */\n  identity: DeviceIdentity;\n  /** Optional epoch key cache/resolver; defaults to unwrapping from `epochs()` using `identity`. */\n  resolveEpochKey?: (epochId: KeyEpochId) => CryptoKey | null | Promise<CryptoKey | null>;\n  spaceId: string;\n  /** Pinned genesis `KeyEpochId` anchoring `verifyKeyEpochGraph`. */\n  trustedGenesisEpochId: KeyEpochId;\n}>;",
           "source": null,
           "typeParameters": []
         },

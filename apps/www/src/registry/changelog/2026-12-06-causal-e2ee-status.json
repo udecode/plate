@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-causal-e2ee-status",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-causal-e2ee-status.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Update local-sync-status and e2ee-room-console for causal group E2EE epochs",
+  "targets": [
+    {
+      "name": "local-sync-status",
+      "files": [
+        "apps/www/src/registry/components/editor/local-sync-status.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "e2ee-room-console",
+      "files": [
+        "apps/www/src/registry/components/editor/e2ee-room-console.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-local-sync-status-update-e2ee-room-console-75b79b38",
+      "kind": "behavior",
+      "summary": "Update local-sync-status and e2ee-room-console for causal group E2EE epochs",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["local-sync-status", "e2ee-room-console"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-causal-e2ee-status",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

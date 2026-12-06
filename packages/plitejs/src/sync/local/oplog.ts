@@ -117,7 +117,8 @@ import {
   sha256HexBytes,
   type UnreadableEnvelope,
   unwrapEpochKey,
-  verifyKeyEpochChain,
+  type VerifiedKeyEpochGraph,
+  verifyKeyEpochGraph,
 } from './crypto';
 import { LocalSyncError } from './errors';
 import {
@@ -245,11 +246,6 @@ export type OplogLoadResult =
       actualSchema: string;
       expectedSchema: string;
       status: 'schema-mismatch';
-      unreadable: readonly UnreadableEnvelope[];
-    }>
-  | Readonly<{
-      conflictingEpochIds: readonly KeyEpochId[];
-      status: 'epoch-fork';
       unreadable: readonly UnreadableEnvelope[];
     }>;
 
@@ -1158,6 +1154,7 @@ export const createLocalOplog = (
     ? [...options.e2ee.initialEpochs]
     : [];
   let e2eeVerified = false;
+  let e2eeGraph: VerifiedKeyEpochGraph | null = null;
   let activeEpochRecord: KeyEpochRecord | null = null;
   let activeEpochKey: CryptoKey | null = null;
 
@@ -1170,44 +1167,73 @@ export const createLocalOplog = (
   const ensureE2eeReady = async (): Promise<Readonly<{
     epochKey: CryptoKey;
     epochRecord: KeyEpochRecord;
+    verifiedGraph: VerifiedKeyEpochGraph;
   }> | null> => {
     if (!options.e2ee) return null;
-    if (e2eeVerified && activeEpochRecord && activeEpochKey) {
-      return { epochKey: activeEpochKey, epochRecord: activeEpochRecord };
+    if (e2eeVerified && e2eeGraph && activeEpochRecord && activeEpochKey) {
+      return {
+        epochKey: activeEpochKey,
+        epochRecord: activeEpochRecord,
+        verifiedGraph: e2eeGraph,
+      };
     }
 
-    const verified = await verifyKeyEpochChain(e2eeEpochs, {
+    const verified = await verifyKeyEpochGraph(e2eeEpochs, {
       docId,
       spaceId: options.e2ee.spaceId,
       trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
     });
 
     if (!verified.ok) {
-      if (verified.reason === 'epoch-fork') {
-        throw new LocalSyncError(
-          'epoch-fork',
-          `Detected key epoch fork at seq ${verified.seq}: ${verified.conflictingEpochIds.join(', ')}`
-        );
-      }
       throw new LocalSyncError('invalid-epoch-chain', verified.message);
     }
 
-    e2eeEpochs = verified.ordered;
-    const latest = verified.latestEpoch;
-    const unwrapped = await unwrapEpochKey(latest, options.e2ee.identity);
+    e2eeGraph = verified;
+    e2eeEpochs = verified.epochs;
+    const writeHead = verified.safeWriteHead;
+
+    if (!writeHead) {
+      throw new LocalSyncError(
+        'unauthorized',
+        'Concurrent key epoch branches have conflicting revocations; merge epochs before writing.'
+      );
+    }
+
+    const e2eeDeviceId = options.e2ee.identity.deviceId;
+    const convergedMember = verified.convergedMembers.find(
+      (m) => m.deviceId === e2eeDeviceId
+    );
+
+    if (
+      !convergedMember ||
+      (convergedMember.role !== 'admin' && convergedMember.role !== 'edit')
+    ) {
+      throw new LocalSyncError(
+        'unauthorized',
+        `Device "${options.e2ee.identity.deviceId}" lacks write role in converged epoch state.`
+      );
+    }
+
+    const unwrapped = await unwrapEpochKey(writeHead, options.e2ee.identity, {
+      verifiedGraph: verified,
+    });
 
     if (!unwrapped.ok) {
       throw new LocalSyncError(
         'unauthorized',
-        `Unable to unwrap active epoch ${latest.epochId}: ${unwrapped.reason}`
+        `Unable to unwrap active epoch ${writeHead.epochId}: ${unwrapped.reason}`
       );
     }
 
-    activeEpochRecord = latest;
+    activeEpochRecord = writeHead;
     activeEpochKey = unwrapped.epochKey;
     e2eeVerified = true;
 
-    return { epochKey: activeEpochKey, epochRecord: activeEpochRecord };
+    return {
+      epochKey: activeEpochKey,
+      epochRecord: activeEpochRecord,
+      verifiedGraph: verified,
+    };
   };
 
   const isDepSatisfied = (dep: OpId): boolean => {
@@ -3237,7 +3263,7 @@ export const createLocalOplog = (
 
   const decodeStorageChunk = async (
     chunk: StorageChunk,
-    verifiedChain: readonly KeyEpochRecord[]
+    verifiedGraph: VerifiedKeyEpochGraph | null
   ): Promise<
     | Readonly<{ ok: true; payload: OplogWirePayload }>
     | Readonly<{
@@ -3266,7 +3292,7 @@ export const createLocalOplog = (
         expectedDocId: docId,
         expectedSpaceId: options.e2ee.spaceId,
         identity: options.e2ee.identity,
-        verifiedChain,
+        ...(verifiedGraph ? { verifiedGraph } : { epochs: e2eeEpochs }),
       });
 
       if (!decrypted.ok) {
@@ -4162,6 +4188,8 @@ export const createLocalOplog = (
 
       const shallow = compactOptions.shallow === true;
 
+      let verifiedGraph: VerifiedKeyEpochGraph | null = null;
+
       if (options.e2ee) {
         const ready = await ensureE2eeReady();
 
@@ -4171,12 +4199,12 @@ export const createLocalOplog = (
             'Active E2EE key epoch is unavailable for compaction.'
           );
         }
+        ({ verifiedGraph } = ready);
       }
 
       // 1. Scan ALL epoch prefixes for this doc so superseded old-epoch chunks are also reclaimed,
       //    while recording full entries, pending, and shallowBaseVv for exact coverage proofs.
       const existingChunks = await storage.loadRange([namespace, docId]);
-      const verifiedChain = options.e2ee ? e2eeEpochs : [];
       const loadedEntriesByKey: Array<
         Readonly<{
           entries: readonly OplogEntry[];
@@ -4191,7 +4219,7 @@ export const createLocalOplog = (
         const kind = chunk.key[3];
 
         if (kind !== 'inc' && kind !== 'snap' && kind !== 'shallow') continue;
-        const decoded = await decodeStorageChunk(chunk, verifiedChain);
+        const decoded = await decodeStorageChunk(chunk, verifiedGraph);
 
         if (!decoded.ok) continue;
         loadedEntriesByKey.push({
@@ -4420,7 +4448,7 @@ export const createLocalOplog = (
         });
       }
 
-      let verifiedChain: readonly KeyEpochRecord[] = [];
+      let verifiedGraph: VerifiedKeyEpochGraph | null = null;
 
       if (options.e2ee) {
         const storedEpochChunks = await storage.loadRange([
@@ -4442,32 +4470,41 @@ export const createLocalOplog = (
           allEpochs.push(parsed as unknown as KeyEpochRecord);
         }
 
-        const verified = await verifyKeyEpochChain(allEpochs, {
+        const verified = await verifyKeyEpochGraph(allEpochs, {
           docId,
           spaceId: options.e2ee.spaceId,
           trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
         });
 
         if (!verified.ok) {
-          if (verified.reason === 'epoch-fork') {
-            return Object.freeze({
-              conflictingEpochIds: verified.conflictingEpochIds,
-              status: 'epoch-fork',
-              unreadable: Object.freeze([]),
-            });
-          }
           throw new LocalSyncError('invalid-epoch-chain', verified.message);
         }
 
-        e2eeEpochs = verified.ordered;
-        verifiedChain = verified.ordered;
-        const latest = verified.latestEpoch;
-        const unwrapped = await unwrapEpochKey(latest, options.e2ee.identity);
+        e2eeGraph = verified;
+        e2eeEpochs = verified.epochs;
+        verifiedGraph = verified;
+        const writeHead = verified.safeWriteHead;
 
-        if (unwrapped.ok) {
-          activeEpochRecord = latest;
-          activeEpochKey = unwrapped.epochKey;
-          e2eeVerified = true;
+        if (writeHead) {
+          const unwrapped = await unwrapEpochKey(
+            writeHead,
+            options.e2ee.identity,
+            { verifiedGraph: verified }
+          );
+
+          if (unwrapped.ok) {
+            activeEpochRecord = writeHead;
+            activeEpochKey = unwrapped.epochKey;
+            e2eeVerified = true;
+          } else {
+            activeEpochRecord = null;
+            activeEpochKey = null;
+            e2eeVerified = false;
+          }
+        } else {
+          activeEpochRecord = null;
+          activeEpochKey = null;
+          e2eeVerified = false;
         }
       }
 
@@ -4489,7 +4526,7 @@ export const createLocalOplog = (
       const unreadable: UnreadableEnvelope[] = [];
 
       for (const chunk of chunks) {
-        const res = await decodeStorageChunk(chunk, verifiedChain);
+        const res = await decodeStorageChunk(chunk, verifiedGraph);
 
         if (res.ok) {
           decodedPayloads.push(res.payload);
@@ -4891,32 +4928,32 @@ export const createLocalOplog = (
         );
       }
 
-      const nextChain = [...e2eeEpochs, record];
-      const verified = await verifyKeyEpochChain(nextChain, {
+      const nextEpochs = [...e2eeEpochs, record];
+      const verified = await verifyKeyEpochGraph(nextEpochs, {
         docId,
         spaceId: options.e2ee.spaceId,
         trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
       });
 
       if (!verified.ok) {
-        if (verified.reason === 'epoch-fork') {
-          throw new LocalSyncError(
-            'epoch-fork',
-            `Epoch fork detected at seq ${verified.seq}.`
-          );
-        }
         throw new LocalSyncError('invalid-epoch-chain', verified.message);
       }
 
-      e2eeEpochs = verified.ordered;
-      const latest = verified.latestEpoch;
-      const unwrapped = await unwrapEpochKey(latest, options.e2ee.identity);
+      e2eeGraph = verified;
+      e2eeEpochs = verified.epochs;
+      const writeHead = verified.safeWriteHead;
+      const unwrapped = writeHead
+        ? await unwrapEpochKey(writeHead, options.e2ee.identity, {
+            verifiedGraph: verified,
+          })
+        : null;
 
-      activeEpochRecord = latest;
-      if (unwrapped.ok) {
+      if (writeHead && unwrapped?.ok) {
+        activeEpochRecord = writeHead;
         activeEpochKey = unwrapped.epochKey;
         e2eeVerified = true;
       } else {
+        activeEpochRecord = null;
         activeEpochKey = null;
         e2eeVerified = false;
       }
@@ -4927,17 +4964,25 @@ export const createLocalOplog = (
             namespace,
             docId,
             'epochs',
-            String(record.seq).padStart(10, '0'),
+            String(record.depth).padStart(10, '0'),
             record.epochId,
           ],
           encodeJsonBytes(record)
         );
-        // Write a fresh snapshot under the new epoch ONLY for devices with write authority
-        // so `'read'` members never fail on epoch rotation.
+        // Write a fresh snapshot under the new epoch ONLY when this epoch is the safe write head
+        // and the device retains write authority in converged membership.
+        const e2eeDeviceId = options.e2ee.identity.deviceId;
+        const convergedMember = verified.convergedMembers.find(
+          (m) => m.deviceId === e2eeDeviceId
+        );
+
         if (
+          writeHead?.epochId === record.epochId &&
           activeEpochKey &&
-          unwrapped.ok &&
-          (unwrapped.role === 'admin' || unwrapped.role === 'edit')
+          unwrapped?.ok &&
+          (unwrapped.role === 'admin' || unwrapped.role === 'edit') &&
+          convergedMember !== undefined &&
+          (convergedMember.role === 'admin' || convergedMember.role === 'edit')
         ) {
           const snap = await exportPayload({ mode: 'snapshot' });
 

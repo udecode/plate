@@ -1,7 +1,6 @@
 /** Machine-readable error code carried by `LocalSyncError`. */
 export type LocalSyncErrorCode =
   | 'destroyed'
-  | 'epoch-fork'
   | 'invalid-epoch-chain'
   | 'invalid-key'
   | 'invalid-payload'

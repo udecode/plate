@@ -1,4 +1,5 @@
 import {
+  ancestorEpochsOf,
   decryptEnvelope,
   deriveEpochBits,
   type DeviceIdentity,
@@ -9,7 +10,8 @@ import {
   type KeyEpochRecord,
   LocalSyncError,
   unwrapEpochKey,
-  verifyKeyEpochChain,
+  type VerifiedKeyEpochGraph,
+  verifyKeyEpochGraph,
 } from '../../sync/local';
 import { isPlainObject } from '../../sync/wire/json';
 import { sha256HexSync, sha256Sync } from '../../sync/wire/sha256';
@@ -367,41 +369,67 @@ export const decryptBlobChunk = async (
   }
 };
 
-/** Validates and verifies the E2EE `KeyEpochRecord` chain for `(spaceId, domainId)`. */
-export const verifyBlobEpochChain = async (
+/** Validates and verifies the E2EE `KeyEpochRecord` causal DAG for `(spaceId, domainId)`. */
+export const verifyBlobEpochGraph = async (
   e2ee: BlobE2eeConfig
-): Promise<readonly KeyEpochRecord[]> => {
+): Promise<VerifiedKeyEpochGraph> => {
   const records = e2ee.epochs();
-  const result = await verifyKeyEpochChain(records, {
+  const result = await verifyKeyEpochGraph(records, {
     docId: e2ee.domainId,
     spaceId: e2ee.spaceId,
     trustedGenesisEpochId: e2ee.trustedGenesisEpochId,
   });
 
   if (!result.ok) {
-    const detail =
-      'message' in result
-        ? result.message
-        : `conflicting epochs: ${result.conflictingEpochIds.join(', ')}`;
-
     throw new BlobStoreError(
       'unauthorized-writer',
-      `Blob E2EE key epoch chain verification failed (${result.reason}): ${detail}`
+      `Blob E2EE key epoch graph verification failed (${result.reason}): ${result.message}`
     );
   }
 
-  return result.ordered;
+  return result;
+};
+
+/** Resolves the verified causal ancestor subgraph ending at `epochId`. */
+export const verifyBlobAncestorGraph = async (
+  verifiedGraph: VerifiedKeyEpochGraph,
+  epochId: KeyEpochId,
+  spaceId: string,
+  domainId: string
+): Promise<VerifiedKeyEpochGraph> => {
+  const ancestors = ancestorEpochsOf(verifiedGraph.epochs, epochId);
+
+  if (ancestors.length === verifiedGraph.epochs.length) {
+    return verifiedGraph;
+  }
+  const genesis = verifiedGraph.epochs.find((e) => e.depth === 0);
+
+  if (!genesis || ancestors.length === 0) {
+    return verifiedGraph;
+  }
+  const verified = await verifyKeyEpochGraph(ancestors, {
+    docId: domainId,
+    spaceId,
+    trustedGenesisEpochId: genesis.epochId,
+  });
+
+  return verified.ok ? verified : verifiedGraph;
 };
 
 /** Resolves the non-extractable HKDF epoch key via `e2ee.resolveEpochKey` or `unwrapEpochKey`. */
 export const resolveBlobEpochKey = async (
   e2ee: BlobE2eeConfig,
-  epochRecord: KeyEpochRecord
+  epochRecord: KeyEpochRecord,
+  verifiedGraph?: VerifiedKeyEpochGraph
 ): Promise<CryptoKey | null> => {
   if (e2ee.resolveEpochKey) {
     return e2ee.resolveEpochKey(epochRecord.epochId);
   }
-  const unwrapped = await unwrapEpochKey(epochRecord, e2ee.identity);
+  const unwrapped = await unwrapEpochKey(
+    epochRecord,
+    e2ee.identity,
+    verifiedGraph ? { verifiedGraph } : undefined
+  );
 
   return unwrapped.ok ? unwrapped.epochKey : null;
 };
@@ -515,7 +543,7 @@ export const openBlobSlotEnvelope = async (
     expectedHash: BlobHash;
     identity: DeviceIdentity;
     spaceId: string;
-    verifiedChain: readonly KeyEpochRecord[];
+    verifiedGraph: VerifiedKeyEpochGraph;
   }>
 ): Promise<OpenedBlobSlot> => {
   let parsedEnvelope: unknown;
@@ -543,17 +571,59 @@ export const openBlobSlotEnvelope = async (
     );
   }
 
-  const epochIndex = options.verifiedChain.findIndex(
-    (r) => r.epochId === options.epochRecord.epochId
+  if (options.verifiedGraph.excludedEpochIds.has(options.epochRecord.epochId)) {
+    throw new BlobStoreError(
+      'unauthorized-writer',
+      `Blob manifest epoch ${options.epochRecord.epochId} is excluded by causal authority.`
+    );
+  }
+
+  // Verify the writer was actually added and granted write access by a NON-EXCLUDED epoch
+  // in `Anc(epochRecord)` of the full verified graph (preventing a writer added on an excluded
+  // compromised-admin branch from sealing blobs under a downstream non-excluded child epoch).
+  const fullAncestors = ancestorEpochsOf(
+    options.verifiedGraph.epochs,
+    options.epochRecord.epochId
   );
+  const nonExcludedAncestors = fullAncestors.filter(
+    (ep) => !options.verifiedGraph.excludedEpochIds.has(ep.epochId)
+  );
+  const writerHasNonExcludedAdd = nonExcludedAncestors.some((ep) =>
+    ep.ops.some(
+      (op) =>
+        op.kind === 'add' &&
+        op.member.deviceId === parsedEnvelope.writerDeviceId
+    )
+  );
+  const writerHasNonExcludedWriteGrant = nonExcludedAncestors.some((ep) =>
+    ep.ops.some(
+      (op) =>
+        (op.kind === 'add' &&
+          op.member.deviceId === parsedEnvelope.writerDeviceId &&
+          (op.member.role === 'admin' || op.member.role === 'edit')) ||
+        (op.kind === 'set-role' &&
+          op.deviceId === parsedEnvelope.writerDeviceId &&
+          (op.role === 'admin' || op.role === 'edit'))
+    )
+  );
+
+  if (!writerHasNonExcludedAdd || !writerHasNonExcludedWriteGrant) {
+    throw new BlobStoreError(
+      'unauthorized-writer',
+      `Blob manifest writer "${String(parsedEnvelope.writerDeviceId)}" lacks non-excluded authorization in epoch ${options.epochRecord.epochId}.`
+    );
+  }
+
   // Historical immutable content-addressed blobs verified under an earlier epoch remain
   // readable/rewrappable/reencryptable even if their original editor is later revoked in a
   // newer epoch (the writer's role in `epochRecord` is still enforced fail-closed, and the
   // decrypted slot must bind `payload.hash === expectedHash`).
-  const chainUpToEpoch =
-    epochIndex !== -1
-      ? options.verifiedChain.slice(0, epochIndex + 1)
-      : options.verifiedChain;
+  const ancestorGraph = await verifyBlobAncestorGraph(
+    options.verifiedGraph,
+    options.epochRecord.epochId,
+    options.spaceId,
+    options.domainId
+  );
 
   const envelope = parsedEnvelope as EncryptedEnvelope;
   const result = await decryptEnvelope({
@@ -561,7 +631,7 @@ export const openBlobSlotEnvelope = async (
     expectedDocId: options.domainId,
     expectedSpaceId: options.spaceId,
     identity: options.identity,
-    verifiedChain: chainUpToEpoch,
+    verifiedGraph: ancestorGraph,
   });
 
   if (!result.ok) {

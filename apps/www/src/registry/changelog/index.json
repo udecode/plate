@@ -27,6 +27,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-causal-e2ee-status",
+      "href": "/registry/changelog/2026-12-06-causal-e2ee-status.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Update local-sync-status and e2ee-room-console for causal group E2EE epochs",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["local-sync-status", "e2ee-room-console"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-column-removed-node-crash",
       "href": "/registry/changelog/2026-12-06-column-removed-node-crash.json",
       "status": "draft",

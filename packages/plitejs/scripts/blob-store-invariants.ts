@@ -597,11 +597,11 @@ const checkE2eeSlotsRewrapAndSecurity = async (): Promise<void> => {
   const epoch2 = await rotateKeyEpoch({
     addMembers: [{ ...joiner.publicIdentity, role: 'edit' }],
     adminIdentity: admin,
-    previousEpoch: epoch1.epochRecord,
+    previousEpochs: [epoch1.epochRecord],
   });
   const epoch3 = await rotateKeyEpoch({
     adminIdentity: admin,
-    previousEpoch: epoch2.epochRecord,
+    previousEpochs: [epoch1.epochRecord, epoch2.epochRecord],
     revokeDeviceIds: [reader.deviceId],
   });
 
@@ -774,20 +774,45 @@ const checkE2eeSlotsRewrapAndSecurity = async (): Promise<void> => {
   assert.equal(remote.stats().chunkPuts, chunkPutsBeforeReencrypt + 3);
   assert.deepEqual(await adminStore.read(manifest1.uri), payload);
 
-  // Reencrypting again for the SAME epoch succeeds (overwrites remote slot with ifAbsent: false)
-  // and reencrypting for a non-active epoch targets that requested epoch rather than activeEpoch().
+  // Reencrypting again for the SAME epoch succeeds (overwrites remote slot with ifAbsent: false),
+  // targeting a pre-revocation epoch (which still includes revoked `editor`) is refused fail-closed,
+  // and reencrypting for a non-active safe epoch targets that requested epoch rather than activeEpoch().
   const reencryptedSame = await adminStore.reencrypt(
     manifest1.uri,
     epoch3.epochRecord.epochId
   );
 
   assert.equal(reencryptedSame.epochId, epoch3.epochRecord.epochId);
-  const reencryptedTargetE2 = await adminStore.reencrypt(
-    manifest1.uri,
-    epoch2.epochRecord.epochId
+  await assert.rejects(
+    () => adminStore.reencrypt(manifest1.uri, epoch2.epochRecord.epochId),
+    (err: unknown) =>
+      err instanceof BlobStoreError && err.code === 'unauthorized-writer'
   );
 
-  assert.equal(reencryptedTargetE2.epochId, epoch2.epochRecord.epochId);
+  const epoch3b = await rotateKeyEpoch({
+    adminIdentity: admin,
+    previousEpochs: [
+      epoch1.epochRecord,
+      epoch2.epochRecord,
+      epoch3.epochRecord,
+    ],
+  });
+
+  adminActive = epoch3b.epochRecord;
+  adminChain = [
+    epoch1.epochRecord,
+    epoch2.epochRecord,
+    epoch3.epochRecord,
+    epoch3b.epochRecord,
+  ];
+  const reencryptedTargetE3 = await adminStore.reencrypt(
+    manifest1.uri,
+    epoch3.epochRecord.epochId
+  );
+
+  assert.equal(reencryptedTargetE3.epochId, epoch3.epochRecord.epochId);
+  adminActive = epoch3.epochRecord;
+  adminChain = [epoch1.epochRecord, epoch2.epochRecord, epoch3.epochRecord];
   assert.deepEqual(await joinerStore.read(manifest1.uri), payload);
 
   // Post-genesis member (cannot unwrap epoch1) pulls epoch2 blobs via sync({ pullRefs })
@@ -822,7 +847,11 @@ const checkE2eeSlotsRewrapAndSecurity = async (): Promise<void> => {
   await joinerStore.push(joinerBlob.uri);
   const epoch4 = await rotateKeyEpoch({
     adminIdentity: admin,
-    previousEpoch: epoch3.epochRecord,
+    previousEpochs: [
+      epoch1.epochRecord,
+      epoch2.epochRecord,
+      epoch3.epochRecord,
+    ],
     revokeDeviceIds: [joiner.deviceId],
   });
 

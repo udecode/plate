@@ -3,6 +3,7 @@ import {
   type EncryptedEnvelope,
   type KeyEpochId,
   type KeyEpochRecord,
+  type VerifiedKeyEpochGraph,
 } from '../../sync/local';
 import { isPlainObject } from '../../sync/wire/json';
 import { createSha256Hasher } from '../../sync/wire/sha256';
@@ -22,7 +23,8 @@ import {
   sealBlobSlotEnvelope,
   sha256BytesFast,
   toBase64Url,
-  verifyBlobEpochChain,
+  verifyBlobAncestorGraph,
+  verifyBlobEpochGraph,
 } from './crypto';
 import {
   type BlobByteRange,
@@ -549,9 +551,32 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
 
   const requireWriteRole = (
     config: BlobE2eeConfig,
+    verifiedGraph: VerifiedKeyEpochGraph,
     epochRecord: KeyEpochRecord
   ): void => {
-    const member = epochRecord.members.find(
+    if (verifiedGraph.excludedEpochIds.has(epochRecord.epochId)) {
+      throw new BlobStoreError(
+        'unauthorized-writer',
+        `Epoch ${epochRecord.epochId} is excluded by causal authority.`
+      );
+    }
+
+    const convergedWriter = verifiedGraph.convergedMembers.find(
+      (m) => m.deviceId === config.identity.deviceId
+    );
+
+    if (
+      !convergedWriter ||
+      (convergedWriter.role !== 'admin' && convergedWriter.role !== 'edit')
+    ) {
+      throw new BlobStoreError(
+        'unauthorized-writer',
+        `Device ${config.identity.deviceId} lacks write role in the converged key epoch graph.`
+      );
+    }
+
+    const members = verifiedGraph.membersByEpochId.get(epochRecord.epochId);
+    const member = members?.find(
       (m) => m.deviceId === config.identity.deviceId
     );
 
@@ -559,6 +584,17 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
       throw new BlobStoreError(
         'unauthorized-writer',
         `Device ${config.identity.deviceId} lacks write role in epoch ${epochRecord.epochId}.`
+      );
+    }
+
+    const convergedIds = new Set(
+      verifiedGraph.convergedMembers.map((m) => m.deviceId)
+    );
+
+    if (members?.some((m) => !convergedIds.has(m.deviceId))) {
+      throw new BlobStoreError(
+        'unauthorized-writer',
+        `Epoch ${epochRecord.epochId} includes a device revoked in the converged key epoch graph; merge epochs before sealing new blobs.`
       );
     }
   };
@@ -570,20 +606,32 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
     Readonly<{
       epochKey: CryptoKey;
       epochRecord: KeyEpochRecord;
-      orderedEpochs: readonly KeyEpochRecord[];
+      verifiedGraph: VerifiedKeyEpochGraph;
     }>
   > => {
-    const orderedEpochs = await verifyBlobEpochChain(config);
+    const verifiedGraph = await verifyBlobEpochGraph(config);
     const desiredId = targetEpochId ?? config.activeEpoch().epochId;
-    const epochRecord = orderedEpochs.find((e) => e.epochId === desiredId);
+    const epochRecord = verifiedGraph.epochs.find(
+      (e) => e.epochId === desiredId
+    );
 
     if (!epochRecord) {
       throw new BlobStoreError(
         'key-unavailable',
-        `Key epoch ${desiredId} is not part of the verified chain for (${config.spaceId}, ${config.domainId}).`
+        `Key epoch ${desiredId} is not part of the verified graph for (${config.spaceId}, ${config.domainId}).`
       );
     }
-    const epochKey = await resolveBlobEpochKey(config, epochRecord);
+    if (verifiedGraph.excludedEpochIds.has(epochRecord.epochId)) {
+      throw new BlobStoreError(
+        'unauthorized-writer',
+        `Key epoch ${desiredId} is excluded by causal authority.`
+      );
+    }
+    const epochKey = await resolveBlobEpochKey(
+      config,
+      epochRecord,
+      verifiedGraph
+    );
 
     if (!epochKey) {
       throw new BlobStoreError(
@@ -592,7 +640,7 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
       );
     }
 
-    return Object.freeze({ epochKey, epochRecord, orderedEpochs });
+    return Object.freeze({ epochKey, epochRecord, verifiedGraph });
   };
 
   /** Resolves a verified slot from local storage first, optionally falling back to remote. */
@@ -638,7 +686,10 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
       });
     }
 
-    const orderedEpochs = await verifyBlobEpochChain(e2ee);
+    const verifiedGraph = await verifyBlobEpochGraph(e2ee);
+    const orderedEpochs = verifiedGraph.epochs.filter(
+      (e) => !verifiedGraph.excludedEpochIds.has(e.epochId)
+    );
     const searchOrder: KeyEpochRecord[] = [];
 
     if (opts.targetEpochId !== undefined) {
@@ -667,7 +718,11 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
 
     for (const epochRecord of searchOrder) {
       throwIfAborted(opts.signal);
-      const epochKey = await resolveBlobEpochKey(e2ee, epochRecord);
+      const epochKey = await resolveBlobEpochKey(
+        e2ee,
+        epochRecord,
+        verifiedGraph
+      );
 
       if (!epochKey) {
         sawMissingKey = true;
@@ -690,7 +745,7 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
           expectedHash: hash,
           identity: e2ee.identity,
           spaceId: e2ee.spaceId,
-          verifiedChain: orderedEpochs,
+          verifiedGraph,
         });
 
         return Object.freeze({
@@ -720,7 +775,7 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
           expectedHash: hash,
           identity: e2ee.identity,
           spaceId: e2ee.spaceId,
-          verifiedChain: orderedEpochs,
+          verifiedGraph,
         });
 
         return Object.freeze({
@@ -969,15 +1024,15 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
       epochRecord: KeyEpochRecord;
       ivPrefix: Uint8Array;
       objectId: string;
-      orderedEpochs: readonly KeyEpochRecord[];
+      verifiedGraph: VerifiedKeyEpochGraph;
     }> | null = null;
     let objectId: string;
 
     if (e2ee) {
-      const { epochKey, epochRecord, orderedEpochs } =
+      const { epochKey, epochRecord, verifiedGraph } =
         await resolveActiveEpochWithKey(e2ee, overrideTargetEpochId);
 
-      requireWriteRole(e2ee, epochRecord);
+      requireWriteRole(e2ee, verifiedGraph, epochRecord);
       const mat = await generateObjectCrypto();
 
       ({ objectId } = mat);
@@ -988,7 +1043,7 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
         epochRecord,
         ivPrefix: mat.ivPrefix,
         objectId: mat.objectId,
-        orderedEpochs,
+        verifiedGraph,
       });
     } else {
       objectId = generateObjectId();
@@ -1233,6 +1288,11 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
 
       const op = (async (): Promise<BlobManifest> => {
         try {
+          if (e2ee && e2eeSession) {
+            const freshGraph = await verifyBlobEpochGraph(e2ee);
+
+            requireWriteRole(e2ee, freshGraph, e2eeSession.epochRecord);
+          }
           throwIfAborted(writeOptions.signal);
           if (abortRequested) {
             throw new BlobStoreError(
@@ -1367,7 +1427,7 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
                     expectedHash: hash,
                     identity: e2ee.identity,
                     spaceId: e2ee.spaceId,
-                    verifiedChain: e2eeSession.orderedEpochs,
+                    verifiedGraph: e2eeSession.verifiedGraph,
                   });
                 } catch {
                   openedExisting = null;
@@ -1880,8 +1940,10 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
     let remoteChunkCount: number;
 
     if (encrypted && e2ee) {
-      const orderedEpochs = await verifyBlobEpochChain(e2ee);
-      const epochRecord = orderedEpochs.find((e) => e.epochId === epochId);
+      const verifiedGraph = await verifyBlobEpochGraph(e2ee);
+      const epochRecord = verifiedGraph.epochs.find(
+        (e) => e.epochId === epochId
+      );
 
       if (!epochRecord) {
         throw new BlobStoreError(
@@ -1896,7 +1958,7 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
         expectedHash,
         identity: e2ee.identity,
         spaceId: e2ee.spaceId,
-        verifiedChain: orderedEpochs,
+        verifiedGraph,
       });
 
       remoteObjectId = openedRemote.payload.objectId;
@@ -2028,6 +2090,21 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
       );
     }
 
+    if (resolved.encrypted && e2ee) {
+      const freshGraph = await verifyBlobEpochGraph(e2ee);
+      const targetEpoch = freshGraph.epochs.find(
+        (ep) => ep.epochId === resolved.opened.epochId
+      );
+
+      if (!targetEpoch) {
+        throw new BlobStoreError(
+          'unauthorized-writer',
+          `Epoch ${resolved.opened.epochId} is absent from the verified key epoch graph.`
+        );
+      }
+      requireWriteRole(e2ee, freshGraph, targetEpoch);
+    }
+
     const resolvedObjectId = resolved.encrypted
       ? resolved.opened.payload.objectId
       : resolved.payload.objectId;
@@ -2076,14 +2153,22 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
 
           if (!slotBytes) continue;
           try {
-            const orderedEpochs = await verifyBlobEpochChain(e2ee);
-            const epochIndex = orderedEpochs.findIndex(
-              (e) => e.epochId === head.epochId
-            );
-            const chainUpToEpoch =
-              epochIndex !== -1
-                ? orderedEpochs.slice(0, epochIndex + 1)
-                : orderedEpochs;
+            const verifiedGraph = await verifyBlobEpochGraph(e2ee);
+
+            if (
+              head.epochId &&
+              verifiedGraph.excludedEpochIds.has(head.epochId)
+            ) {
+              continue;
+            }
+            const ancestorGraph = head.epochId
+              ? await verifyBlobAncestorGraph(
+                  verifiedGraph,
+                  head.epochId,
+                  e2ee.spaceId,
+                  e2ee.domainId
+                )
+              : verifiedGraph;
             const envelope: unknown = JSON.parse(
               UTF8_DECODER.decode(slotBytes)
             );
@@ -2094,7 +2179,7 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
               expectedDocId: e2ee.domainId,
               expectedSpaceId: e2ee.spaceId,
               identity: e2ee.identity,
-              verifiedChain: chainUpToEpoch,
+              verifiedGraph: ancestorGraph,
             });
 
             if (!opened.ok) continue;
@@ -2201,10 +2286,13 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
         'rewrap() is only available when E2EE is configured.'
       );
     }
-    const { epochKey: targetKey, epochRecord: targetEpoch } =
-      await resolveActiveEpochWithKey(e2ee, targetEpochId);
+    const {
+      epochKey: targetKey,
+      epochRecord: targetEpoch,
+      verifiedGraph,
+    } = await resolveActiveEpochWithKey(e2ee, targetEpochId);
 
-    requireWriteRole(e2ee, targetEpoch);
+    requireWriteRole(e2ee, verifiedGraph, targetEpoch);
 
     const existing = await resolveSlot(uri, { fetchRemote: true, signal });
 
@@ -2454,14 +2542,21 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
         let keptObjects = 0;
         let skippedUnreadable = 0;
 
+        let verifiedGraph: VerifiedKeyEpochGraph | null = null;
         let orderedEpochs: readonly KeyEpochRecord[] = [];
         const liveSlotIds = new Set<BlobHash>();
         const epochKeyCache = new Map<KeyEpochId, CryptoKey | null>();
 
         if (e2ee) {
-          orderedEpochs = await verifyBlobEpochChain(e2ee);
+          verifiedGraph = await verifyBlobEpochGraph(e2ee);
+          orderedEpochs = verifiedGraph.epochs.filter(
+            (ep) => !verifiedGraph?.excludedEpochIds.has(ep.epochId)
+          );
           for (const ep of orderedEpochs) {
-            epochKeyCache.set(ep.epochId, await resolveBlobEpochKey(e2ee, ep));
+            epochKeyCache.set(
+              ep.epochId,
+              await resolveBlobEpochKey(e2ee, ep, verifiedGraph)
+            );
           }
           for (const uri of liveSet) {
             const hash = blobHashFromUri(uri);
@@ -2486,7 +2581,7 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
           slotId: BlobHash,
           objectId: string
         ): Promise<'live' | 'match' | 'other' | 'unreadable'> => {
-          if (!e2ee) return 'unreadable';
+          if (!e2ee || !verifiedGraph) return 'unreadable';
           const slotBytes = await storage.load(slotKey(slotId));
 
           if (!slotBytes) return 'other';
@@ -2502,17 +2597,23 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
             ) {
               return 'unreadable';
             }
-            const epIdx = orderedEpochs.findIndex(
-              (e) => e.epochId === envelope.epochId
+            if (
+              verifiedGraph.excludedEpochIds.has(envelope.epochId as KeyEpochId)
+            ) {
+              return 'other';
+            }
+            const ancestorGraph = await verifyBlobAncestorGraph(
+              verifiedGraph,
+              envelope.epochId as KeyEpochId,
+              e2ee.spaceId,
+              e2ee.domainId
             );
-            const chainUpToEpoch =
-              epIdx !== -1 ? orderedEpochs.slice(0, epIdx + 1) : orderedEpochs;
             const dec = await decryptEnvelope({
               envelope: envelope as EncryptedEnvelope,
               expectedDocId: e2ee.domainId,
               expectedSpaceId: e2ee.spaceId,
               identity: e2ee.identity,
-              verifiedChain: chainUpToEpoch,
+              verifiedGraph: ancestorGraph,
             });
 
             if (!dec.ok) return 'unreadable';

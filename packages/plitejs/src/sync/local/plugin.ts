@@ -27,7 +27,7 @@ import {
   getMultiTabHostInternal,
   type MultiTabCoordinator,
 } from '../wire/multi-tab-types';
-import type { StorageAdapter } from '../wire/storage-adapter';
+import type { StorageAdapter, StorageKey } from '../wire/storage-adapter';
 import { getCoordinatedStorageIdentity } from './coordinated-storage';
 import {
   type Frontiers,
@@ -38,15 +38,26 @@ import {
   versionVectorMerge,
 } from './coordinates';
 import {
+  decodeJsonBytes,
   decryptEnvelope,
+  type E2eeMemberInput,
+  type E2eeMemberRole,
+  encodeJsonBytes,
   encryptEnvelope,
-  envelopeIdOf,
   type EncryptedEnvelope,
+  type EnvelopeAuditMetadata,
+  envelopeIdOf,
+  evaluateEnvelopeCausalAccess,
+  isValidKeyEpochId,
   type KeyEpochId,
   type KeyEpochRecord,
+  type LaggingWriterSummary,
+  rotateKeyEpoch,
   type UnreadableEnvelope,
+  type UnreadableEnvelopeReason,
   unwrapEpochKey,
-  verifyKeyEpochChain,
+  type VerifiedKeyEpochGraph,
+  verifyKeyEpochGraph,
 } from './crypto';
 import { LocalSyncError } from './errors';
 import {
@@ -65,6 +76,8 @@ import { decodeOplogPayload, type OplogWirePayload } from './oplog-format';
 
 const UTF8_ENCODER = new TextEncoder();
 const DEFAULT_PLUGIN_NAMESPACE = 'oplog';
+const MAX_PENDING_EPOCHS = 256;
+const MAX_PENDING_ENVELOPES = 1024;
 
 const payloadVersionVector = (payload: OplogWirePayload): VersionVector => {
   const vv: Record<string, number> = {};
@@ -99,12 +112,24 @@ const hasLocalOpsAheadOf = (
   return false;
 };
 
+/** Optional membership deltas applied alongside `localSync.mergeEpochs()`. */
+export type MergeEpochsOptions = Readonly<{
+  addMembers?: readonly E2eeMemberInput[];
+  createdAt?: number;
+  revokedCutoff?: VersionVector;
+  revokeDeviceIds?: readonly string[];
+  rotateLeafKeys?: Readonly<Record<string, string>>;
+  updateRoles?: Readonly<Record<string, E2eeMemberRole>>;
+}>;
+
 /** Discriminated status snapshot exposed by `editor.api.localSync.status()`. */
 export type LocalSyncStatus = Readonly<{
   activeEpochId: KeyEpochId | null;
   conflictCount: number;
-  epochForked: boolean;
   frontiers: Frontiers;
+  headEpochIds: readonly KeyEpochId[];
+  laggingWriterCount: number;
+  needsEpochMerge: boolean;
   pendingDepsCount: number;
   unreadableCount: number;
 }> &
@@ -115,6 +140,8 @@ export type LocalSyncStatus = Readonly<{
 
 /** Options for the headless `localSync()` plugin. */
 export type LocalSyncPluginOptions = Readonly<{
+  /** When `true` and this device is an active admin (and multi-tab leader when coordinated), automatically merges concurrent epoch heads. */
+  autoMergeEpochs?: boolean;
   compactAfterOps?: number;
   /** Optional multi-tab coordinator relaying flushed oplog deltas and epoch rotations across tabs. */
   coordinator?: MultiTabCoordinator;
@@ -138,6 +165,8 @@ export type LocalSyncApi = Readonly<{
     payloads: readonly Uint8Array[],
     options?: OplogImportOptions
   ) => Promise<OplogImportResult>;
+  laggingWriters: () => readonly LaggingWriterSummary[];
+  mergeEpochs: (options?: MergeEpochsOptions) => Promise<KeyEpochRecord | null>;
   resolveConflicts: (
     resolutions: Readonly<Record<string, EditorBranchConflictChoice>>
   ) => Promise<void>;
@@ -153,9 +182,12 @@ const sameStatus = (a: LocalSyncStatus, b: LocalSyncStatus): boolean =>
   a.phase === b.phase &&
   a.activeEpochId === b.activeEpochId &&
   a.conflictCount === b.conflictCount &&
-  a.epochForked === b.epochForked &&
+  a.needsEpochMerge === b.needsEpochMerge &&
+  a.laggingWriterCount === b.laggingWriterCount &&
   a.pendingDepsCount === b.pendingDepsCount &&
   a.unreadableCount === b.unreadableCount &&
+  a.headEpochIds.length === b.headEpochIds.length &&
+  a.headEpochIds.every((id, i) => id === b.headEpochIds[i]) &&
   a.frontiers.length === b.frontiers.length &&
   a.frontiers.every(
     (id, i) =>
@@ -184,12 +216,41 @@ export const localSync = (options: LocalSyncPluginOptions) => {
       let oplog: LocalOplog | null = null;
       let phase: 'error' | 'hydrating' | 'ready' = 'hydrating';
       let lastError: Error | undefined;
-      let epochForked = false;
+      const unreadableMap = new Map<string, UnreadableEnvelope>();
       let unreadableItems: readonly UnreadableEnvelope[] = Object.freeze([]);
+      const laggingWriterMap = new Map<string, LaggingWriterSummary>();
+      let laggingWritersSnapshot: readonly LaggingWriterSummary[] =
+        Object.freeze([]);
+      let verifiedGraph: VerifiedKeyEpochGraph | null = null;
       let verifiedEpochs: readonly KeyEpochRecord[] = options.e2ee
         ? [...options.e2ee.initialEpochs]
         : [];
+      const pendingEpochs = new Map<KeyEpochId, KeyEpochRecord>();
+      const pendingEnvelopes = new Map<string, EncryptedEnvelope>();
+      const recheckableRejectedEnvelopes = new Map<string, EncryptedEnvelope>();
+      const appliedRelayEnvelopes = new Map<
+        string,
+        Readonly<{
+          envelope: EncryptedEnvelope;
+          payload: OplogWirePayload;
+          plaintext: Uint8Array;
+        }>
+      >();
       let applyingRemote = false;
+      let baseInitialValue: EditorDocumentValue | null = null;
+      const getBaseInitialValue = (): EditorDocumentValue => {
+        baseInitialValue ??= owner.read.value();
+
+        return baseInitialValue;
+      };
+      const heldDraftInstanceId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      const restoredHeldDraftKeys: StorageKey[] = [];
+      let savedOwnHeldDraft = false;
+      let resumeHeldFlush: (() => void) | null = null;
+      let markLocalFlushDirty: (() => void) | null = null;
+      let isLocalFlushDirty = (): boolean => false;
+      let autoMergeInFlight = false;
+      let cachedHeldDraftKeyPromise: Promise<CryptoKey> | null = null;
       const seenRelayEnvelopeIds = new Set<string>();
       const listeners = new Set<() => void>();
       const initialEpochId = options.e2ee
@@ -198,8 +259,12 @@ export const localSync = (options: LocalSyncPluginOptions) => {
       let cachedStatus: LocalSyncStatus = Object.freeze({
         activeEpochId: initialEpochId,
         conflictCount: 0,
-        epochForked: false,
         frontiers: Object.freeze([]),
+        headEpochIds: initialEpochId
+          ? Object.freeze([initialEpochId])
+          : Object.freeze([]),
+        laggingWriterCount: 0,
+        needsEpochMerge: false,
         pendingDepsCount: 0,
         phase: 'hydrating',
         unreadableCount: 0,
@@ -225,13 +290,70 @@ export const localSync = (options: LocalSyncPluginOptions) => {
       // without explicitly awaiting `whenReady()`; `whenReady()` still rejects for callers.
       void readyPromise.catch(() => {});
 
+      const syncUnreadableSnapshot = (): void => {
+        unreadableItems = Object.freeze([...unreadableMap.values()]);
+      };
+
+      const recordUnreadable = (item: UnreadableEnvelope): void => {
+        unreadableMap.set(item.envelopeId, item);
+        syncUnreadableSnapshot();
+      };
+
+      const clearUnreadable = (envelopeId: string): void => {
+        if (unreadableMap.delete(envelopeId)) {
+          syncUnreadableSnapshot();
+        }
+      };
+
+      const recordLaggingWriter = (
+        envelopeId: string,
+        audit: EnvelopeAuditMetadata,
+        outcome: 'accepted' | 'rejected',
+        reason?:
+          | UnreadableEnvelopeReason
+          | 'delivery-failed'
+          | 'rotation-check-failed'
+      ): void => {
+        if (audit.status === 'current' && outcome === 'accepted') return;
+        const key = `${audit.writerDeviceId}\u0000${audit.epochId}`;
+        const prev = laggingWriterMap.get(key);
+        const now = Date.now();
+
+        laggingWriterMap.set(
+          key,
+          Object.freeze({
+            ...audit,
+            count: (prev?.count ?? 0) + 1,
+            docId: options.docId,
+            firstRecordedAt: prev?.firstRecordedAt ?? now,
+            lastRecordedAt: now,
+            latestEnvelopeId: envelopeId,
+            outcome,
+            ...(reason !== undefined ? { reason } : {}),
+          })
+        );
+        laggingWritersSnapshot = Object.freeze([...laggingWriterMap.values()]);
+      };
+
       const refreshStatus = (): void => {
-        const activeEpochId = verifiedEpochs.at(-1)?.epochId ?? null;
+        const lastVerifiedEpoch = verifiedEpochs.at(-1);
+        const headEpochIds: readonly KeyEpochId[] = verifiedGraph
+          ? Object.freeze(verifiedGraph.heads.map((h) => h.epochId))
+          : lastVerifiedEpoch
+            ? Object.freeze([lastVerifiedEpoch.epochId])
+            : Object.freeze([]);
+        const activeEpochId = verifiedGraph
+          ? (verifiedGraph.safeWriteHead?.epochId ??
+            verifiedGraph.latestEpoch.epochId)
+          : (lastVerifiedEpoch?.epochId ?? null);
         const base = {
           activeEpochId,
           conflictCount: oplog ? oplog.conflicts().length : 0,
-          epochForked,
           frontiers: oplog ? oplog.frontiers() : Object.freeze([]),
+          headEpochIds,
+          laggingWriterCount: laggingWritersSnapshot.length,
+          needsEpochMerge:
+            verifiedGraph !== null && verifiedGraph.hasConcurrentHeads,
           pendingDepsCount: oplog ? oplog.pendingCount() : 0,
           unreadableCount: unreadableItems.length,
         };
@@ -300,6 +422,167 @@ export const localSync = (options: LocalSyncPluginOptions) => {
       let relayKnownVv: VersionVector = Object.freeze({});
       let relayInitialSyncDone = false;
 
+      const heldDraftsPrefix = (): readonly string[] => [
+        options.namespace ?? DEFAULT_PLUGIN_NAMESPACE,
+        options.docId,
+        'held-local-drafts',
+        options.e2ee?.identity.deviceId ?? 'default',
+      ];
+
+      const heldDraftStorageKey = (): StorageKey => [
+        ...heldDraftsPrefix(),
+        heldDraftInstanceId,
+      ];
+
+      const heldDraftAad = (instanceId: string): Uint8Array<ArrayBuffer> => {
+        const encoded = UTF8_ENCODER.encode(
+          `local-sync-held-draft-v1:${options.e2ee?.spaceId ?? ''}:${options.docId}:${options.e2ee?.identity.deviceId ?? ''}:${instanceId}`
+        );
+        const buf = new ArrayBuffer(encoded.byteLength);
+        const view = new Uint8Array(buf);
+
+        view.set(encoded);
+
+        return view;
+      };
+
+      const getHeldDraftKey = (): Promise<CryptoKey> | null => {
+        const e2eeConfig = options.e2ee;
+
+        if (!e2eeConfig) return null;
+        if (!cachedHeldDraftKeyPromise) {
+          cachedHeldDraftKeyPromise = (async () => {
+            const { subtle } = globalThis.crypto;
+            const sharedBits = await subtle.deriveBits(
+              {
+                name: 'X25519',
+                public: e2eeConfig.identity.agreementKeyPair.publicKey,
+              },
+              e2eeConfig.identity.agreementKeyPair.privateKey,
+              256
+            );
+            const hkdfKey = await subtle.importKey(
+              'raw',
+              sharedBits,
+              'HKDF',
+              false,
+              ['deriveKey']
+            );
+
+            return subtle.deriveKey(
+              {
+                hash: 'SHA-256',
+                info: UTF8_ENCODER.encode(
+                  `local-sync-held-draft-v1:${e2eeConfig.spaceId}:${options.docId}:${e2eeConfig.identity.deviceId}`
+                ),
+                name: 'HKDF',
+                salt: new Uint8Array(32),
+              },
+              hkdfKey,
+              { length: 256, name: 'AES-GCM' },
+              false,
+              ['decrypt', 'encrypt']
+            );
+          })();
+        }
+
+        return cachedHeldDraftKeyPromise;
+      };
+
+      const saveHeldLocalDraft = async (
+        activeOplog: LocalOplog
+      ): Promise<void> => {
+        const keyPromise = getHeldDraftKey();
+
+        if (!keyPromise) return;
+        const [key, snapshotBytes] = await Promise.all([
+          keyPromise,
+          activeOplog.export({ mode: 'snapshot' }),
+        ]);
+        const iv = new Uint8Array(new ArrayBuffer(12));
+
+        globalThis.crypto.getRandomValues(iv);
+        const plainBuf = new ArrayBuffer(snapshotBytes.byteLength);
+
+        new Uint8Array(plainBuf).set(snapshotBytes);
+        const ct = new Uint8Array(
+          await globalThis.crypto.subtle.encrypt(
+            {
+              additionalData: heldDraftAad(heldDraftInstanceId),
+              iv,
+              name: 'AES-GCM',
+            },
+            key,
+            plainBuf
+          )
+        );
+        const out = new Uint8Array(12 + ct.byteLength);
+
+        out.set(iv, 0);
+        out.set(ct, 12);
+        await options.storage.save(heldDraftStorageKey(), out);
+        savedOwnHeldDraft = true;
+      };
+
+      const loadHeldLocalDrafts = async (): Promise<readonly Uint8Array[]> => {
+        const keyPromise = getHeldDraftKey();
+
+        if (!keyPromise) return [];
+        const chunks = await options.storage.loadRange(heldDraftsPrefix());
+
+        if (chunks.length === 0) return [];
+        const key = await keyPromise;
+        const decryptedDrafts: Uint8Array[] = [];
+
+        for (const chunk of chunks) {
+          const raw = chunk.data;
+          const instanceId = chunk.key[4];
+
+          if (!instanceId || raw.byteLength <= 12) continue;
+          try {
+            const ivBuf = new ArrayBuffer(12);
+
+            new Uint8Array(ivBuf).set(raw.subarray(0, 12));
+            const ctBuf = new ArrayBuffer(raw.byteLength - 12);
+
+            new Uint8Array(ctBuf).set(raw.subarray(12));
+            const plain = await globalThis.crypto.subtle.decrypt(
+              {
+                additionalData: heldDraftAad(instanceId),
+                iv: new Uint8Array(ivBuf),
+                name: 'AES-GCM',
+              },
+              key,
+              ctBuf
+            );
+
+            decryptedDrafts.push(new Uint8Array(plain));
+            restoredHeldDraftKeys.push(chunk.key);
+          } catch {
+            // Skip undecryptable drafts from corrupted or mismatched records.
+          }
+        }
+
+        return decryptedDrafts;
+      };
+
+      const clearHeldLocalDraft = async (): Promise<void> => {
+        if (!options.e2ee) return;
+        const keysToClear: StorageKey[] = restoredHeldDraftKeys.splice(0);
+
+        if (savedOwnHeldDraft) {
+          keysToClear.push(heldDraftStorageKey());
+          savedOwnHeldDraft = false;
+        }
+        for (const key of keysToClear) {
+          try {
+            await options.storage.remove(key);
+          } catch {
+            // Append-only storage adapters refuse remove; draft import is idempotent via VV.
+          }
+        }
+      };
+
       const persistEpochRecord = async (
         record: KeyEpochRecord
       ): Promise<void> => {
@@ -310,73 +593,117 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             ns,
             options.docId,
             'epochs',
-            String(record.seq).padStart(10, '0'),
+            String(record.depth).padStart(10, '0'),
             record.epochId,
           ],
-          UTF8_ENCODER.encode(JSON.stringify(record))
+          encodeJsonBytes(record)
         );
       };
 
-      const mergeVerifiedRelayEpochs = async (
+      /**
+       * Admits valid signed epochs into the causal DAG while filtering untrusted relay junk
+       * and buffering out-of-order epochs whose causal parents have not arrived yet.
+       */
+      const admitVerifiedEpochs = async (
         candidates: readonly KeyEpochRecord[]
       ): Promise<
-        | Readonly<{ ok: true; ordered: readonly KeyEpochRecord[] }>
-        | Readonly<{
-            conflictingEpochIds: readonly KeyEpochId[];
-            ok: false;
-            reason: 'epoch-fork';
-            seq: number;
-          }>
+        Readonly<{
+          added: readonly KeyEpochRecord[];
+          graph: VerifiedKeyEpochGraph | null;
+        }>
       > => {
         if (!options.e2ee) {
-          return { ok: true, ordered: verifiedEpochs };
+          return { added: Object.freeze([]), graph: null };
         }
 
-        const merged = [...verifiedEpochs, ...candidates];
-        const fullCheck = await verifyKeyEpochChain(merged, {
-          docId: options.docId,
-          spaceId: options.e2ee.spaceId,
-          trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
-        });
-
-        if (fullCheck.ok) {
-          return { ok: true, ordered: fullCheck.ordered };
-        }
-        if (fullCheck.reason === 'epoch-fork') {
-          return fullCheck;
-        }
-
-        // Untrusted relay may include unsigned/corrupted junk candidates alongside valid
-        // signed epochs: advance seq-by-seq accepting valid signed extensions and still
-        // flagging any genuine signed fork.
-        const accepted: KeyEpochRecord[] = [...verifiedEpochs];
-        const bySeq = new Map<number, KeyEpochRecord[]>();
+        const existingIds = new Set<KeyEpochId>(
+          verifiedEpochs.map((e) => e.epochId)
+        );
+        const pool = new Map<KeyEpochId, KeyEpochRecord>(pendingEpochs);
 
         for (const rec of candidates) {
-          if (typeof rec.seq !== 'number' || !Number.isSafeInteger(rec.seq)) {
+          if (
+            !rec ||
+            typeof rec !== 'object' ||
+            !isValidKeyEpochId(rec.epochId) ||
+            existingIds.has(rec.epochId)
+          ) {
             continue;
           }
-          const list = bySeq.get(rec.seq);
-
-          if (list) list.push(rec);
-          else bySeq.set(rec.seq, [rec]);
+          pool.set(rec.epochId, rec);
         }
 
-        const seqs = [...bySeq.keys()].sort((a, b) => a - b);
+        // Fast path: try verifying the full union of verified epochs + all new candidates at once.
+        if (pool.size > 0 || verifiedGraph === null) {
+          const fullCheck = await verifyKeyEpochGraph(
+            [...verifiedEpochs, ...pool.values()],
+            {
+              docId: options.docId,
+              spaceId: options.e2ee.spaceId,
+              trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
+            }
+          );
 
-        for (const seq of seqs) {
-          const validAtSeq = new Map<KeyEpochId, KeyEpochRecord>();
-          const existingAtSeq = accepted.find((e) => e.seq === seq);
+          if (fullCheck.ok) {
+            const added = fullCheck.epochs.filter(
+              (e) => !existingIds.has(e.epochId)
+            );
 
-          if (existingAtSeq) {
-            validAtSeq.set(existingAtSeq.epochId, existingAtSeq);
+            verifiedGraph = fullCheck;
+            verifiedEpochs = fullCheck.epochs;
+            pendingEpochs.clear();
+
+            return { added: Object.freeze(added), graph: fullCheck };
           }
+        }
 
-          for (const candidate of bySeq.get(seq) ?? []) {
-            if (validAtSeq.has(candidate.epochId)) continue;
-            const prefix = accepted.filter((e) => e.seq < seq);
-            const singleCheck = await verifyKeyEpochChain(
-              [...prefix, candidate],
+        // Slow path: untrusted relay may contain invalid candidates or out-of-order epochs
+        // missing a causal parent. Admit depth-by-depth in a fixed-point loop.
+        const accepted: KeyEpochRecord[] = [...verifiedEpochs];
+        const acceptedIds = new Set<KeyEpochId>(existingIds);
+        const added: KeyEpochRecord[] = [];
+        let baseGraph = verifiedGraph;
+
+        if (!baseGraph && accepted.length > 0) {
+          const initialCheck = await verifyKeyEpochGraph(accepted, {
+            docId: options.docId,
+            spaceId: options.e2ee.spaceId,
+            trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
+          });
+
+          if (initialCheck.ok) {
+            baseGraph = initialCheck;
+          }
+        }
+
+        let progressed = true;
+
+        while (progressed) {
+          progressed = false;
+          const remaining = [...pool.values()].sort(
+            (a, b) =>
+              (typeof a.depth === 'number' ? a.depth : 0) -
+                (typeof b.depth === 'number' ? b.depth : 0) ||
+              a.epochId.localeCompare(b.epochId)
+          );
+
+          for (const candidate of remaining) {
+            if (acceptedIds.has(candidate.epochId)) {
+              pool.delete(candidate.epochId);
+              continue;
+            }
+            if (!Array.isArray(candidate.parentEpochIds)) {
+              pool.delete(candidate.epochId);
+              continue;
+            }
+            const parentsReady = candidate.parentEpochIds.every((pid) =>
+              acceptedIds.has(pid)
+            );
+
+            if (!parentsReady) continue;
+
+            const singleCheck = await verifyKeyEpochGraph(
+              [...accepted, candidate],
               {
                 docId: options.docId,
                 spaceId: options.e2ee.spaceId,
@@ -384,46 +711,87 @@ export const localSync = (options: LocalSyncPluginOptions) => {
               }
             );
 
+            pool.delete(candidate.epochId);
             if (singleCheck.ok) {
-              validAtSeq.set(candidate.epochId, candidate);
-            }
-          }
-
-          if (validAtSeq.size > 1) {
-            return {
-              conflictingEpochIds: Object.freeze([...validAtSeq.keys()].sort()),
-              ok: false,
-              reason: 'epoch-fork',
-              seq,
-            };
-          }
-          if (!existingAtSeq && validAtSeq.size === 1) {
-            const nextRec = [...validAtSeq.values()][0];
-
-            if (nextRec && nextRec.seq === accepted.length) {
-              accepted.push(nextRec);
+              accepted.push(candidate);
+              acceptedIds.add(candidate.epochId);
+              added.push(candidate);
+              baseGraph = singleCheck;
+              progressed = true;
             }
           }
         }
 
-        return { ok: true, ordered: Object.freeze(accepted) };
+        // Buffer only out-of-order epochs whose parents are still missing (bounded).
+        pendingEpochs.clear();
+        for (const [id, rec] of pool) {
+          if (pendingEpochs.size >= MAX_PENDING_EPOCHS) break;
+          if (
+            Array.isArray(rec.parentEpochIds) &&
+            rec.parentEpochIds.some((pid) => !acceptedIds.has(pid))
+          ) {
+            pendingEpochs.set(id, rec);
+          }
+        }
+
+        if (baseGraph) {
+          verifiedGraph = baseGraph;
+          verifiedEpochs = baseGraph.epochs;
+        }
+
+        return { added: Object.freeze(added), graph: verifiedGraph };
+      };
+
+      const canSafelyWriteToCurrentGraph = (): boolean => {
+        const e2eeConfig = options.e2ee;
+
+        if (!e2eeConfig) return true;
+        if (!verifiedGraph || !verifiedGraph.safeWriteHead) return false;
+        const convergedMember = verifiedGraph.convergedMembers.find(
+          (m) => m.deviceId === e2eeConfig.identity.deviceId
+        );
+
+        if (
+          !convergedMember ||
+          (convergedMember.role !== 'admin' && convergedMember.role !== 'edit')
+        ) {
+          return false;
+        }
+        const headMember = (
+          verifiedGraph.membersByEpochId.get(
+            verifiedGraph.safeWriteHead.epochId
+          ) ?? []
+        ).find((m) => m.deviceId === e2eeConfig.identity.deviceId);
+
+        return (
+          headMember !== undefined &&
+          (headMember.role === 'admin' || headMember.role === 'edit')
+        );
       };
 
       const drainRelayPublishQueue = (): Promise<void> => {
         const next = relayPublishChain
           .catch(() => {})
           .then(async () => {
-            if (!options.e2ee?.relay) return;
+            const e2eeConfig = options.e2ee;
+            const relay = e2eeConfig?.relay;
+
+            if (!e2eeConfig || !relay) return;
             while (pendingRelayQueue.length > 0) {
               const item = pendingRelayQueue[0];
 
               if (!item) break;
-              const latest = verifiedEpochs.at(-1);
-
-              if (!latest) return;
+              if (
+                !canSafelyWriteToCurrentGraph() ||
+                !verifiedGraph?.safeWriteHead
+              ) {
+                return;
+              }
+              const targetHead = verifiedGraph.safeWriteHead;
               const unwrapped = await unwrapEpochKey(
-                latest,
-                options.e2ee.identity
+                targetHead,
+                e2eeConfig.identity,
+                { verifiedGraph }
               );
 
               if (!unwrapped.ok) return;
@@ -435,17 +803,17 @@ export const localSync = (options: LocalSyncPluginOptions) => {
               const envelope = await encryptEnvelope({
                 docId: options.docId,
                 epochKey: unwrapped.epochKey,
-                epochRecord: latest,
-                identity: options.e2ee.identity,
+                epochRecord: targetHead,
+                identity: e2eeConfig.identity,
                 kind: item.kind,
                 plaintext: item.plaintext,
-                spaceId: options.e2ee.spaceId,
+                spaceId: e2eeConfig.spaceId,
               });
               const id = await envelopeIdOf(envelope);
               let result: Readonly<{ ok: boolean; reason?: string }>;
 
               try {
-                result = await options.e2ee.relay.publishEnvelope(envelope);
+                result = await relay.publishEnvelope(envelope);
               } catch {
                 // Keep item queued so a later retry or flush delivers it once relay recovers.
                 return;
@@ -454,13 +822,14 @@ export const localSync = (options: LocalSyncPluginOptions) => {
               if (!result.ok) {
                 if (
                   result.reason === 'size' ||
-                  result.reason === 'invalid' ||
+                  result.reason === 'invalid-signature' ||
+                  result.reason === 'invalid-epoch-chain' ||
+                  result.reason === 'unsupported-version' ||
                   result.reason === 'unauthorized'
                 ) {
                   // Drop permanently rejected envelopes so subsequent valid publishes proceed.
                   pendingRelayQueue.shift();
-                  unreadableItems = Object.freeze([
-                    ...unreadableItems,
+                  recordUnreadable(
                     Object.freeze({
                       docId: options.docId,
                       envelopeId: id,
@@ -470,8 +839,8 @@ export const localSync = (options: LocalSyncPluginOptions) => {
                           ? 'unauthorized'
                           : 'invalid-ciphertext',
                       writerDeviceId: envelope.writerDeviceId,
-                    }),
-                  ]);
+                    })
+                  );
                   refreshStatus();
                   continue;
                 }
@@ -510,7 +879,6 @@ export const localSync = (options: LocalSyncPluginOptions) => {
       ): Promise<void> => {
         if (!options.e2ee || !oplog) return;
         if (seenRelayEnvelopeIds.has(id)) return;
-        seenRelayEnvelopeIds.add(id);
 
         const decrypted = await decryptEnvelope({
           allowRevokedWithCutoff: true,
@@ -518,38 +886,80 @@ export const localSync = (options: LocalSyncPluginOptions) => {
           expectedDocId: options.docId,
           expectedSpaceId: options.e2ee.spaceId,
           identity: options.e2ee.identity,
-          verifiedChain: verifiedEpochs,
+          ...(verifiedGraph ? { verifiedGraph } : { epochs: verifiedEpochs }),
         });
 
         if (!decrypted.ok) {
-          unreadableItems = Object.freeze([
-            ...unreadableItems,
+          if (decrypted.reason === 'key-pending') {
+            // Buffer out-of-order envelopes without marking them seen so they decrypt
+            // cleanly as soon as the missing epoch arrives.
+            if (
+              !pendingEnvelopes.has(id) &&
+              pendingEnvelopes.size < MAX_PENDING_ENVELOPES
+            ) {
+              pendingEnvelopes.set(id, envelope);
+            }
+            recordUnreadable(
+              Object.freeze({
+                docId: options.docId,
+                envelopeId: id,
+                epochId: envelope.epochId,
+                reason: 'key-pending',
+                writerDeviceId: envelope.writerDeviceId,
+              })
+            );
+            refreshStatus();
+
+            return;
+          }
+
+          seenRelayEnvelopeIds.add(id);
+          pendingEnvelopes.delete(id);
+          if (
+            (decrypted.reason === 'stale-epoch' ||
+              decrypted.reason === 'unauthorized') &&
+            recheckableRejectedEnvelopes.size < MAX_PENDING_ENVELOPES
+          ) {
+            recheckableRejectedEnvelopes.set(id, envelope);
+          }
+          if (decrypted.audit) {
+            recordLaggingWriter(
+              id,
+              decrypted.audit,
+              'rejected',
+              decrypted.reason
+            );
+          }
+          recordUnreadable(
             Object.freeze({
               docId: options.docId,
               envelopeId: id,
               epochId: envelope.epochId,
               reason: decrypted.reason,
               writerDeviceId: envelope.writerDeviceId,
-            }),
-          ]);
+            })
+          );
           refreshStatus();
 
           return;
         }
 
+        seenRelayEnvelopeIds.add(id);
+        pendingEnvelopes.delete(id);
+        clearUnreadable(id);
+
         const decoded = await decodeOplogPayload(decrypted.plaintext);
 
         if (!decoded.ok) {
-          unreadableItems = Object.freeze([
-            ...unreadableItems,
+          recordUnreadable(
             Object.freeze({
               docId: options.docId,
               envelopeId: id,
               epochId: envelope.epochId,
               reason: 'invalid-ciphertext',
               writerDeviceId: envelope.writerDeviceId,
-            }),
-          ]);
+            })
+          );
           refreshStatus();
 
           return;
@@ -562,20 +972,25 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             decrypted.revokedCutoff
           )
         ) {
-          unreadableItems = Object.freeze([
-            ...unreadableItems,
+          if (recheckableRejectedEnvelopes.size < MAX_PENDING_ENVELOPES) {
+            recheckableRejectedEnvelopes.set(id, envelope);
+          }
+          recordLaggingWriter(id, decrypted.audit, 'rejected', 'stale-epoch');
+          recordUnreadable(
             Object.freeze({
               docId: options.docId,
               envelopeId: id,
               epochId: envelope.epochId,
               reason: 'stale-epoch',
               writerDeviceId: envelope.writerDeviceId,
-            }),
-          ]);
+            })
+          );
           refreshStatus();
 
           return;
         }
+
+        recordLaggingWriter(id, decrypted.audit, 'accepted');
 
         const imported = await oplog.importBatch([decrypted.plaintext], {
           strategy: options.mergeStrategy ?? 'auto',
@@ -586,17 +1001,31 @@ export const localSync = (options: LocalSyncPluginOptions) => {
           imported.status === 'schema-mismatch' ||
           imported.status === 'shallow-root-mismatch'
         ) {
-          unreadableItems = Object.freeze([
-            ...unreadableItems,
+          recordUnreadable(
             Object.freeze({
               docId: options.docId,
               envelopeId: id,
               epochId: envelope.epochId,
               reason: 'invalid-ciphertext',
               writerDeviceId: envelope.writerDeviceId,
-            }),
-          ]);
+            })
+          );
         } else {
+          if (appliedRelayEnvelopes.size >= MAX_PENDING_ENVELOPES) {
+            const oldestKey = appliedRelayEnvelopes.keys().next().value;
+
+            if (oldestKey !== undefined) {
+              appliedRelayEnvelopes.delete(oldestKey);
+            }
+          }
+          appliedRelayEnvelopes.set(
+            id,
+            Object.freeze({
+              envelope,
+              payload: decoded.payload,
+              plaintext: decrypted.plaintext,
+            })
+          );
           relayKnownVv = versionVectorMerge(
             relayKnownVv,
             payloadVersionVector(decoded.payload)
@@ -609,6 +1038,20 @@ export const localSync = (options: LocalSyncPluginOptions) => {
           }
         }
         refreshStatus();
+      };
+
+      const drainPendingEnvelopes = async (): Promise<void> => {
+        if (!verifiedGraph || pendingEnvelopes.size === 0) return;
+        const readyIds: Array<readonly [string, EncryptedEnvelope]> = [];
+
+        for (const [id, env] of pendingEnvelopes) {
+          if (seenEpochIds.has(env.epochId)) {
+            readyIds.push([id, env]);
+          }
+        }
+        for (const [id, env] of readyIds) {
+          await ingestRelayEnvelope(id, env);
+        }
       };
 
       const unregisterReadOnly = registerOwnerReadOnlyContributor(
@@ -631,9 +1074,10 @@ export const localSync = (options: LocalSyncPluginOptions) => {
         }
       });
 
-      const ensureOplog = (): LocalOplog => {
-        if (oplog) return oplog;
-        oplog = createLocalOplog({
+      const createFreshOplog = (
+        initialEpochs: readonly KeyEpochRecord[]
+      ): LocalOplog =>
+        createLocalOplog({
           ...(options.compactAfterOps !== undefined
             ? { compactAfterOps: options.compactAfterOps }
             : {}),
@@ -643,17 +1087,14 @@ export const localSync = (options: LocalSyncPluginOptions) => {
                 e2ee: {
                   ...options.e2ee,
                   initialEpochs:
-                    verifiedEpochs.length > 0
-                      ? ([
-                          verifiedEpochs[0],
-                          ...verifiedEpochs.slice(1),
-                        ] as const)
+                    initialEpochs.length > 0
+                      ? ([initialEpochs[0], ...initialEpochs.slice(1)] as const)
                       : options.e2ee.initialEpochs,
                 },
               }
             : {}),
           editor: owner,
-          initialValue: owner.read.value(),
+          initialValue: getBaseInitialValue(),
           ...(options.namespace !== undefined
             ? { namespace: options.namespace }
             : {}),
@@ -663,6 +1104,10 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             : {}),
           storage: options.storage,
         });
+
+      const ensureOplog = (): LocalOplog => {
+        if (oplog) return oplog;
+        oplog = createFreshOplog(verifiedEpochs);
 
         return oplog;
       };
@@ -680,6 +1125,154 @@ export const localSync = (options: LocalSyncPluginOptions) => {
         | Readonly<{ record: KeyEpochRecord; type: 'epoch' }>
       > = [];
 
+      const maybeTriggerAutoMerge = (): void => {
+        if (
+          !options.autoMergeEpochs ||
+          !options.e2ee ||
+          !verifiedGraph ||
+          canSafelyWriteToCurrentGraph() ||
+          !verifiedGraph.hasConcurrentHeads ||
+          autoMergeInFlight ||
+          destroyed
+        ) {
+          return;
+        }
+        const isLeader =
+          !options.coordinator ||
+          options.coordinator.status().role === 'leader';
+
+        if (!isLeader) return;
+        const selfMember = verifiedGraph.convergedMembers.find(
+          (m) => m.deviceId === options.e2ee?.identity.deviceId
+        );
+
+        if (selfMember?.role !== 'admin') return;
+        autoMergeInFlight = true;
+        void api
+          .mergeEpochs()
+          .catch(() => {})
+          .finally(() => {
+            autoMergeInFlight = false;
+          });
+      };
+
+      const reconcileAppliedEnvelopesOnAuthorityChange = async (
+        activeOplog: LocalOplog
+      ): Promise<LocalOplog> => {
+        if (!verifiedGraph) return activeOplog;
+
+        // 1. Retry tentative rejections whose authority may have flipped on newer epochs.
+        if (recheckableRejectedEnvelopes.size > 0) {
+          const candidates = [...recheckableRejectedEnvelopes.entries()];
+
+          recheckableRejectedEnvelopes.clear();
+          for (const [id, env] of candidates) {
+            seenRelayEnvelopeIds.delete(id);
+            await ingestRelayEnvelope(id, env);
+          }
+        }
+
+        // 2. Re-evaluate previously accepted remote envelopes against late revocations/exclusions.
+        if (appliedRelayEnvelopes.size === 0) return activeOplog;
+        let invalidatedAny = false;
+
+        for (const [id, entry] of [...appliedRelayEnvelopes.entries()]) {
+          const access = evaluateEnvelopeCausalAccess(
+            entry.envelope,
+            verifiedGraph
+          );
+          const stillAllowed =
+            !access.targetEpochExcluded &&
+            (!access.cutoffRequired ||
+              (!access.missingCutoff &&
+                access.revokedCutoff !== undefined &&
+                isPayloadAllowedByRevokedCutoff(
+                  entry.payload,
+                  access.revokedCutoff
+                )));
+
+          if (!stillAllowed) {
+            invalidatedAny = true;
+            appliedRelayEnvelopes.delete(id);
+            recordLaggingWriter(id, access.audit, 'rejected', 'stale-epoch');
+            recordUnreadable(
+              Object.freeze({
+                docId: options.docId,
+                envelopeId: id,
+                epochId: entry.envelope.epochId,
+                reason: 'stale-epoch',
+                writerDeviceId: entry.envelope.writerDeviceId,
+              })
+            );
+          }
+        }
+
+        if (!invalidatedAny) return activeOplog;
+
+        // Rebuild a clean LocalOplog from `baseInitialValue` + verified durable storage
+        // + surviving authorized remote envelopes so revoked ops are purged before any snapshot.
+        const freshOplog = createFreshOplog(verifiedEpochs);
+        const reloaded = await freshOplog.load();
+        const validPayloads = [...appliedRelayEnvelopes.values()].map(
+          (e) => e.plaintext
+        );
+
+        if (validPayloads.length > 0) {
+          const replayed = await freshOplog.importBatch(validPayloads, {
+            strategy: options.mergeStrategy ?? 'auto',
+          });
+
+          if (
+            replayed.status === 'imported' ||
+            replayed.status === 'conflict'
+          ) {
+            installDocumentOnEditor(replayed.document, false);
+          } else {
+            installDocumentOnEditor(freshOplog.document(), false);
+          }
+        } else if (
+          reloaded.status === 'loaded' ||
+          reloaded.status === 'conflict' ||
+          reloaded.status === 'pending'
+        ) {
+          installDocumentOnEditor(reloaded.document, false);
+        } else {
+          installDocumentOnEditor(freshOplog.document(), false);
+        }
+
+        activeOplog.destroy();
+        oplog = freshOplog;
+        refreshStatus();
+
+        return freshOplog;
+      };
+
+      const applyNewlyAdmittedEpochs = async (
+        activeOplog: LocalOplog,
+        added: readonly KeyEpochRecord[],
+        persist: boolean
+      ): Promise<void> => {
+        if (added.length === 0) return;
+
+        // Reconcile applied envelopes BEFORE `rotateEpoch` persists any new snapshot so
+        // invalidated ops from a newly revoked writer are never baked into local storage.
+        const reconciledOplog =
+          await reconcileAppliedEnvelopesOnAuthorityChange(activeOplog);
+
+        for (const ep of added) {
+          if (seenEpochIds.has(ep.epochId)) continue;
+          await reconciledOplog.rotateEpoch(ep, { persist });
+          seenEpochIds.add(ep.epochId);
+        }
+        await drainPendingEnvelopes();
+        if (canSafelyWriteToCurrentGraph()) {
+          resumeHeldFlush?.();
+          void drainRelayPublishQueue();
+        } else {
+          maybeTriggerAutoMerge();
+        }
+      };
+
       const handleRelayEvent = async (
         event:
           | Readonly<{
@@ -694,19 +1287,9 @@ export const localSync = (options: LocalSyncPluginOptions) => {
 
         if (event.type === 'epoch') {
           if (seenEpochIds.has(event.record.epochId)) return;
-          const merged = await mergeVerifiedRelayEpochs([event.record]);
+          const { added } = await admitVerifiedEpochs([event.record]);
 
-          if (!merged.ok) {
-            epochForked = true;
-            refreshStatus();
-
-            return;
-          }
-          if (merged.ordered.some((e) => e.epochId === event.record.epochId)) {
-            verifiedEpochs = merged.ordered;
-            await activeOplog.rotateEpoch(event.record);
-            seenEpochIds.add(event.record.epochId);
-          }
+          await applyNewlyAdmittedEpochs(activeOplog, added, true);
           refreshStatus();
 
           return;
@@ -741,25 +1324,9 @@ export const localSync = (options: LocalSyncPluginOptions) => {
 
         try {
           const relayEpochs = await relay.listEpochs();
-          const merged = await mergeVerifiedRelayEpochs(relayEpochs);
+          const { added } = await admitVerifiedEpochs(relayEpochs);
 
-          if (!merged.ok) {
-            epochForked = true;
-            refreshStatus();
-
-            return false;
-          }
-
-          const prevKnown = new Set(seenEpochIds);
-
-          verifiedEpochs = merged.ordered;
-          for (const ep of verifiedEpochs) {
-            if (!prevKnown.has(ep.epochId)) {
-              await persistEpochRecord(ep);
-              await activeOplog.rotateEpoch(ep);
-              seenEpochIds.add(ep.epochId);
-            }
-          }
+          await applyNewlyAdmittedEpochs(activeOplog, added, true);
 
           let cursor: string | undefined;
 
@@ -809,10 +1376,12 @@ export const localSync = (options: LocalSyncPluginOptions) => {
       };
 
       let stopCoordinatorSub: (() => void) | null = null;
-      const coordinatorTopic = `local-sync:${options.namespace ?? DEFAULT_PLUGIN_NAMESPACE}:${options.docId}`;
+      // Bind #21 multi-tab coordinator topic to `(namespace, spaceId, docId, trustedGenesisEpochId)` in E2EE mode.
+      const coordinatorTopic = options.e2ee
+        ? `local-sync:${options.namespace ?? DEFAULT_PLUGIN_NAMESPACE}:${options.e2ee.spaceId}:${options.docId}:${options.e2ee.trustedGenesisEpochId}`
+        : `local-sync:${options.namespace ?? DEFAULT_PLUGIN_NAMESPACE}:${options.docId}`;
 
-      const failHydration = (err: Error, markFork = false): void => {
-        if (markFork) epochForked = true;
+      const failHydration = (err: Error): void => {
         phase = 'error';
         lastError = err;
         notifyOwnerReadOnlyContributors(owner);
@@ -828,28 +1397,66 @@ export const localSync = (options: LocalSyncPluginOptions) => {
           const relay = options.e2ee?.relay;
           const newlyDiscoveredRelayEpochs: KeyEpochRecord[] = [];
 
-          // 1. Subscribe BEFORE listing epochs or loading storage so no concurrent
+          if (options.e2ee) {
+            // Load locally persisted epochs first so verifiedGraph matches local storage.
+            const ns = options.namespace ?? DEFAULT_PLUGIN_NAMESPACE;
+            const storedEpochChunks = await options.storage.loadRange([
+              ns,
+              options.docId,
+              'epochs',
+            ]);
+            const storedEpochs: KeyEpochRecord[] = [];
+
+            for (const chunk of storedEpochChunks) {
+              const parsed = decodeJsonBytes(chunk.data);
+
+              if (
+                !parsed ||
+                typeof parsed !== 'object' ||
+                !isValidKeyEpochId((parsed as { epochId?: unknown }).epochId)
+              ) {
+                throw new LocalSyncError(
+                  'invalid-payload',
+                  `Corrupt key epoch record "${chunk.key.join('/')}" in local storage.`
+                );
+              }
+              storedEpochs.push(parsed as KeyEpochRecord);
+            }
+
+            const baseCheck = await verifyKeyEpochGraph(
+              [...options.e2ee.initialEpochs, ...storedEpochs],
+              {
+                docId: options.docId,
+                spaceId: options.e2ee.spaceId,
+                trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
+              }
+            );
+
+            if (!baseCheck.ok) {
+              failHydration(
+                new LocalSyncError('invalid-epoch-chain', baseCheck.message)
+              );
+
+              return;
+            }
+            verifiedGraph = baseCheck;
+            verifiedEpochs = baseCheck.epochs;
+            for (const ep of baseCheck.epochs) {
+              seenEpochIds.add(ep.epochId);
+            }
+          }
+
+          // 1. Subscribe BEFORE listing relay epochs or loading storage so no concurrent
           //    relay epoch rotation or envelope published during load() is missed.
           if (options.e2ee && relay) {
             ensureRelaySubscription();
             try {
               const relayEpochs = await relay.listEpochs();
-              const merged = await mergeVerifiedRelayEpochs(relayEpochs);
+              const { added } = await admitVerifiedEpochs(relayEpochs);
 
-              if (!merged.ok) {
-                failHydration(
-                  new Error(`Key epoch fork detected at seq ${merged.seq}.`),
-                  true
-                );
-
-                return;
+              for (const ep of added) {
+                newlyDiscoveredRelayEpochs.push(ep);
               }
-              for (const ep of merged.ordered) {
-                if (!seenEpochIds.has(ep.epochId)) {
-                  newlyDiscoveredRelayEpochs.push(ep);
-                }
-              }
-              verifiedEpochs = merged.ordered;
             } catch {
               // Offline startup: proceed using local storage and initialEpochs.
             }
@@ -888,13 +1495,11 @@ export const localSync = (options: LocalSyncPluginOptions) => {
                 const reloaded = await activeOplog.load();
 
                 if (destroyed) return;
-                unreadableItems = reloaded.unreadable;
-                if (reloaded.status === 'epoch-fork') {
-                  epochForked = true;
-                  refreshStatus();
-
-                  return;
+                unreadableMap.clear();
+                for (const item of reloaded.unreadable) {
+                  unreadableMap.set(item.envelopeId, item);
                 }
+                syncUnreadableSnapshot();
                 if (
                   reloaded.status === 'loaded' ||
                   reloaded.status === 'conflict' ||
@@ -953,35 +1558,13 @@ export const localSync = (options: LocalSyncPluginOptions) => {
               if (seenEpochIds.has(record.epochId)) return;
               void enqueueTask(async () => {
                 if (destroyed || seenEpochIds.has(record.epochId)) return;
-                try {
-                  await activeOplog.rotateEpoch(record, {
-                    persist: !sameSharedStorage,
-                  });
-                } catch (error) {
-                  if (
-                    error instanceof LocalSyncError &&
-                    error.code === 'epoch-fork'
-                  ) {
-                    epochForked = true;
-                    if (!destroyed) refreshStatus();
+                const { added } = await admitVerifiedEpochs([record]);
 
-                    return;
-                  }
-                  throw error;
-                }
-                seenEpochIds.add(record.epochId);
-                if (options.e2ee) {
-                  const verified = await verifyKeyEpochChain(
-                    [...verifiedEpochs, record],
-                    {
-                      docId: options.docId,
-                      spaceId: options.e2ee.spaceId,
-                      trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
-                    }
-                  );
-
-                  if (verified.ok) verifiedEpochs = verified.ordered;
-                }
+                await applyNewlyAdmittedEpochs(
+                  activeOplog,
+                  added,
+                  !sameSharedStorage
+                );
                 if (!destroyed) refreshStatus();
               }).catch(() => {});
             }
@@ -1048,8 +1631,16 @@ export const localSync = (options: LocalSyncPluginOptions) => {
           ): Promise<void> =>
             enqueueTask(async () => {
               if (!localFlushDirty) return;
+              if (options.e2ee && !canSafelyWriteToCurrentGraph()) {
+                // Persist edits encrypted under this device's own agreement key so reloads
+                // never lose held work while waiting for concurrent epoch heads to merge.
+                await saveHeldLocalDraft(activeOplog).catch(() => {});
+
+                return;
+              }
               try {
                 await activeOplog.flush();
+                await clearHeldLocalDraft();
                 localFlushDirty = false;
                 flushRetryDelayMs = 25;
                 clearFlushRetryTimer();
@@ -1078,6 +1669,16 @@ export const localSync = (options: LocalSyncPluginOptions) => {
                 }
               }
             });
+
+          resumeHeldFlush = () => {
+            if (!destroyed && localFlushDirty && oplog) {
+              void runDurableFlushTask(oplog, true).catch(() => {});
+            }
+          };
+          markLocalFlushDirty = () => {
+            localFlushDirty = true;
+          };
+          isLocalFlushDirty = () => localFlushDirty;
 
           // Subscribe BEFORE load() so peer deltas arriving during hydration are buffered, never missed.
           if (options.coordinator) {
@@ -1140,18 +1741,12 @@ export const localSync = (options: LocalSyncPluginOptions) => {
           const loaded = await activeOplog.load();
 
           if (destroyed) return;
-          unreadableItems = loaded.unreadable;
-
-          if (loaded.status === 'epoch-fork') {
-            failHydration(
-              new Error(
-                `Key epoch fork detected: ${loaded.conflictingEpochIds.join(', ')}`
-              ),
-              true
-            );
-
-            return;
+          unreadableMap.clear();
+          for (const item of loaded.unreadable) {
+            unreadableMap.set(item.envelopeId, item);
           }
+          syncUnreadableSnapshot();
+
           if (loaded.status === 'schema-mismatch') {
             failHydration(
               new Error(
@@ -1174,6 +1769,23 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             loaded.status === 'pending'
           ) {
             installDocumentOnEditor(loaded.document, true);
+          }
+
+          // Restore any device-local encrypted drafts held while `safeWriteHead === null`.
+          const heldDraftPayloads = await loadHeldLocalDrafts();
+
+          if (heldDraftPayloads.length > 0 && !destroyed) {
+            const restored = await activeOplog.importBatch(heldDraftPayloads, {
+              strategy: options.mergeStrategy ?? 'auto',
+            });
+
+            if (
+              restored.status === 'imported' ||
+              restored.status === 'conflict'
+            ) {
+              installDocumentOnEditor(restored.document, true);
+              localFlushDirty = true;
+            }
           }
 
           // Persist newly discovered relay epoch metadata to local storage only after
@@ -1218,6 +1830,11 @@ export const localSync = (options: LocalSyncPluginOptions) => {
           notifyOwnerReadOnlyContributors(owner);
           notifyEditorAdmissionChange(owner);
           refreshStatus();
+          if (localFlushDirty && canSafelyWriteToCurrentGraph()) {
+            void runDurableFlushTask(activeOplog, true).catch(() => {});
+          } else {
+            maybeTriggerAutoMerge();
+          }
           resolveReady();
         } catch (error) {
           if (destroyed) return;
@@ -1226,6 +1843,45 @@ export const localSync = (options: LocalSyncPluginOptions) => {
           );
         }
       });
+
+      const publishEpochAndRefresh = async (
+        activeOplog: LocalOplog,
+        record: KeyEpochRecord
+      ): Promise<void> => {
+        if (!options.e2ee) {
+          throw new LocalSyncError(
+            'invalid-epoch-chain',
+            'Cannot rotateEpoch on a plaintext localSync plugin.'
+          );
+        }
+        if (options.e2ee.relay) {
+          const pub = await options.e2ee.relay.publishEpoch(record);
+
+          if (!pub.ok) {
+            throw new LocalSyncError('invalid-epoch-chain', pub.message);
+          }
+        }
+        await admitVerifiedEpochs([record]);
+        const reconciledOplog =
+          await reconcileAppliedEnvelopesOnAuthorityChange(activeOplog);
+
+        await reconciledOplog.rotateEpoch(record);
+        seenEpochIds.add(record.epochId);
+        if (options.coordinator && !destroyed) {
+          options.coordinator.publish(coordinatorTopic, {
+            kind: 'epoch',
+            record,
+            sharedStorageId: getCoordinatedStorageIdentity(options.storage),
+          });
+        }
+        await drainPendingEnvelopes();
+        if (options.e2ee.relay && canSafelyWriteToCurrentGraph()) {
+          const snap = await reconciledOplog.export({ mode: 'snapshot' });
+
+          enqueueRelayPublish('snap', snap, reconciledOplog.versionVector());
+        }
+        refreshStatus();
+      };
 
       const api: LocalSyncApi = Object.freeze({
         compact: (compactOptions) =>
@@ -1242,7 +1898,9 @@ export const localSync = (options: LocalSyncPluginOptions) => {
           await enqueueTask(async () => {
             const activeOplog = ensureOplog();
 
-            await activeOplog.flush();
+            if (!options.e2ee || canSafelyWriteToCurrentGraph()) {
+              await activeOplog.flush();
+            }
             if (options.e2ee?.relay && !relayInitialSyncDone && !destroyed) {
               await syncWithRelay(activeOplog);
             }
@@ -1285,6 +1943,83 @@ export const localSync = (options: LocalSyncPluginOptions) => {
 
             return res;
           }),
+        laggingWriters: () => laggingWritersSnapshot,
+        mergeEpochs: (mergeOptions) =>
+          enqueueTask(async () => {
+            if (!options.e2ee) {
+              throw new LocalSyncError(
+                'invalid-epoch-chain',
+                'Cannot mergeEpochs on a plaintext localSync plugin.'
+              );
+            }
+            const activeOplog = ensureOplog();
+
+            if (options.e2ee.relay) {
+              try {
+                const relayEpochs = await options.e2ee.relay.listEpochs();
+                const { added } = await admitVerifiedEpochs(relayEpochs);
+
+                await applyNewlyAdmittedEpochs(activeOplog, added, true);
+              } catch {
+                // Offline merge over locally known causal heads still works cleanly.
+              }
+            }
+            if (!verifiedGraph) {
+              await admitVerifiedEpochs([]);
+            }
+            const hasExplicitDeltas =
+              (mergeOptions?.addMembers?.length ?? 0) > 0 ||
+              (mergeOptions?.revokeDeviceIds?.length ?? 0) > 0 ||
+              mergeOptions?.updateRoles !== undefined ||
+              mergeOptions?.rotateLeafKeys !== undefined ||
+              mergeOptions?.revokedCutoff !== undefined;
+
+            if (
+              verifiedGraph &&
+              !verifiedGraph.hasConcurrentHeads &&
+              !hasExplicitDeltas
+            ) {
+              return null;
+            }
+
+            const trustedGenesisEpochId =
+              verifiedEpochs.find((e) => e.depth === 0)?.epochId ??
+              verifiedEpochs[0]?.epochId;
+            const { epochRecord } = await rotateKeyEpoch({
+              ...(mergeOptions?.addMembers !== undefined
+                ? { addMembers: mergeOptions.addMembers }
+                : {}),
+              adminIdentity: options.e2ee.identity,
+              ...(mergeOptions?.createdAt !== undefined
+                ? { createdAt: mergeOptions.createdAt }
+                : {}),
+              previousEpochs: verifiedEpochs,
+              ...(mergeOptions?.revokedCutoff !== undefined
+                ? { revokedCutoff: mergeOptions.revokedCutoff }
+                : {}),
+              ...(mergeOptions?.revokeDeviceIds !== undefined
+                ? { revokeDeviceIds: mergeOptions.revokeDeviceIds }
+                : {}),
+              ...(mergeOptions?.rotateLeafKeys !== undefined
+                ? { rotateLeafKeys: mergeOptions.rotateLeafKeys }
+                : {}),
+              ...(trustedGenesisEpochId !== undefined
+                ? { trustedGenesisEpochId }
+                : {}),
+              ...(mergeOptions?.updateRoles !== undefined
+                ? { updateRoles: mergeOptions.updateRoles }
+                : {}),
+            });
+
+            await publishEpochAndRefresh(activeOplog, epochRecord);
+            await activeOplog.flush();
+            await clearHeldLocalDraft();
+            if (options.e2ee.relay) {
+              void drainRelayPublishQueue();
+            }
+
+            return epochRecord;
+          }),
         resolveConflicts: (resolutions) =>
           enqueueTask(async () => {
             const activeOplog = ensureOplog();
@@ -1293,7 +2028,13 @@ export const localSync = (options: LocalSyncPluginOptions) => {
 
             if (entry) {
               installDocumentOnEditor(activeOplog.document(), false);
-              await activeOplog.flush();
+              if (!options.e2ee || canSafelyWriteToCurrentGraph()) {
+                await activeOplog.flush();
+                await clearHeldLocalDraft();
+              } else {
+                markLocalFlushDirty?.();
+                await saveHeldLocalDraft(activeOplog).catch(() => {});
+              }
               if (options.e2ee?.relay) {
                 const delta = await activeOplog.export({
                   from: prevVv,
@@ -1307,42 +2048,7 @@ export const localSync = (options: LocalSyncPluginOptions) => {
           }),
         rotateEpoch: (record) =>
           enqueueTask(async () => {
-            const activeOplog = ensureOplog();
-
-            if (options.e2ee?.relay) {
-              const pub = await options.e2ee.relay.publishEpoch(record);
-
-              if (!pub.ok) {
-                throw new Error(pub.message);
-              }
-            }
-            await activeOplog.rotateEpoch(record);
-            seenEpochIds.add(record.epochId);
-            if (options.coordinator && !destroyed) {
-              options.coordinator.publish(coordinatorTopic, {
-                kind: 'epoch',
-                record,
-                sharedStorageId: getCoordinatedStorageIdentity(options.storage),
-              });
-            }
-            if (options.e2ee) {
-              const verified = await verifyKeyEpochChain(
-                [...verifiedEpochs, record],
-                {
-                  docId: options.docId,
-                  spaceId: options.e2ee.spaceId,
-                  trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
-                }
-              );
-
-              if (verified.ok) verifiedEpochs = verified.ordered;
-              if (options.e2ee.relay) {
-                const snap = await activeOplog.export({ mode: 'snapshot' });
-
-                enqueueRelayPublish('snap', snap, activeOplog.versionVector());
-              }
-            }
-            refreshStatus();
+            await publishEpochAndRefresh(ensureOplog(), record);
           }),
         status: () => cachedStatus,
         subscribe: (listener) => {
@@ -1375,7 +2081,16 @@ export const localSync = (options: LocalSyncPluginOptions) => {
           void writeChain
             .then(async () => {
               if (oplog && options.coordinator?.status().role !== 'closed') {
-                await oplog.flush().catch(() => {});
+                if (!options.e2ee || canSafelyWriteToCurrentGraph()) {
+                  try {
+                    await oplog.flush();
+                    await clearHeldLocalDraft();
+                  } catch {
+                    // Leave any held drafts intact if final flush failed.
+                  }
+                } else if (isLocalFlushDirty()) {
+                  await saveHeldLocalDraft(oplog).catch(() => {});
+                }
               }
             })
             .finally(() => {

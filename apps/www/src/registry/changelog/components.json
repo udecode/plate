@@ -87,6 +87,14 @@
       "2026-12-05-workspace-ai-streaming-and-controls",
       "2026-12-04-workspace-ai-drawer"
     ],
+    "local-sync-status": [
+      "2026-12-06-causal-e2ee-status",
+      "2026-12-04-local-sync-status-and-demo"
+    ],
+    "e2ee-room-console": [
+      "2026-12-06-causal-e2ee-status",
+      "2026-12-04-e2ee-vault-and-recovery-kit"
+    ],
     "column": [
       "2026-12-06-column-removed-node-crash",
       "2026-12-02-ui-print-sync-realm-hardening",
@@ -1318,7 +1326,6 @@
     "doc-share-static": ["2026-12-04-doc-share"],
     "doc-share-demo": ["2026-12-04-doc-share"],
     "e2ee-vault-engine": ["2026-12-04-e2ee-vault-and-recovery-kit"],
-    "e2ee-room-console": ["2026-12-04-e2ee-vault-and-recovery-kit"],
     "recovery-kit-sheet": ["2026-12-04-e2ee-vault-and-recovery-kit"],
     "recovery-kit-sheet-static": ["2026-12-04-e2ee-vault-and-recovery-kit"],
     "local-sync-demo": [
@@ -1400,7 +1407,6 @@
     "ai-block-static": ["2026-12-04-inline-tabs-ai-block"],
     "page-ai-menu": ["2026-12-04-inline-tabs-ai-block"],
     "inline-tabs-ai-block-demo": ["2026-12-04-inline-tabs-ai-block"],
-    "local-sync-status": ["2026-12-04-local-sync-status-and-demo"],
     "markdown-vault-bridge": ["2026-12-04-markdown-vault-bridge-demo"],
     "markdown-vault-bridge-demo": ["2026-12-04-markdown-vault-bridge-demo"],
     "meeting-to-spec": ["2026-12-04-meeting-to-spec-demo"],

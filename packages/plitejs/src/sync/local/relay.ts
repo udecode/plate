@@ -6,22 +6,33 @@ import {
   decodeJsonBytes,
   encodeJsonBytes,
   type EncryptedEnvelope,
+  type EnvelopeAuditMetadata,
   envelopeIdOf,
+  evaluateEnvelopeCausalAccess,
   isValidKeyEpochId,
   type KeyEpochId,
   type KeyEpochRecord,
+  type VerifiedKeyEpochGraph,
   verifyEnvelopeSignature,
-  verifyKeyEpochChain,
+  verifyKeyEpochGraph,
 } from './crypto';
 import { memoryStorageAdapter } from './storage';
 
 const UTF8_ENCODER = new TextEncoder();
 const RELAY_NAMESPACE = 'blind-relay';
+// 1 MiB accommodates 500-device genesis.
+const DEFAULT_MAX_EPOCH_BYTES = 1024 * 1024;
+const DEFAULT_MAX_CONCURRENT_HEADS = 16;
 
 /** Result of publishing an encrypted envelope to a `BlindRelay`. */
 export type BlindRelayPublishResult =
-  | Readonly<{ envelopeId: string; ok: true }>
   | Readonly<{
+      audit: EnvelopeAuditMetadata;
+      envelopeId: string;
+      ok: true;
+    }>
+  | Readonly<{
+      headEpochIds?: readonly KeyEpochId[];
       message: string;
       ok: false;
       reason:
@@ -34,15 +45,25 @@ export type BlindRelayPublishResult =
         | 'unsupported-version';
     }>;
 
-/** Result of publishing a signed `KeyEpochRecord` to a `BlindRelay`. */
+/** Result of publishing a signed v2 `KeyEpochRecord` to a `BlindRelay`. */
 export type BlindRelayEpochResult =
-  | Readonly<{ ok: true }>
   | Readonly<{
-      headEpochId?: KeyEpochId;
-      headSeq?: number;
+      hasConcurrentHeads: boolean;
+      headEpochIds: readonly KeyEpochId[];
+      ok: true;
+    }>
+  | Readonly<{
+      headDepth?: number;
+      headEpochIds?: readonly KeyEpochId[];
       message: string;
       ok: false;
-      reason: 'epoch-conflict' | 'invalid-epoch-chain' | 'unauthorized';
+      reason:
+        | 'epoch-conflict'
+        | 'invalid-epoch-chain'
+        | 'size'
+        | 'stale-heads'
+        | 'too-many-heads'
+        | 'unauthorized';
     }>;
 
 /** Live event pushed to `BlindRelay` subscribers. */
@@ -60,20 +81,28 @@ export type BlindRelayEnvelopePage = Readonly<{
 
 /** Options for `createBlindRelay`. */
 export type BlindRelayOptions = Readonly<{
+  /** Allow the first published genesis epoch to bootstrap the trust anchor when `trustedGenesisEpochId` is omitted (defaults to `true`). */
+  allowBootstrapGenesis?: boolean;
+  /** Cap on simultaneous unmerged concurrent DAG heads (defaults to `16`). */
+  maxConcurrentHeads?: number;
+  /** Maximum canonical UTF-8 byte length of one stored `EncryptedEnvelope`. */
   maxEnvelopeBytes?: number;
-  rejectStaleEpochWrites?: boolean;
+  /** Maximum canonical UTF-8 byte length of one stored `KeyEpochRecord` (defaults to `1 MiB`). */
+  maxEpochBytes?: number;
+  /**
+   * Maximum allowed epoch depth lag behind the latest DAG head for still-authorized non-revoked writers.
+   * Defaults to `0` (reject writes targeting superseded ancestor epochs); set to `> 0` for lagging-writer grace.
+   */
+  maxStaleEpochLag?: number;
   storage?: StorageAdapter;
+  /** Optional pinned genesis `KeyEpochId` trust anchor. */
+  trustedGenesisEpochId?: KeyEpochId;
 }>;
 
 /**
- * Content-blind zero-knowledge relay authority (Automerge Keyhive `relay` tier).
- * Verifies hash-chained `KeyEpochRecord` admin signatures, writer membership/role,
- * stale-epoch write policy, and envelope Ed25519 signatures without ever holding a DEK
- * or reading plaintext document content.
- *
- * Threat-model note: provides document-content confidentiality and cryptographic write
- * authenticity; by construction the relay observes routing and epoch metadata
- * (`spaceId`, `docId`, `epochId`, `members`/`roles`, `writerDeviceId`, envelope byte size).
+ * Content-blind zero-knowledge relay authority supporting causal BeeKEM key-epoch DAGs.
+ * Verifies signed `KeyEpochRecord` graphs, writer roles, concurrent revocation safety,
+ * lagging-writer depth limits, and envelope Ed25519 signatures without ever holding a DEK.
  */
 export type BlindRelay = Readonly<{
   listEnvelopes: (
@@ -109,14 +138,28 @@ export type BlindRelayTransport = Readonly<{
   subscribe: (listener: (event: BlindRelayEvent) => void) => () => void;
 }>;
 
+type CachedDocState = {
+  epochs: KeyEpochRecord[];
+  graph: VerifiedKeyEpochGraph | null;
+  knownEnvelopeIds: Set<string> | null;
+  maxEnvelopeSeq: number | null;
+};
+
 /** Creates a pure-TS zero-knowledge `BlindRelay` backed by any lock-free `StorageAdapter`. */
 export const createBlindRelay = (
   options: BlindRelayOptions = {}
 ): BlindRelay => {
   const storage = options.storage ?? memoryStorageAdapter();
   const maxEnvelopeBytes = options.maxEnvelopeBytes ?? SYNC_MAX_MESSAGE_BYTES;
-  const rejectStaleEpochWrites = options.rejectStaleEpochWrites ?? true;
+  const maxEpochBytes = options.maxEpochBytes ?? DEFAULT_MAX_EPOCH_BYTES;
+  const maxConcurrentHeads =
+    options.maxConcurrentHeads ?? DEFAULT_MAX_CONCURRENT_HEADS;
+  const maxStaleEpochLag = options.maxStaleEpochLag ?? 0;
+  const allowBootstrapGenesis = options.allowBootstrapGenesis ?? true;
+  const pinnedGenesisEpochId = options.trustedGenesisEpochId;
+
   const docQueues = new Map<string, Promise<void>>();
+  const docCache = new Map<string, CachedDocState>();
   const listeners = new Map<string, Set<(event: BlindRelayEvent) => void>>();
 
   const scopeKeyOf = (spaceId: string, docId: string): string =>
@@ -162,7 +205,7 @@ export const createBlindRelay = (
     }
   };
 
-  const loadEpochs = async (
+  const loadEpochsFromStorage = async (
     spaceId: string,
     docId: string
   ): Promise<KeyEpochRecord[]> => {
@@ -177,13 +220,91 @@ export const createBlindRelay = (
     for (const chunk of chunks) {
       const parsed = decodeJsonBytes(chunk.data);
 
-      if (isRecord(parsed) && isValidKeyEpochId(parsed.epochId)) {
+      if (
+        isRecord(parsed) &&
+        parsed.version === 2 &&
+        isValidKeyEpochId(parsed.epochId)
+      ) {
         records.push(parsed as unknown as KeyEpochRecord);
       }
     }
-    records.sort((a, b) => a.seq - b.seq);
+    records.sort((a, b) =>
+      a.depth !== b.depth
+        ? a.depth - b.depth
+        : a.epochId < b.epochId
+          ? -1
+          : a.epochId > b.epochId
+            ? 1
+            : 0
+    );
 
     return records;
+  };
+
+  const getVerifiedDocState = async (
+    spaceId: string,
+    docId: string
+  ): Promise<CachedDocState> => {
+    const scope = scopeKeyOf(spaceId, docId);
+    let cached = docCache.get(scope);
+
+    if (!cached) {
+      const epochs = await loadEpochsFromStorage(spaceId, docId);
+      let graph: VerifiedKeyEpochGraph | null = null;
+
+      if (epochs.length > 0) {
+        const genesis = epochs.find((e) => e.depth === 0) ?? epochs[0];
+        const verified = await verifyKeyEpochGraph(epochs, {
+          docId,
+          spaceId,
+          trustedGenesisEpochId: pinnedGenesisEpochId ?? genesis.epochId,
+        });
+
+        if (verified.ok) {
+          graph = verified;
+        }
+      }
+      cached = {
+        epochs,
+        graph,
+        knownEnvelopeIds: null,
+        maxEnvelopeSeq: null,
+      };
+      docCache.set(scope, cached);
+    }
+
+    return cached;
+  };
+
+  const ensureEnvelopeIndexLoaded = async (
+    spaceId: string,
+    docId: string,
+    cached: CachedDocState
+  ): Promise<void> => {
+    if (cached.maxEnvelopeSeq !== null && cached.knownEnvelopeIds !== null) {
+      return;
+    }
+    const existingEnvelopes = await storage.loadRange([
+      RELAY_NAMESPACE,
+      spaceId,
+      docId,
+      'envelopes',
+    ]);
+    let maxSeq = 0;
+    const known = new Set<string>();
+
+    for (const chunk of existingEnvelopes) {
+      const parsedSeq = Number.parseInt(chunk.key[4] ?? '', 10);
+
+      if (Number.isSafeInteger(parsedSeq) && parsedSeq > maxSeq) {
+        maxSeq = parsedSeq;
+      }
+      const envId = chunk.key[5];
+
+      if (envId) known.add(envId);
+    }
+    cached.maxEnvelopeSeq = maxSeq;
+    cached.knownEnvelopeIds = known;
   };
 
   return Object.freeze({
@@ -206,28 +327,40 @@ export const createBlindRelay = (
         if (!seqKey || !envId || !isRecord(parsed)) continue;
         items.push(
           Object.freeze({
-            cursorKey: seqKey,
+            cursorKey: `${seqKey}:${envId}`,
             envelope: parsed as unknown as EncryptedEnvelope,
             id: envId,
           })
         );
       }
 
-      let startIndex = 0;
+      items.sort((a, b) =>
+        a.cursorKey < b.cursorKey ? -1 : a.cursorKey > b.cursorKey ? 1 : 0
+      );
 
+      // Deduplicate by envelopeId keeping the earliest sequence so retries after partial writes never emit duplicates.
+      const seenIds = new Set<string>();
+      const dedupedItems = items.filter((item) => {
+        if (seenIds.has(item.id)) return false;
+        seenIds.add(item.id);
+
+        return true;
+      });
+
+      let startIndex = 0;
       const { cursor } = listOptions;
 
       if (cursor !== undefined) {
-        startIndex = items.findIndex((item) => item.cursorKey > cursor);
-        if (startIndex === -1) startIndex = items.length;
+        startIndex = dedupedItems.findIndex((item) => item.cursorKey > cursor);
+        if (startIndex === -1) startIndex = dedupedItems.length;
       }
 
       const limit =
         listOptions.limit !== undefined && listOptions.limit > 0
           ? Math.floor(listOptions.limit)
-          : items.length;
-      const page = items.slice(startIndex, startIndex + limit);
-      const hasMore = startIndex + page.length < items.length;
+          : dedupedItems.length;
+      const page = dedupedItems.slice(startIndex, startIndex + limit);
+      const hasMore = startIndex + page.length < dedupedItems.length;
 
       return Object.freeze({
         envelopes: Object.freeze(
@@ -238,8 +371,12 @@ export const createBlindRelay = (
         nextCursor: hasMore ? (page.at(-1)?.cursorKey ?? null) : null,
       });
     },
-    listEpochs: async (spaceId, docId) =>
-      Object.freeze(await loadEpochs(spaceId, docId)),
+    listEpochs: (spaceId, docId) =>
+      serializeDoc(spaceId, docId, async () => {
+        const cached = await getVerifiedDocState(spaceId, docId);
+
+        return Object.freeze([...cached.epochs]);
+      }),
     publishEnvelope: async (envelope) => {
       if (
         !isRecord(envelope) ||
@@ -248,6 +385,7 @@ export const createBlindRelay = (
         typeof envelope.spaceId !== 'string' ||
         typeof envelope.docId !== 'string' ||
         typeof envelope.epochId !== 'string' ||
+        !isValidKeyEpochId(envelope.epochId) ||
         typeof envelope.writerDeviceId !== 'string' ||
         (envelope.kind !== 'inc' &&
           envelope.kind !== 'snap' &&
@@ -265,7 +403,6 @@ export const createBlindRelay = (
         });
       }
 
-      // Whitelist canonical fields so unsigned extra properties can never be persisted or hashed.
       const canonicalEnvelope: EncryptedEnvelope = Object.freeze({
         algorithm: envelope.algorithm,
         ciphertext: envelope.ciphertext,
@@ -293,12 +430,13 @@ export const createBlindRelay = (
         canonicalEnvelope.spaceId,
         canonicalEnvelope.docId,
         async () => {
-          const epochs = await loadEpochs(
+          const cached = await getVerifiedDocState(
             canonicalEnvelope.spaceId,
             canonicalEnvelope.docId
           );
+          const { graph } = cached;
 
-          if (epochs.length === 0) {
+          if (!graph) {
             return Object.freeze({
               message: 'No KeyEpochRecord published for document.',
               ok: false,
@@ -306,21 +444,14 @@ export const createBlindRelay = (
             });
           }
 
-          const latestEpoch = epochs.at(-1);
-
-          if (!latestEpoch) {
-            return Object.freeze({
-              message: 'No KeyEpochRecord published for document.',
-              ok: false,
-              reason: 'key-pending',
-            });
-          }
-          const targetEpoch = epochs.find(
+          const headEpochIds = Object.freeze(graph.heads.map((h) => h.epochId));
+          const targetEpoch = graph.epochs.find(
             (e) => e.epochId === canonicalEnvelope.epochId
           );
 
           if (!targetEpoch) {
             return Object.freeze({
+              headEpochIds,
               message: `Unknown epochId ${canonicalEnvelope.epochId}.`,
               ok: false,
               reason: 'key-pending',
@@ -329,42 +460,58 @@ export const createBlindRelay = (
 
           const sigCheck = await verifyEnvelopeSignature(
             canonicalEnvelope,
-            targetEpoch
+            targetEpoch,
+            graph
           );
 
           if (!sigCheck.ok) {
             return Object.freeze({
+              headEpochIds,
               message: `Envelope rejected: ${sigCheck.reason}.`,
               ok: false,
               reason: sigCheck.reason,
             });
           }
 
-          // Reject revoked or read-downgraded writers regardless of rejectStaleEpochWrites.
-          for (const later of epochs) {
-            if (later.seq <= targetEpoch.seq) continue;
-            const laterMember = later.members.find(
-              (m) => m.deviceId === canonicalEnvelope.writerDeviceId
-            );
+          const access = evaluateEnvelopeCausalAccess(canonicalEnvelope, graph);
 
-            if (
-              later.revokedDeviceIds.includes(
-                canonicalEnvelope.writerDeviceId
-              ) ||
-              !laterMember ||
-              laterMember.role === 'read'
-            ) {
-              return Object.freeze({
-                message: `Writer "${canonicalEnvelope.writerDeviceId}" lost write access in epoch seq ${later.seq}.`,
-                ok: false,
-                reason: 'stale-epoch',
-              });
-            }
+          if (access.targetEpochExcluded || access.cutoffRequired) {
+            return Object.freeze({
+              headEpochIds,
+              message: `Writer "${canonicalEnvelope.writerDeviceId}" lost write access or targeted an excluded branch.`,
+              ok: false,
+              reason: 'stale-epoch',
+            });
           }
 
-          if (rejectStaleEpochWrites && targetEpoch.seq < latestEpoch.seq) {
+          // Safe write head check: refuse new writes encrypted to an epoch whose member table
+          // still includes a device that has been revoked in the converged DAG!
+          const convergedIds = new Set(
+            graph.convergedMembers.map((m) => m.deviceId)
+          );
+          const targetMembers =
+            graph.membersByEpochId.get(targetEpoch.epochId) ?? [];
+          const targetsRevokedReader = targetMembers.some(
+            (m) => !convergedIds.has(m.deviceId)
+          );
+
+          if (targetsRevokedReader) {
             return Object.freeze({
-              message: `Envelope targets superseded epoch seq ${targetEpoch.seq} (head seq ${latestEpoch.seq}).`,
+              headEpochIds,
+              message: `Epoch ${targetEpoch.epochId} includes a device revoked on a concurrent branch; merge epochs before publishing.`,
+              ok: false,
+              reason: 'stale-epoch',
+            });
+          }
+
+          const writeRefDepth =
+            graph.safeWriteHead?.depth ?? graph.latestEpoch.depth;
+          const writeLag = Math.max(0, writeRefDepth - targetEpoch.depth);
+
+          if (writeLag > maxStaleEpochLag) {
+            return Object.freeze({
+              headEpochIds,
+              message: `Envelope targets superseded epoch depth ${targetEpoch.depth} (safe write head depth ${writeRefDepth}, maxStaleEpochLag ${maxStaleEpochLag}).`,
               ok: false,
               reason: 'stale-epoch',
             });
@@ -378,28 +525,32 @@ export const createBlindRelay = (
             'envelope-index',
             envId,
           ] as const;
+          await ensureEnvelopeIndexLoaded(
+            canonicalEnvelope.spaceId,
+            canonicalEnvelope.docId,
+            cached
+          );
+          if (cached.knownEnvelopeIds?.has(envId)) {
+            return Object.freeze({
+              audit: access.audit,
+              envelopeId: envId,
+              ok: true,
+            });
+          }
           const alreadyStored = await storage.load(dedupKey);
 
           if (alreadyStored !== null) {
-            return Object.freeze({ envelopeId: envId, ok: true });
+            cached.knownEnvelopeIds?.add(envId);
+
+            return Object.freeze({
+              audit: access.audit,
+              envelopeId: envId,
+              ok: true,
+            });
           }
 
-          const existingEnvelopes = await storage.loadRange([
-            RELAY_NAMESPACE,
-            canonicalEnvelope.spaceId,
-            canonicalEnvelope.docId,
-            'envelopes',
-          ]);
-          let maxSeq = 0;
-
-          for (const chunk of existingEnvelopes) {
-            const parsedSeq = Number.parseInt(chunk.key[4] ?? '', 10);
-
-            if (Number.isSafeInteger(parsedSeq) && parsedSeq > maxSeq) {
-              maxSeq = parsedSeq;
-            }
-          }
-          const nextSeqKey = String(maxSeq + 1).padStart(12, '0');
+          const nextSeq = (cached.maxEnvelopeSeq ?? 0) + 1;
+          const nextSeqKey = String(nextSeq).padStart(12, '0');
           const envKey = [
             RELAY_NAMESPACE,
             canonicalEnvelope.spaceId,
@@ -409,7 +560,15 @@ export const createBlindRelay = (
             envId,
           ] as const;
 
-          await storage.save(envKey, bytes);
+          try {
+            await storage.save(envKey, bytes);
+          } catch (error) {
+            cached.maxEnvelopeSeq = null;
+            cached.knownEnvelopeIds = null;
+            throw error;
+          }
+          cached.maxEnvelopeSeq = nextSeq;
+          cached.knownEnvelopeIds?.add(envId);
           await storage.save(dedupKey, UTF8_ENCODER.encode(nextSeqKey));
           emit(canonicalEnvelope.spaceId, canonicalEnvelope.docId, {
             envelope: canonicalEnvelope,
@@ -417,48 +576,134 @@ export const createBlindRelay = (
             type: 'envelope',
           });
 
-          return Object.freeze({ envelopeId: envId, ok: true });
+          return Object.freeze({
+            audit: access.audit,
+            envelopeId: envId,
+            ok: true,
+          });
         }
       );
     },
-    publishEpoch: (record) =>
-      serializeDoc(record.spaceId, record.docId, async () => {
-        const existing = await loadEpochs(record.spaceId, record.docId);
+    publishEpoch: (record) => {
+      if (
+        !isRecord(record) ||
+        record.version !== 2 ||
+        typeof record.spaceId !== 'string' ||
+        typeof record.docId !== 'string' ||
+        !isValidKeyEpochId(record.epochId)
+      ) {
+        return Promise.resolve(
+          Object.freeze({
+            message: 'Malformed v2 KeyEpochRecord.',
+            ok: false,
+            reason: 'invalid-epoch-chain' as const,
+          })
+        );
+      }
+      const recordBytes = encodeJsonBytes(record);
 
-        // Idempotent retry of identical epoch record
-        const sameSeq = existing.find((e) => e.seq === record.seq);
+      if (recordBytes.byteLength > maxEpochBytes) {
+        return Promise.resolve(
+          Object.freeze({
+            message: `KeyEpochRecord exceeds maxEpochBytes (${maxEpochBytes}).`,
+            ok: false,
+            reason: 'size' as const,
+          })
+        );
+      }
 
-        if (sameSeq) {
-          if (
-            sameSeq.epochId === record.epochId &&
-            canonicalJsonString(sameSeq) === canonicalJsonString(record)
-          ) {
-            return Object.freeze({ ok: true });
+      return serializeDoc(record.spaceId, record.docId, async () => {
+        const cached = await getVerifiedDocState(record.spaceId, record.docId);
+        const existing = cached.epochs;
+        const currentHeads = cached.graph?.heads ?? [];
+        const currentHeadIds = Object.freeze(
+          currentHeads.map((h) => h.epochId)
+        );
+        const currentHeadDepth = cached.graph?.latestEpoch.depth;
+
+        // Idempotent retry of identical epoch record.
+        const sameId = existing.find((e) => e.epochId === record.epochId);
+
+        if (sameId) {
+          if (canonicalJsonString(sameId) === canonicalJsonString(record)) {
+            return Object.freeze({
+              hasConcurrentHeads: currentHeads.length > 1,
+              headEpochIds: currentHeadIds,
+              ok: true,
+            });
           }
-          const head = existing.at(-1) ?? sameSeq;
 
           return Object.freeze({
-            headEpochId: head.epochId,
-            headSeq: head.seq,
-            message: `Concurrent epoch conflict at seq ${record.seq}.`,
+            ...(currentHeadDepth !== undefined
+              ? { headDepth: currentHeadDepth }
+              : {}),
+            headEpochIds: currentHeadIds,
+            message: `Conflicting payload for epochId ${record.epochId}.`,
             ok: false,
-            reason: 'epoch-conflict',
+            reason: 'epoch-conflict' as const,
           });
         }
+
+        // Conflicting genesis at depth 0 is always a hard conflict (`409 epoch-conflict`).
+        if (record.depth === 0 && existing.length > 0) {
+          return Object.freeze({
+            ...(currentHeadDepth !== undefined
+              ? { headDepth: currentHeadDepth }
+              : {}),
+            headEpochIds: currentHeadIds,
+            message: 'Conflicting genesis KeyEpochRecord at depth 0.',
+            ok: false,
+            reason: 'epoch-conflict' as const,
+          });
+        }
+
+        // Trust-anchor check on genesis bootstrap.
+        if (existing.length === 0) {
+          if (pinnedGenesisEpochId) {
+            if (record.epochId !== pinnedGenesisEpochId) {
+              return Object.freeze({
+                message: `Genesis epoch ${record.epochId} does not match pinned trustedGenesisEpochId.`,
+                ok: false,
+                reason: 'invalid-epoch-chain' as const,
+              });
+            }
+          } else if (!allowBootstrapGenesis) {
+            return Object.freeze({
+              message:
+                'Genesis bootstrapping is disabled and no trustedGenesisEpochId is configured.',
+              ok: false,
+              reason: 'unauthorized' as const,
+            });
+          }
+        } else if (cached.graph && record.parentEpochIds.length > 1) {
+          // Optimistic merge concurrency: a multi-parent merge epoch must cover all current non-excluded heads.
+          const parentSet = new Set(record.parentEpochIds);
+          const activeHeadIds = cached.graph.heads
+            .filter((h) => !cached.graph?.excludedEpochIds.has(h.epochId))
+            .map((h) => h.epochId);
+
+          if (activeHeadIds.some((hid) => !parentSet.has(hid))) {
+            return Object.freeze({
+              ...(currentHeadDepth !== undefined
+                ? { headDepth: currentHeadDepth }
+                : {}),
+              headEpochIds: currentHeadIds,
+              message:
+                'Merge epoch parentEpochIds does not cover all current relay heads.',
+              ok: false,
+              reason: 'stale-heads' as const,
+            });
+          }
+        }
+
+        const genesisId =
+          pinnedGenesisEpochId ??
+          (existing.length > 0
+            ? (existing.find((e) => e.depth === 0) ?? existing[0]).epochId
+            : record.epochId);
 
         const candidate = [...existing, record];
-        const genesisId =
-          existing.length > 0 ? existing[0].epochId : record.epochId;
-
-        if (!isValidKeyEpochId(genesisId)) {
-          return Object.freeze({
-            message: 'Malformed genesis epochId.',
-            ok: false,
-            reason: 'invalid-epoch-chain',
-          });
-        }
-
-        const verified = await verifyKeyEpochChain(candidate, {
+        const verified = await verifyKeyEpochGraph(candidate, {
           docId: record.docId,
           spaceId: record.spaceId,
           trustedGenesisEpochId: genesisId,
@@ -466,15 +711,44 @@ export const createBlindRelay = (
 
         if (!verified.ok) {
           return Object.freeze({
-            message:
-              verified.reason === 'epoch-fork'
-                ? `Epoch fork at seq ${verified.seq}.`
-                : verified.message,
+            ...(currentHeadDepth !== undefined
+              ? { headDepth: currentHeadDepth }
+              : {}),
+            headEpochIds: currentHeadIds,
+            message: verified.message,
             ok: false,
-            reason:
-              verified.reason === 'epoch-fork'
-                ? 'epoch-conflict'
-                : 'invalid-epoch-chain',
+            reason: 'invalid-epoch-chain' as const,
+          });
+        }
+
+        // Reject epochs that are immediately excluded by causal authority resolution (e.g., signed by
+        // an admin already revoked by a higher-seniority or causally prior epoch), while still allowing
+        // a higher-seniority concurrent branch to supersede an earlier-arrived junior revocation.
+        if (verified.excludedEpochIds.has(record.epochId)) {
+          return Object.freeze({
+            ...(currentHeadDepth !== undefined
+              ? { headDepth: currentHeadDepth }
+              : {}),
+            headEpochIds: currentHeadIds,
+            message: `Epoch ${record.epochId} signed by "${record.signerDeviceId}" is excluded by causal authority.`,
+            ok: false,
+            reason: 'unauthorized' as const,
+          });
+        }
+
+        const activeHeadCount = verified.heads.filter(
+          (h) => !verified.excludedEpochIds.has(h.epochId)
+        ).length;
+
+        if (activeHeadCount > maxConcurrentHeads) {
+          return Object.freeze({
+            ...(currentHeadDepth !== undefined
+              ? { headDepth: currentHeadDepth }
+              : {}),
+            headEpochIds: currentHeadIds,
+            message: `Concurrent active DAG heads (${activeHeadCount}) exceed maxConcurrentHeads (${maxConcurrentHeads}); merge heads before branching further.`,
+            ok: false,
+            reason: 'too-many-heads' as const,
           });
         }
 
@@ -484,14 +758,25 @@ export const createBlindRelay = (
             record.spaceId,
             record.docId,
             'epochs',
-            String(record.seq).padStart(10, '0'),
+            String(record.depth).padStart(10, '0'),
+            record.epochId,
           ],
-          encodeJsonBytes(record)
+          recordBytes
         );
+        cached.epochs = [...verified.epochs];
+        cached.graph = verified;
+
+        const nextHeadIds = Object.freeze(verified.heads.map((h) => h.epochId));
+
         emit(record.spaceId, record.docId, { record, type: 'epoch' });
 
-        return Object.freeze({ ok: true });
-      }),
+        return Object.freeze({
+          hasConcurrentHeads: verified.hasConcurrentHeads,
+          headEpochIds: nextHeadIds,
+          ok: true,
+        });
+      });
+    },
     subscribe: (spaceId, docId, listener) => {
       const scope = scopeKeyOf(spaceId, docId);
       let bucket = listeners.get(scope);

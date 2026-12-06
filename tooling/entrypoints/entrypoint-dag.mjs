@@ -612,7 +612,12 @@ export const entrypointDags = {
       'sync/local': headless(directory('sync/local', ['root', 'sync-wire'])),
       'sync/server': headless(directory('sync/server', ['root', 'sync-wire'])),
       'sync/cloudflare': headless(
-        directory('sync/cloudflare', ['root', 'sync-wire', 'sync/server'])
+        directory('sync/cloudflare', [
+          'root',
+          'sync-wire',
+          'sync/local',
+          'sync/server',
+        ])
       ),
       'sync/postgres': headless(
         directory('sync/postgres', ['root', 'sync/server'])

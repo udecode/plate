@@ -7218,6 +7218,9 @@
             "name": "data-local-sync-epoch"
           },
           {
+            "name": "data-local-sync-lagging"
+          },
+          {
             "name": "data-local-sync-notice"
           },
           {

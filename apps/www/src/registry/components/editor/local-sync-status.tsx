@@ -182,11 +182,11 @@ export function LocalSyncStatusBar({
 
   const { conflicts, status } = snapshot;
   const visualState =
-    status.phase === 'error' || status.epochForked
+    status.phase === 'error'
       ? 'error'
       : status.phase === 'hydrating'
         ? 'hydrating'
-        : status.conflictCount > 0
+        : status.conflictCount > 0 || status.needsEpochMerge
           ? 'conflict'
           : offline
             ? 'offline'
@@ -230,7 +230,7 @@ export function LocalSyncStatusBar({
         {visualState === 'error' && (
           <Badge title={status.error?.message} variant="destructive">
             <TriangleAlertIcon />
-            {status.epochForked ? 'Epoch fork' : 'Sync error'}
+            Sync error
           </Badge>
         )}
         {visualState === 'conflict' && (
@@ -239,8 +239,9 @@ export function LocalSyncStatusBar({
             variant="outline"
           >
             <GitCompareArrowsIcon />
-            {status.conflictCount}{' '}
-            {status.conflictCount === 1 ? 'conflict' : 'conflicts'}
+            {status.conflictCount > 0
+              ? `${status.conflictCount} ${status.conflictCount === 1 ? 'conflict' : 'conflicts'}`
+              : `${status.headEpochIds.length} concurrent heads`}
           </Badge>
         )}
         {visualState === 'offline' && (
@@ -286,6 +287,15 @@ export function LocalSyncStatusBar({
         {status.unreadableCount > 0 && (
           <Badge data-local-sync-unreadable="" variant="destructive">
             {status.unreadableCount} unreadable
+          </Badge>
+        )}
+        {status.laggingWriterCount > 0 && (
+          <Badge
+            className="border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+            data-local-sync-lagging=""
+            variant="outline"
+          >
+            {status.laggingWriterCount} lagging
           </Badge>
         )}
         {status.pendingDepsCount > 0 && (

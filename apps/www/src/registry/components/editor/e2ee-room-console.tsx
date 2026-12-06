@@ -26,6 +26,7 @@ import {
   decryptEnvelope,
   type DeviceIdentity,
   type E2eeEpochMember,
+  type E2eeMemberInput,
   encryptEnvelope,
   generateDeviceIdentity,
   type KeyEpochId,
@@ -36,7 +37,7 @@ import {
   memoryStorageAdapter,
   rotateKeyEpoch,
   unwrapEpochKey,
-  verifyKeyEpochChain,
+  verifyKeyEpochGraph,
   type VersionVector,
 } from 'platejs/sync/local';
 import * as React from 'react';
@@ -106,7 +107,7 @@ export type RoomRotationTarget = Readonly<{
 }>;
 
 export type RoomRotationIntent = Readonly<{
-  addMembers?: readonly E2eeEpochMember[];
+  addMembers?: readonly E2eeMemberInput[];
   revokeDeviceIds?: readonly string[];
 }>;
 
@@ -137,34 +138,33 @@ export function createRoomRotationJournal({
     for (const listener of listeners) listener();
   };
 
-  const applied = (head: KeyEpochRecord) =>
+  const applied = (
+    head: KeyEpochRecord,
+    headMembers: readonly E2eeEpochMember[]
+  ) =>
     head.signerDeviceId === adminIdentity.deviceId &&
     (intent.revokeDeviceIds ?? []).every((id) =>
       head.revokedDeviceIds.includes(id)
     ) &&
     (intent.addMembers ?? []).every((added) =>
-      head.members.some((member) => member.deviceId === added.deviceId)
+      headMembers.some((member) => member.deviceId === added.deviceId)
     );
 
   const rebuildHeadless = async (
     target: RoomRotationTarget,
-    chain: readonly KeyEpochRecord[]
+    epochs: readonly KeyEpochRecord[]
   ) => {
     if (!target.headless) {
       throw new Error(`${target.docId} has no live editor or headless seed.`);
     }
-    const verified = await verifyKeyEpochChain(chain, {
+    const verified = await verifyKeyEpochGraph(epochs, {
       docId: target.docId,
       spaceId,
       trustedGenesisEpochId: target.headless.trustedGenesisEpochId,
     });
 
     if (!verified.ok) {
-      throw new Error(
-        verified.reason === 'epoch-fork'
-          ? `Epoch fork at seq ${verified.seq}.`
-          : verified.message
-      );
+      throw new Error(verified.message);
     }
     const oplog = createLocalOplog({
       createEditor: target.headless.createEditor,
@@ -186,7 +186,7 @@ export function createRoomRotationJournal({
           expectedDocId: target.docId,
           expectedSpaceId: spaceId,
           identity: adminIdentity,
-          verifiedChain: verified.ordered,
+          verifiedGraph: verified,
         });
 
         if (opened.ok) payloads.push(opened.plaintext);
@@ -202,18 +202,30 @@ export function createRoomRotationJournal({
 
   const rotateOne = async (target: RoomRotationTarget) => {
     const entry = entries.find(({ docId }) => docId === target.docId);
-    // Always rotate from the live relay head, never from a cached record.
-    const chain = await relay.listEpochs(spaceId, target.docId);
-    const head = chain.at(-1);
+    // Always rotate from the live relay heads, never from a cached record.
+    const epochs = await relay.listEpochs(spaceId, target.docId);
+    const genesis = epochs.find((epoch) => epoch.depth === 0);
 
-    if (!head) {
+    if (!genesis) {
       throw new Error(`No key epoch on the relay for ${target.docId}.`);
     }
+    const verified = await verifyKeyEpochGraph(epochs, {
+      docId: target.docId,
+      spaceId,
+      trustedGenesisEpochId:
+        target.headless?.trustedGenesisEpochId ?? genesis.epochId,
+    });
+
+    if (!verified.ok) {
+      throw new Error(verified.message);
+    }
+    const head = verified.latestEpoch;
+    const headMembers = verified.membersByEpochId.get(head.epochId) ?? [];
     // A retry finds the epoch an earlier attempt already published.
     if (
       entry?.fromEpochId &&
-      head.prevEpochId === entry.fromEpochId &&
-      applied(head)
+      head.parentEpochIds.includes(entry.fromEpochId) &&
+      applied(head, headMembers)
     ) {
       if (!target.localSync) {
         let hasSnap = false;
@@ -237,10 +249,12 @@ export function createRoomRotationJournal({
         } while (cursor);
 
         if (!hasSnap) {
-          const headless = await rebuildHeadless(target, chain);
+          const headless = await rebuildHeadless(target, epochs);
 
           try {
-            const unwrapped = await unwrapEpochKey(head, adminIdentity);
+            const unwrapped = await unwrapEpochKey(head, adminIdentity, {
+              epochs,
+            });
 
             if (!unwrapped.ok) {
               throw new Error(
@@ -273,7 +287,7 @@ export function createRoomRotationJournal({
 
     const headless = target.localSync
       ? null
-      : await rebuildHeadless(target, chain);
+      : await rebuildHeadless(target, epochs);
 
     try {
       const revokedCutoff = intent.revokeDeviceIds?.length
@@ -282,7 +296,7 @@ export function createRoomRotationJournal({
       const { epochKey, epochRecord } = await rotateKeyEpoch({
         addMembers: intent.addMembers,
         adminIdentity,
-        previousEpoch: head,
+        previousEpochs: epochs,
         revokeDeviceIds: intent.revokeDeviceIds,
         ...(revokedCutoff && { revokedCutoff }),
       });
@@ -508,18 +522,30 @@ export async function createE2eeRoom<
     admit: (identity: DeviceIdentity) =>
       Promise.all(
         roomDocs.map(async (doc) => {
-          const [genesis, ...rest] = await relay.listEpochs(spaceId, doc.docId);
+          const epochs = await relay.listEpochs(spaceId, doc.docId);
+          const [genesis, ...rest] = epochs;
 
           if (!genesis) throw new Error(`No genesis epoch for ${doc.docId}.`);
+          const verified = await verifyKeyEpochGraph(epochs, {
+            docId: doc.docId,
+            spaceId,
+            trustedGenesisEpochId: doc.genesisEpochId,
+          });
+
+          if (!verified.ok) {
+            throw new Error(
+              `Invalid epoch graph for ${doc.docId}: ${verified.message}`
+            );
+          }
           // Envelopes sealed before this device joined carry no key for it, so
           // the transport skips them instead of reporting them unreadable.
           const preJoin = new Set(
-            [genesis, ...rest]
+            epochs
               .filter(
                 (epoch) =>
-                  !epoch.wrappedKeys.some(
-                    (key) => key.deviceId === identity.deviceId
-                  )
+                  !verified.membersByEpochId
+                    .get(epoch.epochId)
+                    ?.some((member) => member.deviceId === identity.deviceId)
               )
               .map((epoch) => epoch.epochId)
           );
@@ -607,14 +633,16 @@ const probeRevokedDevice = async (
   identity: DeviceIdentity,
   docId: string
 ): Promise<RevocationProof> => {
-  const chain = await room.relay.listEpochs(room.spaceId, docId);
-  const head = chain.at(-1);
-  const prior = chain.find((epoch) => epoch.epochId === head?.prevEpochId);
+  const epochs = await room.relay.listEpochs(room.spaceId, docId);
+  const head = epochs.at(-1);
+  const prior = epochs.find((epoch) =>
+    head?.parentEpochIds.includes(epoch.epochId)
+  );
 
   if (!head || !prior) return { docId, relay: 'missing-epoch', unwrap: '' };
   const [oldKey, read] = await Promise.all([
-    unwrapEpochKey(prior, identity),
-    unwrapEpochKey(head, identity),
+    unwrapEpochKey(prior, identity, { epochs }),
+    unwrapEpochKey(head, identity, { epochs }),
   ]);
   const unwrap = read.ok ? 'unwrapped' : read.reason;
 
@@ -833,7 +861,7 @@ export function E2eeRoomConsole({
         if (!live) return;
         setEnvelopes(page.envelopes);
         setZeroPlaintext(isRelayOpaque(page.envelopes, room));
-        setHeadSeq(chain.at(-1)?.seq ?? 0);
+        setHeadSeq(chain.at(-1)?.depth ?? 0);
       });
 
     load();
@@ -953,7 +981,7 @@ export function E2eeRoomConsole({
               const head = heads[i]?.at(-1);
 
               return head
-                ? [[docId, { epochId: head.epochId, seq: head.seq }]]
+                ? [[docId, { epochId: head.epochId, seq: head.depth }]]
                 : [];
             })
           ),
@@ -1275,7 +1303,7 @@ export function E2eeRoomConsole({
                   {room.docs.find((d) => d.docId === entry.docId)?.label}
                   <span className={cn('ms-auto', STATUS_STYLE[entry.status])}>
                     {entry.status === 'rotated' && entry.epoch
-                      ? `Epoch ${entry.epoch.seq}`
+                      ? `Epoch ${entry.epoch.depth}`
                       : entry.status}
                   </span>
                 </li>

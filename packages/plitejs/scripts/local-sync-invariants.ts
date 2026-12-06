@@ -44,7 +44,7 @@ import {
   sqliteStorageAdapter,
   type StorageAdapter,
   unwrapEpochKey,
-  verifyKeyEpochChain,
+  verifyKeyEpochGraph,
 } from '../src/sync/local';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
@@ -759,7 +759,7 @@ const checkCompactionAndFourModeOplog = async () => {
   stalePeerEd.destroy();
 };
 
-/** Invariant 4: WebCrypto E2EE tamper, read-role rejection, genesis pin, epoch-fork, revocation cutoff, and zero plaintext leak on BlindRelay. */
+/** Invariant 4: WebCrypto E2EE tamper, read-role rejection, genesis pin, causal DAG merge, revocation cutoff, and zero plaintext leak on BlindRelay. */
 const checkE2eeAndBlindRelayInvariants = async () => {
   const admin = await generateDeviceIdentity({
     deviceId: 'admin-1',
@@ -803,7 +803,7 @@ const checkE2eeAndBlindRelayInvariants = async () => {
     members: [{ ...attacker.publicIdentity, role: 'admin' }],
     spaceId: 'personal-space',
   });
-  const mitmCheck = await verifyKeyEpochChain([fakeGenesis.epochRecord], {
+  const mitmCheck = await verifyKeyEpochGraph([fakeGenesis.epochRecord], {
     docId: 'secret-doc',
     spaceId: 'personal-space',
     trustedGenesisEpochId: genesis.epochRecord.epochId,
@@ -865,27 +865,34 @@ const checkE2eeAndBlindRelayInvariants = async () => {
   const tampered = { ...env, kind: 'snap' as const };
   const tamperedRes = await decryptEnvelope({
     envelope: tampered,
+    epochs: [genesis.epochRecord],
     expectedDocId: 'secret-doc',
     expectedSpaceId: 'personal-space',
     identity: readerDev,
-    verifiedChain: [genesis.epochRecord],
   });
 
   assert.equal(tamperedRes.ok, false);
 
-  // Epoch rotation revokes editorDev; concurrent rival rotation triggers epoch-fork & epoch-conflict
+  // Conflicting genesis at depth 0 is still rejected with `epoch-conflict`.
+  const conflictGenesisPub = await relay.publishEpoch(fakeGenesis.epochRecord);
+
+  assert.equal(conflictGenesisPub.ok, false);
+  assert.equal(conflictGenesisPub.reason, 'epoch-conflict');
+
+  // Concurrent offline rotations form a causal DAG (no fork error), hold safeWriteHead=null
+  // while branches revoke different members, and converge cleanly on merge.
   const rot1 = await rotateKeyEpoch({
     adminIdentity: admin,
-    previousEpoch: genesis.epochRecord,
+    previousEpochs: [genesis.epochRecord],
     revokeDeviceIds: [editorDev.deviceId],
   });
   const rot2 = await rotateKeyEpoch({
     adminIdentity: admin,
-    previousEpoch: genesis.epochRecord,
+    previousEpochs: [genesis.epochRecord],
     revokeDeviceIds: [readerDev.deviceId],
   });
 
-  const forkCheck = await verifyKeyEpochChain(
+  const dagCheck = await verifyKeyEpochGraph(
     [genesis.epochRecord, rot1.epochRecord, rot2.epochRecord],
     {
       docId: 'secret-doc',
@@ -894,19 +901,40 @@ const checkE2eeAndBlindRelayInvariants = async () => {
     }
   );
 
-  assert.equal(forkCheck.ok, false);
-  assert.equal(forkCheck.reason, 'epoch-fork');
+  assert.equal(dagCheck.ok, true);
+  if (dagCheck.ok) {
+    assert.equal(dagCheck.hasConcurrentHeads, true);
+    assert.equal(dagCheck.heads.length, 2);
+    assert.equal(dagCheck.safeWriteHead, null);
+    assert.deepEqual(
+      dagCheck.convergedMembers.map((m) => m.deviceId),
+      [admin.deviceId]
+    );
+  }
 
   const pubRot1 = await relay.publishEpoch(rot1.epochRecord);
 
   assert.equal(pubRot1.ok, true);
-  const conflictPub = await relay.publishEpoch(rot2.epochRecord);
+  const pubRot2 = await relay.publishEpoch(rot2.epochRecord);
 
-  assert.equal(conflictPub.ok, false);
-  assert.equal(conflictPub.reason, 'epoch-conflict');
+  assert.equal(pubRot2.ok, true);
 
-  // Revoked editorDev cannot unwrap rot1 and cannot write stale epoch to BlindRelay
-  const revokedUnwrap = await unwrapEpochKey(rot1.epochRecord, editorDev);
+  // Merge epoch resolves concurrent heads into one safe write head.
+  const merged = await rotateKeyEpoch({
+    adminIdentity: admin,
+    previousEpochs: [genesis.epochRecord, rot1.epochRecord, rot2.epochRecord],
+  });
+
+  assert.equal(merged.epochRecord.depth, 2);
+  assert.equal(merged.epochRecord.parentEpochIds.length, 2);
+  const pubMerged = await relay.publishEpoch(merged.epochRecord);
+
+  assert.equal(pubMerged.ok, true);
+
+  // Revoked editorDev cannot unwrap rot1 or merged and cannot write stale epoch to BlindRelay.
+  const revokedUnwrap = await unwrapEpochKey(rot1.epochRecord, editorDev, {
+    epochs: [genesis.epochRecord, rot1.epochRecord],
+  });
 
   assert.deepEqual(revokedUnwrap, { ok: false, reason: 'key-unavailable' });
 
@@ -926,13 +954,16 @@ const checkE2eeAndBlindRelayInvariants = async () => {
 
   const staleDecrypt = await decryptEnvelope({
     envelope: staleEnv,
+    epochs: [genesis.epochRecord, rot1.epochRecord],
     expectedDocId: 'secret-doc',
     expectedSpaceId: 'personal-space',
     identity: admin,
-    verifiedChain: [genesis.epochRecord, rot1.epochRecord],
   });
 
-  assert.deepEqual(staleDecrypt, { ok: false, reason: 'stale-epoch' });
+  assert.equal(staleDecrypt.ok, false);
+  if (!staleDecrypt.ok) {
+    assert.equal(staleDecrypt.reason, 'stale-epoch');
+  }
 };
 
 const checkOracleGapBoundaries = async () => {
@@ -1054,10 +1085,10 @@ const checkOracleGapBoundaries = async () => {
   });
   const emptyDec = await decryptEnvelope({
     envelope: emptyEnv,
+    epochs: [genesis.epochRecord],
     expectedDocId: 'edge-doc',
     expectedSpaceId: 'edge-space',
     identity: admin,
-    verifiedChain: [genesis.epochRecord],
   });
 
   assert.equal(emptyDec.ok, true);

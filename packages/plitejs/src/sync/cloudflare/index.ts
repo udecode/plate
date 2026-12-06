@@ -29,6 +29,18 @@ export const syncRoom = <
 ): new (state: RoomState, env: unknown) => SyncRoomHost<SyncServer<TEditor>> =>
   createSyncRoom(options);
 
+export {
+  type AppendOnlySqliteStorageOptions,
+  appendOnlySqliteStorage,
+  BLIND_RELAY_PROTOCOL,
+  type BlindRelayAuthorizeContext,
+  type BlindRelayAuthorizedSession,
+  blindRelayRoom,
+  BlindRelayRoomHost,
+  type BlindRelayRoomHostOptions,
+  type BlindRelayRoomOptions,
+  type BlindRelaySocketAttachment,
+} from './blind-relay';
 export { sqliteStorage, SyncRoomHost };
 export type {
   RoomSocket,

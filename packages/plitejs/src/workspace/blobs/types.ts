@@ -132,7 +132,7 @@ export type BlobE2eeConfig = Readonly<{
     epochId: KeyEpochId
   ) => CryptoKey | null | Promise<CryptoKey | null>;
   spaceId: string;
-  /** Pinned genesis `KeyEpochId` anchoring `verifyKeyEpochChain`. */
+  /** Pinned genesis `KeyEpochId` anchoring `verifyKeyEpochGraph`. */
   trustedGenesisEpochId: KeyEpochId;
 }>;
 

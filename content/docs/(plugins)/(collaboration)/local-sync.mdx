@@ -23,7 +23,7 @@ Use [Sync](/docs/sync) for online-first authoritative WebSocket rooms, or [Works
 - **Hydration safety:** `LocalSyncPlugin` keeps the editor read-only while `status().phase === 'hydrating'` so early writes never collide with persisted snapshots.
 - **Causal oplog and four-mode export:** Track Lamport peer coordinates (`OpId`, `Frontiers`, `VersionVector`), export `'update'`, `'updates-in-range'`, `'snapshot'`, or `'shallow-snapshot'` payloads, and compact history on demand or after `compactAfterOps`.
 - **Cold three-way merge:** Import diverged offline batches (`importBatch`) with `'auto'` or `'keep-conflicts'` policies and resolve explicit branch conflicts via `resolveConflicts`.
-- **WebCrypto E2EE and zero-knowledge relay:** Encrypt oplog envelopes with Ed25519 + X25519 + HKDF-SHA256 + AES-256-GCM, rotate member key epochs (`createGenesisKeyEpoch`, `rotateKeyEpoch`), and forward signed ciphertext through `createBlindRelay` without giving the server decryption keys.
+- **WebCrypto causal group E2EE and blind relay:** Encrypt oplog and blob envelopes with Ed25519 + X25519 + HKDF-SHA256 + AES-256-GCM over a BeeKEM `O(log N)` ratchet-tree `KeyEpochRecord` DAG (`createGenesisKeyEpoch`, `rotateKeyEpoch`, `verifyKeyEpochGraph`), merge concurrent offline admin rotations deterministically, and forward signed ciphertext through `createBlindRelay` or `blindRelayRoom` (`platejs/sync/cloudflare`) without giving the server decryption keys.
 
 ## Quickstart
 
@@ -171,8 +171,9 @@ await editor.api.localSync.whenReady();
 Key E2EE and relay contracts:
 
 - **Non-extractable keys by default:** `generateDeviceIdentity()` creates non-extractable `CryptoKey` objects safe for IndexedDB structured clone. Pass `{ extractable: true }` only when exporting a backup via `exportDeviceIdentity`.
-- **Key rotation and revocation:** Admins rotate keys with `rotateKeyEpoch({ adminIdentity, previousEpoch, addMembers?, revokeDeviceIds?, revokedCutoff? })` and apply the new record with `await editor.api.localSync.rotateEpoch(next.epochRecord)`. Revoked devices cannot unwrap the new epoch key.
-- **Zero-knowledge relay verification:** `createBlindRelay()` verifies the signed epoch chain, writer roles, and Ed25519 envelope signatures while rejecting stale-epoch writes (`rejectStaleEpochWrites: true` by default) without holding plaintext decryption keys.
+- **Causal `O(log N)` key rotation and concurrent merge:** Admins rotate or merge keys with `rotateKeyEpoch({ adminIdentity, previousEpochs, addMembers?, revokeDeviceIds?, revokedCutoff? })` and apply the new record with `await editor.api.localSync.rotateEpoch(next.epochRecord)` or converge concurrent heads with `await editor.api.localSync.mergeEpochs()`. Revoked devices cannot unwrap subsequent epoch keys even if they created genesis.
+- **Zero-knowledge relay verification:** `createBlindRelay()` (and `blindRelayRoom` / `BlindRelayRoomHost` in `platejs/sync/cloudflare`) verifies the signed causal epoch DAG, Merkle `treeHash`, writer roles, and Ed25519 envelope signatures while rejecting stale writes past `maxStaleEpochLag` (default `0`) and writes targeting a revoked member without holding decryption keys.
+- **Lagging-writer audit metadata:** `editor.api.localSync.laggingWriters()` surfaces verified envelopes authored under older epochs alongside `status().needsEpochMerge` and `status().headEpochIds`.
 - **Unreadable envelopes:** Envelopes encrypted under an epoch this device cannot unwrap are preserved in `editor.api.localSync.unreadable()` instead of crashing hydration.
 
 ## Sovereign E2EE Vault, Pairing & Recovery
@@ -209,7 +210,7 @@ Plate Pro ships [`@plate-pro/e2ee-vault`](/docs/pro/slices/e2ee-vault) for a zer
 
 | Method | Description |
 | --- | --- |
-| `status()` | Returns `LocalSyncStatus` (`phase`, `activeEpochId`, `conflictCount`, `epochForked`, `frontiers`, `pendingDepsCount`, `unreadableCount`, `error?`). |
+| `status()` | Returns `LocalSyncStatus` (`phase`, `activeEpochId`, `conflictCount`, `headEpochIds`, `laggingWriterCount`, `needsEpochMerge`, `frontiers`, `pendingDepsCount`, `unreadableCount`, `error?`). |
 | `subscribe(listener)` | Subscribes to status changes. Returns an unsubscribe function. |
 | `whenReady()` | Resolves once initial storage hydration finishes and writes unlock. |
 | `flush()` | Flushes all queued local oplog writes to `storage` (and relay if configured). |
@@ -218,7 +219,9 @@ Plate Pro ships [`@plate-pro/e2ee-vault`](/docs/pro/slices/e2ee-vault) for a zer
 | `importBatch(payloads, options?)` | Imports binary oplog payloads and returns a discriminated `OplogImportResult`. |
 | `conflicts()` / `resolveConflicts(resolutions)` | Inspects or resolves pending cold-merge conflicts. |
 | `compact(options?)` | Compacts stored oplog chunks and returns `OplogCompactResult`. |
-| `rotateEpoch(record)` | Installs a verified successor `KeyEpochRecord` for E2EE rotation. |
+| `rotateEpoch(record)` | Installs a verified successor or merge `KeyEpochRecord` for E2EE rotation. |
+| `mergeEpochs()` | Publishes and installs a merge `KeyEpochRecord` when concurrent offline admin heads exist. |
+| `laggingWriters()` | Lists `LaggingWriterRecord[]` for verified envelopes authored under older epochs. |
 | `unreadable()` | Lists `UnreadableEnvelope[]` that could not be decrypted with current keys. |
 
 ## Related
