@@ -17,7 +17,12 @@ import {
   getEditorCommitValue,
 } from '../../core/commit';
 import { mapSelectionThroughChange } from '../../core/selection-protocol';
-import { containsShadowAware, getSelection, isDOMElement } from '../../dom';
+import {
+  containsShadowAware,
+  getSelection,
+  isDOMElement,
+  readDOMSelectionRange,
+} from '../../dom';
 import {
   observeRootBoundaryEvent,
   readEditableDOMSelectionEndpoints,
@@ -597,7 +602,7 @@ const scheduleAndroidCompositionCaretScroll = (
         return;
       }
 
-      const currentRange = domSelection.getRangeAt(0);
+      const currentRange = readDOMSelectionRange(domSelection);
 
       if (isDOMRangeOutsideVisualViewport(currentRange, false)) {
         scrollDOMRangeFocusIntoViewIfNeeded(currentRange, false);

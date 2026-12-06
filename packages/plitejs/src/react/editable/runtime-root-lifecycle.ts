@@ -6,7 +6,12 @@ import {
   clearCaretUnlessHeldElsewhere,
   mayClearCaret,
 } from '../../core/view-carets';
-import { containsShadowAware, type DOMRange, getSelection } from '../../dom';
+import {
+  containsShadowAware,
+  type DOMRange,
+  getSelection,
+  readDOMSelectionRange,
+} from '../../dom';
 import {
   clearEditableDOMSelection,
   type DOMPhaseScheduler,
@@ -287,7 +292,7 @@ export const attachEditableVisualViewportResizeListener = ({
       return;
     }
 
-    const domRange = domSelection.getRangeAt(0);
+    const domRange = readDOMSelectionRange(domSelection);
     const runtimeSelection = readRuntimeSelectionRange(editor);
     const isBackward = Boolean(
       runtimeSelection && RangeApi.isBackward(runtimeSelection)
