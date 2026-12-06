@@ -6,8 +6,10 @@ import type {
   Value,
 } from '../interfaces/editor';
 import type { EditorLens } from '../interfaces/lens';
+import type { Selection } from '../interfaces/selection';
 import type { DocumentChange } from './change/document-change';
 import type { LensSession } from './lens-runtime';
+import { toInternalRoot } from './public-root';
 import type { CompiledEditorSchema } from './schema-compiler';
 
 export type LensRuntimeHost = Readonly<{
@@ -79,3 +81,22 @@ export const getViewLensSession = (editor: unknown): LensSession | undefined =>
   typeof editor === 'object' && editor !== null
     ? LENS_SESSIONS.get(editor)
     : undefined;
+
+/**
+ * Maps a canonical selection into `view`'s lens paths, or returns it as is
+ * for a view without a lens. Null when the lens hides it.
+ */
+export const toLensViewSelection = (
+  view: Editor,
+  selection: Selection
+): Selection => {
+  const lensSession = getViewLensSession(view);
+
+  return lensSession
+    ? lensSession.mapSelectionToView(
+        selection,
+        toInternalRoot(view.read.view.root()),
+        lensSession.projectCurrent('stored')
+      )
+    : selection;
+};

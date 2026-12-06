@@ -6,7 +6,9 @@ import {
   type Selection,
   SelectionApi,
 } from '../..';
+import { toLensViewSelection } from '../../core/lens-host';
 import { getChildList } from '../../core/public-state';
+import { liftShownTarget } from '../../core/view-carets';
 import { getSelection, isDOMElement, isDOMText } from '../../dom';
 import { findDOMRootRuntime } from '../../dom/internal';
 import { isSelectableDOMSelection } from '../../dom/plugin/dom-editor';
@@ -721,11 +723,13 @@ export const resolveEditableImplicitTarget = ({
     selectionAnchorNode ?? undefined
   );
   const selectionViewElement = selectionView?.rootRef.current;
+  // The request and its answer are canonical; the DOM shows the view.
+  const shownFallback = toLensViewSelection(editor, request.fallback);
   const hiddenEnd =
-    selectionView && selectionViewElement && RangeApi.isRange(request.fallback)
+    selectionView && selectionViewElement && RangeApi.isRange(shownFallback)
       ? readHiddenEndTarget(
           editor,
-          request.fallback,
+          shownFallback,
           selectionViewElement,
           selectionView.inputController
         )
@@ -736,7 +740,12 @@ export const resolveEditableImplicitTarget = ({
   const domTarget = ReactEditor.resolveRange(editor, domSelection, {
     exactMatch: false,
   });
-  const target = domTarget ? SelectionApi.text(domTarget) : request.fallback;
+  const lifted =
+    domTarget && liftShownTarget(editor, SelectionApi.text(domTarget));
+  const target =
+    lifted && RangeApi.isRange(lifted)
+      ? SelectionApi.text(lifted)
+      : request.fallback;
 
   if (
     !hiddenEnd &&

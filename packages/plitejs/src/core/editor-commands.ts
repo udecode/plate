@@ -64,6 +64,7 @@ import {
 } from './composition-stamp';
 import { ContentSlice as ContentSliceValue } from './content-slice';
 import { limitTextInsert } from './insert-limit';
+import { toLensViewSelection } from './lens-host';
 import {
   asBlockEntries,
   getCurrentNodeSelection,
@@ -130,7 +131,12 @@ const readCommandTarget = <TTarget extends NodeTarget>(
 
   const editor = getActiveCommandEditor();
 
-  return peekImplicitTarget(editor) ?? getCurrentSelection(editor);
+  // The live target is canonical; a lens view's state and transaction read
+  // lens paths.
+  return toLensViewSelection(
+    editor,
+    peekImplicitTarget(editor) ?? getCurrentSelection(editor)
+  );
 };
 
 const selectMovedTarget = (

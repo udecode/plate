@@ -23,6 +23,7 @@ import { readDocumentRootChildren } from '../internal/root-location';
 import { toStoredTarget, withAuthoredUpdateView } from './authored-runtime';
 import type { DocumentIndex } from './change/document-index';
 import type { RootChange } from './change/root-change';
+import { isDocumentView } from './document-view-read';
 import {
   type EditorRuntimeCarrier,
   getEditorRuntime,
@@ -1342,6 +1343,30 @@ export const liftShownTarget = (
   const lifted = shown && toStoredTarget(view, shown);
 
   return lifted?.kind === 'stored' ? lifted.target : null;
+};
+
+/**
+ * Maps `shown` to the stored place in `view`'s own coordinates, the space its
+ * transactions and commands read. A lens view's transaction lifts its targets
+ * into the document itself, so the stored target goes back through the lens.
+ */
+export const toViewStoredTarget = (
+  view: Editor,
+  shown: EditorSelectionTarget | null
+): EditorSelectionTarget | null => {
+  const stored = liftShownTarget(view, shown);
+  const lensSession = getViewLensSession(view);
+
+  if (!stored || !lensSession) return stored;
+  if (!SelectionApi.isNode(stored) && !RangeApi.isRange(stored)) return null;
+
+  return lensSession.mapSelectionToView(
+    SelectionApi.isNode(stored) || SelectionApi.isText(stored)
+      ? stored
+      : SelectionApi.text(stored),
+    toInternalRoot(view.read.view.root()),
+    lensSession.projectCurrent(isDocumentView(view) ? 'document' : 'stored')
+  );
 };
 
 export const setShownSelectionAsView = (

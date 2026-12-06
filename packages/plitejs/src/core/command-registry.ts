@@ -29,6 +29,7 @@ import {
   runInEditorCommandFrame,
 } from './command-frame';
 import { getEditorRuntimeOwner, getEditorRuntimeRoot } from './editor-runtime';
+import { isEditorLensView } from './lens-host';
 import {
   type CompiledCommandPipeline,
   type CompiledCommandRegistry,
@@ -581,7 +582,7 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
     }
   };
 
-  if (!getEditorCommandDocument(owner)) {
+  if (!hasCommandFrame(editor)) {
     if (resolvesImplicitTarget && !isInTransaction(owner)) {
       if (editor.read((state) => state.view.isReadOnly())) {
         throw new EditorReadOnlyError('Cannot update a read-only editor view.');
@@ -679,15 +680,21 @@ const NOTHING_EVALUATED: EditorCommandEvaluation = Object.freeze({
   result: false,
 });
 
+/**
+ * Whether commands from `editor` run in its owner's command frame. A frame
+ * places inputs in the owner's document, so a lens view, whose inputs and
+ * state use lens paths, runs its commands unframed.
+ */
+const hasCommandFrame = (editor: BaseEditor<any, any>) =>
+  !isEditorLensView(editor) &&
+  !!getEditorCommandDocument(getEditorRuntimeOwner(editor));
+
 const getCommandFrameBody = <Input, TEditor extends BaseEditor<any, any>>(
   editor: TEditor,
   command: EditorCommand<Input, TEditor>,
   input: Input
 ): EditorFrameBody<EditorCommandEvaluation> | null => {
-  if (
-    !getEditorCommandDocument(getEditorRuntimeOwner(editor)) ||
-    getCommandRuntime(command).selection
-  ) {
+  if (!hasCommandFrame(editor) || getCommandRuntime(command).selection) {
     return null;
   }
   assertCommandLocated(command, input);

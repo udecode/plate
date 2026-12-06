@@ -22,8 +22,8 @@ import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { getMutationVersion } from '../../core/owner-store';
 import {
   getPlacementGeneration,
-  liftShownTarget,
   placedSince,
+  toViewStoredTarget,
 } from '../../core/view-carets';
 import { getSelection } from '../../dom';
 import {
@@ -871,7 +871,7 @@ const applyProjectedDragSelection = ({
 };
 
 const selectShown = (view: RootInteractionEditor, shown: Range) => {
-  const target = liftShownTarget(view, shown);
+  const target = toViewStoredTarget(view, shown);
 
   if (target) dispatchCommand(view, editorCommands.select, { target });
 };

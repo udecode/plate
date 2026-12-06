@@ -3055,11 +3055,15 @@ const readCurrentSelection = (editor: Editor): SettledSelection => {
   }
   const frame = scope.readSelection;
 
-  return context
-    ? context.caret.selection
-    : frame
-      ? settleShown(getSetSite(owner), frame.root, frame.selection())
-      : getSelectionStateCaret(owner).selection;
+  // A lens frame maps the draft caret into the lens's own paths, which its
+  // node reads use, so it wins over the canonical draft caret.
+  if (context && !(scope.lensProjection && frame)) {
+    return context.caret.selection;
+  }
+
+  return frame
+    ? settleShown(getSetSite(owner), frame.root, frame.selection())
+    : getSelectionStateCaret(owner).selection;
 };
 
 export const withActiveSchemaReadScope = <T>(
@@ -3087,10 +3091,13 @@ export const getCurrentSelection = (editor: Editor): SettledSelection =>
 
 export const getCurrentSelectionRoot = (editor: Editor): string => {
   const owner = getEditorRuntimeOwner(editor);
+  const scope = getActiveScopeFrame(owner);
+  const lensRoot = scope.lensProjection ? scope.readSelection?.root : undefined;
 
   return (
+    lensRoot ??
     getTransactionSpecContext(owner)?.caret.root ??
-    getActiveScopeFrame(owner).readSelection?.root ??
+    scope.readSelection?.root ??
     getSelectionStateCaret(owner).root
   );
 };

@@ -138,6 +138,13 @@ export const wrapLensTransaction = <V extends Value>(
   let lastDraftSession: unknown = null;
   const liveSnap = (): LensProjectionSnapshot =>
     session.projectCurrent('stored');
+  // The canonical caret: lens frames read the caret in lens paths.
+  const canonicalSelection = () =>
+    withActiveScopeFrame(
+      owner,
+      { lensProjection: undefined, readSelection: undefined },
+      () => getLiveSelection(owner)
+    );
 
   const runInLiveLensReadFrame = <T>(fn: () => T): T => {
     const snap = liveSnap();
@@ -169,7 +176,7 @@ export const wrapLensTransaction = <V extends Value>(
         readSelection: {
           root: viewRoot,
           selection: () =>
-            session.mapSelectionToView(getLiveSelection(owner), viewRoot, snap),
+            session.mapSelectionToView(canonicalSelection(), viewRoot, snap),
         },
       },
       fn
@@ -227,7 +234,7 @@ export const wrapLensTransaction = <V extends Value>(
 
   const getActiveViewRange = (snap: LensProjectionSnapshot): Range | null => {
     const sel = session.mapSelectionToView(
-      getLiveSelection(owner),
+      canonicalSelection(),
       viewRoot,
       snap
     );
@@ -242,7 +249,7 @@ export const wrapLensTransaction = <V extends Value>(
 
   const clampSelectionIfHidden = () => {
     const postSnap = liveSnap();
-    const liveSel = getLiveSelection(owner);
+    const liveSel = canonicalSelection();
 
     if (!liveSel) return;
     const mapped = session.mapSelectionToView(liveSel, viewRoot, postSnap);
@@ -466,7 +473,7 @@ export const wrapLensTransaction = <V extends Value>(
 
     if (!activeRange) {
       const sel = session.mapSelectionToView(
-        getLiveSelection(owner),
+        canonicalSelection(),
         viewRoot,
         snap
       );
@@ -598,7 +605,7 @@ export const wrapLensTransaction = <V extends Value>(
     ) {
       blockPath = [...mapping.basePath, explicitNewCanonicalIndex];
     } else {
-      const liveSel = getLiveSelection(owner);
+      const liveSel = canonicalSelection();
 
       if (liveSel && SelectionApi.isText(liveSel)) {
         blockPath = liveSel.focus.path.slice(0, mapping.basePath.length + 1);
@@ -1424,8 +1431,7 @@ export const wrapLensTransaction = <V extends Value>(
       viewPath = idx.pathOf(target as NodeKey);
     }
     if (!viewPath) return undefined;
-    const docIdx = DocumentIndex.fromValue(projectedChildren);
-    const node = docIdx.node(viewPath);
+    const node = DocumentIndex.fromValue(projectedChildren).find(viewPath);
 
     return node
       ? ([node as unknown as Descendant, [...viewPath]] as const)
@@ -1917,7 +1923,7 @@ export const wrapLensTransaction = <V extends Value>(
       return;
     }
 
-    const saved = getLiveSelection(owner);
+    const saved = canonicalSelection();
 
     try {
       for (const subRange of lifted.visibleRanges) {
@@ -2052,7 +2058,7 @@ export const wrapLensTransaction = <V extends Value>(
   // `tx.selection`
   wrapped.selection = Object.assign(
     () =>
-      session.mapSelectionToView(getLiveSelection(owner), viewRoot, liveSnap()),
+      session.mapSelectionToView(canonicalSelection(), viewRoot, liveSnap()),
     wrapReadGroup(baseTx.selection as unknown as Record<PropertyKey, unknown>, {
       collapse: (options?: unknown) => {
         rawTx.selection.collapse(options);
@@ -2061,7 +2067,7 @@ export const wrapLensTransaction = <V extends Value>(
       move: (options?: { reverse?: boolean }) => {
         const beforeSnap = liveSnap();
         const beforeViewSel = session.mapSelectionToView(
-          getLiveSelection(owner),
+          canonicalSelection(),
           viewRoot,
           beforeSnap
         );
@@ -2071,7 +2077,7 @@ export const wrapLensTransaction = <V extends Value>(
 
         // If canonical move stepped into a hidden block, skip to the next/previous visible block!
         const afterSnap = liveSnap();
-        const afterLive = getLiveSelection(owner);
+        const afterLive = canonicalSelection();
 
         if (!afterLive) return;
         if (session.mapSelectionToView(afterLive, viewRoot, afterSnap)) return;
