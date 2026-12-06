@@ -26,7 +26,7 @@ import { createPluginFormatOperationContext } from '../../../internal/plugin/plu
 import { getPluginDescriptorMetadata } from '../../../internal/utils/mergePlugins';
 import type { Editor } from '../../editor';
 import { withProjectedFormatEditor } from '../../editor/withPlite';
-import type { AnyBasePlugin, DefinitionOf } from '../../plugin';
+import type { AnyBasePlugin } from '../../plugin';
 import { definePlugin } from '../../plugin';
 import {
   createBrowserHtmlDocument,
@@ -622,5 +622,3 @@ export const HtmlPlugin = definePlugin(HTML_PLUGIN_NAME, {
     serialize: (options) => serializeHtmlWithEditor(editor, options),
   }),
 });
-
-export type HtmlDefinition = DefinitionOf<typeof HtmlPlugin>;

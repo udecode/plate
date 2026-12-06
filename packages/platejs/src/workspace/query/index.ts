@@ -69,3 +69,15 @@ export {
   type WorkspaceQueryWorkerClientOptions,
   type WorkspaceQueryWorkerHostOptions,
 } from 'plitejs/workspace/query';
+export {
+  buildSearchPreview,
+  buildSearchSnippet,
+  groupHitsByRecency,
+  RECENCY_GROUPS,
+  recencyGroupFor,
+  splitSearchHighlights,
+  updatedAfterForRange,
+  type RecencyGroup,
+  type SearchDateRange,
+  type SearchHighlightSegment,
+} from './searchText';

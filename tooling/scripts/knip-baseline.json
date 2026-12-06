@@ -2,7 +2,6 @@
   "knip/unused-dep": {},
   "knip/unused-export": {
     "packages/platejs/src/ai/lib/aiOutputLanding.internal.ts": [
-      "captureTextRange",
       "formatAIOutput",
       "wholeTextBlocks",
       "withoutText"
@@ -89,13 +88,6 @@
     "packages/platejs/src/features/ink/lib/inkCodec.internal.ts": [
       "getInkDecodeMetrics"
     ],
-    "packages/platejs/src/features/ink/lib/inkMatch.internal.ts": [
-      "placementClearsNearby"
-    ],
-    "packages/platejs/src/features/ink/lib/inkPlaces.internal.ts": [
-      "getInkPlaceMetrics",
-      "resetInkPlaceMetrics"
-    ],
     "packages/platejs/src/features/ink/lib/inkReflow.internal.ts": [
       "measureLiveRunSegments"
     ],
@@ -153,9 +145,6 @@
     "packages/platejs/src/lib/plugins/input-rules/markInputRule.internal.ts": [
       "resolveMarkSpan"
     ],
-    "packages/platejs/src/markdown/lib/internal/markdownAttributes.ts": [
-      "readMarkdownStyleValue"
-    ],
     "packages/platejs/src/markdown/lib/internal/markdownBreaks.ts": [
       "BR_TAG",
       "EMPTY_PARAGRAPH_TEXT",
@@ -165,9 +154,6 @@
       "SINGLE_BR_TAG",
       "WRITER_SEPARATOR",
       "WRITTEN_BREAK_HTML"
-    ],
-    "packages/platejs/src/markdown/lib/internal/markdownLine.ts": [
-      "isMarkdownLineListToken"
     ],
     "packages/platejs/src/markdown/lib/internal/markdownParse.ts": [
       "reportByteLimit"
@@ -212,7 +198,6 @@
     "packages/platejs/src/react/features/ink/inkPlacement.internal.ts": [
       "getInkPlacementMetrics"
     ],
-    "packages/platejs/src/react/internal/block-redraws.tsx": ["BlockRedraw"],
     "packages/platejs/src/react/internal/plate-context.tsx": [
       "readBoolean",
       "subscribeNothing"
@@ -1111,31 +1096,9 @@
     "packages/platejs/src/docx/docx-zip-test-support.ts": [
       "packages/platejs/src/docx/docx-zip-test-support.ts"
     ],
-    "packages/platejs/src/internal/index.ts": [
-      "packages/platejs/src/internal/index.ts"
-    ],
     "packages/platejs/src/internal/testing/parseHtmlSliceContent.ts": [
       "packages/platejs/src/internal/testing/parseHtmlSliceContent.ts"
-    ],
-    "packages/platejs/src/markdown/lib/deserializer/index.ts": [
-      "packages/platejs/src/markdown/lib/deserializer/index.ts"
-    ],
-    "packages/platejs/src/markdown/lib/serializer/index.ts": [
-      "packages/platejs/src/markdown/lib/serializer/index.ts"
-    ],
-    "packages/platejs/src/markdown/lib/utils/index.ts": [
-      "packages/platejs/src/markdown/lib/utils/index.ts"
-    ],
-    "packages/platejs/src/react/internal/index.ts": [
-      "packages/platejs/src/react/internal/index.ts"
-    ],
-    "packages/plitejs/src/react/components/text-string.tsx": [
-      "packages/plitejs/src/react/components/text-string.tsx"
-    ],
-    "packages/plitejs/src/sync/wire/index.ts": [
-      "packages/plitejs/src/sync/wire/index.ts"
-    ],
-    "packages/plitejs/src/text-units.ts": ["packages/plitejs/src/text-units.ts"]
+    ]
   },
   "knip/unused-type": {
     "packages/platejs/src/ai/lib/editorAgentDispatcher.internal.ts": [
@@ -1158,7 +1121,6 @@
       "CompiledToc"
     ],
     "packages/platejs/src/docx/export/lib/reviewProjection.ts": [
-      "PreparedDocxReviewPart",
       "ReviewHostTarget",
       "ReviewRunEntry",
       "ReviewStructureEntry"
@@ -1236,8 +1198,7 @@
     "packages/platejs/src/lib/editor/pluginRuntimeTypes.ts": [
       "InternalEditorDefinitionOwnedElementProperties",
       "IsBroadPluginDefinition",
-      "OptionalCorePluginName",
-      "PlateSchemaSource"
+      "OptionalCorePluginName"
     ],
     "packages/platejs/src/lib/plugin/BasePlugin.ts": [
       "AnyInjectNodeProps",
@@ -1264,7 +1225,6 @@
     "packages/platejs/src/lib/plugin/pluginDefinitionMerge.internal.ts": [
       "CompatiblePluginContribution"
     ],
-    "packages/platejs/src/lib/plugins/html/HtmlPlugin.ts": ["HtmlDefinition"],
     "packages/platejs/src/markdown/lib/internal/markdownMappings.ts": [
       "MarkdownMarkWrapResult",
       "MarkdownMarkWriter"

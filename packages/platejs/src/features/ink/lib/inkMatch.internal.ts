@@ -393,21 +393,6 @@ export const placedPolylinesOf = (
   );
 };
 
-export const placementClearsNearby = (
-  mark: InkMark,
-  placement: NonNullable<InkPlacement>,
-  nearby: readonly InkBox[]
-) => {
-  if (nearby.length === 0) return true;
-
-  const radius = mark.brush.size / 2;
-  const polylines = placedPolylinesOf(mark, placement);
-
-  return !nearby.some((box) =>
-    polylines.some((points) => footprintEnters(points, radius, box))
-  );
-};
-
 const strokeBoundsX = (
   mark: InkMark,
   dx: number,

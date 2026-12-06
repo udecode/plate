@@ -3855,7 +3855,8 @@
         "test:partition:upload",
         "test:partition:upload-react",
         "test:partition:workspace",
-        "test:partition:workspace-blobs"
+        "test:partition:workspace-blobs",
+        "test:partition:workspace-query"
       ],
       "inputs": [
         "$TURBO_ROOT$/config/workspace-source-entries.mjs",
@@ -6953,6 +6954,32 @@
         "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
         "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:workspace-query": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:workspace-query",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/workspace/query/**",
+        "test/workspace/query/**",
+        "test/workspace/query.*",
+        "test/workspace/query-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
       ],
       "env": [
         "BENCH_MEASURE",

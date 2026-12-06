@@ -70,16 +70,6 @@ export const useBlockRedraw = (view: Editor, path: Path, enabled = true) => {
   return key === null ? null : version;
 };
 
-export function BlockRedraw({
-  children,
-  version,
-}: {
-  children: React.ReactNode;
-  version: number;
-}) {
-  return <BlockRedrawContext value={version}>{children}</BlockRedrawContext>;
-}
-
 export const useRedrawWithBlock = () => {
   React.useContext(BlockRedrawContext);
 };

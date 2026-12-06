@@ -618,6 +618,7 @@
     "test:partition:upload-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs upload-react",
     "test:partition:workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace",
     "test:partition:workspace-blobs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-blobs",
+    "test:partition:workspace-query": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-query",
     "test:watch": "node ../../tooling/scripts/plate-pkg.cjs p:test:watch",
     "typecheck": "node ../../tooling/scripts/typecheck.mjs platejs"
   },

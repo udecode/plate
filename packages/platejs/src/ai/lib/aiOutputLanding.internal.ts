@@ -33,47 +33,6 @@ const hasListItems = (nodes: readonly Descendant[]): boolean =>
   );
 
 /**
- * The range the AI works on for a text selection. A range that ends at the
- * start of a block, or starts at the end of one, leaves that block out, and a
- * range that still crosses blocks covers the whole lowest blocks it touches,
- * which are the blocks the edit prompt serializes.
- */
-export const captureTextRange = <R extends Range>(
-  state: Pick<EditorCoreStateView, 'nodes' | 'points'>,
-  range: R
-): R => {
-  if (RangeApi.isCollapsed(range)) return range;
-
-  let [start, end] = RangeApi.edges(range);
-  let startBlock = state.nodes.block({ at: start });
-  let endBlock = state.nodes.block({ at: end });
-
-  if (!startBlock || !endBlock) return range;
-  if (
-    !PathApi.equals(startBlock[1], endBlock[1]) &&
-    state.points.isStart(end, endBlock[1])
-  ) {
-    end = state.points.before(end) ?? end;
-    endBlock = state.nodes.block({ at: end }) ?? endBlock;
-  }
-  if (
-    !PathApi.equals(startBlock[1], endBlock[1]) &&
-    state.points.isEnd(start, startBlock[1])
-  ) {
-    start = state.points.after(start) ?? start;
-    startBlock = state.nodes.block({ at: start }) ?? startBlock;
-  }
-  if (!PathApi.equals(startBlock[1], endBlock[1])) {
-    start = state.points.start(startBlock[1]) ?? start;
-    end = state.points.end(endBlock[1]) ?? end;
-  }
-
-  return RangeApi.isBackward(range)
-    ? { ...range, anchor: end, focus: start }
-    : { ...range, anchor: start, focus: end };
-};
-
-/**
  * The sibling blocks `range` covers whole, with the nodes `land` builds from
  * the first of them, or `undefined` when the range is not whole sibling blocks
  * or the schema would not let those nodes replace them, such as a replacement

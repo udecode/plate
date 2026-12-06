@@ -88,16 +88,6 @@ const shownPlaces = new WeakMap<
 >();
 const EMPTY_SET = {} as RecordSetVersion;
 
-const work = {
-  fullBuilds: 0,
-};
-
-export const resetInkPlaceMetrics = () => {
-  work.fullBuilds = 0;
-};
-
-export const getInkPlaceMetrics = () => ({ ...work });
-
 export const byMark = (a: InkMark, b: InkMark) =>
   a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
@@ -152,8 +142,6 @@ const placesOf = (read: InkPlaceRead): InkPlaces => {
   ) {
     return kept.places;
   }
-
-  work.fullBuilds += 1;
 
   const places = emptyPlaces(read.state.schema);
 

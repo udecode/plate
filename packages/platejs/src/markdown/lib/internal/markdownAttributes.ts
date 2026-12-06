@@ -219,20 +219,6 @@ export const readMarkdownStyleDeclarations = (
   return declarations;
 };
 
-/** One declaration's value from a tag's `style` attribute, such as `color`. */
-export const readMarkdownStyleValue = (
-  tag: MarkdownTagElement,
-  property: string
-): string | undefined => {
-  const target = property.toLowerCase();
-
-  for (const declaration of readMarkdownStyleDeclarations(tag)) {
-    if (declaration.property === target) return declaration.value;
-  }
-
-  return undefined;
-};
-
 const isElidedDefault = (
   descriptor: PropertyDescriptor | undefined,
   value: unknown

@@ -4,11 +4,9 @@ export {
 } from './lifecycle-error';
 export {
   brandPluginDescriptor,
-  compilePlugin,
   compilePluginInput,
   defineEditorSchema,
   definePlugin,
-  getCompiledEditorConfiguration,
   getInstalledPlugin,
   isPlugin,
   PluginPublicationError,

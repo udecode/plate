@@ -7,7 +7,6 @@ export type {
   PluginInstalledCapabilitiesOf,
   PluginTypeProviderOf,
   PluginWitnessFor,
-  PluginTypeLambda,
   EditorDirectUpdate,
   EditorGenericMethod,
   StripTxOnly,
@@ -18,7 +17,6 @@ export type {
   EditorUpdateTransactionProvider,
 } from '../interfaces/editor';
 export { readEditorOptions } from './editor-options';
-export { failInvariant } from './fail-invariant';
 export { sha256HexSync } from '../core/sha256';
 export {
   claimsHistoryReplay,
@@ -67,7 +65,6 @@ export {
   subscribeShownViewUse,
 } from '../core/root-target';
 export { sameResult } from '../core/same-result';
-export { getNodeKeyDOMValue } from '../utils/node-keys';
 export { getTextSearchScope, isTextRun } from './text-run';
 export {
   dispatchCommand,
@@ -95,9 +92,7 @@ export {
   createBranchEditor,
   createDormantEditor,
   initializePluginEntries,
-  initializePlugins,
 } from '../create-editor';
-export { isBranchEditor } from '../core/editor-lifetime';
 export {
   getBranchDynamicPluginInputs,
   registerEditorBranchFactory,
@@ -145,15 +140,11 @@ export { setDOMClipboardFormatKey } from './clipboard-format-key';
 export {
   containsCompleteEditorSchema,
   brandPluginDescriptor,
-  compilePlugin,
   compilePluginInput,
-  getCompiledEditorConfiguration,
   getInstalledPlugin,
   isPlugin,
   reportEditorLifecycleError,
   resolveInstalledPlugin,
-  startEditor,
-  releaseEditor,
   setPluginPortalFactory,
   withPluginPortalCandidates,
 } from '../core/plugin';
@@ -176,11 +167,7 @@ export type {
   EditorSchemaPluginProvider,
   SchemaNodeTypeProvider,
 } from '../core/schema-source.internal';
-export {
-  getEditorRuntimeOwner as getInternalEditorRuntimeOwner,
-  getEditorRuntime,
-  hasEditorRuntime,
-} from '../core/editor-runtime';
+export { getEditorRuntimeOwner as getInternalEditorRuntimeOwner } from '../core/editor-runtime';
 export {
   createPluginUpdateProxy,
   resolvePluginMethod,
@@ -190,8 +177,7 @@ export type {
   InternalCompiledPluginPublicationEntry,
   InternalPluginPublicationEntry,
 } from '../core/editor-runtime';
-export { isEditorLens } from '../core/lens';
-export { getEditorViewLens, isEditorLensView } from '../core/lens-host';
+export { isEditorLensView } from '../core/lens-host';
 export {
   getCompiledEditorSchema,
   getPluginContributions,
@@ -213,11 +199,9 @@ export {
   getActiveTransactionEndedHandlers,
   getCommitDocumentValue,
   afterActiveTransactionEnds,
-  getCurrentSelectionRoot as getEditorSelectionRoot,
   getEditorRuntimeRootKeys,
   getEditorUpdateRoot,
   fitSlicePlacements,
-  getLiveNode as getEditorLiveNode,
   getMutationVersion,
   getSnapshotVersion,
   getUpdateStartValue,
@@ -225,14 +209,11 @@ export {
   withEditorDocumentProjection,
   isEditorDryRun,
   isEditorPublishingCommit,
-  runTrustedUpdate,
   scheduleAfterCommitNotification,
   setChildren as setEditorChildren,
-  setEditorComposing,
   setEditorPluginInputValidator,
   setEditorTransactionViewTransform,
   setEditorStateViewTransform,
-  setCurrentMarks as setEditorMarks,
   setTargetRuntime as setEditorTargetRuntime,
   readEditorCommitChangesHistoryTopStep,
   readEditorCommitHistoryEntry,
@@ -249,12 +230,10 @@ export {
   withEditorUpdateRootScope,
 } from '../core/public-state';
 export type { ElementPropertyWrite } from '../core/public-state';
-export { projectRangeInSnapshot } from '../range-projection';
 export { EditorRefusalError, subscribeEditorRefusals } from '../core/refusal';
 export {
   hasNonWritableAt,
   hasNonWritableContributors,
-  isElementNonWritable,
   nonWritableContent,
   nonWritableRoot,
 } from '../core/non-writable';
@@ -296,7 +275,6 @@ export {
   liftAuthoredViewRange,
   readAuthoredChangeBridge,
   readAuthoredProjectedRoot,
-  readAuthoredViewKey,
   readEditorSyncAccess,
   readShownPreview,
   readAuthoredView,
@@ -311,8 +289,6 @@ export {
   isDocumentView,
   withDocumentViewRead,
 } from '../core/document-view-read';
-export { formatDebugValue } from '../utils/format-debug-value';
-export { isObject } from '../utils/is-object';
 export {
   getReaderRange,
   MAIN_ROOT_KEY,

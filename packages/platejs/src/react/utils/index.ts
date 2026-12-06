@@ -3,4 +3,5 @@
  */
 
 export * from './BlockPlaceholderPlugin';
+export * from './shortcuts';
 export * from './useSelectionFragment';

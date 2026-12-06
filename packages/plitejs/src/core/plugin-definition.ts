@@ -21,10 +21,7 @@ import {
   type InternalCompiledPluginPublicationEntry,
 } from './editor-runtime';
 import { reportEditorLifecycleError } from './lifecycle-error';
-import {
-  getConfiguredPluginRegistry,
-  getPluginRegistry,
-} from './plugin-registry';
+import { getPluginRegistry } from './plugin-registry';
 import {
   type EditorSchemaDefinitionInput,
   type NormalizedEditorSchemaInput,
@@ -198,19 +195,6 @@ export const getPluginState = (editor: Editor) => {
   }
 
   return state;
-};
-
-export const getCompiledEditorConfiguration = (editor: Editor) => {
-  const registry = getConfiguredPluginRegistry(editor);
-
-  return Object.freeze({
-    plugins: Object.freeze(
-      [...registry.plugins.values()].sort(
-        (left, right) => left.order - right.order
-      )
-    ),
-    revision: registry.configurationRevision,
-  });
 };
 
 export const normalizePluginInput = (input: PluginInput) =>
@@ -592,11 +576,6 @@ export const defineEditorSchema = <
   definePlugin(name, {
     schema: normalizeEditorSchemaDefinition(name, definition),
   });
-
-/** Compile one dynamically assembled plugin at an internal owner boundary. */
-export const compilePlugin = <TEditor extends BaseEditor<any, any> = Editor>(
-  plugin: PluginDefinitionInput<TEditor> & Readonly<{ name: string }>
-): PluginReference => canonicalizePlugin(plugin);
 
 export const resolveInstalledPlugin = (
   editor: Editor,

@@ -9684,15 +9684,13 @@
           ]
         },
         "platejs:schema": {
-          "aliases": [
-            "schema$1"
-          ],
+          "aliases": [],
           "documentation": "Placement, key, grammar, and root declaration builders.",
           "entrypoint": "platejs",
           "kind": "const",
           "name": "schema",
           "runtime": true,
-          "signature": "schema$1: SchemaDefinitionApi",
+          "signature": "schema: SchemaDefinitionApi",
           "source": null,
           "typeParameters": []
         },
@@ -15256,6 +15254,39 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/comments:CommentCommand": {
+          "aliases": [],
+          "documentation": "Normalized mutation command parsed from a `CommentMutationRequest`.",
+          "entrypoint": "platejs/comments",
+          "kind": "type",
+          "name": "CommentCommand",
+          "runtime": false,
+          "signature": "type CommentCommand = {\n  anchor?: CommentAnchor;\n  kind: 'create';\n  thread: CommentThread;\n} | {\n  kind: 'edit';\n  message: CommentMessage;\n  previous: CommentMessage;\n} | {\n  kind: 'removeMessage';\n  previous: CommentMessage;\n} | {\n  kind: 'removeThread';\n  previous: CommentThread;\n} | {\n  kind: 'reopen' | 'resolve';\n  previous: CommentThread;\n} | {\n  kind: 'reply';\n  message: CommentMessage;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/comments:CommentCommandContext": {
+          "aliases": [],
+          "documentation": "Context and optional delegation predicates for evaluating a `CommentCommand`.",
+          "entrypoint": "platejs/comments",
+          "kind": "type",
+          "name": "CommentCommandContext",
+          "runtime": false,
+          "signature": "type CommentCommandContext = {\n  actorId: string;\n  /** Optional check allowing `actorId` to author a newly created thread or reply under another `userId`. */\n  canCreateMessage?: (message: CommentMessage, actorId: string, info: {\n    kind: 'create' | 'reply';\n    thread?: CommentThread;\n  }) => boolean;\n  /** Optional check allowing `actorId` to edit or remove an existing stored message authored under another `userId`. */\n  canSpeakFor?: (thread: CommentThread, message: CommentMessage, actorId: string) => boolean;\n  canWrite: boolean;\n  current: CommentThread | null;\n  isOwner: boolean;\n  /** Custom body validator; defaults to `isPlainCommentBody`. */\n  isValidBody?: (body: unknown) => boolean;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/comments:CommentCommandDecision": {
+          "aliases": [],
+          "documentation": "Authorization and concurrency verdict for a parsed `CommentCommand`.",
+          "entrypoint": "platejs/comments",
+          "kind": "type",
+          "name": "CommentCommandDecision",
+          "runtime": false,
+          "signature": "type CommentCommandDecision = {\n  code: string;\n  ok: false;\n} | {\n  ok: true;\n};",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/comments:CommentCreateOptions": {
           "aliases": [],
           "documentation": "Optional per-call controls accepted by `api.create`.",
@@ -15555,6 +15586,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/comments:decideCommentCommand": {
+          "aliases": [],
+          "documentation": "Evaluates write permission, authorship, body validity, and optimistic concurrency for a `CommentCommand`.",
+          "entrypoint": "platejs/comments",
+          "kind": "const",
+          "name": "decideCommentCommand",
+          "runtime": true,
+          "signature": "decideCommentCommand: (command: CommentCommand, context: CommentCommandContext) => CommentCommandDecision",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/comments:DEFAULT_COMMENT_SYNC_MAX_BYTES": {
           "aliases": [],
           "documentation": "Default payload budget kept safely under the 16 KiB sync event frame\nenvelope so validated updates never fail room broadcast.",
@@ -15596,6 +15638,61 @@
           "name": "FitCommentBodyOptions",
           "runtime": false,
           "signature": "type FitCommentBodyOptions = Readonly<{\n  /**\n   * Optional host document editor used to classify foreign inline and void\n   * elements and project void plain text via installed `formats.plainText`\n   * encoders.\n   */\n  from?: Editor;\n  /** Target comment editor whose schema the returned value must satisfy. */\n  to: Editor;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/comments:getCommentBodyText": {
+          "aliases": [],
+          "documentation": "Extracts newline-joined plain text from a comment body node array.",
+          "entrypoint": "platejs/comments",
+          "kind": "const",
+          "name": "getCommentBodyText",
+          "runtime": true,
+          "signature": "getCommentBodyText: (body: readonly unknown[]) => string",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/comments:isPlainCommentBody": {
+          "aliases": [],
+          "documentation": "Validates that a comment body consists of non-empty paragraphs with basic inline marks only.",
+          "entrypoint": "platejs/comments",
+          "kind": "const",
+          "name": "isPlainCommentBody",
+          "runtime": true,
+          "signature": "isPlainCommentBody: (body: unknown) => body is Value",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/comments:isSameCommentMessage": {
+          "aliases": [],
+          "documentation": "Checks whether two comment messages share the same id, author, body, and edit timestamp.",
+          "entrypoint": "platejs/comments",
+          "kind": "const",
+          "name": "isSameCommentMessage",
+          "runtime": true,
+          "signature": "isSameCommentMessage: (left: CommentMessage, right: CommentMessage) => boolean",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/comments:isSameCommentThread": {
+          "aliases": [],
+          "documentation": "Checks whether two comment threads match in id, ordered messages, and resolution state.",
+          "entrypoint": "platejs/comments",
+          "kind": "const",
+          "name": "isSameCommentThread",
+          "runtime": true,
+          "signature": "isSameCommentThread: (left: CommentThread, right: CommentThread) => boolean",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/comments:parseCommentCommand": {
+          "aliases": [],
+          "documentation": "Parses a client `CommentMutationRequest` into a single discrete server command, or `null` if malformed.",
+          "entrypoint": "platejs/comments",
+          "kind": "const",
+          "name": "parseCommentCommand",
+          "runtime": true,
+          "signature": "parseCommentCommand: (request: CommentMutationRequest) => CommentCommand | null",
           "source": null,
           "typeParameters": []
         },
@@ -29327,6 +29424,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:formatShortcutLabel": {
+          "aliases": [],
+          "documentation": "Formats the primary chord of a `HotkeySpec` as a human-readable platform shortcut label.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "formatShortcutLabel",
+          "runtime": true,
+          "signature": "formatShortcutLabel: (keys: HotkeySpec, options?: {\n  platform?: HotkeyPlatform;\n}) => string",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:formatting": {
           "aliases": [],
           "documentation": "Contribute the block properties clear formatting removes, and the blocks\nthat keep one. Text styles need no contribution: every text property whose\nschema role is `content` is one.",
@@ -29548,6 +29656,28 @@
           "name": "HandlerReturnType",
           "runtime": false,
           "signature": "type HandlerReturnType = boolean | void;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:hasActiveEditorSelection": {
+          "aliases": [],
+          "documentation": "Returns true when the event target is inside an editor with a non-collapsed text selection or a caret inside a link.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "hasActiveEditorSelection",
+          "runtime": true,
+          "signature": "hasActiveEditorSelection: (target: EventTarget | ShortcutTargetLike | null, rootDocument?: ShortcutDocumentLike | null) => boolean",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:hasOpenBlockingOverlay": {
+          "aliases": [],
+          "documentation": "Returns true when focus is inside an overlay or the document has an open modal dialog or menu.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "hasOpenBlockingOverlay",
+          "runtime": true,
+          "signature": "hasOpenBlockingOverlay: (target: EventTarget | ShortcutTargetLike | null, rootDocument?: ShortcutDocumentLike | null) => boolean",
           "source": null,
           "typeParameters": []
         },
@@ -30584,6 +30714,17 @@
             "TEditor extends EditorRuntimeCarrier"
           ]
         },
+        "platejs/react:isInsideEditor": {
+          "aliases": [],
+          "documentation": "Returns true when `target` is inside a mounted editor root.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "isInsideEditor",
+          "runtime": true,
+          "signature": "isInsideEditor: (target: EventTarget | ShortcutTargetLike | null) => boolean",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:isRelativeAnchorOffset": {
           "aliases": [],
           "documentation": "Validates whether `value` is a well-formed serializable `RelativeAnchorOffset`.",
@@ -30636,6 +30777,17 @@
           "name": "isTextQuoteAnchor",
           "runtime": true,
           "signature": "isTextQuoteAnchor: (value: unknown) => value is TextQuoteAnchor",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:isTypingTarget": {
+          "aliases": [],
+          "documentation": "Returns true when `target` sits inside a native text input or `contenteditable=\"true\"` host.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "isTypingTarget",
+          "runtime": true,
+          "signature": "isTypingTarget: (target: EventTarget | ShortcutTargetLike | null) => boolean",
           "source": null,
           "typeParameters": []
         },
@@ -31509,6 +31661,17 @@
           "name": "MatchDelimitedInlineOptions",
           "runtime": false,
           "signature": "type MatchDelimitedInlineOptions = {\n  boundaryRe?: RegExp;\n  close?: string;\n  followRe?: RegExp;\n  open: string;\n  rejectRepeatedOpen?: boolean;\n  requireClosingDelimiter?: boolean;\n  trim?: 'allow' | 'reject';\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:matchShortcut": {
+          "aliases": [],
+          "documentation": "Matches a `HotkeySpec` against `event` and applies `shouldHandleShortcut` guards.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "matchShortcut",
+          "runtime": true,
+          "signature": "matchShortcut: (keys: HotkeySpec, event: ShortcutEventLike, options?: ShortcutGuardOptions) => boolean",
           "source": null,
           "typeParameters": []
         },
@@ -34686,15 +34849,13 @@
           ]
         },
         "platejs/react:schema": {
-          "aliases": [
-            "schema$1"
-          ],
+          "aliases": [],
           "documentation": "Placement, key, grammar, and root declaration builders.",
           "entrypoint": "platejs/react",
           "kind": "const",
           "name": "schema",
           "runtime": true,
-          "signature": "schema$1: SchemaDefinitionApi",
+          "signature": "schema: SchemaDefinitionApi",
           "source": null,
           "typeParameters": []
         },
@@ -35945,6 +36106,39 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:ShortcutDocumentLike": {
+          "aliases": [],
+          "documentation": "Structural DOM document subset inspected by shortcut overlay and selection guards.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "ShortcutDocumentLike",
+          "runtime": false,
+          "signature": "type ShortcutDocumentLike = {\n  getSelection?: () => ShortcutSelectionLike | null;\n  querySelector?: (selector: string) => unknown;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:ShortcutEventLike": {
+          "aliases": [],
+          "documentation": "Structural keyboard event subset accepted by `shouldHandleShortcut` and `matchShortcut`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "ShortcutEventLike",
+          "runtime": false,
+          "signature": "type ShortcutEventLike = Pick<KeyboardEvent, 'altKey' | 'code' | 'ctrlKey' | 'defaultPrevented' | 'isComposing' | 'key' | 'keyCode' | 'metaKey' | 'shiftKey'> & {\n  target: EventTarget | ShortcutTargetLike | null;\n  view?: Window | null;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:ShortcutGuardOptions": {
+          "aliases": [],
+          "documentation": "Options controlling when a keyboard shortcut should fire.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "ShortcutGuardOptions",
+          "runtime": false,
+          "signature": "type ShortcutGuardOptions = {\n  allowInDialog?: boolean;\n  /** Optional CSS selector whose ancestors block the shortcut (for example a nested widget boundary). */\n  blockedSelector?: string;\n  document?: ShortcutDocumentLike | null;\n  platform?: HotkeyPlatform;\n  scope?: ShortcutScope;\n};",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:Shortcuts": {
           "aliases": [],
           "documentation": "",
@@ -35953,6 +36147,61 @@
           "name": "Shortcuts",
           "runtime": false,
           "signature": "type Shortcuts = Record<string, Shortcut | null | undefined>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:ShortcutScope": {
+          "aliases": [],
+          "documentation": "Where an app-level keyboard shortcut is permitted to fire relative to editors and inputs.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "ShortcutScope",
+          "runtime": false,
+          "signature": "type ShortcutScope = 'anywhere' | 'non-typing' | 'outside-editor' | 'outside-editor-selection';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:ShortcutSelectionLike": {
+          "aliases": [],
+          "documentation": "Structural DOM selection subset inspected by `hasActiveEditorSelection`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "ShortcutSelectionLike",
+          "runtime": false,
+          "signature": "type ShortcutSelectionLike = {\n  anchorNode: ShortcutSelectionNodeLike | null;\n  focusNode: ShortcutSelectionNodeLike | null;\n  isCollapsed: boolean;\n  toString: () => string;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:ShortcutSelectionNodeLike": {
+          "aliases": [],
+          "documentation": "Structural DOM selection endpoint node inspected by shortcut guards.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "ShortcutSelectionNodeLike",
+          "runtime": false,
+          "signature": "type ShortcutSelectionNodeLike = {\n  closest?: (selector: string) => unknown;\n  parentElement?: {\n    closest?: (selector: string) => unknown;\n  } | null;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:ShortcutTargetLike": {
+          "aliases": [],
+          "documentation": "Structural DOM element subset inspected by shortcut guards.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "ShortcutTargetLike",
+          "runtime": false,
+          "signature": "type ShortcutTargetLike = {\n  closest?: (selector: string) => ShortcutTargetLike | null;\n  getAttribute?: (name: string) => string | null;\n  ownerDocument?: ShortcutDocumentLike | null;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:shouldHandleShortcut": {
+          "aliases": [],
+          "documentation": "Checks IME composition, overlay, boundary, and scope guards before running an app shortcut.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "shouldHandleShortcut",
+          "runtime": true,
+          "signature": "shouldHandleShortcut: (event: ShortcutEventLike, options?: ShortcutGuardOptions) => boolean",
           "source": null,
           "typeParameters": []
         },
@@ -46992,6 +47241,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace/query:buildSearchPreview": {
+          "aliases": [],
+          "documentation": "Normalizes whitespace and caps document text cleanly on a word boundary for search previews.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "const",
+          "name": "buildSearchPreview",
+          "runtime": true,
+          "signature": "buildSearchPreview: (content: string | null | undefined, maxLength?: number) => string | null",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/query:buildSearchSnippet": {
+          "aliases": [],
+          "documentation": "Extracts a bounded, word-snapped snippet centered around the first case-insensitive match of `query`.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "const",
+          "name": "buildSearchSnippet",
+          "runtime": true,
+          "signature": "buildSearchSnippet: (content: string | null | undefined, query: string, maxLength?: number) => string | null",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace/query:CompiledSqlPredicate": {
           "aliases": [],
           "documentation": "Parameterized 2-valued SQLite predicate returned by `compileShapeFilterToSql` and `compileRecordFilterToSql`.",
@@ -47300,6 +47571,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace/query:groupHitsByRecency": {
+          "aliases": [],
+          "documentation": "Groups search hits into non-empty recency buckets ordered from `'Today'` to `'Older'`.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "const",
+          "name": "groupHitsByRecency",
+          "runtime": true,
+          "signature": "groupHitsByRecency: <T extends {\n  updatedAt: Date | number;\n}>(hits: readonly T[], now?: Date) => Array<{\n  group: RecencyGroup;\n  items: T[];\n}>",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace/query:InferLiveQueryData": {
           "aliases": [],
           "documentation": "Inferred materialized data array for a `LiveQuerySpec`.",
@@ -47461,6 +47743,39 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace/query:RECENCY_GROUPS": {
+          "aliases": [],
+          "documentation": "Ordered recency buckets for grouping search results by `updatedAt`.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "const",
+          "name": "RECENCY_GROUPS",
+          "runtime": true,
+          "signature": "RECENCY_GROUPS: readonly ['Today', 'Yesterday', 'Past week', 'Past 30 days', 'Older']",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/query:RecencyGroup": {
+          "aliases": [],
+          "documentation": "Label of one recency bucket in `RECENCY_GROUPS`.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "RecencyGroup",
+          "runtime": false,
+          "signature": "type RecencyGroup = (typeof RECENCY_GROUPS)[number];",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/query:recencyGroupFor": {
+          "aliases": [],
+          "documentation": "Classifies a timestamp into a `RecencyGroup` relative to `now`.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "const",
+          "name": "recencyGroupFor",
+          "runtime": true,
+          "signature": "recencyGroupFor: (updatedAt: Date | number, now?: Date) => RecencyGroup",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace/query:RecordAggregateFn": {
           "aliases": [],
           "documentation": "Supported aggregate functions for `aggregateRecords` and live IVM `watch` rollups.",
@@ -47549,6 +47864,39 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace/query:SearchDateRange": {
+          "aliases": [],
+          "documentation": "Relative date filter window for workspace search queries.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "SearchDateRange",
+          "runtime": false,
+          "signature": "type SearchDateRange = 'any' | 'month' | 'today' | 'week';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/query:SearchHighlightSegment": {
+          "aliases": [],
+          "documentation": "One contiguous highlighted or plain slice returned by `splitSearchHighlights`.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "SearchHighlightSegment",
+          "runtime": false,
+          "signature": "type SearchHighlightSegment = {\n  matched: boolean;\n  text: string;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/query:splitSearchHighlights": {
+          "aliases": [],
+          "documentation": "Splits text into matched and unmatched segments for case-insensitive search highlighting without regex injection.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "const",
+          "name": "splitSearchHighlights",
+          "runtime": true,
+          "signature": "splitSearchHighlights: (text: string, query: string) => SearchHighlightSegment[]",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace/query:SqliteQueryDriver": {
           "aliases": [],
           "documentation": "Runtime-neutral SQLite driver port supporting Electron (`better-sqlite3`), Bun (`bun:sqlite`),\nWeb OPFS (`wa-sqlite` AccessHandlePoolVFS), mobile (`expo-sqlite` / `op-sqlite`),\nCloudflare Durable Object SQLite, and Cloudflare D1.",
@@ -47590,6 +47938,17 @@
           "name": "SqliteValue",
           "runtime": false,
           "signature": "type SqliteValue = Uint8Array | number | string | null;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/query:updatedAfterForRange": {
+          "aliases": [],
+          "documentation": "Computes the local start-of-day epoch cutoff in milliseconds for a `SearchDateRange`, or `undefined` for `'any'`.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "const",
+          "name": "updatedAfterForRange",
+          "runtime": true,
+          "signature": "updatedAfterForRange: (range: SearchDateRange, now?: Date) => number | undefined",
           "source": null,
           "typeParameters": []
         },

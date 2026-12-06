@@ -2,7 +2,6 @@ import type { AuthoredMark } from '../../../authored';
 import {
   type Descendant,
   type DocxTableCell,
-  type EditorDocumentRecords,
   type EditorDocumentValue,
   type Element as EditorElement,
   type EditorStateSchemaApi,
@@ -118,11 +117,6 @@ export type ReviewProjection = Readonly<{
 export type PreparedDocxReviewBinding = Readonly<{
   name: string;
   nodes: Value;
-}>;
-
-export type PreparedDocxReviewPart = Readonly<{
-  bindings: readonly PreparedDocxReviewBinding[];
-  records: EditorDocumentRecords | undefined;
 }>;
 
 export const reviewTargetKey = (

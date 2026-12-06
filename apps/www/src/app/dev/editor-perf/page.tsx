@@ -73,16 +73,16 @@ import {
   getPlateRuntime,
 } from '../../../../../../packages/platejs/src/internal/plugin/compilePlateModel';
 import { createZustandStore } from '../../../../../../packages/platejs/src/lib/libs/zustand';
+import { ElementProvider } from '../../../../../../packages/platejs/src/react/stores/element/useElementStore';
+import { getRenderNodeProps } from '../../../../../../packages/platejs/src/react/utils/getRenderNodeProps.internal';
+import { pipeRenderElement } from '../../../../../../packages/platejs/src/react/utils/pipeRenderElement.internal';
+import { pipeRenderLeaf } from '../../../../../../packages/platejs/src/react/utils/pipeRenderLeaf.internal';
+import { pipeRenderText } from '../../../../../../packages/platejs/src/react/utils/pipeRenderText.internal';
 import {
   AfterNodeChildren,
-  getRenderNodeProps,
-  pipeRenderElement,
-  pipeRenderLeaf,
-  pipeRenderText,
   pluginRenderElement,
-  pluginRenderLeaf,
-} from '../../../../../../packages/platejs/src/react/internal';
-import { ElementProvider } from '../../../../../../packages/platejs/src/react/stores/element/useElementStore';
+} from '../../../../../../packages/platejs/src/react/utils/pluginRenderElement.internal';
+import { pluginRenderLeaf } from '../../../../../../packages/platejs/src/react/utils/pluginRenderLeaf.internal';
 import { failInvariant } from '../../../lib/failInvariant';
 import { type FindHarness, FindSurface, useFindHarness } from './find-surface';
 import {

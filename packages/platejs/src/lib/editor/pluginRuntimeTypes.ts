@@ -1463,10 +1463,6 @@ type SchemaSourceForInstalledDefinitions<D> = EditorSchemaSourceProvider<
   () => RawSchemaDeclaration<D>
 >;
 
-export type PlateSchemaSource<P> = SchemaSourceForInstalledDefinitions<
-  InstalledPluginDefinition<P>
->;
-
 /**
  * Property-only projection used by the offline declaration emitter.
  *
