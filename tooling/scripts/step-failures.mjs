@@ -74,6 +74,7 @@ export const failuresOf = (output, root, step) => {
   const summaries = new Set();
   let nodeFile;
   let pendingOxlint;
+  let inHashVouch = false;
   const add = (file, test) => {
     const failure = { file, test: test.trim() };
     failures.set(failureKey(failure), failure);
@@ -84,6 +85,24 @@ export const failuresOf = (output, root, step) => {
     const task = prefix?.[1];
     const packageName = prefix?.[2];
     const line = prefix ? plain.slice(prefix[0].length) : plain;
+    if (inHashVouch) {
+      const vouchBullet = /^ {2}- (.+)$/u.exec(line);
+      if (vouchBullet) {
+        const message = vouchBullet[1].trim();
+        const firstSpace = message.indexOf(' ');
+        const candidate = firstSpace > 0 ? message.slice(0, firstSpace) : null;
+        const resolved = candidate ? resolve(candidate, packageName) : null;
+        add(resolved, resolved ? message.slice(firstSpace + 1) : message);
+        continue;
+      }
+      inHashVouch = false;
+    }
+    if (
+      /^.+ passed, but its Turbo hash cannot vouch for the pass:$/u.test(line)
+    ) {
+      inHashVouch = true;
+      continue;
+    }
     const header = /^(\S+):$/u.exec(line);
     if (header && TEST_FILE.test(header[1])) {
       headers.set(task, resolve(header[1], packageName));
@@ -130,6 +149,14 @@ export const failuresOf = (output, root, step) => {
     const audit = /^- (\S+?):\d+:\d+: (.+)$/u.exec(line);
     if (audit) {
       add(resolve(audit[1], packageName) ?? audit[1], audit[2]);
+      continue;
+    }
+    const locationAudit = /^(\S+?\.[cm]?[jt]sx?):\d+:\d+: (.+)$/u.exec(line);
+    if (locationAudit) {
+      add(
+        resolve(locationAudit[1], packageName) ?? locationAudit[1],
+        locationAudit[2]
+      );
       continue;
     }
     const tsc = /^(\S+?)\(\d+,\d+\): error (TS\d+): (.+)$/u.exec(line);
