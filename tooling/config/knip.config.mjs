@@ -1,0 +1,54 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { getWorkspaceSourceEntries } from '../../config/workspace-source-entries.mjs';
+
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+const entries = getWorkspaceSourceEntries(repoRoot);
+
+const entriesFor = (pkgName, pkgDir) =>
+  entries
+    .filter(
+      (entry) =>
+        entry.specifier === pkgName || entry.specifier.startsWith(`${pkgName}/`)
+    )
+    .map(
+      (entry) =>
+        `${path.relative(path.join(repoRoot, pkgDir), entry.sourceEntry)}!`
+    );
+
+export default {
+  ignoreWorkspaces: [
+    'api',
+    'apps/*',
+    'benchmarks/*',
+    'business',
+    'packages/cli',
+    'packages/test',
+    'private-apps/*',
+    'templates/*',
+  ],
+  workspaces: {
+    '.': { entry: [], project: [] },
+    'packages/platejs': {
+      entry: entriesFor('platejs', 'packages/platejs'),
+      ignore: ['dist/**', 'scripts/**', 'test/**', 'type-tests/**'],
+      project: [
+        'src/**/*.{ts,tsx}!',
+        '!**/*.spec.*',
+        '!**/*.test.*',
+        '!**/__tests__/**',
+      ],
+    },
+    'packages/plitejs': {
+      entry: entriesFor('plitejs', 'packages/plitejs'),
+      ignore: ['dist/**', 'scripts/**', 'test/**', 'type-tests/**'],
+      project: [
+        'src/**/*.{ts,tsx}!',
+        '!**/*.spec.*',
+        '!**/*.test.*',
+        '!**/__tests__/**',
+      ],
+    },
+  },
+};

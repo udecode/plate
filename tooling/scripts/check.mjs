@@ -2667,6 +2667,23 @@ export const steps = [
     key: [],
   },
   {
+    name: 'knip',
+    run: 'node tooling/scripts/check-knip.mjs',
+    fix: 'Delete unused files, exports, types, or dependencies (or run node tooling/scripts/check-knip.mjs --lower after cleaning existing baseline entries)',
+    invariant:
+      'Published plitejs and platejs source never grows unused files, exports, types, or dependencies beyond knip-baseline.json.',
+    affected: touches(
+      'packages/plitejs/src/',
+      'packages/platejs/src/',
+      'packages/plitejs/package.json',
+      'packages/platejs/package.json',
+      'tooling/config/knip.config.mjs',
+      'tooling/scripts/check-knip.mjs',
+      'tooling/scripts/knip-baseline.json'
+    ),
+    key: [],
+  },
+  {
     name: 'plite-module-cycles',
     land: true,
     run: 'node tooling/scripts/check-plite-module-cycles.mjs',
@@ -2866,6 +2883,24 @@ export const steps = [
       '.claude/skills/',
       'skills-lock.json',
       'tooling/scripts/sync-resources.mjs'
+    ),
+    key: [],
+  },
+  {
+    name: 'surface-budget',
+    land: true,
+    private: true,
+    run: 'node tooling/scripts/ceo/check-surface-budget.mjs',
+    fix: 'Remove new plitejs/internal bridges, extract >150 LOC custom template glue or >1000 LOC pure-TS registry engines, avoid new >1000 LOC monoliths, or add a hack disposition tag to newly done plite-substrate.md rows (run node tooling/scripts/ceo/check-surface-budget.mjs --lower after shrinking debt)',
+    invariant:
+      'plitejs/internal bridges, custom >150 LOC template glue, >1000 LOC pure-TS registry engines, giant core/tooling files, and undisposed done substrate hacks only shrink.',
+    affected: touches(
+      'packages/plitejs/src/',
+      'packages/platejs/src/',
+      'apps/www/src/registry/',
+      'private-apps/',
+      'docs/plans/topics/plite-substrate.md',
+      'tooling/scripts/'
     ),
     key: [],
   },

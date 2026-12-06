@@ -1,0 +1,1830 @@
+{
+  "knip/unused-dep": {},
+  "knip/unused-export": {
+    "packages/platejs/src/ai/lib/aiOutputLanding.internal.ts": [
+      "captureTextRange",
+      "formatAIOutput",
+      "wholeTextBlocks",
+      "withoutText"
+    ],
+    "packages/platejs/src/ai/lib/editorAgentDispatcher.internal.ts": [
+      "DEFAULT_IDEMPOTENCY_CAPACITY"
+    ],
+    "packages/platejs/src/ai/lib/editorAgentPresence.internal.ts": [
+      "withPointRoot"
+    ],
+    "packages/platejs/src/ai/lib/editorAgentSync.internal.ts": [
+      "mapSyncRefusalCode"
+    ],
+    "packages/platejs/src/ai/react/copilotInline.internal.ts": [
+      "getInlineNodePlainText",
+      "sameTextMarks"
+    ],
+    "packages/platejs/src/docx/export/lib/colors.ts": ["CSS_NAMED_COLORS"],
+    "packages/platejs/src/docx/export/lib/compileAst.ts": [
+      "collectDocxFormats"
+    ],
+    "packages/platejs/src/docx/export/lib/mathOmml.ts": ["mathmlToOmml"],
+    "packages/platejs/src/docx/export/lib/ooxmlBuilder.ts": ["DOCX_MIME"],
+    "packages/platejs/src/docx/export/lib/outputSafety.ts": [
+      "getImageDimensions"
+    ],
+    "packages/platejs/src/docx/export/lib/wordStyles.ts": ["STYLE_RUN_KEYS"],
+    "packages/platejs/src/docx/html/cleanWordHtml.internal.ts": [
+      "cleanWordHtml"
+    ],
+    "packages/platejs/src/docx/internal/colors.ts": ["CSS_NAMED_COLORS"],
+    "packages/platejs/src/docx/internal/reviewPart.ts": [
+      "AUTHORED_REVIEW_RECORD_SETS"
+    ],
+    "packages/platejs/src/docx/internal/xmlTree.ts": [
+      "RELATIONSHIPS_NAMESPACE",
+      "serializeXmlElement",
+      "STRICT_RELATIONSHIPS_NAMESPACE",
+      "STRICT_WORD_MAIN_NAMESPACE",
+      "XML_NAMESPACE"
+    ],
+    "packages/platejs/src/docx/internal/xmlWriter.ts": ["joinXml"],
+    "packages/platejs/src/dom/plite-dom.internal.ts": [
+      "projectViewportRectToContainer",
+      "readContainerFrame"
+    ],
+    "packages/platejs/src/facade.ts": [
+      "canonicalDocumentDigest",
+      "canonicalJsonString",
+      "composeLenses",
+      "composeSchemaLenses",
+      "convertValue",
+      "defaultField",
+      "defineLens",
+      "defineRecordLens",
+      "defineRuntimePluginCompartment",
+      "defineSchemaLensGraph",
+      "dispatchCommand",
+      "EditorLensError",
+      "evaluateCommand",
+      "fractionalKeyBetween",
+      "fractionalKeysBetween",
+      "getEditorViewLens",
+      "getSelectionDOMRange",
+      "hasChangeListeners",
+      "invertSchemaLens",
+      "isBranchEditor",
+      "isEditorBranch",
+      "isEditorLens",
+      "isSchemaLensGraph",
+      "isTextQuoteAnchor",
+      "isValidFractionalKey",
+      "liftLensChange",
+      "nodeWriteVeto",
+      "probeCommandNativeEquivalent",
+      "projectDocumentChange",
+      "readAuthoredViewKey",
+      "readCoreWork",
+      "readRootContentTarget",
+      "readRootViewContentUse",
+      "renameElement",
+      "renameField",
+      "renameRecordSet",
+      "retainViewPresentation",
+      "SchemaLensError",
+      "setEditorReadOnly",
+      "setEditorTargetRuntime",
+      "speculativePromotion",
+      "target",
+      "translateDocumentChangeWithSchemaLens",
+      "wrapNode"
+    ],
+    "packages/platejs/src/features/board/lib/boardCopy.internal.ts": [
+      "BOARD_COPY_OFFSET",
+      "withFreshShapeIds"
+    ],
+    "packages/platejs/src/features/board/lib/boardFrame.internal.ts": [
+      "boxHolds"
+    ],
+    "packages/platejs/src/features/board/lib/boardShape.internal.ts": [
+      "appendBoardMember",
+      "definedProps",
+      "isBoardPlace",
+      "stackingKeyAboveLayer",
+      "stackingKeysBetween"
+    ],
+    "packages/platejs/src/features/board/lib/boardStroke.internal.ts": [
+      "BOARD_STROKE_THINNING",
+      "BOARD_STROKE_WIDTH"
+    ],
+    "packages/platejs/src/features/comments/comment-thread-index.internal.ts": [
+      "nodeKeysAt"
+    ],
+    "packages/platejs/src/features/comments/comment-validation.internal.ts": [
+      "isAbortError",
+      "snapshotCommentData",
+      "timestamp",
+      "validateThread"
+    ],
+    "packages/platejs/src/features/field/lib/fieldRules.internal.ts": [
+      "fieldLinkWork",
+      "fieldNameWork"
+    ],
+    "packages/platejs/src/features/ink/lib/inkAnchor.internal.ts": [
+      "diffInkCopy",
+      "diffInkStrings",
+      "getInkAnchorMetrics",
+      "mapCopySpan"
+    ],
+    "packages/platejs/src/features/ink/lib/inkCodec.internal.ts": [
+      "getInkDecodeMetrics"
+    ],
+    "packages/platejs/src/features/ink/lib/inkMatch.internal.ts": [
+      "placementClearsNearby"
+    ],
+    "packages/platejs/src/features/ink/lib/inkPlaces.internal.ts": [
+      "getInkPlaceMetrics",
+      "resetInkPlaceMetrics"
+    ],
+    "packages/platejs/src/features/ink/lib/inkReflow.internal.ts": [
+      "measureLiveRunSegments"
+    ],
+    "packages/platejs/src/features/list/lib/listFamily.internal.ts": [
+      "listFamilyEnd"
+    ],
+    "packages/platejs/src/features/list/lib/listHtml.internal.ts": [
+      "isHtmlList"
+    ],
+    "packages/platejs/src/features/list/lib/listIdentity.internal.ts": [
+      "adoptMetrics",
+      "siblingWalkMetrics"
+    ],
+    "packages/platejs/src/features/list/lib/listIndex.internal.ts": [
+      "getListIndexMetrics"
+    ],
+    "packages/platejs/src/features/media/lib/media/parseMediaEmbedUrl.internal.ts": [
+      "formatVimeoEmbedUrl"
+    ],
+    "packages/platejs/src/features/table/lib/internal/authoredProjection.ts": [
+      "stripAuthoredMarks"
+    ],
+    "packages/platejs/src/features/table/lib/internal/docxBorders.ts": [
+      "toDocxBorderStyle",
+      "toDocxCellBorder"
+    ],
+    "packages/platejs/src/features/table/lib/internal/grid.ts": [
+      "getTableSpanIndexMetrics",
+      "readTableGridCompilerMetrics",
+      "resetTableSpanIndexMetrics",
+      "TABLE_CELL_OPERATION_KEY"
+    ],
+    "packages/platejs/src/features/table/lib/internal/selection.ts": [
+      "readTableSelectionViewMetrics"
+    ],
+    "packages/platejs/src/features/table/lib/internal/widths.ts": [
+      "getShownColumnSizesForReview"
+    ],
+    "packages/platejs/src/internal/plugin/getPlateDecorationSources.ts": [
+      "isMarkDecoration"
+    ],
+    "packages/platejs/src/internal/plugin/insertionAnchor.ts": [
+      "resolveInsertionAnchor"
+    ],
+    "packages/platejs/src/internal/plugin/resolvePlugin.ts": [
+      "resolvePlugin",
+      "validatePlugin"
+    ],
+    "packages/platejs/src/lib/plugins/html/htmlDom.ts": [
+      "MATHML_ELEMENT_NAMES"
+    ],
+    "packages/platejs/src/lib/plugins/html/htmlSafety.ts": [
+      "trimHtmlWhitespace"
+    ],
+    "packages/platejs/src/lib/plugins/input-rules/markInputRule.internal.ts": [
+      "resolveMarkSpan"
+    ],
+    "packages/platejs/src/markdown/lib/internal/markdownAttributes.ts": [
+      "readMarkdownStyleValue"
+    ],
+    "packages/platejs/src/markdown/lib/internal/markdownBreaks.ts": [
+      "BR_TAG",
+      "EMPTY_PARAGRAPH_TEXT",
+      "LITERAL_CARRIAGE_RETURN_HTML",
+      "LITERAL_EMPTY_PARAGRAPH_HTML",
+      "ONLY_BR_TAGS",
+      "SINGLE_BR_TAG",
+      "WRITER_SEPARATOR",
+      "WRITTEN_BREAK_HTML"
+    ],
+    "packages/platejs/src/markdown/lib/internal/markdownLine.ts": [
+      "isMarkdownLineListToken"
+    ],
+    "packages/platejs/src/markdown/lib/internal/markdownParse.ts": [
+      "reportByteLimit"
+    ],
+    "packages/platejs/src/markdown/lib/internal/markdownRuntime.ts": [
+      "getCachedRemarkPlugins"
+    ],
+    "packages/platejs/src/markdown/lib/internal/markdownStream.ts": [
+      "getMarkdownStreamMetrics"
+    ],
+    "packages/platejs/src/markdown/lib/internal/markdownTags.ts": [
+      "decodeMarkdownTagAttribute"
+    ],
+    "packages/platejs/src/math/lib/mathmlTexSymbols.internal.ts": [
+      "MATHML_TEX_KATEX_VERSION"
+    ],
+    "packages/platejs/src/react/editor/getPlateCorePlugins.internal.ts": [
+      "ReactDOMPlugin"
+    ],
+    "packages/platejs/src/react/features/board/boardPreview.internal.ts": [
+      "measuredNoteHeight",
+      "noteHeightTolerance"
+    ],
+    "packages/platejs/src/react/features/board/boardSnap.internal.ts": [
+      "SNAP_PX"
+    ],
+    "packages/platejs/src/react/features/board/boardStyleView.internal.ts": [
+      "validStyle"
+    ],
+    "packages/platejs/src/react/features/board/boardWindow.internal.ts": [
+      "composedTargetOf"
+    ],
+    "packages/platejs/src/react/features/ink/inkInput.internal.ts": [
+      "passthroughControlAt"
+    ],
+    "packages/platejs/src/react/features/ink/inkPaint.internal.ts": [
+      "inkStrokesOutline"
+    ],
+    "packages/platejs/src/react/features/ink/inkPick.internal.ts": [
+      "getInkPickMetrics"
+    ],
+    "packages/platejs/src/react/features/ink/inkPlacement.internal.ts": [
+      "getInkPlacementMetrics"
+    ],
+    "packages/platejs/src/react/internal/block-redraws.tsx": ["BlockRedraw"],
+    "packages/platejs/src/react/internal/plate-context.tsx": [
+      "readBoolean",
+      "subscribeNothing"
+    ],
+    "packages/platejs/src/react/internal/react-helpers.tsx": [
+      "composeRefs",
+      "useStableFn"
+    ],
+    "packages/platejs/src/react/internal/rendered-attributes.tsx": [
+      "PlateRenderedAttributeProvider"
+    ],
+    "packages/platejs/src/react/plite-react.ts": [
+      "useEditorComposing",
+      "useEditorIndex",
+      "useRootEditor",
+      "useSetStateField",
+      "useStateFieldValue"
+    ],
+    "packages/platejs/src/react/stores/element/useElementStore.tsx": [
+      "ElementProvider"
+    ],
+    "packages/platejs/src/react/utils/pluginRenderElement.internal.tsx": [
+      "pluginRenderElement"
+    ],
+    "packages/platejs/src/static/internal/staticPresentation.ts": [
+      "hasStaticPresentation"
+    ],
+    "packages/platejs/src/tabbable/react/TabbableEffects.internal.tsx": [
+      "createTabIndexRestorationQueue",
+      "findTabDestination"
+    ],
+    "packages/plitejs/src/authored/facts/admission.ts": ["settleShownValues"],
+    "packages/plitejs/src/authored/facts/compact.ts": ["expandContexts"],
+    "packages/plitejs/src/authored/facts/facts.ts": [
+      "addCounts",
+      "insertionsIn",
+      "isCompletedJoin",
+      "rememberInsertions"
+    ],
+    "packages/plitejs/src/authored/facts/records.ts": [
+      "AUTHORED_MAX_META_BYTES",
+      "dropMeta",
+      "unbuiltReserveNodesIn",
+      "verdictIdOf"
+    ],
+    "packages/plitejs/src/authored/facts/replay.ts": [
+      "decideWithdrawal",
+      "withoutDecisionBookkeeping"
+    ],
+    "packages/plitejs/src/authored/ledger/cards.ts": ["olderEntry"],
+    "packages/plitejs/src/authored/tree/alignment.ts": [
+      "structuralAcceptedChange"
+    ],
+    "packages/plitejs/src/authored/tree/layers.ts": ["keySteps"],
+    "packages/plitejs/src/authored/tree/marks.ts": ["onlyPlacesItsBlock"],
+    "packages/plitejs/src/authored/tree/resolve.ts": [
+      "linksIn",
+      "projectAuthoredFragment"
+    ],
+    "packages/plitejs/src/core/anchor-shared.ts": [
+      "anchorOwnerOf",
+      "pointRoot"
+    ],
+    "packages/plitejs/src/core/anchor-state.ts": [
+      "discardAnchorTransaction",
+      "RECOVERY_ASSOCIATION_MASK",
+      "RECOVERY_KIND_MASK",
+      "RECOVERY_PATH_MODE_MASK",
+      "RECOVERY_RECORD_SIZE"
+    ],
+    "packages/plitejs/src/core/causal/step-closure.ts": ["cloneJson"],
+    "packages/plitejs/src/core/change-events.ts": [
+      "forEachEditorNodeChange",
+      "forEachEditorTextChange"
+    ],
+    "packages/plitejs/src/core/change/builder.ts": [
+      "PREPARED_DOCUMENT_CHANGES"
+    ],
+    "packages/plitejs/src/core/change/carried-projection.ts": [
+      "CarriedProjectionError"
+    ],
+    "packages/plitejs/src/core/change/document-change.ts": [
+      "assertNamedDocumentRootKey",
+      "callStructuralCollectionMethod",
+      "freezeReadonlySet",
+      "freezeRootClassification",
+      "hasFunctions",
+      "readStructuralCollection",
+      "readStructuralSet"
+    ],
+    "packages/plitejs/src/core/change/record.ts": ["FactsJsonError"],
+    "packages/plitejs/src/core/change/root-change.ts": [
+      "ancestorType",
+      "applyPropertyModificationsToSlice",
+      "CHANGE_SET_APPLY_STATS",
+      "changeText",
+      "commonTextPrefixLength",
+      "commonTextSuffixLength",
+      "composeSections",
+      "createStructurallyAlignedChanges",
+      "invertPropertyModifications",
+      "normalizePropertyDelta",
+      "propertyModificationFromJSON",
+      "propertyModificationsFromJSON",
+      "propertyModificationToJSON",
+      "TREE_DIFF_MATRIX_LIMIT",
+      "TREE_DIFF_TEXT_BOUNDARY"
+    ],
+    "packages/plitejs/src/core/change/schema-containment.ts": [
+      "checkRelocatedContainment"
+    ],
+    "packages/plitejs/src/core/change/text-leaf-boundary.ts": [
+      "shiftMergedEmptyTextDeletion"
+    ],
+    "packages/plitejs/src/core/change/tokens.ts": [
+      "DOCUMENT_SLICE_OFFSETS",
+      "DOCUMENT_SLICE_TOKENS",
+      "normalizeTokens"
+    ],
+    "packages/plitejs/src/core/change/v4/builder-recorder.ts": [
+      "elementStreamLength"
+    ],
+    "packages/plitejs/src/core/change/v4/ids.ts": ["remapV4StepIds"],
+    "packages/plitejs/src/core/change/v4/record-steps.ts": [
+      "composePropDeltas",
+      "invertPropDelta",
+      "readRecordSetMemberWriteId"
+    ],
+    "packages/plitejs/src/core/change/v4/text-ot.ts": ["getDefined"],
+    "packages/plitejs/src/core/change/v4/types.ts": [
+      "assertNonEmptyId",
+      "assertNonNegativeInt",
+      "assertSafePropKey",
+      "assertSafeV4Key",
+      "assertV4Place",
+      "readV4BuilderFallbackDiffs",
+      "resetV4BuilderFallbackDiffs"
+    ],
+    "packages/plitejs/src/core/document-fit.ts": ["compileDocumentFitter"],
+    "packages/plitejs/src/core/editor-view-lifetime.ts": [
+      "registerEditorViewLifetimeCleanup"
+    ],
+    "packages/plitejs/src/core/element-owned-root-index.ts": [
+      "getElementOwnedRootIndex"
+    ],
+    "packages/plitejs/src/core/height-map.ts": ["inspectHeightMapBalance"],
+    "packages/plitejs/src/core/insert-limit.ts": ["limitFragmentInsert"],
+    "packages/plitejs/src/core/lens-bootstrap.ts": ["ensureLensRuntimeHost"],
+    "packages/plitejs/src/core/lens-runtime.ts": [
+      "getActiveLensProjection",
+      "getEditorViewLens",
+      "getViewLensSession",
+      "isEditorLensView",
+      "registerViewLensSession"
+    ],
+    "packages/plitejs/src/core/lens-text-mask.ts": [
+      "cloneTextMaskStack",
+      "compileElementTextMask",
+      "mapCanonicalOffsetToViewSingle",
+      "mapViewOffsetToCanonicalSingle",
+      "mapViewRangeToCanonicalSingle",
+      "normalizeTextMasks"
+    ],
+    "packages/plitejs/src/core/missing-reference.ts": ["isMissingReference"],
+    "packages/plitejs/src/core/node-selection.ts": ["getGridStructure"],
+    "packages/plitejs/src/core/plugin-definition.ts": ["PLUGIN_STATE"],
+    "packages/plitejs/src/core/plugin-dispatch.ts": ["callPluginUpdateMethod"],
+    "packages/plitejs/src/core/plugin-lifecycle.ts": [
+      "releaseActivation",
+      "releasePluginRecords"
+    ],
+    "packages/plitejs/src/core/plugin-portals.ts": ["createPluginUpdatePortal"],
+    "packages/plitejs/src/core/plugin-publication.ts": [
+      "preparePluginPublication"
+    ],
+    "packages/plitejs/src/core/plugin.ts": [
+      "createPluginUpdatePortal",
+      "getCandidateEditorApiValue",
+      "getCandidatePluginApi",
+      "preparePluginPublication"
+    ],
+    "packages/plitejs/src/core/public-root.ts": ["getPublicExplicitRangeRoot"],
+    "packages/plitejs/src/core/public-state.ts": [
+      "assertCanStartEditorWrite",
+      "decrementEditorTransactionDepth",
+      "deleteEditorRoot",
+      "extendTransactionSpec",
+      "fitSliceChildren",
+      "getActiveImplicitTarget",
+      "getActiveUpdateView",
+      "getEditorNodeKeyForNode",
+      "getEditorTransactionDepth",
+      "getStateFieldEffectTypes",
+      "hasInternalEditorState",
+      "incrementEditorTransactionDepth",
+      "incrementVersion",
+      "isEditorCompositionPending",
+      "isModelEditorViewing",
+      "markTransactionChanged",
+      "notifyListeners",
+      "registerTransactionViewRuntimeHost",
+      "setActiveImplicitTarget",
+      "setEditorMaxLength",
+      "transformImplicitTarget"
+    ],
+    "packages/plitejs/src/core/record-schema.ts": [
+      "assertRecordFieldExists",
+      "getRecordSetFieldAcl"
+    ],
+    "packages/plitejs/src/core/record-store.ts": [
+      "EditorRecordConflictError",
+      "recordPutsOf",
+      "recordStoresEqual"
+    ],
+    "packages/plitejs/src/core/reserved-element-id.ts": [
+      "ELEMENT_ID_MINT_DRAWS",
+      "RESERVED_ELEMENT_ID_PROPERTY_ID"
+    ],
+    "packages/plitejs/src/core/schema-compiler/canonical.ts": [
+      "omitDefaultBehaviorFlags",
+      "refuseSchemaIdentity"
+    ],
+    "packages/plitejs/src/core/schema-compiler/content.ts": [
+      "compileContentRule"
+    ],
+    "packages/plitejs/src/core/schema-compiler/contract.ts": [
+      "contractContentProgram",
+      "contractContentRoot",
+      "contractElement",
+      "contractRoot",
+      "contractSlicePolicy",
+      "contractStringSets",
+      "editorSchemaContractFingerprint",
+      "isContractConstructionPlan",
+      "isContractContentProgram",
+      "isContractContentRoot",
+      "isContractDescriptor",
+      "isContractElement",
+      "isContractElementBehavior",
+      "isContractElementStructure",
+      "isContractEntryArray",
+      "isContractLanding",
+      "isContractProperty",
+      "isContractRoot",
+      "isContractStructureProperty",
+      "isContractTarget",
+      "isContractUnique",
+      "isEditorSchemaContractCoreShape",
+      "isRecord",
+      "isStringArray",
+      "mapEntries"
+    ],
+    "packages/plitejs/src/core/schema-compiler/derived-queries.ts": [
+      "contentPlaceOf",
+      "splitKeysOf"
+    ],
+    "packages/plitejs/src/core/schema-compiler/index.ts": [
+      "EditorSchemaCompileError",
+      "getRegisteredSetValuedResolver"
+    ],
+    "packages/plitejs/src/core/schema-compiler/overrides.ts": [
+      "canonicalDeclaration",
+      "getSchemaContributionDeclarationKey",
+      "remapSchemaContent",
+      "remapSchemaContentRootInput",
+      "remapSchemaContentRule",
+      "remapSchemaTarget",
+      "remapSchemaType",
+      "SCHEMA_CONTRIBUTION_DECLARATION_KEYS"
+    ],
+    "packages/plitejs/src/core/schema-compiler/properties.ts": [
+      "leftOutDefaultOf"
+    ],
+    "packages/plitejs/src/core/schema-compiler/runtime-bindings.ts": [
+      "collectRuntimePropertyDescriptors",
+      "getRuntimeGeneratorBinding",
+      "getRuntimeValidationBinding",
+      "haveEquivalentRecordSetBindings",
+      "haveEquivalentRuntimeValidationBindings",
+      "isBoundTo",
+      "replaceCompiledPropertyDescriptors",
+      "toStructuralPropertyDescriptor",
+      "toStructuralRecordSets"
+    ],
+    "packages/plitejs/src/core/schema-compiler/targets.ts": [
+      "collectTargetAtoms",
+      "getTargetDepth",
+      "representativeTypes"
+    ],
+    "packages/plitejs/src/core/schema-compiler/types.ts": [
+      "COMPLETE_SCHEMA_LINEAGE_FIELDS",
+      "schemaVoidKinds"
+    ],
+    "packages/plitejs/src/core/schema-compiler/validation.ts": [
+      "DEFAULT_DERIVED_EDITOR_SCHEMA",
+      "DEFAULT_DERIVED_EDITOR_SCHEMA_RECORD"
+    ],
+    "packages/plitejs/src/core/schema-lens.ts": [
+      "deriveSchemaLensWrapperId",
+      "getSchemaLensGraphEditorFactory",
+      "SCHEMA_LENS_WRAPPER_PREFIX"
+    ],
+    "packages/plitejs/src/core/screen-reader-announcement.ts": [
+      "SCREEN_READER_ANNOUNCEMENT_EFFECT_KEY"
+    ],
+    "packages/plitejs/src/core/selector-dependencies.ts": [
+      "commitMatchesSelectorDependencies"
+    ],
+    "packages/plitejs/src/core/set-root.ts": ["settleRange"],
+    "packages/plitejs/src/core/sha256.ts": ["sha256BitLengthWords"],
+    "packages/plitejs/src/core/slice-fit.ts": ["fitSliceChildren"],
+    "packages/plitejs/src/core/snapshot-index.ts": ["buildSnapshotIndex"],
+    "packages/plitejs/src/core/state-field-runtime.ts": [
+      "getStateFieldEffectTypes"
+    ],
+    "packages/plitejs/src/core/state-handles.ts": [
+      "peekUpdateAnnotationRuntime"
+    ],
+    "packages/plitejs/src/core/state-view.ts": ["hasInternalEditorState"],
+    "packages/plitejs/src/core/transaction-runner.ts": [
+      "assertCanStartEditorWrite",
+      "decrementEditorTransactionDepth",
+      "deleteEditorRoot",
+      "getActiveImplicitTarget",
+      "incrementEditorTransactionDepth",
+      "incrementVersion",
+      "notifyListeners",
+      "setActiveImplicitTarget",
+      "transformImplicitTarget"
+    ],
+    "packages/plitejs/src/core/transaction-view.ts": [
+      "registerTransactionViewRuntimeHost"
+    ],
+    "packages/plitejs/src/core/transfer-guard.ts": [
+      "ancestorsAt",
+      "landsMoved",
+      "nodeAt",
+      "noDroppedKeys",
+      "trackedPaths"
+    ],
+    "packages/plitejs/src/core/transfer.ts": ["expandSource"],
+    "packages/plitejs/src/core/trigger.ts": ["isValidTriggerId"],
+    "packages/plitejs/src/core/update-context.ts": ["normalizeUpdateTags"],
+    "packages/plitejs/src/core/update-policy.ts": ["normalizeUpdateTags"],
+    "packages/plitejs/src/core/view-carets.ts": [
+      "bookmarksOn",
+      "keyBookmark",
+      "nodeFallbackPoint",
+      "resolveBookmarkFallback",
+      "settlePlacement"
+    ],
+    "packages/plitejs/src/core/view-state.ts": [
+      "getEditorAdmissionRevision",
+      "isEditorCompositionPending"
+    ],
+    "packages/plitejs/src/core/whole-block-landing.ts": ["resolveLandingRange"],
+    "packages/plitejs/src/diff/lib/comparison-internal.ts": [
+      "createAbortError",
+      "hasComparisonElementIds"
+    ],
+    "packages/plitejs/src/diff/lib/merge-tree.ts": [
+      "renameCollidingBranchIds",
+      "scalarPropsOf"
+    ],
+    "packages/plitejs/src/dom/internal/index.ts": [
+      "auditDOMTextProofs",
+      "createCompiledHotkeyMatcher",
+      "createDOMPhaseScheduler",
+      "destroyEditorDOMPhaseSchedulerFallback",
+      "DOMCoverage",
+      "DOMIntegrityObserver",
+      "DOMSyncMutationOwnership",
+      "EDITOR_TO_DOM_SCROLL",
+      "getActiveElement",
+      "getDOMClipboardFormatKey",
+      "getElements",
+      "getEventTargetInRoot",
+      "getNodeDataAttributeKeys",
+      "installEditorDOMPhaseScheduler",
+      "isAfter",
+      "isBefore",
+      "isEditor",
+      "isElement",
+      "isLeaf",
+      "isNode",
+      "isString",
+      "isText",
+      "isUsableScrollRect",
+      "isVoid",
+      "keyToDataAttribute",
+      "normalizeDOMPoint",
+      "readDOMFragmentData",
+      "readDOMStringModelText",
+      "resolveDOMTextFlowPoint",
+      "resolveDOMTextFlowStringOffset",
+      "resolveLastEditorWindow",
+      "toScrollRect",
+      "writeDOMFragmentData",
+      "writeDOMRangeData"
+    ],
+    "packages/plitejs/src/dom/plugin/dom-clipboard-runtime.ts": [
+      "writeDOMFragmentData"
+    ],
+    "packages/plitejs/src/dom/plugin/dom-coverage.ts": [
+      "DOM_COVERAGE_BOUNDARY_ATTRIBUTE",
+      "DOM_COVERAGE_BOUNDARY_EDGE_ATTRIBUTE",
+      "DOMCoverage"
+    ],
+    "packages/plitejs/src/dom/plugin/dom-editor.ts": ["FOCUS_SETTLE_TIMEOUT"],
+    "packages/plitejs/src/dom/plugin/dom-geometry.ts": [
+      "getVerticalNavigationCaretX",
+      "PLITE_TEXT_SEGMENT_SELECTOR"
+    ],
+    "packages/plitejs/src/dom/plugin/dom-node-path.ts": [
+      "getPliteDOMRuntimePath",
+      "isSamePath"
+    ],
+    "packages/plitejs/src/dom/plugin/dom-root-runtime.ts": [
+      "findEditorDOMRootRuntimeOrLastActive",
+      "getEditorDOMRoot"
+    ],
+    "packages/plitejs/src/dom/plugin/dom-text-display.ts": [
+      "formatDisplayedDOMStringData",
+      "readDOMStringModelText"
+    ],
+    "packages/plitejs/src/dom/plugin/dom-text-freshness.ts": [
+      "drawsUnownedHostText"
+    ],
+    "packages/plitejs/src/dom/plugin/dom-text-proofs.ts": [
+      "auditDOMTextProofs"
+    ],
+    "packages/plitejs/src/dom/utils/container-frame.ts": [
+      "computeAxisAlignedScale"
+    ],
+    "packages/plitejs/src/dom/utils/dom.ts": [
+      "getEditableChild",
+      "getEditableChildAndIndex",
+      "getFragmentAttribute",
+      "isDOMComment"
+    ],
+    "packages/plitejs/src/dom/utils/plite-dom-markers.ts": [
+      "getElements",
+      "getNodeDataAttributeKeys",
+      "isEditor",
+      "isElement",
+      "isLeaf",
+      "isNode",
+      "isString",
+      "isText",
+      "isVoid",
+      "keyToDataAttribute"
+    ],
+    "packages/plitejs/src/editor-runtime-view.ts": [
+      "getProposeOnlyViewCapability",
+      "matchesPresentationOf"
+    ],
+    "packages/plitejs/src/editor/fragment.ts": ["fragment"],
+    "packages/plitejs/src/editor/reach.ts": ["skippedAbove"],
+    "packages/plitejs/src/history/history-merge-policy.ts": ["groupRoots"],
+    "packages/plitejs/src/history/history-origin.ts": [
+      "isTrackActive",
+      "stepWindowTrack"
+    ],
+    "packages/plitejs/src/history/history-selection.ts": [
+      "clonePoint",
+      "getHistoricSelectionRoot"
+    ],
+    "packages/plitejs/src/history/history-selective.ts": [
+      "advanceDeleteBoundaries",
+      "checkRestoredBlockDivergence",
+      "detectDeletedParentRefusal",
+      "tryDeduplicatePeerTextRestore"
+    ],
+    "packages/plitejs/src/history/history-state.ts": ["getWorkingHistory"],
+    "packages/plitejs/src/history/history-store.ts": ["NO_FORGOTTEN"],
+    "packages/plitejs/src/history/history-superseded-effects.ts": [
+      "buildDropMapping",
+      "collectSupersededEffectKeys"
+    ],
+    "packages/plitejs/src/history/history-v4-adapters.ts": [
+      "tryExternalCarriedFormat"
+    ],
+    "packages/plitejs/src/interfaces/editor.ts": [
+      "addMark",
+      "collapse",
+      "defineCommand",
+      "delete",
+      "deselect",
+      "edges",
+      "elementReadOnly",
+      "fragment",
+      "getFragment",
+      "hasBlocks",
+      "hasTexts",
+      "insertNode",
+      "insertNodes",
+      "insertSoftBreak",
+      "install",
+      "isSelectable",
+      "liftNodes",
+      "mergeNodes",
+      "moveNodes",
+      "previous",
+      "read",
+      "removeMark",
+      "removeNodes",
+      "replaceChildren",
+      "reset",
+      "select",
+      "setNodes",
+      "setPoint",
+      "setSelection",
+      "splitNodes",
+      "toggleBlock",
+      "toggleMark",
+      "unsetNodes",
+      "unwrapNodes",
+      "update",
+      "wrapNodes"
+    ],
+    "packages/plitejs/src/internal/root-location.ts": [
+      "getSelectionPatchInverseRoot",
+      "getSelectionPatchRoot",
+      "hasSelectionPatchExplicitRoot",
+      "stripImplicitPointRoot"
+    ],
+    "packages/plitejs/src/pagination/page-slicer.internal.ts": [
+      "pageContentEnd",
+      "resolvePageMetrics",
+      "totalPagedHeight"
+    ],
+    "packages/plitejs/src/react/anchor-geometry.ts": ["areAnchorTargetsEqual"],
+    "packages/plitejs/src/react/components/editable-rendered-element.tsx": [
+      "isPliteReactDevelopmentEnvironment"
+    ],
+    "packages/plitejs/src/react/components/editable-text-blocks.tsx": [
+      "EditableDescendantNode",
+      "isPliteReactDevelopmentEnvironment"
+    ],
+    "packages/plitejs/src/react/components/editable-text-flow.tsx": [
+      "shouldDeferTextFlowReconcileForNativeInput"
+    ],
+    "packages/plitejs/src/react/components/editable-text.tsx": ["EditableText"],
+    "packages/plitejs/src/react/components/editable.tsx": [
+      "defaultScrollSelectionIntoView"
+    ],
+    "packages/plitejs/src/react/components/plite.tsx": ["EditorRuntimeView"],
+    "packages/plitejs/src/react/context.tsx": [
+      "ComposingContext",
+      "FocusedContext",
+      "ReadOnlyContext"
+    ],
+    "packages/plitejs/src/react/decoration-context.tsx": [
+      "DecorationRegistrationContext"
+    ],
+    "packages/plitejs/src/react/decoration-source.ts": [
+      "DECORATION_REFRESH_DEADLINE_MS"
+    ],
+    "packages/plitejs/src/react/decoration-structural.ts": [
+      "areInlineReplaceSlicesEqual",
+      "areInlineWidgetsEqual",
+      "areOptionalDecorationAttributesEqual"
+    ],
+    "packages/plitejs/src/react/editable/atomic-range-navigation.ts": [
+      "findAtomicIntervalEndingAt",
+      "findAtomicIntervalStartingAt",
+      "snapPointOutOfAtomicRanges"
+    ],
+    "packages/plitejs/src/react/editable/composition-lease.ts": [
+      "judgeCompositionLease",
+      "snapshotCompositionHost"
+    ],
+    "packages/plitejs/src/react/editable/composition-state.ts": [
+      "commitChromeCompositionEndFallback"
+    ],
+    "packages/plitejs/src/react/editable/content-root-navigation.ts": [
+      "isSetRootOfOtherView"
+    ],
+    "packages/plitejs/src/react/editable/content-root-owners.ts": [
+      "readContentRootViewNode"
+    ],
+    "packages/plitejs/src/react/editable/dom-coverage-vertical-selection.ts": [
+      "getPlainVerticalPluginReverse"
+    ],
+    "packages/plitejs/src/react/editable/dom-input-event.ts": [
+      "getInputEventDataTransfer"
+    ],
+    "packages/plitejs/src/react/editable/dom-repair-queue.ts": [
+      "beginDOMRepairFrame",
+      "cancelDOMRepairBefore",
+      "createDOMRepairFrameState",
+      "getDOMRepairProfilerTime",
+      "isDOMRepairFrameCurrent",
+      "profileDOMRepairDuration"
+    ],
+    "packages/plitejs/src/react/editable/editing-kernel.ts": [
+      "createEditableKernelTraceEntry",
+      "EDITABLE_COMMAND_DEFINITIONS",
+      "getEditableCommandDefinition",
+      "getEditableCommandFromBeforeInput",
+      "getEditableKernelTransition",
+      "getEditableSelectionPolicy",
+      "resolveEditableKeyDownClassification"
+    ],
+    "packages/plitejs/src/react/editable/input-controller.ts": [
+      "applyEditableRepairRequest",
+      "applyModelOwnedDataTransferInput",
+      "applyModelOwnedDeleteIntent",
+      "applyModelOwnedHistoryIntent",
+      "applyModelOwnedLineBreak",
+      "applyModelOwnedNativeHistoryEvent",
+      "applyModelOwnedTextInput",
+      "completeEditableSelectionChangeImport",
+      "executeEditableSelectionImport",
+      "getModelOwnedTextInputGuard",
+      "getModelSelectionPreference",
+      "getSelectionChangeOrigin",
+      "getSelectionSource",
+      "isEditableSelectionExportActive",
+      "isModelSelectionPreferred",
+      "prepareEditableSelectionChangeImport"
+    ],
+    "packages/plitejs/src/react/editable/input-router.ts": [
+      "isEditableEventInCurrentTarget",
+      "repairPendingNativeTextInputModelSelection"
+    ],
+    "packages/plitejs/src/react/editable/input-state.ts": [
+      "isFreshEditableUserGesture"
+    ],
+    "packages/plitejs/src/react/editable/keyboard-input-strategy.ts": [
+      "shouldDeferBackspaceToNativeInput"
+    ],
+    "packages/plitejs/src/react/editable/model-input-strategy.ts": [
+      "applyModelOwnedHistoryIntent",
+      "shouldForceRenderAfterModelOwnedHistory"
+    ],
+    "packages/plitejs/src/react/editable/mutation-controller.ts": [
+      "applyModelOwnedDeleteIntent",
+      "applyModelOwnedHistoryIntent",
+      "applyModelOwnedLineBreak",
+      "executeEditableRepairPolicy"
+    ],
+    "packages/plitejs/src/react/editable/mutation-history.ts": [
+      "getHistoryRuntime"
+    ],
+    "packages/plitejs/src/react/editable/native-input-strategy.ts": [
+      "getNativeSingleCharacterInputDecision"
+    ],
+    "packages/plitejs/src/react/editable/plite-string-coordinate-placement.ts": [
+      "getPliteStringCoordinatePlacement",
+      "getPliteStringDocumentOffset",
+      "getPliteStringEdgeOffset"
+    ],
+    "packages/plitejs/src/react/editable/projected-clipboard.ts": [
+      "getProjectedViewSelectionSlice",
+      "remapProjectedSourceSlice"
+    ],
+    "packages/plitejs/src/react/editable/projected-native-affordance.ts": [
+      "PROJECTED_NATIVE_AFFORDANCE_MATRIX"
+    ],
+    "packages/plitejs/src/react/editable/root-interaction-controller.ts": [
+      "applyDragAutoScrollFrame",
+      "shouldReplayMouseUpDOMSelection",
+      "shouldRestoreMouseUpDOMSelection"
+    ],
+    "packages/plitejs/src/react/editable/runtime-before-input-events.ts": [
+      "captureCompositionModelInput",
+      "claimSettledCompositionInput",
+      "getDeferredNativeTextInputRepairPathKey",
+      "getPendingCompositionInputOwnership",
+      "probeBeforeInputInsertTextCommand",
+      "queuePendingCompositionModelInput",
+      "shouldAllowBeforeInputSelectionImport",
+      "shouldFlushPendingNativeTextInputBeforeDOMBeforeInput",
+      "shouldFlushSelectionChangeBeforeDOMBeforeInput",
+      "shouldIgnoreDOMBeforeInputWithoutSelection"
+    ],
+    "packages/plitejs/src/react/editable/runtime-editor-api.ts": [
+      "areEditorJsonValuesEqual",
+      "continueTransactionSpec",
+      "createTransactionSpec",
+      "definePlugin",
+      "evaluateCommand",
+      "getEditorMaxLength",
+      "getEditorStateView",
+      "getPluginContributions",
+      "getPluginRegistry",
+      "hasCommandHandler",
+      "hasEditorRuntimeRoot",
+      "hasEditorSurface",
+      "isElementReadOnly",
+      "isStart",
+      "readEditorViewStateFacts",
+      "runTrustedUpdate",
+      "viewStateFactsChanged"
+    ],
+    "packages/plitejs/src/react/editable/runtime-keyboard-events.ts": [
+      "isNativeVerticalKeyFastPathFullyMounted",
+      "shouldApplyKeyDownSelectionPolicy",
+      "shouldFlushPendingNativeTextInputBeforeKeyDown",
+      "shouldFlushPendingNativeTextInputForKeyDown"
+    ],
+    "packages/plitejs/src/react/editable/runtime-repair-engine.ts": [
+      "shouldExportPendingModelSelection"
+    ],
+    "packages/plitejs/src/react/editable/runtime-root-lifecycle.ts": [
+      "attachEditableOutsideFocusBoundaryListener",
+      "attachEditableVisualViewportResizeListener"
+    ],
+    "packages/plitejs/src/react/editable/runtime-selection-engine.ts": [
+      "cancelRuntimeSelectionChangeFlush",
+      "SELECTION_IMPORT_THROTTLE",
+      "shouldFlushSelectionChangeAfterKeyDownPolicy",
+      "shouldPreserveDOMRepairQueueDuringSelectionChange",
+      "shouldRepairPendingNativeTextInputDuringSelectionChange",
+      "shouldSkipModelOwnedRepairSelectionChange"
+    ],
+    "packages/plitejs/src/react/editable/selection-dom-range.ts": [
+      "resolvePliteCollapsedRangeFromDOMSelection"
+    ],
+    "packages/plitejs/src/react/editable/selection-export.ts": [
+      "exportDOMCoverageSelection"
+    ],
+    "packages/plitejs/src/react/editable/selection-projected-dom.ts": [
+      "resolveProjectedDOMSelectionEndpoint"
+    ],
+    "packages/plitejs/src/react/editable/selection-reconciler.ts": [
+      "selectEditableSelectableOwnerPath",
+      "selectEditableVoidPath"
+    ],
+    "packages/plitejs/src/react/editable/selection-runtime.ts": [
+      "isTextInputSelectionHandledByCaretRepair",
+      "shouldExportModelSelectionToDOM",
+      "shouldSyncModelSelectionAfterCommit"
+    ],
+    "packages/plitejs/src/react/editable/visual-viewport-scroll.ts": [
+      "getVisualViewportVisibleVerticalBounds"
+    ],
+    "packages/plitejs/src/react/geometry-frame.internal.ts": [
+      "flushGeometryBatch",
+      "readContainerFrame",
+      "readEditableClipResult"
+    ],
+    "packages/plitejs/src/react/hooks/android-input-manager/use-android-input-manager.ts": [
+      "useAndroidInputManagerForEditor"
+    ],
+    "packages/plitejs/src/react/hooks/use-editable-clip.tsx": [
+      "createEditableClip"
+    ],
+    "packages/plitejs/src/react/hooks/use-editor-selector.tsx": [
+      "callShouldUpdate"
+    ],
+    "packages/plitejs/src/react/hooks/use-node-selector.tsx": [
+      "useNodeSelector"
+    ],
+    "packages/plitejs/src/react/hooks/use-plite-node-ref.tsx": [
+      "bumpDOMTextRenderRevision"
+    ],
+    "packages/plitejs/src/react/hooks/use-plite-runtime.tsx": [
+      "EditingAreaRootEditors",
+      "EditorRuntimeProvider",
+      "SurfaceRuntimeScope",
+      "unregisterContentRootOwnerViewEditor"
+    ],
+    "packages/plitejs/src/react/hooks/use-selection-geometry.tsx": [
+      "createSelectionGeometryOwner"
+    ],
+    "packages/plitejs/src/react/inactive-selection.ts": [
+      "keepsPliteSelectionVisible",
+      "PLITE_KEEP_SELECTION_VISIBLE_ATTRIBUTE"
+    ],
+    "packages/plitejs/src/react/range-anchor-geometry.ts": [
+      "areRangeAnchorTargetsEqual"
+    ],
+    "packages/plitejs/src/react/render-profiler.ts": [
+      "createPliteReactRenderCounter"
+    ],
+    "packages/plitejs/src/react/scroll-root.ts": ["canUseElementAsScrollRoot"],
+    "packages/plitejs/src/react/shell-runtime.ts": ["getPliteSpacerShellStyle"],
+    "packages/plitejs/src/react/view-boundary-graph.ts": [
+      "clonePliteViewBoundaryOwner",
+      "clonePliteViewBoundaryPath",
+      "clonePliteViewBoundaryPoint",
+      "toPliteRootedViewBoundaryPoint"
+    ],
+    "packages/plitejs/src/react/view-selection-decoration.ts": [
+      "VIEW_SELECTION_DECORATION_SOURCE_ID"
+    ],
+    "packages/plitejs/src/react/virtualized/use-height-map-viewport.ts": [
+      "reconcileHeightMapKeys"
+    ],
+    "packages/plitejs/src/sync/client/browser.ts": [
+      "createMemoryLocks",
+      "createMemoryOutboxStore"
+    ],
+    "packages/plitejs/src/sync/client/presence.ts": [
+      "decodeWirePointToPoint",
+      "decodeWireSelectionToRange",
+      "encodePointToWire",
+      "mapWireSelectionThroughChange"
+    ],
+    "packages/plitejs/src/sync/cloudflare/connections.ts": [
+      "coreStateOf",
+      "deadlineOf",
+      "PENDING_HELLO_TIMEOUT_MS"
+    ],
+    "packages/plitejs/src/sync/cloudflare/room.ts": ["roomServer"],
+    "packages/plitejs/src/sync/local/crypto.ts": [
+      "formatOpId",
+      "fromBase64Url",
+      "sha256Hex",
+      "toBase64Url"
+    ],
+    "packages/plitejs/src/sync/local/oplog-format.ts": [
+      "LocalSyncError",
+      "sha256HexSync",
+      "sha256Sync"
+    ],
+    "packages/plitejs/src/sync/local/ratchet-tree.ts": [
+      "ancestorsUpTo",
+      "computeActiveRootIndex",
+      "computeMerkleTreeHash",
+      "computeNodeSecretCommit",
+      "deriveEpochHkdfKeyFromRootSecret",
+      "deriveParentNodeSecret",
+      "deriveX25519KeyPairFromSecret",
+      "isLeafNodeIndex",
+      "isPowerOfTwo",
+      "leafToNodeIndex",
+      "leftChild",
+      "nextPowerOfTwo",
+      "nodeLevel",
+      "nodeToLeafIndex",
+      "parentNode",
+      "rightChild",
+      "siblingNode",
+      "subtreeLeafBounds",
+      "unwrapTreeSecretForNode",
+      "wrapTreeSecretForNode"
+    ],
+    "packages/plitejs/src/sync/plugin.ts": ["registerSyncTestDrivers"],
+    "packages/plitejs/src/sync/server/grant.ts": ["readJsonMeta"],
+    "packages/plitejs/src/sync/server/storage-helpers.ts": [
+      "normalizeTopicsFilter"
+    ],
+    "packages/plitejs/src/sync/server/v4-admission.ts": ["REPAIR_SCOPE"],
+    "packages/plitejs/src/sync/wire/delegated.ts": [
+      "isDelegatedActorWireEntry",
+      "SYNC_MAX_ACTOR_LENGTH",
+      "SYNC_MAX_DELEGATED_PREFIX_LENGTH"
+    ],
+    "packages/plitejs/src/sync/wire/json.ts": ["cloneJsonValue"],
+    "packages/plitejs/src/sync/wire/multi-tab-mux.ts": [
+      "encodeMuxOpen",
+      "isValidMuxChannelId"
+    ],
+    "packages/plitejs/src/sync/wire/presence.ts": ["SYNC_MAX_PRESENCE_BYTES"],
+    "packages/plitejs/src/sync/wire/sha256.ts": ["sha256BitLengthWords"],
+    "packages/plitejs/src/sync/wire/storage-adapter.ts": [
+      "storageKeyStartsWith"
+    ],
+    "packages/plitejs/src/sync/wire/transport.ts": ["readServerMessage"],
+    "packages/plitejs/src/transforms-text/insert-text.ts": ["createTypedText"],
+    "packages/plitejs/src/utils/node-keys.ts": ["MAX_DEFERRED_NODE_KEY_STEPS"],
+    "packages/plitejs/src/utils/string.ts": [
+      "codepointsIteratorRTL",
+      "getWordDistance",
+      "getWordSegments",
+      "splitByCharacterDistance"
+    ],
+    "packages/plitejs/src/workspace/blobs/crypto.ts": [
+      "fromBase64Url",
+      "importContentKey",
+      "sha256HexFast"
+    ],
+    "packages/plitejs/src/workspace/query/ivm/operators.ts": [
+      "createIvmProject"
+    ],
+    "packages/plitejs/src/workspace/query/schema.ts": [
+      "DEFAULT_TABLE_PREFIX",
+      "ftsTokenizerSqlClause",
+      "MIN_SQLITE_VERSION",
+      "validateTokenizer"
+    ],
+    "packages/plitejs/src/workspace/query/sql-compiler.ts": [
+      "assertValidRecordFilter",
+      "reconstructJsonValueFromSqlite"
+    ],
+    "packages/plitejs/src/workspace/server/multiplex.ts": [
+      "SYNC_MAX_MUX_CHANNELS",
+      "SYNC_MUX_PREFIX"
+    ],
+    "packages/plitejs/src/workspace/workspace.ts": ["isStagedBranchEditor"]
+  },
+  "knip/unused-file": {
+    "packages/platejs/src/docx/docx-zip-test-support.ts": [
+      "packages/platejs/src/docx/docx-zip-test-support.ts"
+    ],
+    "packages/platejs/src/internal/index.ts": [
+      "packages/platejs/src/internal/index.ts"
+    ],
+    "packages/platejs/src/internal/testing/parseHtmlSliceContent.ts": [
+      "packages/platejs/src/internal/testing/parseHtmlSliceContent.ts"
+    ],
+    "packages/platejs/src/markdown/lib/deserializer/index.ts": [
+      "packages/platejs/src/markdown/lib/deserializer/index.ts"
+    ],
+    "packages/platejs/src/markdown/lib/serializer/index.ts": [
+      "packages/platejs/src/markdown/lib/serializer/index.ts"
+    ],
+    "packages/platejs/src/markdown/lib/utils/index.ts": [
+      "packages/platejs/src/markdown/lib/utils/index.ts"
+    ],
+    "packages/platejs/src/react/internal/index.ts": [
+      "packages/platejs/src/react/internal/index.ts"
+    ],
+    "packages/plitejs/src/react/components/text-string.tsx": [
+      "packages/plitejs/src/react/components/text-string.tsx"
+    ],
+    "packages/plitejs/src/sync/wire/index.ts": [
+      "packages/plitejs/src/sync/wire/index.ts"
+    ],
+    "packages/plitejs/src/text-units.ts": ["packages/plitejs/src/text-units.ts"]
+  },
+  "knip/unused-type": {
+    "packages/platejs/src/ai/lib/editorAgentDispatcher.internal.ts": [
+      "AgentDispatchContext",
+      "AgentDispatchOutcome"
+    ],
+    "packages/platejs/src/ai/lib/editorAgentSync.internal.ts": [
+      "EphemeralSyncRuntime"
+    ],
+    "packages/platejs/src/docx/export/lib/compileAst.ts": [
+      "CompiledBlockCommon",
+      "CompiledBlockEquation",
+      "CompiledBlockImage",
+      "CompiledBlockquote",
+      "CompiledCommentMarker",
+      "CompiledHorizontalRule",
+      "CompiledLinkRevision",
+      "CompiledPageBreak",
+      "CompiledTableCell",
+      "CompiledToc"
+    ],
+    "packages/platejs/src/docx/export/lib/reviewProjection.ts": [
+      "PreparedDocxReviewPart",
+      "ReviewHostTarget",
+      "ReviewRunEntry",
+      "ReviewStructureEntry"
+    ],
+    "packages/platejs/src/docx/export/lib/wordStyles.ts": ["StyleRunKey"],
+    "packages/platejs/src/docx/import/lib/readWordDocument.ts": [
+      "DocxRevisionMode",
+      "WordBlockFormatRevision",
+      "WordCellPropertyRevision",
+      "WordRowPropertyRevision",
+      "WordTableCell",
+      "WordTablePropertyRevision",
+      "WordTableRow"
+    ],
+    "packages/platejs/src/docx/import/lib/wordStyles.ts": [
+      "ResolvedRunStyle",
+      "WordStyleSemantic"
+    ],
+    "packages/platejs/src/docx/internal/docxPackage.ts": [
+      "DocxXmlInventoryEntry"
+    ],
+    "packages/platejs/src/docx/internal/readDocxNumbering.ts": [
+      "DocxListLevel"
+    ],
+    "packages/platejs/src/docx/internal/source.ts": [
+      "DocxSourceBodyUnit",
+      "DocxSourceEnvelope",
+      "DocxSourceMaxIds"
+    ],
+    "packages/platejs/src/docx/internal/types.ts": ["DocxModelLocation"],
+    "packages/platejs/src/docx/internal/xmlTree.ts": ["XmlTextNode"],
+    "packages/platejs/src/dom/plite-dom.internal.ts": [
+      "ContainerFrame",
+      "DataTransferDiagnostic",
+      "DataTransferSnapshot",
+      "DOMRange",
+      "KeyboardEventLike",
+      "ScrollMargin"
+    ],
+    "packages/platejs/src/facade.ts": [
+      "AtomicDecoration",
+      "BlockReplaceDecoration",
+      "BlockWidgetDecoration",
+      "CaptureTextQuoteOptions",
+      "ConvertValueSpec",
+      "CoreWork",
+      "DecorationBlockTag",
+      "DefaultFieldBackwardMode",
+      "DefaultFieldSpec",
+      "EditorLensBlocksSpec",
+      "EditorLensErrorCode",
+      "EditorLensRecordsSpec",
+      "EditorLensRootsSpec",
+      "EditorLensSpec",
+      "EditorLensTextMask",
+      "EditorLensTextSpec",
+      "EditorRecordSetLens",
+      "EditorRecordSetLensSpec",
+      "HistoryEntrySummary",
+      "HistoryMissingParentPolicy",
+      "HistoryReplayOptions",
+      "HistoryRevertOptions",
+      "HistoryRevertTarget",
+      "HistoryScopeFilter",
+      "InlineReplaceDecoration",
+      "InlineWidgetDecoration",
+      "JsonEditorValue",
+      "LensBlockContext",
+      "LensReadContext",
+      "LensRecordFieldAccess",
+      "LensRecordFieldKey",
+      "LensRecordPutInput",
+      "LensRecordValue",
+      "LensRecordWriteContext",
+      "LiftLensChangeOptions",
+      "NodeOf",
+      "OpenSpeculativeLaneOptions",
+      "ProjectDocumentChangeOptions",
+      "RelocateTextQuoteOptions",
+      "RenameElementSpec",
+      "RenameFieldSpec",
+      "RenameRecordSetSpec",
+      "ReplaceDecoration",
+      "ResolvedSchemaVersion",
+      "ResolvedSpeculativeAnchor",
+      "SchemaDefaultFieldTarget",
+      "SchemaFieldTarget",
+      "SchemaLensEdge",
+      "SchemaLensErrorCode",
+      "SchemaLensGraph",
+      "SchemaVersionInput",
+      "SpeculativeConflictPolicy",
+      "SpeculativeDecorationPresentation",
+      "SpeculativeDecorationSource",
+      "SpeculativeDecorationSourceOptions",
+      "SpeculativeLaneStatus",
+      "SpeculativePromoteApplyOptions",
+      "SpeculativePromoteBaseOptions",
+      "SpeculativePromoteBlockedReason",
+      "SpeculativePromoteContext",
+      "SpeculativePromoteResult",
+      "SpeculativePromoteScope",
+      "SpeculativePromotionAnnotation",
+      "SpeculativePromotionRecord",
+      "SpeculativeReviseInput",
+      "SpeculativeScheduler",
+      "SpeculativeStaleReason",
+      "SpeculativeTransactionOption",
+      "SpeculativeValue",
+      "TextQuoteEndpointHint",
+      "TextQuoteHint",
+      "TextQuoteRelocation",
+      "TranslateDocumentChangeWithSchemaLensOptions",
+      "ValueReplaceOptions",
+      "WidenSpeculativeValue",
+      "WidgetDecoration",
+      "WrapNodeSpec"
+    ],
+    "packages/platejs/src/features/board/lib/boardShape.internal.ts": [
+      "BoardShapeInsertProps"
+    ],
+    "packages/platejs/src/features/comments/comment-thread-index.internal.ts": [
+      "CommentThreadEntry"
+    ],
+    "packages/platejs/src/features/ink/lib/inkAnchor.internal.ts": [
+      "InkTextAlignment"
+    ],
+    "packages/platejs/src/features/ink/lib/inkReflow.internal.ts": [
+      "InkLiveSegment"
+    ],
+    "packages/platejs/src/features/table/lib/internal/grid.ts": [
+      "TableGridCompilerMetrics",
+      "TableSpanIndexMetrics"
+    ],
+    "packages/platejs/src/features/table/lib/internal/paste.ts": [
+      "TablePastePlacementGroup"
+    ],
+    "packages/platejs/src/features/table/lib/internal/selection.ts": [
+      "TableSelectionExpansion",
+      "TableSelectionViewMetrics"
+    ],
+    "packages/platejs/src/internal/comments/comment-anchor.internal.ts": [
+      "CommentRootStreamBlock",
+      "ElementTargetRangeFailureReason"
+    ],
+    "packages/platejs/src/internal/plugin/resolvePlugins.ts": [
+      "PlatePluginSourceGroups"
+    ],
+    "packages/platejs/src/internal/types.ts": ["NoInfer"],
+    "packages/platejs/src/lib/editor/Editor.ts": [
+      "InferBaseEditorPlugins",
+      "InternalBaseEditorMutationProvider"
+    ],
+    "packages/platejs/src/lib/editor/pluginRuntimeTypes.ts": [
+      "InternalEditorDefinitionOwnedElementProperties",
+      "IsBroadPluginDefinition",
+      "OptionalCorePluginName",
+      "PlateSchemaSource"
+    ],
+    "packages/platejs/src/lib/plugin/BasePlugin.ts": [
+      "AnyInjectNodeProps",
+      "BasePluginContextEditor",
+      "MarkdownMappingDiagnosticInput",
+      "MarkdownOmittedPropertyInput",
+      "ResolvedPlugin"
+    ],
+    "packages/platejs/src/lib/plugin/basePluginCompiler.internal.ts": [
+      "BasePluginDependencyReferenceFor"
+    ],
+    "packages/platejs/src/lib/plugin/htmlNodeMapping.internal.ts": [
+      "HtmlPrepareDocument"
+    ],
+    "packages/platejs/src/lib/plugin/PluginDefinition.ts": [
+      "PluginConsumerSchemaView",
+      "PluginSchemaPropertyMap",
+      "PluginSchemaRecordMap",
+      "PluginSchemaRootMap",
+      "PluginViewStoreOf",
+      "PluginViewStoreReader",
+      "PluginViewStoreWriter"
+    ],
+    "packages/platejs/src/lib/plugin/pluginDefinitionMerge.internal.ts": [
+      "CompatiblePluginContribution"
+    ],
+    "packages/platejs/src/lib/plugins/html/HtmlPlugin.ts": ["HtmlDefinition"],
+    "packages/platejs/src/markdown/lib/internal/markdownMappings.ts": [
+      "MarkdownMarkWrapResult",
+      "MarkdownMarkWriter"
+    ],
+    "packages/platejs/src/markdown/lib/internal/markdownStream.ts": [
+      "MarkdownStreamMetrics"
+    ],
+    "packages/platejs/src/math/lib/mathmlTex.internal.ts": [
+      "MathmlTexChoice",
+      "MathmlTexLoss"
+    ],
+    "packages/platejs/src/react/editor/Editor.ts": [
+      "InternalReactEditorMutationProvider"
+    ],
+    "packages/platejs/src/react/features/board/boardView.internal.ts": [
+      "BoardInteraction"
+    ],
+    "packages/platejs/src/react/internal/rendered-attributes.tsx": [
+      "PlateRenderedAttributeStoreMetrics"
+    ],
+    "packages/platejs/src/react/plite-react.ts": [
+      "EditorReadOnlyProviderProps"
+    ],
+    "packages/platejs/src/react/plugin/PlatePlugin.ts": [
+      "ContainerSiblingComponent",
+      "PlatePlugins",
+      "ResolvedPlugin"
+    ],
+    "packages/platejs/src/react/plugin/platePluginCompiler.internal.ts": [
+      "NormalizePluginAuthorInput"
+    ],
+    "packages/platejs/src/react/utils/pluginRenderElement.internal.tsx": [
+      "RenderElement"
+    ],
+    "packages/platejs/src/static/internal/plite-react.ts": [
+      "Decoration",
+      "DecorationSource",
+      "InlineReplaceDecoration"
+    ],
+    "packages/platejs/src/static/internal/staticViewState.internal.ts": [
+      "StaticPendingMediaMap",
+      "StaticPresentation"
+    ],
+    "packages/plitejs/src/authored/comparison.ts": [
+      "AuthoredComparisonBatchUnit"
+    ],
+    "packages/plitejs/src/authored/decision.ts": ["WindowedDecision"],
+    "packages/plitejs/src/authored/facts/facts.ts": [
+      "EventFrontier",
+      "NodesPerIncarnation"
+    ],
+    "packages/plitejs/src/authored/facts/grant.ts": ["Refusal"],
+    "packages/plitejs/src/authored/facts/writes.ts": ["ReserveSite"],
+    "packages/plitejs/src/authored/ledger/preview-lens.ts": ["Lifted"],
+    "packages/plitejs/src/authored/ledger/slots.ts": ["SlotLeaf"],
+    "packages/plitejs/src/authored/ledger/work.ts": [
+      "GateWindow",
+      "LevelFacts"
+    ],
+    "packages/plitejs/src/authored/tree/layers.ts": [
+      "FormatLink",
+      "IsAccepted",
+      "IsSplitOutput",
+      "LayerOutcome"
+    ],
+    "packages/plitejs/src/authored/tree/marks.ts": ["AuthoredMarkKind"],
+    "packages/plitejs/src/authored/tree/record-completion.ts": [
+      "DeferredBuild"
+    ],
+    "packages/plitejs/src/authored/tree/record.ts": [
+      "AuthoredRecordResult",
+      "RecordedTextStrike"
+    ],
+    "packages/plitejs/src/authored/tree/resolve.ts": ["DecidingCards"],
+    "packages/plitejs/src/core/active-scope.ts": [
+      "ActiveReadProjection",
+      "ActiveReadSelection",
+      "ActiveRootScope"
+    ],
+    "packages/plitejs/src/core/anchor-state.ts": ["AnchorHistoryCapture"],
+    "packages/plitejs/src/core/authored-runtime.ts": [
+      "AuthoredChangeBridge",
+      "SyncClaimsReader"
+    ],
+    "packages/plitejs/src/core/causal/step-closure.ts": ["BlameAttribution"],
+    "packages/plitejs/src/core/change-sections.ts": ["DocumentChangeSection"],
+    "packages/plitejs/src/core/change/builder.ts": ["PreparedDocumentChange"],
+    "packages/plitejs/src/core/change/document-change.ts": [
+      "V4Place",
+      "V4PropDelta"
+    ],
+    "packages/plitejs/src/core/change/document-index.ts": [
+      "DecodeFrame",
+      "IndexEntry"
+    ],
+    "packages/plitejs/src/core/change/record.ts": [
+      "FactFault",
+      "FactFaultReason",
+      "FactTable"
+    ],
+    "packages/plitejs/src/core/change/root-change.ts": [
+      "ChangeSetApplyFallbackReason",
+      "NodeTextBoundary"
+    ],
+    "packages/plitejs/src/core/change/v4/rebase.ts": [
+      "ReplayPieceProps",
+      "V4HistoryStepResolveInput",
+      "V4HistoryStepResolveResult",
+      "V4RebasePolicy",
+      "V4ReplayRebaseResult",
+      "V4ReplaySchema"
+    ],
+    "packages/plitejs/src/core/change/v4/resolve-batch.ts": [
+      "ReplayPieceProps"
+    ],
+    "packages/plitejs/src/core/commit.ts": ["EditorCommitSplit"],
+    "packages/plitejs/src/core/document-admission.ts": [
+      "DocumentAdmissionPart"
+    ],
+    "packages/plitejs/src/core/document-fit.ts": [
+      "CompiledDocumentFitter",
+      "FitElementIdMode"
+    ],
+    "packages/plitejs/src/core/editor-commands.ts": [
+      "AddMarkCommand",
+      "CollapseSelectionCommand",
+      "DeleteSliceCommand",
+      "InsertBreakCommand",
+      "InsertNodesCommand",
+      "InsertSoftBreakCommand",
+      "InsertTextCommand",
+      "MoveSelectionCommand",
+      "RemoveMarkCommand",
+      "SelectCommand",
+      "SetSelectionCommand",
+      "ToggleBlockCommand",
+      "ToggleMarkCommand"
+    ],
+    "packages/plitejs/src/core/height-map.ts": [
+      "HeightMapBlock",
+      "HeightMapEntry",
+      "HeightMapMeasurementUpdate",
+      "HeightMapMetaPatch",
+      "HeightMapPageBreakPushUpdate",
+      "HeightMapViewportRange"
+    ],
+    "packages/plitejs/src/core/lens-change-project.ts": ["LensPresencePoint"],
+    "packages/plitejs/src/core/lens-text-mask.ts": ["CompiledTextMaskSpan"],
+    "packages/plitejs/src/core/owner-store.ts": [
+      "ActiveCaretRootWatch",
+      "ActiveTransactionDraft",
+      "CaretTargetWatch",
+      "CommitCoordinator",
+      "EditorSpeculativeRuntimeHooks",
+      "FrameIndexEntry",
+      "PendingCommitObserver"
+    ],
+    "packages/plitejs/src/core/plain-text.ts": [
+      "StructuralPlainTextEncodeContext",
+      "StructuralPlainTextEncoder"
+    ],
+    "packages/plitejs/src/core/plugin-definition.ts": ["PluginCleanup"],
+    "packages/plitejs/src/core/plugin-registry.ts": [
+      "EditorEffectTypeRegistration",
+      "EditorStateFieldRegistration",
+      "EditorStateGroupRegistration",
+      "EditorTxGroupRegistration"
+    ],
+    "packages/plitejs/src/core/plugin.ts": ["PreparedPluginPublication"],
+    "packages/plitejs/src/core/public-state.ts": [
+      "AdmittedRepair",
+      "EditorAdmissionCheck",
+      "InternalSliceChildrenTarget",
+      "InternalSlicePlacement",
+      "TransactionAuthority"
+    ],
+    "packages/plitejs/src/core/schema-compiler/fingerprint.ts": [
+      "SchemaFingerprintElementInput",
+      "SchemaFingerprintPropertyInput"
+    ],
+    "packages/plitejs/src/core/schema-compiler/index.ts": [
+      "EditorSchemaContractElementBehavior",
+      "StructuralCompiledSchemaProperty"
+    ],
+    "packages/plitejs/src/core/schema-compiler/overrides.ts": [
+      "ElementOverridePatch",
+      "PropertyOverridePatch"
+    ],
+    "packages/plitejs/src/core/schema-compiler/runtime-bindings.ts": [
+      "RuntimeComparablePropertyDescriptor",
+      "RuntimePropertyDescriptor"
+    ],
+    "packages/plitejs/src/core/schema-compiler/types.ts": [
+      "CompiledSchemaPropertyKeyPrefix",
+      "CompiledSchemaVocabulary",
+      "EditorSchemaContractEntry"
+    ],
+    "packages/plitejs/src/core/selector-dependencies.ts": [
+      "NormalizedIndexDependency",
+      "NormalizedRecordDependency"
+    ],
+    "packages/plitejs/src/core/selector-store.ts": [
+      "EditorSelectorSubscribeOptions"
+    ],
+    "packages/plitejs/src/core/set-root.ts": ["SettledRange"],
+    "packages/plitejs/src/core/slice-fit.ts": [
+      "InternalSliceChildrenTarget",
+      "InternalSlicePlacement"
+    ],
+    "packages/plitejs/src/core/slice-fit/compiled-slice-fitter.ts": [
+      "CompiledSliceFitter",
+      "InternalSliceFitTarget"
+    ],
+    "packages/plitejs/src/core/slice-fit/edge-plan.ts": [
+      "HeadEdgePlan",
+      "TailEdgePlan",
+      "TailLevelPlan"
+    ],
+    "packages/plitejs/src/core/slice-fit/frontier.ts": ["SliceFitContent"],
+    "packages/plitejs/src/core/slice-fit/origin.ts": ["FitRun"],
+    "packages/plitejs/src/core/state-handles.ts": [
+      "EffectSessionHistoryRuntime"
+    ],
+    "packages/plitejs/src/core/transaction-view.ts": [
+      "TransactionViewRuntimeHost"
+    ],
+    "packages/plitejs/src/core/view-carets.ts": ["MovedBookmark"],
+    "packages/plitejs/src/diff/lib/comparison-align.ts": [
+      "Anchor",
+      "WholeRange"
+    ],
+    "packages/plitejs/src/diff/lib/comparison-index.ts": [
+      "ComparisonRootIndex",
+      "ComparisonTextSegment"
+    ],
+    "packages/plitejs/src/dom/internal/index.ts": [
+      "DOMCoverageBoundaryAnchor",
+      "DOMCoverageBoundaryState",
+      "DOMCoveragePathRange",
+      "DOMCoverageRuntimeRange",
+      "DOMFragmentDataPayload",
+      "DOMIntegrityDiagnostics",
+      "DOMIntegrityObserverOptions",
+      "DOMPhaseSchedulerDiagnostics"
+    ],
+    "packages/plitejs/src/dom/plugin/dom-editor.ts": [
+      "DOMEditorClipboardInterface"
+    ],
+    "packages/plitejs/src/dom/plugin/dom-integrity-observer.ts": [
+      "DOMIntegrityCompositionLine"
+    ],
+    "packages/plitejs/src/dom/utils/dom.ts": ["DOMComment"],
+    "packages/plitejs/src/editor-runtime-view.ts": [
+      "ProjectedEditorViewCommit"
+    ],
+    "packages/plitejs/src/history/history-codec.ts": ["HistoryBatchJSON"],
+    "packages/plitejs/src/history/history-selective.ts": [
+      "PeerTextRestoreDedupResult"
+    ],
+    "packages/plitejs/src/interfaces/editor.ts": [
+      "CompatibleEditorRead",
+      "EditorAfterOptions",
+      "EditorApiValueFromPlugin",
+      "EditorBeforeOptions",
+      "EditorCoreApiGroups",
+      "EditorCorrectionQuery",
+      "EditorDirectedDeletionOptions",
+      "EditorDocumentRoots",
+      "EditorElementReadOnlyOptions",
+      "EditorElementSlicePolicy",
+      "EditorLastOptions",
+      "EditorReadCapabilities",
+      "EditorReadContinuation",
+      "EditorReadRequiredEditor",
+      "EditorReadValueFromPlugin",
+      "EditorResolvedInstalledPlugins",
+      "EditorSchemaCreate",
+      "EditorSelectionSetNodesOptions",
+      "EditorStringOptions",
+      "EditorUnhangRangeOptions",
+      "EditorUpdateValueApi",
+      "EditorVoidOptions",
+      "PluginChangeHandlers",
+      "PluginRegistry",
+      "PluginSchemaFactory",
+      "PluginSchemaFactoryContext"
+    ],
+    "packages/plitejs/src/internal/document-range.ts": ["DocumentRangeSource"],
+    "packages/plitejs/src/internal/root-location.ts": ["RootVisibility"],
+    "packages/plitejs/src/pagination/frame-cache.internal.ts": [
+      "CachedTableRowMetrics",
+      "PaginationFrameCacheEntry",
+      "PaginationFrameCacheKey"
+    ],
+    "packages/plitejs/src/pagination/page-slicer.internal.ts": [
+      "PageBreakEntry",
+      "PageSliceWork"
+    ],
+    "packages/plitejs/src/react/components/editable-text-blocks.tsx": [
+      "EditableContentRootSlotOptions",
+      "RenderVoidRenderer"
+    ],
+    "packages/plitejs/src/react/decoration-context.tsx": [
+      "PliteDecorationRegistrar"
+    ],
+    "packages/plitejs/src/react/decoration-source.ts": [
+      "BlockWidgetPair",
+      "Decoration",
+      "DecorationRefresh",
+      "PliteDecorationManagerMetrics"
+    ],
+    "packages/plitejs/src/react/decoration-structural.ts": ["BlockWidgetPair"],
+    "packages/plitejs/src/react/editable/browser-handle.ts": [
+      "PliteBrowserHandle"
+    ],
+    "packages/plitejs/src/react/editable/composition-lease.ts": [
+      "CompositionLeaseSnapshot"
+    ],
+    "packages/plitejs/src/react/editable/dom-repair-queue.ts": [
+      "DOMCaretRepairOptions",
+      "DOMRepairFrameState"
+    ],
+    "packages/plitejs/src/react/editable/editing-kernel.ts": [
+      "EditableBrowserEvent",
+      "EditableCommandDefinition",
+      "EditableCommandKind",
+      "EditableEditingKernel",
+      "EditableKernelContext",
+      "EditableKernelTransition",
+      "EditableKeyDownClassification",
+      "EditableMovementAxis",
+      "EditableMovementOwnershipReason",
+      "EditableReactLifecyclePhase"
+    ],
+    "packages/plitejs/src/react/editable/input-controller.ts": [
+      "ActiveSelectionExport",
+      "EditableSelectionController",
+      "SelectionAuthority",
+      "SelectionSource"
+    ],
+    "packages/plitejs/src/react/editable/input-state.ts": [
+      "ClearedNodeSelectionState",
+      "CompositionReceipt",
+      "DOMSelectionCompositionGuardMode",
+      "HiddenAnchorPress",
+      "NativeMoveHold",
+      "PendingDOMSelectionImport",
+      "SelectionAuthority",
+      "UserGestureStamp"
+    ],
+    "packages/plitejs/src/react/editable/projected-native-affordance.ts": [
+      "ProjectedNativeAffordanceEntry",
+      "ProjectedNativeAffordanceStatus"
+    ],
+    "packages/plitejs/src/react/editable/root-interaction-controller.ts": [
+      "RootInteractionEditor"
+    ],
+    "packages/plitejs/src/react/editable/runtime-before-input-events.ts": [
+      "CapturedCompositionModelInput"
+    ],
+    "packages/plitejs/src/react/editable/runtime-editor-api.ts": [
+      "EditorViewStateFacts",
+      "SharedViewStateSubscription"
+    ],
+    "packages/plitejs/src/react/editable/selection-controller.ts": [
+      "EditableSelectionController"
+    ],
+    "packages/plitejs/src/react/geometry-frame.internal.ts": [
+      "ContainerFrame",
+      "EditableClipResult"
+    ],
+    "packages/plitejs/src/react/history-step-views.ts": [
+      "HistoryStepHop",
+      "HistoryStepSites"
+    ],
+    "packages/plitejs/src/react/render-profiler.ts": [
+      "PliteReactRenderProfiler",
+      "ReactRenderKind",
+      "ReactRenderProfilerSnapshot"
+    ],
+    "packages/plitejs/src/react/view-selection.ts": [
+      "PliteViewSelectionShow",
+      "PliteViewSelectionWrite"
+    ],
+    "packages/plitejs/src/react/viewport-bridge.ts": [
+      "HeightMapAnchorBlockRect"
+    ],
+    "packages/plitejs/src/react/viewport-plan.ts": [
+      "EditableViewportItem",
+      "EditableViewportMissingRange"
+    ],
+    "packages/plitejs/src/sync/client/client.ts": ["SyncClientDecisions"],
+    "packages/plitejs/src/sync/client/landing.ts": ["LandingVerdict"],
+    "packages/plitejs/src/sync/client/outbox.ts": [
+      "Confirmed",
+      "Decision",
+      "DelegatedWriterHead"
+    ],
+    "packages/plitejs/src/sync/cloudflare/connections.ts": ["DueConnection"],
+    "packages/plitejs/src/sync/local/oplog-format.ts": ["OplogWireKind"],
+    "packages/plitejs/src/sync/local/ratchet-tree.ts": [
+      "RatchetInternalNode",
+      "RatchetPathCiphertext",
+      "RatchetPathEntry"
+    ],
+    "packages/plitejs/src/sync/plugin.ts": ["SyncTestDrivers"],
+    "packages/plitejs/src/sync/server/grant.ts": ["SyncClaimsReader"],
+    "packages/plitejs/src/sync/wire/protocol.ts": [
+      "SyncGrantMessage",
+      "SyncSettled"
+    ],
+    "packages/plitejs/src/sync/wire/transport.ts": ["SyncPeer"],
+    "packages/plitejs/src/transforms-text/delete-text-grid.ts": [
+      "GridSafeStep"
+    ],
+    "packages/plitejs/src/utils/string.ts": ["WordSegment"],
+    "packages/plitejs/src/workspace/coordinated-cohort.ts": [
+      "CrossTabCohortCommitPayload",
+      "CrossTabCohortDeltaMessage",
+      "CrossTabCohortWireCommitDoc",
+      "MutablePendingCohortDoc"
+    ],
+    "packages/plitejs/src/workspace/query/ivm/host.ts": ["LiveCommitPlan"],
+    "packages/plitejs/src/workspace/query/ivm/operators.ts": [
+      "IvmAggregateMetricSpec",
+      "IvmSortTopKSnapshot"
+    ],
+    "packages/plitejs/src/workspace/query/ivm/plan.ts": [
+      "LiveQueryPipelineStepResult"
+    ],
+    "packages/plitejs/src/workspace/query/store-hierarchy.ts": [
+      "CompiledHierarchyChunk"
+    ],
+    "packages/plitejs/src/workspace/storage-cohort.ts": [
+      "PersistedCohortDocRef"
+    ]
+  }
+}
