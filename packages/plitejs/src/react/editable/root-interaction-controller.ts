@@ -64,10 +64,7 @@ import {
   isGeckoDOMHost,
   usesAppleDOMHotkeys,
 } from '../../dom/utils/environment';
-import {
-  readDOMSelectionRange,
-  sameDOMSelectionPoints,
-} from '../../dom/utils/selection-writes';
+import { sameDOMSelectionPoints } from '../../dom/utils/selection-writes';
 import { PliteContentRootOwnerContext } from '../context';
 import {
   type focusPliteEditable,
@@ -294,48 +291,6 @@ const isEditableTextBlock = (target: Element): target is HTMLElement =>
 
 const TOUCH_SELECTION_SLOP_X = 4;
 const TOUCH_SELECTION_SLOP_Y = 12;
-
-const isPointNearDOMSelection = ({
-  clientX,
-  clientY,
-  slopX,
-  slopY,
-  target,
-}: {
-  clientX: number;
-  clientY: number;
-  slopX: number;
-  slopY: number;
-  target: HTMLElement;
-}) => {
-  const rootNode = target.getRootNode() as Document | ShadowRoot;
-  const selection = getSelection(rootNode);
-
-  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
-    return false;
-  }
-
-  for (let index = 0; index < selection.rangeCount; index++) {
-    const range = readDOMSelectionRange(selection, index);
-    const rects =
-      typeof range.getClientRects === 'function'
-        ? Array.from(range.getClientRects())
-        : [];
-
-    for (const rect of rects) {
-      if (
-        clientX >= rect.left - slopX &&
-        clientX <= rect.right + slopX &&
-        clientY >= rect.top - slopY &&
-        clientY <= rect.bottom + slopY
-      ) {
-        return true;
-      }
-    }
-  }
-
-  return false;
-};
 
 // Chromium shows its touch handles only beside a caret the tap placed itself,
 // and marks the mouse events it synthesizes from that tap.
@@ -1705,25 +1660,6 @@ export const useRootInteractionController = ({
   const pendingDragAutoScrollRef = useRef<PendingDragAutoScroll | null>(null);
   const ownedProjectedDragRef = useRef<PendingProjectedDrag | null>(null);
   const cancelNextPressRef = useRef<(() => void) | null>(null);
-  const lastTouchPointerDownRef = useRef<number | null>(null);
-  useEffect(() => {
-    const doc =
-      rootRuntime?.rootElement?.ownerDocument ??
-      (typeof document === 'undefined' ? null : document);
-
-    if (!doc) return undefined;
-
-    const onPointerDown = (event: PointerEvent) => {
-      lastTouchPointerDownRef.current =
-        event.pointerType === 'touch' ? event.timeStamp : null;
-    };
-
-    doc.addEventListener('pointerdown', onPointerDown, true);
-
-    return () => {
-      doc.removeEventListener('pointerdown', onPointerDown, true);
-    };
-  }, [rootRuntime]);
   useEffect(
     () => () => {
       stopDragAutoScroll(pendingDragAutoScrollRef);
@@ -1997,8 +1933,13 @@ export const useRootInteractionController = ({
             : undefined,
           target,
         });
+        const pressRuntime =
+          rootRuntime ??
+          (editableRoot ? findMountedEditableDOMRuntime(editableRoot) : null) ??
+          findMountedEditableDOMRuntime(event.currentTarget);
         const isTouchOrCoarsePress =
-          lastTouchPointerDownRef.current !== null ||
+          pressRuntime?.inputController.state.lastTouchPointerDownTimestamp !=
+            null ||
           (
             event.nativeEvent as globalThis.MouseEvent & {
               sourceCapabilities?: { firesTouchEvents: boolean } | null;
@@ -2009,7 +1950,7 @@ export const useRootInteractionController = ({
           )?.matches === true;
         const pressOnExpandedSelection =
           target.kind === 'native-editable' &&
-          isPointNearDOMSelection({
+          isPointInsideDOMSelection({
             clientX: event.clientX,
             clientY: event.clientY,
             slopX: isTouchOrCoarsePress ? TOUCH_SELECTION_SLOP_X : 0,

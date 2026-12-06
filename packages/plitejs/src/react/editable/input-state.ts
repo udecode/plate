@@ -281,6 +281,7 @@ export type EditableInputControllerState = {
   isNativeSelectionDragActive: boolean;
   isProjectingSelection: boolean;
   isReplayingAndroidCommand: boolean;
+  lastTouchPointerDownTimestamp: number | null;
   lastUserGesture: UserGestureStamp | null;
   latestElement: DOMElement | null;
   nativeMoveHold: NativeMoveHold | null;
@@ -468,6 +469,7 @@ export const createEditableInputControllerState = (
       isNativeSelectionDragActive: false,
       isProjectingSelection: false,
       isReplayingAndroidCommand: false,
+      lastTouchPointerDownTimestamp: null,
       lastUserGesture: null,
       latestElement: null,
       nativeMoveHold: null,

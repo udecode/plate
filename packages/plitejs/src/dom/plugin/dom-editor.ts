@@ -156,6 +156,7 @@ import {
   listenEditorDOMScope,
   movedFocusElsewhere,
   notifyEditorDOMScopeListeners,
+  readEditableDOMSelectionEndpoints,
   readEditableDOMSelectionNodes,
   readEditableDOMSelectionPoints,
   readSelectionDirection,
@@ -3973,16 +3974,14 @@ const probeSelectionModify = (
 
   if (!selection || !modify || selection.rangeCount > 1) return null;
 
+  const savedEndpoints = readEditableDOMSelectionEndpoints(root, selection);
   const savedPoints: DOMSelectionPoints | null =
-    (tree.nodeType === 11
-      ? readEditableDOMSelectionPoints(root, selection)
-      : null) ??
-    (selection.anchorNode && selection.focusNode
+    savedEndpoints.anchorNode && savedEndpoints.focusNode
       ? {
-          anchor: [selection.anchorNode, selection.anchorOffset],
-          focus: [selection.focusNode, selection.focusOffset],
+          anchor: [savedEndpoints.anchorNode, savedEndpoints.anchorOffset],
+          focus: [savedEndpoints.focusNode, savedEndpoints.focusOffset],
         }
-      : null);
+      : null;
   const suppressPostProbeEcho = isSavedSelectionSettledBeforeProbe(
     view,
     root,
@@ -3997,16 +3996,14 @@ const probeSelectionModify = (
         selection.collapse(domPoint[0], domPoint[1]);
         Reflect.apply(modify, selection, [alter, direction, granularity]);
 
-        const movedShadowPoints =
-          tree.nodeType === 11
-            ? readEditableDOMSelectionPoints(root, selection)
-            : null;
+        const movedEndpoints = readEditableDOMSelectionEndpoints(
+          root,
+          selection
+        );
 
-        return movedShadowPoints
-          ? movedShadowPoints.focus
-          : selection.focusNode
-            ? ([selection.focusNode, selection.focusOffset] as DOMPoint)
-            : null;
+        return movedEndpoints.focusNode
+          ? ([movedEndpoints.focusNode, movedEndpoints.focusOffset] as DOMPoint)
+          : null;
       } finally {
         if (savedPoints) {
           selection.setBaseAndExtent(

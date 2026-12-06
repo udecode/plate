@@ -4,6 +4,7 @@ import {
   type DOMPoint,
   getSelection,
   isDOMHTMLElement,
+  isPointBefore,
 } from './dom';
 import { hasDOMHostQuirk, isWebKitDOMHost } from './environment';
 
@@ -56,6 +57,65 @@ const toLiveDOMRange = (
   } catch {
     return null;
   }
+};
+
+export const readSelectionDirection = (
+  selection: Selection | null | undefined
+): 'backward' | 'forward' | undefined => {
+  if (!selection) return undefined;
+
+  const { direction } = selection as Selection & { direction?: string };
+
+  return direction === 'backward' || direction === 'forward'
+    ? direction
+    : undefined;
+};
+
+const isComposedSelectionBackward = (selection: Selection): boolean => {
+  const direction = readSelectionDirection(selection);
+
+  if (direction !== undefined) return direction === 'backward';
+  if (!selection.anchorNode || !selection.focusNode) return false;
+  if (
+    selection.anchorNode === selection.focusNode &&
+    selection.anchorOffset === selection.focusOffset
+  ) {
+    return false;
+  }
+
+  return isPointBefore(
+    [selection.focusNode, selection.focusOffset],
+    [selection.anchorNode, selection.anchorOffset]
+  );
+};
+
+/**
+ * Reads `selection`'s anchor and focus as DOM points without retargeting
+ * Shadow DOM selections to their shadow host.
+ */
+export const readShadowAwareDOMSelectionPoints = (
+  scope: Document | Element | ShadowRoot | null | undefined,
+  selection: Selection | null
+): DOMSelectionPoints | null => {
+  if (!selection) return null;
+
+  if (scope) {
+    const tree = scope.getRootNode() as Document | ShadowRoot;
+
+    if (tree.nodeType === tree.DOCUMENT_FRAGMENT_NODE) {
+      const composed = readComposedSelectionRange(scope, selection);
+
+      if (composed) {
+        return getDOMRangeSelectionPoints(
+          composed,
+          isComposedSelectionBackward(selection)
+        );
+      }
+      if (readsSelectionAsHost(tree)) return null;
+    }
+  }
+
+  return readDOMSelectionPoints(selection);
 };
 
 /**
@@ -320,14 +380,32 @@ export const changeDOMSelection = (
     sameDOMSelectionPoints(UNPLACED_WRITES.get(tree) ?? null, points);
 
   if (!rewritesUnplaced) UNPLACED_WRITES.delete(tree);
-  const preserveShadowClear =
-    points === null &&
-    tree.nodeType === tree.DOCUMENT_FRAGMENT_NODE &&
-    !!canCommit;
+  const isShadowTree = tree.nodeType === tree.DOCUMENT_FRAGMENT_NODE;
+  const preserveShadowClear = points === null && isShadowTree && !!canCommit;
+  const initialComposed = isShadowTree
+    ? readComposedSelectionRange(tree, selection)
+    : null;
+  const currentPoints = isShadowTree
+    ? initialComposed
+      ? getDOMRangeSelectionPoints(
+          initialComposed,
+          isComposedSelectionBackward(selection)
+        )
+      : readsSelectionAsHost(tree)
+        ? null
+        : readDOMSelectionPoints(selection)
+    : readDOMSelectionPoints(selection);
+  const canSkipSameSelection =
+    !isShadowTree ||
+    points === null ||
+    RECORDS.get(tree)?.source === 'write' ||
+    (!readsSelectionAsHost(tree) && readDOMSelectionPoints(selection) !== null);
 
   if (
     !preserveShadowClear &&
-    sameDOMSelectionPoints(readDOMSelectionPoints(selection), points) &&
+    canSkipSameSelection &&
+    sameDOMSelectionPoints(currentPoints, points) &&
+    (points !== null || selection.rangeCount === 0) &&
     !(rewritesUnplaced && hasLayoutBox(points.anchor))
   ) {
     return true;
@@ -335,12 +413,29 @@ export const changeDOMSelection = (
   beforeChange?.();
   if (canCommit && !canCommit()) return false;
 
-  const previousRange = hasDOMHostQuirk(
-    tree,
-    'webkit-table-cell-selection-paint'
-  )
-    ? readTableSelectionRange(tree, selection, true)
-    : null;
+  let previousRange: Range | null = null;
+
+  if (hasDOMHostQuirk(tree, 'webkit-table-cell-selection-paint')) {
+    if (isShadowTree) {
+      const range = initialComposed
+        ? toLiveDOMRange(tree, initialComposed)
+        : readsSelectionAsHost(tree)
+          ? null
+          : selection.rangeCount > 0
+            ? (() => {
+                try {
+                  return readDOMSelectionRange(selection);
+                } catch {
+                  return null;
+                }
+              })()
+            : null;
+
+      previousRange = range && !range.collapsed ? range : null;
+    } else {
+      previousRange = readTableSelectionRange(tree, selection, true);
+    }
+  }
   const previousTableCells = previousRange
     ? collectIntersectingTableCells(previousRange)
     : [];
@@ -396,7 +491,10 @@ export const changeDOMSelection = (
     UNPLACED_WRITES.delete(tree);
   }
 
-  const writtenPoints = readDOMSelectionPoints(selection);
+  const writtenPoints =
+    points !== null && isShadowTree && !readsSelectionAsHost(tree)
+      ? readShadowAwareDOMSelectionPoints(tree, selection)
+      : readDOMSelectionPoints(selection);
 
   RECORDS.set(tree, {
     points:

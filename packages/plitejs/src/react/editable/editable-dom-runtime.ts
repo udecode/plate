@@ -2527,6 +2527,8 @@ export class EditableDOMRuntime {
         inRoot &&
         !isInteractiveTarget;
 
+      this.inputController.state.lastTouchPointerDownTimestamp =
+        event.pointerType === 'touch' ? event.timeStamp : null;
       this.inputController.state.nonMousePress = nonMousePressHeld
         ? {
             claimed: false,
@@ -2656,6 +2658,7 @@ export class EditableDOMRuntime {
       endSelectionImport(this.inputController);
       this.pressFence.cancel();
       this.inputController.state.nonMousePress = null;
+      this.inputController.state.lastTouchPointerDownTimestamp = null;
     };
   }
 
@@ -2713,6 +2716,8 @@ export class EditableDOMRuntime {
         endSelectionImport(this.inputController);
         this.inputController.state.activeSelectionExport = null;
         this.inputController.state.clearedNodeSelectionState = null;
+        this.inputController.state.nonMousePress = null;
+        this.inputController.state.lastTouchPointerDownTimestamp = null;
         this.inputController.state.syncSelectionRepairId += 1;
         this.pendingDeferredCompositionWrites.clear();
         this.compositionLease.release({ flushDeferred: false });

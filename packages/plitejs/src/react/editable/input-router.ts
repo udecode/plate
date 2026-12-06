@@ -1019,8 +1019,12 @@ export const useEditableDOMInputHandler = ({
 
     const root = ReactEditor.resolveDocumentOrShadowRoot(editor);
     const domSelection = root ? getSelection(root) : null;
+    const { anchorNode } = readEditableDOMSelectionEndpoints(
+      root,
+      domSelection
+    );
 
-    if (!domSelection || domSelection.rangeCount === 0) {
+    if (!domSelection || (!anchorNode && domSelection.rangeCount === 0)) {
       return;
     }
 
@@ -1037,10 +1041,6 @@ export const useEditableDOMInputHandler = ({
       return;
     }
 
-    const { anchorNode } = readEditableDOMSelectionEndpoints(
-      root,
-      domSelection
-    );
     const anchorElement = isDOMText(anchorNode)
       ? anchorNode.parentElement
       : isDOMElement(anchorNode)

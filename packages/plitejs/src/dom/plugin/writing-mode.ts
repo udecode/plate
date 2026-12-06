@@ -1,3 +1,5 @@
+import { containsShadowAware, getSelection } from '../utils/dom';
+import { readShadowAwareDOMSelectionPoints } from '../utils/selection-writes';
 import type { ViewportRect } from './dom-geometry';
 
 type WritingModeValue =
@@ -159,13 +161,11 @@ export const resolveWritingAxesInRoot = (
 ): WritingAxes => {
   if (!root) return HORIZONTAL_LTR_AXES;
   const rootNode = root.getRootNode() as Document | ShadowRoot;
-  const domSelection =
-    'getSelection' in rootNode && typeof rootNode.getSelection === 'function'
-      ? rootNode.getSelection()
-      : root.ownerDocument?.defaultView?.getSelection?.();
-  const focusNode = domSelection?.focusNode;
+  const domSelection = getSelection(rootNode);
+  const focusNode =
+    readShadowAwareDOMSelectionPoints(root, domSelection)?.focus[0] ?? null;
 
-  if (focusNode && root.contains(focusNode)) {
+  if (focusNode && containsShadowAware(root, focusNode)) {
     const focusEl =
       focusNode.nodeType === 1
         ? (focusNode as Element)

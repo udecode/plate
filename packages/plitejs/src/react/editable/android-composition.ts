@@ -374,8 +374,11 @@ const resolveNativeAndroidRange = (
   }
 
   const domSelection = getSelection(root);
+  const { anchorNode } = readEditableDOMSelectionEndpoints(root, domSelection);
 
-  if (!domSelection || domSelection.rangeCount === 0) return null;
+  if (!domSelection || (!anchorNode && domSelection.rangeCount === 0)) {
+    return null;
+  }
 
   return ReactEditor.resolveRange(editor, domSelection, { exactMatch: false });
 };
@@ -427,7 +430,7 @@ const shouldPreferNativeAndroidReplacementRange = (
  * the React-owned leaf element and leaves React's next commit throwing
  * `NotFoundError` on `removeChild`.
  */
-export const isAndroidLeafEmptyingDelete = (
+const isAndroidLeafEmptyingDelete = (
   editor: ReactRuntimeEditor,
   inputType: string,
   range: Range
@@ -597,6 +600,122 @@ export const resolveAndroidBeforeInputTarget = ({
   }
 
   return null;
+};
+
+export type AndroidBeforeInputPlan = Readonly<{
+  action: 'cancel-model' | 'delegate' | 'snapshot-native';
+  delegateTarget: Range | null;
+  needsPendingFlush: boolean;
+  spansBlocks: boolean;
+  spansLeaves: boolean;
+  target: Range | null;
+}>;
+
+/**
+ * Decides whether a non-composition Android `beforeinput` runs through the
+ * model (canceling Chrome's DOM mutation), snapshots React-owned blocks before
+ * an uncancelable native mutation, or delegates directly to AndroidInputManager.
+ */
+export const classifyAndroidBeforeInputEdit = ({
+  compositionTarget,
+  editor,
+  editorElement,
+  event,
+  hasPendingChanges,
+  inputController,
+  isComposing,
+  root,
+}: {
+  compositionTarget: Range | null;
+  editor: ReactRuntimeEditor;
+  editorElement: HTMLElement;
+  event: InputEvent;
+  hasPendingChanges: boolean;
+  inputController: EditableInputController;
+  isComposing: boolean;
+  root: Document | ShadowRoot;
+}): AndroidBeforeInputPlan => {
+  const type = event.inputType;
+  const isDeleteEdit = type.startsWith('delete') && type !== 'deleteByDrag';
+  const androidTarget = compositionTarget
+    ? null
+    : resolveAndroidBeforeInputTarget({
+        editor,
+        editorElement,
+        event,
+        inputController,
+        root,
+      });
+  const delegateTarget = compositionTarget ?? androidTarget?.target ?? null;
+  const effectiveTarget = delegateTarget ?? readRuntimeSelectionRange(editor);
+  const spansLeaves =
+    androidTarget?.spansLeaves ??
+    Boolean(
+      effectiveTarget &&
+      !PathApi.equals(effectiveTarget.anchor.path, effectiveTarget.focus.path)
+    );
+  const spansBlocks = Boolean(androidTarget?.spansBlocks);
+  const emptiesStructuredLeaf =
+    isDeleteEdit &&
+    Boolean(
+      effectiveTarget &&
+      isAndroidLeafEmptyingDelete(editor, type, effectiveTarget)
+    );
+  const needsPendingFlushOnStructuralEdit =
+    !isComposing &&
+    hasPendingChanges &&
+    (isDeleteEdit ||
+      type === 'insertReplacementText' ||
+      type === 'insertParagraph' ||
+      type === 'insertLineBreak');
+  const isExpandedReplaceOrDelete =
+    Boolean(effectiveTarget && RangeApi.isExpanded(effectiveTarget)) &&
+    (isDeleteEdit || type === 'insertReplacementText');
+  const isCancelableStructuralEdit =
+    event.cancelable &&
+    Boolean(effectiveTarget) &&
+    ((spansLeaves &&
+      (isDeleteEdit ||
+        type === 'insertParagraph' ||
+        type === 'insertLineBreak')) ||
+      emptiesStructuredLeaf ||
+      isExpandedReplaceOrDelete ||
+      needsPendingFlushOnStructuralEdit);
+
+  if (isCancelableStructuralEdit && effectiveTarget) {
+    return {
+      action: 'cancel-model',
+      delegateTarget,
+      needsPendingFlush: hasPendingChanges,
+      spansBlocks,
+      spansLeaves,
+      target: effectiveTarget,
+    };
+  }
+
+  if (
+    !event.cancelable &&
+    effectiveTarget &&
+    (spansBlocks || spansLeaves || emptiesStructuredLeaf)
+  ) {
+    return {
+      action: 'snapshot-native',
+      delegateTarget,
+      needsPendingFlush: false,
+      spansBlocks,
+      spansLeaves,
+      target: effectiveTarget,
+    };
+  }
+
+  return {
+    action: 'delegate',
+    delegateTarget,
+    needsPendingFlush: false,
+    spansBlocks,
+    spansLeaves,
+    target: effectiveTarget,
+  };
 };
 
 const clearAndroidCrossBlockDOMSnapshot = (

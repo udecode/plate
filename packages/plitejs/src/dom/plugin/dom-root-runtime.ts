@@ -26,7 +26,6 @@ import {
   containsShadowAware,
   getSelection,
   isDOMNode,
-  isPointBefore,
   pageOf,
 } from '../utils/dom';
 import {
@@ -39,9 +38,10 @@ import {
   changeDOMSelection,
   type DOMSelectionPoints,
   forgetDOMSelectionRecord,
-  readDOMSelectionPoints,
   readDOMSelectionRange,
   readDOMSelectionRecord,
+  readSelectionDirection,
+  readShadowAwareDOMSelectionPoints,
   readShadowAwareDOMSelectionRange,
   readsSelectionAsHost,
   sameDOMSelectionPoints,
@@ -522,29 +522,26 @@ export const readEditableDOMSelectionEndpoints = (
     const tree = scope.getRootNode() as Document | ShadowRoot;
 
     if (tree.nodeType === tree.DOCUMENT_FRAGMENT_NODE) {
-      const composed = readComposedSelectionRange(scope, selection);
+      const shadowPoints = readShadowAwareDOMSelectionPoints(scope, selection);
 
-      if (composed) {
-        const backward = isComposedSelectionBackward(selection);
-        const anchorNode = backward
-          ? composed.endContainer
-          : composed.startContainer;
-        const anchorOffset = backward
-          ? composed.endOffset
-          : composed.startOffset;
-        const focusNode = backward
-          ? composed.startContainer
-          : composed.endContainer;
-        const focusOffset = backward
-          ? composed.startOffset
-          : composed.endOffset;
-
+      if (shadowPoints) {
         return {
-          anchorNode,
-          anchorOffset,
-          focusNode,
-          focusOffset,
-          isCollapsed: anchorNode === focusNode && anchorOffset === focusOffset,
+          anchorNode: shadowPoints.anchor[0],
+          anchorOffset: shadowPoints.anchor[1],
+          focusNode: shadowPoints.focus[0],
+          focusOffset: shadowPoints.focus[1],
+          isCollapsed:
+            shadowPoints.anchor[0] === shadowPoints.focus[0] &&
+            shadowPoints.anchor[1] === shadowPoints.focus[1],
+        };
+      }
+      if (readsSelectionAsHost(tree)) {
+        return {
+          anchorNode: null,
+          anchorOffset: 0,
+          focusNode: null,
+          focusOffset: 0,
+          isCollapsed: true,
         };
       }
     }
@@ -618,8 +615,23 @@ export const withSuppressedSelectionProbe = <T>(
   };
 
   if (entry.activeDepth === 0) {
-    entry.restoredPoints = options?.restoredPoints ?? null;
-    entry.suppressPostProbeEcho = options?.suppressPostProbeEcho ?? true;
+    if (options) {
+      entry.restoredPoints = options.restoredPoints;
+      entry.suppressPostProbeEcho = options.suppressPostProbeEcho;
+    } else {
+      const tree = root.getRootNode() as Document | ShadowRoot;
+      const livePoints = readShadowAwareDOMSelectionPoints(
+        root,
+        getSelection(tree)
+      );
+      const recorded = readDOMSelectionRecord(tree);
+      const hasUnreadNativeMove =
+        recorded !== null &&
+        !sameDOMSelectionPoints(livePoints, recorded.points);
+
+      entry.restoredPoints = livePoints;
+      entry.suppressPostProbeEcho = !hasUnreadNativeMove;
+    }
   }
 
   entry.activeDepth += 1;
@@ -646,35 +658,7 @@ export const withSuppressedSelectionProbe = <T>(
   }
 };
 
-export const readSelectionDirection = (
-  selection: Selection | null | undefined
-): 'backward' | 'forward' | undefined => {
-  if (!selection) return undefined;
-
-  const { direction } = selection as Selection & { direction?: string };
-
-  return direction === 'backward' || direction === 'forward'
-    ? direction
-    : undefined;
-};
-
-const isComposedSelectionBackward = (selection: Selection): boolean => {
-  const direction = readSelectionDirection(selection);
-
-  if (direction !== undefined) return direction === 'backward';
-  if (!selection.anchorNode || !selection.focusNode) return false;
-  if (
-    selection.anchorNode === selection.focusNode &&
-    selection.anchorOffset === selection.focusOffset
-  ) {
-    return false;
-  }
-
-  return isPointBefore(
-    [selection.focusNode, selection.focusOffset],
-    [selection.anchorNode, selection.anchorOffset]
-  );
-};
+export { readSelectionDirection };
 
 export const readEditableDOMSelectionNodes = (
   editable: Element,
@@ -691,29 +675,8 @@ export const readEditableDOMSelectionNodes = (
 export const readEditableDOMSelectionPoints = (
   editable: Element,
   selection: Selection | null
-): DOMSelectionPoints | null => {
-  if (!selection) return null;
-
-  const tree = editable.getRootNode() as Document | ShadowRoot;
-
-  if (tree.nodeType === tree.DOCUMENT_FRAGMENT_NODE) {
-    const composed = readComposedSelectionRange(editable, selection);
-
-    if (composed) {
-      return isComposedSelectionBackward(selection)
-        ? {
-            anchor: [composed.endContainer, composed.endOffset],
-            focus: [composed.startContainer, composed.startOffset],
-          }
-        : {
-            anchor: [composed.startContainer, composed.startOffset],
-            focus: [composed.endContainer, composed.endOffset],
-          };
-    }
-  }
-
-  return readDOMSelectionPoints(selection);
-};
+): DOMSelectionPoints | null =>
+  readShadowAwareDOMSelectionPoints(editable, selection);
 
 export const readEditableDOMSelectionRange = (
   editable: Element,

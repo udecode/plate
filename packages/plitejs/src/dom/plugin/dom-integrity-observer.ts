@@ -3,7 +3,10 @@ import {
   containsShadowAware,
   getSelection,
 } from '../utils/dom';
-import type { DOMSelectionPoints } from '../utils/selection-writes';
+import {
+  type DOMSelectionPoints,
+  readShadowAwareDOMSelectionPoints,
+} from '../utils/selection-writes';
 import {
   markDOMTextFlowMutation,
   observeDOMTextFlowRoot,
@@ -236,44 +239,26 @@ const captureSelection = (
   root: HTMLElement,
   readSelection?: (root: HTMLElement) => DOMSelectionPoints | null
 ) => {
-  if (readSelection) {
-    const points = readSelection(root);
-
-    if (
-      !points ||
-      !containsShadowAware(root, points.anchor[0]) ||
-      !containsShadowAware(root, points.focus[0])
-    ) {
-      return null;
-    }
-
-    return {
-      anchorNode: points.anchor[0],
-      anchorOffset: points.anchor[1],
-      focusNode: points.focus[0],
-      focusOffset: points.focus[1],
-    };
-  }
-
-  const selection = getSelection(root.getRootNode() as Document | ShadowRoot);
-  const anchorNode = selection?.anchorNode ?? null;
-  const focusNode = selection?.focusNode ?? null;
+  const points = readSelection
+    ? readSelection(root)
+    : readShadowAwareDOMSelectionPoints(
+        root,
+        getSelection(root.getRootNode() as Document | ShadowRoot)
+      );
 
   if (
-    !selection ||
-    !anchorNode ||
-    !focusNode ||
-    !containsShadowAware(root, anchorNode) ||
-    !containsShadowAware(root, focusNode)
+    !points ||
+    !containsShadowAware(root, points.anchor[0]) ||
+    !containsShadowAware(root, points.focus[0])
   ) {
     return null;
   }
 
   return {
-    anchorNode,
-    anchorOffset: selection.anchorOffset,
-    focusNode,
-    focusOffset: selection.focusOffset,
+    anchorNode: points.anchor[0],
+    anchorOffset: points.anchor[1],
+    focusNode: points.focus[0],
+    focusOffset: points.focus[1],
   };
 };
 

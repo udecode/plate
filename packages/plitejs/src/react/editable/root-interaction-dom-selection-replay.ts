@@ -8,6 +8,7 @@ import { containsShadowAware } from '../../dom/utils/dom';
 import {
   type DOMSelectionPoints,
   readDOMSelectionRange,
+  readShadowAwareDOMSelectionRange,
 } from '../../dom/utils/selection-writes';
 
 const readExpandedSelectionPointsInTarget = (
@@ -83,28 +84,57 @@ export const restoreDOMSelectionInTarget = (
 export const isPointInsideDOMSelection = ({
   clientX,
   clientY,
+  slopX = 0,
+  slopY = 0,
   target,
 }: {
   clientX: number;
   clientY: number;
+  slopX?: number;
+  slopY?: number;
   target: HTMLElement;
 }) => {
   const rootNode = target.getRootNode() as Document | ShadowRoot;
   const selection = getSelection(rootNode);
 
-  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+  if (!selection) {
     return false;
   }
 
-  for (let index = 0; index < selection.rangeCount; index++) {
-    const range = readDOMSelectionRange(selection, index);
+  const ranges: Range[] = [];
 
-    for (const rect of Array.from(range.getClientRects())) {
+  if (rootNode.nodeType === rootNode.DOCUMENT_FRAGMENT_NODE) {
+    const shadowRange = readShadowAwareDOMSelectionRange(target, selection);
+
+    if (shadowRange && !shadowRange.collapsed) {
+      ranges.push(shadowRange);
+    }
+  } else if (selection.rangeCount > 0 && !selection.isCollapsed) {
+    for (let index = 0; index < selection.rangeCount; index++) {
+      try {
+        const range = readDOMSelectionRange(selection, index);
+
+        if (!range.collapsed) {
+          ranges.push(range);
+        }
+      } catch {
+        break;
+      }
+    }
+  }
+
+  for (const range of ranges) {
+    const rects =
+      typeof range.getClientRects === 'function'
+        ? Array.from(range.getClientRects())
+        : [];
+
+    for (const rect of rects) {
       if (
-        clientX >= rect.left &&
-        clientX <= rect.right &&
-        clientY >= rect.top &&
-        clientY <= rect.bottom
+        clientX >= rect.left - slopX &&
+        clientX <= rect.right + slopX &&
+        clientY >= rect.top - slopY &&
+        clientY <= rect.bottom + slopY
       ) {
         return true;
       }

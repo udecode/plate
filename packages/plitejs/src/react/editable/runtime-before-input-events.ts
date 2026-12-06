@@ -25,8 +25,8 @@ import {
 } from '../render-profiler';
 import {
   captureAndroidCrossBlockDOMSnapshot,
+  classifyAndroidBeforeInputEdit,
   isAndroidCompositionInputType,
-  isAndroidLeafEmptyingDelete,
   resolveAndroidBeforeInputTarget,
   restoreAndroidCrossBlockDOMSnapshot,
   settleAndroidCompositionBeforeInput,
@@ -982,78 +982,34 @@ export const useRuntimeBeforeInputEvents = ({
               rebuildSurvivingLines: true,
             });
 
-            const isDeleteEdit =
-              type.startsWith('delete') && type !== 'deleteByDrag';
-            const androidTarget = compositionTarget
-              ? null
-              : resolveAndroidBeforeInputTarget({
-                  editor,
-                  editorElement: el,
-                  event,
-                  inputController,
-                  root,
-                });
+            const plan = classifyAndroidBeforeInputEdit({
+              compositionTarget,
+              editor,
+              editorElement: el,
+              event,
+              hasPendingChanges: androidManager.hasPendingChanges(),
+              inputController,
+              isComposing: ReactEditor.isComposing(editor),
+              root,
+            });
 
-            const effectiveTarget =
-              compositionTarget ??
-              androidTarget?.target ??
-              readRuntimeSelectionRange(editor);
-            const targetSpansLeaves =
-              androidTarget?.spansLeaves ??
-              Boolean(
-                effectiveTarget &&
-                !PathApi.equals(
-                  effectiveTarget.anchor.path,
-                  effectiveTarget.focus.path
-                )
-              );
-            const emptiesStructuredLeaf =
-              isDeleteEdit &&
-              Boolean(
-                effectiveTarget &&
-                isAndroidLeafEmptyingDelete(editor, type, effectiveTarget)
-              );
-            const needsPendingFlushOnStructuralEdit =
-              !ReactEditor.isComposing(editor) &&
-              androidManager.hasPendingChanges() &&
-              (isDeleteEdit ||
-                type === 'insertReplacementText' ||
-                type === 'insertParagraph' ||
-                type === 'insertLineBreak');
+            if (plan.action === 'cancel-model' && plan.target) {
+              let refreshedTarget = plan.target;
 
-            const isExpandedReplaceOrDelete =
-              Boolean(
-                effectiveTarget && RangeApi.isExpanded(effectiveTarget)
-              ) &&
-              (isDeleteEdit || type === 'insertReplacementText');
-
-            const isCancelableStructuralEdit =
-              event.cancelable &&
-              Boolean(effectiveTarget) &&
-              ((targetSpansLeaves &&
-                (isDeleteEdit ||
-                  type === 'insertParagraph' ||
-                  type === 'insertLineBreak')) ||
-                emptiesStructuredLeaf ||
-                isExpandedReplaceOrDelete ||
-                needsPendingFlushOnStructuralEdit);
-
-            if (isCancelableStructuralEdit && effectiveTarget) {
-              if (androidManager.hasPendingChanges()) {
+              if (plan.needsPendingFlush) {
                 androidManager.flush();
+                refreshedTarget =
+                  compositionTarget ??
+                  resolveAndroidBeforeInputTarget({
+                    editor,
+                    editorElement: el,
+                    event,
+                    inputController,
+                    root,
+                  })?.target ??
+                  readRuntimeSelectionRange(editor) ??
+                  plan.target;
               }
-
-              const refreshedTarget =
-                compositionTarget ??
-                resolveAndroidBeforeInputTarget({
-                  editor,
-                  editorElement: el,
-                  event,
-                  inputController,
-                  root,
-                })?.target ??
-                readRuntimeSelectionRange(editor) ??
-                effectiveTarget;
 
               // native-override: cancel cross-leaf, leaf-emptying, or pending-flush Android structural edits so Chrome does not remove React-owned elements or diverge from the model
               event.preventDefault();
@@ -1102,25 +1058,16 @@ export const useRuntimeBeforeInputEvents = ({
               return;
             }
 
-            if (
-              !event.cancelable &&
-              effectiveTarget &&
-              (androidTarget?.spansBlocks ||
-                targetSpansLeaves ||
-                emptiesStructuredLeaf)
-            ) {
+            if (plan.action === 'snapshot-native' && plan.target) {
               captureAndroidCrossBlockDOMSnapshot(
                 editor,
                 inputController,
-                effectiveTarget,
+                plan.target,
                 { allowSingleBlock: true }
               );
             }
 
-            androidManager.handleDOMBeforeInput(
-              event,
-              compositionTarget ?? androidTarget?.target ?? null
-            );
+            androidManager.handleDOMBeforeInput(event, plan.delegateTarget);
             return;
           }
 
