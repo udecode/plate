@@ -515,7 +515,8 @@ type ContentGroup = {
 async function findXMLEquivalent(
   docxDocumentInstance: DocxDocumentInstance,
   vNode: VNodeType,
-  xmlFragment: XMLBuilderType
+  xmlFragment: XMLBuilderType,
+  parentVNode: VNodeType | null = null
 ): Promise<void> {
   // Check if this element contains list children (for paragraphs that wrap lists)
   const hasListChildren =
@@ -846,8 +847,9 @@ async function findXMLEquivalent(
     }
     case 'ol':
     case 'ul': {
-      // Get indent level from the list element
-      const indentLevel = getIndentLevel(vNode);
+      // Get indent level from the list element, or from the block wrapping it,
+      // where the indent plugin puts it in static rendering
+      const indentLevel = getIndentLevel(vNode, parentVNode);
 
       // Get existing numbering ID for this type+level, if any
       const { lastListNumberingId: existingId } = getListTracking(
@@ -898,7 +900,16 @@ async function findXMLEquivalent(
     for (let index = 0; index < (vNode.children || []).length; index++) {
       const childVNode = (vNode.children || [])[index];
 
-      await convertVTreeToXML(docxDocumentInstance, childVNode, xmlFragment);
+      if (isVNode(childVNode)) {
+        await findXMLEquivalent(
+          docxDocumentInstance,
+          childVNode as VNodeType,
+          xmlFragment,
+          vNode
+        );
+      } else {
+        await convertVTreeToXML(docxDocumentInstance, childVNode, xmlFragment);
+      }
     }
   }
 }
