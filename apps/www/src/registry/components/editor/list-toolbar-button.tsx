@@ -175,7 +175,7 @@ function ListPresetGrid({
               className={cn(
                 'flex flex-col gap-1 rounded-md border px-1.5 py-1.5 text-left text-[10px] leading-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
                 active
-                  ? 'border-primary bg-accent text-accent-foreground'
+                  ? 'border-foreground/30 bg-accent text-accent-foreground ring-1 ring-ring/25'
                   : 'border-border/70 bg-background text-foreground hover:bg-accent/60'
               )}
               data-slot="list-preset-option"

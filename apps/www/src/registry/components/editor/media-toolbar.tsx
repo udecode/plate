@@ -182,7 +182,7 @@ function MediaToolbarContent({
 
   if (editing) {
     return (
-      <div className="flex w-[330px] flex-col">
+      <div className="flex w-[min(330px,calc(100vw-24px))] flex-col">
         <div className="flex items-center">
           <div className="flex items-center ps-2 pe-1 text-muted-foreground">
             {editing === 'alt' ? (
@@ -229,7 +229,7 @@ function MediaToolbarContent({
 
   return (
     <div className="flex flex-col">
-      <div className="box-content flex items-center">
+      <div className="flex flex-wrap items-center gap-y-1">
         <Button
           size="sm"
           variant="ghost"
@@ -315,7 +315,7 @@ function MediaToolbarContent({
 
       {isImage && (
         <div
-          className="mt-1 flex items-center gap-1 border-t border-border/60 pt-1"
+          className="mt-1 flex flex-wrap items-center gap-1 border-t border-border/60 pt-1"
           data-slot="image-layout-bar"
         >
           <div
@@ -511,7 +511,7 @@ export function MediaToolbar({
       <FloatingPopoverContent
         ref={contentRef}
         align={placement === 'bottom' ? 'center' : 'end'}
-        className="w-auto p-1 print:hidden"
+        className="w-auto max-w-[calc(100vw-16px)] p-1 print:hidden"
         side={placement}
         onInitialFocus={(e) => {
           // native-override: Keep editor focus when the media toolbar opens.

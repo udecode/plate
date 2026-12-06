@@ -253,6 +253,38 @@
       "2026-10-13-static-editor-previews",
       "2026-09-13-rename-html-export-files"
     ],
+    "media-toolbar": [
+      "2026-12-06-fix-media-toolbar-mobile-wrap-and-list-preset-contrast",
+      "2026-12-06-image-text-wrap-and-crop",
+      "2026-12-06-ui-overlay-and-export-unification",
+      "2026-12-01-ui-menu-parity-print-and-deps",
+      "2026-11-30-lock-dnd-media-hooks",
+      "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-10-13-media-caption-preview",
+      "2026-08-17-flat-editor-registry",
+      "2026-08-16-direct-react-component-families",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2026-08-04-infer-node-props-from-plugins",
+      "2025-11-20-biome-ultracite"
+    ],
+    "list-toolbar-button": [
+      "2026-12-06-fix-media-toolbar-mobile-wrap-and-list-preset-contrast",
+      "2026-12-06-multilevel-list-schemes",
+      "2026-12-01-ui-menu-parity-print-and-deps",
+      "2026-11-30-toolbar-composition-and-parity",
+      "2026-11-28-list-indent-api-and-task-ui",
+      "2026-11-28-list-toolbar-and-menu-ergonomics",
+      "2026-11-18-registry-icon-library",
+      "2026-10-12-toolbar-button-names",
+      "2026-10-10-list-restart-continue",
+      "2026-09-18-item-focus-block-upsert",
+      "2026-08-17-flat-editor-registry",
+      "2026-08-16-direct-react-component-families",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2026-07-16-list-toolbar-wiring"
+    ],
     "page-chrome": [
       "2026-12-06-fix-page-chrome-story-and-word-fields",
       "2026-12-06-page-chrome-eol-focus",
@@ -378,21 +410,6 @@
       "2026-11-17-cn-package",
       "2026-08-17-flat-editor-registry"
     ],
-    "media-toolbar": [
-      "2026-12-06-image-text-wrap-and-crop",
-      "2026-12-06-ui-overlay-and-export-unification",
-      "2026-12-01-ui-menu-parity-print-and-deps",
-      "2026-11-30-lock-dnd-media-hooks",
-      "2026-11-30-media-embeds-url-dialog-alt-text",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-10-13-media-caption-preview",
-      "2026-08-17-flat-editor-registry",
-      "2026-08-16-direct-react-component-families",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2026-08-04-infer-node-props-from-plugins",
-      "2025-11-20-biome-ultracite"
-    ],
     "block-list": [
       "2026-12-06-multilevel-list-schemes",
       "2026-11-30-board-ui-export-fixes",
@@ -457,21 +474,6 @@
       "2026-09-03-huge-code-block-demo",
       "2026-08-17-finalize-v54-ast-profile",
       "2026-08-17-flat-editor-registry"
-    ],
-    "list-toolbar-button": [
-      "2026-12-06-multilevel-list-schemes",
-      "2026-12-01-ui-menu-parity-print-and-deps",
-      "2026-11-30-toolbar-composition-and-parity",
-      "2026-11-28-list-indent-api-and-task-ui",
-      "2026-11-28-list-toolbar-and-menu-ergonomics",
-      "2026-11-18-registry-icon-library",
-      "2026-10-12-toolbar-button-names",
-      "2026-10-10-list-restart-continue",
-      "2026-09-18-item-focus-block-upsert",
-      "2026-08-17-flat-editor-registry",
-      "2026-08-16-direct-react-component-families",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2026-07-16-list-toolbar-wiring"
     ],
     "plate-ai-icon": ["2026-12-06-plate-ai-icon-and-border-craft"],
     "ai-toolbar-button": [

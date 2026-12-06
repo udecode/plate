@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-fix-media-toolbar-mobile-wrap-and-list-preset-contrast",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-fix-media-toolbar-mobile-wrap-and-list-preset-contrast.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Wrap image toolbar controls on narrow viewports and use neutral active border on list presets",
+  "targets": [
+    {
+      "name": "media-toolbar",
+      "files": ["apps/www/src/registry/components/editor/media-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "list-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/list-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-media-toolbar-wrap-image-controls-narrow-2decce6e",
+      "kind": "fix",
+      "summary": "Wrap the image toolbar controls inside narrow viewports instead of clipping them past the screen edge.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["media-toolbar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-fix-media-toolbar-mobile-wrap-and-list-preset-contrast",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-06-list-toolbar-button-neutral-active-preset-border-7b6708c1",
+      "kind": "fix",
+      "summary": "Mark the active list preset with a neutral border and ring so it stays readable on any theme primary color.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["list-toolbar-button"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-fix-media-toolbar-mobile-wrap-and-list-preset-contrast",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

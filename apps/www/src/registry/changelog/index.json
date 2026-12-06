@@ -219,6 +219,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-fix-media-toolbar-mobile-wrap-and-list-preset-contrast",
+      "href": "/registry/changelog/2026-12-06-fix-media-toolbar-mobile-wrap-and-list-preset-contrast.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Wrap image toolbar controls on narrow viewports and use neutral active border on list presets",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["media-toolbar", "list-toolbar-button"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-fix-page-chrome-story-and-word-fields",
       "href": "/registry/changelog/2026-12-06-fix-page-chrome-story-and-word-fields.json",
       "status": "draft",
