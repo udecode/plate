@@ -623,6 +623,8 @@ export function DeckLiveSlide({
     { dependsOn: 'readOnly' }
   );
   const hasPendingAuthored = useEditorSelector(editor, (current) => {
+    if (authored) return false;
+
     const plugin = current.plugin(AuthoredPlugin);
 
     return (

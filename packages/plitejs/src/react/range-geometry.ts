@@ -74,6 +74,8 @@ export type RangeGeometryOwner = Readonly<{
   getSnapshot: () => RangeGeometry | null;
   readArea: () => ViewportRect | null;
   refresh: () => void;
+  /** Remeasures after a render the owner's own measure did not cause. */
+  refreshAfterRender: () => void;
   subscribe: (listener: () => void) => () => void;
 }>;
 
@@ -678,38 +680,108 @@ const isRangeVirtualized = (
   );
 };
 
-export const resolveRangeGeometry = (
+type RangeDOM = Readonly<{
+  collapsed: boolean;
+  domRange: globalThis.Range;
+  focusDOMRange: globalThis.Range;
+}>;
+
+const resolveRangeDOM = (
   editor: GeometryEditor,
   editable: HTMLElement,
   range: Range
-): RangeRects | null => {
+): RangeDOM | null => {
   const rangeRoot = range.anchor.root ?? range.focus.root;
 
   if (rangeRoot && getEditorRuntimeRoot(editor) !== rangeRoot) return null;
   if (isRangeVirtualized(editor, editable, range)) return null;
 
   const collapsed = RangeApi.isCollapsed(range);
-  let domRange: globalThis.Range;
-  let focusDOMRange: globalThis.Range;
 
   try {
-    const resolvedRange = DOMEditor.resolveRawDOMRange(editor, range);
-    const resolvedFocusRange = collapsed
-      ? resolvedRange
+    const domRange = DOMEditor.resolveRawDOMRange(editor, range);
+    const focusDOMRange = collapsed
+      ? domRange
       : DOMEditor.resolveRawDOMRange(editor, {
           anchor: range.focus,
           focus: range.focus,
         });
 
-    if (!resolvedRange || !resolvedFocusRange) return null;
-    domRange = resolvedRange;
-    focusDOMRange = resolvedFocusRange;
+    if (!domRange || !focusDOMRange) return null;
+
+    return { collapsed, domRange, focusDOMRange };
   } catch {
     return null;
   }
-
-  return resolveDOMRangeGeometry(editable, domRange, focusDOMRange, collapsed);
 };
+
+const measureRangeDOM = (editable: HTMLElement, resolved: RangeDOM | null) =>
+  resolved
+    ? resolveDOMRangeGeometry(
+        editable,
+        resolved.domRange,
+        resolved.focusDOMRange,
+        resolved.collapsed
+      )
+    : null;
+
+export const resolveRangeGeometry = (
+  editor: GeometryEditor,
+  editable: HTMLElement,
+  range: Range
+): RangeRects | null =>
+  measureRangeDOM(editable, resolveRangeDOM(editor, editable, range));
+
+type TextBoundary = Readonly<{ data: string; node: Node; offset: number }>;
+
+/**
+ * A resolved range and where its ends sat in the DOM. Mapping a model point to
+ * the DOM reads the model through the view and costs more than measuring, so
+ * the next measure of the same range reuses it while every end still sits at
+ * the same offset of the same connected text node with the same text.
+ */
+type KeptRangeDOM = Readonly<{
+  boundaries: readonly TextBoundary[];
+  editable: HTMLElement;
+  range: Range;
+  resolved: RangeDOM;
+  view: GeometryEditor;
+}>;
+
+const readBoundaries = ({ domRange, focusDOMRange }: RangeDOM) =>
+  [
+    [domRange.startContainer, domRange.startOffset],
+    [domRange.endContainer, domRange.endOffset],
+    [focusDOMRange.startContainer, focusDOMRange.startOffset],
+  ] as const;
+
+const keepRangeDOM = (
+  resolved: RangeDOM,
+  range: Range,
+  view: GeometryEditor,
+  editable: HTMLElement
+): KeptRangeDOM | null => {
+  const boundaries: TextBoundary[] = [];
+
+  for (const [node, offset] of readBoundaries(resolved)) {
+    if (node.nodeType !== 3) return null;
+    boundaries.push({ data: (node as Text).data, node, offset });
+  }
+
+  return { boundaries, editable, range, resolved, view };
+};
+
+const isRangeDOMKept = (kept: KeptRangeDOM) =>
+  readBoundaries(kept.resolved).every(([node, offset], index) => {
+    const boundary = kept.boundaries[index];
+
+    return (
+      node === boundary.node &&
+      offset === boundary.offset &&
+      node.isConnected &&
+      (node as Text).data === boundary.data
+    );
+  });
 
 export const resolveDOMRangeGeometry = (
   editable: HTMLElement,
@@ -776,11 +848,43 @@ export function createRangeGeometryOwner(
   let editable: HTMLElement | null = null;
   let range: Range | null = null;
   let rangeDirty = true;
+  let kept: KeptRangeDOM | null = null;
+  // A published snapshot whose render has not committed yet. That render
+  // follows the measure in the same task, so measuring again reads the same
+  // layout: N moved carets would cost 3N measures instead of N.
+  let publishing = false;
   let releaseCoordinator: (() => void) | null = null;
   let snapshot: RangeGeometry | null = null;
   let unsubscribeRange: (() => void) | null = null;
   let unsubscribeViewState: (() => void) | null = null;
   let view: GeometryEditor | null = null;
+
+  const resolveKept = (
+    currentView: GeometryEditor,
+    currentEditable: HTMLElement,
+    currentRange: Range
+  ): RangeDOM | null => {
+    if (
+      kept?.range === currentRange &&
+      kept.view === currentView &&
+      kept.editable === currentEditable &&
+      isRangeDOMKept(kept)
+    ) {
+      return kept.resolved;
+    }
+
+    const resolved = resolveRangeDOM(
+      currentView,
+      currentEditable,
+      currentRange
+    );
+
+    kept = resolved
+      ? keepRangeDOM(resolved, currentRange, currentView, currentEditable)
+      : null;
+
+    return resolved;
+  };
 
   const measure = () => {
     if (!source || activeLeases === 0) return;
@@ -793,7 +897,7 @@ export function createRangeGeometryOwner(
         ? 'measure' in source
           ? source.measure(view, editable)
           : range
-            ? resolveRangeGeometry(view, editable, range)
+            ? measureRangeDOM(editable, resolveKept(view, editable, range))
             : null
         : null;
     const next =
@@ -804,12 +908,14 @@ export function createRangeGeometryOwner(
     if (isGeometryEqual(snapshot, next)) return;
 
     snapshot = next;
+    publishing = listeners.size > 0;
     listeners.forEach((listener) => listener());
   };
 
   const request = () => {
     if (!source || activeLeases === 0) return;
 
+    publishing = false;
     rangeDirty = true;
     if (coordinator) coordinator.request(scope);
     else measure();
@@ -823,6 +929,7 @@ export function createRangeGeometryOwner(
     unsubscribeViewState = null;
     range = null;
     rangeDirty = true;
+    kept = null;
   };
 
   const syncBinding = () => {
@@ -834,6 +941,8 @@ export function createRangeGeometryOwner(
     if (editable === nextEditable && view === nextView) return;
 
     const previousEditable = editable;
+
+    publishing = false;
 
     clearViewSubscriptions();
     editable = nextEditable;
@@ -933,6 +1042,16 @@ export function createRangeGeometryOwner(
       return coordinator ? coordinator.readArea(target) : null;
     },
     refresh,
+    refreshAfterRender() {
+      if (publishing && editableRef.current === editable) {
+        publishing = false;
+        return;
+      }
+
+      publishing = false;
+      refresh();
+      queueMicrotask(refresh);
+    },
     subscribe(listener) {
       listeners.add(listener);
 
@@ -945,10 +1064,7 @@ export const useRangeGeometryOwner = (
   owner: RangeGeometryOwner
 ): RangeGeometry | null => {
   useIsomorphicLayoutEffect(() => owner.activate(), [owner]);
-  useIsomorphicLayoutEffect(() => {
-    owner.refresh();
-    queueMicrotask(owner.refresh);
-  });
+  useIsomorphicLayoutEffect(() => owner.refreshAfterRender());
 
   return useSyncExternalStore(
     owner.subscribe,

@@ -40,6 +40,7 @@ const IDLE_RANGE_GEOMETRY_OWNER: RangeGeometryOwner = Object.freeze({
   getSnapshot: () => null,
   readArea: () => null,
   refresh: () => {},
+  refreshAfterRender: () => {},
   subscribe: NOOP_SUBSCRIBE,
 });
 
