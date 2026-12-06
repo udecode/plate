@@ -1751,21 +1751,43 @@ function SlashComboboxContentView({
   const dismiss = useInlineComboboxDismiss();
   const appItems = usePluginStore(SlashPlugin, 'items');
   const allGroups = React.useMemo(() => mergeGroups(appItems), [appItems]);
-  const initialMatchRangeRef = React.useRef<Range | null>(match?.range ?? null);
+  const initialMatchRange = match?.range ?? null;
+  const initialMatchRangeRef = React.useRef<Range | null>(initialMatchRange);
   // This content mounts when the menu opens, so each item's insert is dry-run
   // once per open (and when upload state or app items change) rather than on
   // every query keystroke.
-  const refused = React.useMemo(
-    () =>
-      computeRefusedSlashLabels(
-        allGroups,
-        editor,
-        initialMatchRangeRef.current
-      ),
-    // `hasUploadHandler` and `uploadRules` trigger recomputation when upload config changes.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-    [allGroups, editor, hasUploadHandler, uploadRules]
+  const [refused, setRefused] = React.useState(() =>
+    computeRefusedSlashLabels(allGroups, editor, initialMatchRange)
   );
+  const previousRefusalInputsRef = React.useRef({
+    allGroups,
+    editor,
+    hasUploadHandler,
+    uploadRules,
+  });
+
+  React.useEffect(() => {
+    const previous = previousRefusalInputsRef.current;
+
+    if (
+      previous.allGroups === allGroups &&
+      previous.editor === editor &&
+      previous.hasUploadHandler === hasUploadHandler &&
+      previous.uploadRules === uploadRules
+    ) {
+      return;
+    }
+
+    previousRefusalInputsRef.current = {
+      allGroups,
+      editor,
+      hasUploadHandler,
+      uploadRules,
+    };
+    setRefused(
+      computeRefusedSlashLabels(allGroups, editor, initialMatchRangeRef.current)
+    );
+  }, [allGroups, editor, hasUploadHandler, uploadRules]);
   const availableGroups = getAvailableGroups(
     allGroups,
     editor,
