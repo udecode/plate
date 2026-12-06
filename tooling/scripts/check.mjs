@@ -3021,8 +3021,12 @@ export const steps = [
       'apps/www/src/lib/setup-prompts.ts',
       'apps/www/src/registry/examples/',
       'content/docs/',
+      'private-apps/agent/',
+      'private-apps/paper/',
+      'private-apps/potion/',
       'skills/plate/',
-      'tooling/scripts/check-plate-brand.mjs'
+      'tooling/scripts/check-plate-brand.mjs',
+      'tooling/scripts/generate-template-logos.mjs'
     ),
     key: [],
   },

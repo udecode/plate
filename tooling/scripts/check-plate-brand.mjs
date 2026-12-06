@@ -10,6 +10,10 @@
 //    implementation blueprints (SQL table names, receipt prefixes, probe IDs,
 //    sub-policy/hook internals, internal Worker routes/filenames, or low-level
 //    recipes), which belong in paid private README.md manuals behind PLATE_API_KEY.
+// 4. Template apps (`private-apps/{potion,paper,agent}`) reuse Plate's canonical
+//    `PlateAiIcon` (2 dots + plate) for brand logos, headers, login screens, and
+//    favicons; legacy rainbow gradients, flask SVGs, and bespoke template logos
+//    are banned.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -236,6 +240,216 @@ export const scanPlateBrandText = (file, source) => {
   return findings;
 };
 
+const CANONICAL_AI_ICON_SVG_SNIPPETS = [
+  'cx="8.2" cy="9.3" r="1.85"',
+  'cx="15.8" cy="9.3" r="1.85"',
+  'd="M4.25 16.25h15.5"',
+  'stroke-width="2.25"',
+];
+
+const LEGACY_TEMPLATE_LOGO_RE =
+  /#6EB6F2|potion-logo-gradient|paper-logo-gradient|id="_x30_1"/iu;
+
+const SHARED_TEMPLATE_BRAND_ASSETS = [
+  'public/favicon.svg',
+  'public/favicon.ico',
+  'public/favicon-16x16.png',
+  'public/favicon-32x32.png',
+  'public/apple-touch-icon.png',
+  'public/android-chrome-192x192.png',
+  'public/android-chrome-512x512.png',
+  'public/assets/icons/logo.svg',
+  'public/assets/logo.png',
+];
+
+export const scanTemplateLogoText = (file, source) => {
+  const findings = [];
+  if (LEGACY_TEMPLATE_LOGO_RE.test(source)) {
+    findings.push({
+      file,
+      line: 1,
+      rule: 'no-legacy-template-logo',
+      text: 'Legacy rainbow gradient or flask template logo detected; use PlateAiIcon instead.',
+    });
+  }
+  if (
+    file.endsWith('/public/favicon.svg') ||
+    file.endsWith('/public/assets/icons/logo.svg') ||
+    file === 'private-apps/agent/src/app/icon.svg'
+  ) {
+    for (const snippet of CANONICAL_AI_ICON_SVG_SNIPPETS) {
+      if (!source.includes(snippet)) {
+        findings.push({
+          file,
+          line: 1,
+          rule: 'template-icon-must-use-plate-ai-icon',
+          text: `Missing canonical PlateAiIcon geometry (${snippet}). Run node tooling/scripts/generate-template-logos.mjs.`,
+        });
+        break;
+      }
+    }
+  }
+  if (
+    (file === 'private-apps/potion/src/components/ui/icons.tsx' ||
+      file === 'private-apps/paper/src/components/ui/icons.tsx') &&
+    !/\blogo\s*:\s*PlateAiIcon\b/u.test(source)
+  ) {
+    findings.push({
+      file,
+      line: 1,
+      rule: 'template-logo-must-use-plate-ai-icon',
+      text: 'Icons.logo must reference PlateAiIcon.',
+    });
+  }
+  if (file === 'private-apps/paper/src/components/header/docs-header.tsx') {
+    const homeLinkMatch = /aria-label="Paper home"[\s\S]{0,400}<\/Link>/u.exec(
+      source
+    );
+    if (!homeLinkMatch || !homeLinkMatch[0].includes('<PlateAiIcon')) {
+      findings.push({
+        file,
+        line: 1,
+        rule: 'template-logo-must-use-plate-ai-icon',
+        text: 'Paper DocsHeader home link must render <PlateAiIcon /> instead of a bespoke icon.',
+      });
+    }
+  }
+  if (
+    (file === 'private-apps/potion/src/routes/__root.tsx' ||
+      file === 'private-apps/paper/src/routes/__root.tsx') &&
+    !source.includes("href: '/favicon.svg'")
+  ) {
+    findings.push({
+      file,
+      line: 1,
+      rule: 'template-root-must-link-favicon-svg',
+      text: 'Template root route must link /favicon.svg.',
+    });
+  }
+  return findings;
+};
+
+export const scanTemplateLogos = (root = REPO_ROOT) => {
+  const findings = [];
+  let filesChecked = 0;
+
+  for (const app of ['potion', 'paper']) {
+    const appDir = `private-apps/${app}`;
+    if (!existsSync(path.join(root, appDir))) continue;
+
+    const legacyLogoIcon = `${appDir}/src/components/icons/LogoIcon.tsx`;
+    if (existsSync(path.join(root, legacyLogoIcon))) {
+      findings.push({
+        file: legacyLogoIcon,
+        line: 1,
+        rule: 'no-legacy-template-logo',
+        text: 'Delete legacy LogoIcon.tsx and render PlateAiIcon directly.',
+      });
+    }
+
+    for (const rel of [
+      `${appDir}/src/components/ui/icons.tsx`,
+      `${appDir}/src/routes/__root.tsx`,
+      `${appDir}/public/favicon.svg`,
+      `${appDir}/public/assets/icons/logo.svg`,
+      ...(app === 'paper'
+        ? [`${appDir}/src/components/header/docs-header.tsx`]
+        : []),
+    ]) {
+      const abs = path.join(root, rel);
+      if (!existsSync(abs)) {
+        findings.push({
+          file: rel,
+          line: 1,
+          rule: 'template-icon-must-use-plate-ai-icon',
+          text: `Missing required template brand file: ${rel}`,
+        });
+        continue;
+      }
+      filesChecked += 1;
+      findings.push(...scanTemplateLogoText(rel, readFileSync(abs, 'utf-8')));
+    }
+
+    const srcFiles = [];
+    walkFiles(root, `${appDir}/src`, /\.(?:ts|tsx|svg)$/u, srcFiles);
+    for (const rel of srcFiles) {
+      filesChecked += 1;
+      const source = readFileSync(path.join(root, rel), 'utf-8');
+      if (LEGACY_TEMPLATE_LOGO_RE.test(source)) {
+        findings.push({
+          file: rel,
+          line: 1,
+          rule: 'no-legacy-template-logo',
+          text: 'Legacy rainbow gradient or flask template logo reference detected.',
+        });
+      }
+    }
+  }
+
+  const potionExists = existsSync(path.join(root, 'private-apps/potion'));
+  const paperExists = existsSync(path.join(root, 'private-apps/paper'));
+  if (potionExists && paperExists) {
+    for (const asset of SHARED_TEMPLATE_BRAND_ASSETS) {
+      const potionFile = path.join(root, 'private-apps/potion', asset);
+      const paperFile = path.join(root, 'private-apps/paper', asset);
+      if (!existsSync(potionFile) || !existsSync(paperFile)) {
+        findings.push({
+          file: `private-apps/{potion,paper}/${asset}`,
+          line: 1,
+          rule: 'template-brand-parity',
+          text: `Missing shared template brand asset: ${asset}`,
+        });
+        continue;
+      }
+      filesChecked += 1;
+      if (!readFileSync(potionFile).equals(readFileSync(paperFile))) {
+        findings.push({
+          file: `private-apps/paper/${asset}`,
+          line: 1,
+          rule: 'template-brand-parity',
+          text: `Paper and Potion brand asset diverged (${asset}). Run node tooling/scripts/generate-template-logos.mjs.`,
+        });
+      }
+    }
+  }
+
+  const agentIconRel = 'private-apps/agent/src/app/icon.svg';
+  const agentIconAbs = path.join(root, agentIconRel);
+  if (existsSync(path.join(root, 'private-apps/agent'))) {
+    if (!existsSync(agentIconAbs)) {
+      findings.push({
+        file: agentIconRel,
+        line: 1,
+        rule: 'template-icon-must-use-plate-ai-icon',
+        text: 'Missing Plate Agent icon.svg.',
+      });
+    } else {
+      filesChecked += 1;
+      const agentIcon = readFileSync(agentIconAbs, 'utf-8');
+      findings.push(...scanTemplateLogoText(agentIconRel, agentIcon));
+      if (potionExists) {
+        const potionFavicon = path.join(
+          root,
+          'private-apps/potion/public/favicon.svg'
+        );
+        if (
+          existsSync(potionFavicon) &&
+          !readFileSync(potionFavicon).equals(Buffer.from(agentIcon, 'utf-8'))
+        ) {
+          findings.push({
+            file: agentIconRel,
+            line: 1,
+            rule: 'template-brand-parity',
+            text: 'Agent icon.svg diverged from Potion/Paper favicon.svg. Run node tooling/scripts/generate-template-logos.mjs.',
+          });
+        }
+      }
+    }
+  }
+
+  return { filesChecked, findings };
+};
+
 export const scanPlateBrand = (root = REPO_ROOT) => {
   const files = [];
   for (const rel of SINGLE_FILES) {
@@ -250,7 +464,12 @@ export const scanPlateBrand = (root = REPO_ROOT) => {
     const source = readFileSync(path.join(root, rel), 'utf-8');
     findings.push(...scanPlateBrandText(rel, source));
   }
-  return { filesChecked: unique.length, findings };
+  const templateLogos = scanTemplateLogos(root);
+  findings.push(...templateLogos.findings);
+  return {
+    filesChecked: unique.length + templateLogos.filesChecked,
+    findings,
+  };
 };
 
 const main = () => {
