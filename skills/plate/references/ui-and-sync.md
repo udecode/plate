@@ -25,6 +25,7 @@ npx shadcn@latest add @plate/basic-nodes @plate/table
 14. For live bidirectional slide presentations and multi-document slide decks, install `@plate/deck` (`DeckPresenter`, `DeckSlideCanvas`, `DeckLiveSlide`, `createDeckSlideLens`, `createDeckSlideView`, `useDeckSlideLens`, `createDeckSlideExcerpt`, `createDeckMultiBuffer`, `printDeck`; docs at `/docs/deck`, demo at `/blocks/deck-demo`).
 15. For spatial pointer overlays and live cursor chat over synced rooms, install `@plate/cursor-chat` (backed by `setPresencePointer`, `useSyncRemotePointerIds`, and `useSyncRemotePointer` from `platejs/sync` and `platejs/sync/react`; see `references/sync-and-workspace.md`).
 16. For keyboard suggestion triage with per-author selective undo and decision-rewind bulk toast Undo, install `@plate/suggestion-review-bar` (`SuggestionReviewBar`; docs at `/docs/suggestion`).
+17. For document pen markup and layout-relative programmatic ink anchors (`InkPlugin.api.measureAnchor` and `InkPlugin.api.addAnchoredMark` over blocks, `[data-ink-box]` voids, character ranges, or text substrings), install `@plate/ink` (`InkKit`, `InkContent`, `InkDock`, `DrawToolbarButton`, `InkSwitchToolbarButton`; docs at `/docs/ink`). For slash commands with built-in no-upload `/image` URL and local raster fallback (`<= 4 MB`, non-SVG `data:image/*` when `BaseUploadPlugin` has no `upload` handler), install `@plate/slash` (`SlashKit`, `SlashPlugin`, `SlashCombobox`; docs at `/docs/slash-command`).
 
 ## Syncing copied files without losing local edits
 

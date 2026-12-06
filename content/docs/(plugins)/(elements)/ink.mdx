@@ -24,7 +24,8 @@ Explore sibling Ink demos built on `InkPlugin`:
 - Crisp blended highlighters rendered in a dedicated highlight layer (`--ink-highlight-blend`: `multiply` in light mode, `screen` in dark mode) so text stays legible and highlights remain visible over callouts, code blocks, and images.
 - Touch-visible eraser ring (`[data-ink-eraser-ring]`) with dimmed mid-drag preview (`[data-ink-erasing="true"]`) that commits atomically on `pointerup` as one undo step and cancels cleanly on `pointercancel` or window blur. Native stylus eraser-end support (`button === 5` or `buttons & 32`) works over any active draw tool, Apple Pencil / stylus touch events reject accidental palm scrolls while a finger still scrolls unless **Finger draws** is enabled, and `[data-ink-passthrough]` review controls stay clickable while Draw is active.
 - Document-backed ink storage (`ink-marks`, `ink-copies`, `ink-digitized`, and `ink-rounds` records) that survives reload and syncs across peers. Under `access: 'suggest'`, `ownerField: 'author'` keeps each peer scoped to its own marks and rounds while `read.canRemoveMark(id)` filters removal commands and UI.
-- Always-visible live attachment while writing, wrapping, and marking media. Untouched marks track their words across edits elsewhere in the same paragraph via deterministic dual-alignment matching and reflow across wrapped lines by shape family (`flow`, `box`, `span`, and `rigid`). Flat underlines drawn slightly below a line fall back to the single nearest line above, marks on block-level media (`[data-ink-box]`, falling back to the outer block element) scale proportionally on resize, and deleting a marked block or emptying a marked paragraph removes its ink in the same undo step (`Cmd+Z` restores both together).
+- Always-visible live attachment while writing, wrapping, zooming, and marking media. Untouched marks track their words across edits elsewhere in the same paragraph via deterministic dual-alignment matching and reflow across wrapped lines by shape family (`flow`, `box`, `span`, and `rigid`). Uniform font-size changes scale `box` and single-block `rigid` marks proportionally without distorting interior edits, axis-aligned CSS `transform: scale(...)` normalizes drawing, hit-testing, and placement coordinates, flat underlines drawn slightly below a line fall back to the single nearest line above, marks on block-level media (`[data-ink-box]`, falling back to the outer block element) scale proportionally on resize, and deleting a marked block or emptying a marked paragraph removes its ink in the same undo step (`Cmd+Z` restores both together).
+- Programmatic layout-relative anchoring through `InkPlugin.api.measureAnchor` and `InkPlugin.api.addAnchoredMark`: measure container-relative `AnchorGeometry` for any block, `[data-ink-box]` void, character range, or substring match, and write normalized `(u, v)` strokes directly as standard `InkMark` records without hardcoded pixel constants.
 - Unified document-agent ink workflow through `platejs/ai` (`useEditorAgent({ ink: true })`, `editor_read_ink`, and `editor_set_ink_digitized`), pure-JS zero-DOM `renderInkPassageSvg`, and `AgentChat`: 1-tap **Send** records a pending `ink-rounds` entry and dispatches visible text passages and Round 2 suggestion-aware Canvas 2D PNGs without locking the editor, proposals land as inline suggestions (`AuthoredPlugin`) or anchored comments (`CommentsPlugin` rendering handwritten `question` and `kind` badges), and addressed marks dim beside the replies.
 
 </PackageInfo>
@@ -223,6 +224,37 @@ Mount `InkDock` in `slots.afterEditable` if you want the floating dock and lasso
 
 </Steps>
 
+## Programmatic anchored marks
+
+Use `InkPlugin.api.measureAnchor` and `InkPlugin.api.addAnchoredMark` to measure live block, `[data-ink-box]` void, or text geometry and write strokes in normalized `(u, v)` coordinates across the target box.
+
+```ts
+import { InkPlugin } from 'platejs/ink/react';
+
+const ink = editor.plugin(InkPlugin).api;
+const layout = ink.measureAnchor({
+  blockId: 'p-1',
+  kind: 'text',
+  text: 'review',
+});
+
+if (layout) {
+  ink.addAnchoredMark({
+    brush: { color: '#ef4444', opacity: 1, size: 3 },
+    samples: [
+      [0, 1.05],
+      [0.5, 1.02],
+      [1, 1.05],
+    ],
+    target: { blockId: 'p-1', kind: 'text', text: 'review' },
+  });
+}
+```
+
+- **Target kinds (`InkAnchorTarget`):** pass `{ blockId, kind: 'block' }` for a full text block or a void block's `[data-ink-box]`, `{ blockId, end, kind: 'range', start }` for character offsets `[start, end)`, or `{ blockId, kind: 'text', occurrence?, text }` for the 0-based `occurrence`-th substring match (default `0`).
+- **Normalized coordinates and margins:** each `InkAnchoredSample` is `[u, v]`, `[u, v, pressure]`, or `[u, v, pressure, time]`, where `u` and `v` span `0..1` across the measured target width and height (values outside `[0, 1]` are allowed for overshoot, `pressure` defaults to `0.5`, and `time` defaults to `index * 16` and must be non-decreasing). Pass `margin` (`{ reach, side: 'left' | 'right' }`) only on non-void `'block'` targets.
+- **Persistence and refusals:** `addAnchoredMark` stores a standard `InkMark` record (configurable via `history`) and returns its mark id. Both `measureAnchor` and `addAnchoredMark` return `null` when the target is unmounted, zero-sized, inside a non-axis-aligned CSS transform, or targeting `'text'` or `'range'` on a block in `'stroke'` replacement mode. `addAnchoredMark` also returns `null` in read-only views, in Authored Preview, or on invalid brush, sample, or margin values.
+
 ## Keyboard and pointer
 
 | Input | Result |
@@ -242,7 +274,7 @@ Mount `InkDock` in `slots.afterEditable` if you want the floating dock and lasso
 
 ### `InkPlugin`
 
-React plugin built on `BaseInkPlugin` (`platejs/ink/react`). Owns each mounted view's `tool`, `hidden`, `digitizedMode`, `fingerDraws`, and `picked` state, keyboard handling for lasso picks, blended highlight and stroke SVG layers, atomic eraser ring preview, `[data-ink-passthrough]` click-through, stylus palm rejection, and Round 2 suggestion-aware Canvas 2D passage image rendering (`api.images`).
+React plugin built on `BaseInkPlugin` (`platejs/ink/react`). Owns each mounted view's `tool`, `hidden`, `digitizedMode`, `fingerDraws`, and `picked` state, keyboard handling for lasso picks, scale-normalized highlight and stroke SVG layers, atomic eraser ring preview, `[data-ink-passthrough]` click-through, stylus palm rejection, layout-relative anchoring (`api.measureAnchor`, `api.addAnchoredMark`), and Round 2 suggestion-aware Canvas 2D passage image rendering (`api.images`).
 
 ### `BaseInkPlugin`
 
@@ -268,8 +300,10 @@ Headless plugin (`platejs/ink`) that uses core element IDs and owns the `ink-mar
 | `editor.plugin(BaseInkPlugin).read.place(copyId)` | `BaseInkPlugin` | Returns whether a copy's live block is `'live'` or `'changed'`, or `undefined` when the block is absent. |
 | `editor.plugin(BaseInkPlugin).read.passages(ids)` | `BaseInkPlugin` | Returns one live `InkPassage` (with `block` id, enriched `marks`, and spatial `clusters`) per contiguous run of marked lines plus one context line on each side, in document order, omitting non-live blocks. |
 | `renderInkPassageSvg(editor, passage, options?)` | `platejs/ink` | Pure-JS zero-DOM SVG renderer returning `{ boxes, inkAlone, inkOnText, voids }` with headless Round 2 reflow, color sanitization, and suggestion styling. |
-| `InkMark`, `InkMarkInput`, `InkCopy`, `InkCopyPlace`, `InkDigitizedMode`, `InkDigitizedMeta`, `InkRoundRecord`, `InkRoundStatus`, `InkSubmitRoundOptions`, `InkPassage`, `InkPassageCluster`, `InkPassageMark`, `InkPassageWord`, `InkPassageSvg`, `InkPassageSvgOptions`, `InkPassageSvgSuggestion`, `InkTool`, `InkBrush`, `InkSample`, `InkLine`, `InkRun`, `InkMargin`, `InkDirection`, `InkViewState` | `platejs/ink` | Core data, round, SVG, and view-state types exported from the headless entrypoint. |
-| `InkPlugin` | `platejs/ink/react` | React ink plugin with view-local tool, visibility, touch, pick, and passage-image APIs. |
+| `InkMark`, `InkMarkInput`, `InkBox`, `InkCopy`, `InkCopyPlace`, `InkDigitizedMode`, `InkDigitizedMeta`, `InkRoundRecord`, `InkRoundStatus`, `InkSubmitRoundOptions`, `InkPassage`, `InkPassageCluster`, `InkPassageMark`, `InkPassageWord`, `InkPassageSvg`, `InkPassageSvgOptions`, `InkPassageSvgSuggestion`, `InkTool`, `InkBrush`, `InkSample`, `InkLine`, `InkRun`, `InkMargin`, `InkDirection`, `InkViewState` | `platejs/ink` | Core data, box, round, SVG, and view-state types exported from the headless entrypoint. |
+| `InkPlugin` | `platejs/ink/react` | React ink plugin with view-local tool, visibility, touch, pick, layout-anchor, and passage-image APIs. |
+| `editor.plugin(InkPlugin).api.measureAnchor(target, options?)` | `InkPlugin` | Measures unscaled container-relative `InkAnchorLayout` (`blockBox`, `blockId`, `box`, `geometry`, `isVoid`, `segmentBoxes`) for a block, `[data-ink-box]` void, character range, or substring match, or `null` when unmounted, zero-sized, non-axis-aligned, or in `'stroke'` replacement mode for text targets. |
+| `editor.plugin(InkPlugin).api.addAnchoredMark(input)` | `InkPlugin` | Persists a normalized `(u, v)` mark against a live `InkAnchorTarget` as a canonical `InkMark` record (honoring `history`, `direction`, and block-only `margin`), returning the new mark id or `null` when refused. |
 | `editor.plugin(InkPlugin).api.setTool(tool)` | `InkPlugin` | Sets the view's active `InkTool` (`draw`, `erase`, `lasso`) or `null` to turn Draw off. Returns `false` in read-only views, in Authored Preview, or on invalid brush dimensions. |
 | `editor.plugin(InkPlugin).api.setHidden(hidden)` | `InkPlugin` | Hides or shows ink for this view. Hiding clears the pick. |
 | `editor.plugin(InkPlugin).api.setDigitizedMode(mode)` | `InkPlugin` | Sets digitized ink display to `'hide'`, `'dim'` (30% opacity), or `'show'` (full opacity). Both `'dim'` and `'show'` let the lasso pick digitized marks; `'hide'` drops digitized marks from the pick. |
@@ -277,7 +311,7 @@ Headless plugin (`platejs/ink`) that uses core element IDs and owns the `ink-mar
 | `editor.plugin(InkPlugin).api.setPicked(ids)` | `InkPlugin` | Sets the view's picked mark ids, painted with a pick halo. |
 | `editor.plugin(InkPlugin).api.images(passages, { maxSide, priorMarkIds? })` | `InkPlugin` | Renders `inkAlone` and `inkOnText` PNG data URLs (with Round 2 authored delete/insert styling, paper-contrast pen mapping, and 40% prior-round ink), pixel mark boxes, and inline-void visible text for each live passage in Canvas 2D, or `null` if a passage is not live or exceeds `maxSide`. |
 | `InkContent` | `platejs/ink/react` | `wrapContent` slot component that renders sibling highlight (`--ink-highlight-blend`) and stroke SVG overlays (`data-ink-tool`, `data-ink-eraser-ring`, `var(--ink-cursor, crosshair)`, optional `className` and `style`) directly after the Editable. |
-| `InkImagesOptions`, `InkPassageImages` | `platejs/ink/react` | Types for `api.images` inputs and outputs. |
+| `InkAnchorTarget`, `InkAnchorMeasureOptions`, `InkAnchorLayout`, `InkAnchoredSample`, `InkAnchoredMarkInput`, `InkImagesOptions`, `InkPassageImages` | `platejs/ink/react` | Types for `api.measureAnchor`, `api.addAnchoredMark`, and `api.images`. |
 | `registerInkSendHandler(editor, handler)`, `registerInkApproveHandler(editor, handler)` | `ink-dock.tsx` | Reactive host hooks that enable the dock's **Send** and optional **Approve** actions without coupling `InkDock` to a specific chat or workflow component. |
 | `createEditorAgent` / `useEditorAgent({ ink: true })` | `platejs/ai`, `platejs/ai/react` | Opts into `<prefix>_read_ink` (`author?`, `roundId?`, `includePrior?`, returning `clusters`, `suggestions`, and pure-JS `svg` when Canvas 2D PNGs are absent, or `code: 'denied'` when `BaseInkPlugin` is uninstalled), `<prefix>_set_ink_digitized` (`roundId?`, `changeIds?`, `threadIds?`), and `<prefix>_comment` (`kind?: 'answer' \| 'note' \| 'question'` and `CommentInvalidReason` errors). Bridges mounted `InkPlugin.api.images` in React and strips raw PNG data URLs from WebMCP tool outputs. |
 | `createSyncServerAgent(server, { ink: true, ... })` | `platejs/ai` | Enables synchronous single-revision `<prefix>_read_ink` (returning pure-JS `svg`, `clusters`, `suggestions`, and `blockRevisions`) and `<prefix>_set_ink_digitized` on an authoritative sync room under `access: 'suggest'` or `'edit'` (edit-only; anchored comments stay client-side until synced comment records land). |

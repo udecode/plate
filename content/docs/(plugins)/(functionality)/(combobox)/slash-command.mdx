@@ -164,6 +164,14 @@ const editor = createEditor({
 
 <ComponentPreview name="context-chips-demo" caption="Type /review or /summarize in the composer to open the parameterized argument popover, attach @ context chips, or press Cmd+K to open the command bar." />
 
+## Image insertion fallback
+
+When `BaseUploadPlugin` is installed with a non-null `upload` handler and accepts `'image'`, selecting `/image` inserts an upload slot. When `BaseUploadPlugin` is absent or its `upload` handler is `null`, selecting `/image` opens a built-in dialog owned by `SlashPlugin` instead of hiding the item or inserting a broken upload slot.
+
+- **URL input:** accepts `https:`, `http:`, canonical `blob:<64-hex>`, and raster `data:image/*` URLs, respecting `BaseImagePlugin` `transformUrl` and `isUrl` when configured. Relative paths, `javascript:`, SVG `data:` URLs, and ephemeral browser `blob:` URLs are rejected unless a custom `isUrl` allows them.
+- **Local image files:** reads PNG, JPEG, GIF, WebP, AVIF, and BMP files up to 4 MB and encodes them as reload-safe `data:image/*;base64,...` URLs. Oversized files and SVG files are rejected with a toast error.
+- **Single-step undo and coexistence:** canceling or pressing `Escape` leaves `/image` in the paragraph. Submitting deletes `/image` and inserts the image block in one `history: 'new-batch'` transaction. When `CommandBarPlugin` runs without `SlashPlugin`, `/image` falls back to `MediaUrlPlugin` if installed.
+
 ## Usage
 
 How to use slash commands:
@@ -190,7 +198,7 @@ Available options include:
 
 | API | Source | Use |
 |-----|--------|-----|
-| `SlashPlugin` | `slash` registry | Edit-only plugin that mounts `SlashCombobox` in `afterEditable` and holds app `items` in state. |
+| `SlashPlugin` | `slash` registry | Edit-only plugin that mounts `SlashCombobox` in `afterEditable`, holds app `items` in state, and exposes view-local `imageFallback` state with `api.openImageFallback`, `api.closeImageFallback`, and `api.submitImageFallback`. |
 | `SlashItem` | `slash` registry | One app item: `label`, `icon` function, `group`, optional `isAvailable`, `keywords`, `description`, `shortcut`, `arguments`, `canRun`, `onRun`, and `onSelect` or `onClick`. |
 | `CommandBarPlugin` | `command-bar` registry | Edit-only plugin exposing `SlashPlugin` items and custom actions in a `Cmd+Shift+K` dialog with inline typed argument forms. |
 | `SlashKit` | `slash` registry | Single-element kit containing `SlashPlugin`. |
