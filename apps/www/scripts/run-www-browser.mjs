@@ -26,34 +26,57 @@ const SERVER_STOP_GRACE_MS = 5000;
 const MAX_BUFFERED_LINES = 200;
 const LOCAL_URL_PATTERN = /^\s*-\s*Local:\s*(https?:\/\/\S+)\s*$/;
 const SHARED_DIST_DIR_NAME = '.next-plite-browser';
-const GOTO_ROUTE_PATTERN =
-  /page\.goto\(\s*['"`](\/[a-zA-Z0-9/_-]+)(?:[?#][^'"`]*)?['"`]/gu;
+const SPEC_ROUTE_PATTERN =
+  /['"`](\/(?:(?:blocks|docs|cn\/docs|create)(?:\/[a-zA-Z0-9_-]+)*|(?:view|examples\/plite)(?:\/[a-zA-Z0-9_-]+)+))(?=['"`?#])/gu;
 const WARMUP_FAMILIES = [
   {
     canonical: '/blocks/editor-basic',
+    family: '/blocks',
     pattern: /['"`]\/blocks\/[a-zA-Z0-9/_-]+/u,
   },
   {
     canonical: '/docs/examples/version-history',
+    family: '/docs',
     pattern: /['"`]\/docs(?:\/[a-zA-Z0-9/_-]+)?['"`?#]/u,
   },
   {
     canonical: '/cn/docs/block-menu',
+    family: '/cn/docs',
     pattern: /['"`]\/cn\/docs(?:\/[a-zA-Z0-9/_-]+)?['"`?#]/u,
   },
   {
     canonical: '/examples/plite/linting',
+    family: '/examples/plite',
     pattern: /['"`]\/examples\/plite\/[a-zA-Z0-9/_-]+/u,
   },
   {
     canonical: '/view/editor-ai',
+    family: '/view',
     pattern: /['"`]\/view\/[a-zA-Z0-9/_-]+/u,
   },
   {
     canonical: '/create',
+    family: '/create',
     pattern: /['"`]\/create(?:\/[a-zA-Z0-9/_-]+)?['"`?#]/u,
   },
 ];
+
+const routeFamily = (route) => {
+  // Dedicated static routes compile independently from /docs/[[...slug]].
+  if (
+    route === '/docs/examples/html-export' ||
+    route === '/cn/docs/examples/html-export'
+  ) {
+    return route;
+  }
+  if (route.startsWith('/docs')) return '/docs';
+  if (route.startsWith('/cn/docs')) return '/cn/docs';
+  if (route.startsWith('/examples/plite')) return '/examples/plite';
+  if (route.startsWith('/blocks')) return '/blocks';
+  if (route.startsWith('/view')) return '/view';
+  if (route.startsWith('/create')) return '/create';
+  return route;
+};
 
 const appRoot = path.resolve(import.meta.dirname, '..');
 const expectedRoot = realpathSync(appRoot);
@@ -281,17 +304,18 @@ const resolvePrewarmRoutes = (args) => {
     if (!filePath) continue;
 
     const source = readFileSync(filePath, 'utf-8');
-    let foundDirect = false;
-    for (const match of source.matchAll(GOTO_ROUTE_PATTERN)) {
+    const families = new Set();
+    for (const match of source.matchAll(SPEC_ROUTE_PATTERN)) {
       routes.add(match[1]);
-      foundDirect = true;
+      families.add(routeFamily(match[1]));
     }
     for (const family of WARMUP_FAMILIES) {
-      if (family.pattern.test(source)) {
+      if (family.pattern.test(source) && !families.has(family.family)) {
         routes.add(family.canonical);
+        families.add(family.family);
       }
     }
-    if (!foundDirect && routes.size === 0) {
+    if (routes.size === 0) {
       routes.add('/blocks/editor-basic');
     }
   }
@@ -302,39 +326,27 @@ const resolvePrewarmRoutes = (args) => {
 const prewarmRoutes = async (baseURL, routes, timeoutMs, signal) => {
   if (routes.length === 0) return;
 
-  // Group routes by top-level family so distinct Next.js route handlers compile
-  // concurrently, while sibling dynamic routes (e.g. /docs/*) follow once their
-  // handler is warm instead of racing duplicate Turbopack compilations.
-  const firstByFamily = new Map();
-  const followups = [];
+  // Group routes by Next.js route handler so distinct handlers compile first,
+  // while sibling dynamic routes run sequentially per family to avoid racing
+  // Turbopack's dev manifest writes.
+  const byFamily = new Map();
   for (const route of routes) {
-    const family = route.startsWith('/docs')
-      ? '/docs'
-      : route.startsWith('/cn/docs')
-        ? '/cn/docs'
-        : route.startsWith('/examples/plite')
-          ? '/examples/plite'
-          : route.startsWith('/blocks')
-            ? '/blocks'
-            : route;
-    if (!firstByFamily.has(family)) firstByFamily.set(family, route);
-    else followups.push(route);
+    const family = routeFamily(route);
+    const list = byFamily.get(family);
+    if (list) list.push(route);
+    else byFamily.set(family, [route]);
   }
 
-  const warmBatch = async (batch) => {
-    await Promise.all(
-      batch.map((route) =>
-        requestReady(new URL(route, baseURL), timeoutMs, signal).catch(
-          () => null
-        )
-      )
-    );
+  const warmFamily = async (familyRoutes) => {
+    for (const route of familyRoutes) {
+      if (signal.aborted) return;
+      await requestReady(new URL(route, baseURL), timeoutMs, signal).catch(
+        () => null
+      );
+    }
   };
 
-  await warmBatch([...firstByFamily.values()]);
-  if (!signal.aborted && followups.length > 0) {
-    await warmBatch(followups);
-  }
+  await Promise.all([...byFamily.values()].map(warmFamily));
 };
 
 const startManagedServer = async (distDirName, prewarmTargetRoutes) => {
@@ -640,6 +652,7 @@ try {
   } else {
     const result = await runPlaywright({
       ...process.env,
+      PLATE_WWW_PREWARMED: '1',
       PLAYWRIGHT_BASE_URL: baseURL,
     });
 
