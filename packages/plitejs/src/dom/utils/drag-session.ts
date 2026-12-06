@@ -3,6 +3,8 @@ import type { AnyEditor } from '../../interfaces/editor';
 import { clearDropIndicators } from './drop-indicator';
 
 const DRAG_SESSION_FORMAT = 'application/x-editor-drag-session';
+const FILES_FORMAT = 'Files';
+const PLAIN_TEXT_FORMAT = 'text/plain';
 const DRAGGING_ATTRIBUTE = 'data-editor-dragging';
 const SESSIONS = new WeakMap<Document, ActiveDragSession>();
 const ORIGINS = new WeakMap<Document, number>();
@@ -19,6 +21,7 @@ const RESTS = new WeakMap<
   }>
 >();
 const CONSUMED = new WeakMap<Document, string>();
+const CONSUMED_TRANSFERS = new WeakSet<DataTransfer>();
 
 export type DragSession = Readonly<{
   copyOnly: boolean;
@@ -31,8 +34,12 @@ export type DragSession = Readonly<{
 }>;
 
 type ActiveDragSession = DragSession & {
+  readonly plainText: string | null;
   readonly release: () => void;
 };
+
+type ReadableDataTransfer = Pick<DataTransfer, 'types'> &
+  Partial<Pick<DataTransfer, 'files' | 'getData' | 'items'>>;
 
 const readToken = (dataTransfer: Pick<DataTransfer, 'getData'>) => {
   try {
@@ -40,6 +47,47 @@ const readToken = (dataTransfer: Pick<DataTransfer, 'getData'>) => {
   } catch {
     return null;
   }
+};
+
+const readPlainText = (
+  dataTransfer: Pick<DataTransfer, 'getData' | 'types'>
+): string | null => {
+  try {
+    if (!Array.from(dataTransfer.types).includes(PLAIN_TEXT_FORMAT)) {
+      return null;
+    }
+
+    return dataTransfer.getData(PLAIN_TEXT_FORMAT);
+  } catch {
+    return null;
+  }
+};
+
+// Android Chrome <= 148 strips custom MIME types and text/html through its
+// ClipData bridge, exposing ['text/plain', 'Files'] (with a text/plain file
+// placeholder) on dragover and ['text/plain'] on drop.
+const isStrippedPlainTextTransfer = (
+  types: readonly string[],
+  dataTransfer: ReadableDataTransfer
+) => {
+  if (!types.includes(PLAIN_TEXT_FORMAT)) return false;
+
+  for (const type of types) {
+    if (type !== PLAIN_TEXT_FORMAT && type !== FILES_FORMAT) return false;
+  }
+
+  if (!types.includes(FILES_FORMAT)) return true;
+  if (dataTransfer.files && dataTransfer.files.length > 0) return false;
+
+  if (dataTransfer.items) {
+    for (const item of Array.from(dataTransfer.items)) {
+      if (item.kind === 'file' && item.type !== PLAIN_TEXT_FORMAT) {
+        return false;
+      }
+    }
+  }
+
+  return true;
 };
 
 /** Cancels the pending rest, or only `owner`'s, as when a drag leaves its view. */
@@ -80,6 +128,7 @@ export const beginDragSession = ({
   if (previous) endSession(document, previous);
 
   const id = Math.random().toString(36).slice(2);
+  const plainText = readPlainText(dataTransfer);
 
   try {
     dataTransfer.setData(DRAG_SESSION_FORMAT, id);
@@ -88,6 +137,8 @@ export const beginDragSession = ({
 
     return null;
   }
+
+  CONSUMED_TRANSFERS.delete(dataTransfer);
 
   for (const host of hosts) host.setAttribute(DRAGGING_ATTRIBUTE, 'true');
 
@@ -106,6 +157,7 @@ export const beginDragSession = ({
   const next: ActiveDragSession = {
     ...session,
     id,
+    plainText,
     release: () => {
       if (released) return;
       released = true;
@@ -206,15 +258,52 @@ export const clearDragSession = (
 
 /**
  * Drag data is protected until drop, so this matches the marker type and the
- * document's active session.
+ * document's active session, or Android's stripped plain-text ClipData bridge.
  */
 export const readDragSession = (
   document: Document,
-  dataTransfer: Pick<DataTransfer, 'types'> | null
-): DragSession | null =>
-  dataTransfer && Array.from(dataTransfer.types).includes(DRAG_SESSION_FORMAT)
-    ? (SESSIONS.get(document) ?? null)
-    : null;
+  dataTransfer: ReadableDataTransfer | null
+): DragSession | null => {
+  const session = SESSIONS.get(document);
+
+  if (!session || !dataTransfer) return null;
+
+  const types = Array.from(dataTransfer.types);
+
+  if (types.includes(DRAG_SESSION_FORMAT)) {
+    const token = dataTransfer.getData
+      ? readToken({ getData: dataTransfer.getData.bind(dataTransfer) })
+      : null;
+
+    return !token || token === session.id ? session : null;
+  }
+
+  if (
+    session.plainText === null ||
+    !isStrippedPlainTextTransfer(types, dataTransfer)
+  ) {
+    return null;
+  }
+
+  if (dataTransfer.getData) {
+    const plainText = readPlainText({
+      getData: dataTransfer.getData.bind(dataTransfer),
+      types: dataTransfer.types,
+    });
+
+    // Protected dragover reads return ''; on drop, a non-empty mismatch
+    // rejects an external plain-text drop before custom drop handlers run.
+    if (
+      plainText !== null &&
+      plainText !== '' &&
+      plainText !== session.plainText
+    ) {
+      return null;
+    }
+  }
+
+  return session;
+};
 
 export const isDragSessionClaimed = (
   document: Document,
@@ -232,14 +321,29 @@ export const takeDragSession = ({
   dataTransfer: DataTransfer;
   document: Document;
 }): DragSession | 'consumed' | null => {
+  if (CONSUMED_TRANSFERS.has(dataTransfer)) return 'consumed';
+
   const session = SESSIONS.get(document);
   const token = readToken(dataTransfer);
 
   if (token && CONSUMED.get(document) === token) return 'consumed';
-  if (!session || token !== session.id) return null;
+  if (!session) return null;
+
+  const matched =
+    token === session.id ||
+    (!token &&
+      session.plainText !== null &&
+      isStrippedPlainTextTransfer(
+        Array.from(dataTransfer.types),
+        dataTransfer
+      ) &&
+      readPlainText(dataTransfer) === session.plainText);
+
+  if (!matched) return null;
 
   SESSIONS.delete(document);
   CONSUMED.set(document, session.id);
+  CONSUMED_TRANSFERS.add(dataTransfer);
 
   return session;
 };
