@@ -161,6 +161,30 @@ export {
   useRegisterAnchor,
 } from './hooks/use-anchor-geometry';
 export {
+  createRangeAnchorGeometryOwner,
+  measureRangeAnchors,
+  type RangeAnchorGeometry,
+  type RangeAnchorGeometryOwner,
+  type RangeAnchorStatus,
+  type RangeAnchorTarget,
+} from './range-anchor-geometry';
+export {
+  useRangeAnchorGeometry,
+  useRangeAnchorGeometryFrame,
+} from './hooks/use-range-anchor-geometry';
+export {
+  createLineBoxAnchorsOwner,
+  type LineBox,
+  type LineBoxAnchors,
+  type LineBoxAnchorsOwner,
+  type LineBoxAnchorTarget,
+  measureLineBoxAnchors,
+} from './line-box-anchors';
+export {
+  useLineBoxAnchors,
+  useLineBoxAnchorsFrame,
+} from './hooks/use-line-box-anchors';
+export {
   useTimeline,
   useTimelineFrame,
   useTimelineSelector,
@@ -184,3 +208,8 @@ export {
 } from './request-measure';
 export { ReactUpdatePolicy } from './update-policy';
 export type { RangeGeometry, RangeRects, ViewportRect } from './range-geometry';
+export {
+  type ContainerFrame,
+  projectViewportRectToContainer,
+  readContainerFrame,
+} from '../dom/utils/container-frame';

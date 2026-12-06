@@ -14,7 +14,7 @@ import {
   inkText,
   inkWords,
 } from '../../../features/ink/lib/inkMatch.internal';
-import type { Editor } from '../../core';
+import { type Editor, readContainerFrame } from '../../core';
 
 export type InkLayerOrigin = Readonly<{
   height?: number;
@@ -25,184 +25,25 @@ export type InkLayerOrigin = Readonly<{
   width?: number;
 }>;
 
-const parseAxisAlignedTransform = (
-  transform: string | null | undefined
-): Readonly<{
-  axisAligned: boolean;
-  scaleX: number;
-  scaleY: number;
-}> | null => {
-  if (!transform || transform === 'none') return null;
-
-  if (typeof globalThis.DOMMatrixReadOnly === 'function') {
-    try {
-      const m = new globalThis.DOMMatrixReadOnly(transform);
-
-      if (
-        !Number.isFinite(m.m11) ||
-        !Number.isFinite(m.m22) ||
-        Math.abs(m.m12) > 1e-6 ||
-        Math.abs(m.m13) > 1e-6 ||
-        Math.abs(m.m14) > 1e-6 ||
-        Math.abs(m.m21) > 1e-6 ||
-        Math.abs(m.m23) > 1e-6 ||
-        Math.abs(m.m24) > 1e-6 ||
-        Math.abs(m.m31) > 1e-6 ||
-        Math.abs(m.m32) > 1e-6 ||
-        Math.abs(m.m34) > 1e-6
-      ) {
-        return { axisAligned: false, scaleX: 0, scaleY: 0 };
-      }
-
-      return {
-        axisAligned: true,
-        scaleX: Math.abs(m.m11),
-        scaleY: Math.abs(m.m22),
-      };
-    } catch {
-      // Fall through to regex parsing when DOMMatrixReadOnly is partial.
-    }
-  }
-
-  const m2d = transform.match(/^matrix\(([^)]+)\)$/);
-
-  if (m2d) {
-    const nums = m2d[1]
-      .split(',')
-      .map((part) => Number.parseFloat(part.trim()));
-
-    if (nums.length === 6 && nums.every(Number.isFinite)) {
-      const [a, b, c, d] = nums as [number, number, number, number];
-
-      if (Math.abs(b) > 1e-6 || Math.abs(c) > 1e-6) {
-        return { axisAligned: false, scaleX: 0, scaleY: 0 };
-      }
-
-      return { axisAligned: true, scaleX: Math.abs(a), scaleY: Math.abs(d) };
-    }
-  }
-
-  const scaleFn = transform.match(
-    /^scale\(\s*([^,)\s]+)(?:\s*,\s*([^)\s]+))?\s*\)$/
-  );
-
-  if (scaleFn) {
-    const sx = Number.parseFloat(scaleFn[1]);
-    const sy = scaleFn[2] !== undefined ? Number.parseFloat(scaleFn[2]) : sx;
-
-    if (Number.isFinite(sx) && Number.isFinite(sy)) {
-      return { axisAligned: true, scaleX: Math.abs(sx), scaleY: Math.abs(sy) };
-    }
-  }
-
-  if (/\b(?:rotate|skew|matrix)/i.test(transform)) {
-    return { axisAligned: false, scaleX: 0, scaleY: 0 };
-  }
-
-  return null;
-};
-
-const parseCssZoom = (style: CSSStyleDeclaration): number => {
-  const raw = (style as CSSStyleDeclaration & { zoom?: string }).zoom;
-
-  if (!raw || raw === 'normal' || raw === '1') return 1;
-  if (raw.endsWith('%')) {
-    const pct = Number.parseFloat(raw.slice(0, -1));
-
-    return Number.isFinite(pct) && pct > 0 ? pct / 100 : 1;
-  }
-
-  const numeric = Number.parseFloat(raw);
-
-  return Number.isFinite(numeric) && numeric > 0 ? numeric : 1;
-};
-
 /**
  * Resolve `layer`'s padding-box viewport origin, axis-aligned CSS scale, and
- * unscaled size in a single `getBoundingClientRect()` read. Returns `null`
- * under non-axis-aligned (rotated/skewed) or zero-scale transforms.
+ * unscaled size in a single `getBoundingClientRect()` read via Plite's shared
+ * `readContainerFrame`. Returns `null` under non-axis-aligned or zero-scale transforms.
  */
 export const inkLayerOriginOf = (
   layer: HTMLElement
 ): (InkLayerOrigin & Readonly<{ height: number; width: number }>) | null => {
-  const rect = layer.getBoundingClientRect();
-  const view = layer.ownerDocument.defaultView;
-  let scaleX = 1;
-  let scaleY = 1;
-  let hasExplicitCssScale = false;
+  const frame = readContainerFrame(layer);
 
-  if (view?.getComputedStyle) {
-    for (let cur: Element | null = layer; cur;) {
-      const style = view.getComputedStyle(cur);
-      const parsed = parseAxisAlignedTransform(style.transform);
-
-      if (parsed) {
-        if (!parsed.axisAligned) return null;
-        scaleX *= parsed.scaleX;
-        scaleY *= parsed.scaleY;
-        if (
-          Math.abs(parsed.scaleX - 1) > 1e-6 ||
-          Math.abs(parsed.scaleY - 1) > 1e-6
-        ) {
-          hasExplicitCssScale = true;
-        }
-      }
-
-      const zoom = parseCssZoom(style);
-
-      if (Math.abs(zoom - 1) > 1e-6) {
-        scaleX *= zoom;
-        scaleY *= zoom;
-        hasExplicitCssScale = true;
-      }
-
-      const parent: ParentNode | null = cur.parentNode;
-
-      cur =
-        cur.parentElement ??
-        (parent && 'host' in parent ? (parent.host as Element | null) : null);
-    }
-  }
-
-  if (
-    !Number.isFinite(scaleX) ||
-    !Number.isFinite(scaleY) ||
-    scaleX <= 1e-6 ||
-    scaleY <= 1e-6
-  ) {
-    return null;
-  }
-
-  if (!hasExplicitCssScale) {
-    if (
-      layer.offsetWidth > 0 &&
-      Math.abs(rect.width - layer.offsetWidth) > 0.501
-    ) {
-      scaleX = rect.width / layer.offsetWidth;
-    }
-    if (
-      layer.offsetHeight > 0 &&
-      Math.abs(rect.height - layer.offsetHeight) > 0.501
-    ) {
-      scaleY = rect.height / layer.offsetHeight;
-    }
-    if (
-      !Number.isFinite(scaleX) ||
-      !Number.isFinite(scaleY) ||
-      scaleX <= 1e-6 ||
-      scaleY <= 1e-6
-    ) {
-      return null;
-    }
-  }
+  if (!frame) return null;
 
   return {
-    height: rect.height / scaleY,
-    left: rect.left + layer.clientLeft * scaleX,
-    scaleX,
-    scaleY,
-    top: rect.top + layer.clientTop * scaleY,
-    width: rect.width / scaleX,
+    height: frame.height,
+    left: frame.left,
+    scaleX: frame.scaleX,
+    scaleY: frame.scaleY,
+    top: frame.top,
+    width: frame.width,
   };
 };
 

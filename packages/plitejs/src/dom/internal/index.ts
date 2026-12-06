@@ -69,6 +69,7 @@ export {
 export {
   createDOMPhaseScheduler,
   destroyEditorDOMPhaseSchedulerFallback,
+  getEditorDOMPhaseSchedulerBinding,
   installEditorDOMPhaseScheduler,
   scheduleEditorDOMPhase,
 } from '../plugin/dom-phase-scheduler';

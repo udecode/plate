@@ -12,6 +12,7 @@ import {
   getEditorRuntimeOwner,
   type NamedRootKey,
   NodeApi,
+  type NodeKey,
   type Range,
   RangeApi,
   type Value,
@@ -51,6 +52,12 @@ import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 const PAGE_SIZE = 20;
 type CommentFilter = 'all' | 'mine' | 'open' | 'resolved';
 type CommentTarget =
+  | Readonly<{
+      blockKey: NodeKey;
+      range: Range | null;
+      status: 'attached';
+      type: 'preview-block';
+    }>
   | Readonly<{ range: Range; status: 'attached'; type: 'change' | 'range' }>
   | Readonly<{
       status: 'accepted' | 'contested' | 'deleted' | 'rejected' | 'unavailable';
@@ -85,7 +92,31 @@ const readCommentTarget = (
   }
   if (attachment?.type === 'change') {
     if (attachment.status === 'pending') {
-      if (previewing) return { status: 'unavailable' };
+      if (previewing) {
+        const authored = editor.plugin(AuthoredPlugin);
+
+        if (authored.installed) {
+          const blocks = authored.read.viewBlocks(
+            attachment.activeChangeId
+              ? { changeId: attachment.activeChangeId }
+              : attachment.groupId
+                ? { groupId: attachment.groupId }
+                : { changeId: attachment.id }
+          );
+          const block = blocks.find((item) => item.ranges.length > 0);
+
+          if (block) {
+            return {
+              blockKey: block.key,
+              range: block.ranges[0] ?? null,
+              status: 'attached',
+              type: 'preview-block',
+            };
+          }
+        }
+
+        return { status: 'unavailable' };
+      }
       const range = attachment.ranges[0];
       return range
         ? { range, status: 'attached', type: 'change' }
@@ -98,6 +129,7 @@ const readCommentTarget = (
 
 const readStoredRange = (editor: Editor, id: string, target: CommentTarget) => {
   if (target.status !== 'attached') return undefined;
+  if (target.type === 'preview-block') return undefined;
   if (target.type === 'change') return target.range;
   let owner: Editor;
   try {
@@ -207,6 +239,13 @@ function AllCommentsButtonImpl({ editor }: { editor: Editor }) {
       setOpen(false);
       requestAnimationFrame(() => {
         const current = readCommentTarget(editor, id);
+        if (current.status === 'attached' && current.type === 'preview-block') {
+          editor.api.dom
+            .resolveDOMNode(current.blockKey)
+            ?.scrollIntoView({ block: 'center' });
+          editor.plugin(CommentsPlugin).api.setActive([id]);
+          return;
+        }
         const range = readStoredRange(editor, id, current);
         if (!range) {
           setMessage(

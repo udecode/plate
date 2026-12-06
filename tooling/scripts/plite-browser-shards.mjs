@@ -262,6 +262,7 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
     owns: [
       'apps/plite/src/app/dev/board/',
       'apps/plite/src/app/dev/board-scale/',
+      'apps/plite/src/app/dev/range-anchors/',
       'apps/plite/src/app/runtime-entrypoints/',
       'apps/plite/src/board-scale/',
       'apps/plite/src/runtime-entrypoint-proof.generated.ts',
@@ -277,6 +278,7 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
       'tests/plite-browser/board-clipboard.spec.ts',
       'tests/plite-browser/board-page.spec.ts',
       'tests/plite-browser/board-scale.spec.ts',
+      'tests/plite-browser/range-and-line-anchors.spec.ts',
       'tests/plite-browser/runtime-entrypoints.test.ts',
       'tests/plite-browser/donor/examples/collaboration-demo.test.ts',
       'tests/plite-browser/donor/examples/plate-dnd-cross-editor.test.ts',

@@ -33,7 +33,11 @@ import {
 import {
   type AnchorGeometry,
   type EditorSelectorDependency,
+  type LineBoxAnchors,
+  type LineBoxAnchorTarget,
   type NodeAnchorTarget,
+  type RangeAnchorGeometry,
+  type RangeAnchorTarget,
   ReactUpdatePolicy,
   type StateFieldSetter,
   type UseAnchorGeometryOptions,
@@ -41,6 +45,10 @@ import {
   type UseStateFieldValueOptions,
   usePliteAnchorGeometry,
   usePliteAnchorGeometryFrame,
+  usePliteLineBoxAnchors,
+  usePliteLineBoxAnchorsFrame,
+  usePliteRangeAnchorGeometry,
+  usePliteRangeAnchorGeometryFrame,
   usePliteRegisterAnchor,
 } from '../../plite-react';
 import { useEditorSelector } from './useEditorSelector';
@@ -382,4 +390,120 @@ export function useRegisterAnchor(
   const contextEditor = useOptionalEditor();
 
   return usePliteRegisterAnchor(id, editor ?? contextEditor ?? undefined);
+}
+
+/**
+ * Subscribe a Plate React component to batched single-frame (`requestMeasure`)
+ * scale-normalized geometry for a `Range`, live `Anchor<Range>`, or
+ * serializable `TextQuoteAnchor` under the active (or given) Plate editor.
+ */
+export function useRangeAnchorGeometry(
+  target: RangeAnchorTarget | null,
+  options?: UseAnchorGeometryOptions
+): RangeAnchorGeometry | null {
+  const plateTarget = usePlateTarget();
+  const editor = options?.editor ?? plateTarget?.editor ?? undefined;
+  const editableRef =
+    options?.editableRef ??
+    (options?.editor ? undefined : plateTarget?.editableRef);
+  const containerRef = options?.containerRef;
+  const epsilon = options?.epsilon;
+  const resolvedOptions = React.useMemo<UseAnchorGeometryOptions>(
+    () => ({
+      containerRef,
+      editableRef,
+      editor,
+      epsilon,
+    }),
+    [containerRef, editableRef, editor, epsilon]
+  );
+
+  return usePliteRangeAnchorGeometry(target, resolvedOptions);
+}
+
+/**
+ * Subscribe imperatively to batched single-frame `RangeAnchorGeometry` under
+ * the active (or given) Plate editor without triggering React re-renders.
+ */
+export function useRangeAnchorGeometryFrame(
+  target: RangeAnchorTarget | null,
+  onGeometry: (geometry: RangeAnchorGeometry | null) => void,
+  options?: UseAnchorGeometryOptions
+): () => RangeAnchorGeometry | null {
+  const plateTarget = usePlateTarget();
+  const editor = options?.editor ?? plateTarget?.editor ?? undefined;
+  const editableRef =
+    options?.editableRef ??
+    (options?.editor ? undefined : plateTarget?.editableRef);
+  const containerRef = options?.containerRef;
+  const epsilon = options?.epsilon;
+  const resolvedOptions = React.useMemo<UseAnchorGeometryOptions>(
+    () => ({
+      containerRef,
+      editableRef,
+      editor,
+      epsilon,
+    }),
+    [containerRef, editableRef, editor, epsilon]
+  );
+
+  return usePliteRangeAnchorGeometryFrame(target, onGeometry, resolvedOptions);
+}
+
+/**
+ * Subscribe a Plate React component to batched single-frame (`requestMeasure`)
+ * visual line-box geometry for an AST block target under the active (or given)
+ * Plate editor.
+ */
+export function useLineBoxAnchors(
+  target: LineBoxAnchorTarget | null,
+  options?: UseAnchorGeometryOptions
+): LineBoxAnchors | null {
+  const plateTarget = usePlateTarget();
+  const editor = options?.editor ?? plateTarget?.editor ?? undefined;
+  const editableRef =
+    options?.editableRef ??
+    (options?.editor ? undefined : plateTarget?.editableRef);
+  const containerRef = options?.containerRef;
+  const epsilon = options?.epsilon;
+  const resolvedOptions = React.useMemo<UseAnchorGeometryOptions>(
+    () => ({
+      containerRef,
+      editableRef,
+      editor,
+      epsilon,
+    }),
+    [containerRef, editableRef, editor, epsilon]
+  );
+
+  return usePliteLineBoxAnchors(target, resolvedOptions);
+}
+
+/**
+ * Subscribe imperatively to batched single-frame `LineBoxAnchors` under the
+ * active (or given) Plate editor without triggering React re-renders.
+ */
+export function useLineBoxAnchorsFrame(
+  target: LineBoxAnchorTarget | null,
+  onLines: (snapshot: LineBoxAnchors | null) => void,
+  options?: UseAnchorGeometryOptions
+): () => LineBoxAnchors | null {
+  const plateTarget = usePlateTarget();
+  const editor = options?.editor ?? plateTarget?.editor ?? undefined;
+  const editableRef =
+    options?.editableRef ??
+    (options?.editor ? undefined : plateTarget?.editableRef);
+  const containerRef = options?.containerRef;
+  const epsilon = options?.epsilon;
+  const resolvedOptions = React.useMemo<UseAnchorGeometryOptions>(
+    () => ({
+      containerRef,
+      editableRef,
+      editor,
+      epsilon,
+    }),
+    [containerRef, editableRef, editor, epsilon]
+  );
+
+  return usePliteLineBoxAnchorsFrame(target, onLines, resolvedOptions);
 }

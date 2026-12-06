@@ -285,6 +285,28 @@ export type AuthoredRewindTarget =
 
 export type AuthoredView = NonNullable<EditorViewOptions['authored']>;
 
+/**
+ * Target for `editor.read.authored.viewBlocks(target)`: a single pending
+ * change id, a pending suggestion card/group id, or a stored document range.
+ */
+export type AuthoredViewBlockTarget =
+  | Readonly<{ changeId: string }>
+  | Readonly<{ groupId: string }>
+  | Readonly<{ range: Range }>;
+
+/**
+ * One verified top-level block of the active view that shows a pending change,
+ * card, or stored range (composed through active preview and `EditorLens`).
+ * `ranges` holds the surviving view-space ranges inside this block, or `[]`
+ * when the block owns hidden content only.
+ */
+export type AuthoredViewBlock = Readonly<{
+  id?: string;
+  key: NodeKey;
+  path: Path;
+  ranges: readonly Range[];
+}>;
+
 /** How a change id stands in the review, as `read.authored.outcome` returns it. */
 export type AuthoredOutcome = 'accepted' | 'contested' | 'pending' | 'rejected';
 

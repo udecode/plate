@@ -1878,6 +1878,30 @@ export const steps = [
     key: [],
   },
   {
+    name: 'resilient-range-anchors-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:resilient-range-anchors-invariants',
+    light: 'pnpm check:resilient-range-anchors-invariants --light',
+    invariant:
+      'Headless W3C TextQuoteAnchor capture/relocation matches an independent O(N*M) exact+Levenshtein oracle across short (Myers <=32) and long (Ukkonen >32) quotes, surrogate pairs, inline/block voids, fill.N hint guards, ambiguous ties, and named-root/EditorLens confinement; editor.read.authored.viewBlocks preserves block/range/lens/member-vs-group parity and ownerless hidden []; requestMeasure survives mount/unmount/remount and arms 1 task for read-only callers.',
+    fix: 'Fix packages/plitejs/src/core/text-quote-anchor.ts, packages/plitejs/src/authored/authored.ts, or packages/plitejs/src/react/{request-measure,geometry-frame.internal,range-anchor-geometry,line-box-anchors}.ts; debug with pnpm check:resilient-range-anchors-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/resilient-range-anchors-invariants.ts',
+      'packages/plitejs/src/core/text-quote-anchor.ts',
+      'packages/plitejs/src/authored/authored.ts',
+      'packages/plitejs/src/authored/ledger/book.ts',
+      'packages/plitejs/src/dom/utils/container-frame.ts',
+      'packages/plitejs/src/react/request-measure.ts',
+      'packages/plitejs/src/react/geometry-frame.internal.ts',
+      'packages/plitejs/src/react/range-anchor-geometry.ts',
+      'packages/plitejs/src/react/line-box-anchors.ts',
+      'packages/plitejs/src/react/hooks/use-range-anchor-geometry.ts',
+      'packages/plitejs/src/react/hooks/use-line-box-anchors.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'heightmap-pagination-invariants',
     cores: 2,
     private: true,

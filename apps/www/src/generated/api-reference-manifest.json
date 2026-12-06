@@ -970,6 +970,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:captureTextQuoteAnchor": {
+          "aliases": [],
+          "documentation": "Capture a serializable, edit- and round-trip-resilient `TextQuoteAnchor` for\n`range` inside `editor`'s active view root. Returns `null` for collapsed,\ncross-root, or hidden ranges. Positional `fill.*` IDs are omitted from hints.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "captureTextQuoteAnchor",
+          "runtime": true,
+          "signature": "captureTextQuoteAnchor: (editor: AnyEditor, range: Range, options?: CaptureTextQuoteOptions) => TextQuoteAnchor | null",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:CaptureTextQuoteOptions": {
+          "aliases": [],
+          "documentation": "Options controlling `captureTextQuoteAnchor`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "CaptureTextQuoteOptions",
+          "runtime": false,
+          "signature": "type CaptureTextQuoteOptions = Readonly<{\n  /** UTF-16 prefix/suffix context characters captured around `exact`. Defaults to `32` (clamped `0..256`). */\n  contextLength?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:ChildOf": {
           "aliases": [],
           "documentation": "",
@@ -6175,6 +6197,17 @@
             "TEditor extends EditorRuntimeCarrier"
           ]
         },
+        "platejs:isRelativeAnchorOffset": {
+          "aliases": [],
+          "documentation": "Validates whether `value` is a well-formed serializable `RelativeAnchorOffset`.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "isRelativeAnchorOffset",
+          "runtime": true,
+          "signature": "isRelativeAnchorOffset: (value: unknown) => value is RelativeAnchorOffset",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:isSchemaLens": {
           "aliases": [],
           "documentation": "Returns `true` if `value` is a `SchemaLens` created by schema-lens combinators.",
@@ -6194,6 +6227,17 @@
           "name": "isSchemaLensGraph",
           "runtime": true,
           "signature": "isSchemaLensGraph: (value: unknown) => value is SchemaLensGraph",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:isTextQuoteAnchor": {
+          "aliases": [],
+          "documentation": "Validates whether `value` is a well-formed serializable `TextQuoteAnchor`.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "isTextQuoteAnchor",
+          "runtime": true,
+          "signature": "isTextQuoteAnchor: (value: unknown) => value is TextQuoteAnchor",
           "source": null,
           "typeParameters": []
         },
@@ -9183,6 +9227,39 @@
             "TSpec extends SchemaRecordSet"
           ]
         },
+        "platejs:RelativeAnchorOffset": {
+          "aliases": [],
+          "documentation": "Neutral serializable 2D offset pinning external spatial content (such as ink\nor callouts) relative to a resilient text anchor.\n\nCanonical origin is the top-left of the resolved range's first fragment rect\n(`relativeRects[0]`, falling back to `relativeRect`) in unscaled container\npadding-box pixels. An orphaned `textAnchor` yields no origin.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "RelativeAnchorOffset",
+          "runtime": false,
+          "signature": "type RelativeAnchorOffset = Readonly<{\n  dx: number;\n  dy: number;\n  textAnchor: TextQuoteAnchor;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:relocateTextQuoteAnchor": {
+          "aliases": [],
+          "documentation": "Relocate a serializable `TextQuoteAnchor` or bare W3C `TextQuoteSelector`\nagainst `editor`'s active view root.\n\nRuns exact verification (`hint` -> hint block -> full root) before bounded\ncode-point fuzzy recovery, failing closed to `{ status: 'orphaned' }` on\nambiguous ties, budget exhaustion, or missing content.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "relocateTextQuoteAnchor",
+          "runtime": true,
+          "signature": "relocateTextQuoteAnchor: (editor: AnyEditor, anchor: TextQuoteAnchor | TextQuoteSelector, options?: RelocateTextQuoteOptions) => TextQuoteRelocation",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:RelocateTextQuoteOptions": {
+          "aliases": [],
+          "documentation": "Options controlling `relocateTextQuoteAnchor`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "RelocateTextQuoteOptions",
+          "runtime": false,
+          "signature": "type RelocateTextQuoteOptions = Readonly<{\n  /**\n   * Maximum code-point edit-distance ratio (`editDistance / exactCodePoints`)\n   * accepted for fuzzy recovery. Set `0` to disable fuzzy recovery. Defaults to\n   * `0.2` (clamped `0..0.4`).\n   */\n  maxErrorRatio?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:renameElement": {
           "aliases": [],
           "documentation": "Reversible combinator renaming an element `type` across all document roots.",
@@ -11179,6 +11256,61 @@
           "typeParameters": [
             "N"
           ]
+        },
+        "platejs:TextQuoteAnchor": {
+          "aliases": [],
+          "documentation": "Serializable, edit- and round-trip-resilient text anchor combining a W3C\n`TextQuoteSelector` with an optional structural fast-path hint and root.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "TextQuoteAnchor",
+          "runtime": false,
+          "signature": "type TextQuoteAnchor = Readonly<{\n  hint?: TextQuoteHint;\n  quote: TextQuoteSelector;\n  root?: NamedRootKey;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:TextQuoteEndpointHint": {
+          "aliases": [],
+          "documentation": "Fast-path block-local UTF-16 offset hint for O(1) exact verification before scanning.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "TextQuoteEndpointHint",
+          "runtime": false,
+          "signature": "type TextQuoteEndpointHint = Readonly<{\n  elementId: string;\n  offset: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:TextQuoteHint": {
+          "aliases": [],
+          "documentation": "Optional structural endpoints pairing stable block IDs and offsets with a W3C `TextQuoteSelector`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "TextQuoteHint",
+          "runtime": false,
+          "signature": "type TextQuoteHint = Readonly<{\n  end?: TextQuoteEndpointHint;\n  start: TextQuoteEndpointHint;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:TextQuoteRelocation": {
+          "aliases": [],
+          "documentation": "Discriminated relocation outcome for a `TextQuoteAnchor` or `TextQuoteSelector`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "TextQuoteRelocation",
+          "runtime": false,
+          "signature": "type TextQuoteRelocation = Readonly<{\n  range: Range;\n  status: 'exact';\n}> | Readonly<{\n  distance: number;\n  range: Range;\n  status: 'fuzzy';\n}> | Readonly<{\n  status: 'orphaned';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:TextQuoteSelector": {
+          "aliases": [],
+          "documentation": "W3C Web Annotation `TextQuoteSelector` over a document's logical text/void stream (`\\uFFFC` per void).",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "TextQuoteSelector",
+          "runtime": false,
+          "signature": "type TextQuoteSelector = Readonly<{\n  exact: string;\n  prefix?: string;\n  suffix?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs:TextRemoveTextOptions": {
           "aliases": [],
@@ -13431,7 +13563,7 @@
           "kind": "const",
           "name": "AuthoredPlugin",
           "runtime": true,
-          "signature": "AuthoredPlugin: BasePlugin<Readonly<{\n  readonly dependencies: readonly [BasePluginDependencyReferenceFor<Plugin<Readonly<{\n    readonly schema: {\n      readonly records: {\n        readonly \"authored-contexts\": {\n          readonly history: \"retain\";\n        };\n        readonly \"authored-events\": {\n          readonly history: \"retain\";\n        };\n        readonly \"authored-landed\": {};\n        readonly \"authored-meta\": {};\n        readonly \"authored-reserves\": {};\n        readonly \"authored-verdicts\": {};\n      };\n    };\n  }> & Readonly<{\n    name: \"authoredRecords\";\n  }>>>];\n  readonly name: \"authored\";\n  readonly activate: true;\n  readonly contributions: true;\n  readonly api: {\n    proposeComparison: (input: Readonly<{\n      comparison: Comparison;\n      data?: EditorJsonObject;\n      granularity?: 'block' | 'document';\n      groupIds?: readonly string[];\n    }>) => AuthoredComparisonImportResult;\n    rewind: (target?: AuthoredRewindTarget) => HistoryResult;\n    setView: (view: AuthoredView) => void;\n    subscribeChanges: (listener: (delta: AuthoredChangesDelta) => void) => () => void;\n    subscribeRefusals: (listener: (refusal: AuthoredRefusal) => void) => () => void;\n  };\n  readonly inject: true;\n  readonly read: {\n    view: () => AuthoredView;\n    change: (id: string) => AuthoredChange | null;\n    changes: (query?: AuthoredQuery) => AuthoredPage;\n    details: (id: string) => AuthoredChangeDetails | null;\n    groupDetails: (changeId: string, options?: Readonly<{\n      limit?: number;\n    }>) => AuthoredGroupDetails | null;\n    groups: (query?: AuthoredGroupQuery) => readonly AuthoredChangeGroup[];\n    groupOf: (changeId: string) => AuthoredChangeGroup | null;\n    groupMembers: (changeId: string) => readonly AuthoredChangeMember[] | null;\n    outcome: (id: string, incarnation?: string) => AuthoredOutcome | null;\n    gridLocked: (node: unknown) => boolean;\n    reviewOf: (node: unknown) => AuthoredReview;\n    canRewind: (target?: AuthoredRewindTarget) => boolean;\n  };\n  readonly update: {\n    decide: TxDeclaredMethod<(decisions: AuthoredDecision | readonly AuthoredDecision[]) => AuthoredResult>;\n    withdraw: TxDeclaredMethod<(changes: readonly AuthoredChange[]) => AuthoredResult>;\n    propose: TxOnlyMethod<(options?: {\n      changeId?: string;\n      data?: EditorJsonObject;\n    }) => string>;\n  };\n}>> & Readonly<Record<never, never>>",
+          "signature": "AuthoredPlugin: BasePlugin<Readonly<{\n  readonly dependencies: readonly [BasePluginDependencyReferenceFor<Plugin<Readonly<{\n    readonly schema: {\n      readonly records: {\n        readonly \"authored-contexts\": {\n          readonly history: \"retain\";\n        };\n        readonly \"authored-events\": {\n          readonly history: \"retain\";\n        };\n        readonly \"authored-landed\": {};\n        readonly \"authored-meta\": {};\n        readonly \"authored-reserves\": {};\n        readonly \"authored-verdicts\": {};\n      };\n    };\n  }> & Readonly<{\n    name: \"authoredRecords\";\n  }>>>];\n  readonly name: \"authored\";\n  readonly activate: true;\n  readonly contributions: true;\n  readonly api: {\n    proposeComparison: (input: Readonly<{\n      comparison: Comparison;\n      data?: EditorJsonObject;\n      granularity?: 'block' | 'document';\n      groupIds?: readonly string[];\n    }>) => AuthoredComparisonImportResult;\n    rewind: (target?: AuthoredRewindTarget) => HistoryResult;\n    setView: (view: AuthoredView) => void;\n    subscribeChanges: (listener: (delta: AuthoredChangesDelta) => void) => () => void;\n    subscribeRefusals: (listener: (refusal: AuthoredRefusal) => void) => () => void;\n  };\n  readonly inject: true;\n  readonly read: {\n    view: () => AuthoredView;\n    change: (id: string) => AuthoredChange | null;\n    changes: (query?: AuthoredQuery) => AuthoredPage;\n    details: (id: string) => AuthoredChangeDetails | null;\n    groupDetails: (changeId: string, options?: Readonly<{\n      limit?: number;\n    }>) => AuthoredGroupDetails | null;\n    groups: (query?: AuthoredGroupQuery) => readonly AuthoredChangeGroup[];\n    groupOf: (changeId: string) => AuthoredChangeGroup | null;\n    groupMembers: (changeId: string) => readonly AuthoredChangeMember[] | null;\n    outcome: (id: string, incarnation?: string) => AuthoredOutcome | null;\n    gridLocked: (node: unknown) => boolean;\n    reviewOf: (node: unknown) => AuthoredReview;\n    canRewind: (target?: AuthoredRewindTarget) => boolean;\n    viewBlocks: (target: AuthoredViewBlockTarget) => readonly AuthoredViewBlock[];\n  };\n  readonly update: {\n    decide: TxDeclaredMethod<(decisions: AuthoredDecision | readonly AuthoredDecision[]) => AuthoredResult>;\n    withdraw: TxDeclaredMethod<(changes: readonly AuthoredChange[]) => AuthoredResult>;\n    propose: TxOnlyMethod<(options?: {\n      changeId?: string;\n      data?: EditorJsonObject;\n    }) => string>;\n  };\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },
@@ -13520,6 +13652,28 @@
           "name": "AuthoredView",
           "runtime": false,
           "signature": "type AuthoredView = NonNullable<EditorViewOptions['authored']>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/authored:AuthoredViewBlock": {
+          "aliases": [],
+          "documentation": "One verified top-level block of the active view that shows a pending change,\ncard, or stored range (composed through active preview and `EditorLens`).\n`ranges` holds the surviving view-space ranges inside this block, or `[]`\nwhen the block owns hidden content only.",
+          "entrypoint": "platejs/authored",
+          "kind": "type",
+          "name": "AuthoredViewBlock",
+          "runtime": false,
+          "signature": "type AuthoredViewBlock = Readonly<{\n  id?: string;\n  key: NodeKey;\n  path: Path;\n  ranges: readonly Range[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/authored:AuthoredViewBlockTarget": {
+          "aliases": [],
+          "documentation": "Target for `editor.read.authored.viewBlocks(target)`: a single pending\nchange id, a pending suggestion card/group id, or a stored document range.",
+          "entrypoint": "platejs/authored",
+          "kind": "type",
+          "name": "AuthoredViewBlockTarget",
+          "runtime": false,
+          "signature": "type AuthoredViewBlockTarget = Readonly<{\n  changeId: string;\n}> | Readonly<{\n  groupId: string;\n}> | Readonly<{\n  range: Range;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -18533,6 +18687,17 @@
             "V extends Value = Value"
           ]
         },
+        "platejs/dom:ContainerFrame": {
+          "aliases": [],
+          "documentation": "Padding-box origin, axis-aligned CSS scale, and unscaled dimensions of a\nreference container element in viewport coordinates.",
+          "entrypoint": "platejs/dom",
+          "kind": "type",
+          "name": "ContainerFrame",
+          "runtime": false,
+          "signature": "type ContainerFrame = Readonly<{\n  clientLeft: number;\n  clientTop: number;\n  container: HTMLElement;\n  height: number;\n  left: number;\n  paddingOriginLeft: number;\n  paddingOriginTop: number;\n  rect: ViewportRect;\n  scaleX: number;\n  scaleY: number;\n  top: number;\n  width: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/dom:DataTransferDecodeContext": {
           "aliases": [],
           "documentation": "",
@@ -18879,6 +19044,28 @@
           "name": "KeyboardEventLike",
           "runtime": false,
           "signature": "type KeyboardEventLike = {\n  altKey?: boolean;\n  code?: string;\n  ctrlKey?: boolean;\n  getModifierState?: (key: 'AltGraph') => boolean;\n  key: string;\n  metaKey?: boolean;\n  shiftKey?: boolean;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/dom:projectViewportRectToContainer": {
+          "aliases": [],
+          "documentation": "Project a viewport rect into `frame`'s unscaled container padding-box\ncoordinate space. Returns `null` when `frame` is `null` (rotated/skewed/zero-scale).",
+          "entrypoint": "platejs/dom",
+          "kind": "const",
+          "name": "projectViewportRectToContainer",
+          "runtime": true,
+          "signature": "projectViewportRectToContainer: (rect: ViewportRect, frame: ContainerFrame | null) => ViewportRect | null",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/dom:readContainerFrame": {
+          "aliases": [],
+          "documentation": "Read `container`'s padding-box viewport origin, axis-aligned CSS scale, and\nunscaled size in one `getBoundingClientRect()` call. Returns `null` under\nnon-axis-aligned (rotated/skewed) or zero-scale transforms.",
+          "entrypoint": "platejs/dom",
+          "kind": "const",
+          "name": "readContainerFrame",
+          "runtime": true,
+          "signature": "readContainerFrame: (container: HTMLElement) => ContainerFrame | null",
           "source": null,
           "typeParameters": []
         },
@@ -23646,6 +23833,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:captureTextQuoteAnchor": {
+          "aliases": [],
+          "documentation": "Capture a serializable, edit- and round-trip-resilient `TextQuoteAnchor` for\n`range` inside `editor`'s active view root. Returns `null` for collapsed,\ncross-root, or hidden ranges. Positional `fill.*` IDs are omitted from hints.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "captureTextQuoteAnchor",
+          "runtime": true,
+          "signature": "captureTextQuoteAnchor: (editor: AnyEditor, range: Range, options?: CaptureTextQuoteOptions) => TextQuoteAnchor | null",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:CaptureTextQuoteOptions": {
+          "aliases": [],
+          "documentation": "Options controlling `captureTextQuoteAnchor`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "CaptureTextQuoteOptions",
+          "runtime": false,
+          "signature": "type CaptureTextQuoteOptions = Readonly<{\n  /** UTF-16 prefix/suffix context characters captured around `exact`. Defaults to `32` (clamped `0..256`). */\n  contextLength?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:ChildOf": {
           "aliases": [],
           "documentation": "",
@@ -23889,6 +24098,17 @@
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
           ]
         },
+        "platejs/react:ContainerFrame": {
+          "aliases": [],
+          "documentation": "Padding-box origin, axis-aligned CSS scale, and unscaled dimensions of a\nreference container element in viewport coordinates.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "ContainerFrame",
+          "runtime": false,
+          "signature": "type ContainerFrame = Readonly<{\n  clientLeft: number;\n  clientTop: number;\n  container: HTMLElement;\n  height: number;\n  left: number;\n  paddingOriginLeft: number;\n  paddingOriginTop: number;\n  rect: ViewportRect;\n  scaleX: number;\n  scaleY: number;\n  top: number;\n  width: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:ContainerSiblingProps": {
           "aliases": [],
           "documentation": "Props passed to components rendered beside the Plate container.",
@@ -23997,6 +24217,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:createLineBoxAnchorsOwner": {
+          "aliases": [],
+          "documentation": "Create an imperative single-frame (`#17` `requestMeasure`) subscription owner\nfor one block's visual `LineBoxAnchors`.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "createLineBoxAnchorsOwner",
+          "runtime": true,
+          "signature": "createLineBoxAnchorsOwner: (editor: EditorRuntimeCarrier, initialTarget: LineBoxAnchorTarget | null, options?: AnchorGeometryOptions) => LineBoxAnchorsOwner",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:createMarkInputRule": {
           "aliases": [],
           "documentation": "Create an inline mark input rule triggered by closing delimiters.",
@@ -24005,6 +24236,17 @@
           "name": "createMarkInputRule",
           "runtime": true,
           "signature": "createMarkInputRule: (config: MarkInputRuleConfig) => InsertTextInputRule<MarkInputRuleMatch>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:createRangeAnchorGeometryOwner": {
+          "aliases": [],
+          "documentation": "Create an imperative single-frame (`#17` `requestMeasure`) subscription owner\nfor one `RangeAnchorTarget`. Quote targets relocate once and retain an\ninternal live `Anchor<Range>` (`deletion: 'drop'`) so ordinary keystrokes\nincur zero text-quote stream rebuilds.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "createRangeAnchorGeometryOwner",
+          "runtime": true,
+          "signature": "createRangeAnchorGeometryOwner: (editor: EditorRuntimeCarrier, initialTarget: RangeAnchorTarget | null, options?: AnchorGeometryOptions) => RangeAnchorGeometryOwner",
           "source": null,
           "typeParameters": []
         },
@@ -29627,6 +29869,17 @@
             "TEditor extends EditorRuntimeCarrier"
           ]
         },
+        "platejs/react:isRelativeAnchorOffset": {
+          "aliases": [],
+          "documentation": "Validates whether `value` is a well-formed serializable `RelativeAnchorOffset`.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "isRelativeAnchorOffset",
+          "runtime": true,
+          "signature": "isRelativeAnchorOffset: (value: unknown) => value is RelativeAnchorOffset",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:isSchemaLens": {
           "aliases": [],
           "documentation": "Returns `true` if `value` is a `SchemaLens` created by schema-lens combinators.",
@@ -29646,6 +29899,17 @@
           "name": "isSchemaLensGraph",
           "runtime": true,
           "signature": "isSchemaLensGraph: (value: unknown) => value is SchemaLensGraph",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:isTextQuoteAnchor": {
+          "aliases": [],
+          "documentation": "Validates whether `value` is a well-formed serializable `TextQuoteAnchor`.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "isTextQuoteAnchor",
+          "runtime": true,
+          "signature": "isTextQuoteAnchor: (value: unknown) => value is TextQuoteAnchor",
           "source": null,
           "typeParameters": []
         },
@@ -29866,6 +30130,50 @@
           "name": "LiftLensChangeOptions",
           "runtime": false,
           "signature": "type LiftLensChangeOptions = Readonly<{\n  /**\n   * Optional authored proposal mode: when `intent: 'propose'`, lifts plain\n   * projected edits into canonical authored proposals attributed to `authorId`\n   * on an isolated scratch editor without mutating `editor`.\n   */\n  authored?: Readonly<{\n    authorId: string;\n    intent: 'edit' | 'propose';\n    writePolicy?: 'propose-only';\n    writerScope?: string;\n  }>;\n  /** Canonical document at the base state matching the projected change. */\n  base: EditorDocumentValue | JsonEditorValue;\n  /** Projected-space change to lift into canonical coordinates. */\n  change: DocumentChange;\n  /** Editor providing compiled schema and plugin context (not mutated). */\n  editor: AnyEditor;\n  /** Optional predicate flagging reserved or deleted canonical element IDs. */\n  isReservedId?: (id: string) => boolean;\n  /** Lens defining the projection and write policy. */\n  lens: EditorLens;\n  /** Optional writer-scoped ID allocator used when reminting colliding hidden IDs. */\n  mintId?: () => string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:LineBox": {
+          "aliases": [],
+          "documentation": "One visual line box inside a mounted text-bearing block.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "LineBox",
+          "runtime": false,
+          "signature": "type LineBox = Readonly<{\n  /** Exclusive UTF-16 offset in `LineBoxAnchors.text` (`\\uFFFC` per inline void). */\n  endOffset: number;\n  /** 0-based visual line index inside the block. */\n  index: number;\n  /** Line bounding box in unscaled container padding-box pixels (`null` under rotated/skewed/zero-scale container). */\n  relativeRect: ViewportRect | null;\n  /** Inclusive UTF-16 offset in `LineBoxAnchors.text`. */\n  startOffset: number;\n  /** Line bounding box in viewport coordinates. */\n  viewportRect: ViewportRect;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:LineBoxAnchors": {
+          "aliases": [],
+          "documentation": "Visual line-box snapshot for an AST block target.\n\nWhen the block is virtualized off-screen (`blockGeometry.estimated === true`),\n`lines` is empty `[]` because no live DOM line wrapping exists.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "LineBoxAnchors",
+          "runtime": false,
+          "signature": "type LineBoxAnchors = Readonly<{\n  blockGeometry: AnchorGeometry;\n  lines: readonly LineBox[];\n  text: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:LineBoxAnchorsOwner": {
+          "aliases": [],
+          "documentation": "Imperative subscription controller for one block's visual line boxes.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "LineBoxAnchorsOwner",
+          "runtime": false,
+          "signature": "type LineBoxAnchorsOwner = Readonly<{\n  activate: () => () => void;\n  getServerSnapshot: () => null;\n  getSnapshot: () => LineBoxAnchors | null;\n  measureNow: () => LineBoxAnchors | null;\n  refresh: () => void;\n  subscribe: (listener: (snapshot: LineBoxAnchors | null) => void) => () => void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:LineBoxAnchorTarget": {
+          "aliases": [],
+          "documentation": "AST block targets accepted by `LineBoxAnchors` APIs (excludes raw elements and named chrome).",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "LineBoxAnchorTarget",
+          "runtime": false,
+          "signature": "type LineBoxAnchorTarget = Exclude<NodeAnchorTarget, Readonly<{\n  id: string;\n  kind: 'named';\n}> | Readonly<{\n  element: HTMLElement | null;\n  kind: 'element';\n}>>;",
           "source": null,
           "typeParameters": []
         },
@@ -30411,6 +30719,30 @@
           "signature": "measureElementAnchorGeometry: (element: HTMLElement, options?: Readonly<{\n  clipRect?: ViewportRect | null;\n  container?: HTMLElement | null;\n}>) => AnchorGeometry",
           "source": null,
           "typeParameters": []
+        },
+        "platejs/react:measureLineBoxAnchors": {
+          "aliases": [],
+          "documentation": "Synchronously measure the visual line boxes of one AST block target.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "measureLineBoxAnchors",
+          "runtime": true,
+          "signature": "measureLineBoxAnchors: (editor: EditorRuntimeCarrier, target: LineBoxAnchorTarget, options?: Readonly<{\n  clipRect?: ViewportRect | null;\n  container?: HTMLElement | null;\n  editable?: HTMLElement | null;\n}>) => LineBoxAnchors | null",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:measureRangeAnchors": {
+          "aliases": [],
+          "documentation": "Synchronously measure a batch of `RangeAnchorTarget`s in one read pass,\nsharing a single container-frame and clip-chain read across all targets.\nIdeal inside `#17` `requestMeasure` callbacks for margin-card layout solvers.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "measureRangeAnchors",
+          "runtime": true,
+          "signature": "declare function measureRangeAnchors<TKey extends string>(editor: EditorRuntimeCarrier, targets: ReadonlyMap<TKey, RangeAnchorTarget>, options?: Readonly<{\n  clipRect?: ViewportRect | null;\n  container?: HTMLElement | null;\n  editable?: HTMLElement | null;\n}>): ReadonlyMap<TKey, RangeAnchorGeometry | null>;",
+          "source": null,
+          "typeParameters": [
+            "TKey extends string"
+          ]
         },
         "platejs/react:MeasureRequest": {
           "aliases": [],
@@ -32421,6 +32753,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:projectViewportRectToContainer": {
+          "aliases": [],
+          "documentation": "Project a viewport rect into `frame`'s unscaled container padding-box\ncoordinate space. Returns `null` when `frame` is `null` (rotated/skewed/zero-scale).",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "projectViewportRectToContainer",
+          "runtime": true,
+          "signature": "projectViewportRectToContainer: (rect: ViewportRect, frame: ContainerFrame | null) => ViewportRect | null",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:property": {
           "aliases": [],
           "documentation": "",
@@ -32650,6 +32993,50 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:RangeAnchorGeometry": {
+          "aliases": [],
+          "documentation": "Scale-normalized, clip-aware DOM geometry for one text range anchor,\nincluding off-screen `#17` `HeightMap` block estimation (`estimated: true`).\n\nCanonical origin for `RelativeAnchorOffset` (`{ textAnchor, dx, dy }`) is\n`relativeRects[0]` top-left (falling back to `relativeRect` top-left) in\nunscaled container padding-box pixels.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "RangeAnchorGeometry",
+          "runtime": false,
+          "signature": "type RangeAnchorGeometry = Readonly<{\n  clipRect: ViewportRect | null;\n  containerScaleX: number | null;\n  containerScaleY: number | null;\n  /** True when synthesized from unmounted virtualized HeightMap top-level blocks instead of live DOM ranges. */\n  estimated: boolean;\n  focusRect: ViewportRect | null;\n  rects: readonly ViewportRect[];\n  relativeRect: ViewportRect | null;\n  relativeRects: readonly ViewportRect[] | null;\n  resolvedRange: Range;\n  scrollLeft: number;\n  scrollTop: number;\n  status: RangeAnchorStatus;\n  viewportRect: ViewportRect;\n  visible: boolean;\n  visibleRect: ViewportRect | null;\n  visibleRects: readonly ViewportRect[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:RangeAnchorGeometryOwner": {
+          "aliases": [],
+          "documentation": "Imperative subscription controller for one anchored range's geometry.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "RangeAnchorGeometryOwner",
+          "runtime": false,
+          "signature": "type RangeAnchorGeometryOwner = Readonly<{\n  activate: () => () => void;\n  getServerSnapshot: () => null;\n  getSnapshot: () => RangeAnchorGeometry | null;\n  measureNow: () => RangeAnchorGeometry | null;\n  refresh: () => void;\n  subscribe: (listener: (geometry: RangeAnchorGeometry | null) => void) => () => void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:RangeAnchorStatus": {
+          "aliases": [],
+          "documentation": "Match fidelity of a resolved `RangeAnchorGeometry`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "RangeAnchorStatus",
+          "runtime": false,
+          "signature": "type RangeAnchorStatus = 'exact' | 'fuzzy';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:RangeAnchorTarget": {
+          "aliases": [],
+          "documentation": "Target describing a live range, live `Anchor<Range>`, or serializable `TextQuoteAnchor`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "RangeAnchorTarget",
+          "runtime": false,
+          "signature": "type RangeAnchorTarget = Readonly<{\n  kind: 'range';\n  range: Range;\n}> | Readonly<{\n  anchor: ReadonlyAnchor<Range>;\n  kind: 'anchor';\n}> | Readonly<{\n  kind: 'quote';\n  maxErrorRatio?: number;\n  quote: TextQuoteAnchor;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:RangeApi": {
           "aliases": [],
           "documentation": "",
@@ -32809,6 +33196,17 @@
           "typeParameters": [
             "T = Ancestor"
           ]
+        },
+        "platejs/react:readContainerFrame": {
+          "aliases": [],
+          "documentation": "Read `container`'s padding-box viewport origin, axis-aligned CSS scale, and\nunscaled size in one `getBoundingClientRect()` call. Returns `null` under\nnon-axis-aligned (rotated/skewed) or zero-scale transforms.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "readContainerFrame",
+          "runtime": true,
+          "signature": "readContainerFrame: (container: HTMLElement) => ContainerFrame | null",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/react:ReadDescendant": {
           "aliases": [],
@@ -33040,6 +33438,39 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:RelativeAnchorOffset": {
+          "aliases": [],
+          "documentation": "Neutral serializable 2D offset pinning external spatial content (such as ink\nor callouts) relative to a resilient text anchor.\n\nCanonical origin is the top-left of the resolved range's first fragment rect\n(`relativeRects[0]`, falling back to `relativeRect`) in unscaled container\npadding-box pixels. An orphaned `textAnchor` yields no origin.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "RelativeAnchorOffset",
+          "runtime": false,
+          "signature": "type RelativeAnchorOffset = Readonly<{\n  dx: number;\n  dy: number;\n  textAnchor: TextQuoteAnchor;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:relocateTextQuoteAnchor": {
+          "aliases": [],
+          "documentation": "Relocate a serializable `TextQuoteAnchor` or bare W3C `TextQuoteSelector`\nagainst `editor`'s active view root.\n\nRuns exact verification (`hint` -> hint block -> full root) before bounded\ncode-point fuzzy recovery, failing closed to `{ status: 'orphaned' }` on\nambiguous ties, budget exhaustion, or missing content.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "relocateTextQuoteAnchor",
+          "runtime": true,
+          "signature": "relocateTextQuoteAnchor: (editor: AnyEditor, anchor: TextQuoteAnchor | TextQuoteSelector, options?: RelocateTextQuoteOptions) => TextQuoteRelocation",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:RelocateTextQuoteOptions": {
+          "aliases": [],
+          "documentation": "Options controlling `relocateTextQuoteAnchor`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "RelocateTextQuoteOptions",
+          "runtime": false,
+          "signature": "type RelocateTextQuoteOptions = Readonly<{\n  /**\n   * Maximum code-point edit-distance ratio (`editDistance / exactCodePoints`)\n   * accepted for fuzzy recovery. Set `0` to disable fuzzy recovery. Defaults to\n   * `0.2` (clamped `0..0.4`).\n   */\n  maxErrorRatio?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:renameElement": {
           "aliases": [],
           "documentation": "Reversible combinator renaming an element `type` across all document roots.",
@@ -33245,7 +33676,7 @@
         },
         "platejs/react:requestMeasure": {
           "aliases": [],
-          "documentation": "Schedule a paired DOM read/write pass on the editor's single-frame DOM phase\nscheduler. All queued `read` callbacks run together in `'dom-read'` before\nany `write` callback runs in `'dom-write'`. Requests sharing `key` coalesce\nwithin the same frame; requests added while a batch is draining defer cleanly\nto the next frame.",
+          "documentation": "Schedule a paired DOM read/write pass on the editor's single-frame DOM phase\nscheduler. All queued `read` callbacks run together in `'dom-read'` before\nany `write` callback runs in `'dom-write'`. Requests sharing `key` coalesce\nwithin the same frame; requests added while a batch is draining defer cleanly\nto the next frame. Survives Editable mount, unmount, remount, and root swaps\nvia DOM scope generation fencing.",
           "entrypoint": "platejs/react",
           "kind": "function",
           "name": "requestMeasure",
@@ -35328,6 +35759,61 @@
             "N"
           ]
         },
+        "platejs/react:TextQuoteAnchor": {
+          "aliases": [],
+          "documentation": "Serializable, edit- and round-trip-resilient text anchor combining a W3C\n`TextQuoteSelector` with an optional structural fast-path hint and root.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "TextQuoteAnchor",
+          "runtime": false,
+          "signature": "type TextQuoteAnchor = Readonly<{\n  hint?: TextQuoteHint;\n  quote: TextQuoteSelector;\n  root?: NamedRootKey;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:TextQuoteEndpointHint": {
+          "aliases": [],
+          "documentation": "Fast-path block-local UTF-16 offset hint for O(1) exact verification before scanning.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "TextQuoteEndpointHint",
+          "runtime": false,
+          "signature": "type TextQuoteEndpointHint = Readonly<{\n  elementId: string;\n  offset: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:TextQuoteHint": {
+          "aliases": [],
+          "documentation": "Optional structural endpoints pairing stable block IDs and offsets with a W3C `TextQuoteSelector`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "TextQuoteHint",
+          "runtime": false,
+          "signature": "type TextQuoteHint = Readonly<{\n  end?: TextQuoteEndpointHint;\n  start: TextQuoteEndpointHint;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:TextQuoteRelocation": {
+          "aliases": [],
+          "documentation": "Discriminated relocation outcome for a `TextQuoteAnchor` or `TextQuoteSelector`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "TextQuoteRelocation",
+          "runtime": false,
+          "signature": "type TextQuoteRelocation = Readonly<{\n  range: Range;\n  status: 'exact';\n}> | Readonly<{\n  distance: number;\n  range: Range;\n  status: 'fuzzy';\n}> | Readonly<{\n  status: 'orphaned';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:TextQuoteSelector": {
+          "aliases": [],
+          "documentation": "W3C Web Annotation `TextQuoteSelector` over a document's logical text/void stream (`\\uFFFC` per void).",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "TextQuoteSelector",
+          "runtime": false,
+          "signature": "type TextQuoteSelector = Readonly<{\n  exact: string;\n  prefix?: string;\n  suffix?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:TextRemoveTextOptions": {
           "aliases": [],
           "documentation": "",
@@ -36398,6 +36884,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:useLineBoxAnchors": {
+          "aliases": [],
+          "documentation": "Subscribe a Plate React component to batched single-frame (`requestMeasure`)\nvisual line-box geometry for an AST block target under the active (or given)\nPlate editor.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "useLineBoxAnchors",
+          "runtime": true,
+          "signature": "declare function useLineBoxAnchors(target: LineBoxAnchorTarget | null, options?: UseAnchorGeometryOptions): LineBoxAnchors | null;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:useLineBoxAnchorsFrame": {
+          "aliases": [],
+          "documentation": "Subscribe imperatively to batched single-frame `LineBoxAnchors` under the\nactive (or given) Plate editor without triggering React re-renders.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "useLineBoxAnchorsFrame",
+          "runtime": true,
+          "signature": "declare function useLineBoxAnchorsFrame(target: LineBoxAnchorTarget | null, onLines: (snapshot: LineBoxAnchors | null) => void, options?: UseAnchorGeometryOptions): () => LineBoxAnchors | null;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:useModelEditor": {
           "aliases": [],
           "documentation": "Get the complete document editor owned by the nearest EditorRoot.",
@@ -36444,6 +36952,28 @@
             "P extends PluginReference$1",
             "K extends PluginStoreKey<DefinitionOf$1<P>> = PluginStoreKey<DefinitionOf$1<P>>"
           ]
+        },
+        "platejs/react:useRangeAnchorGeometry": {
+          "aliases": [],
+          "documentation": "Subscribe a Plate React component to batched single-frame (`requestMeasure`)\nscale-normalized geometry for a `Range`, live `Anchor<Range>`, or\nserializable `TextQuoteAnchor` under the active (or given) Plate editor.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "useRangeAnchorGeometry",
+          "runtime": true,
+          "signature": "declare function useRangeAnchorGeometry(target: RangeAnchorTarget | null, options?: UseAnchorGeometryOptions): RangeAnchorGeometry | null;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:useRangeAnchorGeometryFrame": {
+          "aliases": [],
+          "documentation": "Subscribe imperatively to batched single-frame `RangeAnchorGeometry` under\nthe active (or given) Plate editor without triggering React re-renders.",
+          "entrypoint": "platejs/react",
+          "kind": "function",
+          "name": "useRangeAnchorGeometryFrame",
+          "runtime": true,
+          "signature": "declare function useRangeAnchorGeometryFrame(target: RangeAnchorTarget | null, onGeometry: (geometry: RangeAnchorGeometry | null) => void, options?: UseAnchorGeometryOptions): () => RangeAnchorGeometry | null;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/react:useRegisterAnchor": {
           "aliases": [],

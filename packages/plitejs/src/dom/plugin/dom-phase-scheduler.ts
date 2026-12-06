@@ -482,6 +482,24 @@ export const installEditorDOMPhaseScheduler = (
   };
 };
 
+/** Resolve the current mounted root + explicit scheduler binding for `editor`. */
+export const getEditorDOMPhaseSchedulerBinding = (
+  editor: Editor
+): Readonly<{
+  root: HTMLElement | null;
+  scheduler: DOMPhaseScheduler | null;
+}> => {
+  const root = resolveEditorDOMRoot(editor);
+  const registrations = root
+    ? ROOT_TO_DOM_PHASE_SCHEDULERS.get(root)
+    : undefined;
+  const scheduler =
+    registrations?.findLast((registration) => registration.editor === editor)
+      ?.scheduler ?? null;
+
+  return { root, scheduler };
+};
+
 /** Schedule DOM work through the mounted root or a disposable host fallback. */
 export const scheduleEditorDOMPhase = (
   editor: Editor,

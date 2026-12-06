@@ -28,6 +28,8 @@ export {
   type AuthoredReview,
   type AuthoredRewindTarget,
   type AuthoredView,
+  type AuthoredViewBlock,
+  type AuthoredViewBlockTarget,
   type GaveWrite,
   type SplitGave,
 } from 'plitejs/authored';

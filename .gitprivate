@@ -72,6 +72,7 @@ vitest.config.*
 /packages/plitejs/scripts/native-invariants*
 /packages/plitejs/scripts/selection-invariants*
 /packages/plitejs/scripts/editing-ranges-invariants*
+/packages/plitejs/scripts/resilient-range-anchors-invariants*
 /packages/platejs/scripts/markdown-round-trip*
 /packages/plitejs/scripts/check-harness.ts
 /packages/plitejs/scripts/letter-commands.ts

@@ -103,7 +103,7 @@ import { contentRootsOf, type Roots, rootOf, sameRoots } from './roots';
 import type { RunContext } from './runs';
 import { countLedgerWork } from './work';
 
-export { firstShownGroupRank, type ViewPlaces };
+export { firstShownGroupRank, holdsSite, type ViewPlaces };
 
 type MarksValidator = ReturnType<typeof createDocumentMarksValidator>;
 

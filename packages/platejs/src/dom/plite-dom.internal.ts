@@ -9,12 +9,15 @@ export {
   isDOMElement,
   isDOMNode,
   isHotkey,
+  projectViewportRectToContainer,
+  readContainerFrame,
   readDOMSelectionRange,
   usesAppleDOMHotkeys,
   writeDOMSelection,
 } from 'plitejs/dom';
 
 export type {
+  ContainerFrame,
   DOMApi,
   DOMClipboardApi,
   DOMElement,

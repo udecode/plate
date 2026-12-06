@@ -3,6 +3,8 @@ export {
   domCommands,
   dataTransferFormats,
   isHotkey,
+  projectViewportRectToContainer,
+  readContainerFrame,
   usesAppleDOMHotkeys,
   writeDataTransferFragment,
 } from 'plitejs/dom';
@@ -10,6 +12,7 @@ export {
 export type {
   ClipboardSliceRead,
   ClipboardSliceWrite,
+  ContainerFrame,
   DOMApi,
   DOMClipboardApi,
   DOMDragApi,

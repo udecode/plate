@@ -726,6 +726,8 @@ export type BookView = Readonly<{
   /** The cards of `ids`, given in document order, one summary per card. */
   cardsOf: (ids: readonly string[]) => AuthoredChangeGroup[];
   change: (id: string) => AuthoredChange | null;
+  /** Stored token spans in `root` for every occurrence of the single change `changeId`. */
+  changeSpansIn: (root: string, changeId: string) => readonly Span[];
   /** The earliest stored top-level block rank in `root` holding `groupId`, or null. */
   firstRankIn: (root: string, groupId: string) => number | null;
   groupOf: (id: string) => AuthoredChangeGroup | null;
@@ -1047,6 +1049,9 @@ export class ChangeBook {
     read.view = Object.freeze({
       cardsOf: fresh((ids: readonly string[]) => this.cardsOf(ids)),
       change: fresh((id: string) => this.change(id)),
+      changeSpansIn: fresh((root: string, changeId: string) =>
+        this.changeSpansIn(root, changeId)
+      ),
       firstRankIn: fresh((root: string, groupId: string) =>
         this.firstRankIn(root, groupId)
       ),
@@ -1479,6 +1484,36 @@ export class ChangeBook {
     }
 
     return first;
+  }
+
+  private changeSpansIn(root: string, changeId: string): readonly Span[] {
+    const rootBook = this.roots.get(root);
+
+    if (!rootBook) return [];
+
+    const held = rootBook.held.get(changeId);
+
+    if (!held) return [];
+
+    const spans: Span[] = [];
+
+    for (const slot of held.holders) {
+      const start = rootBook.slots.sumBefore(
+        rootBook.slots.rankOf(slot),
+        TOKENS
+      );
+
+      for (const { from: occFrom, node } of slot.changes.occurrences.get(
+        changeId
+      ) ?? []) {
+        spans.push([
+          start + occFrom,
+          start + occFrom + tokenLength(node as JsonNode),
+        ]);
+      }
+    }
+
+    return spans;
   }
 
   private groupSpansIn(root: string, groupId: string): readonly Span[] {

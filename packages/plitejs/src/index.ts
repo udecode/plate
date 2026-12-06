@@ -67,6 +67,20 @@ export type {
   ReadonlyAnchor,
 } from './core/anchor';
 export {
+  captureTextQuoteAnchor,
+  isRelativeAnchorOffset,
+  isTextQuoteAnchor,
+  relocateTextQuoteAnchor,
+  type CaptureTextQuoteOptions,
+  type RelativeAnchorOffset,
+  type RelocateTextQuoteOptions,
+  type TextQuoteAnchor,
+  type TextQuoteEndpointHint,
+  type TextQuoteHint,
+  type TextQuoteRelocation,
+  type TextQuoteSelector,
+} from './core/text-quote-anchor';
+export {
   canonicalDocumentDigest,
   canonicalJsonString,
 } from './core/canonical-digest';

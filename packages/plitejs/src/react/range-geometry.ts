@@ -12,7 +12,6 @@ import {
   DOMEditor,
   EDITOR_TO_ELEMENT,
   hasUsableDOMRect,
-  scheduleEditorDOMPhase,
   type ViewportRect,
 } from '../dom/internal';
 import {
@@ -24,6 +23,7 @@ import { subscribeEditorDOMScope } from '../dom/plugin/dom-editor';
 import { findDOMRootRuntime } from '../dom/plugin/dom-root-runtime';
 import { getFlatTreeParentElement } from '../dom/utils/dom';
 import { useIsomorphicLayoutEffect } from './hooks/use-isomorphic-layout-effect';
+import { requestMeasure } from './request-measure';
 
 export type { ViewportRect };
 
@@ -83,7 +83,7 @@ type EdgeBox = Readonly<
   Pick<ViewportRect, 'bottom' | 'left' | 'right' | 'top'>
 >;
 
-const toViewportRect = (rect: DOMRect | DOMRectReadOnly): ViewportRect =>
+export const toViewportRect = (rect: DOMRect | DOMRectReadOnly): ViewportRect =>
   Object.freeze({
     bottom: rect.bottom,
     height: rect.height,
@@ -133,7 +133,9 @@ const isGeometryEqual = (
     isRectEqual(left.clipRect, right.clipRect) &&
     isRangeRectsEqual(left.visible, right.visible));
 
-const unionRects = (rects: readonly ViewportRect[]): ViewportRect | null =>
+export const unionRects = (
+  rects: readonly ViewportRect[]
+): ViewportRect | null =>
   rects.length === 0
     ? null
     : createViewportRect(
@@ -155,7 +157,7 @@ const isOutside = (
   return end <= clipStart || start >= clipEnd;
 };
 
-const cutRect = (rect: EdgeBox, clip: ViewportRect) =>
+export const cutRect = (rect: EdgeBox, clip: ViewportRect) =>
   isOutside(rect.top, rect.bottom, clip.top, clip.bottom) ||
   isOutside(rect.left, rect.right, clip.left, clip.right)
     ? null
@@ -472,16 +474,12 @@ const createGeometryCoordinator = (
     }
 
     scheduledEditable = editable;
-    cancelScheduled = scheduleEditorDOMPhase(
-      view,
-      'dom-read',
-      'Range geometry',
-      flush,
-      {
-        key: 'range-geometry',
-        timing: 'animation-frame',
-      }
-    );
+    cancelScheduled = requestMeasure(view, {
+      key: 'range-geometry',
+      read: () => {
+        flush();
+      },
+    });
   }
 
   function requestAll() {
@@ -665,7 +663,7 @@ const getGeometryCoordinator = (
  * its window. Resolving such a point reads the model and scans the DOM before
  * it fails, once per range and commit.
  */
-const isRangeVirtualized = (
+export const isRangeVirtualized = (
   editor: GeometryEditor,
   editable: HTMLElement,
   range: Range
@@ -680,13 +678,13 @@ const isRangeVirtualized = (
   );
 };
 
-type RangeDOM = Readonly<{
+export type RangeDOM = Readonly<{
   collapsed: boolean;
   domRange: globalThis.Range;
   focusDOMRange: globalThis.Range;
 }>;
 
-const resolveRangeDOM = (
+export const resolveRangeDOM = (
   editor: GeometryEditor,
   editable: HTMLElement,
   range: Range
@@ -715,7 +713,10 @@ const resolveRangeDOM = (
   }
 };
 
-const measureRangeDOM = (editable: HTMLElement, resolved: RangeDOM | null) =>
+export const measureRangeDOM = (
+  editable: HTMLElement,
+  resolved: RangeDOM | null
+) =>
   resolved
     ? resolveDOMRangeGeometry(
         editable,
@@ -740,7 +741,7 @@ type TextBoundary = Readonly<{ data: string; node: Node; offset: number }>;
  * the next measure of the same range reuses it while every end still sits at
  * the same offset of the same connected text node with the same text.
  */
-type KeptRangeDOM = Readonly<{
+export type KeptRangeDOM = Readonly<{
   boundaries: readonly TextBoundary[];
   editable: HTMLElement;
   range: Range;
@@ -755,7 +756,7 @@ const readBoundaries = ({ domRange, focusDOMRange }: RangeDOM) =>
     [focusDOMRange.startContainer, focusDOMRange.startOffset],
   ] as const;
 
-const keepRangeDOM = (
+export const keepRangeDOM = (
   resolved: RangeDOM,
   range: Range,
   view: GeometryEditor,
@@ -771,7 +772,7 @@ const keepRangeDOM = (
   return { boundaries, editable, range, resolved, view };
 };
 
-const isRangeDOMKept = (kept: KeptRangeDOM) =>
+export const isRangeDOMKept = (kept: KeptRangeDOM) =>
   readBoundaries(kept.resolved).every(([node, offset], index) => {
     const boundary = kept.boundaries[index];
 
@@ -797,7 +798,10 @@ export const resolveDOMRangeGeometry = (
     return null;
   }
 
-  let focusDOMRect: DOMRect | null = focusDOMRange.getBoundingClientRect();
+  let focusDOMRect: DOMRect | null =
+    typeof focusDOMRange.getBoundingClientRect === 'function'
+      ? focusDOMRange.getBoundingClientRect()
+      : null;
 
   if (!hasUsableDOMRect(focusDOMRect)) {
     const focusContainer =
@@ -814,9 +818,10 @@ export const resolveDOMRangeGeometry = (
   const focusRect = hasUsableDOMRect(focusDOMRect)
     ? toViewportRect(focusDOMRect)
     : null;
-  const rects = collapsed
-    ? []
-    : Array.from(domRange.getClientRects(), toViewportRect);
+  const rects =
+    collapsed || typeof domRange.getClientRects !== 'function'
+      ? []
+      : Array.from(domRange.getClientRects(), toViewportRect);
   const boundingRect = unionRects(rects) ?? focusRect;
 
   if (!boundingRect) return null;

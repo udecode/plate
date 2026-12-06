@@ -89,3 +89,8 @@ export {
   readDOMSelectionRange,
   writeDOMSelection,
 } from './utils/selection-writes';
+export type { ContainerFrame } from './utils/container-frame';
+export {
+  projectViewportRectToContainer,
+  readContainerFrame,
+} from './utils/container-frame';

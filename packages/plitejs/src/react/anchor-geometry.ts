@@ -9,12 +9,17 @@ import {
   type Path,
   type ReadonlyAnchor,
 } from '..';
+import { readShownPreview } from '../core/authored-runtime';
 import {
   type EditorRuntimeCarrier,
   getEditorRuntimeOwner,
   getEditorRuntimeRoot,
 } from '../core/editor-runtime';
-import { isEditorLensView } from '../core/lens-host';
+import {
+  getEditorViewLens,
+  getViewLensSession,
+  isEditorLensView,
+} from '../core/lens-host';
 import { getOwnerStore } from '../core/owner-store';
 import { subscribeEditorViewState } from '../core/public-state';
 import { readMountedRootViewEditors } from '../core/root-target';
@@ -30,6 +35,11 @@ import {
 } from '../dom/plugin/dom-drag-scroll';
 import { subscribeEditorDOMScope } from '../dom/plugin/dom-editor';
 import { findDOMRootRuntime } from '../dom/plugin/dom-root-runtime';
+import {
+  type ContainerFrame,
+  projectViewportRectToContainer,
+  readContainerFrame,
+} from '../dom/utils/container-frame';
 import { getFlatTreeParentElement } from '../dom/utils/dom';
 import { getViewPresentation } from '../editor-runtime-view';
 import { getPathByNodeKey } from './editable/runtime-editor-api';
@@ -283,211 +293,6 @@ const cutRect = (
   return createViewportRect(left, top, right, bottom);
 };
 
-const parseTransformMatrix = (
-  transform: string
-): Readonly<{
-  axisAligned: boolean;
-  scaleX: number;
-  scaleY: number;
-}> | null => {
-  if (!transform || transform === 'none') return null;
-
-  if (typeof globalThis.DOMMatrixReadOnly === 'function') {
-    try {
-      const m = new globalThis.DOMMatrixReadOnly(transform);
-
-      if (
-        !Number.isFinite(m.m11) ||
-        !Number.isFinite(m.m22) ||
-        Math.abs(m.m12) > 1e-6 ||
-        Math.abs(m.m13) > 1e-6 ||
-        Math.abs(m.m14) > 1e-6 ||
-        Math.abs(m.m21) > 1e-6 ||
-        Math.abs(m.m23) > 1e-6 ||
-        Math.abs(m.m24) > 1e-6 ||
-        Math.abs(m.m31) > 1e-6 ||
-        Math.abs(m.m32) > 1e-6 ||
-        Math.abs(m.m34) > 1e-6
-      ) {
-        return { axisAligned: false, scaleX: 0, scaleY: 0 };
-      }
-
-      return {
-        axisAligned: true,
-        scaleX: Math.abs(m.m11),
-        scaleY: Math.abs(m.m22),
-      };
-    } catch {
-      // Fall through to regex parser for environments with partial DOMMatrix.
-    }
-  }
-
-  const m2d = transform.match(/^matrix\(([^)]+)\)$/);
-
-  if (m2d) {
-    const nums = m2d[1]
-      .split(',')
-      .map((part) => Number.parseFloat(part.trim()));
-
-    if (nums.length === 6 && nums.every(Number.isFinite)) {
-      const [a, b, c, d] = nums as [number, number, number, number];
-
-      if (Math.abs(b) > 1e-6 || Math.abs(c) > 1e-6) {
-        return { axisAligned: false, scaleX: 0, scaleY: 0 };
-      }
-
-      return { axisAligned: true, scaleX: Math.abs(a), scaleY: Math.abs(d) };
-    }
-  }
-
-  const m3d = transform.match(/^matrix3d\(([^)]+)\)$/);
-
-  if (m3d) {
-    const nums = m3d[1]
-      .split(',')
-      .map((part) => Number.parseFloat(part.trim()));
-
-    if (nums.length === 16 && nums.every(Number.isFinite)) {
-      const [m11, m12, m13, m14, m21, m22, m23, m24, m31, m32, , m34] = nums;
-
-      if (
-        Math.abs(m12) > 1e-6 ||
-        Math.abs(m13) > 1e-6 ||
-        Math.abs(m14) > 1e-6 ||
-        Math.abs(m21) > 1e-6 ||
-        Math.abs(m23) > 1e-6 ||
-        Math.abs(m24) > 1e-6 ||
-        Math.abs(m31) > 1e-6 ||
-        Math.abs(m32) > 1e-6 ||
-        Math.abs(m34) > 1e-6
-      ) {
-        return { axisAligned: false, scaleX: 0, scaleY: 0 };
-      }
-
-      return {
-        axisAligned: true,
-        scaleX: Math.abs(m11),
-        scaleY: Math.abs(m22),
-      };
-    }
-  }
-
-  const scaleFn = transform.match(
-    /^scale\(\s*([^,)\s]+)(?:\s*,\s*([^)\s]+))?\s*\)$/
-  );
-
-  if (scaleFn) {
-    const sx = Number.parseFloat(scaleFn[1]);
-    const sy = scaleFn[2] !== undefined ? Number.parseFloat(scaleFn[2]) : sx;
-
-    if (Number.isFinite(sx) && Number.isFinite(sy)) {
-      return { axisAligned: true, scaleX: Math.abs(sx), scaleY: Math.abs(sy) };
-    }
-  }
-
-  if (/\b(?:rotate|skew|matrix)/i.test(transform)) {
-    return { axisAligned: false, scaleX: 0, scaleY: 0 };
-  }
-
-  return null;
-};
-
-const parseCssZoom = (style: CSSStyleDeclaration): number => {
-  const raw = (style as CSSStyleDeclaration & { zoom?: string }).zoom;
-
-  if (!raw || raw === 'normal' || raw === '1') return 1;
-  if (raw.endsWith('%')) {
-    const pct = Number.parseFloat(raw.slice(0, -1));
-
-    return Number.isFinite(pct) && pct > 0 ? pct / 100 : 1;
-  }
-
-  const numeric = Number.parseFloat(raw);
-
-  return Number.isFinite(numeric) && numeric > 0 ? numeric : 1;
-};
-
-const computeAxisAlignedScale = (
-  container: HTMLElement,
-  containerRect: ViewportRect
-): Readonly<{ scaleX: number; scaleY: number }> | null => {
-  const view = container.ownerDocument.defaultView;
-  let cssScaleX = 1;
-  let cssScaleY = 1;
-  let hasExplicitCssScale = false;
-
-  if (view?.getComputedStyle) {
-    let cur: Element | null = container;
-
-    while (cur) {
-      const style = view.getComputedStyle(cur);
-      const parsed = parseTransformMatrix(style.transform);
-
-      if (parsed) {
-        if (!parsed.axisAligned) return null;
-        cssScaleX *= parsed.scaleX;
-        cssScaleY *= parsed.scaleY;
-        if (
-          Math.abs(parsed.scaleX - 1) > 1e-6 ||
-          Math.abs(parsed.scaleY - 1) > 1e-6
-        ) {
-          hasExplicitCssScale = true;
-        }
-      }
-
-      const zoom = parseCssZoom(style);
-
-      if (Math.abs(zoom - 1) > 1e-6) {
-        cssScaleX *= zoom;
-        cssScaleY *= zoom;
-        hasExplicitCssScale = true;
-      }
-
-      cur = getFlatTreeParentElement(cur);
-    }
-  }
-
-  if (
-    !Number.isFinite(cssScaleX) ||
-    !Number.isFinite(cssScaleY) ||
-    cssScaleX <= 1e-6 ||
-    cssScaleY <= 1e-6
-  ) {
-    return null;
-  }
-
-  if (hasExplicitCssScale) {
-    return { scaleX: cssScaleX, scaleY: cssScaleY };
-  }
-
-  let scaleX = 1;
-  let scaleY = 1;
-
-  if (
-    container.offsetWidth > 0 &&
-    Math.abs(containerRect.width - container.offsetWidth) > 0.501
-  ) {
-    scaleX = containerRect.width / container.offsetWidth;
-  }
-  if (
-    container.offsetHeight > 0 &&
-    Math.abs(containerRect.height - container.offsetHeight) > 0.501
-  ) {
-    scaleY = containerRect.height / container.offsetHeight;
-  }
-
-  if (
-    !Number.isFinite(scaleX) ||
-    !Number.isFinite(scaleY) ||
-    scaleX <= 1e-6 ||
-    scaleY <= 1e-6
-  ) {
-    return null;
-  }
-
-  return { scaleX, scaleY };
-};
-
 const isFixedPositioned = (element: HTMLElement): boolean => {
   const view = element.ownerDocument.defaultView;
 
@@ -594,7 +399,7 @@ const computeLayoutRect = (
   return null;
 };
 
-const readCumulativeScroll = (
+export const readCumulativeScroll = (
   element: HTMLElement,
   container: HTMLElement | null
 ): Readonly<{ scrollLeft: number; scrollTop: number }> => {
@@ -692,15 +497,19 @@ const readTargetClipRect = (element: HTMLElement): TargetClipResult => {
 };
 
 /**
- * Synchronously measure an element's layout-stable `layoutRect`, scale-normalized
- * `relativeRect`, live `viewportRect`, container scale, scroll offsets, and
- * clip-chain visibility.
+ * Shared element measurement reusing an already-read ContainerFrame and clip result.
+ *
+ * @internal
  */
-export const measureElementAnchorGeometry = (
+export const measureElementAnchorGeometryWithFrame = (
   element: HTMLElement,
   options?: Readonly<{
+    clipResult?:
+      | Readonly<{ clipRect: ViewportRect | null; kind: 'bounded' }>
+      | Readonly<{ kind: 'unbounded' }>;
     clipRect?: ViewportRect | null;
     container?: HTMLElement | null;
+    containerFrame?: ContainerFrame | null;
   }>
 ): AnchorGeometry => {
   const container = options?.container ?? null;
@@ -712,26 +521,19 @@ export const measureElementAnchorGeometry = (
   let relativeRect: ViewportRect | null = viewportRect;
 
   if (container) {
-    const containerRect = toViewportRect(container.getBoundingClientRect());
-    const scale = computeAxisAlignedScale(container, containerRect);
+    const frame =
+      options?.containerFrame !== undefined
+        ? options.containerFrame
+        : readContainerFrame(container);
 
-    if (!scale) {
+    if (!frame) {
       containerScaleX = null;
       containerScaleY = null;
       relativeRect = null;
     } else {
-      containerScaleX = scale.scaleX;
-      containerScaleY = scale.scaleY;
-      const left =
-        (viewportRect.left - containerRect.left) / scale.scaleX -
-        container.clientLeft;
-      const top =
-        (viewportRect.top - containerRect.top) / scale.scaleY -
-        container.clientTop;
-      const width = viewportRect.width / scale.scaleX;
-      const height = viewportRect.height / scale.scaleY;
-
-      relativeRect = createViewportRect(left, top, left + width, top + height);
+      containerScaleX = frame.scaleX;
+      containerScaleY = frame.scaleY;
+      relativeRect = projectViewportRectToContainer(viewportRect, frame);
     }
   }
 
@@ -743,7 +545,7 @@ export const measureElementAnchorGeometry = (
     ({ clipRect } = options);
     visibleRect = clipRect ? cutRect(viewportRect, clipRect) : null;
   } else {
-    const targetClip = readTargetClipRect(element);
+    const targetClip = options?.clipResult ?? readTargetClipRect(element);
 
     if (targetClip.kind === 'unbounded') {
       clipRect = null;
@@ -775,7 +577,20 @@ export const measureElementAnchorGeometry = (
   });
 };
 
-const isNumberWithin = (
+/**
+ * Synchronously measure an element's layout-stable `layoutRect`, scale-normalized
+ * `relativeRect`, live `viewportRect`, container scale, scroll offsets, and
+ * clip-chain visibility.
+ */
+export const measureElementAnchorGeometry = (
+  element: HTMLElement,
+  options?: Readonly<{
+    clipRect?: ViewportRect | null;
+    container?: HTMLElement | null;
+  }>
+): AnchorGeometry => measureElementAnchorGeometryWithFrame(element, options);
+
+export const isNumberWithin = (
   left: number | null,
   right: number | null,
   epsilon: number
@@ -786,7 +601,7 @@ const isNumberWithin = (
   return Math.abs(left - right) <= epsilon;
 };
 
-const isRectWithin = (
+export const isRectWithin = (
   left: ViewportRect | null,
   right: ViewportRect | null,
   epsilon: number
@@ -827,7 +642,7 @@ const isAnchorGeometryEqual = (
   );
 };
 
-const resolveViewAndEditable = (
+export const resolveViewAndEditable = (
   editor: EditorRuntimeCarrier,
   editable: HTMLElement | null | undefined,
   requestedRoot: NamedRootKey | undefined
@@ -836,11 +651,25 @@ const resolveViewAndEditable = (
   const editorAsView = editor as unknown as Editor;
   const expectedPresentation = getViewPresentation(editorAsView);
   const expectedLens = isEditorLensView(editorAsView);
+  const expectedLensDef = expectedLens
+    ? getEditorViewLens(editorAsView)
+    : undefined;
+  const expectedLensSession = expectedLens
+    ? getViewLensSession(editorAsView)
+    : undefined;
+  const expectedPreview = readShownPreview(editorAsView);
 
-  const matchesView = (candidate: Editor): boolean => {
+  const matchesRootAndLens = (candidate: Editor): boolean => {
     if (getEditorRuntimeOwner(candidate) !== owner) return false;
     if (isEditorLensView(candidate) !== expectedLens) return false;
-    if (getViewPresentation(candidate) !== expectedPresentation) return false;
+    if (
+      expectedLens &&
+      (getEditorViewLens(candidate) !== expectedLensDef ||
+        getViewLensSession(candidate) !== expectedLensSession)
+    ) {
+      return false;
+    }
+    if (readShownPreview(candidate) !== expectedPreview) return false;
     if (
       requestedRoot !== undefined &&
       getEditorRuntimeRoot(candidate) !== requestedRoot
@@ -850,6 +679,12 @@ const resolveViewAndEditable = (
 
     return true;
   };
+
+  const matchesView = (candidate: Editor): boolean =>
+    matchesRootAndLens(candidate) &&
+    getViewPresentation(candidate) === expectedPresentation;
+
+  const isOwnerFallbackAllowed = editorAsView === owner && !expectedLens;
 
   if (editable) {
     if (!editable.isConnected) return null;
@@ -863,6 +698,15 @@ const resolveViewAndEditable = (
       return { editable, view: candidate };
     }
 
+    if (isOwnerFallbackAllowed) {
+      for (const candidate of candidates) {
+        if (EDITOR_TO_ELEMENT.get(candidate) !== editable) continue;
+        if (!matchesRootAndLens(candidate)) continue;
+
+        return { editable, view: candidate };
+      }
+    }
+
     return null;
   }
 
@@ -872,13 +716,27 @@ const resolveViewAndEditable = (
     return { editable: directEditable, view: editorAsView };
   }
 
-  for (const candidate of readMountedRootViewEditors(owner)) {
+  const mountedViews = readMountedRootViewEditors(owner);
+
+  for (const candidate of mountedViews) {
     if (!matchesView(candidate)) continue;
 
     const mounted = EDITOR_TO_ELEMENT.get(candidate) ?? null;
 
     if (mounted?.isConnected) {
       return { editable: mounted, view: candidate };
+    }
+  }
+
+  if (isOwnerFallbackAllowed) {
+    for (const candidate of mountedViews) {
+      if (!matchesRootAndLens(candidate)) continue;
+
+      const mounted = EDITOR_TO_ELEMENT.get(candidate) ?? null;
+
+      if (mounted?.isConnected) {
+        return { editable: mounted, view: candidate };
+      }
     }
   }
 
@@ -985,7 +843,7 @@ export const resolveAnchorElement = (
   return element;
 };
 
-const resolveOffscreenTargetPath = (
+export const resolveOffscreenTargetPath = (
   view: Editor,
   target: NodeAnchorTarget,
   requestedRoot: NamedRootKey | undefined
@@ -1021,12 +879,16 @@ const resolveOffscreenTargetPath = (
   }
 };
 
-const measureOffscreenHeightMapAnchorGeometry = (
+export const measureOffscreenHeightMapAnchorGeometry = (
   view: Editor,
   editable: HTMLElement,
   target: NodeAnchorTarget,
   requestedRoot: NamedRootKey | undefined,
-  container: HTMLElement | null
+  container: HTMLElement | null,
+  cachedFrames?: Readonly<{
+    containerFrame?: ContainerFrame | null;
+    editableFrame?: ContainerFrame | null;
+  }>
 ): AnchorGeometry | null => {
   const host = getHeightMapAnchorHost(editable);
 
@@ -1044,14 +906,20 @@ const measureOffscreenHeightMapAnchorGeometry = (
 
   if (!blockRect) return null;
 
-  const editableViewport = toViewportRect(editable.getBoundingClientRect());
-  const editableScale = computeAxisAlignedScale(editable, editableViewport);
-  const scaleX = editableScale?.scaleX ?? 1;
-  const scaleY = editableScale?.scaleY ?? 1;
+  const editableFrame =
+    cachedFrames && 'editableFrame' in cachedFrames
+      ? cachedFrames.editableFrame
+      : readContainerFrame(editable);
+  const editableViewport =
+    editableFrame?.rect ?? toViewportRect(editable.getBoundingClientRect());
+  const scaleX = editableFrame?.scaleX ?? 1;
+  const scaleY = editableFrame?.scaleY ?? 1;
+  const editableClientLeft = editableFrame?.clientLeft ?? editable.clientLeft;
+  const editableClientTop = editableFrame?.clientTop ?? editable.clientTop;
   const viewportLeft =
-    editableViewport.left + (editable.clientLeft + blockRect.left) * scaleX;
+    editableViewport.left + (editableClientLeft + blockRect.left) * scaleX;
   const viewportTop =
-    editableViewport.top + (editable.clientTop + blockRect.top) * scaleY;
+    editableViewport.top + (editableClientTop + blockRect.top) * scaleY;
   const viewportRect = createViewportRect(
     viewportLeft,
     viewportTop,
@@ -1061,14 +929,14 @@ const measureOffscreenHeightMapAnchorGeometry = (
   const editableLayout = computeLayoutRect(editable, container);
   const layoutRect = editableLayout
     ? createViewportRect(
-        editableLayout.left + editable.clientLeft + blockRect.left,
-        editableLayout.top + editable.clientTop + blockRect.top,
+        editableLayout.left + editableClientLeft + blockRect.left,
+        editableLayout.top + editableClientTop + blockRect.top,
         editableLayout.left +
-          editable.clientLeft +
+          editableClientLeft +
           blockRect.left +
           blockRect.width,
         editableLayout.top +
-          editable.clientTop +
+          editableClientTop +
           blockRect.top +
           blockRect.height
       )
@@ -1079,30 +947,21 @@ const measureOffscreenHeightMapAnchorGeometry = (
   let relativeRect: ViewportRect | null = viewportRect;
 
   if (container) {
-    const containerRect = toViewportRect(container.getBoundingClientRect());
-    const scale = computeAxisAlignedScale(container, containerRect);
+    const containerFrame =
+      cachedFrames && 'containerFrame' in cachedFrames
+        ? cachedFrames.containerFrame
+        : readContainerFrame(container);
 
-    if (!scale) {
+    if (!containerFrame) {
       containerScaleX = null;
       containerScaleY = null;
       relativeRect = null;
     } else {
-      containerScaleX = scale.scaleX;
-      containerScaleY = scale.scaleY;
-      const relLeft =
-        (viewportRect.left - containerRect.left) / scale.scaleX -
-        container.clientLeft;
-      const relTop =
-        (viewportRect.top - containerRect.top) / scale.scaleY -
-        container.clientTop;
-      const relWidth = viewportRect.width / scale.scaleX;
-      const relHeight = viewportRect.height / scale.scaleY;
-
-      relativeRect = createViewportRect(
-        relLeft,
-        relTop,
-        relLeft + relWidth,
-        relTop + relHeight
+      containerScaleX = containerFrame.scaleX;
+      containerScaleY = containerFrame.scaleY;
+      relativeRect = projectViewportRectToContainer(
+        viewportRect,
+        containerFrame
       );
     }
   }

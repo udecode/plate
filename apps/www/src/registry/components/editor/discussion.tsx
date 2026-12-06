@@ -1758,29 +1758,40 @@ function DiscussionPopover({
     dependsOn: 'authored',
   });
   const preview = view?.startsWith('preview:') ?? false;
-  // A suggestion's ranges are places of the stored document, so a preview
-  // anchors on the block whose trigger was pressed last, and only while that
-  // block shows the open card.
+  // In authored previews, stored suggestion ranges may shift or vanish. Map the
+  // active change/group directly to surviving preview view blocks, preferring
+  // the last clicked trigger block when a change spans multiple blocks.
   const previewHidesRange =
     preview &&
     !pendingRange &&
     (commentAnchor
       ? commentAnchor.changeId !== null
       : Boolean(activeSuggestionRange));
-  const shownTrigger = useEditorSelector(
+  const previewAnchor = useEditorSelector(
     (current) => {
-      const key = snapshot.lastTrigger;
+      if (!previewHidesRange) return null;
 
-      if (!previewHidesRange || !key) return null;
+      const authored = current.plugin(AuthoredPlugin);
 
-      const { read } = current.plugin(AuthoredPlugin);
-      const openId = changeId ? read.groupOf(changeId)?.id : activeGroupId;
+      if (!authored.installed) return null;
 
-      return read
-        .groups({ anchored: true, at: key })
-        .some(({ id }) => id === openId)
-        ? key
-        : null;
+      const blocks = changeId
+        ? authored.read.viewBlocks({ changeId })
+        : activeGroupId
+          ? authored.read.viewBlocks({ groupId: activeGroupId })
+          : [];
+
+      if (blocks.length === 0) return null;
+
+      const preferred =
+        (snapshot.lastTrigger
+          ? blocks.find((block) => block.key === snapshot.lastTrigger)
+          : undefined) ?? blocks[0];
+
+      return {
+        key: preferred.key,
+        range: preferred.ranges[0] ?? null,
+      };
     },
     { dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES }
   );
@@ -1792,7 +1803,7 @@ function DiscussionPopover({
   }, [store, view]);
 
   const anchorRange = previewHidesRange
-    ? null
+    ? (previewAnchor?.range ?? null)
     : (pendingRange ?? commentAnchor?.range ?? activeSuggestionRange ?? null);
   const wantsMargin =
     anchorRange !== null &&
@@ -1838,7 +1849,9 @@ function DiscussionPopover({
     },
     { dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES }
   );
-  const anchorBlockKey = previewHidesRange ? shownTrigger : anchorRangeKey;
+  const anchorBlockKey = previewHidesRange
+    ? (previewAnchor?.key ?? null)
+    : anchorRangeKey;
   const targetElement = target?.anchor ?? null;
   const measureAnchor = React.useMemo(() => {
     if (targetElement) return () => [targetElement.getBoundingClientRect()];

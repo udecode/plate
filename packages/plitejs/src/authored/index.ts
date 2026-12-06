@@ -30,4 +30,6 @@ export type {
   AuthoredReview,
   AuthoredRewindTarget,
   AuthoredView,
+  AuthoredViewBlock,
+  AuthoredViewBlockTarget,
 } from './types';

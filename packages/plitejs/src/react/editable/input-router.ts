@@ -10,10 +10,17 @@ import {
 } from 'react';
 
 import { type Path, type Range, RangeApi } from '../..';
-import { getSelection, isDOMElement, isDOMText } from '../../dom';
+import {
+  getDefaultView,
+  getSelection,
+  isDOMElement,
+  isDOMText,
+} from '../../dom';
 import {
   type DOMPhaseScheduler,
   EDITOR_TO_ELEMENT,
+  EDITOR_TO_WINDOW,
+  ELEMENT_TO_NODE,
   getPliteTextHostStrings,
   NODE_TO_ELEMENT,
   resolveDOMTextFlowEntry,
@@ -922,6 +929,14 @@ export const useEditableRootRef = ({
         setEditorDOMEditableElement(editor, null);
         setEditorDOMRootElement(editor, null);
       } else {
+        const editorWindow = getDefaultView(node);
+
+        if (editorWindow) {
+          EDITOR_TO_WINDOW.set(editor, editorWindow);
+        }
+        EDITOR_TO_ELEMENT.set(editor, node);
+        NODE_TO_ELEMENT.set(editor, node);
+        ELEMENT_TO_NODE.set(node, editor);
         setEditorDOMRootElement(editor, node);
         setEditorDOMEditableElement(editor, node);
       }

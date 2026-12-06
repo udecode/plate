@@ -95,7 +95,9 @@ import {
   withoutGeneration,
 } from '../core/editor-schema';
 import { loadElementIds } from '../core/element-id';
+import { getViewLensSession } from '../core/lens-host';
 import { notifyObservers } from '../core/lifecycle-error';
+import { getEditorSessionRecords } from '../core/owner-store';
 import { definePlugin } from '../core/plugin';
 import {
   getCompiledEditorSchema,
@@ -291,6 +293,7 @@ import {
   createReviewLedger,
   firstShownGroupRank,
   getReviewLedger,
+  holdsSite,
   ReviewLedger,
   type ViewPlaces,
 } from './ledger/ledger';
@@ -366,6 +369,8 @@ import type {
   AuthoredReview,
   AuthoredRewindTarget,
   AuthoredView,
+  AuthoredViewBlock,
+  AuthoredViewBlockTarget,
 } from './types';
 
 type AuthoredRead = {
@@ -431,6 +436,14 @@ type AuthoredRead = {
    * no matching decision step sits on the undo stack.
    */
   canRewind: (target?: AuthoredRewindTarget) => boolean;
+  /**
+   * Verified top-level blocks of the active view (composed through active
+   * preview and `EditorLens`) showing a pending change, card/group, or stored
+   * document range, in ascending document order. Returns `[]` when the target
+   * is unknown, decided, ownerless/hidden in the active preview, or filtered
+   * out by a lens.
+   */
+  viewBlocks: (target: AuthoredViewBlockTarget) => readonly AuthoredViewBlock[];
 };
 
 type AuthoredUpdate = {
@@ -2718,6 +2731,371 @@ export const createAuthoredPlugin = (
         });
 
         return roots !== null && roots !== 'broken' && roots !== 'blocked';
+      },
+      viewBlocks: (
+        target: AuthoredViewBlockTarget
+      ): readonly AuthoredViewBlock[] => {
+        const viewRoot = getEditorRuntimeRoot(editor);
+        const owner = getEditorRuntimeOwner(editor);
+        const ledger = getDefined(getReviewLedger(owner));
+        const stored = storedValue(editor);
+        const book = changesOf(editor, stored);
+        const preview = previewModeOf(editor);
+        const places = preview ? viewPlacesOf(editor) : null;
+        const storedIndex = valueRootIndex(stored, viewRoot);
+        const baseIndex = places ? places.index : storedIndex;
+
+        const firstTextPointIn = (node: JsonNode, path: Path): Point | null => {
+          if (typeof node.text === 'string') {
+            return { offset: 0, path };
+          }
+          if (!Array.isArray(node.children)) return null;
+          for (let i = 0; i < node.children.length; i += 1) {
+            const child = node.children[i];
+
+            if (!child) continue;
+            const found = firstTextPointIn(child, [...path, i]);
+
+            if (found) return found;
+          }
+
+          return null;
+        };
+
+        const lastTextPointIn = (node: JsonNode, path: Path): Point | null => {
+          if (typeof node.text === 'string') {
+            return { offset: node.text.length, path };
+          }
+          if (!Array.isArray(node.children)) return null;
+          for (let i = node.children.length - 1; i >= 0; i -= 1) {
+            const child = node.children[i];
+
+            if (!child) continue;
+            const found = lastTextPointIn(child, [...path, i]);
+
+            if (found) return found;
+          }
+
+          return null;
+        };
+
+        let spans: ReadonlyArray<
+          readonly [number, number, ...(readonly unknown[])]
+        > = [];
+        let storedRanges: Range[] = [];
+        let memberFilter: ((id: string) => boolean) | null = null;
+        let allowCollapsed = false;
+
+        if ('changeId' in target) {
+          const change = book.change(target.changeId);
+
+          if (!change) return Object.freeze([]);
+          spans = book.changeSpansIn(viewRoot, target.changeId);
+          storedRanges = change.ranges.filter(
+            (range) =>
+              (range.anchor.root ?? range.focus.root ?? 'main') === viewRoot
+          );
+          memberFilter = (id) => id === target.changeId;
+        } else if ('groupId' in target) {
+          const group = book.groupOf(target.groupId);
+
+          if (!group) return Object.freeze([]);
+          spans = book.groupSpansIn(viewRoot, group.id);
+          const inCard = book.inCard(group.id);
+
+          for (const memberId of book.idsFrom({ group: group.id })) {
+            const member = book.change(memberId);
+
+            if (!member) continue;
+            for (const range of member.ranges) {
+              if (
+                (range.anchor.root ?? range.focus.root ?? 'main') === viewRoot
+              ) {
+                storedRanges.push(range);
+              }
+            }
+          }
+          memberFilter = inCard;
+        } else if ('range' in target) {
+          const { range } = target;
+
+          if (!RangeApi.isRange(range)) return Object.freeze([]);
+          const anchorRoot = range.anchor.root ?? viewRoot;
+          const focusRoot = range.focus.root ?? viewRoot;
+
+          if (anchorRoot !== viewRoot || focusRoot !== viewRoot) {
+            return Object.freeze([]);
+          }
+
+          const [start, end] = RangeApi.edges(range);
+          const pointToToken = (pt: Point): number | null => {
+            try {
+              const node = storedIndex.node(pt.path);
+
+              if (typeof node.text !== 'string') return null;
+              if (pt.offset < 0 || pt.offset > node.text.length) return null;
+              const nr = storedIndex.nodeRange(pt.path);
+
+              return nr.from + 1 + pt.offset;
+            } catch {
+              return null;
+            }
+          };
+
+          const from = pointToToken(start);
+          const to = pointToToken(end);
+
+          if (from === null || to === null) return Object.freeze([]);
+          spans = [[from, to]];
+          storedRanges = [range];
+          allowCollapsed = RangeApi.isCollapsed(range);
+        } else {
+          return Object.freeze([]);
+        }
+
+        if (spans.length === 0) return Object.freeze([]);
+
+        const lensSession = getViewLensSession(editor);
+        const lensSnap = lensSession
+          ? lensSession.project(
+              (preview
+                ? ledger.preview(stored, preview)
+                : stored) as EditorDocumentValue,
+              getEditorSessionRecords(owner),
+              preview ?? 'stored'
+            )
+          : null;
+
+        const rootMapping = lensSnap?.rootMappings.get(viewRoot);
+        const lensBasePath = rootMapping?.basePath ?? [];
+        const targetDepth = lensBasePath.length + 1;
+        const matchesLensBase = (path: Path): boolean => {
+          if (path.length !== targetDepth) return false;
+          for (let i = 0; i < lensBasePath.length; i += 1) {
+            if (path[i] !== lensBasePath[i]) return false;
+          }
+
+          return true;
+        };
+        const canonicalBlockPaths = new Map<string, Path>();
+        const addCanonicalBlockPath = (path: Path) => {
+          const key = path.join(',');
+
+          if (!canonicalBlockPaths.has(key)) {
+            canonicalBlockPaths.set(key, path);
+          }
+        };
+
+        if (places) {
+          for (const [from, to] of spans) {
+            const [low, high] = places.readers(from, to);
+
+            for (const entry of places.index.nodeRangesTouching(
+              Math.min(low, high),
+              Math.max(low, high)
+            )) {
+              if (!matchesLensBase(entry.path)) continue;
+              const key = entry.path.join(',');
+
+              if (canonicalBlockPaths.has(key)) continue;
+              const blockSpans = places.spans(entry.from, entry.to);
+
+              if (!holdsSite(blockSpans, from, to)) continue;
+              if (memberFilter) {
+                let matched = false;
+
+                for (const id of book.idsShown(
+                  viewRoot,
+                  blockSpans,
+                  places.dissolves
+                )) {
+                  if (memberFilter(id)) {
+                    matched = true;
+                    break;
+                  }
+                }
+                if (!matched) continue;
+              }
+              canonicalBlockPaths.set(key, entry.path);
+            }
+          }
+        } else {
+          for (const [from, to] of spans) {
+            const low = Math.min(from, to);
+            const high = Math.max(from, to);
+
+            for (const entry of baseIndex.nodeRangesTouching(low, high)) {
+              if (!matchesLensBase(entry.path)) continue;
+              const overlaps =
+                low < high
+                  ? entry.to > low && entry.from < high
+                  : allowCollapsed && entry.from <= low && low <= entry.to;
+
+              if (!overlaps) continue;
+              addCanonicalBlockPath(entry.path);
+            }
+          }
+        }
+
+        if (canonicalBlockPaths.size === 0) return Object.freeze([]);
+
+        const sortedBlockPaths = [...canonicalBlockPaths.values()].sort(
+          PathApi.compare
+        );
+        const mappedBaseRanges: Range[] = [];
+
+        if (preview) {
+          const locations = ledger.lens(stored, preview).locations(viewRoot);
+
+          for (const storedRange of storedRanges) {
+            const wasCollapsed = RangeApi.isCollapsed(storedRange);
+            const mapped = locations.range(storedRange);
+
+            if (!mapped) continue;
+            if (!wasCollapsed && RangeApi.isCollapsed(mapped)) continue;
+            mappedBaseRanges.push(mapped);
+          }
+        } else {
+          mappedBaseRanges.push(...storedRanges);
+        }
+
+        const stripRoot = (point: Point): Point =>
+          viewRoot === 'main'
+            ? { offset: point.offset, path: [...point.path] }
+            : { offset: point.offset, path: [...point.path], root: viewRoot };
+
+        const result: AuthoredViewBlock[] = [];
+        const seenKeys = new Set<NodeKey>();
+
+        for (const canonicalBlockPath of sortedBlockPaths) {
+          const baseBlock = baseIndex.node(canonicalBlockPath);
+
+          if (!baseBlock) continue;
+
+          const blockStart = firstTextPointIn(baseBlock, canonicalBlockPath);
+          const blockEnd = lastTextPointIn(baseBlock, canonicalBlockPath);
+          const blockBaseRanges: Range[] = [];
+
+          if (blockStart && blockEnd) {
+            for (const baseRange of mappedBaseRanges) {
+              const [rStart, rEnd] = RangeApi.edges(baseRange);
+              const rStartLocal = { offset: rStart.offset, path: rStart.path };
+              const rEndLocal = { offset: rEnd.offset, path: rEnd.path };
+
+              if (
+                PointApi.compare(rEndLocal, blockStart) < 0 ||
+                PointApi.compare(rStartLocal, blockEnd) > 0
+              ) {
+                continue;
+              }
+              const clampedStart =
+                PointApi.compare(rStartLocal, blockStart) < 0
+                  ? blockStart
+                  : rStartLocal;
+              const clampedEnd =
+                PointApi.compare(rEndLocal, blockEnd) > 0
+                  ? blockEnd
+                  : rEndLocal;
+
+              if (
+                !allowCollapsed &&
+                PointApi.compare(clampedStart, clampedEnd) >= 0
+              ) {
+                continue;
+              }
+              blockBaseRanges.push({
+                anchor: stripRoot(clampedStart),
+                focus: stripRoot(clampedEnd),
+              });
+            }
+          }
+
+          let viewPath: Path = canonicalBlockPath;
+          let viewRanges: Range[] = blockBaseRanges;
+
+          if (lensSession && lensSnap) {
+            const mappedPath = lensSession.mapCanonicalPathToView(
+              canonicalBlockPath,
+              viewRoot,
+              lensSnap
+            );
+
+            if (!mappedPath) continue;
+            viewPath = mappedPath;
+            const projectedRanges: Range[] = [];
+
+            for (const baseRange of blockBaseRanges) {
+              const canonicalAnchor =
+                viewRoot === 'main'
+                  ? baseRange.anchor
+                  : { ...baseRange.anchor, root: viewRoot };
+              const canonicalFocus =
+                viewRoot === 'main'
+                  ? baseRange.focus
+                  : { ...baseRange.focus, root: viewRoot };
+              const mAnchor = lensSession.mapCanonicalPointToView(
+                canonicalAnchor,
+                viewRoot,
+                lensSnap
+              );
+              const mFocus = lensSession.mapCanonicalPointToView(
+                canonicalFocus,
+                viewRoot,
+                lensSnap
+              );
+
+              if (!mAnchor || !mFocus) continue;
+              if (!allowCollapsed && PointApi.compare(mAnchor, mFocus) >= 0) {
+                continue;
+              }
+              projectedRanges.push({
+                anchor: stripRoot(mAnchor),
+                focus: stripRoot(mFocus),
+              });
+            }
+            viewRanges = projectedRanges;
+          }
+
+          const liveEntry = editor.read.nodes.get(viewPath);
+
+          if (!liveEntry) continue;
+          const [liveBlock] = liveEntry;
+          const key = editor.key(viewPath);
+
+          if (!key || seenKeys.has(key)) continue;
+          seenKeys.add(key);
+
+          const blockId =
+            'id' in liveBlock &&
+            typeof liveBlock.id === 'string' &&
+            liveBlock.id.length > 0
+              ? liveBlock.id
+              : undefined;
+
+          result.push(
+            Object.freeze({
+              ...(blockId !== undefined ? { id: blockId } : {}),
+              key,
+              path: Object.freeze([...viewPath]),
+              ranges: Object.freeze(
+                viewRanges.map((r) =>
+                  Object.freeze({
+                    anchor: Object.freeze({
+                      ...r.anchor,
+                      path: Object.freeze([...r.anchor.path]),
+                    }),
+                    focus: Object.freeze({
+                      ...r.focus,
+                      path: Object.freeze([...r.focus.path]),
+                    }),
+                  })
+                )
+              ),
+            })
+          );
+        }
+
+        return Object.freeze(result);
       },
     }),
     update: ({ editor, tx }) => {
