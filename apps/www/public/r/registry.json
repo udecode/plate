@@ -5223,6 +5223,42 @@
       "type": "registry:component"
     },
     {
+      "name": "floating-discussion",
+      "title": "Floating Discussion",
+      "description": "A right-margin column of comment and suggestion cards that stacks without overlap and falls back to the discussion popover on narrow screens.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs",
+        "sonner"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/comment.json",
+        "https://platejs.org/r/discussion.json",
+        "https://platejs.org/r/highlight-style.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/floating-discussion-layout.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/floating-discussion-layout.ts"
+        },
+        {
+          "path": "src/registry/components/editor/floating-discussion.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/floating-discussion.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/discussion"
+          }
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "copilot",
       "title": "Copilot",
       "description": "A text suggestion system that displays AI-generated content after the cursor.",

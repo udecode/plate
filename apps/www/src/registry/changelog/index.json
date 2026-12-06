@@ -153,6 +153,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-floating-discussion-and-settings-tokens",
+      "href": "/registry/changelog/2026-12-06-floating-discussion-and-settings-tokens.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add Floating Discussion and neutral AI settings icon",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["floating-discussion", "settings-dialog"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-remote-cursor-motion",
       "href": "/registry/changelog/2026-12-06-remote-cursor-motion.json",
       "status": "draft",

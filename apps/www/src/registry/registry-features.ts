@@ -826,6 +826,26 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
+        path: 'components/editor/floating-discussion-layout.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/floating-discussion.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'floating-discussion',
+    description:
+      'A right-margin column of comment and suggestion cards that stacks without overlap and falls back to the discussion popover on narrow screens.',
+    meta: {
+      docs: [{ route: '/docs/discussion' }],
+    },
+    title: 'Floating Discussion',
+    type: 'registry:component',
+  },
+  {
+    files: [
+      {
         path: 'components/editor/copilot.tsx',
         type: 'registry:component',
       },
