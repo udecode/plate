@@ -17,8 +17,9 @@ import { DEFAULT_IMAGE_WRAP_MARGIN, type ImageWrapMode } from 'platejs/media';
 import { ImagePlugin, type MediaPlugin } from 'platejs/media/react';
 import {
   useEditor,
-  useElement,
   useEditorReadOnly,
+  useEditorSelector,
+  useElement,
   useFocusedLast,
   usePath,
 } from 'platejs/react';
@@ -101,13 +102,15 @@ function MediaToolbarContent({
       : undefined;
   const wrapSide =
     imageTextAlign === 'right' || imageTextAlign === 'end' ? 'right' : 'left';
-  const supportsTextAlign =
-    isImage &&
-    editor.read.schema.property({
-      key: 'textAlign',
-      placement: 'element',
-      type: element.type,
-    }) !== null;
+  const supportsTextAlign = useEditorSelector(
+    (current) =>
+      isImage &&
+      current.read.schema.property({
+        key: 'textAlign',
+        placement: 'element',
+        type: element.type,
+      }) !== null
+  );
   const initialLink =
     'sourceUrl' in element && typeof element.sourceUrl === 'string'
       ? element.sourceUrl
