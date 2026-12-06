@@ -87,6 +87,26 @@
       "2026-12-05-workspace-ai-streaming-and-controls",
       "2026-12-04-workspace-ai-drawer"
     ],
+    "column": [
+      "2026-12-06-column-removed-node-crash",
+      "2026-12-02-ui-print-sync-realm-hardening",
+      "2026-12-01-column-lock-and-neutral-divider",
+      "2026-12-01-ui-menu-parity-print-and-deps",
+      "2026-11-28-column-resize-unwrap-and-entrypoint",
+      "2026-11-28-dnd-unified-handle-ui",
+      "2026-11-26-column-drop-selection-tint",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-elements",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-10-18-layout-style-values",
+      "2026-10-01-block-move-actions",
+      "2026-10-01-native-block-drag",
+      "2026-08-27-self-contained-editor-utilities",
+      "2026-08-24-react-compiler-owned-editor-state",
+      "2026-08-18-complete-v54-ast-contracts",
+      "2026-08-17-flat-editor-registry"
+    ],
     "cursor-chat": [
       "2026-12-06-cursor-chat-spatial-pointer",
       "2026-12-02-cursor-chat-demo"
@@ -1975,25 +1995,6 @@
       "2026-09-13-suggestion-examples"
     ],
     "procedure-runner": ["2026-12-02-simplify-workflow-demos"],
-    "column": [
-      "2026-12-02-ui-print-sync-realm-hardening",
-      "2026-12-01-column-lock-and-neutral-divider",
-      "2026-12-01-ui-menu-parity-print-and-deps",
-      "2026-11-28-column-resize-unwrap-and-entrypoint",
-      "2026-11-28-dnd-unified-handle-ui",
-      "2026-11-26-column-drop-selection-tint",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-elements",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-10-18-layout-style-values",
-      "2026-10-01-block-move-actions",
-      "2026-10-01-native-block-drag",
-      "2026-08-27-self-contained-editor-utilities",
-      "2026-08-24-react-compiler-owned-editor-state",
-      "2026-08-18-complete-v54-ast-contracts",
-      "2026-08-17-flat-editor-registry"
-    ],
     "mode-toolbar-button": [
       "2026-12-02-ui-print-sync-realm-hardening",
       "2026-12-01-ui-menu-parity-print-and-deps",

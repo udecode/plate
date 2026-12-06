@@ -27,6 +27,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-column-removed-node-crash",
+      "href": "/registry/changelog/2026-12-06-column-removed-node-crash.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Stop column selectors from throwing when a remote edit or document replace removes a mounted column group",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["column"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-cursor-chat-spatial-pointer",
       "href": "/registry/changelog/2026-12-06-cursor-chat-spatial-pointer.json",
       "status": "draft",

@@ -24,7 +24,6 @@ import {
   useElement,
   useElementSelected,
   useFocusedLast,
-  usePath,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -62,8 +61,10 @@ const splitPair = (total: number, share: number): [number, number] => {
   return [left, roundWeight(total - left)];
 };
 
+// A remote replace can re-run a selector on a column that left the document
+// before React unmounts it, so look the node up without `editor.key`.
 const readGroupColumns = (editor: Editor, element: Element) => {
-  const entry = editor.read.nodes.get(editor.key(element));
+  const entry = editor.read.nodes.get(element);
 
   if (!entry) return null;
 
@@ -594,21 +595,20 @@ function ColumnFloatingToolbarControls({
   element: EditorElementProps<typeof ColumnGroupPlugin>['element'];
 }) {
   const editor = useEditor();
-  const path = usePath();
   const state = useEditorSelector(
     (current) => {
+      const entry = current.read.nodes.get(element);
+
+      if (!entry) return REMOVED_GROUP_STATE;
+
+      const [group, path] = entry;
       const activePreset = readActivePreset(current, path);
-      const group = current.read.nodes.get(path, {
-        type: BaseColumnGroupPlugin,
-      })?.[0];
-      const liveColumns = group
-        ? group.children.filter((child) => current.read.nodes.isContent(child))
-        : [];
-      const lock = current.plugin(BaseLockPlugin);
-      const groupKey = current.key(element);
-      const groupSelfLocked = Boolean(
-        lock.installed && groupKey && lock.read.isLocked(groupKey)
+      const liveColumns = group.children.filter((child) =>
+        current.read.nodes.isContent(child)
       );
+      const lock = current.plugin(BaseLockPlugin);
+      const groupSelfLocked =
+        lock.installed && lock.read.isLocked(current.key(group));
       const allColumnsLocked =
         liveColumns.length > 0 &&
         liveColumns.every(
@@ -831,6 +831,13 @@ const COLUMN_PRESETS = [
     widths: [1, 2, 1],
   },
 ];
+
+const REMOVED_GROUP_STATE = {
+  activePreset: null,
+  canRemove: false,
+  canUnwrap: false,
+  presetDisabled: COLUMN_PRESETS.map(() => true),
+};
 
 export const ColumnKit = [
   ColumnGroupPlugin.configure({ component: ColumnGroupElement }),

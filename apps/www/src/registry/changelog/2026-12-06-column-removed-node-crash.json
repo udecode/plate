@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-column-removed-node-crash",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-column-removed-node-crash.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Stop column selectors from throwing when a remote edit or document replace removes a mounted column group",
+  "targets": [
+    {
+      "name": "column",
+      "files": ["apps/www/src/registry/components/editor/column.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-column-removed-node-crash-1",
+      "kind": "behavior",
+      "summary": "Stop column selectors from throwing when a remote edit or document replace removes a mounted column group",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["column"],
+      "source": {
+        "line": 12,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-column-removed-node-crash",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
