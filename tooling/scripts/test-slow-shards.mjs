@@ -1,13 +1,11 @@
 const TOOLING_OPS_SCRIPTS = new Set([
   'beta-release.test.mjs',
   'dispatch.test.mjs',
-  'hand-drive.test.mjs',
   'local-ci.test.mjs',
   'notify.test.mjs',
   'prompt-ff.test.mjs',
   'proof-worktree.test.mjs',
   'red-recurrence.test.mjs',
-  'relapse-due.test.mjs',
   'relapse.test.mjs',
   'review-ledger.test.mjs',
   'sweep-pass.test.mjs',

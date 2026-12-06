@@ -768,3 +768,18 @@ export const hasPrivateHalf = (root) =>
   isSplit(root) ||
   !existsSync(path.join(root, PRIVATE_LIST)) ||
   listedPublic(root).length > 0;
+
+/** 1-based line numbers present in `after` beyond a multiset of lines in `before`. */
+export const linesBeyondBase = (before, after) => {
+  const left = new Map();
+  for (const line of before.split('\n')) {
+    left.set(line, (left.get(line) ?? 0) + 1);
+  }
+  const lines = new Set();
+  after.split('\n').forEach((line, index) => {
+    const count = left.get(line) ?? 0;
+    if (count > 0) left.set(line, count - 1);
+    else lines.add(index + 1);
+  });
+  return lines;
+};
