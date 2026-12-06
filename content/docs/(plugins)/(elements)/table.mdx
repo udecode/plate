@@ -19,7 +19,7 @@ docs:
 
 - Insert, duplicate, clear, and remove tables, rows, and columns, including hover `+` insert buttons between rows and columns and bottom/right `+` extend bars that click to add or drag to add and crop empty axes.
 - Select cells with the pointer, `Shift+Arrow`, 3-stage `Cmd+A` (cell text, then table, then document), or programmatic `update.select`.
-- Merge and split cells while preserving rich content, align cell content vertically (`top`, `middle`, `bottom`), and toggle header rows, columns, or cells with distinct `<th>` styling.
+- Merge cells while preserving rich content, batch-unmerge every merged cell in a multi-cell selection, split a single `1x1` cell into custom rows and columns, align cell content vertically (`top`, `middle`, `bottom`), and toggle header rows, columns, or cells with distinct `<th>` styling.
 - Style tables with `borderStyle` (`grid`, `horizontal`, `none`), alternating `striped` rows, `density` (`comfortable`, `compact`), `stickyHeader`, `stickyColumn`, and `layout` (`default`, `wide`, `full`).
 - Sort body rows ascending or descending by any unspanned column (`update.sortColumn`) with numeric-aware ordering that keeps leading header rows pinned and blank cells last.
 - Copy and paste cell rectangles, serialize tables or rectangular selections to CSV, Markdown, or TSV (`read.serialize`), and format multi-cell selections directly from the floating toolbar.
@@ -230,7 +230,7 @@ Set `initialState.allowCellSpanEditing` to `false` to disable both operations. E
 
 `TablePlugin` handles keyboard navigation, selection, deletion, and clipboard input. `Tab` and `Shift+Tab` move between cells; `Tab` in the last cell can insert a row. On a multi-cell `NodeSelection`, `Escape` collapses to the focus cell end, `Enter` collapses to the anchor cell end, `ArrowUp` and `ArrowDown` exit above or below the table, and `Tab` or `Shift+Tab` moves from the anchor cell. `Cmd+A` escalates in three stages: the current cell's text, then all cells in the table, then the whole document. Same-cell text drags retain native text selection. Clearing a structural cell selection preserves its exact membership and direction.
 
-Merge combines the complete rich content of the selected cells in row-major order, including media-only content and owned roots. It retains the destination cell and surviving node identities. Split keeps the original content in its anchor cell and creates empty peer cells.
+Merge combines the complete rich content of the selected cells in row-major order, including media-only content and owned roots. It retains the destination cell and surviving node identities. Calling `update.split()` without `rows` or `columns` unmerges every merged cell in the targeted single-cell or multi-cell selection in one atomic transaction, keeping original content in each anchor cell, creating empty peer cells, and keeping body rows as `<td>` cells when unmerging a span that crossed header and body rows. Passing `{ rows, columns }` (with `rows > 1` or `columns > 1`) splits one unmerged `1x1` cell into the requested grid, expanding sibling `rowSpan` and `colSpan` values and dividing explicit `columnWidths` in one undo step. The copied table floating toolbar and `TableToolbarButton` expose both **Unmerge cells** and the **Split cell** preset and stepper menu (`TableSplitCellPicker`).
 
 Structural table paste requires a closed `ContentSlice` containing exactly one table. Open slices, row or cell lists, and tables with siblings are fitted as complete ordinary content. Ordinary content can be broadcast to each selected cell.
 
@@ -308,13 +308,13 @@ In the reference below, `table` is `editor.plugin(TablePlugin)`. Public table ty
 | `table.read.borders(options?)` | `TableBorderStates \| null` | Aggregate `top`, `right`, `bottom`, `left`, `none`, and `outer` as `true \| false \| 'mixed'`. |
 | `table.read.header(options)` | `boolean \| 'mixed' \| null` | Header state across the targeted `cell`, `row`, or `column` scope, or `null` outside a table. |
 | `table.read.canMerge(options?)` | `boolean` | Whether a span-complete rectangular multi-cell target can merge under the current policy and view permissions. |
-| `table.read.canSplit(options?)` | `boolean` | Whether one spanning cell can split under the current policy and view permissions. |
+| `table.read.canSplit(options?)` | `boolean` | Whether targeted merged cells can batch-unmerge (when `rows` and `columns` are omitted) or one unmerged `1x1` cell can subdivide into `{ rows, columns }` under the current policy and view permissions. |
 | `table.read.canMoveColumn(options)` | `boolean` | Whether moving logical column `from` (or the selected single column) to `to` is valid without crossing `colSpan > 1` or authored restrictions (lock plugins enforce separately on update). |
 | `table.read.canMoveRow(options)` | `boolean` | Whether moving logical row `from` (or the selected single row) to `to` is valid without crossing `rowSpan > 1` or authored restrictions (lock plugins enforce separately on update). |
 | `table.read.canSortColumn(options?)` | `boolean` | Whether sorting body rows by column `colIndex` (or the selected single column) is valid without crossing `rowSpan > 1`, overlapping `colSpan > 1`, or authored restrictions. |
 | `table.read.serialize(options)` | `string \| null` | Serialize the target table or rectangular multi-cell selection as `'csv'` (RFC 4180), `'markdown'` (GFM pipe table), or `'tsv'`; returns `null` outside a table or on nonrectangular selections. |
 
-Read options are `TableTargetOptions`, except `cell` (`TableCellReadOptions`), `header` (`TableHeaderOptions`), `canMoveColumn` / `canMoveRow` (`TableAxisMoveOptions`), `canSortColumn` (`TableSortColumnTargetOptions`), and `serialize` (`TableSerializeOptions`).
+Read options are `TableTargetOptions`, except `cell` (`TableCellReadOptions`), `header` (`TableHeaderOptions`), `canSplit` (`TableSplitOptions`), `canMoveColumn` / `canMoveRow` (`TableAxisMoveOptions`), `canSortColumn` (`TableSortColumnTargetOptions`), and `serialize` (`TableSerializeOptions`).
 
 `TableSelection` contains `table`, `tableKey`, `cells`, `anchor`, `focus`, `bounds`, `rectangular`, and optional `root`. `table` and `cells` are live element entries; `tableKey`, `anchor`, and `focus` are `NodeKey` values. `rectangular` indicates complete rectangular span coverage.
 
@@ -342,7 +342,7 @@ Every table update returns `boolean`: `true` for an accepted change, `false` for
 | `table.update.toggleHeader(options)` | `TableToggleHeaderOptions` | Toggle or set `header` across the targeted `cell`, `row`, or `column` scope. |
 | `table.update.distributeColumns(options?)` | `TableDistributeColumnsOptions` | Distribute columns evenly across `width` or clear `columnWidths` to fluid auto sizing (`width: null`). |
 | `table.update.merge(options?)` | `TableTargetOptions` | Merge a complete rectangular selection. |
-| `table.update.split(options?)` | `TableTargetOptions` | Split one spanning cell. |
+| `table.update.split(options?)` | `TableSplitOptions` | Batch-unmerge every merged cell in the targeted selection, or pass `{ rows, columns }` to subdivide one unmerged `1x1` cell. |
 | `table.update.setCellBackground(options)` | `TableCellBackgroundOptions` | Set or clear backgrounds on exact selected cells. |
 | `table.update.setCellVerticalAlign(options)` | `TableCellVerticalAlignOptions` | Set or clear vertical alignment (`'top' \| 'middle' \| 'bottom' \| null`) on exact selected cells. |
 | `table.update.setStyle(options)` | `TableStyleOptions` | Update optional table-level presentation properties (`borderStyle`, `density`, `layout`, `striped`, `stickyHeader`, `stickyColumn`), unsetting omitted defaults. |

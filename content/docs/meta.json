@@ -146,6 +146,7 @@
     "[Linting](/docs/lint)",
     "[Multi Select](/docs/multi-select)",
     "[Navigation Feedback](/docs/navigation-feedback)",
+    "[Non-Printing Characters](/docs/non-printing)",
     "[Tabbable](/docs/tabbable)",
     "[Toolbar](/docs/toolbar)",
     "---Serializing---",
@@ -1322,6 +1323,11 @@
         "description": "Search and replace editable text across every content root with transient highlights and keyboard navigation.",
         "title": "Find",
         "titleCn": "查找与替换"
+      },
+      "/docs/non-printing": {
+        "description": "Toggle view-only formatting marks for spaces, tabs, soft line breaks, paragraph endings, and manual breaks without mutating the document.",
+        "title": "Non-Printing Characters",
+        "titleCn": "不可见字符"
       },
       "/docs/local-sync": {
         "description": "Persist documents offline with lock-free storage adapters, causal oplogs, cold three-way merge, and WebCrypto E2EE.",

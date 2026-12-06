@@ -1,0 +1,115 @@
+---
+title: Non-Printing Characters
+description: Toggle view-only formatting marks for spaces, tabs, soft line breaks, paragraph endings, and manual breaks without mutating the document.
+---
+
+<ComponentPreview
+  name="non-printing-demo"
+  caption="Click the pilcrow button or press Mod+Shift+P to overlay spaces, non-breaking spaces, tabs, soft breaks, paragraph endings, and manual page or section breaks without shifting layout."
+/>
+
+<PackageInfo>
+
+## Features
+
+- Renders view-only decoration overlays for spaces (`·`), non-breaking spaces (`°`), tab characters (`→`), soft line breaks (`↵`), paragraph endings (`¶`), and manual page, column, or section breaks (`pageBreak`, `columnBreak`, `sectionBreak`, and `pageBreakBefore`).
+- Toggles visibility per editor view with `Mod+Shift+P`, `<NonPrintingToolbarButton>`, or `api.toggle()` without changing document content, selection, clipboard copy, print output, or undo history.
+- Positions inline and block markers with zero layout shift so line wrapping and caret geometry stay identical when toggled on or off.
+- Supports custom glyph and break-label overrides through `initialState.symbols` (`NonPrintingSymbols`) and default visibility through `initialState.defaultEnabled`.
+- Exposes `useNonPrinting()` (`platejs/non-printing/react`) for building custom toggle buttons without throwing when `NonPrintingPlugin` is not installed.
+
+</PackageInfo>
+
+## Kit usage
+
+<Steps>
+
+### Installation
+
+```bash
+npx shadcn@latest add @plate/non-printing
+```
+
+### Add kit
+
+Register `NonPrintingKit` with your editor plugins and render `<NonPrintingToolbarButton />` inside your toolbar:
+
+```tsx
+import { useCreateEditor } from 'platejs/react';
+
+import {
+  NonPrintingKit,
+  NonPrintingToolbarButton,
+} from '@/components/editor/non-printing';
+
+const editor = useCreateEditor({
+  plugins: [
+    // ...otherPlugins,
+    ...NonPrintingKit,
+  ],
+});
+```
+
+`NonPrintingKit` configures `NonPrintingPlugin` with `render.contentAttributes` CSS rules that draw `data-non-printing`, `data-non-printing-glyph`, and `data-non-printing-label` markers in pseudo-elements (`pointer-events: none`, `select-none`, hidden under `print:`).
+
+<ComponentSource name="non-printing" />
+
+</Steps>
+
+## Manual usage
+
+Install `platejs` and register `NonPrintingPlugin` (React) or `BaseNonPrintingPlugin` (headless):
+
+```tsx
+import { NonPrintingPlugin, useNonPrinting } from 'platejs/non-printing/react';
+import { useCreateEditor } from 'platejs/react';
+
+const editor = useCreateEditor({
+  plugins: [
+    NonPrintingPlugin.configure({
+      initialState: {
+        defaultEnabled: false,
+        symbols: {
+          paragraph: '¶',
+          space: '·',
+        },
+      },
+    }),
+  ],
+});
+
+const nonPrinting = editor.plugin(NonPrintingPlugin);
+nonPrinting.api.setEnabled(true);
+nonPrinting.api.toggle();
+```
+
+For headless editors or custom decoration renderers without React, import `BaseNonPrintingPlugin`, `DEFAULT_NON_PRINTING_SYMBOLS`, `resolveNonPrintingSymbols`, `collectNonPrintingTextDecorations`, and `collectNonPrintingEntryDecorations` from `platejs/non-printing`.
+
+### View scope and styling contract
+
+Visibility lives in each mounted view's `initialViewState` (`enabled: boolean | null`), falling back to `initialState.defaultEnabled` (`false` by default). Two views mounted on the same editor toggle independently.
+
+`BaseNonPrintingPlugin` emits mark decorations for inline whitespace (`data-non-printing="space" | "nbsp" | "tab" | "soft-break"` with `data-non-printing-glyph`). In React, `NonPrintingPlugin` emits `aria-hidden="true"` zero-shift widget decorations for leaf block endings (`data-non-printing="paragraph"`) and manual breaks (`data-non-printing="page-break" | "column-break" | "section-break"` with `data-non-printing-label`), while headless `BaseNonPrintingPlugin` emits node decorations for those entries. Static rendering skips non-printing decorations (`decorate.static = false`).
+
+## Keyboard behavior
+
+| Key | Behavior |
+| --- | --- |
+| `Mod+Shift+P` | Toggle non-printing characters in the active editor view. |
+
+## API Reference
+
+In the reference below, `nonPrinting` is `editor.plugin(NonPrintingPlugin)` or `editor.plugin(BaseNonPrintingPlugin)`.
+
+| Method | Result | Purpose |
+| --- | --- | --- |
+| `nonPrinting.api.isEnabled()` | `boolean` | Return whether non-printing characters are visible in the current view. |
+| `nonPrinting.api.setEnabled(enabled)` | `boolean` | Show or hide non-printing characters in the current view without mutating the document. |
+| `nonPrinting.api.toggle()` | `boolean` | Toggle non-printing character visibility in the current view and return the new state. |
+| `useNonPrinting()` | `{ enabled, installed, setEnabled, toggle }` | Subscribe to and control visibility for the current React view. Returns `{ enabled: false, installed: false }` when the plugin is not installed. |
+
+## Exports
+
+<ApiReference entrypoint="platejs/non-printing" runtimeOnly />
+
+<ApiReference entrypoint="platejs/non-printing/react" runtimeOnly />
