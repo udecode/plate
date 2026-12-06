@@ -150,12 +150,14 @@ import {
   notifyEditorDOMScopeListeners,
   readEditableDOMSelectionNodes,
   readEditableDOMSelectionPoints,
+  readSelectionDirection,
   resolveDOMReach,
   resolveDOMTargetView,
   resolveInnermostElementAtPoint,
   resolveMountedEditorDOMRoot,
   resolveMountedViewForRoot,
   subscribeDOMReach,
+  withSuppressedSelectionProbe,
   writeEditableDOMSelection,
 } from './dom-root-runtime';
 import {
@@ -177,6 +179,11 @@ import {
 import { getTextHost, getTextRoot } from './dom-text-freshness';
 import { isDOMRangePainted, isDOMTextPainted } from './dom-text-proofs';
 import { ensureFocusCaret, resolveNextKeyCaret } from './dom-view-caret';
+import {
+  isRectOnSameVisualLine,
+  readWritingAxes,
+  rectInlineStart,
+} from './writing-mode';
 
 const EDITOR_TO_CANCEL_FOCUS_RETRY = new WeakMap<EditorType, () => void>();
 const EDITOR_TO_FOCUS_REQUEST_GENERATION = new WeakMap<EditorType, number>();
@@ -3222,10 +3229,14 @@ const extractDOMRangeEndpoints = (
 ): {
   anchorNode: globalThis.Node;
   anchorOffset: number;
+  direction?: 'backward' | 'forward';
   focusNode: globalThis.Node;
   focusOffset: number;
   isCollapsed: boolean;
 } | null => {
+  const selectionDirection = isDOMSelection(domRange)
+    ? readSelectionDirection(domRange)
+    : undefined;
   const shadowPoints =
     isDOMSelection(domRange) && root && root.getRootNode().nodeType === 11
       ? readEditableDOMSelectionPoints(root, domRange)
@@ -3245,12 +3256,18 @@ const extractDOMRangeEndpoints = (
       resolvedFocusOffset -= 1;
     }
 
+    const isCollapsed =
+      anchorNode === focusNode && anchorOffset === focusOffset;
+
     return {
       anchorNode,
       anchorOffset,
+      ...(isCollapsed || !selectionDirection
+        ? {}
+        : { direction: selectionDirection }),
       focusNode,
       focusOffset: resolvedFocusOffset,
-      isCollapsed: anchorNode === focusNode && anchorOffset === focusOffset,
+      isCollapsed,
     };
   }
 
@@ -3352,11 +3369,13 @@ const extractDOMRangeEndpoints = (
           // Right to left
           anchorNode = effectiveLastRange.endContainer;
           anchorOffset = effectiveLastRange.endOffset;
+          focusNode = effectiveFirstRange.startContainer;
           focusOffset = effectiveFirstRange.startOffset;
         } else {
           // Left to right
           anchorNode = effectiveFirstRange.startContainer;
           anchorOffset = effectiveFirstRange.endOffset;
+          focusNode = effectiveLastRange.startContainer;
           focusOffset = effectiveLastRange.startOffset;
         }
       } else {
@@ -3399,7 +3418,23 @@ const extractDOMRangeEndpoints = (
     focusOffset -= 1;
   }
 
-  return { anchorNode, anchorOffset, focusNode, focusOffset, isCollapsed };
+  const isFirefoxMultiRange =
+    isDOMSelection(domRange) &&
+    isGeckoDOMHost(domRange.anchorNode ?? domRange.focusNode ?? el) &&
+    domRange.rangeCount > 1;
+  const authoritativeDirection =
+    !isCollapsed && selectionDirection && !isFirefoxMultiRange
+      ? selectionDirection
+      : undefined;
+
+  return {
+    anchorNode,
+    anchorOffset,
+    ...(authoritativeDirection ? { direction: authoritativeDirection } : {}),
+    focusNode,
+    focusOffset,
+    isCollapsed,
+  };
 };
 
 const resolveDOMRangeEndpointsInView = (
@@ -3407,6 +3442,7 @@ const resolveDOMRangeEndpointsInView = (
   endpoints: {
     anchorNode: globalThis.Node;
     anchorOffset: number;
+    direction?: 'backward' | 'forward';
     focusNode: globalThis.Node;
     focusOffset: number;
     isCollapsed: boolean;
@@ -3416,12 +3452,18 @@ const resolveDOMRangeEndpointsInView = (
   }
 ): Range | null => {
   const { exactMatch } = options;
-  const { anchorNode, anchorOffset, focusNode, focusOffset, isCollapsed } =
-    endpoints;
-  const focusBeforeAnchor = isPointBefore(
-    [focusNode, focusOffset],
-    [anchorNode, anchorOffset]
-  );
+  const {
+    anchorNode,
+    anchorOffset,
+    direction,
+    focusNode,
+    focusOffset,
+    isCollapsed,
+  } = endpoints;
+  const focusBeforeAnchor =
+    !isCollapsed && direction !== undefined
+      ? direction === 'backward'
+      : isPointBefore([focusNode, focusOffset], [anchorNode, anchorOffset]);
   // An end inside non-editable markup maps to the nearest text toward the
   // other end, so a range that starts in an inline's leading spacer starts
   // in the inline's text, not in the text before the inline.
@@ -3857,6 +3899,83 @@ export const isTrackedMutation = (
   return isTrackedMutation(editor, parentMutation, batch);
 };
 
+const probeSelectionModify = (
+  root: Element,
+  domPoint: DOMPoint,
+  alter: 'extend' | 'move',
+  direction: 'left' | 'right',
+  granularity: 'character' | 'lineboundary' | 'word'
+): DOMPoint | null => {
+  const rootNode = root.getRootNode();
+  const tree =
+    rootNode.nodeType === 9 || rootNode.nodeType === 11
+      ? (rootNode as Document | ShadowRoot)
+      : root.ownerDocument;
+  const selection = getSelection(tree);
+  const modify = selection
+    ? (
+        selection as globalThis.Selection & {
+          modify?: (
+            alter: 'extend' | 'move',
+            direction: 'left' | 'right',
+            granularity: 'character' | 'lineboundary' | 'word'
+          ) => void;
+        }
+      ).modify
+    : undefined;
+
+  if (!selection || !modify || selection.rangeCount > 1) return null;
+
+  const savedShadowPoints =
+    tree.nodeType === 11
+      ? readEditableDOMSelectionPoints(root, selection)
+      : null;
+  const saved = savedShadowPoints
+    ? {
+        anchorNode: savedShadowPoints.anchor[0],
+        anchorOffset: savedShadowPoints.anchor[1],
+        focusNode: savedShadowPoints.focus[0],
+        focusOffset: savedShadowPoints.focus[1],
+      }
+    : selection.anchorNode && selection.focusNode
+      ? {
+          anchorNode: selection.anchorNode,
+          anchorOffset: selection.anchorOffset,
+          focusNode: selection.focusNode,
+          focusOffset: selection.focusOffset,
+        }
+      : null;
+
+  return withSuppressedSelectionProbe(root, () => {
+    try {
+      selection.collapse(domPoint[0], domPoint[1]);
+      Reflect.apply(modify, selection, [alter, direction, granularity]);
+
+      const movedShadowPoints =
+        tree.nodeType === 11
+          ? readEditableDOMSelectionPoints(root, selection)
+          : null;
+
+      return movedShadowPoints
+        ? movedShadowPoints.focus
+        : selection.focusNode
+          ? ([selection.focusNode, selection.focusOffset] as DOMPoint)
+          : null;
+    } finally {
+      if (saved) {
+        selection.setBaseAndExtent(
+          saved.anchorNode,
+          saved.anchorOffset,
+          saved.focusNode,
+          saved.focusOffset
+        );
+      } else {
+        selection.removeAllRanges();
+      }
+    }
+  });
+};
+
 export const createDOMEditorCapability = <
   V extends Value,
   TPlugins extends readonly unknown[],
@@ -3874,101 +3993,49 @@ export const createDOMEditorCapability = <
     const domPoint = DOMEditor.resolveRawDOMPoint(view, point);
 
     if (!root || !domPoint) return null;
-    const rootNode = root.getRootNode();
-    const tree =
-      rootNode.nodeType === 9 || rootNode.nodeType === 11
-        ? (rootNode as Document | ShadowRoot)
-        : root.ownerDocument;
-    const selection = getSelection(tree);
-    const modify = selection
-      ? (
-          selection as globalThis.Selection & {
-            modify?: (
-              alter: 'move',
-              direction: 'left' | 'right',
-              granularity: 'character' | 'word'
-            ) => void;
-          }
-        ).modify
-      : undefined;
 
-    if (!selection || !modify) return null;
-    const savedShadowPoints =
-      tree.nodeType === 11
-        ? readEditableDOMSelectionPoints(root, selection)
-        : null;
-    const saved = savedShadowPoints
-      ? {
-          anchorNode: savedShadowPoints.anchor[0],
-          anchorOffset: savedShadowPoints.anchor[1],
-          focusNode: savedShadowPoints.focus[0],
-          focusOffset: savedShadowPoints.focus[1],
-        }
-      : selection.anchorNode && selection.focusNode
-        ? {
-            anchorNode: selection.anchorNode,
-            anchorOffset: selection.anchorOffset,
-            focusNode: selection.focusNode,
-            focusOffset: selection.focusOffset,
-          }
-        : null;
+    const nextDOMPoint = probeSelectionModify(
+      root,
+      domPoint,
+      'move',
+      options.direction,
+      options.unit
+    );
 
-    try {
-      selection.collapse(domPoint[0], domPoint[1]);
-      Reflect.apply(modify, selection, [
-        'move',
-        options.direction,
-        options.unit,
-      ]);
+    if (!nextDOMPoint) return null;
 
-      const movedShadowPoints =
-        tree.nodeType === 11
-          ? readEditableDOMSelectionPoints(root, selection)
-          : null;
-      const nextDOMPoint: DOMPoint | null = movedShadowPoints
-        ? movedShadowPoints.focus
-        : selection.focusNode
-          ? [selection.focusNode, selection.focusOffset]
-          : null;
+    const rawNext = DOMEditorImpl.resolvePoint(view, nextDOMPoint, {
+      exactMatch: false,
+    });
 
-      if (!nextDOMPoint) return null;
+    if (!rawNext) return null;
+    const next = inRoot(rawNext, otherRoot(editor, view));
+    const geometry = createDOMGeometryKernel({ root });
+    const hostEl = isDOMElement(nextDOMPoint[0])
+      ? nextDOMPoint[0]
+      : nextDOMPoint[0].parentElement;
+    const axes = readWritingAxes(hostEl ?? root);
+    const rect = geometry.pointRect(nextDOMPoint, {
+      association: options.affinity === 'forward' ? 'forward' : 'backward',
+    });
+    const affinity = rect
+      ? geometry.associationForPoint(
+          nextDOMPoint,
+          rectInlineStart(rect, axes),
+          axes
+        )
+      : (options.affinity ??
+        (options.direction === 'left' ? 'backward' : 'forward'));
 
-      const rawNext = DOMEditorImpl.resolvePoint(view, nextDOMPoint, {
-        exactMatch: false,
-      });
-
-      if (!rawNext) return null;
-      const next = inRoot(rawNext, otherRoot(editor, view));
-      const geometry = createDOMGeometryKernel({ root });
-      const rect = geometry.pointRect(nextDOMPoint, {
-        association: options.affinity === 'forward' ? 'forward' : 'backward',
-      });
-      const affinity = rect
-        ? geometry.associationForPoint(nextDOMPoint, rect.left)
-        : (options.affinity ??
-          (options.direction === 'left' ? 'backward' : 'forward'));
-
-      if (
-        PathApi.equals(point.path, rawNext.path) &&
-        point.offset === rawNext.offset &&
-        affinity === (options.affinity ?? 'backward')
-      ) {
-        return null;
-      }
-
-      return Object.freeze({ affinity, point: next });
-    } finally {
-      if (saved) {
-        selection.setBaseAndExtent(
-          saved.anchorNode,
-          saved.anchorOffset,
-          saved.focusNode,
-          saved.focusOffset
-        );
-      } else {
-        selection.removeAllRanges();
-      }
+    if (
+      PathApi.equals(point.path, rawNext.path) &&
+      point.offset === rawNext.offset &&
+      affinity === (options.affinity ?? 'backward')
+    ) {
+      return null;
     }
+
+    return Object.freeze({ affinity, point: next });
   };
   const paintedPoint = (point: Point) => {
     const view = reachAt(editor, point);
@@ -4142,4 +4209,102 @@ export const createDOMEditorCapability = <
   };
 
   return Object.freeze(capability);
+};
+
+export type VisualLineBoundaryResult =
+  | Readonly<{
+      affinity: 'backward' | 'forward';
+      point: Point;
+      status: 'moved';
+    }>
+  | Readonly<{
+      point: Point;
+      status: 'at-boundary';
+    }>
+  | Readonly<{ status: 'unsupported' }>;
+
+export const resolveVisualLineBoundaryPoint = (
+  editor: DOMEditor<any>,
+  point: Point,
+  options: Readonly<{
+    alter: 'extend' | 'move';
+    blockPath: Path;
+    direction: 'left' | 'right';
+  }>
+): VisualLineBoundaryResult => {
+  const view = reachAt(editor, point);
+
+  if (!view) return { status: 'unsupported' };
+  const root = DOMEditor.resolveDOMNode(view, view);
+  const domPoint = DOMEditor.resolveRawDOMPoint(view, point);
+
+  if (!root || !domPoint) return { status: 'unsupported' };
+
+  const geometry = createDOMGeometryKernel({ root });
+  const hostEl = isDOMElement(domPoint[0])
+    ? domPoint[0]
+    : domPoint[0].parentElement;
+  const axes = readWritingAxes(hostEl ?? root);
+  const beforeRect = geometry.pointRect(domPoint, { mode: 'probe' });
+
+  const nextDOMPoint = probeSelectionModify(
+    root,
+    domPoint,
+    options.alter,
+    options.direction,
+    'lineboundary'
+  );
+
+  if (!nextDOMPoint || !containsShadowAware(root, nextDOMPoint[0])) {
+    return { status: 'unsupported' };
+  }
+
+  const rawNext = DOMEditorImpl.resolvePoint(view, nextDOMPoint, {
+    exactMatch: false,
+  });
+
+  if (!rawNext || !PathApi.isAncestor(options.blockPath, rawNext.path)) {
+    return { status: 'unsupported' };
+  }
+  if (editorVoid(view, { at: rawNext, mode: 'highest' })) {
+    return { status: 'unsupported' };
+  }
+
+  const afterRect = geometry.pointRect(nextDOMPoint, { mode: 'probe' });
+
+  if (
+    beforeRect &&
+    afterRect &&
+    !isRectOnSameVisualLine(afterRect, beforeRect, axes)
+  ) {
+    return { status: 'unsupported' };
+  }
+
+  const next = inRoot(rawNext, otherRoot(editor, view));
+
+  if (
+    PathApi.equals(point.path, rawNext.path) &&
+    point.offset === rawNext.offset
+  ) {
+    return Object.freeze({ point: next, status: 'at-boundary' as const });
+  }
+
+  const rect = geometry.pointRect(nextDOMPoint, {
+    association: options.direction === 'left' ? 'backward' : 'forward',
+  });
+  const affinity = rect
+    ? geometry.associationForPoint(
+        nextDOMPoint,
+        rectInlineStart(rect, axes),
+        axes
+      )
+    : options.direction === 'left'
+      ? 'backward'
+      : 'forward';
+
+  return Object.freeze({
+    affinity,
+    point: next,
+    status: 'moved' as const,
+  });
 };

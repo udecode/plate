@@ -549,6 +549,7 @@ export const createWriter = ({
   store,
   subscribeComposing,
   takeBack,
+  touchesComposition,
   transport,
   writesAuthored,
 }: Readonly<{
@@ -596,6 +597,10 @@ export const createWriter = ({
   store: OutboxStore;
   subscribeComposing?: (listener: () => void) => () => void;
   takeBack: (logged: DocumentChange, before: JsonEditorValue) => DocumentChange;
+  touchesComposition?: (
+    document: JsonEditorValue,
+    change: DocumentChangeJson
+  ) => boolean;
   transport: SyncTransport;
   writesAuthored?: (change: DocumentChange) => boolean;
 }>) => {
@@ -656,7 +661,89 @@ export const createWriter = ({
   );
   const resequenced = new Set<number>();
   const MAX_HELD_APP_EVENTS = 64;
-  const heldEvents: Array<Readonly<{ epoch: number; event: SyncEvent }>> = [];
+  const MAX_HELD_COMPOSITION_EVENTS = 256;
+  const MAX_HELD_COMPOSITION_BYTES = 4 * 1024 * 1024;
+  const heldEvents: Array<
+    Readonly<{ bytes: number; epoch: number; event: SyncEvent }>
+  > = [];
+  const heldOverflowAppEvents: Array<
+    Readonly<{
+      epoch: number;
+      event: Extract<SyncEvent, Readonly<{ type: 'event' }>>;
+    }>
+  > = [];
+  let heldEventsBytes = 0;
+  let heldEventsOverflowed = false;
+
+  const clearHeldEvents = (preserveOverflowAppEvents = false) => {
+    heldEvents.splice(0);
+    if (!preserveOverflowAppEvents) {
+      heldOverflowAppEvents.splice(0);
+    }
+    heldEventsBytes = 0;
+    heldEventsOverflowed = false;
+  };
+
+  const estimateEventBytes = (event: SyncEvent): number => {
+    try {
+      return JSON.stringify(event).length;
+    } catch {
+      return 1024;
+    }
+  };
+
+  const appendOverflowAppEvent = (
+    epoch: number,
+    event: Extract<SyncEvent, Readonly<{ type: 'event' }>>
+  ) => {
+    while (heldOverflowAppEvents.length >= MAX_HELD_APP_EVENTS) {
+      heldOverflowAppEvents.shift();
+    }
+    heldOverflowAppEvents.push({ epoch, event });
+  };
+
+  const pushHeldCompositionEvent = (epoch: number, event: SyncEvent) => {
+    if (heldEventsOverflowed) return;
+    const bytes = estimateEventBytes(event);
+
+    if (
+      heldEvents.length >= MAX_HELD_COMPOSITION_EVENTS ||
+      heldEventsBytes + bytes > MAX_HELD_COMPOSITION_BYTES
+    ) {
+      for (const item of heldEvents) {
+        if (item.event.type === 'event') {
+          appendOverflowAppEvent(item.epoch, item.event);
+        }
+      }
+      heldEvents.splice(0);
+      heldEventsBytes = 0;
+      heldEventsOverflowed = true;
+
+      return;
+    }
+    heldEvents.push({ bytes, epoch, event });
+    heldEventsBytes += bytes;
+  };
+
+  const entriesTouchComposition = (entries: readonly SyncEntry[]): boolean => {
+    if (!touchesComposition || entries.length === 0) return true;
+
+    let doc = shownValue(record.confirmed.document, record.batches);
+
+    for (const entry of entries) {
+      if (entry.writer === record.head.writer) return true;
+      if (touchesComposition(doc, entry.change)) return true;
+      if (entries.length > 1) {
+        try {
+          doc = DocumentChange.fromJSON(entry.change).apply(doc);
+        } catch {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  };
 
   const roomEventOf = (
     event: Extract<SyncEvent, Readonly<{ type: 'event' }>>
@@ -676,8 +763,10 @@ export const createWriter = ({
   };
 
   const clearHeldAppEvents = () => {
+    heldOverflowAppEvents.splice(0);
     for (let i = heldEvents.length - 1; i >= 0; i -= 1) {
       if (heldEvents[i].event.type === 'event') {
+        heldEventsBytes = Math.max(0, heldEventsBytes - heldEvents[i].bytes);
         heldEvents.splice(i, 1);
       }
     }
@@ -687,6 +776,11 @@ export const createWriter = ({
     epoch: number,
     event: Extract<SyncEvent, Readonly<{ type: 'event' }>>
   ) => {
+    if (heldEventsOverflowed || heldOverflowAppEvents.length > 0) {
+      appendOverflowAppEvent(epoch, event);
+
+      return;
+    }
     let appEventCount = 0;
 
     for (const item of heldEvents) {
@@ -698,10 +792,17 @@ export const createWriter = ({
       );
 
       if (oldestIndex === -1) break;
+      heldEventsBytes = Math.max(
+        0,
+        heldEventsBytes - heldEvents[oldestIndex].bytes
+      );
       heldEvents.splice(oldestIndex, 1);
       appEventCount -= 1;
     }
-    heldEvents.push({ epoch, event });
+    const bytes = estimateEventBytes(event);
+
+    heldEvents.push({ bytes, epoch, event });
+    heldEventsBytes += bytes;
   };
 
   const writes = queueWrites(
@@ -2444,14 +2545,14 @@ export const createWriter = ({
     }
   };
 
-  const processEvent = (event: SyncEvent) => {
+  const processEvent = (event: SyncEvent, fromHeld = false) => {
     if (destroyed || stopped) return;
     try {
       switch (event.type) {
         case 'closed': {
           settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
           connectionEpoch += 1;
-          heldEvents.length = 0;
+          clearHeldEvents();
           joined = false;
           handedOnConnection = false;
           stalled = false;
@@ -2474,7 +2575,7 @@ export const createWriter = ({
           const nextProjectionToken = event.projectionToken;
           const tokenChanged = nextProjectionToken !== activeProjectionToken;
 
-          clearHeldAppEvents();
+          if (!fromHeld) clearHeldAppEvents();
           ({ access } = event);
           decideGrant = event.access === 'read' ? false : event.decide === true;
           delegatedActorsGrant =
@@ -2554,7 +2655,7 @@ export const createWriter = ({
           settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
           awaitingProjectedSnapshot = false;
           connectionEpoch += 1;
-          heldEvents.length = 0;
+          clearHeldEvents();
           if (event.reason === 'epoch' && seedSource === 'ssr') {
             seedSource = null;
             seedDigest = undefined;
@@ -2860,7 +2961,12 @@ export const createWriter = ({
       return;
     }
     if (event.type === 'event') {
-      if (isComposing?.() || heldEvents.length > 0) {
+      if (
+        isComposing?.() ||
+        heldEvents.length > 0 ||
+        heldOverflowAppEvents.length > 0 ||
+        heldEventsOverflowed
+      ) {
         pushHeldAppEvent(connectionEpoch, event);
 
         return;
@@ -2871,31 +2977,78 @@ export const createWriter = ({
 
       return;
     }
-    if (
-      isComposing?.() &&
-      (event.type === 'entries' ||
+    if (heldEvents.length > 0 || heldEventsOverflowed) {
+      if (
+        event.type === 'entries' ||
         event.type === 'receipt' ||
-        event.type === 'snapshot')
-    ) {
-      heldEvents.push({ epoch: connectionEpoch, event });
+        event.type === 'snapshot' ||
+        event.type === 'grant' ||
+        event.type === 'welcome'
+      ) {
+        if (event.type === 'grant') clearHeldAppEvents();
+        pushHeldCompositionEvent(connectionEpoch, event);
 
-      return;
+        return;
+      }
+    } else if (isComposing?.()) {
+      if (event.type === 'entries') {
+        if (entriesTouchComposition(event.entries)) {
+          pushHeldCompositionEvent(connectionEpoch, event);
+
+          return;
+        }
+      } else if (
+        event.type === 'receipt' ||
+        event.type === 'snapshot' ||
+        event.type === 'grant' ||
+        event.type === 'welcome'
+      ) {
+        if (event.type === 'grant') clearHeldAppEvents();
+        pushHeldCompositionEvent(connectionEpoch, event);
+
+        return;
+      }
     }
     processEvent(event);
   };
 
   let drainingHeld = false;
+  const drainHeldOverflowAppEvents = (expectedEpoch: number) => {
+    while (heldOverflowAppEvents.length > 0) {
+      if (destroyed || stopped || isComposing?.()) break;
+      const next = heldOverflowAppEvents.shift();
+
+      if (!next || next.epoch !== expectedEpoch) continue;
+      const roomEvent = roomEventOf(next.event);
+
+      if (roomEvent) onEvent?.(roomEvent);
+    }
+  };
   const drainHeld = () => {
     if (drainingHeld || destroyed || stopped || isComposing?.()) return;
     drainingHeld = true;
     try {
+      if (heldEventsOverflowed) {
+        const overflowEpoch = connectionEpoch;
+
+        clearHeldEvents(true);
+        drainHeldOverflowAppEvents(overflowEpoch);
+        if (!destroyed && !stopped) {
+          link?.rejoin();
+        }
+
+        return;
+      }
       while (heldEvents.length > 0) {
         if (destroyed || stopped || isComposing?.()) break;
         const next = heldEvents.shift();
 
-        if (!next || next.epoch !== connectionEpoch) continue;
-        processEvent(next.event);
+        if (!next) continue;
+        heldEventsBytes = Math.max(0, heldEventsBytes - next.bytes);
+        if (next.epoch !== connectionEpoch) continue;
+        processEvent(next.event, true);
       }
+      drainHeldOverflowAppEvents(connectionEpoch);
     } finally {
       drainingHeld = false;
     }
@@ -2911,7 +3064,7 @@ export const createWriter = ({
   const connect = () => {
     if (link || stopped || destroyed || record.head.offline) return;
     connectionEpoch += 1;
-    heldEvents.length = 0;
+    clearHeldEvents();
     stalled = false;
     const created = transport.connect({
       hello: () => {
@@ -2967,7 +3120,7 @@ export const createWriter = ({
       } finally {
         destroyed = true;
         connectionEpoch += 1;
-        heldEvents.length = 0;
+        clearHeldEvents();
         stopComposing?.();
         savedLive.clear();
         handedOnConnection = false;
@@ -3189,7 +3342,7 @@ export const createWriter = ({
 
       settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
       connectionEpoch += 1;
-      heldEvents.length = 0;
+      clearHeldEvents();
       joined = false;
       stalled = false;
       target = null;
@@ -3244,7 +3397,7 @@ export const createWriter = ({
 
       settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
       connectionEpoch += 1;
-      heldEvents.length = 0;
+      clearHeldEvents();
       stopped = null;
       joined = false;
       stalled = false;
@@ -3353,7 +3506,7 @@ export const createWriter = ({
         settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
         awaitingProjectedSnapshot = false;
         connectionEpoch += 1;
-        heldEvents.length = 0;
+        clearHeldEvents();
         joined = false;
         handedOnConnection = false;
         savedLive.clear();

@@ -2,6 +2,7 @@ export {
   ariaKeyShortcuts,
   domCommands,
   dataTransferFormats,
+  isComposingKeyEvent,
   isHotkey,
   projectViewportRectToContainer,
   readContainerFrame,

@@ -19289,6 +19289,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/dom:isComposingKeyEvent": {
+          "aliases": [],
+          "documentation": "Returns whether a keyboard event belongs to an active IME composition\n(including Safari's `keyCode === 229` and `'Process'` key events).",
+          "entrypoint": "platejs/dom",
+          "kind": "const",
+          "name": "isComposingKeyEvent",
+          "runtime": true,
+          "signature": "isComposingKeyEvent: (event: KeyboardEventLike & {\n  readonly isComposing?: boolean;\n  readonly keyCode?: number;\n}) => boolean",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/dom:isHotkey": {
           "aliases": [],
           "documentation": "",

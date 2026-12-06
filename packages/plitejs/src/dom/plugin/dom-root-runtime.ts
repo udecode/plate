@@ -26,6 +26,7 @@ import {
   containsShadowAware,
   getSelection,
   isDOMNode,
+  isPointBefore,
   pageOf,
 } from '../utils/dom';
 import {
@@ -522,7 +523,7 @@ export const readEditableDOMSelectionEndpoints = (
       const composed = readComposedSelectionRange(scope, selection);
 
       if (composed) {
-        const backward = selection.direction === 'backward';
+        const backward = isComposedSelectionBackward(selection);
         const anchorNode = backward
           ? composed.endContainer
           : composed.startContainer;
@@ -556,6 +557,89 @@ export const readEditableDOMSelectionEndpoints = (
   };
 };
 
+const ACTIVE_SELECTION_PROBES = new WeakMap<
+  Element,
+  {
+    activeDepth: number;
+    generation: number;
+    timer: ReturnType<typeof setTimeout> | null;
+  }
+>();
+
+export const isSelectionProbeActive = (root: Element | null | undefined) => {
+  if (!root) return false;
+  const entry = ACTIVE_SELECTION_PROBES.get(root);
+
+  return !!entry && (entry.activeDepth > 0 || entry.timer !== null);
+};
+
+export const withSuppressedSelectionProbe = <T>(
+  root: Element,
+  callback: () => T
+): T => {
+  const existing = ACTIVE_SELECTION_PROBES.get(root);
+
+  if (existing?.timer !== null && existing?.timer !== undefined) {
+    clearTimeout(existing.timer);
+    existing.timer = null;
+  }
+
+  const entry = existing ?? { activeDepth: 0, generation: 0, timer: null };
+
+  entry.activeDepth += 1;
+  entry.generation += 1;
+  ACTIVE_SELECTION_PROBES.set(root, entry);
+  const { generation } = entry;
+
+  try {
+    return callback();
+  } finally {
+    entry.activeDepth = Math.max(0, entry.activeDepth - 1);
+    if (entry.activeDepth === 0) {
+      // Clear on a macrotask so the Selection API's queued `selectionchange`
+      // task from the probe/restore observes `isSelectionProbeActive(root)`.
+      entry.timer = setTimeout(() => {
+        const live = ACTIVE_SELECTION_PROBES.get(root);
+
+        if (live && live.activeDepth === 0 && live.generation === generation) {
+          live.timer = null;
+          ACTIVE_SELECTION_PROBES.delete(root);
+        }
+      }, 0);
+    }
+  }
+};
+
+export const readSelectionDirection = (
+  selection: Selection | null | undefined
+): 'backward' | 'forward' | undefined => {
+  if (!selection) return undefined;
+
+  const { direction } = selection as Selection & { direction?: string };
+
+  return direction === 'backward' || direction === 'forward'
+    ? direction
+    : undefined;
+};
+
+const isComposedSelectionBackward = (selection: Selection): boolean => {
+  const direction = readSelectionDirection(selection);
+
+  if (direction !== undefined) return direction === 'backward';
+  if (!selection.anchorNode || !selection.focusNode) return false;
+  if (
+    selection.anchorNode === selection.focusNode &&
+    selection.anchorOffset === selection.focusOffset
+  ) {
+    return false;
+  }
+
+  return isPointBefore(
+    [selection.focusNode, selection.focusOffset],
+    [selection.anchorNode, selection.anchorOffset]
+  );
+};
+
 export const readEditableDOMSelectionNodes = (
   editable: Element,
   selection: Selection | null
@@ -580,7 +664,7 @@ export const readEditableDOMSelectionPoints = (
     const composed = readComposedSelectionRange(editable, selection);
 
     if (composed) {
-      return selection.direction === 'backward'
+      return isComposedSelectionBackward(selection)
         ? {
             anchor: [composed.endContainer, composed.endOffset],
             focus: [composed.startContainer, composed.startOffset],

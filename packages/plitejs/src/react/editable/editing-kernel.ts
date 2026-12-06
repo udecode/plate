@@ -22,6 +22,8 @@ import {
   findDOMRootRuntime,
   getLineBoundaryKeyboardMove,
   isKernelTraceRetentionEnabled,
+  isPhysicalArrowKey,
+  resolveWritingAxesInRoot,
 } from '../../dom/internal';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { readPliteViewSelection } from '../view-selection';
@@ -1166,7 +1168,12 @@ export const resolveEditableKeyDownClassification = ({
   }
 
   if (
-    isPlainVerticalDocumentBoundary({ editor, event: nativeEvent, selection })
+    isPlainVerticalDocumentBoundary({
+      editor,
+      event: nativeEvent,
+      root: event.currentTarget,
+      selection,
+    })
   ) {
     return {
       command: {
@@ -1201,6 +1208,21 @@ export const resolveEditableKeyDownClassification = ({
   const verticalSelection = RangeApi.isRange(selection)
     ? selection
     : getSelectionDOMRange(editor, selection);
+
+  if (
+    isPhysicalArrowKey(nativeEvent.key) &&
+    !nativeEvent.metaKey &&
+    event.currentTarget &&
+    resolveWritingAxesInRoot(event.currentTarget).isVertical
+  ) {
+    return {
+      command: null,
+      intent: 'model-selection-move',
+      internalTarget,
+      root,
+      target,
+    };
+  }
 
   if (
     shouldModelOwnPlainVerticalLargeDocumentPlugin({

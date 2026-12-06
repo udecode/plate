@@ -1,11 +1,9 @@
+import { isComposingKeyEvent } from '../../dom';
 import { isAuthoredPreview } from '../../facade';
 import type { CompiledPlateShortcut } from '../../internal/plugin/compilePlateShortcuts';
 import type { Editor } from '../../lib/editor';
 
-export const isImeConfirmKeyEvent = (event: KeyboardEvent) =>
-  event.isComposing ||
-  // oxlint-disable-next-line typescript/no-deprecated -- WebKit sends the IME confirmation Enter after compositionend with only this code.
-  event.keyCode === 229;
+export { isComposingKeyEvent };
 
 export const dispatchPlateShortcut = (
   editor: Editor,
@@ -13,7 +11,7 @@ export const dispatchPlateShortcut = (
   shortcutTable: readonly CompiledPlateShortcut[]
 ) => {
   if (
-    isImeConfirmKeyEvent(event) ||
+    isComposingKeyEvent(event) ||
     editor.read.view.isReadOnly() ||
     isAuthoredPreview(editor)
   ) {

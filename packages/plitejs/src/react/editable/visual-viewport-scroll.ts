@@ -1,33 +1,19 @@
 import { type DOMRange, isDOMElement } from '../../dom';
+import { getVisibleViewportBox } from '../../dom/internal';
 
 const VISUAL_VIEWPORT_MARGIN = 4;
 const VISUAL_VIEWPORT_TOLERANCE = 1;
-
-const parseScrollPadding = (value: string | undefined, size: number) => {
-  const parsed = Number.parseFloat(value ?? '');
-
-  if (!Number.isFinite(parsed) || parsed <= 0) return 0;
-
-  return value?.trim().endsWith('%') ? (parsed / 100) * size : parsed;
-};
 
 export const getVisualViewportVisibleVerticalBounds = (
   win: Window,
   scrollingElement: Element,
   margin = VISUAL_VIEWPORT_MARGIN
 ) => {
-  const vv = win.visualViewport;
-  const height = vv?.height ?? win.innerHeight;
-  const topOffset = vv
-    ? Math.min(Math.max(0, vv.pageTop - win.scrollY), Math.max(0, vv.offsetTop))
-    : 0;
-  const style = win.getComputedStyle(scrollingElement);
-  const padTop = parseScrollPadding(style?.scrollPaddingTop, height);
-  const padBottom = parseScrollPadding(style?.scrollPaddingBottom, height);
+  const box = getVisibleViewportBox(win, scrollingElement, margin);
 
   return {
-    bottom: topOffset + height - padBottom - margin,
-    top: topOffset + padTop + margin,
+    bottom: box.bottom,
+    top: box.top,
   };
 };
 

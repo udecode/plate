@@ -2,6 +2,7 @@ import { getSelection } from '../../dom';
 import {
   findDOMRootRuntime,
   isSelectionOwnedByEditable,
+  isSelectionProbeActive,
   readEditableDOMSelectionPoints,
 } from '../../dom/internal';
 import { isDOMHTMLElement } from '../../dom/utils/dom';
@@ -195,6 +196,7 @@ export const attachEditableSelectionChangeListener = ({
     notify: () => {
       if (
         !root.isConnected ||
+        isSelectionProbeActive(root) ||
         (state.activeIntent === 'history' &&
           state.selectionAuthority?.kind === 'model' &&
           state.selectionAuthority.origin === 'repair-induced' &&

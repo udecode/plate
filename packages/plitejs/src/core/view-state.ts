@@ -3,7 +3,10 @@ import type {
   Selection,
   Value,
 } from '../interfaces/editor';
-import { SelectionApi } from '../interfaces/selection';
+import { ElementApi } from '../interfaces/element';
+import type { Path } from '../interfaces/path';
+import type { Range } from '../interfaces/range';
+import { type EditorSelection, SelectionApi } from '../interfaces/selection';
 import { readAuthoredViewKey, readShownPreview } from './authored-runtime';
 import { isDocumentView } from './document-view-read';
 import { getEditorLifetime } from './editor-lifetime';
@@ -38,9 +41,12 @@ import {
 import {
   assertWritablePresentationMode,
   getBaseViewPresentation,
+  getOwnerCompositionScopeState,
   isPresentationComposing as isComposingPresentation,
   isOwnerComposingState,
+  type OwnerCompositionScope,
   setOwnerComposing,
+  setOwnerCompositionScopeState,
   setPresentationComposing,
   setPresentationViewing,
   subscribeOwnerComposingState,
@@ -315,7 +321,107 @@ export const subscribePresentationComposition = (
     if (change === 'composition') listener();
   });
 
+const collectSelectionPaths = (selection: EditorSelection | Range): Path[] => {
+  if ('kind' in selection) {
+    if (selection.kind === 'multi-range') {
+      return selection.ranges.flatMap((range) => [
+        range.anchor.path,
+        range.focus.path,
+      ]);
+    }
+    if (selection.kind === 'node') {
+      return [...selection.paths];
+    }
+    if (selection.kind === 'grid') {
+      return [selection.anchorCellPath, selection.focusCellPath];
+    }
+  }
+
+  return [selection.anchor.path, selection.focus.path];
+};
+
+const getNodeAtPath = (
+  rootChildren: readonly unknown[],
+  path: Path
+): unknown => {
+  let current: unknown = { children: rootChildren };
+
+  for (const index of path) {
+    if (
+      !current ||
+      typeof current !== 'object' ||
+      !('children' in current) ||
+      !Array.isArray(current.children)
+    ) {
+      return undefined;
+    }
+    current = current.children[index];
+  }
+
+  return current;
+};
+
+export const getOwnerCompositionScope = (
+  editor: Editor
+): OwnerCompositionScope | null =>
+  getOwnerCompositionScopeState(getEditorRuntimeOwner(editor));
+
+const setOwnerCompositionScope = (
+  editor: Editor,
+  scope: OwnerCompositionScope | null
+) => {
+  setOwnerCompositionScopeState(
+    getEditorRuntimeOwner(editor),
+    scope,
+    getEditorRuntime(editor)
+  );
+};
+
+const captureOwnerCompositionScope = (editor: Editor): OwnerCompositionScope =>
+  editor.read((state) => {
+    const rawRoot = state.view.root();
+    const root = rawRoot ?? 'main';
+    const blockIds = new Set<string>();
+    const selection = state.selection();
+
+    if (selection) {
+      const value = state.value();
+      const children =
+        root === 'main'
+          ? value.children
+          : (value as Record<string, unknown>)[root];
+
+      if (Array.isArray(children)) {
+        for (const path of collectSelectionPaths(selection)) {
+          let current: Path = path;
+
+          while (current.length > 0) {
+            const node = getNodeAtPath(children, current);
+
+            if (node && ElementApi.isElement(node)) {
+              const { id } = node as Record<string, unknown>;
+
+              if (typeof id === 'string' && id.length > 0) {
+                blockIds.add(id);
+                break;
+              }
+            }
+            current = current.slice(0, -1);
+          }
+        }
+      }
+    }
+
+    return Object.freeze({
+      blockIds,
+      root,
+    });
+  });
+
 export const setEditorComposing = (editor: Editor, composing: boolean) => {
+  if (composing) {
+    setOwnerCompositionScope(editor, captureOwnerCompositionScope(editor));
+  }
   setEditorViewStateFlag(editor, 'composing', composing);
   recordPresentationComposing(editor);
 };
@@ -331,8 +437,14 @@ export const setEditorCompositionPending = (
   const inputs = EDITOR_COMPOSITION_PENDING.get(runtime) ?? new Set();
   const was = inputs.size > 0;
 
-  if (pending) inputs.add(input);
-  else inputs.delete(input);
+  if (pending) {
+    if (!was && !editor.read.view.isComposing()) {
+      setOwnerCompositionScope(editor, captureOwnerCompositionScope(editor));
+    }
+    inputs.add(input);
+  } else {
+    inputs.delete(input);
+  }
   EDITOR_COMPOSITION_PENDING.set(runtime, inputs);
   if (was !== inputs.size > 0) notifyEditorViewState(editor, 'composition');
   recordPresentationComposing(editor);
@@ -381,12 +493,32 @@ const OWN_READ_ONLY_LISTENERS = new WeakMap<
   object,
   (readOnly: boolean) => void
 >();
+const OWN_READ_ONLY_SUBSCRIBERS = new WeakMap<object, Set<() => void>>();
 
 export const onOwnViewReadOnlyChange = (
   editor: Editor,
   listener: (readOnly: boolean) => void
 ) => {
   OWN_READ_ONLY_LISTENERS.set(getEditorRuntime(editor), listener);
+};
+
+export const subscribeOwnViewReadOnlyChange = (
+  editor: Editor,
+  listener: () => void
+) => {
+  const runtime = getEditorRuntime(editor);
+  let set = OWN_READ_ONLY_SUBSCRIBERS.get(runtime);
+
+  if (!set) {
+    set = new Set();
+    OWN_READ_ONLY_SUBSCRIBERS.set(runtime, set);
+  }
+  set.add(listener);
+
+  return () => {
+    set.delete(listener);
+    if (set.size === 0) OWN_READ_ONLY_SUBSCRIBERS.delete(runtime);
+  };
 };
 
 export const isModelEditorReadOnly = (editor: Editor): boolean =>
@@ -425,7 +557,14 @@ export const setEditorReadOnly = (editor: Editor, readOnly: boolean) => {
     const changed = writeEditorViewStateFlag(editor, 'readOnly', readOnly);
 
     if (changed) {
-      OWN_READ_ONLY_LISTENERS.get(getEditorRuntime(editor))?.(readOnly);
+      const runtime = getEditorRuntime(editor);
+
+      OWN_READ_ONLY_LISTENERS.get(runtime)?.(readOnly);
+      const subscribers = OWN_READ_ONLY_SUBSCRIBERS.get(runtime);
+
+      if (subscribers) {
+        for (const subscriber of [...subscribers]) subscriber();
+      }
     }
 
     return changed;

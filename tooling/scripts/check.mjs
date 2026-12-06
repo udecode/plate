@@ -1744,6 +1744,26 @@ export const steps = [
     key: [],
   },
   {
+    name: 'composing-gate-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:composing-gate-invariants',
+    light: 'pnpm check:composing-gate-invariants --light',
+    invariant:
+      'Composition-scope V4 intersection (disjoint pass-through, ancestor/sibling-before-scope/child-root-host/authored-record hold, fail-closed null scope), SyncClient disjoint immediate apply + intersecting quarantine + concurrent local-commit convergence + remote-delete kept recovery + bounded overflow rejoin, and localSync pre-importBatch buffering with zero false causal deps or remote echo.',
+    fix: 'Fix packages/plitejs/src/core/composing-scope.ts, packages/plitejs/src/core/view-{presentation,state}.ts, packages/plitejs/src/sync/client/{writer,client}.ts, or packages/plitejs/src/sync/local/plugin.ts; debug with pnpm check:composing-gate-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/composing-gate-invariants.ts',
+      'packages/plitejs/src/core/composing-scope.ts',
+      'packages/plitejs/src/core/view-presentation.ts',
+      'packages/plitejs/src/core/view-state.ts',
+      'packages/plitejs/src/sync/client/writer.ts',
+      'packages/plitejs/src/sync/client/client.ts',
+      'packages/plitejs/src/sync/local/plugin.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'structured-selection-invariants',
     cores: 2,
     private: true,

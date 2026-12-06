@@ -12,7 +12,7 @@ import {
   type Selection,
 } from '../..';
 import { isDOMElement, isDOMText } from '../../dom';
-import { DOMRootRuntime } from '../../dom/internal';
+import { DOMRootRuntime, resolveWritingAxesInRoot } from '../../dom/internal';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import {
   type EditableInputController,
@@ -185,13 +185,33 @@ export const isClipboardKeyboardIntent = (event: KeyboardEvent) =>
     event.key.toLowerCase() === 'v' ||
     event.key.toLowerCase() === 'x');
 
+export const dispatchEditableSelectStart = (
+  root: HTMLElement | null | undefined,
+  targetNode?: globalThis.Node | null
+): boolean => {
+  const target = targetNode && root?.contains(targetNode) ? targetNode : root;
+
+  if (!target || typeof Event !== 'function') return true;
+
+  const selectStartEvent = new Event('selectstart', {
+    bubbles: true,
+    cancelable: true,
+  });
+
+  return target.dispatchEvent(selectStartEvent);
+};
+
 export const isPlainVerticalDocumentBoundary = ({
   editor,
   event,
+  root,
   selection = readRuntimeSelection(editor),
 }: {
   editor: ReactRuntimeEditor;
-  event: Pick<KeyboardEvent, 'altKey' | 'ctrlKey' | 'key' | 'metaKey'>;
+  event: Pick<KeyboardEvent, 'altKey' | 'ctrlKey' | 'key' | 'metaKey'> & {
+    currentTarget?: EventTarget | null;
+  };
+  root?: Element | null;
   selection?: Range | Selection;
 }) => {
   if (
@@ -202,6 +222,19 @@ export const isPlainVerticalDocumentBoundary = ({
     !RangeApi.isRange(selection) ||
     !RangeApi.isCollapsed(selection)
   ) {
+    return false;
+  }
+
+  const rootEl =
+    root ??
+    (event.currentTarget &&
+    typeof event.currentTarget === 'object' &&
+    'nodeType' in event.currentTarget &&
+    (event.currentTarget as Node).nodeType === 1
+      ? (event.currentTarget as Element)
+      : null);
+
+  if (rootEl && resolveWritingAxesInRoot(rootEl).isVertical) {
     return false;
   }
 

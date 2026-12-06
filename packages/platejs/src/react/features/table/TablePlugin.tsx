@@ -10,6 +10,7 @@ import {
   SelectionApi,
   TextApi,
 } from '../../../core';
+import { isComposingKeyEvent } from '../../../dom';
 import {
   getSelection,
   isHotkey,
@@ -890,7 +891,9 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
         return false;
       }
 
-      if (event.nativeEvent?.isComposing) return undefined;
+      if (event.nativeEvent && isComposingKeyEvent(event.nativeEvent)) {
+        return undefined;
+      }
 
       const isCopyShortcut = isHotkey('mod+c', event);
       const isCutShortcut = isHotkey('mod+x', event);

@@ -32,7 +32,7 @@ import type {
   ExternalTextSelectionState,
   ExternalTextState,
 } from '../../react/core';
-import { isImeConfirmKeyEvent } from '../../react/utils/dispatchPlateShortcut.internal';
+import { isComposingKeyEvent } from '../../react/utils/dispatchPlateShortcut.internal';
 
 type CodeBlockCodeMirrorConfig = Readonly<{
   language?: string;
@@ -913,7 +913,7 @@ export function createCodeMirrorAdapter({
               return false;
             },
             keydown(event) {
-              if (composing || view.composing || isImeConfirmKeyEvent(event)) {
+              if (composing || view.composing || isComposingKeyEvent(event)) {
                 return false;
               }
 

@@ -1,4 +1,4 @@
-import { isImeConfirmKeyEvent } from '../../utils/dispatchPlateShortcut.internal';
+import { isComposingKeyEvent } from '../../../dom';
 
 export const OPEN_POPUP =
   '[aria-expanded="true"], [popover], [role="dialog"], [role="listbox"], [role="menu"], dialog';
@@ -97,7 +97,7 @@ const routerFor = (view: Window): WindowRouter => {
     for (const entry of boards.values()) {
       entry.onKeyDownTrack(event, rawTarget);
     }
-    if (event.defaultPrevented || isImeConfirmKeyEvent(event) || !target) {
+    if (event.defaultPrevented || isComposingKeyEvent(event) || !target) {
       return;
     }
 

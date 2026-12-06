@@ -74,6 +74,7 @@ import {
   isEditableEditingEpochCommand,
 } from './editing-kernel';
 import {
+  dispatchEditableSelectStart,
   type EditableCompositionStateSetter,
   type EditableInputController,
   type EditableRepairRequest,
@@ -937,6 +938,21 @@ export const applyEditableKeyDown = ({
     if (isSelectAllHotkey(nativeEvent)) {
       // native-override: model owns select-all across canonical document and virtualized viewport blocks
       event.preventDefault();
+      const selectStartTarget = (() => {
+        const rootNode = event.currentTarget.getRootNode() as
+          | Document
+          | ShadowRoot;
+        const domSelection = getSelection(rootNode);
+
+        return domSelection?.anchorNode ?? event.currentTarget;
+      })();
+
+      if (
+        !dispatchEditableSelectStart(event.currentTarget, selectStartTarget) ||
+        !event.currentTarget.isConnected
+      ) {
+        return keyDownHandled();
+      }
       setEditableModelSelectionPreference({
         inputController,
         preferModelSelection: true,

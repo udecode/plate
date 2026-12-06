@@ -348,7 +348,7 @@ const getScrollContainerBox = (
 // Chrome reports client rects in layout-viewport space (pageTop - scrollY = offsetTop),
 // while iOS Safari reports them in visual-viewport space (pageTop - scrollY ~= 0).
 // Clamping pageTop - scrollY to [0, offsetTop] matches the visible box on both without UA checks.
-const getVisibleViewportBox = (
+export const getVisibleViewportBox = (
   win: Window,
   scrollingElement: Element,
   margin: number

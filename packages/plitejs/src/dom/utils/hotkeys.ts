@@ -1,5 +1,8 @@
 import { usesAppleDOMHotkeys } from './environment';
-import { createCompiledHotkeyMatcher } from './hotkey-match';
+import {
+  createCompiledHotkeyMatcher,
+  type KeyboardEventLike,
+} from './hotkey-match';
 
 export type {
   HotkeyMatchOptions,
@@ -128,6 +131,20 @@ const isMoveLineStart = create('moveLineStart');
 const isMoveLineEnd = create('moveLineEnd');
 
 export const isPasteWithoutFormatting = create('pasteWithoutFormatting');
+
+/**
+ * Returns whether a keyboard event belongs to an active IME composition
+ * (including Safari's `keyCode === 229` and `'Process'` key events).
+ */
+export const isComposingKeyEvent = (
+  event: KeyboardEventLike & {
+    readonly isComposing?: boolean;
+    readonly keyCode?: number;
+  }
+): boolean =>
+  Boolean(
+    event.isComposing || event.keyCode === 229 || event.key === 'Process'
+  );
 
 // Not on `Hotkeys`: its published `isMoveLineBackward` and `isMoveLineForward`
 // match the plain line keys too, plus Option+Up and Option+Down, which step

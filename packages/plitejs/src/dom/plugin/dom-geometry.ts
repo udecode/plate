@@ -1,6 +1,19 @@
 import { failInvariant } from '../../internal/fail-invariant';
 import { isDOMHTMLElement, isDOMText } from '../utils/dom';
 import { resolveDOMTextFlowStringOffset } from './dom-text-flow-index';
+import {
+  compareVisualRects,
+  isRectOnSameVisualLine,
+  makeAxisCoordinates,
+  readWritingAxes,
+  rectBlockOverlap,
+  rectBlockSize,
+  rectBlockStart,
+  rectInlineDistance,
+  rectInlineEnd,
+  rectInlineStart,
+  type WritingAxes,
+} from './writing-mode';
 
 const CSS_BREAK_WHITESPACE_PATTERN = /^[\t\n\f\r ]+$/;
 const BLOCK_EDGE_HIT_SLOP = 16;
@@ -82,9 +95,16 @@ const getRectOverlap = (
 ) => Math.min(left.bottom, right.bottom) - Math.max(left.top, right.top);
 
 export const isOnVisualRow = (
-  rect: Pick<RectLike, 'bottom' | 'height' | 'top'>,
-  row: Pick<RectLike, 'bottom' | 'height' | 'top'>
+  rect: Pick<
+    RectLike,
+    'bottom' | 'height' | 'left' | 'right' | 'top' | 'width'
+  >,
+  row: Pick<RectLike, 'bottom' | 'height' | 'left' | 'right' | 'top' | 'width'>,
+  axes?: WritingAxes
 ) => {
+  if (axes?.isVertical) {
+    return isRectOnSameVisualLine(rect, row, axes);
+  }
   if (rect.height === 0 && row.height === 0) {
     return rect.top === row.top;
   }
@@ -105,7 +125,8 @@ type VisualLineGroup<T> = {
 const groupVisualLines = <T>(
   items: readonly T[],
   getRect: (item: T) => RectLike,
-  matchesLine: (rect: RectLike, group: VisualLineGroup<T>) => boolean
+  matchesLine: (rect: RectLike, group: VisualLineGroup<T>) => boolean,
+  axes?: WritingAxes
 ): Array<VisualLineGroup<T>> => {
   const lines: Array<VisualLineGroup<T>> = [];
 
@@ -113,7 +134,9 @@ const groupVisualLines = <T>(
     const leftRect = getRect(left);
     const rightRect = getRect(right);
 
-    return leftRect.top - rightRect.top || leftRect.left - rightRect.left;
+    return axes?.isVertical
+      ? compareVisualRects(leftRect, rightRect, axes)
+      : leftRect.top - rightRect.top || leftRect.left - rightRect.left;
   })) {
     const rect = getRect(item);
     const line = lines.find((group) => matchesLine(rect, group));
@@ -974,6 +997,39 @@ const getElementDirection = (element: Element | null) => {
     : 'ltr';
 };
 
+const createCollapsedVerticalRect = (
+  document: Document,
+  rect: RectLike,
+  y: number
+): DOMRect => {
+  const DOMRectConstructor = document.defaultView?.DOMRect;
+
+  if (DOMRectConstructor) {
+    return new DOMRectConstructor(rect.left, y, rect.width, 0);
+  }
+
+  return {
+    bottom: y,
+    height: 0,
+    left: rect.left,
+    right: rect.right,
+    toJSON: () => ({
+      bottom: y,
+      height: 0,
+      left: rect.left,
+      right: rect.right,
+      top: y,
+      width: rect.width,
+      x: rect.left,
+      y,
+    }),
+    top: y,
+    width: rect.width,
+    x: rect.left,
+    y,
+  };
+};
+
 const createCollapsedRect = (
   document: Document,
   rect: RectLike,
@@ -1439,11 +1495,18 @@ export const getPliteStringEdgeOffset = ({
 
 export const getPliteStringPlacementDOMPoint = getStringPlacementDOMPoint;
 
-const groupVisualLineRects = (rects: RectLike[]): RectLike[] =>
+const groupVisualLineRects = (
+  rects: RectLike[],
+  axes?: WritingAxes
+): RectLike[] =>
   groupVisualLines(
     rects,
     (rect) => rect,
-    (rect, candidate) => getRectOverlap(rect, candidate) > VISUAL_LINE_TOLERANCE
+    (rect, candidate) =>
+      axes?.isVertical
+        ? rectBlockOverlap(rect, candidate, axes) > VISUAL_LINE_TOLERANCE
+        : getRectOverlap(rect, candidate) > VISUAL_LINE_TOLERANCE,
+    axes
   ).map(({ bottom, height, left, right, top, width }) => ({
     bottom,
     height,
@@ -1780,32 +1843,51 @@ export const getTextFlowPointAtCoordinates = ({
 };
 
 const getTextOffsetInVisualLineByX = ({
+  axes,
   line,
   textNode,
   x,
 }: {
+  axes?: WritingAxes;
   line: RectLike;
   textNode: Text;
   x: number;
 }): number | null => {
-  const direction = getElementDirection(textNode.parentElement);
+  const resolvedAxes = axes ?? readWritingAxes(textNode.parentElement);
+  const { direction } = resolvedAxes;
   let best: { distance: number; offset: number } | null = null;
 
   for (const { end, rect, start } of getTextNodeGraphemeRects(textNode)) {
-    if (getRectOverlap(rect, line) <= VISUAL_LINE_TOLERANCE) continue;
+    const overlap = resolvedAxes.isVertical
+      ? rectBlockOverlap(rect, line, resolvedAxes)
+      : getRectOverlap(rect, line);
 
-    if (x >= rect.left && x <= rect.right) {
-      return getGraphemeHitOffset({ direction, end, rect, start, x });
+    if (overlap <= VISUAL_LINE_TOLERANCE) continue;
+
+    const inlineStart = rectInlineStart(rect, resolvedAxes);
+    const inlineEnd = rectInlineEnd(rect, resolvedAxes);
+
+    if (x >= inlineStart && x <= inlineEnd) {
+      if (!resolvedAxes.isVertical) {
+        return getGraphemeHitOffset({ direction, end, rect, start, x });
+      }
+      const mid = (inlineStart + inlineEnd) / 2;
+      const forwardHalf =
+        resolvedAxes.inlineForwardSign > 0 ? x >= mid : x <= mid;
+
+      return forwardHalf ? end : start;
     }
 
-    const startX = direction === 'rtl' ? rect.right : rect.left;
-    const endX = direction === 'rtl' ? rect.left : rect.right;
+    const startCoord =
+      resolvedAxes.inlineForwardSign > 0 ? inlineStart : inlineEnd;
+    const endCoord =
+      resolvedAxes.inlineForwardSign > 0 ? inlineEnd : inlineStart;
 
     for (const candidate of [
-      { offset: start, x: startX },
-      { offset: end, x: endX },
+      { coord: startCoord, offset: start },
+      { coord: endCoord, offset: end },
     ]) {
-      const distance = Math.abs(candidate.x - x);
+      const distance = Math.abs(candidate.coord - x);
 
       if (!best || distance < best.distance) {
         best = { distance, offset: candidate.offset };
@@ -1906,7 +1988,19 @@ export const createDOMGeometryKernel = ({
     const collapsedRect = getUsableRangeRect(collapsed);
 
     if (collapsedRect) {
-      if (mode === 'probe' || collapsedRect.width === 0) return collapsedRect;
+      if (mode === 'probe') return collapsedRect;
+      const axes = readWritingAxes(textNode.parentElement);
+
+      if (axes.isVertical) {
+        if (collapsedRect.height === 0) return collapsedRect;
+
+        return createCollapsedVerticalRect(
+          document,
+          collapsedRect,
+          collapsedRect.top
+        );
+      }
+      if (collapsedRect.width === 0) return collapsedRect;
 
       return createCollapsedRect(document, collapsedRect, collapsedRect.left);
     }
@@ -1925,6 +2019,21 @@ export const createDOMGeometryKernel = ({
       association === 'backward' ? (rects.at(-1) ?? null) : (rects[0] ?? null);
 
     if (!rect || mode === 'probe') return rect;
+
+    const axes = readWritingAxes(textNode.parentElement);
+
+    if (axes.isVertical) {
+      const y =
+        segment.edge === 'start'
+          ? axes.inlineForwardSign > 0
+            ? rect.top
+            : rect.bottom
+          : axes.inlineForwardSign > 0
+            ? rect.bottom
+            : rect.top;
+
+      return createCollapsedVerticalRect(document, rect, y);
+    }
 
     const direction = getElementDirection(textNode.parentElement);
     const x =
@@ -1963,7 +2072,8 @@ export const createDOMGeometryKernel = ({
 
   const associationForPoint = (
     point: DOMGeometryPoint,
-    x: number
+    x: number,
+    axes?: WritingAxes
   ): DOMGeometryAssociation => {
     const backward = pointRect(point, { association: 'backward' });
     const forward = pointRect(point, { association: 'forward' });
@@ -1971,17 +2081,26 @@ export const createDOMGeometryKernel = ({
     if (!backward) return 'forward';
     if (!forward) return 'backward';
 
-    return Math.abs(backward.left - x) <= Math.abs(forward.left - x)
+    const backwardCoord = axes?.isVertical
+      ? rectInlineStart(backward, axes)
+      : backward.left;
+    const forwardCoord = axes?.isVertical
+      ? rectInlineStart(forward, axes)
+      : forward.left;
+
+    return Math.abs(backwardCoord - x) <= Math.abs(forwardCoord - x)
       ? 'backward'
       : 'forward';
   };
 
   const pointAtCoordinates = ({
+    axes,
     useFallback = true,
     useNative = true,
     x,
     y,
   }: {
+    axes?: WritingAxes;
     useFallback?: boolean;
     useNative?: boolean;
     x: number;
@@ -2009,8 +2128,9 @@ export const createDOMGeometryKernel = ({
           !root.contains(nativeInlineVoidHost) ||
           Boolean(target && nativeInlineVoidHost.contains(target)))
       ) {
+        const inlineCoord = axes?.isVertical ? y : x;
         return {
-          association: associationForPoint(nativePoint, x),
+          association: associationForPoint(nativePoint, inlineCoord, axes),
           point: nativePoint,
         };
       }
@@ -2078,13 +2198,19 @@ export const createDOMGeometryKernel = ({
     source: Element | globalThis.Range = target ?? root
   ): RectLike[] => {
     if ('startContainer' in source) {
-      return ownsRange(source)
-        ? groupVisualLineRects(getUsableRangeRects(source))
-        : [];
+      if (!ownsRange(source)) return [];
+      const hostEl =
+        source.startContainer.nodeType === 1
+          ? (source.startContainer as Element)
+          : source.startContainer.parentElement;
+      const axes = readWritingAxes(hostEl ?? root);
+
+      return groupVisualLineRects(getUsableRangeRects(source), axes);
     }
 
     if (source !== root && !root.contains(source)) return [];
 
+    const axes = readWritingAxes(source);
     const strings = getOwnedPliteStrings({ root, target: source }).filter(
       (string) =>
         source === root || source === string || source.contains(string)
@@ -2093,7 +2219,7 @@ export const createDOMGeometryKernel = ({
       getPliteStringRects(string).filter(hasUsableDOMRect)
     );
 
-    return groupVisualLineRects(rects);
+    return groupVisualLineRects(rects, axes);
   };
 
   const visualLineHost = (point: DOMGeometryPoint): HTMLElement | null => {
@@ -2116,17 +2242,20 @@ export const createDOMGeometryKernel = ({
 
     if (!host || !boundary) return null;
 
+    const axes = readWritingAxes(host);
     const container = host.getBoundingClientRect();
+    const containerEdge = rectInlineStart(container, axes);
+    const boundaryEdge = rectInlineStart(boundary, axes);
 
-    if (!Number.isFinite(container.left) || !Number.isFinite(boundary.left)) {
+    if (!Number.isFinite(containerEdge) || !Number.isFinite(boundaryEdge)) {
       return null;
     }
 
     // Bar-caret navigation uses the rounded leading edge of the painted caret;
     // a collapsed DOM Range exposes the unrounded insertion boundary instead.
     return getVerticalNavigationCaretX({
-      boundaryX: boundary.left,
-      containerX: container.left,
+      boundaryX: boundaryEdge,
+      containerX: containerEdge,
     });
   };
 
@@ -2141,16 +2270,28 @@ export const createDOMGeometryKernel = ({
   }): DOMGeometryPoint | null => {
     if (!root.contains(host)) return null;
 
-    const y = line.top + line.height / 2;
-    const native = pointAtCoordinates({ useFallback: false, x, y });
+    const axes = readWritingAxes(host);
+    const blockMid = rectBlockStart(line, axes) + rectBlockSize(line, axes) / 2;
+    const coords = makeAxisCoordinates(x, blockMid, axes);
+    const native = pointAtCoordinates({
+      axes,
+      useFallback: false,
+      x: coords.x,
+      y: coords.y,
+    });
 
     if (native && isPointInside(native.point, host)) {
       const probe = pointRect(native.point, {
         association: native.association,
         mode: 'probe',
       });
+      const overlap = probe
+        ? axes.isVertical
+          ? rectBlockOverlap(probe, line, axes)
+          : getRectOverlap(probe, line)
+        : Number.POSITIVE_INFINITY;
 
-      if (!probe || getRectOverlap(probe, line) > VISUAL_LINE_TOLERANCE) {
+      if (overlap > VISUAL_LINE_TOLERANCE) {
         return native.point;
       }
     }
@@ -2158,7 +2299,7 @@ export const createDOMGeometryKernel = ({
     let best: { distance: number; point: DOMGeometryPoint } | null = null;
 
     for (const textNode of getElementTextNodes(host)) {
-      const offset = getTextOffsetInVisualLineByX({ line, textNode, x });
+      const offset = getTextOffsetInVisualLineByX({ axes, line, textNode, x });
 
       if (offset == null) continue;
 
@@ -2167,7 +2308,9 @@ export const createDOMGeometryKernel = ({
 
       if (!rect) continue;
 
-      const distance = getRectHorizontalDistance(rect, x);
+      const distance = axes.isVertical
+        ? rectInlineDistance(rect, x, axes)
+        : getRectHorizontalDistance(rect, x);
 
       if (!best || distance < best.distance) {
         best = { distance, point: candidate };
@@ -2186,14 +2329,18 @@ export const createDOMGeometryKernel = ({
     host: HTMLElement;
     line: RectLike;
   }) => {
-    const direction = getElementDirection(host);
-    const useLeft =
-      edge === 'start' ? direction !== 'rtl' : direction === 'rtl';
+    const axes = readWritingAxes(host);
+    const useStartEdge =
+      edge === 'start'
+        ? axes.inlineForwardSign > 0
+        : axes.inlineForwardSign < 0;
 
     return pointInVisualLine({
       host,
       line,
-      x: useLeft ? line.left - 1 : line.right + 1,
+      x: useStartEdge
+        ? rectInlineStart(line, axes) - 1
+        : rectInlineEnd(line, axes) + 1,
     });
   };
 

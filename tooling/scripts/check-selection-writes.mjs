@@ -39,9 +39,9 @@ const EXCEPTIONS = [
   },
   {
     file: 'packages/plitejs/src/dom/plugin/dom-editor.ts',
-    fn: 'resolveVisualPoint',
+    fn: 'probeSelectionModify',
     reason:
-      'A probe that collapses, moves and restores the selection, so it ends where it began and leaves the record alone.',
+      'A probe that collapses, moves and restores the selection inside withSuppressedSelectionProbe, so it ends where it began and leaves the record alone.',
   },
   {
     file: 'packages/plitejs/src/react/editable/browser-handle.ts',

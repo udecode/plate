@@ -10,7 +10,7 @@ import {
 } from '../../../facade';
 import { hasInputRuleVetoAt } from '../../../lib/plugins/input-rules/inputRuleVeto.internal';
 import type { Editor } from '../../editor';
-import { isImeConfirmKeyEvent } from '../../utils/dispatchPlateShortcut.internal';
+import { isComposingKeyEvent } from '../../utils/dispatchPlateShortcut.internal';
 import { claimEditableKeyDown } from '../../utils/editableKeyDown.internal';
 import {
   type ComboboxPolicy,
@@ -424,7 +424,7 @@ class ComboboxOwner {
       event.ctrlKey ||
       event.metaKey ||
       event.shiftKey ||
-      isImeConfirmKeyEvent(event.nativeEvent)
+      isComposingKeyEvent(event.nativeEvent)
     ) {
       return false;
     }

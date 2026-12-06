@@ -18,6 +18,7 @@ import {
 import { jsonEqual } from '../../core/change/json';
 import type { JsonEditorValue } from '../../core/change/tokens';
 import { gridSchemaSpecOf, stepsTouchGrid } from '../../core/change/v4/grid';
+import { doesChangeIntersectComposition } from '../../core/composing-scope';
 import { getEditorLifetime } from '../../core/editor-lifetime';
 import {
   getEditorRuntime,
@@ -64,6 +65,7 @@ import {
   REMOTE_SNAPSHOT_UPDATE,
   REMOTE_UPDATE,
 } from '../../core/update-policy';
+import { getOwnerCompositionScope } from '../../core/view-state';
 import {
   createAuthoredEditorView,
   getViewAuthor,
@@ -870,6 +872,12 @@ const startClient = (
     subscribeComposing: (listener) =>
       subscribeOwnerComposition(editor, listener),
     takeBack: roomTakeBackOf,
+    touchesComposition: (doc, change) =>
+      doesChangeIntersectComposition(
+        doc,
+        change,
+        getOwnerCompositionScope(editor)
+      ),
     transport,
     writesAuthored: resolvedDecisions.writesAuthored,
   });

@@ -6,6 +6,7 @@ import {
   createDOMGeometryKernel,
   type DOMPhaseScheduler,
   findDOMRootRuntime,
+  resolveWritingAxesInRoot,
 } from '../../dom/internal';
 import { resolveDOMPointInRoot } from '../../dom/plugin/dom-editor';
 import { getEventTargetInRoot } from '../../dom/plugin/dom-root-runtime';
@@ -356,8 +357,8 @@ export const useRuntimeKeyboardEvents = ({
 
       const isVerticalArrowKey =
         event.key === 'ArrowUp' || event.key === 'ArrowDown';
-      const isPhysicalVerticalMove =
-        isVerticalArrowKey && !event.altKey && !event.ctrlKey && !event.metaKey;
+      const isHorizontalArrowKey =
+        event.key === 'ArrowLeft' || event.key === 'ArrowRight';
       const snapshotSelection = profilePliteReactDuration(
         'keydown.snapshot-selection',
         () =>
@@ -368,6 +369,17 @@ export const useRuntimeKeyboardEvents = ({
           })
       );
       const snapshotRange = getSelectionDOMRange(editor, snapshotSelection);
+      const isVerticalWritingMode =
+        (isVerticalArrowKey || isHorizontalArrowKey) &&
+        resolveWritingAxesInRoot(event.currentTarget).isVertical;
+      const isCrossLineArrowKey = isVerticalWritingMode
+        ? isHorizontalArrowKey
+        : isVerticalArrowKey;
+      const isPhysicalVerticalMove =
+        isCrossLineArrowKey &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey;
       const extendsHiddenAnchor = () =>
         event.shiftKey &&
         !!getHiddenAnchor(editor, snapshotSelection, event.currentTarget);
@@ -385,6 +397,7 @@ export const useRuntimeKeyboardEvents = ({
       }
 
       const canCheckNativeVerticalFastPath =
+        !isVerticalWritingMode &&
         !readOnly &&
         !onKeyDown &&
         !readPliteViewSelection(editor) &&

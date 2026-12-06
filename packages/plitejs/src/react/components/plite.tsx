@@ -1,10 +1,12 @@
 import React, {
   Component,
+  useCallback,
   useContext,
   useInsertionEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 
 import {
@@ -44,6 +46,7 @@ import {
   retainPresentation,
   type ViewPresentation,
 } from '../../core/view-presentation';
+import { subscribeOwnViewReadOnlyChange } from '../../core/view-state';
 import {
   createViewLockScope,
   flushViewLockScope,
@@ -349,6 +352,43 @@ const usePreparedEditorRootViewProps = <
     editor !== owner
       ? editor
       : undefined;
+  const uncontrolledReadOnlySource =
+    !carried &&
+    props.readOnly === undefined &&
+    !isDocumentView(editor) &&
+    editor !== owner &&
+    defaults.readOnly
+      ? editor
+      : undefined;
+  const subscribeUncontrolledReadOnly = useCallback(
+    (onStoreChange: () => void) => {
+      if (!uncontrolledReadOnlySource) return () => {};
+      const stopShared = subscribeSharedEditorViewState(
+        uncontrolledReadOnlySource,
+        'readOnly',
+        onStoreChange
+      );
+      const stopOwn = subscribeOwnViewReadOnlyChange(
+        uncontrolledReadOnlySource,
+        onStoreChange
+      );
+
+      return () => {
+        stopOwn();
+        stopShared();
+      };
+    },
+    [uncontrolledReadOnlySource]
+  );
+  const readUncontrolledReadOnly = () =>
+    uncontrolledReadOnlySource
+      ? isEditorViewOwnReadOnly(uncontrolledReadOnlySource)
+      : defaults.readOnly;
+  const liveDefaultReadOnly = useSyncExternalStore(
+    subscribeUncontrolledReadOnly,
+    readUncontrolledReadOnly,
+    readUncontrolledReadOnly
+  );
   const viewInput: EditorRuntimeViewProps<E> = {
     ...viewProps,
     // A carried presentation already holds its editor root's mode and lock.
@@ -361,7 +401,7 @@ const usePreparedEditorRootViewProps = <
     mountedIn: carried?.mountedIn,
     presentation: carried?.presentation,
     preserveReadOnlyOverride,
-    readOnly: props.readOnly ?? (carried ? false : defaults.readOnly),
+    readOnly: props.readOnly ?? (carried ? false : liveDefaultReadOnly),
     root: props.root ?? defaults.root,
   };
 

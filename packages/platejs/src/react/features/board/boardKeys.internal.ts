@@ -1,5 +1,6 @@
 import type * as React from 'react';
 
+import { isComposingKeyEvent } from '../../../dom';
 import {
   Hotkeys,
   isHotkey,
@@ -10,7 +11,6 @@ import type {
   BoardRestackDirection,
   BoardSize,
 } from '../../../features/board/lib';
-import { isImeConfirmKeyEvent } from '../../utils/dispatchPlateShortcut.internal';
 import { attachBoardConnect } from './boardConnect.internal';
 import type { BoardBox, BoardShapeLayout } from './boardIndex.internal';
 import {
@@ -862,7 +862,7 @@ export const takeTextTab = (
   if (
     event.key !== 'Tab' ||
     event.isDefaultPrevented() ||
-    isImeConfirmKeyEvent(event.nativeEvent) ||
+    isComposingKeyEvent(event.nativeEvent) ||
     event.altKey ||
     event.ctrlKey ||
     event.metaKey

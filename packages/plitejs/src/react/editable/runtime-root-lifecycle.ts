@@ -18,6 +18,7 @@ import {
   focusedElementOnPage,
   isElementFocused,
   isEventInsideRoot,
+  isSelectionProbeActive,
   observeRootBoundaryEvent,
   readEditableDOMSelectionEndpoints,
   readEditableDOMSelectionPoints,
@@ -25,6 +26,7 @@ import {
 import { isDOMHTMLElement } from '../../dom/utils/dom';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
+import { requestMeasure } from '../request-measure';
 import {
   type EditableDOMRuntime,
   isDOMTargetInAnotherSelectionView,
@@ -37,7 +39,10 @@ import { attachEditableGlobalDragLifecycleListeners } from './input-router';
 import { setEditorFocused } from './runtime-editor-api';
 import { readRuntimeSelectionRange } from './runtime-selection-state';
 import { shouldSkipSelectionScroll } from './selection-side-effect-policy';
-import { isDOMRangeOutsideVisualViewport } from './visual-viewport-scroll';
+import {
+  isDOMRangeOutsideVisualViewport,
+  isVisualViewportShrunk,
+} from './visual-viewport-scroll';
 
 export const attachEditableOutsideFocusBoundaryListener = ({
   domPhaseScheduler,
@@ -238,6 +243,8 @@ export const attachEditableVisualViewportResizeListener = ({
   readOnly,
   rootRef,
   scrollSelectionIntoView,
+  state,
+  subscribeRootChange,
   targetDocument,
 }: {
   editor: ReactRuntimeEditor;
@@ -247,66 +254,219 @@ export const attachEditableVisualViewportResizeListener = ({
     editor: ReactRuntimeEditor,
     domRange: DOMRange
   ) => void;
+  state?: EditableInputControllerState;
+  subscribeRootChange?: (listener: () => void) => () => void;
   targetDocument: Document;
 }) => {
-  const visualViewport = targetDocument.defaultView?.visualViewport;
+  let detachCurrent: (() => void) | null = null;
 
-  if (!visualViewport) return () => {};
+  const bind = (doc: Document) => {
+    const win = doc.defaultView;
+    const visualViewport = win?.visualViewport;
 
-  let previousHeight = visualViewport.height;
+    if (!win || !visualViewport) return () => {};
 
-  const handleVisualViewportResize = () => {
-    const nextHeight = visualViewport.height;
-    const shrank = nextHeight < previousHeight - 1;
+    let previousHeight = visualViewport.height;
+    let shrinkRevealArmed = false;
+    let suppressSelfScrollUntil = 0;
+    let measureGeneration = 0;
+    let pendingCancel: (() => void) | null = null;
 
-    previousHeight = nextHeight;
+    const scheduleRevealCheck = (
+      reason: 'resize' | 'scroll' | 'selectionchange'
+    ) => {
+      if (readOnly || shouldSkipSelectionScroll(editor)) return;
+      if (
+        reason !== 'resize' &&
+        (state?.isComposing || state?.isNativeSelectionDragActive)
+      ) {
+        return;
+      }
 
-    if (!shrank || readOnly || shouldSkipSelectionScroll(editor)) return;
+      const rootElement = rootRef.current;
 
-    const rootElement = rootRef.current;
+      if (
+        !rootElement?.isConnected ||
+        !ReactEditor.isFocused(editor) ||
+        !isElementFocused(rootElement) ||
+        isSelectionProbeActive(rootElement)
+      ) {
+        return;
+      }
+      if (
+        reason === 'selectionchange' &&
+        !isVisualViewportShrunk(rootElement)
+      ) {
+        return;
+      }
 
-    if (
-      !rootElement?.isConnected ||
-      !ReactEditor.isFocused(editor) ||
-      !isElementFocused(rootElement)
-    ) {
-      return;
-    }
+      measureGeneration += 1;
+      const generation = measureGeneration;
 
-    const root = rootElement.getRootNode() as Document | ShadowRoot;
-    const domSelection = getSelection(root);
+      pendingCancel?.();
+      pendingCancel = requestMeasure(editor, {
+        key: 'mobile-visual-viewport-reveal',
+        read: () => {
+          if (generation !== measureGeneration) return null;
+          if (readOnly || shouldSkipSelectionScroll(editor)) return null;
+          if (
+            reason !== 'resize' &&
+            (state?.isComposing || state?.isNativeSelectionDragActive)
+          ) {
+            return null;
+          }
+          const liveRoot = rootRef.current;
 
-    if (!domSelection || domSelection.rangeCount === 0) return;
+          if (
+            !liveRoot?.isConnected ||
+            liveRoot !== rootElement ||
+            !ReactEditor.isFocused(editor) ||
+            !isElementFocused(liveRoot) ||
+            isSelectionProbeActive(liveRoot)
+          ) {
+            return null;
+          }
+          if (
+            reason === 'selectionchange' &&
+            !isVisualViewportShrunk(liveRoot)
+          ) {
+            return null;
+          }
 
-    const { anchorNode, focusNode } = readEditableDOMSelectionEndpoints(
-      rootElement,
-      domSelection
-    );
+          const root = liveRoot.getRootNode() as Document | ShadowRoot;
+          const domSelection = getSelection(root);
 
-    if (
-      !anchorNode ||
-      !focusNode ||
-      !containsShadowAware(rootElement, anchorNode) ||
-      !containsShadowAware(rootElement, focusNode)
-    ) {
-      return;
-    }
+          if (!domSelection || domSelection.rangeCount === 0) return null;
 
-    const domRange = readDOMSelectionRange(domSelection);
-    const runtimeSelection = readRuntimeSelectionRange(editor);
-    const isBackward = Boolean(
-      runtimeSelection && RangeApi.isBackward(runtimeSelection)
-    );
+          const { anchorNode, focusNode } = readEditableDOMSelectionEndpoints(
+            liveRoot,
+            domSelection
+          );
 
-    if (isDOMRangeOutsideVisualViewport(domRange, isBackward)) {
-      scrollSelectionIntoView(editor, domRange);
-    }
+          if (
+            !anchorNode ||
+            !focusNode ||
+            !containsShadowAware(liveRoot, anchorNode) ||
+            !containsShadowAware(liveRoot, focusNode)
+          ) {
+            return null;
+          }
+
+          const domRange = readDOMSelectionRange(domSelection);
+          const runtimeSelection = readRuntimeSelectionRange(editor);
+          const { direction } = domSelection as Selection & {
+            direction?: string;
+          };
+          const isBackward =
+            direction === 'backward'
+              ? true
+              : direction === 'forward'
+                ? false
+                : Boolean(
+                    runtimeSelection && RangeApi.isBackward(runtimeSelection)
+                  );
+
+          if (!isDOMRangeOutsideVisualViewport(domRange, isBackward)) {
+            return null;
+          }
+
+          return domRange;
+        },
+        write: (domRange) => {
+          pendingCancel = null;
+          if (reason === 'scroll' || reason === 'resize') {
+            shrinkRevealArmed = false;
+          }
+          if (!domRange || generation !== measureGeneration) return;
+          if (readOnly || shouldSkipSelectionScroll(editor)) return;
+          if (
+            reason !== 'resize' &&
+            (state?.isComposing || state?.isNativeSelectionDragActive)
+          ) {
+            return;
+          }
+          if (!rootRef.current?.isConnected) return;
+          shrinkRevealArmed = false;
+          suppressSelfScrollUntil = getEditableInputTimestamp() + 120;
+          scrollSelectionIntoView(editor, domRange);
+        },
+      });
+    };
+
+    const handleVisualViewportResize = () => {
+      const nextHeight = visualViewport.height;
+      const shrank = nextHeight < previousHeight - 1;
+
+      previousHeight = nextHeight;
+
+      if (!shrank) {
+        if (!rootRef.current || !isVisualViewportShrunk(rootRef.current)) {
+          shrinkRevealArmed = false;
+        }
+        return;
+      }
+
+      shrinkRevealArmed = true;
+      scheduleRevealCheck('resize');
+    };
+
+    const handleVisualViewportScroll = () => {
+      if (!shrinkRevealArmed) return;
+      if (getEditableInputTimestamp() < suppressSelfScrollUntil) return;
+      if (!rootRef.current || !isVisualViewportShrunk(rootRef.current)) {
+        shrinkRevealArmed = false;
+        return;
+      }
+      scheduleRevealCheck('scroll');
+    };
+
+    const handleSelectionChange = () => {
+      if (state) {
+        const origin = state.selectionAuthority?.origin;
+
+        if (
+          state.isProjectingSelection ||
+          origin === 'programmatic-export' ||
+          origin === 'repair-induced' ||
+          (state.selectionAuthority?.kind === 'model' &&
+            origin !== 'native-user')
+        ) {
+          return;
+        }
+      }
+      scheduleRevealCheck('selectionchange');
+    };
+
+    visualViewport.addEventListener('resize', handleVisualViewportResize);
+    visualViewport.addEventListener('scroll', handleVisualViewportScroll);
+    doc.addEventListener('selectionchange', handleSelectionChange);
+
+    return () => {
+      pendingCancel?.();
+      pendingCancel = null;
+      visualViewport.removeEventListener('resize', handleVisualViewportResize);
+      visualViewport.removeEventListener('scroll', handleVisualViewportScroll);
+      doc.removeEventListener('selectionchange', handleSelectionChange);
+    };
   };
 
-  visualViewport.addEventListener('resize', handleVisualViewportResize);
+  let boundDoc = rootRef.current?.ownerDocument ?? targetDocument;
+
+  detachCurrent = bind(boundDoc);
+
+  const unsubscribeRootChange = subscribeRootChange?.(() => {
+    const nextDoc = rootRef.current?.ownerDocument ?? targetDocument;
+
+    if (nextDoc === boundDoc) return;
+    detachCurrent?.();
+    boundDoc = nextDoc;
+    detachCurrent = bind(boundDoc);
+  });
 
   return () => {
-    visualViewport.removeEventListener('resize', handleVisualViewportResize);
+    unsubscribeRootChange?.();
+    detachCurrent?.();
+    detachCurrent = null;
   };
 };
 
@@ -356,6 +516,9 @@ export const useEditableRootGlobalLifecycle = ({
           readOnly,
           rootRef,
           scrollSelectionIntoView,
+          state,
+          subscribeRootChange: (listener) =>
+            runtime.subscribeRootChange(listener),
           targetDocument,
         });
     } catch (error) {

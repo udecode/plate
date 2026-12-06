@@ -14,7 +14,7 @@ import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { writePliteViewSelection } from '../view-selection';
 import { selectionSyncRepair } from './caret-engine';
 import { findMountedEditableDOMRuntime } from './editable-dom-runtime';
-import { isImeKeyDown } from './input-controller';
+import { dispatchEditableSelectStart, isImeKeyDown } from './input-controller';
 import {
   type EditableInputController,
   endSelectionImport,
@@ -196,6 +196,13 @@ export const moveByRenderedLines = ({
   if (!landing) return null;
   // native-override: Firefox jumps to the end when ArrowUp or ArrowDown enters a scroll container so Plite commits the measured line landing
   event.preventDefault();
+  if (
+    event.shiftKey &&
+    collapsed &&
+    (!dispatchEditableSelectStart(root, points.anchor[0]) || !root.isConnected)
+  ) {
+    return { repair: selectionSyncRepair() };
+  }
   endSelectionImport(inputController);
   const target = {
     anchor: event.shiftKey ? anchor : landing.point,

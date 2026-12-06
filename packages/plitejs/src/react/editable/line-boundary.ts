@@ -6,6 +6,7 @@ import {
   type Point,
   type Range,
 } from '../..';
+import { isOnVisualRow, readWritingAxes } from '../../dom/internal';
 import { ReactEditor } from '../plugin/react-editor';
 import {
   above as editorAbove,
@@ -92,20 +93,6 @@ export const getLineBoundaryPoint = (
   return target && PathApi.isAncestor(block[1], target.path) ? target : point;
 };
 
-const isOnLine = (rect: DOMRect | null, line: DOMRect) => {
-  if (!rect) return false;
-
-  const lineMiddle = (line.top + line.bottom) / 2;
-  const rectMiddle = (rect.top + rect.bottom) / 2;
-
-  return (
-    rect.top <= lineMiddle &&
-    rect.bottom >= lineMiddle &&
-    line.top <= rectMiddle &&
-    line.bottom >= rectMiddle
-  );
-};
-
 export const getRenderedLineStart = (
   editor: RuntimeEditor,
   point: Point
@@ -124,13 +111,22 @@ export const getRenderedLineStart = (
 
   if (!caretLineRect) return lineStart;
 
+  const domPoint = ReactEditor.resolveRawDOMPoint(editor, point);
+  const hostEl = domPoint
+    ? domPoint[0].nodeType === 1
+      ? (domPoint[0] as Element)
+      : domPoint[0].parentElement
+    : null;
+  const axes = readWritingAxes(hostEl);
+
   let low = 0;
   let high = last;
 
   while (low < high) {
     const middle = Math.floor((low + high) / 2);
+    const rect = characterRect(middle);
 
-    if (isOnLine(characterRect(middle), caretLineRect)) {
+    if (rect && isOnVisualRow(rect, caretLineRect, axes)) {
       high = middle;
     } else {
       low = middle + 1;

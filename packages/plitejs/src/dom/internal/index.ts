@@ -43,6 +43,7 @@ export {
   getOrCreateDOMNodeKey,
   hasPointPath,
   isTrackedMutation,
+  resolveVisualLineBoundaryPoint,
   setEditableExternalTextScroll,
   setEditableRootReveal,
   setEditorDOMEditableElement,
@@ -102,6 +103,7 @@ export {
   isElementFocused,
   isEventInsideRoot,
   isSelectionOwnedByEditable,
+  isSelectionProbeActive,
   observeRootBoundaryEvent,
   readEditableDOMSelectionEndpoints,
   readEditableDOMSelectionPoints,
@@ -110,6 +112,15 @@ export {
   writeEditableDOMSelection,
 } from '../plugin/dom-root-runtime';
 export {
+  classifyPhysicalArrowKey,
+  isPhysicalArrowKey,
+  readWritingAxes,
+  rectBlockEnd,
+  rectBlockSize,
+  rectBlockStart,
+  resolveWritingAxesInRoot,
+} from '../plugin/writing-mode';
+export {
   ensureDOMStringDisplaySentinel,
   formatDOMStringText,
   isCanonicalDOMTextHostDisplay,
@@ -117,6 +128,7 @@ export {
   restoreDOMTextHostDisplayText,
 } from '../plugin/dom-text-display';
 export {
+  getVisibleViewportBox,
   isUsableScrollRect,
   scrollDOMRangeFocusIntoViewIfNeeded,
   toScrollRect,

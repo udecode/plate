@@ -1,4 +1,5 @@
 import { documentChangeBetween } from '../../core/change/document-change';
+import { doesChangeIntersectComposition } from '../../core/composing-scope';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { notifyObservers } from '../../core/lifecycle-error';
 import { definePlugin } from '../../core/plugin';
@@ -17,6 +18,11 @@ import {
   REMOTE_SNAPSHOT_UPDATE,
   REMOTE_UPDATE,
 } from '../../core/update-policy';
+import {
+  getOwnerCompositionScope,
+  isOwnerComposing,
+  subscribeOwnerComposition,
+} from '../../core/view-state';
 import type {
   EditorBranchConflict,
   EditorBranchConflictChoice,
@@ -78,6 +84,8 @@ const UTF8_ENCODER = new TextEncoder();
 const DEFAULT_PLUGIN_NAMESPACE = 'oplog';
 const MAX_PENDING_EPOCHS = 256;
 const MAX_PENDING_ENVELOPES = 1024;
+const MAX_HELD_COMPOSITION_PAYLOADS = 256;
+const MAX_HELD_COMPOSITION_BYTES = 4 * 1024 * 1024;
 
 const payloadVersionVector = (payload: OplogWirePayload): VersionVector => {
   const vv: Record<string, number> = {};
@@ -406,6 +414,87 @@ export const localSync = (options: LocalSyncPluginOptions) => {
         );
 
         return next;
+      };
+
+      type HeldCompositionItem =
+        | Readonly<{
+            bytes: number;
+            envelope: EncryptedEnvelope;
+            id: string;
+            kind: 'relay';
+          }>
+        | Readonly<{
+            bytes: number;
+            kind: 'coordinator-delta';
+            payloadBytes: Uint8Array;
+            sameSharedStorage: boolean;
+          }>;
+      const heldCompositionItems: HeldCompositionItem[] = [];
+      let heldCompositionBytes = 0;
+      let heldCompositionOverflowed = false;
+      let deferredSharedReload = false;
+      let deferredEditorInstall = false;
+      let triggerDrainHeldComposition: (() => void) | null = null;
+
+      const safeInstallDocumentOnEditor = (
+        doc: EditorDocumentValue,
+        isInitial: boolean,
+        verifiedDisjointDuringComposition = false
+      ): void => {
+        if (
+          !isInitial &&
+          !verifiedDisjointDuringComposition &&
+          isOwnerComposing(owner)
+        ) {
+          deferredEditorInstall = true;
+
+          return;
+        }
+        installDocumentOnEditor(doc, isInitial);
+      };
+
+      const payloadTouchesComposition = (
+        payload: OplogWirePayload,
+        activeOplog: LocalOplog
+      ): boolean => {
+        if (activeOplog.pendingCount() > 0) {
+          return true;
+        }
+        const scope = getOwnerCompositionScope(owner);
+
+        if (!scope) return true;
+        if (
+          payload.baseDocument !== undefined ||
+          payload.shallowRoot !== undefined
+        ) {
+          return true;
+        }
+
+        const doc = owner.read.value();
+
+        for (const entry of payload.entries) {
+          if (doesChangeIntersectComposition(doc, entry.change, scope)) {
+            return true;
+          }
+        }
+
+        return false;
+      };
+
+      const enqueueHeldCompositionItem = (item: HeldCompositionItem): void => {
+        if (heldCompositionOverflowed) return;
+        if (
+          heldCompositionItems.length >= MAX_HELD_COMPOSITION_PAYLOADS ||
+          heldCompositionBytes + item.bytes > MAX_HELD_COMPOSITION_BYTES
+        ) {
+          heldCompositionItems.splice(0);
+          heldCompositionBytes = 0;
+          heldCompositionOverflowed = true;
+
+          return;
+        }
+        heldCompositionItems.push(item);
+        heldCompositionBytes += item.bytes;
       };
 
       const seenEpochIds = new Set<KeyEpochId>(
@@ -990,6 +1079,35 @@ export const localSync = (options: LocalSyncPluginOptions) => {
           return;
         }
 
+        const composingBeforeImport = isOwnerComposing(owner);
+        const scopeBeforeImport = composingBeforeImport
+          ? getOwnerCompositionScope(owner)
+          : null;
+        let verifiedDisjointDuringComposition = false;
+
+        if (composingBeforeImport) {
+          if (
+            heldCompositionItems.length > 0 ||
+            heldCompositionOverflowed ||
+            deferredEditorInstall ||
+            payloadTouchesComposition(decoded.payload, oplog)
+          ) {
+            seenRelayEnvelopeIds.delete(id);
+            enqueueHeldCompositionItem({
+              bytes: decrypted.plaintext.byteLength,
+              envelope,
+              id,
+              kind: 'relay',
+            });
+            if (!isOwnerComposing(owner)) {
+              triggerDrainHeldComposition?.();
+            }
+
+            return;
+          }
+          verifiedDisjointDuringComposition = true;
+        }
+
         recordLaggingWriter(id, decrypted.audit, 'accepted');
 
         const imported = await oplog.importBatch([decrypted.plaintext], {
@@ -1034,7 +1152,15 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             imported.status === 'imported' ||
             imported.status === 'conflict'
           ) {
-            installDocumentOnEditor(imported.document, false);
+            const stillDisjoint =
+              verifiedDisjointDuringComposition &&
+              getOwnerCompositionScope(owner) === scopeBeforeImport;
+
+            safeInstallDocumentOnEditor(
+              imported.document,
+              false,
+              stillDisjoint
+            );
           }
         }
         refreshStatus();
@@ -1114,7 +1240,14 @@ export const localSync = (options: LocalSyncPluginOptions) => {
 
       let stopRelaySub: (() => void) | null = null;
       let stopCommitSub: (() => void) | null = null;
+      let stopComposingSub: (() => void) | null = null;
       let destroyed = false;
+
+      stopComposingSub = subscribeOwnerComposition(owner, () => {
+        if (!destroyed && !isOwnerComposing(owner)) {
+          triggerDrainHeldComposition?.();
+        }
+      });
 
       const bufferedRelayEvents: Array<
         | Readonly<{
@@ -1226,18 +1359,18 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             replayed.status === 'imported' ||
             replayed.status === 'conflict'
           ) {
-            installDocumentOnEditor(replayed.document, false);
+            safeInstallDocumentOnEditor(replayed.document, false);
           } else {
-            installDocumentOnEditor(freshOplog.document(), false);
+            safeInstallDocumentOnEditor(freshOplog.document(), false);
           }
         } else if (
           reloaded.status === 'loaded' ||
           reloaded.status === 'conflict' ||
           reloaded.status === 'pending'
         ) {
-          installDocumentOnEditor(reloaded.document, false);
+          safeInstallDocumentOnEditor(reloaded.document, false);
         } else {
-          installDocumentOnEditor(freshOplog.document(), false);
+          safeInstallDocumentOnEditor(freshOplog.document(), false);
         }
 
         activeOplog.destroy();
@@ -1475,6 +1608,10 @@ export const localSync = (options: LocalSyncPluginOptions) => {
                 kind: 'epoch';
                 record: KeyEpochRecord;
                 sharedStorageId?: string | null;
+              }>
+            | Readonly<{
+                from?: VersionVector;
+                kind: 'resync-request';
               }>;
           const bufferedCoordinatorEvents: CoordinatorPeerEvent[] = [];
           let coordinatorReady = false;
@@ -1486,6 +1623,11 @@ export const localSync = (options: LocalSyncPluginOptions) => {
               options.storage === undefined ||
               reloadFromSharedInFlight
             ) {
+              return;
+            }
+            if (isOwnerComposing(owner)) {
+              deferredSharedReload = true;
+
               return;
             }
             reloadFromSharedInFlight = true;
@@ -1505,7 +1647,7 @@ export const localSync = (options: LocalSyncPluginOptions) => {
                   reloaded.status === 'conflict' ||
                   reloaded.status === 'pending'
                 ) {
-                  installDocumentOnEditor(reloaded.document, false);
+                  safeInstallDocumentOnEditor(reloaded.document, false);
                 }
                 refreshStatus();
               } finally {
@@ -1521,6 +1663,7 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             if (destroyed) return;
             const sameSharedStorage =
               sharedStorageId !== null &&
+              'sharedStorageId' in data &&
               data.sharedStorageId === sharedStorageId;
 
             if (data.kind === 'delta' && data.payload instanceof Uint8Array) {
@@ -1528,17 +1671,63 @@ export const localSync = (options: LocalSyncPluginOptions) => {
 
               void enqueueTask(async () => {
                 if (destroyed) return;
-                const imported = await activeOplog.importBatch([payloadBytes], {
-                  markFlushed: sameSharedStorage,
-                  strategy: options.mergeStrategy ?? 'auto',
-                });
+                const currentOplog = oplog ?? activeOplog;
+                let verifiedDisjointDuringComposition = false;
+                let scopeBeforeImport = null as ReturnType<
+                  typeof getOwnerCompositionScope
+                >;
+
+                if (isOwnerComposing(owner)) {
+                  const decoded = await decodeOplogPayload(payloadBytes);
+
+                  if (destroyed) return;
+                  if (isOwnerComposing(owner)) {
+                    scopeBeforeImport = getOwnerCompositionScope(owner);
+                    const shouldHold =
+                      heldCompositionItems.length > 0 ||
+                      heldCompositionOverflowed ||
+                      deferredEditorInstall ||
+                      !decoded.ok ||
+                      payloadTouchesComposition(decoded.payload, currentOplog);
+
+                    if (shouldHold) {
+                      enqueueHeldCompositionItem({
+                        bytes: payloadBytes.byteLength,
+                        kind: 'coordinator-delta',
+                        payloadBytes,
+                        sameSharedStorage,
+                      });
+                      if (!isOwnerComposing(owner)) {
+                        triggerDrainHeldComposition?.();
+                      }
+
+                      return;
+                    }
+                    verifiedDisjointDuringComposition = true;
+                  }
+                }
+                const imported = await currentOplog.importBatch(
+                  [payloadBytes],
+                  {
+                    markFlushed: sameSharedStorage,
+                    strategy: options.mergeStrategy ?? 'auto',
+                  }
+                );
 
                 if (
                   !destroyed &&
                   (imported.status === 'imported' ||
                     imported.status === 'conflict')
                 ) {
-                  installDocumentOnEditor(imported.document, false);
+                  const stillDisjoint =
+                    verifiedDisjointDuringComposition &&
+                    getOwnerCompositionScope(owner) === scopeBeforeImport;
+
+                  safeInstallDocumentOnEditor(
+                    imported.document,
+                    false,
+                    stillDisjoint
+                  );
                 }
                 if (
                   !destroyed &&
@@ -1551,6 +1740,24 @@ export const localSync = (options: LocalSyncPluginOptions) => {
                   reloadFromSharedStorage(activeOplog);
                 }
                 if (!destroyed) refreshStatus();
+              }).catch(() => {});
+            } else if (data.kind === 'resync-request' && options.coordinator) {
+              const fromVv = data.from ?? Object.freeze({});
+
+              void enqueueTask(async () => {
+                if (destroyed || !options.coordinator) return;
+                const delta = await activeOplog.export({
+                  flushedOnly: true,
+                  from: fromVv,
+                  mode: 'update',
+                });
+
+                if (destroyed) return;
+                options.coordinator.publish(coordinatorTopic, {
+                  kind: 'delta',
+                  payload: delta,
+                  sharedStorageId,
+                });
               }).catch(() => {});
             } else if (data.kind === 'epoch' && options.e2ee) {
               const { record } = data;
@@ -1814,6 +2021,113 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             }
           }
 
+          triggerDrainHeldComposition = () => {
+            if (
+              destroyed ||
+              isOwnerComposing(owner) ||
+              (heldCompositionItems.length === 0 &&
+                !heldCompositionOverflowed &&
+                !deferredSharedReload &&
+                !deferredEditorInstall)
+            ) {
+              return;
+            }
+            void enqueueTask(async () => {
+              if (destroyed || isOwnerComposing(owner)) return;
+              const currentOplog = oplog ?? activeOplog;
+
+              if (heldCompositionOverflowed) {
+                heldCompositionItems.splice(0);
+                heldCompositionBytes = 0;
+                heldCompositionOverflowed = false;
+                deferredSharedReload = false;
+                deferredEditorInstall = false;
+                if (options.e2ee && relay) {
+                  await syncWithRelay(currentOplog);
+                }
+                if (options.storage !== undefined) {
+                  reloadFromSharedStorage(currentOplog);
+                }
+                if (options.coordinator && !destroyed) {
+                  options.coordinator.publish(coordinatorTopic, {
+                    from: currentOplog.versionVector(),
+                    kind: 'resync-request',
+                  });
+                }
+                refreshStatus();
+
+                return;
+              }
+
+              while (heldCompositionItems.length > 0) {
+                if (destroyed || isOwnerComposing(owner)) return;
+                const item = heldCompositionItems.shift();
+
+                if (!item) continue;
+                heldCompositionBytes = Math.max(
+                  0,
+                  heldCompositionBytes - item.bytes
+                );
+                const liveOplog = oplog ?? activeOplog;
+
+                try {
+                  if (item.kind === 'relay') {
+                    await ingestRelayEnvelope(item.id, item.envelope);
+                  } else {
+                    const imported = await liveOplog.importBatch(
+                      [item.payloadBytes],
+                      {
+                        markFlushed: item.sameSharedStorage,
+                        strategy: options.mergeStrategy ?? 'auto',
+                      }
+                    );
+
+                    if (
+                      !destroyed &&
+                      (imported.status === 'imported' ||
+                        imported.status === 'conflict')
+                    ) {
+                      safeInstallDocumentOnEditor(imported.document, false);
+                    }
+                    if (
+                      !destroyed &&
+                      options.storage !== undefined &&
+                      (imported.status === 'imported' ||
+                        imported.status === 'conflict' ||
+                        imported.status === 'pending') &&
+                      imported.pendingCount > 0
+                    ) {
+                      reloadFromSharedStorage(liveOplog);
+                    }
+                    if (!destroyed) refreshStatus();
+                  }
+                } catch {
+                  if (
+                    item.kind === 'coordinator-delta' &&
+                    options.coordinator &&
+                    !destroyed
+                  ) {
+                    options.coordinator.publish(coordinatorTopic, {
+                      from: liveOplog.versionVector(),
+                      kind: 'resync-request',
+                    });
+                  }
+                }
+              }
+
+              if (deferredEditorInstall && !isOwnerComposing(owner)) {
+                deferredEditorInstall = false;
+                const latestOplog = oplog ?? activeOplog;
+
+                safeInstallDocumentOnEditor(latestOplog.document(), false);
+              }
+              if (deferredSharedReload && !isOwnerComposing(owner)) {
+                deferredSharedReload = false;
+                reloadFromSharedStorage(oplog ?? activeOplog);
+              }
+            }).catch(() => {});
+          };
+
           stopCommitSub = subscribe(owner, (commit) => {
             if (applyingRemote || destroyed || commit.changes.empty) return;
 
@@ -2071,6 +2385,7 @@ export const localSync = (options: LocalSyncPluginOptions) => {
         if (!destroyed) {
           destroyed = true;
           stopCommitSub?.();
+          stopComposingSub?.();
           stopCoordinatorSub?.();
           stopRelaySub?.();
           unregisterReadOnly();

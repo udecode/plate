@@ -4,6 +4,10 @@ import {
   type DOMCoverageBoundary,
   type DOMCoverageSession,
   type DOMGeometryPoint,
+  readWritingAxes,
+  rectBlockEnd,
+  rectBlockSize,
+  rectBlockStart,
   type ViewportRect,
 } from '../../dom/internal';
 import { resolveDOMPointInRoot } from '../../dom/plugin/dom-editor';
@@ -141,7 +145,9 @@ const isLeavingRenderedLine = ({
       return true;
     }
 
-    const pointMiddle = pointRect.top + pointRect.height / 2;
+    const axes = readWritingAxes(lineHost);
+    const pointMiddle =
+      rectBlockStart(pointRect, axes) + rectBlockSize(pointRect, axes) / 2;
     const firstLine = lineRects[0];
     const lastLine = lineRects.at(-1);
 
@@ -149,9 +155,19 @@ const isLeavingRenderedLine = ({
       return true;
     }
 
+    if (axes.blockForwardSign > 0) {
+      return reverse
+        ? pointMiddle <=
+            rectBlockEnd(firstLine, axes) + VERTICAL_LINE_EDGE_TOLERANCE
+        : pointMiddle >=
+            rectBlockStart(lastLine, axes) - VERTICAL_LINE_EDGE_TOLERANCE;
+    }
+
     return reverse
-      ? pointMiddle <= firstLine.bottom + VERTICAL_LINE_EDGE_TOLERANCE
-      : pointMiddle >= lastLine.top - VERTICAL_LINE_EDGE_TOLERANCE;
+      ? pointMiddle >=
+          rectBlockStart(firstLine, axes) - VERTICAL_LINE_EDGE_TOLERANCE
+      : pointMiddle <=
+          rectBlockEnd(lastLine, axes) + VERTICAL_LINE_EDGE_TOLERANCE;
   } catch {
     return true;
   }

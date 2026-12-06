@@ -98,16 +98,112 @@ type PresentationLife = {
   retainers: number;
 };
 
+export type OwnerCompositionScope = Readonly<{
+  blockIds: ReadonlySet<string>;
+  root: string;
+}>;
+
 const LIVES = new WeakMap<ViewPresentation, PresentationLife>();
 const BASE_PRESENTATIONS = new WeakMap<object, ViewPresentation>();
 const STATE_PRESENTATIONS = new WeakMap<object, ViewPresentation>();
 const VIEWING = new WeakSet<ViewPresentation>();
 const COMPOSING = new WeakMap<ViewPresentation, Set<object>>();
 const OWNER_COMPOSING = new WeakMap<object, Set<object>>();
+const OWNER_COMPOSITION_SCOPES = new WeakMap<
+  object,
+  Map<object, OwnerCompositionScope>
+>();
 const OWNER_COMPOSING_LISTENERS = new WeakMap<object, Set<() => void>>();
 
 export const isOwnerComposingState = (owner: object) =>
   OWNER_COMPOSING.has(owner);
+
+export const getOwnerCompositionScopeState = (
+  owner: object
+): OwnerCompositionScope | null => {
+  const scopes = OWNER_COMPOSITION_SCOPES.get(owner);
+
+  if (!scopes || scopes.size === 0) return null;
+
+  const composingViews = OWNER_COMPOSING.get(owner);
+
+  if (composingViews && composingViews.size > 0) {
+    for (const view of composingViews) {
+      if (!scopes.has(view)) return null;
+    }
+  }
+
+  let mergedRoot: string | null = null;
+  let singleScope: OwnerCompositionScope | null = null;
+  let hasEmptyScope = false;
+  const mergedIds = new Set<string>();
+
+  for (const [view, scope] of scopes) {
+    if (
+      composingViews &&
+      composingViews.size > 0 &&
+      !composingViews.has(view)
+    ) {
+      continue;
+    }
+    if (mergedRoot === null) {
+      mergedRoot = scope.root;
+      singleScope = scope;
+    } else if (mergedRoot !== scope.root) {
+      return null;
+    } else {
+      singleScope = null;
+    }
+    if (scope.blockIds.size === 0) {
+      hasEmptyScope = true;
+    } else {
+      for (const id of scope.blockIds) {
+        mergedIds.add(id);
+      }
+    }
+  }
+
+  if (mergedRoot === null) return null;
+  if (hasEmptyScope) {
+    return Object.freeze({
+      blockIds: new Set<string>(),
+      root: mergedRoot,
+    });
+  }
+  if (singleScope) return singleScope;
+
+  return Object.freeze({
+    blockIds: mergedIds,
+    root: mergedRoot,
+  });
+};
+
+export const setOwnerCompositionScopeState = (
+  owner: object,
+  scope: OwnerCompositionScope | null,
+  view: object = owner
+) => {
+  if (!scope) {
+    const scopes = OWNER_COMPOSITION_SCOPES.get(owner);
+
+    if (!scopes) return;
+    if (view === owner) {
+      OWNER_COMPOSITION_SCOPES.delete(owner);
+    } else {
+      scopes.delete(view);
+      if (scopes.size === 0) OWNER_COMPOSITION_SCOPES.delete(owner);
+    }
+
+    return;
+  }
+
+  const scopes =
+    OWNER_COMPOSITION_SCOPES.get(owner) ??
+    new Map<object, OwnerCompositionScope>();
+
+  scopes.set(view, scope);
+  OWNER_COMPOSITION_SCOPES.set(owner, scopes);
+};
 
 export const setOwnerComposing = (
   owner: object,
@@ -118,9 +214,20 @@ export const setOwnerComposing = (
   const was = views.size > 0;
 
   if (composing) views.add(view);
-  else views.delete(view);
+  else {
+    views.delete(view);
+    const scopes = OWNER_COMPOSITION_SCOPES.get(owner);
+
+    if (scopes) {
+      scopes.delete(view);
+      if (scopes.size === 0) OWNER_COMPOSITION_SCOPES.delete(owner);
+    }
+  }
   if (views.size > 0) OWNER_COMPOSING.set(owner, views);
-  else OWNER_COMPOSING.delete(owner);
+  else {
+    OWNER_COMPOSING.delete(owner);
+    OWNER_COMPOSITION_SCOPES.delete(owner);
+  }
 
   const now = views.size > 0;
 

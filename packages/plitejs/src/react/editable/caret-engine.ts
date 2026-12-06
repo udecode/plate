@@ -16,15 +16,21 @@ import {
 } from '../..';
 import { asSelectionMotion } from '../../core/public-state';
 import { capturePlacement } from '../../core/view-carets';
-import { Hotkeys } from '../../dom';
+import { getSelection, Hotkeys, usesAppleDOMHotkeys } from '../../dom';
 import {
+  classifyPhysicalArrowKey,
+  createDOMGeometryKernel,
   type DOMCoverageSession,
   type DOMPhaseScheduler,
   getLineBoundaryKeyboardMove,
+  isOnVisualRow,
+  isPhysicalArrowKey,
+  readWritingAxes,
+  resolveVisualLineBoundaryPoint,
 } from '../../dom/internal';
 import { getFlatTreeParentElement } from '../../dom/utils/dom';
 import type { ResolvedAtomicInterval } from '../decoration-source';
-import type { ReactRuntimeEditor } from '../plugin/react-editor';
+import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { profilePliteReactDuration } from '../render-profiler';
 import {
   createMainRootPliteViewSelection,
@@ -57,6 +63,7 @@ import {
   getMountedEditableDOMRuntime,
 } from './editable-dom-runtime';
 import {
+  dispatchEditableSelectStart,
   getDocumentBoundaryKeyboardMove,
   isPlainVerticalDocumentBoundary,
 } from './input-controller';
@@ -1113,9 +1120,41 @@ const moveEditableCaret = ({
         }))
       : ownerNavigationTarget;
 
+  const allowKeyboardSelectStart = (
+    root: HTMLElement,
+    targetSelection: Range | Selection | null | undefined,
+    extend: boolean
+  ): boolean => {
+    if (!extend) return true;
+    if (
+      targetSelection &&
+      RangeApi.isRange(targetSelection) &&
+      RangeApi.isExpanded(targetSelection)
+    ) {
+      return true;
+    }
+
+    const rootNode = root.getRootNode() as Document | ShadowRoot;
+    const domSelection = getSelection(rootNode);
+
+    return (
+      dispatchEditableSelectStart(root, domSelection?.anchorNode ?? root) &&
+      root.isConnected
+    );
+  };
+
   if (selectableOwnerTarget) {
     // native-override: model-owned navigation onto, off, or across a selectable void, object, or boundary owner must not run native arrow motion
     event.preventDefault();
+    if (
+      !allowKeyboardSelectStart(
+        event.currentTarget,
+        selection,
+        nativeEvent.shiftKey
+      )
+    ) {
+      return caretMovementHandled();
+    }
     const target = getVisibleOwnerTarget(
       coverage,
       selectableOwnerTarget,
@@ -1194,10 +1233,212 @@ const moveEditableCaret = ({
     return caretMovementUnhandled();
   }
 
+  const focusDOMForAxes = ReactEditor.resolveRawDOMPoint(
+    editor,
+    selection.focus
+  );
+  const focusHostElForAxes = focusDOMForAxes
+    ? focusDOMForAxes[0].nodeType === 1
+      ? (focusDOMForAxes[0] as Element)
+      : focusDOMForAxes[0].parentElement
+    : null;
+  const writingAxes = readWritingAxes(
+    focusHostElForAxes ?? event.currentTarget
+  );
+
+  if (
+    writingAxes.isVertical &&
+    isPhysicalArrowKey(nativeEvent.key) &&
+    !nativeEvent.metaKey
+  ) {
+    const motion = classifyPhysicalArrowKey(nativeEvent.key, writingAxes);
+    const extend = nativeEvent.shiftKey;
+    const usesWordMod = usesAppleDOMHotkeys(nativeEvent)
+      ? nativeEvent.altKey && !nativeEvent.ctrlKey
+      : nativeEvent.ctrlKey && !nativeEvent.altKey;
+    const hasPlainMods = !nativeEvent.altKey && !nativeEvent.ctrlKey;
+
+    if (motion.kind === 'inline' && (hasPlainMods || usesWordMod)) {
+      // native-override: vertical writing modes map ArrowUp/ArrowDown to inline text flow
+      event.preventDefault();
+      const reverse = !motion.forward;
+      const unit: MoveUnit = usesWordMod ? 'word' : 'character';
+
+      if (extend && RangeApi.isCollapsed(selection)) {
+        const candidate = reverse
+          ? editorBefore(editor, selection.focus, { unit })
+          : editorAfter(editor, selection.focus, { unit });
+
+        if (!candidate || PointApi.equals(candidate, selection.focus)) {
+          return caretMovementHandled();
+        }
+      }
+      if (!allowKeyboardSelectStart(event.currentTarget, selection, extend)) {
+        return caretMovementHandled();
+      }
+
+      moveSelectionAndRespectBoundaries({
+        atomicIntervals,
+        coverage,
+        domPhaseScheduler,
+        editor,
+        move: () => {
+          if (
+            !extend &&
+            unit === 'character' &&
+            RangeApi.isExpanded(selection)
+          ) {
+            dispatchCommand(editor, editorCommands.select, {
+              target: reverse
+                ? RangeApi.start(selection)
+                : RangeApi.end(selection),
+            });
+            return;
+          }
+          dispatchCommand(editor, editorCommands.move, {
+            options: {
+              edge: extend ? 'focus' : undefined,
+              reverse,
+              unit,
+            },
+          });
+        },
+        boundarySkipUnit: unit,
+        preserveAnchorOnBoundarySkip: extend,
+        reverse,
+        selection,
+      });
+
+      return caretMovementHandled();
+    }
+
+    if (motion.kind === 'block' && hasPlainMods) {
+      // native-override: vertical writing modes map ArrowLeft/ArrowRight to cross-column line motion
+      event.preventDefault();
+      if (!allowKeyboardSelectStart(event.currentTarget, selection, extend)) {
+        return caretMovementHandled();
+      }
+      const kernel = createDOMGeometryKernel({ root: event.currentTarget });
+      const blockHost = focusDOMForAxes
+        ? kernel.visualLineHost(focusDOMForAxes)
+        : null;
+      const goalCoord =
+        preferredX ??
+        (focusDOMForAxes ? kernel.verticalNavigationX(focusDOMForAxes) : null);
+      const columns = blockHost ? kernel.visualLines(blockHost) : [];
+      const caretRect = focusDOMForAxes
+        ? kernel.pointRect(focusDOMForAxes, { mode: 'probe' })
+        : null;
+      const colIndex = caretRect
+        ? columns.findIndex((col) => isOnVisualRow(caretRect, col, writingAxes))
+        : -1;
+      const nextColIndex = colIndex + (motion.forward ? 1 : -1);
+
+      let nextPoint: Point | null = null;
+
+      if (
+        blockHost &&
+        goalCoord !== null &&
+        colIndex !== -1 &&
+        nextColIndex >= 0 &&
+        nextColIndex < columns.length
+      ) {
+        const hit = kernel.pointInVisualLine({
+          host: blockHost,
+          line: columns[nextColIndex],
+          x: goalCoord,
+        });
+
+        nextPoint =
+          (hit &&
+            editor.api.dom?.resolvePoint([hit[0], hit[1]], {
+              exactMatch: false,
+            })) ??
+          null;
+      }
+
+      if (!nextPoint) {
+        const adjacent = editor.read((state) => {
+          const block = state.nodes.block({
+            at: selection.focus,
+            mode: 'lowest',
+          });
+
+          if (!block) return null;
+          const edge = motion.forward
+            ? state.points.end(block[1])
+            : state.points.start(block[1]);
+
+          if (!edge) return null;
+
+          return {
+            adjacentPoint: motion.forward
+              ? state.points.after(edge, { unit: 'offset' })
+              : state.points.before(edge, { unit: 'offset' }),
+            edge,
+          };
+        });
+
+        if (adjacent?.adjacentPoint) {
+          const adjDOM = ReactEditor.resolveRawDOMPoint(
+            editor,
+            adjacent.adjacentPoint
+          );
+          const adjHost = adjDOM ? kernel.visualLineHost(adjDOM) : null;
+          const adjCols = adjHost ? kernel.visualLines(adjHost) : [];
+          const targetCol = motion.forward ? adjCols[0] : adjCols.at(-1);
+
+          if (adjHost && targetCol && goalCoord !== null) {
+            const hit = kernel.pointInVisualLine({
+              host: adjHost,
+              line: targetCol,
+              x: goalCoord,
+            });
+
+            nextPoint =
+              (hit &&
+                editor.api.dom?.resolvePoint([hit[0], hit[1]], {
+                  exactMatch: false,
+                })) ??
+              adjacent.adjacentPoint;
+          } else {
+            nextPoint = adjacent.adjacentPoint;
+          }
+        } else if (adjacent?.edge) {
+          nextPoint = adjacent.edge;
+        }
+      }
+
+      if (nextPoint) {
+        const landed = nextPoint;
+
+        moveSelectionAndRespectBoundaries({
+          atomicIntervals,
+          coverage,
+          domPhaseScheduler,
+          editor,
+          move: () => {
+            dispatchCommand(editor, editorCommands.select, {
+              target: extend
+                ? { anchor: selection.anchor, focus: landed }
+                : { anchor: landed, focus: landed },
+            });
+          },
+          preserveAnchorOnBoundarySkip: extend,
+          reverse: !motion.forward,
+          selection,
+        });
+      }
+
+      return caretMovementHandled();
+    }
+  }
+
   if (
     isPlainVerticalDocumentBoundary({
       editor,
       event: nativeEvent,
+      root: event.currentTarget,
       selection,
     })
   ) {
@@ -1244,6 +1485,17 @@ const moveEditableCaret = ({
         plainVerticalLargeDocumentPlugin.target,
       focus: plainVerticalLargeDocumentPlugin.target,
     };
+
+    if (
+      RangeApi.isExpanded(nextSelection) &&
+      !allowKeyboardSelectStart(
+        event.currentTarget,
+        largeDocumentVerticalSelection,
+        true
+      )
+    ) {
+      return caretMovementHandled();
+    }
     const placedAt = profilePliteReactDuration(
       'caret.large-document-select',
       () =>
@@ -1283,6 +1535,17 @@ const moveEditableCaret = ({
   if (plainVerticalDOMCoveragePlugin) {
     // native-override: vertical arrow crosses an unrendered DOMCoverage materialize boundary so Plite updates selection in the model
     event.preventDefault();
+    if (
+      plainVerticalDOMCoveragePlugin.extend &&
+      (!selection ||
+        !PointApi.equals(
+          selection.anchor,
+          plainVerticalDOMCoveragePlugin.target
+        )) &&
+      !allowKeyboardSelectStart(event.currentTarget, selection, true)
+    ) {
+      return caretMovementHandled();
+    }
     moveSelectionAndRespectBoundaries({
       atomicIntervals,
       coverage,
@@ -1309,6 +1572,15 @@ const moveEditableCaret = ({
   if (documentBoundaryMove) {
     // native-override: Ctrl+Home/End and Cmd+ArrowUp/Down jump to document bounds in the model so virtualized, void, and skipped boundaries stay valid
     event.preventDefault();
+    if (
+      !allowKeyboardSelectStart(
+        event.currentTarget,
+        selection,
+        documentBoundaryMove.extend
+      )
+    ) {
+      return caretMovementHandled();
+    }
     moveSelectionAndRespectBoundaries({
       atomicIntervals,
       coverage,
@@ -1343,12 +1615,92 @@ const moveEditableCaret = ({
   if (lineBoundaryMove) {
     // native-override: Home/End and macOS Ctrl+A/E line-boundary moves use Plite visual line geometry and respect DOMCoverage skip boundaries
     event.preventDefault();
+    if (
+      !allowKeyboardSelectStart(
+        event.currentTarget,
+        selection,
+        lineBoundaryMove.extend
+      )
+    ) {
+      return caretMovementHandled();
+    }
+    const bidiBlockEntry = !writingAxes.isVertical
+      ? editor.read((state) => {
+          const entry = state.nodes.block({
+            at: selection.focus,
+            mode: 'lowest',
+          });
+
+          if (!entry) return null;
+          const hasBidi =
+            writingAxes.direction === 'rtl' ||
+            hasVisualBidiText(NodeApi.string(entry[0]));
+
+          return hasBidi ? entry[1] : null;
+        })
+      : null;
+
     moveSelectionAndRespectBoundaries({
       atomicIntervals,
       coverage,
       domPhaseScheduler,
       editor,
       move: () => {
+        if (bidiBlockEntry) {
+          const visualDirection: 'left' | 'right' =
+            nativeEvent.key === 'ArrowLeft'
+              ? 'left'
+              : nativeEvent.key === 'ArrowRight'
+                ? 'right'
+                : lineBoundaryMove.reverse
+                  ? writingAxes.direction === 'rtl'
+                    ? 'right'
+                    : 'left'
+                  : writingAxes.direction === 'rtl'
+                    ? 'left'
+                    : 'right';
+          const visualBoundary = resolveVisualLineBoundaryPoint(
+            editor,
+            selection.focus,
+            {
+              alter: lineBoundaryMove.extend ? 'extend' : 'move',
+              blockPath: bidiBlockEntry,
+              direction: visualDirection,
+            }
+          );
+
+          if (visualBoundary.status === 'moved') {
+            dispatchCommand(editor, editorCommands.select, {
+              target: SelectionApi.isText(selection)
+                ? {
+                    ...selection,
+                    affinity: visualBoundary.affinity,
+                    anchor: lineBoundaryMove.extend
+                      ? selection.anchor
+                      : visualBoundary.point,
+                    focus: visualBoundary.point,
+                  }
+                : {
+                    anchor: lineBoundaryMove.extend
+                      ? selection.anchor
+                      : visualBoundary.point,
+                    focus: visualBoundary.point,
+                  },
+            });
+            return;
+          }
+          if (visualBoundary.status === 'at-boundary') {
+            dispatchCommand(editor, editorCommands.select, {
+              target: {
+                anchor: lineBoundaryMove.extend
+                  ? selection.anchor
+                  : selection.focus,
+                focus: selection.focus,
+              },
+            });
+            return;
+          }
+        }
         dispatchCommand(editor, editorCommands.select, {
           target: getLineBoundarySelection(editor, selection, lineBoundaryMove),
         });
@@ -1373,6 +1725,11 @@ const moveEditableCaret = ({
   if (lineMove) {
     // native-override: line-unit move and extend hotkeys diverge across browsers and must respect DOMCoverage boundaries in the model
     event.preventDefault();
+    if (
+      !allowKeyboardSelectStart(event.currentTarget, selection, lineMove.extend)
+    ) {
+      return caretMovementHandled();
+    }
     moveSelectionAndRespectBoundaries({
       atomicIntervals,
       coverage,
@@ -1442,6 +1799,15 @@ const moveEditableCaret = ({
   if (horizontal) {
     // native-override: horizontal character and word moves enforce visual bidi order, inline voids, non-selectable elements, and DOMCoverage boundaries
     event.preventDefault();
+    if (
+      !allowKeyboardSelectStart(
+        event.currentTarget,
+        selection,
+        horizontal.extend
+      )
+    ) {
+      return caretMovementHandled();
+    }
     const reverse = horizontal.direction === 'left';
     const modelReverse = getHorizontalModelReverse(editor, event, selection);
     const isRTL = modelReverse !== reverse;

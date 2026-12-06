@@ -81,7 +81,7 @@ export type {
   HotkeySpec,
   KeyboardEventLike,
 } from './utils/hotkeys';
-export { Hotkeys, isHotkey } from './utils/hotkeys';
+export { Hotkeys, isComposingKeyEvent, isHotkey } from './utils/hotkeys';
 export { ariaKeyShortcuts } from './utils/hotkey-match';
 
 export type { DOMSelectionPoints } from './utils/selection-writes';
