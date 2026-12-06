@@ -20,8 +20,10 @@ import { type AnyEditor, isBlock } from '../../interfaces/editor';
 import {
   type DragSession,
   beginDragSession,
+  noteDropTargetEditor,
   readDragOriginX,
   readDragSession,
+  readLastDragOver,
   restDrag,
 } from '../utils/drag-session';
 import { publishDropIndicator } from '../utils/drop-indicator';
@@ -85,13 +87,79 @@ export type DOMDropTargetOptions = Readonly<{
 const asDOM = (editor: AnyEditor) =>
   (editor as AnyEditor & { api: { dom: DOMApi } }).api.dom;
 
+const resolveDropCoordinates = (
+  editor: AnyEditor,
+  input: DOMDropTargetInput
+): DOMDropTargetInput => {
+  if (input.clientX !== 0 || input.clientY !== 0) return input;
+
+  const root = asDOM(editor).root();
+  const document =
+    root?.ownerDocument ?? resolveLastEditorWindow(editor)?.document;
+  const last = document ? readLastDragOver(document) : null;
+
+  if (!last || !root) return input;
+
+  const targetInRoot =
+    !!last.target &&
+    'nodeType' in last.target &&
+    root.contains(last.target as globalThis.Node);
+  const rootRect = rectOf(root);
+  const pointInRoot =
+    !!rootRect &&
+    last.clientX >= rootRect.left &&
+    last.clientX <= rootRect.right &&
+    last.clientY >= rootRect.top &&
+    last.clientY <= rootRect.bottom;
+
+  if (!targetInRoot && !pointInRoot) return input;
+
+  return {
+    ...input,
+    clientX: last.clientX,
+    clientY: last.clientY,
+    target: targetInRoot ? last.target : input.target,
+  };
+};
+
 // Drop data is readable only at drop, where it would steer the caret to a
 // block-fragment boundary; dragover and drop must resolve the same point.
-export const pointAt = (
-  editor: AnyEditor,
-  { clientX, clientY, target }: DOMDropTargetInput
-) =>
-  asDOM(editor).resolveEventRange({ clientX, clientY, target })?.anchor ?? null;
+export const pointAt = (editor: AnyEditor, rawInput: DOMDropTargetInput) => {
+  const { clientX, clientY, target } = resolveDropCoordinates(editor, rawInput);
+  const anchor =
+    asDOM(editor).resolveEventRange({ clientX, clientY, target })?.anchor ??
+    null;
+
+  if (anchor) return anchor;
+
+  const root = asDOM(editor).root();
+
+  if (
+    !root ||
+    !target ||
+    !('nodeType' in target) ||
+    !root.contains(target as globalThis.Node)
+  ) {
+    return null;
+  }
+
+  const targetElement =
+    (target as globalThis.Node).nodeType === 1
+      ? (target as globalThis.Element)
+      : (target as globalThis.Node).parentElement;
+
+  if (targetElement?.closest('[data-editor-void="true"]')) return null;
+
+  const children = editor.read.children();
+  const firstHost = children[0]
+    ? asDOM(editor).resolveDOMNode(children[0])
+    : null;
+  const firstRect = rectOf(firstHost);
+
+  return firstRect && clientY < firstRect.top
+    ? (editor.read.points.start([]) ?? null)
+    : (editor.read.points.end([]) ?? null);
+};
 
 const blockEntryOf = (editor: AnyEditor, host: Element) => {
   const node = asDOM(editor).resolveNode(host);
@@ -676,12 +744,13 @@ export const copyIntentOf = (
 
 export const resolveDOMDropTarget = (
   editor: AnyEditor,
-  input: DOMDropTargetInput,
+  rawInput: DOMDropTargetInput,
   options: DOMDropTargetOptions = {}
 ): DOMDropTarget | null => {
   const document = resolveLastEditorWindow(editor)?.document;
 
   if (!document) return null;
+  const input = resolveDropCoordinates(editor, rawInput);
   const session = readDragSession(document, input.dataTransfer ?? null);
   const copy = options.copy ?? copyIntentOf(input, session);
   const from = options.from ?? session?.sourceEditor;
@@ -799,6 +868,8 @@ export const resolveDOMDropTarget = (
     const target = editor.read.nodes.get(check.to.key)?.[0];
     const targetHost = dom.resolveDOMNode(check.to.key);
 
+    noteDropTargetEditor(document, editor);
+
     return {
       axis:
         target && ElementApi.isElement(target) && targetHost
@@ -881,6 +952,8 @@ export const resolveDOMDropTarget = (
         'move'
       ).admitted
     ) {
+      noteDropTargetEditor(document, editor);
+
       return { key: anchor.key, side };
     }
   }

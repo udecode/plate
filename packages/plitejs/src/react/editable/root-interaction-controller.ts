@@ -64,7 +64,10 @@ import {
   isGeckoDOMHost,
   usesAppleDOMHotkeys,
 } from '../../dom/utils/environment';
-import { sameDOMSelectionPoints } from '../../dom/utils/selection-writes';
+import {
+  readDOMSelectionRange,
+  sameDOMSelectionPoints,
+} from '../../dom/utils/selection-writes';
 import { PliteContentRootOwnerContext } from '../context';
 import {
   type focusPliteEditable,
@@ -288,6 +291,51 @@ const isEditableTextBlock = (target: Element): target is HTMLElement =>
   target
     .querySelector('[data-editor-node="text"]')
     ?.closest('[data-editor-node="element"]') === target;
+
+const TOUCH_SELECTION_SLOP_X = 4;
+const TOUCH_SELECTION_SLOP_Y = 12;
+
+const isPointNearDOMSelection = ({
+  clientX,
+  clientY,
+  slopX,
+  slopY,
+  target,
+}: {
+  clientX: number;
+  clientY: number;
+  slopX: number;
+  slopY: number;
+  target: HTMLElement;
+}) => {
+  const rootNode = target.getRootNode() as Document | ShadowRoot;
+  const selection = getSelection(rootNode);
+
+  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+    return false;
+  }
+
+  for (let index = 0; index < selection.rangeCount; index++) {
+    const range = readDOMSelectionRange(selection, index);
+    const rects =
+      typeof range.getClientRects === 'function'
+        ? Array.from(range.getClientRects())
+        : [];
+
+    for (const rect of rects) {
+      if (
+        clientX >= rect.left - slopX &&
+        clientX <= rect.right + slopX &&
+        clientY >= rect.top - slopY &&
+        clientY <= rect.bottom + slopY
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+};
 
 // Chromium shows its touch handles only beside a caret the tap placed itself,
 // and marks the mouse events it synthesizes from that tap.
@@ -1657,6 +1705,25 @@ export const useRootInteractionController = ({
   const pendingDragAutoScrollRef = useRef<PendingDragAutoScroll | null>(null);
   const ownedProjectedDragRef = useRef<PendingProjectedDrag | null>(null);
   const cancelNextPressRef = useRef<(() => void) | null>(null);
+  const lastTouchPointerDownRef = useRef<number | null>(null);
+  useEffect(() => {
+    const doc =
+      rootRuntime?.rootElement?.ownerDocument ??
+      (typeof document === 'undefined' ? null : document);
+
+    if (!doc) return undefined;
+
+    const onPointerDown = (event: PointerEvent) => {
+      lastTouchPointerDownRef.current =
+        event.pointerType === 'touch' ? event.timeStamp : null;
+    };
+
+    doc.addEventListener('pointerdown', onPointerDown, true);
+
+    return () => {
+      doc.removeEventListener('pointerdown', onPointerDown, true);
+    };
+  }, [rootRuntime]);
   useEffect(
     () => () => {
       stopDragAutoScroll(pendingDragAutoScrollRef);
@@ -1930,11 +1997,31 @@ export const useRootInteractionController = ({
             : undefined,
           target,
         });
+        const isTouchOrCoarsePress =
+          lastTouchPointerDownRef.current !== null ||
+          (
+            event.nativeEvent as globalThis.MouseEvent & {
+              sourceCapabilities?: { firesTouchEvents: boolean } | null;
+            }
+          ).sourceCapabilities?.firesTouchEvents === true ||
+          event.currentTarget.ownerDocument.defaultView?.matchMedia?.(
+            '(pointer: coarse)'
+          )?.matches === true;
+        const pressOnExpandedSelection =
+          target.kind === 'native-editable' &&
+          isPointNearDOMSelection({
+            clientX: event.clientX,
+            clientY: event.clientY,
+            slopX: isTouchOrCoarsePress ? TOUCH_SELECTION_SLOP_X : 0,
+            slopY: isTouchOrCoarsePress ? TOUCH_SELECTION_SLOP_Y : 0,
+            target: event.currentTarget,
+          });
         const rawTextFlowPressHost =
           target.kind === 'native-editable' &&
           event.button === 0 &&
           event.detail <= 1 &&
           !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) &&
+          !pressOnExpandedSelection &&
           !target.target.closest('[data-editor-zero-width]') &&
           !isTapOnTextBlock(event, target.target)
             ? target.target.closest('[data-editor-text-flow-host="true"]')
@@ -1983,12 +2070,7 @@ export const useRootInteractionController = ({
         const nativeEditableMultiClick =
           nativeEditableTextTarget && event.detail > 1;
         const nativeEditableSelectedTextTarget =
-          nativeEditableTextTarget &&
-          isPointInsideDOMSelection({
-            clientX: event.clientX,
-            clientY: event.clientY,
-            target: event.currentTarget,
-          });
+          nativeEditableTextTarget && pressOnExpandedSelection;
         const nativeEditableModifiedClick =
           nativeEditableTextTarget &&
           (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey);
