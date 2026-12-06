@@ -4459,6 +4459,30 @@
         ]
       },
       {
+        "name": "DeckLiveSlide",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/deck-presenter.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-deck-live-slide"
+          },
+          {
+            "name": "data-deck-slide-mode",
+            "values": [
+              "live"
+            ]
+          },
+          {
+            "name": "data-deck-slide-writable"
+          }
+        ],
+        "description": "Live bidirectional slide surface backed by a Plite `#4` `EditorLens`. Renders the host editor's real live Plate plugins (tables, code blocks, ink, math, columns, callouts, boards) directly from canonical document blocks so edits sync both ways in real time without cloning.",
+        "extends": [
+          "Readonly<{ contentClassName?: string; slideClassName?: string; staticClassName?: string; }>",
+          "Readonly<{ authored?: EditorViewOptions['authored']; className?: string; editable?: boolean; editor: Editor; options?: ProjectDeckOptions; presentation?: readonly BasePluginInput[]; projection?: 'accepted' | 'proposed'; slide: DeckSlide; }>"
+        ]
+      },
+      {
         "name": "DeckSlideCanvas",
         "props": [],
         "source": "apps/www/src/registry/components/editor/deck-presenter.tsx",
