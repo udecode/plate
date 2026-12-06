@@ -24,6 +24,7 @@ import {
   type SyncController,
   type SyncStatus,
 } from '../plugin';
+import { projectRemoteRange } from './lens-presence';
 
 const NOOP_SUBSCRIBE = () => () => {};
 const EMPTY_KEPT: readonly SyncKeptItem[] = Object.freeze([]);
@@ -178,7 +179,11 @@ export function useSyncRemoteCursorGeometry(
         ? createRangeGeometryOwner(
             getEditorRuntimeOwner(resolved),
             {
-              read: () => controller.remoteCursor(peer)?.selection ?? null,
+              read: (view) =>
+                projectRemoteRange(
+                  view,
+                  controller.remoteCursor(peer)?.selection ?? null
+                ),
               subscribe: (_view, listener) =>
                 controller.subscribeRemoteSelection(peer, listener),
             },
