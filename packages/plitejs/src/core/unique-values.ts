@@ -58,21 +58,6 @@ export const visitRootElements = (
   }
 };
 
-const uniqueValuesOf = (
-  properties: ReadonlyMap<string, CompiledSchemaProperty>,
-  node: JsonNode
-) => {
-  const values: Array<readonly [string, string]> = [];
-
-  for (const key of properties.keys()) {
-    if (node[key] !== undefined) {
-      values.push([key, canonicalJsonKey(node[key])]);
-    }
-  }
-
-  return values;
-};
-
 type Holder = Place & Readonly<{ key: NodeKey }>;
 
 type FreshDraw = (
@@ -124,36 +109,82 @@ export const renameChange = (
  */
 export const repairLoadedUniqueValues = (
   document: EditorDocumentValue,
-  schema: CompiledEditorSchema
+  schema: CompiledEditorSchema,
+  options?: Readonly<{ skipReservedId?: boolean }>
 ): Readonly<{ change: DocumentChange; value: EditorDocumentValue }> | null => {
   const properties = uniquePropertiesOf(schema);
 
   if (properties.size === 0) return null;
+  if (
+    options?.skipReservedId &&
+    properties.size === 1 &&
+    properties.has('id')
+  ) {
+    return null;
+  }
 
-  const held = new Map<string, Set<string>>(
-    [...properties.keys()].map((key) => [key, new Set()])
-  );
+  const keys: string[] = [];
+  const held = new Map<string, Set<string>>();
+
+  for (const key of properties.keys()) {
+    if (options?.skipReservedId && key === 'id') continue;
+    keys.push(key);
+    held.set(key, new Set());
+  }
+  if (keys.length === 0) return null;
+
   const repeats: Array<Place & Readonly<{ key: string }>> = [];
+  const visitNodes = (
+    nodes: readonly JsonNode[],
+    root: string,
+    path: number[]
+  ) => {
+    for (let index = 0; index < nodes.length; index += 1) {
+      const node = nodes[index];
 
-  visitRootElements(document, (node, root, path) => {
-    for (const [key, value] of uniqueValuesOf(properties, node)) {
-      const values = getDefined(held.get(key));
+      if (!isElementNode(node)) continue;
+      for (const key of keys) {
+        const raw = node[key];
 
-      if (values.has(value)) repeats.push({ key, path, root });
-      else values.add(value);
+        if (raw === undefined) continue;
+        const value =
+          typeof raw === 'string'
+            ? `\u0000${raw}`
+            : `\u0001${canonicalJsonKey(raw)}`;
+        const values = getDefined(held.get(key));
+
+        if (values.has(value)) {
+          repeats.push({ key, path: [...path, index], root });
+        } else {
+          values.add(value);
+        }
+      }
+      if (node.children.length > 0) {
+        path.push(index);
+        visitNodes(node.children, root, path);
+        path.pop();
+      }
     }
-  });
+  };
+
+  for (const root of documentRootsOf(document)) {
+    visitNodes(rootChildrenOf(document, root), root, []);
+  }
   if (repeats.length === 0) return null;
 
   const indexOf = (root: string) => valueRootIndex(document, root);
   const renames = repeats.map(({ key, path, root }) => {
     const property = getDefined(properties.get(key));
     const values = getDefined(held.get(key));
+    const encode = (candidate: unknown) =>
+      typeof candidate === 'string'
+        ? `\u0000${candidate}`
+        : `\u0001${canonicalJsonKey(candidate)}`;
     const value = drawFresh(key, property, (candidate) =>
-      values.has(canonicalJsonKey(candidate))
+      values.has(encode(candidate))
     );
 
-    values.add(canonicalJsonKey(value));
+    values.add(encode(value));
 
     return { from: indexOf(root).nodeRange(path).from, key, path, root, value };
   });

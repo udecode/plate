@@ -12,6 +12,7 @@ import {
 import type { DocumentChange } from './core/change/document-change';
 import { createCommandDispatch } from './core/command-registry';
 import {
+  type AdmittedDocument,
   admitDocument,
   admitEditorDocument,
   documentAdmissionPoint,
@@ -100,6 +101,7 @@ import {
   withEditorRootChildren,
   withEditorUpdateRootScope,
 } from './core/public-state';
+import { preserveValueRecords } from './core/record-store';
 import { constructLoadedDocumentChange } from './core/representation';
 import type {
   CompiledEditorSchema,
@@ -266,18 +268,46 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
       if (options.initialValue) {
         const resolvedSnapshot = options.initialValue();
 
-        initializeEditorSchemaSnapshot(
+        const snapshotResult = initializeEditorSchemaSnapshot(
           editor,
           resolvedSnapshot,
           options.selectionOverride
         );
-        validatePublishedDocument(!isEnvelopeInput(resolvedSnapshot), true);
-      } else {
-        const mappedSelection = adoptInitialDocumentChange(
-          editor,
-          publication.documentChange,
-          publication.schemaCompilation()
+        validatePublishedDocument(
+          !isEnvelopeInput(resolvedSnapshot),
+          !snapshotResult.alreadyValidated
         );
+      } else {
+        const mappedSelection = publication.preparedDocument
+          ? (() => {
+              const compilation = publication.schemaCompilation();
+              const current = getEditorDocumentValue(editor);
+              const prepared = publication.preparedDocument;
+              const merged = preserveValueRecords(current, {
+                children: prepared.children,
+                ...(current.meta === undefined ? {} : { meta: current.meta }),
+                ...(current.records === undefined
+                  ? {}
+                  : { records: current.records }),
+                ...(prepared.roots === undefined
+                  ? {}
+                  : { roots: prepared.roots }),
+              }) as AdmittedDocument;
+
+              initializeEditorSchemaDocument(
+                editor,
+                merged,
+                compilation.schema,
+                true
+              );
+
+              return null;
+            })()
+          : adoptInitialDocumentChange(
+              editor,
+              publication.documentChange,
+              publication.schemaCompilation()
+            );
         if (options.initialSelection !== undefined) {
           const selection = options.initialSelection;
           const explicitSelection =
@@ -961,25 +991,55 @@ const createEditorImplementation = <
       getCurrentSelectionRoot(editor)
     );
     const editorSchema: InternalEditorSchemaApi = getEditorSchema(editor);
-
-    editorSchema.assertDocument(initialDocument);
     const compiled = getCompiledEditorSchema(editor);
+    const omitChange = getLiveSelection(editor) === null;
     const repair = repairLoadedDocument(
       null,
       initialDocument,
       compiled,
-      loadElementIds(compiled, initialDocument, null)
+      loadElementIds(compiled, initialDocument, null),
+      omitChange ? { omitChange: true } : undefined
+    );
+    const canonicalChange = constructLoadedDocumentChange(
+      editor,
+      repair ? repair.value : initialDocument
     );
 
-    const mappedSelection = adoptInitialDocumentChange(
-      editor as AnyEditor,
-      repair
-        ? repair.change.compose(
-            constructLoadedDocumentChange(editor, repair.value)
-          )
-        : constructLoadedDocumentChange(editor, initialDocument),
-      null
-    );
+    const mappedSelection =
+      repair && omitChange && canonicalChange.empty
+        ? (() => {
+            initializeEditorSchemaDocument(
+              editor,
+              repair.value as AdmittedDocument,
+              compiled,
+              true
+            );
+
+            return null;
+          })()
+        : adoptInitialDocumentChange(
+            editor as AnyEditor,
+            repair && omitChange
+              ? (() => {
+                  const fullRepair = repairLoadedDocument(
+                    null,
+                    initialDocument,
+                    compiled,
+                    loadElementIds(compiled, initialDocument, null)
+                  );
+
+                  return fullRepair
+                    ? fullRepair.change.compose(
+                        constructLoadedDocumentChange(editor, fullRepair.value)
+                      )
+                    : constructLoadedDocumentChange(editor, initialDocument);
+                })()
+              : repair
+                ? repair.change.compose(canonicalChange)
+                : canonicalChange,
+            null
+          );
+    editorSchema.assertDocument(getEditorDocumentValue(editor));
     seedUniqueMaps(editor);
     if (deferredEdgeSelection) {
       initializeEditorSchemaSelection(

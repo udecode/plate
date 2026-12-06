@@ -832,7 +832,7 @@ export const getPendingOrphanedRoots = (editor: Editor): readonly string[] => {
     afterRoots: () => [MAIN_ROOT_KEY, ...Object.keys(after.roots ?? {})],
     before: (root) =>
       Object.hasOwn(roots, root)
-        ? (lazyRootOf(roots, root) ?? DocumentIndex.fromValue(roots[root]))
+        ? (lazyRootOf(roots, root) ?? DocumentIndex.fromLazyValue(roots[root]))
         : null,
     beforeRoots: () => Object.keys(roots),
     changedRoots: changedRootsOf(builder.change),

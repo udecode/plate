@@ -129,6 +129,7 @@ import {
 import {
   activateStateField,
   getEditorDocumentValue,
+  getLiveSelection,
   hasOpenDraft,
   loadOpenedRecords,
   runTrustedUpdate,
@@ -521,6 +522,7 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
       );
     }
     let documentChange = DocumentChange.empty;
+    let preparedDocument: EditorDocumentValue | undefined;
 
     if (options.validateDocument !== false) {
       if (loadsInitialValue(options)) {
@@ -530,18 +532,42 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
         const admission = onlyDocumentAdmission(
           getRegistryContributions(mergedCandidate, documentAdmissionPoint)
         );
+        const omitChange =
+          admission === null && getLiveSelection(editor) === null;
         const repair = repairLoadedDocument(
           admission,
           loaded,
           compiled,
-          loadElementIds(compiled, loaded, admission)
+          loadElementIds(compiled, loaded, admission),
+          omitChange ? { omitChange: true } : undefined
+        );
+        const canonicalChange = constructLoadedDocumentChange(
+          editor,
+          repair ? repair.value : loaded,
+          schema
         );
 
-        documentChange = repair
-          ? repair.change.compose(
-              constructLoadedDocumentChange(editor, repair.value, schema)
-            )
-          : constructLoadedDocumentChange(editor, loaded, schema);
+        if (repair && omitChange && canonicalChange.empty) {
+          preparedDocument = repair.value;
+          documentChange = DocumentChange.empty;
+        } else if (repair && omitChange && !canonicalChange.empty) {
+          const fullRepair = repairLoadedDocument(
+            admission,
+            loaded,
+            compiled,
+            loadElementIds(compiled, loaded, admission)
+          );
+
+          documentChange = fullRepair
+            ? fullRepair.change.compose(
+                constructLoadedDocumentChange(editor, fullRepair.value, schema)
+              )
+            : constructLoadedDocumentChange(editor, loaded, schema);
+        } else {
+          documentChange = repair
+            ? repair.change.compose(canonicalChange)
+            : canonicalChange;
+        }
       } else {
         const currentDocument = getEditorDocumentValue(editor);
         const removesPlugin = [...previousRegistry.plugins.keys()].some(
@@ -693,6 +719,7 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
       configured: candidate,
       documentChange,
       merged: mergedCandidate,
+      preparedDocument,
       schema,
     });
   } finally {
@@ -746,6 +773,7 @@ export type PreparedPluginPublication = Readonly<{
   documentChange: DocumentChange;
   finalize: () => void;
   handUninstalls: (stagedInOrder: readonly StagedPluginInstall[]) => void;
+  preparedDocument?: EditorDocumentValue;
   rollback: () => void;
   schemaCompilation: () => PreparedEditorSchemaCompilation;
   schemaContract: () => EditorSchemaContract;
@@ -770,6 +798,7 @@ const createNoopPublication = (
 ): PreparedPluginPublication => {
   let phase: 'cancelled' | 'finalized' | 'prepared' | 'published' = 'prepared';
   let documentChange = DocumentChange.empty;
+  let preparedDocument: EditorDocumentValue | undefined;
 
   if (options.expectedSchema) {
     const current = getEditorSchema(editor).identity();
@@ -786,18 +815,40 @@ const createNoopPublication = (
     const editorSchema: InternalEditorSchemaApi = getEditorSchema(editor);
 
     editorSchema.assertDocument(loaded);
+    const omitChange = getLiveSelection(editor) === null;
     const repair = repairLoadedDocument(
       null,
       loaded,
       schema,
-      loadElementIds(schema, loaded, null)
+      loadElementIds(schema, loaded, null),
+      omitChange ? { omitChange: true } : undefined
+    );
+    const canonicalChange = constructLoadedDocumentChange(
+      editor,
+      repair ? repair.value : loaded
     );
 
-    documentChange = repair
-      ? repair.change.compose(
-          constructLoadedDocumentChange(editor, repair.value)
-        )
-      : constructLoadedDocumentChange(editor, loaded);
+    if (repair && omitChange && canonicalChange.empty) {
+      preparedDocument = repair.value;
+      documentChange = DocumentChange.empty;
+    } else if (repair && omitChange && !canonicalChange.empty) {
+      const fullRepair = repairLoadedDocument(
+        null,
+        loaded,
+        schema,
+        loadElementIds(schema, loaded, null)
+      );
+
+      documentChange = fullRepair
+        ? fullRepair.change.compose(
+            constructLoadedDocumentChange(editor, fullRepair.value)
+          )
+        : constructLoadedDocumentChange(editor, loaded);
+    } else {
+      documentChange = repair
+        ? repair.change.compose(canonicalChange)
+        : canonicalChange;
+    }
   }
 
   return Object.freeze({
@@ -808,6 +859,7 @@ const createNoopPublication = (
     },
     configurationChanged: false,
     documentChange,
+    preparedDocument,
     finalize() {
       if (phase === 'published') phase = 'finalized';
     },
@@ -921,6 +973,7 @@ const prepareRecordPublication = <TEditor extends Editor>(
   let candidate!: PluginRegistry<TEditor>;
   let mergedCandidate!: PluginRegistry<TEditor>;
   let candidateDocumentChange = DocumentChange.empty;
+  let candidatePreparedDocument: EditorDocumentValue | undefined;
   let validateCandidateDocument: (value: EditorDocumentValue) => void = () => {
     throw new Error('Editor plugin candidate schema is not prepared.');
   };
@@ -942,6 +995,7 @@ const prepareRecordPublication = <TEditor extends Editor>(
     candidate = built.configured;
     mergedCandidate = built.merged;
     candidateDocumentChange = built.documentChange;
+    candidatePreparedDocument = built.preparedDocument;
     const nextSchema: InternalEditorSchemaApi<ValueOf<TEditor>> = built.schema;
 
     validateCandidateDocument = (value) => {
@@ -1201,6 +1255,7 @@ const prepareRecordPublication = <TEditor extends Editor>(
     },
     configurationChanged: true,
     documentChange: candidateDocumentChange,
+    preparedDocument: candidatePreparedDocument,
     finalize() {
       if (phase !== 'published' || !registryPublication) return;
 

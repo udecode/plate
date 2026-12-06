@@ -50,7 +50,11 @@ import {
   rootIndexOf,
 } from './change/document-index';
 import { jsonEqual } from './change/json';
-import { isFrozenWithRoots, visitRootNames } from './change/lazy-root';
+import {
+  isFrozenWithRoots,
+  lazyRootOf,
+  visitRootNames,
+} from './change/lazy-root';
 import type { DocumentPropertyContext, RootChange } from './change/root-change';
 import type { JsonNode } from './change/tokens';
 import { normalizeSetValues } from './change/transform';
@@ -806,6 +810,18 @@ const canonicalizeCompiledExclusiveTextProperties = (
   context: CompiledSchemaTargetContext,
   preferredKey?: string
 ) => {
+  if (schema.properties.conflictsByPropertyId.size === 0) return source;
+
+  let nonTextCount = 0;
+
+  for (const key in source) {
+    if (key !== 'text' && Object.hasOwn(source, key)) {
+      nonTextCount += 1;
+      if (nonTextCount > 1) break;
+    }
+  }
+  if (nonTextCount <= 1) return source;
+
   const entries = Object.entries(source).map(([key, value]) => ({
     key,
     property: resolveCompiledSchemaProperty(schema, 'text', key, context),
@@ -898,6 +914,88 @@ const getCompiledEmptyTextDrops = (
   };
 };
 
+type SchemaPropertyBuckets = Readonly<{
+  elementDefaultedByType: Map<string, readonly CompiledSchemaProperty[]>;
+  elementRequiredByType: Map<string, readonly CompiledSchemaProperty[]>;
+  textDefaultedByParentType: Map<string, readonly CompiledSchemaProperty[]>;
+  textRequiredByParentType: Map<string, readonly CompiledSchemaProperty[]>;
+}>;
+
+const SCHEMA_PROPERTY_BUCKETS = new WeakMap<
+  CompiledEditorSchema,
+  SchemaPropertyBuckets
+>();
+
+const buildPropertyBuckets = (
+  schema: CompiledEditorSchema,
+  allowedByType: ReadonlyMap<string, Iterable<string>>,
+  predicate: (property: CompiledSchemaProperty) => boolean
+) => {
+  const result = new Map<string, readonly CompiledSchemaProperty[]>();
+
+  for (const [type, allowedIds] of allowedByType) {
+    let matched: CompiledSchemaProperty[] | null = null;
+
+    for (const id of allowedIds) {
+      const property = schema.properties.byId.get(id);
+
+      if (
+        !property ||
+        typeof property.key !== 'string' ||
+        !predicate(property)
+      ) {
+        continue;
+      }
+      matched ??= [];
+      matched.push(property);
+    }
+    if (matched) result.set(type, matched);
+  }
+
+  return result;
+};
+
+const getSchemaPropertyBuckets = (
+  schema: CompiledEditorSchema
+): SchemaPropertyBuckets => {
+  let buckets = SCHEMA_PROPERTY_BUCKETS.get(schema);
+
+  if (!buckets) {
+    const isDefaulted = (property: CompiledSchemaProperty) =>
+      (Object.hasOwn(property.descriptor, 'default') ||
+        property.descriptor.generate !== undefined) &&
+      !property.descriptor.omitDefault;
+    const isRequired = (property: CompiledSchemaProperty) =>
+      property.descriptor.required;
+
+    buckets = {
+      elementDefaultedByType: buildPropertyBuckets(
+        schema,
+        schema.properties.elementAllowedByType,
+        isDefaulted
+      ),
+      elementRequiredByType: buildPropertyBuckets(
+        schema,
+        schema.properties.elementAllowedByType,
+        isRequired
+      ),
+      textDefaultedByParentType: buildPropertyBuckets(
+        schema,
+        schema.properties.textAllowedByParentType,
+        isDefaulted
+      ),
+      textRequiredByParentType: buildPropertyBuckets(
+        schema,
+        schema.properties.textAllowedByParentType,
+        isRequired
+      ),
+    };
+    SCHEMA_PROPERTY_BUCKETS.set(schema, buckets);
+  }
+
+  return buckets;
+};
+
 const fillDefaultedProperties = (
   schema: CompiledEditorSchema,
   placement: 'element' | 'text',
@@ -905,26 +1003,24 @@ const fillDefaultedProperties = (
   output: Record<string, unknown>,
   valueOf: (property: CompiledSchemaProperty, key: string) => unknown
 ) => {
-  const allowedIds =
+  const buckets = getSchemaPropertyBuckets(schema);
+  const candidates =
     placement === 'element'
-      ? schema.properties.elementAllowedByType.get(context.type)
-      : schema.properties.textAllowedByParentType.get(context.type);
+      ? buckets.elementDefaultedByType.get(context.type)
+      : buckets.textDefaultedByParentType.get(context.type);
 
-  for (const id of allowedIds ?? []) {
-    const property = schema.properties.byId.get(id);
+  if (!candidates) return;
+
+  for (const property of candidates) {
+    const key = property.key as string;
 
     if (
-      !property ||
-      typeof property.key !== 'string' ||
-      Object.hasOwn(output, property.key) ||
-      !matchesCompiledSchemaTarget(schema, property.target, context) ||
-      (!Object.hasOwn(property.descriptor, 'default') &&
-        !property.descriptor.generate) ||
-      property.descriptor.omitDefault
+      Object.hasOwn(output, key) ||
+      !matchesCompiledSchemaTarget(schema, property.target, context)
     ) {
       continue;
     }
-    output[property.key] = valueOf(property, property.key);
+    output[key] = valueOf(property, key);
   }
 };
 
@@ -1026,12 +1122,23 @@ const canonicalizePropertyValue = (
       )
     );
   } else {
-    try {
-      canonical = snapshotEditorJsonValue(value, owner) as EditorJsonValue;
-    } catch {
-      throw new EditorSchemaValidationError(
-        `${owner} must encode to JSON-compatible data.`
-      );
+    if (
+      value === null ||
+      typeof value === 'boolean' ||
+      typeof value === 'string' ||
+      (typeof value === 'number' &&
+        Number.isFinite(value) &&
+        !Object.is(value, -0))
+    ) {
+      canonical = value;
+    } else {
+      try {
+        canonical = snapshotEditorJsonValue(value, owner) as EditorJsonValue;
+      } catch {
+        throw new EditorSchemaValidationError(
+          `${owner} must encode to JSON-compatible data.`
+        );
+      }
     }
 
     if (!matchesPropertyScalarKind(descriptor, canonical)) {
@@ -1156,8 +1263,18 @@ const getElementAncestors = (
 const INTERNAL_BY_API = new WeakMap<object, InternalEditorSchemaApi>();
 const REPRESENTATION_EDITOR_BY_API = new WeakMap<object, Editor>();
 const VALIDATED_DOCUMENT_ROOTS = new Map<string, WeakSet<object>>();
-const isRootValidatedBy = (children: object, authority: string) =>
-  VALIDATED_DOCUMENT_ROOTS.get(authority)?.has(children) === true;
+const isRootValidatedBy = (children: object, authority: string) => {
+  const roots = VALIDATED_DOCUMENT_ROOTS.get(authority);
+
+  if (!roots) return false;
+  if (roots.has(children)) return true;
+
+  return (
+    children instanceof DocumentIndex &&
+    children.builtValue !== undefined &&
+    roots.has(children.builtValue)
+  );
+};
 const markRootValidatedBy = (children: object, authority: string) => {
   let roots = VALIDATED_DOCUMENT_ROOTS.get(authority);
 
@@ -1169,7 +1286,9 @@ const markRootValidatedBy = (children: object, authority: string) => {
 };
 const DEEP_FROZEN_NODES = new WeakSet<object>();
 const isDeepFrozenNode = (node: Descendant): boolean => {
-  if (DEEP_FROZEN_NODES.has(node)) return true;
+  const owned: boolean = isOwnedJsonValue(node);
+
+  if (owned || DEEP_FROZEN_NODES.has(node)) return true;
   if (
     !Object.isFrozen(node) ||
     (!NodeApi.isText(node) &&
@@ -1869,7 +1988,7 @@ export const createEditorSchema = <V extends Value = Value>(
       const index = ensureElementOwnedRootIndex(
         schema,
         root,
-        DocumentIndex.fromValue(children)
+        DocumentIndex.fromLazyValue(children)
       );
 
       indexes.push({ index, root });
@@ -3463,6 +3582,14 @@ export const createEditorSchema = <V extends Value = Value>(
   type ValidationPhase = 'boundary' | 'canonical' | 'draft';
 
   const EMPTY_RESERVED = new Set<string>();
+  const TEXT_RESERVED_KEYS = new Set<string>(['text']);
+  const ELEMENT_RESERVED_KEYS = new Set<string>(['children', 'type']);
+  const ELEMENT_RESERVED_KEYS_WITH_CHILD_ROOTS = new Set<string>([
+    'childRoots',
+    'children',
+    'type',
+  ]);
+  const EMPTY_ANCESTORS: readonly Element[] = Object.freeze([]);
 
   const canonicalizeDeclarativePropertyRecord = (
     source: Readonly<Record<string, unknown>>,
@@ -3472,11 +3599,22 @@ export const createEditorSchema = <V extends Value = Value>(
     reserved: ReadonlySet<string>,
     dropMisplaced: boolean,
     openAncestorBoundary = false,
-    validationLocation?: EditorSchemaValidationLocation,
+    validationLocation?:
+      | EditorSchemaValidationLocation
+      | (() => EditorSchemaValidationLocation),
     carried?: (key: string, forbidsContentMarks?: boolean) => boolean,
     phase: ValidationPhase = 'canonical'
   ) => {
-    const output: Record<string, unknown> = {};
+    const resolveValidationLocation =
+      typeof validationLocation === 'function'
+        ? validationLocation
+        : validationLocation
+          ? () => validationLocation
+          : undefined;
+    const isValidating = resolveValidationLocation !== undefined;
+    const reservedId =
+      placement === 'element' ? schema.reservedElementId : null;
+    const buckets = context ? getSchemaPropertyBuckets(schema) : null;
     const canonicalizeProperty = (
       key: string,
       property: CompiledSchemaProperty,
@@ -3484,17 +3622,17 @@ export const createEditorSchema = <V extends Value = Value>(
     ) => {
       try {
         return (
-          validationLocation ? validatePropertyValue : canonicalizePropertyValue
+          isValidating ? validatePropertyValue : canonicalizePropertyValue
         )(`Editor ${placement} property "${key}"`, property.descriptor, value);
       } catch (error) {
-        if (!validationLocation) throw error;
+        if (!resolveValidationLocation) throw error;
 
         throw createEditorSchemaValidationError(
           'invalid-property-value',
           error instanceof Error
             ? error.message
             : `Editor ${placement} property "${key}" is invalid.`,
-          validationLocation,
+          resolveValidationLocation(),
           {
             cause: error,
             property: { candidates: [property], key, placement },
@@ -3503,25 +3641,227 @@ export const createEditorSchema = <V extends Value = Value>(
       }
     };
 
-    const reservedId =
-      placement === 'element' ? schema.reservedElementId : null;
+    if (isValidating) {
+      for (const key in source) {
+        if (!Object.hasOwn(source, key) || reserved.has(key)) continue;
+        const value = source[key];
 
-    for (const key of reserved) {
-      if (Object.hasOwn(source, key)) output[key] = source[key];
+        if (key === 'id' && reservedId) {
+          if (!isValidElementId(value)) {
+            assertValidElementId(value, resolveValidationLocation());
+          }
+          continue;
+        }
+        const candidates = getCompiledPropertyCandidates(
+          schema,
+          placement,
+          key
+        );
+        const property = context
+          ? resolveCompiledSchemaProperty(schema, placement, key, context)
+          : candidates.length === 1 && !candidates[0].target
+            ? candidates[0]
+            : null;
+
+        if (!property) {
+          if (candidates.length > 0) {
+            const forbidsContentMarks =
+              placement === 'text' &&
+              context !== null &&
+              schema.elements.byType.get(context.type)?.behavior
+                .contentMarks === false;
+            const boundaryProperty =
+              openAncestorBoundary && context
+                ? candidates.find(
+                    (candidate) =>
+                      !(forbidsContentMarks && candidate.role === 'content') &&
+                      matchesTargetWithOpenAncestorBoundary(
+                        schema,
+                        candidate.target,
+                        context
+                      ) === 'unknown'
+                  )
+                : undefined;
+
+            if (boundaryProperty) {
+              canonicalizeProperty(key, boundaryProperty, value);
+              continue;
+            }
+            if (dropMisplaced || carried?.(key, forbidsContentMarks)) continue;
+            const message =
+              placement === 'text'
+                ? `Editor text property "${key}" cannot target editor element "${
+                    context?.type || 'root'
+                  }".`
+                : `Schema ${placement} property "${key}" cannot target element "${
+                    context?.type ?? ''
+                  }".`;
+
+            throw createEditorSchemaValidationError(
+              'property-target-mismatch',
+              message,
+              resolveValidationLocation(),
+              { property: { candidates, key, placement } }
+            );
+          }
+          if (schema.unknown === 'reject') {
+            throw createEditorSchemaValidationError(
+              'unknown-property',
+              `Unknown ${placement} property "${key}" in closed editor schema.`,
+              resolveValidationLocation()
+            );
+          }
+          if (placement === 'element') {
+            snapshotEditorJsonValue(
+              value,
+              `Editor ${placement} property "${key}"`
+            );
+          }
+          continue;
+        }
+
+        try {
+          canonicalizeProperty(key, property, value);
+        } catch (error) {
+          if (error instanceof EditorSchemaValidationError && carried?.(key)) {
+            continue;
+          }
+          throw error;
+        }
+      }
+
+      if (context && buckets && phase !== 'draft') {
+        const defaulted =
+          placement === 'element'
+            ? buckets.elementDefaultedByType.get(context.type)
+            : buckets.textDefaultedByParentType.get(context.type);
+
+        if (defaulted) {
+          for (const property of defaulted) {
+            const key = property.key as string;
+
+            if (
+              Object.hasOwn(source, key) ||
+              !matchesCompiledSchemaTarget(schema, property.target, context)
+            ) {
+              continue;
+            }
+            throw createEditorSchemaValidationError(
+              'missing-property',
+              `Editor ${placement} requires canonical property "${key}".`,
+              resolveValidationLocation(),
+              {
+                property: {
+                  candidates: [property],
+                  key,
+                  placement,
+                },
+              }
+            );
+          }
+        }
+      }
+
+      if (reservedId && !Object.hasOwn(source, 'id') && phase === 'canonical') {
+        throw createEditorSchemaValidationError(
+          'missing-property',
+          'Editor element requires canonical property "id".',
+          resolveValidationLocation(),
+          {
+            property: {
+              candidates: [reservedId],
+              key: 'id',
+              placement: 'element',
+            },
+          }
+        );
+      }
+
+      if (context && buckets) {
+        const required =
+          placement === 'element'
+            ? buckets.elementRequiredByType.get(context.type)
+            : buckets.textRequiredByParentType.get(context.type);
+
+        if (required) {
+          for (const property of required) {
+            const key = property.key as string;
+
+            if (
+              Object.hasOwn(source, key) ||
+              !matchesCompiledSchemaTarget(schema, property.target, context)
+            ) {
+              continue;
+            }
+            throw createEditorSchemaValidationError(
+              'missing-property',
+              `Editor ${placement} requires property "${key}".`,
+              resolveValidationLocation(),
+              {
+                property: {
+                  candidates: [property],
+                  key,
+                  placement,
+                },
+              }
+            );
+          }
+        }
+      }
+
+      if (
+        placement === 'text' &&
+        context &&
+        canonicalizeCompiledExclusiveTextProperties(schema, source, context) !==
+          source
+      ) {
+        throw createEditorSchemaValidationError(
+          'exclusive-property-conflict',
+          'Editor text properties contain mutually exclusive schema properties.',
+          resolveValidationLocation()
+        );
+      }
+
+      return source;
     }
 
-    for (const [key, value] of Object.entries(source)) {
-      if (reserved.has(key)) continue;
+    let output: Record<string, unknown> | null = null;
+    const ensureOutput = (processedThroughKey?: string) => {
+      if (output) return output;
+      output = {};
+      for (const key of reserved) {
+        if (Object.hasOwn(source, key)) output[key] = source[key];
+      }
+      if (processedThroughKey !== undefined) {
+        for (const key in source) {
+          if (!Object.hasOwn(source, key)) continue;
+          if (key === processedThroughKey) break;
+          if (reserved.has(key)) continue;
+          output[key] = source[key];
+        }
+      } else {
+        for (const key in source) {
+          if (!Object.hasOwn(source, key) || reserved.has(key)) continue;
+          output[key] = source[key];
+        }
+      }
+
+      return output;
+    };
+
+    for (const key in source) {
+      if (!Object.hasOwn(source, key) || reserved.has(key)) continue;
+      const value = source[key];
+
       if (key === 'id' && reservedId) {
-        assertValidElementId(
-          value,
-          validationLocation ?? {
+        if (!isValidElementId(value)) {
+          assertValidElementId(value, {
             nodeType: context?.type,
             path: [],
             root: context?.root ?? null,
-          }
-        );
-        output.id = value;
+          });
+        }
+        if (output) (output as Record<string, unknown>).id = value;
         continue;
       }
       const candidates = getCompiledPropertyCandidates(schema, placement, key);
@@ -3552,84 +3892,80 @@ export const createEditorSchema = <V extends Value = Value>(
               : undefined;
 
           if (boundaryProperty) {
-            output[key] = canonicalizeProperty(key, boundaryProperty, value);
+            const nextVal = canonicalizeProperty(key, boundaryProperty, value);
+
+            if (output || !Object.is(nextVal, value)) {
+              ensureOutput(key)[key] = nextVal;
+            }
             continue;
           }
-          if (dropMisplaced || carried?.(key, forbidsContentMarks)) continue;
-          const message =
-            validationLocation && placement === 'text'
-              ? `Editor text property "${key}" cannot target editor element "${
-                  context?.type || 'root'
-                }".`
-              : `Schema ${placement} property "${key}" cannot target ${
-                  placement === 'text'
-                    ? `text under "${context?.type ?? ''}"`
-                    : `element "${context?.type ?? ''}"`
-                }.`;
+          if (dropMisplaced || carried?.(key, forbidsContentMarks)) {
+            ensureOutput(key);
+            continue;
+          }
+          const message = `Schema ${placement} property "${key}" cannot target ${
+            placement === 'text'
+              ? `text under "${context?.type ?? ''}"`
+              : `element "${context?.type ?? ''}"`
+          }.`;
 
-          throw validationLocation
-            ? createEditorSchemaValidationError(
-                'property-target-mismatch',
-                message,
-                validationLocation,
-                { property: { candidates, key, placement } }
-              )
-            : new EditorSchemaValidationError(message);
+          throw new EditorSchemaValidationError(message);
         }
         if (schema.unknown === 'reject') {
-          const message = `Unknown ${placement} property "${key}" in closed editor schema.`;
-
-          throw validationLocation
-            ? createEditorSchemaValidationError(
-                'unknown-property',
-                message,
-                validationLocation
-              )
-            : new EditorSchemaValidationError(message);
-        }
-        if (!validationLocation || placement === 'element') {
-          output[key] = snapshotEditorJsonValue(
-            value,
-            `Editor ${placement} property "${key}"`
+          throw new EditorSchemaValidationError(
+            `Unknown ${placement} property "${key}" in closed editor schema.`
           );
+        }
+        const snapped = snapshotEditorJsonValue(
+          value,
+          `Editor ${placement} property "${key}"`
+        );
+
+        if (output || !Object.is(snapped, value)) {
+          ensureOutput(key)[key] = snapped;
         }
         continue;
       }
 
       try {
-        output[key] = canonicalizeProperty(key, property, value);
+        const nextVal = canonicalizeProperty(key, property, value);
+
+        if (output) {
+          (output as Record<string, unknown>)[key] = nextVal;
+        } else if (
+          !Object.is(nextVal, value) &&
+          !structurallyEqual(value, nextVal)
+        ) {
+          ensureOutput(key)[key] = nextVal;
+        }
       } catch (error) {
         // A place whose declaration rejects the value cannot hold it either.
         if (error instanceof EditorSchemaValidationError && carried?.(key)) {
+          ensureOutput(key);
           continue;
         }
         throw error;
       }
     }
 
-    if (context && (!validationLocation || phase !== 'draft')) {
-      fillDefaultedProperties(
-        schema,
-        placement,
-        context,
-        output,
-        (property, key) => {
-          if (validationLocation) {
-            throw createEditorSchemaValidationError(
-              'missing-property',
-              `Editor ${placement} requires canonical property "${key}".`,
-              validationLocation,
-              {
-                property: {
-                  candidates: [property],
-                  key,
-                  placement,
-                },
-              }
-            );
-          }
+    if (context && buckets) {
+      const defaulted =
+        placement === 'element'
+          ? buckets.elementDefaultedByType.get(context.type)
+          : buckets.textDefaultedByParentType.get(context.type);
 
-          return property.descriptor.generate
+      if (defaulted) {
+        for (const property of defaulted) {
+          const key = property.key as string;
+          const target = output ?? source;
+
+          if (
+            Object.hasOwn(target, key) ||
+            !matchesCompiledSchemaTarget(schema, property.target, context)
+          ) {
+            continue;
+          }
+          ensureOutput()[key] = property.descriptor.generate
             ? canonicalizeProperty(
                 key,
                 property,
@@ -3637,87 +3973,50 @@ export const createEditorSchema = <V extends Value = Value>(
               )
             : property.descriptor.default;
         }
-      );
-    }
-
-    if (reservedId && !Object.hasOwn(output, 'id')) {
-      if (validationLocation) {
-        if (phase === 'canonical') {
-          throw createEditorSchemaValidationError(
-            'missing-property',
-            'Editor element requires canonical property "id".',
-            validationLocation,
-            {
-              property: {
-                candidates: [reservedId],
-                key: 'id',
-                placement: 'element',
-              },
-            }
-          );
-        }
-      } else {
-        output.id = generatePropertyValue(reservedId, 'element');
       }
     }
 
-    const allowedIds = !context
-      ? undefined
-      : placement === 'element'
-        ? schema.properties.elementAllowedByType.get(context.type)
-        : schema.properties.textAllowedByParentType.get(context.type);
+    if (reservedId && !Object.hasOwn(output ?? source, 'id')) {
+      ensureOutput().id = generatePropertyValue(reservedId, 'element');
+    }
 
-    for (const id of allowedIds ?? []) {
-      const property = schema.properties.byId.get(id);
+    if (context && buckets) {
+      const required =
+        placement === 'element'
+          ? buckets.elementRequiredByType.get(context.type)
+          : buckets.textRequiredByParentType.get(context.type);
 
-      if (
-        !property?.descriptor.required ||
-        typeof property.key !== 'string' ||
-        Object.hasOwn(output, property.key) ||
-        !context ||
-        !matchesCompiledSchemaTarget(schema, property.target, context)
-      ) {
-        continue;
-      }
-      const message = `Editor ${placement} requires property "${property.key}".`;
+      if (required) {
+        for (const property of required) {
+          const key = property.key as string;
 
-      throw validationLocation
-        ? createEditorSchemaValidationError(
-            'missing-property',
-            message,
-            validationLocation,
-            {
-              property: {
-                candidates: [property],
-                key: property.key,
-                placement,
-              },
-            }
-          )
-        : new MissingPropertyError({
+          if (
+            Object.hasOwn(output ?? source, key) ||
+            !matchesCompiledSchemaTarget(schema, property.target, context)
+          ) {
+            continue;
+          }
+          throw new MissingPropertyError({
             code: 'missing-property',
-            message,
+            message: `Editor ${placement} requires property "${key}".`,
             path: [],
             root: null,
           });
+        }
+      }
     }
 
+    const baseOutput = output ?? source;
     const canonicalOutput =
       placement === 'text' && context
-        ? canonicalizeCompiledExclusiveTextProperties(schema, output, context)
-        : output;
+        ? canonicalizeCompiledExclusiveTextProperties(
+            schema,
+            baseOutput,
+            context
+          )
+        : baseOutput;
 
-    if (validationLocation) {
-      if (placement === 'text' && canonicalOutput !== output) {
-        throw createEditorSchemaValidationError(
-          'exclusive-property-conflict',
-          'Editor text properties contain mutually exclusive schema properties.',
-          validationLocation
-        );
-      }
-
-      return source;
-    }
+    if (canonicalOutput === source) return source;
 
     const sourceKeys = Object.keys(source);
     const outputKeys = Object.keys(canonicalOutput);
@@ -3746,7 +4045,10 @@ export const createEditorSchema = <V extends Value = Value>(
     carried?: CarriedPropertyHook,
     prefix: readonly number[] = []
   ): readonly Descendant[] => {
-    const canonical = children.map((node, index) => {
+    let canonical: Descendant[] | null = null;
+
+    for (let index = 0; index < children.length; index += 1) {
+      const node = children[index];
       const at = index + (baseline?.from ?? 0);
       const previous = baseline?.children.at(at);
 
@@ -3756,7 +4058,8 @@ export const createEditorSchema = <V extends Value = Value>(
           baseline.shift !== 0 &&
           node === baseline.children.at(at + baseline.shift))
       ) {
-        return node;
+        if (canonical) canonical[index] = node;
+        continue;
       }
       countCoreWork('canonicalNodes');
       const path = carried ? [...prefix, index] : prefix;
@@ -3765,108 +4068,126 @@ export const createEditorSchema = <V extends Value = Value>(
         ((key: string, forbidsContentMarks?: boolean) =>
           carried(path, node, key, forbidsContentMarks));
 
+      let nextNode: Descendant;
+
       if (NodeApi.isText(node)) {
         const source = node as unknown as Readonly<Record<string, unknown>>;
 
-        return canonicalizeDeclarativePropertyRecord(
+        nextNode = canonicalizeDeclarativePropertyRecord(
           source,
           schema,
           'text',
           toCompiledNodeContext(node, ancestors, root),
-          new Set(['text']),
+          TEXT_RESERVED_KEYS,
           dropMisplaced,
           false,
           undefined,
           carriedKey
         ) as Text;
-      }
+      } else {
+        const type = getElementType(node);
+        const previousChildren =
+          previous &&
+          !NodeApi.isText(previous) &&
+          getElementType(previous) === type
+            ? previous.children
+            : undefined;
+        const elementDef = type ? schema.elements.byType.get(type) : undefined;
 
-      const type = getElementType(node);
-      const previousChildren =
-        previous &&
-        !NodeApi.isText(previous) &&
-        getElementType(previous) === type
-          ? previous.children
-          : undefined;
-
-      if (!type || !schema.elements.byType.has(type)) {
-        if (schema.unknown === 'reject') {
-          throw new EditorSchemaValidationError(
-            formatUnknownElementTypeMessage(type, schema.elements.byType)
-          );
-        }
-
-        const reservedId = schema.reservedElementId;
-        let nextNode = node;
-
-        if (reservedId) {
-          if (Object.hasOwn(node, 'id')) {
-            assertValidElementId((node as Record<string, unknown>).id, {
-              nodeType: type ?? undefined,
-              path,
-              root: root === 'main' ? null : root,
-            });
-          } else {
-            nextNode = {
-              ...node,
-              id: generatePropertyValue(reservedId, 'element') as string,
-            };
+        if (!type || !elementDef) {
+          if (schema.unknown === 'reject') {
+            throw new EditorSchemaValidationError(
+              formatUnknownElementTypeMessage(type, schema.elements.byType)
+            );
           }
+
+          const reservedId = schema.reservedElementId;
+          let updatedNode = node;
+
+          if (reservedId) {
+            if (Object.hasOwn(node, 'id')) {
+              if (!isValidElementId((node as Record<string, unknown>).id)) {
+                assertValidElementId((node as Record<string, unknown>).id, {
+                  nodeType: type ?? undefined,
+                  path,
+                  root: root === 'main' ? null : root,
+                });
+              }
+            } else {
+              updatedNode = {
+                ...node,
+                id: generatePropertyValue(reservedId, 'element') as string,
+              };
+            }
+          }
+
+          const nested = canonicalizeDeclarativeChildren(
+            node.children,
+            schema,
+            root,
+            ancestors.length === 0
+              ? [updatedNode]
+              : [updatedNode, ...ancestors],
+            dropMisplaced,
+            previousChildren && {
+              children: previousChildren,
+              from: 0,
+              shift: 0,
+            },
+            carried,
+            path
+          );
+
+          nextNode =
+            updatedNode === node && nested === node.children
+              ? node
+              : { ...updatedNode, children: nested };
+        } else {
+          const properties = canonicalizeDeclarativePropertyRecord(
+            node,
+            schema,
+            'element',
+            toCompiledNodeContext(node, ancestors, root),
+            elementDef.contentRoots.size > 0
+              ? ELEMENT_RESERVED_KEYS_WITH_CHILD_ROOTS
+              : ELEMENT_RESERVED_KEYS,
+            dropMisplaced,
+            false,
+            undefined,
+            carriedKey
+          );
+          const candidate = properties as unknown as Element;
+          const nested = canonicalizeDeclarativeChildren(
+            node.children,
+            schema,
+            root,
+            ancestors.length === 0 ? [candidate] : [candidate, ...ancestors],
+            dropMisplaced,
+            previousChildren && {
+              children: previousChildren,
+              from: 0,
+              shift: 0,
+            },
+            carried,
+            path
+          );
+
+          nextNode =
+            candidate === node && nested === node.children
+              ? node
+              : { ...candidate, children: nested, type };
         }
-
-        const nested = canonicalizeDeclarativeChildren(
-          node.children,
-          schema,
-          root,
-          [nextNode, ...ancestors],
-          dropMisplaced,
-          previousChildren && { children: previousChildren, from: 0, shift: 0 },
-          carried,
-          path
-        );
-
-        return nextNode === node && nested === node.children
-          ? node
-          : { ...nextNode, children: nested };
       }
 
-      const properties = canonicalizeDeclarativePropertyRecord(
-        node,
-        schema,
-        'element',
-        toCompiledNodeContext(node, ancestors, root),
-        new Set([
-          'children',
-          'type',
-          ...((schema.elements.byType.get(type)?.contentRoots.size ?? 0) > 0
-            ? ['childRoots']
-            : []),
-        ]),
-        dropMisplaced,
-        false,
-        undefined,
-        carriedKey
-      );
-      const candidate = properties as unknown as Element;
-      const nested = canonicalizeDeclarativeChildren(
-        node.children,
-        schema,
-        root,
-        [candidate, ...ancestors],
-        dropMisplaced,
-        previousChildren && { children: previousChildren, from: 0, shift: 0 },
-        carried,
-        path
-      );
+      if (nextNode !== node) {
+        if (!canonical) canonical = children.slice();
+        canonical[index] = nextNode;
+      } else if (canonical) {
+        canonical[index] = node;
+      }
+    }
 
-      if (candidate === node && nested === node.children) return node;
-
-      return { ...candidate, children: nested, type };
-    });
-
-    return canonical.every((node, index) => node === children[index])
-      ? children
-      : canonical;
+    return canonical ?? children;
   };
 
   const canonicalizeChildren: InternalEditorSchemaApi['canonicalizeChildren'] =
@@ -5072,22 +5393,34 @@ export const createEditorSchema = <V extends Value = Value>(
     openAncestorBoundary = false,
     phase: ValidationPhase = 'canonical'
   ) => {
-    const location = toSchemaValidationLocation(
-      root,
-      path,
-      getValidationNodeType(node),
-      ancestors
-    );
+    const getLocation = () =>
+      toSchemaValidationLocation(
+        root,
+        [...path],
+        getValidationNodeType(node),
+        ancestors
+      );
 
     if (NodeApi.isText(node)) {
-      validateTextProperties(
-        getTextProperties(node),
-        ancestors[0] ?? null,
-        {
-          ancestors: ancestors.slice(1),
-          root,
-        },
-        location,
+      const parent = ancestors[0] ?? null;
+      const parentContext = parent
+        ? toCompiledTargetContext(getElementType(parent) ?? '', {
+            ancestors:
+              ancestors.length > 1 ? ancestors.slice(1) : EMPTY_ANCESTORS,
+            root,
+          })
+        : null;
+
+      canonicalizeDeclarativePropertyRecord(
+        node,
+        schema,
+        'text',
+        parentContext,
+        TEXT_RESERVED_KEYS,
+        false,
+        false,
+        getLocation,
+        undefined,
         phase
       );
 
@@ -5101,8 +5434,10 @@ export const createEditorSchema = <V extends Value = Value>(
       if (schema.unknown === 'reject') {
         throw createEditorSchemaValidationError(
           'unknown-element',
-          formatUnknownElementTypeMessage(type, schema.elements.byType, path),
-          location
+          formatUnknownElementTypeMessage(type, schema.elements.byType, [
+            ...path,
+          ]),
+          getLocation()
         );
       }
       if (schema.reservedElementId) {
@@ -5111,7 +5446,7 @@ export const createEditorSchema = <V extends Value = Value>(
             throw createEditorSchemaValidationError(
               'missing-property',
               'Editor element requires canonical property "id".',
-              location,
+              getLocation(),
               {
                 property: {
                   candidates: [schema.reservedElementId],
@@ -5121,8 +5456,11 @@ export const createEditorSchema = <V extends Value = Value>(
               }
             );
           }
-        } else {
-          assertValidElementId((node as Record<string, unknown>).id, location);
+        } else if (!isValidElementId((node as Record<string, unknown>).id)) {
+          assertValidElementId(
+            (node as Record<string, unknown>).id,
+            getLocation()
+          );
         }
       }
 
@@ -5134,14 +5472,12 @@ export const createEditorSchema = <V extends Value = Value>(
       schema,
       'element',
       toCompiledTargetContext(getDefined(type), { ancestors, root }),
-      new Set([
-        'children',
-        'type',
-        ...(element.contentRoots.size > 0 ? ['childRoots'] : []),
-      ]),
+      element.contentRoots.size > 0
+        ? ELEMENT_RESERVED_KEYS_WITH_CHILD_ROOTS
+        : ELEMENT_RESERVED_KEYS,
       false,
       openAncestorBoundary,
-      location,
+      getLocation,
       undefined,
       phase
     );
@@ -5230,93 +5566,120 @@ export const createEditorSchema = <V extends Value = Value>(
     validated?: (node: Descendant) => boolean,
     phase: ValidationPhase = 'canonical'
   ): void => {
-    children.forEach((node, index) => {
-      if (validated?.(node)) return;
-      const path = [...parentPath, index];
+    const path = [...parentPath];
+    const visit = (
+      list: readonly Descendant[],
+      currentAncestors: readonly Element[],
+      checkValidated?: (node: Descendant) => boolean
+    ): void => {
+      for (let index = 0; index < list.length; index += 1) {
+        const node = list[index];
 
-      const element = validateDeclarativeNodeProperties(
-        node,
-        schema,
-        root,
-        ancestors,
-        path,
-        openAncestorBoundary,
-        phase
-      );
+        if (checkValidated?.(node)) continue;
+        path.push(index);
 
-      if (NodeApi.isText(node)) return;
+        const element = validateDeclarativeNodeProperties(
+          node,
+          schema,
+          root,
+          currentAncestors,
+          path,
+          openAncestorBoundary,
+          phase
+        );
 
-      const type = getElementType(node);
-      const location = toSchemaValidationLocation(
-        root,
-        path,
-        type ?? undefined,
-        ancestors
-      );
-
-      const content = element?.content;
-
-      if (content) {
-        if (node.children.length < content.min) {
-          throw createEditorSchemaValidationError(
-            'invalid-content',
-            `Editor element "${type}" at [${path}] requires at least ${content.min} children.`,
-            location
-          );
+        if (NodeApi.isText(node)) {
+          path.pop();
+          continue;
         }
-        if (content.max !== null && node.children.length > content.max) {
-          throw createEditorSchemaValidationError(
-            'invalid-content',
-            `Editor element "${type}" at [${path}] allows at most ${content.max} children.`,
-            location
-          );
-        }
-        for (const [childIndex, child] of node.children.entries()) {
-          const childType = NodeApi.isText(child)
-            ? null
-            : getElementType(child);
-          const allowed = contentAllowsAt(schema, content, child, childIndex, {
-            ancestors: [node, ...ancestors],
-            root,
-          });
 
-          if (!allowed) {
+        const type = getElementType(node);
+        const content = element?.content;
+        const nextAncestors =
+          currentAncestors.length === 0 ? [node] : [node, ...currentAncestors];
+
+        if (content) {
+          if (node.children.length < content.min) {
+            const snappedPath = [...path];
+
             throw createEditorSchemaValidationError(
               'invalid-content',
-              `Editor element "${type}" at [${path}] cannot contain "${
-                NodeApi.isText(child) ? 'text' : (childType ?? 'element')
-              }".`,
+              `Editor element "${type}" at [${snappedPath}] requires at least ${content.min} children.`,
               toSchemaValidationLocation(
                 root,
-                [...path, childIndex],
-                getValidationNodeType(child),
-                [node, ...ancestors]
+                snappedPath,
+                type ?? undefined,
+                currentAncestors
               )
             );
           }
-        }
-      } else {
-        assertUndeclaredContentUnmixed(
-          node.children,
-          schema,
-          `Editor element "${type ?? 'unknown'}" at [${path}]`,
-          root,
-          path,
-          () => [node, ...ancestors]
-        );
-      }
+          if (content.max !== null && node.children.length > content.max) {
+            const snappedPath = [...path];
 
-      validateDeclarativeChildren(
-        node.children,
-        schema,
-        root,
-        [node, ...ancestors],
-        path,
-        openAncestorBoundary,
-        undefined,
-        phase
-      );
-    });
+            throw createEditorSchemaValidationError(
+              'invalid-content',
+              `Editor element "${type}" at [${snappedPath}] allows at most ${content.max} children.`,
+              toSchemaValidationLocation(
+                root,
+                snappedPath,
+                type ?? undefined,
+                currentAncestors
+              )
+            );
+          }
+          const childTargetOptions = { ancestors: nextAncestors, root };
+
+          for (
+            let childIndex = 0;
+            childIndex < node.children.length;
+            childIndex += 1
+          ) {
+            const child = node.children[childIndex];
+            const allowed = contentAllowsAt(
+              schema,
+              content,
+              child,
+              childIndex,
+              childTargetOptions
+            );
+
+            if (!allowed) {
+              const childType = NodeApi.isText(child)
+                ? null
+                : getElementType(child);
+              const snappedPath = [...path];
+
+              throw createEditorSchemaValidationError(
+                'invalid-content',
+                `Editor element "${type}" at [${snappedPath}] cannot contain "${
+                  NodeApi.isText(child) ? 'text' : (childType ?? 'element')
+                }".`,
+                toSchemaValidationLocation(
+                  root,
+                  [...snappedPath, childIndex],
+                  getValidationNodeType(child),
+                  nextAncestors
+                )
+              );
+            }
+          }
+        } else {
+          assertUndeclaredContentUnmixed(
+            node.children,
+            schema,
+            `Editor element "${type ?? 'unknown'}" at [${path}]`,
+            root,
+            path,
+            () => nextAncestors
+          );
+        }
+
+        visit(node.children, nextAncestors);
+        path.pop();
+      }
+    };
+
+    visit(children, ancestors, validated);
   };
 
   const validateFragmentContents = (
@@ -5935,7 +6298,7 @@ export const createEditorSchema = <V extends Value = Value>(
   const frozenRoots = new Map<string, DocumentIndex>();
   const rememberValidatedDocumentRoots = (value: EditorDocumentValue) => {
     const authority = getValidationAuthority();
-    const holdsFrozenNodes = (root: string, document: DocumentIndex) => {
+    const holdsFrozenIndexedNodes = (root: string, document: DocumentIndex) => {
       const checked = frozenRoots.get(root);
       const frozen = checked
         ? checked.changedChildren(document).every((range) => {
@@ -5956,16 +6319,12 @@ export const createEditorSchema = <V extends Value = Value>(
 
       return frozen;
     };
-
     const roots = documentRoots(value);
 
-    for (const root of visitRootNames(roots)) {
-      const document = Object.hasOwn(roots, root) ? roots[root] : undefined;
-
+    for (const [root, document] of Object.entries(roots)) {
       if (
-        document &&
-        (isRootValidatedBy(document, authority) ||
-          holdsFrozenNodes(root, document))
+        isRootValidatedBy(document, authority) ||
+        holdsFrozenIndexedNodes(root, document)
       ) {
         markRootValidatedBy(document, authority);
       }
@@ -6059,11 +6418,35 @@ export const createEditorSchema = <V extends Value = Value>(
             validated = new WeakMap();
             VALIDATED_ROOT_NODES.set(declarative, validated);
           }
-          for (const [root, document] of Object.entries(documentRoots(value))) {
-            for (const node of document.value) {
-              // Owned JSON values are structurally immutable.
-              if (isOwnedJsonValue(node)) validated.set(node, root);
+          const markRootNodes = (
+            root: string,
+            nodes: NodeList<Descendant> | readonly Descendant[]
+          ) => {
+            if (Array.isArray(nodes)) {
+              for (const node of nodes) {
+                // Owned JSON values are structurally immutable.
+                if (isOwnedJsonValue(node)) validated.set(node, root);
+              }
+            } else {
+              nodes.forEach((node) => {
+                if (isOwnedJsonValue(node)) validated.set(node, root);
+              });
             }
+          };
+
+          const mainLazy = lazyRootOf(value, 'children');
+
+          markRootNodes(
+            'main',
+            mainLazy ? (mainLazy.nodes as NodeList<Descendant>) : value.children
+          );
+          for (const root of visitRootNames(value.roots)) {
+            const lazy = lazyRootOf(value.roots, root);
+            const nodes = lazy
+              ? (lazy.nodes as NodeList<Descendant>)
+              : readNamedRootChildren(value.roots, root);
+
+            if (nodes) markRootNodes(root, nodes);
           }
         }
       }
@@ -6074,13 +6457,10 @@ export const createEditorSchema = <V extends Value = Value>(
 
   const ensureDocumentBaseline = (value: EditorDocumentValue) => {
     const authority = getValidationAuthority();
-    const roots = documentRoots(value);
 
     if (
-      visitRootNames(roots).every(
-        (root) =>
-          Object.hasOwn(roots, root) &&
-          isRootValidatedBy(roots[root], authority)
+      Object.values(documentRoots(value)).every((root) =>
+        isRootValidatedBy(root, authority)
       )
     ) {
       return;

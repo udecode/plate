@@ -32,13 +32,33 @@ type CursorFrame = {
 
 const isTextNode = (node: JsonNode) => typeof node.text === 'string';
 
+function assertTreeJsonNode(node: unknown): asserts node is JsonNode {
+  if (typeof node !== 'object' || node === null || Array.isArray(node)) {
+    throw new Error('A JSON node must be an object.');
+  }
+
+  const hasText = Object.hasOwn(node, 'text');
+  const hasChildren = Object.hasOwn(node, 'children');
+
+  if (hasText === hasChildren) {
+    throw new Error('A JSON node must contain either text or children.');
+  }
+
+  if (hasText && typeof (node as { text: unknown }).text !== 'string') {
+    throw new Error('A JSON text node must contain string text.');
+  }
+
+  if (hasChildren && !Array.isArray((node as { children: unknown }).children)) {
+    throw new Error('A JSON element node must contain child nodes.');
+  }
+}
+
 export const createTreeIndexNode = (node: JsonNode): TreeIndexNode => {
+  assertTreeJsonNode(node);
   rememberDocumentNode(node);
   if (isTextNode(node)) {
     return { kind: 'text', length: node.text.length + 2, node };
   }
-
-  if (!Array.isArray(node.children)) throw new Error('Invalid JSON node.');
 
   const children = createTreeIndex(node.children);
 

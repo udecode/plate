@@ -337,20 +337,43 @@ const completeDirectChildren = (
       : schema.getRootContent(root, options.document),
     part
   );
+  if (
+    element &&
+    source.length === 1 &&
+    TextApi.isText(source[0]) &&
+    source[0].text.length > 0 &&
+    !occupant &&
+    !take &&
+    (!contentSpec ||
+      (contentSpec.allowsText &&
+        !contentSpec.prefix?.length &&
+        contentSpec.min <= 1 &&
+        (contentSpec.max === null || contentSpec.max >= 1)))
+  ) {
+    return { built: [], children: source };
+  }
   const { report } = options;
-  const children =
-    element || contentSpec?.allowsText
-      ? source
-      : source.filter((child): child is Element => {
-          if (ElementApi.isElement(child)) return true;
-          report?.({
-            code: 'remove-noncanonical-child',
-            impact: 'lossy',
-            inputs: [child],
-          });
+  let children: readonly Descendant[] = source;
 
-          return false;
+  if (!element && !contentSpec?.allowsText) {
+    let filtered: Element[] | null = null;
+
+    for (let index = 0; index < source.length; index += 1) {
+      const child = source[index];
+
+      if (ElementApi.isElement(child)) {
+        if (filtered) filtered.push(child);
+      } else {
+        if (!filtered) filtered = source.slice(0, index) as Element[];
+        report?.({
+          code: 'remove-noncanonical-child',
+          impact: 'lossy',
+          inputs: [child],
         });
+      }
+    }
+    if (filtered) children = filtered;
+  }
   const runOptions = {
     dropsFromEmptyText: schema.emptyTextDrops({
       ancestors,
@@ -508,16 +531,27 @@ export const canonicalizeRootChildren = (
   root: string,
   options: CanonicalizeOptions = {}
 ) => {
-  const nested = current.map((child, index) =>
-    topLevelIndexes === null || topLevelIndexes.has(index)
-      ? canonicalizeNode(editor, child, root, options)
-      : child
-  );
+  let nested: Descendant[] | null = null;
+
+  for (let index = 0; index < current.length; index += 1) {
+    const child = current[index];
+    const next =
+      topLevelIndexes === null || topLevelIndexes.has(index)
+        ? canonicalizeNode(editor, child, root, options)
+        : child;
+
+    if (next !== child) {
+      if (!nested) nested = current.slice();
+      nested[index] = next;
+    } else if (nested) {
+      nested[index] = child;
+    }
+  }
 
   const canonical = canonicalizeDirectChildren(
     editor,
     editor,
-    nested,
+    nested ?? current,
     root,
     options
   );

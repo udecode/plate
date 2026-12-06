@@ -1,5 +1,6 @@
 import { getDefined } from '../../internal/get-defined';
 import {
+  isOwnedJsonValue,
   isStructurallyImmutable,
   rememberDocumentNode,
   rememberOwnedArray,
@@ -11,6 +12,7 @@ import {
   type TreeIndexChildren,
   type TreeIndexNode,
 } from '../resolved-token-cursor';
+import { assertEditorJsonValue } from '../value-codec';
 import { countCoreWork } from '../work';
 import { cloneFrozen, cloneJson, type JsonRecord } from './json';
 import { lazyRootOf, type Roots } from './lazy-root';
@@ -531,7 +533,7 @@ const updateIndexedNodes = (
 /** @internal */
 export const rootIndexOf = <K extends string>(source: Roots<K>, key: K) =>
   lazyRootOf(source, key) ??
-  DocumentIndex.fromValue(
+  DocumentIndex.fromLazyValue(
     (Object.hasOwn(source, key)
       ? (source[key] ?? [])
       : []) as readonly JsonNode[]
@@ -563,6 +565,7 @@ export class DocumentIndex {
   readonly length: number;
 
   private readonly tree: TreeIndexChildren;
+  private lazyFromValue = false;
   private resolvedTokenCursor?: ResolvedTokenCursor;
   private nodeList?: NodeList;
   private tokenCache?: PreparedTokenSlice;
@@ -628,13 +631,39 @@ export class DocumentIndex {
   static fromValue(value: readonly JsonNode[]) {
     const cached = DocumentIndex.immutableCache.get(value);
 
+    if (cached) {
+      if (cached.lazyFromValue) {
+        cached.lazyFromValue = false;
+        void cached.tokens;
+      }
+
+      return cached;
+    }
+
+    const index = DocumentIndex.fromLazyValue(value);
+
+    index.lazyFromValue = false;
+    void index.tokens;
+
+    return index;
+  }
+
+  /** @internal */
+  static fromLazyValue(value: readonly JsonNode[]) {
+    const cached = DocumentIndex.immutableCache.get(value);
+
     if (cached) return cached;
 
-    const nodes = isStructurallyImmutable(value) ? value : cloneFrozen(value);
+    if (!isOwnedJsonValue(value)) {
+      assertEditorJsonValue(value, 'Document nodes');
+    }
 
-    return DocumentIndex.remember(
-      new DocumentIndex(createTreeIndex(nodes), encodeNodes(nodes).slice, nodes)
-    );
+    const nodes = isStructurallyImmutable(value) ? value : cloneFrozen(value);
+    const index = new DocumentIndex(createTreeIndex(nodes), undefined, nodes);
+
+    index.lazyFromValue = true;
+
+    return DocumentIndex.remember(index);
   }
 
   /** @internal */

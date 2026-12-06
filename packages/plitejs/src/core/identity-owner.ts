@@ -582,6 +582,8 @@ export class TopologyBuilder {
   elements: Directory<Directory<true>>;
   private firstNewCell = nextCellAddress;
   private holders: ReadonlyArray<UniqueHashMap<Holders>>;
+  private holdersOwned: boolean;
+  private readonly hasContentRootOwners: boolean;
   keys: Directory<number>;
   private ownerOrder: OwnerOrderVersion;
   pages: Directory<Page>;
@@ -612,6 +614,8 @@ export class TopologyBuilder {
     this.holders =
       source?.holders ??
       this.uniqueProperties.map(() => emptyUniqueHashMap<Holders>());
+    this.holdersOwned = source === null;
+    this.hasContentRootOwners = ownerKindsOf(this.contentRoots).size > 0;
     this.keys = source?.keys ?? emptyDirectory();
     this.pages = source?.pages ?? emptyDirectory();
     this.ownerOrder = source?.ownerOrder ?? new OwnerOrderVersion();
@@ -651,15 +655,30 @@ export class TopologyBuilder {
 
     // The topology shares every node this edit owns, so later writes copy.
     this.edit = {};
+    this.holdersOwned = false;
     return topology;
   }
 
   private reorderOwnersOf(kind: number) {
-    if (ownerKindsOf(this.contentRoots).has(kind)) this.reordered = true;
+    if (
+      this.hasContentRootOwners &&
+      ownerKindsOf(this.contentRoots).has(kind)
+    ) {
+      this.reordered = true;
+    }
   }
 
   reorderOwners() {
     this.reordered = true;
+  }
+
+  private writableHolders(): Array<UniqueHashMap<Holders>> {
+    if (!this.holdersOwned) {
+      this.holders = [...this.holders];
+      this.holdersOwned = true;
+    }
+
+    return this.holders as Array<UniqueHashMap<Holders>>;
   }
 
   private hold(at: number, key: string, cell: number) {
@@ -667,16 +686,16 @@ export class TopologyBuilder {
     const map = this.holders[at];
     const holders = addHolder(hashMapGet(map, key), cell, this.edit);
 
-    this.holders = this.holders.with(
-      at,
-      hashMapSet(map, key, holders, this.edit)
-    );
+    this.writableHolders()[at] = hashMapSet(map, key, holders, this.edit);
   }
 
   private holdAll(cell: number, held: Cell['held']) {
-    held?.forEach((key, at) => {
+    if (!held) return;
+    for (let at = 0; at < held.length; at += 1) {
+      const key = held[at];
+
       if (key !== null) this.hold(at, key, cell);
-    });
+    }
   }
 
   private unhold(at: number, key: string, cell: number) {
@@ -684,23 +703,29 @@ export class TopologyBuilder {
     const map = this.holders[at];
     const rest = dropHolder(getDefined(hashMapGet(map, key)), cell, this.edit);
 
-    this.holders = this.holders.with(
-      at,
+    this.writableHolders()[at] =
       rest === undefined
         ? hashMapDelete(map, key, this.edit)
-        : hashMapSet(map, key, rest, this.edit)
-    );
+        : hashMapSet(map, key, rest, this.edit);
   }
 
   private heldOf(node: Descendant, kind: number) {
     if (kind === TEXT_KIND) return null;
+    const count = this.uniqueProperties.length;
+
+    if (count === 0) return null;
+    if (count === 1) {
+      const key = uniqueKeyOf(node[this.uniqueProperties[0]]);
+
+      return key === null ? null : [key];
+    }
     let held: Array<string | null> | null = null;
 
-    for (let at = 0; at < this.uniqueProperties.length; at++) {
+    for (let at = 0; at < count; at += 1) {
       const key = uniqueKeyOf(node[this.uniqueProperties[at]]);
 
       if (key === null) continue;
-      held ??= this.uniqueProperties.map(() => null);
+      if (!held) held = new Array<string | null>(count).fill(null);
       held[at] = key;
     }
     return held;
@@ -734,12 +759,31 @@ export class TopologyBuilder {
   }
 
   setKey(nodeKey: NodeKey, cell: number) {
+    const liveOrdinal = parseLiveKeyOrdinal(nodeKey);
+
+    if (liveOrdinal >= 0) {
+      const held = dirGet(this.keys, liveOrdinal);
+
+      if (held !== undefined && held !== cell && dirGet(this.cells, held)) {
+        throw new Error(
+          `Identity owner already places ${
+            this.cell(held).key
+          } where ${nodeKey} goes.`
+        );
+      }
+      this.keys = dirSet(this.keys, liveOrdinal, cell, this.edit);
+      return;
+    }
+
     const address = keyAddress(nodeKey);
 
     if (address === null) {
       throw new Error(`Identity owner cannot address node key ${nodeKey}.`);
     }
-    const held = keyCell(this, nodeKey);
+    const held = dirGet(
+      address.live ? this.keys : this.spareKeys,
+      address.address
+    );
 
     if (held !== undefined && held !== cell && dirGet(this.cells, held)) {
       throw new Error(
@@ -1139,6 +1183,31 @@ export class TopologyBuilder {
     prefix: Path,
     keyOf: KeyOf
   ): number {
+    const needsPath = keyOf.length >= 2;
+
+    if (nodes.length <= WIDTH) {
+      const address = takePageAddress();
+      const items = new Array<number>(nodes.length);
+
+      for (let index = 0; index < nodes.length; index += 1) {
+        items[index] = this.admit(
+          nodes[index],
+          needsPath ? [...prefix, index] : prefix,
+          keyOf,
+          address
+        );
+      }
+      this.setPage(address, {
+        counts: [],
+        items,
+        leaf: true,
+        owner,
+        up: NO_PARENT_PAGE,
+      });
+
+      return address;
+    }
+
     const levels: number[][] = [];
     let width = Math.max(1, Math.ceil(nodes.length / WIDTH));
 
@@ -1150,14 +1219,19 @@ export class TopologyBuilder {
     const counts = levels.map((pages) => pages.map(() => 0));
     const leafItems: number[][] = levels[0].map(() => []);
 
-    nodes.forEach((node, index) => {
-      const leaf = Math.floor(index / WIDTH);
+    for (let index = 0; index < nodes.length; index += 1) {
+      const leaf = (index / WIDTH) | 0;
 
       leafItems[leaf].push(
-        this.admit(node, [...prefix, index], keyOf, levels[0][leaf])
+        this.admit(
+          nodes[index],
+          needsPath ? [...prefix, index] : prefix,
+          keyOf,
+          levels[0][leaf]
+        )
       );
       counts[0][leaf] += 1;
-    });
+    }
     levels.forEach((pages, level) => {
       const up = levels[level + 1];
 

@@ -464,7 +464,7 @@ export const createLocalTextCandidate = <V extends Value>(
       ) {
         continue;
       }
-      const opened = document.tokens.slice(boundary.from, exactFrom).tokens;
+      const opened = document.slice(boundary.from, exactFrom).tokens;
 
       if (isCollapsedStartBoundary && opened.length !== output.length) {
         continue;
@@ -729,7 +729,7 @@ export const createLocalTextCandidate = <V extends Value>(
     return true;
   };
   const syncPosition = getLocalSyncPosition();
-  const tail = document.tokens.slice(exactTo, syncPosition).tokens;
+  const tail = document.slice(exactTo, syncPosition).tokens;
   const tailOnlyCloses = tail.every((token) => token.kind === 'close');
   const process = (
     token: FitToken,

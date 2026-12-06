@@ -256,6 +256,7 @@ export const rememberOwnedArray = (value: readonly unknown[]) => {
  */
 export const isStructurallyImmutable = (value: object): boolean =>
   OWNED_ARRAYS.has(value) ||
+  OWNED_JSON_VALUES.has(value) ||
   SAFE_FROZEN_VALUES.has(value) ||
   Object.isFrozen(value);
 
@@ -267,7 +268,6 @@ export const ownJsonValue = (value: object) => {
 export const freezeOwnedJsonValue = <T extends object>(value: T): T => {
   Object.freeze(value);
   OWNED_JSON_VALUES.add(value);
-  SAFE_FROZEN_VALUES.add(value);
 
   return value;
 };
@@ -292,7 +292,13 @@ const freezeAndTagMutableBuiltins = (
   cycleState?: CycleState
 ): boolean => {
   if (value === null || typeof value !== 'object') return false;
-  if (SAFE_FROZEN_VALUES.has(value) || OWNED_ARRAYS.has(value)) return false;
+  if (
+    OWNED_JSON_VALUES.has(value) ||
+    SAFE_FROZEN_VALUES.has(value) ||
+    OWNED_ARRAYS.has(value)
+  ) {
+    return false;
+  }
   if (CONTAINS_MUTABLE_BUILTIN.has(value)) return true;
 
   const isArray = Array.isArray(value);
@@ -392,7 +398,13 @@ const isDeeplyFrozenAndSafe = (
   cycleState?: CycleState
 ): boolean => {
   if (value === null || typeof value !== 'object') return true;
-  if (SAFE_FROZEN_VALUES.has(value) || OWNED_ARRAYS.has(value)) return true;
+  if (
+    OWNED_JSON_VALUES.has(value) ||
+    SAFE_FROZEN_VALUES.has(value) ||
+    OWNED_ARRAYS.has(value)
+  ) {
+    return true;
+  }
   if (CONTAINS_MUTABLE_BUILTIN.has(value)) return false;
   if (isMutableBuiltin(value)) {
     CONTAINS_MUTABLE_BUILTIN.add(value);
@@ -453,7 +465,13 @@ const isDeeplyFrozenAndSafe = (
 
 export const freezeFresh = <T>(value: T): T => {
   if (value === null || typeof value !== 'object') return value;
-  if (SAFE_FROZEN_VALUES.has(value) || OWNED_ARRAYS.has(value)) return value;
+  if (
+    OWNED_JSON_VALUES.has(value) ||
+    SAFE_FROZEN_VALUES.has(value) ||
+    OWNED_ARRAYS.has(value)
+  ) {
+    return value;
+  }
   if (!freezeAndTagMutableBuiltins(value, 0)) {
     SAFE_FROZEN_VALUES.add(value);
   }
@@ -477,7 +495,13 @@ export const containsMutableBuiltin = (value: unknown): boolean =>
  */
 export const isolateReadValue = <T>(value: T): T => {
   if (value === null || typeof value !== 'object') return value;
-  if (SAFE_FROZEN_VALUES.has(value) || OWNED_ARRAYS.has(value)) return value;
+  if (
+    OWNED_JSON_VALUES.has(value) ||
+    SAFE_FROZEN_VALUES.has(value) ||
+    OWNED_ARRAYS.has(value)
+  ) {
+    return value;
+  }
   if (
     !CONTAINS_MUTABLE_BUILTIN.has(value) &&
     Object.isFrozen(value) &&

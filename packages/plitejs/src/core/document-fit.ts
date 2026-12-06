@@ -167,7 +167,8 @@ type DocumentFitterDependencies<V extends Value> = Readonly<{
     mode?: FitElementIdMode
   ) => Readonly<{
     fill: (
-      document: EditorDocumentValue
+      document: EditorDocumentValue,
+      options?: Readonly<{ omitChange?: boolean }>
     ) => Readonly<{ value: EditorDocumentValue }> | null;
     withStandInIds: <T>(read: () => T) => T;
   }> | null;
@@ -289,9 +290,15 @@ export const compileDocumentFitter = <V extends Value>(
 
   const reuseCanonicalDocument = (
     raw: EditorDocumentValue,
-    positions?: FitPositions
+    positions?: FitPositions,
+    verifiedUniqueNodes = false
   ) => {
-    if (!placesEachDocumentNodeOnce(raw.children, raw.roots)) return null;
+    if (
+      !verifiedUniqueNodes &&
+      !placesEachDocumentNodeOnce(raw.children, raw.roots)
+    ) {
+      return null;
+    }
 
     try {
       const document = ownEditorDocument<V>(raw);
@@ -413,18 +420,21 @@ export const compileDocumentFitter = <V extends Value>(
     repairCollector?: EditorSchemaFitRepairCollector,
     elementIdMode: FitElementIdMode | 'raw' = 'fill'
   ) => {
-    const input = readEditorDocument(
-      rawInput,
-      (issue) => {
-        if (issue.kind === 'json' || issue.kind === 'record') {
-          assertEditorJsonValue(rawInput, 'Editor schema document');
-        }
-        throw new EditorSchemaValidationError(
-          getEditorDocumentShapeIssueMessage(issue)
-        );
-      },
-      (record) => assertEditorJsonValue(record, 'Editor schema document')
-    ) as EditorDocumentValue<TValue>;
+    const checkedInput = readEditorDocument(rawInput, (issue) => {
+      if (issue.kind === 'json' || issue.kind === 'record') {
+        assertEditorJsonValue(rawInput, 'Editor schema document');
+      }
+      throw new EditorSchemaValidationError(
+        getEditorDocumentShapeIssueMessage(issue)
+      );
+    }) as EditorDocumentValue<TValue>;
+    const uniqueInputNodes =
+      !repairCollector &&
+      placesEachDocumentNodeOnce(checkedInput.children, checkedInput.roots);
+    const input = uniqueInputNodes
+      ? ownEditorDocument<TValue>(checkedInput, 'Editor schema document')
+      : (assertEditorJsonValue(checkedInput, 'Editor schema document'),
+        checkedInput);
 
     const inputRecords = getValueRecords(input);
 
@@ -435,16 +445,14 @@ export const compileDocumentFitter = <V extends Value>(
       throw new EditorSchemaValidationError(message);
     });
 
-    if (
-      !repairCollector &&
-      placesEachDocumentNodeOnce(input.children, input.roots)
-    ) {
+    if (!repairCollector && uniqueInputNodes) {
       const candidate =
         (elementIdMode === 'raw'
           ? fillMissingReservedElementIds(input)
-          : loadElementIds?.(input, elementIdMode)?.fill(input)?.value) ??
-        input;
-      const reused = reuseCanonicalDocument(candidate, positions);
+          : loadElementIds?.(input, elementIdMode)?.fill(input, {
+              omitChange: true,
+            })?.value) ?? input;
+      const reused = reuseCanonicalDocument(candidate, positions, true);
 
       if (reused) return reused;
     }
@@ -710,7 +718,7 @@ export const compileDocumentFitter = <V extends Value>(
     const { fittedDocument, mappedRanges, mappedSelection } = ids
       ? ids.withStandInIds(runFit)
       : runFit();
-    const document = (ids?.fill(fittedDocument)?.value ??
+    const document = (ids?.fill(fittedDocument, { omitChange: true })?.value ??
       fittedDocument) as EditorDocumentValue<V>;
 
     validateDocument(document);

@@ -4532,19 +4532,30 @@ class RootRecorder {
             : []
         )
       );
-    const insertedTextDeletes = deleteIncarnations(inserted.tokens, 'text');
+    const insertedElementDeletes = deleteIncarnations(
+      inserted.tokens,
+      'element'
+    );
+    const insertedTextDeletes =
+      insertedElementDeletes.size > 0
+        ? deleteIncarnations(inserted.tokens, 'text')
+        : null;
     const removedTextDeletes =
-      from < to
+      insertedElementDeletes.size > 0 && from < to
         ? deleteIncarnations(this.index.slice(from, to).tokens, 'text')
-        : new Set<string>();
+        : null;
     // A whole-block replacement that copies a struck block's shell while
     // replacing its struck text with live text does not move that deletion;
     // keep the original struck block intact and drop the copied shell deletion.
-    const shellOnlyDeletes = new Set(
-      [...deleteIncarnations(inserted.tokens, 'element')].filter(
-        (inc) => removedTextDeletes.has(inc) && !insertedTextDeletes.has(inc)
-      )
-    );
+    const shellOnlyDeletes =
+      removedTextDeletes && insertedTextDeletes
+        ? new Set(
+            [...insertedElementDeletes].filter(
+              (inc) =>
+                removedTextDeletes.has(inc) && !insertedTextDeletes.has(inc)
+            )
+          )
+        : new Set<string>();
     // Pending deletions the write puts back, as a replace that moves struck
     // content does, so its source is struck over them and every decision
     // keeps one copy.

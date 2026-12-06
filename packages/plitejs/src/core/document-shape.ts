@@ -317,16 +317,25 @@ export const ownEditorDocument = <V extends Value = Value>(
   raw: EditorDocumentValue,
   label = 'Editor schema document'
 ): EditorDocumentValue<V> => {
+  if (raw.records === undefined && isOwnedJsonValue(raw)) {
+    return raw as unknown as EditorDocumentValue<V>;
+  }
+
   const { records, roots, ...value } = raw;
   const named = Object.entries(roots ?? {});
   const owned = snapshotEditorJsonValue(
     {
       ...value,
-      children: [...value.children],
+      children: isOwnedJsonValue(value.children)
+        ? value.children
+        : [...value.children],
       ...(named.length > 0
         ? {
             roots: Object.fromEntries(
-              named.map(([root, children]) => [root, [...children]])
+              named.map(([root, children]) => [
+                root,
+                isOwnedJsonValue(children) ? children : [...children],
+              ])
             ),
           }
         : {}),

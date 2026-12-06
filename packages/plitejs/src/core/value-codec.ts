@@ -65,20 +65,26 @@ export const getEditorJsonArrayItems = (
     return null;
   }
 
+  const len = value.length;
   const keys = Reflect.ownKeys(value);
 
-  if (keys.length !== value.length + 1 || !keys.includes('length')) return null;
+  if (
+    keys.length !== len + 1 ||
+    (keys[len] !== 'length' && !keys.includes('length'))
+  ) {
+    return null;
+  }
 
-  const items: unknown[] = [];
+  const items = new Array<unknown>(len);
 
-  for (let index = 0; index < value.length; index++) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+  for (let index = 0; index < len; index += 1) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, index);
 
     if (!descriptor?.enumerable || !Object.hasOwn(descriptor, 'value')) {
       return null;
     }
 
-    items.push(descriptor.value);
+    items[index] = descriptor.value;
   }
 
   return items;
@@ -148,21 +154,10 @@ export const getEditorJsonRecordEntries = (
   return entries;
 };
 
-const ownWhenMembersOwned = (value: object, items: readonly unknown[]) => {
-  if (
-    (isOwnedArray(value) || Object.isFrozen(value)) &&
-    items.every(
-      (item) =>
-        item === null || typeof item !== 'object' || isOwnedJsonValue(item)
-    )
-  ) {
-    ownJsonValue(value);
-  }
-};
-
 export const isEditorJsonValue = (
   value: unknown,
-  seen = new WeakSet<object>()
+  seen?: WeakSet<object>,
+  depth = 0
 ): boolean => {
   if (value === null) return true;
 
@@ -175,39 +170,94 @@ export const isEditorJsonValue = (
       return Number.isFinite(value) && !Object.is(value, -0);
     }
     case 'object': {
-      if (isOwnedJsonValue(value)) {
+      const owned: boolean = isOwnedJsonValue(value);
+
+      if (owned) {
         return true;
       }
-      if (seen.has(value)) return false;
-      seen.add(value);
+      const nextSeen = seen ?? (depth > 8 ? new WeakSet<object>() : undefined);
+
+      if (nextSeen) {
+        if (nextSeen.has(value)) return false;
+        nextSeen.add(value);
+      }
 
       try {
         if (Array.isArray(value)) {
-          const items = getEditorJsonArrayItems(value);
-          const valid =
-            items !== null &&
-            items.every((item) => isEditorJsonValue(item, seen));
+          if (!isArrayPrototype(Object.getPrototypeOf(value))) return false;
+          const len = value.length;
+          const keys = Reflect.ownKeys(value);
 
-          if (valid) ownWhenMembersOwned(value, items);
+          if (
+            keys.length !== len + 1 ||
+            (keys[len] !== 'length' && !keys.includes('length'))
+          ) {
+            return false;
+          }
 
-          return valid;
+          let allOwned = isOwnedArray(value) || Object.isFrozen(value);
+
+          for (let index = 0; index < len; index += 1) {
+            const descriptor = Object.getOwnPropertyDescriptor(value, index);
+
+            if (
+              !descriptor?.enumerable ||
+              !Object.hasOwn(descriptor, 'value')
+            ) {
+              return false;
+            }
+            const item = descriptor.value;
+
+            if (!isEditorJsonValue(item, nextSeen, depth + 1)) return false;
+            if (
+              allOwned &&
+              item !== null &&
+              typeof item === 'object' &&
+              !isOwnedJsonValue(item)
+            ) {
+              allOwned = false;
+            }
+          }
+          if (allOwned) ownJsonValue(value);
+
+          return true;
         }
 
-        const entries = getEditorJsonRecordEntries(value);
-        const valid =
-          entries !== null &&
-          entries.every(([, item]) => isEditorJsonValue(item, seen));
+        if (!isObjectPrototype(Object.getPrototypeOf(value))) return false;
+        const keys = Reflect.ownKeys(value);
+        let allOwned = Object.isFrozen(value);
+        const lazyFields = LAZY_JSON_FIELDS.get(value);
 
-        if (valid) {
-          ownWhenMembersOwned(
-            value,
-            entries.map(([, item]) => item)
-          );
+        for (const key of keys) {
+          if (typeof key !== 'string') return false;
+          const descriptor = Object.getOwnPropertyDescriptor(value, key);
+
+          if (!descriptor?.enumerable) return false;
+          let item: unknown;
+
+          if (Object.hasOwn(descriptor, 'value')) {
+            item = descriptor.value;
+          } else {
+            const lazy = lazyRootOf(value, key) ?? lazyFields?.get(key);
+
+            if (!lazy) return false;
+            item = lazy.value;
+          }
+          if (!isEditorJsonValue(item, nextSeen, depth + 1)) return false;
+          if (
+            allOwned &&
+            item !== null &&
+            typeof item === 'object' &&
+            !isOwnedJsonValue(item)
+          ) {
+            allOwned = false;
+          }
         }
+        if (allOwned) ownJsonValue(value);
 
-        return valid;
+        return true;
       } finally {
-        seen.delete(value);
+        nextSeen?.delete(value);
       }
     }
     default: {
@@ -329,10 +379,14 @@ export const cloneEditorJsonValue = <T>(value: T): T => {
  * @internal
  */
 export const snapshotEditorJsonValue = <T>(value: T, label: string): T => {
-  const invalid = (): never => {
+  const invalid: () => never = () => {
     throw new Error(`${label} must encode to JSON-compatible data.`);
   };
-  const clone = (input: unknown, seen: WeakSet<object>): unknown => {
+  const clone = (
+    input: unknown,
+    seen: WeakSet<object> | undefined,
+    depth: number
+  ): unknown => {
     if (input === null) return null;
 
     switch (typeof input) {
@@ -346,26 +400,84 @@ export const snapshotEditorJsonValue = <T>(value: T, label: string): T => {
         return input;
       }
       case 'object': {
-        if (isOwnedJsonValue(input)) return input;
-        if (seen.has(input)) invalid();
-        seen.add(input);
+        const owned: boolean = isOwnedJsonValue(input);
+
+        if (owned) return input;
+        const nextSeen =
+          seen ?? (depth > 8 ? new WeakSet<object>() : undefined);
+
+        if (nextSeen) {
+          if (nextSeen.has(input)) invalid();
+          nextSeen.add(input);
+        }
 
         try {
           if (Array.isArray(input)) {
-            const items = getEditorJsonArrayItems(input) ?? invalid();
+            if (!isArrayPrototype(Object.getPrototypeOf(input))) invalid();
+            const len = input.length;
+            const keys = Reflect.ownKeys(input);
 
-            return freezeOwnedJsonValue(items.map((item) => clone(item, seen)));
+            if (
+              keys.length !== len + 1 ||
+              (keys[len] !== 'length' && !keys.includes('length'))
+            ) {
+              invalid();
+            }
+
+            const out = new Array<unknown>(len);
+
+            for (let index = 0; index < len; index += 1) {
+              const descriptor = Object.getOwnPropertyDescriptor(input, index);
+
+              if (
+                !descriptor?.enumerable ||
+                !Object.hasOwn(descriptor, 'value')
+              ) {
+                invalid();
+              }
+              out[index] = clone(descriptor.value, nextSeen, depth + 1);
+            }
+
+            return freezeOwnedJsonValue(out);
           }
 
-          const entries = getEditorJsonRecordEntries(input) ?? invalid();
+          if (!isObjectPrototype(Object.getPrototypeOf(input))) invalid();
+          const keys = Reflect.ownKeys(input);
+          const out: Record<string, unknown> = {};
+          const lazyFields = LAZY_JSON_FIELDS.get(input);
 
-          return freezeOwnedJsonValue(
-            Object.fromEntries(
-              entries.map(([key, item]) => [key, clone(item, seen)])
-            )
-          );
+          for (const key of keys) {
+            if (typeof key !== 'string') invalid();
+            const descriptor = Object.getOwnPropertyDescriptor(input, key);
+
+            if (!descriptor?.enumerable) invalid();
+            let rawItem: unknown;
+
+            if (Object.hasOwn(descriptor, 'value')) {
+              rawItem = descriptor.value;
+            } else {
+              const lazy = lazyRootOf(input, key) ?? lazyFields?.get(key);
+
+              if (!lazy) invalid();
+              rawItem = lazy.value;
+            }
+            const cloned = clone(rawItem, nextSeen, depth + 1);
+
+            if (key === '__proto__') {
+              Object.defineProperty(out, key, {
+                configurable: true,
+                enumerable: true,
+                value: cloned,
+                writable: true,
+              });
+            } else {
+              out[key] = cloned;
+            }
+          }
+
+          return freezeOwnedJsonValue(out);
         } finally {
-          seen.delete(input);
+          nextSeen?.delete(input);
         }
       }
       default: {
@@ -374,7 +486,7 @@ export const snapshotEditorJsonValue = <T>(value: T, label: string): T => {
     }
   };
 
-  return clone(value, new WeakSet()) as T;
+  return clone(value, undefined, 0) as T;
 };
 
 const assertPersistenceVersion = (version: number) => {

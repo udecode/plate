@@ -212,17 +212,42 @@ export const repairLoadedDocument = (
   admission: DocumentAdmission | null,
   document: EditorDocumentValue,
   schema: CompiledEditorSchema,
-  ids: LoadElementIds | null = null
+  ids: LoadElementIds | null = null,
+  options?: Readonly<{
+    omitChange?: boolean;
+    skipReservedId?: boolean;
+  }>
 ) => {
+  const skipReservedId =
+    options?.skipReservedId === true || (admission === null && ids !== null);
+  const omitChange = options?.omitChange === true && admission === null;
   const writers: Array<(value: EditorDocumentValue) => Repaired | null> = [
-    ...(ids ? [ids.fill] : []),
-    (value) => admission?.load(value, schema) ?? null,
-    (value) => repairLoadedUniqueValues(value, schema),
-    (value) => {
-      const settled = admission?.settle?.(value, schema, null);
+    ...(ids
+      ? [
+          (value: EditorDocumentValue) =>
+            ids.fill(value, omitChange ? { omitChange: true } : undefined),
+        ]
+      : []),
+    ...(admission
+      ? [(value: EditorDocumentValue) => admission.load(value, schema)]
+      : []),
+    (value) =>
+      repairLoadedUniqueValues(
+        value,
+        schema,
+        skipReservedId ? { skipReservedId: true } : undefined
+      ),
+    ...(admission?.settle
+      ? [
+          (value: EditorDocumentValue) => {
+            const settled = admission.settle?.(value, schema, null);
 
-      return settled ? { change: settled, value: settled.apply(value) } : null;
-    },
+            return settled
+              ? { change: settled, value: settled.apply(value) }
+              : null;
+          },
+        ]
+      : []),
   ];
   const write = admissionBound('load');
   let repaired: Repaired | null = null;
@@ -251,9 +276,19 @@ export const admitDocument = (
   admission: DocumentAdmission | null,
   document: EditorDocumentValue,
   schema: CompiledEditorSchema,
-  ids: LoadElementIds | null = null
+  ids: LoadElementIds | null = null,
+  options?: Readonly<{
+    omitChange?: boolean;
+    skipReservedId?: boolean;
+  }>
 ): Readonly<{ change: DocumentChange; document: AdmittedDocument }> => {
-  const repaired = repairLoadedDocument(admission, document, schema, ids);
+  const repaired = repairLoadedDocument(
+    admission,
+    document,
+    schema,
+    ids,
+    options
+  );
 
   if (!repaired) {
     return {
@@ -279,11 +314,16 @@ export const admitDocument = (
 export const admitEditorDocument = (
   editor: Editor,
   document: EditorDocumentValue,
-  ids: LoadElementIds | null = null
+  ids: LoadElementIds | null = null,
+  options?: Readonly<{
+    omitChange?: boolean;
+    skipReservedId?: boolean;
+  }>
 ) =>
   admitDocument(
     editorDocumentAdmission(editor),
     document,
     getCompiledEditorSchema(editor),
-    ids
+    ids,
+    options
   );

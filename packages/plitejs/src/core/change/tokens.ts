@@ -831,7 +831,7 @@ export const encodeTrustedNodes = (
   return tokens;
 };
 
-export function assertJsonNode(node: unknown): asserts node is JsonNode {
+function assertJsonNodeShallow(node: unknown): asserts node is JsonNode {
   if (!isRecord(node)) throw new Error('A JSON node must be an object.');
 
   const hasText = Object.hasOwn(node, 'text');
@@ -845,12 +845,15 @@ export function assertJsonNode(node: unknown): asserts node is JsonNode {
     throw new Error('A JSON text node must contain string text.');
   }
 
-  if (hasChildren) {
-    if (!Array.isArray(node.children)) {
-      throw new Error('A JSON element node must contain child nodes.');
-    }
+  if (hasChildren && !Array.isArray(node.children)) {
+    throw new Error('A JSON element node must contain child nodes.');
+  }
+}
 
-    node.children.forEach(assertJsonNode);
+export function assertJsonNode(node: unknown): asserts node is JsonNode {
+  assertJsonNodeShallow(node);
+  if (Object.hasOwn(node, 'children')) {
+    (node as JsonElementNode).children.forEach(assertJsonNode);
   }
 }
 
@@ -861,7 +864,7 @@ export const encodeNodes = (nodes: readonly JsonNode[]) => {
   let position = 0;
 
   const encode = (node: JsonNode): boolean => {
-    assertJsonNode(node);
+    assertJsonNodeShallow(node);
 
     const from = position;
     const kind: NodeKind = isTextNode(node) ? 'text' : 'element';

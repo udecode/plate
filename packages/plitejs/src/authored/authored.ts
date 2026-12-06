@@ -4546,7 +4546,7 @@ export const createAuthoredPlugin = (
               written,
               (root) =>
                 recorded.indexedAfter.get(root) ??
-                DocumentIndex.fromValue(valueRoot(written, root))
+                DocumentIndex.fromLazyValue(valueRoot(written, root))
             );
             const change = relink
               ? recordedChange.compose(relink.change, before)
@@ -4595,12 +4595,12 @@ export const createAuthoredPlugin = (
                 valueOf(accepted.indexes),
                 (root) =>
                   accepted.indexes.get(root) ??
-                  DocumentIndex.fromValue(
+                  DocumentIndex.fromLazyValue(
                     valueRoot(valueOf(accepted.indexes), root)
                   ),
                 (root) =>
                   writtenIndexes.get(root) ??
-                  DocumentIndex.fromValue(valueRoot(before, root))
+                  DocumentIndex.fromLazyValue(valueRoot(before, root))
               );
             const owned =
               accepted && relinkedOwn

@@ -20,6 +20,7 @@ import {
   type ProjectionLane,
   setNodeKey,
   wasNodeKeyMintedSince,
+  withStoredNodeKeyBatch,
 } from '../utils/node-keys';
 import type { DocumentChangeRuntimeCandidate } from './change/classification';
 import { DocumentIndex, type NodeList } from './change/document-index';
@@ -1070,25 +1071,29 @@ export const snapshotIndexOf = (
   const overlayActive = hasActiveSpecNodeKeyOverlay(editor);
   let usesOverlayKeys = false;
   const index = versionOf(
-    admitList(editor, children, (node) => {
-      const candidate = getOrCreateNodeKey(node, editor, lane);
+    lane === 'stored' && !overlayActive
+      ? withStoredNodeKeyBatch(editor, (resolveKey) =>
+          admitList(editor, children, resolveKey)
+        )
+      : admitList(editor, children, (node) => {
+          const candidate = getOrCreateNodeKey(node, editor, lane);
 
-      if (overlayActive && hasOverlayNodeKey(node, editor, lane)) {
-        usesOverlayKeys = true;
-      }
+          if (overlayActive && hasOverlayNodeKey(node, editor, lane)) {
+            usesOverlayKeys = true;
+          }
 
-      if (!used) return candidate;
-      if (!used.has(candidate)) {
-        used.add(candidate);
-        return candidate;
-      }
+          if (!used) return candidate;
+          if (!used.has(candidate)) {
+            used.add(candidate);
+            return candidate;
+          }
 
-      const fresh = allocateNodeKey(editor);
+          const fresh = allocateNodeKey(editor);
 
-      if (overlayActive) usesOverlayKeys = true;
-      used.add(fresh);
-      return fresh;
-    }),
+          if (overlayActive) usesOverlayKeys = true;
+          used.add(fresh);
+          return fresh;
+        }),
     editor
   );
 
@@ -1103,11 +1108,8 @@ export const seedSnapshotIndex = (
   schema: CompiledEditorSchema
 ) => {
   const index = versionOf(
-    admitList(
-      editor,
-      children,
-      (node) => getOrCreateNodeKey(node, editor),
-      schema
+    withStoredNodeKeyBatch(editor, (resolveKey) =>
+      admitList(editor, children, resolveKey, schema)
     ),
     editor
   );

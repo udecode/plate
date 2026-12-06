@@ -626,7 +626,7 @@ const compileSliceFitter = <V extends Value>(
       );
 
       if (boundary === null) return null;
-      const retained = document.tokens.slice(exactTo, boundary);
+      const retained = document.slice(exactTo, boundary);
       const incoming = encodeContentSlice(inputSlice);
       const insert = PreparedTokenSlice.concat([retained, incoming]);
       const origins = new FitOriginLog();

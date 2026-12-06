@@ -1,23 +1,26 @@
 import type { Editor, EditorDocumentValue } from '../interfaces/editor';
 import { getDefined } from '../internal/get-defined';
-import { valueRootIndex } from './change/document-change';
+import { DocumentChange, valueRootIndex } from './change/document-change';
 import { copyFields } from './change/lazy-root';
 import {
   isElementNode,
   type JsonElementNode,
   type JsonNode,
 } from './change/tokens';
+import { freezeOwnedJsonValue, isOwnedJsonValue } from './clone';
 import type { DocumentAdmission } from './document-admission';
 import { withPropertyDraws } from './editor-schema';
 import {
   canonicalRecordJson,
   getValueRecords,
   hasValueRecords,
+  preserveValueRecords,
   showsValueRecords,
   showValueRecords,
 } from './record-store';
 import {
   assertValidElementId,
+  isValidElementId,
   mintFreshReservedElementId,
 } from './reserved-element-id';
 import {
@@ -26,7 +29,9 @@ import {
 } from './schema-compiler';
 import { storedElementIdOf } from './stored-element-id';
 import {
+  documentRootsOf,
   renameChange,
+  rootChildrenOf,
   visitElements,
   visitRootElements,
 } from './unique-values';
@@ -86,14 +91,28 @@ export const loadElementIds = (
     path,
     root: root === 'main' ? null : root,
   });
-  const reserve = (
-    node: JsonNode,
+  const reserveNodes = (
+    nodes: readonly JsonNode[],
     root: string | null,
-    path: readonly number[]
+    path: number[]
   ) => {
-    if (!isElementNode(node) || node.id === undefined) return;
-    assertValidElementId(node.id, idAt(node, root, path));
-    reserved.add(node.id);
+    for (let index = 0; index < nodes.length; index += 1) {
+      const node = nodes[index];
+
+      if (!isElementNode(node)) continue;
+      if (node.id !== undefined) {
+        if (!isValidElementId(node.id)) {
+          path.push(index);
+          assertValidElementId(node.id, idAt(node, root, [...path]));
+        }
+        reserved.add(node.id);
+      }
+      if (node.children.length > 0) {
+        path.push(index);
+        reserveNodes(node.children, root, path);
+        path.pop();
+      }
+    }
   };
   const drawStandIn = () => {
     let standIn = `\u0000${standIns.size}`;
@@ -104,13 +123,18 @@ export const loadElementIds = (
     return standIn;
   };
 
-  visitRootElements(incoming, reserve);
+  for (const root of documentRootsOf(incoming)) {
+    reserveNodes(rootChildrenOf(incoming, root), root, []);
+  }
   for (const { node } of sparesOf(incoming)?.lines ?? []) {
-    visitElements([node], (element, path) => reserve(element, null, path));
+    reserveNodes([node], null, []);
   }
 
   return {
-    fill: (document: EditorDocumentValue) => {
+    fill: (
+      document: EditorDocumentValue,
+      fillOptions?: Readonly<{ omitChange?: boolean }>
+    ) => {
       const held = new Set<string>();
       const spareHeld = new Set<string>();
       const lacks = (
@@ -123,7 +147,9 @@ export const loadElementIds = (
         const { id } = node;
 
         if (id === undefined) return true;
-        assertValidElementId(id, idAt(node, root, path));
+        if (!isValidElementId(id)) {
+          assertValidElementId(id, idAt(node, root, path));
+        }
         if (
           !standIns.has(id) &&
           !holders?.has(id) &&
@@ -149,12 +175,138 @@ export const loadElementIds = (
 
         return value;
       };
+      const spares = sparesOf(document);
+
+      if (fillOptions?.omitChange && !spares) {
+        const ownedInput = isOwnedJsonValue(document.children);
+        const frozenInput = ownedInput || Object.isFrozen(document);
+        const finalizeObject = <T extends object>(value: T): T =>
+          ownedInput
+            ? freezeOwnedJsonValue(value)
+            : frozenInput
+              ? Object.freeze(value)
+              : value;
+        const fillTree = (
+          nodes: readonly JsonNode[],
+          root: string,
+          path: number[]
+        ): readonly JsonNode[] => {
+          let nextNodes: JsonNode[] | null = null;
+
+          for (let index = 0; index < nodes.length; index += 1) {
+            const node = nodes[index];
+
+            if (!isElementNode(node)) {
+              if (nextNodes) nextNodes[index] = node;
+              continue;
+            }
+            const { id } = node;
+            let needsId: boolean;
+
+            if (id === undefined) {
+              needsId = true;
+            } else {
+              if (!isValidElementId(id)) {
+                path.push(index);
+                assertValidElementId(id, idAt(node, root, [...path]));
+              }
+              if (
+                !standIns.has(id) &&
+                !held.has(id) &&
+                !(mode === 'mint' && isFillElementId(id))
+              ) {
+                held.add(id);
+                reserved.add(id);
+                needsId = false;
+              } else {
+                needsId = true;
+              }
+            }
+            const nextIdValue = needsId ? fillId() : undefined;
+            let nextChildren = node.children;
+
+            if (node.children.length > 0) {
+              path.push(index);
+              nextChildren = fillTree(node.children, root, path);
+              path.pop();
+            }
+            if (needsId || nextChildren !== node.children) {
+              if (!nextNodes) nextNodes = nodes.slice();
+              const updated = needsId
+                ? { ...node, children: nextChildren, id: nextIdValue }
+                : { ...node, children: nextChildren };
+
+              nextNodes[index] = finalizeObject(updated);
+            } else if (nextNodes) {
+              nextNodes[index] = node;
+            }
+          }
+
+          return nextNodes ? finalizeObject(nextNodes) : nodes;
+        };
+
+        let anyChanged = false;
+        const nextMain = fillTree(document.children, 'main', []);
+
+        if (nextMain !== document.children) anyChanged = true;
+
+        let nextRoots = document.roots;
+
+        if (document.roots) {
+          const rootNames = Object.keys(document.roots)
+            .filter((root) => root !== 'main')
+            .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+          let copiedRoots: Record<string, readonly JsonNode[]> | null = null;
+
+          for (const root of rootNames) {
+            if (!Object.hasOwn(document.roots, root)) continue;
+            const current = document.roots[root] as readonly JsonNode[];
+            const nextRoot = fillTree(current, root, []);
+
+            if (nextRoot !== current) {
+              if (!copiedRoots) {
+                copiedRoots = {
+                  ...(document.roots as Record<string, readonly JsonNode[]>),
+                };
+              }
+              copiedRoots[root] = nextRoot;
+              anyChanged = true;
+            }
+          }
+          if (copiedRoots) {
+            nextRoots = finalizeObject(
+              copiedRoots
+            ) as EditorDocumentValue['roots'];
+          }
+        }
+
+        if (!anyChanged) return null;
+
+        const nextValue = preserveValueRecords(
+          document,
+          finalizeObject({
+            children: nextMain,
+            ...(document.meta === undefined ? {} : { meta: document.meta }),
+            ...(document.records === undefined
+              ? {}
+              : { records: document.records }),
+            ...(nextRoots === undefined ? {} : { roots: nextRoots }),
+          })
+        ) as unknown as EditorDocumentValue;
+
+        return {
+          change: DocumentChange.empty,
+          containers: [],
+          renames: [],
+          value: nextValue,
+        };
+      }
+
       const lacking: Array<{
         oldId: string | undefined;
         path: readonly number[];
         root: string;
       }> = [];
-      const spares = sparesOf(document);
       const sharedIds = spares?.sharedIds;
       const hidden: Array<{
         line: number;

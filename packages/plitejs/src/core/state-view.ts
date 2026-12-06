@@ -4313,7 +4313,9 @@ export const getCurrentRootSnapshot = (
     root
   );
   snapshot.version = version;
-  if (!(children instanceof DocumentIndex)) DocumentIndex.fromValue(children);
+  if (!(children instanceof DocumentIndex)) {
+    DocumentIndex.fromLazyValue(children);
+  }
   if (knownIndex) publishSnapshotIndex(owner, children, knownIndex);
   Object.defineProperty(snapshot, 'index', {
     enumerable: true,

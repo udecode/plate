@@ -1714,7 +1714,9 @@ export const commitRecordedDraft = (
     notifyAnchorChanges(
       editor,
       anchorChange((root) =>
-        DocumentIndex.fromValue(readDocumentRootChildren(written, root) ?? [])
+        DocumentIndex.fromLazyValue(
+          readDocumentRootChildren(written, root) ?? []
+        )
       ),
       recorded.indexedAfter,
       { runtimePaths: false }
@@ -8543,11 +8545,10 @@ export const initializeEditorSchemaSnapshot = (
       ? {}
       : { roots: snapshotInput.roots as Record<RootKey, Value> }),
   };
-  const ids = loadElementIds(
-    getCompiledEditorSchema(editor),
-    inputDocument,
-    editorDocumentAdmission(editor)
-  );
+  const admission = editorDocumentAdmission(editor);
+  const ids = admission
+    ? loadElementIds(getCompiledEditorSchema(editor), inputDocument, admission)
+    : null;
   const fit = () =>
     representationSelection
       ? getEditorSchema(editor).fitDocumentWithSelection(inputDocument, {
@@ -8575,7 +8576,12 @@ export const initializeEditorSchemaSnapshot = (
     )
   );
 
-  const admitted = admitEditorDocument(editor, document, ids);
+  const admitted = admitEditorDocument(
+    editor,
+    document,
+    ids,
+    admission === null ? { skipReservedId: true } : undefined
+  );
 
   getTransactionRunnerHost().initializeEditorSchemaDocument(
     editor,
@@ -8604,6 +8610,12 @@ export const initializeEditorSchemaSnapshot = (
   );
 
   initializeEditorSchemaSelection(editor, resolvedSelection, selectedRoot);
+
+  return {
+    alreadyValidated:
+      admitted.change.empty &&
+      Object.keys(getValueRecords(admitted.document)).length === 0,
+  };
 };
 
 /** Normalize a `SnapshotInput` into an admitted document value without mutating editor state. */
@@ -8620,11 +8632,10 @@ export const normalizeSnapshotDocumentValue = <V extends Value>(
       ? {}
       : { roots: snapshotInput.roots as Record<RootKey, Value> }),
   };
-  const ids = loadElementIds(
-    getCompiledEditorSchema(owner),
-    inputDocument,
-    editorDocumentAdmission(owner)
-  );
+  const admission = editorDocumentAdmission(owner);
+  const ids = admission
+    ? loadElementIds(getCompiledEditorSchema(owner), inputDocument, admission)
+    : null;
   const fit = () => getEditorSchema(owner).fitDocument(inputDocument);
   const fitted = ids ? ids.withStandInIds(fit) : fit();
   const document = withValueRecords(
@@ -8638,7 +8649,12 @@ export const normalizeSnapshotDocumentValue = <V extends Value>(
       getCompiledEditorSchema(owner)?.recordSets ?? new Map()
     )
   );
-  const admitted = admitEditorDocument(owner, document, ids);
+  const admitted = admitEditorDocument(
+    owner,
+    document,
+    ids,
+    admission === null ? { skipReservedId: true } : undefined
+  );
   const { legacySharedMeta, localMeta } = deserializeLocalAndLegacySharedMeta(
     owner,
     admitted.document.meta

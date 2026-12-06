@@ -1,5 +1,6 @@
 import {
   freezeFresh,
+  freezeOwnedJsonValue,
   isOwnedJsonValue,
   isStructurallyImmutable,
 } from '../clone';
@@ -68,4 +69,41 @@ export const deepFreeze = <T>(value: T): T => {
   return value;
 };
 
-export const cloneFrozen = <T>(value: T): T => freezeFresh(cloneJson(value));
+export const cloneFrozen = <T>(value: T): T => {
+  if (value === null || typeof value !== 'object') return value;
+  const owned: boolean = isOwnedJsonValue(value);
+
+  if (owned) return value;
+  if (Array.isArray(value)) {
+    const copy = new Array<unknown>(value.length);
+
+    for (let index = 0; index < value.length; index += 1) {
+      copy[index] = cloneFrozen(value[index]);
+    }
+
+    return freezeOwnedJsonValue(copy) as T;
+  }
+  if (isRecord(value)) {
+    const copy: JsonRecord = {};
+    const keys = Object.keys(value);
+
+    for (const key of keys) {
+      const cloned = cloneFrozen(value[key]);
+
+      if (key === '__proto__') {
+        Object.defineProperty(copy, key, {
+          configurable: true,
+          enumerable: true,
+          value: cloned,
+          writable: true,
+        });
+      } else {
+        copy[key] = cloned;
+      }
+    }
+
+    return freezeOwnedJsonValue(copy) as T;
+  }
+
+  return freezeFresh(value);
+};

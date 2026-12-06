@@ -20,10 +20,10 @@ export type SpecNodeKeyOverlay = Readonly<{
 }>;
 
 const NODE_OWNERS = new WeakMap<object, Editor>();
-const NODE_KEYS = new WeakMap<object, WeakMap<Editor, NodeKey>>();
-const PROJECTION_NODE_KEYS = new WeakMap<
-  object,
-  WeakMap<Editor, Map<NonStoredProjectionLane, NodeKey>>
+const EDITOR_NODE_KEYS = new WeakMap<Editor, WeakMap<object, NodeKey>>();
+const EDITOR_PROJECTION_NODE_KEYS = new WeakMap<
+  Editor,
+  WeakMap<object, Map<NonStoredProjectionLane, NodeKey>>
 >();
 const ACTIVE_SPEC_KEY_OVERLAY = new WeakMap<Editor, SpecNodeKeyOverlay>();
 const NODE_KEY_SCOPES = new WeakMap<Editor, string>();
@@ -58,7 +58,9 @@ export const hasOverlayNodeKey = (
   if (!overlay) return false;
   if (lane !== 'stored') {
     if (getOverlayOwnNodeKey(overlay, node, lane) !== null) return true;
-    if (PROJECTION_NODE_KEYS.get(node)?.get(editor)?.has(lane)) return false;
+    if (EDITOR_PROJECTION_NODE_KEYS.get(editor)?.get(node)?.has(lane)) {
+      return false;
+    }
   }
 
   return getOverlayOwnNodeKey(overlay, node, 'stored') !== null;
@@ -162,30 +164,30 @@ export const getNodeKeyDOMValue = (nodeKey: NodeKey): string => {
   return separator > 1 ? nodeKey.slice(separator + 1) : nodeKey;
 };
 
-const getNodeKeys = (node: object) => {
-  let nodeKeys = NODE_KEYS.get(node);
+const getEditorNodeKeys = (editor: Editor) => {
+  let nodeKeys = EDITOR_NODE_KEYS.get(editor);
 
   if (!nodeKeys) {
     nodeKeys = new WeakMap();
-    NODE_KEYS.set(node, nodeKeys);
+    EDITOR_NODE_KEYS.set(editor, nodeKeys);
   }
 
   return nodeKeys;
 };
 
 const getProjectionNodeKeys = (node: object, editor: Editor) => {
-  let byEditor = PROJECTION_NODE_KEYS.get(node);
+  let byNode = EDITOR_PROJECTION_NODE_KEYS.get(editor);
 
-  if (!byEditor) {
-    byEditor = new WeakMap();
-    PROJECTION_NODE_KEYS.set(node, byEditor);
+  if (!byNode) {
+    byNode = new WeakMap();
+    EDITOR_PROJECTION_NODE_KEYS.set(editor, byNode);
   }
 
-  let byLane = byEditor.get(editor);
+  let byLane = byNode.get(node);
 
   if (!byLane) {
     byLane = new Map();
-    byEditor.set(editor, byLane);
+    byNode.set(node, byLane);
   }
 
   return byLane;
@@ -205,8 +207,8 @@ export const getOwnNodeKeyForLane = (
   if (overlayKey) return overlayKey;
 
   return lane === 'stored'
-    ? (NODE_KEYS.get(node)?.get(editor) ?? null)
-    : (PROJECTION_NODE_KEYS.get(node)?.get(editor)?.get(lane) ?? null);
+    ? (EDITOR_NODE_KEYS.get(editor)?.get(node) ?? null)
+    : (EDITOR_PROJECTION_NODE_KEYS.get(editor)?.get(node)?.get(lane) ?? null);
 };
 
 export const hasOtherProjectionLaneKey = (
@@ -330,8 +332,8 @@ export const getOrCreateNodeKey = (
 
   if (overlayExisting) return overlayExisting;
 
-  const nodeKeys = getNodeKeys(node);
-  const existing = nodeKeys.get(editor);
+  const editorNodeKeys = getEditorNodeKeys(editor);
+  const existing = editorNodeKeys.get(node);
 
   if (existing) {
     NODE_OWNERS.set(node, editor);
@@ -340,8 +342,47 @@ export const getOrCreateNodeKey = (
 
   const nodeKey = allocateNodeKey(editor);
   NODE_OWNERS.set(node, editor);
-  nodeKeys.set(editor, nodeKey);
+  editorNodeKeys.set(node, nodeKey);
   return nodeKey;
+};
+
+/**
+ * Batch resolver for `getOrCreateNodeKey(node, editor, 'stored')` that hoists
+ * editor-level WeakMap lookups and prefix formatting outside a tree walk.
+ */
+export const withStoredNodeKeyBatch = <T>(
+  editor: Editor,
+  run: (resolve: (node: object) => NodeKey) => T
+): T => {
+  const overlay = ACTIVE_SPEC_KEY_OVERLAY.get(editor) ?? null;
+
+  if (overlay) {
+    return run((node) => getOrCreateNodeKey(node, editor, 'stored'));
+  }
+
+  const editorNodeKeys = getEditorNodeKeys(editor);
+  const prefix = getLiveNodeKeyPrefix(editor);
+  let next = NEXT_NODE_KEY.get(editor) ?? 0;
+
+  try {
+    return run((node) => {
+      const existing = editorNodeKeys.get(node);
+
+      if (existing) {
+        NODE_OWNERS.set(node, editor);
+        return existing;
+      }
+
+      const nodeKey = `${prefix}${next}` as NodeKey;
+
+      next += 1;
+      NODE_OWNERS.set(node, editor);
+      editorNodeKeys.set(node, nodeKey);
+      return nodeKey;
+    });
+  } finally {
+    NEXT_NODE_KEY.set(editor, next);
+  }
 };
 
 export const setNodeKey = (
@@ -393,7 +434,7 @@ export const setNodeKey = (
     return;
   }
   NODE_OWNERS.set(node, editor);
-  getNodeKeys(node).set(editor, nodeKey);
+  getEditorNodeKeys(editor).set(node, nodeKey);
   advanceNextNodeKey(editor, nodeKey);
 };
 
