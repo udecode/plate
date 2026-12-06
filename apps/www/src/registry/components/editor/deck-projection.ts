@@ -7,6 +7,149 @@ export type DeckStageSize = Readonly<{
   width: number;
 }>;
 
+export type DeckThemeName = 'dark' | 'editorial' | 'minimal' | 'swiss';
+
+export type DeckThemeTokens = Readonly<{
+  accent: string;
+  background: string;
+  bodySizePx?: number;
+  border: string;
+  codeBackground: string;
+  fontFamily: string;
+  foreground: string;
+  headingFontFamily: string;
+  heroSizePx?: number;
+  muted: string;
+  mutedForeground: string;
+  radiusPx?: number;
+  surface: string;
+}>;
+
+export const DECK_THEME_NAMES: readonly DeckThemeName[] = Object.freeze([
+  'minimal',
+  'editorial',
+  'swiss',
+  'dark',
+]);
+
+export const DECK_THEMES: Readonly<Record<DeckThemeName, DeckThemeTokens>> =
+  Object.freeze({
+    dark: Object.freeze({
+      accent: '#60a5fa',
+      background: '#09090b',
+      bodySizePx: 24,
+      border: '#27272a',
+      codeBackground: '#18181b',
+      fontFamily: 'system-ui, -apple-system, sans-serif',
+      foreground: '#f4f4f5',
+      headingFontFamily: 'system-ui, -apple-system, sans-serif',
+      heroSizePx: 54,
+      muted: '#18181b',
+      mutedForeground: '#a1a1aa',
+      radiusPx: 12,
+      surface: '#111113',
+    }),
+    editorial: Object.freeze({
+      accent: '#b45309',
+      background: '#faf8f5',
+      bodySizePx: 24,
+      border: '#e5dfd5',
+      codeBackground: '#f2ece2',
+      fontFamily: 'Georgia, Cambria, "Times New Roman", serif',
+      foreground: '#1c1917',
+      headingFontFamily: 'Georgia, Cambria, "Times New Roman", serif',
+      heroSizePx: 56,
+      muted: '#f2ece2',
+      mutedForeground: '#57534e',
+      radiusPx: 8,
+      surface: '#ffffff',
+    }),
+    minimal: Object.freeze({
+      accent: '#2563eb',
+      background: '#ffffff',
+      bodySizePx: 24,
+      border: '#e5e7eb',
+      codeBackground: '#f3f4f6',
+      fontFamily: 'system-ui, -apple-system, sans-serif',
+      foreground: '#111827',
+      headingFontFamily: 'system-ui, -apple-system, sans-serif',
+      heroSizePx: 52,
+      muted: '#f3f4f6',
+      mutedForeground: '#6b7280',
+      radiusPx: 12,
+      surface: '#ffffff',
+    }),
+    swiss: Object.freeze({
+      accent: '#dc2626',
+      background: '#ffffff',
+      bodySizePx: 23,
+      border: '#111827',
+      codeBackground: '#f4f4f5',
+      fontFamily: '"Helvetica Neue", Helvetica, Arial, sans-serif',
+      foreground: '#09090b',
+      headingFontFamily: '"Helvetica Neue", Helvetica, Arial, sans-serif',
+      heroSizePx: 58,
+      muted: '#f4f4f5',
+      mutedForeground: '#52525b',
+      radiusPx: 2,
+      surface: '#ffffff',
+    }),
+  });
+
+export function isDeckThemeName(value: unknown): value is DeckThemeName {
+  return typeof value === 'string' && Object.hasOwn(DECK_THEMES, value);
+}
+
+export function resolveDeckTheme(
+  theme?: DeckThemeName | DeckThemeTokens
+): DeckThemeTokens {
+  if (!theme) return DECK_THEMES.minimal;
+  if (typeof theme === 'string') {
+    if (!isDeckThemeName(theme)) {
+      throw new TypeError(`Unsupported deck theme "${String(theme)}".`);
+    }
+
+    return DECK_THEMES[theme];
+  }
+
+  return theme;
+}
+
+export function getNextDeckTheme(current: DeckThemeName): DeckThemeName {
+  const index = DECK_THEME_NAMES.indexOf(current);
+
+  return DECK_THEME_NAMES[(index + 1) % DECK_THEME_NAMES.length] ?? 'minimal';
+}
+
+export function deckThemeToCssVars(
+  theme: DeckThemeName | DeckThemeTokens
+): Readonly<Record<string, string>> {
+  const tokens = resolveDeckTheme(theme);
+
+  return {
+    '--background': tokens.background,
+    '--border': tokens.border,
+    '--card': tokens.surface,
+    '--card-foreground': tokens.foreground,
+    '--deck-accent': tokens.accent,
+    '--deck-bg': tokens.background,
+    '--deck-body-size': `${tokens.bodySizePx ?? 24}px`,
+    '--deck-border': tokens.border,
+    '--deck-code-bg': tokens.codeBackground,
+    '--deck-fg': tokens.foreground,
+    '--deck-font-body': tokens.fontFamily,
+    '--deck-font-heading': tokens.headingFontFamily,
+    '--deck-hero-size': `${tokens.heroSizePx ?? 52}px`,
+    '--deck-muted': tokens.muted,
+    '--deck-muted-fg': tokens.mutedForeground,
+    '--deck-radius': `${tokens.radiusPx ?? 12}px`,
+    '--deck-surface': tokens.surface,
+    '--foreground': tokens.foreground,
+    '--muted': tokens.muted,
+    '--muted-foreground': tokens.mutedForeground,
+  };
+}
+
 export type DeckNodeTypes = Readonly<{
   board: string;
   boardArrow: string;
@@ -76,6 +219,7 @@ export type DeckSlideLensTarget = Readonly<{
 
 export type DeckSlide = Readonly<{
   document: DeckSlideDocument;
+  durationSeconds?: number;
   hidden: boolean;
   id: string;
   index: number;
@@ -160,6 +304,14 @@ const STICKY_NOTE_CN_PREFIX_RE = /^备注\s*[:：-]\s*/;
 
 const HIDDEN_MARKER_RE = /^\[(?:draft|hidden)\](?:\s+|$)/i;
 
+const TITLE_DURATION_TAG_RE =
+  /\s*\[(\d{1,3}m(?:\s*\d{1,2}s)?|\d{1,4}s|\d{1,2}:\d{2})\]\s*$/i;
+
+const NOTES_DURATION_LINE_RE =
+  /^(?:duration|time|budget)\s*[:\-–—]\s*(\d{1,3}m(?:\s*\d{1,2}s)?|\d{1,4}s|\d{1,2}:\d{2})$/i;
+
+const MAX_SLIDE_DURATION_SECONDS = 7200;
+
 const LEGACY_HEADING_RE = /^h([1-6])$/i;
 
 type BoardPoint = Readonly<{ x: number; y: number }>;
@@ -197,6 +349,7 @@ type ArrowEndValue =
 type MutableSlideDraft = {
   blockIndices: number[];
   blocks: DeckJsonNode[];
+  durationSeconds?: number;
   hidden: boolean;
   notesBlocks: DeckJsonNode[];
   notesLines: string[];
@@ -494,8 +647,74 @@ function defaultIsHiddenSlide(candidate: DeckHiddenSlideCandidate): boolean {
   return HIDDEN_MARKER_RE.test(candidate.title.trim());
 }
 
-function cleanSlideTitle(raw: string): string {
-  return raw.trim().replace(HIDDEN_MARKER_RE, '').trim();
+/**
+ * Parse a slide time budget token (`90s`, `2m`, `1m30s`, `01:30`) into bounded
+ * positive integer seconds (`1..7200`), or `undefined` when invalid.
+ */
+export function parseDeckDurationSeconds(raw: string): number | undefined {
+  const value = raw.trim().toLowerCase();
+
+  if (!value) return undefined;
+
+  const colonMatch = /^(\d{1,2}):(\d{2})$/.exec(value);
+
+  if (colonMatch) {
+    const mins = Number(colonMatch[1]);
+    const secs = Number(colonMatch[2]);
+
+    if (secs >= 60) return undefined;
+    const total = mins * 60 + secs;
+
+    return total >= 1 && total <= MAX_SLIDE_DURATION_SECONDS
+      ? total
+      : undefined;
+  }
+
+  const msMatch = /^(?:(\d{1,3})m)?\s*(?:(\d{1,4})s)?$/.exec(value);
+
+  if (!msMatch || (!msMatch[1] && !msMatch[2])) return undefined;
+
+  const mins = msMatch[1] ? Number(msMatch[1]) : 0;
+  const secs = msMatch[2] ? Number(msMatch[2]) : 0;
+  const total = mins * 60 + secs;
+
+  return total >= 1 && total <= MAX_SLIDE_DURATION_SECONDS ? total : undefined;
+}
+
+function extractTitleDuration(
+  raw: string
+): Readonly<{ durationSeconds?: number; title: string }> {
+  const withoutHidden = raw.trim().replace(HIDDEN_MARKER_RE, '').trim();
+  const match = TITLE_DURATION_TAG_RE.exec(withoutHidden);
+
+  if (!match?.[1]) {
+    return { title: withoutHidden };
+  }
+
+  const durationSeconds = parseDeckDurationSeconds(match[1]);
+
+  if (durationSeconds === undefined) {
+    return { title: withoutHidden };
+  }
+
+  return {
+    durationSeconds,
+    title: withoutHidden.slice(0, match.index).trim(),
+  };
+}
+
+function extractDurationFromNotes(notesText: string): number | undefined {
+  for (const line of notesText.split('\n')) {
+    const match = NOTES_DURATION_LINE_RE.exec(line.trim());
+
+    if (match?.[1]) {
+      const parsed = parseDeckDurationSeconds(match[1]);
+
+      if (parsed !== undefined) return parsed;
+    }
+  }
+
+  return undefined;
 }
 
 function extractNoteTextFromBlock(
@@ -1269,6 +1488,7 @@ export function projectDeck(
 
   const emitted: Array<{
     document: DeckSlideDocument;
+    durationSeconds?: number;
     hidden: boolean;
     kind: 'document' | 'frame';
     notesBlocks: DeckJsonNode[];
@@ -1395,16 +1615,21 @@ export function projectDeck(
       }
     }
 
+    const notesText = notesOut.lines.join('\n\n');
+    const durationSeconds =
+      draft.durationSeconds ?? extractDurationFromNotes(notesText);
+
     emitted.push({
       document: {
         children: finalChildren,
         ...(slideRecords ? { records: slideRecords } : {}),
         ...(roots ? { roots } : {}),
       },
+      ...(durationSeconds !== undefined ? { durationSeconds } : {}),
       hidden: draft.hidden,
       kind: 'document',
       notesBlocks: notesOut.blocks,
-      notesText: notesOut.lines.join('\n\n'),
+      notesText,
       source: {
         ...(blockIds[0] ? { anchorBlockId: blockIds[0] } : {}),
         ...(blockIds.length > 0 ? { blockIds } : {}),
@@ -1490,12 +1715,19 @@ export function projectDeck(
         continue;
       }
 
+      const parsedHeading = extractTitleDuration(rawTitle);
       const target = ensureCurrent(
         isSplitHeading ? effectiveHidden : false,
-        cleanSlideTitle(rawTitle)
+        parsedHeading.title
       );
 
-      if (!target.title) target.title = cleanSlideTitle(rawTitle);
+      if (!target.title) target.title = parsedHeading.title;
+      if (
+        target.durationSeconds === undefined &&
+        parsedHeading.durationSeconds !== undefined
+      ) {
+        target.durationSeconds = parsedHeading.durationSeconds;
+      }
       if (isSplitHeading && effectiveHidden) target.hidden = true;
       target.blocks.push(block);
       target.blockIndices.push(index);
@@ -1611,7 +1843,8 @@ export function projectDeck(
           strippedOffFrameShapeCount += projected.strippedOffFrameCount;
           extractedNoteCount += projected.extractedNoteBlocks.length;
 
-          const cleanedFrameTitle = cleanSlideTitle(frame.name);
+          const parsedFrameTitle = extractTitleDuration(frame.name);
+          const cleanedFrameTitle = parsedFrameTitle.title;
           const rawFrameKey = frame.name.toLowerCase();
           const cleanedFrameKey = cleanedFrameTitle.toLowerCase();
           const matchedTrailing =
@@ -1629,6 +1862,10 @@ export function projectDeck(
             ...projected.extractedNoteLines,
             ...(matchedTrailing?.lines ?? []),
           ];
+          const frameNotesText = notesLines.join('\n\n');
+          const frameDurationSeconds =
+            parsedFrameTitle.durationSeconds ??
+            extractDurationFromNotes(frameNotesText);
           const noteSources: DeckSlideNoteSource[] = [
             ...projected.extractedNoteBlocks.map((shape) => ({
               boardRootKey: rootKey,
@@ -1665,10 +1902,13 @@ export function projectDeck(
               ...(frameSlideRecords ? { records: frameSlideRecords } : {}),
               roots: frameRoots,
             },
+            ...(frameDurationSeconds !== undefined
+              ? { durationSeconds: frameDurationSeconds }
+              : {}),
             hidden: frameHidden,
             kind: 'frame',
             notesBlocks,
-            notesText: notesLines.join('\n\n'),
+            notesText: frameNotesText,
             source: {
               blockIndices: [index],
               boardRootKey: rootKey,
@@ -1754,6 +1994,9 @@ export function projectDeck(
 
     visibleSlides.push({
       document: item.document,
+      ...(item.durationSeconds !== undefined
+        ? { durationSeconds: item.durationSeconds }
+        : {}),
       hidden: item.hidden,
       id: `slide-${slideNumber}`,
       index: slideIndex,

@@ -12,12 +12,17 @@ import {
 import {
   DEFAULT_DECK_PRESENTATION,
   DeckPresenter,
+  type DeckSlideAiContext,
   type DeckSlideClassNames,
   type DeckSlideRenderMode,
+  type DeckSlideTransition,
+  type DeckStepRevealMode,
   printDeck,
 } from '@/registry/components/editor/deck-presenter';
 import type {
   DeckSplitMode,
+  DeckThemeName,
+  DeckThemeTokens,
   ProjectDeckOptions,
 } from '@/registry/components/editor/deck-projection';
 import {
@@ -41,10 +46,15 @@ export type DeckToolbarButtonProps = DeckSlideClassNames &
     mode?: DeckSlideRenderMode;
     /** Controls the presenter's open state with `open`. */
     onOpenChange?: (open: boolean) => void;
+    onRequestSlideAi?: (context: DeckSlideAiContext) => Promise<void> | void;
     open?: boolean;
     options?: ProjectDeckOptions;
     presentation?: readonly BasePluginInput[];
+    presenterUrl?: string;
     projection?: 'accepted' | 'proposed';
+    stepReveal?: DeckStepRevealMode;
+    theme?: DeckThemeName | DeckThemeTokens;
+    transition?: DeckSlideTransition;
   }>;
 
 /**
@@ -63,12 +73,17 @@ export function DeckToolbarButton({
   layoutGenerator,
   mode,
   onOpenChange,
+  onRequestSlideAi,
   open: openProp,
   options,
   presentation = DEFAULT_DECK_PRESENTATION,
+  presenterUrl,
   projection = 'accepted',
   slideClassName,
   staticClassName,
+  stepReveal,
+  theme,
+  transition,
 }: DeckToolbarButtonProps) {
   const editor = useModelEditor();
   const [openState, setOpenState] = React.useState(false);
@@ -138,6 +153,7 @@ export function DeckToolbarButton({
                 presentation,
                 projection,
                 splitBy: options?.splitBy ?? 'auto',
+                theme,
               }).catch(() => {});
             }}
           >
@@ -161,12 +177,17 @@ export function DeckToolbarButton({
         editor={editor}
         mode={mode}
         onOpenChange={setOpen}
+        onRequestSlideAi={onRequestSlideAi}
         open={open}
         options={presenterOptions}
         presentation={presentation}
+        presenterUrl={presenterUrl}
         projection={projection}
         slideClassName={slideClassName}
         staticClassName={staticClassName}
+        stepReveal={stepReveal}
+        theme={theme}
+        transition={transition}
       />
     </>
   );

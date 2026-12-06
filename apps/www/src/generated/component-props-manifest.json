@@ -4470,13 +4470,22 @@
             "name": "data-deck-slide-mode"
           },
           {
+            "name": "data-deck-theme"
+          },
+          {
             "name": "data-slide-id"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "deck-overflow-badge"
+            ]
           }
         ],
-        "description": "One projected slide scaled to fit its viewport. Defaults to `mode=\"live\"` using a bidirectional Plite `#4` `EditorLens` over live Plate plugins; pass `mode=\"static\"` for non-interactive thumbnails (overview grid, next preview).",
+        "description": "One projected slide scaled to fit its viewport. Defaults to `mode=\"live\"` using a bidirectional Plite `#4` `EditorLens` over live Plate plugins; pass `mode=\"static\"` for non-interactive thumbnails (overview grid, next preview). Hostless mounts (thumbnails, overview, print, or `Live edit`) always reveal every block cleanly.",
         "extends": [
           "Readonly<{ contentClassName?: string; slideClassName?: string; staticClassName?: string; }>",
-          "Readonly<{ className?: string; editable?: boolean; editor: Editor; mode?: DeckSlideRenderMode; options?: ProjectDeckOptions; presentation: readonly BasePluginInput[]; projection?: 'accepted' | 'proposed'; slide: DeckSlide; }>"
+          "Readonly<{ className?: string; editable?: boolean; editor: Editor; mode?: DeckSlideRenderMode; onOverflowChange?: (overflowPx: number) => void; options?: ProjectDeckOptions; presentation: readonly BasePluginInput[]; projection?: 'accepted' | 'proposed'; revealedStep?: number; slide: DeckSlide; theme?: DeckThemeName | DeckThemeTokens; }>"
         ]
       }
     ],

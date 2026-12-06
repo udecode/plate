@@ -20,6 +20,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-deck-themes-live-blocks-presenter",
+      "href": "/registry/changelog/2026-12-06-deck-themes-live-blocks-presenter.json",
+      "status": "draft",
+      "kind": "update",
+      "summary": "Add shared Deck theme tokens, LiveBlock visual slide layouts, floating presenter HUD, step reveals, transitions, and inline AI proposal review",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["deck"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-fix-document-tabs-outline",
       "href": "/registry/changelog/2026-12-06-fix-document-tabs-outline.json",
       "status": "draft",

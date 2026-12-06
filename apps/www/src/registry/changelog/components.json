@@ -10,6 +10,14 @@
       "2026-12-03-polish-cursor-chat-demo",
       "2026-12-02-cursor-chat-demo"
     ],
+    "deck": [
+      "2026-12-06-deck-themes-live-blocks-presenter",
+      "2026-12-06-fix-live-slide-typing-rerenders",
+      "2026-12-05-bidirectional-live-deck-lenses",
+      "2026-12-04-deck-ai-layout-panel",
+      "2026-12-02-add-deck-presenter",
+      "2026-12-02-export-shell-and-popover-craft"
+    ],
     "document-tabs": [
       "2026-12-06-fix-document-tabs-outline",
       "2026-12-04-ui-async-resilience",
@@ -25,13 +33,6 @@
       "2026-10-18-math-katex-import",
       "2026-10-13-static-editor-previews",
       "2026-09-13-rename-html-export-files"
-    ],
-    "deck": [
-      "2026-12-06-fix-live-slide-typing-rerenders",
-      "2026-12-05-bidirectional-live-deck-lenses",
-      "2026-12-04-deck-ai-layout-panel",
-      "2026-12-02-add-deck-presenter",
-      "2026-12-02-export-shell-and-popover-craft"
     ],
     "plugin-rules-demo": [
       "2026-12-06-fix-plugin-rules-merge-demo",

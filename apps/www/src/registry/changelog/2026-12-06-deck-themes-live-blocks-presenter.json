@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-deck-themes-live-blocks-presenter",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-deck-themes-live-blocks-presenter.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "update",
+  "summary": "Add shared Deck theme tokens, LiveBlock visual slide layouts, floating presenter HUD, step reveals, transitions, and inline AI proposal review",
+  "targets": [
+    {
+      "name": "deck",
+      "files": [
+        "apps/www/src/registry/components/editor/deck-lenses.ts",
+        "apps/www/src/registry/components/editor/deck-presenter.tsx",
+        "apps/www/src/registry/components/editor/deck-projection.ts",
+        "apps/www/src/registry/components/editor/deck-toolbar-button.tsx",
+        "apps/www/src/registry/components/editor/deck.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-deck-themes-live-blocks-presenter",
+      "kind": "update",
+      "summary": "Add shared zero-dependency `DECK_THEMES` and per-slide `durationSeconds` parsing in `deck-projection.ts`, visual `LiveBlock` slide layouts (`metrics`, `chart`, `diagram`) and 16:9 density warnings in `deck.tsx`, and an auto-hiding presenter HUD with theme cycling, overflow warnings, digit slide jump, laser pointer, whiteout, per-slide budget timer, progressive step reveals, WAAPI slide transitions, `request-state` sync hydration, dark-safe `printDeck`, and inline `AuthoredPlugin` proposal review in `deck-presenter.tsx`",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["deck"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-deck-themes-live-blocks-presenter",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

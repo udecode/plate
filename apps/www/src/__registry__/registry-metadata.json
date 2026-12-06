@@ -1,5 +1,5 @@
 {
-  "generation": "c04d8310f52d1bd0767e5323dc0f4048fb38a2beab7ca966a0b75bdef56b2f14",
+  "generation": "ad6cf534db5dafd0b9ad5462193ac1a56237b8dce684fe2717ea981fecba4332",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -12232,6 +12232,7 @@
             "@plate/editor-plugins",
             "@plate/find",
             "@plate/fixed-toolbar",
+            "@plate/live-block",
             "@plate/upload-browser",
             "@plate/use-chat",
             "@plate/user-directory",
@@ -27618,6 +27619,7 @@
             "@plate/editor-plugins",
             "@plate/find",
             "@plate/fixed-toolbar",
+            "@plate/live-block",
             "@plate/upload-browser",
             "@plate/use-chat",
             "@plate/user-directory",
@@ -43002,6 +43004,7 @@
             "@plate/editor-plugins",
             "@plate/find",
             "@plate/fixed-toolbar",
+            "@plate/live-block",
             "@plate/upload-browser",
             "@plate/use-chat",
             "@plate/user-directory",

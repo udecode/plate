@@ -6,7 +6,10 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { BoardImageKit, BoardKit } from '@/registry/components/editor/board';
-import { DeckPresenter } from '@/registry/components/editor/deck-presenter';
+import {
+  DEFAULT_DECK_PRESENTATION,
+  DeckPresenter,
+} from '@/registry/components/editor/deck-presenter';
 import { DeckToolbarButton } from '@/registry/components/editor/deck-toolbar-button';
 import { DiscussionKit } from '@/registry/components/editor/discussion';
 import {
@@ -16,6 +19,8 @@ import {
 } from '@/registry/components/editor/editor';
 import { FindKit } from '@/registry/components/editor/find';
 import { FixedToolbar } from '@/registry/components/editor/fixed-toolbar';
+import { LiveBlockKit } from '@/registry/components/editor/live-block';
+import { BaseLiveBlockKit } from '@/registry/components/editor/live-block-static';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import { createBrowserUploadKit } from '@/registry/components/editor/upload/browser';
 import { aiUser } from '@/registry/components/editor/use-chat';
@@ -26,46 +31,79 @@ const DECK_DEMO_USERS = {
   [aiUser.id]: aiUser,
 };
 
-const paragraph = (text: string) => ({
+const DECK_DEMO_PRESENTATION = [
+  ...DEFAULT_DECK_PRESENTATION,
+  ...BaseLiveBlockKit,
+];
+
+const p = (text: string) => ({ children: [{ text }], type: 'paragraph' });
+const h = (level: 1 | 2 | 3, text: string) => ({
   children: [{ text }],
-  type: 'paragraph',
+  level,
+  type: 'heading',
+});
+const notes = (summary: string, body: string) => ({
+  children: [{ children: [{ text: summary }], type: 'summary' }, p(body)],
+  type: 'details',
 });
 
 const deckDemoValue = {
   children: [
-    {
-      children: [{ text: 'Plate Deck: One Document, Live Slides' }],
-      level: 1,
-      type: 'heading',
-    },
-    paragraph(
-      'Present any structured Plate document or whiteboard frames directly with zero proprietary slide schema.'
+    h(1, 'Plate Deck: One Document, Live Slides [90s]'),
+    p(
+      'Present structured documents, live KPI blocks, and whiteboard frames with zero proprietary slide schema.'
     ),
+    notes(
+      'Speaker notes',
+      'Press S for notes and per-slide timer, T to cycle themes, L for laser pointer, W for whiteout, and ? for shortcuts.'
+    ),
+    h(2, 'Live KPI Visual Slide'),
     {
-      children: [
-        { children: [{ text: 'Speaker notes' }], type: 'summary' },
-        paragraph(
-          'Welcome everyone. Press S to toggle speaker notes, O for slide overview, and B for blackout.'
-        ),
-      ],
-      type: 'details',
+      children: [{ text: '' }],
+      id: 'live-deck-demo-kpis',
+      spec: {
+        elements: {
+          c1: { children: ['m1'], props: {}, type: 'Card' },
+          c2: { children: ['m2'], props: {}, type: 'Card' },
+          c3: { children: ['m3'], props: {}, type: 'Card' },
+          m1: {
+            props: {
+              caption: 'Zero drift',
+              label: 'Sync latency',
+              value: '0 ms',
+            },
+            type: 'Metric',
+          },
+          m2: {
+            props: { caption: 'MIT + Pro', label: 'Shared themes', value: '4' },
+            type: 'Metric',
+          },
+          m3: {
+            props: { caption: 'HTML, PDF, PPTX', label: 'Exports', value: '3' },
+            type: 'Metric',
+          },
+          root: {
+            children: ['c1', 'c2', 'c3'],
+            props: { columns: 3, gap: 'md' },
+            type: 'Grid',
+          },
+        },
+        root: 'root',
+        title: 'Live KPI Visual Slide',
+      },
+      stateMode: 'document',
+      stateVersion: 1,
+      title: 'Live KPI Visual Slide',
+      type: 'liveBlock',
     },
-    {
-      children: [{ text: 'Two-Column Architecture' }],
-      level: 2,
-      type: 'heading',
-    },
+    h(2, 'Two-Column Architecture'),
     {
       children: [
         {
           children: [
-            {
-              children: [{ text: 'Document flow' }],
-              level: 3,
-              type: 'heading',
-            },
-            paragraph(
-              'Split cleanly on headings and horizontal rules while preserving columns, code blocks, and tables.'
+            h(3, 'Document flow'),
+            p(
+              'Split on headings and dividers while keeping columns, code, and tables live.'
             ),
           ],
           type: 'column',
@@ -73,13 +111,9 @@ const deckDemoValue = {
         },
         {
           children: [
-            {
-              children: [{ text: 'Audience safety' }],
-              level: 3,
-              type: 'heading',
-            },
-            paragraph(
-              'Speaker notes, hidden draft slides, and off-frame board scratchpad are stripped from the slide AST.'
+            h(3, 'Audience safety'),
+            p(
+              'Speaker notes, draft slides, and off-frame board scratchpads stay private.'
             ),
           ],
           type: 'column',
@@ -88,46 +122,18 @@ const deckDemoValue = {
       ],
       type: 'columnGroup',
     },
-    {
-      children: [
-        { children: [{ text: 'Speaker notes' }], type: 'summary' },
-        paragraph(
-          'Highlight that speaker notes are physically removed from the audience slide AST rather than hidden with CSS.'
-        ),
-      ],
-      type: 'details',
-    },
-    {
-      children: [{ text: '[draft] Internal Q4 Pricing Notes' }],
-      level: 2,
-      type: 'heading',
-    },
-    paragraph(
+    h(2, '[draft] Internal Q4 Pricing Notes'),
+    p(
       'This draft slide is omitted automatically from audience presentation mode.'
     ),
-    {
-      children: [{ text: 'Live Whiteboard Frames' }],
-      level: 2,
-      type: 'heading',
-    },
-    paragraph(
-      'The board below contains two frames that project into standalone slides, plus an off-frame scratchpad note that stays hidden.'
-    ),
+    h(2, 'Live Whiteboard Frame'),
     {
       childRoots: { shapes: 'board:deck-demo' },
       children: [{ text: '' }],
-      height: 460,
+      height: 440,
       type: 'board',
     },
-    {
-      children: [
-        { children: [{ text: 'Notes: Launch Plan' }], type: 'summary' },
-        paragraph(
-          'Walk through the three milestones inside Frame 2 and explain how off-frame scratchpad notes stay private.'
-        ),
-      ],
-      type: 'details',
-    },
+    notes('Notes: System Topology', 'Point out the live projection arrow.'),
   ],
   roots: {
     'board:deck-demo': [
@@ -141,7 +147,7 @@ const deckDemoValue = {
         zIndex: 'a0',
       },
       {
-        children: [paragraph('Plate Document AST')],
+        children: [p('Plate Document AST')],
         fill: 'blue',
         place: {
           frame: 'deck-frame-1',
@@ -155,7 +161,7 @@ const deckDemoValue = {
         zIndex: 'a1',
       },
       {
-        children: [paragraph('Live 16:9 Stage & PDF')],
+        children: [p('Live 16:9 Stage & PDF')],
         fill: 'green',
         place: {
           frame: 'deck-frame-1',
@@ -169,7 +175,7 @@ const deckDemoValue = {
         zIndex: 'a2',
       },
       {
-        children: [paragraph('projectDeck')],
+        children: [p('projectDeck')],
         end: { anchor: [0, 0.5], shape: 'deck-note-stage', x: 399, y: 140 },
         shapeId: 'deck-arrow-1',
         start: { anchor: [1, 0.5], shape: 'deck-note-ast', x: 233, y: 140 },
@@ -177,11 +183,7 @@ const deckDemoValue = {
         zIndex: 'a3',
       },
       {
-        children: [
-          paragraph(
-            'Speaker notes: Point out the zero-schema projection arrow from AST to stage.'
-          ),
-        ],
+        children: [p('Speaker notes: Zero-schema projection arrow.')],
         fill: 'yellow',
         place: {
           frame: 'deck-frame-1',
@@ -195,52 +197,13 @@ const deckDemoValue = {
         zIndex: 'a4',
       },
       {
-        children: [{ text: '' }],
-        name: 'Launch Plan',
-        place: { origin: { x: 660, y: 36 }, x: 660, y: 36 },
-        shapeId: 'deck-frame-2',
-        size: { height: 340, width: 460 },
-        type: 'boardFrame',
-        zIndex: 'a5',
-      },
-      {
-        children: [paragraph('1. Present live from any doc')],
-        fill: 'violet',
-        place: {
-          frame: 'deck-frame-2',
-          frameOrigin: { x: 660, y: 36 },
-          x: 32,
-          y: 48,
-        },
-        shapeId: 'deck-note-m1',
-        size: { height: 100, width: 390 },
-        type: 'boardNote',
-        zIndex: 'a6',
-      },
-      {
-        children: [paragraph('2. Export standalone HTML & 16:9 PDF')],
-        fill: 'orange',
-        place: {
-          frame: 'deck-frame-2',
-          frameOrigin: { x: 660, y: 36 },
-          x: 32,
-          y: 176,
-        },
-        shapeId: 'deck-note-m2',
-        size: { height: 100, width: 390 },
-        type: 'boardNote',
-        zIndex: 'a7',
-      },
-      {
-        children: [
-          paragraph('Off-frame scratchpad: internal budget $42k, do not show'),
-        ],
+        children: [p('Off-frame scratchpad: internal budget $42k')],
         fill: 'red',
-        place: { x: 24, y: 400 },
+        place: { x: 24, y: 392 },
         shapeId: 'deck-off-frame-scratchpad',
         size: { height: 90, width: 320 },
         type: 'boardNote',
-        zIndex: 'a8',
+        zIndex: 'a5',
       },
     ],
   },
@@ -257,6 +220,7 @@ export default function DeckDemo() {
       ...browserUploads.plugins,
       ...BoardKit,
       ...BoardImageKit,
+      ...LiveBlockKit,
       ...DiscussionKit,
       ...FindKit,
     ],
@@ -270,7 +234,10 @@ export default function DeckDemo() {
         <EditorFrame className="h-[720px]">
           <FixedToolbar className="justify-between px-3">
             <div className="flex items-center gap-1">
-              <DeckToolbarButton channelId="deck-demo" />
+              <DeckToolbarButton
+                channelId="deck-demo"
+                presentation={DECK_DEMO_PRESENTATION}
+              />
             </div>
             <Button
               onClick={() => setPresentOpen(true)}
@@ -291,6 +258,7 @@ export default function DeckDemo() {
           editor={editor}
           onOpenChange={setPresentOpen}
           open={presentOpen}
+          presentation={DECK_DEMO_PRESENTATION}
         />
       </EditorRoot>
     </UserDirectoryProvider>

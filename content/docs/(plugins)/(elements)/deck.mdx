@@ -10,13 +10,15 @@ description: Present structured documents and board frames as bidirectional live
 ## Features
 
 - Projects headings (`h1` and `h2`), horizontal rules (`horizontalRule`), and embedded `board` frames (`boardFrame`) directly into live bidirectional slides with no separate presentation format or document migration.
-- Renders live Plate plugins (tables, code blocks, ink marks, math equations, columns, and callouts) inside `DeckPresenter` and `DeckSlideCanvas` via writable `EditorLens` views (`mode="live"`, default) with a Live edit / Locked toggle and optional `mode="static"` snapshot rendering.
-- Extracts speaker notes before rendering audience slides, keeping notes out of the audience stage across `details` blocks, `callout` blocks (`variant: 'speaker-notes'`), board sticky notes, and trailing `Notes: <Frame>` disclosure blocks.
+- Renders live Plate plugins (tables, code blocks, ink marks, math equations, columns, callouts, and `LiveBlock` KPI cards, charts, and diagrams) inside `DeckPresenter` and `DeckSlideCanvas` via writable `EditorLens` views (`mode="live"`, default) with a Live edit / Locked toggle, 16:9 vertical overflow warning, and optional `mode="static"` snapshot rendering.
+- Shares four zero-dependency theme token sets (`minimal`, `editorial`, `swiss`, `dark`) via `DECK_THEMES` and `deckThemeToCssVars` across live presentation, dark-safe 16:9 print, and Pro exports, with live theme cycling (`T`).
+- Compiles Markdown and prose outlines (including `Metric:` KPI grids, ```` ```chart ```` bars, and ```` ```mermaid ```` diagrams) into canonical Plate blocks and `LiveBlock` nodes in `DeckLayoutPanel` with density-budget warnings (`checkSlideDensityWarnings`) and inline `AuthoredPlugin` Accept/Reject proposal review inside `DeckPresenter`.
+- Extracts speaker notes and optional per-slide time budgets (`[90s]` / `[2m]` title tags or `Duration: 90s` note lines) before rendering audience slides, keeping notes out of the audience stage across `details` blocks, `callout` blocks (`variant: 'speaker-notes'`), board sticky notes, and trailing `Notes: <Frame>` disclosure blocks.
 - Hides slides and sub-sections prefixed with `[draft]` or `[hidden]` (along with nested headings, boards, frames, and footnote definitions inside hidden sections), confines off-frame board scratchpads and pending `AuthoredPlugin` changes, and prunes orphaned footnote definitions.
 - Composes multi-document live slide decks across a `Workspace` through `createDeckSlideExcerpt` and `createDeckMultiBuffer`.
-- Presents a full-screen 16:9 stage with keyboard navigation, slide overview grid (`O` or `G`), blackout (`B` or `.`), fullscreen toggle (`F`), and a single-screen speaker notes drawer (`S`) with a timer and next-slide preview.
-- Syncs presenter and audience browser tabs through `createDeckSyncChannel` (`BroadcastChannel` with `localStorage` fallback).
-- Prints slides to 16:9 PDF through `printDeck`, defaulting to accepted content when `AuthoredPlugin` is installed so pending suggestions never leak into handouts.
+- Presents a full-screen 16:9 stage with an auto-hiding floating control pill, digit slide jump (`0-9` + `Enter`), touch swipe navigation, next-slide asset preloading, progressive step reveals (`stepReveal="auto"`), lightweight Web Animations API transitions (`transition`), laser pointer (`L`), blackout (`B` or `.`), whiteout (`W`), slide overview grid (`O` or `G`), shortcut overlay (`?`), fullscreen toggle (`F`), and a speaker notes drawer (`S`) with talk and per-slide budget timers plus next-slide preview.
+- Syncs presenter and audience browser tabs through `createDeckSyncChannel` (`BroadcastChannel` with `localStorage` fallback and late-join `request-state` hydration) with optional pop-out presenter window (`presenterUrl`).
+- Prints slides to 16:9 PDF through `printDeck`, honoring the active `theme`, fast-forwarding animations for capture, and defaulting to accepted content when `AuthoredPlugin` is installed so pending suggestions never leak into handouts.
 
 </PackageInfo>
 
@@ -150,14 +152,19 @@ Shortcuts are active while `DeckPresenter` is open and focus is not inside an ed
 
 | Key | Action |
 | --- | --- |
-| `ArrowRight`, `ArrowDown`, `PageDown`, `Space`, `N` | Next slide |
-| `ArrowLeft`, `ArrowUp`, `PageUp`, `P` | Previous slide |
+| `ArrowRight`, `ArrowDown`, `PageDown`, `Space`, `N` | Next slide or step |
+| `ArrowLeft`, `ArrowUp`, `PageUp`, `P` | Previous slide or step |
+| `0-9` + `Enter` | Jump directly to slide number |
 | `Home` / `End` | First / last slide |
-| `S` | Toggle speaker notes drawer |
+| `S` | Toggle speaker notes drawer and per-slide timer |
 | `O`, `G` | Toggle slide overview grid |
 | `B`, `.` | Toggle blackout screen |
+| `W` | Toggle whiteout screen |
+| `L` | Toggle laser pointer |
+| `T` | Cycle slide theme (`minimal`, `editorial`, `swiss`, `dark`) |
+| `?` | Toggle keyboard shortcuts overlay |
 | `F` | Toggle browser fullscreen |
-| `Escape` | Close active overlay or exit presenter |
+| `Escape` | Dismiss active overlay, curtain, laser, or exit presenter |
 
 ## API Reference
 
@@ -192,8 +199,13 @@ Full-screen modal portal stage that renders projected slides via live bidirectio
 | `presentation` | `readonly BasePluginInput[]` | `DEFAULT_DECK_PRESENTATION` | Static plugin kit used for `'static'` mode, board frames, overview thumbnails, and print export. |
 | `projection` | `'accepted' \| 'proposed'` | `'accepted'` | Authored-change view used when `AuthoredPlugin` is active. |
 | `options` | `ProjectDeckOptions` | `{}` | Options forwarded to `projectDeck`. |
-| `channelId` | `string` | `undefined` | Enables cross-tab slide and blackout sync through `createDeckSyncChannel`. |
+| `channelId` | `string` | `undefined` | Enables cross-tab slide, step, and curtain sync through `createDeckSyncChannel` with `request-state` hydration. |
 | `initialSlideId` | `string` | First slide | Slide id to display when opening the presenter. |
+| `theme` | `DeckThemeName \| DeckThemeTokens` | `'minimal'` | Shared slide theme tokens (`'minimal'`, `'editorial'`, `'swiss'`, `'dark'`, or custom tokens). |
+| `transition` | `'fade' \| 'none' \| 'slide'` | `'fade'` | Slide change transition (honors `prefers-reduced-motion`). |
+| `stepReveal` | `'auto' \| 'none'` | `'none'` | Progressive block step reveal in audience playback (hostless thumbnails, overview, Live edit, and print always reveal all blocks). |
+| `presenterUrl` | `string` | `undefined` | Optional URL opened in a popup window synced over `channelId`. |
+| `onRequestSlideAi` | `(context: DeckSlideAiContext) => Promise<void> \| void` | `undefined` | Optional callback triggered from the presenter AI button with active slide, overflow, and theme context. |
 
 ### `DeckLiveSlide` and `DeckSlideCanvas`
 
@@ -208,7 +220,7 @@ Full-screen modal portal stage that renders projected slides via live bidirectio
 
 ### `printDeck(editor, options?)`
 
-Renders the projected deck into a hidden 16:9 print iframe, waits for fonts and images, triggers `window.print()`, and cleans up on `afterprint`. Accepts all `ProjectDeckOptions` plus `includeNotes`, `presentation`, and `projection` (defaults to `'accepted'`).
+Renders the projected deck into a hidden 16:9 print iframe, honors the active `theme` with exact print color adjustment, fast-forwards CSS animations for capture, waits for fonts and images, triggers `window.print()`, and cleans up on `afterprint`. Accepts all `ProjectDeckOptions` plus `includeNotes`, `presentation`, `projection` (defaults to `'accepted'`), and `theme`.
 
 ## Pro and Business
 

@@ -2,17 +2,28 @@
 
 import { cn } from 'cn';
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
+  Eye,
   EyeOff,
   FileText,
   Grid2X2,
+  Keyboard,
+  Layers,
+  Lightbulb,
+  MousePointer2,
+  Palette,
   Pause,
   Pencil,
   Play,
   RotateCcw,
   Scan,
+  Sparkles,
   StickyNote,
+  TriangleAlert,
+  Undo2,
   X,
 } from 'lucide-react';
 import {
@@ -46,10 +57,17 @@ import {
   getDeckSlideKey,
 } from '@/registry/components/editor/deck-lenses';
 import {
+  DECK_THEMES,
   type DeckProjection,
   type DeckSlide,
+  type DeckThemeName,
+  type DeckThemeTokens,
   type ProjectDeckOptions,
+  deckThemeToCssVars,
+  getNextDeckTheme,
+  isDeckThemeName,
   projectDeck,
+  resolveDeckTheme,
 } from '@/registry/components/editor/deck-projection';
 import {
   escapeHtml,
@@ -65,20 +83,44 @@ export const DEFAULT_DECK_PRESENTATION: readonly BasePluginInput[] = [
   ...BoardImageStaticKit,
 ];
 
+export type DeckCurtainMode = 'black' | 'none' | 'white';
+
+export type DeckSlideTransition = 'fade' | 'none' | 'slide';
+
+export type DeckStepRevealMode = 'auto' | 'none';
+
+export type DeckSlideAiContext = Readonly<{
+  overflowPx: number;
+  slide: DeckSlide;
+  slideIndex: number;
+  theme: DeckThemeName | DeckThemeTokens;
+  totalSlides: number;
+}>;
+
+export type DeckSyncState = Readonly<{
+  blackout: boolean;
+  curtain?: DeckCurtainMode;
+  slideId: string;
+  step?: number;
+}>;
+
 export type DeckSyncMessage = Readonly<{
   blackout: boolean;
+  curtain?: DeckCurtainMode;
+  kind?: 'request-state' | 'state';
   senderId: string;
   seq?: number;
   slideId: string;
+  step?: number;
   ts: number;
 }>;
 
 export type DeckSyncChannel = Readonly<{
   close: () => void;
-  publish: (state: Readonly<{ blackout: boolean; slideId: string }>) => void;
-  subscribe: (
-    listener: (state: Readonly<{ blackout: boolean; slideId: string }>) => void
-  ) => () => void;
+  onRequestState?: (listener: () => void) => () => void;
+  publish: (state: DeckSyncState) => void;
+  requestState?: () => void;
+  subscribe: (listener: (state: DeckSyncState) => void) => () => void;
 }>;
 
 export type PrintDeckOptions = ProjectDeckOptions &
@@ -86,6 +128,7 @@ export type PrintDeckOptions = ProjectDeckOptions &
     includeNotes?: boolean;
     presentation?: readonly BasePluginInput[];
     projection?: 'accepted' | 'proposed';
+    theme?: DeckThemeName | DeckThemeTokens;
   }>;
 
 /**
@@ -128,19 +171,28 @@ export type DeckPresenterProps = DeckSlideClassNames &
     initialSlideId?: string;
     mode?: DeckSlideRenderMode;
     onOpenChange: (open: boolean) => void;
+    onRequestSlideAi?: (context: DeckSlideAiContext) => Promise<void> | void;
     open: boolean;
     options?: ProjectDeckOptions;
     presentation?: readonly BasePluginInput[];
+    presenterUrl?: string;
     projection?: 'accepted' | 'proposed';
+    stepReveal?: DeckStepRevealMode;
+    theme?: DeckThemeName | DeckThemeTokens;
+    transition?: DeckSlideTransition;
   }>;
 
 const PRINT_STAGE_WIDTH = 1280;
 const PRINT_STAGE_HEIGHT = 720;
 
 const DEFAULT_SLIDE_TYPOGRAPHY_CLASS_NAME =
-  'prose max-w-none text-2xl leading-relaxed [&_h1]:text-5xl [&_h1]:font-bold [&_h2]:text-4xl [&_h2]:font-semibold [&_p]:text-2xl [&_li]:text-2xl';
+  'prose max-w-none [font-family:var(--deck-font-body,inherit)] text-[length:var(--deck-body-size,1.5rem)] leading-relaxed [&_h1]:[font-family:var(--deck-font-heading,inherit)] [&_h1]:text-[length:var(--deck-hero-size,3.25rem)] [&_h1]:font-bold [&_h1]:tracking-tight [&_h2]:[font-family:var(--deck-font-heading,inherit)] [&_h2]:text-4xl [&_h2]:font-semibold [&_p]:text-[length:var(--deck-body-size,1.5rem)] [&_li]:text-[length:var(--deck-body-size,1.5rem)] [&_a]:text-[color:var(--deck-accent,inherit)]';
 const DEFAULT_LIVE_SLIDE_CARD_CLASS_NAME =
-  '[&_table]:my-4 [&_table]:w-full [&_table]:overflow-hidden [&_table]:rounded-xl [&_table]:border [&_table]:bg-card/80 [&_table]:text-lg [&_pre]:my-4 [&_pre]:rounded-xl [&_pre]:border [&_pre]:bg-muted/60 [&_pre]:text-base [&_.katex-display]:my-4 [&_.katex-display]:rounded-xl [&_.katex-display]:border [&_.katex-display]:bg-card/70 [&_.katex-display]:p-4';
+  '[&_table]:my-4 [&_table]:w-full [&_table]:overflow-hidden [&_table]:rounded-[var(--deck-radius,0.75rem)] [&_table]:border [&_table]:border-[color:var(--deck-border,var(--border))] [&_table]:bg-[color:var(--deck-surface,var(--card))] [&_table]:text-lg [&_pre]:my-4 [&_pre]:rounded-[var(--deck-radius,0.75rem)] [&_pre]:border [&_pre]:border-[color:var(--deck-border,var(--border))] [&_pre]:bg-[color:var(--deck-code-bg,var(--muted))] [&_pre]:text-base [&_.katex-display]:my-4 [&_.katex-display]:rounded-[var(--deck-radius,0.75rem)] [&_.katex-display]:border [&_.katex-display]:bg-[color:var(--deck-surface,var(--card))] [&_.katex-display]:p-4';
+
+function isValidCurtain(value: unknown): value is DeckCurtainMode {
+  return value === 'black' || value === 'none' || value === 'white';
+}
 
 function isValidSyncMessage(value: unknown): value is DeckSyncMessage {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -149,8 +201,20 @@ function isValidSyncMessage(value: unknown): value is DeckSyncMessage {
 
   const record = value as Record<string, unknown>;
 
+  if (record.kind === 'request-state') {
+    return (
+      typeof record.senderId === 'string' &&
+      record.senderId.length > 0 &&
+      typeof record.ts === 'number' &&
+      Number.isFinite(record.ts)
+    );
+  }
+
   return (
     typeof record.blackout === 'boolean' &&
+    (record.curtain === undefined || isValidCurtain(record.curtain)) &&
+    (record.step === undefined ||
+      (typeof record.step === 'number' && Number.isFinite(record.step))) &&
     typeof record.senderId === 'string' &&
     record.senderId.length > 0 &&
     typeof record.slideId === 'string' &&
@@ -161,8 +225,8 @@ function isValidSyncMessage(value: unknown): value is DeckSyncMessage {
 
 /**
  * Create a same-origin presenter/audience sync channel using `BroadcastChannel`
- * with `localStorage` fallback and loop prevention. Never throws in SSR or
- * restricted browser storage environments.
+ * with `localStorage` fallback, late-join `request-state` handshake, and loop
+ * prevention. Never throws in SSR or restricted browser storage environments.
  */
 export function createDeckSyncChannel(channelId: string): DeckSyncChannel {
   const senderId = `${Date.now().toString(36)}-${Math.random()
@@ -170,9 +234,8 @@ export function createDeckSyncChannel(channelId: string): DeckSyncChannel {
     .slice(2, 10)}`;
   const channelName = `deck:${channelId}`;
   const storageKey = `deck-sync:${channelId}`;
-  const listeners = new Set<
-    (state: Readonly<{ blackout: boolean; slideId: string }>) => void
-  >();
+  const listeners = new Set<(state: DeckSyncState) => void>();
+  const requestListeners = new Set<() => void>();
   let closed = false;
   let lastAppliedTs = 0;
   let nextSeq = 0;
@@ -180,7 +243,17 @@ export function createDeckSyncChannel(channelId: string): DeckSyncChannel {
 
   const emitIfFresh = (raw: unknown) => {
     if (closed || !isValidSyncMessage(raw)) return;
-    if (raw.senderId === senderId || raw.ts < lastAppliedTs) return;
+    if (raw.senderId === senderId) return;
+
+    if (raw.kind === 'request-state') {
+      for (const listener of requestListeners) {
+        listener();
+      }
+
+      return;
+    }
+
+    if (raw.ts < lastAppliedTs) return;
     if (typeof raw.seq === 'number' && Number.isFinite(raw.seq)) {
       const seenSeq = lastSeqBySender.get(raw.senderId);
 
@@ -190,7 +263,12 @@ export function createDeckSyncChannel(channelId: string): DeckSyncChannel {
 
     lastAppliedTs = raw.ts;
 
-    const payload = { blackout: raw.blackout, slideId: raw.slideId };
+    const payload: DeckSyncState = {
+      blackout: raw.blackout,
+      ...(raw.curtain !== undefined ? { curtain: raw.curtain } : {}),
+      slideId: raw.slideId,
+      ...(raw.step !== undefined ? { step: raw.step } : {}),
+    };
 
     for (const listener of listeners) {
       listener(payload);
@@ -228,11 +306,29 @@ export function createDeckSyncChannel(channelId: string): DeckSyncChannel {
     }
   }
 
+  const post = (message: DeckSyncMessage) => {
+    try {
+      // BroadcastChannel.postMessage takes one argument (not Window.postMessage).
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin
+      bc?.postMessage(message);
+    } catch {
+      // Ignore channel post errors.
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(message));
+      } catch {
+        // Ignore quota or private-browsing storage errors.
+      }
+    }
+  };
+
   return {
     close: () => {
       if (closed) return;
       closed = true;
       listeners.clear();
+      requestListeners.clear();
       try {
         bc?.close();
       } catch {
@@ -246,32 +342,38 @@ export function createDeckSyncChannel(channelId: string): DeckSyncChannel {
         }
       }
     },
+    onRequestState: (listener) => {
+      requestListeners.add(listener);
+
+      return () => {
+        requestListeners.delete(listener);
+      };
+    },
     publish: (state) => {
       if (closed) return;
 
       nextSeq += 1;
-      const message: DeckSyncMessage = {
+      post({
         blackout: state.blackout,
+        ...(state.curtain !== undefined ? { curtain: state.curtain } : {}),
+        kind: 'state',
         senderId,
         seq: nextSeq,
         slideId: state.slideId,
+        ...(state.step !== undefined ? { step: state.step } : {}),
         ts: Date.now(),
-      };
+      });
+    },
+    requestState: () => {
+      if (closed) return;
 
-      try {
-        // BroadcastChannel.postMessage takes one argument (not Window.postMessage).
-        // oxlint-disable-next-line unicorn/require-post-message-target-origin
-        bc?.postMessage(message);
-      } catch {
-        // Ignore channel post errors.
-      }
-      if (typeof window !== 'undefined') {
-        try {
-          window.localStorage.setItem(storageKey, JSON.stringify(message));
-        } catch {
-          // Ignore quota or private-browsing storage errors.
-        }
-      }
+      post({
+        blackout: false,
+        kind: 'request-state',
+        senderId,
+        slideId: '',
+        ts: Date.now(),
+      });
     },
     subscribe: (listener) => {
       listeners.add(listener);
@@ -541,8 +643,21 @@ export async function printDeck(
   }
 
   const ownerDoc = editor.api.dom.resolveWindow()?.document ?? document;
-  const printBodyClass = escapeHtml(stripDarkClass(ownerDoc.body.className));
+  const resolvedTheme = options.theme ? resolveDeckTheme(options.theme) : null;
+  const isDarkTheme = options.theme === 'dark';
+  const printBodyClass = escapeHtml(
+    isDarkTheme
+      ? `${stripDarkClass(ownerDoc.body.className)} dark`.trim()
+      : stripDarkClass(ownerDoc.body.className)
+  );
   const styles = readAppStyles(ownerDoc);
+  const themeVarsCss = resolvedTheme
+    ? `:root { ${Object.entries(deckThemeToCssVars(resolvedTheme))
+        .map(([k, v]) => `${k}: ${v};`)
+        .join(' ')} }`
+    : '';
+  const pageBg = resolvedTheme?.background ?? '#ffffff';
+  const pageFg = resolvedTheme?.foreground ?? '#111827';
   const printHtml = [
     '<!DOCTYPE html>',
     '<html lang="en">',
@@ -551,14 +666,16 @@ export async function printDeck(
     `<title>${escapeHtml(deck.title)}</title>`,
     styles,
     '<style>',
+    themeVarsCss,
     `@page { size: ${PRINT_STAGE_WIDTH}px ${PRINT_STAGE_HEIGHT}px; margin: 0; }`,
-    'html, body { margin: 0; padding: 0; background: #ffffff; color: #111827; color-scheme: light; }',
-    `.deck-print-slide { position: relative; width: ${PRINT_STAGE_WIDTH}px; height: ${PRINT_STAGE_HEIGHT}px; box-sizing: border-box; overflow: hidden; break-after: page; page-break-after: always; display: flex; flex-direction: column; justify-content: center; background: #ffffff; }`,
+    `html, body { margin: 0; padding: 0; background: ${pageBg}; color: ${pageFg}; color-scheme: ${isDarkTheme ? 'dark' : 'light'}; -webkit-print-color-adjust: exact; print-color-adjust: exact; }`,
+    '*, *::before, *::after { animation-delay: -1s !important; animation-duration: 1ms !important; animation-iteration-count: 1 !important; animation-fill-mode: forwards !important; transition: none !important; }',
+    `.deck-print-slide { position: relative; width: ${PRINT_STAGE_WIDTH}px; height: ${PRINT_STAGE_HEIGHT}px; box-sizing: border-box; overflow: hidden; break-after: page; page-break-after: always; display: flex; flex-direction: column; justify-content: center; background: ${pageBg}; color: ${pageFg}; font-family: ${resolvedTheme?.fontFamily ?? 'inherit'}; -webkit-print-color-adjust: exact; print-color-adjust: exact; }`,
     '.deck-print-slide:last-child { break-after: auto; page-break-after: auto; }',
     '.deck-doc-stage { padding: 56px 72px; width: 100%; height: 100%; box-sizing: border-box; overflow: hidden; }',
     '.deck-frame-viewport { position: relative; width: 100%; height: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center; }',
     '.deck-frame-stage { position: relative; overflow: hidden; flex: none; }',
-    '.deck-print-notes { position: absolute; left: 32px; right: 32px; bottom: 16px; border-top: 1px solid #d1d5db; padding-top: 8px; font-size: 12px; color: #4b5563; white-space: pre-wrap; background: rgba(255,255,255,0.92); }',
+    `.deck-print-notes { position: absolute; left: 32px; right: 32px; bottom: 16px; border-top: 1px solid ${resolvedTheme?.border ?? '#d1d5db'}; padding-top: 8px; font-size: 12px; color: ${resolvedTheme?.mutedForeground ?? '#4b5563'}; white-space: pre-wrap; background: ${isDarkTheme ? 'rgba(9,9,11,0.92)' : 'rgba(255,255,255,0.92)'}; }`,
     '</style>',
     '</head>',
     `<body${printBodyClass ? ` class="${printBodyClass}"` : ''}>`,
@@ -757,10 +874,77 @@ function DeckLiveSlideEditorContent({
 
 const DeckLiveSlideEditor = React.memo(DeckLiveSlideEditorContent);
 
+function prefersReducedMotion(): boolean {
+  if (
+    typeof window === 'undefined' ||
+    typeof window.matchMedia !== 'function'
+  ) {
+    return false;
+  }
+
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function saveDataEnabled(): boolean {
+  if (typeof navigator === 'undefined') return false;
+
+  const conn = (
+    navigator as Navigator & { connection?: { saveData?: boolean } }
+  ).connection;
+
+  return conn?.saveData === true;
+}
+
+const NON_STEPPABLE_SINGLE_TYPES = new Set([
+  'board',
+  'codeBlock',
+  'code_block',
+  'equation',
+  'liveBlock',
+  'table',
+]);
+
+/**
+ * Count progressive step reveals for a document slide. Returns `0` for board
+ * frames, title-only slides, or slides whose body is a single dense visual
+ * block (code, table, equation, liveBlock) so stepping stays natural.
+ */
+export function countDeckSlideSteps(slide: DeckSlide): number {
+  if (slide.kind !== 'document') return 0;
+
+  const { children } = slide.document;
+
+  if (children.length <= 2) return 0;
+
+  const body = children.slice(1);
+
+  if (
+    body.length === 1 &&
+    typeof body[0]?.type === 'string' &&
+    NON_STEPPABLE_SINGLE_TYPES.has(body[0].type)
+  ) {
+    return 0;
+  }
+
+  return body.length;
+}
+
+function formatDurationBadge(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+
+  if (mins === 0) return `${secs}s`;
+  if (secs === 0) return `${mins}m`;
+
+  return `${mins}m${secs}s`;
+}
+
 /**
  * One projected slide scaled to fit its viewport. Defaults to `mode="live"`
  * using a bidirectional Plite `#4` `EditorLens` over live Plate plugins; pass
  * `mode="static"` for non-interactive thumbnails (overview grid, next preview).
+ * Hostless mounts (thumbnails, overview, print, or `Live edit`) always reveal
+ * every block cleanly.
  */
 export function DeckSlideCanvas({
   className,
@@ -768,25 +952,52 @@ export function DeckSlideCanvas({
   editable = true,
   editor,
   mode = 'live',
+  onOverflowChange,
   options,
   presentation,
   projection = 'accepted',
+  revealedStep,
   slide,
   slideClassName,
   staticClassName,
+  theme,
 }: DeckSlideClassNames &
   Readonly<{
     className?: string;
     editable?: boolean;
     editor: Editor;
     mode?: DeckSlideRenderMode;
+    onOverflowChange?: (overflowPx: number) => void;
     options?: ProjectDeckOptions;
     presentation: readonly BasePluginInput[];
     projection?: 'accepted' | 'proposed';
+    revealedStep?: number;
     slide: DeckSlide;
+    theme?: DeckThemeName | DeckThemeTokens;
   }>) {
   const viewportRef = React.useRef<HTMLDivElement>(null);
+  const stageContentRef = React.useRef<HTMLDivElement>(null);
   const [scale, setScale] = React.useState(1);
+  const [overflowState, setOverflowState] = React.useState<{
+    px: number;
+    slideId: string;
+  }>({ px: 0, slideId: '' });
+  const overflowPx =
+    mode === 'live' &&
+    slide.kind === 'document' &&
+    overflowState.slideId === slide.id
+      ? overflowState.px
+      : 0;
+
+  const themeVars = React.useMemo(
+    () => (theme ? deckThemeToCssVars(theme) : undefined),
+    [theme]
+  );
+  const resolvedTheme = React.useMemo(
+    () => (theme ? resolveDeckTheme(theme) : null),
+    [theme]
+  );
+  const themeName = isDeckThemeName(theme) ? theme : undefined;
 
   React.useLayoutEffect(() => {
     const el = viewportRef.current;
@@ -816,6 +1027,118 @@ export function DeckSlideCanvas({
     return () => observer.disconnect();
   }, [slide.stageSize.height, slide.stageSize.width]);
 
+  // Measure vertical overflow of projected document slides on the 16:9 stage.
+  React.useEffect(() => {
+    if (mode !== 'live' || slide.kind !== 'document') {
+      onOverflowChange?.(0);
+
+      return undefined;
+    }
+
+    const stageEl = stageContentRef.current;
+
+    if (!stageEl) return undefined;
+
+    const measure = () => {
+      const clientH = stageEl.clientHeight;
+      const scrollH = stageEl.scrollHeight;
+      const next =
+        clientH > 0 && scrollH > 0
+          ? (() => {
+              const delta = Math.max(0, Math.round(scrollH - clientH));
+
+              return delta > 4 ? delta : 0;
+            })()
+          : 0;
+
+      setOverflowState((prev) =>
+        prev.slideId === slide.id && prev.px === next
+          ? prev
+          : { px: next, slideId: slide.id }
+      );
+      onOverflowChange?.(next);
+    };
+
+    const raf =
+      typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame(measure)
+        : null;
+
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(measure)
+        : null;
+    const mo =
+      typeof MutationObserver !== 'undefined'
+        ? new MutationObserver(measure)
+        : null;
+
+    ro?.observe(stageEl);
+    mo?.observe(stageEl, {
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+
+    return () => {
+      if (raf !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(raf);
+      }
+      ro?.disconnect();
+      mo?.disconnect();
+    };
+  }, [mode, onOverflowChange, slide.id, slide.kind]);
+
+  // Progressive step visibility on live audience slides; hostless/static/edit
+  // mounts leave all blocks fully visible.
+  React.useLayoutEffect(() => {
+    const stageEl = stageContentRef.current;
+
+    if (!stageEl) return;
+
+    const editorRoot = stageEl.querySelector<HTMLElement>(
+      '[data-deck-live-slide]'
+    );
+
+    if (!editorRoot) return;
+
+    const blocks = Array.from(editorRoot.children).filter(
+      (child): child is HTMLElement => child instanceof HTMLElement
+    );
+    const activeStepping =
+      mode === 'live' &&
+      !editable &&
+      revealedStep !== undefined &&
+      slide.kind === 'document' &&
+      countDeckSlideSteps(slide) > 0;
+    const reduced = prefersReducedMotion();
+
+    for (let idx = 0; idx < blocks.length; idx += 1) {
+      const blockEl = blocks[idx];
+
+      if (!blockEl) continue;
+
+      const hidden = activeStepping && idx > 0 && idx > revealedStep;
+
+      if (hidden) {
+        blockEl.setAttribute('data-deck-step-hidden', 'true');
+        blockEl.style.opacity = '0';
+        blockEl.style.visibility = 'hidden';
+        blockEl.style.transition = reduced
+          ? 'none'
+          : 'opacity 180ms cubic-bezier(0, 0, 0.2, 1)';
+      } else {
+        blockEl.removeAttribute('data-deck-step-hidden');
+        blockEl.style.opacity = '';
+        blockEl.style.visibility = '';
+        blockEl.style.transition =
+          activeStepping && !reduced
+            ? 'opacity 180ms cubic-bezier(0, 0, 0.2, 1)'
+            : '';
+      }
+    }
+  }, [editable, mode, revealedStep, slide]);
+
   return (
     <div
       className={cn(
@@ -826,13 +1149,25 @@ export function DeckSlideCanvas({
     >
       <div
         className={cn(
-          'relative overflow-hidden rounded-lg border bg-background text-foreground shadow-2xl',
+          'relative overflow-hidden border bg-background text-foreground shadow-2xl',
+          themeName === 'dark' && 'dark',
           slideClassName
         )}
         data-deck-slide-kind={slide.kind}
         data-deck-slide-mode={mode}
+        data-deck-theme={themeName}
         data-slide-id={slide.id}
         style={{
+          ...(themeVars as React.CSSProperties | undefined),
+          ...(resolvedTheme
+            ? {
+                backgroundColor: resolvedTheme.background,
+                borderColor: resolvedTheme.border,
+                borderRadius: `${resolvedTheme.radiusPx ?? 12}px`,
+                color: resolvedTheme.foreground,
+                fontFamily: resolvedTheme.fontFamily,
+              }
+            : { borderRadius: '0.5rem' }),
           height: slide.stageSize.height * scale,
           width: slide.stageSize.width * scale,
         }}
@@ -843,6 +1178,7 @@ export function DeckSlideCanvas({
             slide.kind === 'document' && 'box-border p-14',
             contentClassName
           )}
+          ref={stageContentRef}
           style={{
             height: slide.stageSize.height,
             transform: `scale(${scale})`,
@@ -874,6 +1210,17 @@ export function DeckSlideCanvas({
             />
           )}
         </div>
+
+        {mode === 'live' && editable && overflowPx > 0 && (
+          <div
+            className="pointer-events-none absolute right-3 bottom-3 z-20 flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-950/85 px-2.5 py-1 text-[11px] font-medium text-amber-200 shadow-sm backdrop-blur-sm"
+            data-slot="deck-overflow-badge"
+            role="status"
+          >
+            <TriangleAlert className="size-3" />
+            Overflow +{overflowPx}px
+          </div>
+        )}
       </div>
     </div>
   );
@@ -881,9 +1228,11 @@ export function DeckSlideCanvas({
 
 /**
  * Full-screen live presentation overlay over headings, `horizontalRule`,
- * columns, and isolated `boardFrame` slides backed by Plite `#4` bidirectional
- * lenses with live editing, speaker notes, overview grid, blackout curtain,
- * timer, BroadcastChannel sync, and 16:9 slide print.
+ * columns, `LiveBlock`, and isolated `boardFrame` slides backed by Plite `#4`
+ * bidirectional lenses with shared themes, live overflow guard, auto-hiding
+ * control pill, digit slide jump, touch swipe, laser pointer, blackout/whiteout,
+ * per-slide time budgets, step reveals, WAAPI transitions, inline AI proposal
+ * review, BroadcastChannel sync, and theme-aware 16:9 slide print.
  */
 export function DeckPresenter({
   channelId,
@@ -894,12 +1243,17 @@ export function DeckPresenter({
   initialSlideId,
   mode = 'live',
   onOpenChange,
+  onRequestSlideAi,
   open,
   options,
   presentation = DEFAULT_DECK_PRESENTATION,
+  presenterUrl,
   projection = 'accepted',
   slideClassName,
   staticClassName,
+  stepReveal = 'none',
+  theme,
+  transition = 'fade',
 }: DeckPresenterProps) {
   const contextEditor = useOptionalEditor();
   const editor = editorProp ?? contextEditor;
@@ -913,13 +1267,65 @@ export function DeckPresenter({
       editable={editable}
       editor={editor}
       initialSlideId={initialSlideId}
+      initialStepReveal={stepReveal}
+      initialTheme={theme}
       mode={mode}
-      slideClassNames={{ contentClassName, slideClassName, staticClassName }}
       onOpenChange={onOpenChange}
+      onRequestSlideAi={onRequestSlideAi}
       options={options}
       presentation={presentation}
+      presenterUrl={presenterUrl}
       projection={projection}
+      slideClassNames={{ contentClassName, slideClassName, staticClassName }}
+      transition={transition}
     />
+  );
+}
+
+const HUD_IDLE_MS = 2600;
+const JUMP_FLUSH_MS = 1100;
+
+function DeckSlidePreloadLayer({
+  activeIndex,
+  editor,
+  presentation,
+  slideClassNames,
+  slides,
+  theme,
+}: Readonly<{
+  activeIndex: number;
+  editor: Editor;
+  presentation: readonly BasePluginInput[];
+  slideClassNames: DeckSlideClassNames;
+  slides: readonly DeckSlide[];
+  theme?: DeckThemeName | DeckThemeTokens;
+}>) {
+  const upcoming = React.useMemo(() => {
+    if (saveDataEnabled() || activeIndex < 0) return [];
+
+    return slides.slice(activeIndex + 1, activeIndex + 3);
+  }, [activeIndex, slides]);
+
+  if (upcoming.length === 0) return null;
+
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none fixed top-0 -left-[9999px] h-px w-px overflow-hidden opacity-0"
+      data-slot="deck-preload-layer"
+    >
+      {upcoming.map((slide) => (
+        <DeckSlideCanvas
+          editor={editor}
+          key={slide.id}
+          mode="static"
+          presentation={presentation}
+          slide={slide}
+          theme={theme}
+          {...slideClassNames}
+        />
+      ))}
+    </div>
   );
 }
 
@@ -929,24 +1335,34 @@ function DeckPresenterModal({
   editable,
   editor,
   initialSlideId,
+  initialStepReveal,
+  initialTheme,
   mode,
   onOpenChange,
+  onRequestSlideAi,
   options,
   presentation,
+  presenterUrl,
   projection,
   slideClassNames,
+  transition,
 }: Readonly<{
   channelId?: string;
   className?: string;
   editable: boolean;
   editor: Editor;
   initialSlideId?: string;
+  initialStepReveal: DeckStepRevealMode;
+  initialTheme?: DeckThemeName | DeckThemeTokens;
   mode: DeckSlideRenderMode;
   onOpenChange: (open: boolean) => void;
+  onRequestSlideAi?: (context: DeckSlideAiContext) => Promise<void> | void;
   options?: ProjectDeckOptions;
   presentation: readonly BasePluginInput[];
+  presenterUrl?: string;
   projection: 'accepted' | 'proposed';
   slideClassNames: DeckSlideClassNames;
+  transition: DeckSlideTransition;
 }>) {
   const editorValue = useEditorSelector(editor, (current) =>
     current.read.value()
@@ -963,9 +1379,24 @@ function DeckPresenterModal({
       authored.installed && authored.read.changes({ limit: 1 }).items.length > 0
     );
   });
+
   const [liveEditingEnabled, setLiveEditingEnabled] = React.useState(editable);
+  const [authoredPreviewMode, setAuthoredPreviewMode] = React.useState<
+    'accepted' | 'proposed'
+  >(projection);
+  const effectiveProjection = hasPendingAuthored
+    ? authoredPreviewMode
+    : projection;
   const canEditLive = mode === 'live' && !editorReadOnly && !hasPendingAuthored;
   const isStageEditable = canEditLive && liveEditingEnabled;
+
+  const [activeTheme, setActiveTheme] = React.useState<
+    DeckThemeName | DeckThemeTokens | undefined
+  >(initialTheme);
+  const [stepRevealMode, setStepRevealMode] =
+    React.useState<DeckStepRevealMode>(initialStepReveal);
+  const [revealedStep, setRevealedStep] = React.useState(0);
+  const [overflowPx, setOverflowPx] = React.useState(0);
 
   const { deck, projectionError } = React.useMemo(() => {
     try {
@@ -973,7 +1404,7 @@ function DeckPresenterModal({
         editorValue,
         hasPendingAuthored,
         editor,
-        projection
+        effectiveProjection
       );
 
       return {
@@ -998,23 +1429,42 @@ function DeckPresenterModal({
             : 'Unable to project slides for this document.',
       };
     }
-  }, [editor, editorValue, hasPendingAuthored, options, projection]);
+  }, [editor, editorValue, effectiveProjection, hasPendingAuthored, options]);
 
   const [selectedSlideId, setSelectedSlideId] = React.useState<string | null>(
     null
   );
   const [showNotes, setShowNotes] = React.useState(false);
   const [showOverview, setShowOverview] = React.useState(false);
-  const [blackout, setBlackout] = React.useState(false);
+  const [showHelp, setShowHelp] = React.useState(false);
+  const [curtain, setCurtain] = React.useState<DeckCurtainMode>('none');
+  const [laserEnabled, setLaserEnabled] = React.useState(false);
+  const [laserPos, setLaserPos] = React.useState<{
+    visible: boolean;
+    x: number;
+    y: number;
+  }>({ visible: false, x: 0, y: 0 });
   const [isFullscreen, setIsFullscreen] = React.useState(false);
   const [timerRunning, setTimerRunning] = React.useState(true);
   const [elapsedSeconds, setElapsedSeconds] = React.useState(0);
+  const [slideTimer, setSlideTimer] = React.useState<{
+    elapsed: number;
+    slideId: string;
+  }>({ elapsed: 0, slideId: '' });
   const [printError, setPrintError] = React.useState<string | null>(null);
+  const [hudIdle, setHudIdle] = React.useState(false);
+  const [jumpBuffer, setJumpBuffer] = React.useState('');
 
   const dialogRef = React.useRef<HTMLDialogElement>(null);
   const fullscreenRef = React.useRef<HTMLDivElement>(null);
+  const stageContainerRef = React.useRef<HTMLDivElement>(null);
+  const stageAnimRef = React.useRef<HTMLDivElement>(null);
   const previousFocusRef = React.useRef<HTMLElement | null>(null);
   const syncRef = React.useRef<DeckSyncChannel | null>(null);
+  const idleTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const jumpTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchStartRef = React.useRef<{ x: number; y: number } | null>(null);
+  const prevSlideIndexRef = React.useRef<number>(-1);
 
   const activeIndex = React.useMemo(() => {
     if (deck.slides.length === 0) return -1;
@@ -1031,6 +1481,75 @@ function DeckPresenterModal({
     activeIndex >= 0 && activeIndex + 1 < deck.slides.length
       ? (deck.slides[activeIndex + 1] ?? null)
       : null;
+  const activeStepTotal = React.useMemo(
+    () =>
+      activeSlide && stepRevealMode === 'auto' && !isStageEditable
+        ? countDeckSlideSteps(activeSlide)
+        : 0,
+    [activeSlide, isStageEditable, stepRevealMode]
+  );
+
+  // Keep latest sync snapshot in a ref for `request-state` replies.
+  const latestSyncRef = React.useRef<DeckSyncState>({
+    blackout: false,
+    curtain: 'none',
+    slideId: '',
+    step: 0,
+  });
+
+  React.useEffect(() => {
+    latestSyncRef.current = {
+      blackout: curtain === 'black',
+      curtain,
+      slideId: activeSlide?.id ?? '',
+      step: revealedStep,
+    };
+  }, [activeSlide?.id, curtain, revealedStep]);
+
+  const activeSlideId = activeSlide?.id ?? '';
+  const slideElapsedSeconds =
+    slideTimer.slideId === activeSlideId ? slideTimer.elapsed : 0;
+
+  // Lightweight WAAPI slide transition when navigating between slides.
+  React.useEffect(() => {
+    const prev = prevSlideIndexRef.current;
+
+    prevSlideIndexRef.current = activeIndex;
+
+    if (
+      prev === -1 ||
+      prev === activeIndex ||
+      transition === 'none' ||
+      prefersReducedMotion()
+    ) {
+      return;
+    }
+
+    const el = stageAnimRef.current;
+
+    if (!el || typeof el.animate !== 'function') return;
+
+    const direction = activeIndex > prev ? 1 : -1;
+    const keyframes =
+      transition === 'slide'
+        ? [
+            {
+              opacity: 0.25,
+              transform: `translate3d(${direction * 40}px,0,0)`,
+            },
+            { opacity: 1, transform: 'translate3d(0,0,0)' },
+          ]
+        : [{ opacity: 0.2 }, { opacity: 1 }];
+
+    try {
+      el.animate(keyframes, {
+        duration: 200,
+        easing: 'cubic-bezier(0.2, 0, 0, 1)',
+      });
+    } catch {
+      // Ignore Web Animations API errors in non-browser test runners.
+    }
+  }, [activeIndex, transition]);
 
   React.useEffect(() => {
     previousFocusRef.current =
@@ -1068,10 +1587,38 @@ function DeckPresenterModal({
 
     const handle = window.setInterval(() => {
       setElapsedSeconds((prev) => prev + 1);
+      setSlideTimer((prev) => ({
+        elapsed: prev.slideId === activeSlideId ? prev.elapsed + 1 : 1,
+        slideId: activeSlideId,
+      }));
     }, 1000);
 
     return () => window.clearInterval(handle);
-  }, [timerRunning]);
+  }, [activeSlideId, timerRunning]);
+
+  React.useEffect(() => {
+    const scheduleIdle = () => {
+      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = setTimeout(() => {
+        setHudIdle(true);
+      }, HUD_IDLE_MS);
+    };
+    const onPointerActivity = () => {
+      setHudIdle(false);
+      scheduleIdle();
+    };
+
+    scheduleIdle();
+    window.addEventListener('pointermove', onPointerActivity, {
+      passive: true,
+    });
+
+    return () => {
+      window.removeEventListener('pointermove', onPointerActivity);
+      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+      if (jumpTimerRef.current) clearTimeout(jumpTimerRef.current);
+    };
+  }, []);
 
   React.useEffect(() => {
     if (!channelId) return undefined;
@@ -1080,12 +1627,24 @@ function DeckPresenterModal({
 
     syncRef.current = channel;
     const unsubscribe = channel.subscribe((state) => {
-      setBlackout(state.blackout);
+      const nextCurtain: DeckCurtainMode =
+        state.curtain ?? (state.blackout ? 'black' : 'none');
+
+      setCurtain(nextCurtain);
       if (state.slideId) setSelectedSlideId(state.slideId);
+      if (state.step !== undefined) setRevealedStep(state.step);
     });
+    const unsubRequest = channel.onRequestState?.(() => {
+      if (latestSyncRef.current.slideId) {
+        channel.publish(latestSyncRef.current);
+      }
+    });
+
+    channel.requestState?.();
 
     return () => {
       unsubscribe();
+      unsubRequest?.();
       channel.close();
       syncRef.current = null;
     };
@@ -1108,30 +1667,129 @@ function DeckPresenterModal({
   }, []);
 
   const navigateTo = React.useCallback(
-    (nextIndex: number, nextBlackout = blackout) => {
+    (
+      nextIndex: number,
+      nextCurtain: DeckCurtainMode = curtain,
+      nextStep?: number
+    ) => {
       if (deck.slides.length === 0) return;
       const clamped = Math.max(0, Math.min(deck.slides.length - 1, nextIndex));
       const slide = deck.slides[clamped];
 
       if (!slide) return;
 
-      if (nextBlackout !== blackout) {
-        setBlackout(nextBlackout);
+      const resolvedStep = nextStep ?? 0;
+
+      if (nextCurtain !== curtain) {
+        setCurtain(nextCurtain);
       }
       setSelectedSlideId(slide.id);
-      syncRef.current?.publish({ blackout: nextBlackout, slideId: slide.id });
+      setRevealedStep(resolvedStep);
+      syncRef.current?.publish({
+        blackout: nextCurtain === 'black',
+        curtain: nextCurtain,
+        slideId: slide.id,
+        step: resolvedStep,
+      });
     },
-    [blackout, deck.slides]
+    [curtain, deck.slides]
   );
 
-  const toggleBlackout = React.useCallback(() => {
-    const next = !blackout;
+  const stepForward = React.useCallback(() => {
+    if (activeStepTotal > 0 && revealedStep < activeStepTotal && activeSlide) {
+      const next = revealedStep + 1;
 
-    setBlackout(next);
-    if (activeSlide) {
-      syncRef.current?.publish({ blackout: next, slideId: activeSlide.id });
+      setCurtain('none');
+      setRevealedStep(next);
+      syncRef.current?.publish({
+        blackout: false,
+        curtain: 'none',
+        slideId: activeSlide.id,
+        step: next,
+      });
+
+      return;
     }
-  }, [activeSlide, blackout]);
+
+    navigateTo(activeIndex + 1, 'none', 0);
+  }, [activeIndex, activeSlide, activeStepTotal, navigateTo, revealedStep]);
+
+  const stepBackward = React.useCallback(() => {
+    if (activeStepTotal > 0 && revealedStep > 0 && activeSlide) {
+      const next = revealedStep - 1;
+
+      setCurtain('none');
+      setRevealedStep(next);
+      syncRef.current?.publish({
+        blackout: false,
+        curtain: 'none',
+        slideId: activeSlide.id,
+        step: next,
+      });
+
+      return;
+    }
+
+    const prevIndex = Math.max(0, activeIndex - 1);
+    const prevSlide = deck.slides[prevIndex];
+    const prevSteps =
+      prevSlide && stepRevealMode === 'auto' && !isStageEditable
+        ? countDeckSlideSteps(prevSlide)
+        : 0;
+
+    navigateTo(prevIndex, 'none', prevSteps);
+  }, [
+    activeIndex,
+    activeSlide,
+    activeStepTotal,
+    deck.slides,
+    isStageEditable,
+    navigateTo,
+    revealedStep,
+    stepRevealMode,
+  ]);
+
+  const toggleCurtain = React.useCallback(
+    (modeTarget: 'black' | 'white') => {
+      const next: DeckCurtainMode =
+        curtain === modeTarget ? 'none' : modeTarget;
+
+      setCurtain(next);
+      if (activeSlide) {
+        syncRef.current?.publish({
+          blackout: next === 'black',
+          curtain: next,
+          slideId: activeSlide.id,
+          step: revealedStep,
+        });
+      }
+    },
+    [activeSlide, curtain, revealedStep]
+  );
+
+  const cycleTheme = React.useCallback(() => {
+    setActiveTheme((current) =>
+      getNextDeckTheme(isDeckThemeName(current) ? current : 'minimal')
+    );
+  }, []);
+
+  const decideAllAuthored = React.useCallback(
+    (action: 'accept' | 'reject') => {
+      const authored = editor.plugin(AuthoredPlugin);
+
+      if (!authored.installed) return;
+      const pending = authored.read.changes().items;
+
+      if (pending.length === 0) return;
+
+      editor.update((tx) => {
+        tx.history.newBatch();
+        tx.plugin(AuthoredPlugin).decide([{ action, changes: [...pending] }]);
+      });
+      setAuthoredPreviewMode('accepted');
+    },
+    [editor]
+  );
 
   const toggleFullscreen = React.useCallback(() => {
     if (typeof document === 'undefined') return;
@@ -1144,16 +1802,53 @@ function DeckPresenterModal({
   }, []);
 
   const handleEscape = React.useCallback(() => {
-    if (typeof document !== 'undefined' && document.fullscreenElement) {
+    if (jumpBuffer) {
+      setJumpBuffer('');
+      if (jumpTimerRef.current) clearTimeout(jumpTimerRef.current);
+    } else if (typeof document !== 'undefined' && document.fullscreenElement) {
       void document.exitFullscreen?.().catch(() => {});
+    } else if (showHelp) {
+      setShowHelp(false);
     } else if (showOverview) {
       setShowOverview(false);
-    } else if (blackout) {
-      toggleBlackout();
+    } else if (curtain !== 'none') {
+      setCurtain('none');
+      if (activeSlide) {
+        syncRef.current?.publish({
+          blackout: false,
+          curtain: 'none',
+          slideId: activeSlide.id,
+          step: revealedStep,
+        });
+      }
+    } else if (laserEnabled) {
+      setLaserEnabled(false);
     } else {
       onOpenChange(false);
     }
-  }, [blackout, onOpenChange, showOverview, toggleBlackout]);
+  }, [
+    activeSlide,
+    curtain,
+    jumpBuffer,
+    laserEnabled,
+    onOpenChange,
+    revealedStep,
+    showHelp,
+    showOverview,
+  ]);
+
+  const flushJumpBuffer = React.useCallback(
+    (raw: string) => {
+      if (!raw) return;
+      const parsed = Number.parseInt(raw, 10);
+
+      if (Number.isFinite(parsed) && parsed >= 1 && deck.slides.length > 0) {
+        navigateTo(Math.min(deck.slides.length, parsed) - 1, 'none', 0);
+      }
+      setJumpBuffer('');
+    },
+    [deck.slides.length, navigateTo]
+  );
 
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1180,6 +1875,37 @@ function DeckPresenterModal({
         return;
       }
 
+      if (/^[0-9]$/.test(event.key)) {
+        event.preventDefault();
+        setJumpBuffer((prev) => {
+          const next = (prev + event.key).slice(0, 4);
+
+          if (jumpTimerRef.current) clearTimeout(jumpTimerRef.current);
+          jumpTimerRef.current = setTimeout(() => {
+            flushJumpBuffer(next);
+          }, JUMP_FLUSH_MS);
+
+          return next;
+        });
+
+        return;
+      }
+
+      if (event.key === 'Enter' && jumpBuffer) {
+        event.preventDefault();
+        if (jumpTimerRef.current) clearTimeout(jumpTimerRef.current);
+        flushJumpBuffer(jumpBuffer);
+
+        return;
+      }
+
+      if (event.key === 'Backspace' && jumpBuffer) {
+        event.preventDefault();
+        setJumpBuffer((prev) => prev.slice(0, -1));
+
+        return;
+      }
+
       switch (event.key) {
         case 'ArrowDown':
         case 'ArrowRight':
@@ -1188,8 +1914,7 @@ function DeckPresenterModal({
         case 'n':
         case 'N': {
           event.preventDefault();
-          setBlackout(false);
-          navigateTo(activeIndex + 1, false);
+          stepForward();
           break;
         }
         case 'ArrowLeft':
@@ -1198,20 +1923,17 @@ function DeckPresenterModal({
         case 'p':
         case 'P': {
           event.preventDefault();
-          setBlackout(false);
-          navigateTo(activeIndex - 1, false);
+          stepBackward();
           break;
         }
         case 'Home': {
           event.preventDefault();
-          setBlackout(false);
-          navigateTo(0, false);
+          navigateTo(0, 'none', 0);
           break;
         }
         case 'End': {
           event.preventDefault();
-          setBlackout(false);
-          navigateTo(deck.slides.length - 1, false);
+          navigateTo(deck.slides.length - 1, 'none', 0);
           break;
         }
         case 's':
@@ -1232,7 +1954,30 @@ function DeckPresenterModal({
         case 'B':
         case '.': {
           event.preventDefault();
-          toggleBlackout();
+          toggleCurtain('black');
+          break;
+        }
+        case 'w':
+        case 'W': {
+          event.preventDefault();
+          toggleCurtain('white');
+          break;
+        }
+        case 'l':
+        case 'L': {
+          event.preventDefault();
+          setLaserEnabled((prev) => !prev);
+          break;
+        }
+        case 't':
+        case 'T': {
+          event.preventDefault();
+          cycleTheme();
+          break;
+        }
+        case '?': {
+          event.preventDefault();
+          setShowHelp((prev) => !prev);
           break;
         }
         case 'f':
@@ -1253,16 +1998,36 @@ function DeckPresenterModal({
 
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    activeIndex,
+    cycleTheme,
     deck.slides.length,
+    flushJumpBuffer,
     handleEscape,
+    jumpBuffer,
     navigateTo,
-    toggleBlackout,
+    stepBackward,
+    stepForward,
+    toggleCurtain,
     toggleFullscreen,
   ]);
 
   const progressPct =
     deck.slides.length > 0 ? ((activeIndex + 1) / deck.slides.length) * 100 : 0;
+  const hudVisible =
+    !hudIdle ||
+    isStageEditable ||
+    showNotes ||
+    showOverview ||
+    showHelp ||
+    hasPendingAuthored;
+  const activeThemeLabel = isDeckThemeName(activeTheme)
+    ? activeTheme
+    : activeTheme
+      ? 'custom'
+      : 'minimal';
+  const slideBudgetSeconds = activeSlide?.durationSeconds;
+  const isSlideOverBudget =
+    slideBudgetSeconds !== undefined &&
+    slideElapsedSeconds > slideBudgetSeconds;
 
   return createPortal(
     <dialog
@@ -1281,131 +2046,65 @@ function DeckPresenterModal({
       tabIndex={-1}
     >
       <div
-        className="flex size-full flex-col bg-zinc-950 text-zinc-100"
+        className="relative flex size-full flex-col bg-zinc-950 text-zinc-100"
         ref={fullscreenRef}
       >
-        <div className="flex h-12 shrink-0 items-center justify-between border-b border-zinc-800 px-4">
-          <div className="flex items-center gap-3">
-            <span className="max-w-[28ch] truncate text-sm font-medium text-zinc-200">
-              {activeSlide?.title ?? deck.title}
-            </span>
-            {activeSlide && (
-              <span className="rounded bg-zinc-800 px-2 py-0.5 text-xs text-zinc-300 tabular-nums">
-                {activeIndex + 1} / {deck.slides.length}
-              </span>
-            )}
-            {activeSlide?.kind === 'frame' && (
-              <span className="rounded bg-blue-500/20 px-2 py-0.5 text-xs text-blue-300">
-                Board frame
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1">
-            {mode === 'live' && activeSlide?.kind !== 'frame' && (
-              <Button
-                aria-label="Toggle live slide editing"
-                aria-pressed={isStageEditable}
-                className="text-zinc-200 hover:bg-zinc-800 hover:text-white"
-                data-slot="deck-live-edit-toggle"
-                disabled={!canEditLive}
-                onClick={() => setLiveEditingEnabled((prev) => !prev)}
-                size="sm"
-                type="button"
-                variant="ghost"
-              >
-                <Pencil className="mr-1.5 size-4" />
-                {isStageEditable ? 'Live edit' : 'Locked'}
-              </Button>
-            )}
-            <Button
-              aria-label="Toggle speaker notes"
-              aria-pressed={showNotes}
-              className="text-zinc-200 hover:bg-zinc-800 hover:text-white"
-              onClick={() => setShowNotes((prev) => !prev)}
-              size="sm"
-              type="button"
-              variant="ghost"
-            >
-              <StickyNote className="mr-1.5 size-4" />
-              Notes
-            </Button>
-            <Button
-              aria-label="Toggle slide overview"
-              aria-pressed={showOverview}
-              className="text-zinc-200 hover:bg-zinc-800 hover:text-white"
-              onClick={() => setShowOverview((prev) => !prev)}
-              size="sm"
-              type="button"
-              variant="ghost"
-            >
-              <Grid2X2 className="mr-1.5 size-4" />
-              Overview
-            </Button>
-            <Button
-              aria-label="Toggle blackout"
-              aria-pressed={blackout}
-              className="text-zinc-200 hover:bg-zinc-800 hover:text-white"
-              onClick={toggleBlackout}
-              size="sm"
-              type="button"
-              variant="ghost"
-            >
-              <EyeOff className="size-4" />
-            </Button>
-            <Button
-              aria-label="Print slides"
-              className="text-zinc-200 hover:bg-zinc-800 hover:text-white"
-              onClick={() => {
-                setPrintError(null);
-                void printDeck(editor, {
-                  ...options,
-                  presentation,
-                  projection,
-                }).catch((error: unknown) => {
-                  setPrintError(
-                    error instanceof Error
-                      ? error.message
-                      : 'Unable to print slides.'
-                  );
-                });
-              }}
-              size="sm"
-              type="button"
-              variant="ghost"
-            >
-              <FileText className="size-4" />
-            </Button>
-            <Button
-              aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-              aria-pressed={isFullscreen}
-              className="text-zinc-200 hover:bg-zinc-800 hover:text-white"
-              onClick={toggleFullscreen}
-              size="sm"
-              type="button"
-              variant="ghost"
-            >
-              <Scan className="size-4" />
-            </Button>
-            <Button
-              aria-label="Exit presentation"
-              className="text-zinc-200 hover:bg-zinc-800 hover:text-white"
-              onClick={() => onOpenChange(false)}
-              size="sm"
-              type="button"
-              variant="ghost"
-            >
-              <X className="size-4" />
-            </Button>
-          </div>
-        </div>
-
-        <div className="h-0.5 w-full bg-zinc-900">
+        <div className="h-0.5 w-full shrink-0 bg-zinc-900">
           <div
             className="h-full bg-blue-500 transition-[width] duration-200"
             style={{ width: `${progressPct}%` }}
           />
         </div>
+
+        {hasPendingAuthored && (
+          <div
+            className="flex items-center justify-between gap-3 border-b border-blue-500/30 bg-blue-950/70 px-4 py-2 text-xs text-blue-100"
+            data-slot="deck-authored-review-bar"
+            role="region"
+            aria-label="Pending AI proposals"
+          >
+            <span className="font-medium">
+              Pending AI proposals ({effectiveProjection} view)
+            </span>
+            <div className="flex items-center gap-1.5">
+              <Button
+                className="h-7 text-xs text-blue-100 hover:bg-blue-900/70 hover:text-white"
+                onClick={() =>
+                  setAuthoredPreviewMode((prev) =>
+                    prev === 'accepted' ? 'proposed' : 'accepted'
+                  )
+                }
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                <Eye className="mr-1 size-3.5" />
+                {effectiveProjection === 'accepted'
+                  ? 'Preview proposed'
+                  : 'Show accepted'}
+              </Button>
+              <Button
+                className="h-7 border-blue-400/40 bg-transparent text-xs text-blue-100 hover:bg-blue-900/70"
+                onClick={() => decideAllAuthored('reject')}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <Undo2 className="mr-1 size-3.5" />
+                Reject
+              </Button>
+              <Button
+                className="h-7 text-xs"
+                onClick={() => decideAllAuthored('accept')}
+                size="sm"
+                type="button"
+              >
+                <Check className="mr-1 size-3.5" />
+                Accept
+              </Button>
+            </div>
+          </div>
+        )}
 
         {printError && (
           <div
@@ -1426,7 +2125,7 @@ function DeckPresenterModal({
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           {showOverview ? (
             <div
-              className="grid size-full auto-rows-max grid-cols-1 gap-4 overflow-y-auto p-6 sm:grid-cols-2 lg:grid-cols-3"
+              className="grid size-full auto-rows-max grid-cols-1 gap-4 overflow-y-auto p-6 pb-20 sm:grid-cols-2 lg:grid-cols-3"
               data-slot="deck-overview"
             >
               {deck.slides.map((slide, idx) => (
@@ -1439,7 +2138,7 @@ function DeckPresenterModal({
                   )}
                   key={slide.id}
                   onClick={() => {
-                    navigateTo(idx);
+                    navigateTo(idx, 'none', 0);
                     setShowOverview(false);
                   }}
                   type="button"
@@ -1450,49 +2149,152 @@ function DeckPresenterModal({
                       mode="static"
                       presentation={presentation}
                       slide={slide}
+                      theme={activeTheme}
                       {...slideClassNames}
                     />
                   </div>
-                  <div className="flex items-center justify-between bg-zinc-900/90 px-3 py-2 text-xs text-zinc-300">
+                  <div className="flex items-center justify-between gap-2 bg-zinc-900/90 px-3 py-2 text-xs text-zinc-300">
                     <span className="truncate font-medium">{slide.title}</span>
-                    <span className="ml-2 shrink-0 text-zinc-500 tabular-nums">
-                      {slide.slideNumber}
-                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {slide.durationSeconds !== undefined && (
+                        <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400 tabular-nums">
+                          {formatDurationBadge(slide.durationSeconds)}
+                        </span>
+                      )}
+                      {slide.notesText.trim().length > 0 && (
+                        <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                          Notes
+                        </span>
+                      )}
+                      <span className="text-zinc-500 tabular-nums">
+                        {slide.slideNumber}
+                      </span>
+                    </div>
                   </div>
                 </button>
               ))}
             </div>
           ) : (
             <>
-              <div className="relative flex min-w-0 flex-1 flex-col p-6">
-                {activeSlide ? (
-                  <DeckSlideCanvas
-                    editable={isStageEditable}
-                    editor={editor}
-                    mode={mode}
-                    options={options}
-                    presentation={presentation}
-                    projection={projection}
-                    slide={activeSlide}
-                    {...slideClassNames}
-                  />
-                ) : (
+              <div
+                className={cn(
+                  'relative flex min-w-0 flex-1 flex-col p-6',
+                  laserEnabled && 'cursor-none'
+                )}
+                onMouseLeave={() => {
+                  if (laserEnabled) {
+                    setLaserPos((prev) => ({ ...prev, visible: false }));
+                  }
+                }}
+                onMouseMove={(event) => {
+                  if (!laserEnabled) return;
+                  const rect =
+                    stageContainerRef.current?.getBoundingClientRect();
+
+                  if (!rect) return;
+                  setLaserPos({
+                    visible: true,
+                    x: event.clientX - rect.left,
+                    y: event.clientY - rect.top,
+                  });
+                }}
+                onTouchEnd={(event) => {
+                  const start = touchStartRef.current;
+
+                  touchStartRef.current = null;
+                  if (!start || isStageEditable) return;
+                  const touch = event.changedTouches[0];
+
+                  if (!touch) return;
+                  const dx = touch.clientX - start.x;
+                  const dy = touch.clientY - start.y;
+
+                  if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+                    if (dx < 0) stepForward();
+                    else stepBackward();
+                  }
+                }}
+                onTouchStart={(event) => {
+                  const touch = event.touches[0];
+
+                  if (!touch) return;
+                  touchStartRef.current = {
+                    x: touch.clientX,
+                    y: touch.clientY,
+                  };
+                }}
+                ref={stageContainerRef}
+              >
+                <div className="size-full" ref={stageAnimRef}>
+                  {activeSlide ? (
+                    <DeckSlideCanvas
+                      editable={isStageEditable}
+                      editor={editor}
+                      mode={mode}
+                      onOverflowChange={setOverflowPx}
+                      options={options}
+                      presentation={presentation}
+                      projection={effectiveProjection}
+                      revealedStep={
+                        stepRevealMode === 'auto' && !isStageEditable
+                          ? revealedStep
+                          : undefined
+                      }
+                      slide={activeSlide}
+                      theme={activeTheme}
+                      {...slideClassNames}
+                    />
+                  ) : (
+                    <div
+                      className="flex size-full items-center justify-center px-6 text-center text-sm text-zinc-400"
+                      role={projectionError ? 'alert' : undefined}
+                    >
+                      {projectionError ?? 'No visible slides in this document.'}
+                    </div>
+                  )}
+                </div>
+
+                {laserEnabled && laserPos.visible && curtain === 'none' && (
                   <div
-                    className="flex size-full items-center justify-center px-6 text-center text-sm text-zinc-400"
-                    role={projectionError ? 'alert' : undefined}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-0 left-0 z-30 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-red-500 shadow-[0_0_16px_4px_rgba(239,68,68,0.85)]"
+                    data-slot="deck-laser-pointer"
+                    style={{
+                      transform: `translate3d(${laserPos.x}px, ${laserPos.y}px, 0) translate(-50%, -50%)`,
+                    }}
+                  />
+                )}
+
+                {jumpBuffer && (
+                  <div
+                    aria-live="polite"
+                    className="pointer-events-none absolute top-1/2 left-1/2 z-30 -translate-x-1/2 -translate-y-1/2 rounded-xl border border-white/15 bg-black/75 px-6 py-3 font-mono text-4xl font-medium text-white tabular-nums shadow-2xl backdrop-blur-md"
+                    data-slot="deck-jump-badge"
                   >
-                    {projectionError ?? 'No visible slides in this document.'}
+                    <span className="text-white/55">→ </span>
+                    {jumpBuffer}
                   </div>
                 )}
 
-                {blackout && (
+                {curtain === 'black' && (
                   <button
-                    className="absolute inset-0 z-10 flex size-full items-center justify-center border-0 bg-black text-xs text-zinc-500"
+                    className="absolute inset-0 z-20 flex size-full items-center justify-center border-0 bg-black text-xs text-zinc-500"
                     data-slot="deck-blackout"
-                    onClick={toggleBlackout}
+                    onClick={() => toggleCurtain('black')}
                     type="button"
                   >
                     Screen blacked out. Press B or click to resume.
+                  </button>
+                )}
+
+                {curtain === 'white' && (
+                  <button
+                    className="absolute inset-0 z-20 flex size-full items-center justify-center border-0 bg-white text-xs text-zinc-400"
+                    data-slot="deck-whiteout"
+                    onClick={() => toggleCurtain('white')}
+                    type="button"
+                  >
+                    Screen whited out. Press W or click to resume.
                   </button>
                 )}
               </div>
@@ -1504,9 +2306,26 @@ function DeckPresenterModal({
                   data-slot="deck-speaker-notes"
                 >
                   <div className="mb-3 flex items-center justify-between border-b border-zinc-800 pb-3">
-                    <span className="font-mono text-lg text-zinc-100 tabular-nums">
-                      {formatElapsed(elapsedSeconds)}
-                    </span>
+                    <div className="flex flex-col">
+                      <span className="font-mono text-lg text-zinc-100 tabular-nums">
+                        {formatElapsed(elapsedSeconds)}
+                      </span>
+                      <span
+                        className={cn(
+                          'font-mono text-xs tabular-nums',
+                          isSlideOverBudget
+                            ? 'font-semibold text-red-400'
+                            : 'text-zinc-400'
+                        )}
+                        data-over-budget={isSlideOverBudget ? 'true' : 'false'}
+                        data-slot="deck-slide-timer"
+                      >
+                        Slide {formatElapsed(slideElapsedSeconds)}
+                        {slideBudgetSeconds !== undefined
+                          ? ` / ${formatElapsed(slideBudgetSeconds)}`
+                          : ''}
+                      </span>
+                    </div>
                     <div className="flex items-center gap-1">
                       <Button
                         aria-label={
@@ -1527,7 +2346,10 @@ function DeckPresenterModal({
                       <Button
                         aria-label="Reset timer"
                         className="text-zinc-300 hover:bg-zinc-800"
-                        onClick={() => setElapsedSeconds(0)}
+                        onClick={() => {
+                          setElapsedSeconds(0);
+                          setSlideTimer({ elapsed: 0, slideId: activeSlideId });
+                        }}
                         size="icon-sm"
                         type="button"
                         variant="ghost"
@@ -1563,6 +2385,7 @@ function DeckPresenterModal({
                           mode="static"
                           presentation={presentation}
                           slide={nextSlide}
+                          theme={activeTheme}
                           {...slideClassNames}
                         />
                       </div>
@@ -1572,46 +2395,338 @@ function DeckPresenterModal({
               )}
             </>
           )}
+
+          {showHelp && (
+            <div className="absolute inset-0 z-40 flex items-center justify-center p-6">
+              <button
+                aria-label="Close keyboard shortcuts"
+                className="absolute inset-0 border-0 bg-black/70 backdrop-blur-xs"
+                onClick={() => setShowHelp(false)}
+                type="button"
+              />
+              <dialog
+                aria-label="Keyboard shortcuts"
+                className="relative z-10 m-0 w-full max-w-md rounded-xl border border-zinc-800 bg-zinc-950 p-5 text-xs text-zinc-200 shadow-2xl"
+                data-slot="deck-help-overlay"
+                open
+              >
+                <div className="mb-3 flex items-center justify-between">
+                  <span className="text-sm font-semibold">
+                    Presenter shortcuts
+                  </span>
+                  <Button
+                    aria-label="Close shortcuts"
+                    onClick={() => setShowHelp(false)}
+                    size="icon-sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    <X className="size-4" />
+                  </Button>
+                </div>
+                <div className="grid grid-cols-2 gap-y-2">
+                  <span>→ / Space / N</span>
+                  <span className="text-zinc-400">Next slide or step</span>
+                  <span>← / P</span>
+                  <span className="text-zinc-400">Previous slide or step</span>
+                  <span>0-9 + Enter</span>
+                  <span className="text-zinc-400">Jump to slide number</span>
+                  <span>S</span>
+                  <span className="text-zinc-400">Speaker notes & timer</span>
+                  <span>O / G</span>
+                  <span className="text-zinc-400">Slide overview grid</span>
+                  <span>B / W</span>
+                  <span className="text-zinc-400">Blackout / whiteout</span>
+                  <span>L</span>
+                  <span className="text-zinc-400">Laser pointer</span>
+                  <span>T</span>
+                  <span className="text-zinc-400">Cycle slide theme</span>
+                  <span>F / Esc</span>
+                  <span className="text-zinc-400">Fullscreen / Exit</span>
+                </div>
+              </dialog>
+            </div>
+          )}
         </div>
 
-        <div className="flex h-12 shrink-0 items-center justify-between border-t border-zinc-800 px-4 text-xs text-zinc-400">
-          <div className="hidden items-center gap-3 sm:flex">
-            <span>← / → navigate</span>
-            <span>S notes</span>
-            <span>O overview</span>
-            <span>B blackout</span>
-            <span>F fullscreen</span>
-            <span>Esc exit</span>
-          </div>
-          <div className="flex items-center gap-2">
+        <div
+          className={cn(
+            'pointer-events-none absolute inset-x-0 bottom-4 z-30 flex justify-center px-4 transition-all duration-200',
+            hudVisible ? 'translate-y-0 opacity-100' : 'translate-y-6 opacity-0'
+          )}
+          data-slot="deck-control-bar"
+          data-state={hudVisible ? 'visible' : 'hidden'}
+        >
+          <div
+            className={cn(
+              'flex flex-wrap items-center gap-1 rounded-full border border-white/10 bg-zinc-900/85 px-2.5 py-1.5 text-xs text-zinc-200 shadow-2xl backdrop-blur-md',
+              hudVisible ? 'pointer-events-auto' : 'pointer-events-none'
+            )}
+          >
             <Button
               aria-label="Previous slide"
-              className="text-zinc-200 hover:bg-zinc-800"
-              disabled={activeIndex <= 0}
-              onClick={() => navigateTo(activeIndex - 1, false)}
+              className="h-7 px-2 text-zinc-200 hover:bg-zinc-800"
+              disabled={activeIndex <= 0 && revealedStep === 0}
+              onClick={stepBackward}
               size="sm"
               type="button"
               variant="ghost"
             >
-              <ChevronLeft className="mr-1 size-4" />
-              Prev
+              <ChevronLeft className="size-4" />
             </Button>
             <Button
               aria-label="Next slide"
-              className="text-zinc-200 hover:bg-zinc-800"
+              className="h-7 px-2 text-zinc-200 hover:bg-zinc-800"
               disabled={
-                activeIndex < 0 || activeIndex >= deck.slides.length - 1
+                activeIndex < 0 ||
+                (activeIndex >= deck.slides.length - 1 &&
+                  revealedStep >= activeStepTotal)
               }
-              onClick={() => navigateTo(activeIndex + 1, false)}
+              onClick={stepForward}
               size="sm"
               type="button"
               variant="ghost"
             >
-              Next
-              <ChevronRight className="ml-1 size-4" />
+              <ChevronRight className="size-4" />
+            </Button>
+
+            {activeSlide && (
+              <span className="px-2 font-mono text-xs text-zinc-200 tabular-nums">
+                {activeIndex + 1} / {deck.slides.length}
+                {activeStepTotal > 0
+                  ? ` · ${revealedStep}/${activeStepTotal}`
+                  : ''}
+              </span>
+            )}
+
+            <span className="hidden max-w-[18ch] truncate pr-1 text-zinc-400 md:inline">
+              {activeSlide?.title ?? deck.title}
+            </span>
+
+            {activeSlide?.kind === 'frame' && (
+              <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-[10px] text-blue-300">
+                Board frame
+              </span>
+            )}
+
+            <div className="mx-1 h-4 w-px bg-white/10" />
+
+            {mode === 'live' && activeSlide?.kind !== 'frame' && (
+              <Button
+                aria-label="Toggle live slide editing"
+                aria-pressed={isStageEditable}
+                className="h-7 px-2 text-xs text-zinc-200 hover:bg-zinc-800 hover:text-white"
+                data-slot="deck-live-edit-toggle"
+                disabled={!canEditLive}
+                onClick={() => setLiveEditingEnabled((prev) => !prev)}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                <Pencil className="mr-1 size-3.5" />
+                {isStageEditable ? 'Live edit' : 'Locked'}
+              </Button>
+            )}
+
+            <Button
+              aria-label={`Cycle theme (${activeThemeLabel})`}
+              className="h-7 px-2 text-xs text-zinc-200 capitalize hover:bg-zinc-800 hover:text-white"
+              data-slot="deck-theme-toggle"
+              onClick={cycleTheme}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              <Palette className="mr-1 size-3.5" />
+              {activeThemeLabel}
+            </Button>
+
+            <Button
+              aria-label="Toggle step reveals"
+              aria-pressed={stepRevealMode === 'auto'}
+              className="h-7 px-2 text-xs text-zinc-200 hover:bg-zinc-800 hover:text-white"
+              data-slot="deck-steps-toggle"
+              onClick={() => {
+                setStepRevealMode((prev) =>
+                  prev === 'auto' ? 'none' : 'auto'
+                );
+                setRevealedStep(0);
+              }}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              <Layers className="size-3.5" />
+            </Button>
+
+            {onRequestSlideAi && activeSlide && (
+              <Button
+                aria-label="Improve current slide with AI"
+                className="h-7 px-2 text-xs text-zinc-200 hover:bg-zinc-800 hover:text-white"
+                data-slot="deck-slide-ai-button"
+                onClick={() => {
+                  void onRequestSlideAi({
+                    overflowPx,
+                    slide: activeSlide,
+                    slideIndex: activeIndex,
+                    theme: activeTheme ?? DECK_THEMES.minimal,
+                    totalSlides: deck.slides.length,
+                  });
+                }}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                <Sparkles className="mr-1 size-3.5" />
+                AI
+              </Button>
+            )}
+
+            <Button
+              aria-label="Toggle speaker notes"
+              aria-pressed={showNotes}
+              className="h-7 px-2 text-xs text-zinc-200 hover:bg-zinc-800 hover:text-white"
+              onClick={() => setShowNotes((prev) => !prev)}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              <StickyNote className="size-3.5" />
+            </Button>
+            <Button
+              aria-label="Toggle slide overview"
+              aria-pressed={showOverview}
+              className="h-7 px-2 text-xs text-zinc-200 hover:bg-zinc-800 hover:text-white"
+              onClick={() => setShowOverview((prev) => !prev)}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              <Grid2X2 className="size-3.5" />
+            </Button>
+            <Button
+              aria-label="Toggle laser pointer"
+              aria-pressed={laserEnabled}
+              className={cn(
+                'h-7 px-2 text-xs hover:bg-zinc-800 hover:text-white',
+                laserEnabled ? 'text-red-400' : 'text-zinc-200'
+              )}
+              data-slot="deck-laser-toggle"
+              onClick={() => setLaserEnabled((prev) => !prev)}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              <MousePointer2 className="size-3.5" />
+            </Button>
+            <Button
+              aria-label="Toggle blackout"
+              aria-pressed={curtain === 'black'}
+              className="h-7 px-2 text-xs text-zinc-200 hover:bg-zinc-800 hover:text-white"
+              onClick={() => toggleCurtain('black')}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              <EyeOff className="size-3.5" />
+            </Button>
+            <Button
+              aria-label="Toggle whiteout"
+              aria-pressed={curtain === 'white'}
+              className="h-7 px-2 text-xs text-zinc-200 hover:bg-zinc-800 hover:text-white"
+              onClick={() => toggleCurtain('white')}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              <Lightbulb className="size-3.5" />
+            </Button>
+            {presenterUrl && (
+              <Button
+                aria-label="Open presenter console window"
+                className="h-7 px-2 text-xs text-zinc-200 hover:bg-zinc-800 hover:text-white"
+                data-slot="deck-popout-presenter"
+                onClick={() => {
+                  window.open(
+                    presenterUrl,
+                    'deck-presenter-console',
+                    'popup,width=1200,height=760'
+                  );
+                }}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                <ExternalLink className="size-3.5" />
+              </Button>
+            )}
+            <Button
+              aria-label="Print slides"
+              className="h-7 px-2 text-xs text-zinc-200 hover:bg-zinc-800 hover:text-white"
+              onClick={() => {
+                setPrintError(null);
+                void printDeck(editor, {
+                  ...options,
+                  presentation,
+                  projection: effectiveProjection,
+                  theme: activeTheme,
+                }).catch((error: unknown) => {
+                  setPrintError(
+                    error instanceof Error
+                      ? error.message
+                      : 'Unable to print slides.'
+                  );
+                });
+              }}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              <FileText className="size-3.5" />
+            </Button>
+            <Button
+              aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+              aria-pressed={isFullscreen}
+              className="h-7 px-2 text-xs text-zinc-200 hover:bg-zinc-800 hover:text-white"
+              onClick={toggleFullscreen}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              <Scan className="size-3.5" />
+            </Button>
+            <Button
+              aria-label="Keyboard shortcuts"
+              aria-pressed={showHelp}
+              className="h-7 px-2 text-xs text-zinc-200 hover:bg-zinc-800 hover:text-white"
+              onClick={() => setShowHelp((prev) => !prev)}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              <Keyboard className="size-3.5" />
+            </Button>
+            <Button
+              aria-label="Exit presentation"
+              className="h-7 px-2 text-xs text-zinc-200 hover:bg-zinc-800 hover:text-white"
+              onClick={() => onOpenChange(false)}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              <X className="size-3.5" />
             </Button>
           </div>
         </div>
+
+        <DeckSlidePreloadLayer
+          activeIndex={activeIndex}
+          editor={editor}
+          presentation={presentation}
+          slideClassNames={slideClassNames}
+          slides={deck.slides}
+          theme={activeTheme}
+        />
       </div>
     </dialog>,
     document.body

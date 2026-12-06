@@ -15,9 +15,12 @@ import type { DeckJsonNode } from '@/registry/components/editor/deck-projection'
 export type DeckSlideLayoutKind =
   | 'bullets'
   | 'callout'
+  | 'chart'
   | 'code'
   | 'comparison'
+  | 'diagram'
   | 'math'
+  | 'metrics'
   | 'section'
   | 'title'
   | 'two-column';
@@ -25,6 +28,29 @@ export type DeckSlideLayoutKind =
 export type DeckSlideColumn = Readonly<{
   bullets: readonly string[];
   heading: string;
+}>;
+
+export type DeckSlideMetric = Readonly<{
+  caption?: string;
+  label: string;
+  value: string;
+}>;
+
+export type DeckSlideChartPoint = Readonly<{
+  display?: string;
+  label: string;
+  value: number;
+}>;
+
+export type DeckSlideChart = Readonly<{
+  chartType?: 'area' | 'bar' | 'line' | 'pie';
+  data: readonly DeckSlideChartPoint[];
+  title?: string;
+}>;
+
+export type DeckSlideDiagram = Readonly<{
+  source: string;
+  title?: string;
 }>;
 
 export type DeckSlideTable = Readonly<{
@@ -35,11 +61,15 @@ export type DeckSlideTable = Readonly<{
 export type DeckOutlineSlideSpec = Readonly<{
   bullets?: readonly string[];
   callout?: Readonly<{ icon?: string; text: string; variant?: string }>;
+  chart?: DeckSlideChart;
   code?: Readonly<{ content: string; language?: string }>;
   columns?: readonly DeckSlideColumn[];
+  diagram?: DeckSlideDiagram;
+  durationSeconds?: number;
   id?: string;
   layout: DeckSlideLayoutKind;
   math?: Readonly<{ latex: string }>;
+  metrics?: readonly DeckSlideMetric[];
   notes?: string;
   subtitle?: string;
   table?: DeckSlideTable;
@@ -85,23 +115,46 @@ export type DeckLayoutPanelProps = Readonly<{
 export const DECK_LAYOUT_AUTHOR_ID = 'ai:deck-layout';
 export const DECK_LAYOUT_CHANGE_ID = 'deck-outline-layout';
 
+export const DECK_SLIDE_MAX_BULLETS = 5;
+export const DECK_SLIDE_MAX_BULLET_CHARS = 120;
+
+/**
+ * Reusable prompt guidelines for `DeckOutlineAiGenerator` hosts enforcing
+ * 16:9 vertical budgets, visual layout variety (`metrics`, `chart`, `diagram`),
+ * and split-over-shrink density discipline.
+ */
+export const DECK_AI_AUTHORING_GUIDELINES = [
+  'Target a 16:9 slide stage with zero vertical overflow.',
+  'Keep at most 5 short bullets per slide (<= 120 chars each); split into two slides instead of shrinking text.',
+  'Prefer visual layouts (`metrics`, `chart`, `diagram`, `two-column`, `comparison`, `callout`) over consecutive bullet slides.',
+  'Put spoken script and pacing cues in `notes` and optional `durationSeconds`, never on screen.',
+].join('\n');
+
 const VALID_LAYOUT_KINDS = new Set<DeckSlideLayoutKind>([
   'bullets',
   'callout',
+  'chart',
   'code',
   'comparison',
+  'diagram',
   'math',
+  'metrics',
   'section',
   'title',
   'two-column',
 ]);
 
+const VALID_CHART_TYPES = new Set(['area', 'bar', 'line', 'pie']);
+
 const LAYOUT_LABELS: Readonly<Record<DeckSlideLayoutKind, string>> = {
   bullets: 'Bullets',
   callout: 'Callout',
+  chart: 'Chart',
   code: 'Code',
   comparison: 'Table',
+  diagram: 'Diagram',
   math: 'Math',
+  metrics: 'Metrics',
   section: 'Section',
   title: 'Title',
   'two-column': '2-Column',
@@ -141,7 +194,113 @@ const NOTE_PREFIX_RE =
   /^(?:(?:speaker|presenter)\s+)?notes?\s*[:\-–—]\s*(.+)$/i;
 const CALLOUT_PREFIX_RE =
   /^(?:callout|takeaway|key\s+takeaway|tip|warning)\s*[:\-–—]\s*(.+)$/i;
+const METRIC_PREFIX_RE = /^(?:metric|kpi|stat)\s*[:\-–—]\s*(.+)$/i;
 const BULLET_PREFIX_RE = /^(?:[-*+•]|\d+[.)])\s+(.+)$/;
+
+function parseMetricLine(raw: string): DeckSlideMetric | null {
+  const parts = raw
+    .split('|')
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+
+  if (parts.length < 2 || !parts[0] || !parts[1]) return null;
+
+  return {
+    ...(parts[2] ? { caption: parts[2] } : {}),
+    label: parts[1],
+    value: parts[0],
+  };
+}
+
+function parseChartFenceLines(
+  lines: readonly string[],
+  chartTypeRaw?: string
+): DeckSlideChart | undefined {
+  const data: DeckSlideChartPoint[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+
+    if (!trimmed) continue;
+    const pipeParts = trimmed.includes('|')
+      ? trimmed.split('|').map((part) => part.trim())
+      : null;
+
+    if (pipeParts && pipeParts.length >= 2 && pipeParts[0] && pipeParts[1]) {
+      const parsedValue = Number(pipeParts[1].replaceAll(/[^0-9.-]/g, ''));
+
+      if (Number.isFinite(parsedValue)) {
+        data.push({
+          ...(pipeParts[2] ? { display: pipeParts[2] } : {}),
+          label: pipeParts[0],
+          value: parsedValue,
+        });
+      }
+      continue;
+    }
+
+    const colonMatch = /^([^:]+):\s*([-+]?\d+(?:\.\d+)?)(.*)$/.exec(trimmed);
+
+    if (colonMatch?.[1] && colonMatch[2]) {
+      const parsedValue = Number(colonMatch[2]);
+
+      if (Number.isFinite(parsedValue)) {
+        const suffix = colonMatch[3]?.trim();
+
+        data.push({
+          ...(suffix ? { display: `${colonMatch[2]}${suffix}` } : {}),
+          label: colonMatch[1].trim(),
+          value: parsedValue,
+        });
+      }
+    }
+  }
+
+  if (data.length === 0) return undefined;
+
+  const normalizedType = chartTypeRaw?.toLowerCase();
+  const chartType: DeckSlideChart['chartType'] =
+    normalizedType && VALID_CHART_TYPES.has(normalizedType)
+      ? (normalizedType as DeckSlideChart['chartType'])
+      : 'bar';
+
+  return { chartType, data };
+}
+
+/**
+ * Audit a slide plan against 16:9 vertical-budget density rules and return
+ * actionable split suggestions for dense slides.
+ */
+export function checkSlideDensityWarnings(
+  slides: readonly DeckOutlineSlideSpec[]
+): readonly string[] {
+  const warnings: string[] = [];
+
+  for (let idx = 0; idx < slides.length; idx += 1) {
+    const slide = slides[idx];
+
+    if (!slide) continue;
+    const label = `Slide ${idx + 1} ("${slide.title}")`;
+
+    if (slide.bullets && slide.bullets.length > DECK_SLIDE_MAX_BULLETS) {
+      warnings.push(
+        `${label} has ${slide.bullets.length} bullets (recommended max ${DECK_SLIDE_MAX_BULLETS}); consider splitting into two slides.`
+      );
+    }
+
+    const longBullet = slide.bullets?.find(
+      (bullet) => bullet.length > DECK_SLIDE_MAX_BULLET_CHARS
+    );
+
+    if (longBullet) {
+      warnings.push(
+        `${label} has a long bullet (${longBullet.length} chars); shorten copy to avoid 16:9 overflow.`
+      );
+    }
+  }
+
+  return warnings;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -173,8 +332,11 @@ function buildSlideFromSection(
   const bullets: string[] = [];
   const paragraphs: string[] = [];
   const columns: Array<{ bullets: string[]; heading: string }> = [];
+  const metrics: DeckSlideMetric[] = [];
   let activeColumn: { bullets: string[]; heading: string } | null = null;
+  let chartBlock: DeckSlideChart | undefined;
   let codeBlock: { content: string; language?: string } | undefined;
+  let diagramBlock: DeckSlideDiagram | undefined;
   let mathBlock: { latex: string } | undefined;
   let callout: { icon?: string; text: string; variant?: string } | undefined;
   let table: { headers: string[]; rows: string[][] } | undefined;
@@ -191,7 +353,8 @@ function buildSlideFromSection(
     }
 
     if (trimmed.startsWith('```')) {
-      const language = trimmed.slice(3).trim() || undefined;
+      const fenceHeader = trimmed.slice(3).trim();
+      const language = fenceHeader || undefined;
       const codeLines: string[] = [];
 
       i += 1;
@@ -204,7 +367,22 @@ function buildSlideFromSection(
       }
 
       if (i < bodyLines.length) i += 1;
-      codeBlock = { content: codeLines.join('\n'), language };
+      const lowerFence = fenceHeader.toLowerCase();
+
+      if (lowerFence === 'mermaid' || lowerFence === 'diagram') {
+        const source = codeLines.join('\n').trim();
+
+        if (source.length > 0) diagramBlock = { source, title };
+      } else if (lowerFence === 'chart' || lowerFence.startsWith('chart:')) {
+        const parsedChart = parseChartFenceLines(
+          codeLines,
+          lowerFence.includes(':') ? lowerFence.split(':')[1] : undefined
+        );
+
+        if (parsedChart) chartBlock = { ...parsedChart, title };
+      } else {
+        codeBlock = { content: codeLines.join('\n'), language };
+      }
       continue;
     }
 
@@ -289,6 +467,18 @@ function buildSlideFromSection(
       continue;
     }
 
+    const metricMatch = METRIC_PREFIX_RE.exec(trimmed);
+
+    if (metricMatch?.[1]) {
+      const parsedMetric = parseMetricLine(metricMatch[1]);
+
+      if (parsedMetric) {
+        metrics.push(parsedMetric);
+        i += 1;
+        continue;
+      }
+    }
+
     const calloutMatch = CALLOUT_PREFIX_RE.exec(trimmed);
 
     if (calloutMatch?.[1]) {
@@ -327,7 +517,13 @@ function buildSlideFromSection(
 
   let layout: DeckSlideLayoutKind = 'bullets';
 
-  if (codeBlock) {
+  if (diagramBlock) {
+    layout = 'diagram';
+  } else if (chartBlock) {
+    layout = 'chart';
+  } else if (metrics.length > 0) {
+    layout = 'metrics';
+  } else if (codeBlock) {
     layout = 'code';
   } else if (mathBlock) {
     layout = 'math';
@@ -367,11 +563,14 @@ function buildSlideFromSection(
   return {
     bullets: bodyBullets.length > 0 ? bodyBullets : undefined,
     callout,
+    ...(chartBlock ? { chart: chartBlock } : {}),
     code: codeBlock,
     columns: normalizedColumns,
+    ...(diagramBlock ? { diagram: diagramBlock } : {}),
     id: `slide-${slideIndex + 1}`,
     layout,
     ...(mathBlock ? { math: mathBlock } : {}),
+    ...(metrics.length > 0 ? { metrics } : {}),
     notes: notes.length > 0 ? notes.join('\n') : undefined,
     subtitle,
     table,
@@ -482,6 +681,8 @@ export function parseOutlineToSlidePlan(
     );
   }
 
+  warnings.push(...checkSlideDensityWarnings(slides));
+
   return {
     slides,
     source: 'offline',
@@ -570,17 +771,89 @@ function normalizeSlideSpec(
       ? { latex: raw.math.latex.trim() }
       : undefined;
 
+  const metrics = Array.isArray(raw.metrics)
+    ? raw.metrics
+        .filter(isRecord)
+        .map((m) => ({
+          ...(typeof m.caption === 'string' && m.caption.trim()
+            ? { caption: m.caption.trim() }
+            : {}),
+          label: typeof m.label === 'string' ? m.label.trim() : '',
+          value:
+            typeof m.value === 'string' || typeof m.value === 'number'
+              ? String(m.value).trim()
+              : '',
+        }))
+        .filter((m) => m.label.length > 0 && m.value.length > 0)
+    : undefined;
+
+  const chart =
+    isRecord(raw.chart) && Array.isArray(raw.chart.data)
+      ? (() => {
+          const data = raw.chart.data
+            .filter(isRecord)
+            .map((pt) => ({
+              ...(typeof pt.display === 'string' && pt.display.trim()
+                ? { display: pt.display.trim() }
+                : {}),
+              label: typeof pt.label === 'string' ? pt.label.trim() : '',
+              value: Number(pt.value),
+            }))
+            .filter((pt) => pt.label.length > 0 && Number.isFinite(pt.value));
+
+          if (data.length === 0) return undefined;
+
+          const ct =
+            typeof raw.chart.chartType === 'string' &&
+            VALID_CHART_TYPES.has(raw.chart.chartType)
+              ? (raw.chart.chartType as DeckSlideChart['chartType'])
+              : 'bar';
+
+          return {
+            chartType: ct,
+            data,
+            ...(typeof raw.chart.title === 'string' && raw.chart.title.trim()
+              ? { title: raw.chart.title.trim() }
+              : {}),
+          };
+        })()
+      : undefined;
+
+  const diagram =
+    isRecord(raw.diagram) &&
+    typeof raw.diagram.source === 'string' &&
+    raw.diagram.source.trim().length > 0
+      ? {
+          source: raw.diagram.source.trim(),
+          ...(typeof raw.diagram.title === 'string' && raw.diagram.title.trim()
+            ? { title: raw.diagram.title.trim() }
+            : {}),
+        }
+      : undefined;
+
+  const durationSeconds =
+    typeof raw.durationSeconds === 'number' &&
+    Number.isFinite(raw.durationSeconds) &&
+    raw.durationSeconds >= 1 &&
+    raw.durationSeconds <= 7200
+      ? Math.round(raw.durationSeconds)
+      : undefined;
+
   return {
     bullets: bullets && bullets.length > 0 ? bullets : undefined,
     callout: callout && callout.text.length > 0 ? callout : undefined,
+    ...(chart ? { chart } : {}),
     code,
     columns: columns && columns.length > 0 ? columns : undefined,
+    ...(diagram ? { diagram } : {}),
+    ...(durationSeconds !== undefined ? { durationSeconds } : {}),
     id:
       typeof raw.id === 'string' && raw.id.trim().length > 0
         ? raw.id.trim()
         : `slide-${slideIndex + 1}`,
     layout,
     ...(math && math.latex.length > 0 ? { math } : {}),
+    ...(metrics && metrics.length > 0 ? { metrics } : {}),
     notes:
       typeof raw.notes === 'string' && raw.notes.trim()
         ? raw.notes.trim()
@@ -634,10 +907,13 @@ function parseAiCandidate(
       ? payload.title.trim()
       : (slides[0]?.title ?? 'Slide Deck');
 
+  const densityWarnings = checkSlideDensityWarnings(slides);
+
   return {
     slides,
     source: 'ai',
     title,
+    ...(densityWarnings.length > 0 ? { warnings: densityWarnings } : {}),
   };
 }
 
@@ -711,8 +987,10 @@ export async function generateDeckLayoutPlan(
  * compilers.
  */
 export function compileSlidePlanToPlateBlocks(
-  plan: DeckLayoutPlan
+  plan: DeckLayoutPlan,
+  options: Readonly<{ allowLiveBlock?: boolean }> = {}
 ): readonly DeckJsonNode[] {
+  const allowLiveBlock = options.allowLiveBlock ?? true;
   const blocks: DeckJsonNode[] = [];
 
   for (let i = 0; i < plan.slides.length; i += 1) {
@@ -778,6 +1056,195 @@ export function compileSlidePlanToPlateBlocks(
       });
     }
 
+    if (slide.metrics && slide.metrics.length > 0) {
+      if (allowLiveBlock) {
+        const elements: Record<string, unknown> = {
+          root: {
+            children: slide.metrics.map((_, idx) => `metric-card-${idx}`),
+            props: {
+              columns: Math.min(3, Math.max(1, slide.metrics.length)),
+              gap: 'md',
+            },
+            type: 'Grid',
+          },
+        };
+
+        for (let mIdx = 0; mIdx < slide.metrics.length; mIdx += 1) {
+          const item = slide.metrics[mIdx];
+
+          if (!item) continue;
+          elements[`metric-card-${mIdx}`] = {
+            children: [`metric-${mIdx}`],
+            props: {},
+            type: 'Card',
+          };
+          elements[`metric-${mIdx}`] = {
+            props: {
+              ...(item.caption ? { caption: item.caption } : {}),
+              label: item.label,
+              value: item.value,
+            },
+            type: 'Metric',
+          };
+        }
+
+        blocks.push({
+          children: [{ text: '' }],
+          id: `live-deck-${slide.id ?? i + 1}-metrics`,
+          spec: {
+            elements,
+            root: 'root',
+            title: slide.title,
+          },
+          stateMode: 'document',
+          stateVersion: 1,
+          title: slide.title,
+          type: 'liveBlock',
+        });
+      } else {
+        blocks.push({
+          children: slide.metrics.map((item) => ({
+            children: [
+              {
+                children: [{ text: item.value }],
+                level: 3,
+                type: 'heading',
+              },
+              {
+                children: [
+                  {
+                    text: item.caption
+                      ? `${item.label} (${item.caption})`
+                      : item.label,
+                  },
+                ],
+                type: 'paragraph',
+              },
+            ],
+            type: 'column',
+            width: 1,
+          })),
+          type: 'columnGroup',
+        });
+      }
+    }
+
+    if (slide.chart && slide.chart.data.length > 0) {
+      if (allowLiveBlock) {
+        blocks.push({
+          children: [{ text: '' }],
+          id: `live-deck-${slide.id ?? i + 1}-chart`,
+          spec: {
+            elements: {
+              chart: {
+                props: {
+                  chartType: slide.chart.chartType ?? 'bar',
+                  data: slide.chart.data,
+                  height: 280,
+                  title: slide.chart.title ?? slide.title,
+                },
+                type: 'Chart',
+              },
+              root: {
+                children: ['chart'],
+                props: {},
+                type: 'Card',
+              },
+            },
+            root: 'root',
+            title: slide.chart.title ?? slide.title,
+          },
+          stateMode: 'document',
+          stateVersion: 1,
+          title: slide.chart.title ?? slide.title,
+          type: 'liveBlock',
+        });
+      } else {
+        blocks.push({
+          children: [
+            {
+              children: [
+                {
+                  children: [
+                    { children: [{ text: 'Label' }], type: 'paragraph' },
+                  ],
+                  header: true,
+                  type: 'tableCell',
+                },
+                {
+                  children: [
+                    { children: [{ text: 'Value' }], type: 'paragraph' },
+                  ],
+                  header: true,
+                  type: 'tableCell',
+                },
+              ],
+              type: 'tableRow',
+            },
+            ...slide.chart.data.map((pt) => ({
+              children: [
+                {
+                  children: [
+                    { children: [{ text: pt.label }], type: 'paragraph' },
+                  ],
+                  type: 'tableCell',
+                },
+                {
+                  children: [
+                    {
+                      children: [{ text: pt.display ?? String(pt.value) }],
+                      type: 'paragraph',
+                    },
+                  ],
+                  type: 'tableCell',
+                },
+              ],
+              type: 'tableRow',
+            })),
+          ],
+          type: 'table',
+        });
+      }
+    }
+
+    if (slide.diagram?.source) {
+      if (allowLiveBlock) {
+        blocks.push({
+          children: [{ text: '' }],
+          id: `live-deck-${slide.id ?? i + 1}-diagram`,
+          spec: {
+            elements: {
+              diagram: {
+                props: {
+                  height: 300,
+                  source: slide.diagram.source,
+                  title: slide.diagram.title ?? slide.title,
+                },
+                type: 'Diagram',
+              },
+              root: {
+                children: ['diagram'],
+                props: {},
+                type: 'Card',
+              },
+            },
+            root: 'root',
+            title: slide.diagram.title ?? slide.title,
+          },
+          stateMode: 'document',
+          stateVersion: 1,
+          title: slide.diagram.title ?? slide.title,
+          type: 'liveBlock',
+        });
+      } else {
+        blocks.push({
+          children: [{ text: slide.diagram.source }],
+          language: 'mermaid',
+          type: 'codeBlock',
+        });
+      }
+    }
+
     if (slide.math?.latex) {
       blocks.push({
         children: [{ text: '' }],
@@ -838,11 +1305,20 @@ export function compileSlidePlanToPlateBlocks(
       });
     }
 
+    const noteLines: string[] = [];
+
+    if (slide.durationSeconds !== undefined) {
+      noteLines.push(`Duration: ${slide.durationSeconds}s`);
+    }
     if (slide.notes && slide.notes.trim().length > 0) {
+      noteLines.push(...slide.notes.split('\n'));
+    }
+
+    if (noteLines.length > 0) {
       blocks.push({
         children: [
           { children: [{ text: 'Speaker notes' }], type: 'summary' },
-          ...slide.notes.split('\n').map((line) => ({
+          ...noteLines.map((line) => ({
             children: [{ text: line }],
             type: 'paragraph',
           })),
@@ -881,7 +1357,11 @@ export function applyDeckLayoutPlan(
     mode?: DeckLayoutApplyMode;
   }> = {}
 ): DeckLayoutApplyResult {
-  const blocks = compileSlidePlanToPlateBlocks(plan);
+  const allowLiveBlock = editor.read.schema.isVoid({
+    children: [{ text: '' }],
+    type: 'liveBlock',
+  });
+  const blocks = compileSlidePlanToPlateBlocks(plan, { allowLiveBlock });
 
   if (blocks.length === 0) {
     return {
@@ -980,6 +1460,27 @@ export function decideDeckLayoutProposal(
   });
 
   return true;
+}
+
+/** Accept or reject all pending `AuthoredPlugin` proposals on the editor in one undoable batch. */
+export function decideAllPendingDeckProposals(
+  editor: Editor,
+  action: 'accept' | 'reject'
+): number {
+  const authored = editor.plugin(AuthoredPlugin);
+
+  if (!authored.installed) return 0;
+
+  const pending = authored.read.changes().items;
+
+  if (pending.length === 0) return 0;
+
+  editor.update((tx) => {
+    tx.history.newBatch();
+    tx.plugin(AuthoredPlugin).decide([{ action, changes: [...pending] }]);
+  });
+
+  return pending.length;
 }
 
 /**
