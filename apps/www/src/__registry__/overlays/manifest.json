@@ -932,7 +932,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "a9033d97136c10174179eb6c26082ef517b5b4d1f7d59f081e92b2f59fad7985",
+  "generation": "08f3c81ccdeac02fcddc1b9a1718f779134c2abe7fc5460e6a049aafbf76bba8",
   "itemCount": 370,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -2064,7 +2064,7 @@
     "r/suggestion-table-demo.json": "fa6171ee10d0a27564a819a5d9bee10c2234749e300fd69b7ee391830c35ad4d",
     "r/suggestion-toolbar-button.json": "8cc337d8f2019eff280ee6a1c5b295c86935dfb2d6450224904f77f248bc5486",
     "r/suggestion-view-demo.json": "065e0705bfd2ea5e1672fee049bf0ea42cc1b95196b0c87b5d3d12549c817b65",
-    "r/suggestion.json": "a64ced0b4843681d898d0e31e4ebf789b91fd0fa877226397c697fbde23ec0f7",
+    "r/suggestion.json": "0e3b0d90948e03cdfb4e556a8a1c031d7746028284132681fa473de04c719382",
     "r/supertags-demo.json": "ab3f58da8f1ac2860dc61214823f05a8df66afc9611fe5d622ff3e55ce4394f3",
     "r/supertags-engine.json": "a4ab2bfd070b6108eecd42156be8375121a060321c7b2b6193019dcc606d71fa",
     "r/supertags-static.json": "e8ed32a904904c9d3041283e678c2997cc17f091699df239da2ddf1478ac6a12",
