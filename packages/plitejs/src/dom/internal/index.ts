@@ -110,6 +110,7 @@ export {
   readEditableDOMSelectionRange,
   resolveDOMReach,
   resolveDOMTargetView,
+  shouldSuppressSelectionProbeEvent,
   writeEditableDOMSelection,
 } from '../plugin/dom-root-runtime';
 export {

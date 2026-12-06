@@ -44,6 +44,7 @@ import {
   readDOMSelectionRecord,
   readShadowAwareDOMSelectionRange,
   readsSelectionAsHost,
+  sameDOMSelectionPoints,
 } from '../utils/selection-writes';
 import { EDITOR_TO_DOM_SCOPE_LISTENERS } from '../utils/weak-maps';
 import {
@@ -563,6 +564,8 @@ const ACTIVE_SELECTION_PROBES = new WeakMap<
   {
     activeDepth: number;
     generation: number;
+    restoredPoints: DOMSelectionPoints | null;
+    suppressPostProbeEcho: boolean;
     timer: ReturnType<typeof setTimeout> | null;
   }
 >();
@@ -574,9 +577,30 @@ export const isSelectionProbeActive = (root: Element | null | undefined) => {
   return !!entry && (entry.activeDepth > 0 || entry.timer !== null);
 };
 
+export const shouldSuppressSelectionProbeEvent = (
+  root: Element | null | undefined,
+  selection: Selection | null
+) => {
+  if (!root) return false;
+  const entry = ACTIVE_SELECTION_PROBES.get(root);
+
+  if (!entry) return false;
+  if (entry.activeDepth > 0) return true;
+  if (entry.timer === null || !entry.suppressPostProbeEcho) return false;
+
+  return sameDOMSelectionPoints(
+    readEditableDOMSelectionPoints(root, selection),
+    entry.restoredPoints
+  );
+};
+
 export const withSuppressedSelectionProbe = <T>(
   root: Element,
-  callback: () => T
+  callback: () => T,
+  options?: Readonly<{
+    restoredPoints: DOMSelectionPoints | null;
+    suppressPostProbeEcho: boolean;
+  }>
 ): T => {
   const existing = ACTIVE_SELECTION_PROBES.get(root);
 
@@ -585,7 +609,18 @@ export const withSuppressedSelectionProbe = <T>(
     existing.timer = null;
   }
 
-  const entry = existing ?? { activeDepth: 0, generation: 0, timer: null };
+  const entry = existing ?? {
+    activeDepth: 0,
+    generation: 0,
+    restoredPoints: null,
+    suppressPostProbeEcho: true,
+    timer: null,
+  };
+
+  if (entry.activeDepth === 0) {
+    entry.restoredPoints = options?.restoredPoints ?? null;
+    entry.suppressPostProbeEcho = options?.suppressPostProbeEcho ?? true;
+  }
 
   entry.activeDepth += 1;
   entry.generation += 1;

@@ -2,8 +2,8 @@ import { getSelection } from '../../dom';
 import {
   findDOMRootRuntime,
   isSelectionOwnedByEditable,
-  isSelectionProbeActive,
   readEditableDOMSelectionPoints,
+  shouldSuppressSelectionProbeEvent,
 } from '../../dom/internal';
 import { isDOMHTMLElement } from '../../dom/utils/dom';
 import type { EditableInputController } from './input-controller';
@@ -196,7 +196,6 @@ export const attachEditableSelectionChangeListener = ({
     notify: () => {
       if (
         !root.isConnected ||
-        isSelectionProbeActive(root) ||
         (state.activeIntent === 'history' &&
           state.selectionAuthority?.kind === 'model' &&
           state.selectionAuthority.origin === 'repair-induced' &&
@@ -208,6 +207,10 @@ export const attachEditableSelectionChangeListener = ({
       const domSelection = getSelection(
         root.getRootNode() as Document | ShadowRoot
       );
+
+      if (shouldSuppressSelectionProbeEvent(root, domSelection)) {
+        return;
+      }
 
       if (isSelectionOwnedByEditable(root, domSelection)) {
         markPendingDOMSelectionImport(state, editor);

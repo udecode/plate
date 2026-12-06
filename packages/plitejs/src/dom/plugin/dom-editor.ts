@@ -36,7 +36,12 @@ import {
 } from '../../core/public-state';
 import { readRootEntries } from '../../core/root-entries';
 import { getSelectionDOMRange } from '../../core/selection-protocol';
-import { getPlacementGeneration, placedSince } from '../../core/view-carets';
+import {
+  getPlacementGeneration,
+  holdsCaret,
+  holdsCaretAt,
+  placedSince,
+} from '../../core/view-carets';
 import { countCoreWork } from '../../core/work';
 import { getOwnViewPresentation } from '../../editor-runtime-view';
 import {
@@ -77,8 +82,11 @@ import {
 import { isAndroidDOMHost, isGeckoDOMHost } from '../utils/environment';
 import { Key } from '../utils/key';
 import {
+  type DOMSelectionPoints,
   getDOMRangeSelectionPoints,
   readDOMSelectionRange,
+  readDOMSelectionRecord,
+  sameDOMSelectionPoints,
 } from '../utils/selection-writes';
 import {
   EDITOR_TO_ELEMENT,
@@ -3899,7 +3907,46 @@ export const isTrackedMutation = (
   return isTrackedMutation(editor, parentMutation, batch);
 };
 
+const isSavedSelectionSettledBeforeProbe = (
+  view: EditorType,
+  root: Element,
+  tree: Document | ShadowRoot,
+  savedPoints: DOMSelectionPoints | null
+) => {
+  const record = readDOMSelectionRecord(tree);
+
+  if (record && sameDOMSelectionPoints(savedPoints, record.points)) {
+    return true;
+  }
+
+  if (!savedPoints) {
+    return !holdsCaret(view) || !view.read.selection();
+  }
+
+  if (
+    !holdsCaret(view) ||
+    !containsShadowAware(root, savedPoints.anchor[0]) ||
+    !containsShadowAware(root, savedPoints.focus[0])
+  ) {
+    return false;
+  }
+
+  const anchor = DOMEditorImpl.resolvePoint(view, savedPoints.anchor, {
+    exactMatch: false,
+  });
+  const focus =
+    savedPoints.anchor[0] === savedPoints.focus[0] &&
+    savedPoints.anchor[1] === savedPoints.focus[1]
+      ? anchor
+      : DOMEditorImpl.resolvePoint(view, savedPoints.focus, {
+          exactMatch: false,
+        });
+
+  return !!anchor && !!focus && holdsCaretAt(view, { anchor, focus });
+};
+
 const probeSelectionModify = (
+  view: EditorType,
   root: Element,
   domPoint: DOMPoint,
   alter: 'extend' | 'move',
@@ -3926,54 +3973,55 @@ const probeSelectionModify = (
 
   if (!selection || !modify || selection.rangeCount > 1) return null;
 
-  const savedShadowPoints =
-    tree.nodeType === 11
+  const savedPoints: DOMSelectionPoints | null =
+    (tree.nodeType === 11
       ? readEditableDOMSelectionPoints(root, selection)
-      : null;
-  const saved = savedShadowPoints
-    ? {
-        anchorNode: savedShadowPoints.anchor[0],
-        anchorOffset: savedShadowPoints.anchor[1],
-        focusNode: savedShadowPoints.focus[0],
-        focusOffset: savedShadowPoints.focus[1],
-      }
-    : selection.anchorNode && selection.focusNode
+      : null) ??
+    (selection.anchorNode && selection.focusNode
       ? {
-          anchorNode: selection.anchorNode,
-          anchorOffset: selection.anchorOffset,
-          focusNode: selection.focusNode,
-          focusOffset: selection.focusOffset,
+          anchor: [selection.anchorNode, selection.anchorOffset],
+          focus: [selection.focusNode, selection.focusOffset],
         }
-      : null;
+      : null);
+  const suppressPostProbeEcho = isSavedSelectionSettledBeforeProbe(
+    view,
+    root,
+    tree,
+    savedPoints
+  );
 
-  return withSuppressedSelectionProbe(root, () => {
-    try {
-      selection.collapse(domPoint[0], domPoint[1]);
-      Reflect.apply(modify, selection, [alter, direction, granularity]);
+  return withSuppressedSelectionProbe(
+    root,
+    () => {
+      try {
+        selection.collapse(domPoint[0], domPoint[1]);
+        Reflect.apply(modify, selection, [alter, direction, granularity]);
 
-      const movedShadowPoints =
-        tree.nodeType === 11
-          ? readEditableDOMSelectionPoints(root, selection)
-          : null;
+        const movedShadowPoints =
+          tree.nodeType === 11
+            ? readEditableDOMSelectionPoints(root, selection)
+            : null;
 
-      return movedShadowPoints
-        ? movedShadowPoints.focus
-        : selection.focusNode
-          ? ([selection.focusNode, selection.focusOffset] as DOMPoint)
-          : null;
-    } finally {
-      if (saved) {
-        selection.setBaseAndExtent(
-          saved.anchorNode,
-          saved.anchorOffset,
-          saved.focusNode,
-          saved.focusOffset
-        );
-      } else {
-        selection.removeAllRanges();
+        return movedShadowPoints
+          ? movedShadowPoints.focus
+          : selection.focusNode
+            ? ([selection.focusNode, selection.focusOffset] as DOMPoint)
+            : null;
+      } finally {
+        if (savedPoints) {
+          selection.setBaseAndExtent(
+            savedPoints.anchor[0],
+            savedPoints.anchor[1],
+            savedPoints.focus[0],
+            savedPoints.focus[1]
+          );
+        } else {
+          selection.removeAllRanges();
+        }
       }
-    }
-  });
+    },
+    { restoredPoints: savedPoints, suppressPostProbeEcho }
+  );
 };
 
 export const createDOMEditorCapability = <
@@ -3995,6 +4043,7 @@ export const createDOMEditorCapability = <
     if (!root || !domPoint) return null;
 
     const nextDOMPoint = probeSelectionModify(
+      view,
       root,
       domPoint,
       'move',
@@ -4248,6 +4297,7 @@ export const resolveVisualLineBoundaryPoint = (
   const beforeRect = geometry.pointRect(domPoint, { mode: 'probe' });
 
   const nextDOMPoint = probeSelectionModify(
+    view,
     root,
     domPoint,
     options.alter,
