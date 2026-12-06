@@ -726,7 +726,7 @@ export const richTextEditorValue: EditorDocumentValue = {
                   id: 'fill.63',
                   children: [
                     {
-                      text: 'Paid (Comments Pro)',
+                      text: 'Paid Add-on',
                     },
                   ],
                 },
@@ -747,7 +747,7 @@ export const richTextEditorValue: EditorDocumentValue = {
                   id: 'fill.66',
                   children: [
                     {
-                      text: 'Emoji Picker',
+                      text: 'DOCX Import & Export',
                     },
                   ],
                 },
@@ -778,7 +778,7 @@ export const richTextEditorValue: EditorDocumentValue = {
                   id: 'fill.70',
                   children: [
                     {
-                      text: 'Paid Extension',
+                      text: 'Paid Add-on',
                     },
                   ],
                 },
@@ -799,7 +799,7 @@ export const richTextEditorValue: EditorDocumentValue = {
                   id: 'fill.73',
                   children: [
                     {
-                      text: 'Table of Contents',
+                      text: 'Page Layout & Pagination',
                     },
                   ],
                 },
@@ -830,7 +830,7 @@ export const richTextEditorValue: EditorDocumentValue = {
                   id: 'fill.77',
                   children: [
                     {
-                      text: 'Paid Extension',
+                      text: 'Paid ($149+/mo)',
                     },
                   ],
                 },
@@ -851,7 +851,7 @@ export const richTextEditorValue: EditorDocumentValue = {
                   id: 'fill.80',
                   children: [
                     {
-                      text: 'Drag Handle',
+                      text: 'Offline Oplog & E2EE',
                     },
                   ],
                 },
@@ -882,7 +882,7 @@ export const richTextEditorValue: EditorDocumentValue = {
                   id: 'fill.84',
                   children: [
                     {
-                      text: 'Paid Extension',
+                      text: 'DIY / Cloud TLS',
                     },
                   ],
                 },
@@ -934,7 +934,7 @@ export const richTextEditorValue: EditorDocumentValue = {
                   id: 'fill.91',
                   children: [
                     {
-                      text: 'Hocuspocus (OSS/Paid)',
+                      text: 'MIT (Hocuspocus) / Cloud',
                     },
                   ],
                 },

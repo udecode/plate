@@ -369,37 +369,7 @@ export const playgroundValue: EditorDocumentValue = {
             },
             {
               children: [
-                {
-                  children: [{ text: 'Paid (Comments Pro)' }],
-                  type: 'paragraph',
-                },
-              ],
-              type: 'tableCell',
-            },
-          ],
-          type: 'tableRow',
-        },
-        {
-          children: [
-            {
-              children: [
-                { children: [{ text: 'Emoji Picker' }], type: 'paragraph' },
-              ],
-              type: 'tableCell',
-            },
-            {
-              children: [
-                {
-                  textAlign: 'center',
-                  children: [{ text: '✅' }],
-                  type: 'paragraph',
-                },
-              ],
-              type: 'tableCell',
-            },
-            {
-              children: [
-                { children: [{ text: 'Paid Extension' }], type: 'paragraph' },
+                { children: [{ text: 'Paid Add-on' }], type: 'paragraph' },
               ],
               type: 'tableCell',
             },
@@ -411,7 +381,7 @@ export const playgroundValue: EditorDocumentValue = {
             {
               children: [
                 {
-                  children: [{ text: 'Table of Contents' }],
+                  children: [{ text: 'DOCX Import & Export' }],
                   type: 'paragraph',
                 },
               ],
@@ -429,7 +399,7 @@ export const playgroundValue: EditorDocumentValue = {
             },
             {
               children: [
-                { children: [{ text: 'Paid Extension' }], type: 'paragraph' },
+                { children: [{ text: 'Paid Add-on' }], type: 'paragraph' },
               ],
               type: 'tableCell',
             },
@@ -440,7 +410,10 @@ export const playgroundValue: EditorDocumentValue = {
           children: [
             {
               children: [
-                { children: [{ text: 'Drag Handle' }], type: 'paragraph' },
+                {
+                  children: [{ text: 'Page Layout & Pagination' }],
+                  type: 'paragraph',
+                },
               ],
               type: 'tableCell',
             },
@@ -456,7 +429,40 @@ export const playgroundValue: EditorDocumentValue = {
             },
             {
               children: [
-                { children: [{ text: 'Paid Extension' }], type: 'paragraph' },
+                { children: [{ text: 'Paid ($149+/mo)' }], type: 'paragraph' },
+              ],
+              type: 'tableCell',
+            },
+          ],
+          type: 'tableRow',
+        },
+        {
+          children: [
+            {
+              children: [
+                {
+                  children: [{ text: 'Offline Oplog & E2EE' }],
+                  type: 'paragraph',
+                },
+              ],
+              type: 'tableCell',
+            },
+            {
+              children: [
+                {
+                  textAlign: 'center',
+                  children: [{ text: '✅' }],
+                  type: 'paragraph',
+                },
+              ],
+              type: 'tableCell',
+            },
+            {
+              children: [
+                {
+                  children: [{ text: 'DIY / Cloud TLS' }],
+                  type: 'paragraph',
+                },
               ],
               type: 'tableCell',
             },
@@ -487,7 +493,7 @@ export const playgroundValue: EditorDocumentValue = {
             {
               children: [
                 {
-                  children: [{ text: 'Hocuspocus (OSS/Paid)' }],
+                  children: [{ text: 'MIT (Hocuspocus) / Cloud' }],
                   type: 'paragraph',
                 },
               ],

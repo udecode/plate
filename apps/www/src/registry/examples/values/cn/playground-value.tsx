@@ -355,7 +355,7 @@ export const playgroundValue: EditorDocumentValue = {
             {
               children: [
                 {
-                  children: [{ text: '付费（评论专业版）' }],
+                  children: [{ text: '付费附加' }],
                   type: 'paragraph',
                 },
               ],
@@ -368,7 +368,7 @@ export const playgroundValue: EditorDocumentValue = {
           children: [
             {
               children: [
-                { children: [{ text: '表情选择器' }], type: 'paragraph' },
+                { children: [{ text: 'DOCX 导入导出' }], type: 'paragraph' },
               ],
               type: 'tableCell',
             },
@@ -384,32 +384,7 @@ export const playgroundValue: EditorDocumentValue = {
             },
             {
               children: [
-                { children: [{ text: '付费扩展' }], type: 'paragraph' },
-              ],
-              type: 'tableCell',
-            },
-          ],
-          type: 'tableRow',
-        },
-        {
-          children: [
-            {
-              children: [{ children: [{ text: '目录' }], type: 'paragraph' }],
-              type: 'tableCell',
-            },
-            {
-              children: [
-                {
-                  textAlign: 'center',
-                  children: [{ text: '✅' }],
-                  type: 'paragraph',
-                },
-              ],
-              type: 'tableCell',
-            },
-            {
-              children: [
-                { children: [{ text: '付费扩展' }], type: 'paragraph' },
+                { children: [{ text: '付费附加' }], type: 'paragraph' },
               ],
               type: 'tableCell',
             },
@@ -420,7 +395,7 @@ export const playgroundValue: EditorDocumentValue = {
           children: [
             {
               children: [
-                { children: [{ text: '拖拽手柄' }], type: 'paragraph' },
+                { children: [{ text: '分页排版' }], type: 'paragraph' },
               ],
               type: 'tableCell',
             },
@@ -436,7 +411,40 @@ export const playgroundValue: EditorDocumentValue = {
             },
             {
               children: [
-                { children: [{ text: '付费扩展' }], type: 'paragraph' },
+                { children: [{ text: '付费（$149+/月）' }], type: 'paragraph' },
+              ],
+              type: 'tableCell',
+            },
+          ],
+          type: 'tableRow',
+        },
+        {
+          children: [
+            {
+              children: [
+                {
+                  children: [{ text: '离线操作日志与 E2EE' }],
+                  type: 'paragraph',
+                },
+              ],
+              type: 'tableCell',
+            },
+            {
+              children: [
+                {
+                  textAlign: 'center',
+                  children: [{ text: '✅' }],
+                  type: 'paragraph',
+                },
+              ],
+              type: 'tableCell',
+            },
+            {
+              children: [
+                {
+                  children: [{ text: '自建 / 云端 TLS' }],
+                  type: 'paragraph',
+                },
               ],
               type: 'tableCell',
             },
@@ -464,7 +472,7 @@ export const playgroundValue: EditorDocumentValue = {
             {
               children: [
                 {
-                  children: [{ text: 'Hocuspocus（开源/付费）' }],
+                  children: [{ text: 'MIT（Hocuspocus）/ 云' }],
                   type: 'paragraph',
                 },
               ],

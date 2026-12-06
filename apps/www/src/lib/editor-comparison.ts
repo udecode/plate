@@ -138,6 +138,7 @@ export const EDITOR_COMPARISON_TONES: ReadonlyArray<{
 
 const CN_LABELS: Record<string, string> = {
   '3rd-party': '第三方',
+  'Alpha board': 'Alpha 白板',
   Basic: '基础',
   'Break only': '仅分页符',
   'Built-in': '内置',
@@ -157,6 +158,7 @@ const CN_LABELS: Record<string, string> = {
   'Flat per org': '按组织固定',
   Free: '免费',
   Hidden: '不开放',
+  'HTML / Paid MD': 'HTML / 付费 MD',
   'HTML only': '仅 HTML',
   'In DOCX': '嵌入 DOCX',
   'In-place': '原地编辑',
@@ -164,14 +166,18 @@ const CN_LABELS: Record<string, string> = {
   'Low-level': '底层',
   'MCP (AGPL)': 'MCP (AGPL)',
   'MIT / Paid': 'MIT / 付费',
+  'MIT @lexical/yjs': 'MIT @lexical/yjs',
   'MIT blobs': 'MIT 对象库',
   'MIT bridge': 'MIT 桥接',
   'MIT E2EE': 'MIT 端到端',
   'MIT FTS5': 'MIT FTS5',
   'MIT graph': 'MIT 图谱',
+  'MIT Hocuspocus': 'MIT Hocuspocus',
   'MIT oplog': 'MIT 日志',
   'MIT server': 'MIT 服务端',
+  'MIT starter / Paid': 'MIT 模板 / 付费',
   None: '无',
+  'Optional $1,490/yr': '可选 $1,490/年',
   Paid: '付费',
   'Paid add-on': '付费附加',
   'Paid kits': '付费套件',
@@ -179,6 +185,7 @@ const CN_LABELS: Record<string, string> = {
   Plugins: '插件',
   'React only': '仅 React',
   'Self-host': '自托管',
+  'Self-host / Cloud': '自托管 / 云',
   'Self-host, zero PII': '自托管，零 PII',
   Themed: '主题化',
   Themes: '主题',
@@ -271,7 +278,10 @@ export const EDITOR_COMPARISON_GROUPS: readonly EditorComparisonGroup[] = [
       ]),
       row('hosting', { cn: '零托管与计量', en: 'Zero hosting / metering' }, [
         cell('yes', 'Zero PII'),
-        cell('partial', 'Cloud caps'),
+        cell('partial', 'Self-host / Cloud', {
+          cn: '核心与 Hocuspocus 可自托管；Tiptap Cloud 按文档数与开发者席位计量',
+          en: 'Core and Hocuspocus are self-hostable; Tiptap Cloud meters docs and dev seats',
+        }),
         cell('yes', 'Self-host'),
         cell('yes', 'Self-host'),
         cell('yes', 'Self-host'),
@@ -282,7 +292,10 @@ export const EDITOR_COMPARISON_GROUPS: readonly EditorComparisonGroup[] = [
       ]),
       row('shadcn-ui', { cn: '可复制 shadcn UI', en: 'Copy-owned shadcn UI' }, [
         cell('yes', 'Built-in'),
-        cell('paid', 'Paid kits'),
+        cell('partial', 'MIT starter / Paid', {
+          cn: '提供免费 MIT React 起步模板与 CLI 组件，完整 UI 套件与高级模板需付费',
+          en: 'Ships a free MIT React starter and CLI components; full UI kits and templates are paid',
+        }),
         cell('partial', 'Themed'),
         cell('partial', 'BYO UI'),
         cell('partial', 'BYO UI'),
@@ -314,9 +327,15 @@ export const EDITOR_COMPARISON_GROUPS: readonly EditorComparisonGroup[] = [
     rows: [
       row('sync', { cn: '实时同步 (开源)', en: 'Real-time sync (OSS)' }, [
         cell('yes', 'MIT server'),
-        cell('partial', 'Yjs / Cloud'),
+        cell('yes', 'MIT Hocuspocus', {
+          cn: '官方 MIT Hocuspocus 服务端（基于 Yjs）可自托管，另提供托管 Tiptap Cloud',
+          en: 'Official MIT Hocuspocus server (Yjs-based) is self-hostable; hosted Tiptap Cloud is optional',
+        }),
         cell('yes', 'Yjs'),
-        cell('partial', 'Yjs plugin'),
+        cell('yes', 'MIT @lexical/yjs', {
+          cn: '官方 MIT @lexical/yjs 协作绑定，需自配 Yjs 服务端',
+          en: 'Official MIT @lexical/yjs collaboration binding; bring your own Yjs server',
+        }),
         cell('partial', '3rd-party'),
         no,
         cell('paid', '$299/mo'),
@@ -392,7 +411,10 @@ export const EDITOR_COMPARISON_GROUPS: readonly EditorComparisonGroup[] = [
           cell('yes', 'Built-in'),
           cell('yes', 'MIT'),
           cell('partial', 'DIY'),
-          cell('partial', 'HTML only'),
+          cell('partial', 'HTML / Paid MD', {
+            cn: '核心内置 HTML；Markdown 插件属于付费层级',
+            en: 'HTML is built in; Markdown plugin is on paid tiers',
+          }),
           cell('yes', 'Built-in'),
           cell('partial', 'HTML/Delta'),
           cell('partial', 'DOCX-first'),
@@ -436,7 +458,20 @@ export const EDITOR_COMPARISON_GROUPS: readonly EditorComparisonGroup[] = [
       row(
         'board-deck-ink',
         { cn: '白板、演示与墨迹', en: 'Board, deck & ink' },
-        [cell('yes', 'MIT'), no, no, no, no, no, no, no, no]
+        [
+          cell('yes', 'MIT'),
+          cell('partial', 'Alpha board', {
+            cn: '提供实验性 Alpha Whiteboard 扩展，无内置演示文稿或文档级墨迹层',
+            en: 'Experimental alpha Whiteboard extension; no built-in slide decks or document ink layer',
+          }),
+          no,
+          no,
+          no,
+          no,
+          no,
+          no,
+          no,
+        ]
       ),
       row('frameworks', { cn: '非 React 框架', en: 'Non-React frameworks' }, [
         cell('partial', 'React + WV', {
@@ -475,8 +510,8 @@ export const EDITOR_COMPARISON_GROUPS: readonly EditorComparisonGroup[] = [
             en: 'Browser offline storage relies on third-party y-indexeddb with Yjs',
           }),
           cell('partial', 'DIY / Yjs', {
-            cn: '需自行组合 @lexical/yjs 与第三方 y-indexeddb 或自建存储',
-            en: 'Requires pairing @lexical/yjs with third-party y-indexeddb or custom persistence',
+            cn: '需组合 @lexical/yjs（含实验性离线持久化）与 y-indexeddb 或自建存储',
+            en: 'Pairs @lexical/yjs (with experimental offline persistence) with y-indexeddb or custom storage',
           }),
           cell('partial', 'DIY'),
           no,
@@ -625,9 +660,9 @@ export const EDITOR_PRICING_ROWS: readonly EditorPricingRow[] = [
       cn: '1 个组织不限开发者与自有应用；不含 OEM/客户分发',
       en: '1 org, unlimited devs and own apps; no OEM/client redistribution',
     }),
-    paidEntry: cell('yes', 'Pro $1,490/yr', {
-      cn: '可选按年授权（无月付）。Beta 价：Pro $1,490/年（折合 $124/月），Business $4,990/年（折合 $416/月），已安装代码永久回退，早期访问',
-      en: 'Optional annual license (no monthly plan). Beta rates: Pro $1,490/yr ($124/mo equiv), Business $4,990/yr ($416/mo equiv), perpetual fallback on installed code, early access',
+    paidEntry: cell('paid', 'Optional $1,490/yr', {
+      cn: 'MIT 编辑器核心免费；可选 Pro/Business 按年授权（无月付）。Beta 价：Pro $1,490/年（折合 $124/月），Business $4,990/年（折合 $416/月），已安装代码永久回退，早期访问',
+      en: 'MIT editor core is free; optional annual Pro/Business license (no monthly plan). Beta rates: Pro $1,490/yr ($124/mo equiv), Business $4,990/yr ($416/mo equiv), perpetual fallback on installed code, early access',
     }),
   },
   {

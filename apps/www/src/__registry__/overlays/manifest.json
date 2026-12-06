@@ -932,7 +932,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "32535d05dee9149e0ad6234590e8b69c03442114bd73feb6d8313e20874a9502",
+  "generation": "d70aac3541b89b112a9f3f22613e8a06bf41bcd8b9d71c9e96ab918a7bfe53a3",
   "itemCount": 370,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -1880,7 +1880,7 @@
     "r/dropdown-chip.json": "a146deaa44bf563a3f9edbecbd55619f3ebfc6b3f32f57714e6b715094a3a145",
     "r/e2ee-room-console.json": "3049b191e83ac386f4533fda526ffbf4ca163566ffd8c0dee0ba6eaa6beb1f70",
     "r/e2ee-vault-engine.json": "4f537b943d2c9aa4eba410c4c80103e34bfc106d5da6ee84b96b808d8be0b992",
-    "r/editor-ai.json": "13676a4226b3fad7ed3f2e1bc79e8673344d5bc3a0eaeea24d161015c93f40e3",
+    "r/editor-ai.json": "23725dcd99e3072835052da76f4181a4b958445d30f6ca1ef5990ce82b8dd839",
     "r/editor-basic.json": "ed570df7cab81ea089629493c3bbf64d7dc9c5ce44d098ce872b8ab18cea36ed",
     "r/editor-command.json": "a5558cfaaa30ec44b49da5f0f07c0db657dbf5258ed420b85c32481f9a59fa6b",
     "r/editor-context-menu.json": "493daf454c0cb5b4ab9bc87bdd8fd4645679a99e4380b21ef5718855efb25324",
