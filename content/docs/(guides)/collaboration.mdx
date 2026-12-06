@@ -135,6 +135,54 @@ Do not rely on UI mode or client-side plugins for access control:
 - **Treat block locks as editing ergonomics.** [Block Lock](/docs/lock) prevents accidental edits, drags, and AI rewrites on locked clauses in the client, but does not enforce server-side per-user authorization.
 - **Authorize comment mutations in your API.** `CommentsPlugin` delegates durable creates, replies, edits, and resolutions to your `mutate` handler so your backend checks permissions before persisting rows.
 
+## Verification and migration readiness
+
+`platejs/sync` uses a server-authoritative change log and an optional local causal oplog instead of third-party Yjs bindings. Deterministic fault-injection simulations, property-based invariant suites, and runtime contract tests verify reconnect recovery, offline cold merge, live schema evolution, and multi-tab failover.
+
+### Reconnect recovery and conflict handling
+
+- **In-memory vs durable outbox:** `SyncPlugin` buffers unsent edits in memory during brief disconnects and rebases them over server entries on reconnect. While `unsent > 0`, the client attaches a browser `beforeunload` warning, and closing the tab drops in-memory drafts. Pass `storage` (any `StorageAdapter` from `platejs/sync/local`) and `locks` (`createWebLocks`) to persist unsent batches across tab reloads and crashes.
+- **No silent loss on expired bases or refusals:** When server compaction or a schema upgrade advances past a client's base revision (`'expired'`), or when the room refuses a batch (`'conflict'`, `'refused'`, `'decision'`, `'judged'`, `'invalid'`, or `'size'`), the client moves unconfirmed edits into `editor.api.sync.kept()` with full text and lossless `exportChange()`.
+- **Explicit recovery actions:** Resolve kept items in `SyncReview` or with `editor.api.sync.decide(id, 'apply' | 'suggest' | 'discard')`. Applying an expired batch runs a 3-way branch merge that converges non-conflicting edits and refuses hard same-span conflicts (`reason: 'conflict'`). Passing `'suggest'` turns a kept plain edit into an authored proposal. Terminal `'epoch'`, `'ahead'`, or `'invalid'` stops require `editor.api.sync.recover()` to move unsent batches into kept cards and reconnect from room head. `restart()` retries transient auth or open failures only.
+- **Single-writer fencing and multi-tab failover:** `createSyncServer` runs one authoritative writer per room with sticky room routing and durable `(epoch, head, revision)` CAS fencing over `postgresStorage` or `syncRoom` Durable Objects. Multi-tab browser sessions share one physical WebSocket and one exclusive local storage writer through `createMultiTabCoordinator`. During leader handoff, follower writes fail fast with `MultiTabCoordinatorError` (`'leader-changed'`) instead of overwriting a newer head.
+
+### Offline 3-way cold merge
+
+Use `platejs/sync/local` (`LocalSyncPlugin` or `createLocalOplog`) when users edit offline across reloads or long disconnects. Lock-free `indexedDbStorageAdapter`, `opfsStorageAdapter`, and `sqliteStorageAdapter` persist a causal oplog (`OpId`, `Frontiers`, `VersionVector`) and exchange binary `'update'`, `'updates-in-range'`, `'snapshot'`, or `'shallow-snapshot'` payloads.
+
+- **Deterministic convergence:** Concurrent text inserts preserve every peer's text across all delivery orders, and colliding block IDs remint so both blocks survive.
+- **Explicit 3-way conflict boundaries:** Call `importBatch` or `mergeCold({ base, remote, strategy: 'auto' | 'keep-conflicts' })` to reconcile diverged offline copies. Under `'keep-conflicts'`, hard conflicts return structured records for `resolveConflicts` instead of overwriting text silently. `mergeCold` requires explicit `base` and `remote` documents; omitting either throws `LocalSyncError` with code `'missing-base'`. If no schema lens connects the two versions, `mergeCold` returns `{ status: 'schema-mismatch' }`.
+
+### Cambria live schema-evolution lenses
+
+Named schemas (`schema: { id, version }`) let stored documents and live rooms evolve without forcing every client onto one bundle version at once:
+
+- **Additive upgrades in place:** When a newer schema accepts the current document unchanged, `createSyncServer` upgrades room metadata in place without resetting the room epoch.
+- **Bidirectional Cambria lenses:** Define composable lenses (`renameElement`, `renameField`, `convertValue`, `defaultField`, `wrapNode`, `renameRecordSet`) in `defineSchemaLensGraph` from `platejs` and pass `schemaLenses` to `createSyncServer`, `LocalSyncPlugin`, or `createLocalOplog`. Older and newer clients co-edit one live room while the server translates documents and incremental `DocumentChange` deltas in both directions and keeps newer-schema fields through `targetBase`. The server runs grant `EditorLens` redaction before `SchemaLens` translation so hidden blocks stay hidden across versions. Projection cursors that cross a schema boundary fall back to a snapshot.
+- **One-way breaking cutovers:** For migrations that cannot invert cleanly, pass a `migrate` hook backed by `defineDocumentMigrations` and `migrateDocument` from `platejs/migrations` to rewrite persisted rooms atomically into a new CAS-fenced epoch.
+
+### Automated proof suites
+
+Run these suites on a checkout of the repository to verify each claim against current code:
+
+| Suite | Command | Verified scope |
+| --- | --- | --- |
+| Reconnect and fault simulation | `pnpm check:sync-simulation` | 500 seeds of 200 steps injecting room failures, dial failures, lost receipts, room crashes, checkpoints, and tab crash drops across 13 invariants: zero silent loss on live tabs, multi-root and record convergence, `projectRead` zero-leak parity, conditional-head CAS, and authored decision convergence. |
+| Local oplog, cold merge, and E2EE | `pnpm check:local-sync-invariants` | 5 property-based suites checking differential parity across Memory, IndexedDB, OPFS, and SQLite adapters, 6-permutation 3-peer convergence, lock-free multi-tab compaction, 3-way cold merge conflict boundaries, and WebCrypto E2EE tamper and revocation checks. |
+| Live schema-evolution lenses | `pnpm check:schema-lenses-invariants` | 150 randomized Cambria round-trip and change-translation runs plus live mixed-version `SyncServer` co-editing, `EditorLens`-before-`SchemaLens` redaction order, out-of-order `LocalOplog` replay, and O(touched) delta scaling. |
+| Multi-tab coordination and server AI agents | `pnpm check:multi-tab-sync-invariants` | Single-writer leader fencing (`maxConcurrentWriters === 1`), single-socket room multiplexing across tabs, `SharedWorker` failover, plus Durable Objects storage and `createSyncServerAgent` contract specs. |
+
+### Adoption-gate checklist
+
+Before replacing an existing sync stack, run a spike against your production document schema and confirm six gates:
+
+1. **Test concurrent human and AI edits on your custom blocks.** Configure `createSyncServer` with your custom element plugins and named `schema: { id, version }`, connect two browser editors plus `createSyncServerAgent` from `platejs/ai`, and edit the same custom block concurrently under `'suggest'` and `'edit'` grants.
+2. **Test proposal accept, reject, and undo.** Propose text and custom-block changes from a `'suggest'` peer or AI agent, accept and reject them from a peer with `decide: true`, then undo and redo local edits and decisions to confirm remote commits stay out of local undo history and take-backs converge.
+3. **Test disconnect, reload, and expired-base recovery.** Call `editor.api.sync.setOnline(false)`, edit both online and offline tabs including a tab reload with durable `storage` attached, compact the server past the offline client's base revision, reconnect, and verify clean rebases alongside `SyncReview` handling for hard conflicts (`'apply'`, `'suggest'`, `'discard'`).
+4. **Test offline 3-way cold merge for disconnected sessions.** If your product supports multi-day offline editing, attach `LocalSyncPlugin`, diverge two local copies, run `importBatch` or `mergeCold` with `'keep-conflicts'`, and verify your UI resolves conflicts through `resolveConflicts`.
+5. **Test one live schema upgrade.** Add a version 2 schema change via `defineSchemaLensGraph` while a version 1 client stays connected, verify mixed-version edits converge without an epoch reset, and exercise a `migrate` cutover for one breaking change.
+6. **Verify sticky room routing and WebSocket upgrade headers.** Confirm your deployment routes all connections for one room to one writer instance over Cloudflare Durable Objects or consistent-hashed pods backed by primary read-write PostgreSQL, and echoes `Sec-WebSocket-Protocol: editor-sync.1`.
+
 ## Next steps
 
 - Set up real-time rooms, storage adapters, and offline recovery in [Sync](/docs/sync).
