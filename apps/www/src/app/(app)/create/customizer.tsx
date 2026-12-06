@@ -517,7 +517,12 @@ export function Customizer({
           </CopyButton>
           <OpenPreset
             className="shrink-0 md:min-w-0"
-            label={isMobile ? 'Open' : 'Open Preset'}
+            label={
+              <>
+                <span className="md:hidden">Open</span>
+                <span className="hidden md:inline">Open Preset</span>
+              </>
+            }
             onOpen={actions.openPreset}
             onOpenChange={actions.setPresetOpen}
             open={actions.presetOpen}
@@ -619,15 +624,15 @@ const focusRing =
 
 const segmentClassName = (active: boolean) =>
   cn(
-    'h-6 cursor-pointer rounded-md transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
+    'h-6 cursor-pointer rounded-md transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset pointer-coarse:h-8',
     active
       ? 'bg-background text-foreground shadow-xs ring-1 ring-border/70 dark:bg-accent dark:text-accent-foreground dark:ring-white/12'
-      : 'text-muted-foreground hover:text-foreground'
+      : 'text-foreground/75 hover:text-foreground'
   );
 
 const chip = (active: boolean) =>
   cn(
-    'h-7 cursor-pointer rounded-md border px-2.5 text-xs font-medium transition-colors',
+    'h-7 cursor-pointer rounded-md border px-2.5 text-xs font-medium transition-colors pointer-coarse:h-9 pointer-coarse:px-3',
     focusRing,
     active
       ? 'border-foreground bg-foreground text-background'
@@ -781,7 +786,7 @@ function GetCode({
               <CopyButton
                 aria-label="Copy command"
                 className={cn(
-                  'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground data-[state=copied]:text-foreground data-[state=failed]:text-destructive',
+                  'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium text-foreground/75 transition-colors pointer-coarse:h-9 pointer-coarse:px-3 hover:bg-accent hover:text-accent-foreground data-[state=copied]:text-foreground data-[state=failed]:text-destructive',
                   focusRing
                 )}
                 text={command}

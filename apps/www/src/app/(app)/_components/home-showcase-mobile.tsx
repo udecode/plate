@@ -112,10 +112,10 @@ export function HomeShowcaseMobile({ locale }: { locale: 'cn' | 'en' }) {
         <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
           <div className="flex min-w-0 items-center gap-2">
             <div className="flex shrink-0 -space-x-1.5">
-              <span className="flex size-5 items-center justify-center rounded-full border-2 border-card bg-sky-500 text-xs font-medium text-white">
+              <span className="flex size-5 items-center justify-center rounded-full border-2 border-card bg-sky-700 text-xs font-medium text-white">
                 A
               </span>
-              <span className="flex size-5 items-center justify-center rounded-full border-2 border-card bg-violet-500 text-xs font-medium text-white">
+              <span className="flex size-5 items-center justify-center rounded-full border-2 border-card bg-violet-700 text-xs font-medium text-white">
                 B
               </span>
             </div>

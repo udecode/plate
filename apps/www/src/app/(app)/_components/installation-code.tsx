@@ -53,7 +53,9 @@ export function InstallationCode({
 
         {npmCommand ? (
           <CopyNpmCommandButton
-            className={cn('absolute top-3 right-2 size-7')}
+            className={cn(
+              'absolute top-3 right-2 size-7 pointer-coarse:size-9'
+            )}
             commands={{
               __bunCommand__: code.replaceAll('npm install', 'bun add'),
               __npmCommand__: code,
@@ -63,7 +65,9 @@ export function InstallationCode({
           />
         ) : (
           <CopyButton
-            className={cn('absolute top-3 right-2 size-7')}
+            className={cn(
+              'absolute top-3 right-2 size-7 pointer-coarse:size-9'
+            )}
             value={code}
           />
         )}

@@ -102,7 +102,7 @@ export function HomeShowcase({
                   key={item.id}
                   aria-selected={active}
                   className={cn(
-                    'flex h-7 cursor-pointer items-center justify-center rounded-full px-3.5 text-sm font-medium transition-colors',
+                    'flex h-7 cursor-pointer items-center justify-center rounded-full px-3.5 text-sm font-medium transition-colors pointer-coarse:h-10 pointer-coarse:px-4',
                     active
                       ? 'bg-muted text-foreground'
                       : 'text-muted-foreground hover:text-foreground'

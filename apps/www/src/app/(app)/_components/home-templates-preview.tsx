@@ -312,7 +312,7 @@ function TemplateCard({
               <Button
                 key={action.href}
                 asChild
-                className="rounded-lg shadow-none"
+                className="rounded-lg shadow-none pointer-coarse:h-10 pointer-coarse:px-4"
                 size="sm"
                 variant={index === 0 ? 'default' : 'outline'}
               >
@@ -355,10 +355,10 @@ function PillSwitch<T extends string>({
             key={option.id}
             aria-pressed={active}
             className={cn(
-              'h-6 cursor-pointer rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors',
+              'h-6 cursor-pointer rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors pointer-coarse:h-8 pointer-coarse:px-3',
               active
                 ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
+                : 'text-foreground/75 hover:text-foreground'
             )}
             data-state={active ? 'active' : 'inactive'}
             onClick={() => onChange(option.id)}
@@ -449,8 +449,8 @@ function PotionWorkspace() {
         </div>
         <div className="flex items-center gap-1.5 pl-3.5">
           <Line className="w-3/5" />
-          <span className="relative h-3 w-px bg-sky-500">
-            <span className="absolute -top-4 left-0 rounded-sm bg-sky-500 px-1 text-xs leading-4 font-medium text-white">
+          <span className="relative h-3 w-px bg-sky-700">
+            <span className="absolute -top-4 left-0 rounded-sm bg-sky-700 px-1 text-xs leading-4 font-medium text-white">
               Felix
             </span>
           </span>

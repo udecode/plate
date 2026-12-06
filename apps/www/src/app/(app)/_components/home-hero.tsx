@@ -15,7 +15,7 @@ import { AnnouncementButton } from './announcement-button';
 
 export const HOME_HERO_COPY = {
   cn: {
-    announcement: '全新：ui-sdk 默认基座、Live Blocks 与 Plate Agent',
+    announcement: '全新：ui-sdk、Live Blocks 与 Plate Agent',
     compare: '编辑器对比',
     copyPrompt: 'Copy Prompt',
     description:
@@ -32,7 +32,7 @@ export const HOME_HERO_COPY = {
     title: '完全由你掌控的开源 React 编辑器',
   },
   en: {
-    announcement: 'New: ui-sdk base, Live Blocks & Plate Agent',
+    announcement: 'New: ui-sdk, Live Blocks & Plate Agent',
     compare: 'Compare editors',
     copyPrompt: 'Copy Prompt',
     description:
@@ -60,14 +60,18 @@ export function HomeHero({ locale }: { locale: 'cn' | 'en' }) {
         label={copy.announcement}
       />
 
-      <PageHeaderHeading className="max-w-4xl font-semibold text-balance text-primary xl:text-5xl">
+      <PageHeaderHeading className="max-w-4xl font-semibold text-balance text-foreground xl:text-5xl">
         {copy.title}
       </PageHeaderHeading>
       <PageHeaderDescription className="max-w-3xl text-base font-normal text-pretty text-muted-foreground sm:text-lg">
         {copy.description}
       </PageHeaderDescription>
       <PageActions className="flex-wrap justify-center **:data-[slot=button]:shadow-none">
-        <Button asChild className="h-8 rounded-lg px-3 text-xs" size="sm">
+        <Button
+          asChild
+          className="h-8 rounded-lg px-3 text-xs pointer-coarse:h-10 pointer-coarse:px-4"
+          size="sm"
+        >
           <Link href={{ pathname: `${copy.prefix}/docs` }}>
             {copy.getStarted}
             <ArrowRightIcon className="size-3.5" />
@@ -76,11 +80,11 @@ export function HomeHero({ locale }: { locale: 'cn' | 'en' }) {
         <CopyPromptDialog
           label={copy.copyPrompt}
           variant="outline"
-          className="h-8 rounded-lg px-3 text-xs"
+          className="h-8 rounded-lg px-3 text-xs pointer-coarse:h-10 pointer-coarse:px-4"
         />
         <Button
           asChild
-          className="h-8 rounded-lg px-3 text-xs text-muted-foreground hover:text-foreground"
+          className="h-8 rounded-lg px-3 text-xs text-muted-foreground hover:text-foreground pointer-coarse:h-10 pointer-coarse:px-4"
           size="sm"
           variant="ghost"
         >

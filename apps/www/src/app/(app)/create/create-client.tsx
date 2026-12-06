@@ -197,7 +197,7 @@ export function CreateClient({
                   key={item.value}
                   aria-pressed={active}
                   className={cn(
-                    'h-7 min-w-8 shrink-0 cursor-pointer rounded-lg px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:outline-none focus-visible:ring-inset',
+                    'h-7 min-w-8 shrink-0 cursor-pointer rounded-lg px-2.5 text-xs font-medium transition-colors pointer-coarse:h-9 pointer-coarse:px-3 focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:outline-none focus-visible:ring-inset',
                     active
                       ? 'bg-white/16 text-white'
                       : 'text-neutral-400 hover:text-neutral-100'

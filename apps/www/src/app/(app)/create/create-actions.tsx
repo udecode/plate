@@ -275,7 +275,7 @@ export function OpenPreset({
   open,
 }: {
   className?: string;
-  label: string;
+  label: React.ReactNode;
   onOpen: (preset: string) => void;
   onOpenChange: (open: boolean) => void;
   open: boolean;

@@ -382,12 +382,12 @@ export function HomeSink() {
                   <div className="flex min-w-0 items-center gap-2">
                     <AvatarGroup>
                       <Avatar size="sm">
-                        <AvatarFallback className="bg-primary/15 text-xs font-medium text-primary">
+                        <AvatarFallback className="bg-primary text-xs font-medium text-primary-foreground">
                           A
                         </AvatarFallback>
                       </Avatar>
                       <Avatar size="sm">
-                        <AvatarFallback className="text-xs font-medium">
+                        <AvatarFallback className="bg-muted text-xs font-medium text-foreground">
                           B
                         </AvatarFallback>
                       </Avatar>
@@ -521,7 +521,7 @@ export function HomeSink() {
                 data-slot="card"
               >
                 <EditorStatic
-                  className="min-h-0 px-0 py-0 text-xs"
+                  className="min-h-0 px-0 py-0 text-xs [&_code]:whitespace-nowrap [&_table]:table-auto"
                   editor={tableStaticEditor}
                   variant="none"
                 />

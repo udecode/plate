@@ -234,7 +234,7 @@ export function HomeTiers({ locale }: { locale: Locale }) {
 
                 <Button
                   asChild
-                  className="mt-6 w-full rounded-lg shadow-none"
+                  className="mt-6 w-full rounded-lg shadow-none pointer-coarse:h-10"
                   size="sm"
                   variant={highlighted ? 'default' : 'outline'}
                 >

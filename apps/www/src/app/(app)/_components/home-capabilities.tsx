@@ -193,7 +193,7 @@ export function HomeCapabilities({ locale }: { locale: Locale }) {
                     />
                   ))}
                   <Link
-                    className="ml-auto inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    className="extend-touch-target ml-auto inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                     href={hrefWithLocale(item.demo, locale)}
                     prefetch={false}
                   >
@@ -246,7 +246,7 @@ export function HomeCapabilities({ locale }: { locale: Locale }) {
 function CardLink({ href, label }: { href: string; label: string }) {
   return (
     <Link
-      className="inline-flex h-6 items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
+      className="extend-touch-target inline-flex h-6 items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
       href={{ pathname: href }}
     >
       {label}
@@ -282,22 +282,22 @@ function Sheet({
 
 const TABLE_ROWS = [
   {
-    owner: 'bg-sky-500',
+    owner: 'bg-sky-700',
     status: 'Done',
     task: 'Pricing page',
-    tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+    tone: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300',
   },
   {
-    owner: 'bg-violet-500',
+    owner: 'bg-violet-700',
     status: 'Review',
     task: 'Launch email',
-    tone: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+    tone: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
   },
   {
     owner: 'bg-foreground/40',
     status: 'Todo',
     task: 'Changelog',
-    tone: 'bg-muted text-muted-foreground',
+    tone: 'bg-muted text-foreground/80',
   },
 ];
 
@@ -439,7 +439,7 @@ function Specimen({ id }: { id: CapabilityId }) {
         <Sheet className="inset-x-5 top-5 bottom-0 rounded-b-none border-b-0">
           <div className="mb-5 flex items-center justify-between">
             <div className="flex -space-x-1.5">
-              {['bg-sky-500', 'bg-violet-500', 'bg-foreground/40'].map(
+              {['bg-sky-700', 'bg-violet-700', 'bg-foreground/40'].map(
                 (tone) => (
                   <span
                     key={tone}
@@ -459,12 +459,12 @@ function Specimen({ id }: { id: CapabilityId }) {
           <div className="flex flex-col gap-5">
             <div className="flex items-center gap-1">
               <Bar className="w-2/5" />
-              <Cursor color="bg-sky-500" name="Felix" />
+              <Cursor color="bg-sky-700" name="Felix" />
               <Bar className="w-1/4" />
             </div>
             <div className="flex items-center gap-1">
               <Bar className="w-3/5" />
-              <Cursor color="bg-violet-500" name="Mia" />
+              <Cursor color="bg-violet-700" name="Mia" />
             </div>
             <Bar className="w-4/5" />
           </div>
