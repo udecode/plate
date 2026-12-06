@@ -1,11 +1,19 @@
 import { ElementApi } from '../../../core';
-import { usesAppleDOMHotkeys } from '../../../dom/plite-dom.internal';
+import {
+  type DOMSelectionPoints,
+  getSelection,
+  usesAppleDOMHotkeys,
+} from '../../../dom/plite-dom.internal';
 import {
   BaseBoardImagePlugin,
   type BoardPlace,
 } from '../../../features/board/lib';
 import { readImageLink } from '../../../internal/plugin/imageLink';
 import { pastedUploadFiles } from '../../../internal/plugin/pastedUploadFiles';
+import {
+  clearOwnedDOMSelection,
+  writeFocusedDOMSelection,
+} from '../../internal/domSelectionGate.internal';
 import type { BoardViewCore } from './boardView.internal';
 import { activeElementOf } from './boardVoice.internal';
 
@@ -51,7 +59,7 @@ export const attachBoardClipboard = (
   const { editor } = core;
   let bridge: HTMLDivElement | null = null;
   let bridgeTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
-  let savedRanges: Range[] = [];
+  let savedSelection: DOMSelectionPoints | null = null;
   let hover: BoardPlace | null = null;
 
   const isBridgeTarget = (rawTarget: EventTarget | null) =>
@@ -74,31 +82,17 @@ export const attachBoardClipboard = (
       bridgeTimer = null;
     }
 
-    const ranges = savedRanges;
+    const previousSelection = savedSelection;
 
-    savedRanges = [];
+    savedSelection = null;
 
     const stillOnBridge =
       activeElementOf(host) === el || doc.activeElement === el;
-    const selection = doc.getSelection();
 
-    if (
-      selection &&
-      ((selection.anchorNode && el.contains(selection.anchorNode)) ||
-        (selection.focusNode && el.contains(selection.focusNode)))
-    ) {
-      selection.removeAllRanges();
-      if (restoreFocus && stillOnBridge && ranges.length > 0) {
-        for (const range of ranges) {
-          if (
-            range.startContainer.isConnected &&
-            range.endContainer.isConnected
-          ) {
-            selection.addRange(range);
-          }
-        }
-      }
-    }
+    clearOwnedDOMSelection(el, {
+      policy: 'owned',
+      restore: restoreFocus && stillOnBridge ? previousSelection : null,
+    });
 
     el.remove();
 
@@ -123,13 +117,18 @@ export const attachBoardClipboard = (
     if (!container) return;
     disarmBridge(false);
 
-    const selection = doc.getSelection();
+    const selection = getSelection(doc);
 
-    savedRanges = selection
-      ? Array.from({ length: selection.rangeCount }, (_, index) =>
-          selection.getRangeAt(index).cloneRange()
-        )
-      : [];
+    savedSelection =
+      selection &&
+      selection.rangeCount > 0 &&
+      selection.anchorNode &&
+      selection.focusNode
+        ? {
+            anchor: [selection.anchorNode, selection.anchorOffset],
+            focus: [selection.focusNode, selection.focusOffset],
+          }
+        : null;
 
     const el = doc.createElement('div');
 
@@ -153,14 +152,10 @@ export const attachBoardClipboard = (
     bridge = el;
     el.focus({ preventScroll: true });
 
-    if (selection) {
-      const range = doc.createRange();
-
-      range.selectNodeContents(el);
-      if (kind === 'paste') range.collapse(true);
-      selection.removeAllRanges();
-      selection.addRange(range);
-    }
+    writeFocusedDOMSelection(el, {
+      anchor: [el, 0],
+      focus: [el, kind === 'paste' ? 0 : el.childNodes.length],
+    });
 
     bridgeTimer = globalThis.setTimeout(() => {
       disarmBridge(true);

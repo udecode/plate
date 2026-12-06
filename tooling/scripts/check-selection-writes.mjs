@@ -69,10 +69,16 @@ const WRITER_EXCEPTIONS = [
     reason: 'Editable-scoped DOM selection clear gate in plitejs.',
   },
   {
-    file: 'packages/platejs/src/react/components/NodeSelection.tsx',
-    fn: 'clearNodeSelectionDOMSelection',
+    file: 'packages/platejs/src/react/internal/domSelectionGate.internal.ts',
+    fn: 'writeFocusedDOMSelection',
     reason:
-      'Guarded Plate clear helper across the public plitejs/dom package boundary.',
+      'Guarded Plate focus-and-ownership write gate across the public plitejs/dom package boundary.',
+  },
+  {
+    file: 'packages/platejs/src/react/internal/domSelectionGate.internal.ts',
+    fn: 'clearOwnedDOMSelection',
+    reason:
+      'Guarded Plate focus-and-ownership clear gate across the public plitejs/dom package boundary.',
   },
 ];
 

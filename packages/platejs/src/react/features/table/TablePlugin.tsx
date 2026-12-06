@@ -39,6 +39,10 @@ import {
   useIsomorphicLayoutEffect,
   useModelEditor,
 } from '../../core';
+import {
+  clearOwnedDOMSelection,
+  writeFocusedDOMSelection,
+} from '../../internal/domSelectionGate.internal';
 import { useEditorContext } from '../../internal/plite-components';
 import { useClaimEditableDOMCommit } from '../../plite-react';
 import { useEditorSelector } from '../../stores/plate/useEditorSelector';
@@ -86,10 +90,14 @@ const bridgeTableClipboardSelection = (editor: Editor) => {
     return false;
   }
 
-  const root = editor.api.dom.resolveDocumentOrShadowRoot();
+  const editable = editor.api.dom.editable(view.root);
+  const root = editable
+    ? (editable.getRootNode() as Document | ShadowRoot)
+    : null;
   const domSelection = root && getSelection(root);
 
   if (
+    !editable ||
     !domSelection ||
     (domSelection.rangeCount > 0 && !domSelection.isCollapsed)
   ) {
@@ -110,13 +118,15 @@ const bridgeTableClipboardSelection = (editor: Editor) => {
     firstCell.DOCUMENT_POSITION_PRECEDING
       ? [lastCell, firstCell]
       : [firstCell, lastCell];
-  const doc = startCell.ownerDocument;
-  const range = doc.createRange();
 
-  range.setStart(startCell, 0);
-  range.setEnd(endCell, endCell.childNodes.length);
-  domSelection.removeAllRanges();
-  domSelection.addRange(range);
+  if (
+    !writeFocusedDOMSelection(editable, {
+      anchor: [startCell, 0],
+      focus: [endCell, endCell.childNodes.length],
+    })
+  ) {
+    return false;
+  }
 
   let timer: ReturnType<typeof globalThis.setTimeout> | null = null;
   const cleanup = () => {
@@ -125,15 +135,10 @@ const bridgeTableClipboardSelection = (editor: Editor) => {
       timer = null;
     }
 
-    const activeRoot = editor.api.dom.resolveDocumentOrShadowRoot();
-    const activeSelection = activeRoot && getSelection(activeRoot);
+    const activeEditable = editor.api.dom.editable(view.root) ?? editable;
 
-    if (
-      activeSelection &&
-      activeSelection.rangeCount > 0 &&
-      (readInternalSelection(editor)?.cellEntries.length ?? 0) > 1
-    ) {
-      activeSelection.removeAllRanges();
+    if ((readInternalSelection(editor)?.cellEntries.length ?? 0) > 1) {
+      clearOwnedDOMSelection(activeEditable, { policy: 'owned' });
     }
   };
 

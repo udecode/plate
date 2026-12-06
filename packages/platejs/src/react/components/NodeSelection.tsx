@@ -3,16 +3,11 @@
 import React from 'react';
 import ReactDOM from 'react-dom';
 
-import {
-  containsShadowAware,
-  getSelection,
-  writeDOMSelection,
-} from '../../dom/plite-dom.internal';
+import { containsShadowAware } from '../../dom/plite-dom.internal';
 import {
   closestShadowAware,
   ElementApi,
   PathApi,
-  readComposedSelectionRange,
   SelectionApi,
   setShownSelectionAsView,
   type Descendant,
@@ -22,6 +17,11 @@ import {
   type NodeKey,
 } from '../../facade';
 import type { Editor } from '../editor/Editor';
+import {
+  clearOwnedDOMSelection,
+  isEditableElementFocused,
+  isNestedEditableOrInput,
+} from '../internal/domSelectionGate.internal';
 import { useEditorEditableElement } from '../plite-react';
 import { useEditor } from '../stores/plate/useEditor';
 import { useEditorSelector } from '../stores/plate/useEditorSelector';
@@ -86,117 +86,6 @@ const hasExternalFocus = (
   }
 
   return active !== editable && !containsShadowAware(editable, active);
-};
-
-const isEditableElementFocused = (element: globalThis.Element) => {
-  const frameDocument =
-    'contentDocument' in element
-      ? (element as HTMLIFrameElement).contentDocument
-      : null;
-  const inner = element.shadowRoot ?? frameDocument;
-
-  if (inner?.activeElement && inner.activeElement !== frameDocument?.body) {
-    return false;
-  }
-
-  let node: globalThis.Element = element;
-
-  for (;;) {
-    const tree = node.getRootNode() as Document | ShadowRoot;
-
-    if (tree.activeElement !== node) return false;
-    if ('host' in tree) {
-      node = tree.host;
-      continue;
-    }
-
-    const frame = tree.defaultView?.frameElement;
-
-    if (!frame) return true;
-    node = frame;
-  }
-};
-
-const isNestedEditableOrInput = (
-  root: globalThis.Element,
-  node: globalThis.Node | null
-) => {
-  const startNode =
-    node?.nodeType === 1
-      ? (node as globalThis.Element)
-      : (node?.parentElement ??
-        (node?.parentNode && 'host' in node.parentNode
-          ? (node.parentNode as ShadowRoot).host
-          : null));
-  let current = startNode;
-
-  while (current && current !== root) {
-    const tag = current.tagName;
-    const ce = current.getAttribute('contenteditable');
-
-    if (
-      tag === 'INPUT' ||
-      tag === 'TEXTAREA' ||
-      current.hasAttribute('data-editor') ||
-      (ce !== null && ce.toLowerCase() !== 'false')
-    ) {
-      return true;
-    }
-
-    const rootNode = current.getRootNode();
-    current =
-      current.parentElement ??
-      ('host' in rootNode ? (rootNode.host as globalThis.Element) : null);
-  }
-
-  return false;
-};
-
-const isSelectionOwnedByRoot = (
-  root: globalThis.Element,
-  selection: globalThis.Selection | null
-) => {
-  if (!selection) return false;
-
-  const owns = (node: globalThis.Node | null) =>
-    !!node &&
-    containsShadowAware(root, node) &&
-    !isNestedEditableOrInput(root, node);
-
-  if (owns(selection.anchorNode) || owns(selection.focusNode)) {
-    return true;
-  }
-
-  const rootNode = root.getRootNode();
-
-  if (!('host' in rootNode)) {
-    return false;
-  }
-
-  const composed = readComposedSelectionRange(root, selection);
-
-  return (
-    !!composed && (owns(composed.startContainer) || owns(composed.endContainer))
-  );
-};
-
-const clearNodeSelectionDOMSelection = (
-  editable: HTMLElement,
-  extraOwnedRoot?: globalThis.Element | null
-) => {
-  if (!isEditableElementFocused(editable)) return;
-
-  const tree = editable.getRootNode() as Document | ShadowRoot;
-  const selection = getSelection(tree);
-
-  if (
-    !isSelectionOwnedByRoot(editable, selection) &&
-    !(extraOwnedRoot && isSelectionOwnedByRoot(extraOwnedRoot, selection))
-  ) {
-    return;
-  }
-
-  writeDOMSelection(tree, null);
 };
 
 const isSelectionCandidate = (editor: Editor, element: Element) =>
@@ -956,7 +845,7 @@ export function NodeSelectionDrag({
           return;
         }
         editable.focus({ preventScroll: true });
-        clearNodeSelectionDOMSelection(editable, clearOwnedRoot);
+        clearOwnedDOMSelection(editable, { extraOwnedRoot: clearOwnedRoot });
 
         if (
           committedPaths.length > 0 &&
@@ -1107,7 +996,7 @@ export function NodeSelectionDrag({
     // its own selection drag and would extend a caret in the editable.
     const clearNativeDrag = () => {
       if (areaPress) {
-        clearNodeSelectionDOMSelection(editable, container);
+        clearOwnedDOMSelection(editable, { extraOwnedRoot: container });
       }
     };
     const onPointerMove = (event: PointerEvent) => {
@@ -1268,7 +1157,7 @@ export function NodeSelectionDrag({
         event.stopPropagation();
       }
       // A focused contenteditable can recreate its native caret before keyup.
-      clearNodeSelectionDOMSelection(editable);
+      clearOwnedDOMSelection(editable);
       if (event.type === 'keyup' || event.key === 'Shift') return;
       const step = event.key === 'ArrowUp' ? -1 : 1;
       let next = focus + step;

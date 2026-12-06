@@ -21,6 +21,7 @@ export type {
   DOMPlugin,
   DOMNode,
   DOMRange,
+  DOMSelectionPoints,
   DOMText,
   DataTransferFormat,
   DataTransferDecodeContext,

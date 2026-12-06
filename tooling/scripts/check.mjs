@@ -2614,7 +2614,7 @@ export const steps = [
   {
     name: 'selection-writes',
     run: 'node tooling/scripts/check-selection-writes.mjs',
-    fix: 'Route native DOM selection writes through writeEditableDOMSelection/clearEditableDOMSelection (plitejs) or clearNodeSelectionDOMSelection (platejs), and reads via readDOMSelectionRange',
+    fix: 'Route native DOM selection writes through writeEditableDOMSelection/clearEditableDOMSelection (plitejs) or writeFocusedDOMSelection/clearOwnedDOMSelection (platejs), and reads via readDOMSelectionRange',
     invariant:
       'Package source writes native DOM selection only through editable-scoped gates and reads via readDOMSelectionRange.',
     affected: touches('packages/'),
