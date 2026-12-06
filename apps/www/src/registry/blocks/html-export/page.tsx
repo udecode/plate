@@ -108,7 +108,11 @@ export default async function HtmlExportBlock() {
   const { data: editorHtml } = await renderStaticHtml(createValue(), {
     component: EditorStatic,
     plugins: BaseEditorKit,
-    props: { style: { padding: '0 calc(50% - 350px)' } },
+    props: {
+      style: {
+        padding: '0 max(clamp(24px, 12.5%, 64px), calc(50% - 350px))',
+      },
+    },
   });
 
   const html = createHtmlDocument({

@@ -20,6 +20,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-fix-html-export-mobile-padding",
+      "href": "/registry/changelog/2026-12-06-fix-html-export-mobile-padding.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Keep horizontal padding in exported HTML on narrow viewports",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["html-export"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-fix-plugin-rules-merge-demo",
       "href": "/registry/changelog/2026-12-06-fix-plugin-rules-merge-demo.json",
       "status": "draft",
