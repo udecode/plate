@@ -1,6 +1,10 @@
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
 import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
 import type { EditorJsonValue } from '../../interfaces/json';
+import type {
+  MessagePortEventLike,
+  MessagePortLike,
+} from '../../sync/wire/multi-tab-types';
 import type { DocId, DocSummary, ShapeFilter, Workspace } from '../types';
 
 /** Scalar value bound into or returned from `SqliteQueryDriver`. */
@@ -549,17 +553,20 @@ export type QueryMessagePortLike = Readonly<{
   addEventListener: (
     type: 'error' | 'message' | 'messageerror',
     listener: (
-      event: Readonly<{ data?: unknown; error?: unknown; message?: string }>
+      event: MessagePortEventLike &
+        Readonly<{ error?: unknown; message?: string }>
     ) => void
   ) => void;
-  postMessage: (message: unknown) => void;
+  close?: MessagePortLike['close'];
+  postMessage: MessagePortLike['postMessage'];
   removeEventListener: (
     type: 'error' | 'message' | 'messageerror',
     listener: (
-      event: Readonly<{ data?: unknown; error?: unknown; message?: string }>
+      event: MessagePortEventLike &
+        Readonly<{ error?: unknown; message?: string }>
     ) => void
   ) => void;
-  start?: () => void;
+  start?: MessagePortLike['start'];
 }>;
 
 /** Options for `createWorkspaceQueryWorkerHost`. */

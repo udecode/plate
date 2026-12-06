@@ -1,8 +1,7 @@
 import { isRecord } from '../../core/change/json';
 import { isPlainObject } from '../wire/json';
+import { createWebLocks } from '../wire/locks';
 import type { StorageAdapter, StorageKey } from '../wire/storage-adapter';
-import { createMemoryLocks } from './browser';
-import type { SyncLocks, SyncRelease } from './claim';
 import {
   applyWrite,
   type OutboxRecord,
@@ -11,99 +10,11 @@ import {
   type SavedBatch,
 } from './outbox';
 
+export { createWebLocks };
+
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 const DEFAULT_OUTBOX_NAMESPACE = 'sync-outbox';
-
-type WebLockManagerLike = Readonly<{
-  request: (
-    name: string,
-    options: Readonly<{ ifAvailable?: boolean; signal?: AbortSignal }>,
-    callback: (lock: unknown) => Promise<void>
-  ) => Promise<unknown>;
-}>;
-
-/**
- * Creates a cross-tab `SyncLocks` driver backed by the browser Web Locks API
- * (`navigator.locks`), falling back to `createMemoryLocks()` in headless runtimes.
- */
-export const createWebLocks = (): SyncLocks => {
-  const manager = (
-    globalThis as Readonly<{
-      navigator?: Readonly<{ locks?: WebLockManagerLike }>;
-    }>
-  ).navigator?.locks;
-
-  if (!manager || typeof manager.request !== 'function') {
-    return createMemoryLocks();
-  }
-
-  return Object.freeze({
-    hold: (name, signal) =>
-      new Promise<SyncRelease | null>((resolve) => {
-        if (signal.aborted) {
-          resolve(null);
-
-          return;
-        }
-        let settled = false;
-
-        void manager
-          .request(
-            name,
-            { signal },
-            () =>
-              new Promise<void>((resolveLock) => {
-                settled = true;
-                let released = false;
-
-                resolve(() => {
-                  if (released) return;
-                  released = true;
-                  resolveLock();
-                });
-              })
-          )
-          .catch(() => {
-            if (!settled) {
-              settled = true;
-              resolve(null);
-            }
-          });
-      }),
-    holdIfFree: (name) =>
-      new Promise<SyncRelease | null>((resolve) => {
-        let settled = false;
-
-        void manager
-          .request(name, { ifAvailable: true }, async (lock) => {
-            if (!lock) {
-              settled = true;
-              resolve(null);
-
-              return;
-            }
-
-            await new Promise<void>((resolveLock) => {
-              settled = true;
-              let released = false;
-
-              resolve(() => {
-                if (released) return;
-                released = true;
-                resolveLock();
-              });
-            });
-          })
-          .catch(() => {
-            if (!settled) {
-              settled = true;
-              resolve(null);
-            }
-          });
-      }),
-  });
-};
 
 const encodeJson = (value: unknown): Uint8Array =>
   UTF8_ENCODER.encode(JSON.stringify(value));

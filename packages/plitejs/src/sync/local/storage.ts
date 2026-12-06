@@ -767,8 +767,10 @@ export type SqliteStorageRow = Readonly<{
   storage_key: string;
 }>;
 
-/** Runtime-neutral 2-method SQLite port compatible with `better-sqlite3`, `bun:sqlite`, `expo-sqlite`, DO SQLite, and `wa-sqlite`. */
+/** Runtime-neutral SQLite port compatible with `better-sqlite3`, `bun:sqlite`, `expo-sqlite`, DO SQLite, and `wa-sqlite`. */
 export type SqliteStorageDriver = Readonly<{
+  /** Optional driver teardown invoked when closing a leader-owned `sqliteStorageAdapter`. */
+  close?: () => Promise<void> | void;
   exec: (
     sql: string,
     params?: readonly SqliteStorageParam[]
@@ -791,7 +793,7 @@ export type SqliteStorageOptions = Readonly<{
 export const sqliteStorageAdapter = (
   driver: SqliteStorageDriver,
   options: SqliteStorageOptions = {}
-): StorageAdapter => {
+): StorageAdapter & Readonly<{ close: () => Promise<void> }> => {
   const tableName = options.tableName ?? 'local_sync_chunks';
 
   if (!SQLITE_TABLE_PATTERN.test(tableName)) {
@@ -818,6 +820,9 @@ export const sqliteStorageAdapter = (
   };
 
   return Object.freeze({
+    close: async () => {
+      await driver.close?.();
+    },
     load: async (key) => {
       assertValidKey(key, false);
       await ensureTable();

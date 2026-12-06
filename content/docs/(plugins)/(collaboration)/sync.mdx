@@ -288,6 +288,50 @@ To build custom cursor UI directly on `platejs/sync/react`:
 - `useSyncRemotePointer(peer, options?)` subscribes to one peer's `SyncRemotePointer` (`{ actor, meta?, peer, pointer: { x, y, surface? } }`) or `null`, isolating re-renders to that peer (`options?: { editor?, surface? }`).
 - `editor.api.sync.remoteCursors()`, `editor.api.sync.subscribeRemoteCursors(listener)`, `editor.api.sync.remotePointers(surface?)`, and `editor.api.sync.subscribeRemotePointers(listener, surface?)` expose headless snapshots and invalidation callbacks.
 
+## Multi-tab coordination
+
+Coordinate multiple browser tabs under one exclusive leader so one upstream WebSocket, one local SQLite or OPFS storage writer, and one epoch-fenced `BroadcastChannel` delta bus serve every open tab:
+
+```ts title="multi-tab-sync.ts"
+import {
+  coordinatedSyncTransport,
+  createMultiTabCoordinator,
+  mountMultiTabSocket,
+  webSocketMuxDial,
+} from "platejs/sync";
+import {
+  coordinatedStorageAdapter,
+  mountMultiTabStorage,
+} from "platejs/sync/local";
+
+const coordinator = createMultiTabCoordinator({
+  scope: "org-1:user-1",
+});
+
+mountMultiTabSocket({
+  host: coordinator,
+  openSocket: webSocketMuxDial("wss://sync.example.com/mux"),
+});
+
+mountMultiTabStorage({
+  host: coordinator,
+  openStorage: () => openLocalSqliteStorage(),
+});
+
+const transport = coordinatedSyncTransport({
+  coordinator,
+  room: "article-1",
+  token: () => fetchSyncToken("article-1"),
+});
+
+const storage = coordinatedStorageAdapter({ coordinator });
+```
+
+Pair `webSocketMuxDial` with `multiplexWebSocketHandler(syncServer)` from `platejs/sync/server` on the WebSocket upgrade endpoint to multiplex up to `SYNC_MAX_MUX_CHANNELS` (`512`) independent virtual channels over one physical socket while keeping per-peer grants, projections, cursors, and echo suppression isolated.
+
+- **Web Locks election and `SharedWorker` transport:** `createMultiTabCoordinator` elects one leader via `navigator.locks` (shared with `createMultiTabWorkerHost` when a `SharedWorker` is attached, so no split-brain occurs while tabs fall back cleanly on Safari or Android WebView). When `navigator.locks` is unavailable, each tab degrades safely to `'single-tab'` mode.
+- **Epoch-fenced storage and failover:** `coordinatedStorageAdapter` retries idempotent reads across leader failovers and fails active writes fast with `MultiTabCoordinatorError('leader-changed')` so a follower cannot overwrite a newer leader's CAS head. Pass `coordinator` to `localSync({ coordinator, docId, storage })` (`platejs/sync/local`) to relay flushed encrypted oplog batches and key-epoch rotations across tabs without re-flushing shared-storage payloads.
+
 ## API Reference
 
 ### `SyncPlugin` and `SyncReactPlugin`
@@ -297,7 +341,7 @@ Import `SyncPlugin` from `platejs/sync` for headless editors or `SyncReactPlugin
 | Option            | Type                        | Description                                                                                 |
 | ----------------- | --------------------------- | ------------------------------------------------------------------------------------------- |
 | `room`            | `string`                    | Room identifier shared with the sync server.                                                |
-| `transport`       | `SyncTransport`             | Transport connecting this editor to the server (`webSocketTransport` or `loopbackTransport`). |
+| `transport`       | `SyncTransport`             | Transport connecting this editor to the server (`webSocketTransport`, `coordinatedSyncTransport`, or `loopbackTransport`). |
 | `initial`         | `SyncDocumentSnapshot`      | Optional SSR snapshot from `server.getDocument()` for immediate first paint and delta catch-up. |
 | `delegatedActors` | `readonly SyncDelegatedActorMatcher[]` | Optional actor IDs or `{ prefix: string }` matchers (ending in `:` or `/`) this session may act on behalf of (suggest or direct edit per server `SyncGrant.delegatedActors`). |
 

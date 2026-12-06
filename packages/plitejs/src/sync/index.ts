@@ -17,6 +17,10 @@ export type { SyncAccess } from '../core/authored-runtime';
 export type { DocumentChangeJson } from '../core/change/document-change';
 export type { SyncLocks } from './client/claim';
 export type { SyncKeptItem } from './client/client';
+export {
+  coordinatedSyncTransport,
+  type CoordinatedSyncTransportOptions,
+} from './client/coordinated-transport';
 export type { KeptReason } from './client/outbox';
 export type { SyncRemoteCursor, SyncRemotePointer } from './client/presence';
 export type {
@@ -44,6 +48,40 @@ export {
   type SyncPresenceMeta,
   type SyncPresencePointer,
 } from './wire/presence';
+export {
+  createMemoryMultiTabHub,
+  createMultiTabCoordinator,
+  createMultiTabWorkerHost,
+} from './wire/multi-tab-coordinator';
+export {
+  mountMultiTabSocket,
+  type MountMultiTabSocketOptions,
+  SYNC_MAX_MUX_CHANNELS,
+  SYNC_MUX_PREFIX,
+  webSocketMuxDial,
+} from './wire/multi-tab-mux';
+export {
+  type CreateMultiTabCoordinatorOptions,
+  type CreateMultiTabWorkerHostOptions,
+  type MemoryMultiTabHub,
+  type MessagePortEventLike,
+  type MessagePortLike,
+  type MultiTabChannel,
+  type MultiTabCoordinator,
+  MultiTabCoordinatorError,
+  type MultiTabCoordinatorErrorCode,
+  type MultiTabCoordinatorStatus,
+  type MultiTabEpochCounter,
+  type MultiTabMessage,
+  type MultiTabMode,
+  type MultiTabMuxDial,
+  type MultiTabMuxSocket,
+  type MultiTabPeerEntry,
+  type MultiTabResourceHost,
+  type MultiTabRole,
+  type MultiTabWorkerHost,
+  type SharedWorkerLike,
+} from './wire/multi-tab-types';
 export type { SyncDocumentSnapshot, SyncRoomEvent } from './wire/protocol';
 export type { StorageAdapter } from './wire/storage-adapter';
 export type { SyncTokenResult, SyncTransport } from './wire/transport';

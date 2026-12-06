@@ -37163,6 +37163,83 @@
             "L extends Text$1 = N"
           ]
         },
+        "platejs/sync:coordinatedSyncTransport": {
+          "aliases": [],
+          "documentation": "Creates a `SyncTransport` routing this tab as an isolated `SyncServer` peer\nover a single shared physical multiplexed socket owned by the elected leader\nor `SharedWorker` host.",
+          "entrypoint": "platejs/sync",
+          "kind": "const",
+          "name": "coordinatedSyncTransport",
+          "runtime": true,
+          "signature": "coordinatedSyncTransport: ({ clock, coordinator, namespace, openSocket, room, token }: CoordinatedSyncTransportOptions) => SyncTransport",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:CoordinatedSyncTransportOptions": {
+          "aliases": [],
+          "documentation": "Options for `coordinatedSyncTransport`.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "CoordinatedSyncTransportOptions",
+          "runtime": false,
+          "signature": "type CoordinatedSyncTransportOptions = Readonly<{\n  clock?: Clock;\n  /** Multi-tab coordinator (or `SharedWorker`-backed coordinator) owning the shared physical socket. */\n  coordinator: MultiTabCoordinator;\n  /** Optional namespace discriminator matching `mountMultiTabSocket` (default `'default'`). */\n  namespace?: string;\n  /**\n   * Optional fallback physical socket dial auto-mounted on `coordinator` when not\n   * already mounted (ignored when connected to a `SharedWorker` host that mounted its own socket).\n   */\n  openSocket?: MultiTabMuxDial;\n  /** Room name opened on this tab's isolated virtual channel. */\n  room: string;\n  /** Auth token or token factory carried inside this tab's own protocol v2 `hello` and `reauth` frames. */\n  token: string | (() => Promise<SyncTokenResult> | SyncTokenResult);\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:createMemoryMultiTabHub": {
+          "aliases": [],
+          "documentation": "Creates a deterministic in-process multi-tab hub (`locks`, `BroadcastChannel` bus,\nmonotonic `epochCounter`, and linked `MessagePortLike` pairs) for headless runtimes,\nunit tests, and formal invariant verification.",
+          "entrypoint": "platejs/sync",
+          "kind": "const",
+          "name": "createMemoryMultiTabHub",
+          "runtime": true,
+          "signature": "createMemoryMultiTabHub: () => MemoryMultiTabHub",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:createMultiTabCoordinator": {
+          "aliases": [],
+          "documentation": "Creates a browser multi-tab coordinator providing `navigator.locks` leader election,\nmonotonic epoch fencing, optional `SharedWorker` transport with automatic fallback to\n`'broadcast-locks'`, bfcache `pagehide`/`freeze` step-down, and ephemeral peer state.",
+          "entrypoint": "platejs/sync",
+          "kind": "const",
+          "name": "createMultiTabCoordinator",
+          "runtime": true,
+          "signature": "createMultiTabCoordinator: (options: CreateMultiTabCoordinatorOptions) => MultiTabCoordinator",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:CreateMultiTabCoordinatorOptions": {
+          "aliases": [],
+          "documentation": "Options passed to `createMultiTabCoordinator`.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "CreateMultiTabCoordinatorOptions",
+          "runtime": false,
+          "signature": "type CreateMultiTabCoordinatorOptions = Readonly<{\n  /** Optional custom channel override (defaults to browser `BroadcastChannel` when locks are available). */\n  channel?: MultiTabChannel;\n  /** Optional monotonic epoch counter invoked strictly under the exclusive leader lock. */\n  epochCounter?: MultiTabEpochCounter;\n  /** Optional custom `SyncLocks` driver (defaults to `navigator.locks` when supported). */\n  locks?: SyncLocks;\n  /** Non-empty coordination scope identifier (`1..256` UTF-16 units). */\n  scope: string;\n  /**\n   * Optional lazy `SharedWorker` factory. Falls back silently to `'broadcast-locks'`\n   * when `SharedWorker` is unsupported, returns nullish, throws, emits `'error'`,\n   * or misses `workerConnectTimeoutMs`.\n   */\n  sharedWorker?: () => SharedWorkerLike | null | undefined;\n  /** Optional explicit tab identifier (defaults to cryptographically random ID). */\n  tabId?: string;\n  /** Bounded deadline in ms for leader teardowns before releasing the exclusive lock (default `2_000`). */\n  teardownTimeoutMs?: number;\n  /** Bounded handshake deadline in ms for `SharedWorker` startup before fallback (default `1_500`). */\n  workerConnectTimeoutMs?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:createMultiTabWorkerHost": {
+          "aliases": [],
+          "documentation": "Creates the `SharedWorker` host side acquiring the same scope Web Lock\nas tab coordinators and serving all connected tab `MessagePortLike` ports persistently.",
+          "entrypoint": "platejs/sync",
+          "kind": "const",
+          "name": "createMultiTabWorkerHost",
+          "runtime": true,
+          "signature": "createMultiTabWorkerHost: (options: CreateMultiTabWorkerHostOptions) => MultiTabWorkerHost",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:CreateMultiTabWorkerHostOptions": {
+          "aliases": [],
+          "documentation": "Options passed to `createMultiTabWorkerHost`.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "CreateMultiTabWorkerHostOptions",
+          "runtime": false,
+          "signature": "type CreateMultiTabWorkerHostOptions = Readonly<{\n  epochCounter?: MultiTabEpochCounter;\n  locks?: SyncLocks;\n  scope: string;\n  teardownTimeoutMs?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync:createWebLocks": {
           "aliases": [],
           "documentation": "Creates a cross-tab `SyncLocks` driver backed by the browser Web Locks API\n(`navigator.locks`), falling back to `createMemoryLocks()` in headless runtimes.",
@@ -37207,6 +37284,230 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync:MemoryMultiTabHub": {
+          "aliases": [],
+          "documentation": "Deterministic in-process multi-tab hub for headless runtimes, unit tests, and formal checks.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "MemoryMultiTabHub",
+          "runtime": false,
+          "signature": "type MemoryMultiTabHub = Readonly<{\n  createChannel: (scope: string) => MultiTabChannel;\n  createWorkerPortPair: () => Readonly<{\n    clientPort: MessagePortLike;\n    hostPort: MessagePortLike;\n  }>;\n  readonly epochCounter: MultiTabEpochCounter;\n  readonly locks: SyncLocks;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:MessagePortEventLike": {
+          "aliases": [],
+          "documentation": "DOM-free message event accepted by `MessagePortLike` and `MultiTabChannel`.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "MessagePortEventLike",
+          "runtime": false,
+          "signature": "type MessagePortEventLike = Readonly<{\n  data?: unknown;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:MessagePortLike": {
+          "aliases": [],
+          "documentation": "Runtime-neutral `MessagePort` / `Worker` structural port shared across\n`SharedWorker` coordination and `WorkspaceQueryStore` Worker RPC.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "MessagePortLike",
+          "runtime": false,
+          "signature": "type MessagePortLike = Readonly<{\n  addEventListener: (type: 'message' | 'messageerror', listener: (event: MessagePortEventLike) => void) => void;\n  close?: () => void;\n  postMessage: (data: unknown) => void;\n  removeEventListener: (type: 'message' | 'messageerror', listener: (event: MessagePortEventLike) => void) => void;\n  start?: () => void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:mountMultiTabSocket": {
+          "aliases": [],
+          "documentation": "Mounts ONE physical multiplexed socket (`openSocket`) on a `MultiTabCoordinator`\nor `MultiTabWorkerHost` so N tabs across M rooms share one upstream connection\nwhile each tab retains its own isolated server peer.",
+          "entrypoint": "platejs/sync",
+          "kind": "const",
+          "name": "mountMultiTabSocket",
+          "runtime": true,
+          "signature": "mountMultiTabSocket: (options: MountMultiTabSocketOptions) => (() => void)",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:MountMultiTabSocketOptions": {
+          "aliases": [],
+          "documentation": "Options for `mountMultiTabSocket`.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "MountMultiTabSocketOptions",
+          "runtime": false,
+          "signature": "type MountMultiTabSocketOptions = Readonly<{\n  /** Elected coordinator or `SharedWorker` host owning the physical multiplexed socket. */\n  host: MultiTabResourceHost;\n  /** Optional namespace discriminator when mounting multiple distinct upstream URLs on one host (default `'default'`). */\n  namespace?: string;\n  /** Factory opening ONE physical text-frame multiplexed socket on the leader or `SharedWorker`. */\n  openSocket: MultiTabMuxDial;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:MultiTabChannel": {
+          "aliases": [],
+          "documentation": "Minimal `BroadcastChannel`-compatible bus for browser runtimes and deterministic tests.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "MultiTabChannel",
+          "runtime": false,
+          "signature": "type MultiTabChannel = Readonly<{\n  close: () => void;\n  postMessage: (data: unknown) => void;\n  subscribe: (listener: (event: MessagePortEventLike) => void) => () => void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:MultiTabCoordinator": {
+          "aliases": [],
+          "documentation": "Browser multi-tab coordinator owning leader election, epoch fencing, and cross-tab messaging.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "MultiTabCoordinator",
+          "runtime": false,
+          "signature": "type MultiTabCoordinator = MultiTabResourceHost & Readonly<{\n  /** Runs leader teardowns (bounded by `teardownTimeoutMs`), releases locks, and closes channels. */\n  close: () => Promise<void>;\n  /** Returns current known live peer tabs (excluding self). */\n  peers: <TState = unknown>() => ReadonlyArray<MultiTabPeerEntry<TState>>;\n  /** Publishes an unfenced peer message (`source: 'peer'`) to all other tabs on `topic`. */\n  publish: <TPayload>(topic: string, payload: TPayload) => void;\n  /** Advertises or clears (`null`) this tab's ephemeral peer state. */\n  setPeerState: <TState>(state: TState | null) => void;\n  /** Returns the current coordinator status snapshot. */\n  status: () => MultiTabCoordinatorStatus;\n  /** Subscribes to epoch-fenced leader broadcasts (`source: 'leader'`) and peer publishes (`source: 'peer'`) on `topic`. */\n  subscribe: <TPayload = unknown>(topic: string, listener: (message: MultiTabMessage<TPayload>) => void) => () => void;\n  /** Subscribes to peer-tab join, update, and leave/eviction changes. */\n  subscribePeers: <TState = unknown>(listener: (peers: ReadonlyArray<MultiTabPeerEntry<TState>>) => void) => () => void;\n  /** Subscribes to coordinator status transitions (`role`, `epoch`, `leaderId`, `mode`). */\n  subscribeStatus: (listener: (status: MultiTabCoordinatorStatus) => void) => () => void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:MultiTabCoordinatorError": {
+          "aliases": [],
+          "documentation": "Typed error raised by multi-tab coordinator operations.",
+          "entrypoint": "platejs/sync",
+          "kind": "class",
+          "name": "MultiTabCoordinatorError",
+          "runtime": true,
+          "signature": "declare class MultiTabCoordinatorError extends Error {\n  readonly code: MultiTabCoordinatorErrorCode;\n  constructor(code: MultiTabCoordinatorErrorCode, message: string);\n}",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:MultiTabCoordinatorErrorCode": {
+          "aliases": [],
+          "documentation": "Error codes thrown by multi-tab coordination RPC and validation boundaries.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "MultiTabCoordinatorErrorCode",
+          "runtime": false,
+          "signature": "type MultiTabCoordinatorErrorCode = 'aborted' | 'closed' | 'invalid-argument' | 'leader-changed' | 'method-not-found' | 'rpc-error' | 'timeout';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:MultiTabCoordinatorStatus": {
+          "aliases": [],
+          "documentation": "Current leadership, epoch, topology, and identity snapshot for a multi-tab coordinator.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "MultiTabCoordinatorStatus",
+          "runtime": false,
+          "signature": "type MultiTabCoordinatorStatus = Readonly<{\n  epoch: number;\n  leaderId: string | null;\n  mode: MultiTabMode;\n  role: MultiTabRole;\n  scope: string;\n  tabId: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:MultiTabEpochCounter": {
+          "aliases": [],
+          "documentation": "Monotonic epoch counter invoked strictly while holding the exclusive scope lock.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "MultiTabEpochCounter",
+          "runtime": false,
+          "signature": "type MultiTabEpochCounter = Readonly<{\n  next: (scope: string, minEpoch: number) => Promise<number> | number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:MultiTabMessage": {
+          "aliases": [],
+          "documentation": "Message delivered to `MultiTabCoordinator.subscribe(topic, listener)`.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "MultiTabMessage",
+          "runtime": false,
+          "signature": "type MultiTabMessage<TPayload = unknown> = Readonly<{\n  epoch: number;\n  leaderId: string | null;\n  payload: TPayload;\n  senderId: string;\n  seq: number;\n  source: 'leader' | 'peer';\n  topic: string;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TPayload = unknown"
+          ]
+        },
+        "platejs/sync:MultiTabMode": {
+          "aliases": [],
+          "documentation": "Transport and election topology active on a `MultiTabCoordinator`.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "MultiTabMode",
+          "runtime": false,
+          "signature": "type MultiTabMode = 'broadcast-locks' | 'shared-worker' | 'single-tab';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:MultiTabMuxDial": {
+          "aliases": [],
+          "documentation": "Factory opening ONE physical text-frame multiplexed socket on the elected leader or `SharedWorker`.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "MultiTabMuxDial",
+          "runtime": false,
+          "signature": "type MultiTabMuxDial = (events: Readonly<{\n  closed: (code?: number) => void;\n  open: () => void;\n  text: (data: string) => void;\n}>) => MultiTabMuxSocket;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:MultiTabMuxSocket": {
+          "aliases": [],
+          "documentation": "Text-frame physical socket returned by a `MultiTabMuxDial`.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "MultiTabMuxSocket",
+          "runtime": false,
+          "signature": "type MultiTabMuxSocket = Readonly<{\n  close: () => void;\n  send: (data: string) => void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:MultiTabPeerEntry": {
+          "aliases": [],
+          "documentation": "Live ephemeral peer-tab entry managed by `setPeerState` / `peers` / `subscribePeers`.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "MultiTabPeerEntry",
+          "runtime": false,
+          "signature": "type MultiTabPeerEntry<TState = unknown> = Readonly<{\n  state: TState;\n  tabId: string;\n  updatedAt: number;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TState = unknown"
+          ]
+        },
+        "platejs/sync:MultiTabResourceHost": {
+          "aliases": [],
+          "documentation": "Common host contract implemented by both `MultiTabCoordinator` and `MultiTabWorkerHost`.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "MultiTabResourceHost",
+          "runtime": false,
+          "signature": "type MultiTabResourceHost = Readonly<{\n  readonly scope: string;\n  readonly tabId: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:MultiTabRole": {
+          "aliases": [],
+          "documentation": "Lifecycle leadership role reported by a `MultiTabCoordinator` or `MultiTabWorkerHost`.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "MultiTabRole",
+          "runtime": false,
+          "signature": "type MultiTabRole = 'closed' | 'electing' | 'follower' | 'leader';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:MultiTabWorkerHost": {
+          "aliases": [],
+          "documentation": "`SharedWorker` host acquiring the same scope Web Lock and serving connected tab ports.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "MultiTabWorkerHost",
+          "runtime": false,
+          "signature": "type MultiTabWorkerHost = MultiTabResourceHost & Readonly<{\n  close: () => Promise<void>;\n  connectPort: (port: MessagePortLike) => () => void;\n  portCount: () => number;\n  status: () => MultiTabCoordinatorStatus;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:SharedWorkerLike": {
+          "aliases": [],
+          "documentation": "Runtime-neutral `SharedWorker` structural handle exposing both worker errors and its `MessagePort`.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "SharedWorkerLike",
+          "runtime": false,
+          "signature": "type SharedWorkerLike = Readonly<{\n  addEventListener?: (type: 'error', listener: (event: unknown) => void) => void;\n  port: MessagePortLike;\n  removeEventListener?: (type: 'error', listener: (event: unknown) => void) => void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync:StorageAdapter": {
           "aliases": [],
           "documentation": "Lock-free 5-method binary persistence contract inspired by Automerge Repo.\nEvery adapter preserves exact binary prefix ordering and collision-free\nsegment isolation across memory, IndexedDB, OPFS, and SQLite.",
@@ -37215,6 +37516,17 @@
           "name": "StorageAdapter",
           "runtime": false,
           "signature": "type StorageAdapter = Readonly<{\n  load: (key: StorageKey) => Promise<Uint8Array | null>;\n  loadRange: (keyPrefix: StorageKey) => Promise<readonly StorageChunk[]>;\n  remove: (key: StorageKey) => Promise<void>;\n  removeRange: (keyPrefix: StorageKey) => Promise<void>;\n  save: (key: StorageKey, data: Uint8Array) => Promise<void>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:SYNC_MAX_MUX_CHANNELS": {
+          "aliases": [],
+          "documentation": "Hard per-physical-socket cap on simultaneously open virtual channels.",
+          "entrypoint": "platejs/sync",
+          "kind": "const",
+          "name": "SYNC_MAX_MUX_CHANNELS",
+          "runtime": true,
+          "signature": "SYNC_MAX_MUX_CHANNELS = 512",
           "source": null,
           "typeParameters": []
         },
@@ -37237,6 +37549,17 @@
           "name": "SYNC_MAX_PRESENCE_SURFACE_LENGTH",
           "runtime": true,
           "signature": "SYNC_MAX_PRESENCE_SURFACE_LENGTH = 64",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:SYNC_MUX_PREFIX": {
+          "aliases": [],
+          "documentation": "Wire prefix for virtual-channel multiplexed frames (`m:o`, `m:d`, `m:c`).",
+          "entrypoint": "platejs/sync",
+          "kind": "const",
+          "name": "SYNC_MUX_PREFIX",
+          "runtime": true,
+          "signature": "SYNC_MUX_PREFIX = \"m:\"",
           "source": null,
           "typeParameters": []
         },
@@ -37341,7 +37664,7 @@
         },
         "platejs/sync:SyncLocks": {
           "aliases": [],
-          "documentation": "A lock per outbox, as Web Locks gives: it frees when its holder releases it\nor the page that holds it goes away.",
+          "documentation": "A lock per writer or resource scope, matching Web Locks semantics: it frees\nwhen its holder releases it or when the page holding it terminates.",
           "entrypoint": "platejs/sync",
           "kind": "type",
           "name": "SyncLocks",
@@ -37479,6 +37802,17 @@
           "name": "SyncTransport",
           "runtime": false,
           "signature": "type SyncTransport = Readonly<{\n  connect: (peer: SyncPeer) => SyncLink;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync:webSocketMuxDial": {
+          "aliases": [],
+          "documentation": "Creates a browser/standard WebSocket `MultiTabMuxDial` using `editor-sync.1`.\nMount with `mountMultiTabSocket` or pass to `coordinatedSyncTransport` / `coordinatedWorkspaceTransport`.",
+          "entrypoint": "platejs/sync",
+          "kind": "const",
+          "name": "webSocketMuxDial",
+          "runtime": true,
+          "signature": "webSocketMuxDial: (url: string) => MultiTabMuxDial",
           "source": null,
           "typeParameters": []
         },
@@ -37710,6 +38044,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/local:CloseableStorageAdapter": {
+          "aliases": [],
+          "documentation": "Closeable `StorageAdapter` accepted by `mountMultiTabStorage` and `coordinatedStorageAdapter`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "CloseableStorageAdapter",
+          "runtime": false,
+          "signature": "type CloseableStorageAdapter = StorageAdapter & Readonly<{\n  close?: () => Promise<void> | void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/local:ColdMergeStrategy": {
           "aliases": [],
           "documentation": "Conflict policy when importing concurrent edits or running explicit cold 3-way merge.",
@@ -37729,6 +38074,28 @@
           "name": "compareOpId",
           "runtime": true,
           "signature": "compareOpId: (left: OpId, right: OpId) => -1 | 0 | 1",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:coordinatedStorageAdapter": {
+          "aliases": [],
+          "documentation": "Creates an opt-in multi-tab `StorageAdapter` proxying all five `StorageAdapter`\nmethods to the single elected leader (or `SharedWorker` host).\n\nPure reads (`load`, `loadRange`) transparently retry on leader failover;\nmutations (`save`, `remove`, `removeRange`) reject with\n`MultiTabCoordinatorError('leader-changed')` rather than blindly retrying to\navoid ABA stale overwrites.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "const",
+          "name": "coordinatedStorageAdapter",
+          "runtime": true,
+          "signature": "coordinatedStorageAdapter: (options: CoordinatedStorageAdapterOptions) => StorageAdapter",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:CoordinatedStorageAdapterOptions": {
+          "aliases": [],
+          "documentation": "Options for `coordinatedStorageAdapter`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "CoordinatedStorageAdapterOptions",
+          "runtime": false,
+          "signature": "type CoordinatedStorageAdapterOptions = Readonly<{\n  /** Multi-tab coordinator proxying storage calls to the elected leader or `SharedWorker`. */\n  coordinator: MultiTabCoordinator;\n  /** Optional namespace discriminator matching `mountMultiTabStorage` (default `'default'`). */\n  namespace?: string;\n  /**\n   * Optional lazy storage factory auto-mounted on `coordinator` when not already mounted\n   * (ignored when connected to a `SharedWorker` host that mounted its own storage).\n   */\n  openStorage?: () => Promise<CloseableStorageAdapter> | CloseableStorageAdapter;\n  /** Optional RPC timeout in ms (default `15_000`). */\n  timeoutMs?: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38080,7 +38447,7 @@
           "kind": "type",
           "name": "LocalOplog",
           "runtime": false,
-          "signature": "type LocalOplog = Readonly<{\n  blame: (frontiers?: Frontiers) => OplogBlameResult;\n  checkout: (frontiers: Frontiers) => OplogCheckoutResult;\n  commit: (change: DocumentChange | DocumentChangeJson, options?: OplogCommitOptions) => OplogEntry;\n  compact: (options?: OplogCompactOptions) => Promise<OplogCompactResult>;\n  conflicts: () => readonly EditorBranchConflict[];\n  destroy: () => void;\n  diff: (from: Frontiers, to: Frontiers) => OplogDiffResult;\n  readonly docId: string;\n  document: () => EditorDocumentValue;\n  entries: (filter?: OplogEntryFilter) => readonly OplogEntry[];\n  export: (mode: OplogExportMode) => Promise<Uint8Array>;\n  flush: () => Promise<StorageKey | null>;\n  frontiers: () => Frontiers;\n  frontiersToVersionVector: (frontiers: Frontiers) => VersionVector | null;\n  importBatch: (payloads: readonly Uint8Array[], options?: OplogImportOptions) => Promise<OplogImportResult>;\n  load: () => Promise<OplogLoadResult>;\n  mergeCold: (options: Readonly<{\n    base: EditorDocumentValue;\n    baseSchema?: EditorSchemaIdentity | string;\n    remote: EditorDocumentValue;\n    remoteSchema?: EditorSchemaIdentity | string;\n    resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;\n    strategy?: ColdMergeStrategy;\n  }>) => OplogImportResult;\n  readonly peerId: PeerId;\n  pendingCount: () => number;\n  recordCrdtState: () => RecordCrdtState;\n  resolveConflicts: (resolutions: Readonly<Record<string, EditorBranchConflictChoice>>) => OplogEntry | null;\n  revert: (target: OplogRevertTarget, options?: OplogRevertOptions) => OplogRevertResult;\n  rotateEpoch: (record: KeyEpochRecord) => Promise<void>;\n  schemaFingerprint: () => Promise<string>;\n  shallowRoot: () => Frontiers | null;\n  versionVector: () => VersionVector;\n}>;",
+          "signature": "type LocalOplog = Readonly<{\n  blame: (frontiers?: Frontiers) => OplogBlameResult;\n  checkout: (frontiers: Frontiers) => OplogCheckoutResult;\n  commit: (change: DocumentChange | DocumentChangeJson, options?: OplogCommitOptions) => OplogEntry;\n  compact: (options?: OplogCompactOptions) => Promise<OplogCompactResult>;\n  conflicts: () => readonly EditorBranchConflict[];\n  destroy: () => void;\n  diff: (from: Frontiers, to: Frontiers) => OplogDiffResult;\n  readonly docId: string;\n  document: () => EditorDocumentValue;\n  entries: (filter?: OplogEntryFilter) => readonly OplogEntry[];\n  export: (mode: OplogExportMode) => Promise<Uint8Array>;\n  flush: () => Promise<StorageKey | null>;\n  frontiers: () => Frontiers;\n  frontiersToVersionVector: (frontiers: Frontiers) => VersionVector | null;\n  importBatch: (payloads: readonly Uint8Array[], options?: OplogImportOptions) => Promise<OplogImportResult>;\n  load: () => Promise<OplogLoadResult>;\n  mergeCold: (options: Readonly<{\n    base: EditorDocumentValue;\n    baseSchema?: EditorSchemaIdentity | string;\n    remote: EditorDocumentValue;\n    remoteSchema?: EditorSchemaIdentity | string;\n    resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;\n    strategy?: ColdMergeStrategy;\n  }>) => OplogImportResult;\n  readonly peerId: PeerId;\n  pendingCount: () => number;\n  recordCrdtState: () => RecordCrdtState;\n  resolveConflicts: (resolutions: Readonly<Record<string, EditorBranchConflictChoice>>) => OplogEntry | null;\n  revert: (target: OplogRevertTarget, options?: OplogRevertOptions) => OplogRevertResult;\n  rotateEpoch: (record: KeyEpochRecord, options?: Readonly<{\n    persist?: boolean;\n  }>) => Promise<void>;\n  schemaFingerprint: () => Promise<string>;\n  shallowRoot: () => Frontiers | null;\n  versionVector: () => VersionVector;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38124,7 +38491,7 @@
           "kind": "const",
           "name": "LocalSyncPlugin",
           "runtime": true,
-          "signature": "LocalSyncPlugin: BasePluginFactory<LocalSyncPluginFactoryType, Readonly<{\n  compactAfterOps?: number;\n  docId: string;\n  e2ee?: LocalE2eeConfig;\n  mergeStrategy?: ColdMergeStrategy;\n  namespace?: string;\n  peerId?: PeerId;\n  schemaLenses?: SchemaLensGraph;\n  storage: StorageAdapter;\n}>>",
+          "signature": "LocalSyncPlugin: BasePluginFactory<LocalSyncPluginFactoryType, Readonly<{\n  compactAfterOps?: number;\n  coordinator?: MultiTabCoordinator;\n  docId: string;\n  e2ee?: LocalE2eeConfig;\n  mergeStrategy?: ColdMergeStrategy;\n  namespace?: string;\n  peerId?: PeerId;\n  schemaLenses?: SchemaLensGraph;\n  storage: StorageAdapter;\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -38135,7 +38502,7 @@
           "kind": "type",
           "name": "LocalSyncPluginOptions",
           "runtime": false,
-          "signature": "type LocalSyncPluginOptions = Readonly<{\n  compactAfterOps?: number;\n  docId: string;\n  e2ee?: LocalE2eeConfig;\n  mergeStrategy?: ColdMergeStrategy;\n  namespace?: string;\n  peerId?: PeerId;\n  schemaLenses?: SchemaLensGraph;\n  storage: StorageAdapter;\n}>;",
+          "signature": "type LocalSyncPluginOptions = Readonly<{\n  compactAfterOps?: number;\n  /** Optional multi-tab coordinator relaying flushed oplog deltas and epoch rotations across tabs. */\n  coordinator?: MultiTabCoordinator;\n  docId: string;\n  e2ee?: LocalE2eeConfig;\n  mergeStrategy?: ColdMergeStrategy;\n  namespace?: string;\n  peerId?: PeerId;\n  schemaLenses?: SchemaLensGraph;\n  storage: StorageAdapter;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38169,6 +38536,50 @@
           "name": "memoryStorageAdapter",
           "runtime": true,
           "signature": "memoryStorageAdapter: () => StorageAdapter",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:mountMultiTabStorage": {
+          "aliases": [],
+          "documentation": "Mounts an exclusive leader-owned `StorageAdapter` (e.g. `opfsStorageAdapter` or\n`sqliteStorageAdapter`) on a `MultiTabCoordinator` or `MultiTabWorkerHost`.\nAll mutations serialize on a single FIFO queue and drain + close BEFORE the\nexclusive Web Lock releases.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "const",
+          "name": "mountMultiTabStorage",
+          "runtime": true,
+          "signature": "mountMultiTabStorage: (options: MountMultiTabStorageOptions) => (() => void)",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:MountMultiTabStorageOptions": {
+          "aliases": [],
+          "documentation": "Options for `mountMultiTabStorage`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "MountMultiTabStorageOptions",
+          "runtime": false,
+          "signature": "type MountMultiTabStorageOptions = Readonly<{\n  /** Coordinator or `SharedWorker` host owning exclusive writer leadership. */\n  host: MultiTabResourceHost;\n  /** Optional namespace discriminator when mounting multiple stores on one host (default `'default'`). */\n  namespace?: string;\n  /** Lazy factory opening the exclusive OPFS/SQLite/IDB storage backend ONLY on the elected leader. */\n  openStorage: () => Promise<CloseableStorageAdapter> | CloseableStorageAdapter;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:MultiTabCoordinator": {
+          "aliases": [],
+          "documentation": "Browser multi-tab coordinator owning leader election, epoch fencing, and cross-tab messaging.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "MultiTabCoordinator",
+          "runtime": false,
+          "signature": "type MultiTabCoordinator = MultiTabResourceHost & Readonly<{\n  /** Runs leader teardowns (bounded by `teardownTimeoutMs`), releases locks, and closes channels. */\n  close: () => Promise<void>;\n  /** Returns current known live peer tabs (excluding self). */\n  peers: <TState = unknown>() => ReadonlyArray<MultiTabPeerEntry<TState>>;\n  /** Publishes an unfenced peer message (`source: 'peer'`) to all other tabs on `topic`. */\n  publish: <TPayload>(topic: string, payload: TPayload) => void;\n  /** Advertises or clears (`null`) this tab's ephemeral peer state. */\n  setPeerState: <TState>(state: TState | null) => void;\n  /** Returns the current coordinator status snapshot. */\n  status: () => MultiTabCoordinatorStatus;\n  /** Subscribes to epoch-fenced leader broadcasts (`source: 'leader'`) and peer publishes (`source: 'peer'`) on `topic`. */\n  subscribe: <TPayload = unknown>(topic: string, listener: (message: MultiTabMessage<TPayload>) => void) => () => void;\n  /** Subscribes to peer-tab join, update, and leave/eviction changes. */\n  subscribePeers: <TState = unknown>(listener: (peers: ReadonlyArray<MultiTabPeerEntry<TState>>) => void) => () => void;\n  /** Subscribes to coordinator status transitions (`role`, `epoch`, `leaderId`, `mode`). */\n  subscribeStatus: (listener: (status: MultiTabCoordinatorStatus) => void) => () => void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/local:MultiTabResourceHost": {
+          "aliases": [],
+          "documentation": "Common host contract implemented by both `MultiTabCoordinator` and `MultiTabWorkerHost`.",
+          "entrypoint": "platejs/sync/local",
+          "kind": "type",
+          "name": "MultiTabResourceHost",
+          "runtime": false,
+          "signature": "type MultiTabResourceHost = Readonly<{\n  readonly scope: string;\n  readonly tabId: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38344,7 +38755,7 @@
           "kind": "type",
           "name": "OplogExportMode",
           "runtime": false,
-          "signature": "type OplogExportMode = Readonly<{\n  from?: VersionVector;\n  mode: 'update';\n}> | Readonly<{\n  mode: 'updates-in-range';\n  spans: readonly OpSpan[];\n}> | Readonly<{\n  mode: 'snapshot';\n}> | Readonly<{\n  frontiers?: Frontiers;\n  mode: 'shallow-snapshot';\n}>;",
+          "signature": "type OplogExportMode = Readonly<{\n  flushedOnly?: boolean;\n  from?: VersionVector;\n  mode: 'update';\n}> | Readonly<{\n  mode: 'updates-in-range';\n  spans: readonly OpSpan[];\n}> | Readonly<{\n  mode: 'snapshot';\n}> | Readonly<{\n  frontiers?: Frontiers;\n  mode: 'shallow-snapshot';\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38355,7 +38766,7 @@
           "kind": "type",
           "name": "OplogImportOptions",
           "runtime": false,
-          "signature": "type OplogImportOptions = Readonly<{\n  resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;\n  strategy?: ColdMergeStrategy;\n}>;",
+          "signature": "type OplogImportOptions = Readonly<{\n  /**\n   * Mark imported entries as already durable in the shared `StorageAdapter` so\n   * subsequent `flush()` calls do not rewrite identical or re-encrypted chunks.\n   */\n  markFlushed?: boolean;\n  resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;\n  strategy?: ColdMergeStrategy;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38498,18 +38909,18 @@
           "kind": "const",
           "name": "sqliteStorageAdapter",
           "runtime": true,
-          "signature": "sqliteStorageAdapter: (driver: SqliteStorageDriver, options?: SqliteStorageOptions) => StorageAdapter",
+          "signature": "sqliteStorageAdapter: (driver: SqliteStorageDriver, options?: SqliteStorageOptions) => StorageAdapter & Readonly<{\n  close: () => Promise<void>;\n}>",
           "source": null,
           "typeParameters": []
         },
         "platejs/sync/local:SqliteStorageDriver": {
           "aliases": [],
-          "documentation": "Runtime-neutral 2-method SQLite port compatible with `better-sqlite3`, `bun:sqlite`, `expo-sqlite`, DO SQLite, and `wa-sqlite`.",
+          "documentation": "Runtime-neutral SQLite port compatible with `better-sqlite3`, `bun:sqlite`, `expo-sqlite`, DO SQLite, and `wa-sqlite`.",
           "entrypoint": "platejs/sync/local",
           "kind": "type",
           "name": "SqliteStorageDriver",
           "runtime": false,
-          "signature": "type SqliteStorageDriver = Readonly<{\n  exec: (sql: string, params?: readonly SqliteStorageParam[]) => Promise<void> | void;\n  query: (sql: string, params?: readonly SqliteStorageParam[]) => Promise<readonly SqliteStorageRow[]> | readonly SqliteStorageRow[];\n}>;",
+          "signature": "type SqliteStorageDriver = Readonly<{\n  /** Optional driver teardown invoked when closing a leader-owned `sqliteStorageAdapter`. */\n  close?: () => Promise<void> | void;\n  exec: (sql: string, params?: readonly SqliteStorageParam[]) => Promise<void> | void;\n  query: (sql: string, params?: readonly SqliteStorageParam[]) => Promise<readonly SqliteStorageRow[]> | readonly SqliteStorageRow[];\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -38975,6 +39386,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/server:loopbackMuxDial": {
+          "aliases": [],
+          "documentation": "Creates an in-process loopback `MultiTabMuxDial` backed by a `createSyncServer`\ninstance so multi-tab single-socket tests run deterministically with zero network I/O.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "const",
+          "name": "loopbackMuxDial",
+          "runtime": true,
+          "signature": "loopbackMuxDial: (server: Readonly<{\n  connect: SyncConnect;\n}>) => MultiTabMuxDial",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/server:loopbackTransport": {
           "aliases": [],
           "documentation": "Connects a sync client directly to an in-process sync server over text\nframes (including ephemeral presence frames), with no network socket.",
@@ -38994,6 +39416,28 @@
           "name": "memoryStorage",
           "runtime": true,
           "signature": "memoryStorage: (limits?: SyncStorageLimits) => SyncStorage",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:MultiplexedSyncSocketConnection": {
+          "aliases": [],
+          "documentation": "Handle returned by `multiplexWebSocketHandler(server)(socket)`.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "MultiplexedSyncSocketConnection",
+          "runtime": false,
+          "signature": "type MultiplexedSyncSocketConnection = Readonly<{\n  close: () => void;\n  receive: (text: string) => void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:multiplexWebSocketHandler": {
+          "aliases": [],
+          "documentation": "Bridges ONE physical WebSocket carrying `m:` virtual-channel frames to a\n`createSyncServer` instance, creating an isolated `server.connect()` peer\nper virtual channel so per-tab grants, `#13` lenses, `#18` schemas, presence,\nreceipts, and entries stay completely independent over one physical socket.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "const",
+          "name": "multiplexWebSocketHandler",
+          "runtime": true,
+          "signature": "multiplexWebSocketHandler: (server: Readonly<{\n  connect: SyncConnect;\n}>) => ((socket: SyncWebSocketLike) => MultiplexedSyncSocketConnection) & {\n  protocol: string;\n}",
           "source": null,
           "typeParameters": []
         },
@@ -39184,6 +39628,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/server:SYNC_MAX_MUX_CHANNELS": {
+          "aliases": [],
+          "documentation": "Hard per-physical-socket cap on simultaneously open virtual channels.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "const",
+          "name": "SYNC_MAX_MUX_CHANNELS",
+          "runtime": true,
+          "signature": "SYNC_MAX_MUX_CHANNELS = 512",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/server:SYNC_MAX_PRESENCE_META_BYTES": {
           "aliases": [],
           "documentation": "Largest UTF-8 byte size allowed for serialized `p:` presence metadata.",
@@ -39203,6 +39658,17 @@
           "name": "SYNC_MAX_PRESENCE_SURFACE_LENGTH",
           "runtime": true,
           "signature": "SYNC_MAX_PRESENCE_SURFACE_LENGTH = 64",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SYNC_MUX_PREFIX": {
+          "aliases": [],
+          "documentation": "Wire prefix for virtual-channel multiplexed frames (`m:o`, `m:d`, `m:c`).",
+          "entrypoint": "platejs/sync/server",
+          "kind": "const",
+          "name": "SYNC_MUX_PREFIX",
+          "runtime": true,
+          "signature": "SYNC_MUX_PREFIX = \"m:\"",
           "source": null,
           "typeParameters": []
         },
@@ -41755,6 +42221,39 @@
             "T"
           ]
         },
+        "platejs/workspace:CoordinatedWorkspaceAuth": {
+          "aliases": [],
+          "documentation": "Auth metadata presented when opening a coordinated workspace virtual channel.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "CoordinatedWorkspaceAuth",
+          "runtime": false,
+          "signature": "type CoordinatedWorkspaceAuth = Readonly<{\n  actor: string;\n  meta?: Readonly<Record<string, EditorJsonValue>>;\n  token?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:coordinatedWorkspaceTransport": {
+          "aliases": [],
+          "documentation": "Creates a `WorkspaceTransport` routing this tab as an isolated\n`WorkspaceSyncServer` peer over the host's ONE shared physical multiplexed\nsocket, automatically reconnecting and replaying active Shape subscriptions\nand open documents across leader failovers.",
+          "entrypoint": "platejs/workspace",
+          "kind": "const",
+          "name": "coordinatedWorkspaceTransport",
+          "runtime": true,
+          "signature": "coordinatedWorkspaceTransport: (options: CoordinatedWorkspaceTransportOptions) => WorkspaceTransport",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace:CoordinatedWorkspaceTransportOptions": {
+          "aliases": [],
+          "documentation": "Options for `coordinatedWorkspaceTransport`.",
+          "entrypoint": "platejs/workspace",
+          "kind": "type",
+          "name": "CoordinatedWorkspaceTransportOptions",
+          "runtime": false,
+          "signature": "type CoordinatedWorkspaceTransportOptions = Readonly<{\n  /** Authentication payload presented for this tab's isolated `WorkspaceSyncServer` peer. */\n  auth: CoordinatedWorkspaceAuth;\n  /** Multi-tab coordinator (or `SharedWorker`-backed coordinator) owning the shared physical socket. */\n  coordinator: MultiTabCoordinator;\n  /** Optional namespace discriminator matching `mountMultiTabSocket` (default `'workspace'`). */\n  namespace?: string;\n  /**\n   * Optional fallback physical socket dial auto-mounted on `coordinator` when not\n   * already mounted (ignored when connected to a `SharedWorker` host).\n   */\n  openSocket?: MultiTabMuxDial;\n  /** Reconnect delay in ms after a transient leader failover (default `50`). */\n  reconnectDelayMs?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace:createMultiBuffer": {
           "aliases": [],
           "documentation": "Create a composite `MultiBuffer` editor over a `Workspace`.\n\nExcerpts from one or more workspace documents are stitched in an internal\npersistent summary tree into one continuous `Editor`. Edits, cross-excerpt\nrange deletes/replaces, and multi-cursor operations are pre-publication\nrouted through each excerpt's composed `EditorLens` (`handleLens` +\n`excerpt.lens` + compiled `ExcerptRange`) into atomic `WorkspaceBranch`\ncommits.",
@@ -41809,7 +42308,7 @@
           "kind": "type",
           "name": "CreateWorkspaceOptions",
           "runtime": false,
-          "signature": "type CreateWorkspaceOptions<TEditor extends EditorRuntimeCarrier = Editor> = Readonly<{\n  /** Factory creating an `Editor` instance when hydrating a document. */\n  createEditor: (context: WorkspaceCreateEditorContext) => TEditor;\n  /** Optional custom `DocId` generator for `create()`. */\n  createId?: () => DocId;\n  /** Maximum number of simultaneously hydrated unretained editors before LRU eviction (default `64`). */\n  maxOpenDocs?: number;\n  /** Optional `#2` early-cutoff summary projection spec (defaults to `defaultDocProjection`). */\n  projection?: DocProjectionSpec;\n  /** Optional multiplexed transport connecting this workspace to a `WorkspaceSyncServer`. */\n  transport?: WorkspaceTransport;\n}>;",
+          "signature": "type CreateWorkspaceOptions<TEditor extends EditorRuntimeCarrier = Editor> = Readonly<{\n  /** Optional multi-tab coordinator enabling leader-ordered offline cross-tab cohort convergence. */\n  coordinator?: MultiTabCoordinator;\n  /** Factory creating an `Editor` instance when hydrating a document. */\n  createEditor: (context: WorkspaceCreateEditorContext) => TEditor;\n  /** Optional custom `DocId` generator for `create()`. */\n  createId?: () => DocId;\n  /** Maximum number of simultaneously hydrated unretained editors before LRU eviction (default `64`). */\n  maxOpenDocs?: number;\n  /** Optional `#2` early-cutoff summary projection spec (defaults to `defaultDocProjection`). */\n  projection?: DocProjectionSpec;\n  /** Optional multiplexed transport connecting this workspace to a `WorkspaceSyncServer`. */\n  transport?: WorkspaceTransport;\n}>;",
           "source": null,
           "typeParameters": [
             "TEditor extends EditorRuntimeCarrier = Editor"
@@ -44613,6 +45112,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace/query:coordinatedWorkspaceQueryStore": {
+          "aliases": [],
+          "documentation": "Creates a multi-tab `WorkspaceQueryStore` backed by the single leader-owned\n(or `SharedWorker`-owned) SQLite/OPFS `WorkspaceQueryStore` using the\n`workspace-query-v2` Worker protocol over a term-scoped failover-resilient\nvirtual port.\n\nFollower `#20` `watch(spec)` handles (and `useWorkspaceQuery`) stay live\nacross leader failovers by remapping per-term watch sequences onto a\nclient-monotonic counter and automatically re-opening watches on promotion.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "const",
+          "name": "coordinatedWorkspaceQueryStore",
+          "runtime": true,
+          "signature": "coordinatedWorkspaceQueryStore: (options: CoordinatedWorkspaceQueryStoreOptions) => WorkspaceQueryStore",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/query:CoordinatedWorkspaceQueryStoreOptions": {
+          "aliases": [],
+          "documentation": "Options for `coordinatedWorkspaceQueryStore`.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "CoordinatedWorkspaceQueryStoreOptions",
+          "runtime": false,
+          "signature": "type CoordinatedWorkspaceQueryStoreOptions = Readonly<{\n  /** Main-thread plain-text extractor run before sending deltas/rebuilds to the leader store. */\n  bodyTextExtractor?: BodyTextExtractor;\n  /** Multi-tab coordinator proxying queries and `#20` IVM `watch(spec)` views to the leader or `SharedWorker`. */\n  coordinator: MultiTabCoordinator;\n  /** Optional namespace discriminator matching `mountMultiTabQueryStore` (default `'default'`). */\n  namespace?: string;\n  /**\n   * Optional lazy store factory auto-mounted on `coordinator` when not already mounted\n   * (ignored when connected to a `SharedWorker` host that mounted its own store).\n   */\n  openStore?: () => Promise<WorkspaceQueryStore> | WorkspaceQueryStore;\n  /** Number of docs per streamed chunk during `rebuild()` (default `250`). */\n  rebuildChunkSize?: number;\n  /** Optional timeout in ms for `rebuild-commit` RPC (default `0` = no timeout). */\n  rebuildTimeoutMs?: number;\n  /** Timeout in ms for individual query/status RPC calls (default `30_000`). */\n  timeoutMs?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace/query:createWorkspaceQueryStore": {
           "aliases": [],
           "documentation": "Creates a strictly disposable, runtime-neutral SQLite query store for workspaces\nsupporting external-content FTS5 BM25 search, JSON1 generated columns, keyset pagination,\nlarge-scale CRDT record queries and aggregations, and O(delta) `Workspace` ingestion.",
@@ -44939,6 +45460,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/workspace/query:mountMultiTabQueryStore": {
+          "aliases": [],
+          "documentation": "Mounts an exclusive SQLite/OPFS `WorkspaceQueryStore` on a `MultiTabCoordinator`\nor `MultiTabWorkerHost`, spawning lightweight per-tab `workspace-query-v2`\nWorker host bridges over the single SQLite store and closing the store BEFORE\nreleasing the exclusive Web Lock.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "const",
+          "name": "mountMultiTabQueryStore",
+          "runtime": true,
+          "signature": "mountMultiTabQueryStore: (options: MountMultiTabQueryStoreOptions) => (() => void)",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/query:MountMultiTabQueryStoreOptions": {
+          "aliases": [],
+          "documentation": "Options for `mountMultiTabQueryStore`.",
+          "entrypoint": "platejs/workspace/query",
+          "kind": "type",
+          "name": "MountMultiTabQueryStoreOptions",
+          "runtime": false,
+          "signature": "type MountMultiTabQueryStoreOptions = Readonly<{\n  /** Coordinator or `SharedWorker` host owning exclusive SQLite/OPFS writer leadership. */\n  host: MultiTabResourceHost;\n  /** Optional namespace discriminator if multiple query stores share one host (default `'default'`). */\n  namespace?: string;\n  /** Lazy factory opening the exclusive SQLite/OPFS `WorkspaceQueryStore` ONLY on the elected leader. */\n  openStore: () => Promise<WorkspaceQueryStore> | WorkspaceQueryStore;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace/query:ProjectedQueryRow": {
           "aliases": [],
           "documentation": "Projected output row with an injective stable `key` for React lists.",
@@ -44968,7 +45511,7 @@
           "kind": "type",
           "name": "QueryMessagePortLike",
           "runtime": false,
-          "signature": "type QueryMessagePortLike = Readonly<{\n  addEventListener: (type: 'error' | 'message' | 'messageerror', listener: (event: Readonly<{\n    data?: unknown;\n    error?: unknown;\n    message?: string;\n  }>) => void) => void;\n  postMessage: (message: unknown) => void;\n  removeEventListener: (type: 'error' | 'message' | 'messageerror', listener: (event: Readonly<{\n    data?: unknown;\n    error?: unknown;\n    message?: string;\n  }>) => void) => void;\n  start?: () => void;\n}>;",
+          "signature": "type QueryMessagePortLike = Readonly<{\n  addEventListener: (type: 'error' | 'message' | 'messageerror', listener: (event: MessagePortEventLike & Readonly<{\n    error?: unknown;\n    message?: string;\n  }>) => void) => void;\n  close?: MessagePortLike['close'];\n  postMessage: MessagePortLike['postMessage'];\n  removeEventListener: (type: 'error' | 'message' | 'messageerror', listener: (event: MessagePortEventLike & Readonly<{\n    error?: unknown;\n    message?: string;\n  }>) => void) => void;\n  start?: MessagePortLike['start'];\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -45493,6 +46036,17 @@
             "TEditor extends EditorRuntimeCarrier = Editor"
           ]
         },
+        "platejs/workspace/server:loopbackWorkspaceMuxDial": {
+          "aliases": [],
+          "documentation": "In-process loopback `MultiTabMuxDial` connecting directly to a\n`WorkspaceSyncServer` over `m:` virtual channels with zero network I/O.",
+          "entrypoint": "platejs/workspace/server",
+          "kind": "const",
+          "name": "loopbackWorkspaceMuxDial",
+          "runtime": true,
+          "signature": "loopbackWorkspaceMuxDial: <TEditor extends EditorRuntimeCarrier = Editor>(server: WorkspaceSyncServer<TEditor>) => MultiTabMuxDial",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/workspace/server:loopbackWorkspaceTransport": {
           "aliases": [],
           "documentation": "In-process synchronous loopback `WorkspaceTransport` binding a client\n`createWorkspace` directly to a `WorkspaceSyncServer` without network serialization.",
@@ -45512,6 +46066,28 @@
           "name": "memoryWorkspaceStorage",
           "runtime": true,
           "signature": "memoryWorkspaceStorage: () => WorkspaceServerStorage",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/server:MultiplexedWorkspaceSocketConnection": {
+          "aliases": [],
+          "documentation": "Handle returned by `multiplexWorkspaceSocket`.",
+          "entrypoint": "platejs/workspace/server",
+          "kind": "type",
+          "name": "MultiplexedWorkspaceSocketConnection",
+          "runtime": false,
+          "signature": "type MultiplexedWorkspaceSocketConnection = Readonly<{\n  close: () => void;\n  receive: (text: string) => void;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/server:multiplexWorkspaceSocket": {
+          "aliases": [],
+          "documentation": "Bridges ONE physical socket carrying `m:` virtual-channel frames to a\n`WorkspaceSyncServer`, creating an isolated `server.connect()` peer per\nvirtual channel so per-tab grants, Shape cursors, `txid`s, `doc-open`\nbaselines, and `doc-cohort` broadcasts stay completely isolated over one socket.",
+          "entrypoint": "platejs/workspace/server",
+          "kind": "const",
+          "name": "multiplexWorkspaceSocket",
+          "runtime": true,
+          "signature": "multiplexWorkspaceSocket: <TEditor extends EditorRuntimeCarrier = Editor>(server: WorkspaceSyncServer<TEditor>, socket: WorkspaceMuxWebSocketLike) => MultiplexedWorkspaceSocketConnection",
           "source": null,
           "typeParameters": []
         },
@@ -45545,6 +46121,17 @@
           "name": "WorkspaceGrant",
           "runtime": false,
           "signature": "type WorkspaceGrant = Readonly<{\n  /** Returns the peer's access level for `docId`. `'none'` hides existence completely. */\n  access: (docId: DocId, summary: DocSummary | null) => WorkspaceAccessLevel;\n  /** Authenticated actor identity. */\n  actor: string;\n  /** Optional `#4 EditorLens` enforced on both wire reads and wire writes. */\n  lens?: (docId: DocId, summary: DocSummary | null) => EditorLens | null;\n  /** Optional grant-level summary redaction applied before evaluating any Shape `where` filter. */\n  projectSummary?: (summary: DocSummary) => DocSummary;\n  /** Stable cache/cursor key identifying this grant's effective visibility class. */\n  projectionKey: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/workspace/server:WorkspaceMuxWebSocketLike": {
+          "aliases": [],
+          "documentation": "Minimal physical socket interface accepted by `multiplexWorkspaceSocket`.",
+          "entrypoint": "platejs/workspace/server",
+          "kind": "type",
+          "name": "WorkspaceMuxWebSocketLike",
+          "runtime": false,
+          "signature": "type WorkspaceMuxWebSocketLike = Readonly<{\n  addEventListener?: (type: 'close' | 'error' | 'message', listener: (event: unknown) => void) => void;\n  close?: (code?: number, reason?: string) => void;\n  on?: (type: 'close' | 'error' | 'message', listener: (...args: readonly unknown[]) => void) => void;\n  send: (data: string) => void;\n}>;",
           "source": null,
           "typeParameters": []
         },

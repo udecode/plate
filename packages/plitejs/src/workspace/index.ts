@@ -24,6 +24,11 @@ export {
   type ForeignSyncSentinel,
   type ForeignSyncSentinelKind,
 } from './authority-lock';
+export {
+  type CoordinatedWorkspaceAuth,
+  coordinatedWorkspaceTransport,
+  type CoordinatedWorkspaceTransportOptions,
+} from './coordinated-transport';
 export { WorkspaceError } from './errors';
 export {
   assertCloudSafeReceipt,

@@ -23,6 +23,7 @@ import type {
 import type { IndexReadContext } from '../interfaces/index-engine';
 import type { EditorJsonValue } from '../interfaces/json';
 import type { EditorLens } from '../interfaces/lens';
+import type { MultiTabCoordinator } from '../sync/wire/multi-tab-types';
 import type { StorageAdapter } from '../sync/wire/storage-adapter';
 
 declare const docIdBrand: unique symbol;
@@ -799,6 +800,8 @@ export type WorkspaceCreateEditorContext = Readonly<{
 export type CreateWorkspaceOptions<
   TEditor extends EditorRuntimeCarrier = Editor,
 > = Readonly<{
+  /** Optional multi-tab coordinator enabling leader-ordered offline cross-tab cohort convergence. */
+  coordinator?: MultiTabCoordinator;
   /** Factory creating an `Editor` instance when hydrating a document. */
   createEditor: (context: WorkspaceCreateEditorContext) => TEditor;
   /** Optional custom `DocId` generator for `create()`. */

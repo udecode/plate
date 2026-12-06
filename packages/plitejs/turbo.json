@@ -1479,7 +1479,8 @@
         "source-hash:partition:diff",
         "source-hash:partition:history",
         "source-hash:partition:sync",
-        "source-hash:partition:testing"
+        "source-hash:partition:testing",
+        "source-hash:partition:workspace"
       ],
       "inputs": [
         "src/sync/wire/**",

@@ -307,7 +307,9 @@ export const createWorkspaceQueryWorkerHost = (
   const { ownsStore = false, port, store } = options;
   let closed = false;
   let storeClosePromise: Promise<void> | null = null;
-  let activeRebuildChunks: WorkspaceQueryIngestDoc[] | null = null;
+  const activeRebuilds = new Map<string, WorkspaceQueryIngestDoc[]>();
+  const deferredRebuildKeys = new Set<string>();
+  const DEFAULT_REBUILD_KEY = '__default__';
   let watchPublishDeferred = false;
   const deferredEvents: WorkspaceQueryChangeEvent[] = [];
 
@@ -598,58 +600,107 @@ export const createWorkspaceQueryWorkerHost = (
           return store.verifyIntegrity();
         }
         case 'rebuild-begin': {
-          activeRebuildChunks = [];
           const opts = msg.payload as
-            | Readonly<{ deferWatchPublish?: boolean }>
+            | Readonly<{ deferWatchPublish?: boolean; rebuildId?: string }>
             | undefined;
+          const rebuildKey = opts?.rebuildId ?? DEFAULT_REBUILD_KEY;
 
-          watchPublishDeferred = opts?.deferWatchPublish === true;
-          deferredEvents.length = 0;
+          activeRebuilds.set(rebuildKey, []);
+          if (opts?.deferWatchPublish === true) {
+            deferredRebuildKeys.add(rebuildKey);
+            watchPublishDeferred = true;
+          }
 
           return null;
         }
         case 'rebuild-chunk': {
-          if (activeRebuildChunks === null) {
+          const payload = msg.payload as
+            | readonly WorkspaceQueryIngestDoc[]
+            | Readonly<{
+                docs: readonly WorkspaceQueryIngestDoc[];
+                rebuildId?: string;
+              }>;
+          const rebuildKey =
+            !Array.isArray(payload) &&
+            typeof payload === 'object' &&
+            payload !== null &&
+            'rebuildId' in payload &&
+            typeof payload.rebuildId === 'string'
+              ? payload.rebuildId
+              : DEFAULT_REBUILD_KEY;
+          const docs = Array.isArray(payload)
+            ? payload
+            : (
+                payload as Readonly<{
+                  docs: readonly WorkspaceQueryIngestDoc[];
+                }>
+              ).docs;
+          const chunks = activeRebuilds.get(rebuildKey);
+
+          if (chunks === undefined) {
             throw new WorkspaceQueryError(
               'worker-error',
               'Received rebuild-chunk without active rebuild-begin.'
             );
           }
-          const docs = msg.payload as readonly WorkspaceQueryIngestDoc[];
 
           for (const doc of docs) {
-            activeRebuildChunks.push(doc);
+            chunks.push(doc);
           }
 
           return null;
         }
         case 'rebuild-abort': {
-          activeRebuildChunks = null;
-          releaseDeferredPublishes();
+          const opts = msg.payload as
+            | Readonly<{ rebuildId?: string }>
+            | undefined;
+          const rebuildKey = opts?.rebuildId ?? DEFAULT_REBUILD_KEY;
+
+          activeRebuilds.delete(rebuildKey);
+          deferredRebuildKeys.delete(rebuildKey);
+          if (deferredRebuildKeys.size === 0) {
+            releaseDeferredPublishes();
+          }
 
           return null;
         }
         case 'rebuild-commit': {
-          if (activeRebuildChunks === null) {
+          const opts = msg.payload as
+            | Readonly<{ rebuildId?: string }>
+            | undefined;
+          const rebuildKey = opts?.rebuildId ?? DEFAULT_REBUILD_KEY;
+          const docs = activeRebuilds.get(rebuildKey);
+
+          if (docs === undefined) {
             throw new WorkspaceQueryError(
               'worker-error',
               'Received rebuild-commit without active rebuild-begin.'
             );
           }
-          const docs = activeRebuildChunks;
 
-          activeRebuildChunks = null;
+          activeRebuilds.delete(rebuildKey);
           try {
             await store.rebuild(docs);
           } catch (error) {
-            releaseDeferredPublishes();
+            deferredRebuildKeys.delete(rebuildKey);
+            if (deferredRebuildKeys.size === 0) {
+              releaseDeferredPublishes();
+            }
             throw error;
           }
 
           return null;
         }
         case 'rebuild-finalize': {
-          releaseDeferredPublishes();
+          const opts = msg.payload as
+            | Readonly<{ rebuildId?: string }>
+            | undefined;
+          const rebuildKey = opts?.rebuildId ?? DEFAULT_REBUILD_KEY;
+
+          deferredRebuildKeys.delete(rebuildKey);
+          if (deferredRebuildKeys.size === 0) {
+            releaseDeferredPublishes();
+          }
 
           return null;
         }
@@ -678,7 +729,7 @@ export const createWorkspaceQueryWorkerHost = (
     close: async () => {
       if (!closed) {
         closed = true;
-        activeRebuildChunks = null;
+        activeRebuilds.clear();
         stopStoreSub();
         port.removeEventListener('message', handleMessage);
         port.removeEventListener('messageerror', handleMessageError);
@@ -1693,20 +1744,24 @@ export const createWorkspaceQueryWorkerClient = (
         let commitSent = false;
         let beginSent = false;
 
+        nextReqId += 1;
+        const rebuildId = `rb-${nextReqId}`;
+
         try {
           try {
             await callRpc('rebuild-begin', {
               deferWatchPublish: untypedWs !== null,
+              rebuildId,
             });
             beginSent = true;
             if (untypedWs === null) {
               const docs = source as readonly WorkspaceQueryIngestDoc[];
 
               for (let i = 0; i < docs.length; i += rebuildChunkSize) {
-                await callRpc(
-                  'rebuild-chunk',
-                  docs.slice(i, i + rebuildChunkSize)
-                );
+                await callRpc('rebuild-chunk', {
+                  docs: docs.slice(i, i + rebuildChunkSize),
+                  rebuildId,
+                });
               }
             } else {
               const summaries = untypedWs.list();
@@ -1774,25 +1829,25 @@ export const createWorkspaceQueryWorkerClient = (
                   });
                 }
                 if (chunk.length >= rebuildChunkSize) {
-                  await callRpc('rebuild-chunk', chunk);
+                  await callRpc('rebuild-chunk', { docs: chunk, rebuildId });
                   chunk = [];
                 }
               }
               if (chunk.length > 0) {
-                await callRpc('rebuild-chunk', chunk);
+                await callRpc('rebuild-chunk', { docs: chunk, rebuildId });
               }
             }
             commitSent = true;
             await callRpc(
               'rebuild-commit',
-              undefined,
+              { rebuildId },
               undefined,
               rebuildTimeoutMs
             );
           } catch (error) {
             if (beginSent && !commitSent) {
               try {
-                await callRpc('rebuild-abort');
+                await callRpc('rebuild-abort', { rebuildId });
               } catch {
                 // Ignore abort failure if port died.
               }
@@ -1817,7 +1872,7 @@ export const createWorkspaceQueryWorkerClient = (
                 lastRebuiltDeltaSeq = maxSeq;
               }
               clientDeferWatchSnapshots = true;
-              await callRpc('rebuild-finalize');
+              await callRpc('rebuild-finalize', { rebuildId });
 
               // Drain any deltas that arrived while rebuild-finalize was in flight,
               // keeping client snapshots deferred so pre-replay rows never flash.
@@ -1837,7 +1892,7 @@ export const createWorkspaceQueryWorkerClient = (
               clientDeferWatchSnapshots = false;
               markClientNeedsRebuild(error);
               try {
-                await callRpc('rebuild-finalize');
+                await callRpc('rebuild-finalize', { rebuildId });
               } catch {
                 // Ignore finalize failure if port died.
               }

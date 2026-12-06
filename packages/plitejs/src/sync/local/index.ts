@@ -1,9 +1,20 @@
 export {
+  type MultiTabCoordinator,
+  type MultiTabResourceHost,
+} from '../wire/multi-tab-types';
+export {
   type StorageAdapter,
   type StorageChunk,
   type StorageKey,
   validateStorageKey,
 } from '../wire/storage-adapter';
+export {
+  type CloseableStorageAdapter,
+  coordinatedStorageAdapter,
+  type CoordinatedStorageAdapterOptions,
+  mountMultiTabStorage,
+  type MountMultiTabStorageOptions,
+} from './coordinated-storage';
 export {
   compareOpId,
   formatOpId,

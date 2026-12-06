@@ -652,17 +652,91 @@ export function WorkspaceSearch({
 }
 ```
 
+## Multi-tab coordination
+
+Share one physical WebSocket, one offline persistence writer, and one SQLite query store across browser tabs using a `MultiTabCoordinator` from `platejs/sync`:
+
+```ts title="multi-tab-workspace.ts"
+import { createEditor } from "platejs";
+import {
+  createMultiTabCoordinator,
+  mountMultiTabSocket,
+  webSocketMuxDial,
+} from "platejs/sync";
+import {
+  coordinatedStorageAdapter,
+  mountMultiTabStorage,
+  type StorageAdapter,
+} from "platejs/sync/local";
+import {
+  coordinatedWorkspaceTransport,
+  createPlateDocProjection,
+  openWorkspace,
+} from "platejs/workspace";
+import {
+  coordinatedWorkspaceQueryStore,
+  createWorkspaceQueryStore,
+  mountMultiTabQueryStore,
+  type SqliteQueryDriver,
+} from "platejs/workspace/query";
+
+export async function openCoordinatedWorkspace(
+  openDriver: () => Promise<SqliteQueryDriver>,
+  openStorage: () => Promise<StorageAdapter>
+) {
+  const coordinator = createMultiTabCoordinator({
+    scope: "org-1:workspace-1",
+  });
+
+  mountMultiTabSocket({
+    host: coordinator,
+    namespace: "workspace",
+    openSocket: webSocketMuxDial("wss://sync.example.com/workspace-mux"),
+  });
+
+  mountMultiTabStorage({
+    host: coordinator,
+    openStorage,
+  });
+
+  mountMultiTabQueryStore({
+    host: coordinator,
+    openStore: async () =>
+      createWorkspaceQueryStore({ driver: await openDriver() }),
+  });
+
+  const workspace = await openWorkspace({
+    coordinator,
+    createEditor: ({ docId, initialValue }) =>
+      createEditor({ id: docId, initialValue }),
+    projection: createPlateDocProjection(),
+    storage: coordinatedStorageAdapter({ coordinator }),
+    transport: coordinatedWorkspaceTransport({
+      auth: { actor: "alice", token: await fetchWorkspaceToken() },
+      coordinator,
+    }),
+  });
+
+  const queryStore = coordinatedWorkspaceQueryStore({ coordinator });
+  return { coordinator, queryStore, workspace };
+}
+```
+
+- **Multiplexed workspace server:** Pair `webSocketMuxDial` with `multiplexWorkspaceSocket(workspaceServer)` from `platejs/workspace/server` so one physical WebSocket carries independent virtual channels per tab without collapsing per-peer grants, Shape filters, or presence.
+- **Leader-ordered offline cohort sync:** Passing `coordinator` to `openWorkspace` without a remote `transport` routes offline tab edits through the elected leader, rebases concurrent same-document commits with canonical document rebase, persists through the leader only, and broadcasts committed cohorts across tabs.
+- **Failover-resilient query store:** `coordinatedWorkspaceQueryStore` proxies `WorkspaceQueryStore` reads, writes, chunked rebuilds, and live `watch(spec)` subscriptions over term-scoped RPC ports, preserving client-monotonic watch sequence numbers across leader transitions.
+
 ## API Reference
 
 ### Entrypoints
 
 | Entrypoint | Exports |
 | --- | --- |
-| `platejs/workspace` | `createWorkspace`, `openWorkspace`, `createPlateDocProjection`, `extractPlateDocProjection`, `defaultDocProjection`, `defineWorkspaceIndex`, `evaluateShapeFilter`, `parseDocId`, `isValidDocId`, `parseDocUrl`, `isDocUrl`, `formatDocUrl`, `openWorkspaceFilesystemBridge`, `memoryFileSystemAdapter`, `directoryHandleFileSystemAdapter`, `normalizeVaultPath`, `isValidVaultPath`, `acquireFolderAuthorityLock`, `CANONICAL_AUTHORITY_LOCK_PATH`, `parseStrictFrontmatter`, `inspectFrontmatterCloudSafe`, `inspectDocumentMetaCloudSafe`, `verifyCloudSafeFile`, `isCloudSafeReceipt`, `assertCloudSafeReceipt`, `DEFAULT_CLOUD_SAFE_POLICY`, `rebindDocumentIds`, `mintRandomElementId`, `WorkspaceError` |
+| `platejs/workspace` | `createWorkspace`, `openWorkspace`, `coordinatedWorkspaceTransport`, `createPlateDocProjection`, `extractPlateDocProjection`, `defaultDocProjection`, `defineWorkspaceIndex`, `evaluateShapeFilter`, `parseDocId`, `isValidDocId`, `parseDocUrl`, `isDocUrl`, `formatDocUrl`, `openWorkspaceFilesystemBridge`, `memoryFileSystemAdapter`, `directoryHandleFileSystemAdapter`, `normalizeVaultPath`, `isValidVaultPath`, `acquireFolderAuthorityLock`, `CANONICAL_AUTHORITY_LOCK_PATH`, `parseStrictFrontmatter`, `inspectFrontmatterCloudSafe`, `inspectDocumentMetaCloudSafe`, `verifyCloudSafeFile`, `isCloudSafeReceipt`, `assertCloudSafeReceipt`, `DEFAULT_CLOUD_SAFE_POLICY`, `rebindDocumentIds`, `mintRandomElementId`, `WorkspaceError` |
 | `platejs/workspace/blobs` | `createBlobStore`, `createBlobUploadHandler`, `createBlobUrlCache`, `fileSystemBlobStorageAdapter`, `createMemoryBlobRemote`, `scanDocumentBlobRefs`, `collectWorkspaceBlobGarbage`, `syncWorkspaceBlobs`, `isBlobUri`, `parseBlobUri`, `formatBlobUri`, `blobHashFromUri`, `isBlobHash`, `parseBlobHash`, `sniffSafeBlobMimeType`, `deriveBlobSlotId`, `createSha256Hasher`, `BLOB_INLINE_THRESHOLD_BYTES`, `DEFAULT_BLOB_CHUNK_BYTES`, `MIN_BLOB_CHUNK_BYTES`, `MAX_BLOB_CHUNK_BYTES`, `MAX_BLOB_CHUNK_INDEX`, `BlobStoreError` |
-| `platejs/workspace/query` | `createWorkspaceQueryStore`, `createWorkspaceQueryWorkerHost`, `createWorkspaceQueryWorkerClient`, `compileFts5Query`, `compileShapeFilterToSql`, `compileRecordFilterToSql`, `extractDocumentBodyText`, `WorkspaceQueryError` |
+| `platejs/workspace/query` | `createWorkspaceQueryStore`, `createWorkspaceQueryWorkerHost`, `createWorkspaceQueryWorkerClient`, `mountMultiTabQueryStore`, `coordinatedWorkspaceQueryStore`, `compileFts5Query`, `compileShapeFilterToSql`, `compileRecordFilterToSql`, `extractDocumentBodyText`, `WorkspaceQueryError` |
 | `platejs/workspace/react` | `WorkspaceProvider`, `useWorkspace`, `useDocHandle`, `useWorkspaceGraph`, `useWorkspaceIndex`, `useWorkspaceShape` |
-| `platejs/workspace/server` | `createWorkspaceSyncServer`, `loopbackWorkspaceTransport`, `memoryWorkspaceStorage` |
+| `platejs/workspace/server` | `createWorkspaceSyncServer`, `loopbackWorkspaceTransport`, `loopbackWorkspaceMuxDial`, `multiplexWorkspaceSocket`, `memoryWorkspaceStorage` |
 
 ### `defineWorkspaceIndex` forms
 

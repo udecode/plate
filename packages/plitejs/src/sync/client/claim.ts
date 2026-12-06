@@ -1,16 +1,8 @@
+import type { SyncLocks, SyncRelease } from '../wire/locks';
 import type { OutboxRecord, OutboxStore } from './outbox';
 import type { Clock } from './transport';
 
-export type SyncRelease = () => void;
-
-/**
- * A lock per outbox, as Web Locks gives: it frees when its holder releases it
- * or the page that holds it goes away.
- */
-export type SyncLocks = Readonly<{
-  hold: (name: string, signal: AbortSignal) => Promise<SyncRelease | null>;
-  holdIfFree: (name: string) => Promise<SyncRelease | null>;
-}>;
+export type { SyncLocks, SyncRelease };
 
 export type ClaimedOutbox = Readonly<{
   record: OutboxRecord;

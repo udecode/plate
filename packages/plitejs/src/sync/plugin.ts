@@ -64,6 +64,7 @@ import {
   sameDelegatedActors,
   type SyncDelegatedActorMatcher,
 } from './wire/delegated';
+import { getBoundStorageLocks } from './wire/locks';
 import {
   readPresenceMeta,
   readPresencePointer,
@@ -88,6 +89,10 @@ const SYNC_TEST_DRIVERS = new WeakMap<SyncTransport, SyncTestDrivers>();
 const DEFAULT_STORAGE_LOCKS = new WeakMap<StorageAdapter, SyncLocks>();
 
 const defaultLocksForStorage = (storage: StorageAdapter): SyncLocks => {
+  const bound = getBoundStorageLocks(storage);
+
+  if (bound) return bound;
+
   let locks = DEFAULT_STORAGE_LOCKS.get(storage);
 
   if (!locks) {

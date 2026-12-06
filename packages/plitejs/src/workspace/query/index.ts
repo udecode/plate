@@ -1,3 +1,9 @@
+export {
+  coordinatedWorkspaceQueryStore,
+  type CoordinatedWorkspaceQueryStoreOptions,
+  mountMultiTabQueryStore,
+  type MountMultiTabQueryStoreOptions,
+} from './coordinated-store';
 export { type QueryErrorCode, WorkspaceQueryError } from './errors';
 export { extractDocumentBodyText } from './extract';
 export { evaluateRecordFilter } from './ivm/values';

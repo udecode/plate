@@ -56,6 +56,13 @@ import type { EditorIndex, IndexReadContext } from '../interfaces/index-engine';
 import type { EditorLens } from '../interfaces/lens';
 import type { EditorSchemaIdentity } from '../interfaces/schema';
 import { SYNC_REBASE } from '../sync/wire/protocol';
+import {
+  attachWorkspaceCohortCoordinator,
+  type CohortRebaseContext,
+  type CrossTabCohortAuthoritativeOp,
+  type CrossTabCohortCommitDoc,
+  type WorkspaceCohortBridge,
+} from './coordinated-cohort';
 import { assertClosedWorkspaceOptions, WorkspaceError } from './errors';
 import {
   type CloudSafePolicy,
@@ -181,6 +188,7 @@ const extractPublicRecordDelta = (
 };
 const DEFAULT_RESOLVE_MAX_DOCS = 32;
 const CREATE_WORKSPACE_ALLOWED_KEYS = new Set([
+  'coordinator',
   'createEditor',
   'createId',
   'maxOpenDocs',
@@ -188,6 +196,7 @@ const CREATE_WORKSPACE_ALLOWED_KEYS = new Set([
   'transport',
 ]);
 const OPEN_WORKSPACE_ALLOWED_KEYS = new Set([
+  'coordinator',
   'createEditor',
   'createId',
   'maxOpenDocs',
@@ -268,6 +277,7 @@ type InternalHandle<TEditor extends EditorRuntimeCarrier> = {
   grantGeneration: number;
   handle: DocHandle<TEditor>;
   incarnation: number;
+  lastAuthoritativeDoc?: EditorDocumentValue;
   transportBlocked?: boolean;
   id: DocId;
   lens?: EditorLens;
@@ -481,6 +491,7 @@ export const openWorkspace = async <
 
   return createWorkspaceInternal(options, {
     loadedCohort,
+    namespace,
     persistence,
   });
 };
@@ -489,6 +500,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
   options: CreateWorkspaceOptions<TEditor>,
   durable?: Readonly<{
     loadedCohort: LoadedWorkspaceCohort;
+    namespace?: string;
     persistence: WorkspacePersistenceRuntime;
   }>
 ): Workspace<TEditor> => {
@@ -533,6 +545,20 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     return false;
   };
   let activeInternalMerge: WorkspaceInternalMergeOptions | null = null;
+  const instanceTxPrefix = (() => {
+    const bytes = new Uint8Array(4);
+
+    crypto.getRandomValues(bytes);
+    let hex = '';
+
+    for (const byte of bytes) {
+      hex += byte.toString(16).padStart(2, '0');
+    }
+
+    return `tx-${hex}`;
+  })();
+  let cohortBridge: WorkspaceCohortBridge | null = null;
+  let forceLeaderPersist = false;
   const tabIdPrefix = durable
     ? (() => {
         const bytes = new Uint8Array(4);
@@ -714,6 +740,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     >
   ): void => {
     if (!persistence) return;
+    if (cohortBridge && !forceLeaderPersist) return;
     const seen = new Set<DocId>();
     const cohortUpserts: StoredCohortUpsert[] = [];
 
@@ -1097,12 +1124,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     transportConn?.send(message);
   };
 
-  const flushSubmitQueue = (): void => {
-    if (!transportConn || destroyed || inFlightSubmit !== null) return;
-    const next = submitQueue.shift();
-
-    if (!next) return;
-    inFlightSubmit = next;
+  const sendQueuedSubmit = (next: QueuedSubmit): void => {
     const wireDocs: WorkspaceSubmitDocEntry[] = next.docs.map((item) => {
       const entry = handles.get(item.docId);
 
@@ -1123,6 +1145,15 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       txid: next.txid,
       type: 'workspace-submit',
     });
+  };
+
+  const flushSubmitQueue = (): void => {
+    if (!transportConn || destroyed || inFlightSubmit !== null) return;
+    const next = submitQueue.shift();
+
+    if (!next) return;
+    inFlightSubmit = next;
+    sendQueuedSubmit(next);
   };
 
   let activeCloudSafePolicy: CloudSafePolicy | undefined;
@@ -1179,7 +1210,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     }
 
     txSeq += 1;
-    const txid = `tx-${txSeq}`;
+    const txid = `${instanceTxPrefix}-${txSeq}`;
 
     for (const item of docs) {
       const entry = handles.get(item.docId);
@@ -1230,6 +1261,9 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       entry.serverVersion = optionsParam.serverVersion;
     }
     entry.confirmedDoc = cloneJson((editor as unknown as Editor).read.value());
+    if (entry.lastAuthoritativeDoc === undefined) {
+      entry.lastAuthoritativeDoc = cloneJson(entry.confirmedDoc);
+    }
 
     const hadSummary = graph.hasSummary(entry.id);
     const prevSummary = entry.summary;
@@ -1313,6 +1347,19 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         if (transportConn && !commit.changes.empty && !entry.transportBlocked) {
           enqueueSubmit({
             docs: [{ change: commit.changes, docId: entry.id }],
+          });
+        } else if (cohortBridge && !commit.changes.empty) {
+          const nextDoc = cloneJson((editor as unknown as Editor).read.value());
+
+          cohortBridge.submitCommit({
+            docs: [
+              {
+                change: commit.changes.toJSON(),
+                docId: entry.id,
+                document: nextDoc,
+                summary: updatedSummary,
+              },
+            ],
           });
         }
 
@@ -1529,6 +1576,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       docId: DocId;
       document: EditorDocumentValue;
       grantGeneration: number;
+      projected?: boolean;
       replace?: boolean;
       summary: DocSummary;
       version: number;
@@ -1591,9 +1639,9 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         return;
       }
 
-      // For a non-replace snapshot with local pending edits, apply as an OT delta instead of
-      // replacing the live editor and wiping queued edits.
-      if (!op.replace && hasPendingSubmitFor(entry.id) && entry.confirmedDoc) {
+      // For a non-replace snapshot on an already-hydrated editor, apply as an OT delta
+      // so live editor references, selections, and pending submits survive reconnects.
+      if (!op.replace && entry.confirmedDoc) {
         const delta = documentChangeBetween(
           entry.confirmedDoc,
           op.document,
@@ -1612,8 +1660,16 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           added,
           updated,
           touchedHandles,
-          deltaEntries
+          deltaEntries,
+          Boolean(op.projected)
         );
+        if (
+          op.projected &&
+          inFlightSubmit !== null &&
+          inFlightSubmit.docs.some((item) => item.docId === entry.id)
+        ) {
+          sendQueuedSubmit(inFlightSubmit);
+        }
 
         return;
       }
@@ -1697,7 +1753,8 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     added: DocId[],
     updated: DocId[],
     touchedHandles: Array<InternalHandle<TEditor>>,
-    deltaEntries: WorkspaceDocDelta[]
+    deltaEntries: WorkspaceDocDelta[],
+    allowVersionReset = false
   ): void => {
     const entry = ensureHandleEntry(op.docId);
 
@@ -1710,7 +1767,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
     const remoteChange = DocumentChange.fromJSON(op.change);
 
-    if (op.version < entry.serverVersion) {
+    if (!allowVersionReset && op.version < entry.serverVersion) {
       return;
     }
 
@@ -2116,19 +2173,28 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         const updated: DocId[] = [];
         const touchedHandles: Array<InternalHandle<TEditor>> = [];
         const deltaEntries: WorkspaceDocDelta[] = [];
+        const existingEntry = handles.get(message.docId);
+        const targetEditors: Editor[] =
+          !message.replace &&
+          existingEntry?.status === 'ready' &&
+          existingEntry.editor !== null
+            ? [existingEntry.editor as unknown as Editor]
+            : [];
 
-        applyingRemote = true;
-        try {
-          applySingleSnapshotOp(
-            message,
-            added,
-            updated,
-            touchedHandles,
-            deltaEntries
-          );
-        } finally {
-          applyingRemote = false;
-        }
+        runWithCohortObserverGuard(targetEditors, () => {
+          applyingRemote = true;
+          try {
+            applySingleSnapshotOp(
+              message,
+              added,
+              updated,
+              touchedHandles,
+              deltaEntries
+            );
+          } finally {
+            applyingRemote = false;
+          }
+        });
         const prepared = commitWorkspaceState({
           added,
           persistDocs: [message.docId],
@@ -2151,7 +2217,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         const targetEditors: Editor[] = [];
 
         for (const op of message.ops) {
-          if (op.op === 'update') {
+          if (op.op === 'update' || (op.op === 'snapshot' && !op.replace)) {
             const entry = handles.get(op.docId);
 
             if (entry?.status === 'ready' && entry.editor !== null) {
@@ -2583,6 +2649,501 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         onMessage: handleServerMessage,
       })
     : null;
+
+  if (options.coordinator && !transportConn) {
+    const applyCohortOps = (
+      ops: readonly CrossTabCohortAuthoritativeOp[],
+      persistOnThisTab: boolean,
+      rebaseContext?: CohortRebaseContext
+    ): void => {
+      if (destroyed || ops.length === 0) return;
+      const targetEditors: Editor[] = [];
+
+      for (const op of ops) {
+        if (op.kind === 'upsert') {
+          const entry = handles.get(op.docId);
+
+          if (entry?.status === 'ready' && entry.editor !== null) {
+            targetEditors.push(entry.editor as unknown as Editor);
+          }
+        }
+      }
+
+      const added: DocId[] = [];
+      const updated: DocId[] = [];
+      const removed: DocId[] = [];
+      const persistDocs: DocId[] = [];
+      const persistDeletes: DocId[] = [];
+      const touchedHandles: Array<InternalHandle<TEditor>> = [];
+      const deltaEntries: WorkspaceDocDelta[] = [];
+      let prepared: PreparedWorkspaceDispatch | null = null;
+      let preparedDelta: WorkspaceDelta | null = null;
+
+      try {
+        runWithCohortObserverGuard(targetEditors, () => {
+          applyingRemote = true;
+          forceLeaderPersist = persistOnThisTab;
+          try {
+            for (const op of ops) {
+              if (op.kind === 'upsert') {
+                const entry = ensureHandleEntry(op.docId);
+                const hadBefore =
+                  graph.hasSummary(op.docId) || entry.summary !== null;
+                const prevAuth = entry.lastAuthoritativeDoc;
+                const prevDoc = entry.editor
+                  ? (entry.editor as unknown as Editor).read.value()
+                  : entry.evictedDocument?.document;
+                let docChanged =
+                  prevDoc === undefined || !jsonEqual(prevDoc, op.document);
+
+                entry.lastAuthoritativeDoc = cloneJson(op.document);
+                if (entry.status === 'ready' && entry.editor !== null) {
+                  const liveEditor = entry.editor as unknown as Editor;
+                  const inFlightRef = rebaseContext?.inFlightDocById.get(
+                    op.docId
+                  );
+                  const queuedRefs =
+                    rebaseContext?.queuedDocsById.get(op.docId) ?? [];
+
+                  let handledByOt = false;
+
+                  if (rebaseContext?.isOwnEcho && inFlightRef) {
+                    handledByOt = true;
+                    let expectedDoc: EditorDocumentValue | null = null;
+
+                    if (
+                      inFlightRef.change !== undefined &&
+                      prevAuth !== undefined
+                    ) {
+                      try {
+                        expectedDoc = inFlightRef.change.apply(prevAuth);
+                      } catch {
+                        expectedDoc = null;
+                      }
+                    } else {
+                      expectedDoc = inFlightRef.document;
+                    }
+
+                    if (expectedDoc !== null) {
+                      const extraRemote = documentChangeBetween(
+                        expectedDoc,
+                        op.document,
+                        {}
+                      );
+
+                      if (extraRemote.empty) {
+                        docChanged = false;
+                      } else {
+                        let curRemote = extraRemote;
+                        let docBase = expectedDoc as unknown as JsonEditorValue;
+                        let rebaseFailed = false;
+                        const nextQueuedChanges: DocumentChange[] = [];
+
+                        for (const qRef of queuedRefs) {
+                          if (!qRef.change) {
+                            rebaseFailed = true;
+                            break;
+                          }
+                          const reb = rebaseDocumentChange(
+                            curRemote,
+                            qRef.change,
+                            docBase,
+                            SYNC_REBASE
+                          );
+
+                          if (reb.kind !== 'pair') {
+                            rebaseFailed = true;
+                            break;
+                          }
+                          docBase = qRef.change.apply(docBase);
+                          nextQueuedChanges.push(reb.b);
+                          curRemote = reb.a;
+                        }
+                        if (!rebaseFailed) {
+                          for (let i = 0; i < queuedRefs.length; i += 1) {
+                            const qRef = queuedRefs[i];
+                            const nextCh = nextQueuedChanges[i];
+
+                            if (qRef && nextCh) qRef.change = nextCh;
+                          }
+                          if (!curRemote.empty) {
+                            const revBefore = liveEditor.read.revision();
+
+                            liveEditor.update((tx) => {
+                              tx.annotations.set(syncInternalConverge, true);
+                              tx.changes.apply(curRemote);
+                            });
+                            if (liveEditor.read.revision() !== revBefore) {
+                              entry.skipNextCommitCount += 1;
+                            }
+                            docChanged = true;
+                          } else {
+                            docChanged = false;
+                          }
+                        } else {
+                          handledByOt = false;
+                        }
+                      }
+                    } else {
+                      handledByOt = false;
+                    }
+                  } else if (
+                    !rebaseContext?.isOwnEcho &&
+                    prevAuth !== undefined &&
+                    (inFlightRef !== undefined || queuedRefs.length > 0)
+                  ) {
+                    const allPending = [
+                      ...(inFlightRef ? [inFlightRef] : []),
+                      ...queuedRefs,
+                    ];
+                    const remoteChange = documentChangeBetween(
+                      prevAuth,
+                      op.document,
+                      {}
+                    );
+
+                    if (remoteChange.empty) {
+                      handledByOt = true;
+                      docChanged = false;
+                    } else {
+                      let curRemote = remoteChange;
+                      let docBase = prevAuth as unknown as JsonEditorValue;
+                      let rebaseFailed = false;
+                      const nextPendingChanges: DocumentChange[] = [];
+
+                      try {
+                        for (const pRef of allPending) {
+                          if (!pRef.change) {
+                            rebaseFailed = true;
+                            break;
+                          }
+                          const reb = rebaseDocumentChange(
+                            curRemote,
+                            pRef.change,
+                            docBase,
+                            SYNC_REBASE
+                          );
+
+                          if (reb.kind !== 'pair') {
+                            rebaseFailed = true;
+                            break;
+                          }
+                          docBase = pRef.change.apply(docBase);
+                          nextPendingChanges.push(reb.b);
+                          curRemote = reb.a;
+                        }
+                      } catch {
+                        rebaseFailed = true;
+                      }
+                      if (!rebaseFailed) {
+                        handledByOt = true;
+                        for (let i = 0; i < allPending.length; i += 1) {
+                          const pRef = allPending[i];
+                          const nextCh = nextPendingChanges[i];
+
+                          if (pRef && nextCh) pRef.change = nextCh;
+                        }
+                        if (!curRemote.empty) {
+                          const revBefore = liveEditor.read.revision();
+
+                          liveEditor.update((tx) => {
+                            tx.annotations.set(syncInternalConverge, true);
+                            tx.changes.apply(curRemote);
+                          });
+                          if (liveEditor.read.revision() !== revBefore) {
+                            entry.skipNextCommitCount += 1;
+                          }
+                          docChanged = true;
+                        } else {
+                          docChanged = false;
+                        }
+                      }
+                    }
+                  }
+
+                  if (!handledByOt && docChanged) {
+                    const change =
+                      prevDoc !== undefined
+                        ? documentChangeBetween(prevDoc, op.document, {})
+                        : null;
+                    const revBefore = liveEditor.read.revision();
+
+                    if (change && !change.empty) {
+                      liveEditor.update((tx) => {
+                        tx.annotations.set(syncInternalConverge, true);
+                        tx.changes.apply(change);
+                      });
+                    } else {
+                      liveEditor.update.value.replace(cloneJson(op.document));
+                    }
+                    if (liveEditor.read.revision() !== revBefore) {
+                      entry.skipNextCommitCount += 1;
+                    }
+                  }
+                  const computed = computeSummaryFromEditor(
+                    entry,
+                    entry.editor
+                  );
+                  const summaryChanged = computed !== entry.summary;
+
+                  entry.summary = computed;
+                  if (!hadBefore) {
+                    added.push(op.docId);
+                  } else if (summaryChanged) {
+                    updated.push(op.docId);
+                  }
+                  persistDocs.push(op.docId);
+                  if (docChanged || summaryChanged) {
+                    touchedHandles.push(entry);
+                    deltaEntries.push(
+                      Object.freeze({
+                        bodyChanged: docChanged,
+                        docId: op.docId,
+                        kind: 'upsert' as const,
+                        recordDelta: docChanged
+                          ? REPLACE_RECORD_DELTA
+                          : UNCHANGED_RECORD_DELTA,
+                        summary: computed,
+                        summaryChanged,
+                      })
+                    );
+                  }
+                } else {
+                  const summaryChanged =
+                    entry.summary === null ||
+                    !summaryContentEqual(entry.summary, op.summary);
+
+                  const coldEditor = options.createEditor({
+                    docId: op.docId,
+                    initialValue: cloneJson(op.document),
+                  });
+
+                  try {
+                    entry.evictedDocument = (
+                      coldEditor as unknown as Editor
+                    ).read.persisted();
+                  } finally {
+                    try {
+                      (coldEditor as unknown as Editor).destroy();
+                    } catch {
+                      // Ignore scratch teardown errors.
+                    }
+                  }
+                  entry.summary = op.summary;
+                  entry.status = 'idle';
+                  if (!hadBefore) {
+                    added.push(op.docId);
+                  } else if (summaryChanged) {
+                    updated.push(op.docId);
+                  }
+                  persistDocs.push(op.docId);
+                  if (docChanged || summaryChanged) {
+                    touchedHandles.push(entry);
+                    deltaEntries.push(
+                      Object.freeze({
+                        bodyChanged: docChanged,
+                        docId: op.docId,
+                        kind: 'upsert' as const,
+                        recordDelta: docChanged
+                          ? REPLACE_RECORD_DELTA
+                          : UNCHANGED_RECORD_DELTA,
+                        summary: op.summary,
+                        summaryChanged,
+                      })
+                    );
+                  }
+                }
+              } else {
+                const entry = handles.get(op.docId);
+
+                if (persistOnThisTab) {
+                  persistDeletes.push(op.docId);
+                }
+                if (!entry) continue;
+                const hadBefore =
+                  graph.hasSummary(op.docId) || entry.status === 'ready';
+
+                if (entry.editor !== null) {
+                  evictHandleInternal(entry, true);
+                }
+                entry.evictedDocument = undefined;
+                entry.lastAuthoritativeDoc = undefined;
+                entry.summary = null;
+                entry.status = 'unavailable';
+                if (hadBefore) {
+                  removed.push(op.docId);
+                  touchedHandles.push(entry);
+                  deltaEntries.push(
+                    Object.freeze({
+                      docId: op.docId,
+                      kind: 'remove' as const,
+                      reason: 'deleted' as const,
+                    })
+                  );
+                }
+              }
+            }
+            prepared = commitWorkspaceState({
+              added,
+              persistDocs,
+              removed,
+              skipPersistence: true,
+              updated,
+            });
+            if (
+              persistOnThisTab &&
+              (persistDocs.length > 0 || persistDeletes.length > 0)
+            ) {
+              enqueuePersistenceCohort(persistDocs, persistDeletes);
+            }
+            preparedDelta = prepareWorkspaceDelta(deltaEntries);
+          } finally {
+            forceLeaderPersist = false;
+            applyingRemote = false;
+          }
+        });
+      } finally {
+        dispatchWorkspaceDelta(preparedDelta);
+        flushHandleNotifications(touchedHandles);
+        dispatchWorkspaceCommit(prepared);
+      }
+    };
+
+    cohortBridge = attachWorkspaceCohortCoordinator({
+      applyAuthoritativeOps: applyCohortOps,
+      computeSummary: (docId, document, fallback) => {
+        const scratch = options.createEditor({ docId, initialValue: document });
+
+        try {
+          const idx = createDocSummaryIndex(docId, projection);
+          const projected = (scratch as unknown as Editor).read.index(idx);
+
+          return normalizeDocSummary(
+            docId,
+            projected,
+            fallback.summaryRevision + 1
+          );
+        } finally {
+          try {
+            (scratch as unknown as Editor).destroy();
+          } catch {
+            // Ignore scratch teardown errors.
+          }
+        }
+      },
+      coordinator: options.coordinator,
+      createScratchEditor: (docId, initialValue) =>
+        options.createEditor({ docId, initialValue }),
+      flushLocalPersistence: persistence
+        ? () => persistence.flush()
+        : undefined,
+      getAuthoritativeDoc: (docId) => handles.get(docId)?.lastAuthoritativeDoc,
+      listLocalDocIds: () => {
+        const ids: DocId[] = [];
+
+        for (const [docId, entry] of handles) {
+          if (entry.summary && entry.status !== 'unavailable') {
+            ids.push(docId);
+          }
+        }
+
+        return ids;
+      },
+      listLocalDocs: async () => {
+        const out: Array<
+          Readonly<{
+            docId: DocId;
+            document: EditorDocumentValue;
+            summary: DocSummary;
+          }>
+        > = [];
+
+        for (const [docId, entry] of handles) {
+          if (!entry.summary || entry.status === 'unavailable') continue;
+          if (entry.lastAuthoritativeDoc !== undefined) {
+            out.push({
+              docId,
+              document: cloneJson(entry.lastAuthoritativeDoc),
+              summary: entry.summary,
+            });
+          } else if (entry.editor !== null) {
+            out.push({
+              docId,
+              document: cloneJson(
+                (entry.editor as unknown as Editor).read.value()
+              ),
+              summary: entry.summary,
+            });
+          } else if (entry.evictedDocument !== undefined) {
+            out.push({
+              docId,
+              document: cloneJson(entry.evictedDocument.document),
+              summary: entry.summary,
+            });
+          } else if (persistence) {
+            const loaded = await persistence
+              .loadDocWithRef(docId)
+              .catch(() => null);
+
+            if (loaded) {
+              out.push({
+                docId,
+                document: cloneJson(loaded.envelope.document),
+                summary: entry.summary,
+              });
+            }
+          }
+        }
+
+        return out;
+      },
+      loadPersistedBaseline: persistence
+        ? () => persistence.refreshFromStorage()
+        : undefined,
+      namespace: `${options.coordinator.scope}\0${durable?.namespace ?? 'workspace'}`,
+      readLocalDoc: async (docId) => {
+        const entry = handles.get(docId);
+
+        if (!entry || !entry.summary || entry.status === 'unavailable') {
+          return null;
+        }
+        if (entry.lastAuthoritativeDoc !== undefined) {
+          return {
+            document: cloneJson(entry.lastAuthoritativeDoc),
+            summary: entry.summary,
+          };
+        }
+        if (entry.editor !== null) {
+          return {
+            document: cloneJson(
+              (entry.editor as unknown as Editor).read.value()
+            ),
+            summary: entry.summary,
+          };
+        }
+        if (entry.evictedDocument !== undefined) {
+          return {
+            document: cloneJson(entry.evictedDocument.document),
+            summary: entry.summary,
+          };
+        }
+        if (persistence) {
+          const loaded = await persistence
+            .loadDocWithRef(docId)
+            .catch(() => null);
+
+          if (loaded) {
+            return {
+              document: cloneJson(loaded.envelope.document),
+              summary: entry.summary,
+            };
+          }
+        }
+
+        return null;
+      },
+    });
+  }
 
   const openSingleDoc = async (
     id: DocId,
@@ -3755,7 +4316,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
                     })
                   );
                 }
-                if (transportConn && !res.change.empty) {
+                if ((transportConn || cohortBridge) && !res.change.empty) {
                   wireDocs.push({ change: res.change, docId });
                 }
               }
@@ -4001,6 +4562,46 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
                   removedSummaries
                 );
               }
+            } else if (cohortBridge) {
+              const cohortDocs: CrossTabCohortCommitDoc[] = [];
+              const wireDocsById = new Map(
+                wireDocs.map((item) => [item.docId, item] as const)
+              );
+              const touchedIds = new Set<DocId>([
+                ...addedSummaries,
+                ...updatedSummaries,
+                ...createdIds,
+                ...modifiedIds,
+              ]);
+
+              for (const docId of touchedIds) {
+                const entry = handles.get(docId);
+
+                if (!entry?.summary) continue;
+                const docVal =
+                  entry.editor !== null
+                    ? cloneJson(
+                        (entry.editor as unknown as Editor).read.value()
+                      )
+                    : entry.evictedDocument?.document
+                      ? cloneJson(entry.evictedDocument.document)
+                      : undefined;
+
+                if (!docVal) continue;
+                const wireDoc = wireDocsById.get(docId);
+
+                cohortDocs.push({
+                  ...(wireDoc ? { change: wireDoc.change.toJSON() } : {}),
+                  docId,
+                  document: docVal,
+                  isCreate: createdIds.includes(docId),
+                  summary: entry.summary,
+                });
+              }
+              cohortBridge.submitCommit({
+                deletes: removedSummaries,
+                docs: cohortDocs,
+              });
             }
           });
         } finally {
@@ -4282,6 +4883,19 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
             },
           ],
         });
+      } else if (cohortBridge && entry.summary) {
+        const docVal = cloneJson((editor as unknown as Editor).read.value());
+
+        cohortBridge.submitCommit({
+          docs: [
+            {
+              docId: id,
+              document: docVal,
+              isCreate: true,
+              summary: entry.summary,
+            },
+          ],
+        });
       }
 
       return entry.handle;
@@ -4330,6 +4944,10 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           deleteWasReady: new Map([[id, wasReady]]),
           deletes: [id],
         });
+      } else if (cohortBridge) {
+        cohortBridge.submitCommit({
+          deletes: [id],
+        });
       }
 
       return true;
@@ -4359,6 +4977,8 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       }
       shapeSubs.clear();
       schemaContextByDoc.clear();
+      cohortBridge?.destroy();
+      cohortBridge = null;
       transportConn?.close();
       for (const entry of handles.values()) {
         entry.stopEditorSub?.();
@@ -4403,7 +5023,14 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
       return evictHandleInternal(entry, false);
     },
-    flush: () => (persistence ? persistence.flush() : Promise.resolve()),
+    flush: async () => {
+      if (cohortBridge) {
+        await cohortBridge.flush();
+      }
+      if (persistence) {
+        await persistence.flush();
+      }
+    },
     graph: graphReader,
     importCold: (idOrUrl, document, importOpts) => {
       try {
@@ -4478,6 +5105,20 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
             if (!change.empty) {
               enqueueSubmit({ docs: [{ change, docId: id }] });
             }
+          } else if (cohortBridge && !jsonEqual(prevDoc, nextDoc)) {
+            const change = documentChangeBetween(prevDoc, nextDoc, {});
+            const snapshotDoc = cloneJson(liveEditor.read.value());
+
+            cohortBridge.submitCommit({
+              docs: [
+                {
+                  ...(!change.empty ? { change: change.toJSON() } : {}),
+                  docId: id,
+                  document: snapshotDoc,
+                  summary: nextSummary,
+                },
+              ],
+            });
           }
 
           return Promise.resolve(nextSummary);
@@ -4598,6 +5239,28 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
               ],
             });
           }
+        } else if (cohortBridge) {
+          const prevBase = entry.lastAuthoritativeDoc ?? entry.confirmedDoc;
+          const change = prevBase
+            ? documentChangeBetween(prevBase, persistedEnvelope.document, {})
+            : null;
+          const baseVersion = cohortBridge.getAuthoritativeVersion(id);
+          const snapshotDoc = cloneJson(persistedEnvelope.document);
+
+          cohortBridge.submitCommit({
+            docs: [
+              {
+                ...(prevBase !== undefined
+                  ? { baseDoc: cloneJson(prevBase) }
+                  : {}),
+                baseVersion,
+                ...(change && !change.empty ? { change: change.toJSON() } : {}),
+                docId: id,
+                document: snapshotDoc,
+                summary: nextSummary,
+              },
+            ],
+          });
         }
         entry.confirmedDoc = cloneJson(persistedEnvelope.document);
 

@@ -135,7 +135,7 @@ const PLAINTEXT_EPOCH_SEGMENT = 'plain';
 
 /** Loro-inspired 4-mode export selector. */
 export type OplogExportMode =
-  | Readonly<{ from?: VersionVector; mode: 'update' }>
+  | Readonly<{ flushedOnly?: boolean; from?: VersionVector; mode: 'update' }>
   | Readonly<{ mode: 'updates-in-range'; spans: readonly OpSpan[] }>
   | Readonly<{ mode: 'snapshot' }>
   | Readonly<{ frontiers?: Frontiers; mode: 'shallow-snapshot' }>;
@@ -145,6 +145,11 @@ export type ColdMergeStrategy = 'auto' | 'keep-conflicts';
 
 /** Options for `LocalOplog.importBatch`. */
 export type OplogImportOptions = Readonly<{
+  /**
+   * Mark imported entries as already durable in the shared `StorageAdapter` so
+   * subsequent `flush()` calls do not rewrite identical or re-encrypted chunks.
+   */
+  markFlushed?: boolean;
   resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;
   strategy?: ColdMergeStrategy;
 }>;
@@ -433,7 +438,10 @@ export type LocalOplog = Readonly<{
     target: OplogRevertTarget,
     options?: OplogRevertOptions
   ) => OplogRevertResult;
-  rotateEpoch: (record: KeyEpochRecord) => Promise<void>;
+  rotateEpoch: (
+    record: KeyEpochRecord,
+    options?: Readonly<{ persist?: boolean }>
+  ) => Promise<void>;
   schemaFingerprint: () => Promise<string>;
   shallowRoot: () => Frontiers | null;
   versionVector: () => VersionVector;
@@ -2004,7 +2012,9 @@ export const createLocalOplog = (
       for (const [key, entry] of [...pendingEntries.entries()]) {
         if (entry.deps.every(isDepSatisfied)) {
           pendingEntries.delete(key);
-          flushedPendingKeys.delete(key);
+          if (flushedPendingKeys.delete(key)) {
+            flushedEntryKeys.add(key);
+          }
           readyEntries.set(key, entry);
           if (entry.lamport > maxLamport) maxLamport = entry.lamport;
           if (entry.id.peer === peerId && entry.id.counter > localCounter) {
@@ -2291,9 +2301,19 @@ export const createLocalOplog = (
         }
       }
 
-      const ordered = topologicalOrder(readyEntries).filter((entry) =>
-        fromVv === null ? true : !versionVectorContains(fromVv, entry.id)
-      );
+      const ordered = topologicalOrder(readyEntries).filter((entry) => {
+        if (fromVv !== null && versionVectorContains(fromVv, entry.id)) {
+          return false;
+        }
+        if (
+          mode.flushedOnly === true &&
+          !flushedEntryKeys.has(formatOpId(entry.id))
+        ) {
+          return false;
+        }
+
+        return true;
+      });
 
       return encodeOplogPayload({
         ...(shallowRootState === null
@@ -2948,6 +2968,17 @@ export const createLocalOplog = (
               pendingEntries.set(formatOpId(e.id), e);
             }
             drainPending();
+            if (importOptions.markFlushed === true) {
+              for (const entry of newlyStaged) {
+                const key = formatOpId(entry.id);
+
+                if (readyEntries.has(key)) {
+                  flushedEntryKeys.add(key);
+                } else if (pendingEntries.has(key)) {
+                  flushedPendingKeys.add(key);
+                }
+              }
+            }
             rebuildMaterializedState();
             activeConflicts = branchMerge.conflicts;
             pendingConflictContext = {
@@ -3056,6 +3087,18 @@ export const createLocalOplog = (
               }
               rebuildMaterializedState();
             }
+          }
+        }
+      }
+
+      if (importOptions.markFlushed === true) {
+        for (const entry of newlyStaged) {
+          const key = formatOpId(entry.id);
+
+          if (readyEntries.has(key)) {
+            flushedEntryKeys.add(key);
+          } else if (pendingEntries.has(key)) {
+            flushedPendingKeys.add(key);
           }
         }
       }
@@ -4300,6 +4343,10 @@ export const createLocalOplog = (
 
       const schema = getSchemaFingerprint();
       const includeBase = !flushedBaseDocument && shallowRootState === null;
+      const flushedPendingList =
+        pendingEntries.size > 0
+          ? [...pendingEntries.values()].sort(compareCanonicalEntries)
+          : [];
       const payload = await encodeOplogPayload({
         ...(includeBase ? { baseDocument: cloneJson(baseDocument) } : {}),
         ...(shallowRootState === null
@@ -4309,12 +4356,8 @@ export const createLocalOplog = (
         entries: unflushed,
         ...serializeForeignProvenance(),
         mode: 'update',
-        ...(pendingEntries.size > 0
-          ? {
-              pending: [...pendingEntries.values()].sort(
-                compareCanonicalEntries
-              ),
-            }
+        ...(flushedPendingList.length > 0
+          ? { pending: flushedPendingList }
           : {}),
         schema,
       });
@@ -4325,8 +4368,14 @@ export const createLocalOplog = (
       for (const entry of unflushed) {
         flushedEntryKeys.add(formatOpId(entry.id));
       }
-      for (const pendingKey of pendingEntries.keys()) {
-        flushedPendingKeys.add(pendingKey);
+      for (const entry of flushedPendingList) {
+        const pendingKey = formatOpId(entry.id);
+
+        if (pendingEntries.has(pendingKey)) {
+          flushedPendingKeys.add(pendingKey);
+        } else if (readyEntries.has(pendingKey)) {
+          flushedEntryKeys.add(pendingKey);
+        }
       }
 
       // Never run shallow compaction automatically from compactAfterOps (multi-tab safety)
@@ -4833,7 +4882,7 @@ export const createLocalOplog = (
 
       return commitInternal(net);
     },
-    rotateEpoch: async (record) => {
+    rotateEpoch: async (record, rotateOptions) => {
       assertAlive();
       if (!options.e2ee) {
         throw new LocalSyncError(
@@ -4872,7 +4921,7 @@ export const createLocalOplog = (
         e2eeVerified = false;
       }
 
-      if (storage) {
+      if (storage && rotateOptions?.persist !== false) {
         await storage.save(
           [
             namespace,

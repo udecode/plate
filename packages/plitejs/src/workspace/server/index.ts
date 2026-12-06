@@ -230,8 +230,10 @@ export type WorkspaceSyncServer<TEditor extends EditorRuntimeCarrier = Editor> =
   }>;
 
 type ServerDocHistoryEntry = Readonly<{
+  actor?: string;
   change: DocumentChange;
   document: EditorDocumentValue;
+  txid?: string;
   version: number;
 }>;
 
@@ -531,17 +533,83 @@ export const createWorkspaceSyncServer = <
     return globalCommitSeq;
   };
 
+  const actorSeenReceipts = new Map<
+    string,
+    Map<string, WorkspaceSubmitReceipt>
+  >();
+
+  const lookupActorReceipt = (
+    actor: string,
+    txid: string
+  ): WorkspaceSubmitReceipt | undefined =>
+    actorSeenReceipts.get(actor)?.get(txid);
+
+  const findHistoryDuplicateReceipt = (
+    peer: ConnectedPeer,
+    message: Extract<WorkspaceWireClientMessage, { type: 'workspace-submit' }>
+  ): WorkspaceSubmitReceipt | undefined => {
+    if (
+      message.docs.length === 0 ||
+      (message.creates?.length ?? 0) > 0 ||
+      (message.deletes?.length ?? 0) > 0
+    ) {
+      return undefined;
+    }
+    const docVersions: Record<string, number> = {};
+
+    for (const item of message.docs) {
+      const doc = docs.get(item.docId);
+
+      if (!doc) return undefined;
+      const match = doc.history.find(
+        (h) => h.actor === peer.grant.actor && h.txid === message.txid
+      );
+
+      if (!match) return undefined;
+      docVersions[item.docId] = match.version;
+    }
+
+    return Object.freeze({
+      created: Object.freeze({}),
+      docVersions: Object.freeze(docVersions),
+      grantGeneration: peer.grantGeneration,
+      status: 'duplicate' as const,
+      txid: message.txid,
+    });
+  };
+
   const recordSeenReceipt = (
     peer: ConnectedPeer,
     txid: string,
     receipt: WorkspaceSubmitReceipt
   ): void => {
+    if (receipt.status === 'refused' && receipt.reason === 'stale-base') {
+      return;
+    }
     peer.seenReceipts.set(txid, receipt);
     while (peer.seenReceipts.size > maxLogEntries) {
       const oldest = peer.seenReceipts.keys().next().value;
 
       if (oldest === undefined) break;
       peer.seenReceipts.delete(oldest);
+    }
+    // Keep cross-reconnect dedup strictly per-actor and accepted-only so refused
+    // submits or another peer's traffic can never evict an actor's accepted txids.
+    if (receipt.status === 'refused') return;
+    let perActor = actorSeenReceipts.get(peer.grant.actor);
+
+    if (!perActor) {
+      perActor = new Map();
+      actorSeenReceipts.set(peer.grant.actor, perActor);
+    }
+    perActor.set(txid, receipt);
+    const maxPerActorReceipts = Math.max(maxLogEntries, 2048);
+
+    while (perActor.size > maxPerActorReceipts) {
+      const oldest = perActor.keys().next().value;
+
+      if (oldest === undefined) break;
+      perActor.delete(oldest);
     }
   };
 
@@ -966,14 +1034,21 @@ export const createWorkspaceSyncServer = <
     const startGrant = peer.grant;
     const startGrantGen = peer.grantGeneration;
 
-    const existingReceipt = peer.seenReceipts.get(message.txid);
+    const existingReceipt =
+      peer.seenReceipts.get(message.txid) ??
+      lookupActorReceipt(peer.grant.actor, message.txid) ??
+      findHistoryDuplicateReceipt(peer, message);
 
     if (existingReceipt) {
       const dupReceipt: WorkspaceSubmitReceipt =
         existingReceipt.status === 'refused'
-          ? existingReceipt
+          ? {
+              ...existingReceipt,
+              grantGeneration: peer.grantGeneration,
+            }
           : Object.freeze({
               ...existingReceipt,
+              grantGeneration: peer.grantGeneration,
               status: 'duplicate' as const,
             });
 
@@ -1585,8 +1660,10 @@ export const createWorkspaceSyncServer = <
 
           doc.history.push(
             Object.freeze({
+              actor: peer.grant.actor,
               change: finalChange,
               document: nextDoc,
+              txid: message.txid,
               version: doc.version,
             })
           );
@@ -2475,3 +2552,10 @@ export const loopbackWorkspaceTransport = <
       });
     },
   });
+
+export {
+  loopbackWorkspaceMuxDial,
+  type MultiplexedWorkspaceSocketConnection,
+  multiplexWorkspaceSocket,
+  type WorkspaceMuxWebSocketLike,
+} from './multiplex';

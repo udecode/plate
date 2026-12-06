@@ -1936,6 +1936,31 @@ export const steps = [
     key: [],
   },
   {
+    name: 'multi-tab-sync-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:multi-tab-sync-invariants',
+    light: 'pnpm check:multi-tab-sync-invariants --light',
+    invariant:
+      'MultiTabCoordinator enforces <=1 active exclusive leader with drain-before-release, strict monotonic epoch fencing with epoch-nack recovery, single physical WebSocket multiplexing across SyncServer and WorkspaceSyncServer preserving per-tab grants/#13 lenses/presence, opt-in SQLite/OPFS StorageAdapter exclusivity without double-writing localSync imports, leader-ordered offline Workspace V4 rebase convergence, failover-surviving #20 WorkspaceQueryStore IVM watches, and SharedWorker host parity with broadcast-locks fallback.',
+    fix: 'Fix packages/plitejs/src/sync/wire/multi-tab*.ts, packages/plitejs/src/sync/{client/coordinated-transport,server/multiplex,local/coordinated-storage}.ts, or packages/plitejs/src/workspace/{coordinated-transport,coordinated-cohort,server/multiplex,query/coordinated-store}.ts and rerun pnpm check:multi-tab-sync-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/multi-tab-sync-invariants.ts',
+      'packages/plitejs/src/sync/wire/locks.ts',
+      'packages/plitejs/src/sync/wire/multi-tab-types.ts',
+      'packages/plitejs/src/sync/wire/multi-tab-coordinator.ts',
+      'packages/plitejs/src/sync/wire/multi-tab-mux.ts',
+      'packages/plitejs/src/sync/client/coordinated-transport.ts',
+      'packages/plitejs/src/sync/server/multiplex.ts',
+      'packages/plitejs/src/sync/local/coordinated-storage.ts',
+      'packages/plitejs/src/workspace/server/multiplex.ts',
+      'packages/plitejs/src/workspace/coordinated-transport.ts',
+      'packages/plitejs/src/workspace/coordinated-cohort.ts',
+      'packages/plitejs/src/workspace/query/coordinated-store.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'markdown-bridge-invariants',
     cores: 2,
     private: true,

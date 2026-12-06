@@ -1,5 +1,7 @@
-import type { SyncLocks, SyncRelease } from './claim';
+import { createMemoryLocks, type SyncLocks } from '../wire/locks';
 import { applyWrite, type OutboxRecord, type OutboxStore } from './outbox';
+
+export { createMemoryLocks };
 
 /**
  * In-memory outbox store keeping unconfirmed batches and kept conflict cards
@@ -43,74 +45,6 @@ export const createMemoryOutboxStore = (): OutboxStore => {
       }
 
       return Promise.resolve();
-    },
-  };
-};
-
-/**
- * In-process lock manager matching `SyncLocks` semantics (FIFO wait with
- * `AbortSignal` and non-blocking `holdIfFree`) for in-memory writer handoff.
- */
-export const createMemoryLocks = (): SyncLocks => {
-  const held = new Set<string>();
-  const waiting = new Map<string, Array<(release: SyncRelease) => void>>();
-
-  const releaseOf = (name: string): SyncRelease => {
-    let released = false;
-
-    return () => {
-      if (released) return;
-      released = true;
-
-      const queue = waiting.get(name);
-      const next = queue?.shift();
-
-      if (next) {
-        next(releaseOf(name));
-      } else {
-        waiting.delete(name);
-        held.delete(name);
-      }
-    };
-  };
-
-  return {
-    hold: (name, signal) =>
-      new Promise((resolve) => {
-        if (signal.aborted) {
-          resolve(null);
-
-          return;
-        }
-        if (!held.has(name)) {
-          held.add(name);
-          resolve(releaseOf(name));
-
-          return;
-        }
-
-        const queue = waiting.get(name) ?? [];
-        const grant = (release: SyncRelease) => {
-          signal.removeEventListener('abort', giveUp);
-          resolve(release);
-        };
-        const giveUp = () => {
-          const index = queue.indexOf(grant);
-
-          if (index !== -1) queue.splice(index, 1);
-          if (queue.length === 0) waiting.delete(name);
-          resolve(null);
-        };
-
-        waiting.set(name, queue);
-        queue.push(grant);
-        signal.addEventListener('abort', giveUp, { once: true });
-      }),
-    holdIfFree: (name) => {
-      if (held.has(name)) return Promise.resolve(null);
-      held.add(name);
-
-      return Promise.resolve(releaseOf(name));
     },
   };
 };

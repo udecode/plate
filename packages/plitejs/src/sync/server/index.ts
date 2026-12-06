@@ -24,6 +24,13 @@ import {
 import { loopbackTransport } from './loopback';
 import { memoryStorage } from './memory-storage';
 import {
+  loopbackMuxDial,
+  type MultiplexedSyncSocketConnection,
+  multiplexWebSocketHandler,
+  SYNC_MAX_MUX_CHANNELS,
+  SYNC_MUX_PREFIX,
+} from './multiplex';
+import {
   createSyncServer as createInternalSyncServer,
   type SyncAccess,
   type SyncActorLeaseResult,
@@ -124,16 +131,20 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>(
 ): SyncServer<TEditor> => createInternalSyncServer(options);
 
 export {
+  loopbackMuxDial,
   loopbackTransport,
   memoryStorage,
+  multiplexWebSocketHandler,
   parseSyncUpgradeProtocol,
   SYNC_MAX_DELEGATED_ACTORS,
   SYNC_MAX_ENTRY_META_BYTES,
   SYNC_MAX_EVENT_BYTES,
   SYNC_MAX_GRANT_BYTES,
   SYNC_MAX_GRANT_META_BYTES,
+  SYNC_MAX_MUX_CHANNELS,
   SYNC_MAX_PRESENCE_META_BYTES,
   SYNC_MAX_PRESENCE_SURFACE_LENGTH,
+  SYNC_MUX_PREFIX,
   SYNC_WEBSOCKET_PROTOCOL,
   webSocketHandler,
 };
@@ -145,6 +156,7 @@ export type {
   ClaimedOutboxIntent,
   DeletedIdRecord,
   ExpectedActorLease,
+  MultiplexedSyncSocketConnection,
   OutboxIntent,
   OutboxIntentInput,
   ReceiptKey,

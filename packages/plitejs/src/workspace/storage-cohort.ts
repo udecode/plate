@@ -4,7 +4,10 @@ import {
   readEditorDocument,
   readPersistedEnvelope,
 } from '../core/document-shape';
-import type { PersistedDocument } from '../interfaces/editor';
+import type {
+  EditorDocumentValue,
+  PersistedDocument,
+} from '../interfaces/editor';
 import { isPlainObject } from '../sync/wire/json';
 import type { StorageAdapter, StorageKey } from '../sync/wire/storage-adapter';
 import { WorkspaceError } from './errors';
@@ -456,6 +459,15 @@ export type WorkspacePersistenceRuntime = Readonly<{
   hasPendingSave: (docId: DocId) => boolean;
   loadDoc: (docId: DocId) => Promise<PersistedDocument | null>;
   loadDocWithRef: (docId: DocId) => Promise<LoadedPersistedCohortDoc | null>;
+  refreshFromStorage: () => Promise<
+    ReadonlyArray<
+      Readonly<{
+        docId: DocId;
+        document: EditorDocumentValue;
+        summary: DocSummary;
+      }>
+    >
+  >;
 }>;
 
 type QueuedFailedBatch = Readonly<{
@@ -1066,5 +1078,38 @@ export const createWorkspacePersistenceRuntime = (
       return loaded ? loaded.envelope : null;
     },
     loadDocWithRef,
+    refreshFromStorage: async () => {
+      await queue.catch(() => {});
+      const latest = await loadCommittedWorkspaceCohort(storage, namespace);
+
+      seq = Math.max(seq, latest.seq);
+      maxIdSeq = Math.max(maxIdSeq, latest.nextIdSeq);
+      committedDocs.clear();
+      for (const [id, ref] of latest.docs) {
+        committedDocs.set(id, ref);
+      }
+
+      const docs: Array<
+        Readonly<{
+          docId: DocId;
+          document: EditorDocumentValue;
+          summary: DocSummary;
+        }>
+      > = [];
+
+      for (const [id, ref] of latest.docs) {
+        const loaded = await loadDocWithRefUnlocked(id);
+
+        if (loaded) {
+          docs.push({
+            docId: id,
+            document: cloneJson(loaded.envelope.document),
+            summary: ref.summary,
+          });
+        }
+      }
+
+      return docs;
+    },
   });
 };

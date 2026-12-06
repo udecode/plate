@@ -268,6 +268,55 @@ export const SyncRoom = syncRoom({
 });
 ```
 
+## Multi-tab coordination
+
+`plitejs/sync`, `plitejs/sync/server`, and `plitejs/sync/local` coordinate multiple browser tabs under one exclusive leader lock (`navigator.locks`), one multiplexed physical WebSocket (`m:` virtual channels up to `SYNC_MAX_MUX_CHANNELS = 512`), one local storage writer, and an epoch-fenced `BroadcastChannel` bus:
+
+```ts
+import {
+  coordinatedSyncTransport,
+  createMultiTabCoordinator,
+  mountMultiTabSocket,
+  webSocketMuxDial,
+} from "plitejs/sync";
+import {
+  coordinatedStorageAdapter,
+  localSync,
+  mountMultiTabStorage,
+} from "plitejs/sync/local";
+
+const coordinator = createMultiTabCoordinator({
+  scope: "org-1:user-1",
+});
+
+mountMultiTabSocket({
+  host: coordinator,
+  openSocket: webSocketMuxDial("wss://sync.example.com/mux"),
+});
+
+mountMultiTabStorage({
+  host: coordinator,
+  openStorage: () => openSqliteStorage(),
+});
+
+const transport = coordinatedSyncTransport({
+  coordinator,
+  room: "article-1",
+  token: () => fetchSyncToken("article-1"),
+});
+
+const storage = coordinatedStorageAdapter({ coordinator });
+const localPlugin = localSync({
+  coordinator,
+  docId: "article-1",
+  storage,
+});
+```
+
+- **SharedWorker or tab-leader election:** Attach an optional `SharedWorker` backed by `createMultiTabWorkerHost` (`plitejs/sync`). Both the `SharedWorker` host and fallback tab leaders acquire the same `navigator.locks` resource name, preventing split-brain while falling back to tab-leader election on Safari and Android WebView (and degrading to `'single-tab'` when `navigator.locks` is unavailable).
+- **Virtual-channel multiplexing:** Pair `webSocketMuxDial` with `multiplexWebSocketHandler(server)` (or `loopbackMuxDial(server)` in tests) from `plitejs/sync/server`. Each tab's `SyncClient` runs on its own isolated `m:` virtual channel over the single physical socket so server grants, lenses, cursors, presence, and origin echo suppression stay independent.
+- **Fenced storage and peer topics:** `coordinatedStorageAdapter` retries idempotent reads across failovers and fails in-flight writes fast with `MultiTabCoordinatorError('leader-changed')`. Use `coordinator.publish`/`subscribe` for epoch-fenced leader broadcasts (`source: 'leader'`) or peer deltas (`source: 'peer'`), and `createMemoryMultiTabHub` for deterministic multi-tab tests.
+
 ## In-process loopback testing
 
 Use `loopbackTransport(server, { room, token })` from `plitejs/sync/server` to connect multiple editors to an in-process `createSyncServer` over JSON text frames without opening network sockets.

@@ -23,7 +23,12 @@ import type {
 } from '../../interfaces/branch';
 import type { EditorDocumentValue } from '../../interfaces/editor';
 import type { SchemaLensGraph } from '../../interfaces/schema-lens';
+import {
+  getMultiTabHostInternal,
+  type MultiTabCoordinator,
+} from '../wire/multi-tab-types';
 import type { StorageAdapter } from '../wire/storage-adapter';
+import { getCoordinatedStorageIdentity } from './coordinated-storage';
 import {
   type Frontiers,
   parsePeerId,
@@ -43,6 +48,7 @@ import {
   unwrapEpochKey,
   verifyKeyEpochChain,
 } from './crypto';
+import { LocalSyncError } from './errors';
 import {
   type ColdMergeStrategy,
   createLocalOplog,
@@ -110,6 +116,8 @@ export type LocalSyncStatus = Readonly<{
 /** Options for the headless `localSync()` plugin. */
 export type LocalSyncPluginOptions = Readonly<{
   compactAfterOps?: number;
+  /** Optional multi-tab coordinator relaying flushed oplog deltas and epoch rotations across tabs. */
+  coordinator?: MultiTabCoordinator;
   docId: string;
   e2ee?: LocalE2eeConfig;
   mergeStrategy?: ColdMergeStrategy;
@@ -800,6 +808,9 @@ export const localSync = (options: LocalSyncPluginOptions) => {
         }
       };
 
+      let stopCoordinatorSub: (() => void) | null = null;
+      const coordinatorTopic = `local-sync:${options.namespace ?? DEFAULT_PLUGIN_NAMESPACE}:${options.docId}`;
+
       const failHydration = (err: Error, markFork = false): void => {
         if (markFork) epochForked = true;
         phase = 'error';
@@ -842,6 +853,285 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             } catch {
               // Offline startup: proceed using local storage and initialEpochs.
             }
+          }
+
+          const sharedStorageId = getCoordinatedStorageIdentity(
+            options.storage
+          );
+          type CoordinatorPeerEvent =
+            | Readonly<{
+                kind: 'delta';
+                payload: Uint8Array;
+                sharedStorageId?: string | null;
+              }>
+            | Readonly<{
+                kind: 'epoch';
+                record: KeyEpochRecord;
+                sharedStorageId?: string | null;
+              }>;
+          const bufferedCoordinatorEvents: CoordinatorPeerEvent[] = [];
+          let coordinatorReady = false;
+          let reloadFromSharedInFlight = false;
+
+          const reloadFromSharedStorage = (activeOplog: LocalOplog): void => {
+            if (
+              destroyed ||
+              options.storage === undefined ||
+              reloadFromSharedInFlight
+            ) {
+              return;
+            }
+            reloadFromSharedInFlight = true;
+            void enqueueTask(async () => {
+              try {
+                if (destroyed) return;
+                const reloaded = await activeOplog.load();
+
+                if (destroyed) return;
+                unreadableItems = reloaded.unreadable;
+                if (reloaded.status === 'epoch-fork') {
+                  epochForked = true;
+                  refreshStatus();
+
+                  return;
+                }
+                if (
+                  reloaded.status === 'loaded' ||
+                  reloaded.status === 'conflict' ||
+                  reloaded.status === 'pending'
+                ) {
+                  installDocumentOnEditor(reloaded.document, false);
+                }
+                refreshStatus();
+              } finally {
+                reloadFromSharedInFlight = false;
+              }
+            }).catch(() => {});
+          };
+
+          const handleCoordinatorPeerEvent = (
+            activeOplog: LocalOplog,
+            data: CoordinatorPeerEvent
+          ): void => {
+            if (destroyed) return;
+            const sameSharedStorage =
+              sharedStorageId !== null &&
+              data.sharedStorageId === sharedStorageId;
+
+            if (data.kind === 'delta' && data.payload instanceof Uint8Array) {
+              const payloadBytes = data.payload;
+
+              void enqueueTask(async () => {
+                if (destroyed) return;
+                const imported = await activeOplog.importBatch([payloadBytes], {
+                  markFlushed: sameSharedStorage,
+                  strategy: options.mergeStrategy ?? 'auto',
+                });
+
+                if (
+                  !destroyed &&
+                  (imported.status === 'imported' ||
+                    imported.status === 'conflict')
+                ) {
+                  installDocumentOnEditor(imported.document, false);
+                }
+                if (
+                  !destroyed &&
+                  options.storage !== undefined &&
+                  (imported.status === 'imported' ||
+                    imported.status === 'conflict' ||
+                    imported.status === 'pending') &&
+                  imported.pendingCount > 0
+                ) {
+                  reloadFromSharedStorage(activeOplog);
+                }
+                if (!destroyed) refreshStatus();
+              }).catch(() => {});
+            } else if (data.kind === 'epoch' && options.e2ee) {
+              const { record } = data;
+
+              if (seenEpochIds.has(record.epochId)) return;
+              void enqueueTask(async () => {
+                if (destroyed || seenEpochIds.has(record.epochId)) return;
+                try {
+                  await activeOplog.rotateEpoch(record, {
+                    persist: !sameSharedStorage,
+                  });
+                } catch (error) {
+                  if (
+                    error instanceof LocalSyncError &&
+                    error.code === 'epoch-fork'
+                  ) {
+                    epochForked = true;
+                    if (!destroyed) refreshStatus();
+
+                    return;
+                  }
+                  throw error;
+                }
+                seenEpochIds.add(record.epochId);
+                if (options.e2ee) {
+                  const verified = await verifyKeyEpochChain(
+                    [...verifiedEpochs, record],
+                    {
+                      docId: options.docId,
+                      spaceId: options.e2ee.spaceId,
+                      trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
+                    }
+                  );
+
+                  if (verified.ok) verifiedEpochs = verified.ordered;
+                }
+                if (!destroyed) refreshStatus();
+              }).catch(() => {});
+            }
+          };
+
+          let localFlushDirty = false;
+          let flushRetryTimer: ReturnType<typeof setTimeout> | null = null;
+          let flushRetryDelayMs = 25;
+          let lastRelayedVv: VersionVector | null = null;
+          let lastCoordinatorPublishedVv: VersionVector | null = null;
+
+          const clearFlushRetryTimer = (): void => {
+            if (flushRetryTimer !== null) {
+              clearTimeout(flushRetryTimer);
+              flushRetryTimer = null;
+            }
+          };
+
+          const isRetryableFlushError = (error: unknown): boolean => {
+            if (typeof error !== 'object' || error === null) return false;
+            const { code } = error as { code?: unknown };
+
+            return (
+              code === 'leader-changed' ||
+              code === 'no-leader' ||
+              code === 'timeout'
+            );
+          };
+
+          const publishFlushedDeltas = async (
+            activeOplog: LocalOplog
+          ): Promise<void> => {
+            const currentVv = activeOplog.versionVector();
+
+            if (options.e2ee?.relay) {
+              const delta = await activeOplog.export({
+                flushedOnly: true,
+                from: lastRelayedVv ?? Object.freeze({}),
+                mode: 'update',
+              });
+
+              lastRelayedVv = currentVv;
+              enqueueRelayPublish('inc', delta, currentVv);
+            }
+            if (options.coordinator && !destroyed) {
+              const delta = await activeOplog.export({
+                flushedOnly: true,
+                from: lastCoordinatorPublishedVv ?? Object.freeze({}),
+                mode: 'update',
+              });
+
+              lastCoordinatorPublishedVv = currentVv;
+              options.coordinator.publish(coordinatorTopic, {
+                kind: 'delta',
+                payload: delta,
+                sharedStorageId,
+              });
+            }
+          };
+
+          const runDurableFlushTask = (
+            activeOplog: LocalOplog,
+            allowRetry: boolean
+          ): Promise<void> =>
+            enqueueTask(async () => {
+              if (!localFlushDirty) return;
+              try {
+                await activeOplog.flush();
+                localFlushDirty = false;
+                flushRetryDelayMs = 25;
+                clearFlushRetryTimer();
+                await publishFlushedDeltas(activeOplog);
+                if (!destroyed) refreshStatus();
+              } catch (error) {
+                localFlushDirty = true;
+                if (!allowRetry) {
+                  throw error;
+                }
+                if (
+                  !destroyed &&
+                  options.coordinator?.status().role !== 'closed' &&
+                  isRetryableFlushError(error)
+                ) {
+                  clearFlushRetryTimer();
+                  const delayMs = flushRetryDelayMs;
+
+                  flushRetryDelayMs = Math.min(1000, flushRetryDelayMs * 2);
+                  flushRetryTimer = setTimeout(() => {
+                    flushRetryTimer = null;
+                    if (!destroyed && localFlushDirty && oplog) {
+                      void runDurableFlushTask(oplog, true).catch(() => {});
+                    }
+                  }, delayMs);
+                }
+              }
+            });
+
+          // Subscribe BEFORE load() so peer deltas arriving during hydration are buffered, never missed.
+          if (options.coordinator) {
+            const unsubTopic =
+              options.coordinator.subscribe<CoordinatorPeerEvent>(
+                coordinatorTopic,
+                (message) => {
+                  if (destroyed || message.source !== 'peer') return;
+                  const data = message.payload;
+
+                  if (!data || typeof data !== 'object') return;
+                  if (!coordinatorReady || !oplog) {
+                    bufferedCoordinatorEvents.push(data);
+
+                    return;
+                  }
+                  handleCoordinatorPeerEvent(oplog, data);
+                }
+              );
+            const unsubStatus = options.coordinator.subscribeStatus((s) => {
+              if (
+                destroyed ||
+                !coordinatorReady ||
+                !localFlushDirty ||
+                !oplog
+              ) {
+                return;
+              }
+              if (
+                s.role === 'leader' ||
+                (s.role === 'follower' && s.leaderId !== null)
+              ) {
+                clearFlushRetryTimer();
+                flushRetryDelayMs = 25;
+                void runDurableFlushTask(oplog, true).catch(() => {});
+              }
+            });
+            const unsubResume =
+              getMultiTabHostInternal(options.coordinator).onResume?.(() => {
+                if (!destroyed && coordinatorReady && oplog) {
+                  reloadFromSharedStorage(oplog);
+                  if (localFlushDirty) {
+                    clearFlushRetryTimer();
+                    void runDurableFlushTask(oplog, true).catch(() => {});
+                  }
+                }
+              }) ?? (() => {});
+
+            stopCoordinatorSub = () => {
+              clearFlushRetryTimer();
+              unsubTopic();
+              unsubStatus();
+              unsubResume();
+            };
           }
 
           // 2. Construct LocalOplog with verified epochs in `initialEpochs` so `load()`
@@ -900,29 +1190,28 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             await syncWithRelay(activeOplog);
           }
 
+          if (destroyed) return;
+          lastRelayedVv = activeOplog.versionVector();
+          lastCoordinatorPublishedVv = lastRelayedVv;
+          coordinatorReady = true;
+          if (bufferedCoordinatorEvents.length > 0) {
+            const drained = bufferedCoordinatorEvents.splice(0);
+
+            for (const ev of drained) {
+              handleCoordinatorPeerEvent(activeOplog, ev);
+            }
+          }
+
           stopCommitSub = subscribe(owner, (commit) => {
             if (applyingRemote || destroyed || commit.changes.empty) return;
-            const prevVv = activeOplog.versionVector();
 
             activeOplog.commit(commit.changes);
-            const nextVv = activeOplog.versionVector();
-
+            localFlushDirty = true;
             refreshStatus();
 
-            // Local durability runs independently of relay publishing and still completes
-            // even if the editor is destroyed right after an edit.
-            void enqueueTask(async () => {
-              await activeOplog.flush();
-              if (options.e2ee?.relay) {
-                const delta = await activeOplog.export({
-                  from: prevVv,
-                  mode: 'update',
-                });
-
-                enqueueRelayPublish('inc', delta, nextVv);
-              }
-              if (!destroyed) refreshStatus();
-            });
+            // Local durability runs independently of relay publishing and retries on
+            // transient coordinator leader failovers so edits are never silently lost.
+            void runDurableFlushTask(activeOplog, true).catch(() => {});
           });
 
           phase = 'ready';
@@ -956,6 +1245,24 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             await activeOplog.flush();
             if (options.e2ee?.relay && !relayInitialSyncDone && !destroyed) {
               await syncWithRelay(activeOplog);
+            }
+            if (options.coordinator && !destroyed) {
+              const currentVv = activeOplog.versionVector();
+              const delta = await activeOplog.export({
+                flushedOnly: true,
+                from: Object.freeze({}),
+                mode: 'update',
+              });
+
+              if (delta.byteLength > 0 && currentVv) {
+                options.coordinator.publish(coordinatorTopic, {
+                  kind: 'delta',
+                  payload: delta,
+                  sharedStorageId: getCoordinatedStorageIdentity(
+                    options.storage
+                  ),
+                });
+              }
             }
             if (!destroyed) refreshStatus();
           });
@@ -1011,6 +1318,13 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             }
             await activeOplog.rotateEpoch(record);
             seenEpochIds.add(record.epochId);
+            if (options.coordinator && !destroyed) {
+              options.coordinator.publish(coordinatorTopic, {
+                kind: 'epoch',
+                record,
+                sharedStorageId: getCoordinatedStorageIdentity(options.storage),
+              });
+            }
             if (options.e2ee) {
               const verified = await verifyKeyEpochChain(
                 [...verifiedEpochs, record],
@@ -1051,14 +1365,22 @@ export const localSync = (options: LocalSyncPluginOptions) => {
         if (!destroyed) {
           destroyed = true;
           stopCommitSub?.();
+          stopCoordinatorSub?.();
           stopRelaySub?.();
           unregisterReadOnly();
           unregisterAdmission();
           rejectReady(new Error('Editor destroyed before localSync ready.'));
-          // Allow any already-queued local flush to complete before destroying the oplog.
-          void writeChain.finally(() => {
-            oplog?.destroy();
-          });
+          // Allow any already-queued local flush to complete, and perform one final
+          // best-effort flush if a prior flush was pending/failed before destroying the oplog.
+          void writeChain
+            .then(async () => {
+              if (oplog && options.coordinator?.status().role !== 'closed') {
+                await oplog.flush().catch(() => {});
+              }
+            })
+            .finally(() => {
+              oplog?.destroy();
+            });
         }
         originalDestroy();
       };
