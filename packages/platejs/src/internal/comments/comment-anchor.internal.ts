@@ -3,6 +3,7 @@ import {
   type Element,
   ElementApi,
   type NamedRootKey,
+  NodeApi,
   type Path,
   PathApi,
   type Point,
@@ -762,6 +763,65 @@ export const encodeCommentAnchorFromStream = (
       offset: startPos.localOffset,
     }),
   });
+};
+
+/**
+ * Whether a Tier 1 or Tier 2 resolve of `anchor` could land inside `element`.
+ * `false` only when the single-block quote is absent from the block text, which
+ * both tiers require verbatim.
+ */
+export const mayResolveCommentAnchorIn = (
+  element: Element,
+  anchor: CommentAnchor
+): boolean =>
+  anchor.start.elementId !== anchor.end.elementId ||
+  anchor.quote.exact.includes(COMMENT_VOID_SENTINEL) ||
+  NodeApi.string(element).includes(anchor.quote.exact);
+
+/**
+ * Encode `range` against the smallest run of top-level `children` whose quote
+ * context equals a full `buildCommentRootStream` encoding, so refreshing an
+ * anchor costs the anchor's neighborhood instead of the whole root.
+ */
+export const encodeCommentAnchorInChildren = (
+  children: readonly Descendant[],
+  range: Range,
+  schema: CommentAnchorSchema,
+  options: Readonly<{ revision?: string; root?: NamedRootKey }> = {}
+): CommentAnchor | null => {
+  const [start, end] = RangeApi.edges(range);
+  let low = start.path[0];
+  let high = end.path[0];
+
+  if (low === undefined || high === undefined) return null;
+
+  for (let step = 1; ; step *= 2) {
+    const entries: Array<Readonly<{ node: Descendant; path: Path }>> = [];
+
+    for (let index = low; index <= high; index += 1) {
+      const node = children[index];
+
+      if (node) entries.push({ node, path: [index] });
+    }
+
+    const encoded = encodeCommentAnchorFromStream(
+      buildCommentSliceStream(entries, schema),
+      range,
+      options
+    );
+
+    if (!encoded) return null;
+
+    const growLow =
+      low > 0 && (encoded.quote.prefix?.length ?? 0) < CONTEXT_LENGTH;
+    const growHigh =
+      high < children.length - 1 &&
+      (encoded.quote.suffix?.length ?? 0) < CONTEXT_LENGTH;
+
+    if (!growLow && !growHigh) return encoded;
+    if (growLow) low = Math.max(0, low - step);
+    if (growHigh) high = Math.min(children.length - 1, high + step);
+  }
 };
 
 const isNonWhitespaceChar = (charCode: number) =>

@@ -67,7 +67,9 @@ import {
   type CommentAnchorSchema,
   type CommentRootStream,
   encodeCommentAnchorFromStream,
+  encodeCommentAnchorInChildren,
   isFillElementId,
+  mayResolveCommentAnchorIn,
   prepareCommentAnchor,
   readRangeAttachmentMetadata,
   resolveCommentAnchor,
@@ -774,6 +776,12 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       isCrdtStorage ? computeContentRevision(editor) : editor.read.revision()
     );
 
+  const storedRootChildren = (root: NamedRootKey | undefined) => {
+    if (root === undefined) return editor.read.children();
+    const exists = editor.read.roots().some((entry) => entry.root === root);
+    return exists ? editor.read.root(root) : null;
+  };
+
   const getRootStream = (
     root: NamedRootKey | undefined,
     cache?: Map<string, CommentRootStream | null>
@@ -781,11 +789,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     const key = rootKeyOf(root);
     if (cache?.has(key)) return cache.get(key) ?? null;
 
-    const children = withStoredAuthoredRead(editor, () => {
-      if (root === undefined) return editor.read.children();
-      const exists = editor.read.roots().some((entry) => entry.root === root);
-      return exists ? editor.read.root(root) : null;
-    });
+    const children = withStoredAuthoredRead(editor, () =>
+      storedRootChildren(root)
+    );
     const stream = children
       ? buildCommentRootStream(children, schemaOf(editor))
       : null;
@@ -806,6 +812,27 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     return stream
       ? encodeCommentAnchorFromStream(stream, range, { revision, root })
       : null;
+  };
+
+  // Fill IDs only resolve at Tier 1 under a matching revision, so other anchors skip the whole-document content hash.
+  const encodeLiveRange = (range: Range): CommentAnchor | null => {
+    const root = SelectionApi.root(range);
+    const encoded = withStoredAuthoredRead(editor, () => {
+      const children = storedRootChildren(root);
+      return children
+        ? encodeCommentAnchorInChildren(children, range, schemaOf(editor), {
+            root,
+          })
+        : null;
+    });
+    if (
+      !encoded ||
+      (!isFillElementId(encoded.start.elementId) &&
+        !isFillElementId(encoded.end.elementId))
+    ) {
+      return encoded;
+    }
+    return Object.freeze({ ...encoded, revision: storedRevision() });
   };
 
   const recordTombstone = (id: string, version: number) => {
@@ -1836,6 +1863,13 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                 deleteUnresolvedAnchor(id);
                 return;
               }
+              if (!isHydration) {
+                const block = withStoredAuthoredRead(
+                  editor,
+                  () => editor.read.nodes.byId(raw.start.elementId)?.node
+                );
+                if (block && !mayResolveCommentAnchorIn(block, raw)) return;
+              }
               const stream = getCandidateStream(raw);
               if (!stream) return;
               const needsRevision =
@@ -2001,8 +2035,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     }
     if (anchorCandidates.size === 0) return;
 
-    const streamCache = new Map<string, CommentRootStream | null>();
-    const revision = storedRevision();
     const patches: Array<Readonly<{ anchor: CommentAnchor; id: string }>> = [];
 
     for (const id of anchorCandidates) {
@@ -2016,7 +2048,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           : null;
       });
       if (!range) continue;
-      const fresh = encodeStoredRange(range, revision, streamCache);
+      const fresh = encodeLiveRange(range);
       if (!fresh) continue;
       const existingRec = editor.read.records.get(commentThreadsRecordSet, id);
       if (!existingRec) continue;
