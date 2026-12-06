@@ -957,15 +957,20 @@ function ShowChangesButton({
 function EditProposalCard({
   activePageId,
   blocks,
+  editorReady,
+  onOpenPage,
   onResolve,
   pending,
 }: {
   activePageId: string;
   blocks: Readonly<Record<string, string>>;
+  editorReady: boolean;
+  onOpenPage?: (pageId: string) => void;
   onResolve: (approve: boolean) => void;
   pending: Extract<Outcome, { kind: 'pending' }>;
 }) {
-  const ready = pending.pageId === activePageId;
+  const onPage = pending.pageId === activePageId;
+  const ready = onPage && editorReady;
   const [showChanges, setShowChanges] = React.useState(true);
 
   return (
@@ -1013,9 +1018,23 @@ function EditProposalCard({
         })}
       </ol>
       <div className="flex items-center gap-1.5 border-t border-border/60 bg-muted/30 px-2.5 py-1.5">
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-          {ready ? 'Review before applying' : 'Open the page to review'}
-        </span>
+        {!onPage && onOpenPage ? (
+          <button
+            className="min-w-0 flex-1 truncate text-left text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+            onClick={() => onOpenPage(pending.pageId)}
+            type="button"
+          >
+            Open the page to review
+          </button>
+        ) : (
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            {ready
+              ? 'Review before applying'
+              : onPage
+                ? 'Loading page…'
+                : 'Open the page to review'}
+          </span>
+        )}
         <Button onClick={() => onResolve(false)} size="xs" variant="ghost">
           Skip
         </Button>
@@ -1699,6 +1718,8 @@ function AssistantMessage({
         <EditProposalCard
           activePageId={activePageId}
           blocks={message.blocks}
+          editorReady={editor !== null}
+          onOpenPage={onOpenPage}
           onResolve={(approve) => onResolve(outcome, approve)}
           pending={outcome}
         />
@@ -2511,6 +2532,16 @@ export function WorkspaceAiDrawer({
     threadsRef.current = threads;
   }, [threads]);
 
+  // Replies land after awaits, when the user may have switched pages and the
+  // editor captured at send time is unmounted, so writes check the live page.
+  const activePageIdRef = React.useRef(activePageId);
+  const editorRef = React.useRef(editor);
+
+  React.useLayoutEffect(() => {
+    activePageIdRef.current = activePageId;
+    editorRef.current = editor;
+  }, [activePageId, editor]);
+
   const setThreads = (
     update: (
       current: readonly WorkspaceAiThread[]
@@ -2761,8 +2792,11 @@ export function WorkspaceAiDrawer({
       replyMeta?.deliveryCeiling
     );
 
-    if (resolution.requiresPreToolApproval) {
-      if (target === editor && pageId === activePageId) {
+    const targetMounted =
+      target === editorRef.current && pageId === activePageIdRef.current;
+
+    if (resolution.requiresPreToolApproval || !targetMounted) {
+      if (targetMounted) {
         const session = createAIEditPatchSession(target, {
           access: effectiveMode,
           authorId: access.agentId,
@@ -2943,7 +2977,6 @@ export function WorkspaceAiDrawer({
     };
 
     try {
-      const context = await compile(pageId, attached, instructionIds, skillIds);
       const workspaceSnapshot =
         pageId && target
           ? serializeAIWorkspaceContext(target, {
@@ -2951,6 +2984,7 @@ export function WorkspaceAiDrawer({
               ...(recordProviders ? { recordProviders } : {}),
             })
           : null;
+      const context = await compile(pageId, attached, instructionIds, skillIds);
       const readPageIds = dedupe([
         ...context.attachedPageIds,
         ...context.instructionPageIds,
@@ -3115,7 +3149,7 @@ export function WorkspaceAiDrawer({
     pending: Extract<Outcome, { kind: 'pending' }>,
     approve: boolean
   ) => {
-    if (approve && pending.pageId !== activePageId) return;
+    if (approve && (pending.pageId !== activePageId || !editor)) return;
 
     const stagedEntry = stagedSessionsRef.current.get(messageId);
     let outcome: Outcome;
@@ -3533,6 +3567,17 @@ export function WorkspaceAiDrawer({
       }),
       () => {}
     );
+
+    if (
+      editorRef.current !== target ||
+      activePageIdRef.current !== task.targetPageId
+    ) {
+      note(
+        `Open ${pageById(task.targetPageId)?.title ?? 'the target page'} to preview this run.`
+      );
+      return;
+    }
+
     const count = applyWorkspaceAiEdits(target, reply?.edits ?? [], {
       access: 'suggest',
       authorId: access.agentId,
