@@ -149,6 +149,8 @@ export interface NumberingObject {
 /** Numbering properties */
 export interface NumberingProperties {
   attributes?: Record<string, string | undefined>;
+  /** The `start` attribute of an `<ol>`, which the HTML parser keeps as a property. */
+  start?: number;
   style?: {
     'list-style-type'?: ListStyleType;
     [key: string]: string | undefined;
@@ -750,7 +752,10 @@ class DocxDocument {
           .att(
             '@w',
             'val',
-            type === 'ol' ? properties.attributes?.['data-start'] || '1' : '1'
+            type === 'ol'
+              ? properties.attributes?.['data-start'] ||
+                  (properties.start ? String(properties.start) : '1')
+              : '1'
           )
           .up()
           .ele('@w', 'numFmt')

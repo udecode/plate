@@ -403,6 +403,41 @@ describe('htmlToDocxBlob', () => {
       const docXml = await zip.file('word/document.xml')!.async('string');
       expect(docXml).toContain('Indented item');
     });
+
+    it('reads the indent level of a list from the block wrapping it', async () => {
+      const html = `
+        <div style="margin-left: 24px;"><ul><li>Level one</li></ul></div>
+        <div style="margin-left: 48px;"><ul><li>Level two</li></ul></div>
+      `;
+      const result = await htmlToDocxBlob(html);
+      const zip = await loadZipFromBlob(result);
+
+      const docXml = await zip.file('word/document.xml')!.async('string');
+      const levels = [...docXml.matchAll(/<w:ilvl w:val="(\d+)"\/>/g)].map(
+        (match) => match[1]
+      );
+      expect(levels).toEqual(['0', '1']);
+    });
+
+    it('starts a numbered list at its start attribute', async () => {
+      const html = `
+        <ol><li>First</li></ol>
+        <p>Between</p>
+        <ol start="2"><li>Second</li></ol>
+      `;
+      const result = await htmlToDocxBlob(html);
+      const zip = await loadZipFromBlob(result);
+
+      const numberingXml = await zip
+        .file('word/numbering.xml')!
+        .async('string');
+      const starts = [
+        ...numberingXml.matchAll(
+          /<w:lvl w:ilvl="0"[^>]*>\s*<w:start w:val="(\d+)"\/>/g
+        ),
+      ].map((match) => match[1]);
+      expect(starts).toEqual(['1', '2']);
+    });
   });
 
   describe('figures and list paragraphs', () => {
