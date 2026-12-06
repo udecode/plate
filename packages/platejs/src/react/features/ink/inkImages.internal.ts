@@ -10,7 +10,12 @@ import {
 } from '../../../features/ink/lib/inkMatch.internal';
 import { paperColor } from '../../../features/ink/lib/inkSvg.internal';
 import type { Editor } from '../../core';
-import { inkElementSpans, measureInkBlock } from './inkMeasure.internal';
+import {
+  inkBoxIn,
+  inkElementSpans,
+  inkLayerOriginOf,
+  measureInkBlock,
+} from './inkMeasure.internal';
 import { inkOutlinePoints, inkStrokeOutlinesPoints } from './inkPaint.internal';
 import type { InkImagesOptions, InkPassageImages } from './InkPlugin';
 
@@ -122,11 +127,10 @@ const capturePassage = (
 
   const doc = element.ownerDocument;
   const win = doc.defaultView;
-  const blockRect = element.getBoundingClientRect();
-  const measuredLive = measureInkBlock(element, now.text, {
-    left: blockRect.left,
-    top: blockRect.top,
-  });
+  const blockOrigin = inkLayerOriginOf(element);
+
+  if (!blockOrigin) return null;
+  const measuredLive = measureInkBlock(element, now.text, blockOrigin);
   const liveLines = measuredLive?.lines;
 
   if (!measuredLive || !liveLines || liveLines.length === 0) return null;
@@ -166,23 +170,21 @@ const capturePassage = (
     if (span.end <= passageStart || span.start >= passageEnd) continue;
 
     if (span.piece instanceof Element) {
-      const rect = span.piece.getBoundingClientRect();
+      const box = inkBoxIn(span.piece.getBoundingClientRect(), blockOrigin);
       const visible = (span.piece.textContent ?? '').trim();
-      const left = rect.left - blockRect.left;
-      const top = rect.top - blockRect.top;
       const authoredKind = authoredKindOf(span.piece, element);
 
       voids[span.start] = visible;
-      includeBox(left, top, rect.width, rect.height);
+      includeBox(box.left, box.top, box.width, box.height);
       runs.push({
         ...(authoredKind ? { authoredKind } : {}),
         font: fontOf(span.piece, win),
-        height: rect.height,
+        height: box.height,
         isVoid: true,
-        left,
+        left: box.left,
         text: visible,
-        top,
-        width: rect.width,
+        top: box.top,
+        width: box.width,
       });
       continue;
     }
@@ -205,20 +207,18 @@ const capturePassage = (
       range.setStart(node, from - span.start);
       range.setEnd(node, to - span.start);
 
-      const rect = range.getBoundingClientRect();
-      const left = rect.left - blockRect.left;
-      const top = rect.top - blockRect.top;
+      const box = inkBoxIn(range.getBoundingClientRect(), blockOrigin);
 
-      includeBox(left, top, rect.width, rect.height);
+      includeBox(box.left, box.top, box.width, box.height);
       runs.push({
         ...(authoredKind ? { authoredKind } : {}),
         font,
-        height: rect.height,
+        height: box.height,
         isVoid: false,
-        left,
+        left: box.left,
         text,
-        top,
-        width: rect.width,
+        top: box.top,
+        width: box.width,
       });
     }
   }
@@ -255,10 +255,11 @@ const capturePassage = (
       if (!siblingElement) return undefined;
 
       const siblingNow = inkText(view.read.schema, sibling.node);
-      const siblingMeasured = measureInkBlock(siblingElement, siblingNow.text, {
-        left: blockRect.left,
-        top: blockRect.top,
-      });
+      const siblingMeasured = measureInkBlock(
+        siblingElement,
+        siblingNow.text,
+        blockOrigin
+      );
 
       return (
         siblingMeasured && {

@@ -521,6 +521,13 @@ const projectFlow = (
   return { dx: blockDx, dy: blockDy, strokes };
 };
 
+const isUniformFontScale = (sx: number, sy: number) =>
+  sx >= 0.25 &&
+  sx <= 4 &&
+  sy >= 0.25 &&
+  sy <= 4 &&
+  Math.max(sx / sy, sy / sx) <= 1.5;
+
 const projectBox = (
   mark: InkMark,
   copy: InkCopy,
@@ -570,8 +577,9 @@ const projectBox = (
 
   const sx = liveBox.width / savedBox.width;
   const sy = liveBox.height / savedBox.height;
+  const inMildStretch = sx >= 0.5 && sx <= 2 && sy >= 0.5 && sy <= 2;
 
-  if (sx < 0.5 || sx > 2 || sy < 0.5 || sy > 2) return undefined;
+  if (!inMildStretch && !isUniformFontScale(sx, sy)) return undefined;
 
   const morphed: InkSample[] = mark.samples.map(([x, y, p, t]) => [
     mapAxis(
@@ -648,6 +656,7 @@ const projectSpanMargin = (
 };
 
 const projectRigidInline = (
+  mark: InkMark,
   copy: InkCopy,
   block: InkMarkBlock,
   now: InkLiveBlock,
@@ -665,18 +674,54 @@ const projectRigidInline = (
 
   const liveBox = unionBoxes(segs.map((seg) => seg.box));
   const lh = avgLineHeightOf(copy.lines) || 1;
+  const blockDx = now.box.left - block.left;
+  const blockDy = now.box.top - block.top;
 
   if (
-    Math.abs(liveBox.width - savedBox.width) > lh / 4 ||
-    Math.abs(liveBox.height - savedBox.height) > lh / 4
+    Math.abs(liveBox.width - savedBox.width) <= lh / 4 &&
+    Math.abs(liveBox.height - savedBox.height) <= lh / 4
+  ) {
+    return {
+      dx: blockDx + (liveBox.left - savedBox.left),
+      dy: blockDy + (liveBox.top - savedBox.top),
+    };
+  }
+
+  if (
+    mark.blocks.length !== 1 ||
+    savedBox.width <= 0 ||
+    savedBox.height <= 0 ||
+    liveBox.width <= 0 ||
+    liveBox.height <= 0
   ) {
     return undefined;
   }
 
-  return {
-    dx: now.box.left - block.left + (liveBox.left - savedBox.left),
-    dy: now.box.top - block.top + (liveBox.top - savedBox.top),
-  };
+  const sx = liveBox.width / savedBox.width;
+  const sy = liveBox.height / savedBox.height;
+
+  if (!isUniformFontScale(sx, sy)) return undefined;
+
+  const scaled: InkSample[] = mark.samples.map(([x, y, p, t]) => [
+    mapAxis(
+      x - block.left,
+      savedBox.left,
+      savedBox.width,
+      liveBox.left,
+      liveBox.width
+    ) + block.left,
+    mapAxis(
+      y - block.top,
+      savedBox.top,
+      savedBox.height,
+      liveBox.top,
+      liveBox.height
+    ) + block.top,
+    p,
+    t,
+  ]);
+
+  return { dx: blockDx, dy: blockDy, strokes: [scaled] };
 };
 
 export const reflowInlineMark = ({
@@ -701,7 +746,7 @@ export const reflowInlineMark = ({
     return projectBox(mark, copy, block, now, runs, getUnmarkedBoxes());
   }
 
-  return projectRigidInline(copy, block, now, runs);
+  return projectRigidInline(mark, copy, block, now, runs);
 };
 
 export const reflowMarginMark = ({

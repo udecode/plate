@@ -822,7 +822,21 @@ export const resolveInkStrokeTipAnchor = (
 
   if (!element) return null;
 
-  const geometry = measureElementAnchorGeometry(element, {
+  let measureTarget: HTMLElement = element;
+
+  for (const candidate of element.querySelectorAll<HTMLElement>(
+    '[data-ink-stroke-block]'
+  )) {
+    if (candidate.dataset.inkStrokeBlock !== blockId) continue;
+    const candidateRect = candidate.getBoundingClientRect();
+
+    if (candidateRect.width > 0 || candidateRect.height > 0) {
+      measureTarget = candidate;
+    }
+    break;
+  }
+
+  const geometry = measureElementAnchorGeometry(measureTarget, {
     container: container ?? null,
   });
   const atMs = timeMs ?? currentStrokeTimeMs(runtime);
@@ -1062,6 +1076,20 @@ export function InkStrokeTextWidget({
         width: '100%',
       }}
     >
+      <span
+        aria-hidden
+        data-ink-stroke-strut=""
+        style={{
+          display: 'block',
+          maxHeight: '100%',
+          overflow: 'hidden',
+          pointerEvents: 'none',
+          visibility: 'hidden',
+          whiteSpace: 'pre-wrap',
+        }}
+      >
+        {binding.liveText.trim() ? binding.liveText : '\u200B'}
+      </span>
       <canvas
         aria-hidden
         ref={canvasRef}

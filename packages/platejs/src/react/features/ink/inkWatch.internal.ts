@@ -2,6 +2,7 @@ import type { InkBox } from '../../../features/ink/lib/inkMatch.internal';
 import {
   INK_MOVE_TOLERANCE,
   inkBoxOf,
+  inkLayerOriginOf,
   sameInkBox,
 } from './inkMeasure.internal';
 
@@ -50,7 +51,17 @@ const NO_EDGE: RootEdge = { bottom: 0, left: 0, right: 0, top: 0 };
 
 const near = (a: number, b: number) => Math.abs(a - b) <= INK_MOVE_TOLERANCE;
 
-const placeOf = (editable: Element, layer: Element): Place => {
+const placeOf = (editable: HTMLElement, layer: HTMLElement): Place => {
+  const origin = inkLayerOriginOf(layer);
+
+  if (origin) {
+    return {
+      box: inkBoxOf(editable, origin),
+      height: origin.height,
+      width: origin.width,
+    };
+  }
+
   const { height, left, top, width } = layer.getBoundingClientRect();
 
   return { box: inkBoxOf(editable, { left, top }), height, width };

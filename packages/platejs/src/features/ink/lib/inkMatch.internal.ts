@@ -1,5 +1,6 @@
 import { type Element, ElementApi, type Node, TextApi } from '../../../facade';
 import type {
+  InkBox,
   InkCopy,
   InkLine,
   InkMark,
@@ -22,14 +23,15 @@ import {
 import { digest } from './inkCodec.internal';
 import { reflowInlineMark, reflowMarginMark } from './inkReflow.internal';
 
-export { gapAround, INK_VOID, type InkText, inkHolds, lineOf, lineStart };
-
-export type InkBox = Readonly<{
-  height: number;
-  left: number;
-  top: number;
-  width: number;
-}>;
+export {
+  gapAround,
+  type InkBox,
+  INK_VOID,
+  type InkText,
+  inkHolds,
+  lineOf,
+  lineStart,
+};
 
 export type InkLiveBlock = Readonly<{
   box: InkBox;

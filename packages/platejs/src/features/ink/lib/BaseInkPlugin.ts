@@ -94,6 +94,14 @@ export type InkSample = readonly [
   time: number,
 ];
 
+/** A rectangle in ink-layer or block-local CSS pixels. */
+export type InkBox = Readonly<{
+  height: number;
+  left: number;
+  top: number;
+  width: number;
+}>;
+
 /**
  * One visual line of a copied block: the text offset its line ends at, and its
  * box inside the block's box.

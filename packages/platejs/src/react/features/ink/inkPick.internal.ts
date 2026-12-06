@@ -13,6 +13,11 @@ import {
   inkSamplesOf,
   isStylusEraser,
 } from './inkInput.internal';
+import {
+  type InkLayerOrigin,
+  inkLayerOriginOf,
+  inkPointIn,
+} from './inkMeasure.internal';
 import { inkOutlinePoints, inkStrokeOutlinesPoints } from './inkPaint.internal';
 import type { InkPlaced } from './inkPlacement.internal';
 import { InkPlugin } from './InkPlugin';
@@ -168,7 +173,7 @@ export const attachInkPick = ({
   const outlines = new WeakMap<object, Outline>();
   const win = layer.ownerDocument.defaultView;
   let contact: Erasing | Lassoing | null = null;
-  let hoverOrigin: Readonly<{ left: number; top: number }> | null = null;
+  let hoverOrigin: InkLayerOrigin | null = null;
 
   const showRing = (point: Point, radius: number) => {
     if (!eraserRing) return;
@@ -205,19 +210,35 @@ export const attachInkPick = ({
   };
 
   const pointOf = ({ clientX, clientY }: PointerEvent): Point => {
-    const { left, top } = layer.getBoundingClientRect();
+    const origin = inkLayerOriginOf(layer);
 
-    return { x: clientX - left, y: clientY - top };
+    if (!origin) {
+      const { left, top } = layer.getBoundingClientRect();
+
+      return { x: clientX - left, y: clientY - top };
+    }
+
+    const [x, y] = inkPointIn(clientX, clientY, origin);
+
+    return { x, y };
   };
 
   const hoverPointOf = ({ clientX, clientY }: PointerEvent): Point => {
     if (!hoverOrigin) {
-      const { left, top } = layer.getBoundingClientRect();
+      const resolved = inkLayerOriginOf(layer);
 
-      hoverOrigin = { left, top };
+      if (resolved) {
+        hoverOrigin = resolved;
+      } else {
+        const { left, top } = layer.getBoundingClientRect();
+
+        hoverOrigin = { left, top };
+      }
     }
 
-    return { x: clientX - hoverOrigin.left, y: clientY - hoverOrigin.top };
+    const [x, y] = inkPointIn(clientX, clientY, hoverOrigin);
+
+    return { x, y };
   };
 
   const collectEraseHits = (erasing: Erasing, to: Point) => {

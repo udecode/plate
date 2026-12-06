@@ -16,7 +16,209 @@ import {
 } from '../../../features/ink/lib/inkMatch.internal';
 import type { Editor } from '../../core';
 
-export type InkLayerOrigin = Readonly<{ left: number; top: number }>;
+export type InkLayerOrigin = Readonly<{
+  height?: number;
+  left: number;
+  scaleX?: number;
+  scaleY?: number;
+  top: number;
+  width?: number;
+}>;
+
+const parseAxisAlignedTransform = (
+  transform: string | null | undefined
+): Readonly<{
+  axisAligned: boolean;
+  scaleX: number;
+  scaleY: number;
+}> | null => {
+  if (!transform || transform === 'none') return null;
+
+  if (typeof globalThis.DOMMatrixReadOnly === 'function') {
+    try {
+      const m = new globalThis.DOMMatrixReadOnly(transform);
+
+      if (
+        !Number.isFinite(m.m11) ||
+        !Number.isFinite(m.m22) ||
+        Math.abs(m.m12) > 1e-6 ||
+        Math.abs(m.m13) > 1e-6 ||
+        Math.abs(m.m14) > 1e-6 ||
+        Math.abs(m.m21) > 1e-6 ||
+        Math.abs(m.m23) > 1e-6 ||
+        Math.abs(m.m24) > 1e-6 ||
+        Math.abs(m.m31) > 1e-6 ||
+        Math.abs(m.m32) > 1e-6 ||
+        Math.abs(m.m34) > 1e-6
+      ) {
+        return { axisAligned: false, scaleX: 0, scaleY: 0 };
+      }
+
+      return {
+        axisAligned: true,
+        scaleX: Math.abs(m.m11),
+        scaleY: Math.abs(m.m22),
+      };
+    } catch {
+      // Fall through to regex parsing when DOMMatrixReadOnly is partial.
+    }
+  }
+
+  const m2d = transform.match(/^matrix\(([^)]+)\)$/);
+
+  if (m2d) {
+    const nums = m2d[1]
+      .split(',')
+      .map((part) => Number.parseFloat(part.trim()));
+
+    if (nums.length === 6 && nums.every(Number.isFinite)) {
+      const [a, b, c, d] = nums as [number, number, number, number];
+
+      if (Math.abs(b) > 1e-6 || Math.abs(c) > 1e-6) {
+        return { axisAligned: false, scaleX: 0, scaleY: 0 };
+      }
+
+      return { axisAligned: true, scaleX: Math.abs(a), scaleY: Math.abs(d) };
+    }
+  }
+
+  const scaleFn = transform.match(
+    /^scale\(\s*([^,)\s]+)(?:\s*,\s*([^)\s]+))?\s*\)$/
+  );
+
+  if (scaleFn) {
+    const sx = Number.parseFloat(scaleFn[1]);
+    const sy = scaleFn[2] !== undefined ? Number.parseFloat(scaleFn[2]) : sx;
+
+    if (Number.isFinite(sx) && Number.isFinite(sy)) {
+      return { axisAligned: true, scaleX: Math.abs(sx), scaleY: Math.abs(sy) };
+    }
+  }
+
+  if (/\b(?:rotate|skew|matrix)/i.test(transform)) {
+    return { axisAligned: false, scaleX: 0, scaleY: 0 };
+  }
+
+  return null;
+};
+
+const parseCssZoom = (style: CSSStyleDeclaration): number => {
+  const raw = (style as CSSStyleDeclaration & { zoom?: string }).zoom;
+
+  if (!raw || raw === 'normal' || raw === '1') return 1;
+  if (raw.endsWith('%')) {
+    const pct = Number.parseFloat(raw.slice(0, -1));
+
+    return Number.isFinite(pct) && pct > 0 ? pct / 100 : 1;
+  }
+
+  const numeric = Number.parseFloat(raw);
+
+  return Number.isFinite(numeric) && numeric > 0 ? numeric : 1;
+};
+
+/**
+ * Resolve `layer`'s padding-box viewport origin, axis-aligned CSS scale, and
+ * unscaled size in a single `getBoundingClientRect()` read. Returns `null`
+ * under non-axis-aligned (rotated/skewed) or zero-scale transforms.
+ */
+export const inkLayerOriginOf = (
+  layer: HTMLElement
+): (InkLayerOrigin & Readonly<{ height: number; width: number }>) | null => {
+  const rect = layer.getBoundingClientRect();
+  const view = layer.ownerDocument.defaultView;
+  let scaleX = 1;
+  let scaleY = 1;
+  let hasExplicitCssScale = false;
+
+  if (view?.getComputedStyle) {
+    for (let cur: Element | null = layer; cur;) {
+      const style = view.getComputedStyle(cur);
+      const parsed = parseAxisAlignedTransform(style.transform);
+
+      if (parsed) {
+        if (!parsed.axisAligned) return null;
+        scaleX *= parsed.scaleX;
+        scaleY *= parsed.scaleY;
+        if (
+          Math.abs(parsed.scaleX - 1) > 1e-6 ||
+          Math.abs(parsed.scaleY - 1) > 1e-6
+        ) {
+          hasExplicitCssScale = true;
+        }
+      }
+
+      const zoom = parseCssZoom(style);
+
+      if (Math.abs(zoom - 1) > 1e-6) {
+        scaleX *= zoom;
+        scaleY *= zoom;
+        hasExplicitCssScale = true;
+      }
+
+      const parent: ParentNode | null = cur.parentNode;
+
+      cur =
+        cur.parentElement ??
+        (parent && 'host' in parent ? (parent.host as Element | null) : null);
+    }
+  }
+
+  if (
+    !Number.isFinite(scaleX) ||
+    !Number.isFinite(scaleY) ||
+    scaleX <= 1e-6 ||
+    scaleY <= 1e-6
+  ) {
+    return null;
+  }
+
+  if (!hasExplicitCssScale) {
+    if (
+      layer.offsetWidth > 0 &&
+      Math.abs(rect.width - layer.offsetWidth) > 0.501
+    ) {
+      scaleX = rect.width / layer.offsetWidth;
+    }
+    if (
+      layer.offsetHeight > 0 &&
+      Math.abs(rect.height - layer.offsetHeight) > 0.501
+    ) {
+      scaleY = rect.height / layer.offsetHeight;
+    }
+    if (
+      !Number.isFinite(scaleX) ||
+      !Number.isFinite(scaleY) ||
+      scaleX <= 1e-6 ||
+      scaleY <= 1e-6
+    ) {
+      return null;
+    }
+  }
+
+  return {
+    height: rect.height / scaleY,
+    left: rect.left + layer.clientLeft * scaleX,
+    scaleX,
+    scaleY,
+    top: rect.top + layer.clientTop * scaleY,
+    width: rect.width / scaleX,
+  };
+};
+
+export const inkPointIn = (
+  clientX: number,
+  clientY: number,
+  origin: InkLayerOrigin
+): readonly [x: number, y: number] => [
+  (clientX - origin.left) / (origin.scaleX ?? 1),
+  (clientY - origin.top) / (origin.scaleY ?? 1),
+];
+
+export const inkToViewportY = (
+  localY: number,
+  origin: InkLayerOrigin
+): number => origin.top + localY * (origin.scaleY ?? 1);
 
 export type InkMeasuredBlock = InkLiveBlock &
   Readonly<{
@@ -114,15 +316,23 @@ export const inkVoidBoxOf = (
   return box.width > 0 && box.height > 0 ? box : undefined;
 };
 
-const boxIn = (rect: DOMRectReadOnly, origin: InkLayerOrigin): InkBox => ({
-  height: rect.height,
-  left: rect.left - origin.left,
-  top: rect.top - origin.top,
-  width: rect.width,
-});
+export const inkBoxIn = (
+  rect: DOMRectReadOnly,
+  origin: InkLayerOrigin
+): InkBox => {
+  const sx = origin.scaleX ?? 1;
+  const sy = origin.scaleY ?? 1;
+
+  return {
+    height: rect.height / sy,
+    left: (rect.left - origin.left) / sx,
+    top: (rect.top - origin.top) / sy,
+    width: rect.width / sx,
+  };
+};
 
 export const inkBoxOf = (element: Element, origin: InkLayerOrigin) =>
-  boxIn(element.getBoundingClientRect(), origin);
+  inkBoxIn(element.getBoundingClientRect(), origin);
 
 /** Below one layout unit in every engine (1/64px, and 1/60px in Firefox), above float drift. */
 export const INK_MOVE_TOLERANCE = 0.01;
@@ -256,7 +466,7 @@ export const measureInkBlock = (
           piece instanceof Element ? piece : range
         ).getBoundingClientRect();
 
-        found = boxIn(rect, client);
+        found = inkBoxIn(rect, client);
         blockBoxesBySpanRange.set(key, found);
       }
 
@@ -283,9 +493,17 @@ export const measureInkBlock = (
         ),
     };
   };
+  const sx = origin.scaleX ?? 1;
+  const sy = origin.scaleY ?? 1;
   const rect = element.getBoundingClientRect();
-  const box = boxIn(rect, origin);
-  const { char, run } = readerAt(rect);
+  const box = inkBoxIn(rect, origin);
+  const blockClient: InkLayerOrigin = {
+    left: rect.left,
+    scaleX: sx,
+    scaleY: sy,
+    top: rect.top,
+  };
+  const { char, run } = readerAt(blockClient);
   const size = text.length;
   const firstRenderedOffsetFrom = (offset: number) => {
     let at = offset;
@@ -343,7 +561,7 @@ export const measureInkBlock = (
     lines.push({
       end: 0,
       ...(caret
-        ? boxIn(caret.getBoundingClientRect(), rect)
+        ? inkBoxIn(caret.getBoundingClientRect(), blockClient)
         : { ...box, left: 0, top: 0 }),
       width: 0,
     });
@@ -372,11 +590,20 @@ export const measureInkBlock = (
     box: where,
     line: (offset) => lines[indexAt(offset)],
     lines,
-    movedTo: (next, layer) =>
-      blockAt(
+    movedTo: (next, layer) => {
+      const lx = layer.scaleX ?? 1;
+      const ly = layer.scaleY ?? 1;
+
+      return blockAt(
         next,
-        readerAt({ left: next.left + layer.left, top: next.top + layer.top })
-      ),
+        readerAt({
+          left: layer.left + next.left * lx,
+          scaleX: lx,
+          scaleY: ly,
+          top: layer.top + next.top * ly,
+        })
+      );
+    },
     measure: (start, end) => {
       const index = indexAt(start);
       const { height, top } = lines[index];

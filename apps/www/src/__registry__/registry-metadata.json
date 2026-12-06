@@ -1,5 +1,5 @@
 {
-  "generation": "4af06fd35ab56014328c99f01f5447e6ba677c75d7814488f446a5f1316a682c",
+  "generation": "2268576914681235eb6a82d03e7b47dce512ce131136c3435bca9433521f27e7",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -6386,6 +6386,7 @@
             "platejs",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
+            "sonner",
             "unified@^11.0.5"
           ],
           "registryDependencies": [
@@ -6396,7 +6397,10 @@
             "@plate/inline-tabs-static",
             "@plate/media-url-dialog",
             "@plate/turn-into-block",
-            "@plate/web-bookmark-static"
+            "@plate/web-bookmark-static",
+            "alert-dialog",
+            "button",
+            "input"
           ]
         },
         {
@@ -21767,6 +21771,7 @@
             "platejs",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
+            "sonner",
             "unified@^11.0.5"
           ],
           "registryDependencies": [
@@ -21777,7 +21782,10 @@
             "@plate/inline-tabs-static",
             "@plate/media-url-dialog",
             "@plate/turn-into-block",
-            "@plate/web-bookmark-static"
+            "@plate/web-bookmark-static",
+            "alert-dialog",
+            "button",
+            "input"
           ]
         },
         {
@@ -37146,6 +37154,7 @@
             "platejs",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
+            "sonner",
             "unified@^11.0.5"
           ],
           "registryDependencies": [
@@ -37156,7 +37165,10 @@
             "@plate/inline-tabs-static",
             "@plate/media-url-dialog",
             "@plate/turn-into-block",
-            "@plate/web-bookmark-static"
+            "@plate/web-bookmark-static",
+            "alert-dialog",
+            "button",
+            "input"
           ]
         },
         {

@@ -9,6 +9,7 @@ import {
   useViewStore,
   type WrapContentProps,
 } from '../../core';
+import { registerInkLayerHost } from './inkAnchor.internal';
 import { attachInkCapture } from './inkCapture.internal';
 import { INK_FINGER_TOUCH_ACTION, INK_TOUCH_ACTION } from './inkInput.internal';
 import { createInkSurface } from './inkPaint.internal';
@@ -127,7 +128,42 @@ function InkLayer({
       current.read.view.isReadOnly() || readShownPreview(current) !== undefined,
     { dependsOn: ['readOnly', 'authored'] }
   );
-  const [layer, setLayer] = React.useState<HTMLDivElement | null>(null);
+  const [layer, setLayerState] = React.useState<HTMLDivElement | null>(null);
+  const mountedLayerRef = React.useRef<HTMLDivElement | null>(null);
+  const setLayer = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      const previous = mountedLayerRef.current;
+
+      mountedLayerRef.current = node;
+      if (node) {
+        registerInkLayerHost(view, editor, {
+          editable: editableRef.current,
+          layer: node,
+          view,
+        });
+      } else if (previous) {
+        registerInkLayerHost(view, editor, null, previous);
+      }
+      setLayerState(node);
+    },
+    [editableRef, editor, view]
+  );
+
+  React.useLayoutEffect(() => {
+    const { current } = mountedLayerRef;
+
+    if (!current) return undefined;
+
+    registerInkLayerHost(view, editor, {
+      editable: editableRef.current,
+      layer: current,
+      view,
+    });
+
+    return () => {
+      registerInkLayerHost(view, editor, null, current);
+    };
+  }, [editableRef, editor, layer, view]);
   const [highlightsGroup, setHighlightsGroup] =
     React.useState<SVGGElement | null>(null);
   const [strokesGroup, setStrokesGroup] = React.useState<SVGGElement | null>(
@@ -231,7 +267,7 @@ function InkLayer({
     const show = (next: InkPlaced) => {
       painted = next;
       surface.paint(next.ink);
-      layer.style.minHeight = `${next.bottom}px`;
+      layer.style.setProperty('min-height', `${next.bottom}px`);
     };
     const stopArriving = () => {
       stopArrival?.();

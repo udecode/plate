@@ -619,6 +619,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiImageLine',
     tabler: 'IconPhoto',
   },
+  ImageUp: {
+    hugeicons: 'ImageUploadIcon',
+    lucide: 'ImageUpIcon',
+    phosphor: 'ImageIcon',
+    remixicon: 'RiImageAddLine',
+    tabler: 'IconPhotoUp',
+  },
   Indent: {
     hugeicons: 'TextIndentMoreIcon',
     lucide: 'Indent',

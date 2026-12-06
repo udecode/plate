@@ -21,6 +21,7 @@ import {
   Heading5Icon,
   Heading6Icon,
   ImageIcon,
+  ImageUpIcon,
   LightbulbIcon,
   ListIcon,
   ListOrdered,
@@ -75,13 +76,27 @@ import {
   definePlugin,
   useEditor,
   usePluginStore,
+  useViewStore,
 } from 'platejs/react';
 import { BaseTablePlugin } from 'platejs/table';
 import { BaseTocPlugin } from 'platejs/toc';
 import { BaseUploadPlugin, type UploadKind } from 'platejs/upload';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
+import { toast } from 'sonner';
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   applyLeafFormat,
   isLeafFormatActive,
@@ -155,10 +170,104 @@ const columnsItem = (columns: 2 | 3): Item => ({
     tx.plugin(BaseColumnGroupPlugin).upsert({ columns }, { select: true }),
 });
 
+const MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024;
+const ACCEPTED_RASTER_IMAGE_TYPES = new Set([
+  'image/avif',
+  'image/bmp',
+  'image/gif',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+]);
+const ACCEPTED_RASTER_IMAGE_ACCEPT =
+  'image/avif,image/bmp,image/gif,image/jpeg,image/png,image/webp';
+const RASTER_DATA_URL_RE =
+  /^data:image\/(?:avif|bmp|gif|jpeg|png|webp);base64,[a-z\d+/]*={0,2}$/iu;
+
+const BUILT_IN_IMAGE_FALLBACK_ITEMS = new WeakSet<SlashMenuItem>();
+
 const acceptsUpload = (editor: Editor, kind: UploadKind) => {
   const upload = editor.plugin(BaseUploadPlugin);
 
-  return upload.installed && upload.store.get('accept', kind) !== null;
+  return (
+    upload.installed &&
+    upload.store.get('upload') !== null &&
+    upload.store.get('accept', kind) !== null
+  );
+};
+
+const resolveImageFallbackUrl = (
+  editor: Editor,
+  rawUrl: string
+): Readonly<{ kind: 'data' | 'normalized'; url: string }> | null => {
+  const media = editor.plugin(BaseImagePlugin);
+  const trimmed = rawUrl.trim();
+
+  if (!media.installed || !trimmed) return null;
+
+  const normalized = media.api.normalizeUrl(trimmed);
+
+  if (normalized) {
+    return { kind: 'normalized', url: normalized.url };
+  }
+
+  const { isUrl: customIsUrl, transformUrl } = media.store.get();
+  const candidate = transformUrl ? transformUrl(trimmed) : trimmed;
+
+  if (
+    RASTER_DATA_URL_RE.test(candidate) &&
+    (customIsUrl === null || customIsUrl(candidate))
+  ) {
+    return { kind: 'data', url: candidate };
+  }
+
+  return null;
+};
+
+const readLocalRasterImage = (
+  file: File
+): Promise<
+  | Readonly<{ dataUrl: string; ok: true }>
+  | Readonly<{ error: string; ok: false }>
+> => {
+  if (!ACCEPTED_RASTER_IMAGE_TYPES.has(file.type.toLowerCase())) {
+    return Promise.resolve({
+      error:
+        'Unsupported image type. Choose a PNG, JPEG, GIF, WebP, AVIF, or BMP image.',
+      ok: false,
+    });
+  }
+
+  if (file.size > MAX_INLINE_IMAGE_BYTES) {
+    return Promise.resolve({
+      error: 'Image is too large (max 4 MB without an upload handler).',
+      ok: false,
+    });
+  }
+
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+
+    reader.addEventListener('error', () => {
+      resolve({ error: 'Could not read image file.', ok: false });
+    });
+    reader.addEventListener('load', () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+
+      if (!RASTER_DATA_URL_RE.test(result)) {
+        resolve({
+          error:
+            'Unsupported image encoding. Choose a PNG, JPEG, GIF, WebP, AVIF, or BMP image.',
+          ok: false,
+        });
+
+        return;
+      }
+
+      resolve({ dataUrl: result, ok: true });
+    });
+    reader.readAsDataURL(file);
+  });
 };
 
 const mediaUrlBlock = (
@@ -178,6 +287,47 @@ const openMediaUrl = (editor: Editor, plugin: MediaUrlTarget) => {
   if (!mediaUrl.installed || editor.read.view.isReadOnly()) return;
 
   mediaUrl.api.open(plugin, { replaceEmpty: true, select: true });
+};
+
+const builtInImageItem = (): Item => {
+  const item: Item = {
+    block: (editor) =>
+      acceptsUpload(editor, 'image')
+        ? undefined
+        : mediaUrlBlock(editor, BaseImagePlugin),
+    focusEditor: false,
+    icon: <ImageIcon />,
+    isAvailable: (editor) =>
+      editor.plugin(BaseImagePlugin).installed &&
+      (acceptsUpload(editor, 'image') ||
+        editor.plugin(SlashPlugin).installed ||
+        editor.plugin(MediaUrlPlugin).installed),
+    keywords: ['img', 'picture', 'photo'],
+    label: 'Image',
+    onClick: (editor) => {
+      if (!acceptsUpload(editor, 'image')) {
+        const slash = editor.plugin(SlashPlugin);
+
+        if (slash.installed) {
+          slash.api.openImageFallback({ replaceEmpty: true });
+        } else {
+          openMediaUrl(editor, BaseImagePlugin);
+        }
+      } else if (!editor.read.view.isReadOnly()) {
+        editor.api.dom.focus();
+      }
+    },
+    onSelect: (editor, tx) =>
+      acceptsUpload(editor, 'image')
+        ? tx
+            .plugin(BaseUploadPlugin)
+            .upsert({ kind: 'image' }, { select: true })
+        : undefined,
+  };
+
+  BUILT_IN_IMAGE_FALLBACK_ITEMS.add(item);
+
+  return item;
 };
 
 // Uploads the kind when the upload plugin accepts it, and otherwise asks for
@@ -557,13 +707,7 @@ const groups: Group[] = [
   {
     group: 'Media',
     items: [
-      mediaItem({
-        icon: <ImageIcon />,
-        keywords: ['img', 'picture', 'photo'],
-        kind: 'image',
-        label: 'Image',
-        plugin: BaseImagePlugin,
-      }),
+      builtInImageItem(),
       mediaItem({
         icon: <FilmIcon />,
         keywords: ['movie'],
@@ -973,7 +1117,8 @@ const SLASH_RUN_REFUSED = new Error('slash-run-refused');
 
 const computeRefusedSlashLabels = (
   allGroups: readonly Group[],
-  editor: Editor
+  editor: Editor,
+  matchRange?: Range | null
 ) => {
   const entry = editor.read.selection() ? editor.read.nodes.block() : undefined;
   const readOnly = editor.read.view.isReadOnly();
@@ -984,6 +1129,27 @@ const computeRefusedSlashLabels = (
         ({ block, canRun, isAvailable, label, onRun, onSelect }) => {
           if (!(isAvailable?.(editor) ?? true)) return [];
           if (readOnly && (onSelect || onRun || block)) return [label];
+
+          const placeholder = block?.(editor);
+
+          if (placeholder) {
+            return !entry ||
+              !editor.can((tx) => {
+                if (matchRange) {
+                  tx.text.delete({ at: matchRange });
+                  tx.selection.set(RangeApi.start(matchRange));
+                }
+
+                return (
+                  tx.blocks.insert(placeholder, {
+                    after: entry[1],
+                    replaceEmpty: true,
+                  }) !== undefined
+                );
+              })
+              ? [label]
+              : [];
+          }
           if (onSelect && !editor.can((tx) => onSelect(editor, tx))) {
             return [label];
           }
@@ -991,17 +1157,7 @@ const computeRefusedSlashLabels = (
             return [label];
           }
 
-          const placeholder = block?.(editor);
-
-          return placeholder &&
-            (!entry ||
-              !editor.can(
-                (tx) =>
-                  tx.blocks.insert(placeholder, { after: entry[1] }) !==
-                  undefined
-              ))
-            ? [label]
-            : [];
+          return [];
         }
       )
     )
@@ -1012,7 +1168,8 @@ const getAvailableGroups = (
   allGroups: readonly Group[],
   editor: Editor,
   refused: ReadonlySet<string>,
-  _uploadRules: unknown
+  _uploadRules: unknown,
+  _hasUploadHandler = false
 ) =>
   allGroups
     .map(({ group, items }) => ({
@@ -1046,6 +1203,110 @@ type PendingSlashCommand = {
   anchorRect: DOMRect;
   inlineArg: string;
   item: SlashMenuItem;
+};
+
+type SlashImageFallbackRequest = {
+  host: HTMLElement | null;
+  queryAnchor: Anchor<Range> | null;
+  replaceEmpty: boolean;
+  selectionAnchor: Anchor<Range> | null;
+};
+
+type SlashImageFallbackOptions = {
+  queryRange?: Range | null;
+  replaceEmpty?: boolean;
+};
+
+const captureSelectionAnchor = (editor: Editor): Anchor<Range> | null => {
+  const selection = editor.read.selection();
+
+  return selection
+    ? editor.anchor(selection, { association: 'inward', deletion: 'nearest' })
+    : null;
+};
+
+const releaseImageFallbackAnchors = (
+  request: SlashImageFallbackRequest | null | undefined
+) => {
+  request?.queryAnchor?.release();
+  request?.selectionAnchor?.release();
+};
+
+const insertImageFallback = (
+  editor: Editor,
+  request: SlashImageFallbackRequest,
+  rawUrl: string
+): boolean => {
+  if (
+    editor.read.view.isReadOnly() ||
+    !editor.plugin(BaseImagePlugin).installed
+  ) {
+    return false;
+  }
+
+  const resolved = resolveImageFallbackUrl(editor, rawUrl);
+
+  if (!resolved) {
+    toast.error(
+      'Enter a valid image URL or choose a PNG, JPEG, GIF, WebP, AVIF, or BMP image.'
+    );
+
+    return false;
+  }
+
+  try {
+    editor.update({ history: 'new-batch' }, (tx) => {
+      if (request.queryAnchor) {
+        const queryRange = request.queryAnchor.resolve(editor);
+
+        if (queryRange) {
+          tx.text.delete({ at: queryRange });
+          tx.selection.set(RangeApi.start(queryRange));
+        }
+      } else if (request.selectionAnchor) {
+        const selectionRange = request.selectionAnchor.resolve(editor);
+
+        if (selectionRange) {
+          tx.selection.set(selectionRange);
+        }
+      }
+
+      const hasSelection = Boolean(tx.selection());
+      const insertOptions = hasSelection
+        ? request.replaceEmpty
+          ? { replaceEmpty: true as const, select: true as const }
+          : { select: true as const }
+        : { at: [tx.children().length], select: true as const };
+
+      const inserted =
+        resolved.kind === 'normalized'
+          ? tx
+              .plugin(BaseImagePlugin)
+              .insert({ url: rawUrl.trim() }, insertOptions)
+          : tx.blocks.insert(
+              {
+                children: [{ text: '' }],
+                type: editor.plugin(BaseImagePlugin).schema.type,
+                url: resolved.url,
+              },
+              insertOptions
+            ) !== undefined;
+
+      if (!inserted) {
+        throw SLASH_RUN_REFUSED;
+      }
+    });
+  } catch (error) {
+    if (error === SLASH_RUN_REFUSED) {
+      toast.error('This image cannot be inserted here.');
+
+      return false;
+    }
+
+    throw error;
+  }
+
+  return true;
 };
 
 export function SlashCombobox({ editableRef }: EditableSiblingProps) {
@@ -1135,6 +1396,204 @@ export function SlashCombobox({ editableRef }: EditableSiblingProps) {
           }}
         />
       ) : null}
+
+      <SlashImageFallbackDialog editableRef={editableRef} />
+    </>
+  );
+}
+
+function SlashImageFallbackDialog({ editableRef }: EditableSiblingProps) {
+  const editor = useEditor();
+  const open = useViewStore(
+    SlashPlugin,
+    (state) =>
+      state.imageFallback?.host != null &&
+      editableRef.current === state.imageFallback.host
+  );
+  const { api } = editor.plugin(SlashPlugin);
+  const restoreFocusRef = React.useRef(false);
+
+  React.useEffect(() => {
+    const mounted = editableRef.current;
+
+    return () => {
+      const current = editor.plugin(SlashPlugin);
+
+      if (
+        mounted !== null &&
+        current.installed &&
+        current.viewStore.get('imageFallback')?.host === mounted
+      ) {
+        current.api.closeImageFallback();
+      }
+    };
+  }, [editableRef, editor]);
+
+  const handleOpenChange = (value: boolean) => {
+    restoreFocusRef.current = !value;
+    if (!value) api.closeImageFallback();
+  };
+
+  const restoreEditorFocus = React.useCallback(() => {
+    if (!restoreFocusRef.current) return;
+
+    queueMicrotask(() => {
+      if (!restoreFocusRef.current) return;
+
+      restoreFocusRef.current = false;
+
+      if (!editor.read.view.isReadOnly()) editor.api.dom.focus();
+    });
+  }, [editor]);
+
+  return (
+    <AlertDialog open={open} onOpenChange={handleOpenChange}>
+      <AlertDialogContent
+        className="gap-5"
+        data-slot="slash-image-fallback-dialog"
+      >
+        <SlashImageFallbackDialogContent
+          onCloseUnmount={restoreEditorFocus}
+          onSubmit={(url) => {
+            restoreFocusRef.current = true;
+            if (api.submitImageFallback(url)) {
+              handleOpenChange(false);
+            } else {
+              restoreFocusRef.current = false;
+            }
+          }}
+        />
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+function SlashImageFallbackDialogContent({
+  onCloseUnmount,
+  onSubmit,
+}: {
+  onCloseUnmount: () => void;
+  onSubmit: (url: string) => void;
+}) {
+  const [url, setUrl] = React.useState('');
+  const [fileError, setFileError] = React.useState<string | null>(null);
+  const [readingFile, setReadingFile] = React.useState(false);
+  const urlInputId = React.useId();
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => onCloseUnmount, [onCloseUnmount]);
+
+  const handleFileChange = async (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+
+    event.target.value = '';
+    if (!file) return;
+
+    setFileError(null);
+    setReadingFile(true);
+    try {
+      const result = await readLocalRasterImage(file);
+
+      if (!result.ok) {
+        setFileError(result.error);
+        toast.error(result.error);
+
+        return;
+      }
+
+      onSubmit(result.dataUrl);
+    } finally {
+      setReadingFile(false);
+    }
+  };
+
+  return (
+    <>
+      <AlertDialogHeader>
+        <AlertDialogTitle>Insert Image</AlertDialogTitle>
+        <AlertDialogDescription>
+          Paste an image URL or choose a local image file.
+        </AlertDialogDescription>
+      </AlertDialogHeader>
+
+      <div className="flex flex-col gap-3">
+        <div className="relative w-full focus-within:[&>label]:pointer-events-none focus-within:[&>label]:top-0 focus-within:[&>label]:cursor-default focus-within:[&>label]:text-xs focus-within:[&>label]:font-medium focus-within:[&>label]:text-foreground">
+          <label
+            className="absolute top-1/2 block -translate-y-1/2 cursor-text px-1 text-sm text-muted-foreground/70 transition-[top,font-size,color] has-[+input:not(:placeholder-shown)]:pointer-events-none has-[+input:not(:placeholder-shown)]:top-0 has-[+input:not(:placeholder-shown)]:cursor-default has-[+input:not(:placeholder-shown)]:text-xs has-[+input:not(:placeholder-shown)]:font-medium has-[+input:not(:placeholder-shown)]:text-foreground"
+            htmlFor={urlInputId}
+          >
+            <span className="inline-flex bg-background px-2">Image URL</span>
+          </label>
+          <Input
+            id={urlInputId}
+            className="w-full"
+            value={url}
+            onChange={(e) => {
+              setFileError(null);
+              setUrl(e.target.value);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                onSubmit(url);
+              }
+            }}
+            placeholder=""
+            type="url"
+            autoFocus
+          />
+        </div>
+
+        <div className="flex items-center gap-3 text-xs text-muted-foreground">
+          <span className="h-px flex-1 bg-border" />
+          <span>or</span>
+          <span className="h-px flex-1 bg-border" />
+        </div>
+
+        <input
+          accept={ACCEPTED_RASTER_IMAGE_ACCEPT}
+          aria-label="Choose image file"
+          className="sr-only"
+          data-slot="slash-image-file-input"
+          ref={fileInputRef}
+          type="file"
+          onChange={(e) => {
+            void handleFileChange(e);
+          }}
+        />
+        <Button
+          disabled={readingFile}
+          type="button"
+          variant="outline"
+          onClick={() => {
+            fileInputRef.current?.click();
+          }}
+        >
+          <ImageUpIcon className="size-4" />
+          {readingFile ? 'Reading image…' : 'Choose image file'}
+        </Button>
+
+        {fileError ? (
+          <p className="text-xs text-destructive" role="alert">
+            {fileError}
+          </p>
+        ) : null}
+      </div>
+
+      <AlertDialogFooter>
+        <AlertDialogCancel>Cancel</AlertDialogCancel>
+        <AlertDialogAction
+          disabled={readingFile}
+          onClick={(e) => {
+            e.preventDefault();
+            onSubmit(url);
+          }}
+        >
+          Accept
+        </AlertDialogAction>
+      </AlertDialogFooter>
     </>
   );
 }
@@ -1242,6 +1701,7 @@ function SlashComboboxContent({
 
   return (
     <SlashComboboxContentView
+      hasUploadHandler={false}
       uploadRules={null}
       onOpenParameterized={onOpenParameterized}
     />
@@ -1258,9 +1718,14 @@ function UploadAwareSlashComboboxContent({
   ) => void;
 }) {
   const uploadRules = usePluginStore(BaseUploadPlugin, 'rules');
+  const hasUploadHandler = usePluginStore(
+    BaseUploadPlugin,
+    (state) => state.upload !== null
+  );
 
   return (
     <SlashComboboxContentView
+      hasUploadHandler={hasUploadHandler}
       uploadRules={uploadRules}
       onOpenParameterized={onOpenParameterized}
     />
@@ -1268,9 +1733,11 @@ function UploadAwareSlashComboboxContent({
 }
 
 function SlashComboboxContentView({
+  hasUploadHandler,
   onOpenParameterized,
   uploadRules,
 }: {
+  hasUploadHandler: boolean;
   onOpenParameterized: (
     item: SlashMenuItem,
     matchRange: Range,
@@ -1283,26 +1750,45 @@ function SlashComboboxContentView({
   const match = useInlineComboboxMatch();
   const dismiss = useInlineComboboxDismiss();
   const appItems = usePluginStore(SlashPlugin, 'items');
-  const allGroups = mergeGroups(appItems);
+  const allGroups = React.useMemo(() => mergeGroups(appItems), [appItems]);
+  const initialMatchRangeRef = React.useRef<Range | null>(match?.range ?? null);
   // This content mounts when the menu opens, so each item's insert is dry-run
-  // once per open rather than on every query keystroke. A lock, the schema,
-  // read-only or Suggesting can refuse it.
-  const [refused] = React.useState(() =>
-    computeRefusedSlashLabels(allGroups, editor)
+  // once per open (and when upload state or app items change) rather than on
+  // every query keystroke.
+  const refused = React.useMemo(
+    () =>
+      computeRefusedSlashLabels(
+        allGroups,
+        editor,
+        initialMatchRangeRef.current
+      ),
+    // `hasUploadHandler` and `uploadRules` trigger recomputation when upload config changes.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+    [allGroups, editor, hasUploadHandler, uploadRules]
   );
   const availableGroups = getAvailableGroups(
     allGroups,
     editor,
     refused,
-    uploadRules
+    uploadRules,
+    hasUploadHandler
   );
   const flatAvailable = availableGroups.flatMap(({ group, items }) =>
-    items.map((item) => ({ ...item, group }))
+    items.map((item) => ({ item, group }))
   );
-  const rankedAcrossGroups = rankOptions(flatAvailable, query);
+  const rankedAcrossGroups = rankOptions(
+    flatAvailable.map(({ group, item }) => ({ ...item, group })),
+    query
+  );
+  const itemByLabel = new Map(
+    flatAvailable.map(({ item }) => [item.label, item])
+  );
   const paramMatch =
     rankedAcrossGroups.length === 0
-      ? matchParameterizedCommand(query, flatAvailable)
+      ? matchParameterizedCommand(
+          query,
+          flatAvailable.map(({ group, item }) => ({ ...item, group }))
+        )
       : null;
   const inlineArg = paramMatch?.inlineArg ?? '';
   const sections = query.trim()
@@ -1356,6 +1842,12 @@ function SlashComboboxContentView({
               shortcut,
             } = item;
             const hasArgs = Boolean(args?.length);
+            const originalItem = itemByLabel.get(label) ?? item;
+            const usesImageFallback =
+              !hasArgs &&
+              BUILT_IN_IMAGE_FALLBACK_ITEMS.has(originalItem) &&
+              !acceptsUpload(editor, 'image') &&
+              editor.plugin(SlashPlugin).installed;
             const isTurnInto = label.startsWith(TURN_INTO_PREFIX);
             const displayLabel = isTurnInto
               ? label.slice(TURN_INTO_PREFIX.length)
@@ -1368,8 +1860,8 @@ function SlashComboboxContentView({
                   "group/slash-item gap-2.5 rounded-md px-1.5 [&_svg:not([class*='size-'])]:size-3.5",
                   description ? 'h-auto py-1.5' : 'h-[30px] min-h-0 py-0'
                 )}
-                complete={!hasArgs}
-                focusEditor={hasArgs ? false : focusEditor}
+                complete={!hasArgs && !usesImageFallback}
+                focusEditor={hasArgs || usesImageFallback ? false : focusEditor}
                 onClick={() => {
                   if (hasArgs) {
                     if (!match) return;
@@ -1377,11 +1869,23 @@ function SlashComboboxContentView({
 
                     dismiss();
                     onOpenParameterized(item, range, inlineArg);
+                  } else if (usesImageFallback) {
+                    const queryRange = match?.range ?? null;
+
+                    dismiss();
+                    editor.plugin(SlashPlugin).api.openImageFallback({
+                      queryRange,
+                      replaceEmpty: true,
+                    });
                   } else {
                     onClick?.(editor);
                   }
                 }}
-                onSelect={hasArgs ? undefined : (tx) => onSelect?.(editor, tx)}
+                onSelect={
+                  hasArgs || usesImageFallback
+                    ? undefined
+                    : (tx) => onSelect?.(editor, tx)
+                }
               >
                 <div
                   aria-hidden="true"
@@ -1462,7 +1966,60 @@ export const SlashPlugin = definePlugin('slashCommand', {
   initialState: (): { items: readonly SlashItem[] } => ({
     items: [],
   }),
+  initialViewState: (): {
+    imageFallback: SlashImageFallbackRequest | null;
+  } => ({
+    imageFallback: null,
+  }),
   slots: { afterEditable: SlashCombobox },
-});
+}).extend(() => ({
+  api: ({ editor, viewStore }) => {
+    const closeImageFallback = () => {
+      releaseImageFallbackAnchors(viewStore.get('imageFallback'));
+      viewStore.set({ imageFallback: null });
+    };
+
+    return {
+      closeImageFallback,
+      openImageFallback: (options: SlashImageFallbackOptions = {}) => {
+        if (
+          editor.read.view.isReadOnly() ||
+          !editor.plugin(BaseImagePlugin).installed
+        ) {
+          return false;
+        }
+
+        closeImageFallback();
+        const queryAnchor = options.queryRange
+          ? editor.anchor(options.queryRange, { deletion: 'drop' })
+          : null;
+
+        viewStore.set({
+          imageFallback: {
+            host: editor.api.dom.editable(),
+            queryAnchor,
+            replaceEmpty: options.replaceEmpty ?? true,
+            selectionAnchor: queryAnchor
+              ? null
+              : captureSelectionAnchor(editor),
+          },
+        });
+
+        return true;
+      },
+      submitImageFallback: (rawUrl: string) => {
+        const request = viewStore.get('imageFallback');
+
+        if (!request || !insertImageFallback(editor, request, rawUrl)) {
+          return false;
+        }
+
+        closeImageFallback();
+
+        return true;
+      },
+    };
+  },
+}));
 
 export const SlashKit = [SlashPlugin];

@@ -26,7 +26,9 @@ import {
   type InkLayerOrigin,
   type InkMeasuredBlock,
   inkBoxOf,
+  inkLayerOriginOf,
   inkTextBlockOf,
+  inkToViewportY,
   inkVoidBlockOf,
   inkVoidBoxOf,
   sameInkBox,
@@ -453,16 +455,13 @@ export const createInkPlacer = ({
     return { marks, showDigitized, shownMarks };
   };
 
-  const contentBoxOf = (
-    element: Element,
-    layerRect: DOMRectReadOnly
-  ): InkBox => {
-    const box = element.getBoundingClientRect();
+  const contentBoxOf = (element: Element, origin: InkLayerOrigin): InkBox => {
+    const box = inkBoxOf(element, origin);
 
     return {
       height: box.height,
-      left: box.left - layerRect.left + editable.scrollLeft,
-      top: box.top - layerRect.top + editable.scrollTop,
+      left: box.left + editable.scrollLeft,
+      top: box.top + editable.scrollTop,
       width: box.width,
     };
   };
@@ -565,8 +564,11 @@ export const createInkPlacer = ({
     const isDigitized = (mark: InkMark) =>
       shownIds !== null && !shownIds.has(mark.id);
 
-    const rect = layer.getBoundingClientRect();
-    const origin = { left: rect.left, top: rect.top };
+    const origin = inkLayerOriginOf(layer);
+
+    if (!origin) return undefined;
+
+    const { width: layerWidth } = origin;
     const stacks = stacksChildren(getComputedStyle(editable));
     const markIndex = indexed(marks);
     const [viewportLow, viewportHigh] = span(
@@ -588,9 +590,11 @@ export const createInkPlacer = ({
         for (const element of lowestBlocks(top[at] as HTMLElement)) {
           const outer = inkBoxOf(element, origin);
 
-          if (outer.top + origin.top > viewportTo) continue;
+          if (inkToViewportY(outer.top, origin) > viewportTo) continue;
           allBelow = false;
-          if (outer.top + outer.height + origin.top < viewportFrom) continue;
+          if (inkToViewportY(outer.top + outer.height, origin) < viewportFrom) {
+            continue;
+          }
 
           const key = element.getAttribute(
             'data-editor-node-key'
@@ -673,11 +677,14 @@ export const createInkPlacer = ({
       return measured.get(key);
     };
     const candidatesBetween = (from: number, to: number) => {
-      if (from + origin.top >= viewportLow && to + origin.top <= viewportHigh) {
+      const fromViewport = inkToViewportY(from, origin);
+      const toViewport = inkToViewportY(to, origin);
+
+      if (fromViewport >= viewportLow && toViewport <= viewportHigh) {
         return blocks;
       }
 
-      const band = blocksBetween(from + origin.top, to + origin.top);
+      const band = blocksBetween(fromViewport, toViewport);
 
       for (const block of band) {
         if (!byKey.has(block.key)) byKey.set(block.key, block);
@@ -716,7 +723,7 @@ export const createInkPlacer = ({
     ): Decided | undefined => {
       const kept = held.get(mark.id);
 
-      if (kept?.entry !== entry || kept.width !== rect.width) {
+      if (kept?.entry !== entry || kept.width !== layerWidth) {
         return undefined;
       }
 
@@ -818,7 +825,7 @@ export const createInkPlacer = ({
           ? {
               left: firstMeasured.box.left,
               right:
-                rect.width - firstMeasured.box.left - firstMeasured.box.width,
+                layerWidth - firstMeasured.box.left - firstMeasured.box.width,
             }
           : { left: 0, right: 0 },
         mark,
@@ -889,7 +896,7 @@ export const createInkPlacer = ({
           firstTop,
           pin,
           placement,
-          width: rect.width,
+          width: layerWidth,
           witnesses,
         });
       } else {
@@ -980,9 +987,10 @@ export const createInkPlacer = ({
       const ranks = new Map<InkMark, number>();
 
       for (const { box, id } of pass.blocks) {
-        const top = box.top + pass.origin.top;
+        const top = inkToViewportY(box.top, pass.origin);
+        const bottom = inkToViewportY(box.top + box.height, pass.origin);
         const ahead = top >= screen === heading > 0 ? 1 : 2;
-        const rank = top < screen && top + box.height > 0 ? 0 : ahead;
+        const rank = top < screen && bottom > 0 ? 0 : ahead;
 
         for (const mark of pass.marksOn(id)) {
           ranks.set(mark, Math.min(rank, ranks.get(mark) ?? rank));
@@ -1104,8 +1112,11 @@ export const createInkPlacer = ({
       return false;
     },
     follow: ({ contentOrigin, ink }: InkPlaced): InkPlaced['ink'] => {
-      const rect = layer.getBoundingClientRect();
-      const box = inkBoxOf(editable, rect);
+      const origin = inkLayerOriginOf(layer);
+
+      if (!origin) return ink;
+
+      const box = inkBoxOf(editable, origin);
       const top = box.top - editable.scrollTop;
       const moved = new Map<Element | undefined, InkLayerOrigin>([
         [
@@ -1116,17 +1127,18 @@ export const createInkPlacer = ({
           },
         ],
       ]);
+      const viewportTop = inkToViewportY(top, origin);
 
-      if (contentTop !== undefined && top + rect.top !== contentTop) {
-        heading = top + rect.top < contentTop ? 1 : -1;
+      if (contentTop !== undefined && viewportTop !== contentTop) {
+        heading = viewportTop < contentTop ? 1 : -1;
       }
-      contentTop = top + rect.top;
+      contentTop = viewportTop;
 
       const next = ink.map((each) => {
         let by = moved.get(each.pin?.element);
 
         if (!by && each.pin) {
-          const now = inkBoxOf(each.pin.element, rect);
+          const now = inkBoxOf(each.pin.element, origin);
 
           by = {
             left: now.left - each.pin.at.left,
@@ -1202,8 +1214,11 @@ export const createInkPlacer = ({
         return true;
       }
 
-      const layerRect = layer.getBoundingClientRect();
-      const nextBox = contentBoxOf(blockEl, layerRect);
+      const origin = inkLayerOriginOf(layer);
+
+      if (!origin) return true;
+
+      const nextBox = contentBoxOf(blockEl, origin);
       const prevBox = knownBoxes.get(blockEl);
 
       knownBoxes.set(blockEl, nextBox);
@@ -1217,7 +1232,7 @@ export const createInkPlacer = ({
         topEl = topEl.parentElement;
       }
       if (topEl !== blockEl) {
-        const nextTop = contentBoxOf(topEl, layerRect);
+        const nextTop = contentBoxOf(topEl, origin);
         const prevTop = knownBoxes.get(topEl);
 
         knownBoxes.set(topEl, nextTop);

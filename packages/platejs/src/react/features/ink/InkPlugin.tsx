@@ -8,6 +8,15 @@ import {
 } from '../../../features/ink/lib';
 import { toReactPlugin } from '../../core';
 import { isImeConfirmKeyEvent } from '../../utils/dispatchPlateShortcut.internal';
+import {
+  addAnchoredInkMark,
+  type InkAnchoredMarkInput,
+  type InkAnchoredSample,
+  type InkAnchorLayout,
+  type InkAnchorMeasureOptions,
+  type InkAnchorTarget,
+  measureInkAnchor,
+} from './inkAnchor.internal';
 import { renderInkPassageImages } from './inkImages.internal';
 import {
   createInkStrokeTextDecoration,
@@ -32,6 +41,14 @@ import {
   setInkStrokePlaybackTimeline,
   storeInkStrokePayload,
 } from './InkStrokeText';
+
+export type {
+  InkAnchoredMarkInput,
+  InkAnchoredSample,
+  InkAnchorLayout,
+  InkAnchorMeasureOptions,
+  InkAnchorTarget,
+};
 
 /** Options for `InkPlugin`'s `api.images(passages, options)`. */
 export type InkImagesOptions = Readonly<{
@@ -74,6 +91,13 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
   decorate: createInkStrokeTextDecoration(),
   api: ({ editor, viewStore }) => ({
     /**
+     * Add an ink mark authored in layout-relative `(u, v)` coordinates against
+     * a live block, `[data-ink-box]` void, or text target measured via `#12`
+     * `AnchorGeometry`. Returns the new mark id, or `null` when refused.
+     */
+    addAnchoredMark: (input: InkAnchoredMarkInput): string | null =>
+      addAnchoredInkMark(editor, input),
+    /**
      * Draw two PNG pictures (`inkAlone` and `inkOnText`) for each passage in
      * Canvas 2D from the live view, reading every input synchronously before
      * returning. Returns `null` for a passage whose block is not live or whose
@@ -84,6 +108,14 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
       options: InkImagesOptions
     ): Promise<ReadonlyArray<InkPassageImages | null>> =>
       renderInkPassageImages(editor, passages, options),
+    /**
+     * Measure container-relative layout geometry for a block, `[data-ink-box]`
+     * void, or text span on top of `#12` `AnchorGeometry`.
+     */
+    measureAnchor: (
+      target: InkAnchorTarget,
+      options?: InkAnchorMeasureOptions
+    ): InkAnchorLayout | null => measureInkAnchor(editor, target, options),
     /** Synchronously register a decoded stroke-playback payload under its `blob:` URI. */
     registerStrokePayload: (
       blobUri: string,

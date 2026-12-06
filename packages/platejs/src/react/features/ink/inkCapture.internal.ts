@@ -39,6 +39,8 @@ import {
   type InkTextBlock,
   type InkVoidBlock,
   inkBoxOf,
+  inkLayerOriginOf,
+  inkPointIn,
   inkTextBlocks,
   inkVoidBlocks,
   inkVoidBoxOf,
@@ -416,11 +418,7 @@ export const attachInkCapture = ({
     }, HOLD_SNAP_MS);
   };
 
-  const originOf = (): InkLayerOrigin => {
-    const { left, top } = layer.getBoundingClientRect();
-
-    return { left, top };
-  };
+  const originOf = (): InkLayerOrigin | null => inkLayerOriginOf(layer);
 
   const blocksAt = (origin: InkLayerOrigin) => {
     blocks ??= inkTextBlocks(view).map((block) => ({
@@ -606,18 +604,20 @@ export const attachInkCapture = ({
       const radius = contact.brush.size / 2;
       const points = done.samples.map(([x, y]): Point => [x, y]);
 
-      for (const { block, box } of blocksAt(origin)) {
-        if (
-          !done.blocks.some((entered) => entered.block.key === block.key) &&
-          footprintEnters(points, radius, box)
-        ) {
-          const entered = enter(block, origin);
+      if (origin) {
+        for (const { block, box } of blocksAt(origin)) {
+          if (
+            !done.blocks.some((entered) => entered.block.key === block.key) &&
+            footprintEnters(points, radius, box)
+          ) {
+            const entered = enter(block, origin);
 
-          if (entered) done.blocks.push(entered);
+            if (entered) done.blocks.push(entered);
+          }
         }
-      }
-      if (done.blocks.length === 0 && !done.note) {
-        done.note = nearestTo(points[0], origin);
+        if (done.blocks.length === 0 && !done.note) {
+          done.note = nearestTo(points[0], origin);
+        }
       }
     }
 
@@ -697,10 +697,8 @@ export const attachInkCapture = ({
   ) => {
     if (!contact || event.timeStamp < dropBefore) return;
 
-    const point: Point = [
-      roundPixel(event.clientX - origin.left),
-      roundPixel(event.clientY - origin.top),
-    ];
+    const [rawX, rawY] = inkPointIn(event.clientX, event.clientY, origin);
+    const point: Point = [roundPixel(rawX), roundPixel(rawY)];
     const [previous] = epoch?.samples.slice(-1) ?? [];
     const { brush } = contact;
     const radius = brush.size / 2;
@@ -878,9 +876,11 @@ export const attachInkCapture = ({
 
     const origin = originOf();
 
+    if (!origin) return;
+
     voidTargets = null;
     const voidHit = voidTargetAt(
-      [event.clientX - origin.left, event.clientY - origin.top],
+      inkPointIn(event.clientX, event.clientY, origin),
       origin
     );
 
@@ -917,6 +917,7 @@ export const attachInkCapture = ({
 
     const origin = originOf();
 
+    if (!origin) return;
     if (epoch && heldMoved(epoch, origin, 'boxes')) {
       blocks = null;
       voidTargets = null;
@@ -924,7 +925,10 @@ export const attachInkCapture = ({
     }
     for (const sample of inkSamplesOf(event)) {
       if (!holdOrEnd(event)) return;
-      take(sample, originOf());
+      const sampleOrigin = originOf();
+
+      if (!sampleOrigin) return;
+      take(sample, sampleOrigin);
     }
     draw();
   };
@@ -1023,7 +1027,15 @@ export const attachInkCapture = ({
     layoutChanged: (change: InkLayoutChange) => {
       blocks = null;
       voidTargets = null;
-      if (!epoch || heldMoved(epoch, originOf(), change)) sealOnChange();
+      if (!epoch) {
+        sealOnChange();
+
+        return;
+      }
+
+      const origin = originOf();
+
+      if (!origin || heldMoved(epoch, origin, change)) sealOnChange();
     },
   };
 };

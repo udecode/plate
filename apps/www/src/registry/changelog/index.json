@@ -92,6 +92,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-slash-image-fallback",
+      "href": "/registry/changelog/2026-12-06-slash-image-fallback.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Add a built-in URL and local raster image fallback to /image when no upload handler is configured.",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["slash"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-suggestion-review-bar-rewind-and-author-undo",
       "href": "/registry/changelog/2026-12-06-suggestion-review-bar-rewind-and-author-undo.json",
       "status": "draft",

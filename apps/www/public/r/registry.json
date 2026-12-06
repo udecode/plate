@@ -6266,6 +6266,7 @@
         "platejs",
         "remark-parse@^11.0.0",
         "remark-stringify@^11.0.0",
+        "sonner",
         "unified@^11.0.5"
       ],
       "registryDependencies": [
@@ -6276,7 +6277,10 @@
         "https://platejs.org/r/inline-tabs-static.json",
         "https://platejs.org/r/media-url-dialog.json",
         "https://platejs.org/r/turn-into-block.json",
-        "https://platejs.org/r/web-bookmark-static.json"
+        "https://platejs.org/r/web-bookmark-static.json",
+        "alert-dialog",
+        "button",
+        "input"
       ],
       "files": [
         {
