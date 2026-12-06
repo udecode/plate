@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-image-text-wrap-and-crop",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-image-text-wrap-and-crop.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add image text wrapping layout bar and interactive non-destructive cropping",
+  "targets": [
+    {
+      "name": "media-image",
+      "files": ["apps/www/src/registry/components/editor/media-image.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-image-static",
+      "files": [
+        "apps/www/src/registry/components/editor/media-image-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-toolbar",
+      "files": ["apps/www/src/registry/components/editor/media-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-media-image-text-wrapping-layout-bar-91d6cd40",
+      "kind": "new",
+      "summary": "Add image text wrapping layout bar and interactive non-destructive cropping",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["media-image", "media-image-static", "media-toolbar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-image-text-wrap-and-crop",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

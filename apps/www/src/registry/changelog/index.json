@@ -207,6 +207,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-image-text-wrap-and-crop",
+      "href": "/registry/changelog/2026-12-06-image-text-wrap-and-crop.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add image text wrapping layout bar and interactive non-destructive cropping",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["media-image", "media-image-static", "media-toolbar"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-polish-deck-workbench-mobile-and-controls",
       "href": "/registry/changelog/2026-12-06-polish-deck-workbench-mobile-and-controls.json",
       "status": "draft",

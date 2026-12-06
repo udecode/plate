@@ -8,6 +8,7 @@ import {
   schema,
 } from '../../../core';
 import { decideUrl, isStoredUrl } from '../../../internal/utils/urlPolicy';
+import type { ImageCrop, ImageWrapMode } from './image/BaseImagePlugin';
 import {
   readHtmlMediaProvider,
   readHtmlMediaWidth,
@@ -66,9 +67,12 @@ export type AlignedMediaInsertInput = MediaInsertInput & {
 /** Construction input for inserting an image element. */
 export type ImageInsertInput = AlignedMediaInsertInput & {
   alt?: string;
+  crop?: ImageCrop;
   naturalHeight?: number;
   naturalWidth?: number;
   title?: string;
+  wrapMargin?: number;
+  wrapMode?: ImageWrapMode;
 };
 
 /** Construction input for media elements that carry provider metadata. */

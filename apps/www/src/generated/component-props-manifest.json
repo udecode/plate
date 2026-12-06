@@ -7403,6 +7403,30 @@
         ]
       }
     ],
+    "media-image-static": [
+      {
+        "name": "ImageElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/media-image-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-cropped",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "image-crop-frame"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseImagePlugin>"
+        ]
+      }
+    ],
     "media-toolbar": [
       {
         "name": "MediaToolbar",
@@ -7418,10 +7442,42 @@
             "type": "boolean"
           },
           {
+            "name": "cropping",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          },
+          {
             "name": "disabled",
             "required": false,
             "type": "boolean",
             "default": "false"
+          },
+          {
+            "name": "hasCrop",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          },
+          {
+            "name": "onCropApply",
+            "required": false,
+            "type": "() => void"
+          },
+          {
+            "name": "onCropCancel",
+            "required": false,
+            "type": "() => void"
+          },
+          {
+            "name": "onCropReset",
+            "required": false,
+            "type": "() => void"
+          },
+          {
+            "name": "onCropStart",
+            "required": false,
+            "type": "() => void"
           },
           {
             "name": "onPreview",

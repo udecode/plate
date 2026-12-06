@@ -44,13 +44,186 @@ const WEB_IMAGE_EXTENSIONS = new Set([
 
 const ALLOWED_IMAGE_LINK_PROTOCOLS = new Set(['http:', 'https:']);
 
+/** Supported text-wrapping layout modes for image elements. */
+export const IMAGE_WRAP_MODES = [
+  'inline',
+  'wrap',
+  'break',
+  'behind',
+  'in-front',
+] as const;
+
+/** Text-wrapping layout mode for an image element. */
+export type ImageWrapMode = (typeof IMAGE_WRAP_MODES)[number];
+
+/** Default margin in pixels around wrapped or text-breaking images. */
+export const DEFAULT_IMAGE_WRAP_MARGIN = 12;
+
+/** Non-destructive crop insets in normalized percentages (`0` to `< 100`). */
+export type ImageCrop = {
+  bottom: number;
+  left: number;
+  right: number;
+  top: number;
+};
+
+const HTML_CROP_ATTRIBUTE = 'data-editor-html-crop';
+const HTML_WRAP_MARGIN_ATTRIBUTE = 'data-editor-html-wrap-margin';
+const HTML_WRAP_MODE_ATTRIBUTE = 'data-editor-html-wrap-mode';
+const CLIP_PATH_INSET_RE =
+  /^inset\(\s*([+-]?\d+(?:\.\d+)?)%?\s+([+-]?\d+(?:\.\d+)?)%?\s+([+-]?\d+(?:\.\d+)?)%?\s+([+-]?\d+(?:\.\d+)?)%?\s*\)$/i;
+
 const initialState: MediaPluginState = {
   isUrl: null,
   transformUrl: null,
 };
 
+const isNonNegativeFiniteNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+/** Returns whether a value is a supported {@link ImageWrapMode}. */
+export const isImageWrapMode = (value: unknown): value is ImageWrapMode =>
+  typeof value === 'string' &&
+  (IMAGE_WRAP_MODES as readonly string[]).includes(value);
+
+/** Returns whether a value is a valid normalized {@link ImageCrop} inset rect. */
+export const isImageCrop = (value: unknown): value is ImageCrop => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  const keys = Object.keys(value);
+
+  if (keys.length !== 4) return false;
+
+  const { bottom, left, right, top } = value as Record<string, unknown>;
+
+  if (
+    !isNonNegativeFiniteNumber(top) ||
+    !isNonNegativeFiniteNumber(right) ||
+    !isNonNegativeFiniteNumber(bottom) ||
+    !isNonNegativeFiniteNumber(left)
+  ) {
+    return false;
+  }
+
+  return top + bottom < 100 && left + right < 100;
+};
+
+const roundCropPercent = (value: number) => Math.round(value * 100) / 100;
+
+/**
+ * Clamps partial crop insets to a valid normalized {@link ImageCrop}, returning
+ * `undefined` when all four insets are zero.
+ */
+export const normalizeImageCrop = (
+  crop: Partial<ImageCrop> | null | undefined,
+  minVisiblePercent = 5
+): ImageCrop | undefined => {
+  if (!crop) return undefined;
+
+  const minVisible = Math.min(99, Math.max(1, minVisiblePercent));
+  const maxInset = 100 - minVisible;
+  const clamp = (value: number | undefined) =>
+    typeof value === 'number' && Number.isFinite(value)
+      ? Math.min(maxInset, Math.max(0, value))
+      : 0;
+
+  let top = clamp(crop.top);
+  let right = clamp(crop.right);
+  let bottom = clamp(crop.bottom);
+  let left = clamp(crop.left);
+
+  if (top + bottom > maxInset) {
+    const scale = maxInset / (top + bottom);
+
+    top *= scale;
+    bottom *= scale;
+  }
+  if (left + right > maxInset) {
+    const scale = maxInset / (left + right);
+
+    left *= scale;
+    right *= scale;
+  }
+
+  const normalized: ImageCrop = {
+    bottom: roundCropPercent(bottom),
+    left: roundCropPercent(left),
+    right: roundCropPercent(right),
+    top: roundCropPercent(top),
+  };
+
+  if (
+    normalized.top === 0 &&
+    normalized.right === 0 &&
+    normalized.bottom === 0 &&
+    normalized.left === 0
+  ) {
+    return undefined;
+  }
+
+  return normalized;
+};
+
 const isPositiveSafeInteger = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+
+const readNonNegativeNumber = (value: null | string) => {
+  if (value === null) return undefined;
+
+  const trimmed = value.trim();
+
+  if (trimmed.length === 0) return undefined;
+
+  const parsed = Number(trimmed);
+
+  return isNonNegativeFiniteNumber(parsed) ? parsed : undefined;
+};
+
+const parseImageCropAttribute = (
+  value: null | string
+): ImageCrop | undefined => {
+  if (value === null) return undefined;
+
+  const parts = value.split(',').map((part) => part.trim());
+
+  if (parts.length !== 4 || parts.some((part) => part.length === 0)) {
+    return undefined;
+  }
+
+  const [top, right, bottom, left] = parts.map(Number);
+  const candidate = { bottom, left, right, top };
+
+  return isImageCrop(candidate) ? candidate : undefined;
+};
+
+const parseClipPathCrop = (
+  value: string | undefined
+): ImageCrop | undefined => {
+  if (!value) return undefined;
+
+  const match = CLIP_PATH_INSET_RE.exec(value.trim());
+
+  if (!match) return undefined;
+
+  const candidate = {
+    bottom: Number(match[3]),
+    left: Number(match[4]),
+    right: Number(match[2]),
+    top: Number(match[1]),
+  };
+
+  return isImageCrop(candidate) ? candidate : undefined;
+};
+
+const writeImageCropAttribute = (crop: ImageCrop | undefined) =>
+  crop ? `${crop.top},${crop.right},${crop.bottom},${crop.left}` : undefined;
+
+const writeImageCropClipPath = (crop: ImageCrop | undefined) =>
+  crop
+    ? `inset(${crop.top}% ${crop.right}% ${crop.bottom}% ${crop.left}%)`
+    : undefined;
 
 const readPositiveNumber = (value: null | string) => {
   if (value === null) return undefined;
@@ -145,6 +318,101 @@ const readImageText = (image: HTMLElement) => {
   };
 };
 
+const readImageLayout = (
+  container: HTMLElement,
+  image: HTMLElement,
+  preserve: (
+    element: globalThis.Element,
+    ...attributes: readonly string[]
+  ) => void
+) => {
+  const wrapModeOwner = container.hasAttribute(HTML_WRAP_MODE_ATTRIBUTE)
+    ? container
+    : image;
+  const rawWrapMode = wrapModeOwner.getAttribute(HTML_WRAP_MODE_ATTRIBUTE);
+  const wrapMode = isImageWrapMode(rawWrapMode) ? rawWrapMode : undefined;
+
+  if (wrapMode !== undefined) {
+    preserve(wrapModeOwner, HTML_WRAP_MODE_ATTRIBUTE);
+  }
+
+  const wrapMarginOwner = container.hasAttribute(HTML_WRAP_MARGIN_ATTRIBUTE)
+    ? container
+    : image;
+  const wrapMargin = readNonNegativeNumber(
+    wrapMarginOwner.getAttribute(HTML_WRAP_MARGIN_ATTRIBUTE)
+  );
+
+  if (wrapMargin !== undefined) {
+    preserve(wrapMarginOwner, HTML_WRAP_MARGIN_ATTRIBUTE);
+  }
+
+  const cropOwner = image.hasAttribute(HTML_CROP_ATTRIBUTE) ? image : container;
+  const cropFromAttr = parseImageCropAttribute(
+    cropOwner.getAttribute(HTML_CROP_ATTRIBUTE)
+  );
+
+  if (cropFromAttr !== undefined) {
+    preserve(cropOwner, HTML_CROP_ATTRIBUTE);
+  }
+
+  const crop = cropFromAttr ?? parseClipPathCrop(image.style.clipPath);
+
+  return {
+    ...(crop === undefined ? {} : { crop }),
+    ...(wrapMargin === undefined ? {} : { wrapMargin }),
+    ...(wrapMode === undefined ? {} : { wrapMode }),
+  };
+};
+
+const writeHtmlImageWrapStyle = (node: Readonly<Record<string, unknown>>) => {
+  const wrapMode = isImageWrapMode(node.wrapMode) ? node.wrapMode : undefined;
+
+  if (!wrapMode || wrapMode === 'inline') return undefined;
+
+  const wrapMargin = isNonNegativeFiniteNumber(node.wrapMargin)
+    ? node.wrapMargin
+    : DEFAULT_IMAGE_WRAP_MARGIN;
+  const marginPx = `${wrapMargin}px`;
+
+  if (wrapMode === 'wrap') {
+    const textAlign =
+      typeof node.textAlign === 'string' ? node.textAlign : undefined;
+    const wrapSide =
+      textAlign === 'right' || textAlign === 'end' ? 'right' : 'left';
+
+    return {
+      float: wrapSide,
+      marginBottom: marginPx,
+      ...(wrapSide === 'right'
+        ? { marginLeft: marginPx }
+        : { marginRight: marginPx }),
+    };
+  }
+  if (wrapMode === 'break') {
+    return {
+      clear: 'both',
+      marginBottom: marginPx,
+      marginTop: marginPx,
+    };
+  }
+  if (wrapMode === 'behind') {
+    return {
+      marginBottom: marginPx,
+      marginTop: marginPx,
+      position: 'relative',
+      zIndex: '0',
+    };
+  }
+
+  return {
+    marginBottom: marginPx,
+    marginTop: marginPx,
+    position: 'relative',
+    zIndex: '20',
+  };
+};
+
 // `<img>` names the intrinsic height `height` and the source `src`.
 const markdownImageAttributes = {
   naturalHeight: 'height',
@@ -202,6 +470,10 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
         }),
         ...mediaElementProperties,
         alt: property.string(),
+        crop: property.json({
+          validate: isImageCrop,
+          validationVersion: 1,
+        }),
         naturalHeight: property.number({
           validate: isPositiveSafeInteger,
           validationVersion: 1,
@@ -211,6 +483,11 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
           validationVersion: 1,
         }),
         title: property.string(),
+        wrapMargin: property.number({
+          validate: isNonNegativeFiniteNumber,
+          validationVersion: 1,
+        }),
+        wrapMode: property.enum(IMAGE_WRAP_MODES),
       },
     }),
   },
@@ -290,6 +567,7 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
             return {
               ...readImageText(image),
               ...readImageSize(image, preserve),
+              ...readImageLayout(element, image, preserve),
               url,
             };
           },
@@ -300,19 +578,30 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
 
             preserve(
               'alt',
+              'crop',
               'naturalHeight',
               'naturalWidth',
               'title',
               'url',
-              'width'
+              'width',
+              'wrapMargin',
+              'wrapMode'
             );
 
+            const figureStyle = writeHtmlImageWrapStyle(node);
+            const clipPath = writeImageCropClipPath(node.crop);
+
             return {
-              attributes: { class: 'editor-image' },
+              attributes: {
+                class: 'editor-image',
+                [HTML_WRAP_MARGIN_ATTRIBUTE]: node.wrapMargin,
+                [HTML_WRAP_MODE_ATTRIBUTE]: node.wrapMode,
+              },
               children: [
                 {
                   attributes: {
                     alt: node.alt,
+                    [HTML_CROP_ATTRIBUTE]: writeImageCropAttribute(node.crop),
                     'data-editor-html-natural-height': node.naturalHeight,
                     'data-editor-html-natural-width': node.naturalWidth,
                     height: node.naturalHeight,
@@ -320,11 +609,15 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
                     title: node.title,
                     width: node.naturalWidth,
                   },
-                  style: { width: writeHtmlMediaWidth(node.width) },
+                  style: {
+                    ...(clipPath === undefined ? {} : { clipPath }),
+                    width: writeHtmlMediaWidth(node.width),
+                  },
                   tag: 'img',
                 },
                 { children: content, tag: 'figcaption' },
               ],
+              ...(figureStyle === undefined ? {} : { style: figureStyle }),
               tag: 'figure',
             };
           },
@@ -345,6 +638,7 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
               ...readImageText(element),
               children: [{ text: '' }],
               ...readImageSize(element, preserve),
+              ...readImageLayout(element, element, preserve),
               url,
             };
           },
