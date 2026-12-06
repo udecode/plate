@@ -3172,8 +3172,10 @@ export const steps = [
     invariant:
       'Paper named schemas allow additive evolution while failing CI on unbumped breaking changes; Potion enforces browser/room parity and guards live SyncServer rooms against unbumped fingerprint drift.',
     affected: touches(
-      'packages/platejs/',
-      'packages/plitejs/',
+      'packages/platejs/src/',
+      'packages/platejs/package.json',
+      'packages/plitejs/src/',
+      'packages/plitejs/package.json',
       'private-apps/potion/',
       'private-apps/paper/'
     ),
