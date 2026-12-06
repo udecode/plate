@@ -265,12 +265,16 @@ export const BaseCodeBlockPlugin = definePlugin(PLUGINS.codeBlock, {
               }
             }
           }
-          const languageClass = element
-            .querySelector(':scope > code')
-            ?.className.match(CODE_LANGUAGE_CLASS_RE)?.[1];
+          const codeChild = element.querySelector(':scope > code');
+          const languageClass =
+            codeChild?.className.match(CODE_LANGUAGE_CLASS_RE)?.[1] ||
+            element.className.match(CODE_LANGUAGE_CLASS_RE)?.[1];
           const language =
             element.getAttribute('data-editor-html-language') ||
             element.dataset.language ||
+            element.dataset.lang ||
+            codeChild?.getAttribute('data-language') ||
+            codeChild?.getAttribute('data-lang') ||
             languageClass ||
             undefined;
           const meta =

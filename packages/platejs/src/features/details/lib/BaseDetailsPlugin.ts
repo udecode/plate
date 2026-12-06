@@ -522,6 +522,43 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
       },
       html: {
         prepareDocument: ({ document }) => {
+          // Notion wraps toggle blocks inside `<ul class="toggle"><li><details>…</details></li></ul>`.
+          for (const list of [...document.body.querySelectorAll('ul.toggle')]) {
+            const items = [...list.children];
+
+            if (
+              items.length === 0 ||
+              !items.every((child) => {
+                if (child.tagName !== 'LI') return false;
+                const significant = [...child.childNodes].filter(
+                  (node) =>
+                    node.nodeType !== node.TEXT_NODE ||
+                    Boolean(node.textContent?.trim())
+                );
+
+                return (
+                  significant.length === 1 &&
+                  significant[0].nodeType === significant[0].ELEMENT_NODE &&
+                  (significant[0] as HTMLElement).tagName === 'DETAILS'
+                );
+              })
+            ) {
+              continue;
+            }
+
+            const detailsNodes: globalThis.Element[] = [];
+
+            for (const item of items) {
+              const detailsEl = item.querySelector(':scope > details');
+
+              if (detailsEl) detailsNodes.push(detailsEl);
+            }
+
+            if (detailsNodes.length === items.length) {
+              list.replaceWith(...detailsNodes);
+            }
+          }
+
           for (const details of document.body.querySelectorAll('details')) {
             const summaries = [...details.children].filter(
               (child) => child.tagName === 'SUMMARY'

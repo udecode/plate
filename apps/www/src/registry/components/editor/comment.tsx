@@ -646,15 +646,24 @@ function CommentBody({ body }: { body: Value }) {
   );
 }
 
+export type CommentThreadAction = 'remove' | 'reopen' | 'resolve';
+
+export type CommentThreadActionHandler = (
+  action: CommentThreadAction,
+  threadId: string
+) => void;
+
 export function CommentThreadCard({
   autoFocusReply = false,
   id,
   onInteractionChange,
+  onThreadAction,
   showReply = true,
 }: {
   autoFocusReply?: boolean;
   id: string;
   onInteractionChange?: (blocked: boolean) => void;
+  onThreadAction?: CommentThreadActionHandler;
   showReply?: boolean;
 }) {
   const editor = useEditor();
@@ -766,6 +775,7 @@ export function CommentThreadCard({
             setEditingId(next);
           }}
           onInteractionChange={setInteraction}
+          onThreadAction={onThreadAction}
           mine={
             message.userId === editor.userId ||
             (message.userId === thread.userId &&
@@ -821,6 +831,7 @@ function CommentMessageRow({
   onEdit,
   onEditingChange,
   onInteractionChange,
+  onThreadAction,
   interactionBlocked,
   question,
   resolved,
@@ -840,6 +851,7 @@ function CommentMessageRow({
   onEdit: () => void;
   onEditingChange: React.Dispatch<React.SetStateAction<string | null>>;
   onInteractionChange: (key: string, blocked: boolean) => void;
+  onThreadAction?: CommentThreadActionHandler;
   question?: string;
   resolved: boolean;
   showExcerpt: boolean;
@@ -872,7 +884,7 @@ function CommentMessageRow({
     [message.data]
   );
   if (!comments) return null;
-  const mutate = async (operation: 'resolve' | 'reopen' | 'remove') => {
+  const mutate = async (operation: CommentThreadAction) => {
     if (submitting.current) return;
     submitting.current = true;
     setSaving(true);
@@ -887,6 +899,7 @@ function CommentMessageRow({
         return;
       }
       if (operation === 'remove') onEditingChange(null);
+      onThreadAction?.(operation, id);
     } catch (error) {
       setFailure(describeCommentError(error));
     } finally {

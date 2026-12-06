@@ -322,13 +322,16 @@ export type CreateCommentThreadTarget =
       type: 'change';
     }>;
 
+/** History policy for comment creation: `'record'` (default) or `'skip'`. */
+export type CommentHistoryMode = 'record' | 'skip';
+
 export type CreateCommentThreadInput = Readonly<{
   body: Value;
   /** App data for the new thread; its first message gets none. */
   data?: CommentData;
   excerpt?: string;
-  /** Whether thread creation joins session undo. Defaults to `'record'`. */
-  history?: 'record' | 'skip';
+  /** Whether thread creation joins session undo. Defaults to the plugin's `history` setting (`'record'`). */
+  history?: CommentHistoryMode;
   id?: string;
   /** Optional caller cancellation signal for queued or in-flight `mutate`. */
   signal?: AbortSignal;
@@ -339,6 +342,13 @@ export type CreateCommentThreadInput = Readonly<{
 export type CommentMutationOptions = Readonly<{
   signal?: AbortSignal;
 }>;
+
+/** Optional per-call controls accepted by `api.create`. */
+export type CommentCreateOptions = CommentMutationOptions &
+  Readonly<{
+    /** Whether thread creation joins session undo. Defaults to the plugin's `history` setting (`'record'`). */
+    history?: CommentHistoryMode;
+  }>;
 
 export type CommentOperation =
   | 'createThread'
@@ -638,6 +648,8 @@ export type CommentsChange = Readonly<{
 export type CommentStorageMode = 'crdt' | 'external';
 
 export type CommentsPluginState = {
+  /** Default history policy for local thread creation: `'record'` (default) or `'skip'`. */
+  history: CommentHistoryMode;
   /** Loaded once, before mount, against the matching initial document. */
   initialComments: SavedComments | null;
   /** Authorize and persist before publication. Throws preserve the previous state. */
@@ -662,6 +674,7 @@ const defaultMutate: CommentsPluginState['mutate'] = ({ proposed }) => ({
 });
 
 const initialState: CommentsPluginState = {
+  history: 'record',
   initialComments: null,
   mutate: defaultMutate,
   storage: 'external',
@@ -4635,9 +4648,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                 ): CommentCreationHistoryTransition | null => {
                   if (input.signal?.aborted) return null;
                   if (commandEditor.read.view.isReadOnly()) return null;
+                  const historyMode = input.history ?? store.get('history');
                   const skipHistory =
-                    input.history === 'skip' ||
-                    isProposeOnlyView(commandEditor);
+                    historyMode === 'skip' || isProposeOnlyView(commandEditor);
                   if (skipHistory) return null;
                   const history = commandEditor.plugin(HistoryPlugin);
                   if (!history.installed) return null;
@@ -4859,7 +4872,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         /** Publish from the pending selection; failure or abort preserves the composer. */
         create: async (
           body: Value,
-          options: CommentMutationOptions = {}
+          options: CommentCreateOptions = {}
         ): Promise<CommentMutationResult<string>> => {
           if (options.signal?.aborted) return { status: 'aborted' };
           if (destroyed) return { status: 'stale' };
@@ -4886,6 +4899,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             {
               body,
               excerpt: claimed.excerpt,
+              ...(options.history !== undefined
+                ? { history: options.history }
+                : {}),
               id: claimed.id,
               signal: options.signal,
               target: { range, type: 'range' },

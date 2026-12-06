@@ -67,6 +67,7 @@ import { Separator } from '@/components/ui/separator';
 import {
   CommentComposer,
   CommentKit,
+  type CommentThreadActionHandler,
   CommentThreadCard,
   formatCommentDate,
   isFocusLostOrOnAncestor,
@@ -515,17 +516,20 @@ function DiscussionCard({
   item,
   onDecisionApplied,
   onInteractionChange,
+  onThreadAction,
 }: {
   autoFocusReply?: boolean;
   item: DiscussionItem;
   onDecisionApplied: () => void;
   onInteractionChange?: (blocked: boolean) => void;
+  onThreadAction?: CommentThreadActionHandler;
 }) {
   return item.kind === 'comment' ? (
     <CommentThreadCard
       autoFocusReply={autoFocusReply}
       id={item.id}
       onInteractionChange={onInteractionChange}
+      onThreadAction={onThreadAction}
     />
   ) : (
     <SuggestionDiscussionCard
@@ -1811,6 +1815,19 @@ function DiscussionPopover({
       ).api.dom.focus();
     }
   }, [editableRef, editor, model, nestedView]);
+  // Resolving or removing a thread unmounts the control that held focus.
+  const restoreFocusAfterThreadAction = React.useCallback(() => {
+    requestAnimationFrame(() => {
+      const editable = editableRef.current;
+
+      if (
+        editable &&
+        isFocusLostOrOnAncestor(editable, editable.ownerDocument.activeElement)
+      ) {
+        editable.focus({ preventScroll: true });
+      }
+    });
+  }, [editableRef]);
   const anchorRangeKey = useEditorSelector(
     (current) => {
       if (!anchorRange) return null;
@@ -2267,6 +2284,7 @@ function DiscussionPopover({
                         }
                         popoverRef.current?.focus();
                       }}
+                      onThreadAction={restoreFocusAfterThreadAction}
                     />
                   </div>
                   {(index < shownItems.length - 1 ||

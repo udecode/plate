@@ -3373,6 +3373,11 @@
             "type": "(blocked: boolean) => void"
           },
           {
+            "name": "onThreadAction",
+            "required": false,
+            "type": "CommentThreadActionHandler"
+          },
+          {
             "name": "showReply",
             "required": false,
             "type": "boolean",

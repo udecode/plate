@@ -308,6 +308,139 @@ const assignHtmlListIds = (body: HTMLElement) => {
   }
 };
 
+const isWhitespaceTextNode = (node: globalThis.Node) =>
+  node.nodeType === node.TEXT_NODE && !(node.textContent ?? '').trim();
+
+const findFirstSignificantChild = (
+  parent: globalThis.Element
+): globalThis.Node | null => {
+  for (const child of Array.from(parent.childNodes)) {
+    if (!isWhitespaceTextNode(child)) return child;
+  }
+
+  return null;
+};
+
+const isCheckboxInput = (node: globalThis.Node | null): node is HTMLElement =>
+  node !== null &&
+  node.nodeType === node.ELEMENT_NODE &&
+  (node as HTMLElement).tagName === 'INPUT' &&
+  (node as HTMLElement).getAttribute('type')?.toLowerCase() === 'checkbox';
+
+const trimLeadingSingleSpace = (node: globalThis.Node | null) => {
+  if (!node || node.nodeType !== node.TEXT_NODE) return;
+  const text = node.textContent ?? '';
+
+  if (text.startsWith(' ') || text.startsWith('\u00A0')) {
+    node.textContent = text.slice(1);
+  }
+};
+
+const removeCheckboxAndCleanup = (checkbox: HTMLElement) => {
+  const parent = checkbox.parentElement;
+  const { nextSibling } = checkbox;
+
+  checkbox.remove();
+  trimLeadingSingleSpace(nextSibling);
+
+  if (parent && parent.tagName === 'LABEL') {
+    const remaining = Array.from(parent.childNodes).filter(
+      (child) => !isWhitespaceTextNode(child)
+    );
+
+    if (remaining.length === 0) {
+      const labelNext = parent.nextSibling;
+
+      parent.remove();
+      trimLeadingSingleSpace(labelNext);
+    } else {
+      parent.replaceWith(...Array.from(parent.childNodes));
+    }
+  }
+};
+
+const findLeadingCheckboxInput = (item: HTMLElement): HTMLElement | null => {
+  const first = findFirstSignificantChild(item);
+
+  if (isCheckboxInput(first)) return first;
+  if (
+    first &&
+    first.nodeType === first.ELEMENT_NODE &&
+    ((first as HTMLElement).tagName === 'P' ||
+      (first as HTMLElement).tagName === 'LABEL' ||
+      (first as HTMLElement).tagName === 'SPAN')
+  ) {
+    const nested = findFirstSignificantChild(first as HTMLElement);
+
+    if (isCheckboxInput(nested)) return nested;
+    if (
+      nested &&
+      nested.nodeType === nested.ELEMENT_NODE &&
+      (nested as HTMLElement).tagName === 'LABEL'
+    ) {
+      const inner = findFirstSignificantChild(nested as HTMLElement);
+
+      if (isCheckboxInput(inner)) return inner;
+    }
+  }
+
+  return null;
+};
+
+const normalizeExternalTaskListItems = (body: HTMLElement) => {
+  for (const item of Array.from(body.querySelectorAll<HTMLElement>('li'))) {
+    if (
+      item.hasAttribute('data-editor-html-checked') ||
+      item.hasAttribute('data-editor-html-list-type')
+    ) {
+      continue;
+    }
+
+    const checkbox = findLeadingCheckboxInput(item);
+
+    if (checkbox) {
+      const checked =
+        checkbox.hasAttribute('checked') ||
+        checkbox.getAttribute('aria-checked') === 'true';
+
+      item.setAttribute('data-editor-html-list-type', 'task');
+      item.setAttribute('data-editor-html-checked', String(checked));
+      removeCheckboxAndCleanup(checkbox);
+      continue;
+    }
+
+    const parentList = item.parentElement;
+    const isNotionTodo = parentList?.classList.contains('to-do-list') ?? false;
+    const first = findFirstSignificantChild(item);
+
+    if (
+      first &&
+      first.nodeType === first.ELEMENT_NODE &&
+      (first as HTMLElement).classList.contains('checkbox') &&
+      (isNotionTodo ||
+        (first as HTMLElement).classList.contains('checkbox-on') ||
+        (first as HTMLElement).classList.contains('checkbox-off'))
+    ) {
+      const marker = first as HTMLElement;
+      const checked =
+        marker.classList.contains('checkbox-on') ||
+        marker.getAttribute('aria-checked') === 'true';
+
+      item.setAttribute('data-editor-html-list-type', 'task');
+      item.setAttribute('data-editor-html-checked', String(checked));
+      marker.remove();
+      continue;
+    }
+
+    const dataChecked = item.getAttribute('data-checked');
+
+    if (dataChecked === 'true' || dataChecked === 'false') {
+      item.setAttribute('data-editor-html-list-type', 'task');
+      item.setAttribute('data-editor-html-checked', dataChecked);
+    }
+  }
+};
+
 export const prepareListHtmlDocument = ({
   document,
 }: {
@@ -316,6 +449,8 @@ export const prepareListHtmlDocument = ({
   const { body } = document;
 
   if (!body.querySelector('ul, ol, li, [data-editor-html-list-id]')) return;
+
+  normalizeExternalTaskListItems(body);
 
   // The registry static kit draws an item's list inside its block,
   // as h2 > ol > li or pre > code > ol > li.
