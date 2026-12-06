@@ -34,6 +34,7 @@ import {
   useEditorReadOnly,
   useEditorSelector,
   useElementSelected,
+  useModelEditor,
   usePath,
   usePluginStore,
   useStateFieldValue,
@@ -108,7 +109,26 @@ export const CrossRefPlugin = toReactPlugin(BaseCrossRefPlugin);
 export const TableOfCaptionsPlugin = toReactPlugin(BaseTableOfCaptionsPlugin);
 
 type StoryArea = 'footer' | 'header';
-type ActiveStory = Readonly<{ area: StoryArea; pageIndex: number }>;
+export type StoryActivationPoint = Readonly<{
+  offsetX: number;
+  offsetY: number;
+}>;
+type ActiveStory = Readonly<{
+  area: StoryArea;
+  pageIndex: number;
+  point?: StoryActivationPoint;
+}>;
+
+export function getStoryActivationPoint(
+  event: React.MouseEvent<HTMLElement>
+): StoryActivationPoint {
+  const rect = event.currentTarget.getBoundingClientRect();
+
+  return {
+    offsetX: event.clientX - rect.left,
+    offsetY: event.clientY - rect.top,
+  };
+}
 type ChromeState = Readonly<{
   cover: PageChromeConfig['cover'];
   lineNumbers: PageLineNumbersConfig;
@@ -302,8 +322,57 @@ export function PageChromeStoryEditor({
   rootKey: string;
 }) {
   const editor = useEditor();
-  const { setActive } = usePageChrome();
+  const modelEditor = useModelEditor();
+  const { active, setActive } = usePageChrome();
   const ref = React.useRef<HTMLDivElement>(null);
+  const initialPoint =
+    active?.area === area && active.pageIndex === pageIndex
+      ? active.point
+      : undefined;
+  const consumedPointRef = React.useRef<StoryActivationPoint | null>(null);
+
+  React.useLayoutEffect(() => {
+    if (!initialPoint || consumedPointRef.current === initialPoint) return;
+    consumedPointRef.current = initialPoint;
+
+    const editable =
+      modelEditor.api.dom.editable(rootKey) ??
+      ref.current?.querySelector<HTMLElement>('[data-editor="true"]') ??
+      null;
+    if (!editable) return;
+
+    const rect = editable.getBoundingClientRect();
+    const style = getComputedStyle(editable);
+    const scaleX =
+      editable.offsetWidth > 0 ? rect.width / editable.offsetWidth : 1;
+    const scaleY =
+      editable.offsetHeight > 0 ? rect.height / editable.offsetHeight : 1;
+    const padLeft = (Number.parseFloat(style.paddingLeft) || 0) * scaleX;
+    const padTop = (Number.parseFloat(style.paddingTop) || 0) * scaleY;
+    const clientX = Math.min(
+      rect.right - 1,
+      Math.max(rect.left + 1, rect.left + padLeft + initialPoint.offsetX)
+    );
+    const clientY = Math.min(
+      rect.bottom - 1,
+      Math.max(rect.top + 1, rect.top + padTop + initialPoint.offsetY)
+    );
+    const range = modelEditor.api.dom.resolveEventRange({
+      clientX,
+      clientY,
+      target: editable,
+    });
+
+    if (range) {
+      modelEditor.update((tx) => {
+        tx.selection.set(range);
+      });
+      modelEditor.api.dom.focus();
+      return;
+    }
+
+    editable.focus({ preventScroll: true });
+  }, [initialPoint, modelEditor, rootKey]);
 
   // When the slot unmounts (Pageless, page gone) while focused, hand focus
   // back to the body text instead of dropping it on <body>.
@@ -352,23 +421,21 @@ export function PageChromeStoryEditor({
       >
         {label} · Esc to return
       </span>
-      <div className="rounded-sm border border-primary/50 bg-background px-2 py-0.5 ring-2 ring-primary/20">
-        <EditorContent
-          aria-label={label}
-          autoFocus
-          className="text-xs leading-5 text-muted-foreground outline-none [&_p]:m-0"
-          root={rootKey}
-          onKeyDown={(event) => {
-            if (event.key !== 'Escape') return false;
-            event.preventDefault();
-            setActive(null);
-            editor.api.dom.focus();
-            return true;
-          }}
-          onMouseDown={(event) => event.stopPropagation()}
-          onPointerDown={(event) => event.stopPropagation()}
-        />
-      </div>
+      <EditorContent
+        aria-label={label}
+        autoFocus={!initialPoint}
+        className="rounded-sm border border-primary/50 bg-background px-2 py-0.5 text-xs leading-5 text-muted-foreground ring-2 ring-primary/20 outline-none [&_p]:m-0"
+        root={rootKey}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape') return false;
+          event.preventDefault();
+          setActive(null);
+          editor.api.dom.focus();
+          return true;
+        }}
+        onMouseDown={(event) => event.stopPropagation()}
+        onPointerDown={(event) => event.stopPropagation()}
+      />
     </div>
   );
 }
@@ -448,7 +515,11 @@ function StoryBand({
             event.preventDefault();
             event.stopPropagation();
             if (!rootKey) ensureStoryRoots(editor, resolved.slot);
-            setActive({ area, pageIndex: page.index });
+            setActive({
+              area,
+              pageIndex: page.index,
+              point: getStoryActivationPoint(event),
+            });
           }}
           onPointerDown={(event) => event.stopPropagation()}
         >

@@ -321,6 +321,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-page-chrome-eol-focus",
+      "href": "/registry/changelog/2026-12-06-page-chrome-eol-focus.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Preserve click position and end-of-line focus when opening or clicking inside header and footer story editors.",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["page-chrome"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-plate-ai-icon-and-border-craft",
       "href": "/registry/changelog/2026-12-06-plate-ai-icon-and-border-craft.json",
       "status": "draft",

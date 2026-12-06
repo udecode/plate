@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-page-chrome-eol-focus",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-page-chrome-eol-focus.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Preserve click position and end-of-line focus when opening or clicking inside header and footer story editors.",
+  "targets": [
+    {
+      "name": "page-chrome",
+      "files": ["apps/www/src/registry/components/editor/page-chrome.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-page-chrome-preserve-click-position-end-46cfd3cf",
+      "kind": "fix",
+      "summary": "Preserve click position and end-of-line focus when opening or clicking inside header and footer story editors.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-chrome"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-page-chrome-eol-focus",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

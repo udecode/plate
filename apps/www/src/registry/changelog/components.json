@@ -167,6 +167,7 @@
     ],
     "page-chrome": [
       "2026-12-06-fix-page-chrome-story-and-word-fields",
+      "2026-12-06-page-chrome-eol-focus",
       "2026-12-05-mobile-paged-demos-fit"
     ],
     "field": [

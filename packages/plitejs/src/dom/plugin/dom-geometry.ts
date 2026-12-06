@@ -347,6 +347,8 @@ export const PLITE_TEXT_SEGMENT_SELECTOR =
 
 const DECORATION_HOST_SELECTOR =
   '[data-editor-decoration-widget], [data-editor-decoration-replace]';
+const INLINE_VOID_SELECTOR =
+  '[data-editor-inline="true"][data-editor-void="true"]';
 
 const isInsideNestedDecorationHost = (
   element: Element,
@@ -1128,11 +1130,15 @@ const getOwnedPliteStrings = ({
     const decorationHost = string.parentElement?.closest<HTMLElement>(
       DECORATION_HOST_SELECTOR
     );
+    const inlineVoidHost = string.closest<HTMLElement>(INLINE_VOID_SELECTOR);
 
     return (
       root.contains(string) &&
       (!owner || owner === root) &&
-      (!decorationHost || !root.contains(decorationHost))
+      (!decorationHost || !root.contains(decorationHost)) &&
+      (!inlineVoidHost ||
+        !root.contains(inlineVoidHost) ||
+        inlineVoidHost.contains(scope))
     );
   });
 };
@@ -1990,8 +1996,19 @@ export const createDOMGeometryKernel = ({
         x,
         y
       );
+      const nativeInlineVoidHost = nativePoint
+        ? getDOMPointElement(nativePoint)?.closest<HTMLElement>(
+            INLINE_VOID_SELECTOR
+          )
+        : null;
 
-      if (nativePoint && ownsPoint(nativePoint)) {
+      if (
+        nativePoint &&
+        ownsPoint(nativePoint) &&
+        (!nativeInlineVoidHost ||
+          !root.contains(nativeInlineVoidHost) ||
+          Boolean(target && nativeInlineVoidHost.contains(target)))
+      ) {
         return {
           association: associationForPoint(nativePoint, x),
           point: nativePoint,
