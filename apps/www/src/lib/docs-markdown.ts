@@ -10,6 +10,7 @@ import {
   renderEditorComparisonMatrixMarkdown,
   renderEditorMythsComparisonMarkdown,
   renderEditorPricingComparisonMarkdown,
+  renderEditorWorkspaceComparisonMarkdown,
 } from './editor-comparison.ts';
 
 export type MarkdownChunk = {
@@ -69,13 +70,14 @@ const CODE_BLOCK_COMMAND_REGEX = /<CodeBlockCommand\b([\s\S]*?)\/>/g;
 const RELEASE_INDEX_TAG_REGEX = /<ReleaseIndex\b[^>]*\/>/g;
 const TOOLBAR_BUTTONS_CATALOG_TAG_REGEX = /<ToolbarButtonsCatalog\b[^>]*\/>/g;
 const EDITOR_COMPARISON_TAG_REGEX =
-  /<Editor(ComparisonMatrix|PricingComparison|MythsComparison)\b([^>]*?)\/>/g;
+  /<Editor(ComparisonMatrix|WorkspaceComparison|PricingComparison|MythsComparison)\b([^>]*?)\/>/g;
 const PRO_SLICE_INFO_TAG_REGEX = /<ProSliceInfo\b([^>]*?)\/>/g;
 const BUSINESS_MODULE_INFO_TAG_REGEX = /<BusinessModuleInfo\b([^>]*?)\/>/g;
 const EDITOR_COMPARISON_RENDERERS = {
   ComparisonMatrix: renderEditorComparisonMatrixMarkdown,
   MythsComparison: renderEditorMythsComparisonMarkdown,
   PricingComparison: renderEditorPricingComparisonMarkdown,
+  WorkspaceComparison: renderEditorWorkspaceComparisonMarkdown,
 };
 const RAW_JSX_TAG_REGEX = /<\/?([A-Z][A-Za-z0-9]*)\b[^>]*>/g;
 const STRING_LITERAL_REGEX = /"([^"]+)"|'([^']+)'/g;

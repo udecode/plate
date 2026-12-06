@@ -6,13 +6,13 @@ docs:
     title: Pricing
 ---
 
-选择富文本编辑器应结合前端框架、文档格式、UI 所有权、开源协议与托管边界。本页基于 2026 年 12 月 2 日核验的 npm 包清单、开源协议与厂商定价页，对比 Plate 与八款主流开源及商业富文本编辑器。
+选择富文本编辑器应结合前端框架、文档格式、UI 所有权、开源协议与托管边界。本页基于 2026 年 12 月 6 日核验的 npm 包清单、开源协议与厂商定价页，对比 Plate 与八款主流开源及商业富文本编辑器。
 
 大文档挂载与输入基准见 [性能](/cn/docs/performance)。Plate 的分级方案与机器可读定价见[定价](/cn/pricing)或 `/pricing.md`。
 
 ## 能力矩阵
 
-绿色表示 MIT 或已包含，琥珀色表示部分支持或需自建，玫红色表示付费附加、按量计费或 Copyleft 协议。悬停带虚线下划线的标签可查看说明。
+绿色表示 MIT 或已包含，琥珀色表示部分支持或需自建，玫红色表示付费附加、按量计费或 Copyleft 协议。悬停带虚线下划线的标签可查看说明。本地优先存储、端到端加密与多文档工作区子系统在下方[本地优先与多文档工作区](#本地优先与多文档工作区)单独对比。
 
 <EditorComparisonMatrix locale="cn" />
 
@@ -28,33 +28,61 @@ docs:
 
 <EditorMythsComparison locale="cn" />
 
+## 本地优先与多文档工作区
+
+其余八款编辑器均聚焦于单文档编辑，将离线持久化、端到端加密、多文档图谱、检索索引、文件夹同步与二进制资源存储交给应用代码或第三方包。Plate 将这六个本地优先子系统作为 MIT 模块内置于 `platejs`：
+
+<EditorWorkspaceComparison locale="cn" />
+
+### 模块详情
+
+- **离线操作日志与冷合并（`platejs/sync/local`）：** 提供无锁 `indexedDbStorageAdapter`（不依赖 WebLocks）、`opfsStorageAdapter`（无需 `COOP`/`COEP` 响应头）与 `sqliteStorageAdapter`，配合因果操作日志（`OpId`、`Frontiers`、`VersionVector`）、四种二进制导出模式、浅层压缩与三路冷合并。Tiptap 与 BlockNote 通过基于 Yjs 的第三方 `y-indexeddb` 实现浏览器离线存储（Hocuspocus SQLite 仅用于服务端），Lexical 与 SuperDoc 需将 Yjs provider 搭配自建存储，Slate 与 Quill 将持久化留给应用层，TinyMCE 与 CKEditor 5 不提供本地优先操作日志。详见 [Local Sync](/cn/docs/local-sync)。
+- **主权端到端加密房间（`platejs/sync/local`）：** 在客户端使用不可导出的 WebCrypto 密钥（`Ed25519`、`X25519`、`HKDF-SHA256`、`AES-256-GCM`）加密操作日志信封，支持带签名的 `KeyEpochRecord` 轮换、设备吊销与 `createBlindRelay` 零知识盲中继。可复制的 MIT 模块（`@plate/e2ee-vault-engine`、`@plate/e2ee-room-console`、`@plate/recovery-kit-sheet`）补充了 BIP-39 12 词恢复短语、7 表情 SAS/QR 设备配对、Shamir M-of-N 托管封装与带签名的 `.platevault.enc` 归档。其余八款编辑器均不内置客户端端到端加密房间或盲中继，Tiptap Cloud 与商业套件提供的是服务端 TLS 与静态加密。详见 [Local Sync](/cn/docs/local-sync#端到端加密与盲中继)。
+- **多文档工作区图谱（`platejs/workspace`）：** 管理按需加载且带 LRU 回收的 `DocHandle`、实时链接/反向链接/别名/环路追踪（`createPlateDocProjection`）、增量跨文档索引（`defineWorkspaceIndex`）、多文档原子 `WorkspaceBranch` 事务（`workspace.transaction`），以及服务端权威的 Shape 部分同步（`platejs/workspace/server`，在脱敏之后过滤）。其余八款竞品均将多文档协调视为应用层代码。详见 [Workspace](/cn/docs/workspace)。
+- **本地 SQLite FTS5 工作区检索（`platejs/workspace/query`）：** 基于 `workspace.subscribeDeltas()` 维护可随时重建的 SQLite 缓存，提供 BM25 全文检索、防 XSS 的 `snippetSegments`、带 B 树索引的 JSON1 生成列、按查询形态指纹校验的游标分页、类型化记录聚合与零 `COOP`/`COEP` Web Worker RPC（`createWorkspaceQueryWorkerClient`），配套可复制的 `@plate/workspace-query-bar` UI。其余对比编辑器均不包含本地多文档 SQLite FTS5 或记录聚合引擎。详见 [Workspace](/cn/docs/workspace)。
+- **无损 Markdown 知识库桥接（`platejs/workspace` 与 `platejs/markdown`）：** `openWorkspaceFilesystemBridge` 与 `createMarkdownBridgeCodec` 在 Node、Electron、Tauri 或浏览器 File System Access 中对普通 `.md` 文件夹执行磁盘与 CRDT 三路调和，且不向 Markdown 文件注入块 ID。内置 4 阶段 ID 重绑定、保留原片段回写（保持未改动块、frontmatter 注释、HTML 注释、CRLF 换行与 UTF-8 BOM 不变）、防崩溃 WAL、单权威 `.workspace/authority.lock` 隔离锁，以及默认阻断的 `CloudSafe` frontmatter 出站门禁。Tiptap、BlockNote、Lexical 与 CKEditor 5 仅提供单文档 Markdown 编解码器，Slate、TinyMCE、Quill 与 SuperDoc 不提供文件夹级 Markdown 桥接。详见 [Workspace](/cn/docs/workspace#markdown-知识库桥接) 与 [Markdown](/cn/docs/markdown)。
+- **内容寻址大对象存储（`platejs/workspace/blobs`）：** 将超过 `64 KiB`（`BLOB_INLINE_THRESHOLD_BYTES`）的二进制资源通过不可变 `blob:<sha256>` 句柄移出 CRDT 文档，支持分块流式 SHA-256 校验、防 XSS 的魔数 MIME 嗅探、引用计数对象 URL（`createBlobUrlCache`）、可选零知识端到端加密（`rewrap` 与 `reencrypt`）、工作区同步与失败关闭垃圾回收。Tiptap、BlockNote、TinyMCE 与 CKEditor 5 依赖上传回调返回外部 URL，Lexical、Slate 与 Quill 将媒体存储留给应用层，SuperDoc 将媒体嵌入 `.docx` 包内。详见 [Workspace](/cn/docs/workspace) 与 [Upload](/cn/docs/upload#内容寻址工作区-blob)。
+
+## 同步架构权衡
+
+Tiptap、BlockNote、Lexical 与 SuperDoc 均搭配 Yjs 实现实时协作。Yjs 拥有多年的点对点 CRDT 生产历史、跨框架绑定，以及 Tiptap Cloud 与 Hocuspocus 等托管方案。
+
+Plate 提供原生 `platejs/sync`，包含服务端权威房间、粘性房间路由、持久化发件箱恢复，以及可选的 `platejs/sync/local` 因果操作日志与 Cambria Schema 视图透镜。Schema 校验、按连接授权、作用域 `EditorLens` 脱敏、署名修订建议与服务端 AI Agent 共用同一提交日志，不产生 CRDT 与编辑器之间的转译漂移。
+
+- **继续使用 Yjs 技术栈：** 当你已在运行不愿替换的 Hocuspocus 或 Yjs 基础设施、需要托管云房间而不愿自托管粘性房间服务，或需要面向 Vue、Svelte 或原生 JS 发布时，留在 Yjs 更合适。
+- **选择 Plate 原生同步：** 当你构建 React 编辑器，并需要在 MIT 协议下获得服务端强校验 Schema、作用域 `'read' | 'suggest' | 'edit'` 权限、原生修订追踪、服务端 AI Agent、本地优先离线冷合并，或在线混合版本 Schema 演进时，选 Plate 原生同步。
+
+重连恢复语义、三路冷合并边界、Cambria Schema 演进证明套件与迁移前验证清单，见 [Collaboration](/cn/docs/collaboration)。
+
 ## 各编辑器的优势场景
 
-- **Tiptap：** 产品需要运行在 Vue、Svelte 或 Vanilla JS 上，或希望使用托管的 Tiptap Cloud 同步与格式转换时，选 Tiptap。Plate 客户端面向 React，并将修订追踪、评论、AI 与同步留在 MIT 包中，不按文档数或席位计费。
-- **BlockNote：** 想以最少配置上线 Notion 风格 React 块编辑器并使用现成主题时，选 BlockNote。它不开放底层引擎 API，AI、多栏与 DOCX 导出属于付费 XL 授权，而 Plate 三者均为 MIT。
-- **Lexical：** 需要经 Meta 大规模验证的极简 MIT 核心、并计划自建全部 UI、编解码器与协作层时，选 Lexical。Plate 以无头插件加可复制的 shadcn UI 提供这些层。
-- **Slate：** 既有 Slate 0.x 项目希望保持原运行时，选上游 Slate。Plate 保留 JSON 文档形态，并提供 Plite 事务、多根文档、插件、UI 与同步。
+**运行时成熟度权衡。** 与驱动 Tiptap 和 BlockNote 的 ProseMirror 以及 Lexical 相比，Plite 是更年轻的运行时。尽管 Plate 具备浏览器与编辑规范测试套件，ProseMirror 与 Lexical 在输入法组合（IME）、移动端浏览器以及各类第三方剪贴板粘贴边缘场景上仍积累了更多年的长尾生产验证。若长尾输入兼容性是你的首要风险，请在评估阶段实测目标键盘、移动端浏览器与粘贴来源。
+
+- **Tiptap：** 产品需要运行在 Vue、Svelte 或 Vanilla JS 上，或希望使用托管的 Tiptap Cloud 同步与格式转换，或希望保留现有 Hocuspocus 与 Yjs 后端时，选 Tiptap。Plate 客户端面向 React，并将修订追踪、评论、AI、原生同步与本地优先工作区存储留在 MIT 包中，不按文档数或席位计费。
+- **BlockNote：** 想以最少配置上线基于 Yjs 的 Notion 风格 React 块编辑器并使用现成主题、且不需要自定义引擎 API 时，选 BlockNote。AI、多栏与 DOCX 导出属于付费 XL 授权，而 Plate 将这三者连同本地优先工作区模块全部保持 MIT。
+- **Lexical：** 需要经 Meta 大规模验证的极简 MIT 核心（配合 `@lexical/yjs`），并计划自建全部 UI、编解码器、协作与工作区层时，选 Lexical。Plate 以无头插件加可复制的 shadcn UI 提供这些层。
+- **Slate：** 既有 Slate 0.x 项目希望保持原运行时，选上游 Slate。Plate 保留 JSON 文档形态，并补充了规范化事务、多根文档、插件、UI、同步与本地优先工作区。
 - **TinyMCE：** 传统或非 React CMS 需要即插即用 HTML 编辑、iframe 样式隔离与单一合同下的 PowerPaste 时，选 TinyMCE。Plate 无 Copyleft 协议、不按加载量计费，UI 直接融入你的设计系统而非 iframe。
 - **CKEditor 5：** 需要成熟的框架无关所见即所得套件、厂商 LTS 与企业采购流程时，选 CKEditor 5。Plate 无 GPL-2.0 限制、无水印、无加载计量，也无按功能叠加的协作附加费。
-- **Quill：** 评论框、工单、邮件表单等轻量、无框架依赖的格式化输入，选 Quill。Plate 面向包含块、斜杠菜单、审阅与 AI 的完整产品级编辑器。
+- **Quill：** 评论框、工单、邮件表单等轻量、无框架依赖的格式化输入，选 Quill。Plate 面向包含块、斜杠菜单、审阅与 AI 的完整产品级编辑器与多文档工作区。
 - **SuperDoc：** 当 `.docx` 是唯一事实来源、编辑必须原地修改 OOXML XML 以保留形状、SmartArt 与多节页眉，并由专有 DOCX Engine 绘制 Word 排版时，选 SuperDoc。DOCX 的其余需求 Plate 以 MIT 覆盖：直接 OOXML 导入导出、受支持的 Word 修订与评论、`retainSource` 将未改动的受支持文档逐字节原样导出，以及基于原生 DOM 分页的 `PaginationPlugin`。
 
 DOCX 细节见 [DOCX](/cn/docs/docx) 与 [Pagination](/cn/docs/pagination)。
 
 ## Pro 与 Business
 
-所有 Plate 包、插件、编解码器、同步服务端与可复制的 shadcn UI 套件均保持 MIT 开源。付费方案采用按年授权（无月付），早鸟组织锁定 Beta 费率，每份授权覆盖 1 个组织（不限开发者与自有应用，不含 OEM 或客户项目再分发），且已安装代码保留永久回退权。Plate Pro（`$1,490/年`，折合 `$124/月`，早期访问）提供 `Potion`、`Paper` 与 `Plate Agent` 模板、41 个自有源码 `@plate-pro/*` 模块，以及部署与升级技能。Plate Business（`$4,990/年`，折合 `$416/月`，早期访问）提供自托管的 `@plate-business/*` 服务端安全模块，以及包含 63 项必拦安全金丝雀的 `plate verify` CI，零客户 PII 经由 Plate。Enterprise / OEM（定制报价）支持多主体授权、OEM 再分发与合规条款，全程通过邮件异步报价，无需电话沟通。详见[定价](/cn/pricing)。
+所有 Plate 包、插件、编解码器、同步服务端、本地优先工作区模块与可复制的 shadcn UI 套件均保持 MIT 开源。付费方案采用按年授权（无月付），早鸟组织锁定 Beta 费率，每份授权覆盖 1 个组织（不限开发者与自有应用，不含 OEM 或客户项目再分发），且已安装代码保留永久回退权。Plate Pro（`$1,490/年`，折合 `$124/月`，早期访问）提供 `Potion`、`Paper` 与 `Plate Agent` 模板、41 个自有源码 `@plate-pro/*` 模块，以及部署与升级技能。Plate Business（`$4,990/年`，折合 `$416/月`，早期访问）提供自托管的 `@plate-business/*` 服务端安全模块，以及包含 63 项必拦安全金丝雀的 `plate verify` CI，零客户 PII 经由 Plate。Enterprise / OEM（定制报价）支持多主体授权、OEM 再分发与合规条款，全程通过邮件异步报价，无需电话沟通。详见[定价](/cn/pricing)。
 
 ## 参考来源
 
-核验日期：2026 年 12 月 2 日
+核验日期：2026 年 12 月 6 日
 
-- Plate：[定价](/cn/pricing)、`/pricing.md`、[Why Plite](/cn/docs/plite/why-this-fork)、[Collaboration](/cn/docs/collaboration)、[DOCX](/cn/docs/docx)、[Pagination](/cn/docs/pagination)
-- Tiptap：`https://tiptap.dev/pricing.md`、`https://registry.npmjs.org/@tiptap/core/latest`
-- Lexical：`https://registry.npmjs.org/lexical/latest`
+- Plate：[定价](/cn/pricing)、`/pricing.md`、[Why Plite](/cn/docs/plite/why-this-fork)、[Collaboration](/cn/docs/collaboration)、[Local Sync](/cn/docs/local-sync)、[Workspace](/cn/docs/workspace)、[Upload](/cn/docs/upload#内容寻址工作区-blob)、[DOCX](/cn/docs/docx)、[Pagination](/cn/docs/pagination)
+- Tiptap：`https://tiptap.dev/pricing.md`、`https://tiptap.dev/llms.txt`、`https://tiptap.dev/docs/guides/offline-support.md`、`https://registry.npmjs.org/@tiptap/core/latest`
+- Lexical：`https://registry.npmjs.org/lexical/latest`、`https://registry.npmjs.org/@lexical/yjs/latest`
 - Slate：`https://registry.npmjs.org/slate/latest`
 - TinyMCE：`https://www.tiny.cloud/pricing/`、`https://registry.npmjs.org/tinymce/latest`
 - CKEditor 5：`https://ckeditor.com/pricing/`、`https://github.com/ckeditor/ckeditor5/blob/master/packages/ckeditor5/LICENSE.md`
-- BlockNote：`https://www.blocknotejs.org/pricing`、`https://www.blocknotejs.org/llms.txt`、`https://registry.npmjs.org/@blocknote/core/latest`
+- BlockNote：`https://www.blocknotejs.org/pricing`、`https://www.blocknotejs.org/llms.txt`、`https://www.blocknotejs.org/docs/getting-started/vanilla-js`、`https://www.blocknotejs.org/docs/features/collaboration.md`、`https://registry.npmjs.org/@blocknote/core/latest`、`https://registry.npmjs.org/@blocknote/math-block/latest`、`https://registry.npmjs.org/@blocknote/xl-multi-column/latest`
 - Quill：`https://registry.npmjs.org/quill/latest`
 - SuperDoc：`https://www.superdoc.dev/llms.txt`、`https://registry.npmjs.org/superdoc/latest`

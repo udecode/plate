@@ -13,6 +13,7 @@ import {
   EditorComparisonMatrix,
   EditorMythsComparison,
   EditorPricingComparison,
+  EditorWorkspaceComparison,
 } from '@/components/editor-comparison';
 import { SpecList } from '@/components/spec-list';
 import { ToolbarButtonsCatalog } from '@/components/toolbar-buttons-catalog';
@@ -130,6 +131,7 @@ export const mdxComponents = {
   EditorComparisonMatrix,
   EditorMythsComparison,
   EditorPricingComparison,
+  EditorWorkspaceComparison,
   File,
   Files,
   Folder,

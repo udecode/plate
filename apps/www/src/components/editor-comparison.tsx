@@ -18,8 +18,10 @@ import {
   EDITOR_MYTHS,
   EDITOR_PRICING_COLUMNS,
   EDITOR_PRICING_ROWS,
+  EDITOR_WORKSPACE_COMPARISON_GROUP,
   type EditorComparisonCell,
   type EditorComparisonFilterId,
+  type EditorComparisonGroup,
   type EditorComparisonLocale,
   type EditorComparisonTone,
   getEditorName,
@@ -211,10 +213,14 @@ function ScrollFade({
   );
 }
 
-export function EditorComparisonMatrix({
-  locale = 'en',
+function ComparisonMatrixTable({
+  dataName,
+  groups,
+  locale,
 }: {
-  locale?: EditorComparisonLocale;
+  dataName: string;
+  groups: readonly EditorComparisonGroup[];
+  locale: EditorComparisonLocale;
 }) {
   const t = COPY[locale];
   const [filterId, setFilterId] =
@@ -223,9 +229,10 @@ export function EditorComparisonMatrix({
     EDITOR_COMPARISON_FILTERS.find((item) => item.id === filterId) ??
     EDITOR_COMPARISON_FILTERS[0];
   const columnCount = filter.editors.length + 2;
+  const showGroupHeaders = groups.length > 1;
 
   return (
-    <div className="mt-6 flex flex-col gap-3" data-editor-comparison="matrix">
+    <div className="mt-6 flex flex-col gap-3" data-editor-comparison={dataName}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
           aria-label={t.filter}
@@ -289,19 +296,21 @@ export function EditorComparisonMatrix({
               ))}
             </tr>
           </thead>
-          {EDITOR_COMPARISON_GROUPS.map((group) => (
+          {groups.map((group) => (
             <tbody key={group.id}>
-              <tr>
-                <th
-                  className="border-b bg-muted/50 p-0 text-left"
-                  colSpan={columnCount}
-                  scope="colgroup"
-                >
-                  <span className="sticky left-0 inline-block px-3 py-1.5 font-mono text-xs font-medium tracking-wider whitespace-nowrap text-muted-foreground uppercase">
-                    {group.label[locale]}
-                  </span>
-                </th>
-              </tr>
+              {showGroupHeaders && (
+                <tr>
+                  <th
+                    className="border-b bg-muted/50 p-0 text-left"
+                    colSpan={columnCount}
+                    scope="colgroup"
+                  >
+                    <span className="sticky left-0 inline-block px-3 py-1.5 font-mono text-xs font-medium tracking-wider whitespace-nowrap text-muted-foreground uppercase">
+                      {group.label[locale]}
+                    </span>
+                  </th>
+                </tr>
+              )}
               {group.rows.map((row, index) => {
                 const last = index === group.rows.length - 1;
 
@@ -344,6 +353,34 @@ export function EditorComparisonMatrix({
         </table>
       </ScrollFade>
     </div>
+  );
+}
+
+export function EditorComparisonMatrix({
+  locale = 'en',
+}: {
+  locale?: EditorComparisonLocale;
+}) {
+  return (
+    <ComparisonMatrixTable
+      dataName="matrix"
+      groups={EDITOR_COMPARISON_GROUPS}
+      locale={locale}
+    />
+  );
+}
+
+export function EditorWorkspaceComparison({
+  locale = 'en',
+}: {
+  locale?: EditorComparisonLocale;
+}) {
+  return (
+    <ComparisonMatrixTable
+      dataName="workspace"
+      groups={[EDITOR_WORKSPACE_COMPARISON_GROUP]}
+      locale={locale}
+    />
   );
 }
 

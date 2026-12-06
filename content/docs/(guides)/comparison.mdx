@@ -6,13 +6,13 @@ docs:
     title: Pricing
 ---
 
-Pick an editor by framework, document format, UI ownership, license, and hosting boundary. This guide compares Plate against eight npm and commercial rich-text editors, using package manifests, open-source licenses, and vendor pricing pages checked on December 4, 2026.
+Pick an editor by framework, document format, UI ownership, license, and hosting boundary. This guide compares Plate against eight npm and commercial rich-text editors, using package manifests, open-source licenses, and vendor pricing pages checked on December 6, 2026.
 
 For large-document mount and typing benchmarks, see [Performance](/docs/performance). For Plate's tiers and machine-readable pricing, see [Pricing](/pricing) or `/pricing.md`.
 
 ## Feature matrix
 
-Green means MIT or included, amber means partial or build it yourself, and rose means a paid add-on, metered plan, or copyleft license. Hover a dotted label for detail.
+Green means MIT or included, amber means partial or build it yourself, and rose means a paid add-on, metered plan, or copyleft license. Hover a dotted label for detail. Local-first storage, end-to-end encryption, and multi-document workspace subsystems sit in [Local-first and multi-document workspace](#local-first-and-multi-document-workspace) below.
 
 <EditorComparisonMatrix />
 
@@ -30,7 +30,11 @@ Older third-party comparisons describe Plate as a single-user Slate 0.x wrapper 
 
 ## Local-first and multi-document workspace
 
-All eight compared editors focus on editing one document at a time, delegating offline persistence, end-to-end encryption, multi-document graphs, search indexes, folder sync, and binary asset storage to application code or third-party packages. Plate ships those six local-first layers as MIT modules inside `platejs`:
+All eight compared editors focus on editing one document at a time, delegating offline persistence, end-to-end encryption, multi-document graphs, search indexes, folder sync, and binary asset storage to application code or third-party packages. Plate ships those six local-first subsystems as MIT modules inside `platejs`:
+
+<EditorWorkspaceComparison />
+
+### Module details
 
 - **Offline oplog and cold merge (`platejs/sync/local`):** Ships lock-free `indexedDbStorageAdapter` (zero WebLocks), `opfsStorageAdapter` (zero `COOP`/`COEP` headers), and `sqliteStorageAdapter`, plus causal oplogs (`OpId`, `Frontiers`, `VersionVector`), four-mode binary export, shallow compaction, and cold three-way merge. Tiptap and BlockNote document browser offline storage via third-party `y-indexeddb` over Yjs (Hocuspocus SQLite is server-side only), Lexical and SuperDoc pair Yjs providers with custom storage, Slate and Quill leave persistence to your app, and TinyMCE and CKEditor 5 do not ship a local-first oplog. See [Local Sync](/docs/local-sync).
 - **Sovereign E2EE rooms (`platejs/sync/local`):** Encrypts oplog envelopes in the client with non-extractable WebCrypto keys (`Ed25519`, `X25519`, `HKDF-SHA256`, `AES-256-GCM`), signed `KeyEpochRecord` rotation and device revocation, and `createBlindRelay` zero-knowledge forwarding. Copied MIT modules (`@plate/e2ee-vault-engine`, `@plate/e2ee-room-console`, `@plate/recovery-kit-sheet`) add BIP-39 12-word recovery phrases, 7-emoji SAS/QR device pairing, Shamir M-of-N trustee wrapping, and signed `.platevault.enc` archives. None of the eight compared editors ship client-side E2EE rooms or blind relays; Tiptap Cloud and commercial suites provide server-side TLS and encryption at rest instead. See [Local Sync](/docs/local-sync#end-to-end-encryption-and-blind-relay).
@@ -52,6 +56,8 @@ For reconnect recovery semantics, 3-way cold merge boundaries, Cambria schema-ev
 
 ## Where each editor wins
 
+**Runtime maturity trade-off.** Plite is a newer runtime than ProseMirror, which powers Tiptap and BlockNote, and Lexical. Even with Plate's browser and editing-spec test suites, ProseMirror and Lexical have years more long-tail production mileage on IME composition, mobile browsers, and third-party clipboard paste edge cases. Test your target keyboards, mobile browsers, and paste sources during evaluation when long-tail input compatibility is your primary risk.
+
 - **Tiptap:** Pick Tiptap when the product must run on Vue, Svelte, or Vanilla JS, when you want managed Tiptap Cloud sync and conversion, or when you want to keep an existing Hocuspocus and Yjs backend. Plate stays React on the client and keeps tracked changes, comments, AI, native sync, and local-first workspace storage in the MIT package without document or seat metering.
 - **BlockNote:** Pick BlockNote for the fastest turnkey Notion-style React block editor over Yjs with prebuilt themes when you do not need custom engine APIs. AI, multi-column, and DOCX export sit in the paid XL license, while Plate keeps all three plus local-first workspace modules MIT.
 - **Lexical:** Pick Lexical for a minimal MIT core proven at Meta's scale with `@lexical/yjs` when you plan to build every UI, codec, collaboration, and workspace layer yourself. Plate ships those layers as headless plugins plus copy-owned shadcn UI.
@@ -69,7 +75,7 @@ Every Plate package, plugin, codec, sync server, local-first workspace module, a
 
 ## Sources
 
-Checked on December 4, 2026:
+Checked on December 6, 2026:
 
 - Plate: [Pricing](/pricing), `/pricing.md`, [Why Plite](/docs/plite/why-this-fork), [Collaboration](/docs/collaboration), [Local Sync](/docs/local-sync), [Workspace](/docs/workspace), [Upload](/docs/upload#content-addressed-workspace-blobs), [DOCX](/docs/docx), [Pagination](/docs/pagination)
 - Tiptap: `https://tiptap.dev/pricing.md`, `https://tiptap.dev/llms.txt`, `https://tiptap.dev/docs/guides/offline-support.md`, `https://registry.npmjs.org/@tiptap/core/latest`
@@ -77,6 +83,6 @@ Checked on December 4, 2026:
 - Slate: `https://registry.npmjs.org/slate/latest`
 - TinyMCE: `https://www.tiny.cloud/pricing/`, `https://registry.npmjs.org/tinymce/latest`
 - CKEditor 5: `https://ckeditor.com/pricing/`, `https://github.com/ckeditor/ckeditor5/blob/master/packages/ckeditor5/LICENSE.md`
-- BlockNote: `https://www.blocknotejs.org/pricing`, `https://www.blocknotejs.org/llms.txt`, `https://www.blocknotejs.org/docs/features/collaboration.md`, `https://registry.npmjs.org/@blocknote/core/latest`
+- BlockNote: `https://www.blocknotejs.org/pricing`, `https://www.blocknotejs.org/llms.txt`, `https://www.blocknotejs.org/docs/getting-started/vanilla-js`, `https://www.blocknotejs.org/docs/features/collaboration.md`, `https://registry.npmjs.org/@blocknote/core/latest`, `https://registry.npmjs.org/@blocknote/math-block/latest`, `https://registry.npmjs.org/@blocknote/xl-multi-column/latest`
 - Quill: `https://registry.npmjs.org/quill/latest`
 - SuperDoc: `https://www.superdoc.dev/llms.txt`, `https://registry.npmjs.org/superdoc/latest`
