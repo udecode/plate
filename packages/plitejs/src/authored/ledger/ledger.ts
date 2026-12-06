@@ -83,7 +83,7 @@ import { ElementReads, ValueHolders } from '../tree/holders';
 import { isAuthoredSetValued } from '../tree/marks';
 import { ShownBook } from '../tree/readiness';
 import { type AuthoredResolveSchema, isTextBlock } from '../tree/resolve';
-import { type BookSink, ChangeBook } from './book';
+import { type BookSink, type BookView, ChangeBook } from './book';
 import type { WrittenList } from './level';
 import { mapSpans, type Pairing, rankAt, type Span, startOf } from './pairs';
 import {
@@ -1116,6 +1116,56 @@ const holdsSite = (
         spans.some(([head]) => head === from));
 
 /**
+ * The earliest top-level block rank of `root` showing `groupId` in the active
+ * view (`places` for a preview, or `stored` when `places` is null).
+ *
+ * @internal
+ */
+export const firstShownGroupRank = (
+  book: BookView,
+  places: ViewPlaces | null,
+  root: string,
+  groupId: string,
+  limitRank?: number
+): number | null => {
+  if (!places) return book.firstRankIn(root, groupId);
+
+  const inCard = book.inCard(groupId);
+  let best = limitRank === undefined ? Number.POSITIVE_INFINITY : limitRank + 1;
+
+  for (const [from, to] of book.groupSpansIn(root, groupId)) {
+    const [low, high] = places.readers(from, to);
+
+    for (const entry of places.index.nodeRangesTouching(
+      Math.min(low, high),
+      Math.max(low, high)
+    )) {
+      if (entry.path.length !== 1) continue;
+
+      const rank = getDefined(entry.path[0]);
+
+      if (rank >= best) continue;
+
+      const spans = places.spans(entry.from, entry.to);
+
+      if (!holdsSite(spans, from, to)) continue;
+
+      for (const id of book.idsShown(root, spans, places.dissolves)) {
+        if (inCard(id)) {
+          best = rank;
+          break;
+        }
+      }
+    }
+  }
+
+  return best <= (limitRank ?? Number.POSITIVE_INFINITY) &&
+    Number.isFinite(best)
+    ? best
+    : null;
+};
+
+/**
  * What a view of a mode reads at its own places of a root: the root it
  * shows, the stored ranges each of its ranges shows and whether it takes
  * away a stored token.
@@ -1367,6 +1417,15 @@ export class ReviewLedger {
         );
 
         if (idsOf(ids) !== idsOf(shows)) ranks.add(rank);
+      }
+    }
+    if (places && delta.groups.length > 0) {
+      for (const groupId of delta.groups) {
+        if (!book.has(groupId)) continue;
+
+        const anchor = firstShownGroupRank(book, places, root, groupId);
+
+        if (anchor !== null) ranks.add(anchor);
       }
     }
 

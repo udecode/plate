@@ -726,7 +726,11 @@ export type BookView = Readonly<{
   /** The cards of `ids`, given in document order, one summary per card. */
   cardsOf: (ids: readonly string[]) => AuthoredChangeGroup[];
   change: (id: string) => AuthoredChange | null;
+  /** The earliest stored top-level block rank in `root` holding `groupId`, or null. */
+  firstRankIn: (root: string, groupId: string) => number | null;
   groupOf: (id: string) => AuthoredChangeGroup | null;
+  /** Stored token spans in `root` for every occurrence of every member in `groupId`. */
+  groupSpansIn: (root: string, groupId: string) => readonly Span[];
   has: (id: string) => boolean;
   /** Whether a change sits in the card holding `group`, without summaries. */
   inCard: (group: string) => (id: string) => boolean;
@@ -779,6 +783,7 @@ export class ChangeBook {
     Readonly<{ changes: BlockChanges; verdicts: readonly VerdictRead[] }>
   >();
   private published: {
+    anchors: Map<string, Readonly<{ block: JsonNode; slot: BookSlot }>>;
     cards: Map<string, number>;
     delta: BookDelta;
     revisions: Map<string, number>;
@@ -1042,7 +1047,13 @@ export class ChangeBook {
     read.view = Object.freeze({
       cardsOf: fresh((ids: readonly string[]) => this.cardsOf(ids)),
       change: fresh((id: string) => this.change(id)),
+      firstRankIn: fresh((root: string, groupId: string) =>
+        this.firstRankIn(root, groupId)
+      ),
       groupOf: fresh((id: string) => this.groupOf(id)),
+      groupSpansIn: fresh((root: string, groupId: string) =>
+        this.groupSpansIn(root, groupId)
+      ),
       has: fresh((id: string) => this.entries.has(id)),
       inCard: fresh((group: string) => this.inCard(group)),
       idsFrom: fresh((from: IdsFrom) => this.idsFrom(from)),
@@ -1092,6 +1103,10 @@ export class ChangeBook {
       return sink;
     }
 
+    const anchors = new Map<
+      string,
+      Readonly<{ block: JsonNode; slot: BookSlot }>
+    >();
     const cards = new Map<string, number>();
     const revisions = new Map<string, number>();
 
@@ -1102,12 +1117,14 @@ export class ChangeBook {
         if (entry.starts || !card) {
           card = cardOf(book, entry);
           cards.set(card.id, card.revision);
+          anchors.set(card.id, { block: entry.slot.block, slot: entry.slot });
         }
         entry.published = card.id;
         revisions.set(entry.id, entry.revision);
       }
     }
     this.published = {
+      anchors,
       cards,
       delta: EMPTY_DELTA,
       revisions,
@@ -1238,6 +1255,18 @@ export class ChangeBook {
 
     const groups = new Set<string>();
     const sites = new Map<string, Span[]>();
+    const addSlotSite = (slot: BookSlot) => {
+      if (!slot.leaf) return;
+
+      const start = slot.book.slots.sumBefore(
+        slot.book.slots.rankOf(slot),
+        TOKENS
+      );
+      const list = sites.get(slot.book.root) ?? [];
+
+      list.push([start, start + tokenLength(slot.block)]);
+      sites.set(slot.book.root, list);
+    };
     // A key inside a block rechecks every entry the block holds, so the
     // members of one card share the summary of its run.
     const runs = new Map<RootBook, Map<number, AuthoredChangeGroup>>();
@@ -1252,6 +1281,48 @@ export class ChangeBook {
 
       known.set(from, card);
       runs.set(book, known);
+
+      const firstSlot = book.slots.at(book.slots.search(ENTRIES, from, false));
+      const previousAnchor = published.anchors.get(card.id);
+      const previousAnchorIdentity = previousAnchor
+        ? this.identity(previousAnchor.block)
+        : undefined;
+      const currentAnchorIdentity = this.identity(firstSlot.block);
+
+      if (
+        previousAnchor !== undefined &&
+        previousAnchorIdentity !== currentAnchorIdentity
+      ) {
+        addSlotSite(firstSlot);
+        if (
+          previousAnchor.slot.leaf &&
+          this.identity(previousAnchor.slot.block) === previousAnchorIdentity
+        ) {
+          addSlotSite(previousAnchor.slot);
+        } else {
+          for (const member of walkEntries(book, from, to)) {
+            const held = book.held.get(member.id);
+
+            if (!held) continue;
+            for (const slot of held.holders) {
+              if (this.identity(slot.block) === previousAnchorIdentity) {
+                addSlotSite(slot);
+                break;
+              }
+            }
+          }
+        }
+      }
+      if (
+        previousAnchor === undefined ||
+        previousAnchorIdentity !== currentAnchorIdentity ||
+        previousAnchor.slot !== firstSlot
+      ) {
+        published.anchors.set(card.id, {
+          block: firstSlot.block,
+          slot: firstSlot,
+        });
+      }
 
       if (published.cards.get(card.id) !== card.revision) {
         groups.add(card.id);
@@ -1280,6 +1351,7 @@ export class ChangeBook {
       if (published.cards.has(id) && this.groupOf(id)?.id !== id) {
         groups.add(id);
         published.cards.delete(id);
+        published.anchors.delete(id);
       }
     }
     for (const sink of published.sinks) {
@@ -1376,6 +1448,72 @@ export class ChangeBook {
   /** The books in the kernel's root order. */
   private ordered() {
     return [...this.roots.values()].sort(rootOrder);
+  }
+
+  private firstRankIn(root: string, groupId: string): number | null {
+    const entry = this.entries.get(groupId);
+
+    if (!entry) return null;
+
+    const { book } = entry.slot;
+    const [from, to] = cardRun(book, entry);
+
+    if (book.root === root) {
+      return book.slots.search(ENTRIES, from, false);
+    }
+
+    const rootBook = this.roots.get(root);
+
+    if (!rootBook) return null;
+
+    let first: number | null = null;
+
+    for (const member of walkEntries(book, from, to)) {
+      const slot = rootBook.held.get(member.id)?.holders[0];
+
+      if (!slot) continue;
+
+      const rank = rootBook.slots.rankOf(slot);
+
+      if (first === null || rank < first) first = rank;
+    }
+
+    return first;
+  }
+
+  private groupSpansIn(root: string, groupId: string): readonly Span[] {
+    const entry = this.entries.get(groupId);
+    const rootBook = this.roots.get(root);
+
+    if (!entry || !rootBook) return [];
+
+    const { book } = entry.slot;
+    const [from, to] = cardRun(book, entry);
+    const spans: Span[] = [];
+
+    for (const member of walkEntries(book, from, to)) {
+      const held = rootBook.held.get(member.id);
+
+      if (!held) continue;
+
+      for (const slot of held.holders) {
+        const start = rootBook.slots.sumBefore(
+          rootBook.slots.rankOf(slot),
+          TOKENS
+        );
+
+        for (const { from: occFrom, node } of slot.changes.occurrences.get(
+          member.id
+        ) ?? []) {
+          spans.push([
+            start + occFrom,
+            start + occFrom + tokenLength(node as JsonNode),
+          ]);
+        }
+      }
+    }
+
+    return spans;
   }
 
   private groupOf(id: string): AuthoredChangeGroup | null {

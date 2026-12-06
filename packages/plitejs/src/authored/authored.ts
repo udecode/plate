@@ -289,6 +289,7 @@ import {
 import { type BookSink, type BookView, ChangeBook } from './ledger/book';
 import {
   createReviewLedger,
+  firstShownGroupRank,
   getReviewLedger,
   ReviewLedger,
   type ViewPlaces,
@@ -2591,10 +2592,11 @@ export const createAuthoredPlugin = (
         outcomeFor(editor, id, incarnation),
       groups: (query: AuthoredGroupQuery = {}) => {
         const book = changesOf(editor, storedValue(editor));
+        const places = query.at === undefined ? null : viewPlacesOf(editor);
         const baseIds =
           query.at === undefined
             ? [...book.idsFrom({})]
-            : placeIds(editor, book, query.at, viewPlacesOf(editor));
+            : placeIds(editor, book, query.at, places);
         let ids: readonly string[];
 
         if (query.authorId === undefined) {
@@ -2605,7 +2607,54 @@ export const createAuthoredPlugin = (
           ids = baseIds.filter((id) => authoredIds.has(id));
         }
 
-        return Object.freeze(book.cardsOf(ids));
+        const cards = book.cardsOf(ids);
+
+        if (!query.anchored || query.at === undefined || cards.length === 0) {
+          return Object.freeze(cards);
+        }
+
+        const viewRoot = getEditorRuntimeRoot(editor);
+        let minRank: number;
+        let maxRank: number;
+
+        if (typeof query.at === 'string' || PathApi.isPath(query.at)) {
+          const path =
+            typeof query.at === 'string'
+              ? editor.read.nodes.path(query.at)
+              : query.at;
+
+          if (!path || path.length === 0) return Object.freeze([]);
+          minRank = getDefined(path[0]);
+          maxRank = minRank;
+        } else if (RangeApi.isRange(query.at)) {
+          const [start, end] = RangeApi.edges(query.at);
+
+          if (start.path.length === 0 || end.path.length === 0) {
+            return Object.freeze([]);
+          }
+          minRank = getDefined(start.path[0]);
+          maxRank = getDefined(end.path[0]);
+        } else if (PointApi.isPoint(query.at)) {
+          if (query.at.path.length === 0) return Object.freeze([]);
+          minRank = getDefined(query.at.path[0]);
+          maxRank = minRank;
+        } else {
+          return Object.freeze([]);
+        }
+
+        return Object.freeze(
+          cards.filter((card) => {
+            const rank = firstShownGroupRank(
+              book,
+              places,
+              viewRoot,
+              card.id,
+              maxRank
+            );
+
+            return rank !== null && rank >= minRank && rank <= maxRank;
+          })
+        );
       },
       gridLocked: (node: unknown) => {
         const gridRoles = gridRolesOf(getCompiledEditorSchema(editor));

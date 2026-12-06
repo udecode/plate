@@ -136,6 +136,11 @@ export type AuthoredChangeMember = Readonly<{
  */
 export type AuthoredGroupQuery = Readonly<{
   /**
+   * When `true` with `at`, returns only cards whose first shown top-level
+   * block in the active view matches `at` instead of every card touching `at`.
+   */
+  anchored?: boolean;
+  /**
    * Only cards touching this place of the document the view shows, following
    * the same rules as `AuthoredQuery.at`.
    */

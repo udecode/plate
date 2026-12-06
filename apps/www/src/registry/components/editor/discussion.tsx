@@ -1434,7 +1434,7 @@ function SuggestionDiscussionBlock({
   children,
 }: React.PropsWithChildren<{ blockKey: NodeKey }>) {
   const store = useDiscussionStore();
-  const cards = useAuthoredGroups({ at: blockKey });
+  const cards = useAuthoredGroups({ anchored: true, at: blockKey });
   const threads = React.useSyncExternalStore(
     store.subscribeThreads,
     store.getThreads,
@@ -1800,7 +1800,9 @@ function DiscussionPopover({
   const targetGroups = useEditorSelector(
     (current) =>
       suggestions && targetKey
-        ? current.plugin(AuthoredPlugin).read.groups({ at: targetKey })
+        ? current
+            .plugin(AuthoredPlugin)
+            .read.groups({ anchored: true, at: targetKey })
         : NO_GROUPS,
     {
       dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES,
@@ -1970,7 +1972,9 @@ function DiscussionPopover({
       const { read } = current.plugin(AuthoredPlugin);
       const openId = changeId ? read.groupOf(changeId)?.id : activeGroupId;
 
-      return read.groups({ at: key }).some(({ id }) => id === openId)
+      return read
+        .groups({ anchored: true, at: key })
+        .some(({ id }) => id === openId)
         ? key
         : null;
     },

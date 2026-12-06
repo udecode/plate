@@ -74,6 +74,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-single-multiline-suggestion-margin-badge",
+      "href": "/registry/changelog/2026-12-06-single-multiline-suggestion-margin-badge.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Anchor multi-line suggestion badges to the first spanned block",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["discussion"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-suggestion-review-bar-rewind-and-author-undo",
       "href": "/registry/changelog/2026-12-06-suggestion-review-bar-rewind-and-author-undo.json",
       "status": "draft",

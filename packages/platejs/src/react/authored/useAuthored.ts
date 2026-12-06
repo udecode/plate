@@ -71,6 +71,7 @@ export const useAuthoredGroups = (query?: AuthoredGroupQuery) => {
     throw new Error('Authored hooks require a mounted AuthoredPlugin.');
   }
 
+  const anchored = query?.anchored;
   const at = query?.at;
   const authorId = query?.authorId;
   const hasAt = at !== undefined;
@@ -125,8 +126,9 @@ export const useAuthoredGroups = (query?: AuthoredGroupQuery) => {
   );
   const snapshot = () => {
     const resolvedQuery: AuthoredGroupQuery | undefined =
-      at !== undefined || authorId !== undefined
+      anchored !== undefined || at !== undefined || authorId !== undefined
         ? {
+            ...(anchored !== undefined ? { anchored } : {}),
             ...(at !== undefined ? { at } : {}),
             ...(authorId !== undefined ? { authorId } : {}),
           }

@@ -13310,7 +13310,7 @@
           "kind": "type",
           "name": "AuthoredGroupQuery",
           "runtime": false,
-          "signature": "type AuthoredGroupQuery = Readonly<{\n  /**\n   * Only cards touching this place of the document the view shows, following\n   * the same rules as `AuthoredQuery.at`.\n   */\n  at?: Location | NodeKey;\n  /** Only cards authored by this author id. */\n  authorId?: string;\n}>;",
+          "signature": "type AuthoredGroupQuery = Readonly<{\n  /**\n   * When `true` with `at`, returns only cards whose first shown top-level\n   * block in the active view matches `at` instead of every card touching `at`.\n   */\n  anchored?: boolean;\n  /**\n   * Only cards touching this place of the document the view shows, following\n   * the same rules as `AuthoredQuery.at`.\n   */\n  at?: Location | NodeKey;\n  /** Only cards authored by this author id. */\n  authorId?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -13530,7 +13530,7 @@
           "kind": "type",
           "name": "AuthoredGroupQuery",
           "runtime": false,
-          "signature": "type AuthoredGroupQuery = Readonly<{\n  /**\n   * Only cards touching this place of the document the view shows, following\n   * the same rules as `AuthoredQuery.at`.\n   */\n  at?: Location | NodeKey;\n  /** Only cards authored by this author id. */\n  authorId?: string;\n}>;",
+          "signature": "type AuthoredGroupQuery = Readonly<{\n  /**\n   * When `true` with `at`, returns only cards whose first shown top-level\n   * block in the active view matches `at` instead of every card touching `at`.\n   */\n  anchored?: boolean;\n  /**\n   * Only cards touching this place of the document the view shows, following\n   * the same rules as `AuthoredQuery.at`.\n   */\n  at?: Location | NodeKey;\n  /** Only cards authored by this author id. */\n  authorId?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },

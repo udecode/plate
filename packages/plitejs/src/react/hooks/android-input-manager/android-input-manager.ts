@@ -13,6 +13,7 @@ import {
   RangeApi,
   TextApi,
 } from '../../..';
+import { readAuthoredView } from '../../../core/authored-runtime';
 import { getEditorCommitValue } from '../../../core/commit';
 import { hasNonWritableAt } from '../../../core/non-writable';
 import { subscribeEditorRefusals } from '../../../core/refusal';
@@ -928,7 +929,8 @@ export function createAndroidInputManager({
     // for every input event as this can be expensive. However, there are some
     // scenarios where we cannot safely store the text diff and must instead
     // schedule an action to let Plite normalize the editor state.
-    let canStoreDiff = compositionTarget === null;
+    const isProposing = readAuthoredView(editor)?.intent === 'propose';
+    let canStoreDiff = compositionTarget === null && !isProposing;
     const commandForTargetRange = () =>
       getEditableCommandFromBeforeInputType({
         data,
@@ -1014,7 +1016,10 @@ export function createAndroidInputManager({
 
         const command = commandForTargetRange();
         if (command) {
-          scheduleCommand(command, { at: innerTargetRange2 });
+          scheduleCommand(command, {
+            at: innerTargetRange2,
+            rebuildsLine: isProposing,
+          });
         }
         return;
       }
@@ -1028,7 +1033,10 @@ export function createAndroidInputManager({
       case 'deleteByCut': {
         const command = commandForTargetRange();
         if (command) {
-          scheduleCommand(command, { at: innerTargetRange2 });
+          scheduleCommand(command, {
+            at: innerTargetRange2,
+            rebuildsLine: isProposing,
+          });
         }
         return;
       }
@@ -1051,7 +1059,10 @@ export function createAndroidInputManager({
 
         const command = commandForTargetRange();
         if (command) {
-          scheduleCommand(command, { at: innerTargetRange2 });
+          scheduleCommand(command, {
+            at: innerTargetRange2,
+            rebuildsLine: isProposing,
+          });
         }
         return;
       }
@@ -1082,7 +1093,10 @@ export function createAndroidInputManager({
 
         const command = commandForTargetRange();
         if (command) {
-          scheduleCommand(command, { at: innerTargetRange2 });
+          scheduleCommand(command, {
+            at: innerTargetRange2,
+            rebuildsLine: isProposing,
+          });
         }
         return;
       }
