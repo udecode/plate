@@ -7,6 +7,7 @@ import {
   type NodeKey,
   PathApi,
   type Point,
+  PointApi,
   type Range,
   RangeApi,
   SelectionApi,
@@ -283,7 +284,8 @@ const readLineSegments = (editor: ReactRuntimeEditor, lineKey: NodeKey) => {
 
 const captureLinePlacements = (
   editor: ReactRuntimeEditor,
-  range: Range
+  range: Range,
+  options?: { includeTextHosts?: boolean }
 ): AndroidCompositionLine[] | null => {
   const entries = editor.read((state) =>
     state.nodes.blocks({ at: range, mode: 'lowest' })
@@ -302,6 +304,25 @@ const captureLinePlacements = (
     }
 
     const placements: AndroidCompositionDOMPlacement[] = [];
+
+    if (options?.includeTextHosts) {
+      for (const textHost of element.querySelectorAll(
+        '[data-editor-node="text"]'
+      )) {
+        for (
+          let hostAncestor: Element | null = textHost;
+          hostAncestor && hostAncestor !== element;
+          hostAncestor = hostAncestor.parentElement
+        ) {
+          if (!hostAncestor.parentNode) continue;
+          placements.push({
+            element: hostAncestor,
+            next: hostAncestor.nextSibling,
+            parent: hostAncestor.parentNode,
+          });
+        }
+      }
+    }
 
     for (
       let ancestor: Element | null = element;
@@ -371,6 +392,100 @@ const isCrossBlockRange = (editor: ReactRuntimeEditor, range: Range) => {
   );
 };
 
+const shouldPreferNativeAndroidReplacementRange = (
+  inputType: string,
+  nativeRange: Range | null,
+  modelRange: Range
+) => {
+  if (!nativeRange || !RangeApi.isExpanded(nativeRange)) return false;
+  if (!RangeApi.isCollapsed(modelRange)) return false;
+
+  if (inputType === 'insertReplacementText') return true;
+  if (!inputType.startsWith('delete') || inputType === 'deleteByDrag') {
+    return false;
+  }
+
+  const [nativeStart, nativeEnd] = RangeApi.edges(nativeRange);
+  const caret = modelRange.anchor;
+  const sameLeafContainingCaret =
+    PathApi.equals(nativeStart.path, caret.path) &&
+    PathApi.equals(nativeEnd.path, caret.path) &&
+    nativeStart.offset <= caret.offset &&
+    caret.offset <= nativeEnd.offset;
+
+  if (inputType.endsWith('Backward')) {
+    return PointApi.equals(nativeEnd, caret) || sameLeafContainingCaret;
+  }
+
+  if (inputType.endsWith('Forward')) {
+    return PointApi.equals(nativeStart, caret) && sameLeafContainingCaret;
+  }
+
+  return sameLeafContainingCaret;
+};
+
+/**
+ * Reports whether an Android `delete*` `beforeinput` at `range` will empty or
+ * cross out of a marked or sibling text leaf, where Chrome natively detaches
+ * the React-owned leaf element and leaves React's next commit throwing
+ * `NotFoundError` on `removeChild`.
+ */
+export const isAndroidLeafEmptyingDelete = (
+  editor: ReactRuntimeEditor,
+  inputType: string,
+  range: Range
+) => {
+  if (!inputType.startsWith('delete') || inputType === 'deleteByDrag') {
+    return false;
+  }
+  if (!PathApi.equals(range.anchor.path, range.focus.path)) {
+    return true;
+  }
+
+  const leafPath = range.anchor.path;
+  const leaf = editor.read((state) => state.nodes.get(leafPath))?.[0];
+
+  if (!leaf || !TextApi.isText(leaf)) return false;
+
+  const parent = editor.read((state) =>
+    state.nodes.get(PathApi.parent(leafPath))
+  )?.[0];
+  const hasSiblingOrMark =
+    (Boolean(parent) &&
+      ElementApi.isElement(parent) &&
+      parent.children.length > 1) ||
+    Object.keys(leaf).some((key) => key !== 'text');
+
+  if (!hasSiblingOrMark) return false;
+
+  const [start, end] = RangeApi.edges(range);
+
+  if (RangeApi.isExpanded(range)) {
+    return start.offset === 0 && end.offset >= leaf.text.length;
+  }
+
+  if (inputType === 'deleteContentBackward') {
+    return start.offset === 0 || (start.offset === 1 && leaf.text.length <= 1);
+  }
+
+  if (inputType === 'deleteContentForward') {
+    return (
+      start.offset >= leaf.text.length ||
+      (start.offset === 0 && leaf.text.length <= 1)
+    );
+  }
+
+  return (
+    inputType === 'deleteWordBackward' ||
+    inputType === 'deleteWordForward' ||
+    inputType === 'deleteSoftLineBackward' ||
+    inputType === 'deleteSoftLineForward' ||
+    inputType === 'deleteHardLineBackward' ||
+    inputType === 'deleteHardLineForward' ||
+    inputType === 'deleteEntireSoftLine'
+  );
+};
+
 /**
  * Resolves the authoritative target range for a non-composition Android
  * `beforeinput`. Gboard often fires a transient collapsed `selectionchange`
@@ -416,6 +531,28 @@ export const resolveAndroidBeforeInputTarget = ({
   const nativeRange = resolveNativeAndroidRange(editor, root, rawTargetRange);
 
   if (isModelSelectionPreferred(inputController.state) && modelRange) {
+    if (
+      nativeRange &&
+      shouldPreferNativeAndroidReplacementRange(
+        event.inputType,
+        nativeRange,
+        modelRange
+      )
+    ) {
+      const nativeSpansLeaves = !PathApi.equals(
+        nativeRange.anchor.path,
+        nativeRange.focus.path
+      );
+
+      return {
+        fromModel: false,
+        spansBlocks:
+          nativeSpansLeaves && isCrossBlockRange(editor, nativeRange),
+        spansLeaves: nativeSpansLeaves,
+        target: nativeRange,
+      };
+    }
+
     const spansLeaves = !PathApi.equals(
       modelRange.anchor.path,
       modelRange.focus.path
@@ -516,15 +653,19 @@ export const restoreAndroidCrossBlockDOMSnapshot = (
 export const captureAndroidCrossBlockDOMSnapshot = (
   editor: ReactRuntimeEditor,
   inputController: EditableInputController,
-  range: Range
+  range: Range,
+  options?: { allowSingleBlock?: boolean }
 ) => {
   restoreAndroidCrossBlockDOMSnapshot(editor, inputController, {
     rebuildSurvivingLines: true,
   });
 
-  const lines = captureLinePlacements(editor, range);
+  const lines = captureLinePlacements(editor, range, {
+    includeTextHosts: options?.allowSingleBlock,
+  });
 
-  if (!lines || lines.length <= 1) return;
+  if (!lines || (!options?.allowSingleBlock && lines.length <= 1)) return;
+  if (lines.length === 0) return;
 
   const snapshot: AndroidCrossBlockDOMSnapshot = {
     cancelTimeout: null,
@@ -855,16 +996,13 @@ export const openAndroidComposition = ({
   );
   let selection = readRuntimeSelectionRange(editor);
 
-  if (!isModelSelectionPreferred(inputController.state)) {
-    const rootElement = runtime?.rootElement;
-    const root = rootElement?.getRootNode() as
-      | Document
-      | ShadowRoot
-      | undefined;
-    const nativeSelection = root
-      ? resolveNativeAndroidRange(editor, root, targetRange)
-      : null;
+  const rootElement = runtime?.rootElement;
+  const root = rootElement?.getRootNode() as Document | ShadowRoot | undefined;
+  const nativeSelection = root
+    ? resolveNativeAndroidRange(editor, root, targetRange)
+    : null;
 
+  if (!isModelSelectionPreferred(inputController.state)) {
     if (
       nativeSelection &&
       (!PathApi.equals(
@@ -876,6 +1014,18 @@ export const openAndroidComposition = ({
     ) {
       selection = nativeSelection;
     }
+  } else if (
+    targetRange &&
+    !targetRange.collapsed &&
+    selection &&
+    RangeApi.isCollapsed(selection) &&
+    nativeSelection &&
+    RangeApi.isExpanded(nativeSelection) &&
+    PathApi.equals(nativeSelection.anchor.path, selection.anchor.path) &&
+    PathApi.equals(nativeSelection.focus.path, selection.anchor.path) &&
+    RangeApi.includes(nativeSelection, selection.anchor)
+  ) {
+    selection = nativeSelection;
   }
 
   const coverage = runtime?.domCoverage;

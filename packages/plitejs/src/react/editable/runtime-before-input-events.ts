@@ -26,6 +26,7 @@ import {
 import {
   captureAndroidCrossBlockDOMSnapshot,
   isAndroidCompositionInputType,
+  isAndroidLeafEmptyingDelete,
   resolveAndroidBeforeInputTarget,
   restoreAndroidCrossBlockDOMSnapshot,
   settleAndroidCompositionBeforeInput,
@@ -981,6 +982,8 @@ export const useRuntimeBeforeInputEvents = ({
               rebuildSurvivingLines: true,
             });
 
+            const isDeleteEdit =
+              type.startsWith('delete') && type !== 'deleteByDrag';
             const androidTarget = compositionTarget
               ? null
               : resolveAndroidBeforeInputTarget({
@@ -991,28 +994,68 @@ export const useRuntimeBeforeInputEvents = ({
                   root,
                 });
 
-            const isCancelableCrossLeafStructuralEdit =
-              event.cancelable &&
-              Boolean(androidTarget?.spansLeaves) &&
-              ((type.startsWith('delete') && type !== 'deleteByDrag') ||
+            const effectiveTarget =
+              compositionTarget ??
+              androidTarget?.target ??
+              readRuntimeSelectionRange(editor);
+            const targetSpansLeaves =
+              androidTarget?.spansLeaves ??
+              Boolean(
+                effectiveTarget &&
+                !PathApi.equals(
+                  effectiveTarget.anchor.path,
+                  effectiveTarget.focus.path
+                )
+              );
+            const emptiesStructuredLeaf =
+              isDeleteEdit &&
+              Boolean(
+                effectiveTarget &&
+                isAndroidLeafEmptyingDelete(editor, type, effectiveTarget)
+              );
+            const needsPendingFlushOnStructuralEdit =
+              !ReactEditor.isComposing(editor) &&
+              androidManager.hasPendingChanges() &&
+              (isDeleteEdit ||
+                type === 'insertReplacementText' ||
                 type === 'insertParagraph' ||
                 type === 'insertLineBreak');
 
-            if (isCancelableCrossLeafStructuralEdit && androidTarget) {
+            const isExpandedReplaceOrDelete =
+              Boolean(
+                effectiveTarget && RangeApi.isExpanded(effectiveTarget)
+              ) &&
+              (isDeleteEdit || type === 'insertReplacementText');
+
+            const isCancelableStructuralEdit =
+              event.cancelable &&
+              Boolean(effectiveTarget) &&
+              ((targetSpansLeaves &&
+                (isDeleteEdit ||
+                  type === 'insertParagraph' ||
+                  type === 'insertLineBreak')) ||
+                emptiesStructuredLeaf ||
+                isExpandedReplaceOrDelete ||
+                needsPendingFlushOnStructuralEdit);
+
+            if (isCancelableStructuralEdit && effectiveTarget) {
               if (androidManager.hasPendingChanges()) {
                 androidManager.flush();
               }
 
               const refreshedTarget =
+                compositionTarget ??
                 resolveAndroidBeforeInputTarget({
                   editor,
                   editorElement: el,
                   event,
                   inputController,
                   root,
-                })?.target ?? androidTarget.target;
+                })?.target ??
+                readRuntimeSelectionRange(editor) ??
+                effectiveTarget;
 
-              // native-override: cancel cross-leaf Android delete or line split so Chrome does not remove React-owned elements or diverge from the model
+              // native-override: cancel cross-leaf, leaf-emptying, or pending-flush Android structural edits so Chrome does not remove React-owned elements or diverge from the model
               event.preventDefault();
               handledDOMBeforeInputRef.current = true;
               runtime.cancelSelectionChangeHandlers();
@@ -1059,11 +1102,18 @@ export const useRuntimeBeforeInputEvents = ({
               return;
             }
 
-            if (!event.cancelable && androidTarget?.spansBlocks) {
+            if (
+              !event.cancelable &&
+              effectiveTarget &&
+              (androidTarget?.spansBlocks ||
+                targetSpansLeaves ||
+                emptiesStructuredLeaf)
+            ) {
               captureAndroidCrossBlockDOMSnapshot(
                 editor,
                 inputController,
-                androidTarget.target
+                effectiveTarget,
+                { allowSingleBlock: true }
               );
             }
 

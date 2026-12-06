@@ -103,6 +103,15 @@ export const applyEditableInput = ({
     openInputTarget(editor) === 'sealed' ||
     hasNonWritableAt(editor, readRuntimeSelection(editor));
 
+  const androidInputManager = androidInputManagerRef.current;
+  const androidOwnsInput =
+    !dropsEdits &&
+    (androidInputManager?.handleInput(capturedDOMInputRepair?.target) ?? false);
+
+  if (androidOwnsInput) {
+    return inputResult();
+  }
+
   if (
     skipNativeTextInputRepair &&
     !dropsEdits &&
@@ -119,14 +128,6 @@ export const applyEditableInput = ({
     isModelOwnedTextInputGuardActive ||
     (isModelSelectionPreferred(inputController.state) &&
       getSelectionSource(inputController.state) === 'model-owned');
-  const androidInputManager = androidInputManagerRef.current;
-  const androidOwnsInput =
-    !dropsEdits &&
-    (androidInputManager?.handleInput(capturedDOMInputRepair?.target) ?? false);
-
-  if (androidOwnsInput) {
-    return inputResult();
-  }
 
   if (capturedDOMInputRepair) {
     capturedDOMInputRepair.repairDOMInput(
