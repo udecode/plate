@@ -1,4 +1,3 @@
-import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -8,6 +7,7 @@ import { parse } from '@babel/parser';
 
 import { getWorkspaceSourceEntries } from '../../config/workspace-source-entries.mjs';
 import { entrypointDags } from '../entrypoints/entrypoint-dag.mjs';
+import { openStoredGraph } from './import-graph-store.mjs';
 
 const repoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -523,369 +523,29 @@ export const resolveImport = (fromFile, specifier) => {
   return resolutionCache.get(key);
 };
 
-const sha1 = (data) => createHash('sha1').update(data).digest('hex');
-
-const writeAtomically = (file, text) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.${randomBytes(6).toString('hex')}`;
-  fs.writeFileSync(temp, text);
-  fs.renameSync(temp, file);
-};
-
-const STORE_DAYS = 14;
-
-const sweepStore = (directory, keep) => {
-  const cutoff = Date.now() - STORE_DAYS * 24 * 60 * 60 * 1000;
-  for (const name of fs.readdirSync(directory)) {
-    const entry = path.join(directory, name);
-    if (keep.has(entry) || fs.statSync(entry).mtimeMs > cutoff) continue;
-    fs.rmSync(entry, { force: true, recursive: true });
-  }
-};
-
-// The specifier store keeps at most this many entries per file a scan reads,
-// so other checkouts' files stay without the store growing for ever.
-const STORED_SPECIFIERS_PER_FILE = 3;
-
-const isStringArray = (value) =>
-  Array.isArray(value) && value.every((item) => typeof item === 'string');
-const isSpecifierPair = (value) =>
-  Array.isArray(value) &&
-  value.length === 2 &&
-  isStringArray(value[0]) &&
-  isStringArray(value[1]);
-// A missing or corrupt store file reads as empty, so the scan works it out again.
-const readRecord = (file) => {
-  try {
-    const value = JSON.parse(fs.readFileSync(file, 'utf-8'));
-    return value && typeof value === 'object' && !Array.isArray(value)
-      ? value
-      : {};
-  } catch {
-    return {};
-  }
-};
-
-// TypeScript's system host reads a file this way.
-const decodeText = (bytes) => {
-  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
-    const swapped = Buffer.from(bytes.subarray(0, bytes.length & ~1));
-    swapped.swap16();
-    return swapped.toString('utf16le', 2);
-  }
-  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
-    return bytes.toString('utf16le', 2);
-  }
-  if (
-    bytes.length >= 3 &&
-    bytes[0] === 0xef &&
-    bytes[1] === 0xbb &&
-    bytes[2] === 0xbf
-  ) {
-    return bytes.toString('utf-8', 3);
-  }
-  return bytes.toString('utf-8');
-};
-
-const statOf = (file) => {
-  try {
-    return fs.statSync(file, { throwIfNoEntry: false });
-  } catch {
-    return undefined;
-  }
-};
-
-const nativeRealpath = (file) => {
-  try {
-    return process.platform === 'win32' && file.length >= 260
-      ? fs.realpathSync(file)
-      : fs.realpathSync.native(file);
-  } catch {
-    return file;
-  }
-};
-
-const storeSalt = () => {
-  const require = createRequire(import.meta.url);
-  return sha1(
-    JSON.stringify([
-      fs.readFileSync(fileURLToPath(import.meta.url), 'utf-8'),
-      fs.realpathSync(require.resolve('@babel/parser')),
-      fs.realpathSync(require.resolve('@typescript/typescript6')),
-      [...preloadAliases()],
-    ])
-  );
-};
-
-// A stamp taken this soon after a file changed can miss a second change made
-// within the same timestamp tick, so such a file is read again next time.
-const SETTLE_NS = 2_000_000_000n;
-
-const stampOf = (stat) =>
-  `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
-
 /**
  * `moduleSpecifiers` and `resolveImport` for a scan of the whole checkout at
  * `root` that remembers, under `directory`, what it learned. Each file's
- * specifiers are kept by the file's content, for every checkout of the clone.
- * Each resolution is kept for this checkout with the answer to every file
- * system question it asked, and is reused only while each question gets the
- * same answer, so a repeat scan parses and resolves only what changed. `save`
- * writes what this scan learned and drops what it did not use.
+ * specifiers are kept by the file's content, and in-root resolutions are kept
+ * repo-relatively so worktrees share both without duplicating heavy cache
+ * directories. Each checkout keeps only its file stat stamps and any
+ * out-of-root resolutions. Every stored resolution records the file system
+ * questions it asked and is reused only while every question gets the same
+ * answer. `save` writes what this scan learned and enforces the store's TTL
+ * and byte cap.
  */
-export const storedGraph = (directory, root, { scope } = {}) => {
-  const store = path.join(directory, storeSalt());
-  const specifiersFile = path.join(store, 'specifiers.json');
-  const checkoutKey = scope ? `${root}\0${scope}` : root;
-  const checkoutFile = path.join(store, `checkout-${sha1(checkoutKey)}.json`);
-  const settled = BigInt(Date.now()) * 1_000_000n - SETTLE_NS;
-
-  const storedSpecifiers = readRecord(specifiersFile);
-  const checkout = readRecord(checkoutFile);
-  const storedFiles =
-    checkout.files && typeof checkout.files === 'object' ? checkout.files : {};
-  const usedSpecifiers = new Map();
-  const files = new Map();
-  let parsed = false;
-  let restamped = false;
-
-  const knownSpecifiers = (key) => {
-    const entry =
-      usedSpecifiers.get(key) ??
-      (Object.hasOwn(storedSpecifiers, key) ? storedSpecifiers[key] : null);
-    return isSpecifierPair(entry) ? entry : undefined;
-  };
-  const entryOf = (filename) => {
-    if (!parsesAsModule(filename)) return [[], []];
-    const stat = fs.statSync(filename, { bigint: true });
-    const stamp = stampOf(stat);
-    const kept = Object.hasOwn(storedFiles, filename)
-      ? storedFiles[filename]
-      : null;
-    let key = Array.isArray(kept) && kept[0] === stamp ? kept[1] : undefined;
-    let entry = typeof key === 'string' && knownSpecifiers(key);
-    if (!entry) {
-      const bytes = fs.readFileSync(filename);
-      key = sha1(bytes);
-      entry = knownSpecifiers(key);
-      if (!entry) {
-        const { specifiers, valueSpecifiers } = parseSource(filename, () =>
-          bytes.toString('utf-8')
-        );
-        entry = [specifiers, valueSpecifiers];
-        parsed = true;
-      }
-      restamped = true;
-    }
-    usedSpecifiers.set(key, entry);
-    if (stat.ctimeNs < settled && stat.mtimeNs < settled) {
-      files.set(filename, [stamp, key]);
-    }
-    return entry;
-  };
-  const specifiersOf = (filename) => entryOf(filename)[0];
-  const valueSpecifiersOf = (filename) => entryOf(filename)[1];
-
-  const texts = new Map();
-  const realDirectories = new Map();
-  // fs.realpathSync, sharing each directory's real path across files.
-  const realpath = (file) => {
-    const parent = path.dirname(file);
-    if (parent === file || fs.lstatSync(file).isSymbolicLink()) {
-      return fs.realpathSync(file);
-    }
-    if (!realDirectories.has(parent)) {
-      realDirectories.set(parent, realpath(parent));
-    }
-    return path.join(realDirectories.get(parent), path.basename(file));
-  };
-  // Each file system question resolution asks, answered as TypeScript's
-  // system host or this module's own read answers it.
-  const questions = {
-    directory: (file) => statOf(file)?.isDirectory() ?? false,
-    exists: (file) => fs.existsSync(file),
-    file: (file) => statOf(file)?.isFile() ?? false,
+export const storedGraph = (directory, root, options = {}) =>
+  openStoredGraph(directory, root, options, {
+    graphModuleUrl: import.meta.url,
     isFile,
-    nativeRealpath,
-    read: (file) => {
-      let bytes;
-      try {
-        bytes = fs.readFileSync(file);
-      } catch {
-        return null;
-      }
-      texts.set(file, decodeText(bytes));
-      return sha1(bytes);
-    },
-    realpath,
-  };
-  const answers = new Map();
-  let asked;
-  const ask = (key, kind, file) => {
-    asked?.add(key);
-    if (!answers.has(key)) answers.set(key, questions[kind](file));
-    return answers.get(key);
-  };
-  const askNew = (kind, file) => ask(JSON.stringify([kind, file]), kind, file);
-
-  let host;
-  const recordingHost = () => {
-    const { sys } = loadTypeScript();
-    host ??= {
-      directoryExists: (file) => askNew('directory', file),
-      fileExists: (file) => askNew('file', file),
-      getCurrentDirectory: () => root,
-      readFile: (file) =>
-        askNew('read', file) === null ? undefined : texts.get(file),
-      realpath: (file) => askNew('nativeRealpath', file),
-      useCaseSensitiveFileNames: sys.useCaseSensitiveFileNames,
-    };
-    return host;
-  };
-  // A directory's options come from questions that its first resolution asks,
-  // so every later resolution from it asks them again.
-  const configs = new Map();
-  const io = {
-    exists: (file) => askNew('exists', file),
-    get host() {
-      return recordingHost();
-    },
-    isFile: (file) => askNew('isFile', file),
-    options: (fromDirectory) => {
-      if (!configs.has(fromDirectory)) {
-        const outer = asked;
-        asked = new Set();
-        const ts = loadTypeScript();
-        const configPath = ts.findConfigFile(
-          fromDirectory,
-          recordingHost().fileExists
-        );
-        const options = readCompilerOptions(ts, configPath, recordingHost());
-        configs.set(fromDirectory, { asked, options });
-        asked = outer;
-      }
-      const config = configs.get(fromDirectory);
-      for (const key of config.asked) asked.add(key);
-      return config.options;
-    },
-    realpath: (file) => askNew('realpath', file),
-  };
-
-  const storedQuestions = Array.isArray(checkout.questions)
-    ? checkout.questions
-    : [];
-  // Each stored question's key while its answer still holds, else null.
-  const holding = [];
-  const holds = (index) => {
-    if (!Number.isInteger(index)) return null;
-    if (holding[index] === undefined) {
-      holding[index] = null;
-      const question = storedQuestions[index];
-      if (Array.isArray(question) && Object.hasOwn(questions, question[0])) {
-        const [kind, file, answer] = question;
-        const key = JSON.stringify([kind, file]);
-        try {
-          if (typeof file === 'string' && ask(key, kind, file) === answer) {
-            holding[index] = key;
-          }
-        } catch {
-          // A question that now throws has a different answer.
-        }
-      }
-    }
-    return holding[index];
-  };
-  const storedResolutions = new Map(
-    Array.isArray(checkout.resolutions)
-      ? checkout.resolutions
-          .filter(
-            (entry) =>
-              Array.isArray(entry) &&
-              typeof entry[0] === 'string' &&
-              (entry[1] === null || typeof entry[1] === 'string')
-          )
-          .map(([key, result, ...indexes]) => [key, { indexes, result }])
-      : []
-  );
-  const resolutions = new Map();
-  let resolved = false;
-
-  const resolve = (fromFile, specifier) => {
-    const key = `${path.dirname(fromFile)}\0${specifier}`;
-    if (resolutions.has(key)) return resolutions.get(key).result;
-    const kept = storedResolutions.get(key);
-    const keys = kept?.indexes.map(holds);
-    // Every resolution asks at least for its file's real path.
-    if (keys?.length > 0 && keys.every(Boolean)) {
-      resolutions.set(key, { asked: keys, result: kept.result });
-      return kept.result;
-    }
-    asked = new Set();
-    const result = resolveWith(io, fromFile, specifier);
-    resolutions.set(key, { asked: [...asked], result });
-    asked = undefined;
-    resolved = true;
-    return result;
-  };
-
-  const save = () => {
-    try {
-      if (parsed) {
-        const entries = [
-          ...Object.entries(readRecord(specifiersFile)).filter(
-            ([key]) => !usedSpecifiers.has(key)
-          ),
-          ...usedSpecifiers,
-        ];
-        writeAtomically(
-          specifiersFile,
-          JSON.stringify(
-            Object.fromEntries(
-              entries.slice(
-                -STORED_SPECIFIERS_PER_FILE * Math.max(usedSpecifiers.size, 1)
-              )
-            )
-          )
-        );
-      }
-      if (parsed || resolved || restamped) {
-        const indexOf = new Map();
-        const written = [...resolutions].map(
-          ([key, { asked: questionKeys, result }]) => [
-            key,
-            result,
-            ...questionKeys.map((question) => {
-              if (!indexOf.has(question)) indexOf.set(question, indexOf.size);
-              return indexOf.get(question);
-            }),
-          ]
-        );
-        writeAtomically(
-          checkoutFile,
-          JSON.stringify({
-            files: Object.fromEntries(files),
-            questions: [...indexOf.keys()].map((question) => [
-              ...JSON.parse(question),
-              answers.get(question),
-            ]),
-            resolutions: written,
-          })
-        );
-        sweepStore(directory, new Set([store]));
-        sweepStore(store, new Set([specifiersFile, checkoutFile]));
-      }
-    } catch {
-      // The store only saves time; a scan that cannot write it is still right.
-    }
-  };
-
-  return {
-    moduleSpecifiers: specifiersOf,
-    resolveImport: resolve,
-    save,
-    valueSpecifiers: valueSpecifiersOf,
-  };
-};
+    loadTypeScript,
+    parseSource,
+    parsesAsModule,
+    preloadAliases,
+    readCompilerOptions,
+    repoRoot,
+    resolveWith,
+  });
 
 export const importClosure = (
   files,
