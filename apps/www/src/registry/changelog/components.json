@@ -160,7 +160,8 @@
       "2026-10-11-fix-demo-values"
     ],
     "floating-discussion": [
-      "2026-12-06-floating-discussion-and-settings-tokens"
+      "2026-12-06-floating-discussion-and-settings-tokens",
+      "2026-12-06-floating-discussion-batched-anchors"
     ],
     "settings-dialog": [
       "2026-12-06-floating-discussion-and-settings-tokens",

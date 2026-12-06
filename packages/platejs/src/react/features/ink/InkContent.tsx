@@ -2,6 +2,7 @@ import * as React from 'react';
 
 import { readShownPreview, subscribeEditorViewState } from '../../../facade';
 import {
+  requestMeasure,
   useEditableRef,
   useEditor,
   useEditorSelector,
@@ -255,8 +256,10 @@ function InkLayer({
     const placer = createInkPlacer({ editable, layer, view });
     const page = layer.ownerDocument;
     const win = page.defaultView;
-    let frame = 0;
-    let moveFrame = 0;
+    let cancelPaint: (() => void) | undefined;
+    let cancelMove: (() => void) | undefined;
+    const paintKey = {};
+    const moveKey = {};
     let stopSettle: (() => void) | undefined;
     let stopSlice: (() => void) | undefined;
     let audit: InkAudit | undefined;
@@ -273,10 +276,6 @@ function InkLayer({
       stopArrival?.();
       stopArrival = undefined;
       scrollStartedAt = undefined;
-    };
-    const paint = () => {
-      frame = 0;
-      show(printing ? placer.placeEvery() : placer.place());
     };
     const arrive = () => {
       const start = performance.now();
@@ -301,14 +300,6 @@ function InkLayer({
               : scrollStartedAt + ARRIVE_MS - performance.now()
           )
         : undefined;
-    };
-    const move = () => {
-      const ink = placer.follow(painted);
-
-      moveFrame = 0;
-      if (ink !== painted.ink) {
-        surface.paint(ink);
-      }
     };
     const stopAudit = () => {
       stopSettle?.();
@@ -341,7 +332,14 @@ function InkLayer({
       }, SETTLE_MS);
     };
     const schedule = () => {
-      frame ||= requestAnimationFrame(paint);
+      cancelPaint ??= requestMeasure(view, {
+        key: paintKey,
+        read: () => (printing ? placer.placeEvery() : placer.place()),
+        write: (next) => {
+          cancelPaint = undefined;
+          show(next);
+        },
+      });
       if (placer.hasMarks() || painted.ink.length > 0) {
         settleLater();
       }
@@ -361,15 +359,24 @@ function InkLayer({
         stopArrival?.();
         stopArrival = whenIdle(arrive, ARRIVE_MS);
       }
-      moveFrame ||= requestAnimationFrame(move);
+      cancelMove ??= requestMeasure(view, {
+        key: moveKey,
+        read: () => placer.follow(painted),
+        write: (ink) => {
+          cancelMove = undefined;
+          if (ink !== painted.ink) {
+            surface.paint(ink);
+          }
+        },
+      });
       settleLater();
     };
     const onPrint = () => {
       printing = true;
-      cancelAnimationFrame(frame);
-      cancelAnimationFrame(moveFrame);
-      frame = 0;
-      moveFrame = 0;
+      cancelPaint?.();
+      cancelPaint = undefined;
+      cancelMove?.();
+      cancelMove = undefined;
       stopAudit();
       stopArriving();
       show(placer.placeEvery());
@@ -427,8 +434,10 @@ function InkLayer({
     schedule();
 
     return () => {
-      cancelAnimationFrame(frame);
-      cancelAnimationFrame(moveFrame);
+      cancelPaint?.();
+      cancelPaint = undefined;
+      cancelMove?.();
+      cancelMove = undefined;
       stopAudit();
       stopArriving();
       unsubscribe();

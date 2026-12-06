@@ -63,12 +63,20 @@ import {
 import { classifyInkMark } from './inkReflow.internal';
 import {
   type InkPassageSvg,
+  type InkPassageSvgBlockLayout,
+  type InkPassageSvgLineBox,
   type InkPassageSvgOptions,
   type InkPassageSvgSuggestion,
   renderInkPassageSvgFor,
 } from './inkSvg.internal';
 
-export type { InkPassageSvg, InkPassageSvgOptions, InkPassageSvgSuggestion };
+export type {
+  InkPassageSvg,
+  InkPassageSvgBlockLayout,
+  InkPassageSvgLineBox,
+  InkPassageSvgOptions,
+  InkPassageSvgSuggestion,
+};
 
 /** Which way a mark's text runs. */
 export type InkDirection = 'ltr' | 'rtl';

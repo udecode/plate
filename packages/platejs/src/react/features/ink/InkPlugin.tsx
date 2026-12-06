@@ -92,8 +92,9 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
   api: ({ editor, viewStore }) => ({
     /**
      * Add an ink mark authored in layout-relative `(u, v)` coordinates against
-     * a live block, `[data-ink-box]` void, or text target measured via `#12`
-     * `AnchorGeometry`. Returns the new mark id, or `null` when refused.
+     * a live block, `[data-ink-box]` void, text span, `TextQuoteSelector`, or
+     * `RelativeAnchorOffset` measured via `#22` `LineBoxAnchors` and
+     * `RangeAnchorGeometry`. Returns the new mark id, or `null` when refused.
      */
     addAnchoredMark: (input: InkAnchoredMarkInput): string | null =>
       addAnchoredInkMark(editor, input),
@@ -110,7 +111,8 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
       renderInkPassageImages(editor, passages, options),
     /**
      * Measure container-relative layout geometry for a block, `[data-ink-box]`
-     * void, or text span on top of `#12` `AnchorGeometry`.
+     * void, text span, `TextQuoteSelector`, or `RelativeAnchorOffset` on top of
+     * `#22` `LineBoxAnchors` and `RangeAnchorGeometry`.
      */
     measureAnchor: (
       target: InkAnchorTarget,

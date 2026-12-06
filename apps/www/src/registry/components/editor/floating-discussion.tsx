@@ -14,6 +14,7 @@ import {
 import {
   type EditableSiblingProps,
   NavigationFeedbackPlugin,
+  requestMeasure,
   useEditor,
   useEditorSelector,
 } from 'platejs/react';
@@ -30,14 +31,14 @@ import {
   compareDiscussionOrder,
   type DiscussionOrderKey,
   DiscussionSlots,
-  layoutDiscussionMarginCards,
-  resolveDiscussionAnchorTop,
   SuggestionDiscussionCard,
 } from '@/registry/components/editor/discussion';
 import {
   buildFloatingDiscussionHoverRule,
+  computeFloatingDiscussionPositions,
   FLOATING_DISCUSSION_PENDING_ID,
   type FloatingDiscussionItem,
+  measureFloatingDiscussionAnchorTops,
   readFloatingDiscussionItems,
 } from '@/registry/components/editor/floating-discussion-layout';
 
@@ -196,6 +197,7 @@ type MarginColumn = Readonly<{ left: number; width: number }>;
 
 /** The column's box in the editable's right margin, or null when it does not fit. */
 const useMarginColumn = (
+  editor: RuntimeEditor,
   editableRef: EditableSiblingProps['editableRef'],
   reserved: boolean
 ) => {
@@ -205,39 +207,58 @@ const useMarginColumn = (
     const editable = editableRef.current;
     if (!editable) return undefined;
 
-    const measure = () => {
-      const paddingRight = Number.parseFloat(
-        getComputedStyle(editable).paddingRight
-      );
+    const key = {};
+    let cancel: (() => void) | null = null;
+    const schedule = () => {
+      cancel?.();
+      cancel = requestMeasure(editor, {
+        key,
+        read: () => {
+          const paddingRight = Number.parseFloat(
+            getComputedStyle(editable).paddingRight
+          );
 
-      if (paddingRight < MIN_MARGIN_WIDTH) {
-        setColumn(null);
-        return;
-      }
+          if (paddingRight < MIN_MARGIN_WIDTH) return null;
 
-      const width = Math.min(280, Math.max(248, Math.floor(paddingRight - 28)));
-      const gap = Math.max(
-        MIN_MARGIN_GAP,
-        Math.min(MARGIN_GAP, paddingRight - width - 12)
-      );
-      const left =
-        editable.offsetLeft + editable.offsetWidth - paddingRight + gap;
+          const width = Math.min(
+            280,
+            Math.max(248, Math.floor(paddingRight - 28))
+          );
+          const gap = Math.max(
+            MIN_MARGIN_GAP,
+            Math.min(MARGIN_GAP, paddingRight - width - 12)
+          );
+          const left =
+            editable.offsetLeft + editable.offsetWidth - paddingRight + gap;
 
-      setColumn((current) =>
-        current?.left === left && current.width === width
-          ? current
-          : { left, width }
-      );
+          return { left, width };
+        },
+        write: (next) => {
+          cancel = null;
+          setColumn((current) =>
+            next === null
+              ? current === null
+                ? current
+                : null
+              : current?.left === next.left && current.width === next.width
+                ? current
+                : next
+          );
+        },
+      });
     };
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(schedule);
 
     observer.observe(editable);
-    measure();
+    schedule();
 
-    return () => observer.disconnect();
+    return () => {
+      cancel?.();
+      observer.disconnect();
+    };
     // A reserved margin changes the padding before the observer hears it, so
     // the column is measured again in the same frame.
-  }, [editableRef, reserved]);
+  }, [editor, editableRef, reserved]);
 
   return column;
 };
@@ -247,6 +268,7 @@ const useMarginColumn = (
  * window and a page that is not full width.
  */
 const useCanReserveMargin = (
+  editor: RuntimeEditor,
   editableRef: EditableSiblingProps['editableRef']
 ) => {
   const [canReserve, setCanReserve] = React.useState(false);
@@ -257,23 +279,34 @@ const useCanReserveMargin = (
 
     if (!editable || !view) return undefined;
 
-    const measure = () =>
-      setCanReserve(
-        view.innerWidth >= 1200 &&
+    const key = {};
+    let cancel: (() => void) | null = null;
+    const schedule = () => {
+      cancel?.();
+      cancel = requestMeasure(editor, {
+        key,
+        read: () =>
+          view.innerWidth >= 1200 &&
           editable.clientWidth >= 900 &&
-          editable.dataset.variant !== 'fullWidth'
-      );
-    const observer = new view.ResizeObserver(measure);
+          editable.dataset.variant !== 'fullWidth',
+        write: (next) => {
+          cancel = null;
+          setCanReserve(next);
+        },
+      });
+    };
+    const observer = new view.ResizeObserver(schedule);
 
     observer.observe(editable);
-    view.addEventListener('resize', measure);
-    measure();
+    view.addEventListener('resize', schedule);
+    schedule();
 
     return () => {
+      cancel?.();
       observer.disconnect();
-      view.removeEventListener('resize', measure);
+      view.removeEventListener('resize', schedule);
     };
-  }, [editableRef]);
+  }, [editor, editableRef]);
 
   return canReserve;
 };
@@ -409,46 +442,78 @@ function FloatingColumn({
   const layoutRef = React.useRef(() => {});
 
   React.useLayoutEffect(() => {
-    const layout = () => {
-      const columnElement = columnRef.current;
-      if (!columnElement) return;
+    const measureKey = {};
+    let cancelMeasure: (() => void) | null = null;
+    const scheduleLayout = () => {
+      cancelMeasure?.();
+      cancelMeasure = requestMeasure(editor, {
+        key: measureKey,
+        read: () => {
+          const columnElement = columnRef.current;
+          if (!columnElement) return null;
 
-      const origin = columnElement.getBoundingClientRect().top;
-      const placements = items.flatMap((item) => {
-        const anchor = resolveDiscussionAnchorTop(editor, item.range, origin);
+          const anchorTops = measureFloatingDiscussionAnchorTops(
+            editor,
+            items,
+            {
+              anchorOffsetPx: 16,
+              authoredPlugin: suggestions ? AuthoredPlugin : undefined,
+              container: columnElement,
+              editable: editableRef.current,
+            }
+          );
+          const anchors = items.flatMap((item) => {
+            const anchorTop = anchorTops.get(item.id);
 
-        return anchor === null
-          ? []
-          : [
-              {
-                anchor,
-                height: cardsRef.current.get(item.id)?.offsetHeight ?? 0,
-                id: item.id,
-              },
-            ];
+            return anchorTop === undefined
+              ? []
+              : [
+                  {
+                    anchorTop,
+                    cardHeight:
+                      cardsRef.current.get(item.id)?.offsetHeight ?? 0,
+                    id: item.id,
+                    isActive: item.id === activeId,
+                  },
+                ];
+          });
+
+          return new Map(
+            computeFloatingDiscussionPositions(anchors, 10, {
+              preserveOrder: true,
+            }).map(({ id, top }) => [id, top])
+          );
+        },
+        write: (next) => {
+          cancelMeasure = null;
+          if (!next) return;
+
+          const pendingItem = items.find((item) => item.kind === 'pending');
+
+          setTops((current) => (sameTops(current, next) ? current : next));
+          if (pendingItem?.kind === 'pending' && next.has(PENDING_ID)) {
+            const { pending: placedPending } = pendingItem;
+
+            setPlaced((current) =>
+              current?.pending === placedPending
+                ? current
+                : {
+                    generation: (current?.generation ?? 0) + 1,
+                    pending: placedPending,
+                  }
+            );
+          }
+        },
       });
-      const next = layoutDiscussionMarginCards(placements, activeId);
-
-      const pendingItem = items.find((item) => item.kind === 'pending');
-
-      setTops((current) => (sameTops(current, next) ? current : next));
-      if (pendingItem?.kind === 'pending' && next.has(PENDING_ID)) {
-        const { pending: placedPending } = pendingItem;
-
-        setPlaced((current) =>
-          current?.pending === placedPending
-            ? current
-            : {
-                generation: (current?.generation ?? 0) + 1,
-                pending: placedPending,
-              }
-        );
-      }
     };
 
-    layoutRef.current = layout;
-    layout();
-  }, [activeId, editor, items]);
+    layoutRef.current = scheduleLayout;
+    scheduleLayout();
+
+    return () => {
+      cancelMeasure?.();
+    };
+  }, [activeId, editableRef, editor, items, suggestions]);
 
   // One observer watches every card and the editable, so a card that grows and
   // text that reflows, such as after an image loads, both lay the column out
@@ -719,8 +784,9 @@ function FloatingDiscussion({ editableRef }: EditableSiblingProps) {
   );
   const openThreadIds = useOpenCommentThreadIds();
   const items = useFloatingItems(editor, openThreadIds, suggestions);
-  const reserveMargin = useCanReserveMargin(editableRef) && items.length > 0;
-  const column = useMarginColumn(editableRef, reserveMargin);
+  const reserveMargin =
+    useCanReserveMargin(editor, editableRef) && items.length > 0;
+  const column = useMarginColumn(editor, editableRef, reserveMargin);
   const commentsPanelOpen = useCommentsPanelOpen(editableRef);
   const pending = usePendingComment();
   const activeCommentIds = useActiveCommentIds();

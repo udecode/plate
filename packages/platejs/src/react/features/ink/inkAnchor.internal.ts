@@ -1,7 +1,21 @@
 import {
+  captureTextQuoteAnchor,
   type EditorUpdatePolicy,
+  ElementApi,
   getInternalEditorRuntimeOwner,
+  isRelativeAnchorOffset,
+  type Node,
+  type Path,
+  PathApi,
+  type Point,
+  type Range,
+  RangeApi,
   readShownPreview,
+  type RelativeAnchorOffset,
+  relocateTextQuoteAnchor,
+  TextApi,
+  type TextQuoteAnchor,
+  type TextQuoteSelector,
 } from '../../../facade';
 import {
   BaseInkPlugin,
@@ -21,11 +35,17 @@ import {
 import type { Editor } from '../../core';
 import {
   type AnchorGeometry,
+  type LineBox,
+  type LineBoxAnchors,
   measureElementAnchorGeometry,
+  measureLineBoxAnchors,
+  measureRangeAnchors,
+  type RangeAnchorGeometry,
   resolveAnchorElement,
 } from '../../plite-react';
 import {
   type InkMeasuredBlock,
+  inkElementSpans,
   inkLayerOriginOf,
   inkTextBlockOf,
   inkVoidBlockOf,
@@ -36,7 +56,9 @@ import {
  * Target of a layout-relative ink anchor inside one leaf block:
  * - `'block'`: the whole text block or a void/object block's `[data-ink-box]`
  * - `'range'`: character offsets `[start, end)` inside a text block
- * - `'text'`: the `occurrence`-th match (0-based, default `0`) of `text` inside a text block
+ * - `'text'`: the `occurrence`-th match (0-based, default `0`) of `text` inside a text block (falls back to fuzzy `TextQuoteSelector` relocation when `occurrence` is omitted)
+ * - `'quote'`: a resilient `#22` `TextQuoteAnchor` or `TextQuoteSelector` relocated across edits
+ * - `'offset'`: a neutral `#22` `RelativeAnchorOffset` (`{ textAnchor, dx, dy }`) anchored to the first line rect of `textAnchor`
  */
 export type InkAnchorTarget =
   | Readonly<{ blockId: string; kind: 'block' }>
@@ -44,8 +66,21 @@ export type InkAnchorTarget =
   | Readonly<{
       blockId: string;
       kind: 'text';
+      maxErrorRatio?: number;
       occurrence?: number;
       text: string;
+    }>
+  | Readonly<{
+      blockId?: string;
+      kind: 'quote';
+      maxErrorRatio?: number;
+      quote: TextQuoteAnchor | TextQuoteSelector;
+    }>
+  | Readonly<{
+      blockId?: string;
+      kind: 'offset';
+      maxErrorRatio?: number;
+      offset: RelativeAnchorOffset;
     }>;
 
 /** Options for `InkPlugin`'s `api.measureAnchor(target, options)`. */
@@ -61,7 +96,10 @@ export type InkAnchorLayout = Readonly<{
   box: InkBox;
   geometry: AnchorGeometry;
   isVoid: boolean;
+  lineBoxes?: readonly LineBox[];
+  rangeGeometry?: RangeAnchorGeometry | null;
   segmentBoxes: readonly InkBox[];
+  textAnchor?: TextQuoteAnchor | null;
 }>;
 
 /**
@@ -92,19 +130,10 @@ export type InkAnchoredMarkInput =
       history?: EditorUpdatePolicy['history'];
       margin?: never;
       samples: readonly InkAnchoredSample[];
-      target:
-        | Readonly<{
-            blockId: string;
-            end: number;
-            kind: 'range';
-            start: number;
-          }>
-        | Readonly<{
-            blockId: string;
-            kind: 'text';
-            occurrence?: number;
-            text: string;
-          }>;
+      target: Exclude<
+        InkAnchorTarget,
+        Readonly<{ blockId: string; kind: 'block' }>
+      >;
     }>;
 
 type InkLayerHost = Readonly<{
@@ -202,7 +231,162 @@ const unionBoxes = (boxes: readonly InkBox[]): InkBox => {
   };
 };
 
+const blockOffsetsToRange = (
+  schema: Editor['read']['schema'],
+  block: Node,
+  blockPath: Path,
+  startOffset: number,
+  endOffset: number
+): Range | null => {
+  if (startOffset < 0 || endOffset <= startOffset) return null;
+
+  let offset = 0;
+  let anchor: Point | null = null;
+  let focus: Point | null = null;
+
+  const walk = (node: Node, path: Path) => {
+    if (anchor && focus) return;
+    if (TextApi.isText(node)) {
+      const next = offset + node.text.length;
+
+      if (
+        !anchor &&
+        startOffset >= offset &&
+        startOffset <= next &&
+        (startOffset < next || node.text.length === 0)
+      ) {
+        anchor = { offset: startOffset - offset, path };
+      }
+      if (!focus && endOffset >= offset && endOffset <= next) {
+        focus = { offset: endOffset - offset, path };
+      }
+      offset = next;
+
+      return;
+    }
+    if (!ElementApi.isElement(node)) return;
+    if (schema.isInline(node) && schema.isVoid(node)) {
+      offset += 1;
+
+      return;
+    }
+    for (let index = 0; index < node.children.length; index++) {
+      walk(node.children[index], [...path, index]);
+    }
+  };
+
+  if (ElementApi.isElement(block)) {
+    for (let index = 0; index < block.children.length; index++) {
+      walk(block.children[index], [...blockPath, index]);
+    }
+  }
+
+  return anchor && focus ? { anchor, focus } : null;
+};
+
+const pointOffsetInBlock = (
+  schema: Editor['read']['schema'],
+  block: Node,
+  blockPath: Path,
+  point: Point
+): number | null => {
+  if (!PathApi.isDescendant(point.path, blockPath)) return null;
+
+  const relPath = point.path.slice(blockPath.length);
+  let offset = 0;
+  let found: number | null = null;
+
+  const walk = (node: Node, path: readonly number[]) => {
+    if (found !== null) return;
+    if (TextApi.isText(node)) {
+      if (
+        path.length === relPath.length &&
+        path.every((step, idx) => step === relPath[idx])
+      ) {
+        found = offset + Math.max(0, Math.min(node.text.length, point.offset));
+
+        return;
+      }
+      offset += node.text.length;
+
+      return;
+    }
+    if (!ElementApi.isElement(node)) return;
+    if (schema.isInline(node) && schema.isVoid(node)) {
+      if (
+        relPath.length >= path.length &&
+        path.every((step, idx) => step === relPath[idx])
+      ) {
+        found = offset;
+
+        return;
+      }
+      offset += 1;
+
+      return;
+    }
+    for (let index = 0; index < node.children.length; index++) {
+      walk(node.children[index], [...path, index]);
+      if (found !== null) return;
+    }
+  };
+
+  if (ElementApi.isElement(block)) {
+    for (let index = 0; index < block.children.length; index++) {
+      walk(block.children[index], [index]);
+      if (found !== null) return found;
+    }
+  }
+
+  return found;
+};
+
+const linesFromLineBoxAnchors = (
+  anchors: LineBoxAnchors | null,
+  blockBox: InkBox,
+  textLength: number
+): readonly InkLine[] | null => {
+  if (!anchors || anchors.lines.length === 0) return null;
+
+  const lines: InkLine[] = [];
+  let hasPainted = false;
+
+  for (const line of anchors.lines) {
+    const rect = line.relativeRect;
+
+    if (!rect) return null;
+    if (rect.width > 0 || rect.height > 0) hasPainted = true;
+    lines.push({
+      end: Math.max(0, Math.min(textLength, line.endOffset)),
+      height: rect.height,
+      left: rect.left - blockBox.left,
+      top: rect.top - blockBox.top,
+      width: rect.width,
+    });
+  }
+
+  if (textLength > 0 && !hasPainted) return null;
+
+  return lines;
+};
+
+const shiftBoxes = (
+  boxes: readonly InkBox[],
+  dx: number,
+  dy: number
+): InkBox[] =>
+  boxes.map((box) => ({
+    height: box.height,
+    left: box.left + dx,
+    top: box.top + dy,
+    width: box.width,
+  }));
+
 const resolveTargetRange = (
+  editor: Editor,
+  blockId: string,
+  blockNode: Node,
+  blockPath: Path,
   text: string,
   target: Extract<InkAnchorTarget, { kind: 'range' | 'text' }>
 ): readonly [start: number, end: number] | null => {
@@ -234,11 +418,45 @@ const resolveTargetRange = (
 
   for (let count = 0; count <= occurrence; count += 1) {
     found = text.indexOf(needle, from);
-    if (found === -1) return null;
+    if (found === -1) break;
     from = found + needle.length;
   }
 
-  return [found, found + needle.length];
+  if (found !== -1) return [found, found + needle.length];
+
+  if (target.occurrence !== undefined) return null;
+
+  const relocated = relocateTextQuoteAnchor(
+    editor,
+    {
+      hint: { start: { elementId: blockId, offset: 0 } },
+      quote: { exact: needle },
+    },
+    target.maxErrorRatio === undefined
+      ? undefined
+      : { maxErrorRatio: target.maxErrorRatio }
+  );
+
+  if (relocated.status === 'orphaned') return null;
+
+  const startOffset = pointOffsetInBlock(
+    editor.read.schema,
+    blockNode,
+    blockPath,
+    RangeApi.start(relocated.range)
+  );
+  const endOffset = pointOffsetInBlock(
+    editor.read.schema,
+    blockNode,
+    blockPath,
+    RangeApi.end(relocated.range)
+  );
+
+  if (startOffset === null || endOffset === null || endOffset <= startOffset) {
+    return null;
+  }
+
+  return [startOffset, endOffset];
 };
 
 const runsForSpans = (
@@ -314,25 +532,72 @@ const measureInkAnchorInternal = (
   target: InkAnchorTarget,
   options?: InkAnchorMeasureOptions
 ): MeasuredInkAnchorInternal | null => {
-  if (!target.blockId) return null;
+  const host = resolveInkHost(editor);
+  const view = host.view ?? editor;
+  const { schema } = view.read;
 
-  const entry = editor.read((state) => state.nodes.byId(target.blockId));
+  let blockId = target.blockId ?? '';
+  let relocatedDocRange: Range | null = null;
+  let offsetDelta: readonly [dx: number, dy: number] | null = null;
+
+  if (target.kind === 'quote' || target.kind === 'offset') {
+    let quoteInput: TextQuoteAnchor | TextQuoteSelector;
+
+    if (target.kind === 'offset') {
+      if (!isRelativeAnchorOffset(target.offset)) return null;
+      quoteInput = target.offset.textAnchor;
+      offsetDelta = [target.offset.dx, target.offset.dy];
+    } else {
+      quoteInput = target.quote;
+    }
+
+    const relocated = relocateTextQuoteAnchor(
+      view,
+      quoteInput,
+      target.maxErrorRatio === undefined
+        ? undefined
+        : { maxErrorRatio: target.maxErrorRatio }
+    );
+
+    if (relocated.status === 'orphaned') return null;
+
+    relocatedDocRange = relocated.range;
+    const startPoint = RangeApi.start(relocatedDocRange);
+    const lowest = view.read.nodes.above({
+      at: startPoint.path,
+      match: (node) => ElementApi.isElement(node) && !schema.isInline(node),
+      mode: 'lowest',
+    });
+
+    if (!lowest) return null;
+
+    const [lowestNode] = lowest;
+    const foundId =
+      ElementApi.isElement(lowestNode) && typeof lowestNode.id === 'string'
+        ? lowestNode.id
+        : '';
+
+    if (!foundId) return null;
+    if (blockId && blockId !== foundId) return null;
+    blockId = foundId;
+  }
+
+  if (!blockId) return null;
+
+  const entry = view.read((state) => state.nodes.byId(blockId));
 
   if (!entry) return null;
 
-  const { schema } = editor.read;
   const textBlock = inkTextBlockOf(schema, entry.node);
   const voidBlock = textBlock ? undefined : inkVoidBlockOf(schema, entry.node);
 
   if (!textBlock && !voidBlock) return null;
   if (voidBlock && target.kind !== 'block') return null;
 
-  const host = resolveInkHost(editor);
-  const view = host.view ?? editor;
   const element =
     resolveAnchorElement(
       view,
-      { id: target.blockId, kind: 'node-id' },
+      { id: blockId, kind: 'node-id' },
       host.editable
     ) ??
     resolveAnchorElement(
@@ -371,7 +636,7 @@ const measureInkAnchorInternal = (
 
     return {
       blockBox,
-      blockId: target.blockId,
+      blockId,
       box: blockBox,
       direction,
       geometry,
@@ -386,39 +651,60 @@ const measureInkAnchorInternal = (
 
   if (!textBlock) return null;
 
-  const geometry = measureElementAnchorGeometry(element, { container });
+  const lineBoxSnapshot =
+    measureLineBoxAnchors(
+      view,
+      { id: blockId, kind: 'node-id' },
+      { container, editable: host.editable }
+    ) ??
+    measureLineBoxAnchors(
+      view,
+      { key: entry.key, kind: 'node-key' },
+      { container, editable: host.editable }
+    );
+  const geometry =
+    lineBoxSnapshot?.blockGeometry ??
+    measureElementAnchorGeometry(element, { container });
   const rect = geometry.relativeRect;
 
   if (!rect || rect.width <= 0 || rect.height <= 0) return null;
 
   const measured = measureInkBlock(element, textBlock.text, origin);
+  const blockBoxFromRect: InkBox = {
+    height: rect.height,
+    left: rect.left,
+    top: rect.top,
+    width: rect.width,
+  };
+  const substrateLines = linesFromLineBoxAnchors(
+    lineBoxSnapshot,
+    measured?.box ?? blockBoxFromRect,
+    textBlock.text.length
+  );
 
   if (target.kind === 'block') {
-    const blockBox: InkBox = measured?.box ?? {
-      height: rect.height,
-      left: rect.left,
-      top: rect.top,
-      width: rect.width,
-    };
+    const blockBox = measured?.box ?? blockBoxFromRect;
 
     if (blockBox.width <= 0 || blockBox.height <= 0) return null;
 
     return {
       blockBox,
-      blockId: target.blockId,
+      blockId,
       box: blockBox,
       direction,
       geometry,
       isVoid: false,
-      lines: measured?.lines ?? [
-        {
-          end: textBlock.text.length,
-          height: blockBox.height,
-          left: 0,
-          top: 0,
-          width: blockBox.width,
-        },
-      ],
+      lineBoxes: lineBoxSnapshot?.lines,
+      lines: substrateLines ??
+        measured?.lines ?? [
+          {
+            end: textBlock.text.length,
+            height: blockBox.height,
+            left: 0,
+            top: 0,
+            width: blockBox.width,
+          },
+        ],
       measured,
       runs: [],
       segmentBoxes: [blockBox],
@@ -427,21 +713,78 @@ const measureInkAnchorInternal = (
     };
   }
 
-  if (!measured) return null;
+  // Refuse text-anchored marks while a stroke-mode replace decoration hides the text.
+  if (!measured || !inkElementSpans(element, textBlock.text)) return null;
 
   const blockBox = measured.box;
 
   if (blockBox.width <= 0 || blockBox.height <= 0) return null;
 
-  const resolvedRange = resolveTargetRange(textBlock.text, target);
+  let start: number;
+  let end: number;
 
-  if (!resolvedRange) return null;
+  if (relocatedDocRange) {
+    const s = pointOffsetInBlock(
+      schema,
+      entry.node,
+      entry.path,
+      RangeApi.start(relocatedDocRange)
+    );
+    const e = pointOffsetInBlock(
+      schema,
+      entry.node,
+      entry.path,
+      RangeApi.end(relocatedDocRange)
+    );
 
-  const [start, end] = resolvedRange;
-  const segmentBoxes = segmentBoxesForRange(measured, start, end);
+    if (s === null || e === null || e <= s) return null;
+    start = s;
+    end = e;
+  } else if (target.kind === 'range' || target.kind === 'text') {
+    const resolvedRange = resolveTargetRange(
+      view,
+      blockId,
+      entry.node,
+      entry.path,
+      textBlock.text,
+      target
+    );
 
-  if (segmentBoxes.length === 0) return null;
+    if (!resolvedRange) return null;
+    [start, end] = resolvedRange;
+  } else {
+    return null;
+  }
 
+  const docRange =
+    relocatedDocRange ??
+    blockOffsetsToRange(schema, entry.node, entry.path, start, end);
+  const rangeGeometry = docRange
+    ? (measureRangeAnchors(
+        view,
+        new Map([['anchor', { kind: 'range', range: docRange }]]),
+        { container, editable: host.editable }
+      ).get('anchor') ?? null)
+    : null;
+  const substrateSegmentBoxes =
+    rangeGeometry?.relativeRects
+      ?.filter((box) => box.width > 0 || box.height > 0)
+      .map((box): InkBox => ({
+        height: box.height,
+        left: box.left,
+        top: box.top,
+        width: box.width,
+      })) ?? [];
+  const rawSegmentBoxes =
+    substrateSegmentBoxes.length > 0
+      ? substrateSegmentBoxes
+      : segmentBoxesForRange(measured, start, end);
+
+  if (rawSegmentBoxes.length === 0) return null;
+
+  const segmentBoxes = offsetDelta
+    ? shiftBoxes(rawSegmentBoxes, offsetDelta[0], offsetDelta[1])
+    : rawSegmentBoxes;
   const box = unionBoxes(segmentBoxes);
 
   if (box.width <= 0 || box.height <= 0) return null;
@@ -458,28 +801,34 @@ const measureInkAnchorInternal = (
     measured,
     wordSpans.length > 0 ? wordSpans : [[start, end]]
   );
+  const textAnchor = docRange ? captureTextQuoteAnchor(view, docRange) : null;
 
   return {
     blockBox,
-    blockId: target.blockId,
+    blockId,
     box,
     direction,
     geometry,
     isVoid: false,
-    lines: measured.lines,
+    lineBoxes: lineBoxSnapshot?.lines,
+    lines: substrateLines ?? measured.lines,
     measured,
+    rangeGeometry,
     runs,
     segmentBoxes,
     text: textBlock.text,
+    textAnchor,
     ...(textBlock.voids !== undefined ? { voids: textBlock.voids } : {}),
   };
 };
 
 /**
  * Measure container-relative layout geometry for a block, `[data-ink-box]`
- * void, or text span on top of `#12` `AnchorGeometry`. Returns `null` when the
- * target is unmounted, has zero size, sits inside a non-axis-aligned transform,
- * or targets text currently replaced by an `InkStrokeTextWidget`.
+ * void, text span, `TextQuoteSelector` / `TextQuoteAnchor`, or
+ * `RelativeAnchorOffset` on top of `#22` `LineBoxAnchors` and
+ * `RangeAnchorGeometry`. Returns `null` when the target is unmounted, has zero
+ * size, sits inside a non-axis-aligned transform, or targets text currently
+ * replaced by an `InkStrokeTextWidget`.
  */
 export const measureInkAnchor = (
   editor: Editor,
@@ -496,7 +845,16 @@ export const measureInkAnchor = (
     box: resolved.box,
     geometry: resolved.geometry,
     isVoid: resolved.isVoid,
+    ...(resolved.lineBoxes !== undefined
+      ? { lineBoxes: resolved.lineBoxes }
+      : {}),
+    ...(resolved.rangeGeometry !== undefined
+      ? { rangeGeometry: resolved.rangeGeometry }
+      : {}),
     segmentBoxes: resolved.segmentBoxes,
+    ...(resolved.textAnchor !== undefined
+      ? { textAnchor: resolved.textAnchor }
+      : {}),
   };
 };
 

@@ -1,6 +1,18 @@
-import type { Range } from 'platejs';
-import type { AuthoredChangeGroup, AuthoredPlugin } from 'platejs/authored';
+import { type Editor, type Range, RangeApi } from 'platejs';
+import type {
+  AuthoredChangeGroup,
+  AuthoredPlugin,
+  AuthoredViewBlock,
+  AuthoredViewBlockTarget,
+} from 'platejs/authored';
 import type { BaseCommentsPlugin, PendingComment } from 'platejs/comments';
+import {
+  measureRangeAnchors,
+  projectViewportRectToContainer,
+  type RangeAnchorGeometry,
+  type RangeAnchorTarget,
+  readContainerFrame,
+} from 'platejs/react';
 
 export type FloatingDiscussionCardAnchor = Readonly<{
   anchorTop: number;
@@ -77,11 +89,13 @@ const MIN_MINIMAL_PAGED_GAP = 12;
 export function computeFloatingDiscussionPositions(
   anchors: readonly FloatingDiscussionCardAnchor[],
   gapPx = FLOATING_DISCUSSION_DEFAULT_GAP,
-  options?: Readonly<{ clampTop?: boolean }>
+  options?: Readonly<{ clampTop?: boolean; preserveOrder?: boolean }>
 ): FloatingDiscussionCardPosition[] {
   if (anchors.length === 0) return [];
 
-  const sorted = [...anchors].sort((a, b) => a.anchorTop - b.anchorTop);
+  const sorted = options?.preserveOrder
+    ? anchors
+    : [...anchors].sort((a, b) => a.anchorTop - b.anchorTop);
   const tops = sorted.map((card) => Math.max(0, card.anchorTop));
   const activeIdx = sorted.findIndex((card) => card.isActive);
 
@@ -185,10 +199,14 @@ export function resolveFloatingDiscussionColumn(
 }
 
 /**
- * Computes the zoom ratio applied to a mounted editable container, falling
- * back safely to `1` when unmeasured.
+ * Computes the zoom ratio applied to a mounted editable container via
+ * `readContainerFrame`, falling back safely to `1` when unmeasured.
  */
 export function resolveFloatingDiscussionZoom(element: HTMLElement): number {
+  const frame = readContainerFrame(element);
+  if (frame && Number.isFinite(frame.scaleY) && frame.scaleY > 0.05) {
+    return frame.scaleY;
+  }
   if (element.offsetWidth <= 0) return 1;
   const ratio = element.getBoundingClientRect().width / element.offsetWidth;
   return Number.isFinite(ratio) && ratio > 0.05 ? ratio : 1;
@@ -201,6 +219,192 @@ export type FloatingDiscussionDomEditorLike = Readonly<{
     }>;
   }>;
 }>;
+
+const isPaintedRect = (
+  rect: Readonly<{ height: number; width: number }> | null | undefined
+): rect is Readonly<{ height: number; top: number; width: number }> =>
+  Boolean(rect && (rect.height > 0 || rect.width > 0));
+
+const anchorTopFromRangeGeometry = (
+  geometry: RangeAnchorGeometry | null | undefined,
+  originTop: number,
+  zoom: number,
+  anchorOffset: number,
+  hasContainer: boolean
+): number | null => {
+  if (!geometry) return null;
+
+  if (hasContainer) {
+    const relative =
+      geometry.relativeRects?.find(isPaintedRect) ??
+      (isPaintedRect(geometry.relativeRect) ? geometry.relativeRect : null);
+    if (relative) {
+      return Math.max(relative.top - anchorOffset, 0);
+    }
+  }
+
+  const viewport =
+    geometry.rects.find(isPaintedRect) ??
+    (isPaintedRect(geometry.viewportRect) ? geometry.viewportRect : null);
+  if (!viewport) return null;
+
+  return Math.max((viewport.top - originTop) / zoom - anchorOffset, 0);
+};
+
+export type MeasureFloatingDiscussionAnchorsOptions = Readonly<{
+  anchorOffsetPx?: number;
+  authoredPlugin?: typeof AuthoredPlugin;
+  container?: HTMLElement | null;
+  editable?: HTMLElement | null;
+  originTop?: number;
+  zoom?: number;
+}>;
+
+/**
+ * Measures vertical anchor tops for all floating discussion items in a single
+ * batched `#22` `measureRangeAnchors` read (sharing one container frame),
+ * falling back to `editor.read.authored.viewBlocks` when preview hides a range
+ * and to the item's top-level block when a range paints no box.
+ */
+export function measureFloatingDiscussionAnchorTops(
+  editor: Editor,
+  items: readonly FloatingDiscussionItem[],
+  options?: MeasureFloatingDiscussionAnchorsOptions
+): ReadonlyMap<string, number> {
+  const tops = new Map<string, number>();
+  if (items.length === 0) return tops;
+
+  const container = options?.container ?? null;
+  const editable = options?.editable ?? null;
+  const frame = container ? readContainerFrame(container) : null;
+  const anchorOffset =
+    options?.anchorOffsetPx ?? FLOATING_DISCUSSION_DEFAULT_ANCHOR_OFFSET;
+  const originTop =
+    options?.originTop ??
+    frame?.paddingOriginTop ??
+    container?.getBoundingClientRect().top ??
+    0;
+  const zoom =
+    options?.zoom && Number.isFinite(options.zoom) && options.zoom > 0.05
+      ? options.zoom
+      : frame && Number.isFinite(frame.scaleY) && frame.scaleY > 0.05
+        ? frame.scaleY
+        : 1;
+
+  const targets = new Map<string, RangeAnchorTarget>();
+  for (const item of items) {
+    targets.set(item.id, { kind: 'range', range: item.range });
+  }
+
+  const measured = measureRangeAnchors(editor, targets, {
+    container,
+    editable,
+  });
+
+  const authoredPortal = options?.authoredPlugin
+    ? editor.plugin(options.authoredPlugin)
+    : null;
+  const authoredRead = authoredPortal?.installed ? authoredPortal.read : null;
+  const authoredView = authoredRead?.view?.();
+  const inPreview =
+    authoredView !== null &&
+    authoredView !== undefined &&
+    'preview' in authoredView &&
+    authoredView.preview !== undefined;
+
+  const previewRangeTargets = new Map<string, RangeAnchorTarget>();
+  const fallbackBlockKeys = new Map<string, ReturnType<Editor['key']>>();
+
+  for (const item of items) {
+    const top = anchorTopFromRangeGeometry(
+      measured.get(item.id),
+      originTop,
+      zoom,
+      anchorOffset,
+      Boolean(frame)
+    );
+    if (top !== null) {
+      tops.set(item.id, top);
+      continue;
+    }
+
+    if (authoredRead && typeof authoredRead.viewBlocks === 'function') {
+      const viewBlocks = authoredRead.viewBlocks(
+        item.kind === 'suggestion'
+          ? { groupId: item.id }
+          : { range: item.range }
+      );
+      if (viewBlocks.length > 0) {
+        const previewRange = viewBlocks.find((b) => b.ranges.length > 0)
+          ?.ranges[0];
+        if (previewRange) {
+          previewRangeTargets.set(item.id, {
+            kind: 'range',
+            range: previewRange,
+          });
+        }
+        fallbackBlockKeys.set(item.id, viewBlocks[0].key);
+        continue;
+      }
+      if (inPreview) continue;
+    }
+
+    const start = RangeApi.start(item.range);
+    if (start.root === editor.read.view.root()) {
+      const key = editor.key([start.path[0]]);
+      if (key) fallbackBlockKeys.set(item.id, key);
+    }
+  }
+
+  if (previewRangeTargets.size > 0) {
+    const previewMeasured = measureRangeAnchors(editor, previewRangeTargets, {
+      container,
+      editable,
+    });
+    for (const [id, geometry] of previewMeasured) {
+      const top = anchorTopFromRangeGeometry(
+        geometry,
+        originTop,
+        zoom,
+        anchorOffset,
+        Boolean(frame)
+      );
+      if (top !== null) {
+        tops.set(id, top);
+        fallbackBlockKeys.delete(id);
+      }
+    }
+  }
+
+  for (const [id, key] of fallbackBlockKeys) {
+    if (!key) continue;
+    const node = editor.api.dom.resolveDOMNode(key);
+    if (!node) continue;
+    const rawRect = node.getBoundingClientRect();
+    if (!isPaintedRect(rawRect)) continue;
+    const projected = frame
+      ? projectViewportRectToContainer(
+          {
+            bottom: rawRect.bottom,
+            height: rawRect.height,
+            left: rawRect.left,
+            right: rawRect.right,
+            top: rawRect.top,
+            width: rawRect.width,
+            x: rawRect.left,
+            y: rawRect.top,
+          },
+          frame
+        )
+      : null;
+    const top = projected
+      ? Math.max(projected.top - anchorOffset, 0)
+      : Math.max((rawRect.top - originTop) / zoom - anchorOffset, 0);
+    tops.set(id, top);
+  }
+
+  return tops;
+}
 
 /**
  * Measures a range's zoom-adjusted vertical anchor position relative to the
@@ -304,6 +508,9 @@ export type FloatingDiscussionAuthoredRead = Readonly<{
   }>;
   groupOf: (changeId: string) => AuthoredChangeGroup | null | undefined;
   outcome?: (id: string, incarnation?: string) => string | null | undefined;
+  viewBlocks?: (
+    target: AuthoredViewBlockTarget
+  ) => readonly AuthoredViewBlock[];
 }>;
 
 export type FloatingDiscussionEditorLike = Readonly<{
@@ -483,7 +690,13 @@ export function readFloatingDiscussionItems(
       });
       for (const change of pageItems) {
         const group = read.groupOf(change.id);
-        const range = change.ranges[0];
+        const range =
+          change.ranges[0] ??
+          (group && read.viewBlocks
+            ? read
+                .viewBlocks({ groupId: group.id })
+                .find((block) => block.ranges.length > 0)?.ranges[0]
+            : undefined);
         if (group && range && !groups.has(group.id)) {
           groups.set(group.id, { group, range });
         }

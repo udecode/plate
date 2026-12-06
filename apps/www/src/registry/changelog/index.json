@@ -207,6 +207,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-floating-discussion-batched-anchors",
+      "href": "/registry/changelog/2026-12-06-floating-discussion-batched-anchors.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Batch floating discussion anchor measurements and support authored preview view blocks",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["floating-discussion"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-image-text-wrap-and-crop",
       "href": "/registry/changelog/2026-12-06-image-text-wrap-and-crop.json",
       "status": "draft",

@@ -2,18 +2,29 @@ import type { Editor } from '../../../core';
 import {
   type Element,
   ElementApi,
+  isRelativeAnchorOffset,
   type Node,
+  type Path,
+  PathApi,
+  type Point,
+  type Range,
+  RangeApi,
   readShownElementById,
+  type RelativeAnchorOffset,
+  relocateTextQuoteAnchor,
   TextApi,
+  type TextQuoteAnchor,
 } from '../../../facade';
 import { strokePolygon } from '../../../internal/penStroke.internal';
 import type {
   InkCopy,
   InkLine,
   InkMark,
+  InkMarkBlock,
   InkPassage,
   InkSample,
 } from './BaseInkPlugin';
+import { matchMarkBlock } from './inkAnchor.internal';
 import {
   INK_VOID,
   type InkBox,
@@ -38,8 +49,10 @@ const VOID_PILL_COLOR = '#f3f4f6';
 const VOID_TEXT_COLOR = '#374151';
 const PRIOR_OPACITY = 0.4;
 const PAPER_LUMINANCE_MAX = 0.85;
-const FALLBACK_LINE_HEIGHT = 22;
-const FALLBACK_CHAR_WIDTH = 8.4;
+const DEFAULT_LINE_HEIGHT = 22;
+const DEFAULT_CHAR_WIDTH_RATIO = 0.52;
+const DEFAULT_MEASURE_CHARS = 72;
+const QUOTE_CONTEXT_CHARS = 32;
 
 const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const RGB_COLOR_RE =
@@ -55,8 +68,32 @@ export type InkPassageSvgSuggestion = Readonly<{
   start: number;
 }>;
 
+/** Measured line-box geometry for one visual line (compatible with `LineBox`). */
+export type InkPassageSvgLineBox = Readonly<{
+  endOffset: number;
+  relativeRect: InkBox | null;
+  startOffset: number;
+  viewportRect: InkBox;
+}>;
+
+/** Measured block layout (compatible with `LineBoxAnchors`). */
+export type InkPassageSvgBlockLayout = Readonly<{
+  blockGeometry?: Readonly<{
+    relativeRect: InkBox | null;
+    viewportRect: InkBox;
+  }>;
+  lines: readonly InkPassageSvgLineBox[];
+  text?: string;
+}>;
+
 /** Options for pure-JS headless SVG rendering of an `InkPassage`. */
 export type InkPassageSvgOptions = Readonly<{
+  /**
+   * Measured line-box geometry keyed by block id (accepts `measureLineBoxAnchors`
+   * / `useLineBoxAnchors` snapshots directly) so strokes and text follow real
+   * reflowed line geometry across container widths and font sizes.
+   */
+  lineBoxes?: Readonly<Record<string, InkPassageSvgBlockLayout>>;
   /** Longest output SVG dimension in CSS pixels. Defaults to `2048`. */
   maxSide?: number;
   /** Mark ids rendered faded (`0.4` opacity) beneath fresh marks as prior-round context. */
@@ -216,42 +253,286 @@ const collectInlineVoidLabels = (
   return labels;
 };
 
-const averageMetricsOf = (
-  copy: InkCopy | undefined
+const measuredLinesOf = (
+  layout: InkPassageSvgBlockLayout | undefined,
+  text: string
+): Readonly<{ lines: readonly InkLine[]; width: number }> | null => {
+  if (!layout || layout.lines.length === 0) return null;
+  if (layout.text !== undefined && layout.text !== text) return null;
+
+  const blockRect =
+    layout.blockGeometry?.relativeRect ?? layout.blockGeometry?.viewportRect;
+  const rects = layout.lines.map(
+    (line) => line.relativeRect ?? line.viewportRect
+  );
+  const originLeft =
+    blockRect?.left ?? Math.min(...rects.map((rect) => rect.left));
+  const originTop =
+    blockRect?.top ?? Math.min(...rects.map((rect) => rect.top));
+
+  let maxRight = blockRect?.width ?? 0;
+  const lines: InkLine[] = [];
+
+  for (let index = 0; index < layout.lines.length; index++) {
+    const source = layout.lines[index];
+    const rect = rects[index];
+    const left = rect.left - originLeft;
+    const top = rect.top - originTop;
+    const width = Math.max(0, rect.width);
+    const height = Math.max(1, rect.height);
+    const end = Math.max(0, Math.min(text.length, source.endOffset));
+
+    if (left + width > maxRight) maxRight = left + width;
+    lines.push({ end, height, left, top, width });
+  }
+
+  return { lines, width: Math.max(1, maxRight) };
+};
+
+const deriveBlockMetrics = (
+  copy: InkCopy | undefined,
+  marks: readonly InkMark[],
+  text: string
 ): Readonly<{ charWidth: number; lineHeight: number; width: number }> => {
-  if (!copy || copy.lines.length === 0) {
+  if (copy && copy.lines.length > 0) {
+    let totalChars = 0;
+    let totalWidth = 0;
+    let totalHeight = 0;
+
+    for (let index = 0; index < copy.lines.length; index++) {
+      const line = copy.lines[index];
+      const start = lineStart(copy.lines, index);
+      const chars = Math.max(0, line.end - start);
+
+      totalChars += chars;
+      totalWidth += line.width;
+      totalHeight += line.height;
+    }
+
+    const lineHeight = Math.max(
+      14,
+      totalHeight > 0 ? totalHeight / copy.lines.length : DEFAULT_LINE_HEIGHT
+    );
+    const charWidth =
+      totalChars > 0 && totalWidth > 0
+        ? Math.max(4, Math.min(28, totalWidth / totalChars))
+        : Math.max(4, Math.min(28, lineHeight * DEFAULT_CHAR_WIDTH_RATIO));
+
     return {
-      charWidth: FALLBACK_CHAR_WIDTH,
-      lineHeight: FALLBACK_LINE_HEIGHT,
-      width: 640,
+      charWidth,
+      lineHeight,
+      width: Math.max(120, copy.width),
     };
   }
 
-  let totalChars = 0;
-  let totalWidth = 0;
-  let totalHeight = 0;
+  let runChars = 0;
+  let runWidth = 0;
+  let maxRunRight = 0;
 
-  for (let index = 0; index < copy.lines.length; index++) {
-    const line = copy.lines[index];
-    const start = lineStart(copy.lines, index);
-    const chars = Math.max(0, line.end - start);
+  if (copy) {
+    for (const mark of marks) {
+      for (const block of mark.blocks) {
+        if (block.copy !== copy.id) continue;
+        for (const run of block.runs) {
+          const chars = run.end - run.start;
 
-    totalChars += chars;
-    totalWidth += line.width;
-    totalHeight += line.height;
+          if (chars > 0 && run.width > 0) {
+            runChars += chars;
+            runWidth += run.width;
+          }
+          if (run.left + run.width > maxRunRight) {
+            maxRunRight = run.left + run.width;
+          }
+        }
+      }
+    }
   }
 
   const lineHeight =
-    totalHeight > 0 ? totalHeight / copy.lines.length : FALLBACK_LINE_HEIGHT;
+    copy && copy.height > 0 && copy.height <= 96
+      ? Math.max(14, copy.height)
+      : DEFAULT_LINE_HEIGHT;
   const charWidth =
-    totalChars > 0 && totalWidth > 0
-      ? Math.max(4, Math.min(20, totalWidth / totalChars))
-      : FALLBACK_CHAR_WIDTH;
+    runChars > 0 && runWidth > 0
+      ? Math.max(4, Math.min(28, runWidth / runChars))
+      : Math.max(4, Math.min(28, lineHeight * DEFAULT_CHAR_WIDTH_RATIO));
+  const width =
+    copy && copy.width > 0
+      ? Math.max(120, copy.width)
+      : Math.max(
+          120,
+          maxRunRight,
+          Math.min(
+            Math.round(charWidth * DEFAULT_MEASURE_CHARS),
+            Math.ceil(Math.max(1, text.length) * charWidth)
+          )
+        );
+
+  return { charWidth, lineHeight, width };
+};
+
+const pointOffsetInBlock = (
+  schema: Readonly<{
+    isInline: (node: Node) => boolean;
+    isVoid: (node: Node) => boolean;
+  }>,
+  block: Node,
+  blockPath: Path,
+  point: Point
+): number | null => {
+  if (!PathApi.isDescendant(point.path, blockPath)) return null;
+
+  const relPath = point.path.slice(blockPath.length);
+  let offset = 0;
+  let found: number | null = null;
+
+  const walk = (node: Node, path: readonly number[]) => {
+    if (found !== null) return;
+    if (TextApi.isText(node)) {
+      if (
+        path.length === relPath.length &&
+        path.every((step, idx) => step === relPath[idx])
+      ) {
+        found = offset + Math.max(0, Math.min(node.text.length, point.offset));
+
+        return;
+      }
+      offset += node.text.length;
+
+      return;
+    }
+    if (!ElementApi.isElement(node)) return;
+    if (schema.isInline(node) && schema.isVoid(node)) {
+      if (
+        relPath.length >= path.length &&
+        path.every((step, idx) => step === relPath[idx])
+      ) {
+        found = offset;
+
+        return;
+      }
+      offset += 1;
+
+      return;
+    }
+    for (let index = 0; index < node.children.length; index++) {
+      walk(node.children[index], [...path, index]);
+      if (found !== null) return;
+    }
+  };
+
+  if (ElementApi.isElement(block)) {
+    for (let index = 0; index < block.children.length; index++) {
+      walk(block.children[index], [index]);
+      if (found !== null) return found;
+    }
+  }
+
+  return found;
+};
+
+const relocateMarkViaTextQuote = (
+  editor: Editor,
+  holder: Readonly<{ node: Node; path: Path }>,
+  savedCopy: InkCopy,
+  blockEntry: InkMarkBlock,
+  mark: InkMark,
+  live: InkLiveBlock
+): Readonly<{ dx: number; dy: number }> | null => {
+  if (mark.margin || blockEntry.runs.length === 0) return null;
+
+  let copyStart = Number.POSITIVE_INFINITY;
+  let copyEnd = Number.NEGATIVE_INFINITY;
+  let savedRunLeft = Number.POSITIVE_INFINITY;
+
+  for (const run of blockEntry.runs) {
+    if (run.start < copyStart) copyStart = run.start;
+    if (run.end > copyEnd) copyEnd = run.end;
+    if (run.left < savedRunLeft) savedRunLeft = run.left;
+  }
+
+  if (
+    !Number.isFinite(copyStart) ||
+    !Number.isFinite(copyEnd) ||
+    copyEnd <= copyStart
+  ) {
+    return null;
+  }
+
+  const exact = savedCopy.text.slice(copyStart, copyEnd);
+
+  if (exact.trim().length < 2) return null;
+
+  const prefix = savedCopy.text.slice(
+    Math.max(0, copyStart - QUOTE_CONTEXT_CHARS),
+    copyStart
+  );
+  const suffix = savedCopy.text.slice(
+    copyEnd,
+    Math.min(savedCopy.text.length, copyEnd + QUOTE_CONTEXT_CHARS)
+  );
+  const textAnchor: TextQuoteAnchor = {
+    hint: {
+      end: { elementId: savedCopy.block, offset: copyEnd },
+      start: { elementId: savedCopy.block, offset: copyStart },
+    },
+    quote: {
+      exact,
+      ...(prefix ? { prefix } : {}),
+      ...(suffix ? { suffix } : {}),
+    },
+  };
+
+  const relocated = relocateTextQuoteAnchor(editor, textAnchor);
+
+  if (relocated.status === 'orphaned') return null;
+
+  const range: Range = relocated.range;
+  const startOffset = pointOffsetInBlock(
+    editor.read.schema,
+    holder.node,
+    holder.path,
+    RangeApi.start(range)
+  );
+  const endOffset = pointOffsetInBlock(
+    editor.read.schema,
+    holder.node,
+    holder.path,
+    RangeApi.end(range)
+  );
+
+  if (startOffset === null || endOffset === null || endOffset <= startOffset) {
+    return null;
+  }
+
+  const liveBox = live.measure(startOffset, endOffset);
+
+  if (!liveBox) return null;
+
+  const savedLine =
+    savedCopy.lines.length > 0
+      ? savedCopy.lines[lineOf(savedCopy.lines, copyStart)]
+      : undefined;
+  const savedOriginX = blockEntry.left + savedRunLeft;
+  const savedOriginY = blockEntry.top + (savedLine?.top ?? 0);
+  const firstSample = mark.samples[0];
+
+  if (!firstSample) return null;
+
+  const relativeOffset: RelativeAnchorOffset = {
+    dx: firstSample[0] - savedOriginX,
+    dy: firstSample[1] - savedOriginY,
+    textAnchor,
+  };
+
+  if (!isRelativeAnchorOffset(relativeOffset)) return null;
+
+  const liveOriginX = live.box.left + liveBox.left;
+  const liveOriginY = live.box.top + liveBox.top;
 
   return {
-    charWidth,
-    lineHeight: Math.max(14, lineHeight),
-    width: Math.max(120, copy.width),
+    dx: liveOriginX + relativeOffset.dx - firstSample[0],
+    dy: liveOriginY + relativeOffset.dy - firstSample[1],
   };
 };
 
@@ -305,7 +586,7 @@ const createSyntheticLiveBlock = (
   const lastLine = lines.at(-1);
   const height = lastLine
     ? lastLine.top + lastLine.height
-    : FALLBACK_LINE_HEIGHT;
+    : DEFAULT_LINE_HEIGHT;
   const box: InkBox = { height, left: 0, top: 0, width };
 
   return {
@@ -534,7 +815,12 @@ export function renderInkPassageSvgFor(
   }
   if (marks.length === 0) return null;
 
+  const measuredPassage = measuredLinesOf(
+    options?.lineBoxes?.[passage.block],
+    now.text
+  );
   const allExactSingleCopy =
+    !measuredPassage &&
     savedCopy !== undefined &&
     savedCopy.lines.length > 0 &&
     inkHolds(savedCopy, now) &&
@@ -542,10 +828,12 @@ export function renderInkPassageSvgFor(
       mark.blocks.every((block) => block.copy === savedCopy.id)
     );
 
-  const metrics = averageMetricsOf(savedCopy);
-  const liveLines = allExactSingleCopy
-    ? savedCopy.lines
-    : synthesizeLines(now.text, metrics);
+  const metrics = deriveBlockMetrics(savedCopy, marks, now.text);
+  const liveLines = measuredPassage
+    ? measuredPassage.lines
+    : allExactSingleCopy
+      ? savedCopy.lines
+      : synthesizeLines(now.text, metrics);
 
   if (liveLines.length === 0) return null;
 
@@ -553,7 +841,7 @@ export function renderInkPassageSvgFor(
     now.text,
     now.voids,
     liveLines,
-    metrics.width
+    measuredPassage ? measuredPassage.width : metrics.width
   );
 
   // Filter lines overlapping `[passage.start, passage.start + passage.text.length]`.
@@ -614,9 +902,14 @@ export function renderInkPassageSvgFor(
         if (!siblingHolder) return undefined;
 
         const siblingNow = inkText(editor.read.schema, siblingHolder.node);
-        const siblingMetrics = averageMetricsOf(c);
-        const siblingLines =
-          c.lines.length > 0 && inkHolds(c, siblingNow)
+        const siblingMeasured = measuredLinesOf(
+          options?.lineBoxes?.[c.block],
+          siblingNow.text
+        );
+        const siblingMetrics = deriveBlockMetrics(c, [mark], siblingNow.text);
+        const siblingLines = siblingMeasured
+          ? siblingMeasured.lines
+          : c.lines.length > 0 && inkHolds(c, siblingNow)
             ? c.lines
             : synthesizeLines(siblingNow.text, siblingMetrics);
 
@@ -626,20 +919,43 @@ export function renderInkPassageSvgFor(
           siblingNow.text,
           siblingNow.voids,
           siblingLines,
-          siblingMetrics.width
+          siblingMeasured ? siblingMeasured.width : siblingMetrics.width
         );
       });
-      const placed = placeMark({
-        copies: resolvedCopies,
-        live: liveForMark,
-        margins: { left: 160, right: 160 },
-        mark,
-      });
+      const singleBlockCopy =
+        resolvedCopies.length === 1 && resolvedCopies[0].block === passage.block
+          ? resolvedCopies[0]
+          : undefined;
+      const quoteRelocated =
+        singleBlockCopy &&
+        !mark.margin &&
+        matchMarkBlock(singleBlockCopy, blockEntry, syntheticLive).kind ===
+          'changed'
+          ? relocateMarkViaTextQuote(
+              editor,
+              holder,
+              singleBlockCopy,
+              blockEntry,
+              mark,
+              syntheticLive
+            )
+          : null;
 
-      if (!placed) continue;
-      ({ dx, dy } = placed);
-      if (placed.strokes && placed.strokes.length > 0) {
-        ({ strokes } = placed);
+      if (quoteRelocated) {
+        ({ dx, dy } = quoteRelocated);
+      } else {
+        const placed = placeMark({
+          copies: resolvedCopies,
+          live: liveForMark,
+          margins: { left: 160, right: 160 },
+          mark,
+        });
+
+        if (!placed) continue;
+        ({ dx, dy } = placed);
+        if (placed.strokes && placed.strokes.length > 0) {
+          ({ strokes } = placed);
+        }
       }
     }
 
