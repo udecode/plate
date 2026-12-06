@@ -12,6 +12,7 @@ import {
 } from '../core/causal/step-closure';
 import {
   bindV4DocumentChange,
+  createInternalDocumentChange,
   createV4DocumentChange,
   documentChangeBetween,
   getInternalDocumentChangeRecords,
@@ -40,6 +41,7 @@ import { extractV4Between } from '../core/change/v4/extract';
 import { rebaseV4Changes } from '../core/change/v4/rebase';
 import type { V4Step } from '../core/change/v4/types';
 import { isFillElementId } from '../core/element-id';
+import { getRecordText, getValueRecords } from '../core/record-store';
 import { readNamedRootChildren } from '../internal/root-location';
 import type { Batch } from './history';
 import {
@@ -604,7 +606,7 @@ export type SelectiveRebaseOutcome =
       reason: 'deleted-parent' | 'root-content-diverged' | 'rebase-failed';
     }>;
 
-const stepsOfChange = (
+export const stepsOfChange = (
   base: JsonEditorValue,
   change: DocumentChange,
   isSetValued: DocumentSetPropertyResolver
@@ -1117,9 +1119,87 @@ export const checkRestoredBlockDivergence = (
   return conflicting.length > 0 ? Object.freeze(conflicting) : null;
 };
 
+type ImmutableRecordOps = ReadonlyMap<
+  string,
+  ReadonlyMap<string, string | null>
+>;
+
+const deletesAuthoredVerdict = (records: ImmutableRecordOps): boolean => {
+  const ops = records.get('authored-verdicts');
+
+  if (!ops) return false;
+  for (const value of ops.values()) {
+    if (value === null) return true;
+  }
+
+  return false;
+};
+
+/**
+ * Returns true when a history change drops an authored verdict record with zero
+ * surviving tree steps left to restore its pending review marks.
+ */
+export const hasOrphanedVerdictDrop = (
+  base: EditorDocumentValue,
+  change: DocumentChange,
+  isSetValued: DocumentSetPropertyResolver
+): boolean => {
+  if (!deletesAuthoredVerdict(getInternalDocumentChangeRecords(change))) {
+    return false;
+  }
+
+  return (stepsOfChange(base, change, isSetValued)?.length ?? 0) === 0;
+};
+
+const filterRebasedImmutableRecords = (
+  entryRecords: ImmutableRecordOps,
+  currentDoc: JsonEditorValue,
+  interveningRecords: ReadonlyArray<ImmutableRecordOps | undefined>
+): ImmutableRecordOps => {
+  if (entryRecords.size === 0) return entryRecords;
+
+  const currentStore = getValueRecords(currentDoc);
+  const filtered = new Map<string, Map<string, string | null>>();
+
+  for (const [set, ops] of entryRecords) {
+    const kept = new Map<string, string | null>();
+
+    for (const [id, json] of ops) {
+      let shadowed = false;
+
+      for (const forward of interveningRecords) {
+        if (forward?.get(set)?.has(id)) {
+          shadowed = true;
+          break;
+        }
+      }
+      if (shadowed) continue;
+
+      const currentJson = getRecordText(currentStore, set, id);
+
+      if (json === null) {
+        if (currentJson === undefined) continue;
+      } else if (currentJson === json) {
+        continue;
+      } else if (currentJson !== undefined) {
+        // Immutable record key already holds a different value; do not throw
+        // EditorRecordConflictError during selective rebase.
+        continue;
+      }
+
+      kept.set(id, json);
+    }
+
+    if (kept.size > 0) filtered.set(set, kept);
+  }
+
+  return filtered;
+};
+
 export type SelectiveForwardStep<V extends Value = Value> = Readonly<{
   after: EditorDocumentValue<V>;
   base: EditorDocumentValue<V>;
+  records?: ImmutableRecordOps;
   steps: readonly V4Step[];
 }>;
 
@@ -1147,9 +1227,12 @@ export const buildInitialSelectiveForwards = <V extends Value>(
     const forwardSteps = stepsOfChange(stepBase, forwardChange, isSetValued);
 
     if (forwardSteps === null) return null;
+    const forwardRecords = getInternalDocumentChangeRecords(forwardChange);
+
     forwards.push({
       after: forwardAfter,
       base: stepBase,
+      ...(forwardRecords.size > 0 ? { records: forwardRecords } : {}),
       steps: forwardSteps,
     });
   }
@@ -1196,10 +1279,24 @@ export const cancelSelectiveForwardDiamond = <V extends Value>(
 
     if (!res.ok) return null;
 
-    const nextAfter = res.after as EditorDocumentValue<V>;
+    let nextAfter = res.after as EditorDocumentValue<V>;
+
+    if (fwd.records && fwd.records.size > 0) {
+      const recordChange = createInternalDocumentChange(new Map(), {
+        records: fwd.records,
+      });
+
+      try {
+        nextAfter = recordChange.apply(nextAfter);
+      } catch {
+        return null;
+      }
+    }
+
     const nextFwd: SelectiveForwardStep<V> = {
       after: nextAfter,
       base: cancelAfter,
+      ...(fwd.records && fwd.records.size > 0 ? { records: fwd.records } : {}),
       steps: res.aPrime,
     };
 
@@ -1274,18 +1371,36 @@ export const rebaseSalvagedRefusalChange = <V extends Value>(
     };
   }
 
+  const salvagedRecords = filterRebasedImmutableRecords(
+    getInternalDocumentChangeRecords(salvagedChange),
+    currentDoc,
+    []
+  );
+
   if (liveness.appliedSteps.length === 0) {
-    return {
-      change: DocumentChange.empty,
-      missingParents: [...liveness.missingParents],
-      ok: true,
-    };
+    if (salvagedRecords.size === 0) {
+      return {
+        change: DocumentChange.empty,
+        missingParents: [...liveness.missingParents],
+        ok: true,
+      };
+    }
+    if (
+      liveness.missingParents.length > 0 ||
+      deletesAuthoredVerdict(salvagedRecords)
+    ) {
+      return {
+        missingParents: [...liveness.missingParents],
+        ok: false,
+        reason: 'deleted-parent',
+      };
+    }
   }
 
   try {
     const change = bindV4DocumentChange(
       createV4DocumentChange(liveness.appliedSteps, {
-        records: getInternalDocumentChangeRecords(salvagedChange),
+        records: salvagedRecords,
       }),
       currentDoc
     );
@@ -1316,7 +1431,8 @@ export const rebaseSelectiveEntryToHead = <V extends Value>(
   isSetValued: DocumentSetPropertyResolver,
   mode: HistoryMissingParentPolicy,
   extraForwardChanges: ReadonlyArray<SelectiveForwardStep<V>> = [],
-  effectiveForwards?: ReadonlyArray<SelectiveForwardStep<V> | null>
+  effectiveForwards?: ReadonlyArray<SelectiveForwardStep<V> | null>,
+  hasPreservedRefusal = false
 ): SelectiveRebaseOutcome => {
   const entry = entries[targetIndex];
   const initialSteps = stepsOfChange(
@@ -1331,6 +1447,7 @@ export const rebaseSelectiveEntryToHead = <V extends Value>(
 
   let steps: readonly V4Step[] = initialSteps;
   const allMissing = new Set<string>();
+  const interveningRecords: Array<ImmutableRecordOps | undefined> = [];
 
   for (let j = targetIndex - 1; j >= 0; j -= 1) {
     let stepBase: EditorDocumentValue<V>;
@@ -1344,6 +1461,9 @@ export const rebaseSelectiveEntryToHead = <V extends Value>(
       stepBase = fwd.base;
       forwardAfter = fwd.after;
       forwardSteps = fwd.steps;
+      if (fwd.records && fwd.records.size > 0) {
+        interveningRecords.push(fwd.records);
+      }
     } else {
       const newer = entries[j];
 
@@ -1359,6 +1479,9 @@ export const rebaseSelectiveEntryToHead = <V extends Value>(
         });
       }
       forwardSteps = stepsOfChange(stepBase, forwardChange, isSetValued);
+      const newerRecords = getInternalDocumentChangeRecords(forwardChange);
+
+      if (newerRecords.size > 0) interveningRecords.push(newerRecords);
     }
 
     if (forwardSteps === null) {
@@ -1379,6 +1502,9 @@ export const rebaseSelectiveEntryToHead = <V extends Value>(
   }
 
   for (const extra of extraForwardChanges) {
+    if (extra.records && extra.records.size > 0) {
+      interveningRecords.push(extra.records);
+    }
     const rebased = rebaseStepsOverForward(
       extra.base,
       extra.after,
@@ -1414,18 +1540,40 @@ export const rebaseSelectiveEntryToHead = <V extends Value>(
 
   for (const m of liveness.missingParents) allMissing.add(m);
 
+  const rebasedRecords = filterRebasedImmutableRecords(
+    getInternalDocumentChangeRecords(entry.batch.change),
+    currentDoc,
+    interveningRecords
+  );
+
+  // Never apply orphaned immutable records when a mixed entry's tree steps were
+  // dropped by missing parents, or when an authored verdict drop has zero tree
+  // steps left to restore its pending marks.
   if (liveness.appliedSteps.length === 0) {
-    return {
-      change: DocumentChange.empty,
-      missingParents: [...allMissing],
-      ok: true,
-    };
+    if (rebasedRecords.size === 0) {
+      return {
+        change: DocumentChange.empty,
+        missingParents: [...allMissing],
+        ok: true,
+      };
+    }
+    if (
+      allMissing.size > 0 ||
+      hasPreservedRefusal ||
+      deletesAuthoredVerdict(rebasedRecords)
+    ) {
+      return {
+        missingParents: [...allMissing],
+        ok: false,
+        reason: 'deleted-parent',
+      };
+    }
   }
 
   try {
     const change = bindV4DocumentChange(
       createV4DocumentChange(liveness.appliedSteps, {
-        records: getInternalDocumentChangeRecords(entry.batch.change),
+        records: rebasedRecords,
       }),
       currentDoc
     );
@@ -1441,5 +1589,162 @@ export const rebaseSelectiveEntryToHead = <V extends Value>(
       ok: false,
       reason: 'rebase-failed',
     };
+  }
+};
+
+/**
+ * Rebases an authored decision's `unsettle` (D1 -> D_unsettled) and optional
+ * `rest` (D_unsettled -> D0) forward across intervening entries onto
+ * `currentDoc`, transforming each intervening forward step over `unsettle` so
+ * `rest` is always rebased in `D_unsettled` coordinates.
+ */
+export const rebaseSelectiveUnsettleAndRest = <V extends Value>(
+  entries: ReadonlyArray<SelectiveEntryLike<V>>,
+  targetIndex: number,
+  rawUnsettle: DocumentChange,
+  rawRest: DocumentChange | undefined,
+  currentDoc: EditorDocumentValue<V>,
+  isSetValued: DocumentSetPropertyResolver,
+  mode: HistoryMissingParentPolicy
+): Readonly<{ rest?: DocumentChange; unsettle?: DocumentChange }> => {
+  const targetEntry = entries[targetIndex];
+  const unsettleEntries = entries.map((entry, idx) =>
+    idx === targetIndex
+      ? { ...entry, batch: { ...entry.batch, change: rawUnsettle } }
+      : entry
+  );
+  const unsettleOutcome = rebaseSelectiveEntryToHead(
+    unsettleEntries,
+    targetIndex,
+    currentDoc,
+    isSetValued,
+    mode
+  );
+
+  if (!unsettleOutcome.ok) return {};
+  if (!rawRest) return { unsettle: unsettleOutcome.change };
+
+  const unsettleSteps0 = stepsOfChange(
+    targetEntry.base,
+    rawUnsettle,
+    isSetValued
+  );
+
+  if (unsettleSteps0 === null) return { unsettle: unsettleOutcome.change };
+
+  try {
+    let curUnsettleSteps = unsettleSteps0;
+    let curUnsettledDoc = rawUnsettle.apply(targetEntry.base);
+    const initialRestSteps = stepsOfChange(
+      curUnsettledDoc,
+      rawRest,
+      isSetValued
+    );
+
+    if (initialRestSteps === null) return { unsettle: unsettleOutcome.change };
+
+    const unsettledForwards: Array<SelectiveForwardStep<V>> = [];
+
+    for (let j = targetIndex - 1; j >= 0; j -= 1) {
+      const newer = entries[j];
+      const stepBase = newer.replay.record().after;
+      const forwardAfter = newer.base;
+      let forwardChange: DocumentChange;
+
+      try {
+        forwardChange = newer.batch.change.invert(newer.base);
+      } catch {
+        forwardChange = documentChangeBetween(stepBase, forwardAfter, {
+          isSetValued,
+        });
+      }
+      const forwardSteps = stepsOfChange(stepBase, forwardChange, isSetValued);
+
+      if (forwardSteps === null) return { unsettle: unsettleOutcome.change };
+
+      if (forwardSteps.length === 0) continue;
+      if (curUnsettleSteps.length === 0) {
+        const nextUnsettled =
+          createV4DocumentChange(forwardSteps).apply(curUnsettledDoc);
+
+        unsettledForwards.push({
+          after: nextUnsettled,
+          base: curUnsettledDoc,
+          steps: forwardSteps,
+        });
+        curUnsettledDoc = nextUnsettled;
+        continue;
+      }
+
+      const diamond = rebaseV4Changes(
+        stepBase,
+        forwardSteps,
+        curUnsettleSteps,
+        {
+          computeAfter: false,
+          deduplicateEqualRestores: true,
+          formatConflictWinner: 'a',
+          insertTieBreak: 'b',
+        }
+      );
+
+      if (!diamond.ok) return { unsettle: unsettleOutcome.change };
+
+      const nextUnsettled =
+        diamond.aPrime.length === 0
+          ? curUnsettledDoc
+          : createV4DocumentChange(diamond.aPrime).apply(curUnsettledDoc);
+
+      unsettledForwards.push({
+        after: nextUnsettled,
+        base: curUnsettledDoc,
+        steps: diamond.aPrime,
+      });
+      curUnsettledDoc = nextUnsettled;
+      curUnsettleSteps = diamond.bPrime;
+    }
+
+    const finalUnsettledDoc = unsettleOutcome.change.apply(currentDoc);
+    let restSteps: readonly V4Step[] = initialRestSteps;
+
+    for (const fwd of unsettledForwards) {
+      const rebased = rebaseStepsOverForward(
+        fwd.base,
+        fwd.after,
+        fwd.steps,
+        restSteps,
+        mode
+      );
+
+      if (!rebased.ok) return { unsettle: unsettleOutcome.change };
+      ({ steps: restSteps } = rebased);
+    }
+
+    const dedup = deduplicateRestoredSteps(finalUnsettledDoc, restSteps);
+
+    if (!dedup.ok) return { unsettle: unsettleOutcome.change };
+
+    const liveness = evaluateStepLiveness(finalUnsettledDoc, dedup.steps, mode);
+
+    if (!liveness.ok) return { unsettle: unsettleOutcome.change };
+
+    const restRecords = filterRebasedImmutableRecords(
+      getInternalDocumentChangeRecords(rawRest),
+      finalUnsettledDoc,
+      []
+    );
+    const restChange =
+      liveness.appliedSteps.length === 0 && restRecords.size === 0
+        ? DocumentChange.empty
+        : bindV4DocumentChange(
+            createV4DocumentChange(liveness.appliedSteps, {
+              records: restRecords,
+            }),
+            finalUnsettledDoc
+          );
+
+    return { rest: restChange, unsettle: unsettleOutcome.change };
+  } catch {
+    return { unsettle: unsettleOutcome.change };
   }
 };

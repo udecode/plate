@@ -95,6 +95,8 @@ export {
   isEditorDryRun,
   isInTransaction,
   markTransactionChanged,
+  setEditorDefaultAuthor,
+  syncInternalConverge,
   withEditorUpdateRoot,
   withHistoryTextInsertIntent,
 } from './owner-store';
@@ -186,6 +188,7 @@ export type {
   SharedViewStateSubscription,
 } from './view-state';
 export { subscribe, subscribeCommit, subscribeFence } from './listener-state';
+export { isDocumentRecordsReplacement } from './owner-store';
 export type {
   EditorAdmissionCheck,
   EditorHistoryEdge,
@@ -316,8 +319,13 @@ export {
   readEditorCommitChangesHistoryTopStep,
   readEditorCommitHistoryEntry,
   readEditorCommitHistoryStep,
+  findEditorUndoStepIds,
+  hasEditorHistoryRuntime,
+  hasEditorPendingHistoryReplay,
   readEditorHistoryHeadRoots,
   readEditorHistoryReplayReceipt,
+  readEditorHistoryRevertRoots,
+  undoEditorHistoryStepById,
   readEditorStored,
   recordEditorHistoryEffect,
   recordEditorHistoryReplayReceipt,

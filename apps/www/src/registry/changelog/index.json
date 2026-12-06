@@ -74,6 +74,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-suggestion-review-bar-rewind-and-author-undo",
+      "href": "/registry/changelog/2026-12-06-suggestion-review-bar-rewind-and-author-undo.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Use targeted authored rewind for the bulk decision Undo toast and add a per-author Undo button in SuggestionReviewBar",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["suggestion-review-bar"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-sync-review-stale-refusal",
       "href": "/registry/changelog/2026-12-06-sync-review-stale-refusal.json",
       "status": "draft",

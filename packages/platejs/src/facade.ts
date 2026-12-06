@@ -279,6 +279,7 @@ export type {
   TxDeclaredMethod,
   TxMethodDeclarations,
   Value,
+  ValueReplaceOptions,
   WithNodeTarget,
   EditorSchemaSource,
 } from 'plitejs';
@@ -499,6 +500,7 @@ export {
   getStateViewPresentation,
   getViewAuthor,
   getViewPresentation,
+  setEditorDefaultAuthor,
   onPresentationRelease,
   type ViewPresentation,
   holdsCaret,

@@ -4585,7 +4585,7 @@
           "kind": "type",
           "name": "EditorTransactionValueApi",
           "runtime": false,
-          "signature": "type EditorTransactionValueApi<V extends Value = Value> = EditorStateValueApi<V> & {\n  /**\n   * Load a complete document and its metadata, resetting local history.\n   * A root-bound view instead authors a replacement of its own root;\n   * load document metadata through the complete editor.\n   */\n  replace: (input: SnapshotInput<V>) => void;\n};",
+          "signature": "type EditorTransactionValueApi<V extends Value = Value> = EditorStateValueApi<V> & {\n  /**\n   * Load a complete document and its metadata, resetting local history.\n   * A root-bound view instead authors a replacement of its own root;\n   * load document metadata through the complete editor.\n   */\n  replace: (input: SnapshotInput<V>, options?: ValueReplaceOptions) => void;\n};",
           "source": null,
           "typeParameters": [
             "V extends Value = Value"
@@ -5336,7 +5336,7 @@
           "kind": "type",
           "name": "HistoryPluginState",
           "runtime": false,
-          "signature": "type HistoryPluginState = {\n  maxDepth: number;\n  newBatchDelay: number;\n};",
+          "signature": "type HistoryPluginState = {\n  ignoredOrigins: readonly string[] | null;\n  maxDepth: number;\n  newBatchDelay: number;\n  trackedOrigins: readonly string[] | null;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -11862,6 +11862,17 @@
             "E"
           ]
         },
+        "platejs:ValueReplaceOptions": {
+          "aliases": [],
+          "documentation": "Options for `tx.value.replace(...)` controlling how document records reconcile with the incoming snapshot.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "ValueReplaceOptions",
+          "runtime": false,
+          "signature": "type ValueReplaceOptions = Readonly<{\n  /**\n   * How document records are reconciled during replacement.\n   * `'merge'` (default) adds records from `input` without removing existing records.\n   * `'replace'` replaces all non-retained record sets to match `input` exactly and\n   * throws when bound to a shared room.\n   */\n  records?: 'merge' | 'replace';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:WidenSpeculativeValue": {
           "aliases": [],
           "documentation": "Widen string literal initializers to `string` so later revisions type-check cleanly.",
@@ -13365,7 +13376,7 @@
           "kind": "const",
           "name": "AuthoredPlugin",
           "runtime": true,
-          "signature": "AuthoredPlugin: BasePlugin<Readonly<{\n  readonly dependencies: readonly [BasePluginDependencyReferenceFor<Plugin<Readonly<{\n    readonly schema: {\n      readonly records: {\n        readonly \"authored-contexts\": {\n          readonly history: \"retain\";\n        };\n        readonly \"authored-events\": {\n          readonly history: \"retain\";\n        };\n        readonly \"authored-landed\": {};\n        readonly \"authored-meta\": {};\n        readonly \"authored-reserves\": {};\n        readonly \"authored-verdicts\": {};\n      };\n    };\n  }> & Readonly<{\n    name: \"authoredRecords\";\n  }>>>];\n  readonly name: \"authored\";\n  readonly activate: true;\n  readonly contributions: true;\n  readonly api: {\n    proposeComparison: (input: Readonly<{\n      comparison: Comparison;\n      data?: EditorJsonObject;\n      granularity?: 'block' | 'document';\n      groupIds?: readonly string[];\n    }>) => AuthoredComparisonImportResult;\n    setView: (view: AuthoredView) => void;\n    subscribeChanges: (listener: (delta: AuthoredChangesDelta) => void) => () => void;\n    subscribeRefusals: (listener: (refusal: AuthoredRefusal) => void) => () => void;\n  };\n  readonly inject: true;\n  readonly read: {\n    view: () => AuthoredView;\n    change: (id: string) => AuthoredChange | null;\n    changes: (query?: AuthoredQuery) => AuthoredPage;\n    details: (id: string) => AuthoredChangeDetails | null;\n    groupDetails: (changeId: string, options?: Readonly<{\n      limit?: number;\n    }>) => AuthoredGroupDetails | null;\n    groups: (query?: AuthoredGroupQuery) => readonly AuthoredChangeGroup[];\n    groupOf: (changeId: string) => AuthoredChangeGroup | null;\n    groupMembers: (changeId: string) => readonly AuthoredChangeMember[] | null;\n    outcome: (id: string, incarnation?: string) => AuthoredOutcome | null;\n    gridLocked: (node: unknown) => boolean;\n    reviewOf: (node: unknown) => AuthoredReview;\n  };\n  readonly update: {\n    decide: TxDeclaredMethod<(decisions: AuthoredDecision | readonly AuthoredDecision[]) => AuthoredResult>;\n    withdraw: TxDeclaredMethod<(changes: readonly AuthoredChange[]) => AuthoredResult>;\n    propose: TxOnlyMethod<(options?: {\n      changeId?: string;\n      data?: EditorJsonObject;\n    }) => string>;\n  };\n}>> & Readonly<Record<never, never>>",
+          "signature": "AuthoredPlugin: BasePlugin<Readonly<{\n  readonly dependencies: readonly [BasePluginDependencyReferenceFor<Plugin<Readonly<{\n    readonly schema: {\n      readonly records: {\n        readonly \"authored-contexts\": {\n          readonly history: \"retain\";\n        };\n        readonly \"authored-events\": {\n          readonly history: \"retain\";\n        };\n        readonly \"authored-landed\": {};\n        readonly \"authored-meta\": {};\n        readonly \"authored-reserves\": {};\n        readonly \"authored-verdicts\": {};\n      };\n    };\n  }> & Readonly<{\n    name: \"authoredRecords\";\n  }>>>];\n  readonly name: \"authored\";\n  readonly activate: true;\n  readonly contributions: true;\n  readonly api: {\n    proposeComparison: (input: Readonly<{\n      comparison: Comparison;\n      data?: EditorJsonObject;\n      granularity?: 'block' | 'document';\n      groupIds?: readonly string[];\n    }>) => AuthoredComparisonImportResult;\n    rewind: (target?: AuthoredRewindTarget) => HistoryResult;\n    setView: (view: AuthoredView) => void;\n    subscribeChanges: (listener: (delta: AuthoredChangesDelta) => void) => () => void;\n    subscribeRefusals: (listener: (refusal: AuthoredRefusal) => void) => () => void;\n  };\n  readonly inject: true;\n  readonly read: {\n    view: () => AuthoredView;\n    change: (id: string) => AuthoredChange | null;\n    changes: (query?: AuthoredQuery) => AuthoredPage;\n    details: (id: string) => AuthoredChangeDetails | null;\n    groupDetails: (changeId: string, options?: Readonly<{\n      limit?: number;\n    }>) => AuthoredGroupDetails | null;\n    groups: (query?: AuthoredGroupQuery) => readonly AuthoredChangeGroup[];\n    groupOf: (changeId: string) => AuthoredChangeGroup | null;\n    groupMembers: (changeId: string) => readonly AuthoredChangeMember[] | null;\n    outcome: (id: string, incarnation?: string) => AuthoredOutcome | null;\n    gridLocked: (node: unknown) => boolean;\n    reviewOf: (node: unknown) => AuthoredReview;\n    canRewind: (target?: AuthoredRewindTarget) => boolean;\n  };\n  readonly update: {\n    decide: TxDeclaredMethod<(decisions: AuthoredDecision | readonly AuthoredDecision[]) => AuthoredResult>;\n    withdraw: TxDeclaredMethod<(changes: readonly AuthoredChange[]) => AuthoredResult>;\n    propose: TxOnlyMethod<(options?: {\n      changeId?: string;\n      data?: EditorJsonObject;\n    }) => string>;\n  };\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },
@@ -13432,6 +13443,17 @@
           "name": "AuthoredReview",
           "runtime": false,
           "signature": "type AuthoredReview = Readonly<{\n  /**\n   * The accepted value of each property a pending suggestion formats, with\n   * `undefined` where the accepted document has no such property.\n   */\n  accepted: Readonly<Record<string, EditorJsonValue | undefined>>;\n  /**\n   * Text an accepted deletion removed on another peer before this one typed\n   * beside it; the editor removes it right after the commit that brought it.\n   */\n  hidden: boolean;\n  /**\n   * Its pending changes: its own and the insertions it sits inside, without\n   * what a decision settled.\n   */\n  marks: readonly AuthoredMark[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/authored:AuthoredRewindTarget": {
+          "aliases": [],
+          "documentation": "Target for rewinding a single recorded review decision back to pending via\ncausal selective history undo. Omit to rewind the newest recorded decision\nstep; pass `{ stepId }` for an exact commit step, or `{ changeId }` for the\nnewest decision step that settled that change ID.",
+          "entrypoint": "platejs/authored",
+          "kind": "type",
+          "name": "AuthoredRewindTarget",
+          "runtime": false,
+          "signature": "type AuthoredRewindTarget = Readonly<{\n  changeId: string;\n}> | Readonly<{\n  stepId: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -19194,6 +19216,17 @@
             "V extends Value = Value"
           ]
         },
+        "platejs/history:HistoryEntrySummary": {
+          "aliases": [],
+          "documentation": "Lightweight public summary of one recorded history batch.",
+          "entrypoint": "platejs/history",
+          "kind": "type",
+          "name": "HistoryEntrySummary",
+          "runtime": false,
+          "signature": "type HistoryEntrySummary = Readonly<{\n  author?: string;\n  id: string;\n  origin?: string;\n  timestamp?: number;\n  txId?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/history:HistoryJSON": {
           "aliases": [],
           "documentation": "",
@@ -19202,6 +19235,61 @@
           "name": "HistoryJSON",
           "runtime": false,
           "signature": "type HistoryJSON = Readonly<{\n  redos: readonly unknown[];\n  schema: EditorSchemaIdentity;\n  undos: readonly unknown[];\n  /** 8 for every history this build saves (carrying v4 DocumentChangeJson). */\n  version: 8;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/history:HistoryMissingParentPolicy": {
+          "aliases": [],
+          "documentation": "Policy when a selective or peer undo targets an element whose parent was deleted.",
+          "entrypoint": "platejs/history",
+          "kind": "type",
+          "name": "HistoryMissingParentPolicy",
+          "runtime": false,
+          "signature": "type HistoryMissingParentPolicy = 'block' | 'skip';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/history:HistoryReplayOptions": {
+          "aliases": [],
+          "documentation": "Options for scoped `editor.api.history.undo` / `redo` calls.",
+          "entrypoint": "platejs/history",
+          "kind": "type",
+          "name": "HistoryReplayOptions",
+          "runtime": false,
+          "signature": "type HistoryReplayOptions = HistoryScopeFilter & Readonly<{\n  onMissingParent?: HistoryMissingParentPolicy;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/history:HistoryRevertOptions": {
+          "aliases": [],
+          "documentation": "Options for `editor.api.history.revert` and `WorkspaceUndoManager.revert`.",
+          "entrypoint": "platejs/history",
+          "kind": "type",
+          "name": "HistoryRevertOptions",
+          "runtime": false,
+          "signature": "type HistoryRevertOptions = Readonly<{\n  onMissingParent?: HistoryMissingParentPolicy;\n  revertAuthor?: string;\n  revertOrigin?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/history:HistoryRevertTarget": {
+          "aliases": [],
+          "documentation": "Discriminated selector for one-shot `editor.api.history.revert`.",
+          "entrypoint": "platejs/history",
+          "kind": "type",
+          "name": "HistoryRevertTarget",
+          "runtime": false,
+          "signature": "type HistoryRevertTarget = Readonly<{\n  author: string;\n  kind: 'author';\n}> | Readonly<{\n  kind: 'origin';\n  origin: string;\n}> | Readonly<{\n  kind: 'stepIds';\n  stepIds: readonly string[];\n}> | Readonly<{\n  kind: 'txId';\n  txId: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/history:HistoryScopeFilter": {
+          "aliases": [],
+          "documentation": "Scope filter selecting matching entries in a single-editor or workspace history ledger.",
+          "entrypoint": "platejs/history",
+          "kind": "type",
+          "name": "HistoryScopeFilter",
+          "runtime": false,
+          "signature": "type HistoryScopeFilter = Readonly<{\n  authors?: readonly string[];\n  ignoredOrigins?: readonly string[];\n  origins?: readonly string[];\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -25628,7 +25716,7 @@
           "kind": "type",
           "name": "EditorHistoryController",
           "runtime": false,
-          "signature": "type EditorHistoryController = {\n  canRedo: boolean;\n  canUndo: boolean;\n  onKeyDown: (event: KeyboardEvent$1) => void;\n  pending: HistoryDirection | null;\n  redo: () => void;\n  undo: () => void;\n};",
+          "signature": "type EditorHistoryController = {\n  canRedo: boolean;\n  canUndo: boolean;\n  onKeyDown: (event: KeyboardEvent$1) => void;\n  pending: HistoryDirection | null;\n  redo: () => void;\n  revert: (target: HistoryRevertTarget, options?: HistoryRevertOptions) => HistoryResult;\n  undo: () => void;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -27438,7 +27526,7 @@
           "kind": "type",
           "name": "EditorTransactionValueApi",
           "runtime": false,
-          "signature": "type EditorTransactionValueApi<V extends Value = Value> = EditorStateValueApi<V> & {\n  /**\n   * Load a complete document and its metadata, resetting local history.\n   * A root-bound view instead authors a replacement of its own root;\n   * load document metadata through the complete editor.\n   */\n  replace: (input: SnapshotInput<V>) => void;\n};",
+          "signature": "type EditorTransactionValueApi<V extends Value = Value> = EditorStateValueApi<V> & {\n  /**\n   * Load a complete document and its metadata, resetting local history.\n   * A root-bound view instead authors a replacement of its own root;\n   * load document metadata through the complete editor.\n   */\n  replace: (input: SnapshotInput<V>, options?: ValueReplaceOptions) => void;\n};",
           "source": null,
           "typeParameters": [
             "V extends Value = Value"
@@ -28408,7 +28496,7 @@
           "kind": "type",
           "name": "HistoryPluginState",
           "runtime": false,
-          "signature": "type HistoryPluginState = {\n  maxDepth: number;\n  newBatchDelay: number;\n};",
+          "signature": "type HistoryPluginState = {\n  ignoredOrigins: readonly string[] | null;\n  maxDepth: number;\n  newBatchDelay: number;\n  trackedOrigins: readonly string[] | null;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -35870,7 +35958,7 @@
           "kind": "type",
           "name": "UseEditorHistoryOptions",
           "runtime": false,
-          "signature": "type UseEditorHistoryOptions<TRoot extends RootKey = RootKey> = {\n  focusPolicy?: EditorHistoryFocusPolicy;\n} & ({\n  /** Bind commands and focus to this existing view, including outside an editor root. */\n  editor: Editor<any, any>;\n  root?: never;\n} | {\n  editor?: undefined;\n  root?: NamedRootKey<TRoot>;\n});",
+          "signature": "type UseEditorHistoryOptions<TRoot extends RootKey = RootKey> = {\n  /** Scope undo/redo availability and replay to matching authors or origins. */\n  filter?: HistoryScopeFilter;\n  focusPolicy?: EditorHistoryFocusPolicy;\n  /** Policy when selective replay encounters a deleted parent block. */\n  onMissingParent?: HistoryMissingParentPolicy;\n} & ({\n  /** Bind commands and focus to this existing view, including outside an editor root. */\n  editor: Editor<any, any>;\n  root?: never;\n} | {\n  editor?: undefined;\n  root?: NamedRootKey<TRoot>;\n});",
           "source": null,
           "typeParameters": [
             "TRoot extends RootKey = RootKey"
@@ -36365,6 +36453,17 @@
           "typeParameters": [
             "E"
           ]
+        },
+        "platejs/react:ValueReplaceOptions": {
+          "aliases": [],
+          "documentation": "Options for `tx.value.replace(...)` controlling how document records reconcile with the incoming snapshot.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "ValueReplaceOptions",
+          "runtime": false,
+          "signature": "type ValueReplaceOptions = Readonly<{\n  /**\n   * How document records are reconciled during replacement.\n   * `'merge'` (default) adds records from `input` without removing existing records.\n   * `'replace'` replaces all non-retained record sets to match `input` exactly and\n   * throws when bound to a shared room.\n   */\n  records?: 'merge' | 'replace';\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/react:ViewElementAttributeEntry": {
           "aliases": [],

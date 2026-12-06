@@ -35,6 +35,11 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>(
   return usePliteEditorHistory(
     options.editor || options.root || !editor || followsRoot
       ? options
-      : { editor, focusPolicy: options.focusPolicy }
+      : {
+          editor,
+          filter: options.filter,
+          focusPolicy: options.focusPolicy,
+          onMissingParent: options.onMissingParent,
+        }
   );
 }

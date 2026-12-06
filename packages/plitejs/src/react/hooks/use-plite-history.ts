@@ -6,7 +6,16 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import type { NamedRootKey, RootKey } from '../..';
+import type {
+  HistoryMissingParentPolicy,
+  HistoryReplayOptions,
+  HistoryResult,
+  HistoryRevertOptions,
+  HistoryRevertTarget,
+  HistoryScopeFilter,
+  NamedRootKey,
+  RootKey,
+} from '../..';
 import { readEditorHistoryHeadRoots } from '../../core/public-state';
 import { subscribeRootViewPresentation } from '../../core/root-target';
 import type { ViewPresentation } from '../../core/view-presentation';
@@ -17,8 +26,10 @@ import {
 } from '../editable/history-keyboard';
 import {
   applyModelOwnedHistoryIntent,
+  applyModelOwnedHistoryRevert,
   type HistoryGateAnswer,
   readHistoryGate,
+  readRevertGate,
 } from '../editable/mutation-history';
 import { failInvariant } from '../editable/runtime-editor-api';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
@@ -33,7 +44,11 @@ export type EditorHistoryFocusPolicy = EditableEditorHistoryFocusPolicy;
 
 /** Options for history commands and shortcut handling. */
 export type UseEditorHistoryOptions<TRoot extends RootKey = RootKey> = {
+  /** Scope undo/redo availability and replay to matching authors or origins. */
+  filter?: HistoryScopeFilter;
   focusPolicy?: EditorHistoryFocusPolicy;
+  /** Policy when selective replay encounters a deleted parent block. */
+  onMissingParent?: HistoryMissingParentPolicy;
 } & (
   | {
       /** Bind commands and focus to this existing view, including outside an editor root. */
@@ -53,6 +68,10 @@ export type EditorHistoryController = {
   onKeyDown: (event: KeyboardEvent) => void;
   pending: HistoryDirection | null;
   redo: () => void;
+  revert: (
+    target: HistoryRevertTarget,
+    options?: HistoryRevertOptions
+  ) => HistoryResult;
   undo: () => void;
 };
 
@@ -68,8 +87,19 @@ const EMPTY: HistoryAnswer = Object.freeze({ status: 'empty' });
 
 const UNCHECKED: HistoryAnswer = Object.freeze({ status: 'unchecked' });
 
-const readUncheckedAnswer = (editor: Editor, direction: HistoryDirection) =>
-  readEditorHistoryHeadRoots(editor, direction) === null ? EMPTY : UNCHECKED;
+const readUncheckedAnswer = (
+  editor: Editor,
+  direction: HistoryDirection,
+  replayOptions?: HistoryReplayOptions
+) =>
+  readEditorHistoryHeadRoots(
+    editor,
+    direction,
+    replayOptions,
+    replayOptions?.onMissingParent
+  ) === null
+    ? EMPTY
+    : UNCHECKED;
 
 const isReady = (answer: HistoryAnswer | undefined) =>
   answer?.status === 'open' || answer?.status === 'unchecked';
@@ -104,14 +134,54 @@ const selectHistoryPending = (state: unknown): HistoryDirection | null =>
  * editor, and a click then does nothing. They are off while their view is
  * read-only or composes text.
  */
+const serializeScopeList = (list: readonly string[] | undefined) =>
+  list ? list.map((item) => JSON.stringify(item)).join(',') : '';
+
 export function useEditorHistory<const TRoot extends RootKey = RootKey>({
   editor: providedEditor,
+  filter,
   focusPolicy = 'restore-root',
+  onMissingParent,
   root: fixedRoot,
 }: UseEditorHistoryOptions<TRoot> = {}): EditorHistoryController {
   if (fixedRoot === MAIN_ROOT_KEY) {
     throw new Error('Omit root to bind history to the primary document.');
   }
+
+  const authorsKey = serializeScopeList(filter?.authors);
+  const originsKey = serializeScopeList(filter?.origins);
+  const ignoredOriginsKey = serializeScopeList(filter?.ignoredOrigins);
+  const hasAuthors = filter?.authors !== undefined;
+  const hasOrigins = filter?.origins !== undefined;
+  const hasIgnoredOrigins = filter?.ignoredOrigins !== undefined;
+  const replayOptions = useMemo<HistoryReplayOptions | undefined>(() => {
+    if (!hasAuthors && !hasOrigins && !hasIgnoredOrigins && !onMissingParent) {
+      return undefined;
+    }
+
+    return Object.freeze({
+      ...(hasAuthors && filter?.authors
+        ? { authors: Object.freeze([...filter.authors]) }
+        : {}),
+      ...(hasIgnoredOrigins && filter?.ignoredOrigins
+        ? { ignoredOrigins: Object.freeze([...filter.ignoredOrigins]) }
+        : {}),
+      ...(onMissingParent !== undefined ? { onMissingParent } : {}),
+      ...(hasOrigins && filter?.origins
+        ? { origins: Object.freeze([...filter.origins]) }
+        : {}),
+    });
+    // Stabilize inline filter literals by serialized value so hooks do not re-subscribe every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    authorsKey,
+    hasAuthors,
+    hasIgnoredOrigins,
+    hasOrigins,
+    ignoredOriginsKey,
+    onMissingParent,
+    originsKey,
+  ]);
 
   const context = useOptionalPliteRuntimeContext();
   const source =
@@ -141,19 +211,19 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
     if (!follows) {
       return {
         presentation: null,
-        redo: readUncheckedAnswer(source, 'redo'),
-        undo: readUncheckedAnswer(source, 'undo'),
+        redo: readUncheckedAnswer(source, 'redo', replayOptions),
+        undo: readUncheckedAnswer(source, 'undo', replayOptions),
       };
     }
 
     return contextScope
       ? {
           presentation: contextScope.presentation,
-          redo: readHistoryGate(contextScope, 'redo'),
-          undo: readHistoryGate(contextScope, 'undo'),
+          redo: readHistoryGate(contextScope, 'redo', undefined, replayOptions),
+          undo: readHistoryGate(contextScope, 'undo', undefined, replayOptions),
         }
       : null;
-  }, [contextScope, follows, source]);
+  }, [contextScope, follows, replayOptions, source]);
   const [gates, updateGates] = useGenericSelector(
     readGates,
     historyGatesEquality
@@ -197,7 +267,10 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
   const applyHistory = useCallback(
     (direction: HistoryDirection) => {
       const editor = follows
-        ? contextScope && openView(readHistoryGate(contextScope, direction))
+        ? contextScope &&
+          openView(
+            readHistoryGate(contextScope, direction, undefined, replayOptions)
+          )
         : (providedEditor ??
           (targetContext && fixedRoot
             ? targetContext.getRootTarget(fixedRoot)?.view
@@ -209,6 +282,7 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
             editor,
             focusPolicy,
             origin: 'control',
+            replayOptions,
             rootCheck: follows ? 'check' : 'skip',
           })
         : false;
@@ -218,6 +292,68 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
       fixedRoot,
       focusPolicy,
       follows,
+      providedEditor,
+      replayOptions,
+      targetContext,
+    ]
+  );
+  const revert = useCallback(
+    (
+      revertTarget: HistoryRevertTarget,
+      revertOptions?: HistoryRevertOptions
+    ): HistoryResult => {
+      const mergedOptions: HistoryRevertOptions | undefined =
+        onMissingParent !== undefined &&
+        revertOptions?.onMissingParent === undefined
+          ? { ...revertOptions, onMissingParent }
+          : revertOptions;
+
+      let editor: ReactRuntimeEditor | undefined;
+
+      if (follows) {
+        if (!contextScope) {
+          return Object.freeze({ reason: 'unmounted', status: 'blocked' });
+        }
+
+        const gate = readRevertGate(
+          contextScope,
+          revertTarget,
+          mergedOptions?.onMissingParent
+        );
+
+        if (gate.status === 'empty') {
+          return Object.freeze({ status: 'empty' });
+        }
+        if (gate.status === 'refused') {
+          return Object.freeze({ reason: gate.reason, status: 'blocked' });
+        }
+
+        editor = gate.view as ReactRuntimeEditor;
+      } else {
+        editor = (providedEditor ??
+          (targetContext && fixedRoot
+            ? targetContext.getRootTarget(fixedRoot)?.view
+            : undefined)) as ReactRuntimeEditor | undefined;
+      }
+
+      if (!editor) {
+        return Object.freeze({ reason: 'unmounted', status: 'blocked' });
+      }
+
+      return applyModelOwnedHistoryRevert({
+        editor,
+        focusPolicy,
+        options: mergedOptions,
+        origin: 'control',
+        target: revertTarget,
+      });
+    },
+    [
+      contextScope,
+      fixedRoot,
+      focusPolicy,
+      follows,
+      onMissingParent,
       providedEditor,
       targetContext,
     ]
@@ -256,6 +392,7 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
       onKeyDown,
       pending,
       redo,
+      revert,
       undo,
     }),
     [
@@ -265,6 +402,7 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
       readOnly,
       redo,
       redoReady,
+      revert,
       shown,
       undo,
       undoReady,

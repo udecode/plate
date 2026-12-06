@@ -42,6 +42,7 @@ import {
   readingCovered,
   readPersistedEnvelope,
   registerEditorBranchFactory,
+  setEditorDefaultAuthor,
   setEditorPluginInputValidator,
   setEditorStateViewTransform,
   setEditorTransactionViewTransform,
@@ -109,7 +110,11 @@ import {
   type EditorSchemaIdentity,
   getEditorSchemaIdentity,
 } from './editorApplicationSchema';
-import { defineEditorUser, resolveEditorUserId } from './editorUser.internal';
+import {
+  defineEditorUser,
+  peekEditorAuthor,
+  resolveEditorUserId,
+} from './editorUser.internal';
 
 type PlateSchemaDescriptor = PluginReference;
 
@@ -929,6 +934,7 @@ export const buildEditor = <TEditor extends Editor = Editor>(
   setEditorPluginInputValidator(editor, assertNoPlatePluginInput);
 
   defineEditorUser(editor, editorUserId);
+  setEditorDefaultAuthor(editor, peekEditorAuthor);
   if (clipboardFormatKey !== undefined) {
     setPlateClipboardFormatKey(editor, clipboardFormatKey);
   }

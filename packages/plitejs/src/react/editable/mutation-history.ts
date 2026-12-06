@@ -3,7 +3,9 @@ import { toInternalRoot } from '../../core/public-root';
 import {
   type EditorHistoryHeadRoots,
   getEditorDocumentValue,
+  hasEditorHistoryRuntime,
   readEditorHistoryHeadRoots,
+  readEditorHistoryRevertRoots,
 } from '../../core/public-state';
 import {
   readLatestShownWritableView,
@@ -16,6 +18,11 @@ import { countCoreWork } from '../../core/work';
 import type {
   Editor,
   EditorDocumentValue,
+  HistoryMissingParentPolicy,
+  HistoryReplayOptions,
+  HistoryResult,
+  HistoryRevertOptions,
+  HistoryRevertTarget,
   RootKey,
 } from '../../interfaces/editor';
 import { readNamedRootChildren } from '../../internal/root-location';
@@ -82,10 +89,8 @@ const sameRoots = (a: EditorDocumentValue, b: EditorDocumentValue) => {
 
 const sameHead = (a: EditorHistoryHeadRoots, b: EditorHistoryHeadRoots) =>
   a === b ||
-  (a !== null &&
-    b !== null &&
-    a !== 'broken' &&
-    b !== 'broken' &&
+  (Array.isArray(a) &&
+    Array.isArray(b) &&
     a.length === b.length &&
     a.every((root, index) => root === b[index]));
 
@@ -125,7 +130,7 @@ const judgeHistoryHead = (
       : { reason: shown ? 'read-only' : 'hidden', root, status: 'refused' };
   };
 
-  if (head === 'broken' || head.length === 0) {
+  if (head === 'broken' || head === 'blocked' || head.length === 0) {
     return { answer: openThroughUsedView(MAIN_ROOT_KEY), owners: null };
   }
 
@@ -182,11 +187,32 @@ const judgeHistoryHead = (
   return { answer: openThroughUsedView(head[0]), owners };
 };
 
+const hasReplayScope = (options: HistoryReplayOptions | undefined): boolean =>
+  Boolean(
+    options &&
+    (options.authors !== undefined ||
+      options.origins !== undefined ||
+      options.ignoredOrigins !== undefined ||
+      options.onMissingParent !== undefined)
+  );
+
 export const readHistoryGate = (
   scope: HistoryGateScope,
   direction: 'redo' | 'undo',
-  from?: Editor
+  from?: Editor,
+  replayOptions?: HistoryReplayOptions
 ): HistoryGateAnswer => {
+  if (hasReplayScope(replayOptions)) {
+    const head = readEditorHistoryHeadRoots(
+      scope.owner,
+      direction,
+      replayOptions,
+      replayOptions?.onMissingParent
+    );
+
+    return judgeHistoryHead(scope, head, from).answer;
+  }
+
   const head = readEditorHistoryHeadRoots(scope.owner, direction);
   const revision = readRootViewPresentationRevision(scope.presentation);
   const key = from ?? scope.presentation;
@@ -209,6 +235,20 @@ export const readHistoryGate = (
   return answer;
 };
 
+export const readRevertGate = (
+  scope: HistoryGateScope,
+  target: HistoryRevertTarget,
+  onMissingParent?: HistoryMissingParentPolicy
+): HistoryGateAnswer => {
+  const head = readEditorHistoryRevertRoots(
+    scope.owner,
+    target,
+    onMissingParent
+  );
+
+  return judgeHistoryHead(scope, head, undefined).answer;
+};
+
 export const getHistoryRuntime = (editor: ReactRuntimeEditor) => {
   const picked = getMountedEditableDOMRuntime(editor);
 
@@ -226,6 +266,7 @@ export const applyModelOwnedHistoryIntent = ({
   editor,
   focusPolicy = 'restore-root',
   origin = 'view',
+  replayOptions,
   rootCheck = 'check',
   runtime,
 }: {
@@ -233,6 +274,7 @@ export const applyModelOwnedHistoryIntent = ({
   editor: ReactRuntimeEditor;
   focusPolicy?: EditorHistoryFocusPolicy;
   origin?: HistoryReplayOrigin;
+  replayOptions?: HistoryReplayOptions;
   rootCheck?: HistoryRootCheck;
   runtime?: EditableDOMRuntime | null;
 }) => {
@@ -245,9 +287,40 @@ export const applyModelOwnedHistoryIntent = ({
     focusPolicy,
     undefined,
     rootCheck,
-    origin
+    origin,
+    replayOptions
   );
   return true;
+};
+
+export const applyModelOwnedHistoryRevert = ({
+  editor,
+  focusPolicy = 'restore-root',
+  options,
+  origin = 'control',
+  runtime,
+  target,
+}: {
+  editor: ReactRuntimeEditor;
+  focusPolicy?: EditorHistoryFocusPolicy;
+  options?: HistoryRevertOptions;
+  origin?: HistoryReplayOrigin;
+  runtime?: EditableDOMRuntime | null;
+  target: HistoryRevertTarget;
+}): HistoryResult => {
+  const historyRuntime = runtime ?? getHistoryRuntime(editor);
+
+  if (historyRuntime) {
+    return historyRuntime.dispatchRevert(target, options, focusPolicy, origin);
+  }
+  if (!hasEditorHistoryRuntime(editor)) {
+    return Object.freeze({ reason: 'not-installed', status: 'blocked' });
+  }
+  if (editor.read.view.isReadOnly()) {
+    return Object.freeze({ reason: 'read-only', status: 'blocked' });
+  }
+
+  return editor.api.history.revert(target, options);
 };
 
 export const shouldForceRenderAfterModelOwnedHistory = (

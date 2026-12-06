@@ -21,7 +21,7 @@ import {
   setEditorRuntime,
 } from '../core/editor-runtime';
 import { composeLenses } from '../core/lens';
-import { getOwnerStore } from '../core/owner-store';
+import { getOwnerStore, syncInternalConverge } from '../core/owner-store';
 import { getCompiledEditorSchema } from '../core/plugin-registry';
 import { AUTHORED_INTERNAL_RECORD_SETS } from '../core/record-policy';
 import {
@@ -1741,6 +1741,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           const revBefore = editor.read.revision();
 
           editor.update((tx) => {
+            tx.annotations.set(syncInternalConverge, true);
             tx.changes.apply(remoteChange);
           });
           if (editor.read.revision() !== revBefore) {
@@ -1799,6 +1800,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
             const revBefore = editor.read.revision();
 
             editor.update((tx) => {
+              tx.annotations.set(syncInternalConverge, true);
               tx.changes.apply(curRemote);
             });
             if (editor.read.revision() !== revBefore) {

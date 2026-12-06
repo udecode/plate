@@ -15,7 +15,11 @@ import type {
   EditorUpdateAnnotation,
   EditorUpdateTag,
   EditorUpdateTransaction,
+  HistoryMissingParentPolicy,
   HistoryRecordResult,
+  HistoryResult,
+  HistoryRevertTarget,
+  HistoryScopeFilter,
   NodeKey,
   NodeTarget,
   PluginInput,
@@ -183,7 +187,18 @@ export type EditorHistoryEntry = Readonly<{
  * entry cannot be read, so its replay fails and drops it. The same batch
  * answers the same array.
  */
-export type EditorHistoryHeadRoots = readonly RootKey[] | 'broken' | null;
+export type EditorHistoryHeadRoots =
+  | readonly RootKey[]
+  | 'blocked'
+  | 'broken'
+  | null;
+
+export type EditorHistoryUndoStepSummary = Readonly<{
+  author?: string;
+  change: DocumentChange;
+  id: string;
+  origin?: string;
+}>;
 
 export type EditorHistoryRuntime = Readonly<{
   changesTopStep: (
@@ -192,8 +207,20 @@ export type EditorHistoryRuntime = Readonly<{
     effects: readonly EditorEffect[]
   ) => boolean;
   entryOf: (commit: EditorCommit) => EditorHistoryEntry | null;
+  findUndoStepIds: (
+    predicate: (entry: EditorHistoryUndoStepSummary) => boolean
+  ) => readonly string[];
   forgetStep: (step: string) => boolean;
-  headRoots: (direction: 'redo' | 'undo') => EditorHistoryHeadRoots;
+  hasPendingReplay: () => boolean;
+  headRoots: (
+    direction: 'redo' | 'undo',
+    filter?: HistoryScopeFilter,
+    onMissingParent?: HistoryMissingParentPolicy
+  ) => EditorHistoryHeadRoots;
+  revertRoots: (
+    target: HistoryRevertTarget,
+    onMissingParent?: HistoryMissingParentPolicy
+  ) => EditorHistoryHeadRoots;
   mintStepOf: (commit: EditorCommit) => EditorHistoryStep | null;
   record: <TValue>(
     editor: Editor,
@@ -208,6 +235,11 @@ export type EditorHistoryRuntime = Readonly<{
   ) => boolean;
   restores: (commit: EditorCommit) => boolean;
   stepOf: (commit: EditorCommit) => EditorHistoryStep | null;
+  undoStepById: (
+    editor: Editor,
+    stepId: string,
+    onMissingParent?: HistoryMissingParentPolicy
+  ) => HistoryResult;
 }>;
 
 /**
@@ -719,6 +751,35 @@ export const branchInternalSync = defineUpdateAnnotation<boolean>({
   key: 'branch.internalSync',
 });
 
+/** @internal */
+export const syncInternalConverge = defineUpdateAnnotation<boolean>({
+  key: 'sync.internalConverge',
+});
+
+/** @internal */
+export const documentRecordsReplacement = defineUpdateAnnotation<boolean>({
+  key: 'document.recordsReplacement',
+});
+
+/** @internal */
+export const isDocumentRecordsReplacement = (editor: Editor): boolean => {
+  const owner = getEditorRuntimeOwner(editor);
+  const contexts = peekOwnerStore(owner)?.draft.specContexts;
+
+  if (!contexts) return false;
+
+  for (let i = contexts.length - 1; i >= 0; i -= 1) {
+    if (
+      contexts[i]?.snapshot.annotations.get(documentRecordsReplacement.key)
+        ?.value === true
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 const BRANCH_AUTHORS = new WeakMap<object, string>();
 
 /** @internal */
@@ -728,6 +789,43 @@ export const getBranchAuthor = (editor: object): string | undefined =>
 /** @internal */
 export const setBranchAuthor = (editor: object, authorId: string): void => {
   BRANCH_AUTHORS.set(editor, authorId);
+};
+
+const DEFAULT_AUTHORS = new WeakMap<
+  object,
+  (editor: Editor) => string | undefined
+>();
+
+let viewAuthorHost: ((editor: object) => string | undefined) | null = null;
+
+/** @internal */
+export const registerViewAuthorHost = (
+  resolver: (editor: object) => string | undefined
+): void => {
+  viewAuthorHost = resolver;
+};
+
+/** @internal */
+export const setEditorDefaultAuthor = (
+  editor: Editor,
+  resolver: (editor: Editor) => string | undefined
+): void => {
+  DEFAULT_AUTHORS.set(getEditorRuntimeOwner(editor), resolver);
+};
+
+/** @internal */
+export const resolveEditorCommitDefaultAuthor = (
+  activeView: Editor
+): string | undefined => {
+  const fromView = viewAuthorHost
+    ? viewAuthorHost(activeView)
+    : getBranchAuthor(activeView);
+
+  if (fromView !== undefined) return fromView;
+
+  const owner = getEditorRuntimeOwner(activeView);
+
+  return DEFAULT_AUTHORS.get(owner)?.(activeView);
 };
 
 type BranchCreatorHost = (

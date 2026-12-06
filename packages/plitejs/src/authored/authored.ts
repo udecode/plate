@@ -110,18 +110,24 @@ import {
   advanceRecordingFrontier,
   applyDocumentChange,
   currentRecordingFrontierCheckpoint,
+  findEditorUndoStepIds,
   getActiveEditorUpdateId,
   getCurrentSelection,
   getCurrentSelectionRoot,
   getActiveEditorUpdateTags,
   getTransactionSnapshot,
+  hasEditorHistoryRuntime,
+  hasEditorPendingHistoryReplay,
   hasPriorDraftActivity,
   hasUnrecordedDraftSteps,
   isEditorDryRun,
+  isDocumentRecordsReplacement,
   isPresentationComposing,
   notifyEditorViewState,
   notifyPresentationViewState,
+  readEditorHistoryRevertRoots,
   subscribePresentationComposition,
+  undoEditorHistoryStepById,
   withEditorDocumentProjection,
 } from '../core/public-state';
 import {
@@ -186,6 +192,7 @@ import {
 import type {
   AnyEditor as Editor,
   EditorDocumentValue,
+  HistoryResult,
   NodeKey,
   Plugin,
   PluginDependencyReferenceFor,
@@ -265,6 +272,7 @@ import {
   putLanded,
   putMeta,
   sweepOrphanMetaOps,
+  VERDICTS,
   withStore,
 } from './facts/records';
 import {
@@ -355,6 +363,7 @@ import type {
   AuthoredQuery,
   AuthoredResult,
   AuthoredReview,
+  AuthoredRewindTarget,
   AuthoredView,
 } from './types';
 
@@ -414,6 +423,13 @@ type AuthoredRead = {
   gridLocked: (node: unknown) => boolean;
   /** What review reads on a node of the stored document. */
   reviewOf: (node: unknown) => AuthoredReview;
+  /**
+   * Whether a recorded review decision matching `target` can currently be
+   * rewound via history on this view. Returns `false` when History is not
+   * installed, the view is read-only or propose-only, a replay is pending, or
+   * no matching decision step sits on the undo stack.
+   */
+  canRewind: (target?: AuthoredRewindTarget) => boolean;
 };
 
 type AuthoredUpdate = {
@@ -481,6 +497,13 @@ export type AuthoredPlugin = Plugin<{
         groupIds?: readonly string[];
       }>
     ) => AuthoredComparisonImportResult;
+    /**
+     * Rewind one recorded review decision step back to pending via causal
+     * selective history undo. Works identically in a single editor and a live
+     * sync room (where room admission settles asynchronously via take-back
+     * validation on the single decision step).
+     */
+    rewind: (target?: AuthoredRewindTarget) => HistoryResult;
     setView: (view: AuthoredView) => void;
     /**
      * Calls the listener once for each commit that changes the review, with
@@ -2394,6 +2417,31 @@ export const createAuthoredPlugin = (
             },
           });
         },
+        rewind: (target?: AuthoredRewindTarget): HistoryResult => {
+          if (!hasEditorHistoryRuntime(editor)) {
+            return Object.freeze({
+              reason: 'history-not-installed',
+              status: 'blocked',
+            });
+          }
+          if (editor !== owner && editor.read.view.isReadOnly()) {
+            return Object.freeze({ reason: 'read-only', status: 'blocked' });
+          }
+          if (isProposeOnlyView(editor)) {
+            return Object.freeze({ reason: 'propose-only', status: 'blocked' });
+          }
+          if (hasEditorPendingHistoryReplay(editor)) {
+            return Object.freeze({ status: 'busy' });
+          }
+
+          const stepId = findRewindStepId(editor, target);
+
+          if (stepId === null) {
+            return Object.freeze({ status: 'empty' });
+          }
+
+          return undoEditorHistoryStepById(editor, stepId, 'block');
+        },
         setView: (view: AuthoredView) => {
           if (isProposeOnlyPresentation(getViewPresentation(editor))) {
             throw new Error(
@@ -2597,6 +2645,25 @@ export const createAuthoredPlugin = (
           node,
           getCompiledEditorSchema(editor)
         ),
+      canRewind: (target?: AuthoredRewindTarget): boolean => {
+        if (!hasEditorHistoryRuntime(editor)) return false;
+        const owner = getEditorRuntimeOwner(editor);
+
+        if (editor !== owner && editor.read.view.isReadOnly()) return false;
+        if (isProposeOnlyView(editor)) return false;
+        if (hasEditorPendingHistoryReplay(editor)) return false;
+
+        const stepId = findRewindStepId(editor, target);
+
+        if (stepId === null) return false;
+
+        const roots = readEditorHistoryRevertRoots(owner, {
+          kind: 'stepIds',
+          stepIds: [stepId],
+        });
+
+        return roots !== null && roots !== 'broken' && roots !== 'blocked';
+      },
     }),
     update: ({ editor, tx }) => {
       const apply = (
@@ -3259,7 +3326,12 @@ export const createAuthoredPlugin = (
             }
           }
 
-          if (update && !passesThrough() && !tags.includes('collaboration')) {
+          if (
+            update &&
+            !passesThrough() &&
+            !isDocumentRecordsReplacement(editor) &&
+            !tags.includes('collaboration')
+          ) {
             const view = viewOf(getAuthoredUpdateView(editor));
             const editing =
               !isPreLiftedProposal() &&
@@ -3599,6 +3671,9 @@ export const createAuthoredPlugin = (
             input.steps.length > 0 &&
             input.steps.every((step) => step.origin === 'migration')
           ) {
+            return null;
+          }
+          if (isDocumentRecordsReplacement(editor)) {
             return null;
           }
           // A decision records nothing, but a fragment it or its corrections
@@ -4766,6 +4841,55 @@ const AUTHORED_SYNC_CAPABILITY: SyncAuthoredCapability = Object.freeze({
   withdrawsOnlyActor,
   writesAuthored,
 });
+
+const droppedVerdictChangeIdsOf = (
+  change: DocumentChange
+): readonly string[] => {
+  const ops = getInternalDocumentChangeRecords(change).get(VERDICTS);
+
+  if (!ops || ops.size === 0) return [];
+
+  const ids: string[] = [];
+
+  for (const [key, value] of ops) {
+    if (value !== null) continue;
+    try {
+      const parsed = JSON.parse(key);
+
+      if (
+        Array.isArray(parsed) &&
+        parsed[0] === 'v' &&
+        typeof parsed[1] === 'string'
+      ) {
+        ids.push(parsed[1]);
+      }
+    } catch {
+      // Ignore malformed verdict keys.
+    }
+  }
+
+  return ids;
+};
+
+const findRewindStepId = (
+  editor: Editor,
+  target?: AuthoredRewindTarget
+): string | null => {
+  const matched = findEditorUndoStepIds(editor, ({ change, id }) => {
+    if (target && 'stepId' in target && id !== target.stepId) return false;
+
+    const droppedIds = droppedVerdictChangeIdsOf(change);
+
+    if (droppedIds.length === 0) return false;
+    if (target && 'changeId' in target) {
+      return droppedIds.includes(target.changeId);
+    }
+
+    return true;
+  });
+
+  return matched[0] ?? null;
+};
 
 /** Suggestions recorded as review marks in the document. */
 export const authored = (options: AuthoredOptions): AuthoredPlugin =>

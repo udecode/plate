@@ -258,6 +258,16 @@ export type AuthoredResult =
       with: readonly string[];
     }>;
 
+/**
+ * Target for rewinding a single recorded review decision back to pending via
+ * causal selective history undo. Omit to rewind the newest recorded decision
+ * step; pass `{ stepId }` for an exact commit step, or `{ changeId }` for the
+ * newest decision step that settled that change ID.
+ */
+export type AuthoredRewindTarget =
+  | Readonly<{ changeId: string }>
+  | Readonly<{ stepId: string }>;
+
 export type AuthoredView = NonNullable<EditorViewOptions['authored']>;
 
 /** How a change id stands in the review, as `read.authored.outcome` returns it. */

@@ -28,5 +28,6 @@ export type {
   AuthoredQuery,
   AuthoredResult,
   AuthoredReview,
+  AuthoredRewindTarget,
   AuthoredView,
 } from './types';

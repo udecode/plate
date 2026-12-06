@@ -5,6 +5,10 @@ import {
   type EditorCommit,
   type HistoryApi,
   type HistoryOutcome,
+  type HistoryReplayOptions,
+  type HistoryResult,
+  type HistoryRevertOptions,
+  type HistoryRevertTarget,
   type NodeKey,
   type Path,
   type Point,
@@ -1902,7 +1906,8 @@ export class EditableDOMRuntime {
     direction: 'redo' | 'undo',
     focusPolicy: EditorHistoryFocusPolicy,
     rootCheck: HistoryRootCheck,
-    origin: HistoryReplayOrigin
+    origin: HistoryReplayOrigin,
+    replayOptions?: HistoryReplayOptions
   ): Promise<EditableHistoryReplayResult> {
     const root = this.rootElement;
 
@@ -1944,7 +1949,12 @@ export class EditableDOMRuntime {
 
     const gate =
       rootCheck === 'check' && this.historyScope
-        ? readHistoryGate(this.historyScope, direction, this.editorValue)
+        ? readHistoryGate(
+            this.historyScope,
+            direction,
+            this.editorValue,
+            replayOptions
+          )
         : null;
 
     if (gate?.status === 'refused') {
@@ -1956,7 +1966,8 @@ export class EditableDOMRuntime {
     }
 
     const owner = getEditorRuntimeOwner(this.editorValue);
-    const run = () => history[direction]();
+    const run = () =>
+      replayOptions ? history[direction](replayOptions) : history[direction]();
     const finishWatch = watchReplay(this.editorValue, root.ownerDocument);
     let watched: ReturnType<typeof finishWatch>;
     let result: HistoryOutcome;
@@ -2091,7 +2102,8 @@ export class EditableDOMRuntime {
     focusPolicy: EditorHistoryFocusPolicy = 'restore-root',
     onOutcome?: (result: EditableHistoryReplayResult) => void,
     rootCheck: HistoryRootCheck = 'check',
-    origin: HistoryReplayOrigin = 'view'
+    origin: HistoryReplayOrigin = 'view',
+    replayOptions?: HistoryReplayOptions
   ): void {
     const deliver = (result: EditableHistoryReplayResult) => {
       this.observeHistoryReplay(direction, () =>
@@ -2100,13 +2112,176 @@ export class EditableDOMRuntime {
       this.observeHistoryReplay(direction, () => onOutcome?.(result));
     };
 
-    void this.replayHistory(direction, focusPolicy, rootCheck, origin).then(
-      deliver,
-      (error: unknown) => {
-        this.reportHistoryReplayError(direction, 'replay', error);
-        deliver({ status: 'failed' });
-      }
+    void this.replayHistory(
+      direction,
+      focusPolicy,
+      rootCheck,
+      origin,
+      replayOptions
+    ).then(deliver, (error: unknown) => {
+      this.reportHistoryReplayError(direction, 'replay', error);
+      deliver({ status: 'failed' });
+    });
+  }
+
+  dispatchRevert(
+    target: HistoryRevertTarget,
+    revertOptions?: HistoryRevertOptions,
+    focusPolicy: EditorHistoryFocusPolicy = 'restore-root',
+    origin: HistoryReplayOrigin = 'control'
+  ): HistoryResult {
+    const root = this.rootElement;
+
+    if (!this.connected || !root) {
+      return Object.freeze({ reason: 'unmounted', status: 'blocked' });
+    }
+    if (!getInstalledPlugin(this.editorValue, 'history')) {
+      return Object.freeze({ reason: 'not-installed', status: 'blocked' });
+    }
+    if (this.editorValue.read.view.isReadOnly()) {
+      return Object.freeze({ reason: 'read-only', status: 'blocked' });
+    }
+    this.finishAndroidComposition('settle');
+    if (this.state.isComposing || !this.settleInput()) {
+      return Object.freeze({
+        reason:
+          this.connected && this.rootElement === root
+            ? 'composing'
+            : 'unmounted',
+        status: 'blocked',
+      });
+    }
+
+    const { history } = this.editorValue.api as { history?: HistoryApi };
+
+    if (!history) {
+      return Object.freeze({ reason: 'not-installed', status: 'blocked' });
+    }
+
+    const owner = getEditorRuntimeOwner(this.editorValue);
+    const active = focusedElementOnPage(root);
+    const focusedView =
+      (active &&
+        containsShadowAware(root, active) &&
+        findMountedEditableDOMRuntime(active)) ||
+      this;
+    const run = () => history.revert(target, revertOptions);
+    const finishWatch = watchReplay(this.editorValue, root.ownerDocument);
+    let watched: ReturnType<typeof finishWatch>;
+    let result: HistoryResult;
+
+    ACTIVE_HISTORY_REPLAYS.set(
+      owner,
+      (ACTIVE_HISTORY_REPLAYS.get(owner) ?? 0) + 1
     );
+
+    try {
+      result =
+        focusPolicy === 'preserve'
+          ? withUpdateTagContext(
+              owner,
+              PLITE_REACT_PRESERVE_SELECTION_TAGS,
+              run
+            )
+          : run();
+    } finally {
+      const remaining = (ACTIVE_HISTORY_REPLAYS.get(owner) ?? 1) - 1;
+
+      if (remaining > 0) {
+        ACTIVE_HISTORY_REPLAYS.set(owner, remaining);
+      } else {
+        ACTIVE_HISTORY_REPLAYS.delete(owner);
+      }
+      watched = finishWatch();
+    }
+
+    const notifyOutcome = () => {
+      if (result.status !== 'pending') {
+        this.observeHistoryReplay('undo', () =>
+          this.historyReplayHandler({ direction: 'undo', result })
+        );
+      }
+    };
+
+    if (result.status !== 'applied') {
+      notifyOutcome();
+      return result;
+    }
+
+    const receipt = readEditorHistoryReplayReceipt(result);
+
+    if (!receipt || watched.interrupted(receipt)) {
+      notifyOutcome();
+      return result;
+    }
+
+    const shown = this.connected && this.rootElement === root;
+
+    if (shown) {
+      this.observeHistoryReplay('undo', () => {
+        const candidateUndoRange = readHistoryStepUndoRange(
+          receipt.group,
+          this.editorValue
+        );
+        const undoRange =
+          candidateUndoRange &&
+          doesUndoRangeReachView(candidateUndoRange, this.editorValue, root)
+            ? candidateUndoRange
+            : null;
+
+        writePliteViewSelection(this.editorValue, undoRange, {
+          placedAt: watched.placedAt,
+        });
+      });
+    }
+
+    const viewport = this.viewportRuntime;
+    const restored = readRuntimeSelectionRange(this.editorValue);
+    const restoredOutsideMountedBlocks =
+      shown &&
+      viewport &&
+      restored &&
+      RangeApi.isExpanded(restored) &&
+      isSelectionViewportBacked(
+        restored,
+        viewport.mountedTopLevelNodeKeys,
+        viewport.mountedTopLevelRanges ?? null
+      );
+
+    if (restoredOutsideMountedBlocks) {
+      this.observeHistoryReplay('undo', () =>
+        viewport.scrollToPath?.(RangeApi.start(restored).path, 'auto')
+      );
+    }
+
+    const replay: EditableHistoryReplay = {
+      changes: watched.changes(receipt),
+      commit: watched.commit(receipt),
+      direction: 'undo',
+      focusPolicy,
+      focusedView,
+      origin,
+      receipt,
+      runtime: this,
+    };
+
+    this.observeHistoryReplay('undo', () => {
+      if (this.providerHistoryFocus) {
+        this.providerHistoryFocus(replay);
+      } else if (focusPolicy === 'restore-root') {
+        const externalHolder =
+          origin === 'control' ? findFocusedExternalTextRuntime(replay) : null;
+
+        if (externalHolder) {
+          externalHolder.externalText.focusSelection({ allowFocus: false });
+        } else {
+          this.focusTarget();
+        }
+      }
+    });
+    notifyOutcome();
+
+    return result;
   }
 
   /**

@@ -7,6 +7,7 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
   SparklesIcon,
+  Undo2Icon,
   XIcon,
 } from 'lucide-react';
 import { createEditorView, type Range, SelectionApi } from 'platejs';
@@ -405,6 +406,38 @@ function ActiveAuthorLabel({ authorId }: { authorId: string }) {
   );
 }
 
+function AuthorUndoButton({
+  authorId,
+  authorName,
+  disabled,
+}: {
+  authorId: string;
+  authorName: string;
+  disabled: boolean;
+}) {
+  const { canUndo, undo } = useEditorHistory({
+    filter: { authors: [authorId] },
+  });
+
+  if (!canUndo) return null;
+
+  return (
+    <Button
+      aria-label={`Undo last edit by ${authorName}`}
+      disabled={disabled}
+      onClick={undo}
+      size="xs"
+      title={`Undo last edit by ${authorName}`}
+      type="button"
+      variant="ghost"
+    >
+      <Undo2Icon className="size-3.5" />
+      Undo
+      <span className="max-w-24 truncate">{authorName}</span>
+    </Button>
+  );
+}
+
 /**
  * Keyboard multi-hunk review bar over pending `AuthoredPlugin` suggestion
  * groups. Supports Prev/Next stepping (`Shift+F7` / `F7` and `Mod+Alt+[/]`),
@@ -453,7 +486,6 @@ function SuggestionReviewBarContent({
   showViewToggle: boolean;
 }) {
   const areas = useEditorRootAreas(editor);
-  const { undo } = useEditorHistory();
   const barRef = React.useRef<HTMLDivElement | null>(null);
   const cancelScrollRef = React.useRef<(() => void) | null>(null);
   const lastIntentRef = React.useRef<'edit' | 'propose'>('propose');
@@ -807,11 +839,27 @@ function SuggestionReviewBarContent({
           const scopeLabel =
             filterName && related.length === 0 ? ` by ${filterName}` : '';
 
+          const rewindChangeId = result.ids[0];
+          const canUndoDecision =
+            rewindChangeId !== undefined &&
+            authored.read.canRewind({ changeId: rewindChangeId });
+
           toast(
             `${action === 'accept' ? 'Accepted' : 'Rejected'} ${decidedCount} suggestion${
               decidedCount === 1 ? '' : 's'
             }${scopeLabel}`,
-            { action: { label: 'Undo', onClick: undo } }
+            canUndoDecision
+              ? {
+                  action: {
+                    label: 'Undo',
+                    onClick: () => {
+                      editor
+                        .plugin(AuthoredPlugin)
+                        .api.rewind({ changeId: rewindChangeId });
+                    },
+                  },
+                }
+              : undefined
           );
         }
         return;
@@ -833,7 +881,6 @@ function SuggestionReviewBarContent({
       filterName,
       groups.length,
       setActiveId,
-      undo,
     ]
   );
 
@@ -1025,6 +1072,14 @@ function SuggestionReviewBarContent({
             ))}
           </SelectContent>
         </Select>
+      )}
+
+      {authorFilter && filterName && (
+        <AuthorUndoButton
+          authorId={authorFilter}
+          authorName={filterName}
+          disabled={readOnly || isPreview}
+        />
       )}
 
       <div className="-order-1 ml-auto flex items-center gap-1 sm:order-none sm:ml-0">

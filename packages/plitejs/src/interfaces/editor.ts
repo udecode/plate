@@ -925,6 +925,17 @@ export type PersistedDocument<
   selection?: PersistedSelection;
 }>;
 
+/** Options for `tx.value.replace(...)` controlling how document records reconcile with the incoming snapshot. */
+export type ValueReplaceOptions = Readonly<{
+  /**
+   * How document records are reconciled during replacement.
+   * `'merge'` (default) adds records from `input` without removing existing records.
+   * `'replace'` replaces all non-retained record sets to match `input` exactly and
+   * throws when bound to a shared room.
+   */
+  records?: 'merge' | 'replace';
+}>;
+
 export type EditorTransactionValueApi<V extends Value = Value> =
   EditorStateValueApi<V> & {
     /**
@@ -932,7 +943,7 @@ export type EditorTransactionValueApi<V extends Value = Value> =
      * A root-bound view instead authors a replacement of its own root;
      * load document metadata through the complete editor.
      */
-    replace: (input: SnapshotInput<V>) => void;
+    replace: (input: SnapshotInput<V>, options?: ValueReplaceOptions) => void;
   };
 
 export type EditorUpdateValueApi<V extends Value = Value> =
@@ -949,7 +960,7 @@ export type EditorUpdateValueApi<V extends Value = Value> =
      * A root-bound view instead authors a replacement of its own root;
      * load document metadata through the complete editor.
      */
-    replace: (input: SnapshotInput<V>) => void;
+    replace: (input: SnapshotInput<V>, options?: ValueReplaceOptions) => void;
   };
 
 export type EditorSelectionSetNodesOptions = Readonly<
@@ -5422,16 +5433,17 @@ const isEditorView = (
 
 const replaceEditorSnapshot = (
   editor: AnyEditor | EditorView<any, any>,
-  input: SnapshotInput
+  input: SnapshotInput,
+  options?: ValueReplaceOptions
 ) => {
   if (isEditorView(editor)) {
     getEditorRuntime(editor).update((tx) => {
-      tx.value.replace(input);
+      tx.value.replace(input, options);
     });
     return;
   }
 
-  replaceSnapshot(editor, input);
+  replaceSnapshot(editor, input, options);
 };
 
 const editorInternalApi: EditorInternalApiTable = {

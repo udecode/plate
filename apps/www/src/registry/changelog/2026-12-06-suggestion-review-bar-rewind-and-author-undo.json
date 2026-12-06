@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-suggestion-review-bar-rewind-and-author-undo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-suggestion-review-bar-rewind-and-author-undo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Use targeted authored rewind for the bulk decision Undo toast and add a per-author Undo button in SuggestionReviewBar",
+  "targets": [
+    {
+      "name": "suggestion-review-bar",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-review-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-suggestion-review-bar-targeted-authored-rewind-bulk-7e4e73b3",
+      "kind": "behavior",
+      "summary": "Use targeted authored rewind for the bulk decision Undo toast and add a per-author Undo button in SuggestionReviewBar",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["suggestion-review-bar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-suggestion-review-bar-rewind-and-author-undo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

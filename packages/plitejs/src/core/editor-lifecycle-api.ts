@@ -621,10 +621,13 @@ export const createEditorUpdateApi = <
             replace: (
               input: Parameters<
                 EditorCoreUpdateMethods<V, TPlugins>['value']['replace']
-              >[0]
+              >[0],
+              options?: Parameters<
+                EditorCoreUpdateMethods<V, TPlugins>['value']['replace']
+              >[1]
             ) => {
               invoke((tx) => {
-                tx.value.replace(input);
+                tx.value.replace(input, options);
               });
             },
           });

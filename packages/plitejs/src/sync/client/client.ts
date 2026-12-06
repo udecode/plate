@@ -36,6 +36,7 @@ import {
   isOwnerComposing,
   mintEditorCommitHistoryStep,
   readEditorCommitHistoryStep,
+  syncInternalConverge,
   replaceEditorUndoStep,
   subscribe,
   subscribeOwnerComposition,
@@ -1836,7 +1837,8 @@ const startClient = (
                 withAuthoredUpdateView(editor, view, () =>
                   gate.suppressCapture(() => {
                     getEditorRuntime(editor).update(
-                      () => {
+                      (tx) => {
+                        tx.annotations.set(syncInternalConverge, true);
                         applyDocumentChange(owner, logged);
                       },
                       {

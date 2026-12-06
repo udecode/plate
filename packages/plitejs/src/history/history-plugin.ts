@@ -15,6 +15,7 @@ import {
   type EditorUpdateTransaction,
   type HistoryApi,
   type HistoryEntrySummary,
+  type HistoryMissingParentPolicy,
   type HistoryOutcome,
   type HistoryRecordOptions,
   type HistoryRecordResult,
@@ -55,6 +56,7 @@ import {
   getInternalDocumentChangeRootKeys,
   getInternalDocumentRootChange,
   getV4RecordSteps,
+  getV4Steps,
   hasV4RecordSteps,
   isInternalDocumentChangeNoop,
   valueRootIndex,
@@ -112,6 +114,7 @@ import {
   type EditorHistoryHeadRoots,
   type EditorHistoryReplayReceipt,
   type EditorHistoryStep,
+  readEditorHistoryReplayReceipt,
   recordEditorHistoryReplayReceipt,
   registerEditorHistoryRuntime,
   registerEditorTransactionGuard,
@@ -195,9 +198,12 @@ import {
 import {
   buildInitialSelectiveForwards,
   cancelSelectiveForwardDiamond,
+  stepsOfChange,
+  hasOrphanedVerdictDrop,
   matchesRevertTarget,
   rebaseSalvagedRefusalChange,
   rebaseSelectiveEntryToHead,
+  rebaseSelectiveUnsettleAndRest,
   type SelectiveForwardStep,
 } from './history-selective';
 import {
@@ -256,43 +262,307 @@ import {
 } from './history-step-id';
 import { getHistoryRuntime } from './history-store';
 
+export type {
+  HistoryEntrySummary,
+  HistoryMissingParentPolicy,
+  HistoryReplayOptions,
+  HistoryRevertOptions,
+  HistoryRevertTarget,
+  HistoryScopeFilter,
+} from '..';
+
 const HEAD_ROOTS = new WeakMap<object, readonly RootKey[]>();
+
+const rootsOfChange = (change: DocumentChange): readonly RootKey[] =>
+  Object.freeze(
+    [
+      ...new Set([
+        ...getInternalDocumentChangeRootKeys(change),
+        ...change.deleteRoots,
+      ]),
+    ].filter((root) => !change.createRoots.has(root))
+  );
 
 const readHeadRoots = <V extends Value>(
   editor: Editor<V>,
-  direction: HistoryAction
+  direction: HistoryAction,
+  filter?: HistoryScopeFilter,
+  onMissingParent?: HistoryMissingParentPolicy
 ): EditorHistoryHeadRoots =>
   withPublishedHistoryState(editor, () => {
-    let entry: ReturnType<typeof peekHistoryEntry>;
-
     if (direction === 'redo' && isRedoFrozen(editor)) return null;
+
+    if (!hasScopeFilter(filter) && onMissingParent === undefined) {
+      let entry: ReturnType<typeof peekHistoryEntry>;
+
+      try {
+        entry = peekHistoryEntry(
+          editor,
+          direction === 'undo' ? 'undos' : 'redos'
+        );
+      } catch {
+        return 'broken';
+      }
+      if (!entry) return null;
+
+      const known = HEAD_ROOTS.get(entry.batch);
+
+      if (known) return known;
+      countCoreWork('historyHeadRootReads');
+      const roots = rootsOfChange(entry.batch.change);
+
+      HEAD_ROOTS.set(entry.batch, roots);
+
+      return roots;
+    }
+
+    const owner = getEditorRuntimeOwner(editor);
+    const stack = direction === 'undo' ? 'undos' : 'redos';
+
+    let entries: ReturnType<typeof resolveHistoryStackEntries>['entries'];
+
     try {
-      entry = peekHistoryEntry(
-        editor,
-        direction === 'undo' ? 'undos' : 'redos'
-      );
+      ({ entries } = resolveHistoryStackEntries(owner, stack));
     } catch {
       return 'broken';
     }
-    if (!entry) return null;
 
-    const known = HEAD_ROOTS.get(entry.batch);
-
-    if (known) return known;
-    countCoreWork('historyHeadRootReads');
-    const { change } = entry.batch;
-    const roots = Object.freeze(
-      [
-        ...new Set([
-          ...getInternalDocumentChangeRootKeys(change),
-          ...change.deleteRoots,
-        ]),
-      ].filter((root) => !change.createRoots.has(root))
+    const targetIndex = entries.findIndex((entry) =>
+      matchesHistoryScopeFilter(stepAttributionOf(entry.identity), filter)
     );
 
-    HEAD_ROOTS.set(entry.batch, roots);
+    if (targetIndex === -1) return null;
 
-    return roots;
+    const targetEntry = entries[targetIndex];
+    const preservedRefusal = historyRefusalOf(targetEntry.batch);
+    const mode = onMissingParent ?? 'block';
+    const schema = historyReplaySchemaOf(owner);
+    const orphanedHeadVerdict =
+      targetIndex === 0 &&
+      hasOrphanedVerdictDrop(
+        targetEntry.base,
+        targetEntry.batch.change,
+        schema.isSetValued
+      );
+
+    if (
+      targetIndex === 0 &&
+      !preservedRefusal &&
+      !orphanedHeadVerdict &&
+      onMissingParent === undefined
+    ) {
+      const known = HEAD_ROOTS.get(targetEntry.batch);
+
+      if (known) return known;
+      countCoreWork('historyHeadRootReads');
+      const roots = rootsOfChange(targetEntry.batch.change);
+
+      HEAD_ROOTS.set(targetEntry.batch, roots);
+
+      return roots;
+    }
+
+    const currentDoc = getEditorDocumentValue(owner);
+    const stillMissing = preservedRefusal
+      ? preservedRefusal.missingParents.filter(
+          (id) => lookupElementId(owner, id) === null
+        )
+      : [];
+
+    if (preservedRefusal?.reason === 'root-content-diverged') return null;
+    if (preservedRefusal && stillMissing.length > 0 && mode === 'block') {
+      return null;
+    }
+
+    try {
+      const rebased =
+        preservedRefusal && stillMissing.length > 0
+          ? targetEntry.batch.change.empty
+            ? { change: DocumentChange.empty, ok: true as const }
+            : rebaseSelectiveEntryToHead(
+                entries,
+                targetIndex,
+                currentDoc,
+                schema.isSetValued,
+                mode,
+                [],
+                undefined,
+                true
+              )
+          : preservedRefusal &&
+              stillMissing.length === 0 &&
+              preservedRefusal.salvagedBase &&
+              preservedRefusal.salvagedChange
+            ? rebaseSalvagedRefusalChange(
+                preservedRefusal.salvagedBase,
+                preservedRefusal.salvagedChange,
+                currentDoc,
+                schema.isSetValued,
+                mode
+              )
+            : rebaseSelectiveEntryToHead(
+                entries,
+                targetIndex,
+                currentDoc,
+                schema.isSetValued,
+                mode
+              );
+
+      if (!rebased.ok) return null;
+
+      return rootsOfChange(keptHistoryChange(owner, rebased.change));
+    } catch {
+      return 'broken';
+    }
+  });
+
+const readRevertRoots = (
+  editor: Editor,
+  target: HistoryRevertTarget,
+  onMissingParent?: HistoryMissingParentPolicy
+): EditorHistoryHeadRoots =>
+  withPublishedHistoryState(editor, () => {
+    const owner = getEditorRuntimeOwner(editor);
+
+    let entries: ReturnType<typeof resolveHistoryStackEntries>['entries'];
+
+    try {
+      ({ entries } = resolveHistoryStackEntries(owner, 'undos'));
+    } catch {
+      return 'broken';
+    }
+
+    const matchedIndices: number[] = [];
+
+    for (let i = 0; i < entries.length; i += 1) {
+      if (matchesRevertTarget(entries[i], target)) {
+        matchedIndices.push(i);
+      }
+    }
+
+    if (matchedIndices.length === 0) return null;
+
+    for (const index of matchedIndices) {
+      if (
+        entries[index].batch.effects.some(
+          (effect) =>
+            typeof getEffectTypeRuntime(effect.type).history === 'object'
+        )
+      ) {
+        return 'blocked';
+      }
+    }
+
+    const mode = onMissingParent ?? 'block';
+    const currentDoc = getEditorDocumentValue(owner);
+    const schema = historyReplaySchemaOf(owner);
+    const roots = new Set<RootKey>();
+
+    try {
+      let simDoc = currentDoc;
+      const maxMatchedIndex = matchedIndices.at(-1) ?? 0;
+      const effectiveForwards =
+        matchedIndices.length > 1
+          ? buildInitialSelectiveForwards(
+              entries,
+              maxMatchedIndex,
+              schema.isSetValued
+            )
+          : undefined;
+
+      if (effectiveForwards === null) return 'blocked';
+
+      const extraForward: SelectiveForwardStep[] = [];
+
+      for (const index of matchedIndices) {
+        const entry = entries[index];
+        const preservedRefusal = historyRefusalOf(entry.batch);
+        const stillMissing = preservedRefusal
+          ? preservedRefusal.missingParents.filter(
+              (id) => lookupElementId(owner, id) === null
+            )
+          : [];
+
+        if (preservedRefusal?.reason === 'root-content-diverged') {
+          return 'blocked';
+        }
+        if (preservedRefusal && stillMissing.length > 0 && mode === 'block') {
+          return 'blocked';
+        }
+        if (
+          preservedRefusal &&
+          stillMissing.length > 0 &&
+          entry.batch.change.empty
+        ) {
+          continue;
+        }
+
+        const rebased =
+          preservedRefusal &&
+          stillMissing.length === 0 &&
+          preservedRefusal.salvagedBase &&
+          preservedRefusal.salvagedChange
+            ? rebaseSalvagedRefusalChange(
+                preservedRefusal.salvagedBase,
+                preservedRefusal.salvagedChange,
+                simDoc,
+                schema.isSetValued,
+                mode
+              )
+            : rebaseSelectiveEntryToHead(
+                entries,
+                index,
+                simDoc,
+                schema.isSetValued,
+                mode,
+                extraForward,
+                effectiveForwards,
+                Boolean(preservedRefusal && stillMissing.length > 0)
+              );
+
+        if (!rebased.ok) return 'blocked';
+
+        const keptChange = keptHistoryChange(owner, rebased.change);
+
+        for (const root of rootsOfChange(keptChange)) {
+          roots.add(root);
+        }
+
+        if (matchedIndices.length > 1 && !keptChange.empty) {
+          const nextSim = keptChange.apply(simDoc);
+          const diamondCancelled =
+            effectiveForwards &&
+            rebased.missingParents.length === 0 &&
+            stillMissing.length === 0 &&
+            cancelSelectiveForwardDiamond(
+              effectiveForwards,
+              extraForward,
+              index,
+              entry,
+              nextSim,
+              schema.isSetValued
+            );
+
+          if (!diamondCancelled) {
+            const stepSteps =
+              stepsOfChange(simDoc, keptChange, schema.isSetValued) ?? [];
+            const stepRecords = getInternalDocumentChangeRecords(keptChange);
+
+            extraForward.push({
+              after: nextSim,
+              base: simDoc,
+              ...(stepRecords.size > 0 ? { records: stepRecords } : {}),
+              steps: stepSteps,
+            });
+          }
+          simDoc = nextSim;
+        }
+      }
+
+      return [...roots];
+    } catch {
+      return 'broken';
+    }
   });
 
 const failInvariant = (message: string): never => {
@@ -562,6 +832,8 @@ type SelectiveHistoryActionToken = Readonly<{
   identity: object;
   index: number;
   request: number;
+  rest?: DocumentChange;
+  unsettle?: DocumentChange;
 }>;
 
 type SelectiveHistoryRevertToken = Readonly<{
@@ -1519,14 +1791,64 @@ const createHistoryPlugin = <
       const source = selectiveAction.direction === 'undo' ? 'undos' : 'redos';
       const destination =
         selectiveAction.direction === 'undo' ? 'redos' : 'undos';
+      const redoParts =
+        selectiveAction.direction === 'redo'
+          ? settledParts(commit, kept)
+          : null;
+      const taken = selectiveAction.unsettle && kept(selectiveAction.unsettle);
+      const replayed = selectiveAction.rest && kept(selectiveAction.rest);
+      const unsettled =
+        selectiveAction.direction === 'undo' && taken
+          ? { after: taken.apply(before), change: taken }
+          : undefined;
+      const redone =
+        unsettled && replayed
+          ? {
+              change: collapseDocumentElementPropertyWrites(
+                admissionTakeBack(commit).compose(
+                  replayed.invert(unsettled.after),
+                  after
+                ),
+                after,
+                historyReplaySchemaOf(editor).isSetValued
+              ),
+              selectionAfter: mapHistorySelection(
+                editor,
+                selectiveAction.batch.selectionAfter,
+                unsettled.change,
+                before,
+                unsettled.after,
+                selectiveAction.batch.selectionAfterRoot ?? MAIN_ROOT_KEY,
+                true
+              ),
+            }
+          : null;
+      const oppositeChange =
+        redoParts?.change ??
+        redone?.change ??
+        (unsettled
+          ? redoWithoutSettlement(editor, inverse, unsettled.change, after)
+          : inverse);
       const oppositeBatch: Batch | null =
-        inverse.empty && effects.length === 0
+        oppositeChange.empty && effects.length === 0
           ? null
-          : {
-              ...selectiveAction.batch,
-              change: inverse,
-              effects: effects.toReversed().map(invertEffect),
-            };
+          : withHistoryRest(
+              withHistoryUnsettle(
+                withHistoryFacts(
+                  {
+                    ...selectiveAction.batch,
+                    change: oppositeChange,
+                    effects: effects.toReversed().map(invertEffect),
+                    ...(redone
+                      ? { selectionAfter: redone.selectionAfter }
+                      : {}),
+                  },
+                  inverseFacts(oppositeChange)
+                ),
+                redoParts?.unsettle
+              ),
+              redoParts?.rest
+            );
 
       recordLocalHistoryRecordWriteIds(editor, changes);
       completeSelectiveHistoryAction(
@@ -2550,41 +2872,13 @@ const createHistoryPlugin = <
         }
       };
 
-      const replaySelective = (
+      const replayEntryAtIndex = (
         direction: HistoryAction,
-        replayOptions: HistoryReplayOptions
+        entries: ReturnType<typeof resolveHistoryStackEntries>['entries'],
+        targetIndex: number,
+        onMissingParent?: HistoryMissingParentPolicy
       ): HistoryResult => {
         const owner = getEditorRuntimeOwner(editor);
-
-        if (editor !== owner && editor.read.view.isReadOnly()) {
-          return Object.freeze({ reason: 'read-only', status: 'blocked' });
-        }
-        if (isProposeOnlyView(editor)) {
-          return Object.freeze({ reason: 'propose-only', status: 'blocked' });
-        }
-        if (isInTransaction(owner) || isBuildingTransactionSpec(owner)) {
-          throw new Error(
-            'History replay cannot run inside editor.update or a transaction spec.'
-          );
-        }
-        if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
-        if (direction === 'redo' && isRedoFrozen(editor)) {
-          return resolveFrozenRedo(editor)
-            ? BUSY_HISTORY_RESULT
-            : EMPTY_HISTORY_RESULT;
-        }
-
-        const stack = direction === 'undo' ? 'undos' : 'redos';
-        const { entries } = resolveHistoryStackEntries(editor, stack);
-        const targetIndex = entries.findIndex((entry) =>
-          matchesHistoryScopeFilter(
-            stepAttributionOf(entry.identity),
-            replayOptions
-          )
-        );
-
-        if (targetIndex === -1) return EMPTY_HISTORY_RESULT;
-
         const targetEntry = entries[targetIndex];
         const hasSessionEffect = targetEntry.batch.effects.some(
           (effect) =>
@@ -2593,10 +2887,20 @@ const createHistoryPlugin = <
 
         const preservedRefusal = historyRefusalOf(targetEntry.batch);
 
+        const orphanedVerdict =
+          targetIndex === 0 &&
+          hasOrphanedVerdictDrop(
+            targetEntry.base,
+            targetEntry.batch.change,
+            historyReplaySchemaOf(editor).isSetValued
+          );
+
         if (targetIndex === 0) {
           if (
             hasSessionEffect ||
-            (replayOptions.onMissingParent === undefined && !preservedRefusal)
+            (!preservedRefusal &&
+              !orphanedVerdict &&
+              (onMissingParent === undefined || onMissingParent === 'block'))
           ) {
             return replay(direction);
           }
@@ -2607,7 +2911,7 @@ const createHistoryPlugin = <
           });
         }
 
-        const mode = replayOptions.onMissingParent ?? 'block';
+        const mode = onMissingParent ?? 'block';
         const stillMissing = preservedRefusal
           ? preservedRefusal.missingParents.filter(
               (id) => lookupElementId(owner, id) === null
@@ -2644,7 +2948,10 @@ const createHistoryPlugin = <
                     targetIndex,
                     currentDoc,
                     schema.isSetValued,
-                    mode
+                    mode,
+                    [],
+                    undefined,
+                    true
                   );
 
                   return res.ok
@@ -2654,7 +2961,12 @@ const createHistoryPlugin = <
                           ...new Set([...stillMissing, ...res.missingParents]),
                         ],
                       }
-                    : res;
+                    : {
+                        ...res,
+                        missingParents: [
+                          ...new Set([...stillMissing, ...res.missingParents]),
+                        ],
+                      };
                 })()
             : preservedRefusal &&
                 stillMissing.length === 0 &&
@@ -2740,12 +3052,42 @@ const createHistoryPlugin = <
           ...targetEntry.batch,
           change: appliedChange,
         };
+        const rawUnsettle =
+          direction === 'undo'
+            ? historyUnsettleOf(targetEntry.batch)
+            : undefined;
+        const rawRest =
+          direction === 'undo' ? historyRestOf(targetEntry.batch) : undefined;
+        let rebasedUnsettle: DocumentChange | undefined;
+        let rebasedRest: DocumentChange | undefined;
+
+        if (rawUnsettle) {
+          const rebasedParts = rebaseSelectiveUnsettleAndRest(
+            entries,
+            targetIndex,
+            rawUnsettle,
+            rawRest,
+            currentDoc,
+            schema.isSetValued,
+            mode
+          );
+
+          if (rebasedParts.unsettle) {
+            rebasedUnsettle = keptHistoryChange(editor, rebasedParts.unsettle);
+          }
+          if (rebasedParts.rest) {
+            rebasedRest = keptHistoryChange(editor, rebasedParts.rest);
+          }
+        }
+
         const token: SelectiveHistoryActionToken = {
           batch: rebasedBatch,
           direction,
           identity: targetEntry.identity,
           index: targetIndex,
           request,
+          ...(rebasedRest ? { rest: rebasedRest } : {}),
+          ...(rebasedUnsettle ? { unsettle: rebasedUnsettle } : {}),
         };
 
         let blocked: HistoryOutcome | null;
@@ -2793,6 +3135,49 @@ const createHistoryPlugin = <
         return result;
       };
 
+      const replaySelective = (
+        direction: HistoryAction,
+        replayOptions: HistoryReplayOptions
+      ): HistoryResult => {
+        const owner = getEditorRuntimeOwner(editor);
+
+        if (editor !== owner && editor.read.view.isReadOnly()) {
+          return Object.freeze({ reason: 'read-only', status: 'blocked' });
+        }
+        if (isProposeOnlyView(editor)) {
+          return Object.freeze({ reason: 'propose-only', status: 'blocked' });
+        }
+        if (isInTransaction(owner) || isBuildingTransactionSpec(owner)) {
+          throw new Error(
+            'History replay cannot run inside editor.update or a transaction spec.'
+          );
+        }
+        if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
+        if (direction === 'redo' && isRedoFrozen(editor)) {
+          return resolveFrozenRedo(editor)
+            ? BUSY_HISTORY_RESULT
+            : EMPTY_HISTORY_RESULT;
+        }
+
+        const stack = direction === 'undo' ? 'undos' : 'redos';
+        const { entries } = resolveHistoryStackEntries(editor, stack);
+        const targetIndex = entries.findIndex((entry) =>
+          matchesHistoryScopeFilter(
+            stepAttributionOf(entry.identity),
+            replayOptions
+          )
+        );
+
+        if (targetIndex === -1) return EMPTY_HISTORY_RESULT;
+
+        return replayEntryAtIndex(
+          direction,
+          entries,
+          targetIndex,
+          replayOptions.onMissingParent
+        );
+      };
+
       const revertEntries = (
         target: HistoryRevertTarget,
         revertOptions: HistoryRevertOptions = {}
@@ -2835,6 +3220,38 @@ const createHistoryPlugin = <
               status: 'blocked',
             });
           }
+        }
+
+        if (
+          matchedIndices.length === 1 &&
+          revertOptions.revertAuthor === undefined &&
+          revertOptions.revertOrigin === undefined
+        ) {
+          const singleResult = replayEntryAtIndex(
+            'undo',
+            entries,
+            matchedIndices[0],
+            revertOptions.onMissingParent
+          );
+
+          if (
+            singleResult.status === 'applied' &&
+            isHistoryDepthEvicted(editor)
+          ) {
+            const receipt = readEditorHistoryReplayReceipt(singleResult);
+            const truncatedResult = Object.freeze({
+              status: 'applied' as const,
+              truncated: true,
+            }) satisfies HistoryOutcome;
+
+            if (receipt) {
+              recordEditorHistoryReplayReceipt(truncatedResult, receipt);
+            }
+
+            return truncatedResult;
+          }
+
+          return singleResult;
         }
 
         const mode = revertOptions.onMissingParent ?? 'block';
@@ -2907,15 +3324,20 @@ const createHistoryPlugin = <
                   schema.isSetValued,
                   mode,
                   extraForward,
-                  effectiveForwards
+                  effectiveForwards,
+                  Boolean(preservedRefusal && stillMissing.length > 0)
                 );
 
           if (!rebased.ok) {
+            const mergedMissing = [
+              ...new Set([...allMissing, ...rebased.missingParents]),
+            ];
+
             return Object.freeze({
-              ...(rebased.missingParents.length > 0 &&
+              ...(mergedMissing.length > 0 &&
               rebased.reason !== 'root-content-diverged'
                 ? {
-                    missingParents: Object.freeze([...rebased.missingParents]),
+                    missingParents: Object.freeze(mergedMissing),
                   }
                 : {}),
               reason: rebased.reason,
@@ -2946,13 +3368,17 @@ const createHistoryPlugin = <
 
           if (!stepChange.empty) {
             if (!diamondCancelled) {
-              const extraSteps = extractV4Between(simDoc, nextSimDoc, {
-                isSetValued: schema.isSetValued,
-              });
+              const extraSteps =
+                getV4Steps(stepChange) ??
+                extractV4Between(simDoc, nextSimDoc, {
+                  isSetValued: schema.isSetValued,
+                });
+              const extraRecords = getInternalDocumentChangeRecords(stepChange);
 
               extraForward.push({
                 after: nextSimDoc,
                 base: simDoc,
+                ...(extraRecords.size > 0 ? { records: extraRecords } : {}),
                 steps: extraSteps,
               });
             }
@@ -3281,8 +3707,41 @@ const createHistoryPlugin = <
           changesTopStep: (before, commit, effects) =>
             commitChangesHistoryTopStep(editor, before, commit, effects),
           entryOf: (commit) => COMMIT_ENTRIES.get(commit) ?? null,
+          findUndoStepIds: (predicate) =>
+            withPublishedHistoryState(editor, () => {
+              const { entries } = resolveHistoryStackEntries(editor, 'undos');
+              const matched: string[] = [];
+
+              for (const entry of entries) {
+                const attribution = stepAttributionOf(entry.identity);
+                const id = historyStepId(entry.identity);
+
+                if (
+                  predicate({
+                    ...(attribution?.author !== undefined
+                      ? { author: attribution.author }
+                      : {}),
+                    change: entry.batch.change,
+                    id,
+                    ...(attribution?.origin !== undefined
+                      ? { origin: attribution.origin }
+                      : {}),
+                  })
+                ) {
+                  matched.push(id);
+                }
+              }
+
+              return matched;
+            }),
           forgetStep: (step) => forgetHistoryStep(editor, step),
-          headRoots: (direction) => readHeadRoots(editor, direction),
+          hasPendingReplay: () =>
+            withPublishedHistoryState(
+              editor,
+              () => readPendingHistoryReplay(editor) !== null
+            ),
+          headRoots: (direction, filter, onMissingParent) =>
+            readHeadRoots(editor, direction, filter, onMissingParent),
           mintStepOf: (commit) => commitStepWith(commit, historyStepId),
           record: (caller, effect, value, writeRecords) =>
             recordHistoryStep(caller, effect, value, undefined, writeRecords),
@@ -3290,7 +3749,14 @@ const createHistoryPlugin = <
             replaceUndoStep(editor, step, change, matches),
           restores: (commit) =>
             commit.annotations[historyRestore.key] !== undefined,
+          revertRoots: (target, onMissingParent) =>
+            readRevertRoots(editor, target, onMissingParent),
           stepOf: (commit) => commitStepWith(commit, knownHistoryStepId),
+          undoStepById: (caller, stepId, onMissingParent) =>
+            caller.api.history.revert(
+              { kind: 'stepIds', stepIds: [stepId] },
+              onMissingParent !== undefined ? { onMissingParent } : undefined
+            ),
         })
       );
       context.onCleanup(

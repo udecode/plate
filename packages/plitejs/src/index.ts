@@ -398,6 +398,7 @@ export type {
   NodeKey,
   SnapshotIndex,
   SnapshotInput,
+  ValueReplaceOptions,
   LocalStateFieldDescriptor,
   SharedStateFieldDescriptor,
   StateFieldDescriptor,

@@ -67,6 +67,7 @@ import {
 import type { ActiveLensDraftScope, LensSession } from './core/lens-runtime';
 import {
   getBranchAuthor,
+  registerViewAuthorHost,
   getEditorSessionRecords,
   getOwnerStore,
   invokeBranchCreatorHost,
@@ -196,6 +197,7 @@ import type {
   Selection,
   SnapshotInput,
   Value,
+  ValueReplaceOptions,
 } from './interfaces/editor';
 import { type EditorLens, EditorLensError } from './interfaces/lens';
 import type { Descendant } from './interfaces/node';
@@ -659,6 +661,8 @@ export const getViewAuthor = (editor: object): string | undefined =>
       getBranchAuthor(editor) ??
       getBranchAuthor(getEditorRuntimeOwner(editor as EditorRuntimeCarrier)))
     : getBranchAuthor(editor);
+
+registerViewAuthorHost(getViewAuthor);
 
 const followedArea = (target: ViewPolicyTarget, root: RootKey) => {
   const runtime = viewRuntimeOf(target.current());
@@ -1691,9 +1695,23 @@ const withViewTransaction = <V extends Value>(
 
     return runSelectionMutation(fn);
   };
-  const replaceValue = (rawInput: SnapshotInput<V>) => {
+  const replaceValue = (
+    rawInput: SnapshotInput<V>,
+    options?: ValueReplaceOptions
+  ) => {
     if (isProposeOnlyPresentation(viewState.presentation)) {
       refuseWritePolicy('value.replace');
+    }
+    if (options?.records === 'replace') {
+      if (viewState.root !== MAIN_ROOT_KEY) {
+        throw new Error(
+          'Cannot replace document records through a named-root view.'
+        );
+      }
+      runRootTransform(editor, viewState, () => {
+        replaceTransformedSnapshot(editor, rawInput, undefined, options);
+      });
+      return;
     }
     if (isEnvelopeInput(rawInput)) {
       throw new Error(

@@ -20,7 +20,11 @@ import type {
   EditorUpdateContext,
   EditorUpdateTag,
   EditorUpdateTransaction,
+  HistoryMissingParentPolicy,
   HistoryRecordResult,
+  HistoryResult,
+  HistoryRevertTarget,
+  HistoryScopeFilter,
   NodeKey,
   PersistedDocument,
   PersistedSelection,
@@ -32,6 +36,7 @@ import type {
   SnapshotInput,
   TransactionSpec,
   Value,
+  ValueReplaceOptions,
 } from '../interfaces/editor';
 import { type Element, ElementApi } from '../interfaces/element';
 import { EditorLensError } from '../interfaces/lens';
@@ -89,7 +94,11 @@ import {
   rebuildUnderAnchors,
   suspendAnchorScopes,
 } from './anchor-state';
-import { notifyAuthoredCommit, withAuthoredViewRead } from './authored-runtime';
+import {
+  getAuthoredUpdateView,
+  notifyAuthoredCommit,
+  withAuthoredViewRead,
+} from './authored-runtime';
 import { notifyEditorChangeListeners } from './change-events';
 import {
   ChangeDraft,
@@ -165,7 +174,11 @@ import { cloneFrozen, cloneValue } from './clone';
 import type { ImplicitTargetCrossingPolicy } from './command-definition';
 import { unplacedIn } from './command-document';
 import { isInCommandFrame, runInEditorCommandFrame } from './command-frame';
-import { createEditorCommit, getEditorCommitSnapshot } from './commit';
+import {
+  createEditorCommit,
+  getEditorCommitSnapshot,
+  historyReplayClaim,
+} from './commit';
 import { ContentSlice } from './content-slice';
 import {
   admitEditorDocument,
@@ -238,12 +251,16 @@ import {
   bumpMutationVersion,
   type ChildrenSource,
   copyDocumentState,
+  documentRecordsReplacement,
   documentReplacement,
   type EditorAdmissionCheck,
   type EditorHistoryHeadRoots,
   type EditorHistoryReplayReceipt,
   type EditorHistoryRuntime,
+  type EditorHistoryUndoStepSummary,
   branchInternalSync,
+  resolveEditorCommitDefaultAuthor,
+  syncInternalConverge,
   type EditorTransactionGuard,
   EMPTY_CHILDREN,
   getActiveDocumentChangeBuilder,
@@ -943,9 +960,54 @@ export const recordEditorHistoryEffect = <TValue>(
 
 export const readEditorHistoryHeadRoots = (
   editor: Editor,
-  direction: 'redo' | 'undo'
+  direction: 'redo' | 'undo',
+  filter?: HistoryScopeFilter,
+  onMissingParent?: HistoryMissingParentPolicy
 ): EditorHistoryHeadRoots =>
-  peekOwnerStore(editor)?.historyRuntime?.headRoots(direction) ?? null;
+  peekOwnerStore(editor)?.historyRuntime?.headRoots(
+    direction,
+    filter,
+    onMissingParent
+  ) ?? null;
+
+export const readEditorHistoryRevertRoots = (
+  editor: Editor,
+  target: HistoryRevertTarget,
+  onMissingParent?: HistoryMissingParentPolicy
+): EditorHistoryHeadRoots =>
+  peekOwnerStore(editor)?.historyRuntime?.revertRoots(
+    target,
+    onMissingParent
+  ) ?? null;
+
+export const findEditorUndoStepIds = (
+  editor: Editor,
+  predicate: (entry: EditorHistoryUndoStepSummary) => boolean
+): readonly string[] =>
+  peekOwnerStore(editor)?.historyRuntime?.findUndoStepIds(predicate) ?? [];
+
+export const undoEditorHistoryStepById = (
+  editor: Editor,
+  stepId: string,
+  onMissingParent?: HistoryMissingParentPolicy
+): HistoryResult => {
+  const runtime = peekOwnerStore(editor)?.historyRuntime;
+
+  if (!runtime) {
+    return Object.freeze({
+      reason: 'history-not-installed',
+      status: 'blocked',
+    });
+  }
+
+  return runtime.undoStepById(editor, stepId, onMissingParent);
+};
+
+export const hasEditorHistoryRuntime = (editor: Editor): boolean =>
+  peekOwnerStore(editor)?.historyRuntime !== undefined;
+
+export const hasEditorPendingHistoryReplay = (editor: Editor): boolean =>
+  peekOwnerStore(editor)?.historyRuntime?.hasPendingReplay() ?? false;
 
 export const readEditorCommitHistoryStep = (
   editor: Editor,
@@ -4826,6 +4888,13 @@ export const applyTransactionSpecDocumentChangeStep = (
     !step.change.empty &&
     snapshot.annotations.get(documentReplacement.key)?.value === true
   ) {
+    if (
+      snapshot.annotations.get(documentRecordsReplacement.key)?.value === true
+    ) {
+      throw new Error(
+        'tx.value.replace(..., { records: "replace" }) cannot be combined with other document writes in the same update.'
+      );
+    }
     snapshot.annotations.set(documentReplacement.key, {
       type: documentReplacement as EditorUpdateAnnotation,
       value: false,
@@ -5753,7 +5822,25 @@ const runEditorTransactionBody = <R>(
     const snapshot = getTransactionSnapshot(editor);
 
     if (snapshot) {
-      if (options.author !== undefined) snapshot.author = options.author;
+      if (options.author !== undefined) {
+        snapshot.author = options.author;
+      } else if (
+        !options.ignoreGuardRefusals &&
+        !snapshot.tags.has('collaboration') &&
+        !snapshot.tags.has('historic') &&
+        !snapshot.tags.has('history-restore') &&
+        !snapshot.tags.has('history-skip') &&
+        snapshot.annotations.get(branchInternalSync.key)?.value !== true &&
+        snapshot.annotations.get(syncInternalConverge.key)?.value !== true &&
+        !snapshot.annotations.has(historyReplayClaim.key) &&
+        !snapshot.annotations.has('history.record')
+      ) {
+        const defaultAuthor = resolveEditorCommitDefaultAuthor(
+          getAuthoredUpdateView(editor)
+        );
+
+        if (defaultAuthor !== undefined) snapshot.author = defaultAuthor;
+      }
       if (options.origin !== undefined) snapshot.origin = options.origin;
     }
     const keepReplacementAnnotation =
@@ -5830,6 +5917,9 @@ const runEditorTransactionBody = <R>(
           )
         ) {
           applyEditorUpdateTags(snapshot.tags, ['history-skip']);
+          if (options.author === undefined) {
+            snapshot.author = undefined;
+          }
         }
         withPluginPublicationRollback(pluginPublication, () => {
           pluginPublication?.commit();
@@ -7584,9 +7674,22 @@ const keepSnapshotIds = (
 export const replaceTransformedSnapshot = (
   editor: Editor,
   transformedInput: SnapshotInput,
-  replacedRoot?: RootKey
+  replacedRoot?: RootKey,
+  options?: ValueReplaceOptions
 ) => {
   const apply = () => {
+    const replaceRecords = options?.records === 'replace';
+
+    if (
+      replaceRecords &&
+      replacedRoot === undefined &&
+      isBoundToSharedRoom(editor)
+    ) {
+      throw new Error(
+        'Cannot replace document records while bound to a shared room.'
+      );
+    }
+
     const snapshotInput = readDirectSnapshotInput(editor, transformedInput);
     const { children, roots } = keepSnapshotIds(editor, snapshotInput);
     const transaction = getTransactionSnapshot(editor);
@@ -7762,14 +7865,15 @@ export const replaceTransformedSnapshot = (
         }
         // Records are never removed while a room is live, since content a peer
         // writes at the same time can still name them, so a replacement's
-        // records add to the editor's.
+        // records add to the editor's by default. Explicit `records: 'replace'`
+        // drops stale non-retained records for local rewind/restore workflows.
         const inputRecords = hasValueRecords(snapshotInput)
           ? getValueRecords(snapshotInput)
           : EMPTY_RECORD_STORE;
 
         assertRecordMetaSet(inputRecords);
 
-        if (hasValueRecords(snapshotInput)) {
+        if (hasValueRecords(snapshotInput) || replaceRecords) {
           const compiledRecordSets = getCompiledEditorSchema(editor).recordSets;
 
           for (const set of Object.keys(inputRecords)) {
@@ -7795,12 +7899,26 @@ export const replaceTransformedSnapshot = (
             if (set === V4_REGISTER_SET || set === 'record-meta') continue;
 
             const spec = compiledRecordSets.get(set);
+            if (replaceRecords && spec?.history === 'retain') continue;
+            const dropMissing = replaceRecords;
 
             if (spec?.mutable) {
               const inputSetVer = getRecordSetVersion(inputRecords, set);
 
               for (const [id, json] of entries) {
-                if (json === null) continue;
+                if (json === null) {
+                  if (!dropMissing) continue;
+                  emittedMutableKeys.add(recordMetaKey(set, id));
+                  mutableRecordSteps.push({
+                    action: 'drop',
+                    id,
+                    op: 'patch_record',
+                    recordSet: set,
+                    writeId:
+                      getCompiledEditorSchema(editor).elementIdMint.next(),
+                  });
+                  continue;
+                }
                 const rec = readRecord(inputSetVer, id);
 
                 if (!rec) continue;
@@ -7828,7 +7946,7 @@ export const replaceTransformedSnapshot = (
               const puts = new Map<string, string | null>();
 
               for (const [id, json] of entries) {
-                if (json !== null) puts.set(id, json);
+                if (json !== null || dropMissing) puts.set(id, json);
               }
               if (puts.size > 0) immutableOps.set(set, puts);
             }
@@ -7845,7 +7963,10 @@ export const replaceTransformedSnapshot = (
                 if (!parsed) continue;
                 const { id, recordSet } = parsed;
 
-                if (!compiledRecordSets.get(recordSet)?.mutable) continue;
+                const spec = compiledRecordSets.get(recordSet);
+
+                if (!spec?.mutable) continue;
+                if (replaceRecords && spec.history === 'retain') continue;
                 const rec = readRecord(
                   getRecordSetVersion(inputRecords, recordSet),
                   id
@@ -8132,9 +8253,14 @@ export const replaceTransformedSnapshot = (
           }
         }
 
-        getTransactionRunnerHost()
-          .getActiveUpdateView(editor)
-          .annotations.set(documentReplacement, true);
+        const activeUpdateView =
+          getTransactionRunnerHost().getActiveUpdateView(editor);
+
+        activeUpdateView.annotations.set(documentReplacement, true);
+        activeUpdateView.annotations.set(
+          documentRecordsReplacement,
+          replaceRecords
+        );
       }
     } catch (error) {
       if (transaction && previousReason !== undefined) {
@@ -8175,8 +8301,12 @@ export const replaceTransformedSnapshot = (
   );
 };
 
-export const replaceSnapshot = (editor: Editor, input: SnapshotInput) => {
-  replaceTransformedSnapshot(editor, input);
+export const replaceSnapshot = (
+  editor: Editor,
+  input: SnapshotInput,
+  options?: ValueReplaceOptions
+) => {
+  replaceTransformedSnapshot(editor, input, undefined, options);
 };
 
 export const resolveSnapshotSelection = (

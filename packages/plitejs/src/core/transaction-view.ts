@@ -42,6 +42,7 @@ import type {
   StateFieldHistoryPolicy,
   StateFieldValueInput,
   Value,
+  ValueReplaceOptions,
 } from '../interfaces/editor';
 import {
   type Element,
@@ -3282,12 +3283,12 @@ export const getUpdateView = <
     revision: () => runActive(() => readStoredDocumentRevision(editor)),
     value: Object.freeze(
       Object.assign(() => state.value(), {
-        replace: (input: SnapshotInput<V>) => {
+        replace: (input: SnapshotInput<V>, options?: ValueReplaceOptions) => {
           runActive(() => {
             if (activeProposeOnly(editor)) {
               refuseWritePolicy('value.replace');
             }
-            replaceSnapshot(editor, input);
+            replaceSnapshot(editor, input, options);
           });
         },
       })

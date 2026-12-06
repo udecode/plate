@@ -783,7 +783,9 @@ export const applyScopedInkSteer = (
     }
   }
 
-  editor.update((tx) => {
+  const aiView = createEditorView(editor, { authorId: 'ai' });
+
+  aiView.update((tx) => {
     tx.history.newBatch();
     if (rewrites.card && card) {
       tx.nodes.set({ pendingSteer: rewrites.card }, { at: card.path });
@@ -801,7 +803,7 @@ export const applyScopedInkSteer = (
   });
 
   if (edits.length > 0) {
-    createEditorView(editor, { authorId: 'ai' }).update((tx) => {
+    aiView.update((tx) => {
       tx.history.merge();
       tx.plugin(AuthoredPlugin).propose({
         data: { reason: instruction.trim() || 'Steered by ink' },

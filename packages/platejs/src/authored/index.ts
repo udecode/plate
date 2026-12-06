@@ -26,6 +26,7 @@ export {
   type AuthoredRefusal,
   type AuthoredResult,
   type AuthoredReview,
+  type AuthoredRewindTarget,
   type AuthoredView,
   type GaveWrite,
   type SplitGave,

@@ -104,6 +104,7 @@ export {
   type EditorBranchFactory,
   type EditorBranchFactoryInput,
 } from '../core/branch';
+export { setEditorDefaultAuthor } from '../core/public-state';
 export { isAuthorId } from '../core/authored-document-capability';
 export {
   createAuthoredEditorView,

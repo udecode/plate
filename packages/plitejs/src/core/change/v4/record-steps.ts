@@ -1231,6 +1231,43 @@ const stripRecordStepExpected = (step: V4RecordStep): V4RecordStep => {
   };
 };
 
+const filterExpectedWriteIdsForDelta = (
+  expectedIds: Readonly<Record<string, string | null>> | undefined,
+  delta: V4PropDelta
+): Record<string, string | null> | undefined => {
+  if (!expectedIds) return undefined;
+
+  const filteredExpected: Record<string, string | null> = {};
+
+  for (const key of touchedDeltaKeys(delta)) {
+    if (Object.hasOwn(expectedIds, key)) {
+      filteredExpected[key] = expectedIds[key] ?? null;
+    }
+  }
+  for (const [key, values] of Object.entries(delta.add ?? {})) {
+    for (const item of values) {
+      const mk = recordSetMemberKey(key, item);
+
+      if (Object.hasOwn(expectedIds, mk)) {
+        filteredExpected[mk] = expectedIds[mk] ?? null;
+      }
+    }
+  }
+  for (const [key, values] of Object.entries(delta.remove ?? {})) {
+    for (const item of values) {
+      const mk = recordSetMemberKey(key, item);
+
+      if (Object.hasOwn(expectedIds, mk)) {
+        filteredExpected[mk] = expectedIds[mk] ?? null;
+      }
+    }
+  }
+
+  return Object.keys(filteredExpected).length > 0
+    ? filteredExpected
+    : undefined;
+};
+
 const filterActiveRecordStep = (
   records: RecordStore,
   step: V4RecordStep
@@ -1262,40 +1299,15 @@ const filterActiveRecordStep = (
   if (isEmptyPropDelta(filteredDelta)) return null;
   if (!expectedIds && !dropped) return step;
 
-  const filteredExpected: Record<string, string | null> = {};
-
-  if (expectedIds) {
-    for (const key of touchedDeltaKeys(filteredDelta)) {
-      if (Object.hasOwn(expectedIds, key)) {
-        filteredExpected[key] = expectedIds[key] ?? null;
-      }
-    }
-    for (const [key, values] of Object.entries(filteredDelta.add ?? {})) {
-      for (const item of values) {
-        const mk = recordSetMemberKey(key, item);
-
-        if (Object.hasOwn(expectedIds, mk)) {
-          filteredExpected[mk] = expectedIds[mk] ?? null;
-        }
-      }
-    }
-    for (const [key, values] of Object.entries(filteredDelta.remove ?? {})) {
-      for (const item of values) {
-        const mk = recordSetMemberKey(key, item);
-
-        if (Object.hasOwn(expectedIds, mk)) {
-          filteredExpected[mk] = expectedIds[mk] ?? null;
-        }
-      }
-    }
-  }
+  const filteredExpected = filterExpectedWriteIdsForDelta(
+    expectedIds,
+    filteredDelta
+  );
 
   return {
     action: 'patch',
     delta: filteredDelta,
-    ...(Object.keys(filteredExpected).length > 0
-      ? { expectedWriteIds: filteredExpected }
-      : {}),
+    ...(filteredExpected ? { expectedWriteIds: filteredExpected } : {}),
     id: step.id,
     op: 'patch_record',
     recordSet: step.recordSet,
@@ -1487,9 +1499,16 @@ export const transformV4RecordStepPair = (
       };
     }
 
+    const remainingExpectedWriteIds = filterExpectedWriteIdsForDelta(
+      activeB.expectedWriteIds,
+      bEffectiveDelta
+    );
     const bPatch: V4RecordStep = {
       action: 'patch',
       delta: bEffectiveDelta,
+      ...(remainingExpectedWriteIds
+        ? { expectedWriteIds: remainingExpectedWriteIds }
+        : {}),
       id: activeB.id,
       op: 'patch_record',
       recordSet: activeB.recordSet,
@@ -1530,17 +1549,23 @@ export const transformV4RecordStepPair = (
     };
   }
 
+  const aKeys = touchedDeltaKeys(patchA.delta);
+  const bKeys = touchedDeltaKeys(bEffectiveDelta);
+  const remainingExpectedWriteIds = filterExpectedWriteIdsForDelta(
+    patchB.expectedWriteIds,
+    bEffectiveDelta
+  );
   const bPatch: V4RecordStep = {
     action: 'patch',
     delta: bEffectiveDelta,
+    ...(remainingExpectedWriteIds
+      ? { expectedWriteIds: remainingExpectedWriteIds }
+      : {}),
     id: patchB.id,
     op: 'patch_record',
     recordSet: patchB.recordSet,
     writeId: patchB.writeId,
   };
-
-  const aKeys = touchedDeltaKeys(patchA.delta);
-  const bKeys = touchedDeltaKeys(bEffectiveDelta);
   let hasOverlappingSetOp = false;
 
   for (const key of aKeys) {
