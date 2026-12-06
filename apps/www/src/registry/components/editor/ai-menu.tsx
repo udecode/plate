@@ -247,9 +247,9 @@ export function AIChatEditor({
           inertRemoteMedia
           presentation={previewPresentation}
           className={cn(
-            'rounded-s-none rounded-e-md border-s-2 border-cyan-500/70 bg-cyan-100/45 ps-3 dark:border-cyan-300/60 dark:bg-cyan-300/[0.08]',
+            'rounded-s-none rounded-e-md border-s-2 border-editor-primary/70 bg-editor-primary/[0.06] ps-3 dark:border-editor-primary/60 dark:bg-editor-primary/[0.08]',
             streaming &&
-              '[&_[data-editor-ai-end]]:after:ms-1.5 [&_[data-editor-ai-end]]:after:inline-block [&_[data-editor-ai-end]]:after:size-3 [&_[data-editor-ai-end]]:after:rounded-full [&_[data-editor-ai-end]]:after:bg-cyan-500 [&_[data-editor-ai-end]]:after:align-middle [&_[data-editor-ai-end]]:after:content-[""] dark:[&_[data-editor-ai-end]]:after:bg-cyan-300'
+              '[&_[data-editor-ai-end]]:after:ms-1.5 [&_[data-editor-ai-end]]:after:inline-block [&_[data-editor-ai-end]]:after:size-3 [&_[data-editor-ai-end]]:after:rounded-full [&_[data-editor-ai-end]]:after:bg-editor-primary [&_[data-editor-ai-end]]:after:align-middle [&_[data-editor-ai-end]]:after:content-[""]'
           )}
         />
       ) : null,
@@ -287,7 +287,7 @@ export function AIChatEditor({
       <span
         data-editor-ai-end={endWithoutText ? '' : undefined}
         className={cn(
-          'size-3 rounded-full bg-cyan-500 align-middle dark:bg-cyan-300',
+          'size-3 rounded-full bg-editor-primary align-middle',
           endWithoutText ? 'inline-block' : 'hidden'
         )}
       />
@@ -332,7 +332,7 @@ function AIDiffText({
       ))}
       {streaming && (
         <span
-          className="ms-1.5 inline-block size-3 rounded-full bg-cyan-500 align-middle dark:bg-cyan-300"
+          className="ms-1.5 inline-block size-3 rounded-full bg-editor-primary align-middle"
           data-editor-ai-end=""
         />
       )}
@@ -708,7 +708,7 @@ export function AIMenu() {
           className="flex h-11 items-center gap-2 px-3 text-sm text-muted-foreground select-none"
           data-slot="ai-menu-status"
         >
-          <PlateAiIcon className="size-4 shrink-0 animate-pulse text-cyan-700 dark:text-cyan-300" />
+          <PlateAiIcon className="size-4 shrink-0 animate-pulse text-editor-primary" />
           <span className="grow">
             {chat.status === 'submitted'
               ? 'Thinking...'
@@ -734,7 +734,7 @@ export function AIMenu() {
           className="flex items-center gap-2 border-b px-3 py-1"
           data-slot="ai-menu-prompt"
         >
-          <PlateAiIcon className="size-4 shrink-0 text-cyan-700 dark:text-cyan-300" />
+          <PlateAiIcon className="size-4 shrink-0 text-editor-primary" />
           <CommandPlainInput
             className="h-9 min-w-0 flex-1 rounded-none bg-transparent px-0 py-1 text-base outline-none placeholder:text-muted-foreground md:text-sm"
             onKeyDown={(event) => {
@@ -795,7 +795,7 @@ export function AIMenu() {
           />
           {chat.demoMode && (
             <span
-              className="shrink-0 rounded-full border border-cyan-500/30 bg-cyan-100/80 px-2 py-0.5 text-xs font-medium text-cyan-900 dark:border-cyan-300/30 dark:bg-cyan-200/15 dark:text-cyan-200"
+              className="shrink-0 rounded-full border border-editor-primary/30 bg-editor-primary/10 px-2 py-0.5 text-xs font-medium text-foreground dark:bg-editor-primary/15"
               data-slot="ai-menu-demo-badge"
             >
               Demo
@@ -1304,10 +1304,10 @@ export function AILoadingBar() {
       data-slot="ai-loading-bar"
       data-state={writing ? 'writing' : 'thinking'}
     >
-      <PlateAiIcon className="size-4 shrink-0 animate-pulse text-cyan-700 dark:text-cyan-300" />
+      <PlateAiIcon className="size-4 shrink-0 animate-pulse text-editor-primary" />
       <span>{writing ? 'Writing...' : 'Thinking...'}</span>
       {chat?.demoMode && (
-        <span className="rounded-full border border-cyan-500/30 bg-cyan-100/80 px-2 py-0.5 text-xs font-medium text-cyan-900 dark:border-cyan-300/30 dark:bg-cyan-200/15 dark:text-cyan-200">
+        <span className="rounded-full border border-editor-primary/30 bg-editor-primary/10 px-2 py-0.5 text-xs font-medium text-foreground dark:bg-editor-primary/15">
           Demo
         </span>
       )}

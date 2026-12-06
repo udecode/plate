@@ -158,6 +158,7 @@
         "https://platejs.org/r/editor-static.json",
         "https://platejs.org/r/floating-popover.json",
         "https://platejs.org/r/plate-ai-icon.json",
+        "https://platejs.org/r/plate-ui.json",
         "https://platejs.org/r/toolbar-overlay.json",
         "https://platejs.org/r/use-chat.json",
         "button"
@@ -198,6 +199,7 @@
       "registryDependencies": [
         "https://platejs.org/r/editor.json",
         "https://platejs.org/r/plate-ai-icon.json",
+        "https://platejs.org/r/plate-ui.json",
         "https://platejs.org/r/toolbar.json",
         "https://platejs.org/r/use-shortcut-props.json"
       ],
@@ -2432,6 +2434,7 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/plate-ai-icon.json",
+        "https://platejs.org/r/plate-ui.json",
         "https://platejs.org/r/user-directory.json"
       ],
       "files": [

@@ -1,0 +1,12 @@
+---
+id: 2026-12-06-ai-editor-primary-theme
+date: 2026-12-06
+status: draft
+kind: update
+summary: 'Theme inline AI components from editor-primary so shadcn primary colors apply directly'
+change: { 'type': 'source', 'date': '2026-12-06', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+- **`editor`, `ai-menu`, `ai-caret`, `ai-toolbar-button`**: Read `editor-primary` (falling back to shadcn `--primary`) for inactive selections, node selection tints, AI icons, draft borders, streaming cursors, status pills, carets, and Demo badges instead of hardcoded color classes.

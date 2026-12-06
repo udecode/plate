@@ -36,6 +36,7 @@ const getThemeCss = ({ cssVars, fonts, monoFont }: PreviewTheme) =>
         `@import url('https://cdn.jsdelivr.net/npm/${font.dependency}/index.css');`
     ),
     `:root { ${toDeclarations({
+      '--editor-primary': 'var(--primary)',
       ...cssVars.light,
       ...cssVars.theme,
       ...(monoFont && { [monoFont.variable]: monoFont.family }),
@@ -52,7 +53,10 @@ const getThemeCss = ({ cssVars, fonts, monoFont }: PreviewTheme) =>
         )
       ),
     })} }`,
-    `.dark { ${toDeclarations(cssVars.dark)} }`,
+    `.dark { ${toDeclarations({
+      '--editor-primary': 'var(--primary)',
+      ...cssVars.dark,
+    })} }`,
   ].join('\n');
 
 export function CreatePreview({

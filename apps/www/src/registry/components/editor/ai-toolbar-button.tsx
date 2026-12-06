@@ -68,7 +68,7 @@ export function AIToolbarButton({
       {...props}
       {...shortcutProps}
       className={cn(
-        '[&_svg]:text-cyan-700 dark:[&_svg]:text-cyan-300',
+        '[&_svg]:text-editor-primary',
         children === undefined && 'gap-1.5 px-2',
         className
       )}

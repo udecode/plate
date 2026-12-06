@@ -1,5 +1,5 @@
 {
-  "generation": "e01d64ac817281bc1b11dea766014a07086e3ccf33ab6223bff1369912a2494a",
+  "generation": "6575bcc4fb0159f633d978f5277327b7b94937a0a9f3b8a54e0ccc9fa10da350",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -181,6 +181,7 @@
             "@plate/editor-static",
             "@plate/floating-popover",
             "@plate/plate-ai-icon",
+            "@plate/plate-ui",
             "@plate/toolbar-overlay",
             "@plate/use-chat",
             "button"
@@ -222,6 +223,7 @@
           "registryDependencies": [
             "@plate/editor",
             "@plate/plate-ai-icon",
+            "@plate/plate-ui",
             "@plate/toolbar",
             "@plate/use-shortcut-props"
           ]
@@ -2501,6 +2503,7 @@
           ],
           "registryDependencies": [
             "@plate/plate-ai-icon",
+            "@plate/plate-ui",
             "@plate/user-directory"
           ]
         },
@@ -15875,6 +15878,7 @@
             "@plate/editor-static",
             "@plate/floating-popover",
             "@plate/plate-ai-icon",
+            "@plate/plate-ui",
             "@plate/toolbar-overlay",
             "@plate/use-chat",
             "button"
@@ -15916,6 +15920,7 @@
           "registryDependencies": [
             "@plate/editor",
             "@plate/plate-ai-icon",
+            "@plate/plate-ui",
             "@plate/toolbar",
             "@plate/use-shortcut-props"
           ]
@@ -18195,6 +18200,7 @@
           ],
           "registryDependencies": [
             "@plate/plate-ai-icon",
+            "@plate/plate-ui",
             "@plate/user-directory"
           ]
         },
@@ -31566,6 +31572,7 @@
             "@plate/editor-static",
             "@plate/floating-popover",
             "@plate/plate-ai-icon",
+            "@plate/plate-ui",
             "@plate/toolbar-overlay",
             "@plate/use-chat",
             "button"
@@ -31607,6 +31614,7 @@
           "registryDependencies": [
             "@plate/editor",
             "@plate/plate-ai-icon",
+            "@plate/plate-ui",
             "@plate/toolbar",
             "@plate/use-shortcut-props"
           ]
@@ -33886,6 +33894,7 @@
           ],
           "registryDependencies": [
             "@plate/plate-ai-icon",
+            "@plate/plate-ui",
             "@plate/user-directory"
           ]
         },

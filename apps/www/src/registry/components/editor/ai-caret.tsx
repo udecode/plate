@@ -207,7 +207,7 @@ export function AiCaret({
         }}
       >
         <span
-          className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-100 px-2 py-0.5 text-xs font-medium text-cyan-900 shadow-xs dark:border-cyan-300/35 dark:bg-cyan-200 dark:text-cyan-950"
+          className="inline-flex items-center gap-1 rounded-full border border-editor-primary/30 bg-[color-mix(in_oklab,var(--editor-primary,_var(--primary))_16%,var(--background))] px-2 py-0.5 text-xs font-medium text-foreground shadow-xs"
           data-ai-actor={presence.actor}
           data-ai-caret-pill=""
           data-ai-state={presence.state}
@@ -261,7 +261,7 @@ export function AiCaret({
       }}
     >
       <span
-        className="absolute w-0.5 bg-cyan-500 dark:bg-cyan-300"
+        className="absolute w-0.5 bg-editor-primary"
         data-ai-actor={presence.actor}
         data-ai-caret=""
         data-ai-state={presence.state}
@@ -275,7 +275,7 @@ export function AiCaret({
       <span
         ref={labelRef}
         className={cn(
-          'absolute inline-flex items-center gap-1 truncate border border-cyan-500/30 bg-cyan-100 px-1.5 py-0.5 text-xs font-medium text-cyan-900 dark:border-cyan-300/35 dark:bg-cyan-200 dark:text-cyan-950',
+          'absolute inline-flex items-center gap-1 truncate border border-editor-primary/30 bg-[color-mix(in_oklab,var(--editor-primary,_var(--primary))_16%,var(--background))] px-1.5 py-0.5 text-xs font-medium text-foreground',
           labelAbove
             ? 'rounded-t-sm [border-bottom-right-radius:var(--radius-sm)]'
             : 'rounded-b-sm [border-top-right-radius:var(--radius-sm)]'
