@@ -1,7 +1,7 @@
 import imageExtensions from 'image-extensions';
 import isUrl from 'is-url';
 import { parseAsStringLiteral, useQueryState } from 'nuqs';
-import { definePlugin, txLocate } from 'plitejs';
+import { definePlugin } from 'plitejs';
 import { domCommands } from 'plitejs/dom';
 import { history } from 'plitejs/history';
 import {
@@ -153,72 +153,53 @@ const ImagesEditor = ({ exampleCase }: { exampleCase: ImageExampleCase }) => {
   );
 };
 
-const ImagePlugin = definePlugin('image', {
-  schema: { elements: { image: { void: 'block' } } },
-  update: ({ context: { afterCommit }, editor, tx }) => ({
-    insertFromClipboard: txLocate(false, (sources: Array<File | string>) => {
-      const pendingFiles: Array<
-        [NonNullable<ReturnType<typeof tx.key>>, File]
-      > = [];
+const image = () => {
+  const objectUrls: string[] = [];
 
-      for (const source of sources) {
-        const element: ImageElement = {
-          type: 'image',
-          url: typeof source === 'string' ? source : '',
-          children: [{ text: '' }],
-        };
+  return definePlugin('image', {
+    activate(context) {
+      context.onCleanup(({ reason }) => {
+        if (reason === 'rollback') return;
 
-        tx.nodes.insert(element);
-        tx.nodes.insert({
-          type: 'paragraph',
-          children: [{ text: '' }],
-        });
-
-        const key = tx.key(element);
-
-        if (source instanceof File && key !== null) {
-          pendingFiles.push([key, source]);
+        for (const url of objectUrls.splice(0)) {
+          URL.revokeObjectURL(url);
         }
-      }
-
-      if (pendingFiles.length > 0) {
-        afterCommit(() => {
-          for (const [key, file] of pendingFiles) {
-            editor.update((nextTx) => {
-              nextTx.nodes.set({ url: URL.createObjectURL(file) }, { at: key });
-            });
-          }
-        });
-      }
-    }),
-  }),
-});
-
-const image = () =>
-  definePlugin('imageClipboard', {
+      });
+    },
     commands: ({ around }) => [
       around(domCommands.insertData, ({ input, next, state }) => {
         const imageFiles = Array.from(input.files ?? []).filter(
           (file) => file.type.split('/')[0] === 'image'
         );
+        let urls: string[] | null = null;
 
         if (imageFiles.length > 0) {
-          return state.transaction((tx) => {
-            tx.image.insertFromClipboard(imageFiles);
+          urls = imageFiles.map((file) => {
+            const url = URL.createObjectURL(file);
+            objectUrls.push(url);
+            return url;
           });
+        } else {
+          const text = input.getData('text/plain');
+
+          if (isImageUrl(text)) {
+            urls = [text];
+          }
         }
 
-        const text = input.getData('text/plain');
-
-        if (!isImageUrl(text)) return next();
+        if (!urls) return next();
 
         return state.transaction((tx) => {
-          tx.image.insertFromClipboard([text]);
+          for (const url of urls) {
+            tx.nodes.insert({ type: 'image', url, children: [{ text: '' }] });
+            tx.nodes.insert({ type: 'paragraph', children: [{ text: '' }] });
+          }
         });
       }),
     ],
-    dependencies: [ImagePlugin],
+    schema: { elements: { image: { void: 'block' } } },
   });
+};
 
 const renderElement = (props: RenderElementProps<CustomElement>) => {
   switch (props.element.type) {
