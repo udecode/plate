@@ -928,38 +928,38 @@ function DeckActiveThumbnailTitle({
   return <span className="block truncate font-medium">{liveTitle}</span>;
 }
 
-const DeckThumbnailItem = React.memo(
-  ({
-    editor,
-    index,
-    isActive,
-    onDelete,
-    onDuplicate,
-    onMove,
-    onSelect,
-    options,
-    pinCount,
-    presentation,
-    slide,
-    slideClassNames,
-    theme,
-    totalSlides,
-  }: Readonly<{
-    editor: Editor;
-    index: number;
-    isActive: boolean;
-    onDelete: (slide: DeckSlide, total: number) => void;
-    onDuplicate: (slide: DeckSlide) => void;
-    onMove: (fromIndex: number, toIndex: number) => void;
-    onSelect: (slideId: string) => void;
-    options?: ProjectDeckOptions;
-    pinCount: number;
-    presentation: readonly BasePluginInput[];
-    slide: DeckSlide;
-    slideClassNames: DeckSlideClassNames;
-    theme: DeckThemeTokens;
-    totalSlides: number;
-  }>) => (
+function DeckThumbnailItem({
+  editor,
+  index,
+  isActive,
+  onDelete,
+  onDuplicate,
+  onMove,
+  onSelect,
+  options,
+  pinCount,
+  presentation,
+  slide,
+  slideClassNames,
+  theme,
+  totalSlides,
+}: Readonly<{
+  editor: Editor;
+  index: number;
+  isActive: boolean;
+  onDelete: (slide: DeckSlide, total: number) => void;
+  onDuplicate: (slide: DeckSlide) => void;
+  onMove: (fromIndex: number, toIndex: number) => void;
+  onSelect: (slideId: string) => void;
+  options?: ProjectDeckOptions;
+  pinCount: number;
+  presentation: readonly BasePluginInput[];
+  slide: DeckSlide;
+  slideClassNames: DeckSlideClassNames;
+  theme: DeckThemeTokens;
+  totalSlides: number;
+}>) {
+  return (
     <div
       className={cn(
         'group relative w-28 shrink-0 rounded-lg border bg-background p-1.5 transition-colors md:w-auto',
@@ -1053,10 +1053,8 @@ const DeckThumbnailItem = React.memo(
         </div>
       )}
     </div>
-  )
-);
-
-DeckThumbnailItem.displayName = 'DeckThumbnailItem';
+  );
+}
 
 function DeckSlideCountBadge({
   editor,
