@@ -948,7 +948,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "b6e3fd74d889263a94bde4e1ebfd152be8a64b75dc2ff21d8d777e2f2cb57aa0",
+  "generation": "c3a6ce18e12db1333d3f308ce482135cb29b81401034ed333e07d52f1134e04d",
   "itemCount": 375,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -1897,7 +1897,7 @@
     "r/details.json": "8b6bff7fdc480379bc3aeb06e53397b3d54a2ec0f2768f2293bcc4e66dbcf67d",
     "r/diff-colors.json": "8055ffa3c3f7e78bb32f31d5c642fd1759832349dfaa273fdfbb7e351ac71229",
     "r/diff.json": "d5e003869eb700fbd36ddec2e7bc5e937a800f2c31d27bb9722189cda2be9436",
-    "r/discussion.json": "ddf414c74cbf95f0da437954a89c6f271fb74595ea4129a04c0980fe88ccb4f6",
+    "r/discussion.json": "c2a6d4b3d43e306ba9187afa0a223135bf575f30b51edd164614273442a75d14",
     "r/dnd.json": "74f7af6ea6d4fa184243a740839b310c37ef87ac85dfe9ab19c945f7a6a726a6",
     "r/doc-audio-demo.json": "21cad459cf6d458a9497e845519db828a635325eebaaeb2d9ee26734b9177ad0",
     "r/doc-audio-engine.json": "91618a6b8a763743b1f6b6de26930bd716a6a81df61c2b1619838c3845d4e62f",
