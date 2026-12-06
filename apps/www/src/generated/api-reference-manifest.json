@@ -314,6 +314,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:BaseBookmarkPlugin": {
+          "aliases": [],
+          "documentation": "User-authored document bookmarks stored on block elements' `bookmark` field.\nEnforces Word `CT_Bookmark` slugs and case-insensitive uniqueness, supports\nset/rename/remove/jump commands, and round-trips through HTML and DOCX.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "BaseBookmarkPlugin",
+          "runtime": true,
+          "signature": "BaseBookmarkPlugin: BasePlugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"bookmark\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  read: {\n    /** Whether a bookmark can be placed on the targeted (or selected) block. */\n    readonly canSet: (options?: BookmarkTargetOptions) => boolean;\n    /** Read the bookmark on the targeted (or currently selected) block. */\n    readonly current: (options?: BookmarkTargetOptions) => BookmarkEntry | undefined;\n    /** Find a bookmark by slug or `#slug` (ASCII case-insensitive). */\n    readonly find: (targetSlug: string, options?: BookmarkRootOptions) => BookmarkEntry | undefined;\n    /** List all user-authored bookmarks in document order. */\n    readonly list: (options?: BookmarkRootOptions) => readonly BookmarkEntry[];\n  };\n}> & Readonly<{\n  update: {\n    /** Move the editor selection to the start of the `#bookmark` target block. */\n    readonly jump: TxDeclaredMethod<(targetSlug: string, options?: BookmarkRootOptions) => boolean>;\n    /**\n     * Remove a bookmark by slug/`#slug`, or from the targeted (or currently\n     * selected) block when omitted.\n     */\n    readonly remove: TxDeclaredMethod<(targetArg?: BookmarkTargetOptions | string) => boolean>;\n    /**\n     * Rename an existing bookmark (`from` -> `to`) and rewrite matching\n     * internal `#from` link URLs in one atomic undo batch.\n     */\n    readonly rename: TxDeclaredMethod<(from: string, to: string, options?: BookmarkRootOptions) => boolean>;\n    /**\n     * Set a validated, case-insensitively unique bookmark slug on the\n     * targeted (or currently selected) block.\n     */\n    readonly set: TxDeclaredMethod<(slug: string, options?: BookmarkTargetOptions) => boolean>;\n  };\n}> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidBookmarkSlug;\n      readonly validationVersion: 1;\n    }>;\n    key: \"bookmark\";\n    localId: \"bookmark\";\n    ownerName: \"bookmark\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly properties: {\n      bookmark: SchemaElementPropertyDefinition<PropertyStringDescriptor<{\n        readonly validate: typeof isValidBookmarkSlug;\n        readonly validationVersion: 1;\n      }>, Readonly<{\n        kind: 'types';\n        types: readonly string[];\n      }>, Readonly<{\n        key: string;\n        map: (value: string, renamed: (name: string) => string | undefined) => string;\n      }>>;\n    };\n  };\n}> & Readonly<{\n  targetPlugins: readonly [BasePlugin<Readonly<{\n    formats: true;\n    rules: true;\n  }> & Readonly<{\n    name: \"paragraph\";\n  }> & Readonly<Record<never, never>> & Readonly<{\n    __pluginWritableProperties: never;\n    schema: {\n      readonly element: Readonly<{\n        content: Readonly<{\n          allowed: Readonly<{\n            kind: 'any';\n            rules: readonly [Readonly<{\n              kind: 'text';\n            }>, Readonly<{\n              group: 'inline';\n              kind: 'group';\n            }>];\n          }>;\n          prefix?: readonly Readonly<{\n            element: string | Readonly<{\n              source: string;\n              type: string;\n            }>;\n            properties?: Readonly<Record<string, EditorJsonValue>>;\n          }>[] | undefined;\n        } & Readonly<{\n          default: 'text';\n          min: 1;\n        }> & Readonly<{\n          '~schema.content.rule'?: Readonly<{\n            kind: 'any';\n            rules: readonly [Readonly<{\n              kind: 'text';\n            }>, Readonly<{\n              group: 'inline';\n              kind: 'group';\n            }>];\n          }> | undefined;\n        }>>;\n      }>;\n    };\n  }>>, \"heading\"];\n}>>",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:BaseCodeBlockPlugin": {
           "aliases": [],
           "documentation": "",
@@ -393,12 +404,12 @@
         },
         "platejs:BaseFormattingPlugin": {
           "aliases": [],
-          "documentation": "Clear formatting: remove text styles inside a range, and block styles from\nthe blocks it fully covers, in one undo step. At a caret it removes only the\npending styles, so the next typed text is plain. Capture and apply copy the\nlook of one range onto another, as a format painter does.",
+          "documentation": "Clear formatting: remove text styles inside a range, and block styles from\nthe blocks it fully covers, in one undo step. At a caret it removes only the\npending styles, so the next typed text is plain. Capture and apply copy the\nlook of one range onto another, as a format painter does. Capitalize converts\nselected text to lowercase, UPPERCASE, or Title Case while preserving marks.",
           "entrypoint": "platejs",
           "kind": "const",
           "name": "BaseFormattingPlugin",
           "runtime": true,
-          "signature": "BaseFormattingPlugin: BasePlugin<Readonly<{}> & Readonly<{\n  name: \"formatting\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  read: {\n    /**\n     * Take the look at the start of a range, the selection by default: the\n     * content properties of its first selected text and, when the range\n     * covers that text's whole block, the block's settings and its paragraph\n     * or heading type. Returns undefined when the range selects no text.\n     */\n    readonly capture: (options?: Readonly<{\n      at?: Range;\n    }>) => CapturedFormat | undefined;\n  };\n}> & Readonly<{\n  update: {\n    /**\n     * Copy a look `read.capture` took onto a range, the selection by\n     * default, in one new undo step. The range is cleared as `clear` does,\n     * except that its blocks keep their settings unless the look came from\n     * a whole block, and then takes the look's text properties. When the\n     * look came from a whole block, each block the range fully covers takes\n     * its settings, and a whole paragraph or heading takes its paragraph or\n     * heading type where the schema allows. Returns false and changes\n     * nothing when the format is not one `capture` returned, or when the\n     * range is missing, collapsed or a block selection.\n     */\n    readonly apply: TxDeclaredMethod<(format: CapturedFormat, options?: Readonly<{\n      at?: Range;\n    }>) => boolean>;\n    readonly clear: TxDeclaredMethod<(options?: Readonly<{\n      at?: Range;\n    }>) => void>;\n  };\n}>>",
+          "signature": "BaseFormattingPlugin: BasePlugin<Readonly<{}> & Readonly<{\n  name: \"formatting\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  read: {\n    /**\n     * Take the look at the start of a range, the selection by default: the\n     * content properties of its first selected text and, when the range\n     * covers that text's whole block, the block's settings and its paragraph\n     * or heading type. Returns undefined when the range selects no text.\n     */\n    readonly capture: (options?: Readonly<{\n      at?: Range;\n    }>) => CapturedFormat | undefined;\n  };\n}> & Readonly<{\n  update: {\n    /**\n     * Copy a look `read.capture` took onto a range, the selection by\n     * default, in one new undo step. The range is cleared as `clear` does,\n     * except that its blocks keep their settings unless the look came from\n     * a whole block, and then takes the look's text properties. When the\n     * look came from a whole block, each block the range fully covers takes\n     * its settings, and a whole paragraph or heading takes its paragraph or\n     * heading type where the schema allows. Returns false and changes\n     * nothing when the format is not one `capture` returned, or when the\n     * range is missing, collapsed or a block selection.\n     */\n    readonly apply: TxDeclaredMethod<(format: CapturedFormat, options?: Readonly<{\n      at?: Range;\n    }>) => boolean>;\n    /**\n     * Transform selected text to `lowercase`, `uppercase`, or `title` case\n     * while preserving inline marks, links, comments, and suggestion ranges\n     * across split text leaves and multi-block selections in one undo step.\n     */\n    readonly capitalize: TxDeclaredMethod<(mode: TextCapitalization, options?: CapitalizeOptions) => boolean>;\n    readonly clear: TxDeclaredMethod<(options?: Readonly<{\n      at?: Range;\n    }>) => void>;\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -873,6 +884,39 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:BookmarkEntry": {
+          "aliases": [],
+          "documentation": "A user-authored document bookmark anchored to a block element.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "BookmarkEntry",
+          "runtime": false,
+          "signature": "type BookmarkEntry = Readonly<{\n  href: `#${string}`;\n  node: Element$1;\n  path: Path;\n  slug: string;\n  text: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:BookmarkRootOptions": {
+          "aliases": [],
+          "documentation": "Options scoping a document-level bookmark read or jump to a root.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "BookmarkRootOptions",
+          "runtime": false,
+          "signature": "type BookmarkRootOptions = Readonly<{\n  root?: RootKey;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:BookmarkTargetOptions": {
+          "aliases": [],
+          "documentation": "Options targeting a block location for bookmark reads or writes.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "BookmarkTargetOptions",
+          "runtime": false,
+          "signature": "type BookmarkTargetOptions = Readonly<{\n  at?: Location;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:BooleanMarkKeysOf": {
           "aliases": [],
           "documentation": "",
@@ -956,6 +1000,17 @@
           "name": "canonicalJsonString",
           "runtime": true,
           "signature": "canonicalJsonString: (value: unknown) => string",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:CapitalizeOptions": {
+          "aliases": [],
+          "documentation": "Options for `BaseFormattingPlugin.update.capitalize`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "CapitalizeOptions",
+          "runtime": false,
+          "signature": "type CapitalizeOptions = Readonly<{\n  at?: Range;\n  locales?: Intl.LocalesArgument;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -6318,6 +6373,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:isValidBookmarkSlug": {
+          "aliases": [],
+          "documentation": "Validate a user-authored Word `CT_Bookmark` slug (`/^[A-Za-z][A-Za-z0-9_]{0,39}$/`),\nexcluding `_`-prefixed Word internal bookmarks and synthetic `bookmark_<id>` names.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "isValidBookmarkSlug",
+          "runtime": true,
+          "signature": "isValidBookmarkSlug: (value: unknown) => value is string",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:isValidFractionalKey": {
           "aliases": [],
           "documentation": "Returns whether `value` is a valid base-62 fractional index key ordered by\nUTF-16 code units (`'0'-'9' < 'A'-'Z' < 'a'-'z'`).",
@@ -7823,6 +7889,17 @@
           "name": "NodeWriteVetoInput",
           "runtime": false,
           "signature": "type NodeWriteVetoInput = Readonly<{\n  node: Element$1;\n  path: Path;\n  root: RootKey;\n} & ({\n  kind: 'retype';\n  type: string;\n} | {\n  kind: 'unwrap' | 'wrap';\n})>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:normalizeBookmarkSlug": {
+          "aliases": [],
+          "documentation": "Normalize free-form text or a `#slug` input into a valid Word `CT_Bookmark`\nslug (`/^[A-Za-z][A-Za-z0-9_]{0,39}$/`, excluding `bookmark_<id>`), or return\n`undefined` when no valid slug can be derived.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "normalizeBookmarkSlug",
+          "runtime": true,
+          "signature": "normalizeBookmarkSlug: (raw: string) => string | undefined",
           "source": null,
           "typeParameters": []
         },
@@ -11377,6 +11454,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:TextCapitalization": {
+          "aliases": [],
+          "documentation": "Target text case for `BaseFormattingPlugin.update.capitalize`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "TextCapitalization",
+          "runtime": false,
+          "signature": "type TextCapitalization = 'lowercase' | 'title' | 'uppercase';",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:TextDeleteOptions": {
           "aliases": [],
           "documentation": "",
@@ -12070,6 +12158,17 @@
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
           ]
+        },
+        "platejs:transformTextCapitalization": {
+          "aliases": [],
+          "documentation": "Transform a plain string to `lowercase`, `uppercase`, or `title` case.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "transformTextCapitalization",
+          "runtime": true,
+          "signature": "transformTextCapitalization: (text: string, mode: TextCapitalization, options?: Readonly<{\n  locales?: Intl.LocalesArgument;\n}>) => string",
+          "source": null,
+          "typeParameters": []
         },
         "platejs:translateDocumentChangeWithSchemaLens": {
           "aliases": [],
@@ -19830,7 +19929,7 @@
           "kind": "const",
           "name": "FormatPainterPlugin",
           "runtime": true,
-          "signature": "FormatPainterPlugin: Plugin<Readonly<{\n  readonly name: \"formatPainter\";\n  readonly initialViewState: {\n    readonly armed: 'once' | 'sticky';\n    readonly copied: CapturedFormat;\n    readonly source: Anchor<Range>;\n  } | {\n    readonly armed: 'off';\n    readonly copied: CapturedFormat | null;\n    readonly source: null;\n  };\n  readonly dependencies: readonly [PluginReference<\"formatting\"> & PluginDependency<Readonly<{\n    name: \"formatting\";\n  }> & Readonly<{\n    __pluginWritableProperties: never;\n  }> & Readonly<Record<\"read\", {\n    readonly capture: (options?: Readonly<{\n      at?: Range;\n    }>) => CapturedFormat | undefined;\n  }>> & Readonly<Record<\"update\", {\n    readonly apply: TxDeclaredMethod<(format: CapturedFormat, options?: Readonly<{\n      at?: Range;\n    }>) => boolean>;\n    readonly clear: TxDeclaredMethod<(options?: Readonly<{\n      at?: Range;\n    }>) => void>;\n  }>> & Readonly<Record<never, never>>> & Pick<BasePlugin<Readonly<{}> & Readonly<{\n    name: \"formatting\";\n  }> & Readonly<Record<never, never>> & Readonly<{\n    read: {\n      readonly capture: (options?: Readonly<{\n        at?: Range;\n      }>) => CapturedFormat | undefined;\n    };\n  }> & Readonly<{\n    update: {\n      readonly apply: TxDeclaredMethod<(format: CapturedFormat, options?: Readonly<{\n        at?: Range;\n      }>) => boolean>;\n      readonly clear: TxDeclaredMethod<(options?: Readonly<{\n        at?: Range;\n      }>) => void>;\n    };\n  }>>, \"~schema.plugins\">];\n  readonly shortcuts: true;\n  readonly api: {\n    /**\n     * Pick up the brush with the look at the selection's start: `sticky`\n     * keeps it up after a paint. Returns false in a read-only view or when\n     * the selection selects no text.\n     */\n    readonly arm: ({ sticky }?: Readonly<{\n      sticky?: boolean;\n    }>) => boolean;\n    /**\n     * Copy the look at the selection's start without arming. Returns false\n     * when the selection selects no text.\n     */\n    readonly copy: () => boolean;\n    /** Put an armed brush down. Returns false when it is not armed. */\n    readonly disarm: () => boolean;\n    /**\n     * Apply the copied look to the selection without arming. Returns false\n     * in a read-only view, when nothing is copied, or when the selection is\n     * collapsed or selects blocks.\n     */\n    readonly paste: () => boolean | undefined;\n  };\n  readonly on: true;\n  readonly slots: true;\n}>> & Readonly<Record<never, never>>",
+          "signature": "FormatPainterPlugin: Plugin<Readonly<{\n  readonly name: \"formatPainter\";\n  readonly initialViewState: {\n    readonly armed: 'once' | 'sticky';\n    readonly copied: CapturedFormat;\n    readonly source: Anchor<Range>;\n  } | {\n    readonly armed: 'off';\n    readonly copied: CapturedFormat | null;\n    readonly source: null;\n  };\n  readonly dependencies: readonly [PluginReference<\"formatting\"> & PluginDependency<Readonly<{\n    name: \"formatting\";\n  }> & Readonly<{\n    __pluginWritableProperties: never;\n  }> & Readonly<Record<\"read\", {\n    readonly capture: (options?: Readonly<{\n      at?: Range;\n    }>) => CapturedFormat | undefined;\n  }>> & Readonly<Record<\"update\", {\n    readonly apply: TxDeclaredMethod<(format: CapturedFormat, options?: Readonly<{\n      at?: Range;\n    }>) => boolean>;\n    readonly capitalize: TxDeclaredMethod<(mode: TextCapitalization, options?: CapitalizeOptions) => boolean>;\n    readonly clear: TxDeclaredMethod<(options?: Readonly<{\n      at?: Range;\n    }>) => void>;\n  }>> & Readonly<Record<never, never>>> & Pick<BasePlugin<Readonly<{}> & Readonly<{\n    name: \"formatting\";\n  }> & Readonly<Record<never, never>> & Readonly<{\n    read: {\n      readonly capture: (options?: Readonly<{\n        at?: Range;\n      }>) => CapturedFormat | undefined;\n    };\n  }> & Readonly<{\n    update: {\n      readonly apply: TxDeclaredMethod<(format: CapturedFormat, options?: Readonly<{\n        at?: Range;\n      }>) => boolean>;\n      readonly capitalize: TxDeclaredMethod<(mode: TextCapitalization, options?: CapitalizeOptions) => boolean>;\n      readonly clear: TxDeclaredMethod<(options?: Readonly<{\n        at?: Range;\n      }>) => void>;\n    };\n  }>>, \"~schema.plugins\">];\n  readonly shortcuts: true;\n  readonly api: {\n    /**\n     * Pick up the brush with the look at the selection's start: `sticky`\n     * keeps it up after a paint. Returns false in a read-only view or when\n     * the selection selects no text.\n     */\n    readonly arm: ({ sticky }?: Readonly<{\n      sticky?: boolean;\n    }>) => boolean;\n    /**\n     * Copy the look at the selection's start without arming. Returns false\n     * when the selection selects no text.\n     */\n    readonly copy: () => boolean;\n    /** Put an armed brush down. Returns false when it is not armed. */\n    readonly disarm: () => boolean;\n    /**\n     * Apply the copied look to the selection without arming. Returns false\n     * in a read-only view, when nothing is copied, or when the selection is\n     * collapsed or selects blocks.\n     */\n    readonly paste: () => boolean | undefined;\n  };\n  readonly on: true;\n  readonly slots: true;\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },
@@ -23595,6 +23694,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:BaseBookmarkPlugin": {
+          "aliases": [],
+          "documentation": "User-authored document bookmarks stored on block elements' `bookmark` field.\nEnforces Word `CT_Bookmark` slugs and case-insensitive uniqueness, supports\nset/rename/remove/jump commands, and round-trips through HTML and DOCX.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "BaseBookmarkPlugin",
+          "runtime": true,
+          "signature": "BaseBookmarkPlugin: BasePlugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"bookmark\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  read: {\n    /** Whether a bookmark can be placed on the targeted (or selected) block. */\n    readonly canSet: (options?: BookmarkTargetOptions) => boolean;\n    /** Read the bookmark on the targeted (or currently selected) block. */\n    readonly current: (options?: BookmarkTargetOptions) => BookmarkEntry | undefined;\n    /** Find a bookmark by slug or `#slug` (ASCII case-insensitive). */\n    readonly find: (targetSlug: string, options?: BookmarkRootOptions) => BookmarkEntry | undefined;\n    /** List all user-authored bookmarks in document order. */\n    readonly list: (options?: BookmarkRootOptions) => readonly BookmarkEntry[];\n  };\n}> & Readonly<{\n  update: {\n    /** Move the editor selection to the start of the `#bookmark` target block. */\n    readonly jump: TxDeclaredMethod<(targetSlug: string, options?: BookmarkRootOptions) => boolean>;\n    /**\n     * Remove a bookmark by slug/`#slug`, or from the targeted (or currently\n     * selected) block when omitted.\n     */\n    readonly remove: TxDeclaredMethod<(targetArg?: BookmarkTargetOptions | string) => boolean>;\n    /**\n     * Rename an existing bookmark (`from` -> `to`) and rewrite matching\n     * internal `#from` link URLs in one atomic undo batch.\n     */\n    readonly rename: TxDeclaredMethod<(from: string, to: string, options?: BookmarkRootOptions) => boolean>;\n    /**\n     * Set a validated, case-insensitively unique bookmark slug on the\n     * targeted (or currently selected) block.\n     */\n    readonly set: TxDeclaredMethod<(slug: string, options?: BookmarkTargetOptions) => boolean>;\n  };\n}> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidBookmarkSlug;\n      readonly validationVersion: 1;\n    }>;\n    key: \"bookmark\";\n    localId: \"bookmark\";\n    ownerName: \"bookmark\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly properties: {\n      bookmark: SchemaElementPropertyDefinition<PropertyStringDescriptor<{\n        readonly validate: typeof isValidBookmarkSlug;\n        readonly validationVersion: 1;\n      }>, Readonly<{\n        kind: 'types';\n        types: readonly string[];\n      }>, Readonly<{\n        key: string;\n        map: (value: string, renamed: (name: string) => string | undefined) => string;\n      }>>;\n    };\n  };\n}> & Readonly<{\n  targetPlugins: readonly [BasePlugin<Readonly<{\n    formats: true;\n    rules: true;\n  }> & Readonly<{\n    name: \"paragraph\";\n  }> & Readonly<Record<never, never>> & Readonly<{\n    __pluginWritableProperties: never;\n    schema: {\n      readonly element: Readonly<{\n        content: Readonly<{\n          allowed: Readonly<{\n            kind: 'any';\n            rules: readonly [Readonly<{\n              kind: 'text';\n            }>, Readonly<{\n              group: 'inline';\n              kind: 'group';\n            }>];\n          }>;\n          prefix?: readonly Readonly<{\n            element: string | Readonly<{\n              source: string;\n              type: string;\n            }>;\n            properties?: Readonly<Record<string, EditorJsonValue>>;\n          }>[] | undefined;\n        } & Readonly<{\n          default: 'text';\n          min: 1;\n        }> & Readonly<{\n          '~schema.content.rule'?: Readonly<{\n            kind: 'any';\n            rules: readonly [Readonly<{\n              kind: 'text';\n            }>, Readonly<{\n              group: 'inline';\n              kind: 'group';\n            }>];\n          }> | undefined;\n        }>>;\n      }>;\n    };\n  }>>, \"heading\"];\n}>>",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:BaseCodeBlockPlugin": {
           "aliases": [],
           "documentation": "",
@@ -23674,12 +23784,12 @@
         },
         "platejs/react:BaseFormattingPlugin": {
           "aliases": [],
-          "documentation": "Clear formatting: remove text styles inside a range, and block styles from\nthe blocks it fully covers, in one undo step. At a caret it removes only the\npending styles, so the next typed text is plain. Capture and apply copy the\nlook of one range onto another, as a format painter does.",
+          "documentation": "Clear formatting: remove text styles inside a range, and block styles from\nthe blocks it fully covers, in one undo step. At a caret it removes only the\npending styles, so the next typed text is plain. Capture and apply copy the\nlook of one range onto another, as a format painter does. Capitalize converts\nselected text to lowercase, UPPERCASE, or Title Case while preserving marks.",
           "entrypoint": "platejs/react",
           "kind": "const",
           "name": "BaseFormattingPlugin",
           "runtime": true,
-          "signature": "BaseFormattingPlugin: BasePlugin<Readonly<{}> & Readonly<{\n  name: \"formatting\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  read: {\n    /**\n     * Take the look at the start of a range, the selection by default: the\n     * content properties of its first selected text and, when the range\n     * covers that text's whole block, the block's settings and its paragraph\n     * or heading type. Returns undefined when the range selects no text.\n     */\n    readonly capture: (options?: Readonly<{\n      at?: Range;\n    }>) => CapturedFormat | undefined;\n  };\n}> & Readonly<{\n  update: {\n    /**\n     * Copy a look `read.capture` took onto a range, the selection by\n     * default, in one new undo step. The range is cleared as `clear` does,\n     * except that its blocks keep their settings unless the look came from\n     * a whole block, and then takes the look's text properties. When the\n     * look came from a whole block, each block the range fully covers takes\n     * its settings, and a whole paragraph or heading takes its paragraph or\n     * heading type where the schema allows. Returns false and changes\n     * nothing when the format is not one `capture` returned, or when the\n     * range is missing, collapsed or a block selection.\n     */\n    readonly apply: TxDeclaredMethod<(format: CapturedFormat, options?: Readonly<{\n      at?: Range;\n    }>) => boolean>;\n    readonly clear: TxDeclaredMethod<(options?: Readonly<{\n      at?: Range;\n    }>) => void>;\n  };\n}>>",
+          "signature": "BaseFormattingPlugin: BasePlugin<Readonly<{}> & Readonly<{\n  name: \"formatting\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  read: {\n    /**\n     * Take the look at the start of a range, the selection by default: the\n     * content properties of its first selected text and, when the range\n     * covers that text's whole block, the block's settings and its paragraph\n     * or heading type. Returns undefined when the range selects no text.\n     */\n    readonly capture: (options?: Readonly<{\n      at?: Range;\n    }>) => CapturedFormat | undefined;\n  };\n}> & Readonly<{\n  update: {\n    /**\n     * Copy a look `read.capture` took onto a range, the selection by\n     * default, in one new undo step. The range is cleared as `clear` does,\n     * except that its blocks keep their settings unless the look came from\n     * a whole block, and then takes the look's text properties. When the\n     * look came from a whole block, each block the range fully covers takes\n     * its settings, and a whole paragraph or heading takes its paragraph or\n     * heading type where the schema allows. Returns false and changes\n     * nothing when the format is not one `capture` returned, or when the\n     * range is missing, collapsed or a block selection.\n     */\n    readonly apply: TxDeclaredMethod<(format: CapturedFormat, options?: Readonly<{\n      at?: Range;\n    }>) => boolean>;\n    /**\n     * Transform selected text to `lowercase`, `uppercase`, or `title` case\n     * while preserving inline marks, links, comments, and suggestion ranges\n     * across split text leaves and multi-block selections in one undo step.\n     */\n    readonly capitalize: TxDeclaredMethod<(mode: TextCapitalization, options?: CapitalizeOptions) => boolean>;\n    readonly clear: TxDeclaredMethod<(options?: Readonly<{\n      at?: Range;\n    }>) => void>;\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -24231,6 +24341,50 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:BookmarkEntry": {
+          "aliases": [],
+          "documentation": "A user-authored document bookmark anchored to a block element.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "BookmarkEntry",
+          "runtime": false,
+          "signature": "type BookmarkEntry = Readonly<{\n  href: `#${string}`;\n  node: Element$1;\n  path: Path;\n  slug: string;\n  text: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:BookmarkPlugin": {
+          "aliases": [],
+          "documentation": "User-authored document bookmarks with DOM scroll, focus, and highlight navigation.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "BookmarkPlugin",
+          "runtime": true,
+          "signature": "BookmarkPlugin: Plugin<Readonly<{\n  readonly read: {\n    readonly canSet: (options?: BookmarkTargetOptions) => boolean;\n    readonly current: (options?: BookmarkTargetOptions) => BookmarkEntry | undefined;\n    readonly find: (targetSlug: string, options?: BookmarkRootOptions) => BookmarkEntry | undefined;\n    readonly list: (options?: BookmarkRootOptions) => readonly BookmarkEntry[];\n  };\n  readonly update: {\n    readonly jump: TxDeclaredMethod<(targetSlug: string, options?: BookmarkRootOptions) => boolean>;\n    readonly remove: TxDeclaredMethod<(targetArg?: BookmarkTargetOptions | string) => boolean>;\n    readonly rename: TxDeclaredMethod<(from: string, to: string, options?: BookmarkRootOptions) => boolean>;\n    readonly set: TxDeclaredMethod<(slug: string, options?: BookmarkTargetOptions) => boolean>;\n  };\n  readonly __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidBookmarkSlug;\n      readonly validationVersion: 1;\n    }>;\n    key: \"bookmark\";\n    localId: \"bookmark\";\n    ownerName: \"bookmark\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }>;\n  readonly schema: {\n    readonly properties: {\n      bookmark: SchemaElementPropertyDefinition<PropertyStringDescriptor<{\n        readonly validate: typeof isValidBookmarkSlug;\n        readonly validationVersion: 1;\n      }>, Readonly<{\n        kind: 'types';\n        types: readonly string[];\n      }>, Readonly<{\n        key: string;\n        map: (value: string, renamed: (name: string) => string | undefined) => string;\n      }>>;\n    };\n  };\n  readonly targetPlugins: readonly [BasePlugin<Readonly<{\n    formats: true;\n    rules: true;\n  }> & Readonly<{\n    name: \"paragraph\";\n  }> & Readonly<Record<never, never>> & Readonly<{\n    __pluginWritableProperties: never;\n    schema: {\n      readonly element: Readonly<{\n        content: Readonly<{\n          allowed: Readonly<{\n            kind: 'any';\n            rules: readonly [Readonly<{\n              kind: 'text';\n            }>, Readonly<{\n              group: 'inline';\n              kind: 'group';\n            }>];\n          }>;\n          prefix?: readonly Readonly<{\n            element: string | Readonly<{\n              source: string;\n              type: string;\n            }>;\n            properties?: Readonly<Record<string, EditorJsonValue>>;\n          }>[] | undefined;\n        } & Readonly<{\n          default: 'text';\n          min: 1;\n        }> & Readonly<{\n          '~schema.content.rule'?: Readonly<{\n            kind: 'any';\n            rules: readonly [Readonly<{\n              kind: 'text';\n            }>, Readonly<{\n              group: 'inline';\n              kind: 'group';\n            }>];\n          }> | undefined;\n        }>>;\n      }>;\n    };\n  }>>, \"heading\"];\n  readonly name: \"bookmark\";\n  readonly api: {\n    /** Move selection (when editable), focus, scroll into view, and flash the target `#bookmark`. */\n    readonly jump: (target: string) => boolean;\n  };\n  readonly formats: true;\n  readonly inject: true;\n}>> & Readonly<Record<never, never>>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:BookmarkRootOptions": {
+          "aliases": [],
+          "documentation": "Options scoping a document-level bookmark read or jump to a root.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "BookmarkRootOptions",
+          "runtime": false,
+          "signature": "type BookmarkRootOptions = Readonly<{\n  root?: RootKey;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:BookmarkTargetOptions": {
+          "aliases": [],
+          "documentation": "Options targeting a block location for bookmark reads or writes.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "BookmarkTargetOptions",
+          "runtime": false,
+          "signature": "type BookmarkTargetOptions = Readonly<{\n  at?: Location;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:BooleanMarkKeysOf": {
           "aliases": [],
           "documentation": "",
@@ -24314,6 +24468,17 @@
           "name": "canonicalJsonString",
           "runtime": true,
           "signature": "canonicalJsonString: (value: unknown) => string",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:CapitalizeOptions": {
+          "aliases": [],
+          "documentation": "Options for `BaseFormattingPlugin.update.capitalize`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "CapitalizeOptions",
+          "runtime": false,
+          "signature": "type CapitalizeOptions = Readonly<{\n  at?: Range;\n  locales?: Intl.LocalesArgument;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -29197,12 +29362,12 @@
         },
         "platejs/react:FormattingPlugin": {
           "aliases": [],
-          "documentation": "Clear formatting in React editors, bound to `Mod+\\`.",
+          "documentation": "Clear formatting and transform text capitalization in React editors, with `clear` bound to `Mod+\\`.",
           "entrypoint": "platejs/react",
           "kind": "const",
           "name": "FormattingPlugin",
           "runtime": true,
-          "signature": "FormattingPlugin: Plugin<Omit<Readonly<{\n  readonly read: {\n    readonly capture: (options?: Readonly<{\n      at?: Range;\n    }>) => CapturedFormat | undefined;\n  };\n  readonly update: {\n    readonly apply: TxDeclaredMethod<(format: CapturedFormat, options?: Readonly<{\n      at?: Range;\n    }>) => boolean>;\n    readonly clear: TxDeclaredMethod<(options?: Readonly<{\n      at?: Range;\n    }>) => void>;\n  };\n  readonly name: \"formatting\";\n  readonly shortcuts: true;\n}>, \"dependencies\" | \"name\"> & Readonly<{\n  name: \"formatting\";\n}> & Readonly<Record<never, never>>>",
+          "signature": "FormattingPlugin: Plugin<Omit<Readonly<{\n  readonly read: {\n    readonly capture: (options?: Readonly<{\n      at?: Range;\n    }>) => CapturedFormat | undefined;\n  };\n  readonly update: {\n    readonly apply: TxDeclaredMethod<(format: CapturedFormat, options?: Readonly<{\n      at?: Range;\n    }>) => boolean>;\n    readonly capitalize: TxDeclaredMethod<(mode: TextCapitalization, options?: CapitalizeOptions) => boolean>;\n    readonly clear: TxDeclaredMethod<(options?: Readonly<{\n      at?: Range;\n    }>) => void>;\n  };\n  readonly name: \"formatting\";\n  readonly shortcuts: true;\n}>, \"dependencies\" | \"name\"> & Readonly<{\n  name: \"formatting\";\n}> & Readonly<Record<never, never>>>",
           "source": null,
           "typeParameters": []
         },
@@ -30482,6 +30647,17 @@
           "name": "isUrl",
           "runtime": true,
           "signature": "isUrl: (string: unknown) => boolean",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:isValidBookmarkSlug": {
+          "aliases": [],
+          "documentation": "Validate a user-authored Word `CT_Bookmark` slug (`/^[A-Za-z][A-Za-z0-9_]{0,39}$/`),\nexcluding `_`-prefixed Word internal bookmarks and synthetic `bookmark_<id>` names.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "isValidBookmarkSlug",
+          "runtime": true,
+          "signature": "isValidBookmarkSlug: (value: unknown) => value is string",
           "source": null,
           "typeParameters": []
         },
@@ -32265,6 +32441,17 @@
           "name": "NodeWriteVetoInput",
           "runtime": false,
           "signature": "type NodeWriteVetoInput = Readonly<{\n  node: Element$1;\n  path: Path;\n  root: RootKey;\n} & ({\n  kind: 'retype';\n  type: string;\n} | {\n  kind: 'unwrap' | 'wrap';\n})>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:normalizeBookmarkSlug": {
+          "aliases": [],
+          "documentation": "Normalize free-form text or a `#slug` input into a valid Word `CT_Bookmark`\nslug (`/^[A-Za-z][A-Za-z0-9_]{0,39}$/`, excluding `bookmark_<id>`), or return\n`undefined` when no valid slug can be derived.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "normalizeBookmarkSlug",
+          "runtime": true,
+          "signature": "normalizeBookmarkSlug: (raw: string) => string | undefined",
           "source": null,
           "typeParameters": []
         },
@@ -36361,6 +36548,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:TextCapitalization": {
+          "aliases": [],
+          "documentation": "Target text case for `BaseFormattingPlugin.update.capitalize`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "TextCapitalization",
+          "runtime": false,
+          "signature": "type TextCapitalization = 'lowercase' | 'title' | 'uppercase';",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:TextChangeContext": {
           "aliases": [],
           "documentation": "Context passed to `EditorRoot`'s `onTextChange` callback.",
@@ -37080,6 +37278,17 @@
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
           ]
+        },
+        "platejs/react:transformTextCapitalization": {
+          "aliases": [],
+          "documentation": "Transform a plain string to `lowercase`, `uppercase`, or `title` case.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "transformTextCapitalization",
+          "runtime": true,
+          "signature": "transformTextCapitalization: (text: string, mode: TextCapitalization, options?: Readonly<{\n  locales?: Intl.LocalesArgument;\n}>) => string",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/react:translateDocumentChangeWithSchemaLens": {
           "aliases": [],

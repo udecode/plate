@@ -1205,34 +1205,45 @@ export const buildOoxmlPackage = (
     idSeeds?.bookmarkId !== undefined ? idSeeds.bookmarkId + 1 : 0,
     maxCompiledRevisionId > 0 ? maxRevisionIdUsed + 1 : 0
   );
-  const bookmarks = new Map<string, Readonly<{ id: number; name: string }>>();
-  const usedNamedBookmarksLower = new Set<string>();
+  const namedBookmarksByLower = new Map<
+    string,
+    Readonly<{ id: number; name: string }>
+  >();
+  const opaqueBookmarks = new Map<
+    string,
+    Readonly<{ id: number; name: string }>
+  >();
   const registerBookmarks = (blocks: readonly CompiledBlock[]) => {
     for (const block of blocks) {
       if (block.kind === 'paragraph') {
+        let sameAsNamed = false;
+
         if (
           block.namedBookmark &&
-          isValidUserBookmarkSlug(block.namedBookmark) &&
-          !bookmarks.has(block.namedBookmark)
+          isValidUserBookmarkSlug(block.namedBookmark)
         ) {
           const lower = block.namedBookmark.toLowerCase();
 
-          if (!usedNamedBookmarksLower.has(lower)) {
+          if (!namedBookmarksByLower.has(lower)) {
             const id = nextBookmarkId;
 
             nextBookmarkId += 1;
-            usedNamedBookmarksLower.add(lower);
-            bookmarks.set(block.namedBookmark, {
+            namedBookmarksByLower.set(lower, {
               id,
               name: block.namedBookmark,
             });
           }
+          sameAsNamed = block.bookmark === block.namedBookmark;
         }
-        if (block.bookmark && !bookmarks.has(block.bookmark)) {
+        if (
+          block.bookmark &&
+          !sameAsNamed &&
+          !opaqueBookmarks.has(block.bookmark)
+        ) {
           const id = nextBookmarkId;
 
           nextBookmarkId += 1;
-          bookmarks.set(block.bookmark, { id, name: `bookmark_${id}` });
+          opaqueBookmarks.set(block.bookmark, { id, name: `bookmark_${id}` });
         }
       } else if (block.kind === 'blockquote' || block.kind === 'toc') {
         registerBookmarks(block.children);
@@ -1248,6 +1259,9 @@ export const buildOoxmlPackage = (
 
   registerBookmarks(compiled.blocks);
   const emittedBookmarkIds = new Set<number>();
+  const resolveBookmarkTarget = (target: string) =>
+    namedBookmarksByLower.get(target.toLowerCase()) ??
+    opaqueBookmarks.get(target);
 
   const resolveWordFieldInstruction = (instruction: string): string => {
     const match =
@@ -1260,7 +1274,7 @@ export const buildOoxmlPackage = (
     const target = quotedTarget ?? bareTarget;
 
     if (!target) return instruction;
-    const resolved = bookmarks.get(target);
+    const resolved = resolveBookmarkTarget(target);
 
     if (!resolved) return instruction;
 
@@ -1756,7 +1770,7 @@ export const buildOoxmlPackage = (
             linkChildren: readonly XmlChild[]
           ): XmlRaw => {
             if (targetKind === 'bookmark') {
-              const anchor = bookmarks.get(target)?.name ?? target;
+              const anchor = resolveBookmarkTarget(target)?.name ?? target;
 
               return el('w:hyperlink', { 'w:anchor': anchor }, linkChildren);
             }
@@ -2333,7 +2347,7 @@ export const buildOoxmlPackage = (
     };
 
     const candidateHeadingBookmark = block.bookmark
-      ? bookmarks.get(block.bookmark)
+      ? opaqueBookmarks.get(block.bookmark)
       : undefined;
     const headingBookmark =
       candidateHeadingBookmark &&
@@ -2345,12 +2359,13 @@ export const buildOoxmlPackage = (
       emittedBookmarkIds.add(headingBookmark.id);
     }
 
-    const candidateUserBookmark =
-      block.namedBookmark && block.namedBookmark !== block.bookmark
-        ? bookmarks.get(block.namedBookmark)
-        : undefined;
+    const candidateUserBookmark = block.namedBookmark
+      ? namedBookmarksByLower.get(block.namedBookmark.toLowerCase())
+      : undefined;
     const userBookmark =
-      candidateUserBookmark && !emittedBookmarkIds.has(candidateUserBookmark.id)
+      candidateUserBookmark &&
+      candidateUserBookmark.name === block.namedBookmark &&
+      !emittedBookmarkIds.has(candidateUserBookmark.id)
         ? candidateUserBookmark
         : undefined;
 

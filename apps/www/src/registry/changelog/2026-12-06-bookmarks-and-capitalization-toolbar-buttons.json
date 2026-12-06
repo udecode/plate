@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-bookmarks-and-capitalization-toolbar-buttons",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-bookmarks-and-capitalization-toolbar-buttons.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add bookmark and text capitalization toolbar buttons",
+  "targets": [
+    {
+      "name": "bookmark-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/bookmark-toolbar-button.tsx"
+      ],
+      "definitionFiles": [],
+      "diagnostics": []
+    },
+    {
+      "name": "capitalization-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/capitalization-toolbar-button.tsx"
+      ],
+      "definitionFiles": [],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-bookmark-toolbar-text-capitalization-buttons-2e723b13",
+      "kind": "new",
+      "summary": "Add bookmark and text capitalization toolbar buttons",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["bookmark-toolbar-button", "capitalization-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-bookmarks-and-capitalization-toolbar-buttons",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

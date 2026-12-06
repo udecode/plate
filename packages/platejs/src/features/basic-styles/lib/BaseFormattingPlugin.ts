@@ -27,6 +27,18 @@ import {
   vetoesWrite,
 } from '../../../facade';
 import { getCompiledPlatePlugin } from '../../../internal/plugin/compilePlateModel';
+import {
+  type CapitalizeOptions,
+  collectBlockCapitalizeEdits,
+  type TextCapitalization,
+  transformTextCapitalization,
+} from './textCapitalization';
+
+export {
+  type CapitalizeOptions,
+  type TextCapitalization,
+  transformTextCapitalization,
+};
 
 /** One block a `keeps` predicate judges, with the siblings it stands among. */
 export type FormattingBlockEntry = Readonly<{
@@ -105,7 +117,8 @@ type TextMatch = (node: Descendant, path: Path) => boolean;
  * Clear formatting: remove text styles inside a range, and block styles from
  * the blocks it fully covers, in one undo step. At a caret it removes only the
  * pending styles, so the next typed text is plain. Capture and apply copy the
- * look of one range onto another, as a format painter does.
+ * look of one range onto another, as a format painter does. Capitalize converts
+ * selected text to lowercase, UPPERCASE, or Title Case while preserving marks.
  */
 export const BaseFormattingPlugin = definePlugin(PLUGINS.formatting, {
   read: ({ editor, state }) => ({
@@ -709,6 +722,103 @@ export const BaseFormattingPlugin = definePlugin(PLUGINS.formatting, {
               (writeOptions) => tx.nodes.set(props, writeOptions),
               (text) => keys.some((key) => !(key in text))
             );
+          }
+
+          return true;
+        }
+      ),
+      /**
+       * Transform selected text to `lowercase`, `uppercase`, or `title` case
+       * while preserving inline marks, links, comments, and suggestion ranges
+       * across split text leaves and multi-block selections in one undo step.
+       */
+      capitalize: txLocate(
+        locateAt(1),
+        (
+          mode: TextCapitalization,
+          options: CapitalizeOptions = {}
+        ): boolean => {
+          const target = options.at ?? tx.selection();
+          const blockSelection =
+            !options.at && tx.selection.nodeMode() !== null;
+
+          if (!target || (!blockSelection && RangeApi.isCollapsed(target))) {
+            return false;
+          }
+
+          const root = resolveLocationRoot(editor, target);
+          const selectedEntries = blockSelection
+            ? tx.selection
+                .nodes()
+                .toSorted(([, a], [, b]) => PathApi.compare(a, b))
+            : [];
+          const blockRegion = blockSelection
+            ? regionOf(selectedEntries)
+            : target;
+
+          if (!blockRegion) return false;
+
+          const isSelectedBlock = blockSelection
+            ? isWithin(
+                new Set(selectedEntries.map(([, path]) => pathKey(path)))
+              )
+            : () => true;
+          const blocks = tx.nodes
+            .blocks({ at: blockRegion, mode: 'lowest' })
+            .filter(([, path]) => isSelectedBlock(path));
+
+          if (blocks.length === 0) return false;
+
+          const [rangeStart, rangeEnd] = RangeApi.edges(target);
+          const edits = blocks.flatMap(([block, blockPath]) =>
+            tx.schema.isVoid(block)
+              ? []
+              : collectBlockCapitalizeEdits(block, blockPath, {
+                  blockSelection,
+                  isVoid: (element) => tx.schema.isVoid(element),
+                  isWritable: (path) => isWritablePath(path, root),
+                  locales: options.locales,
+                  mode,
+                  rangeEnd,
+                  rangeStart,
+                })
+          );
+
+          if (edits.length === 0) return false;
+
+          const pointAt = (path: Path, offset: number) =>
+            root === MAIN_ROOT_KEY ? { offset, path } : { offset, path, root };
+          let anchorOffset = target.anchor.offset;
+          let focusOffset = target.focus.offset;
+
+          tx.history.newBatch();
+          for (const { end, next, path, start } of edits) {
+            // Insert at `end` (> 0) before deleting `[start, end)` so the leaf
+            // never empties and keeps its exact marks and inline wrappers.
+            tx.text.insert(next, { at: pointAt(path, end), marks: false });
+            tx.text.delete({
+              at: { anchor: pointAt(path, start), focus: pointAt(path, end) },
+            });
+
+            const delta = next.length - (end - start);
+
+            if (delta === 0) continue;
+            if (
+              PathApi.equals(target.anchor.path, path) &&
+              anchorOffset >= end
+            ) {
+              anchorOffset += delta;
+            }
+            if (PathApi.equals(target.focus.path, path) && focusOffset >= end) {
+              focusOffset += delta;
+            }
+          }
+
+          if (!options.at && !blockSelection) {
+            tx.selection.set({
+              anchor: { ...target.anchor, offset: anchorOffset },
+              focus: { ...target.focus, offset: focusOffset },
+            });
           }
 
           return true;

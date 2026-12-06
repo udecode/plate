@@ -6349,6 +6349,8 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:date",
+        "source-hash:partition:docx-export",
+        "source-hash:partition:docx-import",
         "source-hash:partition:html",
         "source-hash:partition:html-server",
         "source-hash:partition:lock",
@@ -6358,7 +6360,6 @@
         "source-hash:partition:standard-code-block",
         "source-hash:partition:standard-link",
         "source-hash:partition:static",
-        "source-hash:partition:table",
         "source-hash:test-harness"
       ],
       "inputs": [
