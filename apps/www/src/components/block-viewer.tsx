@@ -691,7 +691,7 @@ function InlineBlockViewerView({
       <div
         className={cn(
           'w-full overflow-y-auto group-data-[view=code]/block-view-wrapper:hidden',
-          !explicitHeight && 'min-h-[350px] max-h-[650px]'
+          !explicitHeight && 'min-h-[350px] max-h-[780px] md:min-h-[460px]'
         )}
         style={explicitHeight ? { height: explicitHeight } : undefined}
       >

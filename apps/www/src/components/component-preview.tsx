@@ -28,12 +28,19 @@ import { Icons } from './icons';
 
 const BlockExamples = new Set(['markdown-streaming-demo']);
 
-const loadingPreview = (
-  <div className="preview flex size-full min-h-[350px] items-center justify-center p-0 text-sm text-muted-foreground">
-    <Icons.spinner className="mr-2 size-4 animate-spin" />
-    Loading&hellip;
-  </div>
-);
+function LoadingPreview({ hasExplicitHeight }: { hasExplicitHeight: boolean }) {
+  return (
+    <div
+      className={cn(
+        'preview flex size-full items-center justify-center p-0 text-sm text-muted-foreground',
+        !hasExplicitHeight && 'min-h-[350px] md:min-h-[460px]'
+      )}
+    >
+      <Icons.spinner className="mr-2 size-4 animate-spin" />
+      Loading&hellip;
+    </div>
+  );
+}
 
 function PreviewSurface({
   align,
@@ -59,12 +66,14 @@ function PreviewSurface({
 
   usePreviewEventConsole(containerRef, consoleEnabled && mounted);
 
+  const fallback = <LoadingPreview hasExplicitHeight={Boolean(height)} />;
+
   return (
     <div
       ref={containerRef}
       className={cn(
         'preview relative flex size-full flex-col p-0',
-        !height && 'min-h-[350px]',
+        !height && 'min-h-[350px] md:min-h-[460px]',
         padding === 'md' && 'p-4',
         {
           'items-center': align === 'center',
@@ -73,8 +82,8 @@ function PreviewSurface({
         }
       )}
     >
-      <ExampleViewportGate eager={eager} fallback={loadingPreview}>
-        <React.Suspense fallback={loadingPreview}>
+      <ExampleViewportGate eager={eager} fallback={fallback}>
+        <React.Suspense fallback={fallback}>
           {mounted ? (
             <ExampleErrorBoundary name={name} resetKey={resetKey}>
               <div
@@ -88,7 +97,7 @@ function PreviewSurface({
               </div>
             </ExampleErrorBoundary>
           ) : (
-            loadingPreview
+            fallback
           )}
         </React.Suspense>
       </ExampleViewportGate>
