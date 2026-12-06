@@ -1111,6 +1111,7 @@ export const steps = [
   ...TEST_SLOW_SHARDS.map((shard) => ({
     name: shard.name,
     cores: shard.cores,
+    ...(shard.after?.length > 0 ? { after: shard.after } : {}),
     ...(shard.holds.length > 0 ? { holds: shard.holds } : {}),
     private: true,
     run: `pnpm test:slow --shard ${shard.id}`,
@@ -3285,13 +3286,14 @@ export const steps = [
     ),
     key: [],
     // Its own commands build these from tracked sources before its scripts
-    // read them; build-registry reads its old preview trees and input-hash
-    // stamp only to drop stale files and skip rewriting unchanged preview
-    // trees, so they never change what it writes or validates.
+    // read them; build-registry reads its old preview trees, style overlays,
+    // and input-hash stamp only to drop stale files and skip rewriting
+    // unchanged outputs, so they never change what it writes or validates.
     ignoredReads: [
       'apps/www/.registry-build/create-preview.sha256',
       'apps/www/.source/',
       'apps/www/src/__registry__/create-preview/',
+      'apps/www/src/__registry__/overlays/',
       'packages/cli/dist/',
     ],
     write:

@@ -7,3 +7,4 @@
 .source-async
 *.tsbuildinfo
 src/__registry__/create-preview
+src/__registry__/overlays

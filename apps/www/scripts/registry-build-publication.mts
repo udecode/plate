@@ -197,7 +197,7 @@ export async function publishRegistryGeneration({
   targets,
   token,
 }: {
-  marker: PublishTarget;
+  marker?: PublishTarget;
   targets: PublishTarget[];
   token: string;
 }) {
@@ -207,7 +207,9 @@ export async function publishRegistryGeneration({
     for (const target of targets) {
       published.push(await replaceTarget(target, token));
     }
-    published.push(await replaceTarget(marker, token));
+    if (marker) {
+      published.push(await replaceTarget(marker, token));
+    }
   } catch (error) {
     for (const entry of published.toReversed()) {
       await rm(entry.target.destination, { force: true, recursive: true });

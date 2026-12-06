@@ -636,17 +636,13 @@ try {
     });
     await validateStagedGeneration(build.stageDir);
 
-    const targets = [
+    const trackedTargets = [
       {
         destination: path.join(
           root,
           `public/${REGISTRY_PUBLIC_TARGET.directory}`
         ),
         staged: stage.publicDir,
-      },
-      {
-        destination: path.join(root, 'src/__registry__/overlays'),
-        staged: stage.overlayDir,
       },
       {
         destination: path.join(root, 'src/__registry__/registry-metadata.json'),
@@ -657,18 +653,32 @@ try {
         staged: stage.previewIndexFile,
       },
     ];
+    const overlayTarget = {
+      destination: path.join(root, 'src/__registry__/overlays'),
+      staged: stage.overlayDir,
+    };
     const marker = {
       destination: path.join(root, 'src/__registry__/generation.json'),
       staged: markerFile,
     };
 
     if (checkOnly) {
-      await assertFresh([...targets, marker]);
+      await assertFresh([...trackedTargets, marker]);
+      // Materialize gitignored style overlays on demand after tracked outputs
+      // pass freshness checks so fresh checkouts and CI builds have them on disk.
+      if (
+        !(await pathsEqual(overlayTarget.staged, overlayTarget.destination))
+      ) {
+        await publishRegistryGeneration({
+          targets: [overlayTarget],
+          token: build.lock.token,
+        });
+      }
       console.info(`Registry generation ${generation} is fresh.`);
     } else {
       await publishRegistryGeneration({
         marker,
-        targets,
+        targets: [...trackedTargets, overlayTarget],
         token: build.lock.token,
       });
       console.info(

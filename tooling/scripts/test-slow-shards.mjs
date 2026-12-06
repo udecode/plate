@@ -23,6 +23,7 @@ const isToolingOpsFile = (file) =>
 
 export const TEST_SLOW_SHARDS = Object.freeze([
   Object.freeze({
+    after: ['www'],
     areas: ['apps/www'],
     cores: 4,
     holds: ['apps/www/.source'],
