@@ -216,6 +216,10 @@ const checkLeaderExclusivityAndEpochFencing = async (): Promise<void> => {
   const slowWriteStartedPromise = new Promise<void>((resolve) => {
     slowWriteStarted = resolve;
   });
+  let releaseSlowWrite!: () => void;
+  const slowWriteGatePromise = new Promise<void>((resolve) => {
+    releaseSlowWrite = resolve;
+  });
 
   const makeTab = (tabId: string) => {
     const coord = createMultiTabCoordinator({
@@ -249,7 +253,7 @@ const checkLeaderExclusivityAndEpochFencing = async (): Promise<void> => {
           save: async (key: readonly string[], data: Uint8Array) => {
             if (key[0] === 'slow-write') {
               slowWriteStarted();
-              await delay(25);
+              await slowWriteGatePromise;
             }
             await inner.save(key, data);
           },
@@ -305,7 +309,11 @@ const checkLeaderExclusivityAndEpochFencing = async (): Promise<void> => {
   await slowWriteStartedPromise;
 
   // Close leader tab1: teardown MUST finish BEFORE tab2 becomes leader, and tab3's write MUST fail fast!
-  await tab1.coord.close();
+  const tab1ClosePromise = tab1.coord.close();
+
+  await flushMicrotasks();
+  releaseSlowWrite();
+  await tab1ClosePromise;
   await slowWritePromise;
   assert(
     slowWriteError instanceof MultiTabCoordinatorError &&
@@ -677,7 +685,9 @@ const checkSingleSocketSyncServerMultiplexing = async (): Promise<void> => {
   await waitUntil(
     () =>
       coord2.status().role === 'leader' &&
+      coord3.status().leaderId === 'sync-tab-2' &&
       ed2.api.sync.status().connection === 'connected' &&
+      ed2Room2.api.sync.status().connection === 'connected' &&
       ed3Lens.api.sync.status().connection === 'connected',
     'post-failover reconnect on coord2'
   );
