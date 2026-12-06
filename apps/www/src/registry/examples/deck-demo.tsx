@@ -1,24 +1,21 @@
 'use client';
 
-import { Play } from 'lucide-react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
-import { Button } from '@/components/ui/button';
 import { BoardImageKit, BoardKit } from '@/registry/components/editor/board';
-import {
-  DEFAULT_DECK_PRESENTATION,
-  DeckPresenter,
-} from '@/registry/components/editor/deck-presenter';
+import { DeckDesignPlugin } from '@/registry/components/editor/deck-design';
+import { DEFAULT_DECK_PRESENTATION } from '@/registry/components/editor/deck-presenter';
 import { DeckToolbarButton } from '@/registry/components/editor/deck-toolbar-button';
+import { DeckWorkbench } from '@/registry/components/editor/deck-workbench';
 import { DiscussionKit } from '@/registry/components/editor/discussion';
 import {
   Editor,
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
-import { FindKit } from '@/registry/components/editor/find';
 import { FixedToolbar } from '@/registry/components/editor/fixed-toolbar';
+import { InkKit } from '@/registry/components/editor/ink';
 import { LiveBlockKit } from '@/registry/components/editor/live-block';
 import { BaseLiveBlockKit } from '@/registry/components/editor/live-block-static';
 import { EditorKit } from '@/registry/components/editor/plugins';
@@ -122,11 +119,6 @@ const deckDemoValue = {
       ],
       type: 'columnGroup',
     },
-    h(2, '[draft] Internal Q4 Pricing Notes'),
-    p(
-      'This draft slide is omitted automatically from audience presentation mode.'
-    ),
-    h(2, 'Live Whiteboard Frame'),
     {
       childRoots: { shapes: 'board:deck-demo' },
       children: [{ text: '' }],
@@ -134,6 +126,14 @@ const deckDemoValue = {
       type: 'board',
     },
     notes('Notes: System Topology', 'Point out the live projection arrow.'),
+    h(2, '[draft] Internal Q4 Pricing Notes'),
+    p(
+      'This draft slide is omitted automatically from audience presentation mode.'
+    ),
+    h(2, 'One Document. Every Surface.'),
+    p(
+      'Edit inline on the slide stage, shuffle persisted CRDT themes, pin spatial comments, and present with speaker notes from one canonical Plate tree.'
+    ),
   ],
   roots: {
     'board:deck-demo': [
@@ -211,7 +211,6 @@ const deckDemoValue = {
 
 export default function DeckDemo() {
   const [browserUploads] = React.useState(createBrowserUploadKit);
-  const [presentOpen, setPresentOpen] = React.useState(false);
 
   const editor = useCreateEditor({
     initialValue: deckDemoValue,
@@ -221,8 +220,9 @@ export default function DeckDemo() {
       ...BoardKit,
       ...BoardImageKit,
       ...LiveBlockKit,
+      ...InkKit,
+      DeckDesignPlugin,
       ...DiscussionKit,
-      ...FindKit,
     ],
   });
 
@@ -231,35 +231,27 @@ export default function DeckDemo() {
   return (
     <UserDirectoryProvider initialUsers={DECK_DEMO_USERS}>
       <EditorRoot editor={editor}>
-        <EditorFrame className="h-[720px]">
-          <FixedToolbar className="justify-between px-3">
-            <div className="flex items-center gap-1">
+        <DeckWorkbench
+          channelId="deck-demo"
+          className="h-full min-h-[520px]"
+          defaultView="slides"
+          presentation={DECK_DEMO_PRESENTATION}
+        >
+          <EditorFrame className="h-full border-0">
+            <FixedToolbar className="justify-between">
+              <span className="text-xs font-medium text-muted-foreground">
+                Canonical document source
+              </span>
               <DeckToolbarButton
                 channelId="deck-demo"
                 presentation={DECK_DEMO_PRESENTATION}
               />
-            </div>
-            <Button
-              onClick={() => setPresentOpen(true)}
-              size="sm"
-              type="button"
-            >
-              <Play className="mr-1.5 size-4" />
-              Present
-            </Button>
-          </FixedToolbar>
-          <EditorContainer>
-            <Editor />
-          </EditorContainer>
-        </EditorFrame>
-
-        <DeckPresenter
-          channelId="deck-demo"
-          editor={editor}
-          onOpenChange={setPresentOpen}
-          open={presentOpen}
-          presentation={DECK_DEMO_PRESENTATION}
-        />
+            </FixedToolbar>
+            <EditorContainer>
+              <Editor />
+            </EditorContainer>
+          </EditorFrame>
+        </DeckWorkbench>
       </EditorRoot>
     </UserDirectoryProvider>
   );

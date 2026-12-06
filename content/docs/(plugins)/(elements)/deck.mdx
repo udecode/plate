@@ -3,14 +3,16 @@ title: Deck
 description: Present structured documents and board frames as bidirectional live slide lenses with speaker notes, workspace multi-doc decks, and 16:9 print export.
 ---
 
-<ComponentPreview name="deck-demo" caption="Open Present deck from the toolbar to edit live slides, switch between Live edit and Locked modes, step through board frames and speaker notes, or open the slide overview." />
+<ComponentPreview name="deck-demo" caption="Edit slides directly inside the Deck Studio workbench, switch between Document and Slides views, tweak persisted design tokens, drop spatial comment pins, draw Ink callouts, edit whiteboard frames live, or open fullscreen Present mode." />
 
 <PackageInfo>
 
 ## Features
 
 - Projects headings (`h1` and `h2`), horizontal rules (`horizontalRule`), and embedded `board` frames (`boardFrame`) directly into live bidirectional slides with no separate presentation format or document migration.
-- Renders live Plate plugins (tables, code blocks, ink marks, math equations, columns, callouts, and `LiveBlock` KPI cards, charts, and diagrams) inside `DeckPresenter` and `DeckSlideCanvas` via writable `EditorLens` views (`mode="live"`, default) with a Live edit / Locked toggle, 16:9 vertical overflow warning, and optional `mode="static"` snapshot rendering.
+- Provides a full Slide Studio workbench (`DeckWorkbench`) with a `Document | Slides` switcher, live 16:9 thumbnail rail (insert, duplicate, reorder, and delete canonical document slides in one undo step), persisted CRDT `DeckDesignPlugin` color/font/scale/radius inspector with Shuffle and Google Font loading, spatial review pins (`Comment` mode) with one-click batch apply, live `InkPlugin` slide markup (`Ink` mode and `I` shortcut), and a Slide Agent drawer with presence glow.
+- Renders live Plate plugins (tables, code blocks, ink marks, math equations, columns, callouts, `LiveBlock` KPI cards, charts, and diagrams, and interactive `boardFrame` whiteboard canvases) inside `DeckWorkbench`, `DeckPresenter`, and `DeckSlideCanvas` via writable `EditorLens` views (`mode="live"`, default) with a Live edit / Locked toggle, 16:9 vertical overflow warning, and optional `mode="static"` snapshot rendering.
+- Ships a chrome-less iframe-ready read-only player (`DeckEmbed`) and a single-slide visual self-check target (`DeckSlidePreview` with `data-deck-preview="ready"` once fonts and images settle).
 - Shares four zero-dependency theme token sets (`minimal`, `editorial`, `swiss`, `dark`) via `DECK_THEMES` and `deckThemeToCssVars` across live presentation, dark-safe 16:9 print, and Pro exports, with live theme cycling (`T`).
 - Compiles Markdown and prose outlines (including `Metric:` KPI grids, ```` ```chart ```` bars, and ```` ```mermaid ```` diagrams) into canonical Plate blocks and `LiveBlock` nodes in `DeckLayoutPanel` with density-budget warnings (`checkSlideDensityWarnings`) and inline `AuthoredPlugin` Accept/Reject proposal review inside `DeckPresenter`.
 - Extracts speaker notes and optional per-slide time budgets (`[90s]` / `[2m]` title tags or `Duration: 90s` note lines) before rendering audience slides, keeping notes out of the audience stage across `details` blocks, `callout` blocks (`variant: 'speaker-notes'`), board sticky notes, and trailing `Notes: <Frame>` disclosure blocks.
@@ -34,7 +36,9 @@ The `deck` registry item installs the pure slide projector, bidirectional slide 
 
 - `deck-projection.ts`: pure `projectDeck` function that splits documents and board frames into typed slides while stripping speaker notes and hidden sections.
 - `deck-lenses.ts`: `createDeckSlideLens`, `createDeckSlideExcerpt`, and `createDeckMultiBuffer` for bidirectional writable `EditorLens` slide views and multi-document `MultiBuffer` decks.
-- `deck-presenter.tsx`: `DeckPresenter`, `DeckSlideCanvas`, `DeckLiveSlide`, `createDeckSlideView`, `useDeckSlideLens`, `projectEditorDeck`, `DEFAULT_DECK_PRESENTATION`, `createDeckSyncChannel`, and `printDeck`.
+- `deck-design.ts`: `DeckDesignPlugin` CRDT record set, `resolveDeckDesignTokens`, `applyDeckDesignUpdate`, `shuffleDeckDesign`, and `loadDeckGoogleFont`.
+- `deck-presenter.tsx`: `DeckPresenter`, `DeckEmbed`, `DeckSlidePreview`, `DeckProgressBar`, `DeckSlideCanvas`, `DeckLiveSlide`, `createDeckSlideView`, `useDeckSlideLens`, `projectEditorDeck`, `DEFAULT_DECK_PRESENTATION`, `createDeckSyncChannel`, and `printDeck`.
+- `deck-workbench.tsx`: `DeckWorkbench` Slide Studio, spatial comment pins (`formatDeckSlideCommentsPrompt`), and canonical slide structure actions (`insertDeckSlideAfter`, `duplicateDeckSlide`, `moveDeckSlide`, `deleteDeckSlide`).
 - `deck-toolbar-button.tsx`: `DeckToolbarButton` dropdown menu for launching Present deck, Present board frames, and Print slides (PDF).
 
 ### Add toolbar button
@@ -111,7 +115,7 @@ export function CustomDeckControls() {
 
 In `mode="live"` (the default for `DeckPresenter` and `DeckSlideCanvas`), document slides mount `<DeckLiveSlide>` over a writable `EditorLens` created by `createDeckSlideLens`. Edits made on a slide write directly back to the canonical document blocks in real time, and document edits update the slide immediately without cloning document trees. Speaker notes, `[draft]` / `[hidden]` sections, off-frame board scratchpads, and pending `AuthoredPlugin` suggestions stay excluded from the audience view.
 
-Board-frame slides stay read-only on the presenter stage while headless frame lenses built with `createDeckSlideLens` and `createDeckSlideView` sync edits both ways. Pass `editable={false}` to lock live editing by default (viewers can toggle Live edit / Locked in `DeckPresenter`), or pass `mode="static"` to render static snapshots via `EditorStatic`.
+Board-frame slides mount live editable `BoardSurface` canvases inside `DeckLiveSlide` when `editable` is enabled and `BoardKit` is installed, automatically fitting the projected frame into the 16:9 stage while keeping off-frame scratchpads and speaker notes excluded through the lens. Locked audience views and static thumbnails render `EditorStatic`. Pass `editable={false}` to lock live editing by default (viewers can toggle Live edit / Locked in `DeckPresenter`), or pass `mode="static"` to render static snapshots via `EditorStatic`.
 
 To build a live multi-document slide deck across a `Workspace`, pass projected slides from one or more documents to `createDeckMultiBuffer`:
 
@@ -161,6 +165,7 @@ Shortcuts are active while `DeckPresenter` is open and focus is not inside an ed
 | `B`, `.` | Toggle blackout screen |
 | `W` | Toggle whiteout screen |
 | `L` | Toggle laser pointer |
+| `I` | Toggle live Ink pen annotation (when `InkPlugin` is installed) |
 | `T` | Cycle slide theme (`minimal`, `editorial`, `swiss`, `dark`) |
 | `?` | Toggle keyboard shortcuts overlay |
 | `F` | Toggle browser fullscreen |
@@ -201,11 +206,18 @@ Full-screen modal portal stage that renders projected slides via live bidirectio
 | `options` | `ProjectDeckOptions` | `{}` | Options forwarded to `projectDeck`. |
 | `channelId` | `string` | `undefined` | Enables cross-tab slide, step, and curtain sync through `createDeckSyncChannel` with `request-state` hydration. |
 | `initialSlideId` | `string` | First slide | Slide id to display when opening the presenter. |
-| `theme` | `DeckThemeName \| DeckThemeTokens` | `'minimal'` | Shared slide theme tokens (`'minimal'`, `'editorial'`, `'swiss'`, `'dark'`, or custom tokens). |
+| `defaultShowNotes` | `boolean` | `false` | Opens the Presenter Console sidebar (wall clock, schedule delta, Up Next, resizable speaker notes, jump input) by default. |
+| `theme` | `DeckThemeName \| DeckThemeTokens` | Persisted `DeckDesignPlugin` or `'minimal'` | Shared slide theme tokens (`'minimal'`, `'editorial'`, `'swiss'`, `'dark'`, or custom tokens). |
 | `transition` | `'fade' \| 'none' \| 'slide'` | `'fade'` | Slide change transition (honors `prefers-reduced-motion`). |
 | `stepReveal` | `'auto' \| 'none'` | `'none'` | Progressive block step reveal in audience playback (hostless thumbnails, overview, Live edit, and print always reveal all blocks). |
 | `presenterUrl` | `string` | `undefined` | Optional URL opened in a popup window synced over `channelId`. |
 | `onRequestSlideAi` | `(context: DeckSlideAiContext) => Promise<void> \| void` | `undefined` | Optional callback triggered from the presenter AI button with active slide, overflow, and theme context. |
+
+### `DeckWorkbench`, `DeckEmbed`, and `DeckSlidePreview`
+
+- `DeckWorkbench`: Slide Studio authoring shell combining a `Document | Slides` switcher, live 16:9 thumbnail rail (`insertDeckSlideAfter`, `duplicateDeckSlide`, `moveDeckSlide`, `deleteDeckSlide`), persisted `DeckDesignPlugin` token inspector with Shuffle, spatial comment pins with one-click batch apply, live Ink toggle, and Slide Agent panel.
+- `DeckEmbed`: chrome-less iframe-ready read-only Deck player with keyboard, touch swipe, edge-click navigation, clickable `DeckProgressBar`, and fullscreen toggle.
+- `DeckSlidePreview`: single-slide 16:9 preview target that sets `data-deck-preview="ready"` once fonts and slide images settle (`data-deck-preview="error"` if out of range).
 
 ### `DeckLiveSlide` and `DeckSlideCanvas`
 

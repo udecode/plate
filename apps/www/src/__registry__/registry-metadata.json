@@ -1,5 +1,5 @@
 {
-  "generation": "583d8096631240cec633f7e53eba5bd0df4af7f13faec34b597d4878e6920677",
+  "generation": "e0bbf4246b7cc52c147af007f5e8db4ac09954d37fa59b54abcdafadeb2b809c",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -4715,7 +4715,7 @@
           ]
         },
         {
-          "description": "Turn any structured Plate document or whiteboard frames into a live full-screen slide deck with AI outline-to-slide layout generation, speaker notes, overview grid, BroadcastChannel sync, and 16:9 slide print.",
+          "description": "Turn any structured Plate document or whiteboard frames into a Slide Studio workbench and live presentation deck with persisted design tokens, spatial comment pins, Ink markup, embeddable player, speaker console, BroadcastChannel sync, and 16:9 slide print.",
           "files": [
             {
               "path": "components/editor/deck-projection.ts",
@@ -4726,6 +4726,11 @@
               "path": "components/editor/deck-lenses.ts",
               "type": "registry:component",
               "target": "@components/editor/deck-lenses.ts"
+            },
+            {
+              "path": "components/editor/deck-design.ts",
+              "type": "registry:component",
+              "target": "@components/editor/deck-design.ts"
             },
             {
               "path": "components/editor/deck.tsx",
@@ -4741,6 +4746,11 @@
               "path": "components/editor/deck-presenter.tsx",
               "type": "registry:component",
               "target": "@components/editor/deck-presenter.tsx"
+            },
+            {
+              "path": "components/editor/deck-workbench.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/deck-workbench.tsx"
             },
             {
               "path": "components/editor/deck-toolbar-button.tsx",
@@ -12259,7 +12269,6 @@
           "type": "registry:example",
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
@@ -12268,13 +12277,12 @@
             "@plate/discussion",
             "@plate/editor",
             "@plate/editor-plugins",
-            "@plate/find",
             "@plate/fixed-toolbar",
+            "@plate/ink",
             "@plate/live-block",
             "@plate/upload-browser",
             "@plate/use-chat",
-            "@plate/user-directory",
-            "button"
+            "@plate/user-directory"
           ]
         },
         {
@@ -20140,7 +20148,7 @@
           ]
         },
         {
-          "description": "Turn any structured Plate document or whiteboard frames into a live full-screen slide deck with AI outline-to-slide layout generation, speaker notes, overview grid, BroadcastChannel sync, and 16:9 slide print.",
+          "description": "Turn any structured Plate document or whiteboard frames into a Slide Studio workbench and live presentation deck with persisted design tokens, spatial comment pins, Ink markup, embeddable player, speaker console, BroadcastChannel sync, and 16:9 slide print.",
           "files": [
             {
               "path": "components/editor/deck-projection.ts",
@@ -20151,6 +20159,11 @@
               "path": "components/editor/deck-lenses.ts",
               "type": "registry:component",
               "target": "@components/editor/deck-lenses.ts"
+            },
+            {
+              "path": "components/editor/deck-design.ts",
+              "type": "registry:component",
+              "target": "@components/editor/deck-design.ts"
             },
             {
               "path": "components/editor/deck.tsx",
@@ -20166,6 +20179,11 @@
               "path": "components/editor/deck-presenter.tsx",
               "type": "registry:component",
               "target": "@components/editor/deck-presenter.tsx"
+            },
+            {
+              "path": "components/editor/deck-workbench.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/deck-workbench.tsx"
             },
             {
               "path": "components/editor/deck-toolbar-button.tsx",
@@ -27684,7 +27702,6 @@
           "type": "registry:example",
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
@@ -27693,13 +27710,12 @@
             "@plate/discussion",
             "@plate/editor",
             "@plate/editor-plugins",
-            "@plate/find",
             "@plate/fixed-toolbar",
+            "@plate/ink",
             "@plate/live-block",
             "@plate/upload-browser",
             "@plate/use-chat",
-            "@plate/user-directory",
-            "button"
+            "@plate/user-directory"
           ]
         },
         {
@@ -35563,7 +35579,7 @@
           ]
         },
         {
-          "description": "Turn any structured Plate document or whiteboard frames into a live full-screen slide deck with AI outline-to-slide layout generation, speaker notes, overview grid, BroadcastChannel sync, and 16:9 slide print.",
+          "description": "Turn any structured Plate document or whiteboard frames into a Slide Studio workbench and live presentation deck with persisted design tokens, spatial comment pins, Ink markup, embeddable player, speaker console, BroadcastChannel sync, and 16:9 slide print.",
           "files": [
             {
               "path": "components/editor/deck-projection.ts",
@@ -35574,6 +35590,11 @@
               "path": "components/editor/deck-lenses.ts",
               "type": "registry:component",
               "target": "@components/editor/deck-lenses.ts"
+            },
+            {
+              "path": "components/editor/deck-design.ts",
+              "type": "registry:component",
+              "target": "@components/editor/deck-design.ts"
             },
             {
               "path": "components/editor/deck.tsx",
@@ -35589,6 +35610,11 @@
               "path": "components/editor/deck-presenter.tsx",
               "type": "registry:component",
               "target": "@components/editor/deck-presenter.tsx"
+            },
+            {
+              "path": "components/editor/deck-workbench.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/deck-workbench.tsx"
             },
             {
               "path": "components/editor/deck-toolbar-button.tsx",
@@ -43107,7 +43133,6 @@
           "type": "registry:example",
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
@@ -43116,13 +43141,12 @@
             "@plate/discussion",
             "@plate/editor",
             "@plate/editor-plugins",
-            "@plate/find",
             "@plate/fixed-toolbar",
+            "@plate/ink",
             "@plate/live-block",
             "@plate/upload-browser",
             "@plate/use-chat",
-            "@plate/user-directory",
-            "button"
+            "@plate/user-directory"
           ]
         },
         {

@@ -5,6 +5,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  ClockIcon,
   ExternalLink,
   Eye,
   EyeOff,
@@ -16,6 +17,7 @@ import {
   MousePointer2,
   Palette,
   Pause,
+  PenTool,
   Pencil,
   Play,
   RotateCcw,
@@ -35,6 +37,7 @@ import {
   createEditorView,
 } from 'platejs';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
+import { InkPlugin } from 'platejs/ink/react';
 import {
   EditorContent,
   EditorRoot,
@@ -50,6 +53,11 @@ import {
   BoardImageStaticKit,
   BoardStaticKit,
 } from '@/registry/components/editor/board-static';
+import {
+  loadDeckGoogleFont,
+  readDeckDesignRecord,
+  resolveDeckDesignTokens,
+} from '@/registry/components/editor/deck-design';
 import {
   type DeckSlideLensOptions,
   type DeckSlideLensTarget,
@@ -166,6 +174,8 @@ export type DeckPresenterProps = DeckSlideClassNames &
   Readonly<{
     channelId?: string;
     className?: string;
+    /** Open with the Presenter Console sidebar visible by default. */
+    defaultShowNotes?: boolean;
     editable?: boolean;
     editor?: Editor;
     initialSlideId?: string;
@@ -180,6 +190,33 @@ export type DeckPresenterProps = DeckSlideClassNames &
     stepReveal?: DeckStepRevealMode;
     theme?: DeckThemeName | DeckThemeTokens;
     transition?: DeckSlideTransition;
+  }>;
+
+export type DeckEmbedProps = DeckSlideClassNames &
+  Readonly<{
+    className?: string;
+    editor?: Editor;
+    initialSlideNumber?: number;
+    options?: ProjectDeckOptions;
+    presentation?: readonly BasePluginInput[];
+    projection?: 'accepted' | 'proposed';
+    stepReveal?: DeckStepRevealMode;
+    theme?: DeckThemeName | DeckThemeTokens;
+    transition?: DeckSlideTransition;
+  }>;
+
+export type DeckSlidePreviewProps = DeckSlideClassNames &
+  Readonly<{
+    className?: string;
+    editor?: Editor;
+    options?: ProjectDeckOptions;
+    presentation?: readonly BasePluginInput[];
+    projection?: 'accepted' | 'proposed';
+    /** 1-based slide index to render with zero editor chrome. */
+    slideNumber?: number;
+    /** Optional progressive step index (`0..stepCount`). Defaults to all steps revealed. */
+    step?: number;
+    theme?: DeckThemeName | DeckThemeTokens;
   }>;
 
 const PRINT_STAGE_WIDTH = 1280;
@@ -643,8 +680,15 @@ export async function printDeck(
   }
 
   const ownerDoc = editor.api.dom.resolveWindow()?.document ?? document;
-  const resolvedTheme = options.theme ? resolveDeckTheme(options.theme) : null;
-  const isDarkTheme = options.theme === 'dark';
+  const storedDesign = readDeckDesignRecord(editor.read.value());
+  const resolvedTheme = options.theme
+    ? resolveDeckTheme(options.theme)
+    : storedDesign
+      ? resolveDeckDesignTokens(editor.read.value(), 'minimal')
+      : null;
+  const isDarkTheme =
+    options.theme === 'dark' ||
+    (resolvedTheme !== null && isDarkBackgroundHex(resolvedTheme.background));
   const printBodyClass = escapeHtml(
     isDarkTheme
       ? `${stripDarkClass(ownerDoc.body.className)} dark`.trim()
@@ -763,8 +807,13 @@ export function DeckLiveSlide({
     effectiveAuthored.preview
   );
   const effectiveReadOnly = !editable || editorReadOnly || isPreviewOnly;
+  const hasLiveBoardFrame =
+    slide.kind === 'frame' &&
+    !effectiveReadOnly &&
+    Boolean(slide.source.boardRootKey) &&
+    editor.read.schema.isVoid({ children: [{ text: '' }], type: 'board' });
   const requiresStaticFallback =
-    slide.kind === 'frame' ||
+    (slide.kind === 'frame' && !hasLiveBoardFrame) ||
     Boolean(slide.source.hasNestedRedactions && !editable);
 
   const lensOptions = React.useMemo<DeckSlideLensOptions>(
@@ -792,6 +841,8 @@ export function DeckLiveSlide({
 
   const liveClassName = cn(
     'size-full outline-none',
+    hasLiveBoardFrame &&
+      '[&_.editor-gutterLeft]:hidden! [&_[data-board]]:my-0! [&_[data-board]]:h-[100cqh]! [&_[data-board]]:w-[100cqw]! [&_[data-board]]:rounded-none! [&_[data-board]]:border-0!',
     staticClassName === undefined &&
       slide.kind === 'document' &&
       cn(
@@ -802,6 +853,33 @@ export function DeckLiveSlide({
     className
   );
   const { id: slideId, slideNumber } = slide;
+  const liveSlideRef = React.useRef<HTMLDivElement>(null);
+
+  React.useLayoutEffect(() => {
+    if (!hasLiveBoardFrame) return undefined;
+
+    const triggerBoardFit = () => {
+      const focusTarget =
+        liveSlideRef.current?.querySelector<HTMLElement>('[data-board-focus]');
+
+      if (!focusTarget) return;
+
+      focusTarget.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          bubbles: true,
+          cancelable: true,
+          code: 'Digit1',
+          key: '!',
+          shiftKey: true,
+        })
+      );
+    };
+
+    triggerBoardFit();
+    const raf = window.requestAnimationFrame(triggerBoardFit);
+
+    return () => window.cancelAnimationFrame(raf);
+  }, [hasLiveBoardFrame, slideId]);
 
   // Parents re-project the deck on every commit, handing DeckLiveSlide a new
   // slide object per keystroke. Keeping the EditorRoot element reference stable
@@ -811,27 +889,35 @@ export function DeckLiveSlide({
     if (requiresStaticFallback || !slideLens || !slideEditor) return null;
 
     return (
-      <EditorRoot
-        editor={slideEditor}
-        lens={effectiveAuthored ? undefined : slideLens}
-        primary={false}
-        readOnly={effectiveReadOnly}
-        suppressInstanceWarning
+      <div
+        className="relative size-full"
+        ref={liveSlideRef}
+        style={hasLiveBoardFrame ? { containerType: 'size' } : undefined}
       >
-        <EditorContent
-          aria-label={`Slide ${slideNumber}`}
-          className={liveClassName}
-          data-deck-live-slide={slideId}
-          data-deck-slide-mode="live"
-          data-deck-slide-writable={effectiveReadOnly ? 'false' : 'true'}
-          disableDefaultStyles
+        <EditorRoot
+          editor={slideEditor}
+          lens={effectiveAuthored ? undefined : slideLens}
+          primary={false}
           readOnly={effectiveReadOnly}
-        />
-      </EditorRoot>
+          suppressInstanceWarning
+        >
+          <EditorContent
+            aria-label={`Slide ${slideNumber}`}
+            className={liveClassName}
+            data-deck-live-frame={hasLiveBoardFrame ? 'true' : undefined}
+            data-deck-live-slide={slideId}
+            data-deck-slide-mode="live"
+            data-deck-slide-writable={effectiveReadOnly ? 'false' : 'true'}
+            disableDefaultStyles
+            readOnly={effectiveReadOnly}
+          />
+        </EditorRoot>
+      </div>
     );
   }, [
     effectiveAuthored,
     effectiveReadOnly,
+    hasLiveBoardFrame,
     liveClassName,
     requiresStaticFallback,
     slideEditor,
@@ -1125,6 +1211,13 @@ export function DeckSlideCanvas({
     }
   }, [editable, mode, revealedStep, slide]);
 
+  const isLiveBoardFrame =
+    mode === 'live' &&
+    editable &&
+    slide.kind === 'frame' &&
+    Boolean(slide.source.boardRootKey) &&
+    editor.read.schema.isVoid({ children: [{ text: '' }], type: 'board' });
+
   return (
     <div
       className={cn(
@@ -1165,12 +1258,16 @@ export function DeckSlideCanvas({
             contentClassName
           )}
           ref={stageContentRef}
-          style={{
-            height: slide.stageSize.height,
-            transform: `scale(${scale})`,
-            transformOrigin: 'top left',
-            width: slide.stageSize.width,
-          }}
+          style={
+            isLiveBoardFrame
+              ? { height: '100%', width: '100%' }
+              : {
+                  height: slide.stageSize.height,
+                  transform: `scale(${scale})`,
+                  transformOrigin: 'top left',
+                  width: slide.stageSize.width,
+                }
+          }
         >
           {mode === 'live' ? (
             <DeckLiveSlide
@@ -1224,6 +1321,7 @@ export function DeckPresenter({
   channelId,
   className,
   contentClassName,
+  defaultShowNotes = false,
   editable = true,
   editor: editorProp,
   initialSlideId,
@@ -1250,6 +1348,7 @@ export function DeckPresenter({
     <DeckPresenterModal
       channelId={channelId}
       className={className}
+      defaultShowNotes={defaultShowNotes}
       editable={editable}
       editor={editor}
       initialSlideId={initialSlideId}
@@ -1270,6 +1369,119 @@ export function DeckPresenter({
 
 const HUD_IDLE_MS = 2600;
 const JUMP_FLUSH_MS = 1100;
+const NOTES_FONT_SIZES = [12, 14, 16, 18, 21, 24] as const;
+const NOTES_FONT_STORAGE_KEY = 'deck-notes-font-px';
+
+function isDarkBackgroundHex(hex: string): boolean {
+  const clean = hex.trim().replace('#', '');
+
+  if (clean.length !== 6) return false;
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+
+  return (r * 299 + g * 587 + b * 114) / 1000 < 128;
+}
+
+function readStoredNotesFontPx(): number {
+  if (typeof window === 'undefined') return 14;
+
+  try {
+    const raw = Number(window.localStorage.getItem(NOTES_FONT_STORAGE_KEY));
+
+    return NOTES_FONT_SIZES.includes(raw as (typeof NOTES_FONT_SIZES)[number])
+      ? raw
+      : 14;
+  } catch {
+    return 14;
+  }
+}
+
+function formatWallClock(date: Date): string {
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatSignedDelta(seconds: number): string {
+  const abs = Math.abs(seconds);
+  const mins = Math.floor(abs / 60);
+  const secs = abs % 60;
+  const body = mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+
+  if (seconds > 5) return `${body} ahead`;
+  if (seconds < -5) return `${body} behind`;
+
+  return 'On schedule';
+}
+
+/**
+ * Clickable segmented progress bar showing one interactive segment per slide
+ * with proportional intra-slide step progress on the active slide.
+ */
+export function DeckProgressBar({
+  activeIndex,
+  activeStepTotal = 0,
+  className,
+  onSelectSlide,
+  revealedStep = 0,
+  slides,
+}: Readonly<{
+  activeIndex: number;
+  activeStepTotal?: number;
+  className?: string;
+  onSelectSlide?: (index: number) => void;
+  revealedStep?: number;
+  slides: readonly DeckSlide[];
+}>) {
+  if (slides.length === 0) return null;
+
+  return (
+    <div
+      aria-label="Slide progress"
+      className={cn(
+        'group/progress flex h-1.5 w-full shrink-0 gap-0.5 bg-zinc-900/90 px-0.5 py-px transition-all hover:h-2.5',
+        className
+      )}
+      data-slot="deck-progress-bar"
+      role="navigation"
+    >
+      {slides.map((slide, idx) => {
+        const fillPct =
+          idx < activeIndex
+            ? 100
+            : idx > activeIndex
+              ? 0
+              : activeStepTotal > 0
+                ? Math.min(
+                    100,
+                    Math.max(
+                      12,
+                      Math.round(
+                        ((revealedStep + 1) / (activeStepTotal + 1)) * 100
+                      )
+                    )
+                  )
+                : 100;
+
+        return (
+          <button
+            aria-current={idx === activeIndex ? 'step' : undefined}
+            aria-label={`Go to slide ${idx + 1}: ${slide.title}`}
+            className="relative h-full flex-1 overflow-hidden rounded-xs bg-zinc-800/90 transition-colors hover:bg-zinc-700"
+            key={slide.id}
+            onClick={() => onSelectSlide?.(idx)}
+            title={`${idx + 1}. ${slide.title}`}
+            type="button"
+          >
+            <span
+              className="block h-full bg-blue-500 transition-[width] duration-200"
+              style={{ width: `${fillPct}%` }}
+            />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 function DeckSlidePreloadLayer({
   activeIndex,
@@ -1318,6 +1530,7 @@ function DeckSlidePreloadLayer({
 function DeckPresenterModal({
   channelId,
   className,
+  defaultShowNotes,
   editable,
   editor,
   initialSlideId,
@@ -1335,6 +1548,7 @@ function DeckPresenterModal({
 }: Readonly<{
   channelId?: string;
   className?: string;
+  defaultShowNotes: boolean;
   editable: boolean;
   editor: Editor;
   initialSlideId?: string;
@@ -1376,13 +1590,27 @@ function DeckPresenterModal({
   const canEditLive = mode === 'live' && !editorReadOnly && !hasPendingAuthored;
   const isStageEditable = canEditLive && liveEditingEnabled;
 
-  const [activeTheme, setActiveTheme] = React.useState<
+  const [themeOverride, setThemeOverride] = React.useState<
     DeckThemeName | DeckThemeTokens | undefined
   >(initialTheme);
+  const storedDesign = React.useMemo(
+    () => readDeckDesignRecord(editorValue),
+    [editorValue]
+  );
+  const activeTheme = React.useMemo<
+    DeckThemeName | DeckThemeTokens | undefined
+  >(() => {
+    if (themeOverride !== undefined) return themeOverride;
+    if (storedDesign) return resolveDeckDesignTokens(editorValue, 'minimal');
+
+    return undefined;
+  }, [editorValue, storedDesign, themeOverride]);
   const [stepRevealMode, setStepRevealMode] =
     React.useState<DeckStepRevealMode>(initialStepReveal);
   const [revealedStep, setRevealedStep] = React.useState(0);
   const [overflowPx, setOverflowPx] = React.useState(0);
+  const [inkActive, setInkActive] = React.useState(false);
+  const hasInkPlugin = editor.plugin(InkPlugin).installed;
 
   const { deck, projectionError } = React.useMemo(() => {
     try {
@@ -1420,7 +1648,12 @@ function DeckPresenterModal({
   const [selectedSlideId, setSelectedSlideId] = React.useState<string | null>(
     null
   );
-  const [showNotes, setShowNotes] = React.useState(false);
+  const [showNotes, setShowNotes] = React.useState(defaultShowNotes);
+  const [notesFontPx, setNotesFontPx] = React.useState(readStoredNotesFontPx);
+  const [notesJumpDraft, setNotesJumpDraft] = React.useState('');
+  const [wallClock, setWallClock] = React.useState(() =>
+    formatWallClock(new Date())
+  );
   const [showOverview, setShowOverview] = React.useState(false);
   const [showHelp, setShowHelp] = React.useState(false);
   const [curtain, setCurtain] = React.useState<DeckCurtainMode>('none');
@@ -1569,6 +1802,14 @@ function DeckPresenterModal({
   }, []);
 
   React.useEffect(() => {
+    if (!activeTheme) return;
+    const tokens = resolveDeckTheme(activeTheme);
+
+    loadDeckGoogleFont(tokens.headingFontFamily);
+    loadDeckGoogleFont(tokens.fontFamily);
+  }, [activeTheme]);
+
+  React.useEffect(() => {
     if (!timerRunning) return undefined;
 
     const handle = window.setInterval(() => {
@@ -1577,6 +1818,7 @@ function DeckPresenterModal({
         elapsed: prev.slideId === activeSlideId ? prev.elapsed + 1 : 1,
         slideId: activeSlideId,
       }));
+      setWallClock(formatWallClock(new Date()));
     }, 1000);
 
     return () => window.clearInterval(handle);
@@ -1753,10 +1995,59 @@ function DeckPresenterModal({
     [activeSlide, curtain, revealedStep]
   );
 
+  const storedThemeName = storedDesign?.theme;
   const cycleTheme = React.useCallback(() => {
-    setActiveTheme((current) =>
-      getNextDeckTheme(isDeckThemeName(current) ? current : 'minimal')
+    setThemeOverride((current) =>
+      getNextDeckTheme(
+        isDeckThemeName(current)
+          ? current
+          : isDeckThemeName(storedThemeName)
+            ? storedThemeName
+            : 'minimal'
+      )
     );
+  }, [storedThemeName]);
+
+  const togglePresenterInk = React.useCallback(() => {
+    if (!hasInkPlugin || !isStageEditable) return;
+    const ink = editor.plugin(InkPlugin).api;
+
+    setInkActive((prev) => {
+      const next = !prev;
+
+      if (next) {
+        ink.setHidden(false);
+        ink.setTool({
+          brush: { color: '#ef4444', opacity: 1, size: 3 },
+          type: 'draw',
+        });
+      } else {
+        ink.setTool(null);
+      }
+
+      return next;
+    });
+  }, [editor, hasInkPlugin, isStageEditable]);
+
+  const stepNotesFontSize = React.useCallback((delta: -1 | 1) => {
+    setNotesFontPx((prev) => {
+      const idx = NOTES_FONT_SIZES.indexOf(
+        prev as (typeof NOTES_FONT_SIZES)[number]
+      );
+      const nextIdx = Math.max(
+        0,
+        Math.min(NOTES_FONT_SIZES.length - 1, (idx === -1 ? 1 : idx) + delta)
+      );
+      const next = NOTES_FONT_SIZES[nextIdx];
+
+      try {
+        window.localStorage.setItem(NOTES_FONT_STORAGE_KEY, String(next));
+      } catch {
+        // Ignore storage errors.
+      }
+
+      return next;
+    });
   }, []);
 
   const decideAllAuthored = React.useCallback(
@@ -1955,6 +2246,14 @@ function DeckPresenterModal({
           setLaserEnabled((prev) => !prev);
           break;
         }
+        case 'i':
+        case 'I': {
+          if (hasInkPlugin && isStageEditable) {
+            event.preventDefault();
+            togglePresenterInk();
+          }
+          break;
+        }
         case 't':
         case 'T': {
           event.preventDefault();
@@ -1988,16 +2287,17 @@ function DeckPresenterModal({
     deck.slides.length,
     flushJumpBuffer,
     handleEscape,
+    hasInkPlugin,
+    isStageEditable,
     jumpBuffer,
     navigateTo,
     stepBackward,
     stepForward,
     toggleCurtain,
     toggleFullscreen,
+    togglePresenterInk,
   ]);
 
-  const progressPct =
-    deck.slides.length > 0 ? ((activeIndex + 1) / deck.slides.length) * 100 : 0;
   const hudVisible =
     !hudIdle ||
     isStageEditable ||
@@ -2007,13 +2307,29 @@ function DeckPresenterModal({
     hasPendingAuthored;
   const activeThemeLabel = isDeckThemeName(activeTheme)
     ? activeTheme
-    : activeTheme
-      ? 'custom'
-      : 'minimal';
+    : storedDesign?.theme
+      ? storedDesign.theme
+      : activeTheme
+        ? 'custom'
+        : 'minimal';
   const slideBudgetSeconds = activeSlide?.durationSeconds;
   const isSlideOverBudget =
     slideBudgetSeconds !== undefined &&
     slideElapsedSeconds > slideBudgetSeconds;
+  const cumulativeBudgetSeconds = React.useMemo(() => {
+    if (activeIndex < 0) return 0;
+    let total = 0;
+
+    for (let i = 0; i <= activeIndex; i++) {
+      total += deck.slides[i]?.durationSeconds ?? 0;
+    }
+
+    return total;
+  }, [activeIndex, deck.slides]);
+  const scheduleDeltaSeconds =
+    cumulativeBudgetSeconds > 0
+      ? cumulativeBudgetSeconds - elapsedSeconds
+      : null;
 
   return createPortal(
     <dialog
@@ -2035,12 +2351,13 @@ function DeckPresenterModal({
         className="relative flex size-full flex-col bg-zinc-950 text-zinc-100"
         ref={fullscreenRef}
       >
-        <div className="h-0.5 w-full shrink-0 bg-zinc-900">
-          <div
-            className="h-full bg-blue-500 transition-[width] duration-200"
-            style={{ width: `${progressPct}%` }}
-          />
-        </div>
+        <DeckProgressBar
+          activeIndex={activeIndex}
+          activeStepTotal={activeStepTotal}
+          onSelectSlide={(idx) => navigateTo(idx, 'none', 0)}
+          revealedStep={revealedStep}
+          slides={deck.slides}
+        />
 
         {hasPendingAuthored && (
           <div
@@ -2291,26 +2608,54 @@ function DeckPresenterModal({
                   className="flex w-80 shrink-0 flex-col border-l border-zinc-800 bg-zinc-900/95 p-4 lg:w-96"
                   data-slot="deck-speaker-notes"
                 >
-                  <div className="mb-3 flex items-center justify-between border-b border-zinc-800 pb-3">
-                    <div className="flex flex-col">
-                      <span className="font-mono text-lg text-zinc-100 tabular-nums">
-                        {formatElapsed(elapsedSeconds)}
-                      </span>
-                      <span
-                        className={cn(
-                          'font-mono text-xs tabular-nums',
-                          isSlideOverBudget
-                            ? 'font-semibold text-red-400'
-                            : 'text-zinc-400'
+                  <div className="mb-3 flex items-start justify-between gap-2 border-b border-zinc-800 pb-3">
+                    <div className="flex flex-col gap-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-lg text-zinc-100 tabular-nums">
+                          {formatElapsed(elapsedSeconds)}
+                        </span>
+                        <span
+                          className="inline-flex items-center gap-1 font-mono text-xs text-zinc-400 tabular-nums"
+                          data-slot="deck-wall-clock"
+                        >
+                          <ClockIcon className="size-3" />
+                          {wallClock}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={cn(
+                            'font-mono text-xs tabular-nums',
+                            isSlideOverBudget
+                              ? 'font-semibold text-red-400'
+                              : 'text-zinc-400'
+                          )}
+                          data-over-budget={
+                            isSlideOverBudget ? 'true' : 'false'
+                          }
+                          data-slot="deck-slide-timer"
+                        >
+                          Slide {formatElapsed(slideElapsedSeconds)}
+                          {slideBudgetSeconds !== undefined
+                            ? ` / ${formatElapsed(slideBudgetSeconds)}`
+                            : ''}
+                        </span>
+                        {scheduleDeltaSeconds !== null && (
+                          <span
+                            className={cn(
+                              'rounded-full px-1.5 py-px font-mono text-[10px] font-medium tabular-nums',
+                              scheduleDeltaSeconds < -5
+                                ? 'bg-red-500/20 text-red-300'
+                                : scheduleDeltaSeconds > 5
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : 'bg-zinc-800 text-zinc-300'
+                            )}
+                            data-slot="deck-schedule-delta"
+                          >
+                            {formatSignedDelta(scheduleDeltaSeconds)}
+                          </span>
                         )}
-                        data-over-budget={isSlideOverBudget ? 'true' : 'false'}
-                        data-slot="deck-slide-timer"
-                      >
-                        Slide {formatElapsed(slideElapsedSeconds)}
-                        {slideBudgetSeconds !== undefined
-                          ? ` / ${formatElapsed(slideBudgetSeconds)}`
-                          : ''}
-                      </span>
+                      </div>
                     </div>
                     <div className="flex items-center gap-1">
                       <Button
@@ -2345,25 +2690,15 @@ function DeckPresenterModal({
                     </div>
                   </div>
 
-                  <div className="min-h-0 flex-1 overflow-y-auto">
-                    <div className="mb-1.5 text-xs font-semibold tracking-wide text-zinc-400 uppercase">
-                      Speaker notes
-                    </div>
-                    {activeSlide?.notesText ? (
-                      <p className="text-sm leading-relaxed whitespace-pre-wrap text-zinc-100">
-                        {activeSlide.notesText}
-                      </p>
-                    ) : (
-                      <p className="text-sm text-zinc-500 italic">
-                        No speaker notes for this slide.
-                      </p>
-                    )}
-                  </div>
-
                   {nextSlide && (
-                    <div className="mt-4 border-t border-zinc-800 pt-3">
-                      <div className="mb-1.5 text-xs font-semibold tracking-wide text-zinc-400 uppercase">
-                        Next: {nextSlide.title}
+                    <div className="mb-3 border-b border-zinc-800 pb-3">
+                      <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold tracking-wide text-zinc-400 uppercase">
+                        <span className="truncate">
+                          Up next: {nextSlide.title}
+                        </span>
+                        <span className="font-mono text-zinc-500 tabular-nums">
+                          {nextSlide.slideNumber} / {deck.slides.length}
+                        </span>
                       </div>
                       <div className="aspect-video w-full overflow-hidden rounded border border-zinc-800 bg-zinc-950 p-1">
                         <DeckSlideCanvas
@@ -2377,6 +2712,115 @@ function DeckPresenterModal({
                       </div>
                     </div>
                   )}
+
+                  <div className="min-h-0 flex-1 overflow-y-auto">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-[11px] font-semibold tracking-wide text-zinc-400 uppercase">
+                        Speaker notes
+                      </span>
+                      <div className="flex items-center gap-0.5">
+                        <button
+                          aria-label="Decrease notes font size"
+                          className="rounded px-1.5 py-0.5 font-mono text-[11px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                          data-slot="deck-notes-font-dec"
+                          onClick={() => stepNotesFontSize(-1)}
+                          type="button"
+                        >
+                          A-
+                        </button>
+                        <button
+                          aria-label="Increase notes font size"
+                          className="rounded px-1.5 py-0.5 font-mono text-[11px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                          data-slot="deck-notes-font-inc"
+                          onClick={() => stepNotesFontSize(1)}
+                          type="button"
+                        >
+                          A+
+                        </button>
+                      </div>
+                    </div>
+                    {activeSlide?.notesText ? (
+                      <p
+                        className="leading-relaxed whitespace-pre-wrap text-zinc-100"
+                        data-slot="deck-notes-body"
+                        style={{ fontSize: `${notesFontPx}px` }}
+                      >
+                        {activeSlide.notesText}
+                      </p>
+                    ) : (
+                      <p
+                        className="text-zinc-500 italic"
+                        style={{ fontSize: `${notesFontPx}px` }}
+                      >
+                        No speaker notes for this slide.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-zinc-800 pt-3">
+                    <form
+                      className="flex items-center gap-1.5 text-xs text-zinc-400"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const parsed = Number.parseInt(notesJumpDraft, 10);
+
+                        if (
+                          Number.isFinite(parsed) &&
+                          parsed >= 1 &&
+                          deck.slides.length > 0
+                        ) {
+                          navigateTo(
+                            Math.min(deck.slides.length, parsed) - 1,
+                            'none',
+                            0
+                          );
+                        }
+                        setNotesJumpDraft('');
+                      }}
+                    >
+                      <span className="text-[11px] tracking-wide uppercase">
+                        Jump
+                      </span>
+                      <input
+                        aria-label="Jump to slide number"
+                        className="h-6 w-11 rounded border border-zinc-700 bg-zinc-950 px-1.5 text-center font-mono text-xs text-zinc-100 tabular-nums outline-none focus:border-blue-500"
+                        data-slot="deck-notes-jump-input"
+                        inputMode="numeric"
+                        onChange={(event) =>
+                          setNotesJumpDraft(
+                            event.target.value
+                              .replaceAll(/[^0-9]/g, '')
+                              .slice(0, 4)
+                          )
+                        }
+                        placeholder={String(activeIndex + 1)}
+                        value={notesJumpDraft}
+                      />
+                      <span className="font-mono text-zinc-500 tabular-nums">
+                        / {deck.slides.length}
+                      </span>
+                    </form>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        className="h-6 px-2 text-[11px] text-zinc-300 hover:bg-zinc-800"
+                        onClick={() => toggleCurtain('black')}
+                        size="sm"
+                        type="button"
+                        variant={curtain === 'black' ? 'secondary' : 'ghost'}
+                      >
+                        Black
+                      </Button>
+                      <Button
+                        className="h-6 px-2 text-[11px] text-zinc-300 hover:bg-zinc-800"
+                        onClick={() => toggleCurtain('white')}
+                        size="sm"
+                        type="button"
+                        variant={curtain === 'white' ? 'secondary' : 'ghost'}
+                      >
+                        White
+                      </Button>
+                    </div>
+                  </div>
                 </aside>
               )}
             </>
@@ -2425,6 +2869,12 @@ function DeckPresenterModal({
                   <span className="text-zinc-400">Blackout / whiteout</span>
                   <span>L</span>
                   <span className="text-zinc-400">Laser pointer</span>
+                  {hasInkPlugin && (
+                    <>
+                      <span>I</span>
+                      <span className="text-zinc-400">Annotate with Ink</span>
+                    </>
+                  )}
                   <span>T</span>
                   <span className="text-zinc-400">Cycle slide theme</span>
                   <span>F / Esc</span>
@@ -2438,6 +2888,7 @@ function DeckPresenterModal({
         <div
           className={cn(
             'pointer-events-none absolute inset-x-0 bottom-4 z-30 flex justify-center px-4 transition-all duration-200',
+            showNotes && 'lg:right-96',
             hudVisible ? 'translate-y-0 opacity-100' : 'translate-y-6 opacity-0'
           )}
           data-slot="deck-control-bar"
@@ -2497,7 +2948,7 @@ function DeckPresenterModal({
 
             <div className="mx-1 h-4 w-px bg-white/10" />
 
-            {mode === 'live' && activeSlide?.kind !== 'frame' && (
+            {mode === 'live' && (
               <Button
                 aria-label="Toggle live slide editing"
                 aria-pressed={isStageEditable}
@@ -2511,6 +2962,24 @@ function DeckPresenterModal({
               >
                 <Pencil className="mr-1 size-3.5" />
                 {isStageEditable ? 'Live edit' : 'Locked'}
+              </Button>
+            )}
+
+            {hasInkPlugin && isStageEditable && (
+              <Button
+                aria-label="Annotate slide with Ink"
+                aria-pressed={inkActive}
+                className={cn(
+                  'h-7 px-2 text-xs hover:bg-zinc-800 hover:text-white',
+                  inkActive ? 'text-red-400' : 'text-zinc-200'
+                )}
+                data-slot="deck-ink-toggle"
+                onClick={togglePresenterInk}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                <PenTool className="size-3.5" />
               </Button>
             )}
 
@@ -2716,5 +3185,430 @@ function DeckPresenterModal({
       </div>
     </dialog>,
     document.body
+  );
+}
+
+/**
+ * Chrome-less, iframe-ready read-only Deck player with keyboard, touch swipe,
+ * 30%-edge click navigation, clickable segmented progress bar, fullscreen
+ * toggle, and persisted `DeckDesignPlugin` theme support.
+ */
+export function DeckEmbed(props: DeckEmbedProps) {
+  const contextEditor = useOptionalEditor();
+  const editor = props.editor ?? contextEditor;
+
+  if (!editor) return null;
+
+  return <DeckEmbedInner {...props} editor={editor} />;
+}
+
+function DeckEmbedInner({
+  className,
+  contentClassName,
+  editor,
+  initialSlideNumber = 1,
+  options,
+  presentation = DEFAULT_DECK_PRESENTATION,
+  projection = 'accepted',
+  slideClassName,
+  staticClassName,
+  stepReveal = 'none',
+  theme,
+  transition = 'fade',
+}: Omit<DeckEmbedProps, 'editor'> & Readonly<{ editor: Editor }>) {
+  const rootRef = React.useRef<HTMLDivElement>(null);
+  const stageRef = React.useRef<HTMLDivElement>(null);
+  const touchStartRef = React.useRef<{ x: number; y: number } | null>(null);
+  const [index, setIndex] = React.useState(() =>
+    Math.max(0, Math.trunc(initialSlideNumber) - 1)
+  );
+  const [revealedStep, setRevealedStep] = React.useState(0);
+  const [isFullscreen, setIsFullscreen] = React.useState(false);
+
+  const editorValue = useEditorSelector(editor, (current) =>
+    current.read.value()
+  );
+  const deck = React.useMemo(
+    () =>
+      projectDeck(resolveProjectedEditorDocument(editor, projection), options),
+    [editor, options, projection]
+  );
+
+  const activeTheme = React.useMemo(() => {
+    if (theme !== undefined) return theme;
+    if (readDeckDesignRecord(editorValue)) {
+      return resolveDeckDesignTokens(editorValue, 'minimal');
+    }
+
+    return undefined;
+  }, [editorValue, theme]);
+
+  React.useEffect(() => {
+    if (!activeTheme) return;
+    const tokens = resolveDeckTheme(activeTheme);
+
+    loadDeckGoogleFont(tokens.headingFontFamily);
+    loadDeckGoogleFont(tokens.fontFamily);
+  }, [activeTheme]);
+
+  const { slides } = deck;
+  const safeIndex =
+    slides.length > 0 ? Math.max(0, Math.min(slides.length - 1, index)) : -1;
+  const activeSlide = safeIndex >= 0 ? (slides[safeIndex] ?? null) : null;
+  const activeStepTotal =
+    activeSlide && stepReveal === 'auto' ? countDeckSlideSteps(activeSlide) : 0;
+
+  const goForward = React.useCallback(() => {
+    if (activeStepTotal > 0 && revealedStep < activeStepTotal) {
+      setRevealedStep((prev) => prev + 1);
+
+      return;
+    }
+    setRevealedStep(0);
+    setIndex((prev) => Math.min(Math.max(0, slides.length - 1), prev + 1));
+  }, [activeStepTotal, revealedStep, slides.length]);
+
+  const goBackward = React.useCallback(() => {
+    if (activeStepTotal > 0 && revealedStep > 0) {
+      setRevealedStep((prev) => prev - 1);
+
+      return;
+    }
+    setRevealedStep(0);
+    setIndex((prev) => Math.max(0, prev - 1));
+  }, [activeStepTotal, revealedStep]);
+
+  React.useEffect(() => {
+    const el = stageRef.current;
+
+    if (!el || transition === 'none' || prefersReducedMotion()) return;
+    const keyframes =
+      transition === 'slide'
+        ? [
+            { opacity: 0.72, transform: 'translate3d(24px, 0, 0)' },
+            { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+          ]
+        : [{ opacity: 0.55 }, { opacity: 1 }];
+
+    try {
+      el.animate(keyframes, {
+        duration: 180,
+        easing: 'cubic-bezier(0.2, 0, 0, 1)',
+      });
+    } catch {
+      // Ignore WAAPI errors in non-browser runners.
+    }
+  }, [safeIndex, transition]);
+
+  React.useEffect(() => {
+    const root = rootRef.current;
+
+    if (!root) return undefined;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (
+        event.key === 'ArrowRight' ||
+        event.key === ' ' ||
+        event.key === 'PageDown'
+      ) {
+        event.preventDefault();
+        goForward();
+      } else if (
+        event.key === 'ArrowLeft' ||
+        event.key === 'PageUp' ||
+        event.key === 'p'
+      ) {
+        event.preventDefault();
+        goBackward();
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        setRevealedStep(0);
+        setIndex(0);
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        setRevealedStep(0);
+        setIndex(Math.max(0, slides.length - 1));
+      }
+    };
+
+    root.addEventListener('keydown', onKeyDown);
+
+    return () => root.removeEventListener('keydown', onKeyDown);
+  }, [goBackward, goForward, slides.length]);
+
+  return (
+    <div
+      aria-label={deck.title}
+      className={cn(
+        'relative flex aspect-video w-full flex-col overflow-hidden rounded-xl border bg-zinc-950 text-zinc-100 outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        className
+      )}
+      data-slot="deck-embed"
+      ref={rootRef}
+      role="application"
+      // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Embed deck player accepts keyboard navigation as an application region.
+      tabIndex={0}
+    >
+      <DeckProgressBar
+        activeIndex={safeIndex}
+        activeStepTotal={activeStepTotal}
+        onSelectSlide={(nextIdx) => {
+          setRevealedStep(0);
+          setIndex(nextIdx);
+        }}
+        revealedStep={revealedStep}
+        slides={slides}
+      />
+
+      <div
+        className="relative min-h-0 flex-1 p-3"
+        onTouchEnd={(event) => {
+          const start = touchStartRef.current;
+
+          touchStartRef.current = null;
+          if (!start) return;
+          const touch = event.changedTouches[0];
+
+          if (!touch) return;
+          const dx = touch.clientX - start.x;
+          const dy = touch.clientY - start.y;
+
+          if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+            if (dx < 0) goForward();
+            else goBackward();
+          }
+        }}
+        onTouchStart={(event) => {
+          const touch = event.touches[0];
+
+          if (touch) {
+            touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+          }
+        }}
+        ref={stageRef}
+      >
+        {activeSlide ? (
+          <DeckSlideCanvas
+            contentClassName={contentClassName}
+            editable={false}
+            editor={editor}
+            mode="static"
+            options={options}
+            presentation={presentation}
+            projection={projection}
+            revealedStep={stepReveal === 'auto' ? revealedStep : undefined}
+            slide={activeSlide}
+            slideClassName={slideClassName}
+            staticClassName={staticClassName}
+            theme={activeTheme}
+          />
+        ) : (
+          <div className="flex size-full items-center justify-center text-sm text-zinc-400">
+            No visible slides.
+          </div>
+        )}
+        <button
+          aria-label="Previous slide edge zone"
+          className="absolute inset-y-0 left-0 w-[28%] cursor-w-resize border-0 bg-transparent"
+          onClick={goBackward}
+          tabIndex={-1}
+          type="button"
+        />
+        <button
+          aria-label="Next slide edge zone"
+          className="absolute inset-y-0 right-0 w-[28%] cursor-e-resize border-0 bg-transparent"
+          onClick={goForward}
+          tabIndex={-1}
+          type="button"
+        />
+      </div>
+
+      <div className="pointer-events-none absolute inset-x-3 bottom-2.5 z-10 flex items-center justify-between text-xs">
+        <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-white/10 bg-zinc-900/80 px-2 py-1 text-zinc-200 backdrop-blur-md">
+          <button
+            aria-label="Previous slide"
+            className="rounded p-0.5 hover:bg-zinc-800 disabled:opacity-40"
+            disabled={safeIndex <= 0 && revealedStep === 0}
+            onClick={goBackward}
+            type="button"
+          >
+            <ChevronLeft className="size-3.5" />
+          </button>
+          <span className="px-1 font-mono tabular-nums">
+            {safeIndex + 1} / {slides.length}
+          </span>
+          <button
+            aria-label="Next slide"
+            className="rounded p-0.5 hover:bg-zinc-800 disabled:opacity-40"
+            disabled={
+              safeIndex >= slides.length - 1 && revealedStep >= activeStepTotal
+            }
+            onClick={goForward}
+            type="button"
+          >
+            <ChevronRight className="size-3.5" />
+          </button>
+        </div>
+        <button
+          aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+          className="pointer-events-auto rounded-full border border-white/10 bg-zinc-900/80 p-1.5 text-zinc-200 backdrop-blur-md hover:bg-zinc-800"
+          onClick={() => {
+            if (typeof document === 'undefined') return;
+            if (document.fullscreenElement) {
+              void document.exitFullscreen?.().catch(() => {});
+              setIsFullscreen(false);
+            } else {
+              void rootRef.current?.requestFullscreen?.().catch(() => {});
+              setIsFullscreen(true);
+            }
+          }}
+          type="button"
+        >
+          <Scan className="size-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Chrome-less single-slide 16:9 preview target for automated visual self-checks.
+ * Sets `data-deck-preview="ready"` once fonts and slide images finish loading,
+ * or `data-deck-preview="error"` when the requested slide is out of range.
+ */
+export function DeckSlidePreview(props: DeckSlidePreviewProps) {
+  const contextEditor = useOptionalEditor();
+  const editor = props.editor ?? contextEditor;
+
+  if (!editor) return null;
+
+  return <DeckSlidePreviewInner {...props} editor={editor} />;
+}
+
+function DeckSlidePreviewInner({
+  className,
+  contentClassName,
+  editor,
+  options,
+  presentation = DEFAULT_DECK_PRESENTATION,
+  projection = 'accepted',
+  slideClassName,
+  slideNumber = 1,
+  staticClassName,
+  step,
+  theme,
+}: Omit<DeckSlidePreviewProps, 'editor'> & Readonly<{ editor: Editor }>) {
+  const hostRef = React.useRef<HTMLDivElement>(null);
+  const [settledKey, setSettledKey] = React.useState<string | null>(null);
+
+  const editorValue = useEditorSelector(editor, (current) =>
+    current.read.value()
+  );
+  const deck = React.useMemo(
+    () =>
+      projectDeck(resolveProjectedEditorDocument(editor, projection), options),
+    [editor, options, projection]
+  );
+
+  const activeTheme = React.useMemo(() => {
+    if (theme !== undefined) return theme;
+    if (readDeckDesignRecord(editorValue)) {
+      return resolveDeckDesignTokens(editorValue, 'minimal');
+    }
+
+    return undefined;
+  }, [editorValue, theme]);
+
+  const targetIndex = Math.trunc(slideNumber) - 1;
+  const slide =
+    targetIndex >= 0 && targetIndex < deck.slides.length
+      ? deck.slides[targetIndex]
+      : null;
+  const previewKey = slide ? `${slide.id}:${step ?? 'all'}` : 'missing';
+
+  React.useEffect(() => {
+    if (!slide) return undefined;
+    let cancelled = false;
+
+    const settle = async () => {
+      try {
+        if (typeof document !== 'undefined' && 'fonts' in document) {
+          await document.fonts.ready;
+        }
+        const host = hostRef.current;
+
+        if (host) {
+          const images = [...host.querySelectorAll('img')];
+
+          await Promise.allSettled(
+            images.map((img) =>
+              img.complete
+                ? Promise.resolve()
+                : typeof img.decode === 'function'
+                  ? img.decode()
+                  : new Promise<void>((resolve) => {
+                      img.addEventListener('load', () => resolve(), {
+                        once: true,
+                      });
+                      img.addEventListener('error', () => resolve(), {
+                        once: true,
+                      });
+                    })
+            )
+          );
+        }
+      } finally {
+        if (!cancelled) setSettledKey(previewKey);
+      }
+    };
+
+    void settle();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [previewKey, slide]);
+
+  const status = !slide
+    ? 'error'
+    : settledKey === previewKey
+      ? 'ready'
+      : 'loading';
+
+  return (
+    <div
+      className={cn('relative aspect-video w-full overflow-hidden', className)}
+      data-deck-preview={status}
+      data-deck-preview-error={
+        !slide ? `Slide ${slideNumber} is out of range.` : undefined
+      }
+      data-slot="deck-slide-preview"
+      ref={hostRef}
+    >
+      {slide ? (
+        <DeckSlideCanvas
+          contentClassName={contentClassName}
+          editable={false}
+          editor={editor}
+          mode="static"
+          options={options}
+          presentation={presentation}
+          projection={projection}
+          revealedStep={step}
+          slide={slide}
+          slideClassName={slideClassName}
+          staticClassName={staticClassName}
+          theme={activeTheme}
+        />
+      ) : (
+        <div
+          className="flex size-full items-center justify-center bg-zinc-950 text-sm text-zinc-400"
+          role="alert"
+        >
+          Slide {slideNumber} is out of range.
+        </div>
+      )}
+    </div>
   );
 }

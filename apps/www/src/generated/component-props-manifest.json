@@ -4470,6 +4470,9 @@
         "source": "apps/www/src/registry/components/editor/deck-presenter.tsx",
         "dataAttributes": [
           {
+            "name": "data-deck-live-frame"
+          },
+          {
             "name": "data-deck-live-slide"
           },
           {
@@ -4486,6 +4489,23 @@
         "extends": [
           "Readonly<{ contentClassName?: string; slideClassName?: string; staticClassName?: string; }>",
           "Readonly<{ authored?: EditorViewOptions['authored']; className?: string; editable?: boolean; editor: Editor; options?: ProjectDeckOptions; presentation?: readonly BasePluginInput[]; projection?: 'accepted' | 'proposed'; slide: DeckSlide; }>"
+        ]
+      },
+      {
+        "name": "DeckProgressBar",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/deck-presenter.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "deck-progress-bar"
+            ]
+          }
+        ],
+        "description": "Clickable segmented progress bar showing one interactive segment per slide with proportional intra-slide step progress on the active slide.",
+        "extends": [
+          "Readonly<{ activeIndex: number; activeStepTotal?: number; className?: string; onSelectSlide?: (index: number) => void; revealedStep?: number; slides: readonly DeckSlide[]; }>"
         ]
       },
       {

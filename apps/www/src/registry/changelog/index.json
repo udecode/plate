@@ -63,6 +63,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-deck-studio-workbench",
+      "href": "/registry/changelog/2026-12-06-deck-studio-workbench.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add DeckWorkbench Slide Studio, persisted DeckDesignPlugin tokens, spatial comment pins, Ink slide markup, DeckEmbed, DeckSlidePreview, and live BoardSurface frames",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["deck", "deck-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-deck-themes-live-blocks-presenter",
       "href": "/registry/changelog/2026-12-06-deck-themes-live-blocks-presenter.json",
       "status": "draft",

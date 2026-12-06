@@ -513,7 +513,7 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
-      'Turn any structured Plate document or whiteboard frames into a live full-screen slide deck with AI outline-to-slide layout generation, speaker notes, overview grid, BroadcastChannel sync, and 16:9 slide print.',
+      'Turn any structured Plate document or whiteboard frames into a Slide Studio workbench and live presentation deck with persisted design tokens, spatial comment pins, Ink markup, embeddable player, speaker console, BroadcastChannel sync, and 16:9 slide print.',
     files: [
       {
         path: 'components/editor/deck-projection.ts',
@@ -521,6 +521,10 @@ export const registryFeatures: Registry['items'] = [
       },
       {
         path: 'components/editor/deck-lenses.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/deck-design.ts',
         type: 'registry:component',
       },
       {
@@ -533,6 +537,10 @@ export const registryFeatures: Registry['items'] = [
       },
       {
         path: 'components/editor/deck-presenter.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/deck-workbench.tsx',
         type: 'registry:component',
       },
       {

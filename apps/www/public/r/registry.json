@@ -4640,7 +4640,7 @@
     {
       "name": "deck",
       "title": "Deck",
-      "description": "Turn any structured Plate document or whiteboard frames into a live full-screen slide deck with AI outline-to-slide layout generation, speaker notes, overview grid, BroadcastChannel sync, and 16:9 slide print.",
+      "description": "Turn any structured Plate document or whiteboard frames into a Slide Studio workbench and live presentation deck with persisted design tokens, spatial comment pins, Ink markup, embeddable player, speaker console, BroadcastChannel sync, and 16:9 slide print.",
       "dependencies": [
         "cn",
         "diff-match-patch-ts@^0.6.0",
@@ -4667,6 +4667,11 @@
           "target": "@components/editor/deck-lenses.ts"
         },
         {
+          "path": "src/registry/components/editor/deck-design.ts",
+          "type": "registry:component",
+          "target": "@components/editor/deck-design.ts"
+        },
+        {
           "path": "src/registry/components/editor/deck.tsx",
           "type": "registry:component",
           "target": "@components/editor/deck.tsx"
@@ -4680,6 +4685,11 @@
           "path": "src/registry/components/editor/deck-presenter.tsx",
           "type": "registry:component",
           "target": "@components/editor/deck-presenter.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/deck-workbench.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/deck-workbench.tsx"
         },
         {
           "path": "src/registry/components/editor/deck-toolbar-button.tsx",
