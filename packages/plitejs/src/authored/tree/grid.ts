@@ -24,6 +24,7 @@ import { getValueRecords, recordOpsBetween } from '../../core/record-store';
 import type { CompiledEditorSchema } from '../../core/schema-compiler';
 import { type GridRoles, gridRolesOf } from '../../core/survival';
 import { countCoreWork } from '../../core/work';
+import type { Path } from '../../interfaces/path';
 import { isEditingChange } from '../facts/editing';
 import { factsOf, marksOf, type ReviewFacts } from '../facts/facts';
 import { grantCovers } from '../facts/grant';
@@ -44,6 +45,25 @@ import {
 import { mergesUp, removes } from './resolve';
 
 type Claims = (node: unknown) => readonly AuthoredMark[];
+
+const partsWithPathsOf = (
+  node: JsonNode,
+  path: Path,
+  gridRoles: GridRoles
+): Array<Readonly<{ node: JsonNode; path: Path }>> =>
+  isElementNode(node)
+    ? node.children.flatMap((child, index) => {
+        const childPath = [...path, index];
+
+        if (gridRoles.isPart(child)) {
+          return [{ node: child, path: childPath }];
+        }
+
+        return gridRoles.roleOf(child) === null
+          ? partsWithPathsOf(child, childPath, gridRoles)
+          : [];
+      })
+    : [];
 
 const partsOf = (node: JsonNode, gridRoles: GridRoles): JsonNode[] =>
   isElementNode(node)
@@ -475,22 +495,35 @@ const hasGridChangeConflict = (
   return false;
 };
 
-const wholePartKinds = (
+/** @internal */
+export type GridPartClassification =
+  | Readonly<{
+      action: 'delete' | 'insert';
+      count: number;
+      memberPaths: readonly Path[];
+      places: readonly number[];
+      unit: 'column' | 'row';
+    }>
+  | Readonly<{ kind: 'none' }>;
+
+/**
+ * Classifies whether a change's direct structural marks inside a grid cover
+ * whole rows (`!crossesRowMerge`) or contiguous whole columns (`!anyMerged`).
+ * Shared by the recorder guard and `read.details` / `read.groupDetails`.
+ *
+ * @internal
+ */
+export const classifyGridParts = (
   table: JsonNode,
-  incarnation: string,
+  tablePath: Path,
   gridRoles: GridRoles,
-  marks: Marks,
-  kindsSoFar: ReadonlySet<string> | undefined
-): ReadonlySet<string> | null => {
-  const kinds = new Set(kindsSoFar);
-  const markOf = (node: JsonNode) =>
-    marks(node).find(
-      (mark) =>
-        incarnationOf(mark) === incarnation &&
-        (mark.kind === 'insert' || mark.kind === 'delete')
-    );
-  const allRows = partsOf(table, gridRoles);
-  const rowMarks = allRows.map((row) => markOf(row));
+  markKindOf: (node: JsonNode, path: Path) => 'delete' | 'insert' | undefined
+): GridPartClassification | null => {
+  const kinds = new Set<'delete' | 'insert'>();
+  const allRows = partsWithPathsOf(table, tablePath, gridRoles);
+  const rowMarks = allRows.map(({ node, path }) => markKindOf(node, path));
+  const markedRowPaths: Path[] = [];
+  const markedCellPaths: Path[] = [];
   let rows = 0;
   let columns: string | null = null;
   let lone = false;
@@ -498,49 +531,53 @@ const wholePartKinds = (
   let crossesRowMerge = false;
 
   for (let rowIndex = 0; rowIndex < allRows.length; rowIndex += 1) {
-    const row = allRows[rowIndex];
+    const { node: row, path: rowPath } = allRows[rowIndex];
     const rowMark = rowMarks[rowIndex];
     const places: number[] = [];
 
     if (rowMark) {
       rows += 1;
-      kinds.add(rowMark.kind);
+      kinds.add(rowMark);
+      markedRowPaths.push(rowPath);
     }
-    partsOf(row, gridRoles).forEach((cell, index) => {
-      const [colSpan, rowSpan] = gridRoles.spansOf(cell);
-      const cs =
-        typeof colSpan === 'number' && Number.isFinite(colSpan) && colSpan > 1
-          ? colSpan
-          : 1;
-      const rs =
-        typeof rowSpan === 'number' && Number.isFinite(rowSpan) && rowSpan > 1
-          ? rowSpan
-          : 1;
+    partsWithPathsOf(row, rowPath, gridRoles).forEach(
+      ({ node: cell, path: cellPath }, index) => {
+        const [colSpan, rowSpan] = gridRoles.spansOf(cell);
+        const cs =
+          typeof colSpan === 'number' && Number.isFinite(colSpan) && colSpan > 1
+            ? colSpan
+            : 1;
+        const rs =
+          typeof rowSpan === 'number' && Number.isFinite(rowSpan) && rowSpan > 1
+            ? rowSpan
+            : 1;
 
-      anyMerged ||= cs > 1 || rs > 1;
-      if (rs > 1) {
-        const baseKind = rowMark?.kind ?? null;
+        anyMerged ||= cs > 1 || rs > 1;
+        if (rs > 1) {
+          const baseKind = rowMark ?? null;
 
-        for (let k = 1; k < rs; k += 1) {
-          const targetIdx = rowIndex + k;
+          for (let k = 1; k < rs; k += 1) {
+            const targetIdx = rowIndex + k;
 
-          if (targetIdx >= allRows.length) {
-            if (baseKind !== null) crossesRowMerge = true;
-            break;
-          }
-          if ((rowMarks[targetIdx]?.kind ?? null) !== baseKind) {
-            crossesRowMerge = true;
-            break;
+            if (targetIdx >= allRows.length) {
+              if (baseKind !== null) crossesRowMerge = true;
+              break;
+            }
+            if ((rowMarks[targetIdx] ?? null) !== baseKind) {
+              crossesRowMerge = true;
+              break;
+            }
           }
         }
-      }
-      const cellMark = rowMark ? undefined : markOf(cell);
+        const cellMark = rowMark ? undefined : markKindOf(cell, cellPath);
 
-      if (cellMark) {
-        kinds.add(cellMark.kind);
-        places.push(index);
+        if (cellMark) {
+          kinds.add(cellMark);
+          places.push(index);
+          markedCellPaths.push(cellPath);
+        }
       }
-    });
+    );
     lone ||= columns !== null && columns !== places.join(',');
     columns = places.join(',');
   }
@@ -548,17 +585,64 @@ const wholePartKinds = (
   const places = columns ? columns.split(',').map(Number) : [];
 
   if (lone) return null;
-  if (rows === 0 && places.length === 0) return kinds;
+  if (rows === 0 && places.length === 0) return { kind: 'none' };
+  if (kinds.size !== 1) return null;
+
+  const [action] = kinds;
+
   if (rows > 0 && places.length === 0) {
-    return !crossesRowMerge && kinds.size === 1 ? kinds : null;
+    return !crossesRowMerge
+      ? {
+          action,
+          count: rows,
+          memberPaths: markedRowPaths,
+          places: [],
+          unit: 'row',
+        }
+      : null;
   }
 
   return !anyMerged &&
     rows === 0 &&
-    places.every((place, index) => place === places[0] + index) &&
-    kinds.size === 1
-    ? kinds
+    places.length > 0 &&
+    places.every((place, index) => place === places[0] + index)
+    ? {
+        action,
+        count: places.length,
+        memberPaths: markedCellPaths,
+        places,
+        unit: 'column',
+      }
     : null;
+};
+
+const wholePartKinds = (
+  table: JsonNode,
+  incarnation: string,
+  gridRoles: GridRoles,
+  marks: Marks,
+  kindsSoFar: ReadonlySet<string> | undefined
+): ReadonlySet<string> | null => {
+  const result = classifyGridParts(table, [], gridRoles, (node) => {
+    const found = marks(node).find(
+      (mark) =>
+        incarnationOf(mark) === incarnation &&
+        (mark.kind === 'insert' || mark.kind === 'delete')
+    );
+
+    return found?.kind === 'insert' || found?.kind === 'delete'
+      ? found.kind
+      : undefined;
+  });
+
+  if (!result) return null;
+  if ('kind' in result) return new Set(kindsSoFar);
+
+  const kinds = new Set(kindsSoFar);
+
+  kinds.add(result.action);
+
+  return kinds.size === 1 ? kinds : null;
 };
 
 const resizesMarkedRow = (net: GridNet, incarnation: string, marks: Marks) =>

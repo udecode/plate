@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-table-lock-gating-and-grid-suggestion-parts",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-table-lock-gating-and-grid-suggestion-parts.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Read neutral grid suggestion parts in discussion and mobile-diff without table plugin imports, and gate locked table toolbar controls with BaseLockPlugin",
+  "targets": [
+    {
+      "name": "discussion",
+      "files": ["apps/www/src/registry/components/editor/discussion.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "mobile-diff",
+      "files": [
+        "apps/www/src/registry/components/editor/mobile-diff-engine.ts",
+        "apps/www/src/registry/components/editor/mobile-diff.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/table-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-discussion-neutral-grid-suggestion-parts-a3195d37",
+      "kind": "fix",
+      "summary": "Read neutral grid suggestion parts in discussion and mobile-diff without table plugin imports, and gate locked table toolbar controls with BaseLockPlugin",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["discussion", "mobile-diff", "table", "table-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-table-lock-gating-and-grid-suggestion-parts",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

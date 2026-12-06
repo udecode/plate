@@ -2228,6 +2228,7 @@
       "registryDependencies": [
         "https://platejs.org/r/editor-dropdown-menu.json",
         "https://platejs.org/r/menu-close-focus.json",
+        "https://platejs.org/r/table.json",
         "https://platejs.org/r/toolbar.json",
         "https://platejs.org/r/toolbar-overlay.json"
       ],

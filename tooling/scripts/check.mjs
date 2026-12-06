@@ -2469,6 +2469,7 @@ export const steps = [
       'apps/www/src/registry/components/editor/table.tsx',
       'apps/www/src/registry/components/editor/toolbar-overlay.tsx',
       'apps/www/src/registry/components/editor/menu-close-focus.tsx',
+      'apps/www/src/registry/components/editor/discussion.tsx',
       'apps/www/src/registry/components/editor/editor-static.tsx',
       'apps/www/src/registry/components/editor/export-toolbar-button.tsx',
       'apps/www/src/registry/blocks/html-export/page.tsx',
@@ -2477,8 +2478,10 @@ export const steps = [
       'apps/www/src/registry/bases/ui-sdk/toolbar.tsx',
       'apps/www/src/registry/bases/ui-sdk/tooltip.tsx',
       'private-apps/potion/src/components/navbar/export-dialog.tsx',
+      'private-apps/potion/src/registry/components/editor/discussion.tsx',
       'private-apps/potion/src/registry/components/editor/export-toolbar-button.tsx',
       'private-apps/paper/src/components/navbar/export-dialog.tsx',
+      'private-apps/paper/src/registry/components/editor/discussion.tsx',
       'private-apps/paper/src/registry/components/editor/export-toolbar-button.tsx'
     ),
     key: [],
@@ -2638,6 +2641,8 @@ export const steps = [
   },
   {
     name: 'selection-writes',
+    land: true,
+    light: true,
     run: 'node tooling/scripts/check-selection-writes.mjs',
     fix: 'Route native DOM selection writes through writeEditableDOMSelection/clearEditableDOMSelection (plitejs) or writeFocusedDOMSelection/clearOwnedDOMSelection (platejs), and reads via readDOMSelectionRange',
     invariant:

@@ -1224,9 +1224,11 @@ const changesOf = (editor: Editor, value: JsonEditorValue): BookView => {
   return ledgerOf(editor).changes(value);
 };
 
-const lookupOf = (book: BookView) => ({
+const lookupOf = (editor: Editor, value: JsonEditorValue, book: BookView) => ({
   changes: { get: (id: string) => book.change(id) ?? undefined },
+  gridRoles: gridRolesOf(getCompiledEditorSchema(editor)),
   occurrences: { get: (id: string) => book.occurrences(id) },
+  value,
 });
 
 type Outcome = 'accept' | 'reject';
@@ -2557,11 +2559,14 @@ export const createAuthoredPlugin = (
           items: Object.freeze(items),
         });
       },
-      details: (id: string) =>
-        readAuthoredDetails(
-          lookupOf(changesOf(editor, storedValue(editor))),
+      details: (id: string) => {
+        const value = storedValue(editor);
+
+        return readAuthoredDetails(
+          lookupOf(editor, value, changesOf(editor, value)),
           id
-        ),
+        );
+      },
       groupDetails: (
         changeId: string,
         { limit }: Readonly<{ limit?: number }> = {}
@@ -2573,7 +2578,8 @@ export const createAuthoredPlugin = (
           throw new Error('Authored card limit must be a positive integer.');
         }
 
-        const book = changesOf(editor, storedValue(editor));
+        const value = storedValue(editor);
+        const book = changesOf(editor, value);
         const ids: string[] = [];
 
         for (const id of book.idsFrom({ group: changeId })) {
@@ -2583,7 +2589,7 @@ export const createAuthoredPlugin = (
 
         return ids.length === 0
           ? null
-          : readAuthoredGroupDetails(lookupOf(book), ids);
+          : readAuthoredGroupDetails(lookupOf(editor, value, book), ids);
       },
       groupMembers: (changeId: string) => groupMembersFor(editor, changeId),
       groupOf: (changeId: string) =>

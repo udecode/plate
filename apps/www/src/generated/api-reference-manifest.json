@@ -13222,7 +13222,7 @@
           "kind": "type",
           "name": "AuthoredChangePart",
           "runtime": false,
-          "signature": "type AuthoredChangePart = Readonly<{\n  action: 'delete' | 'insert' | 'replace';\n  after: ContentSlice | null;\n  before: ContentSlice | null;\n  kind: 'content';\n  range: Range;\n}> | Readonly<{\n  action: 'join' | 'split';\n  at: Point;\n  kind: 'boundary';\n}> | Readonly<{\n  action: 'unwrap' | 'wrap';\n  kind: 'enclosure';\n  path: Path;\n  type: string;\n}> | Readonly<{\n  after: Readonly<Record<string, unknown>>;\n  before: Readonly<Record<string, unknown>>;\n  kind: 'properties';\n  nodeKind: 'element' | 'text';\n  path: Path;\n}>;",
+          "signature": "type AuthoredChangePart = Readonly<{\n  action: 'delete' | 'insert' | 'replace';\n  after: ContentSlice | null;\n  before: ContentSlice | null;\n  kind: 'content';\n  range: Range;\n}> | Readonly<{\n  action: 'join' | 'split';\n  at: Point;\n  kind: 'boundary';\n}> | Readonly<{\n  action: 'unwrap' | 'wrap';\n  kind: 'enclosure';\n  path: Path;\n  type: string;\n}> | Readonly<{\n  action: 'delete' | 'insert';\n  count: number;\n  kind: 'grid';\n  /** Path to the owning grid element in the stored document (root comes from `change.ranges[0]`). */\n  path: Path;\n  /** Schema element type of the grid. */\n  type: string;\n  unit: 'column' | 'grid' | 'row';\n}> | Readonly<{\n  after: Readonly<Record<string, unknown>>;\n  before: Readonly<Record<string, unknown>>;\n  kind: 'properties';\n  nodeKind: 'element' | 'text';\n  path: Path;\n}>;",
           "source": null,
           "typeParameters": []
         },

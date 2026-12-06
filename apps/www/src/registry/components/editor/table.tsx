@@ -44,6 +44,7 @@ import { BaseLockPlugin } from 'platejs/lock';
 import { useTableRowPageBreak } from 'platejs/pagination/react';
 import {
   BoldPlugin,
+  type Editor,
   type EditorElementProps,
   EditorElement,
   ItalicPlugin,
@@ -60,7 +61,10 @@ import {
   usePluginStore,
   useSelectionFragmentProp,
 } from 'platejs/react';
-import type { TableResize } from 'platejs/table';
+import type {
+  TableElement as TableElementNode,
+  TableResize,
+} from 'platejs/table';
 import {
   type TableControlsAxisAnchor,
   type TableControlsColumnClickEvent,
@@ -162,6 +166,314 @@ const contentRows = (table: HTMLTableElement) =>
       row.closest('table') === table &&
       !row.hasAttribute('data-editor-root-chrome-ignore')
   );
+
+export type TableLockState = Readonly<{
+  borderBottomLocked: boolean;
+  borderLeftLocked: boolean;
+  borderNoneLocked: boolean;
+  borderOuterLocked: boolean;
+  borderRightLocked: boolean;
+  borderTopLocked: boolean;
+  cellFormatLocked: boolean;
+  columnDeleteLocked: boolean;
+  columnInsertAfterLocked: boolean;
+  columnInsertBeforeLocked: boolean;
+  columnInsertLocked: boolean;
+  rowDeleteLocked: boolean;
+  rowInsertAfterLocked: boolean;
+  rowInsertBeforeLocked: boolean;
+  selectionContentLocked: boolean;
+  sortLocked: boolean;
+  tableContainsLocked: boolean;
+  tableLocked: boolean;
+}>;
+
+const UNLOCKED_TABLE_STATE: TableLockState = Object.freeze({
+  borderBottomLocked: false,
+  borderLeftLocked: false,
+  borderNoneLocked: false,
+  borderOuterLocked: false,
+  borderRightLocked: false,
+  borderTopLocked: false,
+  cellFormatLocked: false,
+  columnDeleteLocked: false,
+  columnInsertAfterLocked: false,
+  columnInsertBeforeLocked: false,
+  columnInsertLocked: false,
+  rowDeleteLocked: false,
+  rowInsertAfterLocked: false,
+  rowInsertBeforeLocked: false,
+  selectionContentLocked: false,
+  sortLocked: false,
+  tableContainsLocked: false,
+  tableLocked: false,
+});
+
+export const tableLockStateEqual = (
+  left: TableLockState,
+  right: TableLockState
+): boolean =>
+  left === right ||
+  (left.tableLocked === right.tableLocked &&
+    left.tableContainsLocked === right.tableContainsLocked &&
+    left.cellFormatLocked === right.cellFormatLocked &&
+    left.selectionContentLocked === right.selectionContentLocked &&
+    left.rowInsertBeforeLocked === right.rowInsertBeforeLocked &&
+    left.rowInsertAfterLocked === right.rowInsertAfterLocked &&
+    left.rowDeleteLocked === right.rowDeleteLocked &&
+    left.columnInsertLocked === right.columnInsertLocked &&
+    left.columnInsertBeforeLocked === right.columnInsertBeforeLocked &&
+    left.columnInsertAfterLocked === right.columnInsertAfterLocked &&
+    left.columnDeleteLocked === right.columnDeleteLocked &&
+    left.sortLocked === right.sortLocked &&
+    left.borderTopLocked === right.borderTopLocked &&
+    left.borderBottomLocked === right.borderBottomLocked &&
+    left.borderLeftLocked === right.borderLeftLocked &&
+    left.borderRightLocked === right.borderRightLocked &&
+    left.borderNoneLocked === right.borderNoneLocked &&
+    left.borderOuterLocked === right.borderOuterLocked);
+
+const isHeaderRowElement = (row: unknown): boolean =>
+  ElementApi.isElement(row) &&
+  row.children.some((cell) => ElementApi.isElement(cell)) &&
+  row.children.every(
+    (cell) => !ElementApi.isElement(cell) || cell.header === true
+  );
+
+/**
+ * Derives per-command `BaseLockPlugin` states for a table and its current
+ * selection using the same write-target rules as `BaseLockPlugin` and
+ * `BaseTablePlugin`. Returns an O(1) constant when no lock exists in the table.
+ */
+export function readTableLockState(
+  editor: Editor,
+  tableElement?: TableElementNode | null
+): TableLockState {
+  const tablePlugin = editor.plugin(TablePlugin);
+  const lock = editor.plugin(BaseLockPlugin);
+
+  if (!tablePlugin.installed || !lock.installed) return UNLOCKED_TABLE_STATE;
+
+  const selection = tablePlugin.read.selection();
+  const table = tableElement ?? selection?.table[0] ?? null;
+
+  if (!table) return UNLOCKED_TABLE_STATE;
+
+  const tableKey = editor.key(table);
+
+  if (!tableKey) return UNLOCKED_TABLE_STATE;
+
+  const tableLocked = lock.read.isLocked(tableKey);
+  const tableContainsLocked = tableLocked || lock.read.containsLocked(tableKey);
+
+  if (!tableContainsLocked) return UNLOCKED_TABLE_STATE;
+
+  const rows = table.children.filter((child) => ElementApi.isElement(child));
+  const rowCount = rows.length;
+  const anyRowLocked =
+    tableLocked ||
+    rows.some((row) => {
+      const rowKey = editor.key(row);
+
+      return Boolean(rowKey && lock.read.isLocked(rowKey));
+    });
+  const selectedCells =
+    selection && editor.key(selection.table[0]) === tableKey
+      ? selection.cells
+      : [];
+
+  type CellMeta = Readonly<{
+    col: number;
+    colSpan: number;
+    containsLocked: boolean;
+    isLocked: boolean;
+    row: number;
+    rowSpan: number;
+  }>;
+
+  const allCells: CellMeta[] = [];
+  const selectedCellMeta: CellMeta[] = [];
+  const selectedKeys = new Set(selectedCells.map(([cell]) => editor.key(cell)));
+  let colCount = 0;
+
+  for (const row of rows) {
+    for (const cell of row.children) {
+      if (!ElementApi.isElement(cell)) continue;
+      const cellKey = editor.key(cell);
+
+      if (!cellKey) continue;
+      const info = tablePlugin.read.cell({ at: cellKey });
+
+      if (!info) continue;
+      const cellIsLocked = tableLocked || lock.read.isLocked(cellKey);
+      const cellContainsLocked =
+        cellIsLocked || lock.read.containsLocked(cellKey);
+      const meta: CellMeta = {
+        col: info.col,
+        colSpan: info.colSpan,
+        containsLocked: cellContainsLocked,
+        isLocked: cellIsLocked,
+        row: info.row,
+        rowSpan: info.rowSpan,
+      };
+
+      allCells.push(meta);
+      if (selectedKeys.has(cellKey)) selectedCellMeta.push(meta);
+      colCount = Math.max(colCount, info.col + info.colSpan);
+    }
+  }
+
+  const cellFormatLocked =
+    tableLocked || selectedCellMeta.some((cell) => cell.isLocked);
+  const selectionContentLocked =
+    tableLocked || selectedCellMeta.some((cell) => cell.containsLocked);
+
+  const hasSelected = selectedCellMeta.length > 0;
+  let minRow = Number.POSITIVE_INFINITY;
+  let maxRow = -1;
+  let minCol = Number.POSITIVE_INFINITY;
+  let maxCol = -1;
+  const selectedRows = new Set<number>();
+  const selectedCols = new Set<number>();
+
+  for (const cell of selectedCellMeta) {
+    minRow = Math.min(minRow, cell.row);
+    maxRow = Math.max(maxRow, cell.row + cell.rowSpan - 1);
+    minCol = Math.min(minCol, cell.col);
+    maxCol = Math.max(maxCol, cell.col + cell.colSpan - 1);
+    for (let r = cell.row; r < cell.row + cell.rowSpan; r += 1) {
+      selectedRows.add(r);
+    }
+    for (let c = cell.col; c < cell.col + cell.colSpan; c += 1) {
+      selectedCols.add(c);
+    }
+  }
+
+  const rowBoundaryCrossesLockedSpan = (boundaryRow: number) =>
+    tableLocked ||
+    allCells.some(
+      (cell) =>
+        cell.isLocked &&
+        cell.row < boundaryRow &&
+        cell.row + cell.rowSpan - 1 >= boundaryRow
+    );
+  const colBoundaryCrossesLockedSpan = (boundaryCol: number) =>
+    anyRowLocked ||
+    allCells.some(
+      (cell) =>
+        cell.isLocked &&
+        cell.col < boundaryCol &&
+        cell.col + cell.colSpan - 1 >= boundaryCol
+    );
+
+  const rowInsertBeforeLocked = hasSelected
+    ? minRow === 0
+      ? tableLocked
+      : rowBoundaryCrossesLockedSpan(minRow)
+    : tableLocked;
+  const rowInsertAfterLocked = hasSelected
+    ? maxRow + 1 >= rowCount
+      ? tableLocked
+      : rowBoundaryCrossesLockedSpan(maxRow + 1)
+    : tableLocked;
+  const rowDeleteLocked =
+    tableLocked ||
+    (hasSelected && selectedRows.size >= rowCount && tableContainsLocked) ||
+    [...selectedRows].some((r) => {
+      const rowNode = rows[r];
+      const rowKey = rowNode ? editor.key(rowNode) : null;
+
+      return Boolean(rowKey && lock.read.containsLocked(rowKey));
+    });
+
+  const columnInsertLocked = anyRowLocked;
+  const columnInsertBeforeLocked = hasSelected
+    ? minCol === 0
+      ? anyRowLocked
+      : colBoundaryCrossesLockedSpan(minCol)
+    : anyRowLocked;
+  const columnInsertAfterLocked = hasSelected
+    ? maxCol + 1 >= colCount
+      ? anyRowLocked
+      : colBoundaryCrossesLockedSpan(maxCol + 1)
+    : anyRowLocked;
+  const columnDeleteLocked =
+    tableLocked ||
+    (hasSelected && selectedCols.size >= colCount && tableContainsLocked) ||
+    allCells.some((cell) => {
+      if (!cell.containsLocked) return false;
+      for (let c = cell.col; c < cell.col + cell.colSpan; c += 1) {
+        if (selectedCols.has(c)) return true;
+      }
+
+      return false;
+    });
+
+  let leadingHeaderRows = 0;
+
+  while (
+    leadingHeaderRows < rows.length &&
+    isHeaderRowElement(rows[leadingHeaderRows])
+  ) {
+    leadingHeaderRows += 1;
+  }
+
+  const sortLocked =
+    tableLocked ||
+    rows.slice(leadingHeaderRows).some((row) => {
+      const rowKey = editor.key(row);
+
+      return Boolean(rowKey && lock.read.containsLocked(rowKey));
+    });
+
+  const borderTopLocked =
+    cellFormatLocked ||
+    (hasSelected &&
+      minRow > 0 &&
+      allCells.some(
+        (cell) =>
+          cell.isLocked &&
+          cell.row + cell.rowSpan === minRow &&
+          cell.col <= maxCol &&
+          cell.col + cell.colSpan - 1 >= minCol
+      ));
+  const borderLeftLocked =
+    cellFormatLocked ||
+    (hasSelected &&
+      minCol > 0 &&
+      allCells.some(
+        (cell) =>
+          cell.isLocked &&
+          cell.col + cell.colSpan === minCol &&
+          cell.row <= maxRow &&
+          cell.row + cell.rowSpan - 1 >= minRow
+      ));
+  const borderRightLocked = cellFormatLocked;
+  const borderBottomLocked = cellFormatLocked;
+  const borderNoneLocked = borderTopLocked || borderLeftLocked;
+  const borderOuterLocked = borderTopLocked || borderLeftLocked;
+
+  return {
+    borderBottomLocked,
+    borderLeftLocked,
+    borderNoneLocked,
+    borderOuterLocked,
+    borderRightLocked,
+    borderTopLocked,
+    cellFormatLocked,
+    columnDeleteLocked,
+    columnInsertAfterLocked,
+    columnInsertBeforeLocked,
+    columnInsertLocked,
+    rowDeleteLocked,
+    rowInsertAfterLocked,
+    rowInsertBeforeLocked,
+    selectionContentLocked,
+    sortLocked,
+    tableContainsLocked,
+    tableLocked,
+  };
+}
 
 const sumWidths = (widths: readonly number[], end: number) =>
   widths.slice(0, end).reduce((total, width) => total + width, 0);
@@ -667,6 +979,13 @@ function TableControls({
       : null;
   };
 
+  const lockState = useEditorSelector(
+    (innerEditor) => readTableLockState(innerEditor, element),
+    {
+      dependsOn: ['document', 'selection'],
+      equalityFn: tableLockStateEqual,
+    }
+  );
   const menuLeft = columnMenu?.rtl ? 'next' : 'previous';
   const menuRight = columnMenu?.rtl ? 'previous' : 'next';
   const extendRowProps = controls.getExtendBarProps('row');
@@ -694,60 +1013,64 @@ function TableControls({
       {children}
       {!controls.authoredPreview && !controls.gridLocked && (
         <>
-          <button
-            {...extendRowProps}
-            aria-label="Add row"
-            className={cn(
-              // The before: bridge fills the 4px gap above the bar, so the
-              // pointer never leaves the wrapper on its way to the button.
-              'absolute -bottom-6 start-4 end-0 z-30 flex h-5 items-center justify-center rounded-md border border-transparent bg-muted/50 text-muted-foreground/70 transition-[opacity,background-color,color] duration-100 select-none before:absolute before:inset-x-0 before:-top-1.25 before:h-1.25',
-              'cursor-pointer touch-none hover:border-border/80 hover:bg-accent hover:text-foreground',
-              'opacity-0 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
-              controls.extendPreview?.axis === 'row' &&
-                'border-ring bg-accent opacity-100'
-            )}
-            contentEditable={false}
-            data-editor-root-chrome-ignore="true"
-            title="Click to add a row, or drag to add or remove empty rows"
-            type="button"
-          >
-            {controls.extendPreview?.axis === 'row' &&
-            controls.extendPreview.delta !== 0 ? (
-              <span className="text-xs font-medium">
-                {controls.extendPreview.delta > 0
-                  ? `+${controls.extendPreview.delta}`
-                  : controls.extendPreview.delta}
-              </span>
-            ) : (
-              <PlusIcon className="size-3.5" />
-            )}
-          </button>
-          <button
-            {...extendColProps}
-            aria-label="Add column"
-            className={cn(
-              'absolute top-0 bottom-0 -end-6 z-30 flex w-5 items-center justify-center rounded-md border border-transparent bg-muted/50 text-muted-foreground/70 transition-[opacity,background-color,color] duration-100 select-none before:absolute before:inset-y-0 before:-start-1.25 before:w-1.25',
-              'cursor-pointer touch-none hover:border-border/80 hover:bg-accent hover:text-foreground',
-              'opacity-0 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
-              controls.extendPreview?.axis === 'column' &&
-                'border-ring bg-accent opacity-100'
-            )}
-            contentEditable={false}
-            data-editor-root-chrome-ignore="true"
-            title="Click to add a column, or drag to add or remove empty columns"
-            type="button"
-          >
-            {controls.extendPreview?.axis === 'column' &&
-            controls.extendPreview.delta !== 0 ? (
-              <span className="text-xs font-medium">
-                {controls.extendPreview.delta > 0
-                  ? `+${controls.extendPreview.delta}`
-                  : controls.extendPreview.delta}
-              </span>
-            ) : (
-              <PlusIcon className="size-3.5" />
-            )}
-          </button>
+          {!lockState.tableLocked && (
+            <button
+              {...extendRowProps}
+              aria-label="Add row"
+              className={cn(
+                // The before: bridge fills the 4px gap above the bar, so the
+                // pointer never leaves the wrapper on its way to the button.
+                'absolute -bottom-6 start-4 end-0 z-30 flex h-5 items-center justify-center rounded-md border border-transparent bg-muted/50 text-muted-foreground/70 transition-[opacity,background-color,color] duration-100 select-none before:absolute before:inset-x-0 before:-top-1.25 before:h-1.25',
+                'cursor-pointer touch-none hover:border-border/80 hover:bg-accent hover:text-foreground',
+                'opacity-0 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
+                controls.extendPreview?.axis === 'row' &&
+                  'border-ring bg-accent opacity-100'
+              )}
+              contentEditable={false}
+              data-editor-root-chrome-ignore="true"
+              title="Click to add a row, or drag to add or remove empty rows"
+              type="button"
+            >
+              {controls.extendPreview?.axis === 'row' &&
+              controls.extendPreview.delta !== 0 ? (
+                <span className="text-xs font-medium">
+                  {controls.extendPreview.delta > 0
+                    ? `+${controls.extendPreview.delta}`
+                    : controls.extendPreview.delta}
+                </span>
+              ) : (
+                <PlusIcon className="size-3.5" />
+              )}
+            </button>
+          )}
+          {!lockState.columnInsertLocked && (
+            <button
+              {...extendColProps}
+              aria-label="Add column"
+              className={cn(
+                'absolute top-0 bottom-0 -end-6 z-30 flex w-5 items-center justify-center rounded-md border border-transparent bg-muted/50 text-muted-foreground/70 transition-[opacity,background-color,color] duration-100 select-none before:absolute before:inset-y-0 before:-start-1.25 before:w-1.25',
+                'cursor-pointer touch-none hover:border-border/80 hover:bg-accent hover:text-foreground',
+                'opacity-0 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
+                controls.extendPreview?.axis === 'column' &&
+                  'border-ring bg-accent opacity-100'
+              )}
+              contentEditable={false}
+              data-editor-root-chrome-ignore="true"
+              title="Click to add a column, or drag to add or remove empty columns"
+              type="button"
+            >
+              {controls.extendPreview?.axis === 'column' &&
+              controls.extendPreview.delta !== 0 ? (
+                <span className="text-xs font-medium">
+                  {controls.extendPreview.delta > 0
+                    ? `+${controls.extendPreview.delta}`
+                    : controls.extendPreview.delta}
+                </span>
+              ) : (
+                <PlusIcon className="size-3.5" />
+              )}
+            </button>
+          )}
         </>
       )}
       <div
@@ -1405,14 +1728,30 @@ function TableFloatingToolbarContent({
     },
     { dependsOn: ['document', 'authored'] }
   );
+  const lockState = useEditorSelector(
+    (innerEditor) => readTableLockState(innerEditor, element),
+    {
+      dependsOn: ['document', 'selection'],
+      equalityFn: tableLockStateEqual,
+    }
+  );
   const canMergeSelection = useEditorSelector((innerEditor) =>
     innerEditor.plugin(TablePlugin).read.canMerge()
   );
   const canSplitSelection = useEditorSelector((innerEditor) =>
     innerEditor.plugin(TablePlugin).read.canSplit()
   );
-  const canMerge = !singleCell && canMergeSelection;
-  const canSplit = canSplitSelection;
+  const canMerge =
+    !singleCell && canMergeSelection && !lockState.selectionContentLocked;
+  const canSplit = canSplitSelection && !lockState.selectionContentLocked;
+  const canFormatCell = !gridLocked && !lockState.cellFormatLocked;
+  const canInsertRowBefore = !lockState.rowInsertBeforeLocked;
+  const canInsertRowAfter = !lockState.rowInsertAfterLocked;
+  const canDeleteRow = !lockState.rowDeleteLocked;
+  const canInsertColBefore = !lockState.columnInsertBeforeLocked;
+  const canInsertColAfter = !lockState.columnInsertAfterLocked;
+  const canDeleteCol = !lockState.columnDeleteLocked;
+  const canDeleteTable = !lockState.tableContainsLocked;
   const tableRtl = isElementRtl(editor.api.dom.resolveDOMNode(element));
 
   return (
@@ -1430,9 +1769,11 @@ function TableFloatingToolbarContent({
         contentEditable={false}
         onOverlayOpenChange={onOverlayOpenChange}
       >
-        {!singleCell && <TableMultiCellFormattingGroup />}
+        {!singleCell && !lockState.selectionContentLocked && (
+          <TableMultiCellFormattingGroup />
+        )}
         <ToolbarGroup>
-          {!gridLocked && (
+          {canFormatCell && (
             <ColorDropdownMenu tooltip="Background color">
               <PaintBucketIcon />
             </ColorDropdownMenu>
@@ -1460,7 +1801,7 @@ function TableFloatingToolbarContent({
             </ToolbarButton>
           )}
 
-          {!gridLocked && (
+          {canFormatCell && (
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger>
                 <ToolbarButton tooltip="Cell borders">
@@ -1469,14 +1810,17 @@ function TableFloatingToolbarContent({
               </DropdownMenuTrigger>
 
               <DropdownMenuPortal>
-                <TableBordersDropdownMenuContent rtl={tableRtl} />
+                <TableBordersDropdownMenuContent
+                  lockState={lockState}
+                  rtl={tableRtl}
+                />
               </DropdownMenuPortal>
             </DropdownMenu>
           )}
 
-          {!gridLocked && <TableVerticalAlignDropdownMenu />}
+          {canFormatCell && <TableVerticalAlignDropdownMenu />}
 
-          {!singleCell && (
+          {!singleCell && !lockState.selectionContentLocked && (
             <ToolbarButton
               onClick={() => {
                 editor.plugin(TablePlugin).update.clearCells();
@@ -1488,7 +1832,7 @@ function TableFloatingToolbarContent({
             </ToolbarButton>
           )}
 
-          {singleCell && (
+          {singleCell && canDeleteTable && (
             <ToolbarGroup>
               <ToolbarButton
                 onClick={() => {
@@ -1503,74 +1847,92 @@ function TableFloatingToolbarContent({
           )}
         </ToolbarGroup>
 
-        {singleCell && (
-          <ToolbarGroup>
-            <ToolbarButton
-              onClick={() => {
-                editor.plugin(TablePlugin).update.insertRow({ before: true });
-                editor.api.dom.focus();
-              }}
-              tooltip="Insert row before"
-            >
-              <ArrowUp />
-            </ToolbarButton>
-            <ToolbarButton
-              onClick={() => {
-                editor.plugin(TablePlugin).update.insertRow();
-                editor.api.dom.focus();
-              }}
-              tooltip="Insert row after"
-            >
-              <ArrowDown />
-            </ToolbarButton>
-            <ToolbarButton
-              onClick={() => {
-                editor.plugin(TablePlugin).update.removeRow();
-                editor.api.dom.focus();
-              }}
-              tooltip="Delete row"
-            >
-              <XIcon />
-            </ToolbarButton>
-          </ToolbarGroup>
-        )}
+        {singleCell &&
+          (canInsertRowBefore || canInsertRowAfter || canDeleteRow) && (
+            <ToolbarGroup>
+              {canInsertRowBefore && (
+                <ToolbarButton
+                  onClick={() => {
+                    editor
+                      .plugin(TablePlugin)
+                      .update.insertRow({ before: true });
+                    editor.api.dom.focus();
+                  }}
+                  tooltip="Insert row before"
+                >
+                  <ArrowUp />
+                </ToolbarButton>
+              )}
+              {canInsertRowAfter && (
+                <ToolbarButton
+                  onClick={() => {
+                    editor.plugin(TablePlugin).update.insertRow();
+                    editor.api.dom.focus();
+                  }}
+                  tooltip="Insert row after"
+                >
+                  <ArrowDown />
+                </ToolbarButton>
+              )}
+              {canDeleteRow && (
+                <ToolbarButton
+                  onClick={() => {
+                    editor.plugin(TablePlugin).update.removeRow();
+                    editor.api.dom.focus();
+                  }}
+                  tooltip="Delete row"
+                >
+                  <XIcon />
+                </ToolbarButton>
+              )}
+            </ToolbarGroup>
+          )}
 
-        {singleCell && (
-          <ToolbarGroup>
-            <ToolbarButton
-              onClick={() => {
-                editor
-                  .plugin(TablePlugin)
-                  .update.insertColumn({ before: true });
-                editor.api.dom.focus();
-              }}
-              tooltip="Insert column before"
-            >
-              {tableRtl ? <ArrowRight /> : <ArrowLeft />}
-            </ToolbarButton>
-            <ToolbarButton
-              onClick={() => {
-                editor.plugin(TablePlugin).update.insertColumn();
-                editor.api.dom.focus();
-              }}
-              tooltip="Insert column after"
-            >
-              {tableRtl ? <ArrowLeft /> : <ArrowRight />}
-            </ToolbarButton>
-            <ToolbarButton
-              onClick={() => {
-                editor.plugin(TablePlugin).update.removeColumn();
-                editor.api.dom.focus();
-              }}
-              tooltip="Delete column"
-            >
-              <XIcon />
-            </ToolbarButton>
-          </ToolbarGroup>
-        )}
+        {singleCell &&
+          (canInsertColBefore || canInsertColAfter || canDeleteCol) && (
+            <ToolbarGroup>
+              {canInsertColBefore && (
+                <ToolbarButton
+                  onClick={() => {
+                    editor
+                      .plugin(TablePlugin)
+                      .update.insertColumn({ before: true });
+                    editor.api.dom.focus();
+                  }}
+                  tooltip="Insert column before"
+                >
+                  {tableRtl ? <ArrowRight /> : <ArrowLeft />}
+                </ToolbarButton>
+              )}
+              {canInsertColAfter && (
+                <ToolbarButton
+                  onClick={() => {
+                    editor.plugin(TablePlugin).update.insertColumn();
+                    editor.api.dom.focus();
+                  }}
+                  tooltip="Insert column after"
+                >
+                  {tableRtl ? <ArrowLeft /> : <ArrowRight />}
+                </ToolbarButton>
+              )}
+              {canDeleteCol && (
+                <ToolbarButton
+                  onClick={() => {
+                    editor.plugin(TablePlugin).update.removeColumn();
+                    editor.api.dom.focus();
+                  }}
+                  tooltip="Delete column"
+                >
+                  <XIcon />
+                </ToolbarButton>
+              )}
+            </ToolbarGroup>
+          )}
 
         <ToolbarGroup>
-          <TableOptionsDropdownMenu gridLocked={gridLocked} />
+          <TableOptionsDropdownMenu
+            gridLocked={gridLocked || lockState.tableLocked}
+          />
         </ToolbarGroup>
       </Toolbar>
     </FloatingPopoverContent>
@@ -1847,9 +2209,13 @@ function TableOptionsDropdownMenu({ gridLocked }: { gridLocked: boolean }) {
 }
 
 function TableBordersDropdownMenuContent({
+  lockState,
   rtl,
   ...props
-}: React.ComponentProps<typeof DropdownMenuContent> & { rtl: boolean }) {
+}: React.ComponentProps<typeof DropdownMenuContent> & {
+  lockState: TableLockState;
+  rtl: boolean;
+}) {
   const editor = useEditor();
   const left = rtl ? 'right' : 'left';
   const right = rtl ? 'left' : 'right';
@@ -1874,6 +2240,7 @@ function TableBordersDropdownMenuContent({
       <DropdownMenuGroup>
         <DropdownMenuCheckboxItem
           checked={borderStates.top === true}
+          disabled={lockState.borderTopLocked}
           onCheckedChange={() => {
             editor.plugin(TablePlugin).update.toggleBorders({ border: 'top' });
           }}
@@ -1883,6 +2250,11 @@ function TableBordersDropdownMenuContent({
         </DropdownMenuCheckboxItem>
         <DropdownMenuCheckboxItem
           checked={borderStates[right] === true}
+          disabled={
+            right === 'left'
+              ? lockState.borderLeftLocked
+              : lockState.borderRightLocked
+          }
           onCheckedChange={() => {
             editor.plugin(TablePlugin).update.toggleBorders({ border: right });
           }}
@@ -1892,6 +2264,7 @@ function TableBordersDropdownMenuContent({
         </DropdownMenuCheckboxItem>
         <DropdownMenuCheckboxItem
           checked={borderStates.bottom === true}
+          disabled={lockState.borderBottomLocked}
           onCheckedChange={() => {
             editor
               .plugin(TablePlugin)
@@ -1903,6 +2276,11 @@ function TableBordersDropdownMenuContent({
         </DropdownMenuCheckboxItem>
         <DropdownMenuCheckboxItem
           checked={borderStates[left] === true}
+          disabled={
+            left === 'left'
+              ? lockState.borderLeftLocked
+              : lockState.borderRightLocked
+          }
           onCheckedChange={() => {
             editor.plugin(TablePlugin).update.toggleBorders({ border: left });
           }}
@@ -1915,6 +2293,7 @@ function TableBordersDropdownMenuContent({
       <DropdownMenuGroup>
         <DropdownMenuCheckboxItem
           checked={borderStates.none === true}
+          disabled={lockState.borderNoneLocked}
           onCheckedChange={() => {
             editor.plugin(TablePlugin).update.toggleBorders({ border: 'none' });
           }}
@@ -1924,6 +2303,7 @@ function TableBordersDropdownMenuContent({
         </DropdownMenuCheckboxItem>
         <DropdownMenuCheckboxItem
           checked={borderStates.outer === true}
+          disabled={lockState.borderOuterLocked}
           onCheckedChange={() => {
             editor
               .plugin(TablePlugin)

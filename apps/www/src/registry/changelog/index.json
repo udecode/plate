@@ -164,6 +164,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-table-lock-gating-and-grid-suggestion-parts",
+      "href": "/registry/changelog/2026-12-06-table-lock-gating-and-grid-suggestion-parts.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Read neutral grid suggestion parts in discussion and mobile-diff without table plugin imports, and gate locked table toolbar controls with BaseLockPlugin",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["discussion", "mobile-diff", "table", "table-toolbar-button"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-ui-overlay-and-export-unification",
       "href": "/registry/changelog/2026-12-06-ui-overlay-and-export-unification.json",
       "status": "draft",

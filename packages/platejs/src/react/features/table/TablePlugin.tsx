@@ -12,9 +12,14 @@ import {
 import {
   getSelection,
   isHotkey,
+  readDOMSelectionRange,
   usesAppleDOMHotkeys,
 } from '../../../dom/plite-dom.internal';
-import { isDocumentView, readShownPreview } from '../../../facade';
+import {
+  isDocumentView,
+  readComposedSelectionRange,
+  readShownPreview,
+} from '../../../facade';
 import {
   BaseTableCellPlugin,
   BaseTablePlugin,
@@ -119,17 +124,39 @@ const bridgeTableClipboardSelection = (editor: Editor) => {
       ? [lastCell, firstCell]
       : [firstCell, lastCell];
 
+  const endOffset = endCell.childNodes.length;
+
   if (
     !writeFocusedDOMSelection(editable, {
       anchor: [startCell, 0],
-      focus: [endCell, endCell.childNodes.length],
+      focus: [endCell, endOffset],
     })
   ) {
     return false;
   }
 
   let timer: ReturnType<typeof globalThis.setTimeout> | null = null;
-  const cleanup = () => {
+  const matchesBridgedRange = (activeEditable: HTMLElement) => {
+    const activeRoot = activeEditable.getRootNode() as Document | ShadowRoot;
+    const currentSelection = getSelection(activeRoot);
+
+    if (!currentSelection || currentSelection.rangeCount === 0) return false;
+
+    const currentRange =
+      ('host' in activeRoot
+        ? readComposedSelectionRange(activeEditable, currentSelection)
+        : null) ?? readDOMSelectionRange(currentSelection);
+
+    if (!currentRange) return false;
+
+    return (
+      currentRange.startContainer === startCell &&
+      currentRange.startOffset === 0 &&
+      currentRange.endContainer === endCell &&
+      currentRange.endOffset === endOffset
+    );
+  };
+  const cleanup = (requireBridgedMatch = false) => {
     if (timer !== null) {
       globalThis.clearTimeout(timer);
       timer = null;
@@ -137,7 +164,10 @@ const bridgeTableClipboardSelection = (editor: Editor) => {
 
     const activeEditable = editor.api.dom.editable(view.root) ?? editable;
 
-    if ((readInternalSelection(editor)?.cellEntries.length ?? 0) > 1) {
+    if (
+      (readInternalSelection(editor)?.cellEntries.length ?? 0) > 1 &&
+      (!requireBridgedMatch || matchesBridgedRange(activeEditable))
+    ) {
       clearOwnedDOMSelection(activeEditable, { policy: 'owned' });
     }
   };
@@ -145,7 +175,7 @@ const bridgeTableClipboardSelection = (editor: Editor) => {
   timer = globalThis.setTimeout(() => {
     if (TABLE_CLIPBOARD_SELECTION_BRIDGE.get(editor) === cleanup) {
       TABLE_CLIPBOARD_SELECTION_BRIDGE.delete(editor);
-      cleanup();
+      cleanup(true);
     }
   }, TABLE_CLIPBOARD_BRIDGE_TIMEOUT_MS);
   TABLE_CLIPBOARD_SELECTION_BRIDGE.set(editor, cleanup);

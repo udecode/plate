@@ -26,6 +26,12 @@ const HTML_EXPORT_CALLER_FILES = new Set([
   'private-apps/potion/src/registry/components/editor/export-toolbar-button.tsx',
 ]);
 
+const DISCUSSION_FILES = new Set([
+  'apps/www/src/registry/components/editor/discussion.tsx',
+  'private-apps/paper/src/registry/components/editor/discussion.tsx',
+  'private-apps/potion/src/registry/components/editor/discussion.tsx',
+]);
+
 const EXPORT_PADDING_CALC_RE = /calc\(\s*50%\s*-\s*350px\s*\)/u;
 
 function lineOf(sourceFile: ts.SourceFile, node: ts.Node): number {
@@ -88,6 +94,21 @@ export function checkUiOverlaySource(
   let callsUseFloatingToolbarYielded = false;
 
   const visit = (node: ts.Node) => {
+    if (
+      DISCUSSION_FILES.has(normalized) &&
+      ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      (node.moduleSpecifier.text === 'platejs/table' ||
+        node.moduleSpecifier.text.startsWith('platejs/table/'))
+    ) {
+      violations.push({
+        file: normalized,
+        fix: "Remove platejs/table imports from discussion.tsx and consume neutral kind: 'grid' parts from AuthoredPlugin.read.groupDetails.",
+        invariant: 'discussion-no-table-import',
+        line: lineOf(sourceFile, node),
+      });
+    }
+
     if (ts.isCallExpression(node)) {
       if (
         ts.isIdentifier(node.expression) &&
@@ -245,6 +266,12 @@ export function collectGuardedUiOverlayFiles(rootDir: string): string[] {
   }
 
   for (const rel of HTML_EXPORT_CALLER_FILES) {
+    if (fs.existsSync(path.join(rootDir, rel))) {
+      files.push(rel);
+    }
+  }
+
+  for (const rel of DISCUSSION_FILES) {
     if (fs.existsSync(path.join(rootDir, rel))) {
       files.push(rel);
     }

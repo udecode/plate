@@ -276,6 +276,21 @@ const extractSegments = (
         });
         break;
       }
+      case 'grid': {
+        const noun =
+          part.unit === 'grid'
+            ? part.type === 'table' || !part.type
+              ? 'table'
+              : formatPropertyName(part.type).toLowerCase()
+            : part.unit;
+        const verb = part.action === 'insert' ? 'Add' : 'Delete';
+
+        segments.push({
+          kind: part.action,
+          text: `${verb} ${part.count === 1 ? noun : `${part.count} ${noun}s`}`,
+        });
+        break;
+      }
       case 'properties': {
         const keys = [
           ...new Set([...Object.keys(part.before), ...Object.keys(part.after)]),

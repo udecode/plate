@@ -43,6 +43,10 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { MenuRootContext } from '@/registry/components/editor/menu-close-focus';
+import {
+  readTableLockState,
+  tableLockStateEqual,
+} from '@/registry/components/editor/table';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { getOwnerWindow } from '@/registry/components/editor/toolbar-overlay';
 
@@ -114,6 +118,13 @@ export function TableToolbarButton() {
     },
     { dependsOn: ['document', 'selection', 'authored'] }
   );
+  const lockState = useEditorSelector(
+    (current) => readTableLockState(current),
+    {
+      dependsOn: ['document', 'selection'],
+      equalityFn: tableLockStateEqual,
+    }
+  );
 
   const [open, setOpen] = React.useState(false);
   const [tableRtl, setTableRtl] = React.useState(false);
@@ -123,9 +134,27 @@ export function TableToolbarButton() {
   );
   const isDisabled = readOnly || authoredPreview;
   const canMutateTable = tableSelected && !tableGridLocked && !isDisabled;
-  const canMerge = canMutateTable && canMergeSelection;
-  const canSplit = canMutateTable && canSplitSelection;
-  const canSort = canMutateTable && canSortSelection;
+  const canStyleTable = canMutateTable && !lockState.tableLocked;
+  const canAlignCell = canMutateTable && !lockState.cellFormatLocked;
+  const canMerge =
+    canMutateTable && canMergeSelection && !lockState.selectionContentLocked;
+  const canSplit =
+    canMutateTable && canSplitSelection && !lockState.selectionContentLocked;
+  const canMutateCellMenu = canMerge || canSplit || canAlignCell;
+  const canInsertRowBefore = canMutateTable && !lockState.rowInsertBeforeLocked;
+  const canInsertRowAfter = canMutateTable && !lockState.rowInsertAfterLocked;
+  const canDeleteRow = canMutateTable && !lockState.rowDeleteLocked;
+  const canMutateRowMenu =
+    canInsertRowBefore || canInsertRowAfter || canDeleteRow;
+  const canInsertColBefore =
+    canMutateTable && !lockState.columnInsertBeforeLocked;
+  const canInsertColAfter =
+    canMutateTable && !lockState.columnInsertAfterLocked;
+  const canDeleteCol = canMutateTable && !lockState.columnDeleteLocked;
+  const canSort = canMutateTable && canSortSelection && !lockState.sortLocked;
+  const canMutateColMenu =
+    canInsertColBefore || canInsertColAfter || canDeleteCol || canSort;
+  const canDeleteTable = canMutateTable && !lockState.tableContainsLocked;
 
   React.useEffect(
     () => () => {
@@ -208,7 +237,7 @@ export function TableToolbarButton() {
           <DropdownMenuSub>
             <DropdownMenuSubTrigger
               className="gap-2 data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
-              disabled={!canMutateTable}
+              disabled={!canMutateCellMenu}
             >
               <div className="size-4" />
               <span>Cell</span>
@@ -243,6 +272,7 @@ export function TableToolbarButton() {
                 <DropdownMenuItem
                   key={item.value}
                   className="min-w-[180px]"
+                  disabled={!canAlignCell}
                   onSelect={() => {
                     if (editor.read.view.isReadOnly()) return;
 
@@ -261,7 +291,7 @@ export function TableToolbarButton() {
           <DropdownMenuSub>
             <DropdownMenuSubTrigger
               className="gap-2 data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
-              disabled={!canMutateTable}
+              disabled={!canMutateRowMenu}
             >
               <div className="size-4" />
               <span>Row</span>
@@ -269,7 +299,7 @@ export function TableToolbarButton() {
             <DropdownMenuSubContent>
               <DropdownMenuItem
                 className="min-w-[180px]"
-                disabled={!canMutateTable}
+                disabled={!canInsertRowBefore}
                 onSelect={() => {
                   if (editor.read.view.isReadOnly()) return;
 
@@ -283,7 +313,7 @@ export function TableToolbarButton() {
               </DropdownMenuItem>
               <DropdownMenuItem
                 className="min-w-[180px]"
-                disabled={!canMutateTable}
+                disabled={!canInsertRowAfter}
                 onSelect={() => {
                   if (editor.read.view.isReadOnly()) return;
 
@@ -295,7 +325,7 @@ export function TableToolbarButton() {
               </DropdownMenuItem>
               <DropdownMenuItem
                 className="min-w-[180px]"
-                disabled={!canMutateTable}
+                disabled={!canDeleteRow}
                 onSelect={() => {
                   if (editor.read.view.isReadOnly()) return;
 
@@ -311,7 +341,7 @@ export function TableToolbarButton() {
           <DropdownMenuSub>
             <DropdownMenuSubTrigger
               className="gap-2 data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
-              disabled={!canMutateTable}
+              disabled={!canMutateColMenu}
             >
               <div className="size-4" />
               <span>Column</span>
@@ -319,7 +349,7 @@ export function TableToolbarButton() {
             <DropdownMenuSubContent>
               <DropdownMenuItem
                 className="min-w-[180px]"
-                disabled={!canMutateTable}
+                disabled={!canInsertColBefore}
                 onSelect={() => {
                   if (editor.read.view.isReadOnly()) return;
 
@@ -333,7 +363,7 @@ export function TableToolbarButton() {
               </DropdownMenuItem>
               <DropdownMenuItem
                 className="min-w-[180px]"
-                disabled={!canMutateTable}
+                disabled={!canInsertColAfter}
                 onSelect={() => {
                   if (editor.read.view.isReadOnly()) return;
 
@@ -345,7 +375,7 @@ export function TableToolbarButton() {
               </DropdownMenuItem>
               <DropdownMenuItem
                 className="min-w-[180px]"
-                disabled={!canMutateTable}
+                disabled={!canDeleteCol}
                 onSelect={() => {
                   if (editor.read.view.isReadOnly()) return;
 
@@ -390,7 +420,7 @@ export function TableToolbarButton() {
           <DropdownMenuSub>
             <DropdownMenuSubTrigger
               className="gap-2 data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
-              disabled={!canMutateTable}
+              disabled={!canStyleTable}
             >
               <SlidersHorizontalIcon className="size-4" />
               <span>Style</span>
@@ -525,7 +555,7 @@ export function TableToolbarButton() {
 
           <DropdownMenuItem
             className="min-w-[180px]"
-            disabled={!canMutateTable}
+            disabled={!canDeleteTable}
             onSelect={() => {
               if (editor.read.view.isReadOnly()) return;
 

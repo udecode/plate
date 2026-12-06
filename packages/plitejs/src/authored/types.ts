@@ -69,6 +69,16 @@ export type AuthoredChangePart =
       type: string;
     }>
   | Readonly<{
+      action: 'delete' | 'insert';
+      count: number;
+      kind: 'grid';
+      /** Path to the owning grid element in the stored document (root comes from `change.ranges[0]`). */
+      path: Path;
+      /** Schema element type of the grid. */
+      type: string;
+      unit: 'column' | 'grid' | 'row';
+    }>
+  | Readonly<{
       after: Readonly<Record<string, unknown>>;
       before: Readonly<Record<string, unknown>>;
       kind: 'properties';

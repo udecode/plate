@@ -5,6 +5,7 @@ import type { GridSchemaSpec } from '../core/change/v4/grid';
 import { ownedRootsOf } from '../core/element-owned-root-index';
 import type { RecordStore } from '../core/record-store';
 import type { CompiledEditorSchema } from '../core/schema-compiler';
+import type { GridRoles } from '../core/survival';
 import type { ContentSlice } from '../interfaces/editor';
 import type { Path } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
@@ -13,6 +14,7 @@ import { readNamedRootChildren } from '../internal/root-location';
 import { factsOf, marksOf } from './facts/facts';
 import { incarnationOf, incarnationTokenOf, readMeta } from './facts/records';
 import { isCut } from './tree/cuts';
+import { classifyGridParts } from './tree/grid';
 import {
   type AuthoredMark,
   AUTHORED_MARKS_KEY,
@@ -201,6 +203,28 @@ const contentMarks = (occurrences: readonly Occurrence[]) => {
       }
 
       return node?.marked === true;
+    },
+    hasCoveredAncestor: (
+      root: string,
+      action: 'delete' | 'insert',
+      path: Path
+    ) => {
+      let node = roots.get(root)?.[action];
+
+      for (const index of path) {
+        if (node?.marked) return true;
+        node = node?.below?.get(index);
+      }
+
+      return Boolean(node?.seen);
+    },
+    markSeen: (root: string, action: 'delete' | 'insert', path: Path) => {
+      let node = roots.get(root)?.[action];
+
+      for (const index of path) {
+        node = node?.below?.get(index);
+      }
+      if (node) node.seen = true;
     },
     isCovered: ({ mark, path, root }: Occurrence) => {
       if (!isContent(mark)) return false;
@@ -725,8 +749,247 @@ const sliceOf = (nodes: readonly Node[]): ContentSlice => ({
 
 export type AuthoredChangeLookup = Readonly<{
   changes: Pick<ReadonlyMap<string, AuthoredChange>, 'get'>;
+  gridRoles?: GridRoles | null;
   occurrences: Pick<ReadonlyMap<string, readonly Occurrence[]>, 'get'>;
+  value?: JsonEditorValue;
 }>;
+
+const pathKey = (path: Path) => path.join(',');
+
+const pathEquals = (left: Path, right: Path) =>
+  left.length === right.length &&
+  left.every((index, depth) => right[depth] === index);
+
+const isSameOrInside = (ancestor: Path, path: Path) =>
+  ancestor.length <= path.length &&
+  ancestor.every((index, depth) => path[depth] === index);
+
+const rootChildrenOf = (
+  value: JsonEditorValue,
+  root: string
+): readonly JsonNode[] | null =>
+  root === 'main'
+    ? value.children
+    : (readNamedRootChildren(value.roots, root) ?? null);
+
+const nodeAtRootPath = (
+  children: readonly JsonNode[],
+  path: Path
+): JsonNode | null => {
+  if (path.length === 0) return null;
+
+  let current: JsonNode | undefined = children[path[0]];
+
+  for (let depth = 1; depth < path.length; depth += 1) {
+    if (
+      !current ||
+      !('children' in current) ||
+      !Array.isArray(current.children)
+    ) {
+      return null;
+    }
+    current = current.children[path[depth]];
+  }
+
+  return current ?? null;
+};
+
+const isPureColumnSizesSplice = (
+  mark: Extract<AuthoredMark, { kind: 'format' }>,
+  action: 'delete' | 'insert',
+  places: readonly number[]
+): boolean => {
+  const before = Object.hasOwn(mark, 'before') ? mark.before : undefined;
+  const after = mark.write.kind === 'set' ? mark.write.value : undefined;
+  const placeSet = new Set(places);
+  const withoutPlaces = (list: readonly unknown[]) =>
+    list.filter((_, index) => !placeSet.has(index));
+
+  if (action === 'delete') {
+    if (!Array.isArray(before)) return false;
+    if (Array.isArray(after)) {
+      return (
+        before.length === after.length + places.length &&
+        jsonEqual(withoutPlaces(before), after)
+      );
+    }
+
+    return (
+      after === undefined &&
+      withoutPlaces(before).every((entry) => entry == null)
+    );
+  }
+
+  if (!Array.isArray(after)) return false;
+  if (Array.isArray(before)) {
+    return (
+      after.length === before.length + places.length &&
+      jsonEqual(withoutPlaces(after), before)
+    );
+  }
+
+  return (
+    before === undefined && withoutPlaces(after).every((entry) => entry == null)
+  );
+};
+
+type ClassifiedGridPart = Readonly<{
+  memberPaths: readonly Path[];
+  part: Extract<AuthoredChangePart, { kind: 'grid' }>;
+  root: string;
+}>;
+
+const classifyGridChange = (
+  list: readonly Occurrence[],
+  index: AuthoredChangeLookup
+): ClassifiedGridPart | null => {
+  const { gridRoles, value } = index;
+
+  if (!gridRoles || !value) return null;
+
+  const active = list.filter(({ mark }) => !writesNothing(mark));
+
+  if (active.length === 0) return null;
+
+  const { root } = active[0];
+
+  if (!active.every((occurrence) => occurrence.root === root)) return null;
+
+  const rootChildren = rootChildrenOf(value, root);
+
+  if (!rootChildren) return null;
+
+  const marksByPath = new Map<string, AuthoredMark[]>();
+
+  for (const occurrence of active) {
+    const key = pathKey(occurrence.path);
+    const existing = marksByPath.get(key);
+
+    if (existing) existing.push(occurrence.mark);
+    else marksByPath.set(key, [occurrence.mark]);
+  }
+
+  const directContentMarkKindAt = (
+    path: Path
+  ): 'delete' | 'insert' | undefined => {
+    const listAtPath = marksByPath.get(pathKey(path));
+
+    if (!listAtPath) return undefined;
+
+    let found: 'delete' | 'insert' | undefined;
+
+    for (const mark of listAtPath) {
+      if (mark.kind === 'insert' || mark.kind === 'delete') {
+        if (found && found !== mark.kind) return undefined;
+        found = mark.kind;
+      }
+    }
+
+    return found;
+  };
+
+  const firstPath = active[0].path;
+  const grids: Array<Readonly<{ node: JsonNode; path: Path }>> = [];
+
+  for (let depth = 1; depth <= firstPath.length; depth += 1) {
+    const candidatePath = firstPath.slice(0, depth);
+    const candidate = nodeAtRootPath(rootChildren, candidatePath);
+
+    if (candidate && gridRoles.roleOf(candidate) === 'grid') {
+      grids.push({ node: candidate, path: candidatePath });
+    }
+  }
+
+  const coversAll = (
+    gridNode: JsonNode,
+    gridPath: Path,
+    action: 'delete' | 'insert',
+    memberPaths: readonly Path[],
+    columnPlaces: readonly number[] | null
+  ) => {
+    const columnSizesKey =
+      columnPlaces === null ? null : gridRoles.columnSizesKeyOf(gridNode);
+
+    return active.every(({ mark, path }) => {
+      if (
+        columnPlaces !== null &&
+        columnSizesKey !== null &&
+        mark.kind === 'format' &&
+        mark.key === columnSizesKey &&
+        pathEquals(path, gridPath)
+      ) {
+        return isPureColumnSizesSplice(mark, action, columnPlaces);
+      }
+
+      return (
+        mark.kind === action &&
+        memberPaths.some((member) => isSameOrInside(member, path))
+      );
+    });
+  };
+
+  for (const { node: gridNode, path: gridPath } of grids) {
+    if (!active.every(({ path }) => isSameOrInside(gridPath, path))) continue;
+
+    const gridType =
+      'type' in gridNode && typeof gridNode.type === 'string'
+        ? gridNode.type
+        : '';
+    const gridAction = directContentMarkKindAt(gridPath);
+
+    if (gridAction) {
+      if (coversAll(gridNode, gridPath, gridAction, [gridPath], null)) {
+        return {
+          memberPaths: [gridPath],
+          part: {
+            action: gridAction,
+            count: 1,
+            kind: 'grid',
+            path: gridPath,
+            type: gridType,
+            unit: 'grid',
+          },
+          root,
+        };
+      }
+      continue;
+    }
+
+    const classified = classifyGridParts(
+      gridNode,
+      gridPath,
+      gridRoles,
+      (_, p) => directContentMarkKindAt(p)
+    );
+
+    if (!classified || 'kind' in classified) continue;
+
+    if (
+      coversAll(
+        gridNode,
+        gridPath,
+        classified.action,
+        classified.memberPaths,
+        classified.unit === 'column' ? classified.places : null
+      )
+    ) {
+      return {
+        memberPaths: classified.memberPaths,
+        part: {
+          action: classified.action,
+          count: classified.count,
+          kind: 'grid',
+          path: gridPath,
+          type: gridType,
+          unit: classified.unit,
+        },
+        root,
+      };
+    }
+  }
+
+  return null;
+};
 
 // One change can mark a leaf both deleted and inserted, and an empty text
 // inserted at the end of a deleted block touches it from inside.
@@ -739,7 +1002,9 @@ const apart = (left: Occurrence, right: Occurrence) =>
 // the next change's touching insertion replaces it.
 const foldParts = (index: AuthoredChangeLookup, ids: readonly string[]) => {
   const lists = ids.map((id) => index.occurrences.get(id) ?? []);
-  const { isDeleted, isCovered } = contentMarks(lists.flat());
+  const { hasCoveredAncestor, isCovered, isDeleted, markSeen } = contentMarks(
+    lists.flat()
+  );
   const parts: AuthoredChangePart[] = [];
   const open: {
     deletionEnd: Occurrence | null;
@@ -788,6 +1053,24 @@ const foldParts = (index: AuthoredChangeLookup, ids: readonly string[]) => {
   };
 
   for (const list of lists) {
+    const gridPart = classifyGridChange(list, index);
+
+    if (gridPart) {
+      flush();
+      const uncovered = gridPart.memberPaths.filter(
+        (memberPath) =>
+          !hasCoveredAncestor(gridPart.root, gridPart.part.action, memberPath)
+      );
+
+      if (uncovered.length > 0) {
+        for (const memberPath of uncovered) {
+          markSeen(gridPart.root, gridPart.part.action, memberPath);
+        }
+        parts.push(gridPart.part);
+      }
+      continue;
+    }
+
     for (const occurrence of list) {
       const { mark, node, path } = occurrence;
 

@@ -1,5 +1,5 @@
 {
-  "generation": "7ceb3eaff9e2cdeb52d9f53131b8e8512122c6883ce953ce58825147cc997037",
+  "generation": "bbc80f123efd30095a72ea9c12ff82a37d0d203f27e67fe7af45c11be27e38b7",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -2295,6 +2295,7 @@
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
             "@plate/menu-close-focus",
+            "@plate/table",
             "@plate/toolbar",
             "@plate/toolbar-overlay"
           ]
@@ -17683,6 +17684,7 @@
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
             "@plate/menu-close-focus",
+            "@plate/table",
             "@plate/toolbar",
             "@plate/toolbar-overlay"
           ]
@@ -33068,6 +33070,7 @@
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
             "@plate/menu-close-focus",
+            "@plate/table",
             "@plate/toolbar",
             "@plate/toolbar-overlay"
           ]

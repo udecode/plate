@@ -1780,6 +1780,79 @@ const sliceContainsHiddenElement = (
   return false;
 };
 
+const storedViewForRoot = (editor: Editor, root?: RootKey): Editor => {
+  const authored = editor.plugin(AuthoredPlugin);
+  const inPreview = authored.installed && 'preview' in authored.read.view();
+  const needsRoot = root !== undefined && root !== editor.read.view.root();
+
+  if (!inPreview && !needsRoot) return editor;
+
+  if (inPreview) {
+    return createAuthoredEditorView(editor, {
+      authored: { intent: 'edit' },
+      ...(root !== undefined ? { root } : {}),
+    });
+  }
+
+  return createEditorView(editor, { root });
+};
+
+const isStoredGridPartVisible = (
+  editor: Editor,
+  resolvedFilter: ReturnType<typeof resolveVisibilityFilter>,
+  change: AuthoredChange,
+  partPath: Path,
+  unit: 'column' | 'grid' | 'row',
+  root?: RootKey
+): boolean => {
+  if (resolvedFilter === 'allow-all') return true;
+
+  const targetRoot = root ?? 'main';
+  const stored = storedViewForRoot(editor, root);
+
+  if (!isPathVisible(stored, resolvedFilter, partPath, root)) {
+    return false;
+  }
+
+  const gridEntry = stored.read.nodes.get(partPath, {
+    match: ElementApi.isElement,
+  });
+
+  if (!gridEntry) return false;
+  if (unit === 'grid') {
+    return !hasHiddenDescendant(resolvedFilter, gridEntry[0], partPath, root);
+  }
+
+  for (const range of change.ranges) {
+    const rangeRoot = SelectionApi.root(range) ?? 'main';
+
+    if (rangeRoot !== targetRoot) return false;
+    if (!isRangeVisible(stored, resolvedFilter, range, root)) {
+      return false;
+    }
+
+    const localRange = {
+      anchor: { offset: range.anchor.offset, path: range.anchor.path },
+      focus: { offset: range.focus.offset, path: range.focus.path },
+    };
+
+    for (const [node, path] of stored.read.nodes.entries({
+      at: localRange,
+      match: ElementApi.isElement,
+    })) {
+      if (
+        !PathApi.isAncestor(path, localRange.anchor.path) &&
+        !PathApi.isAncestor(path, localRange.focus.path) &&
+        hasHiddenDescendant(resolvedFilter, node, path, root)
+      ) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+};
+
 const summarizeAuthoredChange = (
   editor: Editor,
   change: AuthoredChange,
@@ -1844,6 +1917,25 @@ const summarizeAuthoredChange = (
       if (!isPathVisible(editor, filter, part.path, root)) continue;
 
       fragments.push(`${part.action} ${part.type}`);
+    } else if (part.kind === 'grid') {
+      if (
+        !isStoredGridPartVisible(
+          editor,
+          resolvedFilter,
+          change,
+          part.path,
+          part.unit,
+          root
+        )
+      ) {
+        continue;
+      }
+
+      const noun = part.unit === 'grid' ? part.type || 'grid' : part.unit;
+
+      fragments.push(
+        `${part.action} ${part.count === 1 ? noun : `${part.count} ${noun}s`}`
+      );
     } else {
       fragments.push(part.action);
     }
@@ -1863,12 +1955,13 @@ const isChangeVisible = (
   root?: RootKey
 ): boolean => {
   const targetRoot = root ?? 'main';
+  const stored = storedViewForRoot(editor, root);
 
   for (const range of change.ranges) {
     const rangeRoot = SelectionApi.root(range) ?? 'main';
 
     if (rangeRoot !== targetRoot) return false;
-    if (!isRangeVisible(editor, filter, range, root)) {
+    if (!isRangeVisible(stored, filter, range, root)) {
       return false;
     }
   }
@@ -1906,6 +1999,19 @@ const isChangeVisible = (
               basePath,
               root
             ))
+        ) {
+          return false;
+        }
+      } else if (part.kind === 'grid') {
+        if (
+          !isStoredGridPartVisible(
+            editor,
+            resolvedFilter,
+            change,
+            part.path,
+            part.unit,
+            root
+          )
         ) {
           return false;
         }
