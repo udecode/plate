@@ -41,7 +41,6 @@
       "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
       "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
       "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
       "ReactEditor.resolveDocumentOrShadowRoot(editor)"
     ],
     "packages/plitejs/src/react/editable/editable-dom-runtime.ts": [
@@ -163,7 +162,6 @@
       "schema?: Pick<EditorCoreStateView['schema'], 'property'>,",
       "schema?: Pick<EditorCoreStateView['schema'], 'property'>;",
       "state: Pick<EditorCoreStateView, 'nodes' | 'points' | 'schema' | 'view'>,",
-      "state: Pick<EditorCoreStateView, 'nodes' | 'points'>,",
       "tx: Pick<EditorUpdateTransaction, 'text'>,"
     ],
     "packages/platejs/src/features/board/lib/boardGeometry.internal.ts": [
