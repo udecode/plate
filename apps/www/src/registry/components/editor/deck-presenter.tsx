@@ -691,35 +691,71 @@ export function DeckLiveSlide({
   }
 
   return (
-    <EditorRoot
+    <DeckLiveSlideEditor
+      className={cn(
+        'size-full outline-none',
+        staticClassName === undefined &&
+          slide.kind === 'document' &&
+          cn(
+            DEFAULT_SLIDE_TYPOGRAPHY_CLASS_NAME,
+            DEFAULT_LIVE_SLIDE_CARD_CLASS_NAME
+          ),
+        staticClassName,
+        className
+      )}
       editor={slideEditor}
       lens={effectiveAuthored ? undefined : slideLens}
-      primary={false}
       readOnly={effectiveReadOnly}
+      slideId={slide.id}
+      slideNumber={slide.slideNumber}
+    />
+  );
+}
+
+/**
+ * Parents re-project the deck on every commit, so each keystroke hands
+ * `DeckLiveSlide` a new `slide` object. This editor reads its blocks through
+ * the lens and is memoized on primitives, so it skips those renders. The label
+ * uses the slide number because a title label changes with every keystroke in
+ * the heading.
+ */
+function DeckLiveSlideEditorContent({
+  className,
+  editor,
+  lens,
+  readOnly,
+  slideId,
+  slideNumber,
+}: {
+  className: string;
+  editor: Editor;
+  lens: EditorLens | undefined;
+  readOnly: boolean;
+  slideId: string;
+  slideNumber: number;
+}) {
+  return (
+    <EditorRoot
+      editor={editor}
+      lens={lens}
+      primary={false}
+      readOnly={readOnly}
       suppressInstanceWarning
     >
       <EditorContent
-        aria-label={`Slide: ${slide.title}`}
-        className={cn(
-          'size-full outline-none',
-          staticClassName === undefined &&
-            slide.kind === 'document' &&
-            cn(
-              DEFAULT_SLIDE_TYPOGRAPHY_CLASS_NAME,
-              DEFAULT_LIVE_SLIDE_CARD_CLASS_NAME
-            ),
-          staticClassName,
-          className
-        )}
-        data-deck-live-slide={slide.id}
+        aria-label={`Slide ${slideNumber}`}
+        className={className}
+        data-deck-live-slide={slideId}
         data-deck-slide-mode="live"
-        data-deck-slide-writable={effectiveReadOnly ? 'false' : 'true'}
+        data-deck-slide-writable={readOnly ? 'false' : 'true'}
         disableDefaultStyles
-        readOnly={effectiveReadOnly}
+        readOnly={readOnly}
       />
     </EditorRoot>
   );
 }
+
+const DeckLiveSlideEditor = React.memo(DeckLiveSlideEditorContent);
 
 /**
  * One projected slide scaled to fit its viewport. Defaults to `mode="live"`

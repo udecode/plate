@@ -26,6 +26,13 @@
       "2026-10-13-static-editor-previews",
       "2026-09-13-rename-html-export-files"
     ],
+    "deck": [
+      "2026-12-06-fix-live-slide-typing-rerenders",
+      "2026-12-05-bidirectional-live-deck-lenses",
+      "2026-12-04-deck-ai-layout-panel",
+      "2026-12-02-add-deck-presenter",
+      "2026-12-02-export-shell-and-popover-craft"
+    ],
     "plugin-rules-demo": [
       "2026-12-06-fix-plugin-rules-merge-demo",
       "2026-10-11-fix-demo-values"
@@ -461,12 +468,6 @@
       "2026-12-05-ai-block-inline-setup-streaming",
       "2026-12-05-workspace-ai-drawer-controls",
       "2026-12-04-inline-tabs-ai-block"
-    ],
-    "deck": [
-      "2026-12-05-bidirectional-live-deck-lenses",
-      "2026-12-04-deck-ai-layout-panel",
-      "2026-12-02-add-deck-presenter",
-      "2026-12-02-export-shell-and-popover-craft"
     ],
     "dnd": [
       "2026-12-05-block-handle-menu",

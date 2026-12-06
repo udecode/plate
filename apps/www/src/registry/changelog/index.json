@@ -56,6 +56,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-fix-live-slide-typing-rerenders",
+      "href": "/registry/changelog/2026-12-06-fix-live-slide-typing-rerenders.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Stop live deck slides from re-rendering their editor on every keystroke",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["deck"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-fix-plugin-rules-merge-demo",
       "href": "/registry/changelog/2026-12-06-fix-plugin-rules-merge-demo.json",
       "status": "draft",

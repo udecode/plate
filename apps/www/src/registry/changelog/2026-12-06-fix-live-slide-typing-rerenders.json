@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-fix-live-slide-typing-rerenders",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-fix-live-slide-typing-rerenders.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Stop live deck slides from re-rendering their editor on every keystroke",
+  "targets": [
+    {
+      "name": "deck",
+      "files": [
+        "apps/www/src/registry/components/editor/deck-lenses.ts",
+        "apps/www/src/registry/components/editor/deck-presenter.tsx",
+        "apps/www/src/registry/components/editor/deck-projection.ts",
+        "apps/www/src/registry/components/editor/deck-toolbar-button.tsx",
+        "apps/www/src/registry/components/editor/deck.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-deck-stop-live-slides-from-861014be",
+      "kind": "fix",
+      "summary": "Stop `DeckLiveSlide` from re-rendering its editor each time the deck is re-projected, such as on every keystroke in the slide heading",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["deck"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-fix-live-slide-typing-rerenders",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-06-deck-live-slide-number-label",
+      "kind": "behavior",
+      "summary": "Label the live slide editor `Slide <number>` instead of `Slide: <title>`, so its accessible name stays stable while the heading is edited",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["deck"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-fix-live-slide-typing-rerenders",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
