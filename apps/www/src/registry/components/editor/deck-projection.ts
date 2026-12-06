@@ -1,19 +1,3 @@
-import {
-  type Editor,
-  type EditorLens,
-  type EditorRuntimeCarrier,
-  defineLens,
-} from 'platejs';
-import {
-  type CreateMultiBufferOptions,
-  type DocId,
-  type DocUrl,
-  type ExcerptInput,
-  type MultiBuffer,
-  type Workspace,
-  createMultiBuffer,
-} from 'platejs/workspace';
-
 export type DeckSplitMode = 'auto' | 'frames' | 'headings' | 'hr';
 
 export type DeckFrameOrder = 'spatial' | 'stored';
@@ -88,30 +72,6 @@ export type DeckSlideLensTarget = Readonly<{
   id?: string;
   kind: 'document' | 'frame';
   slideIndex?: number;
-}>;
-
-export type DeckSlideLensOptions = ProjectDeckOptions &
-  Readonly<{
-    name?: string;
-    readOnly?: boolean;
-  }>;
-
-export type DeckSlideExcerptOptions = DeckSlideLensOptions &
-  Readonly<{
-    authored?: ExcerptInput['authored'];
-    id?: string;
-    meta?: ExcerptInput['meta'];
-    root?: ExcerptInput['root'];
-  }>;
-
-export type DeckMultiBufferSource = Readonly<{
-  authored?: ExcerptInput['authored'];
-  doc: DocId | DocUrl;
-  id?: string;
-  meta?: ExcerptInput['meta'];
-  options?: DeckSlideLensOptions;
-  readOnly?: boolean;
-  slide: DeckSlide | DeckSlideLensTarget;
 }>;
 
 export type DeckSlide = Readonly<{
@@ -2393,15 +2353,17 @@ function selectSingleFrameBoardIndices(
 }
 
 /**
- * Create a Plite `#4` writable bidirectional `EditorLens` for one projected
- * slide. Mounting `<EditorRoot editor={editor} lens={lens}>` projects the live
- * canonical blocks of that slide while physically excluding speaker notes,
- * `[draft]`/`[hidden]` sections, other slides, and off-frame board scratchpads.
+ * Select the visible top-level block indices for `root` belonging to one
+ * projected slide while excluding speaker notes, `[draft]`/`[hidden]` sections,
+ * other slides, and off-frame board scratchpads. Pure and zero-dependency so
+ * both client lenses and server/worker bundles share identical selection rules.
  */
-export function createDeckSlideLens(
+export function selectDeckSlideRootIndices(
+  children: readonly DeckJsonNode[],
+  root: string,
   slide: DeckSlide | DeckSlideLensTarget,
-  options: DeckSlideLensOptions = {}
-): EditorLens {
+  options: ProjectDeckOptions = {}
+): readonly number[] {
   const target = normalizeSlideLensTarget(slide);
   const types: DeckNodeTypes = {
     ...DEFAULT_DECK_NODE_TYPES,
@@ -2410,120 +2372,42 @@ export function createDeckSlideLens(
   const includeHidden = options.includeHidden ?? false;
   const isNote = options.isSpeakerNote ?? defaultIsSpeakerNote;
   const isHidden = options.isHiddenSlide ?? defaultIsHiddenSlide;
-  const lensName = options.name ?? `deck:${getDeckSlideKey(target)}`;
 
-  return defineLens({
-    blocks: {
-      select: (children, ctx) => {
-        const nodes = children as readonly DeckJsonNode[];
+  if (target.kind === 'frame') {
+    if (!target.boardRootKey || !target.frameId) return [];
+    if (root === 'main') {
+      return selectFrameBoardMainIndices(
+        children,
+        target.boardRootKey,
+        options
+      );
+    }
+    if (root === target.boardRootKey) {
+      return selectSingleFrameBoardIndices(
+        children,
+        target.frameId,
+        target.boardRootKey,
+        options
+      );
+    }
 
-        if (target.kind === 'frame') {
-          if (!target.boardRootKey || !target.frameId) return [];
-          if (ctx.root === 'main') {
-            return selectFrameBoardMainIndices(
-              nodes,
-              target.boardRootKey,
-              options
-            );
-          }
-          if (ctx.root === target.boardRootKey) {
-            return selectSingleFrameBoardIndices(
-              nodes,
-              target.frameId,
-              target.boardRootKey,
-              options
-            );
-          }
+    return children.map((_, idx) => idx);
+  }
 
-          return nodes.map((_, idx) => idx);
-        }
+  if (root === 'main') {
+    return selectDocumentSlideMainIndices(children, target, options);
+  }
 
-        if (ctx.root === 'main') {
-          return selectDocumentSlideMainIndices(nodes, target, options);
-        }
+  if (isBoardShapesRoot(children, types)) {
+    return selectInlineBoardRootIndices(
+      children,
+      types,
+      isNote,
+      isHidden,
+      includeHidden,
+      root
+    );
+  }
 
-        if (isBoardShapesRoot(nodes, types)) {
-          return selectInlineBoardRootIndices(
-            nodes,
-            types,
-            isNote,
-            isHidden,
-            includeHidden,
-            ctx.root
-          );
-        }
-
-        return nodes.map((_, idx) => idx);
-      },
-    },
-    name: lensName,
-    ...(options.readOnly ? { readOnly: true } : {}),
-  });
-}
-
-/**
- * Build a `#16` `MultiBuffer` `ExcerptInput` wrapping a slide's `#4`
- * bidirectional `EditorLens` so slides from one or more workspace documents
- * compose into a single live editable deck buffer.
- */
-export function createDeckSlideExcerpt(
-  doc: DocId | DocUrl,
-  slide: DeckSlide | DeckSlideLensTarget,
-  options: DeckSlideExcerptOptions = {}
-): ExcerptInput {
-  const { authored, id, meta, root, ...lensOptions } = options;
-  const slideMeta: Record<string, number | string> = isDeckSlide(slide)
-    ? {
-        slideId: slide.id,
-        slideKind: slide.kind,
-        slideNumber: slide.slideNumber,
-        slideTitle: slide.title,
-      }
-    : {
-        ...(slide.id ? { slideId: slide.id } : {}),
-        slideKind: slide.kind,
-      };
-
-  return {
-    ...(authored ? { authored } : {}),
-    doc,
-    id:
-      id ??
-      (isDeckSlide(slide) ? slide.id : (slide.id ?? getDeckSlideKey(slide))),
-    lens: createDeckSlideLens(slide, lensOptions),
-    meta: { ...slideMeta, ...meta },
-    ...(lensOptions.readOnly ? { readOnly: true } : {}),
-    ...(root ? { root } : {}),
-  };
-}
-
-/**
- * Create a live bidirectional `#16` `MultiBuffer` over projected slides drawn
- * from one or more documents in a `Workspace`.
- */
-export function createDeckMultiBuffer<
-  TSourceEditor extends EditorRuntimeCarrier = Editor,
-  TCompositeEditor extends Editor = Editor,
->(
-  workspace: Workspace<TSourceEditor>,
-  sources: readonly DeckMultiBufferSource[],
-  options: Omit<
-    CreateMultiBufferOptions<TSourceEditor, TCompositeEditor>,
-    'excerpts'
-  > = {}
-): MultiBuffer<TCompositeEditor> {
-  const excerpts = sources.map((source) =>
-    createDeckSlideExcerpt(source.doc, source.slide, {
-      ...source.options,
-      ...(source.authored ? { authored: source.authored } : {}),
-      ...(source.id ? { id: source.id } : {}),
-      ...(source.meta ? { meta: source.meta } : {}),
-      ...(source.readOnly ? { readOnly: true } : {}),
-    })
-  );
-
-  return createMultiBuffer(workspace, {
-    ...options,
-    excerpts,
-  });
+  return children.map((_, idx) => idx);
 }

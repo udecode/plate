@@ -1,5 +1,5 @@
 {
-  "generation": "6e47b755e16b54fd970ebc39abfe1fe5e74a62045768eb67577877cb233338db",
+  "generation": "59910bf8fc69d2d1ebce4b189b28ee715926ad4d584b8e1bafb9446b7351f56e",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -4717,6 +4717,11 @@
               "path": "components/editor/deck-projection.ts",
               "type": "registry:component",
               "target": "@components/editor/deck-projection.ts"
+            },
+            {
+              "path": "components/editor/deck-lenses.ts",
+              "type": "registry:component",
+              "target": "@components/editor/deck-lenses.ts"
             },
             {
               "path": "components/editor/deck.tsx",
@@ -20090,6 +20095,11 @@
               "target": "@components/editor/deck-projection.ts"
             },
             {
+              "path": "components/editor/deck-lenses.ts",
+              "type": "registry:component",
+              "target": "@components/editor/deck-lenses.ts"
+            },
+            {
               "path": "components/editor/deck.tsx",
               "type": "registry:component",
               "target": "@components/editor/deck.tsx"
@@ -35457,6 +35467,11 @@
               "path": "components/editor/deck-projection.ts",
               "type": "registry:component",
               "target": "@components/editor/deck-projection.ts"
+            },
+            {
+              "path": "components/editor/deck-lenses.ts",
+              "type": "registry:component",
+              "target": "@components/editor/deck-lenses.ts"
             },
             {
               "path": "components/editor/deck.tsx",

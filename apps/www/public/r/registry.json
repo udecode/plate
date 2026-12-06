@@ -4658,6 +4658,11 @@
           "target": "@components/editor/deck-projection.ts"
         },
         {
+          "path": "src/registry/components/editor/deck-lenses.ts",
+          "type": "registry:component",
+          "target": "@components/editor/deck-lenses.ts"
+        },
+        {
           "path": "src/registry/components/editor/deck.tsx",
           "type": "registry:component",
           "target": "@components/editor/deck.tsx"

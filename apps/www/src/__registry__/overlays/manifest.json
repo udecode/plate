@@ -932,7 +932,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "6e47b755e16b54fd970ebc39abfe1fe5e74a62045768eb67577877cb233338db",
+  "generation": "59910bf8fc69d2d1ebce4b189b28ee715926ad4d584b8e1bafb9446b7351f56e",
   "itemCount": 370,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -1855,7 +1855,7 @@
     "r/date-reminder.json": "7d9cdc04619158d53a15bac325cd1a74a69dacc92c8179695241f4504e5db034",
     "r/date-static.json": "45debffc301770ce772ae122443e7fb81c8ed306e5ea1d261574eaa55ecf5060",
     "r/date.json": "09150d4c93c32c04aaf0c0805ffba272c00f597615bbd25c3ec313764c93b561",
-    "r/deck.json": "b5ca469ff5f3b4fb2225a7ca27af735926e746bcc94537d40ad0c982de07fe36",
+    "r/deck.json": "47adf70fe7bf87b058bdf33ccbb06ba075ca75f604375379c1fe816c6ef2b224",
     "r/details-static.json": "ded4c3569a0c8a01b6ba5ac3be198bb73dff7d9daccf56d4e900322003da8d15",
     "r/details-toolbar-button.json": "046fc563de6a48d7d20eea71d57cb7ce44c34010f4bec1ee71c2ccc3065a98cc",
     "r/details.json": "8b6bff7fdc480379bc3aeb06e53397b3d54a2ec0f2768f2293bcc4e66dbcf67d",
@@ -2042,7 +2042,7 @@
     "r/recovery-kit-sheet.json": "3edb7d64a4efe43ce504e93ddfdb84f7dbee323920864c8c831c25cd003072f3",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "e1df0cdd6f0cdeec4d7601ead2117f0209b4eb5b8b1ad8d10f7f676f0add4400",
-    "r/registry.json": "51a19407e97e7b69ff4887becb3e183dd85ce15718c90476a1b86dd9e7cc44ff",
+    "r/registry.json": "c8066532d8ea81250de9e79c13a2fb70b473c3fd1ec25a85b048a38885173c0d",
     "r/remote-cursor-overlay.json": "5cced0356411abb147594946d641470d4d5182deace81a3e946c51cf68f08d22",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/row-automations-demo.json": "1d146aed91f868a5a15602fca49155e56f5e08f1b85df2ae041b25c9fa3fbdf4",

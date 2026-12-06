@@ -520,6 +520,10 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:component',
       },
       {
+        path: 'components/editor/deck-lenses.ts',
+        type: 'registry:component',
+      },
+      {
         path: 'components/editor/deck.tsx',
         type: 'registry:component',
       },

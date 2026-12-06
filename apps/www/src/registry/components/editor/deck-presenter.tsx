@@ -40,13 +40,15 @@ import {
   BoardStaticKit,
 } from '@/registry/components/editor/board-static';
 import {
-  type DeckProjection,
-  type DeckSlide,
   type DeckSlideLensOptions,
   type DeckSlideLensTarget,
-  type ProjectDeckOptions,
   createDeckSlideLens,
   getDeckSlideKey,
+} from '@/registry/components/editor/deck-lenses';
+import {
+  type DeckProjection,
+  type DeckSlide,
+  type ProjectDeckOptions,
   projectDeck,
 } from '@/registry/components/editor/deck-projection';
 import {

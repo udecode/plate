@@ -29,6 +29,7 @@
     {
       "name": "deck",
       "files": [
+        "apps/www/src/registry/components/editor/deck-lenses.ts",
         "apps/www/src/registry/components/editor/deck-presenter.tsx",
         "apps/www/src/registry/components/editor/deck-projection.ts",
         "apps/www/src/registry/components/editor/deck-toolbar-button.tsx",
