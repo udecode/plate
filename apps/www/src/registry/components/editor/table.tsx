@@ -809,6 +809,210 @@ export function TableElement({
   );
 }
 
+type TablePageSlice = Readonly<{
+  height: number;
+  id: string;
+  top: number;
+}>;
+
+const sameTablePageSlices = (
+  left: readonly TablePageSlice[],
+  right: readonly TablePageSlice[]
+) =>
+  left.length === right.length &&
+  left.every(
+    (slice, index) =>
+      slice.id === right[index].id &&
+      Math.abs(slice.top - right[index].top) <= 0.5 &&
+      Math.abs(slice.height - right[index].height) <= 0.5
+  );
+
+const measureTablePageSlices = (
+  table: HTMLTableElement,
+  wrapper: HTMLDivElement
+): TablePageSlice[] | null => {
+  if (table.closest('[data-editor-pagination-measuring="true"]')) return null;
+
+  const tbody = table.tBodies[0];
+
+  if (!tbody) return [];
+
+  let hasGapRow = false;
+
+  for (const node of tbody.children) {
+    if (
+      node instanceof HTMLTableRowElement &&
+      node.getAttribute('data-editor-page-gap-row') === 'true'
+    ) {
+      hasGapRow = true;
+      break;
+    }
+  }
+
+  if (!hasGapRow) return [];
+
+  const wrapperRect = wrapper.getBoundingClientRect();
+  const scaleY =
+    wrapper.offsetHeight > 0 ? wrapperRect.height / wrapper.offsetHeight : 1;
+  const zoom = Number.isFinite(scaleY) && scaleY > 0.05 ? scaleY : 1;
+  const slices: TablePageSlice[] = [];
+  let currentId: string | null = null;
+  let currentTop: number | null = null;
+  let currentBottom = 0;
+
+  const flush = () => {
+    if (currentTop === null || currentBottom <= currentTop + 0.5) return;
+    slices.push({
+      height: Math.round((currentBottom - currentTop) * 100) / 100,
+      id: currentId ?? `slice-${slices.length}`,
+      top: Math.round(currentTop * 100) / 100,
+    });
+    currentId = null;
+    currentTop = null;
+    currentBottom = 0;
+  };
+
+  for (const node of tbody.children) {
+    if (!(node instanceof HTMLTableRowElement)) continue;
+    if (node.getAttribute('data-editor-page-gap-row') === 'true') {
+      if (node.getBoundingClientRect().height > 0.5) {
+        flush();
+      }
+      continue;
+    }
+    const rect = node.getBoundingClientRect();
+
+    if (rect.height <= 0) continue;
+    const top = Math.max(0, (rect.top - wrapperRect.top) / zoom);
+    const bottom = Math.max(top, (rect.bottom - wrapperRect.top) / zoom);
+
+    if (currentTop === null) {
+      currentId = node.getAttribute('data-editor-node-key');
+      currentTop = top;
+      currentBottom = bottom;
+    } else {
+      currentTop = Math.min(currentTop, top);
+      currentBottom = Math.max(currentBottom, bottom);
+    }
+  }
+
+  flush();
+
+  return slices.length > 1 ? slices : [];
+};
+
+const observeTablePageSlices = (
+  table: HTMLTableElement,
+  wrapper: HTMLDivElement,
+  onSlices: (next: readonly TablePageSlice[]) => void
+): (() => void) => {
+  const tbody = table.tBodies[0];
+
+  if (!tbody) return () => {};
+
+  let frameId: number | null = null;
+  let resizeObserver: ResizeObserver | null = null;
+  let observedGapTargets: Element[] = [];
+
+  const scheduleMeasure = () => {
+    if (frameId !== null) return;
+    frameId = requestAnimationFrame(() => {
+      frameId = null;
+      measure();
+    });
+  };
+
+  const syncResizeTargets = () => {
+    const gapTargets: Element[] = [];
+
+    for (const node of tbody.children) {
+      if (
+        node instanceof HTMLTableRowElement &&
+        node.getAttribute('data-editor-page-gap-row') === 'true'
+      ) {
+        gapTargets.push(node);
+        if (node.firstElementChild) gapTargets.push(node.firstElementChild);
+      }
+    }
+
+    if (gapTargets.length === 0) {
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+        resizeObserver = null;
+        observedGapTargets = [];
+      }
+      return;
+    }
+
+    if (!resizeObserver && typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(scheduleMeasure);
+      resizeObserver.observe(table);
+      resizeObserver.observe(wrapper);
+    }
+
+    if (!resizeObserver) return;
+
+    const sameTargets =
+      gapTargets.length === observedGapTargets.length &&
+      gapTargets.every((target, index) => target === observedGapTargets[index]);
+
+    if (!sameTargets) {
+      for (const prev of observedGapTargets) {
+        resizeObserver.unobserve(prev);
+      }
+      for (const target of gapTargets) {
+        resizeObserver.observe(target);
+      }
+      observedGapTargets = gapTargets;
+    }
+  };
+
+  const measure = () => {
+    syncResizeTargets();
+    const next = measureTablePageSlices(table, wrapper);
+
+    if (next === null) {
+      scheduleMeasure();
+      return;
+    }
+    onSlices(next);
+  };
+
+  const mutationObserver =
+    typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(measure)
+      : null;
+
+  mutationObserver?.observe(tbody, { childList: true });
+  measure();
+
+  return () => {
+    if (frameId !== null) cancelAnimationFrame(frameId);
+    mutationObserver?.disconnect();
+    resizeObserver?.disconnect();
+  };
+};
+
+function useTablePageSlices(
+  tableRef: React.RefObject<HTMLTableElement | null>,
+  wrapperRef: React.RefObject<HTMLDivElement | null>
+): readonly TablePageSlice[] {
+  const [slices, setSlices] = React.useState<readonly TablePageSlice[]>([]);
+
+  React.useLayoutEffect(() => {
+    const table = tableRef.current;
+    const wrapper = wrapperRef.current;
+
+    if (!table || !wrapper) return undefined;
+
+    return observeTablePageSlices(table, wrapper, (next) => {
+      setSlices((prev) => (sameTablePageSlices(prev, next) ? prev : next));
+    });
+  }, [tableRef, wrapperRef]);
+
+  return slices;
+}
+
 function TableControls({
   children,
   controlColumnWidth,
@@ -990,6 +1194,7 @@ function TableControls({
   const menuRight = columnMenu?.rtl ? 'previous' : 'next';
   const extendRowProps = controls.getExtendBarProps('row');
   const extendColProps = controls.getExtendBarProps('column');
+  const pageSlices = useTablePageSlices(tableRef, wrapperRef);
 
   return (
     <div
@@ -1002,14 +1207,42 @@ function TableControls({
     >
       <div
         {...controls.dragIndicatorProps}
-        className="pointer-events-none absolute inset-y-0 z-36 hidden w-[3px] [translate:-1.5px_0] bg-ring/70"
+        className={cn(
+          'pointer-events-none absolute z-36 hidden w-[3px] [translate:-1.5px_0]',
+          pageSlices.length > 1 ? 'top-0 h-0' : 'inset-y-0 bg-ring/70'
+        )}
         contentEditable={false}
-      />
+        data-editor-root-chrome-ignore="true"
+      >
+        {pageSlices.length > 1 &&
+          pageSlices.map((slice) => (
+            <div
+              key={slice.id}
+              className="absolute inset-x-0 bg-ring/70"
+              data-table-indicator-segment="drag"
+              style={{ height: slice.height, top: slice.top }}
+            />
+          ))}
+      </div>
       <div
         {...controls.hoverIndicatorProps}
-        className="pointer-events-none absolute inset-y-0 z-35 hidden w-[3px] [translate:-1.5px_0] bg-ring/80"
+        className={cn(
+          'pointer-events-none absolute z-35 hidden w-[3px] [translate:-1.5px_0]',
+          pageSlices.length > 1 ? 'top-0 h-0' : 'inset-y-0 bg-ring/80'
+        )}
         contentEditable={false}
-      />
+        data-editor-root-chrome-ignore="true"
+      >
+        {pageSlices.length > 1 &&
+          pageSlices.map((slice) => (
+            <div
+              key={slice.id}
+              className="absolute inset-x-0 bg-ring/80"
+              data-table-indicator-segment="hover"
+              style={{ height: slice.height, top: slice.top }}
+            />
+          ))}
+      </div>
       {children}
       {!controls.authoredPreview && !controls.gridLocked && (
         <>
@@ -1043,34 +1276,45 @@ function TableControls({
               )}
             </button>
           )}
-          {!lockState.columnInsertLocked && (
-            <button
-              {...extendColProps}
-              aria-label="Add column"
-              className={cn(
-                'absolute top-0 bottom-0 -end-6 z-30 flex w-5 items-center justify-center rounded-md border border-transparent bg-muted/50 text-muted-foreground/70 transition-[opacity,background-color,color] duration-100 select-none before:absolute before:inset-y-0 before:-start-1.25 before:w-1.25',
-                'cursor-pointer touch-none hover:border-border/80 hover:bg-accent hover:text-foreground',
-                'opacity-0 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
-                controls.extendPreview?.axis === 'column' &&
-                  'border-ring bg-accent opacity-100'
-              )}
-              contentEditable={false}
-              data-editor-root-chrome-ignore="true"
-              title="Click to add a column, or drag to add or remove empty columns"
-              type="button"
-            >
-              {controls.extendPreview?.axis === 'column' &&
-              controls.extendPreview.delta !== 0 ? (
-                <span className="text-xs font-medium">
-                  {controls.extendPreview.delta > 0
-                    ? `+${controls.extendPreview.delta}`
-                    : controls.extendPreview.delta}
-                </span>
-              ) : (
-                <PlusIcon className="size-3.5" />
-              )}
-            </button>
-          )}
+          {!lockState.columnInsertLocked &&
+            (pageSlices.length > 1 ? pageSlices : [null]).map(
+              (slice, index) => (
+                <button
+                  key={slice?.id ?? 'unsplit'}
+                  {...extendColProps}
+                  aria-label="Add column"
+                  className={cn(
+                    'absolute -end-6 z-30 flex w-5 items-center justify-center rounded-md border border-transparent bg-muted/50 text-muted-foreground/70 transition-[opacity,background-color,color] duration-100 select-none before:absolute before:inset-y-0 before:-start-1.25 before:w-1.25',
+                    slice === null && 'top-0 bottom-0',
+                    'cursor-pointer touch-none hover:border-border/80 hover:bg-accent hover:text-foreground',
+                    'opacity-0 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
+                    controls.extendPreview?.axis === 'column' &&
+                      'border-ring bg-accent opacity-100'
+                  )}
+                  contentEditable={false}
+                  data-editor-root-chrome-ignore="true"
+                  data-table-page-slice={slice === null ? undefined : index}
+                  style={
+                    slice === null
+                      ? undefined
+                      : { height: slice.height, top: slice.top }
+                  }
+                  title="Click to add a column, or drag to add or remove empty columns"
+                  type="button"
+                >
+                  {controls.extendPreview?.axis === 'column' &&
+                  controls.extendPreview.delta !== 0 ? (
+                    <span className="text-xs font-medium">
+                      {controls.extendPreview.delta > 0
+                        ? `+${controls.extendPreview.delta}`
+                        : controls.extendPreview.delta}
+                    </span>
+                  ) : (
+                    <PlusIcon className="size-3.5" />
+                  )}
+                </button>
+              )
+            )}
         </>
       )}
       <div
@@ -2404,6 +2648,7 @@ export function TableRowElement({
       {pageBreakHeight > 0 && (
         <tr
           aria-hidden="true"
+          className="pointer-events-none"
           contentEditable={false}
           data-editor-page-gap-row="true"
           data-editor-root-chrome-ignore="true"
@@ -2415,6 +2660,7 @@ export function TableRowElement({
               border: 'none',
               height: pageBreakHeight,
               padding: 0,
+              pointerEvents: 'none',
             }}
           />
         </tr>

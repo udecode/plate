@@ -666,8 +666,14 @@ export const useTableControls = ({
     const origin = wrapper.getBoundingClientRect();
     const rect = target.cell.getBoundingClientRect();
     const tableRect = table.getBoundingClientRect();
+    const rowEl = target.cell.closest('tr');
+    const atPageBreakStart =
+      rowEl?.getAttribute('data-editor-page-break-start') === 'true';
+    const beforePageBreak =
+      rowEl?.nextElementSibling?.getAttribute('data-editor-page-gap-row') ===
+      'true';
     const previousCol = target.colAtStart && info.col > 0;
-    const previousRow = target.rowAtStart && info.row > 0;
+    const previousRow = target.rowAtStart && info.row > 0 && !atPageBreakStart;
     const startX = rtl ? rect.right : rect.left;
     const endX = rtl ? rect.left : rect.right;
     const gripCol = target.gripCol ?? info.col;
@@ -683,14 +689,20 @@ export const useTableControls = ({
     };
 
     placedRef.current = placed;
+    const columnResizeTopPad = atPageBreakStart ? 0 : TABLE_RESIZE_EDGE / 2;
+    const columnResizeBottomPad = beforePageBreak ? 0 : TABLE_RESIZE_EDGE / 2;
+
     placeBox(columnResizeRef.current, {
-      height: rect.height + TABLE_RESIZE_EDGE,
+      height: rect.height + columnResizeTopPad + columnResizeBottomPad,
       left: placed.columnX,
-      top: rect.top - origin.top - TABLE_RESIZE_EDGE / 2,
+      top: rect.top - origin.top - columnResizeTopPad,
     });
     placeBox(rowResizeRef.current, {
       left: rect.left - origin.left,
-      top: (previousRow ? rect.top : rect.bottom) - origin.top,
+      top:
+        (previousRow ? rect.top : rect.bottom) -
+        origin.top -
+        (!previousRow && beforePageBreak ? TABLE_RESIZE_EDGE / 2 : 0),
       width: rect.width,
     });
     placeBox(
@@ -761,12 +773,17 @@ export const useTableControls = ({
           before: rowGap.before,
           fallback: rowGap.fallback,
         };
+        const rowInsertY =
+          !rowGap.before && beforePageBreak
+            ? rowGap.y - Math.min(TABLE_RESIZE_EDGE, rect.height / 2)
+            : rowGap.y;
+
         placeBox(rowInsertRef.current, {
           left:
             (rtl
               ? tableRect.right - controlColumnWidth
               : tableRect.left + controlColumnWidth) - origin.left,
-          top: rowGap.y,
+          top: rowInsertY,
         });
       } else {
         insertGapRef.current.row = null;
@@ -872,8 +889,13 @@ export const useTableControls = ({
     const rtl = Boolean(table && isRtlTable(table));
     const startX = rtl ? rect.right : rect.left;
     const endX = rtl ? rect.left : rect.right;
+    const rowEl = cell.closest('tr');
+    const atPageBreakStart =
+      rowEl?.getAttribute('data-editor-page-break-start') === 'true';
     const colAtStart = Math.abs(clientX - startX) <= TABLE_TOUCH_RESIZE_EDGE;
-    const rowAtStart = Math.abs(clientY - rect.top) <= TABLE_TOUCH_RESIZE_EDGE;
+    const rowAtStart =
+      !atPageBreakStart &&
+      Math.abs(clientY - rect.top) <= TABLE_TOUCH_RESIZE_EDGE;
     const nearColumn =
       columnsResizable &&
       ((colAtStart && (info?.col ?? 0) > 0) ||
