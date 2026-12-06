@@ -40,7 +40,9 @@ import { domCommands } from '../../../dom/plite-dom.internal';
 import {
   fitSlicePlacements,
   getActiveCommandEditor,
+  getActiveEditorTransaction,
   getCompiledEditorSchema,
+  getEditorRuntimeOwner,
   notePasteLoss,
   readAuthoredView,
   readNamedRootChildren,
@@ -3249,8 +3251,11 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               if (!nextSelection) return false;
 
               if (publicRoot === undefined && tx.view.root() !== undefined) {
-                withEditorUpdateRootScope(activeEditor, 'main', () => {
-                  tx.selection.set(nextSelection);
+                const owner = getEditorRuntimeOwner(activeEditor);
+                const ownerTx = getActiveEditorTransaction(owner) ?? tx;
+
+                withEditorUpdateRootScope(owner, 'main', () => {
+                  ownerTx.selection.set(nextSelection);
                 });
               } else {
                 tx.selection.set(nextSelection);

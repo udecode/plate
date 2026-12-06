@@ -95,7 +95,6 @@ import {
   createEditorViewTransactionState,
   doesSelectionIntersect,
   flushEditorViewState,
-  getActiveUpdateRoot,
   getBaseCallRoot,
   getCurrentSelection,
   getCurrentSelectionRoot,
@@ -2078,17 +2077,6 @@ const withViewTransaction = <V extends Value>(
           if (target == null) {
             runSelectionMutation(() => {
               base(null);
-            });
-            return;
-          }
-
-          const activeUpdateRoot = getActiveUpdateRoot(editor);
-          if (
-            viewState.root !== MAIN_ROOT_KEY &&
-            activeUpdateRoot === MAIN_ROOT_KEY
-          ) {
-            withEditorViewSelectionRead(editor, undefined, () => {
-              base(target);
             });
             return;
           }

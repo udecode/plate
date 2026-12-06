@@ -139,7 +139,6 @@ import { projectEditorExportSlice } from './editor-read-execution';
 import {
   getEditorRuntime,
   getEditorRuntimeOwner,
-  getEditorRuntimeRoot,
   getEditorSchema,
 } from './editor-runtime';
 import { getCompiledEditorSchemaFromApi } from './editor-schema';
@@ -3141,15 +3140,6 @@ export const getUpdateView = <
           },
           (command, [target], primitive) => {
             if (target == null) {
-              primitive(target);
-              return;
-            }
-            if (
-              SelectionApi.isSelection(target) &&
-              SelectionApi.root(target) === undefined &&
-              getActiveUpdateRoot(editor) === MAIN_ROOT_KEY &&
-              getEditorRuntimeRoot(editor) !== MAIN_ROOT_KEY
-            ) {
               primitive(target);
               return;
             }
