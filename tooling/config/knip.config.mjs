@@ -33,6 +33,9 @@ export default {
     'packages/platejs': {
       entry: entriesFor('platejs', 'packages/platejs'),
       ignore: ['dist/**', 'scripts/**', 'test/**', 'type-tests/**'],
+      // Emitted dist/*.d.ts imports Properties from csstype via plitejs types;
+      // ignoring it keeps check-knip.mjs deterministic before packages/platejs/dist is built.
+      ignoreDependencies: ['csstype'],
       project: [
         'src/**/*.{ts,tsx}!',
         '!**/*.spec.*',
