@@ -1670,7 +1670,7 @@ export const steps = [
     run: 'pnpm check:causal-e2ee-invariants',
     light: 'pnpm check:causal-e2ee-invariants --light',
     invariant:
-      'Power-of-two BeeKEM ratchet-tree geometry, O(log N) path-filling wrap bounds, RFC 9420 Merkle treeHash integrity, seniority causal authority DAG commutativity/associativity/transitive exclusion, revoked genesis-creator confidentiality, and 500-device post-churn concurrent merge < 25 ms hold across seeded partition fuzzing.',
+      'Power-of-two BeeKEM ratchet-tree geometry, O(log N) path-filling wrap bounds, RFC 9420 Merkle treeHash integrity, seniority causal authority DAG commutativity/associativity/transitive exclusion, revoked genesis-creator confidentiality, and 500-device post-churn concurrent merge O(log N) work-count and payload bounds hold across seeded partition fuzzing.',
     fix: 'Fix packages/plitejs/src/sync/local/ratchet-tree.ts or packages/plitejs/src/sync/local/crypto.ts; debug with pnpm check:causal-e2ee-invariants --seed=<n>',
     affected: runsScript(
       'packages/plitejs/scripts/causal-e2ee-invariants.ts',

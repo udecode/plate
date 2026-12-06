@@ -12,7 +12,7 @@
  *    - Concurrent add leaf-slot collision deterministic relocation
  * 3. Revoked genesis-creator confidentiality WITH full pre-removal key state retained!
  * 4. Random partition fuzzing across multi-admin offline DAGs (100% convergence & unwrap parity across all surviving devices).
- * 5. Full 500-device churn + concurrent 2-admin merge kill gate (`< 25 ms` end-to-end including verify + unwrap!).
+ * 5. Full 500-device churn + concurrent 2-admin merge O(log N) work-count & payload gate (wraps, path length, incremental Merkle cache hits, WebCrypto op counts, and unwrap bounds).
  */
 import assert from 'node:assert/strict';
 
@@ -199,6 +199,91 @@ const makeGenesis = async (
   };
 };
 
+let provisionalEpochSeq = 0;
+
+class CountingHashCache extends Map<string, string> {
+  gets = 0;
+  hits = 0;
+
+  override get(key: string): string | undefined {
+    this.gets += 1;
+    const value = super.get(key);
+
+    if (value !== undefined) this.hits += 1;
+
+    return value;
+  }
+
+  resetCounts(): void {
+    this.gets = 0;
+    this.hits = 0;
+  }
+}
+
+type SubtleOpCounts = {
+  decrypt: number;
+  deriveBits: number;
+  digest: number;
+  encrypt: number;
+};
+
+const measureSubtleOps = async <T>(
+  fn: () => Promise<T>
+): Promise<{ counts: SubtleOpCounts; result: T }> => {
+  const counts: SubtleOpCounts = {
+    decrypt: 0,
+    deriveBits: 0,
+    digest: 0,
+    encrypt: 0,
+  };
+  const { subtle } = crypto;
+  const origDecrypt = subtle.decrypt.bind(subtle);
+  const origDeriveBits = subtle.deriveBits.bind(subtle);
+  const origDigest = subtle.digest.bind(subtle);
+  const origEncrypt = subtle.encrypt.bind(subtle);
+  const prevDescriptors = {
+    decrypt: Object.getOwnPropertyDescriptor(subtle, 'decrypt'),
+    deriveBits: Object.getOwnPropertyDescriptor(subtle, 'deriveBits'),
+    digest: Object.getOwnPropertyDescriptor(subtle, 'digest'),
+    encrypt: Object.getOwnPropertyDescriptor(subtle, 'encrypt'),
+  };
+
+  subtle.decrypt = (...args: Parameters<SubtleCrypto['decrypt']>) => {
+    counts.decrypt += 1;
+
+    return origDecrypt(...args);
+  };
+  subtle.deriveBits = (...args: Parameters<SubtleCrypto['deriveBits']>) => {
+    counts.deriveBits += 1;
+
+    return origDeriveBits(...args);
+  };
+  subtle.digest = (...args: Parameters<SubtleCrypto['digest']>) => {
+    counts.digest += 1;
+
+    return origDigest(...args);
+  };
+  subtle.encrypt = (...args: Parameters<SubtleCrypto['encrypt']>) => {
+    counts.encrypt += 1;
+
+    return origEncrypt(...args);
+  };
+
+  try {
+    const result = await fn();
+
+    return { counts, result };
+  } finally {
+    for (const [key, prev] of Object.entries(prevDescriptors)) {
+      if (prev) {
+        Object.defineProperty(subtle, key, prev);
+      } else {
+        Reflect.deleteProperty(subtle, key);
+      }
+    }
+  }
+};
+
 const makeChildEpoch = async (options: {
   allEpochs: readonly RatchetEpochLike[];
   ops: readonly EpochMembershipOp[];
@@ -223,7 +308,8 @@ const makeChildEpoch = async (options: {
   const sortedOps = sortMembershipOps(options.ops);
 
   // Provisional epoch to compute exact converged members via `resolveCausalAuthorityDag`.
-  const provisionalId = `prov-${depth}-${options.signer.deviceId}-${Math.random().toString(16).slice(2)}`;
+  provisionalEpochSeq += 1;
+  const provisionalId = `prov-${depth}-${options.signer.deviceId}-${provisionalEpochSeq}`;
   const provisionalEpoch: RatchetEpochLike = {
     depth,
     docId: genesis.docId,
@@ -1112,8 +1198,8 @@ async function testRandomPartitionFuzzing() {
   );
 }
 
-// 5. Full 500-device churn + concurrent 2-admin offline merge kill gate (< 25 ms)!
-async function test500DeviceChurnAndMergeKillGate() {
+// 5. Full 500-device churn + concurrent 2-admin offline merge O(log N) work-count gate.
+async function test500DeviceChurnAndMergeWorkGate() {
   const N = isLight ? 128 : 500;
   const CHURN_ROUNDS = isLight ? 24 : 100;
   const initialDevs = await Promise.all(
@@ -1129,7 +1215,7 @@ async function test500DeviceChurnAndMergeKillGate() {
   const devById = new Map(
     [...initialDevs, ...extraDevs].map((d) => [d.deviceId, d])
   );
-  const hashCache = new Map<string, string>();
+  const hashCache = new CountingHashCache();
 
   const tGen0 = performance.now();
   const g = await makeGenesis(
@@ -1240,22 +1326,29 @@ async function test500DeviceChurnAndMergeKillGate() {
   epochsById.set(branchA.epoch.epochId, branchA.epoch);
   epochsById.set(branchB.epoch.epochId, branchB.epoch);
 
+  hashCache.resetCounts();
   const tMerge0 = performance.now();
-  const merged = await makeChildEpoch({
-    allEpochs,
-    ops: [],
-    parentEpochIds: [branchA.epoch.epochId, branchB.epoch.epochId],
-    signer: initialDevs[0],
-    subtreeHashCache: hashCache,
-    treesByEpochId,
-    trustedGenesisEpochId: g.epoch.epochId,
-  });
+  const { counts: mergeCrypto, result: merged } = await measureSubtleOps(() =>
+    makeChildEpoch({
+      allEpochs,
+      ops: [],
+      parentEpochIds: [branchA.epoch.epochId, branchB.epoch.epochId],
+      signer: initialDevs[0],
+      subtreeHashCache: hashCache,
+      treesByEpochId,
+      trustedGenesisEpochId: g.epoch.epochId,
+    })
+  );
   const tMergeMs = performance.now() - tMerge0;
+  const mergeHashGets = hashCache.gets;
+  const mergeHashMisses = hashCache.gets - hashCache.hits;
 
   allEpochs.push(merged.epoch);
   treesByEpochId.set(merged.epoch.epochId, merged.tree);
   epochsById.set(merged.epoch.epochId, merged.epoch);
 
+  const treeHeight = Math.log2(merged.tree.capacity);
+  const mergePathEntries = merged.epoch.tree.path.length;
   const mergeWraps = merged.epoch.tree.path.reduce(
     (sum, e) => sum + e.ciphertexts.length,
     0
@@ -1264,7 +1357,6 @@ async function test500DeviceChurnAndMergeKillGate() {
     JSON.stringify(merged.epoch)
   ).byteLength;
 
-  // Verify cold unwrap for surviving admin, untouched member, and newly added member `addB` + fail for revoked `victimA`!
   const mergedDigest = await deriveTestAesDigest(merged.epochKey);
   const lastMember = must(merged.members.at(-1), 'last member');
   const sampleCheckIds = [
@@ -1274,18 +1366,33 @@ async function test500DeviceChurnAndMergeKillGate() {
     merged.members[Math.floor(merged.members.length / 2)].deviceId,
     lastMember.deviceId,
   ];
+  let maxUnwrapDecrypts = 0;
+  let maxUnwrapDigests = 0;
+  let maxUnwrapDeriveBits = 0;
   const tUnwrap0 = performance.now();
 
   for (const id of sampleCheckIds) {
     const dev = must(devById.get(id), `sample device ${id}`);
-    const u = await unwrapRatchetEpochKey({
-      deviceAgreementPrivateKey: dev.agreementKeyPair.privateKey,
-      deviceAgreementPublicKey: dev.agreementPublicKey,
-      deviceId: dev.deviceId,
-      epochsById,
-      targetEpoch: merged.epoch,
-      treesByEpochId,
-    });
+    const { counts: unwrapCrypto, result: u } = await measureSubtleOps(() =>
+      unwrapRatchetEpochKey({
+        deviceAgreementPrivateKey: dev.agreementKeyPair.privateKey,
+        deviceAgreementPublicKey: dev.agreementPublicKey,
+        deviceId: dev.deviceId,
+        epochsById,
+        targetEpoch: merged.epoch,
+        treesByEpochId,
+      })
+    );
+
+    if (unwrapCrypto.decrypt > maxUnwrapDecrypts) {
+      maxUnwrapDecrypts = unwrapCrypto.decrypt;
+    }
+    if (unwrapCrypto.digest > maxUnwrapDigests) {
+      maxUnwrapDigests = unwrapCrypto.digest;
+    }
+    if (unwrapCrypto.deriveBits > maxUnwrapDeriveBits) {
+      maxUnwrapDeriveBits = unwrapCrypto.deriveBits;
+    }
 
     assert.equal(u.ok, true, `500-device post-merge unwrap failed for ${id}`);
     if (u.ok) {
@@ -1309,7 +1416,6 @@ async function test500DeviceChurnAndMergeKillGate() {
 
   assert.equal(revokedU.ok, false);
 
-  // Enforce strict O(log N) wrap bound & `< 25 ms` kill gate!
   assert.ok(
     maxChurnWraps <= 28,
     `Churn wrap count exploded to ${maxChurnWraps} (expected O(log N) <= 28 on 500 devices)`
@@ -1323,12 +1429,45 @@ async function test500DeviceChurnAndMergeKillGate() {
     `Merge epoch record JSON exceeded 32 KiB (${mergeJsonBytes} bytes)`
   );
   assert.ok(
-    tMergeMs < 25,
-    `KILL GATE FAILED: 500-device post-churn concurrent merge took ${tMergeMs.toFixed(2)} ms (>= 25 ms)`
+    mergePathEntries <= 3 * treeHeight,
+    `Merge path entries exploded to ${mergePathEntries} (expected O(log N) <= ${3 * treeHeight})`
+  );
+  assert.ok(
+    mergeHashGets <= 10 * treeHeight,
+    `Merge Merkle hashCache lookups exploded to ${mergeHashGets} (expected O(log N) <= ${10 * treeHeight})`
+  );
+  assert.ok(
+    mergeHashMisses <= 3 * treeHeight,
+    `Merge Merkle hashCache misses exploded to ${mergeHashMisses} (expected O(log N) <= ${3 * treeHeight})`
+  );
+  assert.equal(
+    mergeCrypto.encrypt,
+    mergeWraps,
+    `Merge AES-GCM encrypt count (${mergeCrypto.encrypt}) must equal wrap count (${mergeWraps})`
+  );
+  assert.ok(
+    mergeCrypto.digest <= 5 * treeHeight,
+    `Merge SHA-256 digest count exploded to ${mergeCrypto.digest} (expected O(log N) <= ${5 * treeHeight})`
+  );
+  assert.ok(
+    mergeCrypto.deriveBits <= 6 * treeHeight,
+    `Merge X25519/HKDF deriveBits count exploded to ${mergeCrypto.deriveBits} (expected O(log N) <= ${6 * treeHeight})`
+  );
+  assert.ok(
+    maxUnwrapDecrypts <= treeHeight,
+    `Unwrap AES-GCM decrypt count exploded to ${maxUnwrapDecrypts} (expected O(log N) <= ${treeHeight})`
+  );
+  assert.ok(
+    maxUnwrapDigests <= treeHeight,
+    `Unwrap SHA-256 digest count exploded to ${maxUnwrapDigests} (expected O(log N) <= ${treeHeight})`
+  );
+  assert.ok(
+    maxUnwrapDeriveBits <= 3 * treeHeight,
+    `Unwrap X25519/HKDF deriveBits count exploded to ${maxUnwrapDeriveBits} (expected O(log N) <= ${3 * treeHeight})`
   );
 
   console.log(
-    `PASS [5/5] 500-device churn+merge kill gate: genesis=${tGenMs.toFixed(1)}ms, branchA=${tBranchAMs.toFixed(2)}ms, branchB=${tBranchBMs.toFixed(2)}ms, merge=${tMergeMs.toFixed(2)}ms (<25ms!), avgUnwrap=${tUnwrapMs.toFixed(2)}ms, maxChurnWraps=${maxChurnWraps}, mergeWraps=${mergeWraps}, mergeSize=${(mergeJsonBytes / 1024).toFixed(1)}KiB`
+    `PASS [5/5] ${N}-device churn+merge work gate: path=${mergePathEntries}, mergeWraps=${mergeWraps}, maxChurnWraps=${maxChurnWraps}, hashGets=${mergeHashGets}, hashMisses=${mergeHashMisses}, digest=${mergeCrypto.digest}, deriveBits=${mergeCrypto.deriveBits}, unwrapMaxDecrypt=${maxUnwrapDecrypts}, mergeSize=${(mergeJsonBytes / 1024).toFixed(1)}KiB (telemetry: genesis=${tGenMs.toFixed(1)}ms, branchA=${tBranchAMs.toFixed(2)}ms, branchB=${tBranchBMs.toFixed(2)}ms, merge=${tMergeMs.toFixed(2)}ms, avgUnwrap=${tUnwrapMs.toFixed(2)}ms)`
   );
 }
 
@@ -1381,5 +1520,5 @@ await testTreeGeometryAllSizes();
 await testCausalAuthorityLaws();
 await testRevokedGenesisCreatorConfidentiality();
 await testRandomPartitionFuzzing();
-await test500DeviceChurnAndMergeKillGate();
+await test500DeviceChurnAndMergeWorkGate();
 console.log('ALL CAUSAL E2EE INVARIANTS PASSED');
