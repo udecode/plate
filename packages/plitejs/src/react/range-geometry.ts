@@ -658,6 +658,26 @@ const getGeometryCoordinator = (
   return coordinator;
 };
 
+/**
+ * Whether an end of `range` sits in blocks a virtualized Editable left out of
+ * its window. Resolving such a point reads the model and scans the DOM before
+ * it fails, once per range and commit.
+ */
+const isRangeVirtualized = (
+  editor: GeometryEditor,
+  editable: HTMLElement,
+  range: Range
+) => {
+  const runtime = findDOMRootRuntime(editable);
+
+  if (runtime?.editor !== editor) return false;
+
+  return [range.anchor, range.focus].some(
+    (point) =>
+      runtime.domCoverage.getBoundaryForPoint(point)?.state === 'virtualized'
+  );
+};
+
 export const resolveRangeGeometry = (
   editor: GeometryEditor,
   editable: HTMLElement,
@@ -666,6 +686,7 @@ export const resolveRangeGeometry = (
   const rangeRoot = range.anchor.root ?? range.focus.root;
 
   if (rangeRoot && getEditorRuntimeRoot(editor) !== rangeRoot) return null;
+  if (isRangeVirtualized(editor, editable, range)) return null;
 
   const collapsed = RangeApi.isCollapsed(range);
   let domRange: globalThis.Range;

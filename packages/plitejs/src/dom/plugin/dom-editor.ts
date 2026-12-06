@@ -37,6 +37,7 @@ import {
 import { readRootEntries } from '../../core/root-entries';
 import { getSelectionDOMRange } from '../../core/selection-protocol';
 import { getPlacementGeneration, placedSince } from '../../core/view-carets';
+import { countCoreWork } from '../../core/work';
 import { getOwnViewPresentation } from '../../editor-runtime-view';
 import {
   type AnyEditor as EditorType,
@@ -1248,6 +1249,7 @@ export const findDOMPointElementInRoot = (
   affinity?: 'backward' | 'forward'
 ) => {
   if (root === null) return null;
+  countCoreWork('domPointLookups');
   const entry = editor.read((state) => state.nodes.get(point.path));
 
   if (!entry || !NodeApi.isDescendant(entry[0])) return null;

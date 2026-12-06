@@ -42,6 +42,8 @@ export type CoreWork = {
   coverageCandidateChecks: number;
   coverageQueries: number;
   coverageRootKeyBuilds: number;
+  /** Model points the DOM layer looked up a rendered element for. */
+  domPointLookups: number;
   /** Sequence slots copied, each node at its width. */
   copiedSlots: number;
   encodedTokens: number;
@@ -260,6 +262,7 @@ export const coreWork: CoreWork = {
   coverageCandidateChecks: 0,
   coverageQueries: 0,
   coverageRootKeyBuilds: 0,
+  domPointLookups: 0,
   copiedSlots: 0,
   encodedTokens: 0,
   fallbacks: 0,

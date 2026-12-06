@@ -2399,7 +2399,18 @@ const extractV4BetweenCore = (
         throw new Error('Cannot extract v4 steps for element without id.');
       }
 
-      const existing = state.idMap.get(targetId);
+      let existing = state.idMap.get(targetId);
+
+      // A text stream always keeps its text leaves, so no v4 step safely turns
+      // a text block into a block container or back without corrupting forward
+      // or inverted steps: that id is removed and reinserted.
+      if (
+        existing &&
+        isTextBearingElement(existing.node) !== isTextBearingElement(targetNode)
+      ) {
+        emit({ id: targetId, op: 'remove_node' });
+        existing = undefined;
+      }
 
       if (!existing) {
         const stripped = stripLiveDescendants(targetNode, state.idMap);
