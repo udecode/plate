@@ -12,6 +12,7 @@ import { RangeApi, type Range } from '../../interfaces/range';
 import { TextApi, type Text } from '../../interfaces/text';
 import type { SyncRemoteCursor } from '../client/presence';
 import type { SyncApi } from '../plugin';
+import { createRemoteRangeProjector } from './lens-presence';
 
 type RemoteCursorDecorationContext = Readonly<{
   api: unknown;
@@ -53,16 +54,23 @@ const isSuppressedView = (editor: AnyEditor): boolean =>
 
 const getReaderSelection = (
   root: string | undefined,
-  cursor: SyncRemoteCursor
+  cursor: SyncRemoteCursor,
+  project: (range: Range) => Range | null
 ): Range | null => {
   const { selection } = cursor;
 
-  return selection &&
-    selection.anchor.root === root &&
-    selection.focus.root === root &&
-    !RangeApi.isCollapsed(selection)
-    ? selection
-    : null;
+  if (
+    !selection ||
+    selection.anchor.root !== root ||
+    selection.focus.root !== root ||
+    RangeApi.isCollapsed(selection)
+  ) {
+    return null;
+  }
+
+  const projected = project(selection);
+
+  return projected && !RangeApi.isCollapsed(projected) ? projected : null;
 };
 
 const samePoint = (left: Point, right: Point): boolean =>
@@ -89,13 +97,18 @@ const samePaintList = (
   });
 
 const collectPaintCursors = (
+  editor: AnyEditor,
   root: string | undefined,
   cursors: readonly SyncRemoteCursor[]
 ): PaintCursor[] => {
   const result: PaintCursor[] = [];
 
+  if (cursors.length === 0) return result;
+
+  const project = createRemoteRangeProjector(editor);
+
   for (const cursor of cursors) {
-    const selection = getReaderSelection(root, cursor);
+    const selection = getReaderSelection(root, cursor, project);
 
     if (selection) {
       result.push({ actor: cursor.actor, peer: cursor.peer, selection });
@@ -253,7 +266,7 @@ const getCursorPaintIndex = (
   if (cached && cached.children === children) {
     if (cached.cursors === cursors) return cached;
 
-    const nextPaint = collectPaintCursors(root, cursors);
+    const nextPaint = collectPaintCursors(editor, root, cursors);
 
     if (samePaintList(cached.paintCursors, nextPaint)) {
       // Metadata-only cursor update: reuse existing node index with zero rebuild.
@@ -275,7 +288,7 @@ const getCursorPaintIndex = (
     return rebuilt;
   }
 
-  const nextPaint = collectPaintCursors(root, cursors);
+  const nextPaint = collectPaintCursors(editor, root, cursors);
   const built = buildCursorPaintIndex(
     editor,
     root,
