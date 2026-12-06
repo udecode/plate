@@ -253,6 +253,13 @@ function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+function isRetryableInitialDistTagError(message) {
+  return (
+    message.startsWith('Missing npm dist-tags for ') ||
+    message.includes(' beta dist-tag is "')
+  );
+}
+
 export function syncAndVerifyDistTags({
   channel,
   dryRun = false,
@@ -262,22 +269,45 @@ export function syncAndVerifyDistTags({
   readDistTags = (pkg) => readNpmDistTags(pkg, env),
   runDistTagAdd = (pkg, version, tag) =>
     runCommand('npm', ['dist-tag', 'add', `${pkg}@${version}`, tag], env),
-  verifyAttempts = 6,
-  verifyDelayMs = 2000,
+  verifyAttempts = 12,
+  verifyDelayMs = 5000,
 } = {}) {
-  const before = Object.fromEntries(
-    packages.map((pkg) => [pkg, readDistTags(pkg)])
-  );
-  const targetVersion =
-    expectedVersion ||
-    (channel === 'beta' ? before.platejs?.beta : before.platejs?.latest);
+  // npm view can serve stale dist-tags from CDN edges right after publish.
+  const initialAttempts =
+    expectedVersion && !dryRun ? Math.max(1, verifyAttempts) : 1;
+  let before;
+  let targetVersion;
+  let plan;
 
-  const plan = planDistTagSync({
-    channel,
-    distTagsByPackage: before,
-    expectedVersion: targetVersion,
-    packages,
-  });
+  for (let attempt = 1; attempt <= initialAttempts; attempt += 1) {
+    before = Object.fromEntries(
+      packages.map((pkg) => [pkg, readDistTags(pkg)])
+    );
+    targetVersion =
+      expectedVersion ||
+      (channel === 'beta' ? before.platejs?.beta : before.platejs?.latest);
+
+    plan = planDistTagSync({
+      channel,
+      distTagsByPackage: before,
+      expectedVersion: targetVersion,
+      packages,
+    });
+
+    if (
+      plan.errors.length === 0 ||
+      !plan.errors.every(isRetryableInitialDistTagError)
+    ) {
+      break;
+    }
+
+    if (attempt < initialAttempts) {
+      console.info(
+        `Attempt ${attempt}/${initialAttempts}: waiting for npm dist-tag propagation (${channel}=${targetVersion})...`
+      );
+      sleepSync(verifyDelayMs);
+    }
+  }
 
   if (plan.errors.length > 0) {
     throw new Error(

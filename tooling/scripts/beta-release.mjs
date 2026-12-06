@@ -6,9 +6,10 @@ import { appendLocalCiEvent, readLocalCiEvents } from './local-ci-events.mjs';
 
 const USAGE = `Usage: node tooling/scripts/beta-release.mjs <command>
   due              print whether a beta is due and why, as JSON
-  trigger [--manual | --auto | --sync] [--dry]
+  trigger [--manual | --auto | --sync | --sync-tags] [--dry]
                    dispatch release.yml for origin's refs/pstack/local-ci-green
-                   (--manual by default; humans can also merge the green-pinned PR)
+                   (--manual by default; --sync-tags repairs dist-tags, git tags,
+                   and missing GitHub pre-release without requiring green ref)
   wake             trigger the hands-free beta workflow when green changesets
                    clear the cooldown, or sync the version PR to a newer green tip`;
 
@@ -18,6 +19,7 @@ export const VERSION_BRANCH = 'changeset-release/next';
 export const GREEN_REF = 'refs/pstack/local-ci-green';
 export const BETA = /^\d+\.\d+\.\d+-beta\.\d+$/u;
 export const AUTO_RELEASE_COOLDOWN_MS = 60 * 60_000;
+export const PUBLISH_TAG_GRACE_MS = 30 * 60_000;
 export const AUTO_RELEASE_MARKER = '<!-- beta-release:auto -->';
 export const MANUAL_RELEASE_MARKER = '<!-- beta-release:manual -->';
 export const BETA_RELEASE_AUTO_RE = /<!--\s*beta-release:auto\s*-->/u;
@@ -120,12 +122,43 @@ export const checkNpmPublished = (runner, version) => {
   );
 };
 
-export const published = (runner) => {
-  const facts = JSON.parse(
+export const publishedFacts = (runner) =>
+  JSON.parse(
     runner.out('npm', ['view', PACKAGE, 'dist-tags', 'time', '--json'])
   );
+
+export const published = (runner) => {
+  const facts = publishedFacts(runner);
   const version = facts['dist-tags'].beta;
-  return { version, at: facts.time[version] };
+  return { version, at: facts.time?.[version] };
+};
+
+export const missingTagStatus = (beta, now = new Date()) => {
+  const version = beta?.version ?? '';
+  const publishedAt = beta?.at ?? null;
+  const publishedAtMs = publishedAt ? Date.parse(publishedAt) : Number.NaN;
+  const ageMs = Number.isFinite(publishedAtMs)
+    ? Math.max(0, now.getTime() - publishedAtMs)
+    : Number.NaN;
+  const ageMinutes = Number.isFinite(ageMs) ? Math.round(ageMs / 60_000) : null;
+  const stuck = Number.isFinite(ageMs) && ageMs > PUBLISH_TAG_GRACE_MS;
+
+  if (stuck) {
+    return {
+      ageMinutes,
+      stuck: true,
+      why: `${tagOf(version)} was published ${ageMinutes}m ago (${publishedAt}) and still has no git tag; release is stuck (reconcile via release.yml mode=sync-tags or finalize-beta-tag)`,
+    };
+  }
+
+  return {
+    ageMinutes,
+    stuck: false,
+    why:
+      ageMinutes === null
+        ? `${tagOf(version)} has no tag yet, so its release is still running`
+        : `${tagOf(version)} was published ${ageMinutes}m ago and has no tag yet, so its release is still running`,
+  };
 };
 
 export const versionPr = (runner, repo = REPO) => {
@@ -266,12 +299,15 @@ export function releaseDue({
     pr: prSummary,
     prPinnedToGreen: false,
     published: beta,
+    stuck: false,
   };
   if (!fetchTag(runner, beta.version)) {
+    const missing = missingTagStatus(beta, now);
     return {
       ...facts,
       due: false,
-      why: `${tagOf(beta.version)} has no tag yet, so its release is still running`,
+      stuck: missing.stuck,
+      why: missing.why,
     };
   }
   const nextVersion = versionAt(runner, 'origin/next');
@@ -364,6 +400,10 @@ const wake = () => {
   const common = commonDir(runner);
   const events = readLocalCiEvents(common);
   const decision = releaseDue({ runner });
+  if (decision.stuck) {
+    console.error(`Stuck beta release: ${decision.why}.`);
+    return 1;
+  }
   if (decision.due) {
     const since = Date.now() - WAKE_GAP_MS;
     if (
@@ -431,11 +471,32 @@ const trigger = (args) => {
   const dry = args.includes('--dry');
   const auto = args.includes('--auto');
   const sync = args.includes('--sync');
+  const syncTags = args.includes('--sync-tags');
   const explicitManual = args.includes('--manual');
-  if (Number(auto) + Number(sync) + Number(explicitManual) > 1) {
-    return usage('pass at most one of --manual, --auto, or --sync');
+  if (
+    Number(auto) + Number(sync) + Number(syncTags) + Number(explicitManual) >
+    1
+  ) {
+    return usage(
+      'pass at most one of --manual, --auto, --sync, or --sync-tags'
+    );
   }
-  const mode = auto ? 'auto' : sync ? 'sync' : 'manual';
+  const mode = auto
+    ? 'auto'
+    : sync
+      ? 'sync'
+      : syncTags
+        ? 'sync-tags'
+        : 'manual';
+  if (syncTags) {
+    if (dry) {
+      console.info('Would dispatch release.yml mode=sync-tags.');
+      return 0;
+    }
+    dispatchReleaseWorkflow(runner, 'sync-tags');
+    console.info('Dispatched release.yml mode=sync-tags.');
+    return 0;
+  }
   fetchNext(runner);
   const green = fetchGreenRef(runner);
   if (!green || runner.contains(green, 'origin/next') !== 0) {

@@ -188,6 +188,13 @@ jobs:
           PLATE_DISABLE_PUBLISH: ${{ github.repository != 'udecode/plate' }}
         run: node tooling/scripts/release-packages.mjs --sync-dist-tags --channel beta
 
+      - name: 🏷️ Finalize missing beta tags and GitHub release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'sync-tags' && github.repository == 'udecode/plate' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+        run: node tooling/scripts/beta-release-ci.mjs finalize-tags
+
       - name: 🧭 Plan beta release on green tip
         id: beta_plan
         if: ${{ steps.release_channel.outputs.channel == 'beta' && inputs.mode != 'sync-tags' }}
