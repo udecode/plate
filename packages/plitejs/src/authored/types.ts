@@ -183,8 +183,8 @@ export type AuthoredChangesDelta = Readonly<{
    * Top-level blocks of the view whose read of changes or cards may differ:
    * each one a change reached or left, including one the commit did not
    * write and one a change was moved wholly out of, and each one holding a
-   * change whose card id changed. Under a preview they are the blocks it
-   * shows.
+   * change whose card id changed or whose card anchor moved. Under a preview
+   * they are the blocks it shows.
    */
   blocks: readonly NodeKey[];
   /** Pending changes that began or whose revision changed. */

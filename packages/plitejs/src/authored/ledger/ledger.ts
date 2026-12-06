@@ -83,7 +83,14 @@ import { ElementReads, ValueHolders } from '../tree/holders';
 import { isAuthoredSetValued } from '../tree/marks';
 import { ShownBook } from '../tree/readiness';
 import { type AuthoredResolveSchema, isTextBlock } from '../tree/resolve';
-import { type BookSink, type BookView, ChangeBook } from './book';
+import {
+  firstShownGroupRank,
+  holdsSite,
+  type PreviewAnchor,
+  syncPreviewAnchors,
+  type ViewPlaces,
+} from './anchors';
+import { type BookSink, ChangeBook } from './book';
 import type { WrittenList } from './level';
 import { mapSpans, type Pairing, rankAt, type Span, startOf } from './pairs';
 import {
@@ -95,6 +102,8 @@ import { RootProjection } from './projection';
 import { contentRootsOf, type Roots, rootOf, sameRoots } from './roots';
 import type { RunContext } from './runs';
 import { countLedgerWork } from './work';
+
+export { firstShownGroupRank, type ViewPlaces };
 
 type MarksValidator = ReturnType<typeof createDocumentMarksValidator>;
 
@@ -1102,83 +1111,6 @@ const snapshotOf = (
   return Object.freeze(snapshot) as unknown as EditorSnapshot;
 };
 
-// A view block holds a site its stored spans overlap, and a collapsed site,
-// where a block left, inside one of its spans or where two of them meet.
-const holdsSite = (
-  spans: ReadonlyArray<readonly [number, number]>,
-  from: number,
-  to: number
-) =>
-  from < to
-    ? spans.some(([head, tail]) => head < to && from < tail)
-    : spans.some(([head, tail]) => head < from && from < tail) ||
-      (spans.some(([, tail]) => tail === from) &&
-        spans.some(([head]) => head === from));
-
-/**
- * The earliest top-level block rank of `root` showing `groupId` in the active
- * view (`places` for a preview, or `stored` when `places` is null).
- *
- * @internal
- */
-export const firstShownGroupRank = (
-  book: BookView,
-  places: ViewPlaces | null,
-  root: string,
-  groupId: string,
-  limitRank?: number
-): number | null => {
-  if (!places) return book.firstRankIn(root, groupId);
-
-  const inCard = book.inCard(groupId);
-  let best = limitRank === undefined ? Number.POSITIVE_INFINITY : limitRank + 1;
-
-  for (const [from, to] of book.groupSpansIn(root, groupId)) {
-    const [low, high] = places.readers(from, to);
-
-    for (const entry of places.index.nodeRangesTouching(
-      Math.min(low, high),
-      Math.max(low, high)
-    )) {
-      if (entry.path.length !== 1) continue;
-
-      const rank = getDefined(entry.path[0]);
-
-      if (rank >= best) continue;
-
-      const spans = places.spans(entry.from, entry.to);
-
-      if (!holdsSite(spans, from, to)) continue;
-
-      for (const id of book.idsShown(root, spans, places.dissolves)) {
-        if (inCard(id)) {
-          best = rank;
-          break;
-        }
-      }
-    }
-  }
-
-  return best <= (limitRank ?? Number.POSITIVE_INFINITY) &&
-    Number.isFinite(best)
-    ? best
-    : null;
-};
-
-/**
- * What a view of a mode reads at its own places of a root: the root it
- * shows, the stored ranges each of its ranges shows and whether it takes
- * away a stored token.
- *
- * @internal
- */
-export type ViewPlaces = Readonly<{
-  dissolves: (position: number) => boolean;
-  index: DocumentIndex;
-  readers: (from: number, to: number) => readonly [number, number];
-  spans: (from: number, to: number) => ReadonlyArray<readonly [number, number]>;
-}>;
-
 // A preview that drops a root shows no block of it, so its places read
 // nothing rather than the stored root.
 const DROPPED_PLACES: ViewPlaces = Object.freeze({
@@ -1212,6 +1144,10 @@ export class ReviewLedger {
   // it last published, so that run still names the view blocks that showed a
   // change.
   private readonly held = new WeakMap<BookSink, Map<string, Held>>();
+  private readonly previewAnchors = new WeakMap<
+    BookSink,
+    Map<string, Map<string, PreviewAnchor>>
+  >();
   private checked: Roots = new Map();
   private readonly commits = new WeakMap<
     EditorCommit,
@@ -1284,11 +1220,14 @@ export class ReviewLedger {
     const sink = this.book.subscribe(mode);
 
     this.held.set(sink, new Map());
+    this.previewAnchors.set(sink, new Map());
 
     return sink;
   }
 
   unsubscribe(sink: BookSink) {
+    this.held.delete(sink);
+    this.previewAnchors.delete(sink);
     this.book.unsubscribe(sink);
   }
 
@@ -1419,14 +1358,23 @@ export class ReviewLedger {
         if (idsOf(ids) !== idsOf(shows)) ranks.add(rank);
       }
     }
-    if (places && delta.groups.length > 0) {
-      for (const groupId of delta.groups) {
-        if (!book.has(groupId)) continue;
+    const anchorsByRoot = getDefined(this.previewAnchors.get(sink));
 
-        const anchor = firstShownGroupRank(book, places, root, groupId);
+    if (!places || last !== mode) {
+      anchorsByRoot.clear();
+    }
+    if (places) {
+      const previewMode = getDefined(mode);
 
-        if (anchor !== null) ranks.add(anchor);
-      }
+      syncPreviewAnchors({
+        anchorsByRoot,
+        book,
+        changedGroups: delta.groups,
+        identity: (node) => this.identity(node, previewMode),
+        places,
+        ranks,
+        root,
+      });
     }
 
     return {
