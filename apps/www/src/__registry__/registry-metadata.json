@@ -1,5 +1,5 @@
 {
-  "generation": "3a20c8cdd717a2830ff145ff176f59e9fccf2b782f9b6302b805a3ef1b366586",
+  "generation": "30e6ca333581f41f054495f35d291607a7a8c30ab73e0da934ebdc1203f66660",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -1129,7 +1129,6 @@
           "title": "Media Toolbar",
           "type": "registry:component",
           "dependencies": [
-            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs",
@@ -3380,6 +3379,7 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
@@ -3387,7 +3387,9 @@
             "@plate/inert-remote-media",
             "@plate/media-preview-dialog",
             "@plate/media-toolbar",
-            "@plate/resize-handle"
+            "@plate/resize-handle",
+            "button",
+            "separator"
           ]
         },
         {
@@ -16821,7 +16823,6 @@
           "title": "Media Toolbar",
           "type": "registry:component",
           "dependencies": [
-            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs",
@@ -19069,6 +19070,7 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
@@ -19076,7 +19078,9 @@
             "@plate/inert-remote-media",
             "@plate/media-preview-dialog",
             "@plate/media-toolbar",
-            "@plate/resize-handle"
+            "@plate/resize-handle",
+            "button",
+            "separator"
           ]
         },
         {
@@ -32510,7 +32514,6 @@
           "title": "Media Toolbar",
           "type": "registry:component",
           "dependencies": [
-            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs",
@@ -34756,6 +34759,7 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
@@ -34763,7 +34767,9 @@
             "@plate/inert-remote-media",
             "@plate/media-preview-dialog",
             "@plate/media-toolbar",
-            "@plate/resize-handle"
+            "@plate/resize-handle",
+            "button",
+            "separator"
           ]
         },
         {

@@ -1,10 +1,5 @@
 import { cn } from 'cn';
-import {
-  type BaseImagePlugin,
-  DEFAULT_IMAGE_WRAP_MARGIN,
-  type ImageCrop,
-  type ImageWrapMode,
-} from 'platejs/media';
+import type { BaseImagePlugin, ImageCrop, ImageWrap } from 'platejs/media';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
 
@@ -14,8 +9,10 @@ import {
   PendingRemoteMediaCard,
 } from './inert-remote-media';
 
+const DEFAULT_WRAP_MARGIN = 12;
+
 const IMAGE_WRAP_STATIC_CSS = `
-[data-editor="true"]:has([data-wrap-mode="wrap"])::after {
+[data-editor="true"]:has([data-image-wrap])::after {
   content: "";
   display: table;
   clear: both;
@@ -27,50 +24,24 @@ const hasActiveCrop = (crop: ImageCrop | undefined): crop is ImageCrop =>
   (crop.top > 0 || crop.right > 0 || crop.bottom > 0 || crop.left > 0);
 
 const getStaticWrapElementStyle = (
-  wrapMode: ImageWrapMode | undefined,
-  wrapSide: 'left' | 'right',
+  wrap: ImageWrap | undefined,
   wrapMargin: number,
   width: number | string | undefined
-): React.CSSProperties | undefined => {
-  if (!wrapMode) return undefined;
-
-  if (wrapMode === 'wrap') {
-    return {
-      float: wrapSide,
-      marginBottom: wrapMargin,
-      ...(wrapSide === 'right'
-        ? { marginLeft: wrapMargin }
-        : { marginRight: wrapMargin }),
-      maxWidth: '100%',
-      position: 'relative',
-      width: width ?? '50%',
-      zIndex: 1,
-    };
-  }
-  if (wrapMode === 'break') {
-    return {
-      clear: 'both',
-      marginBottom: wrapMargin,
-      marginTop: wrapMargin,
-    };
-  }
-  if (wrapMode === 'inline') {
+): React.CSSProperties => {
+  if (!wrap) {
     return { clear: 'both' };
-  }
-  if (wrapMode === 'behind') {
-    return {
-      marginBottom: wrapMargin,
-      marginTop: wrapMargin,
-      position: 'relative',
-      zIndex: 0,
-    };
   }
 
   return {
+    float: wrap,
     marginBottom: wrapMargin,
-    marginTop: wrapMargin,
+    ...(wrap === 'right'
+      ? { marginLeft: wrapMargin }
+      : { marginRight: wrapMargin }),
+    maxWidth: '100%',
     position: 'relative',
-    zIndex: 20,
+    width: width ?? '50%',
+    zIndex: 1,
   };
 };
 
@@ -84,8 +55,8 @@ export function ImageElementStatic(
     naturalWidth,
     url,
     width,
+    wrap,
     wrapMargin,
-    wrapMode,
   } = props.element;
   const hasNaturalSize =
     typeof naturalWidth === 'number' &&
@@ -95,16 +66,9 @@ export function ImageElementStatic(
     Number.isFinite(naturalHeight) &&
     naturalHeight > 0;
   const textAlign = getMediaTextAlign(props.element);
-  const effectiveWrapMargin = wrapMargin ?? DEFAULT_IMAGE_WRAP_MARGIN;
-  const wrapSide =
-    textAlign === 'right' || textAlign === 'end' ? 'right' : 'left';
-  const isWrapped = wrapMode === 'wrap';
-  const wrapStyle = getStaticWrapElementStyle(
-    wrapMode,
-    wrapSide,
-    effectiveWrapMargin,
-    width
-  );
+  const isWrapped = wrap === 'left' || wrap === 'right';
+  const effectiveWrapMargin = wrapMargin ?? DEFAULT_WRAP_MARGIN;
+  const wrapStyle = getStaticWrapElementStyle(wrap, effectiveWrapMargin, width);
   const inert = isInertRemoteMedia(props.editor, url, props.attributes);
   const cropped = hasActiveCrop(crop);
 
@@ -185,14 +149,11 @@ export function ImageElementStatic(
       {...props}
       attributes={{
         ...props.attributes,
-        ...(wrapMode ? { 'data-wrap-mode': wrapMode } : {}),
-        ...(isWrapped ? { 'data-wrap-side': wrapSide } : {}),
+        ...(isWrapped
+          ? { 'data-image-wrap': wrap }
+          : { 'data-image-block': '' }),
       }}
-      className={cn(
-        wrapMode === 'inline' || isWrapped ? 'py-1' : 'py-2.5',
-        wrapMode === 'behind' && 'opacity-85',
-        wrapMode === 'in-front' && '[&_figure]:shadow-md'
-      )}
+      className={isWrapped ? 'py-1' : 'py-2.5'}
       style={wrapStyle}
     >
       {isWrapped && (
@@ -200,7 +161,7 @@ export function ImageElementStatic(
           {IMAGE_WRAP_STATIC_CSS}
         </style>
       )}
-      <div style={{ textAlign: isWrapped ? wrapSide : textAlign }}>
+      <div style={{ textAlign: isWrapped ? wrap : textAlign }}>
         <figure
           className={cn(
             'group relative m-0',
@@ -212,7 +173,7 @@ export function ImageElementStatic(
             <div>{renderStaticImage()}</div>
           </div>
           <CaptionStatic
-            align={isWrapped ? wrapSide : textAlign}
+            align={isWrapped ? wrap : textAlign}
             element={props.element}
           >
             {props.children}

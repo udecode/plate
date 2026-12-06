@@ -7444,10 +7444,9 @@
             "type": "boolean"
           },
           {
-            "name": "cropping",
+            "name": "actions",
             "required": false,
-            "type": "boolean",
-            "default": "false"
+            "type": "React.ReactNode"
           },
           {
             "name": "disabled",
@@ -7456,35 +7455,30 @@
             "default": "false"
           },
           {
-            "name": "hasCrop",
+            "name": "footer",
+            "required": false,
+            "type": "React.ReactNode"
+          },
+          {
+            "name": "inlineEdit",
+            "required": false,
+            "type": "{ ariaLabel: string; icon: React.ReactNode; label: string; onSave: (value: string) => boolean | void; placeholder: string; value: string; }"
+          },
+          {
+            "name": "keepOpen",
             "required": false,
             "type": "boolean",
             "default": "false"
           },
           {
-            "name": "onCropApply",
-            "required": false,
-            "type": "() => void"
-          },
-          {
-            "name": "onCropCancel",
-            "required": false,
-            "type": "() => void"
-          },
-          {
-            "name": "onCropReset",
-            "required": false,
-            "type": "() => void"
-          },
-          {
-            "name": "onCropStart",
-            "required": false,
-            "type": "() => void"
-          },
-          {
             "name": "onPreview",
             "required": false,
             "type": "() => void"
+          },
+          {
+            "name": "override",
+            "required": false,
+            "type": "React.ReactNode"
           },
           {
             "name": "placement",

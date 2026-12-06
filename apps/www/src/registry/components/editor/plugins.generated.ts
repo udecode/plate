@@ -201,8 +201,8 @@ export interface ImageElement extends Element {
   readonly title?: string;
   readonly url: string;
   readonly width?: number | string;
+  readonly wrap?: "left" | "right";
   readonly wrapMargin?: number;
-  readonly wrapMode?: "inline" | "wrap" | "break" | "behind" | "in-front";
 }
 
 export interface InlineEquationElement extends Element {

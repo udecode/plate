@@ -1,24 +1,31 @@
 'use client';
 
 import { cn } from 'cn';
-import { useIsLocked } from 'platejs/lock/react';
 import {
-  DEFAULT_IMAGE_WRAP_MARGIN,
-  type ImageCrop,
-  type ImageWrapMode,
-  normalizeImageCrop,
-} from 'platejs/media';
+  AlignLeftIcon,
+  AlignRightIcon,
+  CropIcon,
+  MinusIcon,
+  PlusIcon,
+  TextIcon,
+} from 'lucide-react';
+import { useIsLocked } from 'platejs/lock/react';
+import type { ImageCrop, ImageWrap } from 'platejs/media';
 import { ImagePlugin } from 'platejs/media/react';
 import {
   EditorElement,
   useEditor,
   useEditorFocused,
+  useEditorReadOnly,
   useElementSelected,
   usePath,
   useViewStore,
   type EditorElementProps,
 } from 'platejs/react';
 import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Separator } from '@/components/ui/separator';
 
 import { Caption, getMediaTextAlign } from './caption';
 import {
@@ -33,24 +40,27 @@ import {
   ResizeHandle,
 } from './resize-handle';
 
+const DEFAULT_WRAP_MARGIN = 12;
+const MAX_WRAP_MARGIN = 64;
+const WRAP_MARGIN_STEP = 4;
 const EMPTY_CROP: ImageCrop = { bottom: 0, left: 0, right: 0, top: 0 };
 const MIN_CROP_VISIBLE = 10;
+const MIN_IMAGE_WIDTH = 92;
 
 const IMAGE_WRAP_CSS = `
-[data-editor="true"]:has([data-wrap-mode="wrap"])::after {
+[data-editor="true"]:has([data-image-wrap])::after {
   content: "";
   display: table;
   clear: both;
 }
-.editor-draggable:has(> .editor-blockWrapper > [data-wrap-mode="wrap"]) {
+.editor-draggable:has(> .editor-blockWrapper > [data-image-wrap]) {
   z-index: 1;
 }
-.editor-draggable:has(> .editor-blockWrapper > [data-wrap-mode="wrap"]) > .editor-blockWrapper,
-.editor-draggable:has(> .editor-blockWrapper > [data-wrap-mode="wrap"]) ~ .editor-draggable > .editor-blockWrapper {
+.editor-draggable:has(> .editor-blockWrapper > [data-image-wrap]) > .editor-blockWrapper,
+.editor-draggable:has(> .editor-blockWrapper > [data-image-wrap]) ~ .editor-draggable:not(:has(> .editor-blockWrapper > [data-image-block])) > .editor-blockWrapper {
   display: block;
 }
-.editor-draggable:has(> .editor-blockWrapper > [data-wrap-mode="break"]),
-.editor-draggable:has(> .editor-blockWrapper > [data-wrap-mode="inline"]) {
+.editor-draggable:has(> .editor-blockWrapper > [data-image-block]) {
   clear: both;
 }
 `;
@@ -114,10 +124,11 @@ const hasActiveCrop = (crop: ImageCrop | undefined): crop is ImageCrop =>
   crop !== undefined &&
   (crop.top > 0 || crop.right > 0 || crop.bottom > 0 || crop.left > 0);
 
-const clampCropEdge = (value: number, opposite: number) =>
-  Math.round(
-    Math.min(100 - opposite - MIN_CROP_VISIBLE, Math.max(0, value)) * 10
-  ) / 10;
+const clampCropEdge = (value: number, opposite: number) => {
+  const maxEdge = Math.max(0, 100 - opposite - MIN_CROP_VISIBLE);
+
+  return Math.round(Math.min(maxEdge, Math.max(0, value)) * 10) / 10;
+};
 
 const applyCropHandleDelta = (
   start: ImageCrop,
@@ -139,51 +150,55 @@ const applyCropHandleDelta = (
     : start.top,
 });
 
-const getWrapElementStyle = (
-  wrapMode: ImageWrapMode | undefined,
-  wrapSide: 'left' | 'right',
-  wrapMargin: number,
-  width: number | string | undefined
-): React.CSSProperties | undefined => {
-  if (!wrapMode) return undefined;
+const resolveWrappedPixelWidth = (
+  width: number | string | undefined,
+  editableWidth: number | undefined,
+  maxWidth: number | undefined
+): number | undefined => {
+  if (typeof width === 'number' && Number.isFinite(width) && width > 0) {
+    return width;
+  }
+  if (!editableWidth || editableWidth <= 0) return undefined;
 
-  if (wrapMode === 'wrap') {
-    return {
-      float: wrapSide,
-      marginBottom: wrapMargin,
-      ...(wrapSide === 'right'
-        ? { marginLeft: wrapMargin }
-        : { marginRight: wrapMargin }),
-      maxWidth: '100%',
-      position: 'relative',
-      zIndex: 1,
-      ...(typeof width === 'number' ? {} : { width: width ?? '50%' }),
-    };
+  const trimmed = typeof width === 'string' ? width.trim() : undefined;
+
+  if (trimmed?.endsWith('px')) {
+    const px = Number.parseFloat(trimmed);
+
+    if (Number.isFinite(px) && px > 0) {
+      return maxWidth ? Math.min(maxWidth, Math.max(MIN_IMAGE_WIDTH, px)) : px;
+    }
   }
-  if (wrapMode === 'break') {
-    return {
-      clear: 'both',
-      marginBottom: wrapMargin,
-      marginTop: wrapMargin,
-    };
-  }
-  if (wrapMode === 'inline') {
+
+  const percent = trimmed?.endsWith('%') ? Number.parseFloat(trimmed) : 50;
+  const ratio = Number.isFinite(percent) && percent > 0 ? percent / 100 : 0.5;
+  const computed = Math.round(editableWidth * ratio);
+
+  return maxWidth
+    ? Math.min(maxWidth, Math.max(MIN_IMAGE_WIDTH, computed))
+    : Math.max(MIN_IMAGE_WIDTH, computed);
+};
+
+const getWrapElementStyle = (
+  wrap: ImageWrap | undefined,
+  wrapMargin: number,
+  width: number | string | undefined,
+  hasResolvedWrappedWidth: boolean
+): React.CSSProperties => {
+  if (!wrap) {
     return { clear: 'both' };
-  }
-  if (wrapMode === 'behind') {
-    return {
-      marginBottom: wrapMargin,
-      marginTop: wrapMargin,
-      position: 'relative',
-      zIndex: 0,
-    };
   }
 
   return {
+    float: wrap,
     marginBottom: wrapMargin,
-    marginTop: wrapMargin,
+    ...(wrap === 'right'
+      ? { marginLeft: wrapMargin }
+      : { marginRight: wrapMargin }),
+    maxWidth: '100%',
     position: 'relative',
-    zIndex: 20,
+    zIndex: 1,
+    ...(hasResolvedWrappedWidth ? {} : { width: width ?? '50%' }),
   };
 };
 
@@ -208,12 +223,63 @@ function PreviewableImageElement(
   return <ImageElementView {...props} previewOpen={previewOpen} />;
 }
 
+const readEditableContentWidth = (
+  editor: ReturnType<typeof useEditor>
+): number | undefined => {
+  const editable = editor.api.dom.editable();
+
+  if (!editable) return undefined;
+
+  const win = editable.ownerDocument.defaultView;
+  const style = win?.getComputedStyle(editable);
+  const paddingX = style
+    ? (Number.parseFloat(style.paddingLeft) || 0) +
+      (Number.parseFloat(style.paddingRight) || 0)
+    : 0;
+  const width = Math.round(editable.clientWidth - paddingX);
+
+  return width > 0 ? width : undefined;
+};
+
+function useEditableWidth(
+  editor: ReturnType<typeof useEditor>,
+  enabled: boolean
+) {
+  const subscribe = React.useCallback(
+    (onStoreChange: () => void) => {
+      if (!enabled || typeof ResizeObserver === 'undefined') {
+        return () => {};
+      }
+
+      const editable = editor.api.dom.editable();
+
+      if (!editable) return () => {};
+
+      const observer = new ResizeObserver(onStoreChange);
+
+      observer.observe(editable);
+
+      return () => {
+        observer.disconnect();
+      };
+    },
+    [editor, enabled]
+  );
+
+  return React.useSyncExternalStore(
+    subscribe,
+    () => (enabled ? readEditableContentWidth(editor) : undefined),
+    () => undefined
+  );
+}
+
 function ImageElementView({
   previewOpen,
   ...props
 }: EditorElementProps<typeof ImagePlugin> & { previewOpen: boolean }) {
   const path = usePath();
   const locked = useIsLocked(path);
+  const readOnly = useEditorReadOnly();
   const focused = useEditorFocused();
   const selected = useElementSelected({ mode: 'object' });
   const textAlign = getMediaTextAlign(props.element);
@@ -226,9 +292,13 @@ function ImageElementView({
   } | null>(null);
   const cropStageRef = React.useRef<HTMLDivElement>(null);
 
-  if (cropping && (!selected || locked)) {
+  const canCrop = selected && !locked && !readOnly;
+
+  if (cropping && !canCrop) {
     setCropping(false);
   }
+
+  const isCropping = cropping && canCrop;
 
   const inert = isInertRemoteMedia(
     editor,
@@ -236,8 +306,11 @@ function ImageElementView({
     props.attributes,
     editor.userId
   );
-  const { crop, naturalHeight, naturalWidth, wrapMargin, wrapMode } =
-    props.element;
+  const { crop, naturalHeight, naturalWidth, wrap, wrapMargin } = props.element;
+  const isWrapped = wrap === 'left' || wrap === 'right';
+  const effectiveWrapMargin = wrapMargin ?? DEFAULT_WRAP_MARGIN;
+  const editableWidth = useEditableWidth(editor, isWrapped);
+
   const hasNaturalSize =
     typeof naturalWidth === 'number' &&
     Number.isFinite(naturalWidth) &&
@@ -252,46 +325,49 @@ function ImageElementView({
     intrinsicWidth > 0 &&
     typeof intrinsicHeight === 'number' &&
     intrinsicHeight > 0;
-  const effectiveWrapMargin = wrapMargin ?? DEFAULT_IMAGE_WRAP_MARGIN;
-  const wrapSide =
-    textAlign === 'right' || textAlign === 'end' ? 'right' : 'left';
-  const isWrapped = wrapMode === 'wrap';
+  const maxWrapWidth =
+    isWrapped && editableWidth && editableWidth > 0
+      ? Math.max(MIN_IMAGE_WIDTH, editableWidth - effectiveWrapMargin)
+      : undefined;
+  const resolvedWrappedWidth = isWrapped
+    ? resolveWrappedPixelWidth(props.element.width, editableWidth, maxWrapWidth)
+    : undefined;
   const wrapStyle = getWrapElementStyle(
-    wrapMode,
-    wrapSide,
+    wrap,
     effectiveWrapMargin,
-    props.element.width
+    props.element.width,
+    resolvedWrappedWidth !== undefined
   );
   const preview = editor.plugin(MediaPreviewPlugin);
   const openPreview =
-    inert || !preview.installed || cropping
+    inert || !preview.installed || isCropping
       ? undefined
       : () => {
           preview.api.open(path, props.element.url);
         };
   const committedHasCrop = hasActiveCrop(crop);
   const draftHasCrop = hasActiveCrop(draftCrop);
-  const editableWidth = isWrapped
-    ? editor.api.dom.editable()?.clientWidth
-    : undefined;
 
   const startCrop = () => {
-    if (inert || locked) return;
+    if (inert || locked || readOnly) return;
     setDraftCrop(crop ?? EMPTY_CROP);
     setCropping(true);
   };
 
-  const commitCrop = (nextCrop: ImageCrop | undefined) => {
-    editor.update((tx) => {
-      tx.history.isolate();
-      tx.plugin(ImagePlugin).set({ crop: nextCrop }, { at: path });
-    });
-    setCropping(false);
-    editor.api.dom.focus();
-  };
+  const commitCrop = React.useCallback(
+    (nextCrop: ImageCrop | undefined) => {
+      editor.update((tx) => {
+        tx.history.isolate();
+        tx.plugin(ImagePlugin).set({ crop: nextCrop }, { at: path });
+      });
+      setCropping(false);
+      editor.api.dom.focus();
+    },
+    [editor, path]
+  );
 
   const applyCrop = () => {
-    commitCrop(normalizeImageCrop(draftCrop));
+    commitCrop(hasActiveCrop(draftCrop) ? draftCrop : undefined);
   };
 
   const cancelCrop = () => {
@@ -304,41 +380,62 @@ function ImageElementView({
     commitCrop(undefined);
   };
 
-  React.useEffect(() => {
-    if (!cropping) return undefined;
+  const onCropKeyDown = React.useEffectEvent((event: KeyboardEvent) => {
+    if (event.isComposing) return;
 
     const doc =
       cropStageRef.current?.ownerDocument ??
       editor.api.dom.editable()?.ownerDocument ??
       document;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Enter') {
-        // native-override: Commit active image crop on Enter without splitting the block.
-        event.preventDefault();
-        event.stopPropagation();
-        const nextCrop = normalizeImageCrop(draftCrop);
+    const rawTarget = event.target;
+    const scopeNode =
+      rawTarget instanceof Node && rawTarget !== doc && rawTarget !== doc.body
+        ? rawTarget
+        : doc.activeElement;
+    const scopeElement =
+      scopeNode instanceof Element ? scopeNode : scopeNode?.parentElement;
+    const editable = editor.api.dom.editable();
+    const cropStage = cropStageRef.current;
+    const cropToolbar = scopeElement?.closest(
+      '[data-slot="image-crop-toolbar"]'
+    );
+    const insideScope =
+      Boolean(cropToolbar) ||
+      Boolean(scopeNode && cropStage?.contains(scopeNode)) ||
+      Boolean(scopeNode && editable?.contains(scopeNode));
 
-        editor.update((tx) => {
-          tx.history.isolate();
-          tx.plugin(ImagePlugin).set({ crop: nextCrop }, { at: path });
-        });
-        setCropping(false);
-        editor.api.dom.focus();
-      } else if (event.key === 'Escape') {
-        // native-override: Cancel active image crop on Escape and keep selection on the image.
-        event.preventDefault();
-        event.stopPropagation();
-        setCropping(false);
-        editor.api.dom.focus();
-      }
-    };
+    if (!insideScope) return;
 
-    doc.addEventListener('keydown', onKeyDown, true);
+    if (event.key === 'Enter') {
+      if (cropToolbar && scopeElement?.closest('button')) return;
+
+      // native-override: Commit active image crop on Enter without splitting the block.
+      event.preventDefault();
+      event.stopPropagation();
+      commitCrop(hasActiveCrop(draftCrop) ? draftCrop : undefined);
+    } else if (event.key === 'Escape') {
+      // native-override: Cancel active image crop on Escape and keep selection on the image.
+      event.preventDefault();
+      event.stopPropagation();
+      setCropping(false);
+      editor.api.dom.focus();
+    }
+  });
+
+  React.useEffect(() => {
+    if (!isCropping) return undefined;
+
+    const doc =
+      cropStageRef.current?.ownerDocument ??
+      editor.api.dom.editable()?.ownerDocument ??
+      document;
+
+    doc.addEventListener('keydown', onCropKeyDown, true);
 
     return () => {
-      doc.removeEventListener('keydown', onKeyDown, true);
+      doc.removeEventListener('keydown', onCropKeyDown, true);
     };
-  }, [cropping, draftCrop, editor, path]);
+  }, [editor, isCropping]);
 
   const startCropHandleDrag = (
     direction: CropHandleDirection,
@@ -401,6 +498,27 @@ function ImageElementView({
     setDraftCrop((current) => applyCropHandleDelta(current, direction, dx, dy));
   };
 
+  const setWrap = (nextWrap: ImageWrap | undefined) => {
+    editor.update((tx) => {
+      tx.history.isolate();
+      tx.plugin(ImagePlugin).set(
+        nextWrap
+          ? { wrap: nextWrap }
+          : { wrap: undefined, wrapMargin: undefined },
+        { at: path }
+      );
+    });
+  };
+
+  const setWrapMargin = (nextMargin: number) => {
+    const clamped = Math.min(MAX_WRAP_MARGIN, Math.max(0, nextMargin));
+
+    editor.update((tx) => {
+      tx.history.isolate();
+      tx.plugin(ImagePlugin).set({ wrapMargin: clamped }, { at: path });
+    });
+  };
+
   const renderImage = () => {
     if (inert) {
       return (
@@ -419,13 +537,14 @@ function ImageElementView({
       }
     };
 
-    if (cropping) {
+    if (isCropping) {
       return (
         <div
           ref={cropStageRef}
-          className="relative overflow-hidden rounded-sm select-none"
+          className="relative overflow-hidden rounded-sm select-none focus:outline-none"
           data-editor-prevent-deselect=""
           data-slot="image-crop-stage"
+          tabIndex={-1}
         >
           {/* oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] Crop preview renders the document-owned full source image underneath interactive crop handles. */}
           <img
@@ -599,34 +718,216 @@ function ImageElementView({
     );
   };
 
+  const hasCrop = isCropping
+    ? draftHasCrop || committedHasCrop
+    : committedHasCrop;
+
+  const cropToolbar = isCropping ? (
+    <div className="flex items-center gap-1" data-slot="image-crop-toolbar">
+      <Button
+        size="sm"
+        variant="default"
+        onClick={applyCrop}
+        onMouseDown={(event) => {
+          // native-override: Keep the image selected while committing crop mode.
+          event.preventDefault();
+        }}
+      >
+        Apply
+      </Button>
+
+      <Button
+        disabled={!hasCrop}
+        size="sm"
+        variant="ghost"
+        onClick={resetCrop}
+        onMouseDown={(event) => {
+          // native-override: Keep the image selected while resetting crop bounds.
+          event.preventDefault();
+        }}
+      >
+        Reset crop
+      </Button>
+
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={cancelCrop}
+        onMouseDown={(event) => {
+          // native-override: Keep the image selected while cancelling crop mode.
+          event.preventDefault();
+        }}
+      >
+        Cancel
+      </Button>
+    </div>
+  ) : undefined;
+
+  const layoutFooter = (
+    <div
+      className="mt-1 flex flex-wrap items-center gap-1 border-t border-border/60 pt-1"
+      data-slot="image-layout-bar"
+    >
+      <div
+        aria-label="Image text wrapping"
+        className="flex items-center gap-0.5"
+        role="group"
+      >
+        <Button
+          aria-pressed={!isWrapped}
+          className={cn(!isWrapped && 'bg-accent text-accent-foreground')}
+          data-state={!isWrapped ? 'on' : 'off'}
+          size="xs"
+          variant="ghost"
+          onClick={() => setWrap(undefined)}
+          onMouseDown={(event) => {
+            // native-override: Keep image node selection active when switching to block flow.
+            event.preventDefault();
+          }}
+        >
+          Block
+        </Button>
+        <Button
+          aria-pressed={wrap === 'left'}
+          className={cn(wrap === 'left' && 'bg-accent text-accent-foreground')}
+          data-state={wrap === 'left' ? 'on' : 'off'}
+          size="xs"
+          variant="ghost"
+          onClick={() => setWrap('left')}
+          onMouseDown={(event) => {
+            // native-override: Keep image node selection active when wrapping left.
+            event.preventDefault();
+          }}
+        >
+          <AlignLeftIcon className="size-3.5" />
+          Wrap left
+        </Button>
+        <Button
+          aria-pressed={wrap === 'right'}
+          className={cn(wrap === 'right' && 'bg-accent text-accent-foreground')}
+          data-state={wrap === 'right' ? 'on' : 'off'}
+          size="xs"
+          variant="ghost"
+          onClick={() => setWrap('right')}
+          onMouseDown={(event) => {
+            // native-override: Keep image node selection active when wrapping right.
+            event.preventDefault();
+          }}
+        >
+          <AlignRightIcon className="size-3.5" />
+          Wrap right
+        </Button>
+      </div>
+
+      {isWrapped && (
+        <>
+          <Separator orientation="vertical" className="mx-0.5 h-4" />
+          <div
+            aria-label="Image wrap margin"
+            className="flex items-center gap-0.5"
+            role="group"
+          >
+            <Button
+              aria-label="Decrease wrap margin"
+              disabled={effectiveWrapMargin <= 0}
+              size="icon-xs"
+              variant="ghost"
+              onClick={() =>
+                setWrapMargin(effectiveWrapMargin - WRAP_MARGIN_STEP)
+              }
+              onMouseDown={(event) => {
+                // native-override: Keep image selected while adjusting wrap margin.
+                event.preventDefault();
+              }}
+            >
+              <MinusIcon />
+            </Button>
+            <span
+              className="min-w-8 text-center text-xs text-muted-foreground tabular-nums"
+              data-slot="image-wrap-margin"
+            >
+              {effectiveWrapMargin}px
+            </span>
+            <Button
+              aria-label="Increase wrap margin"
+              disabled={effectiveWrapMargin >= MAX_WRAP_MARGIN}
+              size="icon-xs"
+              variant="ghost"
+              onClick={() =>
+                setWrapMargin(effectiveWrapMargin + WRAP_MARGIN_STEP)
+              }
+              onMouseDown={(event) => {
+                // native-override: Keep image selected while adjusting wrap margin.
+                event.preventDefault();
+              }}
+            >
+              <PlusIcon />
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+
   return (
     <MediaToolbar
-      cropping={cropping}
+      actions={
+        inert ? undefined : (
+          <Button
+            aria-pressed={committedHasCrop}
+            className={cn(
+              committedHasCrop && 'bg-accent text-accent-foreground'
+            )}
+            data-state={committedHasCrop ? 'on' : 'off'}
+            size="sm"
+            variant="ghost"
+            onClick={startCrop}
+            onMouseDown={(event) => {
+              // native-override: Keep the image selected when entering crop mode.
+              event.preventDefault();
+            }}
+          >
+            <CropIcon className="size-3.5" />
+            Crop
+          </Button>
+        )
+      }
       disabled={previewOpen}
-      hasCrop={cropping ? draftHasCrop || committedHasCrop : committedHasCrop}
+      footer={layoutFooter}
+      inlineEdit={{
+        ariaLabel: 'Alt text',
+        icon: <TextIcon className="size-4" />,
+        label: 'Alt text',
+        onSave: (nextAlt) => {
+          editor.update((tx) => {
+            tx.history.isolate();
+            tx.plugin(ImagePlugin).set(
+              { alt: nextAlt.trim() || undefined },
+              { at: path }
+            );
+          });
+        },
+        placeholder: 'Describe the image...',
+        value: props.element.alt ?? '',
+      }}
+      keepOpen={isCropping}
+      override={cropToolbar}
       plugin={ImagePlugin}
       selected={selected}
-      onCropApply={applyCrop}
-      onCropCancel={cancelCrop}
-      onCropReset={resetCrop}
-      onCropStart={inert ? undefined : startCrop}
       onPreview={openPreview}
     >
       <EditorElement
         {...props}
         attributes={{
           ...props.attributes,
-          ...(wrapMode ? { 'data-wrap-mode': wrapMode } : {}),
-          ...(isWrapped ? { 'data-wrap-side': wrapSide } : {}),
+          ...(isWrapped
+            ? { 'data-image-wrap': wrap }
+            : { 'data-image-block': '' }),
         }}
-        className={cn(
-          wrapMode === 'inline' || isWrapped ? 'py-1' : 'py-2.5',
-          wrapMode === 'behind' && !selected && !cropping && 'opacity-85',
-          wrapMode === 'in-front' && '[&_[data-ink-box]]:shadow-md'
-        )}
+        className={isWrapped ? 'py-1' : 'py-2.5'}
         style={wrapStyle}
       >
-        {wrapMode && (
+        {isWrapped && (
           <style href="image-wrap" precedence="default">
             {IMAGE_WRAP_CSS}
           </style>
@@ -634,16 +935,12 @@ function ImageElementView({
         <figure className="relative m-0 hover:[&_.editor-media-resize-handle]:after:opacity-100">
           <div contentEditable={false}>
             <Resizable
-              align={isWrapped ? wrapSide : textAlign}
-              maxWidth={
-                isWrapped && editableWidth && editableWidth > 0
-                  ? editableWidth
-                  : '100%'
-              }
-              minWidth={92}
+              align={isWrapped ? wrap : textAlign}
+              maxWidth={maxWrapWidth ?? '100%'}
+              minWidth={MIN_IMAGE_WIDTH}
               width={
-                isWrapped && typeof props.element.width !== 'number'
-                  ? '100%'
+                isWrapped
+                  ? (resolvedWrappedWidth ?? '100%')
                   : props.element.width
               }
               onResizeEnd={(width) =>
@@ -653,7 +950,7 @@ function ImageElementView({
               <ResizeHandle
                 className={mediaResizeHandleVariants({ direction: 'left' })}
                 direction="left"
-                disabled={locked || cropping}
+                disabled={locked || isCropping}
               />
               <div data-ink-box="">{renderImage()}</div>
               <ResizeHandle
@@ -661,17 +958,13 @@ function ImageElementView({
                   direction: 'right',
                 })}
                 direction="right"
-                disabled={locked || cropping}
+                disabled={locked || isCropping}
               />
             </Resizable>
           </div>
           <Caption
-            align={isWrapped ? wrapSide : textAlign}
-            className={
-              isWrapped && typeof props.element.width === 'string'
-                ? 'w-full!'
-                : undefined
-            }
+            align={isWrapped ? wrap : textAlign}
+            className={isWrapped ? 'w-full!' : undefined}
             element={props.element}
             slots={props.slots}
           >

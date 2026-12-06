@@ -45,7 +45,7 @@ docs:
 ### Media features
 - Editable captions and inline image alt-text editing
 - Resizable elements
-- Image text wrapping (`inline`, `wrap`, `break`, `behind`, `in-front`) with configurable `wrapMargin`
+- Image text wrapping (`left`, `right`) with configurable `wrapMargin`
 - Non-destructive image cropping (`crop` inset percentages) that keeps the original image `url` intact
 - Embed URLs are normalized into `url` and `provider`, with an optional `sourceUrl` preserved for reversible editing.
 - Paste a provider link or web image URL alone on an empty line to insert it above that line in its own undo step.
@@ -178,7 +178,7 @@ For local file uploads, add `UploadPlugin` separately as shown in
 [Upload files](/docs/upload).
 
 <Callout type="info">
-  **Note:** In Markdown, an image with only `url`, `alt`, and `title` is written as `![alt](url "title")`. An image with other properties, such as `width`, `wrapMode`, `wrapMargin`, or `crop`, uses `<img src="…" />`, and a captioned image uses `<figure>` with `<img />` and `<figcaption>`. Video, audio, file, and embed use their own tags, such as `<video src="…">Caption</video>`; embeds keep the canonical `src` and `provider`, plus an optional `sourceUrl` so edits remain reversible. A caption must be one Markdown paragraph. `update.insert` takes the `src` out of an `<iframe>` snippet, and a provider link pasted alone on an empty line embeds through [`MediaEmbedRules`](#input-rules). Raw `<script>` and custom embed chrome are out of scope. Add your own rules to keep them.
+  **Note:** In Markdown, an image with only `url`, `alt`, and `title` is written as `![alt](url "title")`. An image with other properties, such as `width`, `wrap`, `wrapMargin`, or `crop`, uses `<img src="…" />`, and a captioned image uses `<figure>` with `<img />` and `<figcaption>`. Video, audio, file, and embed use their own tags, such as `<video src="…">Caption</video>`; embeds keep the canonical `src` and `provider`, plus an optional `sourceUrl` so edits remain reversible. A caption must be one Markdown paragraph. `update.insert` takes the `src` out of an `<iframe>` snippet, and a provider link pasted alone on an empty line embeds through [`MediaEmbedRules`](#input-rules). Raw `<script>` and custom embed chrome are out of scope. Add your own rules to keep them.
 </Callout>
 
 ### Input rules
@@ -330,25 +330,23 @@ paragraph; the media asset keeps its identity.
 
 `BaseImagePlugin` supports optional text-wrapping layout and non-destructive crop properties directly on image elements:
 
-- `wrapMode`: One of `'inline' | 'wrap' | 'break' | 'behind' | 'in-front'` (`IMAGE_WRAP_MODES`). Omitting `wrapMode` keeps standard block image flow. `'wrap'` floats the image to the left by default, or to the right when `textAlign` is `'right'` or `'end'`, so neighboring paragraphs flow beside it. `'break'` clears surrounding floats with vertical spacing. `'behind'` and `'in-front'` set relative stacking order (`zIndex: 0` and `zIndex: 20`).
-- `wrapMargin`: Non-negative finite pixel spacing around wrapped or text-breaking images. Defaults to `DEFAULT_IMAGE_WRAP_MARGIN` (`12`) when omitted.
-- `crop`: Non-destructive `{ top, right, bottom, left }` inset percentages (`0` to `< 100`, with `top + bottom < 100` and `left + right < 100`). The source `url` stays unchanged, so crops remain reversible across undo/redo and re-editable later. Use `normalizeImageCrop(crop, minVisiblePercent?)` to clamp partial insets (returns `undefined` when all four insets are `0`).
+- `wrap`: `'left' | 'right'` (`ImageWrap`). Omitting `wrap` keeps standard block image flow and clears preceding floats. `'left'` or `'right'` floats the image to that side so neighboring paragraphs flow beside it without coupling to `BaseTextAlignPlugin`.
+- `wrapMargin`: Non-negative finite pixel spacing applied when `wrap` is set. Defaults to `12` px when omitted.
+- `crop`: Non-destructive `{ top, right, bottom, left }` inset percentages (`0` to `< 100`, with `top + bottom < 100` and `left + right < 100`). The source `url` stays unchanged, so crops remain reversible across undo/redo and re-editable later.
 
 ```tsx
-import { normalizeImageCrop } from 'platejs/media';
 import { ImagePlugin } from 'platejs/media/react';
 
 editor.plugin(ImagePlugin).update.insert({
-  crop: normalizeImageCrop({ bottom: 15, left: 10, right: 10, top: 5 }),
-  textAlign: 'left',
+  crop: { bottom: 15, left: 10, right: 10, top: 5 },
   url: 'https://example.com/photo.png',
   width: 320,
+  wrap: 'left',
   wrapMargin: 16,
-  wrapMode: 'wrap',
 });
 ```
 
-HTML serialization preserves `wrapMode` (`data-editor-html-wrap-mode`), `wrapMargin` (`data-editor-html-wrap-margin`), and `crop` (`data-editor-html-crop` plus `clip-path: inset(...)` on `<img>`), along with computed layout styles on `<figure class="editor-image">`. DOCX import and export currently encode images as inline drawings without `wrapMode` or `crop` round-trip.
+HTML serialization preserves `wrap` (`data-editor-html-wrap`, falling back to CSS `float: left | right` on decode), `wrapMargin` (`data-editor-html-wrap-margin`), and `crop` (`data-editor-html-crop` plus `clip-path: inset(...)` on `<img>`), along with computed float styles on `<figure class="editor-image">`. DOCX import and export currently encode images as inline drawings without `wrap` or `crop` round-trip.
 
 ### Upload local files
 
@@ -552,7 +550,7 @@ Inserts an image element into the editor.
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `input` | `ImageInsertInput` | Object containing `url` plus optional `alt`, `caption`, `crop`, `naturalHeight`, `naturalWidth`, `textAlign`, `title`, `width`, `wrapMargin`, and `wrapMode`. |
+| `input` | `ImageInsertInput` | Object containing `url` plus optional `alt`, `caption`, `crop`, `naturalHeight`, `naturalWidth`, `textAlign`, `title`, `width`, `wrap`, and `wrapMargin`. |
 | `options` | `BlockInsertOptions` *(optional)* | Placement (`at`, `before`, `after`, `replaceEmpty`) and `select` options. |
 
 ### `editor.plugin(BaseMediaEmbedPlugin).update.insert`
@@ -599,16 +597,7 @@ The application owns the URL dialog and selects the media plugin.
 
 ## Registry media UI
 
-`media-toolbar` owns URL editing, inline image `Alt text` editing, submission,
-cancellation, focus restore, and hides while a block is locked (`BaseLockPlugin`).
-For images, `media-toolbar` also renders a layout bar (`wrapMode` toggles for `Inline`, `Wrap`, `Break`, `Behind`, and `In front`, left/right float toggles when `wrapMode` is `'wrap'` and `textAlign` is in schema, and a `0` to `64` px margin stepper in `4` px steps) plus a **Crop** button.
-Each copied media node reads its typed element and primitive editor state
-directly. `media-image` renders the image with its wrap layout and non-destructive crop, opens crop mode on double-click or from **Crop** (eight edge and corner handles clamped to a `10%` minimum visible span, `Enter` or **Apply** to commit, `Escape` or **Cancel** to discard, and **Reset crop** to clear), and opens `media-preview-dialog`
-(`MediaPreviewPlugin`, using view-local `initialViewState`), which owns preview
-navigation, scale, translation, and download behavior. `media-image-static` renders the same wrap layout and crop insets in static output. `media-url-dialog`
-(`MediaUrlPlugin`, using view-local `initialViewState`) hosts the URL insertion
-dialog shared by `insert-toolbar-button`, `media-toolbar-button`, and `slash`
-(`/embed` plus URL fallback when `UploadPlugin` omits a kind).
+`media-toolbar` owns shared media controls (URL editing, optional inline field editing via `inlineEdit`, caption focus, deletion, focus restore, and `BaseLockPlugin` lock gating) and accepts `actions`, `footer`, `override`, and `keepOpen` slots. Each copied media node reads its typed element and primitive editor state directly. `media-image` composes `Alt text`, **Crop**, and its layout bar (`Block`, `Wrap left`, `Wrap right`, plus a `0` to `64` px margin stepper in `4` px steps while wrapped) into `media-toolbar`, renders non-destructive crops from **Crop** (eight edge and corner handles clamped to a `10%` minimum visible span, `Enter` or **Apply** to commit, `Escape` or **Cancel** to discard, and **Reset crop** to clear), and opens `media-preview-dialog` on double-click or **Preview** (`MediaPreviewPlugin`, using view-local `initialViewState`), which owns preview navigation, scale, translation, and download behavior. `media-image-static` renders the same wrap layout and crop insets in static output. `media-url-dialog` (`MediaUrlPlugin`, using view-local `initialViewState`) hosts the URL insertion dialog shared by `insert-toolbar-button`, `media-toolbar-button`, and `slash` (`/embed` plus URL fallback when `UploadPlugin` omits a kind).
 
 `media-embed` renders recognized providers via `parseMediaEmbedUrl`, frames
 other cross-origin `http` or `https` URLs in a sandboxed `<iframe>`
@@ -635,14 +624,6 @@ commits the final width through its scoped plugin update.
 
 ## Utilities
 
-### `normalizeImageCrop`, `isImageCrop`, and `isImageWrapMode`
-
-Helpers exported from `platejs/media` alongside `IMAGE_WRAP_MODES` and `DEFAULT_IMAGE_WRAP_MARGIN` (`12`) for validating and clamping image wrap modes and crop rectangles.
-
-- `isImageWrapMode(value)`: Type guard for `ImageWrapMode` (`'inline' | 'wrap' | 'break' | 'behind' | 'in-front'`).
-- `isImageCrop(value)`: Type guard verifying a 4-key `{ top, right, bottom, left }` object with finite non-negative numbers where `top + bottom < 100` and `left + right < 100`.
-- `normalizeImageCrop(crop, minVisiblePercent = 5)`: Clamps partial insets to valid percentages rounded to two decimal places and returns `undefined` when all four insets are `0`.
-
 ### `parseMediaEmbedUrl`
 
 Parses a video or X (Twitter) URL into a normalized provider embed result.
@@ -663,7 +644,7 @@ import type {
   FileElement,
   ImageCrop,
   ImageElement,
-  ImageWrapMode,
+  ImageWrap,
   MediaEmbedElement,
   VideoElement,
 } from 'platejs/media';

@@ -1088,7 +1088,6 @@
       "title": "Media Toolbar",
       "description": "A toolbar interface for media settings.",
       "dependencies": [
-        "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs",
         "sonner"
@@ -3303,7 +3302,9 @@
         "https://platejs.org/r/inert-remote-media.json",
         "https://platejs.org/r/media-preview-dialog.json",
         "https://platejs.org/r/media-toolbar.json",
-        "https://platejs.org/r/resize-handle.json"
+        "https://platejs.org/r/resize-handle.json",
+        "button",
+        "separator"
       ],
       "files": [
         {
