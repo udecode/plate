@@ -69,7 +69,7 @@
     {
       "id": "2026-12-06-plate-ai-icon-and-border-craft-1",
       "kind": "behavior",
-      "summary": "Add `<PlateAiIcon />` with `bare` and `tile` variants plus `idle`, `thinking`, `writing`, `serious`, `confirm`, `listening`, `done`, and `blocked` expression states.",
+      "summary": "Add `<PlateAiIcon />` with `idle`, `thinking`, `writing`, `serious`, `confirm`, `listening`, `done`, and `blocked` expression states.",
       "details": [],
       "migrationNotes": [],
       "targets": ["plate-ai-icon"],

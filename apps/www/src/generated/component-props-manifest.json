@@ -8281,12 +8281,6 @@
             "required": false,
             "type": "PlateAiIconState",
             "default": "'idle'"
-          },
-          {
-            "name": "variant",
-            "required": false,
-            "type": "PlateAiIconVariant",
-            "default": "'bare'"
           }
         ],
         "source": "apps/www/src/registry/components/editor/plate-ai-icon.tsx",
@@ -8299,9 +8293,6 @@
           },
           {
             "name": "data-state"
-          },
-          {
-            "name": "data-variant"
           }
         ],
         "extends": [

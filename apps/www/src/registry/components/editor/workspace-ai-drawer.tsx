@@ -4319,10 +4319,7 @@ export function WorkspaceAiDrawer({
                 data-slot="workspace-ai-empty"
               >
                 <span className="flex size-9 items-center justify-center rounded-full border border-border/80 bg-background shadow-xs">
-                  <PlateAiIcon
-                    className="size-5 text-foreground"
-                    variant="tile"
-                  />
+                  <PlateAiIcon className="size-5 text-foreground" />
                 </span>
                 <div className="flex flex-col gap-1">
                   <p className="text-base font-semibold">
