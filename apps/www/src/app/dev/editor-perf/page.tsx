@@ -41,12 +41,28 @@ import {
 } from 'platejs/react';
 import { VirtualizedEditorContent } from 'platejs/react/virtualized';
 import {
+  createEditor as createPliteEditor,
   EditorContent as PliteEditable,
   type Editor as RuntimeEditor,
   EditorRoot as RuntimeEditorRoot,
 } from 'plitejs/react';
 import { VirtualizedEditorContent as VirtualizedEditable } from 'plitejs/react/virtualized';
 import * as React from 'react';
+// oxlint-disable-next-line react-doctor/no-flush-sync -- perf harness commits inside rAF to measure mount-to-paint synchronously
+import { flushSync } from 'react-dom';
+import {
+  createEditor as createSlateEditor,
+  Editor as SlateCoreEditor,
+  Transforms as SlateTransforms,
+} from 'slate';
+import {
+  Editable as SlateEditable,
+  type RenderChunkProps as SlateRenderChunkProps,
+  type RenderElementProps as SlateRenderElementProps,
+  type RenderLeafProps as SlateRenderLeafProps,
+  Slate,
+  withReact,
+} from 'slate-react';
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -236,9 +252,60 @@ type EditorPerfRunnerControls = {
   visibility: BenchmarkConfig['contentVisibility'];
 };
 
+type PublicBenchInspect = {
+  codeElements: number;
+  docBlocks: number;
+  firstBlockDomText: string;
+  firstBlockText: string;
+  isVirtualized: boolean;
+  mountedDomBlocks: number;
+  scrollHeight: number;
+  viewportHeight: number;
+};
+
+type PublicBenchMountResult = {
+  commitMs: number;
+  firstPaintMs: number;
+  inspect: PublicBenchInspect;
+  settledPaintMs: number;
+};
+
+type PublicBenchTypingResult = {
+  actualDomPrefix: string;
+  actualModelPrefix: string;
+  expectedPrefix: string;
+  inspect: PublicBenchInspect;
+  samples: number[];
+  verified: boolean;
+};
+
 type EditorPerfRunnerHarness = {
   configure: (controls: EditorPerfRunnerControls) => Promise<void>;
   find: FindHarness;
+  publicBench: {
+    inspectLive: () => PublicBenchInspect | null;
+    measureMount: (controls: {
+      blocks: number;
+      chunkSize: number;
+      chunking: boolean;
+      scenario: ScenarioId;
+      scenarioWorkload: ScenarioWorkloadId;
+      visibility: BenchmarkConfig['contentVisibility'];
+    }) => Promise<PublicBenchMountResult>;
+    measurePrebuiltMount: (controls: {
+      blocks: number;
+      chunkSize: number;
+      chunking: boolean;
+      scenario: ScenarioId;
+      scenarioWorkload: ScenarioWorkloadId;
+      visibility: BenchmarkConfig['contentVisibility'];
+    }) => Promise<PublicBenchMountResult>;
+    measureTyping: (options: {
+      measured: number;
+      warmup: number;
+    }) => Promise<PublicBenchTypingResult>;
+    unmountLive: () => Promise<void>;
+  };
   runBenchmark: (benchmark: RunnerBenchmarkName) => Promise<void>;
 };
 
@@ -270,7 +337,7 @@ type Scenario = {
   id: ScenarioId;
   label: string;
   plugins: BenchmarkPlugins;
-  kind: 'plate' | 'slate';
+  kind: 'plate' | 'slate' | 'upstream-slate';
 };
 
 type ScenarioMetrics = {
@@ -425,6 +492,7 @@ type FanoutEditorHandle = {
 type BenchmarkEditorHandle = {
   focusEditable: () => Promise<void>;
   insertText: (text: string) => void;
+  inspect: () => PublicBenchInspect;
   selectStart: () => void;
 };
 
@@ -470,10 +538,18 @@ const { BenchElementNoEffectProvider } = createAtomStore(
 const SCENARIOS: Scenario[] = [
   {
     description:
-      'Bare Plate React editor with the same document and chunking knobs.',
+      'Upstream slate@0.124 + slate-react@0.124 with chunked rendering on the same 10k document.',
+    id: 'upstream-slate',
+    kind: 'upstream-slate',
+    label: 'Upstream Slate',
+    plugins: 'none',
+  },
+  {
+    description:
+      'Bare Plite React editor with the same document and rendering mode.',
     id: 'slate',
     kind: 'slate',
-    label: 'Plate baseline',
+    label: 'Plite React',
     plugins: 'none',
   },
   {
@@ -1634,8 +1710,12 @@ function calculateLatencyStats(samples: number[]): LatencyResult {
 }
 
 function createScenarioConstructionEditor(scenario: Scenario) {
+  if (scenario.kind === 'upstream-slate') {
+    return withReact(createSlateEditor());
+  }
+
   if (scenario.kind === 'slate') {
-    return createEditor();
+    return createPliteEditor();
   }
 
   return createEditor({
@@ -1652,9 +1732,18 @@ function createScenarioMountedEditor({
   scenario: Scenario;
   value: Value;
 }) {
+  if (scenario.kind === 'upstream-slate') {
+    const editor = withReact(createSlateEditor());
+
+    editor.children = value as unknown as typeof editor.children;
+    editor.getChunkSize = (node) =>
+      config.chunking && node === editor ? config.chunkSize : null;
+
+    return editor;
+  }
+
   if (scenario.kind === 'slate') {
-    return createEditor({
-      plugins: getEditorPerfWorkloadPlugins(config.scenarioWorkload),
+    return createPliteEditor({
       initialValue: value,
     });
   }
@@ -1783,6 +1872,10 @@ const BenchmarkStorePlugin = definePlugin('benchmarkStore', {
   initialState: benchmarkStoreInitialState,
 });
 
+const AUTO_CONTENT_VISIBILITY_STYLE: React.CSSProperties = {
+  contentVisibility: 'auto',
+};
+
 function BenchmarkElement({
   attributes,
   children,
@@ -1791,9 +1884,9 @@ function BenchmarkElement({
 }: RenderElementProps & {
   elementContentVisibility: boolean;
 }) {
-  const style = {
-    contentVisibility: elementContentVisibility ? ('auto' as const) : undefined,
-  };
+  const style = elementContentVisibility
+    ? AUTO_CONTENT_VISIBILITY_STYLE
+    : undefined;
 
   switch (element.type) {
     case 'heading': {
@@ -1815,6 +1908,275 @@ function BenchmarkElement({
       );
     }
   }
+}
+
+const ZERO_WIDTH_PATTERN = /\uFEFF/gu;
+
+function extractNodeText(node: unknown): string {
+  if (!node || typeof node !== 'object') return '';
+  if ('text' in node && typeof (node as { text?: unknown }).text === 'string') {
+    return (node as { text: string }).text;
+  }
+  if (
+    'children' in node &&
+    Array.isArray((node as { children?: unknown }).children)
+  ) {
+    return (node as { children: unknown[] }).children
+      .map(extractNodeText)
+      .join('');
+  }
+
+  return '';
+}
+
+function inspectContainerDom({
+  container,
+  docBlocks,
+  firstBlockText,
+  kind,
+}: {
+  container: HTMLDivElement | null;
+  docBlocks: number;
+  firstBlockText: string;
+  kind: Scenario['kind'];
+}): PublicBenchInspect {
+  const editable = container?.querySelector<HTMLElement>(
+    '[contenteditable="true"]'
+  );
+  const virtualizedViewport = editable?.querySelector<HTMLElement>(
+    '[data-editor-virtualized-viewport="true"]'
+  );
+  const isVirtualized = Boolean(virtualizedViewport);
+
+  let mountedDomBlocks = 0;
+  let firstBlockDomText = '';
+
+  if (editable) {
+    if (kind === 'upstream-slate') {
+      const elements = editable.querySelectorAll('[data-slate-node="element"]');
+
+      mountedDomBlocks = elements.length;
+      firstBlockDomText = (elements[0]?.textContent ?? '').replace(
+        ZERO_WIDTH_PATTERN,
+        ''
+      );
+    } else if (isVirtualized) {
+      const rows = editable.querySelectorAll(
+        '[data-editor-virtualized-row="true"]'
+      );
+
+      mountedDomBlocks = rows.length;
+      const firstRow =
+        editable.querySelector(
+          '[data-editor-virtualized-row="true"][data-index="0"]'
+        ) ?? rows[0];
+
+      firstBlockDomText = (firstRow?.textContent ?? '').replace(
+        ZERO_WIDTH_PATTERN,
+        ''
+      );
+    } else {
+      mountedDomBlocks = editable.children.length;
+      firstBlockDomText = (
+        editable.firstElementChild?.textContent ?? ''
+      ).replace(ZERO_WIDTH_PATTERN, '');
+    }
+  }
+
+  return {
+    codeElements: editable ? editable.querySelectorAll('code').length : 0,
+    docBlocks,
+    firstBlockDomText,
+    firstBlockText,
+    isVirtualized,
+    mountedDomBlocks,
+    scrollHeight: container?.scrollHeight ?? 0,
+    viewportHeight: container?.clientHeight ?? 0,
+  };
+}
+
+function BenchmarkPliteLeaf({
+  attributes,
+  children,
+  leaf,
+}: {
+  attributes: React.HTMLAttributes<HTMLSpanElement>;
+  children: React.ReactNode;
+  leaf: { code?: unknown };
+}) {
+  return (
+    <span {...attributes}>
+      {leaf.code ? <code>{children}</code> : children}
+    </span>
+  );
+}
+
+function UpstreamSlateChunk({
+  attributes,
+  children,
+  contentVisibilityLowest,
+  lowest,
+}: SlateRenderChunkProps & {
+  contentVisibilityLowest: boolean;
+}) {
+  return (
+    <div
+      {...attributes}
+      style={{
+        contentVisibility:
+          contentVisibilityLowest && lowest ? 'auto' : undefined,
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function UpstreamSlateElement({
+  attributes,
+  children,
+  element,
+  elementContentVisibility,
+}: SlateRenderElementProps & {
+  elementContentVisibility: boolean;
+}) {
+  const style = elementContentVisibility
+    ? AUTO_CONTENT_VISIBILITY_STYLE
+    : undefined;
+  const elementType =
+    'type' in element && typeof element.type === 'string'
+      ? element.type
+      : undefined;
+
+  switch (elementType) {
+    case 'heading': {
+      return (
+        <h1
+          {...attributes}
+          style={style}
+          className="mt-6 mb-3 text-xl font-semibold"
+        >
+          {children}
+        </h1>
+      );
+    }
+    default: {
+      return (
+        <p {...attributes} style={style} className="mb-3 leading-7">
+          {children}
+        </p>
+      );
+    }
+  }
+}
+
+function UpstreamSlateLeaf({
+  attributes,
+  children,
+  leaf,
+}: SlateRenderLeafProps) {
+  const isCode = 'code' in leaf && Boolean((leaf as { code?: unknown }).code);
+
+  return (
+    <span {...attributes}>{isCode ? <code>{children}</code> : children}</span>
+  );
+}
+
+function UpstreamSlateScenarioEditor({
+  config,
+  containerRef,
+  editorRef,
+  value,
+}: {
+  config: BenchmarkConfig;
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  editorRef?: React.Ref<BenchmarkEditorHandle>;
+  value: Value;
+}) {
+  const editor = React.useMemo(() => {
+    const nextEditor = withReact(createSlateEditor());
+
+    nextEditor.getChunkSize = (node) =>
+      config.chunking && node === nextEditor ? config.chunkSize : null;
+
+    return nextEditor;
+  }, [config.chunkSize, config.chunking]);
+
+  const renderElement = React.useCallback(
+    (props: SlateRenderElementProps) => (
+      <UpstreamSlateElement
+        {...props}
+        elementContentVisibility={config.contentVisibility === 'element'}
+      />
+    ),
+    [config.contentVisibility]
+  );
+
+  const renderChunk = React.useCallback(
+    (props: SlateRenderChunkProps) => (
+      <UpstreamSlateChunk
+        {...props}
+        contentVisibilityLowest={config.contentVisibility === 'chunk'}
+      />
+    ),
+    [config.contentVisibility]
+  );
+
+  const renderLeaf = React.useCallback(
+    (props: SlateRenderLeafProps) => <UpstreamSlateLeaf {...props} />,
+    []
+  );
+
+  React.useImperativeHandle(
+    editorRef,
+    () => ({
+      focusEditable: async () => {
+        const editable = containerRef.current?.querySelector<HTMLElement>(
+          '[contenteditable="true"]'
+        );
+
+        editable?.focus();
+        await wait(60);
+      },
+      insertText: (text: string) => {
+        SlateTransforms.insertText(editor, text);
+      },
+      inspect: () =>
+        inspectContainerDom({
+          container: containerRef.current,
+          docBlocks: editor.children.length,
+          firstBlockText: extractNodeText(editor.children[0]),
+          kind: 'upstream-slate',
+        }),
+      selectStart: () => {
+        const start = SlateCoreEditor.start(editor, []);
+
+        SlateTransforms.select(editor, start);
+      },
+    }),
+    [containerRef, editor]
+  );
+
+  return (
+    <div ref={containerRef} className="h-[640px] overflow-auto p-4">
+      <Slate
+        editor={editor}
+        initialValue={
+          value as unknown as Parameters<typeof Slate>[0]['initialValue']
+        }
+      >
+        <SlateEditable
+          className="min-h-[70vh] outline-none"
+          renderChunk={config.chunking ? renderChunk : undefined}
+          renderElement={renderElement}
+          renderLeaf={
+            config.scenarioWorkload === 'huge-code' ? renderLeaf : undefined
+          }
+          spellCheck={false}
+        />
+      </Slate>
+    </div>
+  );
 }
 
 function ScenarioEditor({
@@ -1839,6 +2201,17 @@ function ScenarioEditor({
     ),
     [config.contentVisibility]
   );
+
+  if (scenario.kind === 'upstream-slate') {
+    return (
+      <UpstreamSlateScenarioEditor
+        config={config}
+        containerRef={containerRef}
+        editorRef={editorRef}
+        value={value}
+      />
+    );
+  }
 
   if (scenario.kind === 'slate') {
     return (
@@ -1878,11 +2251,19 @@ function SlateScenarioEditor({
 }) {
   const editor = React.useMemo(
     () =>
-      createEditor({
-        plugins: getEditorPerfWorkloadPlugins(config.scenarioWorkload),
+      createPliteEditor({
         initialValue: value,
       }),
-    [config.scenarioWorkload, value]
+    [value]
+  );
+
+  const renderLeaf = React.useCallback(
+    (props: {
+      attributes: React.HTMLAttributes<HTMLSpanElement>;
+      children: React.ReactNode;
+      leaf: { code?: unknown };
+    }) => <BenchmarkPliteLeaf {...props} />,
+    []
   );
 
   React.useImperativeHandle(
@@ -1899,6 +2280,16 @@ function SlateScenarioEditor({
       insertText: (text: string) => {
         editor.update.text.insert(text);
       },
+      inspect: () => {
+        const children = editor.read.children();
+
+        return inspectContainerDom({
+          container: containerRef.current,
+          docBlocks: children.length,
+          firstBlockText: extractNodeText(children[0]),
+          kind: 'slate',
+        });
+      },
       selectStart: () => {
         const start = editor.read.points.start([]);
 
@@ -1911,12 +2302,17 @@ function SlateScenarioEditor({
   );
 
   return (
-    <div ref={containerRef} className="h-full overflow-auto p-4">
+    <div ref={containerRef} className="h-[640px] overflow-auto p-4">
       <RuntimeEditorRoot editor={editor}>
         <BenchmarkPliteEditable
           className="min-h-[70vh] outline-none"
           config={config}
           renderElement={renderElement as any}
+          renderLeaf={
+            config.scenarioWorkload === 'huge-code'
+              ? (renderLeaf as any)
+              : undefined
+          }
           spellCheck={false}
         />
       </RuntimeEditorRoot>
@@ -1962,6 +2358,16 @@ function PlateScenarioEditor({
       insertText: (text: string) => {
         editor.update.text.insert(text);
       },
+      inspect: () => {
+        const children = editor.read.children();
+
+        return inspectContainerDom({
+          container: containerRef.current,
+          docBlocks: children.length,
+          firstBlockText: extractNodeText(children[0]),
+          kind: 'plate',
+        });
+      },
       selectStart: () => {
         const start = editor.read.points.start([]);
 
@@ -1974,7 +2380,7 @@ function PlateScenarioEditor({
   );
 
   return (
-    <div ref={containerRef} className="h-full overflow-auto p-4">
+    <div ref={containerRef} className="h-[640px] overflow-auto p-4">
       <EditorRoot editor={editor}>
         <BenchmarkPlateContent
           className="min-h-[70vh] outline-none"
@@ -1989,12 +2395,15 @@ function PlateScenarioEditor({
 function PrebuiltScenarioEditor({
   config,
   editor,
+  editorRef,
   scenario,
 }: {
   config: BenchmarkConfig;
   editor: BenchmarkEditor;
+  editorRef?: React.Ref<BenchmarkEditorHandle>;
   scenario: Scenario;
 }) {
+  const containerRef = React.useRef<HTMLDivElement | null>(null);
   const renderElement = React.useCallback(
     (props: RenderElementProps) => (
       <BenchmarkElement
@@ -2005,14 +2414,121 @@ function PrebuiltScenarioEditor({
     [config.contentVisibility]
   );
 
+  React.useImperativeHandle(
+    editorRef,
+    () => ({
+      focusEditable: async () => {
+        const editable = containerRef.current?.querySelector<HTMLElement>(
+          '[contenteditable="true"]'
+        );
+
+        editable?.focus();
+        await wait(60);
+      },
+      insertText: (text: string) => {
+        if (scenario.kind === 'upstream-slate') {
+          SlateTransforms.insertText(
+            editor as ReturnType<typeof withReact>,
+            text
+          );
+          return;
+        }
+        (editor as Editor).update.text.insert(text);
+      },
+      inspect: () => {
+        if (scenario.kind === 'upstream-slate') {
+          const slateEditor = editor as ReturnType<typeof withReact>;
+
+          return inspectContainerDom({
+            container: containerRef.current,
+            docBlocks: slateEditor.children.length,
+            firstBlockText: extractNodeText(slateEditor.children[0]),
+            kind: 'upstream-slate',
+          });
+        }
+        const children = (editor as Editor).read.children();
+
+        return inspectContainerDom({
+          container: containerRef.current,
+          docBlocks: children.length,
+          firstBlockText: extractNodeText(children[0]),
+          kind: scenario.kind,
+        });
+      },
+      selectStart: () => {
+        if (scenario.kind === 'upstream-slate') {
+          const slateEditor = editor as ReturnType<typeof withReact>;
+
+          SlateTransforms.select(
+            slateEditor,
+            SlateCoreEditor.start(slateEditor, [])
+          );
+          return;
+        }
+        const runtimeEditor = editor as Editor;
+        const start = runtimeEditor.read.points.start([]);
+
+        if (!start) return;
+
+        runtimeEditor.update.selection.set({ anchor: start, focus: start });
+      },
+    }),
+    [editor, scenario.kind]
+  );
+
+  if (scenario.kind === 'upstream-slate') {
+    const slateEditor = editor as ReturnType<typeof withReact>;
+
+    return (
+      <div ref={containerRef} className="h-[640px] overflow-auto p-4">
+        <Slate editor={slateEditor} initialValue={slateEditor.children}>
+          <SlateEditable
+            className="min-h-[70vh] outline-none"
+            renderChunk={
+              config.chunking
+                ? (props) => (
+                    <UpstreamSlateChunk
+                      {...props}
+                      contentVisibilityLowest={
+                        config.contentVisibility === 'chunk'
+                      }
+                    />
+                  )
+                : undefined
+            }
+            renderElement={(props) => (
+              <UpstreamSlateElement
+                {...props}
+                elementContentVisibility={
+                  config.contentVisibility === 'element'
+                }
+              />
+            )}
+            renderLeaf={
+              config.scenarioWorkload === 'huge-code'
+                ? (props) => <UpstreamSlateLeaf {...props} />
+                : undefined
+            }
+            spellCheck={false}
+          />
+        </Slate>
+      </div>
+    );
+  }
+
   if (scenario.kind === 'slate') {
     return (
-      <div className="h-full overflow-auto p-4">
+      <div ref={containerRef} className="h-[640px] overflow-auto p-4">
         <RuntimeEditorRoot editor={editor as RuntimeEditor}>
           <BenchmarkPliteEditable
             className="min-h-[70vh] outline-none"
             config={config}
             renderElement={renderElement as any}
+            renderLeaf={
+              config.scenarioWorkload === 'huge-code'
+                ? (props: any) => <BenchmarkPliteLeaf {...props} />
+                : undefined
+            }
             spellCheck={false}
           />
         </RuntimeEditorRoot>
@@ -2021,8 +2537,8 @@ function PrebuiltScenarioEditor({
   }
 
   return (
-    <div className="h-full overflow-auto p-4">
-      <EditorRoot editor={editor}>
+    <div ref={containerRef} className="h-[640px] overflow-auto p-4">
+      <EditorRoot editor={editor as Editor}>
         <BenchmarkPlateContent
           className="min-h-[70vh] outline-none"
           config={config}
@@ -2069,7 +2585,7 @@ function PluginCensusEditorSurface({
 
   return (
     <div className="h-full overflow-auto p-4">
-      <EditorRoot editor={editor}>
+      <EditorRoot editor={editor as Editor}>
         <BenchmarkPlateContent
           className="min-h-[70vh] outline-none"
           config={config}
@@ -4079,6 +4595,10 @@ export default function EditorPerfPage() {
   const [displayMode, setDisplayMode] = React.useState<'live' | 'prebuilt'>(
     'live'
   );
+  const [liveMounted, setLiveMounted] = React.useState(true);
+  const [publicBenchValue, setPublicBenchValue] = React.useState<Value | null>(
+    null
+  );
   const [mountVersion, setMountVersion] = React.useState(0);
   const [prebuiltEditor, setPrebuiltEditor] =
     React.useState<BenchmarkEditor | null>(null);
@@ -5082,6 +5602,294 @@ export default function EditorPerfPage() {
     ]
   );
 
+  const publicBench = React.useMemo<
+    EditorPerfRunnerHarness['publicBench']
+  >(() => {
+    const afterCurrentFramePaint = () =>
+      new Promise<void>((resolve) => {
+        const channel = new MessageChannel();
+
+        channel.port1.addEventListener('message', () => resolve(), {
+          once: true,
+        });
+        channel.port1.start();
+        channel.port2.postMessage(null);
+      });
+
+    const waitAfterFrame = () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          void afterCurrentFramePaint().then(resolve);
+        });
+      });
+
+    const unmountLive = async () => {
+      flushSync(() => {
+        setDisplayMode('live');
+        setPrebuiltEditor(null);
+        setLiveMounted(false);
+      });
+      await waitAfterFrame();
+    };
+
+    const measureMount: EditorPerfRunnerHarness['publicBench']['measureMount'] =
+      async ({
+        blocks,
+        chunkSize,
+        chunking,
+        scenario,
+        scenarioWorkload,
+        visibility,
+      }) => {
+        await unmountLive();
+        await wait(40);
+
+        const freshValue = getEditorPerfWorkloadValue({
+          blocks,
+          workloadId: scenarioWorkload,
+        });
+
+        flushSync(() => {
+          setConfig({
+            blocks,
+            chunkSize,
+            chunking,
+            contentVisibility: visibility,
+            scenarioWorkload,
+          });
+          setActiveScenarioId(scenario);
+          setPublicBenchValue(freshValue);
+        });
+        await wait(0);
+
+        const { commitMs, firstPaintMs, startedAt } = await new Promise<{
+          commitMs: number;
+          firstPaintMs: number;
+          startedAt: number;
+        }>((resolve) => {
+          requestAnimationFrame(() => {
+            const t0 = performance.now();
+
+            flushSync(() => {
+              setLiveMounted(true);
+              setMountVersion((version) => version + 1);
+            });
+
+            const commit = performance.now() - t0;
+
+            void afterCurrentFramePaint().then(() => {
+              resolve({
+                commitMs: commit,
+                firstPaintMs: performance.now() - t0,
+                startedAt: t0,
+              });
+            });
+          });
+        });
+
+        let settledPaintMs = firstPaintMs;
+        let inspect = editorRef.current?.inspect() ?? null;
+        const expectsVirtualized = chunking && scenario !== 'upstream-slate';
+
+        if (expectsVirtualized && inspect && inspect.mountedDomBlocks <= 8) {
+          for (let frame = 0; frame < 4; frame++) {
+            await waitAfterFrame();
+            settledPaintMs = performance.now() - startedAt;
+            inspect = editorRef.current?.inspect() ?? null;
+            if (inspect && inspect.mountedDomBlocks > 8) break;
+          }
+        }
+
+        if (!inspect) {
+          throw new Error(`Editor handle missing after mount for ${scenario}`);
+        }
+
+        return {
+          commitMs,
+          firstPaintMs,
+          inspect,
+          settledPaintMs,
+        };
+      };
+
+    const measurePrebuiltMount: EditorPerfRunnerHarness['publicBench']['measurePrebuiltMount'] =
+      async ({
+        blocks,
+        chunkSize,
+        chunking,
+        scenario,
+        scenarioWorkload,
+        visibility,
+      }) => {
+        await unmountLive();
+        await wait(40);
+
+        const nextConfig: BenchmarkConfig = {
+          blocks,
+          chunkSize,
+          chunking,
+          contentVisibility: visibility,
+          scenarioWorkload,
+        };
+        const scenarioDef =
+          SCENARIOS.find((item) => item.id === scenario) ??
+          failInvariant(`Unknown scenario: ${scenario}`);
+        const freshValue = getEditorPerfWorkloadValue({
+          blocks,
+          workloadId: scenarioWorkload,
+        });
+        const nextEditor = createScenarioMountedEditor({
+          config: nextConfig,
+          scenario: scenarioDef,
+          value: freshValue,
+        });
+
+        flushSync(() => {
+          setConfig(nextConfig);
+          setActiveScenarioId(scenario);
+          setDisplayMode('prebuilt');
+          setPrebuiltEditor(nextEditor);
+        });
+        await wait(0);
+
+        const { commitMs, firstPaintMs, startedAt } = await new Promise<{
+          commitMs: number;
+          firstPaintMs: number;
+          startedAt: number;
+        }>((resolve) => {
+          requestAnimationFrame(() => {
+            const t0 = performance.now();
+
+            flushSync(() => {
+              setLiveMounted(true);
+              setMountVersion((version) => version + 1);
+            });
+
+            const commit = performance.now() - t0;
+
+            void afterCurrentFramePaint().then(() => {
+              resolve({
+                commitMs: commit,
+                firstPaintMs: performance.now() - t0,
+                startedAt: t0,
+              });
+            });
+          });
+        });
+
+        let settledPaintMs = firstPaintMs;
+        let inspect = editorRef.current?.inspect() ?? null;
+        const expectsVirtualized = chunking && scenario !== 'upstream-slate';
+
+        if (expectsVirtualized && inspect && inspect.mountedDomBlocks <= 8) {
+          for (let frame = 0; frame < 4; frame++) {
+            await waitAfterFrame();
+            settledPaintMs = performance.now() - startedAt;
+            inspect = editorRef.current?.inspect() ?? null;
+            if (inspect && inspect.mountedDomBlocks > 8) break;
+          }
+        }
+
+        if (!inspect) {
+          throw new Error(
+            `Editor handle missing after prebuilt mount for ${scenario}`
+          );
+        }
+
+        return {
+          commitMs,
+          firstPaintMs,
+          inspect,
+          settledPaintMs,
+        };
+      };
+
+    const measureTyping: EditorPerfRunnerHarness['publicBench']['measureTyping'] =
+      async ({ measured, warmup }) => {
+        const handle = editorRef.current;
+
+        if (!handle) {
+          throw new Error('Editor handle missing before typing measurement');
+        }
+
+        await handle.focusEditable();
+        handle.selectStart();
+        await waitAfterFrame();
+        await wait(40);
+
+        const samples: number[] = [];
+        const total = warmup + measured;
+        let expectedPrefix = '';
+
+        for (let index = 0; index < total; index++) {
+          const char = String.fromCharCode(97 + (index % 26));
+
+          expectedPrefix += char;
+
+          const startedAt = await new Promise<number>((resolve) => {
+            requestAnimationFrame(() => {
+              const t0 = performance.now();
+
+              handle.insertText(char);
+
+              void afterCurrentFramePaint().then(() => {
+                resolve(t0);
+              });
+            });
+          });
+
+          let latencyMs = performance.now() - startedAt;
+
+          // Editors that defer React re-renders past the input microtask (such as
+          // Slate's Promise-batched onChange) have not committed the new character
+          // to the DOM yet when frame 1 ends; keep waiting until the DOM reflects
+          // the inserted prefix and that frame finishes painting.
+          for (let extraFrame = 0; extraFrame < 10; extraFrame++) {
+            if (handle.inspect().firstBlockDomText.startsWith(expectedPrefix)) {
+              break;
+            }
+            await waitAfterFrame();
+            latencyMs = performance.now() - startedAt;
+          }
+
+          if (index >= warmup) {
+            samples.push(latencyMs);
+          }
+
+          await wait(25);
+        }
+
+        const inspect = handle.inspect();
+        const actualModelPrefix = inspect.firstBlockText.slice(
+          0,
+          expectedPrefix.length
+        );
+        const actualDomPrefix = inspect.firstBlockDomText.slice(
+          0,
+          expectedPrefix.length
+        );
+
+        return {
+          actualDomPrefix,
+          actualModelPrefix,
+          expectedPrefix,
+          inspect,
+          samples,
+          verified:
+            actualModelPrefix === expectedPrefix &&
+            actualDomPrefix === expectedPrefix,
+        };
+      };
+
+    return {
+      inspectLive: () => editorRef.current?.inspect() ?? null,
+      measureMount,
+      measurePrebuiltMount,
+      measureTyping,
+      unmountLive,
+    };
+  }, []);
+
   React.useEffect(() => {
     const runnerWindow = window as Window & {
       __editorPerfHarness?: EditorPerfRunnerHarness;
@@ -5089,6 +5897,7 @@ export default function EditorPerfPage() {
     const harness: EditorPerfRunnerHarness = {
       configure: configureRunnerControls,
       find: findHarness,
+      publicBench,
       runBenchmark: runRunnerBenchmark,
     };
 
@@ -5099,7 +5908,7 @@ export default function EditorPerfPage() {
         runnerWindow.__editorPerfHarness = undefined;
       }
     };
-  }, [configureRunnerControls, findHarness, runRunnerBenchmark]);
+  }, [configureRunnerControls, findHarness, publicBench, runRunnerBenchmark]);
 
   React.useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -5120,7 +5929,10 @@ export default function EditorPerfPage() {
   }, [config, didLoadSearchParams]);
 
   return (
-    <main className="container mx-auto space-y-6 p-8">
+    <main
+      className="container mx-auto space-y-6 p-8"
+      data-build-mode={process.env.NODE_ENV}
+    >
       <span className="sr-only" data-test-id="editor-perf-active-scenario">
         {activeScenarioId}
       </span>
@@ -5128,7 +5940,7 @@ export default function EditorPerfPage() {
         {config.chunking ? 'virtualized' : 'complete'}
       </span>
       <section className="space-y-3">
-        <h1 className="text-3xl font-bold">Plate vs Plate Editor Perf</h1>
+        <h1 className="text-3xl font-bold">Slate vs Plate Editor Perf</h1>
         <p className="max-w-4xl text-muted-foreground">
           One scenario is mounted at a time. That is intentional. Mounting four
           huge editors at once would make the numbers useless.
@@ -5463,7 +6275,8 @@ export default function EditorPerfPage() {
                 spec={findMount.spec}
               />
             ) : (
-              didLoadSearchParams && (
+              didLoadSearchParams &&
+              liveMounted && (
                 <React.Profiler
                   key={`${displayMode}:${activeScenarioId}:${mountVersion}`}
                   id={activeScenarioId}
@@ -5474,6 +6287,7 @@ export default function EditorPerfPage() {
                       key={`${displayMode}:${activeScenarioId}:${config.blocks}:${config.chunkSize}:${config.chunking}:${config.contentVisibility}:${mountVersion}`}
                       config={config}
                       editor={prebuiltEditor}
+                      editorRef={editorRef}
                       scenario={activeScenario}
                     />
                   ) : (
@@ -5482,7 +6296,7 @@ export default function EditorPerfPage() {
                       config={config}
                       editorRef={editorRef}
                       scenario={activeScenario}
-                      value={activeValue}
+                      value={publicBenchValue ?? activeValue}
                     />
                   )}
                 </React.Profiler>

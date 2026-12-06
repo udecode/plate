@@ -108,6 +108,7 @@ export type EditorPerfWorkloadId =
 export type ScenarioWorkloadId = Exclude<EditorPerfWorkloadId, 'huge-bold'>;
 
 export type EditorPerfScenarioId =
+  | 'upstream-slate'
   | 'slate'
   | 'plate-core'
   | 'plate-basic'

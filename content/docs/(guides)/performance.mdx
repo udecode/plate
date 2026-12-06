@@ -3,42 +3,86 @@ title: Performance
 description: Compare large-document editor benchmarks and measure performance on your checkout.
 ---
 
-Performance is about whether the editor stays usable when the document gets
-large. This page shows a recorded 10k Plate vs Slate snapshot from the docs
-benchmark route and the command for measuring your current checkout. For an
-architecture, licensing, and pricing breakdown across leading editors, see
-[Comparison](/docs/comparison).
+Performance is about whether the editor stays responsive when the document gets
+large. This page reports 10,000-block benchmarks comparing upstream Slate
+against Plate (running on Plite) in both default complete-DOM mode
+(`EditorContent`) and virtualized HeightMap mode (`VirtualizedEditorContent`),
+along with the exact command to reproduce them. For an architecture, licensing,
+and pricing breakdown across editors, see [Comparison](/docs/comparison).
 
 ## Recorded snapshot
 
-This snapshot was captured on June 2, 2026 from the docs benchmark route in
-headless Chrome. The benchmark uses a 10,000-block document with chunked
-rendering enabled.
+Captured on December 6, 2026 in headless `Chrome/137.0.7151.55` against a
+production Next.js build (`1440x900` viewport, `640 px` bounded editor scroll
+container) on an Apple M5 Max (18 cores, 128 GB RAM, macOS arm64; host load
+average `19.7` before and `12.4` after).
 
-These numbers describe that checkout and environment. The Slate column measures
-Slate itself, which Plate was built on at that checkout, so the snapshot has no
-Plite numbers. Run the benchmark on the version you use before comparing current
-performance.
+Packages tested: `platejs@54.0.0-beta.29`, `plitejs@54.0.0-beta.29`,
+`slate@0.124.1`, `slate-react@0.124.2`, and `react@19.2.8`. Every workload ran
+interleaved across all seven configurations with rotated lane order (7 measured
+mount rounds after 2 warmup rounds; 100 measured keystrokes across 5 interleaved
+rounds of 20 after 5 warmup keystrokes per round). Every round verified zero
+browser console or page errors, exact 10,000-block document state, expected
+mounted DOM block and `<code>` counts, and inserted characters in both model and
+live DOM before stopping the timer.
 
-| Workload | Slate | Plate core | Plate with basic plugins |
-| --- | ---: | ---: | ---: |
-| Open a mixed document | `524 ms` | `866 ms` | `881 ms` |
-| Type in a mixed document | `26 ms` | `43 ms` | `35 ms` |
-| Open a code-heavy document | `526 ms` | `837 ms` | `1101 ms` |
+| Configuration | DOM blocks | Cold open, mixed (median, range) | View mount, mixed (median, range) | Type, mixed (median, p95) | Cold open, code (median, range) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Slate (chunked) | `10,000` | `419 ms` (`393` to `452`) | `405 ms` (`385` to `449`) | `7.0 ms` (`9.8`) | `341 ms` (`321` to `352`) |
+| Plite (default) | `10,000` | `1,333 ms` (`1,242` to `1,457`) | `1,041 ms` (`1,022` to `1,367`) | `12.4 ms` (`14.5`) | `1,572 ms` (`1,477` to `1,738`) |
+| Plite (virtualized) | `23` | `344 ms` (`294` to `389`) | `67.5 ms` (`60.2` to `353`) | `1.9 ms` (`2.7`) | `326 ms` (`299` to `468`) |
+| Plate core (default) | `10,000` | `1,945 ms` (`1,817` to `2,081`) | `1,233 ms` (`1,138` to `1,262`) | `13.7 ms` (`16.2`) | `1,922 ms` (`1,757` to `2,262`) |
+| Plate core (virtualized) | `23` | `799 ms` (`708` to `1,001`) | `66.9 ms` (`63.5` to `73.5`) | `2.3 ms` (`5.2`) | `839 ms` (`707` to `934`) |
+| Plate basic (default) | `10,000` | `1,933 ms` (`1,900` to `2,258`) | `1,205 ms` (`1,164` to `1,455`) | `13.1 ms` (`15.5`) | `2,231 ms` (`2,073` to `2,544`) |
+| Plate basic (virtualized) | `23` | `804 ms` (`706` to `1,032`) | `69.3 ms` (`65.3` to `373`) | `2.2 ms` (`3.0`) | `769 ms` (`691` to `1,259`) |
 
-Read this as a workload snapshot, not as a universal editor score. Mount time,
-typing latency, plugin cost, and document shape are different performance
-questions.
+Default rows render `EditorContent` (complete 10,000-block DOM). Virtualized
+rows render `VirtualizedEditorContent` (Plite HeightMap viewport). On the
+code-heavy workload, Slate, Plite, and Plate basic all render `<code>` elements
+(`10,000` in default mode and `23` in virtualized mode); Plate core validates
+the `code` leaf property without `CodePlugin` (`0` `<code>` elements).
+
+### What limits each configuration
+
+- **Typing latency:** `VirtualizedEditorContent` keeps only the visible
+  HeightMap window mounted (`23` blocks on mount, `12` to `16` after height
+  measurement settles), delivering `1.9` to `2.3 ms` median keystroke-to-paint
+  latency (`2.2 ms` median, `3.0 ms` p95 with basic plugins). Chunked Slate runs
+  at `7.0 ms` median (`9.8 ms` p95). Default complete-DOM `EditorContent` stays
+  under a 60 Hz frame budget at `12.4` to `13.7 ms` median while keeping all
+  10,000 blocks in the DOM.
+- **View mount vs cold document ingestion:** Mounting a prebuilt 10,000-block
+  editor with `VirtualizedEditorContent` takes `66.9` to `69.3 ms` median across
+  Plite, Plate core, and Plate basic plugins (`1.1 ms` layout, `1.0 ms` style
+  recalculation), compared to `405 ms` for chunked Slate (`153 ms` layout,
+  `118 ms` style recalculation) and `1,041` to `1,233 ms` for complete DOM. On a
+  cold open from raw JSON, Plite spends `~280 ms` validating, freezing, and
+  indexing the 10,000-block tree (`344 ms` total virtualized, faster than
+  chunked Slate's `419 ms`), and Plate adds `~450 ms` of plugin schema
+  validation and initialization (`799` to `804 ms` total virtualized). Upstream
+  Slate assigns the raw mutable array by reference without up-front validation.
+- **Complete DOM trade-off:** Upstream Slate runs with `chunkSize: 1000` and
+  `content-visibility: auto` on lowest chunks. Default `EditorContent` mounts
+  all 10,000 DOM blocks without omitting offscreen nodes (`~158 ms` layout and
+  `~340 ms` style recalculation), preserving native browser find, screen reader
+  traversal, and print across the full document. Switch to
+  [`VirtualizedEditorContent`](/docs/virtualized-rendering) when your document
+  budget requires bounded DOM mount and typing cost.
+
+Read this snapshot as a hardware- and version-specific workload profile, not a
+universal editor score. Cold ingestion, view mount, typing latency, plugin cost,
+and document shape are distinct performance questions.
 
 ## Run the benchmark
 
-Start the docs app:
+Build and start the docs app in production mode so React runs without
+development checks:
 
 <CodeBlockCommand
-  __bunCommand__="bun run --filter www dev"
-  __npmCommand__="npm run dev --workspace www"
-  __pnpmCommand__="pnpm --filter www dev"
-  __yarnCommand__="yarn workspace www dev"
+  __bunCommand__="bun run --filter www build && bun run --filter www start"
+  __npmCommand__="npm run build --workspace www && npm run start --workspace www"
+  __pnpmCommand__="pnpm --filter www build && pnpm --filter www start"
+  __yarnCommand__="yarn workspace www build && yarn workspace www start"
 />
 
 Then run the public editor benchmark in another terminal:
@@ -50,46 +94,54 @@ Then run the public editor benchmark in another terminal:
   __yarnCommand__="yarn workspace www perf:editor:public"
 />
 
-The runner writes a compact JSON summary to
-`apps/www/.tmp/editor-perf-public-summary.json`.
+Pass `--url http://127.0.0.1:<port>/dev/editor-perf` when running the server on
+a custom port, or `--rounds <n>` and `--typing-rounds <n>` to adjust sample
+counts. The runner writes the full JSON summary, including CDP layout, style,
+and main-thread task metrics, to `apps/www/.tmp/editor-perf-public-summary.json`.
 
 ## What it measures
 
-The benchmark keeps the public comparison small on purpose:
+The public preset keeps the comparison focused on four end-to-end workloads:
 
 | Measurement | What it tells you |
 | --- | --- |
-| Opening a mixed document | The cost of mounting a large editor with normal rich-text variety. |
-| Typing in a mixed document | Whether the editor still responds under a large loaded document. |
-| Opening a code-heavy document | The cost of a harder mark-heavy rendering profile. |
+| Cold open, mixed document | Wall-clock time from raw 10,000-block JSON (headings and paragraphs) through editor creation, React commit, layout, and paint. |
+| Prebuilt view mount, mixed document | Wall-clock time to mount an already-constructed 10,000-block editor into the DOM and paint, separating view cost from document ingestion. |
+| Type in mixed document | Keystroke-to-paint latency in a loaded 10,000-block document, timed until the inserted character is present in live DOM and painted. |
+| Cold open, code-heavy document | Wall-clock cold open across 10,000 blocks carrying inline `code` marks. |
 
-Plate core isolates the editor wrapper cost. Plate with basic plugins adds the
-common block and mark plugins many editors start with.
+Plite isolates the headless editor substrate (`plitejs/react`). Plate core adds
+the `platejs/react` plugin runtime with no extra user plugins. Plate basic
+plugins adds the standard block and mark plugins (`BlockquotePlugin`,
+`HeadingPlugin`, `HorizontalRulePlugin`, `BoldPlugin`, `CodePlugin`,
+`ItalicPlugin`, `StrikethroughPlugin`, `ScriptPlugin`, and `UnderlinePlugin`).
 
 ## Read the numbers
 
 Compare like with like:
 
-- use mount numbers for startup cost
-- use typing numbers for interaction cost
-- use the basic plugin column when you care about a real Plate setup
-- rerun the benchmark on your machine before publishing a performance claim
+- use cold open numbers when measuring initial JSON load plus first paint
+- use prebuilt view mount numbers when switching views on an existing editor instance
+- use typing numbers for steady-state editing responsiveness
+- compare `EditorContent` against `VirtualizedEditorContent` based on whether your product needs complete native DOM coverage or bounded viewport cost
+- rerun the benchmark against a production build on your target hardware before citing numbers
 
-The raw output also includes lower-level Plate diagnostics, such as node-id
-cost. Those are useful for debugging Plate itself, but they are not the public
-story.
+The benchmark route also exposes lower-level Plate diagnostics, such as plugin
+census and store fan-out lanes, for debugging Plate internals.
 
 ## Source
 
 Use the [Huge Document](/docs/examples/huge-document) and [Hundreds of Editors](/docs/examples/hundreds-editors) demos for manual
-inspection. The benchmark route lives at `/dev/editor-perf`, and the runner
-lives in `apps/www/scripts/run-editor-perf.mts`.
+inspection. The benchmark route lives at `/dev/editor-perf`
+(`apps/www/src/app/dev/editor-perf/page.tsx`), and the runner lives in
+`apps/www/scripts/run-editor-perf.mts`.
 
 ## Optimize the measured cost
 
 Profile the complete interaction: typing, selection, paste, undo, and scrolling
-can have different costs. Distinguish transaction work, React subscriptions,
-DOM mounting, and painting before changing the editor's rendering mode.
+can have different costs. Distinguish document ingestion, transaction work,
+React subscriptions, DOM mounting, and painting before changing the editor's
+rendering mode.
 
 Keep [corrections](/docs/editing-behavior#correction-timing) local to affected
 entries. Whole-document maintenance belongs in explicit repair, not every

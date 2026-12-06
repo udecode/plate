@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { cpus, loadavg } from 'node:os';
+import { arch, cpus, loadavg, platform, totalmem } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -1748,6 +1748,717 @@ async function runFindLane({
   }
 }
 
+type PublicBenchLane = Readonly<{
+  chunkSize: number;
+  chunking: boolean;
+  expectsCodeElements: boolean;
+  expectsVirtualized: boolean;
+  id:
+    | 'upstream-slate'
+    | 'plite-default'
+    | 'plite-virtualized'
+    | 'plate-core-default'
+    | 'plate-core-virtualized'
+    | 'plate-basic-default'
+    | 'plate-basic-virtualized';
+  label: string;
+  scenario: ScenarioId;
+  visibility: VisibilityMode;
+}>;
+
+type PublicBenchInspect = Readonly<{
+  codeElements: number;
+  docBlocks: number;
+  firstBlockDomText: string;
+  firstBlockText: string;
+  isVirtualized: boolean;
+  mountedDomBlocks: number;
+  scrollHeight: number;
+  viewportHeight: number;
+}>;
+
+type PublicBenchMountSample = Readonly<{
+  commitMs: number;
+  domNodes: number;
+  firstPaintMs: number;
+  inspect: PublicBenchInspect;
+  layoutCount: number;
+  layoutDurationMs: number;
+  recalcStyleCount: number;
+  recalcStyleDurationMs: number;
+  settledPaintMs: number;
+  taskDurationMs: number;
+}>;
+
+type PublicBenchTypingRound = Readonly<{
+  expectedPrefix: string;
+  inspect: PublicBenchInspect;
+  layoutCount: number;
+  layoutDurationMs: number;
+  recalcStyleCount: number;
+  recalcStyleDurationMs: number;
+  samples: number[];
+  taskDurationPerKeyMs: number;
+  verified: boolean;
+}>;
+
+const PUBLIC_BENCH_LANES: readonly PublicBenchLane[] = [
+  {
+    chunkSize: 1000,
+    chunking: true,
+    expectsCodeElements: true,
+    expectsVirtualized: false,
+    id: 'upstream-slate',
+    label: 'Slate (chunked)',
+    scenario: 'upstream-slate',
+    visibility: 'chunk',
+  },
+  {
+    chunkSize: 1000,
+    chunking: false,
+    expectsCodeElements: true,
+    expectsVirtualized: false,
+    id: 'plite-default',
+    label: 'Plite (default)',
+    scenario: 'slate',
+    visibility: 'none',
+  },
+  {
+    chunkSize: 1000,
+    chunking: true,
+    expectsCodeElements: true,
+    expectsVirtualized: true,
+    id: 'plite-virtualized',
+    label: 'Plite (virtualized)',
+    scenario: 'slate',
+    visibility: 'none',
+  },
+  {
+    chunkSize: 1000,
+    chunking: false,
+    expectsCodeElements: false,
+    expectsVirtualized: false,
+    id: 'plate-core-default',
+    label: 'Plate core (default)',
+    scenario: 'plate-core',
+    visibility: 'none',
+  },
+  {
+    chunkSize: 1000,
+    chunking: true,
+    expectsCodeElements: false,
+    expectsVirtualized: true,
+    id: 'plate-core-virtualized',
+    label: 'Plate core (virtualized)',
+    scenario: 'plate-core',
+    visibility: 'none',
+  },
+  {
+    chunkSize: 1000,
+    chunking: false,
+    expectsCodeElements: true,
+    expectsVirtualized: false,
+    id: 'plate-basic-default',
+    label: 'Plate with basic plugins (default)',
+    scenario: 'plate-basic',
+    visibility: 'none',
+  },
+  {
+    chunkSize: 1000,
+    chunking: true,
+    expectsCodeElements: true,
+    expectsVirtualized: true,
+    id: 'plate-basic-virtualized',
+    label: 'Plate with basic plugins (virtualized)',
+    scenario: 'plate-basic',
+    visibility: 'none',
+  },
+];
+
+function readJsonVersion(filePath: string) {
+  if (!existsSync(filePath)) return null;
+
+  return (
+    (JSON.parse(readFileSync(filePath, 'utf-8')) as { version?: string })
+      .version ?? null
+  );
+}
+
+function readPublicBenchMetadata() {
+  const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+  const wwwDir = path.resolve(scriptDir, '..');
+  const repoRoot = path.resolve(wwwDir, '../..');
+  const wwwPkg = JSON.parse(
+    readFileSync(path.join(wwwDir, 'package.json'), 'utf-8')
+  ) as { dependencies?: Record<string, string> };
+
+  let gitHead = 'unknown';
+
+  try {
+    gitHead = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
+      cwd: repoRoot,
+      encoding: 'utf-8',
+    }).trim();
+  } catch {
+    gitHead = 'unknown';
+  }
+
+  return {
+    gitHead,
+    host: {
+      arch: arch(),
+      cores: cpus().length,
+      cpu: cpus()[0]?.model ?? 'unknown',
+      memoryGb: Math.round(totalmem() / 1024 ** 3),
+      platform: platform(),
+    },
+    versions: {
+      platejs: readJsonVersion(
+        path.join(repoRoot, 'packages/platejs/package.json')
+      ),
+      plitejs: readJsonVersion(
+        path.join(repoRoot, 'packages/plitejs/package.json')
+      ),
+      react: wwwPkg.dependencies?.react ?? null,
+      slate: wwwPkg.dependencies?.slate ?? null,
+      slateReact: wwwPkg.dependencies?.['slate-react'] ?? null,
+    },
+  };
+}
+
+function roundMs(value: number) {
+  return Math.round(value * 100) / 100;
+}
+
+function summarizeNumbers(values: number[]) {
+  const stats = summarize(values);
+
+  if (!stats) return null;
+
+  return {
+    max: roundMs(stats.max ?? 0),
+    mean: roundMs(stats.mean),
+    median: roundMs(stats.median ?? 0),
+    min: roundMs(stats.min ?? 0),
+    p95: roundMs(stats.p95 ?? 0),
+    samples: stats.samples,
+  };
+}
+
+function verifyPublicMountInspect({
+  blocks,
+  inspect,
+  lane,
+  workload,
+}: {
+  blocks: number;
+  inspect: PublicBenchInspect;
+  lane: PublicBenchLane;
+  workload: ScenarioWorkloadId;
+}) {
+  if (inspect.docBlocks !== blocks) {
+    throw new Error(
+      `${lane.id} (${workload}): expected ${blocks} doc blocks, got ${inspect.docBlocks}`
+    );
+  }
+
+  if (lane.expectsVirtualized) {
+    if (!inspect.isVirtualized) {
+      throw new Error(
+        `${lane.id} (${workload}): expected virtualized viewport`
+      );
+    }
+    if (inspect.mountedDomBlocks <= 8 || inspect.mountedDomBlocks >= blocks) {
+      throw new Error(
+        `${lane.id} (${workload}): expected bounded virtualized DOM blocks in (8, ${blocks}), got ${inspect.mountedDomBlocks}`
+      );
+    }
+  } else if (inspect.mountedDomBlocks !== blocks) {
+    throw new Error(
+      `${lane.id} (${workload}): expected ${blocks} mounted DOM blocks, got ${inspect.mountedDomBlocks}`
+    );
+  }
+
+  if (workload === 'huge-code' && lane.expectsCodeElements) {
+    const expectedCode = lane.expectsVirtualized
+      ? inspect.mountedDomBlocks
+      : blocks;
+
+    if (inspect.codeElements !== expectedCode) {
+      throw new Error(
+        `${lane.id} (${workload}): expected ${expectedCode} <code> elements, got ${inspect.codeElements}`
+      );
+    }
+  }
+}
+
+async function runPublicMountWorkload({
+  blocks,
+  client,
+  measuredRounds,
+  mode = 'cold',
+  page,
+  warmupRounds,
+  workload,
+}: {
+  blocks: number;
+  client: CDPSession;
+  measuredRounds: number;
+  mode?: 'cold' | 'prebuilt';
+  page: Page;
+  warmupRounds: number;
+  workload: ScenarioWorkloadId;
+}) {
+  const byLane = new Map<PublicBenchLane['id'], PublicBenchMountSample[]>(
+    PUBLIC_BENCH_LANES.map((lane) => [lane.id, []])
+  );
+  const totalRounds = warmupRounds + measuredRounds;
+  const method: 'measureMount' | 'measurePrebuiltMount' =
+    mode === 'prebuilt' ? 'measurePrebuiltMount' : 'measureMount';
+
+  for (let round = 0; round < totalRounds; round++) {
+    const isWarmup = round < warmupRounds;
+    const order = PUBLIC_BENCH_LANES.map(
+      (_, index) =>
+        PUBLIC_BENCH_LANES[(index + round) % PUBLIC_BENCH_LANES.length]
+    );
+
+    process.stderr.write(
+      `[editor-perf] public ${workload} ${mode} mount round ${round + 1}/${totalRounds}${isWarmup ? ' (warmup)' : ''}\n`
+    );
+
+    for (const lane of order) {
+      await page.evaluate(async () => {
+        await (
+          window as typeof window & {
+            __editorPerfHarness?: {
+              publicBench: { unmountLive: () => Promise<void> };
+            };
+          }
+        ).__editorPerfHarness?.publicBench.unmountLive();
+      });
+
+      const before = await readCdpMetrics(client);
+      const mount = await page.evaluate(
+        async ({ controls, mountMethod }) => {
+          const harness = (
+            window as typeof window & {
+              __editorPerfHarness?: {
+                publicBench: Record<
+                  'measureMount' | 'measurePrebuiltMount',
+                  (input: typeof controls) => Promise<{
+                    commitMs: number;
+                    firstPaintMs: number;
+                    inspect: PublicBenchInspect;
+                    settledPaintMs: number;
+                  }>
+                >;
+              };
+            }
+          ).__editorPerfHarness;
+
+          if (!harness?.publicBench) {
+            throw new Error('Public benchmark harness not available on window');
+          }
+
+          return harness.publicBench[mountMethod](controls);
+        },
+        {
+          controls: {
+            blocks,
+            chunkSize: lane.chunkSize,
+            chunking: lane.chunking,
+            scenario: lane.scenario,
+            scenarioWorkload: workload,
+            visibility: lane.visibility,
+          },
+          mountMethod: method,
+        }
+      );
+      const after = await readCdpMetrics(client);
+
+      verifyPublicMountInspect({
+        blocks,
+        inspect: mount.inspect,
+        lane,
+        workload,
+      });
+
+      if (!isWarmup) {
+        byLane.get(lane.id)?.push({
+          commitMs: mount.commitMs,
+          domNodes: after.Nodes ?? 0,
+          firstPaintMs: mount.firstPaintMs,
+          inspect: mount.inspect,
+          layoutCount: (after.LayoutCount ?? 0) - (before.LayoutCount ?? 0),
+          layoutDurationMs:
+            ((after.LayoutDuration ?? 0) - (before.LayoutDuration ?? 0)) * 1000,
+          recalcStyleCount:
+            (after.RecalcStyleCount ?? 0) - (before.RecalcStyleCount ?? 0),
+          recalcStyleDurationMs:
+            ((after.RecalcStyleDuration ?? 0) -
+              (before.RecalcStyleDuration ?? 0)) *
+            1000,
+          settledPaintMs: mount.settledPaintMs,
+          taskDurationMs:
+            ((after.TaskDuration ?? 0) - (before.TaskDuration ?? 0)) * 1000,
+        });
+      }
+    }
+  }
+
+  return Object.fromEntries(
+    PUBLIC_BENCH_LANES.map((lane) => {
+      const samples = byLane.get(lane.id) ?? [];
+      const lastInspect = samples.at(-1)?.inspect ?? null;
+
+      return [
+        lane.id,
+        {
+          codeElements: lastInspect?.codeElements ?? 0,
+          commitMs: summarizeNumbers(samples.map((s) => s.commitMs)),
+          docBlocks: lastInspect?.docBlocks ?? 0,
+          domNodes: summarizeNumbers(samples.map((s) => s.domNodes)),
+          firstPaintMs: summarizeNumbers(samples.map((s) => s.firstPaintMs)),
+          isVirtualized: lastInspect?.isVirtualized ?? false,
+          label: lane.label,
+          layoutDurationMs: summarizeNumbers(
+            samples.map((s) => s.layoutDurationMs)
+          ),
+          mountedDomBlocks: lastInspect?.mountedDomBlocks ?? 0,
+          recalcStyleDurationMs: summarizeNumbers(
+            samples.map((s) => s.recalcStyleDurationMs)
+          ),
+          settledPaintMs: summarizeNumbers(
+            samples.map((s) => s.settledPaintMs)
+          ),
+          taskDurationMs: summarizeNumbers(
+            samples.map((s) => s.taskDurationMs)
+          ),
+          viewportHeight: lastInspect?.viewportHeight ?? 0,
+        },
+      ];
+    })
+  );
+}
+
+async function runPublicTypingWorkload({
+  blocks,
+  client,
+  keystrokesPerRound,
+  page,
+  typingRounds,
+  warmupKeystrokes,
+}: {
+  blocks: number;
+  client: CDPSession;
+  keystrokesPerRound: number;
+  page: Page;
+  typingRounds: number;
+  warmupKeystrokes: number;
+}) {
+  const byLane = new Map<PublicBenchLane['id'], PublicBenchTypingRound[]>(
+    PUBLIC_BENCH_LANES.map((lane) => [lane.id, []])
+  );
+
+  for (let round = 0; round < typingRounds; round++) {
+    const order = PUBLIC_BENCH_LANES.map(
+      (_, index) =>
+        PUBLIC_BENCH_LANES[(index + round) % PUBLIC_BENCH_LANES.length]
+    );
+
+    process.stderr.write(
+      `[editor-perf] public huge-mixed-block typing round ${round + 1}/${typingRounds}\n`
+    );
+
+    for (const lane of order) {
+      const mount = await page.evaluate(
+        async (controls) => {
+          const harness = (
+            window as typeof window & {
+              __editorPerfHarness?: {
+                publicBench: {
+                  measureMount: (input: typeof controls) => Promise<{
+                    inspect: PublicBenchInspect;
+                  }>;
+                };
+              };
+            }
+          ).__editorPerfHarness;
+
+          if (!harness?.publicBench) {
+            throw new Error('Public benchmark harness not available on window');
+          }
+
+          return harness.publicBench.measureMount(controls);
+        },
+        {
+          blocks,
+          chunkSize: lane.chunkSize,
+          chunking: lane.chunking,
+          scenario: lane.scenario,
+          scenarioWorkload: 'huge-mixed-block',
+          visibility: lane.visibility,
+        }
+      );
+
+      verifyPublicMountInspect({
+        blocks,
+        inspect: mount.inspect,
+        lane,
+        workload: 'huge-mixed-block',
+      });
+
+      const before = await readCdpMetrics(client);
+      const typing = await page.evaluate(
+        async (options) => {
+          const harness = (
+            window as typeof window & {
+              __editorPerfHarness?: {
+                publicBench: {
+                  measureTyping: (input: typeof options) => Promise<{
+                    actualDomPrefix: string;
+                    actualModelPrefix: string;
+                    expectedPrefix: string;
+                    inspect: PublicBenchInspect;
+                    samples: number[];
+                    verified: boolean;
+                  }>;
+                };
+              };
+            }
+          ).__editorPerfHarness;
+
+          if (!harness?.publicBench) {
+            throw new Error('Public benchmark harness not available on window');
+          }
+
+          return harness.publicBench.measureTyping(options);
+        },
+        { measured: keystrokesPerRound, warmup: warmupKeystrokes }
+      );
+      const after = await readCdpMetrics(client);
+
+      if (!typing.verified) {
+        throw new Error(
+          `${lane.id} typing verification failed: expected "${typing.expectedPrefix}", model "${typing.actualModelPrefix}", dom "${typing.actualDomPrefix}"`
+        );
+      }
+
+      const totalChars = warmupKeystrokes + keystrokesPerRound;
+
+      byLane.get(lane.id)?.push({
+        expectedPrefix: typing.expectedPrefix,
+        inspect: typing.inspect,
+        layoutCount: (after.LayoutCount ?? 0) - (before.LayoutCount ?? 0),
+        layoutDurationMs:
+          ((after.LayoutDuration ?? 0) - (before.LayoutDuration ?? 0)) * 1000,
+        recalcStyleCount:
+          (after.RecalcStyleCount ?? 0) - (before.RecalcStyleCount ?? 0),
+        recalcStyleDurationMs:
+          ((after.RecalcStyleDuration ?? 0) -
+            (before.RecalcStyleDuration ?? 0)) *
+          1000,
+        samples: typing.samples,
+        taskDurationPerKeyMs:
+          (((after.TaskDuration ?? 0) - (before.TaskDuration ?? 0)) * 1000) /
+          totalChars,
+        verified: typing.verified,
+      });
+    }
+  }
+
+  return Object.fromEntries(
+    PUBLIC_BENCH_LANES.map((lane) => {
+      const rounds = byLane.get(lane.id) ?? [];
+      const allKeystrokes = rounds.flatMap((r) => r.samples);
+      const lastInspect = rounds.at(-1)?.inspect ?? null;
+
+      return [
+        lane.id,
+        {
+          docBlocks: lastInspect?.docBlocks ?? 0,
+          isVirtualized: lastInspect?.isVirtualized ?? false,
+          keystrokePaintMs: summarizeNumbers(allKeystrokes),
+          label: lane.label,
+          mountedDomBlocks: lastInspect?.mountedDomBlocks ?? 0,
+          rounds: rounds.length,
+          taskDurationPerKeyMs: summarizeNumbers(
+            rounds.map((r) => r.taskDurationPerKeyMs)
+          ),
+          verified: rounds.every((r) => r.verified),
+        },
+      ];
+    })
+  );
+}
+
+async function runPublicSlateVsPlatePreset({
+  blocks,
+  headless,
+  out,
+  protocolTimeoutMs,
+  summaryOut,
+  timeoutMs,
+  url,
+}: {
+  blocks: number;
+  headless: boolean;
+  out?: string;
+  protocolTimeoutMs: number;
+  summaryOut?: string;
+  timeoutMs: number;
+  url: string;
+}) {
+  const measuredRounds = Number(getArg('rounds') ?? '7');
+  const warmupRounds = Number(getArg('warmup-rounds') ?? '2');
+  const typingRounds = Number(getArg('typing-rounds') ?? '5');
+  const keystrokesPerRound = Number(getArg('keystrokes') ?? '20');
+  const warmupKeystrokes = 5;
+  const loadBefore = loadavg();
+  const metadata = readPublicBenchMetadata();
+
+  const browser = await puppeteer.launch({
+    headless,
+    protocolTimeout: protocolTimeoutMs,
+  });
+
+  try {
+    const browserVersion = await browser.version();
+    const page = await browser.newPage();
+
+    await page.setViewport({ height: 900, width: 1440 });
+    await page.evaluateOnNewDocument(() => {
+      Object.defineProperty(console, 'timeStamp', { value: undefined });
+    });
+
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    page.on('console', (message) => {
+      if (message.type() === 'error') {
+        consoleErrors.push(message.text());
+      }
+    });
+    page.on('pageerror', (error) => {
+      pageErrors.push(error instanceof Error ? error.message : String(error));
+    });
+
+    const client = await page.createCDPSession();
+
+    await client.send('Performance.enable');
+    page.setDefaultTimeout(timeoutMs);
+    await page.goto(url, { waitUntil: 'networkidle2' });
+    await page.waitForSelector('[data-testid="editor-perf-json"]');
+    await waitForHarness(page, timeoutMs);
+
+    const buildMode = await page.evaluate(
+      () =>
+        document
+          .querySelector('main[data-build-mode]')
+          ?.getAttribute('data-build-mode') ?? 'unknown'
+    );
+
+    const mixedMount = await runPublicMountWorkload({
+      blocks,
+      client,
+      measuredRounds,
+      mode: 'cold',
+      page,
+      warmupRounds,
+      workload: 'huge-mixed-block',
+    });
+    const mixedPrebuiltMount = await runPublicMountWorkload({
+      blocks,
+      client,
+      measuredRounds,
+      mode: 'prebuilt',
+      page,
+      warmupRounds,
+      workload: 'huge-mixed-block',
+    });
+    const mixedTyping = await runPublicTypingWorkload({
+      blocks,
+      client,
+      keystrokesPerRound,
+      page,
+      typingRounds,
+      warmupKeystrokes,
+    });
+    const codeMount = await runPublicMountWorkload({
+      blocks,
+      client,
+      measuredRounds,
+      mode: 'cold',
+      page,
+      warmupRounds,
+      workload: 'huge-code',
+    });
+
+    if (consoleErrors.length > 0 || pageErrors.length > 0) {
+      throw new Error(
+        `Public benchmark saw browser errors (pageErrors=${pageErrors.length}, consoleErrors=${consoleErrors.length}): ${[...pageErrors, ...consoleErrors].slice(0, 5).join(' | ')}`
+      );
+    }
+
+    const summary = {
+      blocks,
+      browser: browserVersion,
+      buildMode,
+      capturedAt: new Date().toISOString(),
+      errors: {
+        consoleErrors: consoleErrors.length,
+        pageErrors: pageErrors.length,
+      },
+      gitHead: metadata.gitHead,
+      host: {
+        ...metadata.host,
+        loadAfter: loadavg(),
+        loadBefore,
+      },
+      methodology: {
+        interleaved: true,
+        keystrokesPerRound,
+        measuredMountRounds: measuredRounds,
+        typingRounds,
+        viewportHeightPx: 640,
+        warmupKeystrokes,
+        warmupMountRounds: warmupRounds,
+      },
+      preset: 'public-slate-vs-plate' as const,
+      url,
+      versions: metadata.versions,
+      workloads: {
+        code10kMount: codeMount,
+        mixed10kMount: mixedMount,
+        mixed10kPrebuiltMount: mixedPrebuiltMount,
+        mixed10kTyping: mixedTyping,
+      },
+    };
+
+    if (summaryOut) {
+      const summaryOutputPath = path.resolve(process.cwd(), summaryOut);
+
+      await mkdir(path.dirname(summaryOutputPath), { recursive: true });
+      await writeFile(
+        summaryOutputPath,
+        `${JSON.stringify(summary, null, 2)}\n`
+      );
+    }
+
+    if (out) {
+      const outputPath = path.resolve(process.cwd(), out);
+
+      await mkdir(path.dirname(outputPath), { recursive: true });
+      await writeFile(outputPath, `${JSON.stringify(summary, null, 2)}\n`);
+    }
+
+    process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+  } finally {
+    await browser.close();
+  }
+}
+
 async function main() {
   const url = getArg('url') ?? 'http://localhost:3000/dev/editor-perf';
   const preset = getArg('preset') as PresetName | undefined;
@@ -1780,6 +2491,22 @@ async function main() {
     }
 
     await runFindLane({ out, timeoutMs, url });
+
+    return;
+  }
+
+  if (preset === 'public-slate-vs-plate') {
+    const publicBlocks = Number(getArg('blocks') ?? '10000');
+
+    await runPublicSlateVsPlatePreset({
+      blocks: publicBlocks,
+      headless,
+      out,
+      protocolTimeoutMs,
+      summaryOut,
+      timeoutMs,
+      url,
+    });
 
     return;
   }
