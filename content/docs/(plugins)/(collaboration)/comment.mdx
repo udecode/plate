@@ -454,7 +454,7 @@ BaseCommentsPlugin.configure({
 | --- | --- |
 | `platejs/comments` | Own records, optional `storage: 'crdt'` document record sets, quote-verified anchors, `encodeCommentAnchor`, `fitCommentBody`, versioned `applyRemote`, actions, subscriptions, change-target attachment resolution, and private native range handles |
 | `platejs/comments/react` | Add selection commands, shortcuts, highlight clicks, `useActiveCommentIds`, `usePendingComment`, `useCommentThread`, `useOpenCommentThreadIds`, and `useCommentThreadIndex` |
-| Copied `comment`, `comment-toolbar-button`, `user-directory`, and `discussion` items | Style highlights; supply author profiles; render forms, cards, live block triggers, Floating Discussion, and document-level discovery |
+| Copied `comment`, `comment-toolbar-button`, `user-directory`, `discussion`, and `floating-discussion` items | Style highlights; supply author profiles; render forms, cards, live block triggers, popover discussions, right-margin `FloatingDiscussionKit` columns, and document-level discovery |
 | Your application | Choose `storage: 'external'` (store thread rows, save `anchors()`, and broadcast `applyRemote` updates) or `storage: 'crdt'` (configure matching `SyncServer` plugins), supply author profiles to `UserDirectoryProvider`, and authorize mutations |
 
 Comment messages remain separate from document nodes and marks. A message edit notifies that thread's subscribers without resolving anchors or refreshing editor decorations. Author profiles live in the copied `UserDirectoryProvider` mounted above `EditorRoot`; read them with `useUser(id)` or `useUserDirectory()`, and merge profiles at runtime with `mergeUsers` when `writable` is `true`. Threads, replies and resolutions record the author of the view they run through, else the editor's `userId`, or the local user, `'local'`, when the editor has none.
@@ -657,7 +657,17 @@ A listener runs after its action's outcome is decided, except a `subscribeAnchor
 
 ### Copied UI
 
-`CommentKit` from the copied `comment` item configures highlight styling. Import `useActiveCommentIds`, `usePendingComment`, `useCommentThread`, and `useOpenCommentThreadIds` from `platejs/comments/react` to read presentation-scoped active threads, pending input, individual threads, and open thread IDs. `DiscussionKit` adds block buttons and the floating thread view. `UserDirectoryProvider`, `useUser`, and `useUserDirectory` from the copied `user-directory` item supply `UserProfile` records above `EditorRoot`. Use the exported `CommentThreadCard` and `CommentComposer` to build a custom thread layout; `CommentThreadCard` persists per-message emoji reactions under `message.data.reactions` through `api.setData`.
+`CommentKit` from the copied `comment` item configures highlight styling. Import `useActiveCommentIds`, `usePendingComment`, `useCommentThread`, and `useOpenCommentThreadIds` from `platejs/comments/react` to read presentation-scoped active threads, pending input, individual threads, and open thread IDs. `DiscussionKit` adds block triggers and the popover thread view. `UserDirectoryProvider`, `useUser`, and `useUserDirectory` from the copied `user-directory` item supply `UserProfile` records above `EditorRoot`. Use the exported `CommentThreadCard` and `CommentComposer` to build a custom thread layout; `CommentThreadCard` persists per-message emoji reactions under `message.data.reactions` through `api.setData`.
+
+For a right-margin column of comment and suggestion cards that stacks without overlap and falls back to the discussion popover on narrow screens, install the MIT `floating-discussion` item:
+
+```bash
+npx shadcn@latest add @plate/floating-discussion
+```
+
+Swap `FloatingDiscussionKit` in place of `DiscussionKit` (or wire `FloatingDiscussionSlots` into `CommentsPlugin.configure({ slots })`). It exports `FloatingDiscussionKit`, `FloatingDiscussionSlots`, and `announceCommentThreadAction` from `@/components/editor/floating-discussion`, plus pure layout and measurement helpers (`computeFloatingDiscussionPositions`, `resolveFloatingDiscussionColumn`, `resolveFloatingDiscussionZoom`, `resolveFloatingDiscussionAnchorTop`, `buildFloatingDiscussionHoverRule`, and `readFloatingDiscussionItems`) from `@/components/editor/floating-discussion-layout`. When the margin column fits, it hides per-block trigger buttons and links hover highlights back to anchored text and suggestion spans. When an app comments panel sets `data-comments-panel-open="true"`, narrow screens defer active thread viewing to that panel while keeping the popover composer for new comments.
+
+When building custom range-pinned comment overlays or inline markers, use `useRangeAnchorGeometry`, `useRangeAnchorGeometryFrame`, `useLineBoxAnchors`, and `useLineBoxAnchorsFrame` from `platejs/react` (plus `readContainerFrame`) for batched single-frame geometry across scroll and zoom, and `captureTextQuoteAnchor` / `relocateTextQuoteAnchor` from `platejs` for W3C `TextQuoteSelector` fuzzy relocation.
 
 ### `CommentComposer`
 
@@ -665,4 +675,4 @@ A listener runs after its action's outcome is decided, except a `subscribeAnchor
 
 ## Pro and Business
 
-Plate Pro ships [`@plate-pro/floating-discussion`](/docs/pro/slices/floating-discussion) for wide-screen collision-free margin cards (`expanded`, `minimal`, and `hidden` density modes, Paged and Pageless zoom geometry, and a fail-closed `platejs/sync` realtime comment bridge) alongside the `Potion` and `Paper` flagship templates. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) (`policy.comments` quote redaction, internal-only ethical walls, `actorId` spoofing refusal, and zero-PII hash-chained WORM comment audits) verified by `plate verify` CI. See [Pricing](/pricing).
+Plate Pro ships [`@plate-pro/floating-discussion`](/docs/pro/slices/floating-discussion) to extend the MIT right-margin layout with `expanded`, `minimal`, and `hidden` density controls, Paged and Pageless zoom geometry, and a fail-closed `platejs/sync` realtime comment bridge (`bindSyncCommentUpdates`), alongside the `Potion` and `Paper` flagship templates. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) (`policy.comments` quote redaction, internal-only ethical walls, `actorId` spoofing refusal, and zero-PII hash-chained WORM comment audits) verified by `plate verify` CI. See [Pricing](/pricing).
