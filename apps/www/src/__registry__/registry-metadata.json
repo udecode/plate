@@ -1,5 +1,5 @@
 {
-  "generation": "21a5e72460b80fe0d0c58e9b4a5ea78c3e8cd86a708f81ba9e5464e3e7deb48e",
+  "generation": "583d8096631240cec633f7e53eba5bd0df4af7f13faec34b597d4878e6920677",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -8745,7 +8745,7 @@
             "dialog",
             "input",
             "label",
-            "native-select",
+            "select",
             "switch"
           ]
         },
@@ -24170,7 +24170,7 @@
             "dialog",
             "input",
             "label",
-            "native-select",
+            "select",
             "switch"
           ]
         },
@@ -39593,7 +39593,7 @@
             "dialog",
             "input",
             "label",
-            "native-select",
+            "select",
             "switch"
           ]
         },

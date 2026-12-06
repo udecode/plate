@@ -5141,24 +5141,9 @@
             "type": "number"
           },
           {
-            "name": "onLinksChange",
-            "required": true,
-            "type": "(links: DocShareLinkRecord[]) => void"
-          },
-          {
-            "name": "onMembersChange",
-            "required": true,
-            "type": "(members: DocMemberRecord[]) => void"
-          },
-          {
             "name": "onOpenChange",
             "required": true,
             "type": "(open: boolean) => void"
-          },
-          {
-            "name": "onPolicyChange",
-            "required": true,
-            "type": "(policy: DocSharePolicy) => void"
           },
           {
             "name": "open",
@@ -5174,6 +5159,41 @@
             "name": "shareUrl",
             "required": true,
             "type": "string"
+          },
+          {
+            "name": "onCreateLink",
+            "required": false,
+            "type": "(input: { disableExport: boolean; expiresAtMs: number; label?: string; maxUses?: number; role: DocShareGrantRole; }) => Promise< { error:..."
+          },
+          {
+            "name": "onLinksChange",
+            "required": false,
+            "type": "(links: DocShareLinkRecord[]) => void"
+          },
+          {
+            "name": "onMembersChange",
+            "required": false,
+            "type": "(members: DocMemberRecord[]) => void"
+          },
+          {
+            "name": "onMutateMember",
+            "required": false,
+            "type": "(input: { action: 'invite' | 'remove' | 'update'; targetActorId: string; targetEmail?: string; targetRole?: DocShareStoredRole; }) => Pro..."
+          },
+          {
+            "name": "onPolicyChange",
+            "required": false,
+            "type": "(policy: DocSharePolicy) => void"
+          },
+          {
+            "name": "onRevokeLink",
+            "required": false,
+            "type": "(linkId: string) => Promise<{ error?: string; links?: readonly DocShareLinkRecord[]; } | void>"
+          },
+          {
+            "name": "onUpdatePolicy",
+            "required": false,
+            "type": "(input: { expectedRevision: number; patch: EvaluateDocSharePolicyUpdateInput['patch']; }) => Promise<{ error?: string; policy?: DocShareP..."
           }
         ],
         "source": "apps/www/src/registry/components/editor/doc-share-dialog.tsx",

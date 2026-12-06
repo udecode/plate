@@ -2952,7 +2952,12 @@ export const steps = [
     fix: 'Fix private-apps/potion type/test errors and rerun pnpm check private-potion',
     invariant:
       'private-apps/potion builds, typechecks, and passes tests against local Plate packages.',
-    affected: touches('private-apps/potion/'),
+    affected: touches(
+      'private-apps/potion/',
+      'api/pro/registry/floating-discussion/',
+      'api/pro/registry/doc-share/',
+      'business/src/registry/security-kernel/'
+    ),
     key: [],
     filesOnly: true,
   },
@@ -2970,6 +2975,8 @@ export const steps = [
       'private-apps/paper/',
       'api/pro/registry/floating-discussion/',
       'api/pro/registry/change-requests/',
+      'api/pro/registry/format-blocks/',
+      'api/pro/registry/doc-share/',
       'business/src/registry/security-kernel/'
     ),
     key: [],

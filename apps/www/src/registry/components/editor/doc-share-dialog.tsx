@@ -36,9 +36,12 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { DocumentDiff } from '@/registry/components/editor/diff';
 import {
@@ -160,25 +163,55 @@ export function DocumentShareDialog({
   links,
   members,
   nowMs,
+  onCreateLink,
   onLinksChange,
   onMembersChange,
+  onMutateMember,
   onOpenChange,
   onPolicyChange,
+  onRevokeLink,
+  onUpdatePolicy,
   open,
   policy,
   shareUrl,
 }: {
   actor: DocShareActor;
   /** Optional trigger element. */
-  children?: React.ReactNode;
+  children?: React.ReactElement;
   docTitle: string;
   links: readonly DocShareLinkRecord[];
   members: readonly DocMemberRecord[];
   nowMs: number;
-  onLinksChange: (links: DocShareLinkRecord[]) => void;
-  onMembersChange: (members: DocMemberRecord[]) => void;
+  onCreateLink?: (input: {
+    disableExport: boolean;
+    expiresAtMs: number;
+    label?: string;
+    maxUses?: number;
+    role: DocShareGrantRole;
+  }) => Promise<
+    { error: string } | { link: DocShareLinkRecord; rawToken: string }
+  >;
+  onLinksChange?: (links: DocShareLinkRecord[]) => void;
+  onMembersChange?: (members: DocMemberRecord[]) => void;
+  onMutateMember?: (input: {
+    action: 'invite' | 'remove' | 'update';
+    targetActorId: string;
+    targetEmail?: string;
+    targetRole?: DocShareStoredRole;
+  }) => Promise<{
+    error?: string;
+    members?: readonly DocMemberRecord[];
+  } | void>;
   onOpenChange: (open: boolean) => void;
-  onPolicyChange: (policy: DocSharePolicy) => void;
+  onPolicyChange?: (policy: DocSharePolicy) => void;
+  onRevokeLink?: (linkId: string) => Promise<{
+    error?: string;
+    links?: readonly DocShareLinkRecord[];
+  } | void>;
+  onUpdatePolicy?: (input: {
+    expectedRevision: number;
+    patch: EvaluateDocSharePolicyUpdateInput['patch'];
+  }) => Promise<{ error?: string; policy?: DocSharePolicy } | void>;
   open: boolean;
   policy: DocSharePolicy;
   shareUrl: string;
@@ -201,6 +234,7 @@ export function DocumentShareDialog({
           actor={actor}
           members={members}
           onMembersChange={onMembersChange}
+          onMutateMember={onMutateMember}
           policy={policy}
         />
         {/* Unmounts on close, which drops any one-time link from memory. */}
@@ -208,7 +242,9 @@ export function DocumentShareDialog({
           actor={actor}
           links={links}
           nowMs={nowMs}
+          onCreateLink={onCreateLink}
           onLinksChange={onLinksChange}
+          onRevokeLink={onRevokeLink}
           policy={policy}
           shareUrl={shareUrl}
         />
@@ -216,6 +252,7 @@ export function DocumentShareDialog({
           actor={actor}
           nowMs={nowMs}
           onPolicyChange={onPolicyChange}
+          onUpdatePolicy={onUpdatePolicy}
           policy={policy}
         />
       </DialogContent>
@@ -227,16 +264,27 @@ function ShareMembersSection({
   actor,
   members,
   onMembersChange,
+  onMutateMember,
   policy,
 }: {
   actor: DocShareActor;
   members: readonly DocMemberRecord[];
-  onMembersChange: (members: DocMemberRecord[]) => void;
+  onMembersChange?: (members: DocMemberRecord[]) => void;
+  onMutateMember?: (input: {
+    action: 'invite' | 'remove' | 'update';
+    targetActorId: string;
+    targetEmail?: string;
+    targetRole?: DocShareStoredRole;
+  }) => Promise<{
+    error?: string;
+    members?: readonly DocMemberRecord[];
+  } | void>;
   policy: DocSharePolicy;
 }) {
   const [email, setEmail] = React.useState('');
   const [role, setRole] = React.useState<DocShareStoredRole>('commenter');
-  const [error, setError] = React.useState<{
+  const [pending, setPending] = React.useState(false);
+  const [submitError, setSubmitError] = React.useState<{
     actorId: string;
     message: string;
   } | null>(null);
@@ -244,7 +292,7 @@ function ShareMembersSection({
   const ownerCount = active.filter((m) => m.role === 'owner').length;
   const canManage = isManager(actor.role);
 
-  const mutate = (
+  const mutate = async (
     input: {
       action: 'invite' | 'remove' | 'update';
       targetActorId: string;
@@ -267,17 +315,42 @@ function ShareMembersSection({
     });
 
     if (!decision.allowed) {
-      setError({
+      setSubmitError({
         actorId: errorKey,
         message: describeDocShareRefusal(decision.code),
       });
       return false;
     }
 
+    if (onMutateMember) {
+      setPending(true);
+      setSubmitError(null);
+      try {
+        const result = await onMutateMember(input);
+        if (result?.error) {
+          setSubmitError({ actorId: errorKey, message: result.error });
+          return false;
+        }
+        if (result?.members) {
+          onMembersChange?.([...result.members]);
+        }
+        return true;
+      } catch (error) {
+        setSubmitError({
+          actorId: errorKey,
+          message:
+            error instanceof Error ? error.message : 'Member update failed.',
+        });
+        return false;
+      } finally {
+        setPending(false);
+      }
+    }
+
     const { record } = decision;
     const exists = members.some((m) => m.actorId === record.actorId);
-    setError(null);
-    onMembersChange(
+    setSubmitError(null);
+    onMembersChange?.(
       exists
         ? members.map((m) => (m.actorId === record.actorId ? record : m))
         : [...members, record]
@@ -285,15 +358,15 @@ function ShareMembersSection({
     return true;
   };
 
-  const invite = (event: React.FormEvent) => {
+  const invite = async (event: React.FormEvent) => {
     event.preventDefault();
     const address = email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
-      setError({ actorId: '', message: 'Enter an email address.' });
+      setSubmitError({ actorId: '', message: 'Enter an email address.' });
       return;
     }
     const existing = active.find((m) => m.email === address);
-    const ok = mutate(
+    const ok = await mutate(
       {
         action: existing ? 'update' : 'invite',
         targetActorId: existing?.actorId ?? address,
@@ -309,31 +382,39 @@ function ShareMembersSection({
     <section className="flex flex-col gap-3" data-slot="document-share-members">
       <SectionTitle>People with access</SectionTitle>
       {canManage ? (
-        <form className="flex gap-2" onSubmit={invite}>
+        <form className="flex gap-2" onSubmit={(event) => void invite(event)}>
           <Input
             aria-label="Email address"
             className="h-8 min-w-0 flex-1"
+            disabled={pending}
             onChange={(event) => setEmail(event.target.value)}
             placeholder="name@company.com"
             type="email"
             value={email}
           />
-          <NativeSelect
-            aria-label="Role for new person"
-            className="w-32 shrink-0"
-            onChange={(event) =>
-              setRole(event.target.value as DocShareStoredRole)
-            }
-            size="sm"
+          <Select
+            disabled={pending}
+            onValueChange={(next) => {
+              if (next) setRole(next as DocShareStoredRole);
+            }}
             value={role}
           >
-            {GRANT_ROLES.map((r) => (
-              <NativeSelectOption key={r} value={r}>
-                {DOC_SHARE_ROLE_LABELS[r]}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-          <Button size="sm" type="submit">
+            <SelectTrigger
+              aria-label="Role for new person"
+              className="w-32 shrink-0"
+              size="sm"
+            >
+              <SelectValue>{DOC_SHARE_ROLE_LABELS[role]}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {GRANT_ROLES.map((r) => (
+                <SelectItem key={r} value={r}>
+                  {DOC_SHARE_ROLE_LABELS[r]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button disabled={pending} size="sm" type="submit">
             Invite
           </Button>
         </form>
@@ -342,7 +423,9 @@ function ShareMembersSection({
           {describeDocShareRefusal('member-mutation-denied')}
         </p>
       )}
-      {error?.actorId === '' && <RefusalText>{error.message}</RefusalText>}
+      {submitError?.actorId === '' && (
+        <RefusalText>{submitError.message}</RefusalText>
+      )}
       <ul className="flex flex-col gap-1">
         {active.map((member) => (
           <li className="flex flex-col gap-1" key={member.actorId}>
@@ -368,32 +451,45 @@ function ShareMembersSection({
                   </div>
                 )}
               </div>
-              <NativeSelect
-                aria-label={`Role for ${member.name ?? member.actorId}`}
-                disabled={!canManage}
-                onChange={(event) =>
-                  mutate({
+              <Select
+                disabled={!canManage || pending}
+                onValueChange={(next) => {
+                  if (!next) return;
+                  void mutate({
                     action: 'update',
                     targetActorId: member.actorId,
-                    targetRole: event.target.value as DocShareStoredRole,
-                  })
-                }
-                size="sm"
+                    targetRole: next as DocShareStoredRole,
+                  });
+                }}
                 value={member.role}
               >
-                {MEMBER_ROLES.map((r) => (
-                  <NativeSelectOption key={r} value={r}>
-                    {DOC_SHARE_ROLE_LABELS[r]}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
+                <SelectTrigger
+                  aria-label={`Role for ${member.name ?? member.actorId}`}
+                  size="sm"
+                >
+                  <SelectValue>
+                    {DOC_SHARE_ROLE_LABELS[member.role]}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {MEMBER_ROLES.map((r) => (
+                    <SelectItem key={r} value={r}>
+                      {DOC_SHARE_ROLE_LABELS[r]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               {canManage && (
                 <Button
                   aria-label={`Remove ${member.name ?? member.actorId}`}
                   className="size-8"
-                  onClick={() =>
-                    mutate({ action: 'remove', targetActorId: member.actorId })
-                  }
+                  disabled={pending}
+                  onClick={() => {
+                    void mutate({
+                      action: 'remove',
+                      targetActorId: member.actorId,
+                    });
+                  }}
                   size="icon"
                   variant="ghost"
                 >
@@ -401,8 +497,8 @@ function ShareMembersSection({
                 </Button>
               )}
             </div>
-            {error?.actorId === member.actorId && (
-              <RefusalText>{error.message}</RefusalText>
+            {submitError?.actorId === member.actorId && (
+              <RefusalText>{submitError.message}</RefusalText>
             )}
           </li>
         ))}
@@ -415,14 +511,29 @@ function ShareLinksSection({
   actor,
   links,
   nowMs,
+  onCreateLink,
   onLinksChange,
+  onRevokeLink,
   policy,
   shareUrl,
 }: {
   actor: DocShareActor;
   links: readonly DocShareLinkRecord[];
   nowMs: number;
-  onLinksChange: (links: DocShareLinkRecord[]) => void;
+  onCreateLink?: (input: {
+    disableExport: boolean;
+    expiresAtMs: number;
+    label?: string;
+    maxUses?: number;
+    role: DocShareGrantRole;
+  }) => Promise<
+    { error: string } | { link: DocShareLinkRecord; rawToken: string }
+  >;
+  onLinksChange?: (links: DocShareLinkRecord[]) => void;
+  onRevokeLink?: (linkId: string) => Promise<{
+    error?: string;
+    links?: readonly DocShareLinkRecord[];
+  } | void>;
   policy: DocSharePolicy;
   shareUrl: string;
 }) {
@@ -450,9 +561,47 @@ function ShareLinksSection({
     setPending(true);
     setFailure(null);
     try {
+      const now = Date.now();
+      if (onCreateLink) {
+        const probe = evaluateShareLinkCreate({
+          activeLinkCount: activeLinks.length,
+          actorId: actor.actorId,
+          actorRole: actor.role,
+          disableExport: exportLocked || blockExport,
+          expiresAtMs: now + ttlMs,
+          linkId: 'lnk-preflight',
+          maxUses: uses,
+          nowMs: now,
+          policy,
+          role,
+          ...(policy.tenantId ? { tenantId: policy.tenantId } : {}),
+          tokenHashSha256: '0'.repeat(64),
+        });
+        if (!probe.allowed) {
+          setFailure(describeDocShareRefusal(probe.code));
+          return;
+        }
+        const created = await onCreateLink({
+          disableExport: exportLocked || blockExport,
+          expiresAtMs: now + ttlMs,
+          ...(uses !== undefined ? { maxUses: uses } : {}),
+          role,
+        });
+        if ('error' in created) {
+          setFailure(created.error);
+          return;
+        }
+        onLinksChange?.([...links, created.link]);
+        setCopy(null);
+        setReveal({
+          linkId: created.link.linkId,
+          url: `${shareUrl}#token=${created.rawToken}`,
+        });
+        return;
+      }
+
       const token = generateShareLinkToken();
       const tokenHashSha256 = await hashShareLinkTokenSha256(token);
-      const now = Date.now();
       const decision = evaluateShareLinkCreate({
         activeLinkCount: activeLinks.length,
         actorId: actor.actorId,
@@ -471,7 +620,7 @@ function ShareLinksSection({
         setFailure(describeDocShareRefusal(decision.code));
         return;
       }
-      onLinksChange([...links, decision.record]);
+      onLinksChange?.([...links, decision.record]);
       setCopy(null);
       setReveal({
         linkId: decision.record.linkId,
@@ -497,9 +646,34 @@ function ShareLinksSection({
     }
   };
 
-  const revoke = (linkId: string) => {
+  const revoke = async (linkId: string) => {
+    if (onRevokeLink) {
+      setPending(true);
+      setFailure(null);
+      try {
+        const res = await onRevokeLink(linkId);
+        if (res?.error) {
+          setFailure(res.error);
+          return;
+        }
+        if (reveal?.linkId === linkId) setReveal(null);
+        if (res?.links) {
+          onLinksChange?.([...res.links]);
+        }
+      } catch (error) {
+        setFailure(
+          error instanceof Error
+            ? error.message
+            : 'The link could not be revoked.'
+        );
+      } finally {
+        setPending(false);
+      }
+      return;
+    }
+
     if (reveal?.linkId === linkId) setReveal(null);
-    onLinksChange(
+    onLinksChange?.(
       links.map((l) =>
         l.linkId === linkId
           ? { ...l, revokedAtMs: Date.now(), revokedBy: actor.actorId }
@@ -518,36 +692,48 @@ function ShareLinksSection({
       ) : canManage ? (
         <div className="flex flex-col gap-2 rounded-lg border p-3">
           <div className="flex flex-wrap gap-2">
-            <NativeSelect
-              aria-label="Guest role"
-              onChange={(event) =>
-                setRole(event.target.value as DocShareGrantRole)
-              }
-              size="sm"
+            <Select
+              onValueChange={(next) => {
+                if (next) setRole(next as DocShareGrantRole);
+              }}
               value={role}
             >
-              {GRANT_ROLES.map((r) => (
-                <NativeSelectOption
-                  disabled={minDocShareRole(r, policy.maxGuestRole) !== r}
-                  key={r}
-                  value={r}
-                >
-                  {DOC_SHARE_ROLE_LABELS[r]}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-            <NativeSelect
-              aria-label="Link expires after"
-              onChange={(event) => setTtlMs(Number(event.target.value))}
-              size="sm"
-              value={ttlMs}
+              <SelectTrigger aria-label="Guest role" size="sm">
+                <SelectValue>{DOC_SHARE_ROLE_LABELS[role]}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {GRANT_ROLES.map((r) => (
+                  <SelectItem
+                    disabled={minDocShareRole(r, policy.maxGuestRole) !== r}
+                    key={r}
+                    value={r}
+                  >
+                    {DOC_SHARE_ROLE_LABELS[r]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              onValueChange={(next) => {
+                if (next) setTtlMs(Number(next));
+              }}
+              value={String(ttlMs)}
             >
-              {TTL_PRESETS.map((preset) => (
-                <NativeSelectOption key={preset.ms} value={preset.ms}>
-                  Expires in {preset.label}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
+              <SelectTrigger aria-label="Link expires after" size="sm">
+                <SelectValue>
+                  Expires in{' '}
+                  {TTL_PRESETS.find((preset) => preset.ms === ttlMs)?.label ??
+                    TTL_PRESETS[0].label}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {TTL_PRESETS.map((preset) => (
+                  <SelectItem key={preset.ms} value={String(preset.ms)}>
+                    Expires in {preset.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <Input
               aria-label="Max uses"
               className="h-8 w-28"
@@ -646,7 +832,8 @@ function ShareLinksSection({
               </div>
               {canManage && (
                 <Button
-                  onClick={() => revoke(link.linkId)}
+                  disabled={pending}
+                  onClick={() => void revoke(link.linkId)}
                   size="sm"
                   variant="ghost"
                 >
@@ -665,14 +852,20 @@ function SharePolicySection({
   actor,
   nowMs,
   onPolicyChange,
+  onUpdatePolicy,
   policy,
 }: {
   actor: DocShareActor;
   nowMs: number;
-  onPolicyChange: (policy: DocSharePolicy) => void;
+  onPolicyChange?: (policy: DocSharePolicy) => void;
+  onUpdatePolicy?: (input: {
+    expectedRevision: number;
+    patch: EvaluateDocSharePolicyUpdateInput['patch'];
+  }) => Promise<{ error?: string; policy?: DocSharePolicy } | void>;
   policy: DocSharePolicy;
 }) {
-  const [error, setError] = React.useState<string | null>(null);
+  const [submitError, setSubmitError] = React.useState<string | null>(null);
+  const [pending, setPending] = React.useState(false);
   const request = (
     patch: EvaluateDocSharePolicyUpdateInput['patch'],
     at: number
@@ -688,14 +881,40 @@ function SharePolicySection({
     });
   const access = request({}, nowMs);
 
-  const update = (patch: EvaluateDocSharePolicyUpdateInput['patch']) => {
+  const update = async (patch: EvaluateDocSharePolicyUpdateInput['patch']) => {
     const decision = request(patch, Date.now());
     if (!decision.allowed) {
-      setError(describeDocShareRefusal(decision.code));
+      setSubmitError(describeDocShareRefusal(decision.code));
       return;
     }
-    setError(null);
-    onPolicyChange(decision.next);
+    if (onUpdatePolicy) {
+      setPending(true);
+      setSubmitError(null);
+      try {
+        const res = await onUpdatePolicy({
+          expectedRevision: policy.revision,
+          patch,
+        });
+        if (res?.error) {
+          setSubmitError(res.error);
+          return;
+        }
+        if (res?.policy) {
+          onPolicyChange?.(res.policy);
+        }
+      } catch (error) {
+        setSubmitError(
+          error instanceof Error
+            ? error.message
+            : 'Sharing settings could not be saved.'
+        );
+      } finally {
+        setPending(false);
+      }
+      return;
+    }
+    setSubmitError(null);
+    onPolicyChange?.(decision.next);
   };
 
   return (
@@ -708,8 +927,10 @@ function SharePolicySection({
         Allow guest links
         <Switch
           checked={policy.allowGuestLinks}
-          disabled={!access.allowed}
-          onCheckedChange={(checked) => update({ allowGuestLinks: checked })}
+          disabled={!access.allowed || pending}
+          onCheckedChange={(checked) =>
+            void update({ allowGuestLinks: checked })
+          }
         />
       </Label>
       <Label className="justify-between text-sm font-normal">
@@ -718,9 +939,9 @@ function SharePolicySection({
           checked={
             policy.lockDisableExport || policy.disableExportForViewerCommenter
           }
-          disabled={!access.allowed || policy.lockDisableExport}
+          disabled={!access.allowed || policy.lockDisableExport || pending}
           onCheckedChange={(checked) =>
-            update({ disableExportForViewerCommenter: checked })
+            void update({ disableExportForViewerCommenter: checked })
           }
         />
       </Label>
@@ -729,7 +950,7 @@ function SharePolicySection({
           {describeDocShareRefusal(access.code)}
         </p>
       )}
-      <RefusalText>{error}</RefusalText>
+      <RefusalText>{submitError}</RefusalText>
     </section>
   );
 }
@@ -886,20 +1107,28 @@ export function CommentTasksPanel({
             value={summary}
           />
           <div className="flex gap-2">
-            <NativeSelect
-              aria-label="Assignee"
-              className="w-full"
-              onChange={(event) => setAssigneeId(event.target.value)}
-              size="sm"
-              value={assigneeId}
+            <Select
+              onValueChange={(next) =>
+                setAssigneeId(next && next !== '__unassigned__' ? next : '')
+              }
+              value={assigneeId || '__unassigned__'}
             >
-              <NativeSelectOption value="">Assign to…</NativeSelectOption>
-              {eligible.map((m) => (
-                <NativeSelectOption key={m.actorId} value={m.actorId}>
-                  @{m.name ?? m.actorId}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
+              <SelectTrigger aria-label="Assignee" className="w-full" size="sm">
+                <SelectValue>
+                  {assigneeId
+                    ? `@${eligible.find((m) => m.actorId === assigneeId)?.name ?? assigneeId}`
+                    : 'Assign to…'}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__unassigned__">Assign to…</SelectItem>
+                {eligible.map((m) => (
+                  <SelectItem key={m.actorId} value={m.actorId}>
+                    @{m.name ?? m.actorId}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <Button size="sm" type="submit">
               Add
             </Button>
@@ -955,31 +1184,41 @@ export function CommentTasksPanel({
                 </p>
               </div>
               <div className="flex items-center gap-2 ps-6">
-                <NativeSelect
-                  aria-label={`Assignee for ${task.summary}`}
+                <Select
                   disabled={!canWrite}
-                  onChange={(event) =>
+                  onValueChange={(next) =>
                     commit(
-                      event.target.value === ''
+                      !next || next === '__unassigned__'
                         ? { action: 'unassign', existing: task }
                         : {
                             action: 'reassign',
-                            assigneeId: event.target.value,
+                            assigneeId: next,
                             existing: task,
                           },
                       Date.now()
                     )
                   }
-                  size="sm"
-                  value={task.assigneeId}
+                  value={task.assigneeId || '__unassigned__'}
                 >
-                  {eligible.map((m) => (
-                    <NativeSelectOption key={m.actorId} value={m.actorId}>
-                      @{m.name ?? m.actorId}
-                    </NativeSelectOption>
-                  ))}
-                  <NativeSelectOption value="">Unassign</NativeSelectOption>
-                </NativeSelect>
+                  <SelectTrigger
+                    aria-label={`Assignee for ${task.summary}`}
+                    size="sm"
+                  >
+                    <SelectValue>
+                      {task.assigneeId
+                        ? `@${eligible.find((m) => m.actorId === task.assigneeId)?.name ?? task.assigneeId}`
+                        : 'Unassign'}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {eligible.map((m) => (
+                      <SelectItem key={m.actorId} value={m.actorId}>
+                        @{m.name ?? m.actorId}
+                      </SelectItem>
+                    ))}
+                    <SelectItem value="__unassigned__">Unassign</SelectItem>
+                  </SelectContent>
+                </Select>
                 <span className="text-xs text-muted-foreground">
                   {formatDocShareRelative(
                     task.completedAtMs ?? task.assignedAtMs,
@@ -1374,21 +1613,25 @@ export function TwoDocCompareDialog({
         </DialogHeader>
         <Label className="text-sm font-normal">
           Source
-          <NativeSelect
-            aria-label="Source document"
-            onChange={(event) => {
-              setSourceId(event.target.value);
+          <Select
+            onValueChange={(next) => {
+              if (!next) return;
+              setSourceId(next);
               setFailure(null);
             }}
-            size="sm"
             value={source.docId}
           >
-            {sources.map((s) => (
-              <NativeSelectOption key={s.docId} value={s.docId}>
-                {s.title}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
+            <SelectTrigger aria-label="Source document" size="sm">
+              <SelectValue>{source.title}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {sources.map((s) => (
+                <SelectItem key={s.docId} value={s.docId}>
+                  {s.title}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </Label>
         {refusal && !refusal.allowed && (
           <Alert data-slot="two-doc-compare-refusal" variant="destructive">

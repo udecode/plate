@@ -8578,7 +8578,7 @@
         "dialog",
         "input",
         "label",
-        "native-select",
+        "select",
         "switch"
       ],
       "files": [
