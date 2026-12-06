@@ -4303,6 +4303,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:authored",
+        "source-hash:partition:core",
         "source-hash:partition:database",
         "source-hash:partition:react-core"
       ],
@@ -7161,6 +7162,7 @@
         "plitejs#source-hash:partition:core",
         "plitejs#source-hash:partition:testing",
         "source-hash:partition:authored",
+        "source-hash:partition:core",
         "source-hash:partition:database",
         "source-hash:partition:database-react",
         "source-hash:partition:react-core"

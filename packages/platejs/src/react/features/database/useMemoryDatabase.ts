@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
+import { isEditorLensView } from '../../../facade';
 import {
   createDatabaseHistory,
   createDatabaseKey,
@@ -13,7 +14,7 @@ import { getEditorRuntimeOwner, useEditor } from '../../core';
 import { DatabasePlugin } from './DatabasePlugin';
 
 const histories = new WeakMap<
-  ReturnType<typeof getEditorRuntimeOwner>,
+  object,
   WeakMap<MemoryDatabaseStore, DatabaseHistory>
 >();
 
@@ -26,7 +27,7 @@ export type UseMemoryDatabaseOptions = {
 };
 
 function getOrCreateHistory(
-  owner: ReturnType<typeof getEditorRuntimeOwner>,
+  owner: object,
   store: MemoryDatabaseStore,
   notify: (message: string) => void
 ): DatabaseHistory {
@@ -65,7 +66,11 @@ export function useMemoryDatabase(
   options?: UseMemoryDatabaseOptions
 ): DatabaseData {
   const editor = useEditor();
-  const owner = getEditorRuntimeOwner(editor);
+  // A lens view, such as a live deck slide, confines its runtime owner, so
+  // its board keeps a history of its own.
+  const owner = isEditorLensView(editor)
+    ? editor
+    : getEditorRuntimeOwner(editor);
   const notify = options?.notify ?? noop;
   const openPage = options?.openPage ?? noop;
   const history = getOrCreateHistory(owner, store, notify);
