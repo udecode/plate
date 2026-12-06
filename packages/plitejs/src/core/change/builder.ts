@@ -2153,9 +2153,10 @@ export class ChangeDraft {
 
           if (!recordedRepair) {
             try {
-              const recordedSoFar = hadPending
-                ? this.v4Recorder.recorded
-                : null;
+              const recordedSoFar =
+                hadPending || this.v4Recorder.stepCount > 0
+                  ? this.v4Recorder.recorded
+                  : null;
               const repairBefore = recordedSoFar
                 ? applyV4Steps(this.source, recordedSoFar)
                 : step.before;

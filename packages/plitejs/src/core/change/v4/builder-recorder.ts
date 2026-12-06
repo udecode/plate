@@ -370,6 +370,75 @@ const parentElementOf = (
   };
 };
 
+const deleteSubtreeIds = (node: JsonNode, ids: Set<string>) => {
+  if (!isElementNode(node)) return;
+  const id = idOf(node);
+
+  if (id !== null) ids.delete(id);
+  for (const child of node.children) deleteSubtreeIds(child, ids);
+};
+
+const collectRecordedTextStreamIds = (steps: readonly V4Step[]) => {
+  const ids = new Set<string>();
+
+  for (const step of steps) {
+    if (
+      step.op === 'insert_text' ||
+      step.op === 'delete_text' ||
+      step.op === 'format_text'
+    ) {
+      ids.add(step.target);
+    } else if (step.op === 'wrap_inline') {
+      ids.add(step.target);
+      const wrapperId = idOf(step.node);
+
+      if (wrapperId !== null) ids.add(wrapperId);
+    } else if (step.op === 'unwrap_inline') {
+      ids.add(step.parent);
+      ids.delete(step.id);
+    } else if (step.op === 'insert_node') {
+      deleteSubtreeIds(step.node, ids);
+      if ('offset' in step.to) ids.add(step.to.id);
+    } else if (step.op === 'move_node' && 'offset' in step.to) {
+      ids.add(step.to.id);
+    } else if (step.op === 'remove_node') {
+      ids.delete(step.id);
+    } else if (step.op === 'join_nodes') {
+      ids.delete(step.source);
+    } else if (step.op === 'split_node' && ids.has(step.id) && step.newId) {
+      ids.add(step.newId);
+    }
+  }
+
+  return ids;
+};
+
+const normalizeRecordedTextStreams = (
+  nodes: readonly JsonNode[],
+  ids: ReadonlySet<string>
+): readonly JsonNode[] => {
+  let changed = false;
+  const next = nodes.map((node) => {
+    if (!isElementNode(node)) return node;
+
+    const children = normalizeRecordedTextStreams(node.children, ids);
+    const id = idOf(node);
+    const normalize = id !== null && ids.has(id) && !children.some(isTextNode);
+
+    if (!normalize && children === node.children) return node;
+    changed = true;
+
+    return {
+      ...node,
+      children: normalize
+        ? fromV4TextStream(toV4TextStream(children).units)
+        : children,
+    };
+  });
+
+  return changed ? next : nodes;
+};
+
 const placeForPath = (
   document: DocumentIndex,
   root: string,
@@ -1778,6 +1847,21 @@ export class V4BuilderRecorder {
     if (hasMissingOrDuplicateElementId(trimmedBefore)) {
       this.invalidate();
       return false;
+    }
+
+    // Recorded text-stream steps already maintain bookend text leaves via
+    // `fromV4TextStream`, whereas the pre-normalization draft tree can leave
+    // inline-only or emptied text blocks with no text leaves.
+    if (this.steps.length > 0) {
+      const textStreamIds = collectRecordedTextStreamIds(this.steps);
+
+      if (textStreamIds.size > 0) {
+        trimmedBefore = normalizeRecordedTextStreams(
+          trimmedBefore,
+          textStreamIds
+        );
+        if (jsonEqual(trimmedBefore, trimmedAfter)) return true;
+      }
     }
 
     const preparedAfter = trimmedAfter.map((node, index) =>
