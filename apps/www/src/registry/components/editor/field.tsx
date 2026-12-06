@@ -240,7 +240,147 @@ const saveAnswer = (
     value
   );
 
+const formatWordFieldFallback = (
+  instruction: string,
+  keyword: string,
+  value: unknown
+): string => {
+  if (typeof value === 'string' && value.trim().length > 0) return value;
+  if (keyword === 'PAGE' || keyword === 'NUMPAGES') return '#';
+
+  const argument = instruction
+    .slice(keyword.length)
+    .trim()
+    .split(/\s+\\/u, 1)[0]
+    ?.trim();
+
+  return argument || keyword;
+};
+
+const describeWordField = (instruction: string, keyword: string): string => {
+  if (keyword === 'PAGE') return 'Page number (updates per page)';
+  if (keyword === 'NUMPAGES') return 'Total pages (updates automatically)';
+
+  return `Dynamic field: ${instruction}`;
+};
+
+const readEnclosingPageMetrics = (
+  node: HTMLElement | null
+): { page?: number; pageCount?: number } => {
+  if (!node) return {};
+
+  const story = node.closest<HTMLElement>(
+    '[data-slot="page-chrome-story-editor"]'
+  );
+  const storyPage = Number(story?.dataset.pageNumber);
+  const storyCount = Number(story?.dataset.pageCount);
+  let page =
+    Number.isInteger(storyPage) && storyPage > 0 ? storyPage : undefined;
+  let pageCount =
+    Number.isInteger(storyCount) && storyCount > 0 ? storyCount : undefined;
+
+  if (page === undefined) {
+    const band = node.closest<HTMLElement>(
+      '[data-editor-page-header], [data-editor-page-footer]'
+    );
+    const rawIndex =
+      band?.getAttribute('data-editor-page-header') ??
+      band?.getAttribute('data-editor-page-footer');
+    const parsedIndex =
+      rawIndex === null || rawIndex === undefined
+        ? Number.NaN
+        : Number(rawIndex);
+    if (Number.isInteger(parsedIndex) && parsedIndex >= 0) {
+      page = parsedIndex + 1;
+    }
+  }
+
+  if (pageCount === undefined) {
+    const surface = node.closest<HTMLElement>(
+      '[data-editor-pagination-surface]'
+    );
+    const surfaces = surface?.querySelectorAll(
+      '[data-editor-page-surface="true"]'
+    ).length;
+    if (surfaces && surfaces > 0) {
+      pageCount = surfaces;
+    }
+  }
+
+  return { page, pageCount };
+};
+
+function WordFieldElement({
+  instruction,
+  ...props
+}: EditorElementProps<typeof FieldPlugin> & { instruction: string }) {
+  const { element } = props;
+  const keyword = instruction.split(/\s+/u, 1)[0]?.toUpperCase() ?? '';
+  const isPageMetric = keyword === 'PAGE' || keyword === 'NUMPAGES';
+  const chipRef = React.useRef<HTMLSpanElement>(null);
+  const [metrics, setMetrics] = React.useState<{
+    page?: number;
+    pageCount?: number;
+  }>({});
+
+  React.useLayoutEffect(() => {
+    if (!isPageMetric) return;
+
+    const next = readEnclosingPageMetrics(chipRef.current);
+    setMetrics((prev) =>
+      prev.page === next.page && prev.pageCount === next.pageCount ? prev : next
+    );
+  }, [instruction, isPageMetric]);
+
+  const liveValue =
+    keyword === 'PAGE' && metrics.page !== undefined
+      ? String(metrics.page)
+      : keyword === 'NUMPAGES' && metrics.pageCount !== undefined
+        ? String(metrics.pageCount)
+        : undefined;
+  const shown =
+    liveValue ?? formatWordFieldFallback(instruction, keyword, element.value);
+  const description = describeWordField(instruction, keyword);
+
+  return (
+    <EditorElement
+      {...props}
+      as="span"
+      attributes={{
+        ...props.attributes,
+        contentEditable: false,
+      }}
+      className="inline-block"
+    >
+      <span
+        aria-label={description}
+        className={cn(
+          'inline-flex items-baseline rounded-sm bg-muted/80 px-1 font-medium text-foreground tabular-nums select-none',
+          inlineSuggestionVariants({ on: 'parent' })
+        )}
+        data-slot="word-field"
+        data-word-instruction={keyword}
+        ref={chipRef}
+        title={description}
+      >
+        {shown}
+      </span>
+      {props.children}
+    </EditorElement>
+  );
+}
+
 export function FieldElement(props: EditorElementProps<typeof FieldPlugin>) {
+  const wordInstruction = props.element.wordInstruction?.trim();
+
+  if (wordInstruction) {
+    return <WordFieldElement {...props} instruction={wordInstruction} />;
+  }
+
+  return <FormFieldElement {...props} />;
+}
+
+function FormFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
   const { element } = props;
   const editor = useEditor();
   const modelEditor = useModelEditor();

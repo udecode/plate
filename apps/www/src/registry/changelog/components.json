@@ -155,6 +155,41 @@
       "2026-10-13-static-editor-previews",
       "2026-09-13-rename-html-export-files"
     ],
+    "page-chrome": [
+      "2026-12-06-fix-page-chrome-story-and-word-fields",
+      "2026-12-05-mobile-paged-demos-fit"
+    ],
+    "field": [
+      "2026-12-06-fix-page-chrome-story-and-word-fields",
+      "2026-12-05-field-table-toolbar-and-mobile-popover",
+      "2026-12-02-fix-field-rule-input-remount",
+      "2026-12-01-inline-void-chip-drag",
+      "2026-11-30-field-chip-ergonomics-and-access",
+      "2026-11-30-fix-toolbar-field-config-deps",
+      "2026-11-28-ai-safe-locked-clauses",
+      "2026-11-27-field-condition-lists-read",
+      "2026-11-27-field-condition-lists-ui",
+      "2026-11-27-field-condition-targets",
+      "2026-11-27-field-multiple-choice-ui",
+      "2026-11-27-field-remove-default",
+      "2026-11-27-fix-base-and-phosphor-installs",
+      "2026-11-27-selector-depends-on",
+      "2026-11-26-suggestion-colors",
+      "2026-11-25-field-name-conflicts",
+      "2026-11-25-field-name-input",
+      "2026-11-24-field-static-answers",
+      "2026-11-23-field-condition-loop",
+      "2026-11-23-field-fill-view",
+      "2026-11-21-add-field"
+    ],
+    "field-static": [
+      "2026-12-06-fix-page-chrome-story-and-word-fields",
+      "2026-11-30-field-chip-ergonomics-and-access",
+      "2026-11-27-field-remove-default",
+      "2026-11-27-fix-base-and-phosphor-installs",
+      "2026-11-24-field-static-answers",
+      "2026-11-21-add-field"
+    ],
     "plugin-rules-demo": [
       "2026-12-06-fix-plugin-rules-merge-demo",
       "2026-10-11-fix-demo-values"
@@ -825,28 +860,6 @@
       "2026-12-05-fix-light-surface-primary-contrast"
     ],
     "database-static": ["2026-12-05-database-registry-extraction"],
-    "field": [
-      "2026-12-05-field-table-toolbar-and-mobile-popover",
-      "2026-12-02-fix-field-rule-input-remount",
-      "2026-12-01-inline-void-chip-drag",
-      "2026-11-30-field-chip-ergonomics-and-access",
-      "2026-11-30-fix-toolbar-field-config-deps",
-      "2026-11-28-ai-safe-locked-clauses",
-      "2026-11-27-field-condition-lists-read",
-      "2026-11-27-field-condition-lists-ui",
-      "2026-11-27-field-condition-targets",
-      "2026-11-27-field-multiple-choice-ui",
-      "2026-11-27-field-remove-default",
-      "2026-11-27-fix-base-and-phosphor-installs",
-      "2026-11-27-selector-depends-on",
-      "2026-11-26-suggestion-colors",
-      "2026-11-25-field-name-conflicts",
-      "2026-11-25-field-name-input",
-      "2026-11-24-field-static-answers",
-      "2026-11-23-field-condition-loop",
-      "2026-11-23-field-fill-view",
-      "2026-11-21-add-field"
-    ],
     "math": [
       "2026-12-05-fix-android-equation-and-editable-voids",
       "2026-12-01-inline-void-chip-drag",
@@ -1265,7 +1278,6 @@
       "2025-11-20-biome-ultracite",
       "2025-10-17-fix-react-decouple"
     ],
-    "page-chrome": ["2026-12-05-mobile-paged-demos-fit"],
     "page-chrome-demo": ["2026-12-05-mobile-paged-demos-fit"],
     "pagination-demo": [
       "2026-12-05-mobile-paged-demos-fit",
@@ -2489,13 +2501,6 @@
       "2026-07-29-preserve-feature-example-wiring"
     ],
     "export-demo": ["2026-11-30-export-toolbar-ergonomics"],
-    "field-static": [
-      "2026-11-30-field-chip-ergonomics-and-access",
-      "2026-11-27-field-remove-default",
-      "2026-11-27-fix-base-and-phosphor-installs",
-      "2026-11-24-field-static-answers",
-      "2026-11-21-add-field"
-    ],
     "history-toolbar-button": [
       "2026-11-30-history-toolbar-button-options",
       "2026-11-29-editor-can-menus-and-shortcut-labels",

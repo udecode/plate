@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-fix-page-chrome-story-and-word-fields",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-fix-page-chrome-story-and-word-fields.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep header and footer story labels unclipped inside page margins and render Word dynamic fields as live page-number tokens instead of form-field role chips",
+  "targets": [
+    {
+      "name": "page-chrome",
+      "files": ["apps/www/src/registry/components/editor/page-chrome.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "field",
+      "files": ["apps/www/src/registry/components/editor/field.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "field-static",
+      "files": ["apps/www/src/registry/components/editor/field-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-page-chrome-keep-header-footer-story-0a769596",
+      "kind": "fix",
+      "summary": "Keep header and footer story labels unclipped inside page margins and render Word dynamic fields as live page-number tokens instead of form-field role chips",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-chrome", "field", "field-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-fix-page-chrome-story-and-word-fields",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

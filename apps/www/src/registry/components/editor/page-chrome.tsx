@@ -288,14 +288,16 @@ function sectionLineNumbers(
   return undefined;
 }
 
-function ActiveStoryEditor({
+export function PageChromeStoryEditor({
   area,
   label,
+  pageCount,
   pageIndex,
   rootKey,
 }: {
   area: StoryArea;
   label: string;
+  pageCount: number;
   pageIndex: number;
   rootKey: string;
 }) {
@@ -309,16 +311,16 @@ function ActiveStoryEditor({
     const node = ref.current;
     return () => {
       const hadFocus = node?.contains(document.activeElement) ?? false;
-      setActive((current) =>
-        current?.area === area && current.pageIndex === pageIndex
-          ? null
-          : current
-      );
-      if (!hadFocus) return;
       queueMicrotask(() => {
+        if (node?.isConnected) return;
+        setActive((current) =>
+          current?.area === area && current.pageIndex === pageIndex
+            ? null
+            : current
+        );
         if (
-          !document.activeElement ||
-          document.activeElement === document.body
+          hadFocus &&
+          (!document.activeElement || document.activeElement === document.body)
         ) {
           editor.api.dom.focus();
         }
@@ -328,7 +330,9 @@ function ActiveStoryEditor({
 
   return (
     <div
-      className="relative rounded-sm bg-background ring-2 ring-primary/40 ring-offset-4 ring-offset-background"
+      className="flex min-w-0 flex-col gap-0.5"
+      data-page-count={pageCount}
+      data-page-number={pageIndex + 1}
       data-slot="page-chrome-story-editor"
       ref={ref}
       onBlur={(event) => {
@@ -342,22 +346,29 @@ function ActiveStoryEditor({
         }
       }}
     >
-      <span className="absolute start-0 -top-5 text-xs font-medium text-foreground">
+      <span
+        className="text-xs leading-4 font-medium text-muted-foreground select-none"
+        data-slot="page-chrome-story-label"
+      >
         {label} · Esc to return
       </span>
-      <EditorContent
-        aria-label={label}
-        autoFocus
-        className="text-xs leading-5 text-muted-foreground outline-none [&_p]:m-0"
-        root={rootKey}
-        onKeyDown={(event) => {
-          if (event.key !== 'Escape') return false;
-          event.preventDefault();
-          setActive(null);
-          editor.api.dom.focus();
-          return true;
-        }}
-      />
+      <div className="rounded-sm border border-primary/50 bg-background px-2 py-0.5 ring-2 ring-primary/20">
+        <EditorContent
+          aria-label={label}
+          autoFocus
+          className="text-xs leading-5 text-muted-foreground outline-none [&_p]:m-0"
+          root={rootKey}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') return false;
+            event.preventDefault();
+            setActive(null);
+            editor.api.dom.focus();
+            return true;
+          }}
+          onMouseDown={(event) => event.stopPropagation()}
+          onPointerDown={(event) => event.stopPropagation()}
+        />
+      </div>
     </div>
   );
 }
@@ -406,16 +417,23 @@ function StoryBand({
     <div
       className={cn(
         'group/story flex h-full flex-col',
-        area === 'header' ? 'justify-end pb-6' : 'justify-start pt-6'
+        editing
+          ? area === 'header'
+            ? 'justify-end pb-1.5'
+            : 'justify-start pt-1.5'
+          : area === 'header'
+            ? 'justify-end pb-4'
+            : 'justify-start pt-4'
       )}
       data-slot={`page-chrome-${area}`}
       data-state={editing ? 'editing' : 'idle'}
       style={{ paddingLeft: margins.left, paddingRight: margins.right }}
     >
       {editing ? (
-        <ActiveStoryEditor
+        <PageChromeStoryEditor
           area={area}
           label={label}
+          pageCount={pageCount}
           pageIndex={page.index}
           rootKey={rootKey}
         />
@@ -425,11 +443,14 @@ function StoryBand({
           className="w-full cursor-text rounded-sm text-start text-xs leading-5 text-muted-foreground transition-colors hover:bg-muted/60 disabled:cursor-default disabled:hover:bg-transparent"
           disabled={readOnly}
           type="button"
+          onClick={(event) => event.stopPropagation()}
           onMouseDown={(event) => {
             event.preventDefault();
+            event.stopPropagation();
             if (!rootKey) ensureStoryRoots(editor, resolved.slot);
             setActive({ area, pageIndex: page.index });
           }}
+          onPointerDown={(event) => event.stopPropagation()}
         >
           {nodes ? (
             <StoryPreview

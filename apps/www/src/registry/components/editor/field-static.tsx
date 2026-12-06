@@ -23,7 +23,7 @@ export function FieldElementStatic(
   props: EditorElementProps<typeof BaseFieldPlugin>
 ) {
   const { element } = props;
-  const { kind, options, value } = element;
+  const { kind, options, value, wordInstruction } = element;
   let shown: React.ReactNode = (
     <span
       aria-label="Blank"
@@ -65,6 +65,16 @@ export function FieldElementStatic(
     ) : (
       String(value)
     );
+  } else if (typeof wordInstruction === 'string' && wordInstruction.trim()) {
+    const trimmed = wordInstruction.trim();
+    const keyword = trimmed.split(/\s+/u, 1)[0]?.toUpperCase() ?? '';
+    const argument = trimmed
+      .slice(keyword.length)
+      .trim()
+      .split(/\s+\\/u, 1)[0]
+      ?.trim();
+    shown =
+      keyword === 'PAGE' || keyword === 'NUMPAGES' ? '#' : argument || keyword;
   }
 
   return (

@@ -6459,24 +6459,6 @@
         ]
       }
     ],
-    "field": [
-      {
-        "name": "FieldElement",
-        "props": [],
-        "source": "apps/www/src/registry/components/editor/field.tsx",
-        "dataAttributes": [
-          {
-            "name": "data-slot",
-            "values": [
-              "field-warning"
-            ]
-          }
-        ],
-        "extends": [
-          "EditorElementProps<typeof FieldPlugin>"
-        ]
-      }
-    ],
     "fixed-toolbar": [
       {
         "name": "FixedToolbar",
@@ -8082,6 +8064,52 @@
         "description": "`PaginationPlugin` `wrapContent` slot: Paged headers/footers with one editable story at a time, watermark, line numbers, and Pageless width and cover. Sections re-derive from `sectionBreak` blocks on every edit.",
         "extends": [
           "WrapContentProps"
+        ]
+      },
+      {
+        "name": "PageChromeStoryEditor",
+        "props": [
+          {
+            "name": "area",
+            "required": true,
+            "type": "StoryArea"
+          },
+          {
+            "name": "label",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "pageCount",
+            "required": true,
+            "type": "number"
+          },
+          {
+            "name": "pageIndex",
+            "required": true,
+            "type": "number"
+          },
+          {
+            "name": "rootKey",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/page-chrome.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-page-count"
+          },
+          {
+            "name": "data-page-number"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "page-chrome-story-editor",
+              "page-chrome-story-label"
+            ]
+          }
         ]
       },
       {
