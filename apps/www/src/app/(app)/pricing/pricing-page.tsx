@@ -98,7 +98,7 @@ const COPY = {
       },
       {
         answer:
-          '现有 €299 Personal 与 €799 Teams 买家将自动保留 Founding Plus 身份及终身模板访问权限，Personal 自动升级为不限组织开发者，并享 Business 8 折（20% 折扣）。pro.platejs.org 会继续为 v53 买家稳定运行。',
+          '现有 €299 Personal 买家将保留 1 个开发者席位的终身 Pro 权限（含模板、@plate-pro/* 模块与 Pro 技能），升级至 Pro 组织版时首年可享 $299 抵扣（首年 $1,191）。现有 €799 Teams 买家将保留终身 Pro 权限并自动升级为不限组织开发者。两者均保留原有客户项目使用权，并享 Business 8 折（20% 折扣）。pro.platejs.org 会继续为 v53 买家稳定运行。',
         question: '我之前买过 Plate Plus 终身版，这次有什么变化？',
       },
       {
@@ -112,10 +112,10 @@ const COPY = {
     foundingBadge: 'Founding Plus 永久权益保障',
     foundingPlus: {
       rules: [
-        '现有 Plate Plus 终身版买家（€299 Personal 与 €799 Teams）将以 Founding Plus 身份保留终身模板访问权限。',
-        'Founding Plus Personal 买家自动从 1 个开发者席位升级为 1 个组织（不限开发者与自有应用），与 Pro 权益一致，无需额外支付 €499 升级费。',
+        '现有 Plate Plus Personal 终身版买家（€299）将以 Founding Plus 身份保留 1 个开发者席位的终身 Pro 权限（含模板、@plate-pro/* 模块与 Pro 技能），升级至 Pro 组织版时首年可享 $299 抵扣（首年 $1,191，次年起 $1,490/年）。',
+        '现有 Plate Plus Teams 终身版买家（€799）保留终身 Pro 权限，并自动从 5 席位升级为 1 个组织（不限开发者），与 Pro 权益一致。',
         'pro.platejs.org 将继续为 Plate v53 Plus 买家稳定运行，现有应用无需依赖 Beta 测试基础设施。',
-        'Founding Plus 持有者升级至 Business（$4,990/年）时自动享 20% 忠实用户折扣。',
+        '所有 Founding Plus 持有者均保留 Plate Plus 模板与组件的原有客户项目使用权，升级至 Business（$4,990/年）时自动享 20% 忠实用户折扣。',
       ],
       title: 'Founding Plus（现有 Plate Plus 终身版买家）',
     },

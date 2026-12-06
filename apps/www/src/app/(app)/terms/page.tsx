@@ -67,7 +67,7 @@ const SECTIONS = [
           <strong>
             Pro ($1,490/yr annual, $124/mo equiv, Beta rate, 1 org):
           </strong>{' '}
-          Potion, Paper, Potion Mobile, Plate Agent, 39 copy-owned{' '}
+          Potion, Paper, Potion Mobile, Plate Agent, 41 copy-owned{' '}
           <code>@plate-pro/*</code> slices and 4 Pro skills (
           <code>plate-deploy-cloudflare</code>, <code>plate-deploy-expo</code>,{' '}
           <code>plate-deploy-vercel</code>, <code>plate-upgrade</code>). Annual
@@ -79,7 +79,7 @@ const SECTIONS = [
           </strong>{' '}
           everything in Pro, plus <code>@plate-business/security-kernel</code>,{' '}
           <code>@plate-business/compliance-pdf</code>,{' '}
-          <code>@plate-business/security-proof</code> (61 must-fail security
+          <code>@plate-business/security-proof</code> (63 must-fail security
           canaries), the <code>plate-security-hardening</code> skill and{' '}
           <code>plate verify</code> CI. Annual only (no monthly plan).
         </li>
@@ -92,11 +92,14 @@ const SECTIONS = [
           attestation.
         </li>
         <li>
-          <strong>Founding Plus:</strong> buyers of the legacy €299 Personal and
-          €799 Teams lifetime Plate Plus plans keep lifetime blueprint access
-          with unlimited developer seats in their organization, continued access
-          to <code>pro.platejs.org</code> for Plate v53, and a 20% loyalty
-          discount on Plate Business.
+          <strong>Founding Plus:</strong> buyers of the legacy €299 Personal
+          lifetime Plate Plus plan keep lifetime Pro access for 1 developer seat
+          (with a $299 Year-1 credit toward upgrading to a Pro org); buyers of
+          the legacy €799 Teams plan keep lifetime Pro access with unlimited
+          organization developer seats. Both preserve legacy client-project
+          rights for Plate Plus templates and components, continued access to{' '}
+          <code>pro.platejs.org</code> for Plate v53, and a 20% loyalty discount
+          on Plate Business.
         </li>
       </ul>
     ),

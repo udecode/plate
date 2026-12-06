@@ -76,6 +76,7 @@ type AccountResponse = {
     hasProBlueprints: boolean;
     isFoundingPlus: boolean;
     keepInstalledCodeOnCancel: true;
+    proUpgradeCreditUsd?: number;
     tier: PlanTier;
     unlimitedOrgDevs: boolean;
   };
@@ -198,7 +199,7 @@ const COPY = {
     orgSeatsHint:
       '邀请组织成员加入私有 GitHub 组织，按组织统一计费且不限开发者人数。',
     orgSeatsRequired:
-      '需要 Pro、Business 或 Founding Plus 权限以邀请组织成员。',
+      '需要 Pro、Business 或 Founding Plus Team 权限以邀请组织成员。Founding Plus Personal 覆盖 1 个开发者席位；升级至 Pro 即可获得不限组织席位。',
     perpetualNote:
       '即使订阅结束，已安装的 MIT 与复制式代码仍会在你的仓库中永久可用。',
     proCardLabel: 'Pro 模板与技能',
@@ -209,13 +210,16 @@ const COPY = {
       '团队负责人、创始人与财务人员可使用 Google 登录完成订阅、管理账单、签发 API 密钥并邀请开发者的 GitHub 用户名，无需个人 GitHub 账号。',
     signInHeading: '登录 Plate',
     signInLead:
-      '已有 Plate Plus 终身买家将自动保留 Founding Plus 永久权限与不限人数团队席位。Plate v53 Plus 资源同时继续保留在',
+      '已有 Plate Plus 终身买家将自动保留 Founding Plus 终身 Pro 权限（Personal 为 1 个开发者席位，Teams 自动升级为不限组织开发者）。Plate v53 Plus 资源同时继续保留在',
     signOut: '退出登录',
     signingOut: '正在退出...',
+    soloDev: '1 个开发者席位',
     subtitle:
       '使用 GitHub 或 Google 登录，管理组织方案、团队 GitHub 席位、账单门户与 API 密钥。',
     unlimitedDevs: '不限组织开发者',
     upgradeBusinessLoyalty: '升级到 Business（享 8 折）',
+    upgradeProCredit: '升级到 Pro 组织版（首年减 $299）',
+    upgradeProOrg: '升级到 Pro 组织版',
     viewPricing: '查看定价',
     whoamiIntro: '使用 /whoami 验证密钥与当前权限：',
   },
@@ -285,7 +289,7 @@ const COPY = {
     orgSeatsHint:
       'Invite teammates in your organization to the private GitHub org. Flat per-org pricing includes unlimited developers.',
     orgSeatsRequired:
-      'Pro, Business, or Founding Plus access is required to invite org teammates.',
+      'Pro, Business, or Founding Plus Team access is required to invite org teammates. Founding Plus Personal covers 1 developer seat; upgrade to Pro for unlimited org seats.',
     perpetualNote:
       'Installed MIT and copied code keeps running in your repo forever even if a subscription ends.',
     proCardLabel: 'Pro templates & skills',
@@ -296,13 +300,16 @@ const COPY = {
       'Managers, founders, and finance leads can sign in with Google to manage billing, create org API keys, and invite teammates\u2019 GitHub usernames without a GitHub account.',
     signInHeading: 'Sign in to Plate',
     signInLead:
-      'Existing Plate Plus buyers automatically retain lifetime Founding Plus access with unlimited org developer seats. Plate v53 Plus resources also remain live at',
+      'Existing Plate Plus buyers automatically retain lifetime Founding Plus Pro access (1 developer seat for Personal, unlimited org developers for Teams). Plate v53 Plus resources also remain live at',
     signOut: 'Sign out',
     signingOut: 'Signing out...',
+    soloDev: '1 developer seat',
     subtitle:
       'Sign in with GitHub or Google to manage your org plan, team GitHub seats, billing, and API keys.',
     unlimitedDevs: 'Unlimited org devs',
     upgradeBusinessLoyalty: 'Upgrade to Business (20% off)',
+    upgradeProCredit: 'Upgrade to Pro org ($299 off Year 1)',
+    upgradeProOrg: 'Upgrade to Pro org',
     viewPricing: 'View pricing',
     whoamiIntro: 'Verify your key and active tier with /whoami:',
   },
@@ -891,6 +898,17 @@ export function AccountPageClient({
 
                 <div className="flex flex-wrap items-center gap-2">
                   {state.data.entitlement.isFoundingPlus &&
+                    !state.data.entitlement.unlimitedOrgDevs && (
+                      <Button asChild size="sm" variant="secondary">
+                        <a href={getTierCheckoutHref('pro')}>
+                          {(state.data.entitlement.proUpgradeCreditUsd ?? 0) > 0
+                            ? t.upgradeProCredit
+                            : t.upgradeProOrg}
+                          <ArrowUpRightIcon className="size-3.5" />
+                        </a>
+                      </Button>
+                    )}
+                  {state.data.entitlement.isFoundingPlus &&
                     !state.data.entitlement.hasBusinessModules && (
                       <Button asChild size="sm">
                         <a href={getTierCheckoutHref('business')}>
@@ -985,7 +1003,9 @@ export function AccountPageClient({
                   <div className="mt-1 text-sm font-medium">
                     {state.data.entitlement.unlimitedOrgDevs
                       ? t.unlimitedDevs
-                      : t.freeTier}
+                      : state.data.entitlement.hasProBlueprints
+                        ? t.soloDev
+                        : t.freeTier}
                   </div>
                 </div>
                 <div className="rounded-lg border bg-muted/30 p-3.5">

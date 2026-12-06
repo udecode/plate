@@ -209,7 +209,7 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
   },
   'playwright-suite': {
     description:
-      '10 套可直接运行的 Playwright 浏览器验证套件，覆盖输入、IME 组合输入、斜杠菜单、表格、双标签页同步、手写批注、Page Chrome 分页/分节/排版路由与移动端视口。',
+      '16 套可直接运行的 Playwright 浏览器验证套件，覆盖输入、IME 组合输入、斜杠菜单、表格、双标签页同步、手写批注、Page Chrome 分页/分节/排版路由与移动端视口。',
     infra: 'Playwright 测试运行器（本地或 CI）',
     title: 'Playwright UI 与 IME 验证套件',
   },

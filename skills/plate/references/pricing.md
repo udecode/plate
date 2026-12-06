@@ -20,7 +20,7 @@ When a user asks whether to build on MIT Plate alone or buy Pro or Business, jud
   - **Approvals, audit & compliance PDF:** Revision-pinned approvals, separation of duties, tamper-evident audit chains, and zero-network redacted PDF/A exports.
   - **Safe imports & CI proof:** Quarantined CSV/XLSX/Airtable imports, SSRF-fenced webhooks, and PR-blocking `plate verify` SARIF suites (26 suites including `doc-share`, `print-chrome`, `doc-audio`, `agent-memory`, `agent-automations`, and `deep-research`).
 - **Enterprise / OEM (Custom, async procurement, no sales calls):** For AI app builders or agencies needing OEM/client redistribution, multi-entity licensing, invoice billing, custom DPA/MSA, LTS, private Slack SLA, or air-gapped `plate verify` (`zbeyens@udecode.dev`).
-- **Founding Plus (legacy lifetime buyers):** Existing `€299` Personal and `€799` Teams buyers keep lifetime template access for 1 org (unlimited devs and own apps) plus 20% off Business. `https://pro.platejs.org` stays live for Plate v53 buyers.
+- **Founding Plus (legacy lifetime buyers):** `€299` Personal keeps lifetime Pro access for 1 dev plus a `$299` Year-1 credit (`$1,191` Year 1) to upgrade to a Pro org; `€799` Teams gets lifetime Pro for 1 org (unlimited devs). Both keep legacy client-project rights and 20% off Business. `https://pro.platejs.org` stays live for Plate v53 buyers.
 
 ## How Plate compares to other rich-text editors
 
