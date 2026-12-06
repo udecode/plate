@@ -8,6 +8,8 @@ docs:
 
 `platejs/diff` compares immutable, schema-valid Plate documents without mutating editor state and applies checked diffs directly to a live solo or synced editor. Pair it with `<DocumentDiff>` and `<MergeView>` from the Plate UI registry when users review revisions or merge diverged drafts.
 
+<ComponentPreview name="version-history-demo" height="1120px" caption="Edit the document, compare revisions in Unified or Split view, and restore all or selected changes." />
+
 ## Install
 
 `platejs/diff` requires `diff-match-patch-ts` as an optional peer dependency:
@@ -100,6 +102,8 @@ if (result.kind === "ready") {
 ```
 
 Disjoint edits merge automatically; overlapping edits return structured conflicts with deterministic IDs so unrelated live edits keep existing conflict choices intact. Pass resolutions until `result.kind === "ready"`, then apply `result.diff`.
+
+<ComponentPreview name="merge-demo" height="900px" caption="Resolve three-way merge conflicts between the live document and an incoming draft, then apply in one undoable step." />
 
 See the interactive [Merge demo](/docs/examples/merge) for `<MergeView>` live preview conflict highlights, inline word-level conflict diffs, bulk resolution, keyboard stepping (`F7` / `Shift+F7`), conflict cards (**Keep current**, **Take incoming**, **Keep both**, **Custom**), and streaming drafts.
 

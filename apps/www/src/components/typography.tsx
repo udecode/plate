@@ -111,7 +111,7 @@ export const P = ({
 }: React.HTMLAttributes<HTMLParagraphElement>) => (
   <p
     className={cn(
-      'max-w-[72ch] not-first:mt-6 leading-7 [&_code]:text-sm',
+      'max-w-[75ch] not-first:mt-6 leading-7 [&_code]:text-sm',
       className
     )}
     {...props}
@@ -124,7 +124,7 @@ export const UL = ({
 }: React.HTMLAttributes<HTMLUListElement>) => (
   <ul
     className={cn(
-      'group not-prose !ml-6 first:!mt-0 my-4 list-disc group-data-list:my-2',
+      'group not-prose !ml-6 first:!mt-0 my-4 max-w-[75ch] list-disc group-data-list:my-2',
       className
     )}
     data-list
@@ -138,7 +138,7 @@ export const OL = ({
 }: React.HTMLAttributes<HTMLOListElement>) => (
   <ol
     className={cn(
-      'group first:!mt-0 my-4 ml-6 list-decimal group-data-list:my-2',
+      'group first:!mt-0 my-4 ml-6 max-w-[75ch] list-decimal group-data-list:my-2',
       className
     )}
     data-list
@@ -158,7 +158,7 @@ export const Blockquote = ({
   ...props
 }: React.HTMLAttributes<HTMLElement>) => (
   <blockquote
-    className={cn('mt-6 border-l-2 pl-6 italic', className)}
+    className={cn('mt-6 max-w-[75ch] border-l-2 pl-6 italic', className)}
     {...props}
   />
 );

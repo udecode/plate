@@ -14,12 +14,12 @@ export default function CNDocsLayout({
   const sidebar = getDocsSidebar();
 
   return (
-    <div className="container-wrapper flex flex-1 flex-col px-2">
+    <div className="container-wrapper flex flex-1 flex-col px-0">
       <SidebarProvider
-        className="3xl:fixed:container min-h-min flex-1 items-start 3xl:fixed:px-3 px-0 [--top-spacing:0] lg:grid lg:grid-cols-[var(--sidebar-width)_minmax(0,1fr)] lg:[--top-spacing:calc(var(--spacing)*4)]"
+        className="min-h-min flex-1 items-start px-0 [--top-spacing:0] lg:grid lg:grid-cols-[var(--sidebar-width)_minmax(0,1fr)] lg:[--top-spacing:calc(var(--spacing)*4)]"
         style={
           {
-            '--sidebar-width': 'calc(var(--spacing) * 60)',
+            '--sidebar-width': 'calc(var(--spacing) * 56)',
           } as CSSProperties
         }
       >
@@ -27,7 +27,7 @@ export default function CNDocsLayout({
           <DocsNav sidebar={sidebar} />
         </Suspense>
 
-        <div className="h-full w-full">{children}</div>
+        <div className="h-full w-full min-w-0">{children}</div>
       </SidebarProvider>
     </div>
   );

@@ -39,7 +39,7 @@ export function ReleasePageContent({
     >
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="h-(--top-spacing) shrink-0" />
-        <div className="mx-auto flex w-full min-w-0 max-w-[56rem] flex-1 flex-col gap-6 px-4 py-6 text-foreground md:px-0 lg:py-8 dark:text-foreground">
+        <div className="mx-auto flex w-full min-w-0 max-w-6xl flex-1 flex-col gap-6 px-4 py-6 text-foreground sm:px-6 lg:px-6 lg:py-8 dark:text-foreground">
           <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h1 className="scroll-m-24 font-semibold text-3xl tracking-tight">
@@ -80,7 +80,7 @@ export function ReleasePageContent({
               </div>
             </div>
             {description ? (
-              <p className="text-[1.05rem] text-muted-foreground sm:text-balance sm:text-base md:max-w-[80%]">
+              <p className="max-w-[75ch] text-[1.05rem] text-muted-foreground sm:text-balance sm:text-base">
                 {description}
               </p>
             ) : null}

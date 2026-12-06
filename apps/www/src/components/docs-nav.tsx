@@ -147,7 +147,7 @@ export function DocsNav({ sidebar }: { sidebar: DocsSidebar }) {
       aria-label={locale === 'cn' ? '文档导航' : 'Docs navigation'}
       data-docs-nav=""
       onScrollCapture={saveDocsNavScroll}
-      className="sticky top-[calc(var(--header-height)+0.6rem)] z-30 hidden h-[calc(100svh-5rem)] overscroll-none border-r border-border/50 bg-transparent [--sidebar-menu-width:--spacing(60)] lg:flex"
+      className="sticky top-[calc(var(--header-height)+0.6rem)] z-30 hidden h-[calc(100svh-5rem)] overscroll-none border-r border-border/50 bg-transparent [--sidebar-menu-width:--spacing(56)] lg:flex"
       collapsible="none"
     >
       <SidebarContent
@@ -292,7 +292,7 @@ function ActivePageInlineToc({ href }: { href: string }) {
   if (!toc.length) return null;
 
   return (
-    <ul className="mt-1 mb-1.5 ml-2.5 flex flex-col gap-0.5 border-l border-border/60 pl-2 xl:hidden">
+    <ul className="mt-1 mb-1.5 ml-2.5 flex flex-col gap-0.5 border-l border-border/60 pl-2 2xl:hidden">
       {toc.map((entry) => (
         <li key={entry.url}>
           <a

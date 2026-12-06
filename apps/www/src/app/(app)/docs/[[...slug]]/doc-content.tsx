@@ -88,8 +88,8 @@ export function DocContent({
         <div className="h-(--top-spacing) shrink-0" />
         <article
           className={cn(
-            'mx-auto flex w-full min-w-0 flex-1 flex-col px-4 py-6 text-foreground sm:px-6 lg:px-8 lg:py-8 dark:text-foreground',
-            isWideContent ? 'max-w-5xl gap-8' : 'max-w-4xl gap-6'
+            'mx-auto flex w-full min-w-0 max-w-6xl flex-1 flex-col px-4 py-6 text-foreground sm:px-6 lg:px-6 lg:py-8 dark:text-foreground',
+            isWideContent ? 'gap-8' : 'gap-6'
           )}
         >
           <div className="flex flex-col gap-2">
@@ -116,7 +116,7 @@ export function DocContent({
                 ) : null}
               </div>
               {doc.description && (
-                <p className="max-w-[72ch] text-[1.05rem] text-muted-foreground sm:text-balance sm:text-base">
+                <p className="max-w-[75ch] text-[1.05rem] text-muted-foreground sm:text-balance sm:text-base">
                   {doc.description}
                 </p>
               )}
@@ -218,7 +218,7 @@ export function DocContent({
         </article>
       </div>
       {showRightRail && (
-        <aside className="sticky top-[calc(var(--header-height)+1px)] z-30 ml-auto hidden h-[calc(100svh-5rem)] w-60 shrink-0 flex-col gap-6 overflow-y-auto overscroll-contain border-l border-border/50 px-6 pt-8 pb-8 no-scrollbar xl:flex">
+        <aside className="sticky top-[calc(var(--header-height)+1px)] z-30 ml-auto hidden h-[calc(100svh-5rem)] w-56 shrink-0 flex-col gap-6 overflow-y-auto overscroll-contain border-l border-border/50 px-5 pt-8 pb-8 no-scrollbar 2xl:flex">
           <DocsTableOfContents slug={doc.slug} toc={hasToc ? (toc ?? []) : []} />
           <OpenInPlus />
         </aside>
