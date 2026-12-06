@@ -2311,7 +2311,7 @@ export function TableSplitCellPicker({
       <DropdownMenuSeparator />
       <div
         aria-label="Custom split dimensions"
-        className="flex flex-col gap-2 p-2"
+        className="flex flex-col gap-2 p-2 [@media(pointer:coarse)]:gap-4"
         role="group"
       >
         <div className="flex items-center justify-between gap-3">
@@ -2319,6 +2319,7 @@ export function TableSplitCellPicker({
           <div className="flex items-center gap-1">
             <Button
               aria-label="Decrease rows"
+              className="extend-touch-target"
               disabled={rowsLocked || effectiveRows <= 1}
               size="icon-xs"
               type="button"
@@ -2337,6 +2338,7 @@ export function TableSplitCellPicker({
             </span>
             <Button
               aria-label="Increase rows"
+              className="extend-touch-target"
               disabled={rowsLocked || effectiveRows >= SPLIT_CELL_MAX}
               size="icon-xs"
               type="button"
@@ -2355,6 +2357,7 @@ export function TableSplitCellPicker({
           <div className="flex items-center gap-1">
             <Button
               aria-label="Decrease columns"
+              className="extend-touch-target"
               disabled={columnsLocked || effectiveColumns <= 1}
               size="icon-xs"
               type="button"
@@ -2373,6 +2376,7 @@ export function TableSplitCellPicker({
             </span>
             <Button
               aria-label="Increase columns"
+              className="extend-touch-target"
               disabled={columnsLocked || effectiveColumns >= SPLIT_CELL_MAX}
               size="icon-xs"
               type="button"
