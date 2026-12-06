@@ -369,9 +369,7 @@ const readParagraphNumbering = (
 
 const toListLevels = (levels: ReadonlyMap<number, WordLevel>) => {
   const result: Record<string, DocxListLevel> = {};
-  let hasLevel0Format = false;
   let hasDeeperFormat = false;
-  let hasAnyCustomNumberedLabel = false;
   let hasCustomBulletLabel = false;
   const bulletStyles = new Set<string>();
 
@@ -387,19 +385,12 @@ const toListLevels = (levels: ReadonlyMap<number, WordLevel>) => {
       continue;
     }
 
-    const mappedFormat = STYLE_BY_FORMAT[level.format];
-
-    if (mappedFormat !== undefined) {
-      if (index === 0) hasLevel0Format = true;
-      else hasDeeperFormat = true;
-    }
-    if (level.label !== undefined && level.label !== `%${index + 1}.`) {
-      hasAnyCustomNumberedLabel = true;
+    if (index > 0 && STYLE_BY_FORMAT[level.format] !== undefined) {
+      hasDeeperFormat = true;
     }
   }
 
-  const keepNumberedStyles =
-    hasDeeperFormat || (hasLevel0Format && hasAnyCustomNumberedLabel);
+  const keepNumberedStyles = hasDeeperFormat;
   const keepBulletScheme = hasCustomBulletLabel || bulletStyles.size > 1;
 
   for (const [index, level] of levels) {
