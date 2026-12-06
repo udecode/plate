@@ -43,6 +43,7 @@ import type {
 
 export type PastePlan = Readonly<{
   copy: RenewedCopy | null;
+  defaultReplaceEmpty?: true;
   drop?: true;
   emptyBlockReplacement: ContentSlice | null;
   inputCut: boolean;
@@ -196,18 +197,26 @@ export const planPaste = (
   const { replaceEmpty } = landed;
   const landingSource = dissolve(landed.slice);
   const slice = limitSliceToLength(landingSource, site.remainingLength);
+  const defaultReplacement =
+    !replaceEmpty && target.kind === 'empty' && slice.content.length > 0
+      ? readAtSliceFitSite(editor, site, () =>
+          defaultEmptyBlockReplacement(editor, target, slice)
+        )
+      : null;
+  const effectiveReplaceEmpty = replaceEmpty ?? defaultReplacement;
 
   return {
     copy,
+    ...(defaultReplacement ? { defaultReplaceEmpty: true as const } : {}),
     ...(internal.drop ? { drop: true } : {}),
     emptyBlockReplacement:
-      target.kind === 'empty' && replaceEmpty
+      target.kind === 'empty' && effectiveReplaceEmpty
         ? readAtSliceFitSite(editor, site, (rootState) =>
             prepareEmptyBlockReplacement(
               editor,
               rootState,
               target,
-              replaceEmpty,
+              effectiveReplaceEmpty,
               site.remainingLength,
               copy,
               intent
@@ -263,7 +272,8 @@ export const writePaste = (
 
     if (fit) {
       return {
-        lossy: plan.inputCut,
+        lossy:
+          plan.inputCut || (plan.defaultReplaceEmpty ? plan.landingCut : false),
         ...fit,
       };
     }
@@ -330,6 +340,49 @@ export const captureSliceLanding = (
     if (outer) PASTE_LOSS_NOTES.set(owner, outer);
     else PASTE_LOSS_NOTES.delete(owner);
   }
+};
+
+const defaultEmptyBlockReplacement = (
+  editor: Editor,
+  target: Extract<SliceLandingTarget, { kind: 'empty' }>,
+  slice: ContentSlice
+): SliceLanding['replaceEmpty'] | null => {
+  if (slice.openStart === 0 || slice.content.length <= 1) return null;
+
+  const [head] = slice.content;
+
+  if (!NodeApi.isElement(head)) return null;
+
+  const [block, path] = target.block;
+
+  if (head.type === block.type) return null;
+
+  const schema = getEditorSchema(editor);
+  const behavior = schema.getElementBehavior(head);
+
+  if (
+    behavior.inline ||
+    behavior.void ||
+    behavior.atom ||
+    behavior.object ||
+    behavior.isolating
+  ) {
+    return null;
+  }
+
+  const defaultChild = schema.tryCreateDefaultChild({
+    at: path,
+    root: target.root,
+  });
+
+  if (!NodeApi.isElement(defaultChild) || block.type !== defaultChild.type) {
+    return null;
+  }
+
+  return {
+    omitTargetProperties: Object.keys(NodeApi.extractProps(block)),
+    slice,
+  };
 };
 
 const prepareEmptyBlockReplacement = (
