@@ -948,7 +948,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "b60c690daa10e9f01e1646523a9c469d3028cbf0c939df1c2482b8001021f6d2",
+  "generation": "b6e3fd74d889263a94bde4e1ebfd152be8a64b75dc2ff21d8d777e2f2cb57aa0",
   "itemCount": 375,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -1943,7 +1943,7 @@
     "r/find.json": "93f9ea9cdb23ad63edaf08eaa03e8460a69db9e84356bb3ab3a2470765601112",
     "r/fixed-toolbar-buttons.json": "ab389ef48e7a187a22b0ea1ccfd20db3946677a38ff68f48f25f956fc8a9aa37",
     "r/fixed-toolbar.json": "df4a1d10bcbec92dd3b7419842f43e2fadbb3105041e6d95482dd8da323d6b55",
-    "r/floating-discussion.json": "98a0e83f068d684347aae2ac9cb9d688484751f988d459c7c1a2d07c604f52d6",
+    "r/floating-discussion.json": "4bf0d0077dae3b282fe4761ab69c82669d724295aa1b384c9c06f73b9f8ba655",
     "r/floating-popover.json": "32a1560046dfbf6f16ffad04b40f436990167fa440012dc6ec95584e1ea8b745",
     "r/floating-toolbar-buttons.json": "c0a9fb72235c3c1fdf76c3acf606949a48555f8719e94d0777ac822cdb42e012",
     "r/floating-toolbar.json": "364f0291a09976d3d34bc034224aa2571fad3f187e2503883fb592f73bd8cdf2",

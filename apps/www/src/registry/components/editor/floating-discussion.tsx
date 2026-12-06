@@ -385,16 +385,22 @@ function FloatingColumn({
     pending: PendingComment;
   } | null>(null);
 
-  const activeSuggestionGroup =
-    activeSuggestionId && suggestions
-      ? (items.find(
-          (item) =>
-            item.kind === 'suggestion' &&
-            (item.id === activeSuggestionId ||
-              editor.plugin(AuthoredPlugin).read.groupOf(activeSuggestionId)
-                ?.id === item.id)
-        )?.id ?? null)
-      : null;
+  const resolvedActiveSuggestionGroupId = useEditorSelector(
+    (current) =>
+      activeSuggestionId && suggestions
+        ? (current.plugin(AuthoredPlugin).read.groupOf(activeSuggestionId)
+            ?.id ?? activeSuggestionId)
+        : null,
+    { dependsOn: 'authored' }
+  );
+  const activeSuggestionGroup = resolvedActiveSuggestionGroupId
+    ? (items.find(
+        (item) =>
+          item.kind === 'suggestion' &&
+          (item.id === activeSuggestionId ||
+            item.id === resolvedActiveSuggestionGroupId)
+      )?.id ?? null)
+    : null;
   const activeId = pending
     ? PENDING_ID
     : (activeCommentIds.find((id) => items.some((item) => item.id === id)) ??
