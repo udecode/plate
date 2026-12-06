@@ -115,14 +115,102 @@ export function useDocumentTabs(): DocumentTabsContextValue {
 export function DocumentTabPaginationContent(props: WrapContentProps) {
   const tabsCtx = React.useContext(DocumentTabsContext);
   const activeTab = tabsCtx?.activeTab;
+  const layout = usePageLayout();
+  const paged = activeTab ? activeTab.layout === 'paged' : layout !== null;
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  const [containerWidth, setContainerWidth] = React.useState(0);
+  const [contentHeight, setContentHeight] = React.useState(0);
+
+  const pageWidth =
+    layout?.pages.reduce((max, item) => Math.max(max, item.width), 0) ||
+    (activeTab?.page?.preset === 'a4' ? 794 : 816);
+  const fitZoom =
+    paged && containerWidth > 0 && containerWidth < pageWidth + 16
+      ? Math.min(1, Math.max(0.2, (containerWidth - 16) / pageWidth))
+      : 1;
+  const isZoomed = paged && Math.abs(fitZoom - 1) > 1e-4;
+  const unscaledWidth = isZoomed
+    ? Math.max(pageWidth, Math.floor((containerWidth - 0.5) / fitZoom))
+    : pageWidth;
+  const scaledHeight =
+    isZoomed && contentHeight > 0 ? Math.ceil(contentHeight * fitZoom) : 0;
+
+  React.useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return undefined;
+
+    const update = () => {
+      const next = container.clientWidth;
+      setContainerWidth((prev) => (prev === next ? prev : next));
+    };
+
+    const observer = new ResizeObserver(update);
+    observer.observe(container);
+    update();
+
+    return () => observer.disconnect();
+  }, []);
+
+  React.useLayoutEffect(() => {
+    if (!isZoomed) return undefined;
+
+    const content = contentRef.current;
+    if (!content) return undefined;
+
+    const update = () => {
+      const next = content.offsetHeight;
+      setContentHeight((prev) => (prev === next ? prev : next));
+    };
+
+    const observer = new ResizeObserver(update);
+    observer.observe(content);
+    update();
+
+    return () => observer.disconnect();
+  }, [isZoomed, layout?.pageCount, unscaledWidth]);
 
   return (
-    <PaginationContent
-      {...props}
-      enabled={activeTab ? activeTab.layout === 'paged' : undefined}
-      matchRoot={isDocumentTabRoot}
-      page={activeTab?.page}
-    />
+    <div className="relative mx-auto w-full min-w-0" ref={containerRef}>
+      <div
+        className="relative print:static! print:h-auto! print:w-full!"
+        data-page-fit-sizer=""
+        style={
+          isZoomed
+            ? {
+                height: scaledHeight > 0 ? `${scaledHeight}px` : undefined,
+                width: '100%',
+              }
+            : undefined
+        }
+      >
+        <div
+          className="print:static! print:w-full! print:transform-none!"
+          data-page-fit-content=""
+          data-page-zoom={String(fitZoom)}
+          ref={contentRef}
+          style={
+            isZoomed
+              ? {
+                  left: 0,
+                  position: 'absolute',
+                  top: 0,
+                  transform: `scale(${fitZoom})`,
+                  transformOrigin: 'top left',
+                  width: `${unscaledWidth}px`,
+                }
+              : undefined
+          }
+        >
+          <PaginationContent
+            {...props}
+            enabled={activeTab ? activeTab.layout === 'paged' : undefined}
+            matchRoot={isDocumentTabRoot}
+            page={activeTab?.page}
+          />
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -463,11 +551,15 @@ export function DocumentTabsWorkspace({
     : (extracted.flat[0]?.tabId ?? 'main');
   const activeTab = extracted.byId.get(effectiveActiveTabId) ?? null;
 
+  const [sidebarOpen, setSidebarOpen] = React.useState(true);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = React.useState(false);
+
   const selectTab = React.useCallback(
     (nextTabId: string) => {
       const currentTabs = readDocumentTabs(model);
       if (!currentTabs.byId.has(nextTabId)) return;
       setActiveTabId(nextTabId);
+      setMobileSidebarOpen(false);
       if (syncUrl && typeof window !== 'undefined') {
         const nextUrl = formatTabUrl(window.location.href, nextTabId);
         window.history.replaceState(null, '', nextUrl);
@@ -491,7 +583,6 @@ export function DocumentTabsWorkspace({
     };
   }, [extracted.byId, syncUrl]);
 
-  const [sidebarOpen, setSidebarOpen] = React.useState(true);
   const [collapsedIds, setCollapsedIds] = React.useState<ReadonlySet<string>>(
     () => new Set()
   );
@@ -1111,8 +1202,20 @@ export function DocumentTabsWorkspace({
                 sidebarOpen ? 'Hide document tabs' : 'Show document tabs'
               }
               aria-pressed={sidebarOpen}
-              className="text-muted-foreground hover:text-foreground"
+              className="hidden text-muted-foreground hover:text-foreground md:inline-flex"
               onClick={() => setSidebarOpen((open) => !open)}
+              size="icon-sm"
+              variant="ghost"
+            >
+              <SquareSplitHorizontal className="size-4" />
+            </Button>
+            <Button
+              aria-label={
+                mobileSidebarOpen ? 'Hide document tabs' : 'Show document tabs'
+              }
+              aria-pressed={mobileSidebarOpen}
+              className="text-muted-foreground hover:text-foreground md:hidden"
+              onClick={() => setMobileSidebarOpen((open) => !open)}
               size="icon-sm"
               variant="ghost"
             >
@@ -1312,11 +1415,25 @@ export function DocumentTabsWorkspace({
           </div>
         </header>
 
-        <div className="flex min-h-0 flex-1">
-          {sidebarOpen && (
+        <div className="relative flex min-h-0 flex-1">
+          {mobileSidebarOpen && (
+            <button
+              aria-label="Close document tabs"
+              className="absolute inset-0 z-10 bg-black/25 md:hidden"
+              onClick={() => setMobileSidebarOpen(false)}
+              type="button"
+            />
+          )}
+          {(sidebarOpen || mobileSidebarOpen) && (
             <aside
               aria-label="Document tabs"
-              className="flex w-60 shrink-0 flex-col border-r bg-muted/30 dark:bg-muted/10"
+              className={cn(
+                'w-60 max-w-[85%] shrink-0 flex-col border-r',
+                mobileSidebarOpen
+                  ? 'absolute inset-y-0 left-0 z-20 flex bg-background shadow-lg md:static md:z-auto md:bg-muted/30 md:shadow-none dark:md:bg-muted/10'
+                  : 'hidden bg-muted/30 md:flex dark:bg-muted/10',
+                !sidebarOpen && 'md:hidden'
+              )}
               data-slot="document-tabs-sidebar"
             >
               <div className="flex h-10 shrink-0 items-center justify-between pr-2 pl-3">
@@ -1360,8 +1477,8 @@ export function DocumentTabsWorkspace({
             className={cn(
               'min-w-0 flex-1 overflow-y-auto',
               activeLayout === 'paged'
-                ? 'bg-muted/40 px-6 py-8 [--editor-page-shadow:0_1px_3px_rgb(0_0_0/0.08),0_0_0_1px_var(--border)] dark:bg-muted/20'
-                : 'bg-background px-10 py-8'
+                ? 'bg-muted/40 px-2 py-4 [--editor-page-shadow:0_1px_3px_rgb(0_0_0/0.08),0_0_0_1px_var(--border)] sm:px-6 sm:py-8 dark:bg-muted/20'
+                : 'bg-background px-4 py-6 sm:px-10 sm:py-8'
             )}
             data-layout={activeLayout}
             data-slot="document-tabs-canvas"

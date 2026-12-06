@@ -984,6 +984,7 @@ export const PLATE_DOM_EXPORTS = [
   'ariaKeyShortcuts',
   'dataTransferFormats',
   'domCommands',
+  'isComposingKeyEvent',
   'isHotkey',
   'projectViewportRectToContainer',
   'readContainerFrame',

@@ -117,6 +117,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-document-tabs-mobile-paged-fit",
+      "href": "/registry/changelog/2026-12-06-document-tabs-mobile-paged-fit.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fit paged document tabs to narrow viewports",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["document-tabs"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-fix-custom-view-typing-perf",
       "href": "/registry/changelog/2026-12-06-fix-custom-view-typing-perf.json",
       "status": "draft",

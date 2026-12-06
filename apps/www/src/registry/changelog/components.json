@@ -145,6 +145,7 @@
       "2026-12-02-add-deck-presenter"
     ],
     "document-tabs": [
+      "2026-12-06-document-tabs-mobile-paged-fit",
       "2026-12-06-fix-custom-view-typing-perf",
       "2026-12-06-fix-deck-and-static-whitespace",
       "2026-12-06-fix-document-tabs-outline",

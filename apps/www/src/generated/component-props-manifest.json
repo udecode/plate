@@ -5536,6 +5536,26 @@
     ],
     "document-tabs": [
       {
+        "name": "DocumentTabPaginationContent",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/document-tabs.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-page-fit-content"
+          },
+          {
+            "name": "data-page-fit-sizer"
+          },
+          {
+            "name": "data-page-zoom"
+          }
+        ],
+        "description": "Stable module-level `slots.wrapContent` component for `PaginationPlugin` inside `<DocumentTabsWorkspace>`. Keeps `<Editable>` mounted across Pageless <-> Paged switches and paginates only `'main'` and `'tab:*'` roots.",
+        "extends": [
+          "WrapContentProps"
+        ]
+      },
+      {
         "name": "DocumentTabsStatic",
         "props": [],
         "source": "apps/www/src/registry/components/editor/document-tabs-static.tsx",
