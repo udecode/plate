@@ -19,6 +19,7 @@ import {
 } from '@/registry/bases/ui-sdk/ui/tooltip';
 import {
   ToolbarOverlayProvider,
+  useOwnerBodyContainer,
   useToolbarOverlayButtonProps,
 } from '@/registry/components/editor/toolbar-overlay';
 
@@ -61,10 +62,6 @@ const dropdownArrowVariants = cva(
   }
 );
 
-const noopSubscribe = () => () => {};
-const getBody = () => document.body;
-const getServerBody = () => null;
-
 export function ToolbarButton({
   children,
   className,
@@ -74,6 +71,7 @@ export function ToolbarButton({
   onPointerCancel,
   onPointerDown,
   pressed,
+  ref,
   size = 'sm',
   tooltip,
   tooltipContentProps,
@@ -100,11 +98,11 @@ export function ToolbarButton({
   'children' | 'render'
 > &
   VariantProps<typeof toggleVariants>) {
-  const body = React.useSyncExternalStore(
-    noopSubscribe,
-    getBody,
-    getServerBody
+  const [buttonEl, setButtonEl] = React.useState<HTMLButtonElement | null>(
+    null
   );
+  const buttonRef = useComposedRef(ref, setButtonEl);
+  const body = useOwnerBodyContainer(buttonEl, tooltipContentProps?.container);
 
   const overlayButtonProps = useToolbarOverlayButtonProps({
     'aria-expanded': props['aria-expanded'],
@@ -118,6 +116,7 @@ export function ToolbarButton({
 
   const button = (
     <ToolbarPrimitiveButton
+      ref={buttonRef}
       className={cn(
         toggleVariants({ size, variant }),
         'shrink-0 cursor-pointer',

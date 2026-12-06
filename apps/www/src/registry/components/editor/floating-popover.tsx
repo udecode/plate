@@ -2,7 +2,6 @@
 
 import {
   autoUpdate,
-  detectOverflow,
   flip,
   FloatingPortal,
   limitShift,
@@ -21,6 +20,10 @@ import {
   TOUCH_SWIPE_SLOP_PX,
   useToolbarScrollDismiss,
 } from '@/registry/components/editor/toolbar-overlay';
+import {
+  VISUAL_VIEWPORT_PADDING_PX,
+  visualViewportClampMiddleware,
+} from '@/registry/hooks/use-floating-rect';
 
 type FloatingAnchor =
   | Element
@@ -798,7 +801,6 @@ const getAnchorToken = (target: object): number => {
   return token;
 };
 
-const VISUAL_VIEWPORT_PADDING_PX = 16;
 const SOFT_KEYBOARD_REVEAL_DELAY_MS = 200;
 
 function resolveAnchorElement(
@@ -907,44 +909,10 @@ export function FloatingPopoverContent({
         padding: 8,
       }),
       flip(boundary ? { boundary } : undefined),
-      {
-        fn: async (state) => {
-          if (pinned || anchorHidden) {
-            return { data: { clampedDeltaY: 0 } };
-          }
-
-          const doc = state.elements.floating.ownerDocument;
-
-          if (!softKeyboardUp(doc)) {
-            return { data: { clampedDeltaY: 0 } };
-          }
-
-          const overflow = await detectOverflow(state, {
-            padding: VISUAL_VIEWPORT_PADDING_PX,
-            rootBoundary: 'viewport',
-          });
-          let nextY = state.y;
-
-          if (overflow.bottom > 0) {
-            nextY -= overflow.bottom;
-          }
-          if (overflow.top > 0) {
-            nextY += overflow.top;
-          }
-
-          const minY = state.y + overflow.top;
-
-          if (nextY < minY) {
-            nextY = minY;
-          }
-
-          return {
-            data: { clampedDeltaY: state.y - nextY },
-            y: nextY,
-          };
-        },
-        name: 'visualViewportClamp',
-      },
+      visualViewportClampMiddleware({
+        enabled: !pinned && !anchorHidden,
+        padding: VISUAL_VIEWPORT_PADDING_PX,
+      }),
       size({
         apply: ({ availableHeight, elements, rects }) => {
           const doc = elements.floating.ownerDocument;

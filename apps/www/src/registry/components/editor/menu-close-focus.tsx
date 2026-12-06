@@ -6,6 +6,7 @@ import * as React from 'react';
 import {
   getOwnerWindow,
   softKeyboardUp,
+  useOwnerBodyContainer,
   useToolbarOverlayHold,
   useToolbarOverlayHoldPastUnmount,
   useToolbarScrollDismiss,
@@ -68,6 +69,16 @@ export function isInteractiveMenuTarget(
 export type FinalFocus = false | (() => void);
 export type FinalFocusRef = React.RefObject<FinalFocus | undefined>;
 export type MenuSelectEventHandler = (event: Event) => void;
+export type PopupContainer = Element | DocumentFragment | null | undefined;
+export type RadioItemBridge = {
+  closeOnClick: boolean;
+  finalFocus?: FinalFocus;
+  onSelect?: MenuSelectEventHandler;
+};
+export type RadioGroupBridge = {
+  currentValue: string | null | undefined;
+  register: (value: string, bridge: RadioItemBridge) => () => void;
+};
 export type BaseMenuClickEvent = React.MouseEvent<HTMLElement> & {
   preventBaseUIHandler?: () => void;
 };
@@ -87,6 +98,264 @@ export const FinalFocusContext = React.createContext<FinalFocusRef | null>(
   null
 );
 export const MenuRootContext = React.createContext<MenuRoot | null>(null);
+export const PortalContainerContext =
+  React.createContext<PopupContainer>(undefined);
+export const InMenuGroupContext = React.createContext(false);
+export const RadioGroupBridgeContext =
+  React.createContext<RadioGroupBridge | null>(null);
+export const OpenRefContext =
+  React.createContext<React.RefObject<boolean> | null>(null);
+export const MenuAnchorContext = React.createContext<
+  ((node: HTMLElement | null) => void) | null
+>(null);
+export const MenuAnchorElementContext = React.createContext<HTMLElement | null>(
+  null
+);
+
+export function MenuPortalProvider({
+  children,
+  container,
+}: {
+  children?: React.ReactNode;
+  container?: PopupContainer;
+}) {
+  return (
+    <PortalContainerContext.Provider value={container}>
+      {children}
+    </PortalContainerContext.Provider>
+  );
+}
+
+export function useMenuPortalContainer(
+  container?: PopupContainer,
+  fallbackNode?: Node | null
+): Element | DocumentFragment | null {
+  const portalContainer = React.useContext(PortalContainerContext);
+  const anchorEl = React.useContext(MenuAnchorElementContext);
+
+  return useOwnerBodyContainer(
+    anchorEl,
+    container ?? portalContainer,
+    fallbackNode
+  );
+}
+
+export function useMenuRadioGroupBridge<
+  TDetails extends { canceled: boolean; cancel: () => void },
+>({
+  defaultValue,
+  onValueChange,
+  value,
+}: {
+  defaultValue?: string | null;
+  onValueChange?: (value: string, details: TDetails) => void;
+  value?: string | null;
+}) {
+  const finalFocusRef = React.useContext(FinalFocusContext);
+  const [uncontrolledValue, setUncontrolledValue] = React.useState<
+    string | null | undefined
+  >(defaultValue);
+  const currentValue = value !== undefined ? value : uncontrolledValue;
+  const handlersRef = React.useRef(new Map<string, RadioItemBridge>());
+
+  const bridge = React.useMemo<RadioGroupBridge>(
+    () => ({
+      currentValue,
+      register: (itemValue, entry) => {
+        handlersRef.current.set(itemValue, entry);
+
+        return () => {
+          if (handlersRef.current.get(itemValue) === entry) {
+            handlersRef.current.delete(itemValue);
+          }
+        };
+      },
+    }),
+    [currentValue]
+  );
+
+  const handleValueChange = (nextValue: string, details: TDetails) => {
+    const entry = handlersRef.current.get(nextValue);
+
+    if (entry?.onSelect) {
+      const selectEvent = new Event('select', { cancelable: true });
+      entry.onSelect(selectEvent);
+
+      if (selectEvent.defaultPrevented) {
+        details.cancel();
+
+        return;
+      }
+    }
+
+    onValueChange?.(nextValue, details);
+
+    if (!details.canceled) {
+      if (value === undefined) setUncontrolledValue(nextValue);
+      if (entry?.closeOnClick && finalFocusRef) {
+        finalFocusRef.current = entry.finalFocus;
+      }
+    }
+  };
+
+  return { bridge, handleValueChange };
+}
+
+export function useMenuRadioItemBridge({
+  closeOnClick = true,
+  closeOnSelect,
+  finalFocus,
+  onSelect,
+  value,
+}: {
+  closeOnClick?: boolean;
+  closeOnSelect?: boolean;
+  finalFocus?: FinalFocus;
+  onSelect?: MenuSelectEventHandler;
+  value: string;
+}) {
+  const finalFocusRef = React.useContext(FinalFocusContext);
+  const radioGroup = React.useContext(RadioGroupBridgeContext);
+  const resolvedCloseOnSelect = closeOnSelect ?? closeOnClick;
+
+  React.useEffect(() => {
+    if (!radioGroup) return undefined;
+
+    return radioGroup.register(value, {
+      closeOnClick: resolvedCloseOnSelect,
+      finalFocus,
+      onSelect,
+    });
+  }, [finalFocus, onSelect, radioGroup, resolvedCloseOnSelect, value]);
+
+  const handleAlreadySelected = (event: React.SyntheticEvent) => {
+    if (!radioGroup || radioGroup.currentValue !== value) return;
+
+    if (onSelect) {
+      const selectEvent = new Event('select', { cancelable: true });
+      onSelect(selectEvent);
+
+      if (selectEvent.defaultPrevented) {
+        event.preventDefault();
+
+        return;
+      }
+    }
+
+    if (resolvedCloseOnSelect && !event.defaultPrevented && finalFocusRef) {
+      finalFocusRef.current = finalFocus;
+    }
+  };
+
+  return { handleAlreadySelected, resolvedCloseOnSelect };
+}
+
+export function handleUiSdkCheckboxChange<
+  TDetails extends { canceled: boolean; cancel: () => void },
+>(
+  checked: boolean,
+  details: TDetails,
+  {
+    finalFocus,
+    finalFocusRef,
+    onCheckedChange,
+    onSelect,
+    resolvedCloseOnSelect,
+  }: {
+    finalFocus?: FinalFocus;
+    finalFocusRef: FinalFocusRef | null;
+    onCheckedChange?: (checked: boolean, details: TDetails) => void;
+    onSelect?: MenuSelectEventHandler;
+    resolvedCloseOnSelect: boolean;
+  }
+) {
+  if (onSelect) {
+    const selectEvent = new Event('select', { cancelable: true });
+    onSelect(selectEvent);
+
+    if (selectEvent.defaultPrevented) {
+      details.cancel();
+
+      return;
+    }
+  }
+
+  onCheckedChange?.(checked, details);
+
+  if (resolvedCloseOnSelect && !details.canceled && finalFocusRef) {
+    finalFocusRef.current = finalFocus;
+  }
+}
+
+function scheduleUiSdkCloseFocus(
+  content: HTMLDivElement | null,
+  ownerDoc: Document | undefined,
+  finalFocusRef: FinalFocusRef,
+  latestRef: React.RefObject<{
+    onFinalFocus?: (event: Event) => void;
+    shouldCheckClaimed: boolean;
+    triggerRef?: React.RefObject<HTMLElement | null> | null;
+  }>,
+  openRef: React.RefObject<boolean> | null
+) {
+  queueMicrotask(() => {
+    if (openRef?.current) return;
+
+    const latest = latestRef.current;
+
+    runUiSdkMenuCloseFocus({
+      content,
+      doc: ownerDoc,
+      finalFocusRef,
+      onFinalFocus: latest.onFinalFocus,
+      shouldCheckClaimed: latest.shouldCheckClaimed,
+      trigger: latest.triggerRef?.current ?? null,
+    });
+  });
+}
+
+export function UiSdkMenuCloseFocus({
+  contentRef,
+  finalFocusRef,
+  onFinalFocus,
+  openRef,
+  shouldCheckClaimed,
+  triggerRef,
+}: {
+  contentRef: React.RefObject<HTMLDivElement | null>;
+  finalFocusRef: FinalFocusRef;
+  onFinalFocus?: (event: Event) => void;
+  openRef: React.RefObject<boolean> | null;
+  shouldCheckClaimed: boolean;
+  triggerRef?: React.RefObject<HTMLElement | null> | null;
+}) {
+  const latestRef = React.useRef({
+    onFinalFocus,
+    shouldCheckClaimed,
+    triggerRef,
+  });
+
+  React.useLayoutEffect(() => {
+    latestRef.current = { onFinalFocus, shouldCheckClaimed, triggerRef };
+  });
+
+  React.useLayoutEffect(() => {
+    const content = contentRef.current;
+    const ownerDoc = content?.ownerDocument;
+
+    return () => {
+      scheduleUiSdkCloseFocus(
+        content,
+        ownerDoc,
+        finalFocusRef,
+        latestRef,
+        openRef
+      );
+    };
+  }, [contentRef, finalFocusRef, openRef]);
+
+  return null;
+}
 
 export function getChildDisabled(
   children: React.ReactElement

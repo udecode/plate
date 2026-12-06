@@ -1,12 +1,6 @@
 'use client';
 
-import {
-  flip,
-  offset,
-  shift,
-  useDismiss,
-  useInteractions,
-} from '@floating-ui/react';
+import { flip, offset, useDismiss, useInteractions } from '@floating-ui/react';
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
 import {
@@ -38,10 +32,12 @@ import {
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
+  useIsomorphicLayoutEffect,
   usePluginStore,
   useSelectionGeometry,
 } from 'platejs/react';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -224,15 +220,17 @@ const decodeLinkUrl = (url: string) => {
 };
 
 const linkFloatingOptions = {
+  avoidKeyboard: true,
+  boundary: 'canvas',
   middleware: [
     offset(8),
     flip({
       fallbackPlacements: ['top-end', 'bottom-start', 'bottom-end'],
       padding: 12,
     }),
-    shift({ padding: 8 }),
   ],
   placement: 'top-start',
+  strategy: 'fixed',
 } satisfies UseFloatingRectOptions;
 
 export const linkPlugin = LinkPlugin.extend({
@@ -658,6 +656,15 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
     }
   );
   const selectedLinkKey = selectedLink?.key ?? null;
+  const [editableElement, setEditableElement] =
+    React.useState<HTMLElement | null>(null);
+
+  useIsomorphicLayoutEffect(() => {
+    const { current } = editableRef;
+
+    if (current !== editableElement) setEditableElement(current);
+  });
+
   const geometry = useSelectionGeometry({ editableRef });
   const ownUi = ui.kind !== 'closed' && ui.editorId === editor.id;
   const formOpen = ownUi && ui.kind === 'form';
@@ -667,6 +674,7 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
     mode: formOpen ? 'all' : 'desktop',
   });
   const floating = useFloatingRect(geometry, {
+    anchor: editableElement,
     hideWhenClipped: !formOpen,
     onOpenChange: (nextOpen, _event, reason) => {
       if (nextOpen) return;
@@ -736,9 +744,9 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
     };
   }, [api, floatingElement]);
 
-  if (!open) return null;
+  if (!open || !floating.portalRoot) return null;
 
-  return (
+  return createPortal(
     <div
       ref={floatingRef}
       className={cn(popoverVariants(), formOpen && 'p-0')}
@@ -771,7 +779,8 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
           />
         )
       )}
-    </div>
+    </div>,
+    floating.portalRoot
   );
 }
 
@@ -796,7 +805,7 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
 
   return (
     <div
-      className="box-content flex max-w-[calc(100vw-16px)] items-center gap-0.5"
+      className="box-content flex max-w-full items-center gap-0.5 overflow-x-auto"
       data-editor-keep-selection-visible=""
     >
       {href === undefined ? (
@@ -976,7 +985,7 @@ function LinkForm({ shown }: { shown: boolean }) {
   };
 
   return (
-    <div className="flex w-[330px] max-w-[calc(100vw-16px)] flex-col">
+    <div className="flex max-h-[var(--floating-available-height,calc(100dvh-2rem))] w-[min(330px,100%)] max-w-full flex-col overflow-y-auto">
       <div className="flex items-center">
         <div
           className={cn(

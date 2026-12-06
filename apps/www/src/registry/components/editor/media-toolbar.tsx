@@ -22,6 +22,10 @@ import {
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
+import {
+  useFloatingToolbarYielded,
+  useFocusWithin,
+} from '@/registry/components/editor/toolbar-overlay';
 
 import { CaptionButton } from './caption';
 
@@ -192,17 +196,32 @@ export function MediaToolbar({
   placement?: 'bottom' | 'top';
   selected: boolean;
 }) {
+  const editor = useEditor();
   const isFocusedLast = useFocusedLast();
   const readOnly = useEditorReadOnly();
   const path = usePath();
   const locked = useIsLocked(path);
-  const open = isFocusedLast && !readOnly && selected && !disabled && !locked;
+  const { yielded } = useFloatingToolbarYielded('desktop');
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  const barFocused = useFocusWithin(contentRef, {
+    doc: editor.api.dom.editable()?.ownerDocument ?? null,
+    enabled: selected && !readOnly && !disabled && !locked,
+  });
+  // Hold the media bar open while focus sits inside its URL/alt-text inputs so
+  // passive yields (such as hovering a reference chip) do not wipe an edit.
+  const open =
+    !readOnly &&
+    selected &&
+    !disabled &&
+    !locked &&
+    (barFocused || (isFocusedLast && !yielded));
 
   return (
     <FloatingPopover open={open} modal={false}>
       <FloatingPopoverAnchor element={children} />
 
       <FloatingPopoverContent
+        ref={contentRef}
         align={placement === 'bottom' ? 'center' : 'end'}
         className="w-auto p-1 print:hidden"
         side={placement}

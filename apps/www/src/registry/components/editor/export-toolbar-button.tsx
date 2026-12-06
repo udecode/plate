@@ -568,12 +568,14 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
     }
   };
 
-  const renderHtml = (padding: string) =>
+  const renderHtml = (
+    props: Pick<React.ComponentProps<typeof EditorStatic>, 'style' | 'variant'>
+  ) =>
     renderStaticHtml(model, {
       component: EditorStatic,
       presentation: BaseEditorKit,
       projection,
-      props: { style: { padding } },
+      props,
     });
 
   const getOwnerDocument = () =>
@@ -584,9 +586,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
       try {
         const ownerDoc = getOwnerDocument();
         const { stem, title } = naming(projection);
-        const result = await renderHtml(
-          '0 max(clamp(24px, 12.5%, 64px), calc(50% - 350px))'
-        );
+        const result = await renderHtml({ variant: 'export' });
         if (!mountedRef.current) return;
 
         const isDark =
@@ -779,7 +779,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
               ? 'default'
               : pageSize,
         });
-        const result = await renderHtml('0');
+        const result = await renderHtml({ style: { padding: '0' } });
         if (!mountedRef.current) return;
 
         const ownerDoc = getOwnerDocument();

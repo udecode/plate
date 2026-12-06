@@ -110,6 +110,41 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-ui-overlay-and-export-unification",
+      "href": "/registry/changelog/2026-12-06-ui-overlay-and-export-unification.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Portal link floating toolbar with shared range bounds, resolve cross-realm UI SDK portals, yield media toolbar safely, and add EditorStatic export variant",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "use-floating-rect",
+        "toolbar-overlay",
+        "floating-toolbar",
+        "floating-popover",
+        "link",
+        "media-toolbar",
+        "table",
+        "menu-close-focus",
+        "editor-dropdown-menu",
+        "editor-context-menu",
+        "toolbar",
+        "editor-tooltip",
+        "date",
+        "editor-static",
+        "export-toolbar-button",
+        "html-export"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-agent-memory",
       "href": "/registry/changelog/2026-12-05-agent-memory.json",
       "status": "draft",

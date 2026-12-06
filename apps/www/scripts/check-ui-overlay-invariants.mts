@@ -1,0 +1,296 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import ts from '@typescript/typescript6';
+
+export type UiOverlayViolation = {
+  file: string;
+  fix: string;
+  invariant: string;
+  line: number;
+};
+
+const FLOATING_TOOLBAR_YIELD_FILES = new Set([
+  'apps/www/src/registry/components/editor/floating-toolbar.tsx',
+  'apps/www/src/registry/components/editor/media-toolbar.tsx',
+  'apps/www/src/registry/components/editor/table.tsx',
+]);
+
+const HTML_EXPORT_CALLER_FILES = new Set([
+  'apps/www/src/registry/blocks/html-export/page.tsx',
+  'apps/www/src/registry/components/editor/export-toolbar-button.tsx',
+  'private-apps/paper/src/components/navbar/export-dialog.tsx',
+  'private-apps/paper/src/registry/components/editor/export-toolbar-button.tsx',
+  'private-apps/potion/src/components/navbar/export-dialog.tsx',
+  'private-apps/potion/src/registry/components/editor/export-toolbar-button.tsx',
+]);
+
+const EXPORT_PADDING_CALC_RE = /calc\(\s*50%\s*-\s*350px\s*\)/u;
+
+function lineOf(sourceFile: ts.SourceFile, node: ts.Node): number {
+  return (
+    sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1
+  );
+}
+
+function isDocumentBodyAccess(node: ts.Node): boolean {
+  if (!ts.isPropertyAccessExpression(node)) return false;
+
+  return (
+    ts.isIdentifier(node.expression) &&
+    node.expression.text === 'document' &&
+    node.name.text === 'body'
+  );
+}
+
+function isRegistryBaseAdapter(normalizedPath: string): boolean {
+  return (
+    /^apps\/www\/src\/registry\/bases\/[^/]+\/[^/]+\.tsx$/u.test(
+      normalizedPath
+    ) && !normalizedPath.includes('/ui/')
+  );
+}
+
+function isRegistryEditorComponent(normalizedPath: string): boolean {
+  return (
+    /^apps\/www\/src\/registry\/components\/editor\/[^/]+\.tsx$/u.test(
+      normalizedPath
+    ) &&
+    !normalizedPath.endsWith('.spec.tsx') &&
+    !normalizedPath.endsWith('.test.tsx')
+  );
+}
+
+function getPropertyName(name: ts.PropertyName): string | null {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name)) return name.text;
+
+  return null;
+}
+
+export function checkUiOverlaySource(
+  filePath: string,
+  sourceText: string
+): UiOverlayViolation[] {
+  const normalized = filePath.replaceAll('\\', '/');
+  const sourceFile = ts.createSourceFile(
+    normalized,
+    sourceText,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX
+  );
+  const violations: UiOverlayViolation[] = [];
+
+  let callsUseFloatingRect = false;
+  let firstUseFloatingRectNode: ts.Node | null = null;
+  let usesPortal = false;
+  let callsUseFloatingToolbarYielded = false;
+
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node)) {
+      if (
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === 'useFloatingRect'
+      ) {
+        callsUseFloatingRect = true;
+        if (!firstUseFloatingRectNode) firstUseFloatingRectNode = node;
+
+        const optionsArg = node.arguments[1];
+
+        if (optionsArg && ts.isObjectLiteralExpression(optionsArg)) {
+          for (const prop of optionsArg.properties) {
+            if (
+              ts.isPropertyAssignment(prop) &&
+              getPropertyName(prop.name) === 'strategy' &&
+              ts.isStringLiteral(prop.initializer) &&
+              prop.initializer.text === 'absolute'
+            ) {
+              violations.push({
+                file: normalized,
+                fix: "Remove strategy: 'absolute' so useFloatingRect uses fixed viewport positioning and escapes scrolling editor containers.",
+                invariant: 'range-overlay-fixed-strategy',
+                line: lineOf(sourceFile, prop),
+              });
+            }
+          }
+        }
+      }
+
+      if (
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === 'createPortal'
+      ) {
+        usesPortal = true;
+      }
+
+      if (
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === 'useFloatingToolbarYielded'
+      ) {
+        callsUseFloatingToolbarYielded = true;
+      }
+
+      if (
+        HTML_EXPORT_CALLER_FILES.has(normalized) &&
+        ts.isIdentifier(node.expression) &&
+        (node.expression.text === 'renderStaticHtml' ||
+          node.expression.text === 'renderHtml')
+      ) {
+        const checkCalcLiteral = (child: ts.Node) => {
+          if (
+            (ts.isStringLiteral(child) ||
+              ts.isNoSubstitutionTemplateLiteral(child)) &&
+            EXPORT_PADDING_CALC_RE.test(child.text)
+          ) {
+            violations.push({
+              file: normalized,
+              fix: "Pass variant: 'export' on EditorStatic instead of duplicating calc(50% - 350px) inline padding.",
+              invariant: 'single-html-export-padding-owner',
+              line: lineOf(sourceFile, child),
+            });
+          }
+          ts.forEachChild(child, checkCalcLiteral);
+        };
+
+        for (const arg of node.arguments) {
+          checkCalcLiteral(arg);
+        }
+      }
+    }
+
+    if (
+      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+      ts.isIdentifier(node.tagName) &&
+      node.tagName.text === 'FloatingPortal'
+    ) {
+      usesPortal = true;
+    }
+
+    if (
+      isRegistryBaseAdapter(normalized) &&
+      ts.isArrowFunction(node) &&
+      isDocumentBodyAccess(node.body)
+    ) {
+      violations.push({
+        file: normalized,
+        fix: 'Resolve ownerDocument.body via useOwnerBodyContainer or a trigger-anchored ref instead of bare () => document.body.',
+        invariant: 'cross-realm-base-portal-container',
+        line: lineOf(sourceFile, node),
+      });
+    }
+
+    ts.forEachChild(node, visit);
+  };
+
+  visit(sourceFile);
+
+  if (
+    isRegistryEditorComponent(normalized) &&
+    callsUseFloatingRect &&
+    !usesPortal &&
+    firstUseFloatingRectNode
+  ) {
+    violations.push({
+      file: normalized,
+      fix: 'Portal range-anchored overlays through floating.portalRoot (createPortal or FloatingPortal) so scrolling editor containers cannot clip them.',
+      invariant: 'range-overlay-portaled',
+      line: lineOf(sourceFile, firstUseFloatingRectNode),
+    });
+  }
+
+  if (
+    FLOATING_TOOLBAR_YIELD_FILES.has(normalized) &&
+    !callsUseFloatingToolbarYielded
+  ) {
+    violations.push({
+      file: normalized,
+      fix: 'Subscribe to useFloatingToolbarYielded so competing floating toolbars yield cleanly to active overlays.',
+      invariant: 'floating-toolbar-yield-subscription',
+      line: 1,
+    });
+  }
+
+  return violations;
+}
+
+export function collectGuardedUiOverlayFiles(rootDir: string): string[] {
+  const files: string[] = [];
+
+  const editorDir = path.join(
+    rootDir,
+    'apps/www/src/registry/components/editor'
+  );
+  if (fs.existsSync(editorDir)) {
+    for (const entry of fs.readdirSync(editorDir)) {
+      const rel = `apps/www/src/registry/components/editor/${entry}`;
+
+      if (isRegistryEditorComponent(rel)) files.push(rel);
+    }
+  }
+
+  const basesDir = path.join(rootDir, 'apps/www/src/registry/bases');
+  if (fs.existsSync(basesDir)) {
+    for (const base of fs.readdirSync(basesDir)) {
+      const basePath = path.join(basesDir, base);
+
+      if (!fs.statSync(basePath).isDirectory()) continue;
+
+      for (const entry of fs.readdirSync(basePath)) {
+        const rel = `apps/www/src/registry/bases/${base}/${entry}`;
+
+        if (isRegistryBaseAdapter(rel)) files.push(rel);
+      }
+    }
+  }
+
+  for (const rel of HTML_EXPORT_CALLER_FILES) {
+    if (fs.existsSync(path.join(rootDir, rel))) {
+      files.push(rel);
+    }
+  }
+
+  return [...new Set(files)].toSorted((a, b) => a.localeCompare(b));
+}
+
+export function checkUiOverlayInvariants(
+  rootDir: string
+): UiOverlayViolation[] {
+  const violations: UiOverlayViolation[] = [];
+
+  for (const rel of collectGuardedUiOverlayFiles(rootDir)) {
+    const abs = path.join(rootDir, rel);
+    const sourceText = fs.readFileSync(abs, 'utf-8');
+
+    violations.push(...checkUiOverlaySource(rel, sourceText));
+  }
+
+  return violations;
+}
+
+const isEntrypoint =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) ===
+    path.resolve(fileURLToPath(import.meta.url));
+
+if (isEntrypoint) {
+  const rootDir = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../../..'
+  );
+  const violations = checkUiOverlayInvariants(rootDir);
+
+  if (violations.length > 0) {
+    for (const v of violations) {
+      console.error(
+        `[ui-overlay-invariants:${v.invariant}] ${v.file}:${v.line}\n  Fix: ${v.fix}`
+      );
+    }
+    process.exit(1);
+  }
+
+  const checkedCount = collectGuardedUiOverlayFiles(rootDir).length;
+  console.log(
+    `ui-overlay-invariants: ok (${checkedCount} guarded files verified)`
+  );
+}

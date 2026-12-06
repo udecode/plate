@@ -101,7 +101,10 @@ import {
   ToolbarGroup,
   ToolbarMenuGroup,
 } from '@/registry/components/editor/toolbar';
-import { useFloatingToolbarYielded } from '@/registry/components/editor/toolbar-overlay';
+import {
+  useFloatingToolbarYielded,
+  useFocusWithin,
+} from '@/registry/components/editor/toolbar-overlay';
 
 import {
   ColorDropdownMenuItems,
@@ -1187,39 +1190,13 @@ function TableFloatingToolbar({
   const selected = useElementSelected();
   const editorFocused = useEditorFocused();
   const { yielded } = useFloatingToolbarYielded('desktop');
-  const [barFocused, setBarFocused] = React.useState(false);
   const [ownedOverlayOpen, setOwnedOverlayOpen] = React.useState(false);
   const barRef = React.useRef<HTMLDivElement>(null);
-  const watchFocus = selected || selectedCellCount > 0 || barFocused;
-
-  React.useEffect(() => {
-    if (!watchFocus) return undefined;
-
-    const doc =
-      barRef.current?.ownerDocument ??
-      editor.api.dom.editable()?.ownerDocument ??
-      (typeof document === 'undefined' ? null : document);
-
-    if (!doc) return undefined;
-
-    const NodeCtor = doc.defaultView?.Node ?? Node;
-    const trackFocus = (event: FocusEvent) => {
-      const next =
-        event.type === 'focusin' ? event.target : event.relatedTarget;
-
-      setBarFocused(
-        next instanceof NodeCtor && !!barRef.current?.contains(next)
-      );
-    };
-
-    doc.addEventListener('focusin', trackFocus, true);
-    doc.addEventListener('focusout', trackFocus, true);
-
-    return () => {
-      doc.removeEventListener('focusin', trackFocus, true);
-      doc.removeEventListener('focusout', trackFocus, true);
-    };
-  }, [editor, watchFocus]);
+  const watchFocus = selected || selectedCellCount > 0;
+  const barFocused = useFocusWithin(barRef, {
+    doc: editor.api.dom.editable()?.ownerDocument ?? null,
+    enabled: watchFocus,
+  });
 
   const hasFocus = editorFocused || barFocused || ownedOverlayOpen;
   const isSingleCellToolbarOpen =

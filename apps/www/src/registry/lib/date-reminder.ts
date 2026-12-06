@@ -105,17 +105,19 @@ const longDateFormat = new Intl.DateTimeFormat('en-US', {
  */
 export const formatDateChipLabel = (
   value: string,
-  { now = new Date(), relative = true }: { now?: Date; relative?: boolean } = {}
+  { now, relative = true }: { now?: Date; relative?: boolean } = {}
 ) => {
   const parsed = parseDateReminderValue(value);
 
   if (!parsed) return value;
 
   const day = Date.parse(parsed.date);
-  const offset = (day - Date.parse(formatDateValue(now))) / DAY_MS;
   const dateLabel =
-    (relative ? RELATIVE_DAYS[offset] : undefined) ??
-    longDateFormat.format(day);
+    (relative
+      ? RELATIVE_DAYS[
+          (day - Date.parse(formatDateValue(now ?? new Date()))) / DAY_MS
+        ]
+      : undefined) ?? longDateFormat.format(day);
 
   return parsed.time
     ? `${dateLabel} ${formatTimeLabel(parsed.time)}`

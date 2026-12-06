@@ -241,12 +241,18 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
   React.useEffect(() => {
     if (!open) return undefined;
 
-    const frame = window.requestAnimationFrame(() => {
+    const view =
+      editor.api.dom.resolveWindow() ??
+      (typeof window === 'undefined' ? null : window);
+
+    if (!view) return undefined;
+
+    const frame = view.requestAnimationFrame(() => {
       calendarController.focus();
     });
 
-    return () => window.cancelAnimationFrame(frame);
-  }, [calendarController, open]);
+    return () => view.cancelAnimationFrame(frame);
+  }, [calendarController, editor, open]);
 
   const confirmDate = React.useCallback(
     (day: string) => {

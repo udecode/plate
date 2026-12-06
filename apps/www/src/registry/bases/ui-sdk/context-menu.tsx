@@ -20,9 +20,20 @@ import {
 import {
   type FinalFocus,
   FinalFocusContext,
+  handleUiSdkCheckboxChange,
+  InMenuGroupContext,
+  MenuAnchorContext,
+  MenuAnchorElementContext,
+  MenuPortalProvider,
   type MenuSelectEventHandler,
+  OpenRefContext,
   outsideFinalFocus,
-  runUiSdkMenuCloseFocus,
+  type PopupContainer,
+  RadioGroupBridgeContext,
+  UiSdkMenuCloseFocus,
+  useMenuPortalContainer,
+  useMenuRadioGroupBridge,
+  useMenuRadioItemBridge,
 } from '@/registry/components/editor/menu-close-focus';
 
 // biome-ignore lint/performance/noBarrelFile: This adapter owns one stable menu API across registry bases.
@@ -33,43 +44,7 @@ export {
   ContextMenuSubTrigger,
 } from '@/registry/bases/ui-sdk/ui/context-menu';
 
-type PopupContainer = Element | DocumentFragment | null | undefined;
-
-type RadioItemBridge = {
-  closeOnClick: boolean;
-  finalFocus?: FinalFocus;
-  onSelect?: MenuSelectEventHandler;
-};
-
-type RadioGroupBridge = {
-  currentValue: string | null | undefined;
-  register: (value: string, bridge: RadioItemBridge) => () => void;
-};
-
-const PortalContainerContext = React.createContext<PopupContainer>(undefined);
-const InMenuGroupContext = React.createContext(false);
 const ContextMenuDisabledContext = React.createContext(false);
-const OpenRefContext = React.createContext<React.RefObject<boolean> | null>(
-  null
-);
-const RadioGroupBridgeContext = React.createContext<RadioGroupBridge | null>(
-  null
-);
-
-const noopSubscribe = () => () => {};
-const getBody = () => document.body;
-const getServerBody = () => null;
-
-function useDefaultBodyContainer(container?: PopupContainer) {
-  const portalContainer = React.useContext(PortalContainerContext);
-  const body = React.useSyncExternalStore(
-    noopSubscribe,
-    getBody,
-    getServerBody
-  );
-
-  return container ?? portalContainer ?? body;
-}
 
 export function ContextMenuPortal({
   children,
@@ -79,9 +54,7 @@ export function ContextMenuPortal({
   container?: PopupContainer;
 }) {
   return (
-    <PortalContainerContext.Provider value={container}>
-      {children}
-    </PortalContainerContext.Provider>
+    <MenuPortalProvider container={container}>{children}</MenuPortalProvider>
   );
 }
 
@@ -106,39 +79,44 @@ export function ContextMenu({
 }>) {
   const finalFocusRef = React.useRef<FinalFocus | undefined>(undefined);
   const openRef = React.useRef(false);
+  const [anchorEl, setAnchorEl] = React.useState<HTMLElement | null>(null);
 
   return (
-    <ContextMenuDisabledContext.Provider value={disabled}>
-      <FinalFocusContext.Provider value={finalFocusRef}>
-        <OpenRefContext.Provider value={openRef}>
-          <ShadcnContextMenu
-            {...props}
-            modal={false}
-            onOpenChange={(open, details) => {
-              if (open) {
-                finalFocusRef.current = undefined;
-              } else if (
-                (details.reason === 'outside-press' ||
-                  details.reason === 'focus-out') &&
-                details.event
-              ) {
-                finalFocusRef.current = outsideFinalFocus(details.event, {
-                  modal: false,
-                });
-              } else if (details.reason !== 'item-press') {
-                finalFocusRef.current = undefined;
-              }
-              onOpenChange?.(open, details);
-              if (!details.canceled) {
-                openRef.current = open;
-              }
-            }}
-          >
-            {children}
-          </ShadcnContextMenu>
-        </OpenRefContext.Provider>
-      </FinalFocusContext.Provider>
-    </ContextMenuDisabledContext.Provider>
+    <MenuAnchorContext.Provider value={setAnchorEl}>
+      <MenuAnchorElementContext.Provider value={anchorEl}>
+        <ContextMenuDisabledContext.Provider value={disabled}>
+          <FinalFocusContext.Provider value={finalFocusRef}>
+            <OpenRefContext.Provider value={openRef}>
+              <ShadcnContextMenu
+                {...props}
+                modal={false}
+                onOpenChange={(open, details) => {
+                  if (open) {
+                    finalFocusRef.current = undefined;
+                  } else if (
+                    (details.reason === 'outside-press' ||
+                      details.reason === 'focus-out') &&
+                    details.event
+                  ) {
+                    finalFocusRef.current = outsideFinalFocus(details.event, {
+                      modal: false,
+                    });
+                  } else if (details.reason !== 'item-press') {
+                    finalFocusRef.current = undefined;
+                  }
+                  onOpenChange?.(open, details);
+                  if (!details.canceled) {
+                    openRef.current = open;
+                  }
+                }}
+              >
+                {children}
+              </ShadcnContextMenu>
+            </OpenRefContext.Provider>
+          </FinalFocusContext.Provider>
+        </ContextMenuDisabledContext.Provider>
+      </MenuAnchorElementContext.Provider>
+    </MenuAnchorContext.Provider>
   );
 }
 
@@ -228,22 +206,13 @@ export function ContextMenuCheckboxItem({
       {...props}
       closeOnSelect={resolvedCloseOnSelect}
       onCheckedChange={(checked, details) => {
-        if (onSelect) {
-          const selectEvent = new Event('select', { cancelable: true });
-          onSelect(selectEvent);
-
-          if (selectEvent.defaultPrevented) {
-            details.cancel();
-
-            return;
-          }
-        }
-
-        onCheckedChange?.(checked, details);
-
-        if (resolvedCloseOnSelect && !details.canceled && finalFocusRef) {
-          finalFocusRef.current = finalFocus;
-        }
+        handleUiSdkCheckboxChange(checked, details, {
+          finalFocus,
+          finalFocusRef,
+          onCheckedChange,
+          onSelect,
+          resolvedCloseOnSelect,
+        });
       }}
     />
   );
@@ -256,28 +225,11 @@ export function ContextMenuRadioGroup({
   value,
   ...props
 }: React.ComponentProps<typeof ShadcnContextMenuRadioGroup>) {
-  const finalFocusRef = React.useContext(FinalFocusContext);
-  const [uncontrolledValue, setUncontrolledValue] = React.useState<
-    string | null | undefined
-  >(defaultValue);
-  const currentValue = value !== undefined ? value : uncontrolledValue;
-  const handlersRef = React.useRef(new Map<string, RadioItemBridge>());
-
-  const bridge = React.useMemo<RadioGroupBridge>(
-    () => ({
-      currentValue,
-      register: (itemValue, entry) => {
-        handlersRef.current.set(itemValue, entry);
-
-        return () => {
-          if (handlersRef.current.get(itemValue) === entry) {
-            handlersRef.current.delete(itemValue);
-          }
-        };
-      },
-    }),
-    [currentValue]
-  );
+  const { bridge, handleValueChange } = useMenuRadioGroupBridge({
+    defaultValue,
+    onValueChange,
+    value,
+  });
 
   return (
     <InMenuGroupContext.Provider value={true}>
@@ -286,29 +238,7 @@ export function ContextMenuRadioGroup({
           {...props}
           defaultValue={defaultValue}
           value={value}
-          onValueChange={(nextValue, details) => {
-            const entry = handlersRef.current.get(nextValue);
-
-            if (entry?.onSelect) {
-              const selectEvent = new Event('select', { cancelable: true });
-              entry.onSelect(selectEvent);
-
-              if (selectEvent.defaultPrevented) {
-                details.cancel();
-
-                return;
-              }
-            }
-
-            onValueChange?.(nextValue, details);
-
-            if (!details.canceled) {
-              if (value === undefined) setUncontrolledValue(nextValue);
-              if (entry?.closeOnClick && finalFocusRef) {
-                finalFocusRef.current = entry.finalFocus;
-              }
-            }
-          }}
+          onValueChange={handleValueChange}
         >
           {children}
         </ShadcnContextMenuRadioGroup>
@@ -331,38 +261,14 @@ export function ContextMenuRadioItem({
   finalFocus?: FinalFocus;
   onSelect?: MenuSelectEventHandler;
 }) {
-  const finalFocusRef = React.useContext(FinalFocusContext);
-  const radioGroup = React.useContext(RadioGroupBridgeContext);
-  const resolvedCloseOnSelect = closeOnSelect ?? closeOnClick;
-
-  React.useEffect(() => {
-    if (!radioGroup) return undefined;
-
-    return radioGroup.register(value, {
-      closeOnClick: resolvedCloseOnSelect,
+  const { handleAlreadySelected, resolvedCloseOnSelect } =
+    useMenuRadioItemBridge({
+      closeOnClick,
+      closeOnSelect,
       finalFocus,
       onSelect,
+      value,
     });
-  }, [finalFocus, onSelect, radioGroup, resolvedCloseOnSelect, value]);
-
-  const handleAlreadySelected = (event: React.SyntheticEvent) => {
-    if (!radioGroup || radioGroup.currentValue !== value) return;
-
-    if (onSelect) {
-      const selectEvent = new Event('select', { cancelable: true });
-      onSelect(selectEvent);
-
-      if (selectEvent.defaultPrevented) {
-        event.preventDefault();
-
-        return;
-      }
-    }
-
-    if (resolvedCloseOnSelect && !event.defaultPrevented && finalFocusRef) {
-      finalFocusRef.current = finalFocus;
-    }
-  };
 
   return (
     <ShadcnContextMenuRadioItem
@@ -383,62 +289,6 @@ export function ContextMenuRadioItem({
   );
 }
 
-function scheduleContextCloseFocus(
-  content: HTMLDivElement | null,
-  ownerDoc: Document | undefined,
-  finalFocusRef: React.RefObject<FinalFocus | undefined>,
-  latestRef: React.RefObject<((event: Event) => void) | undefined>,
-  openRef: React.RefObject<boolean> | null
-) {
-  queueMicrotask(() => {
-    if (openRef?.current) return;
-
-    runUiSdkMenuCloseFocus({
-      content,
-      doc: ownerDoc,
-      finalFocusRef,
-      onFinalFocus: latestRef.current,
-      shouldCheckClaimed: true,
-      trigger: null,
-    });
-  });
-}
-
-function ContextMenuCloseFocus({
-  contentRef,
-  finalFocusRef,
-  onFinalFocus,
-  openRef,
-}: {
-  contentRef: React.RefObject<HTMLDivElement | null>;
-  finalFocusRef: React.RefObject<FinalFocus | undefined>;
-  onFinalFocus?: (event: Event) => void;
-  openRef: React.RefObject<boolean> | null;
-}) {
-  const latestRef = React.useRef(onFinalFocus);
-
-  React.useLayoutEffect(() => {
-    latestRef.current = onFinalFocus;
-  });
-
-  React.useLayoutEffect(() => {
-    const content = contentRef.current;
-    const ownerDoc = content?.ownerDocument;
-
-    return () => {
-      scheduleContextCloseFocus(
-        content,
-        ownerDoc,
-        finalFocusRef,
-        latestRef,
-        openRef
-      );
-    };
-  }, [contentRef, finalFocusRef, openRef]);
-
-  return null;
-}
-
 export function ContextMenuContent({
   children,
   className,
@@ -455,7 +305,7 @@ export function ContextMenuContent({
 }) {
   const rootFinalFocusRef = React.useContext(FinalFocusContext);
   const openRef = React.useContext(OpenRefContext);
-  const resolvedContainer = useDefaultBodyContainer(container);
+  const resolvedContainer = useMenuPortalContainer(container);
   const contentFinalFocusRef = React.useRef<FinalFocus | undefined>(undefined);
   const finalFocusRef = rootFinalFocusRef ?? contentFinalFocusRef;
   const contentRef = React.useRef<HTMLDivElement | null>(null);
@@ -470,11 +320,12 @@ export function ContextMenuContent({
         container={resolvedContainer}
         finalFocus="none"
       >
-        <ContextMenuCloseFocus
+        <UiSdkMenuCloseFocus
           contentRef={contentRef}
           finalFocusRef={finalFocusRef}
           onFinalFocus={onFinalFocus}
           openRef={openRef}
+          shouldCheckClaimed={true}
         />
         {children}
       </ShadcnContextMenuContent>
@@ -497,16 +348,20 @@ export function ContextMenuSubContent({
 export function ContextMenuTrigger({
   children,
   disabled,
+  ref,
   ...props
-}: Omit<React.ComponentPropsWithoutRef<'div'>, 'children'> & {
+}: Omit<React.ComponentProps<'div'>, 'children'> & {
   children: React.ReactElement;
   disabled?: boolean;
 }) {
   const rootDisabled = React.useContext(ContextMenuDisabledContext);
+  const setAnchorEl = React.useContext(MenuAnchorContext);
+  const composedRef = useComposedRef(ref, setAnchorEl);
 
   return (
     <ShadcnContextMenuTrigger
       {...props}
+      ref={composedRef}
       disabled={disabled ?? rootDisabled}
       render={children}
     />

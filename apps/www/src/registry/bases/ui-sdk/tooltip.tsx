@@ -8,25 +8,66 @@ import {
   TooltipTrigger as ShadcnTooltipTrigger,
 } from '@/registry/bases/ui-sdk/ui/tooltip';
 
-export { ShadcnTooltip as Tooltip, ShadcnTooltipTrigger as TooltipTrigger };
+const TooltipAnchorContext = React.createContext<{
+  setTriggerEl: (el: Element | null) => void;
+  triggerEl: Element | null;
+} | null>(null);
+
+export function Tooltip({
+  children,
+  ...props
+}: React.ComponentProps<typeof ShadcnTooltip>) {
+  const [triggerEl, setTriggerEl] = React.useState<Element | null>(null);
+  const value = React.useMemo(() => ({ setTriggerEl, triggerEl }), [triggerEl]);
+
+  return (
+    <TooltipAnchorContext.Provider value={value}>
+      <ShadcnTooltip {...props}>{children}</ShadcnTooltip>
+    </TooltipAnchorContext.Provider>
+  );
+}
+
+export function TooltipTrigger({
+  ref,
+  ...props
+}: React.ComponentProps<typeof ShadcnTooltipTrigger>) {
+  const anchor = React.useContext(TooltipAnchorContext);
+  const composedRef = React.useCallback(
+    (node: HTMLButtonElement | null) => {
+      anchor?.setTriggerEl(node);
+      if (typeof ref === 'function') {
+        ref(node);
+      } else if (ref) {
+        ref.current = node;
+      }
+    },
+    [anchor, ref]
+  );
+
+  return <ShadcnTooltipTrigger {...props} ref={composedRef} />;
+}
 
 export function TooltipProvider({ children }: { children?: React.ReactNode }) {
   return children;
 }
 
 const noopSubscribe = () => () => {};
-const getBody = () => document.body;
+const getClientBody = () =>
+  globalThis.document === undefined ? null : globalThis.document.body;
 const getServerBody = () => null;
 
 export function TooltipContent({
   container,
   ...props
 }: React.ComponentProps<typeof ShadcnTooltipContent>) {
-  const body = React.useSyncExternalStore(
+  const anchor = React.useContext(TooltipAnchorContext);
+  const clientBody = React.useSyncExternalStore(
     noopSubscribe,
-    getBody,
+    getClientBody,
     getServerBody
   );
+  const resolvedContainer =
+    container ?? anchor?.triggerEl?.ownerDocument?.body ?? clientBody;
 
-  return <ShadcnTooltipContent container={container ?? body} {...props} />;
+  return <ShadcnTooltipContent container={resolvedContainer} {...props} />;
 }

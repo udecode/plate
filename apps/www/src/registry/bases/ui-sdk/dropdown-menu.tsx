@@ -27,12 +27,23 @@ import {
   getChildDisabled,
   handleMenuKeepEditorFocusCapture,
   handleMenuKeepEditorFocusMouseDown,
+  handleUiSdkCheckboxChange,
+  InMenuGroupContext,
+  MenuAnchorContext,
+  MenuAnchorElementContext,
   MenuPopupHold,
+  MenuPortalProvider,
   MenuRootContext,
   type MenuSelectEventHandler,
+  OpenRefContext,
   outsideFinalFocus,
-  runUiSdkMenuCloseFocus,
+  type PopupContainer,
+  RadioGroupBridgeContext,
   secondaryPress,
+  UiSdkMenuCloseFocus,
+  useMenuPortalContainer,
+  useMenuRadioGroupBridge,
+  useMenuRadioItemBridge,
   useMenuRoot,
 } from '@/registry/components/editor/menu-close-focus';
 import { isToolbarSwipe } from '@/registry/components/editor/toolbar-overlay';
@@ -45,43 +56,6 @@ export {
   DropdownMenuSubTrigger,
 } from '@/registry/bases/ui-sdk/ui/dropdown-menu';
 
-type PopupContainer = Element | DocumentFragment | null | undefined;
-
-type RadioItemBridge = {
-  closeOnClick: boolean;
-  finalFocus?: FinalFocus;
-  onSelect?: MenuSelectEventHandler;
-};
-
-type RadioGroupBridge = {
-  currentValue: string | null | undefined;
-  register: (value: string, bridge: RadioItemBridge) => () => void;
-};
-
-const PortalContainerContext = React.createContext<PopupContainer>(undefined);
-const InMenuGroupContext = React.createContext(false);
-const RadioGroupBridgeContext = React.createContext<RadioGroupBridge | null>(
-  null
-);
-const OpenRefContext = React.createContext<React.RefObject<boolean> | null>(
-  null
-);
-
-const noopSubscribe = () => () => {};
-const getBody = () => document.body;
-const getServerBody = () => null;
-
-function useDefaultBodyContainer(container?: PopupContainer) {
-  const portalContainer = React.useContext(PortalContainerContext);
-  const body = React.useSyncExternalStore(
-    noopSubscribe,
-    getBody,
-    getServerBody
-  );
-
-  return container ?? portalContainer ?? body;
-}
-
 export function DropdownMenuPortal({
   children,
   container,
@@ -90,9 +64,7 @@ export function DropdownMenuPortal({
   container?: PopupContainer;
 }) {
   return (
-    <PortalContainerContext.Provider value={container}>
-      {children}
-    </PortalContainerContext.Provider>
+    <MenuPortalProvider container={container}>{children}</MenuPortalProvider>
   );
 }
 
@@ -122,6 +94,7 @@ export function DropdownMenu({
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(
     props.defaultOpen ?? false
   );
+  const [anchorEl, setAnchorEl] = React.useState<HTMLElement | null>(null);
   const [ownController] = React.useState(() => createMenuController());
   const menuController = controller ?? ownController;
   const open = props.open ?? uncontrolledOpen;
@@ -142,40 +115,53 @@ export function DropdownMenu({
   const { finalFocusRef } = root;
 
   return (
-    <MenuRootContext.Provider value={root}>
-      <OpenRefContext.Provider value={openRef}>
-        <ShadcnDropdownMenu
-          {...props}
-          controller={menuController}
-          modal={root.modal ? 'pointer' : false}
-          onOpenChange={(nextOpen, details) => {
-            if (details.event && isToolbarSwipe(root.toolbar, details.event)) {
-              details.cancel();
+    <MenuAnchorContext.Provider value={setAnchorEl}>
+      <MenuAnchorElementContext.Provider value={anchorEl}>
+        <MenuRootContext.Provider value={root}>
+          <OpenRefContext.Provider value={openRef}>
+            <ShadcnDropdownMenu
+              {...props}
+              controller={menuController}
+              modal={root.modal ? 'pointer' : false}
+              onOpenChange={(nextOpen, details) => {
+                if (
+                  details.event &&
+                  isToolbarSwipe(root.toolbar, details.event)
+                ) {
+                  details.cancel();
 
-              return;
-            }
-            if (
-              (details.reason === 'outside-press' ||
-                details.reason === 'focus-out') &&
-              details.event
-            ) {
-              finalFocusRef.current = outsideFinalFocus(details.event, root);
-            } else if (details.reason === 'trigger-press' && details.event) {
-              finalFocusRef.current = secondaryPress(details.event)
-                ? false
-                : undefined;
-            } else if (details.reason !== 'item-press') {
-              finalFocusRef.current = undefined;
-            }
-            onOpenChange?.(nextOpen, details);
-            if (details.canceled) return;
-            if (nextOpen) root.decideKeepEditorFocus();
-            openRef.current = nextOpen;
-            setUncontrolledOpen(nextOpen);
-          }}
-        />
-      </OpenRefContext.Provider>
-    </MenuRootContext.Provider>
+                  return;
+                }
+                if (
+                  (details.reason === 'outside-press' ||
+                    details.reason === 'focus-out') &&
+                  details.event
+                ) {
+                  finalFocusRef.current = outsideFinalFocus(
+                    details.event,
+                    root
+                  );
+                } else if (
+                  details.reason === 'trigger-press' &&
+                  details.event
+                ) {
+                  finalFocusRef.current = secondaryPress(details.event)
+                    ? false
+                    : undefined;
+                } else if (details.reason !== 'item-press') {
+                  finalFocusRef.current = undefined;
+                }
+                onOpenChange?.(nextOpen, details);
+                if (details.canceled) return;
+                if (nextOpen) root.decideKeepEditorFocus();
+                openRef.current = nextOpen;
+                setUncontrolledOpen(nextOpen);
+              }}
+            />
+          </OpenRefContext.Provider>
+        </MenuRootContext.Provider>
+      </MenuAnchorElementContext.Provider>
+    </MenuAnchorContext.Provider>
   );
 }
 
@@ -265,22 +251,13 @@ export function DropdownMenuCheckboxItem({
       {...props}
       closeOnSelect={resolvedCloseOnSelect}
       onCheckedChange={(checked, details) => {
-        if (onSelect) {
-          const selectEvent = new Event('select', { cancelable: true });
-          onSelect(selectEvent);
-
-          if (selectEvent.defaultPrevented) {
-            details.cancel();
-
-            return;
-          }
-        }
-
-        onCheckedChange?.(checked, details);
-
-        if (resolvedCloseOnSelect && !details.canceled && finalFocusRef) {
-          finalFocusRef.current = finalFocus;
-        }
+        handleUiSdkCheckboxChange(checked, details, {
+          finalFocus,
+          finalFocusRef,
+          onCheckedChange,
+          onSelect,
+          resolvedCloseOnSelect,
+        });
       }}
     />
   );
@@ -293,28 +270,11 @@ export function DropdownMenuRadioGroup({
   value,
   ...props
 }: React.ComponentProps<typeof ShadcnDropdownMenuRadioGroup>) {
-  const finalFocusRef = React.useContext(FinalFocusContext);
-  const [uncontrolledValue, setUncontrolledValue] = React.useState<
-    string | null | undefined
-  >(defaultValue);
-  const currentValue = value !== undefined ? value : uncontrolledValue;
-  const handlersRef = React.useRef(new Map<string, RadioItemBridge>());
-
-  const bridge = React.useMemo<RadioGroupBridge>(
-    () => ({
-      currentValue,
-      register: (itemValue, entry) => {
-        handlersRef.current.set(itemValue, entry);
-
-        return () => {
-          if (handlersRef.current.get(itemValue) === entry) {
-            handlersRef.current.delete(itemValue);
-          }
-        };
-      },
-    }),
-    [currentValue]
-  );
+  const { bridge, handleValueChange } = useMenuRadioGroupBridge({
+    defaultValue,
+    onValueChange,
+    value,
+  });
 
   return (
     <InMenuGroupContext.Provider value={true}>
@@ -323,29 +283,7 @@ export function DropdownMenuRadioGroup({
           {...props}
           defaultValue={defaultValue}
           value={value}
-          onValueChange={(nextValue, details) => {
-            const entry = handlersRef.current.get(nextValue);
-
-            if (entry?.onSelect) {
-              const selectEvent = new Event('select', { cancelable: true });
-              entry.onSelect(selectEvent);
-
-              if (selectEvent.defaultPrevented) {
-                details.cancel();
-
-                return;
-              }
-            }
-
-            onValueChange?.(nextValue, details);
-
-            if (!details.canceled) {
-              if (value === undefined) setUncontrolledValue(nextValue);
-              if (entry?.closeOnClick && finalFocusRef) {
-                finalFocusRef.current = entry.finalFocus;
-              }
-            }
-          }}
+          onValueChange={handleValueChange}
         >
           {children}
         </ShadcnDropdownMenuRadioGroup>
@@ -368,38 +306,14 @@ export function DropdownMenuRadioItem({
   finalFocus?: FinalFocus;
   onSelect?: MenuSelectEventHandler;
 }) {
-  const finalFocusRef = React.useContext(FinalFocusContext);
-  const radioGroup = React.useContext(RadioGroupBridgeContext);
-  const resolvedCloseOnSelect = closeOnSelect ?? closeOnClick;
-
-  React.useEffect(() => {
-    if (!radioGroup) return undefined;
-
-    return radioGroup.register(value, {
-      closeOnClick: resolvedCloseOnSelect,
+  const { handleAlreadySelected, resolvedCloseOnSelect } =
+    useMenuRadioItemBridge({
+      closeOnClick,
+      closeOnSelect,
       finalFocus,
       onSelect,
+      value,
     });
-  }, [finalFocus, onSelect, radioGroup, resolvedCloseOnSelect, value]);
-
-  const handleAlreadySelected = (event: React.SyntheticEvent) => {
-    if (!radioGroup || radioGroup.currentValue !== value) return;
-
-    if (onSelect) {
-      const selectEvent = new Event('select', { cancelable: true });
-      onSelect(selectEvent);
-
-      if (selectEvent.defaultPrevented) {
-        event.preventDefault();
-
-        return;
-      }
-    }
-
-    if (resolvedCloseOnSelect && !event.defaultPrevented && finalFocusRef) {
-      finalFocusRef.current = finalFocus;
-    }
-  };
 
   return (
     <ShadcnDropdownMenuRadioItem
@@ -420,69 +334,6 @@ export function DropdownMenuRadioItem({
   );
 }
 
-function scheduleDropdownCloseFocus(
-  content: HTMLDivElement | null,
-  ownerDoc: Document | undefined,
-  finalFocusRef: React.RefObject<FinalFocus | undefined>,
-  latestRef: React.RefObject<{
-    onFinalFocus?: (event: Event) => void;
-    root: ReturnType<typeof useMenuRoot> | null;
-  }>,
-  openRef: React.RefObject<boolean> | null
-) {
-  queueMicrotask(() => {
-    if (openRef?.current) return;
-
-    const { onFinalFocus, root } = latestRef.current;
-
-    runUiSdkMenuCloseFocus({
-      content,
-      doc: ownerDoc,
-      finalFocusRef,
-      onFinalFocus,
-      shouldCheckClaimed: !!root,
-      trigger: root?.focusTriggerRef.current ?? null,
-    });
-  });
-}
-
-function DropdownMenuCloseFocus({
-  contentRef,
-  finalFocusRef,
-  onFinalFocus,
-  openRef,
-  root,
-}: {
-  contentRef: React.RefObject<HTMLDivElement | null>;
-  finalFocusRef: React.RefObject<FinalFocus | undefined>;
-  onFinalFocus?: (event: Event) => void;
-  openRef: React.RefObject<boolean> | null;
-  root: ReturnType<typeof useMenuRoot> | null;
-}) {
-  const latestRef = React.useRef({ onFinalFocus, root });
-
-  React.useLayoutEffect(() => {
-    latestRef.current = { onFinalFocus, root };
-  });
-
-  React.useLayoutEffect(() => {
-    const content = contentRef.current;
-    const ownerDoc = content?.ownerDocument;
-
-    return () => {
-      scheduleDropdownCloseFocus(
-        content,
-        ownerDoc,
-        finalFocusRef,
-        latestRef,
-        openRef
-      );
-    };
-  }, [contentRef, finalFocusRef, openRef]);
-
-  return null;
-}
-
 export function DropdownMenuContent({
   children,
   className,
@@ -501,7 +352,10 @@ export function DropdownMenuContent({
 }) {
   const root = React.useContext(MenuRootContext);
   const openRef = React.useContext(OpenRefContext);
-  const resolvedContainer = useDefaultBodyContainer(container);
+  const resolvedContainer = useMenuPortalContainer(
+    container,
+    root?.focusTriggerRef.current ?? root?.toolbar
+  );
   const contentRef = React.useRef<HTMLDivElement | null>(null);
   const composedRef = useComposedRef(ref, contentRef);
   const contentFinalFocusRef = React.useRef<FinalFocus | undefined>(undefined);
@@ -523,12 +377,13 @@ export function DropdownMenuContent({
           handleMenuKeepEditorFocusMouseDown(root, event, onMouseDown);
         }}
       >
-        <DropdownMenuCloseFocus
+        <UiSdkMenuCloseFocus
           contentRef={contentRef}
           finalFocusRef={finalFocusRef}
           onFinalFocus={onFinalFocus}
           openRef={openRef}
-          root={root}
+          shouldCheckClaimed={!!root}
+          triggerRef={root?.focusTriggerRef}
         />
         {root && <MenuPopupHold root={root} />}
         {children}
@@ -579,7 +434,8 @@ export function DropdownMenuTrigger({
   children: React.ReactElement;
 }) {
   const root = React.useContext(MenuRootContext);
-  const triggerRef = useComposedRef(ref, root?.triggerRef);
+  const setAnchorEl = React.useContext(MenuAnchorContext);
+  const triggerRef = useComposedRef(ref, root?.triggerRef, setAnchorEl);
   const resolvedDisabled = disabled ?? getChildDisabled(children);
 
   return (

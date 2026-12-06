@@ -6024,7 +6024,7 @@
           {
             "name": "variant",
             "required": false,
-            "type": "'ai' | 'aiChat' | 'default' | 'demo' | 'fullWidth' | 'none' | 'select'",
+            "type": "'ai' | 'aiChat' | 'default' | 'demo' | 'export' | 'fullWidth' | 'none' | 'select'",
             "default": "'none'"
           }
         ],
@@ -7599,6 +7599,53 @@
             "name": "root",
             "required": true,
             "type": "MenuRoot"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/menu-close-focus.tsx"
+      },
+      {
+        "name": "MenuPortalProvider",
+        "props": [
+          {
+            "name": "container",
+            "required": false,
+            "type": "PopupContainer"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/menu-close-focus.tsx"
+      },
+      {
+        "name": "UiSdkMenuCloseFocus",
+        "props": [
+          {
+            "name": "contentRef",
+            "required": true,
+            "type": "React.RefObject<HTMLDivElement | null>"
+          },
+          {
+            "name": "finalFocusRef",
+            "required": true,
+            "type": "FinalFocusRef"
+          },
+          {
+            "name": "openRef",
+            "required": true,
+            "type": "React.RefObject<boolean> | null"
+          },
+          {
+            "name": "shouldCheckClaimed",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "onFinalFocus",
+            "required": false,
+            "type": "(event: Event) => void"
+          },
+          {
+            "name": "triggerRef",
+            "required": false,
+            "type": "React.RefObject<HTMLElement | null> | null"
           }
         ],
         "source": "apps/www/src/registry/components/editor/menu-close-focus.tsx"

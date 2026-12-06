@@ -1,5 +1,5 @@
 {
-  "generation": "86aa15470d8347e31bb550718db36e9fa7c712fb0c8fae6a102088b0664c0116",
+  "generation": "4c65b59de3e81053cb319dc23de367f12c9c2c5438360f9f356f9f24c1f8ac57",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -1134,6 +1134,7 @@
             "@plate/media-preview-dialog",
             "@plate/caption",
             "@plate/floating-popover",
+            "@plate/toolbar-overlay",
             "button",
             "input",
             "separator"
@@ -2893,7 +2894,8 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/toolbar-overlay"
+            "@plate/toolbar-overlay",
+            "@plate/use-floating-rect"
           ]
         },
         {
@@ -9899,6 +9901,9 @@
             "@floating-ui/react",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/toolbar-overlay"
           ]
         },
         {
@@ -16513,6 +16518,7 @@
             "@plate/media-preview-dialog",
             "@plate/caption",
             "@plate/floating-popover",
+            "@plate/toolbar-overlay",
             "button",
             "input",
             "separator"
@@ -18270,7 +18276,8 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/toolbar-overlay"
+            "@plate/toolbar-overlay",
+            "@plate/use-floating-rect"
           ]
         },
         {
@@ -25275,6 +25282,9 @@
             "@floating-ui/react",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/toolbar-overlay"
           ]
         },
         {
@@ -31889,6 +31899,7 @@
             "@plate/media-preview-dialog",
             "@plate/caption",
             "@plate/floating-popover",
+            "@plate/toolbar-overlay",
             "button",
             "input",
             "separator"
@@ -33644,7 +33655,8 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/toolbar-overlay"
+            "@plate/toolbar-overlay",
+            "@plate/use-floating-rect"
           ]
         },
         {
@@ -40649,6 +40661,9 @@
             "@floating-ui/react",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/toolbar-overlay"
           ]
         },
         {

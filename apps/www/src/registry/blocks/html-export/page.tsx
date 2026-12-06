@@ -109,9 +109,7 @@ export default async function HtmlExportBlock() {
     component: EditorStatic,
     plugins: BaseEditorKit,
     props: {
-      style: {
-        padding: '0 max(clamp(24px, 12.5%, 64px), calc(50% - 350px))',
-      },
+      variant: 'export',
     },
   });
 

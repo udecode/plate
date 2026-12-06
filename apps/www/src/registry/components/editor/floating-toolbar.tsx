@@ -1,12 +1,6 @@
 'use client';
 
-import {
-  flip,
-  offset,
-  shift,
-  useDismiss,
-  useInteractions,
-} from '@floating-ui/react';
+import { flip, offset, useDismiss, useInteractions } from '@floating-ui/react';
 import {
   type RangeGeometry,
   useComposedRef,
@@ -25,6 +19,7 @@ import { Toolbar } from '@/registry/components/editor/toolbar';
 import {
   useCoarsePointer,
   useFloatingToolbarYielded,
+  useFocusWithin,
   useToolbarKeyboardShortcut,
 } from '@/registry/components/editor/toolbar-overlay';
 import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
@@ -110,12 +105,12 @@ function KeyboardToolbar({
   const readOnly = useEditorReadOnly();
   const { yielded } = useFloatingToolbarYielded('keyboard');
   const [ownedOverlayOpen, setOwnedOverlayOpen] = React.useState(false);
-  const [barFocused, setBarFocused] = React.useState(false);
   const barRef = React.useRef<HTMLDivElement>(null);
   const ownerDoc =
     editableElement?.ownerDocument ??
     (typeof document === 'undefined' ? null : document);
   const ownerView = ownerDoc?.defaultView ?? null;
+  const barFocused = useFocusWithin(barRef, { doc: ownerDoc });
   const trackReadOnlySelection = readOnly && showInReadOnly;
   const readOnlyHasSelection = React.useSyncExternalStore(
     React.useCallback(
@@ -168,41 +163,18 @@ function KeyboardToolbar({
   );
 
   React.useEffect(() => {
-    const doc = ownerDoc;
-
-    if (!doc) return undefined;
-
-    const NodeCtor = doc.defaultView?.Node ?? Node;
-    // When the browser itself moves focus, React renders the editor's blur before the button's focus arrives. That blur names the button as its relatedTarget, and the document hears it before React does.
-    const trackFocus = (event: FocusEvent) => {
-      const next =
-        event.type === 'focusin' ? event.target : event.relatedTarget;
-
-      setBarFocused(
-        next instanceof NodeCtor && !!barRef.current?.contains(next)
-      );
-    };
-
-    doc.addEventListener('focusin', trackFocus, true);
-    doc.addEventListener('focusout', trackFocus, true);
-
-    return () => {
-      doc.removeEventListener('focusin', trackFocus, true);
-      doc.removeEventListener('focusout', trackFocus, true);
-    };
-  }, [ownerDoc]);
-
-  React.useEffect(() => {
     const bar = barRef.current;
 
     if (!open || !bar) return undefined;
 
     const { style } = bar.ownerDocument.documentElement;
+    const ResizeObserverCtor =
+      bar.ownerDocument.defaultView?.ResizeObserver ?? ResizeObserver;
     const previous = style.scrollPaddingBottom;
     const reserve = () => {
       style.scrollPaddingBottom = `${bar.getBoundingClientRect().height}px`;
     };
-    const observer = new ResizeObserver(reserve);
+    const observer = new ResizeObserverCtor(reserve);
 
     reserve();
     observer.observe(bar);
@@ -385,8 +357,11 @@ function TextFloatingToolbar({
     null
   );
   const [ownedOverlayOpen, setOwnedOverlayOpen] = React.useState(false);
-  const [barFocused, setBarFocused] = React.useState(false);
   const barRef = React.useRef<HTMLDivElement>(null);
+  const ownerDoc =
+    editableElement?.ownerDocument ??
+    (typeof document === 'undefined' ? null : document);
+  const barFocused = useFocusWithin(barRef, { doc: ownerDoc });
 
   useIsomorphicLayoutEffect(() => {
     if (yieldState.dismissSeq !== lastDismissSeqRef.current) {
@@ -408,17 +383,13 @@ function TextFloatingToolbar({
     []
   );
 
-  const ownerDoc =
-    editableElement?.ownerDocument ??
-    (typeof document === 'undefined' ? null : document);
-
   // WebKit clears the DOM selection when an owned overlay takes focus, so the overlay or focused bar holds the toolbar.
   const open =
     !yieldState.yielded &&
     (!readOnly || showInReadOnly) &&
     mouseDownOpen !== false &&
     (ownedOverlayOpen ||
-      barFocused ||
+      (barFocused && !dismissed) ||
       (selectionRange !== null && (editorFocused || readOnly) && !dismissed));
   const openStateRef = React.useRef(open);
   const holdSelectionRef = React.useRef(
@@ -433,30 +404,6 @@ function TextFloatingToolbar({
     holdSelectionRef.current =
       barFocused || ownedOverlayOpen || yieldState.dismissActive;
   }, [barFocused, ownedOverlayOpen, yieldState.dismissActive]);
-
-  React.useEffect(() => {
-    const doc = ownerDoc;
-
-    if (!doc) return undefined;
-
-    const NodeCtor = doc.defaultView?.Node ?? Node;
-    const trackFocus = (event: FocusEvent) => {
-      const next =
-        event.type === 'focusin' ? event.target : event.relatedTarget;
-
-      setBarFocused(
-        next instanceof NodeCtor && !!barRef.current?.contains(next)
-      );
-    };
-
-    doc.addEventListener('focusin', trackFocus, true);
-    doc.addEventListener('focusout', trackFocus, true);
-
-    return () => {
-      doc.removeEventListener('focusin', trackFocus, true);
-      doc.removeEventListener('focusout', trackFocus, true);
-    };
-  }, [ownerDoc]);
 
   React.useEffect(() => {
     const editable = editableElement ?? editableRef.current;
@@ -536,8 +483,8 @@ function TextFloatingToolbar({
     <PositionedFloatingToolbar
       barFocused={barFocused}
       barRef={barRef}
+      editableElement={editableElement}
       ownedOverlayOpen={ownedOverlayOpen}
-      ownerDoc={ownerDoc}
       onOpenChange={(nextOpen) => {
         if (!nextOpen) {
           const el = barRef.current;
@@ -555,7 +502,6 @@ function TextFloatingToolbar({
             lastNonNullSelectionRef.current?.cloneRange() ??
             null;
           setDismissed(true);
-          setBarFocused(false);
 
           if (returningFocus) {
             // Focus restoration re-exports the editor selection synchronously or on the next selectionchange tick.
@@ -582,46 +528,31 @@ function TextFloatingToolbar({
   );
 }
 
-// The bar renders in the body, so only this box keeps it off a sidebar or
-// drawer beside the editor. The viewport still bounds it vertically.
-function readCanvasBoundary(canvas: HTMLElement) {
-  const view = canvas.ownerDocument.defaultView;
-
-  if (!view) return undefined;
-
-  const { left, right } = canvas.getBoundingClientRect();
-  const x = Math.max(0, left);
-
-  return {
-    height: view.innerHeight,
-    width: Math.max(0, Math.min(view.innerWidth, right) - x),
-    x,
-    y: 0,
-  };
-}
+const FLOATING_TOOLBAR_MIDDLEWARE = [
+  offset(8),
+  flip({ fallbackPlacements: ['bottom'], padding: 12 }),
+];
 
 function PositionedFloatingToolbar({
   barFocused,
   barRef,
   children,
+  editableElement,
   onOpenChange,
   onOverlayOpenChange,
   ownedOverlayOpen,
-  ownerDoc,
 }: {
   barFocused: boolean;
   barRef: React.RefObject<HTMLDivElement | null>;
   children: React.ReactNode;
+  editableElement: HTMLElement | null;
   onOpenChange: (open: boolean) => void;
   onOverlayOpenChange: (open: boolean) => void;
   ownedOverlayOpen: boolean;
-  ownerDoc: Document | null;
 }) {
   const editor = useEditor();
   const editableRef = useEditableRef();
   const [floatingEl, setFloatingEl] = React.useState<HTMLElement | null>(null);
-  const [canvasEl, setCanvasEl] = React.useState<HTMLElement | null>(null);
-  const [canvasWidth, setCanvasWidth] = React.useState<number | null>(null);
   const geometry = useSelectionGeometry({ editableRef });
   const lastGeometryRef = React.useRef<RangeGeometry | null>(null);
   const [heldGeometry, setHeldGeometry] = React.useState<RangeGeometry | null>(
@@ -642,53 +573,18 @@ function PositionedFloatingToolbar({
     }
   }, [geometry, holdPosition]);
 
-  useIsomorphicLayoutEffect(() => {
-    const editable = editableRef.current;
-    const next =
-      editable?.closest<HTMLElement>('[data-slot="editor-container"]') ??
-      editable;
-
-    if (next !== canvasEl) setCanvasEl(next);
-  });
-
   const activeGeometry = geometry ?? (holdPosition ? heldGeometry : null);
   const floating = useFloatingRect(activeGeometry, {
+    anchor: editableElement,
+    boundary: 'canvas',
     hideWhenClipped: !holdPosition,
-    open: true,
-    middleware: [
-      offset(8),
-      flip({ fallbackPlacements: ['bottom'], padding: 12 }),
-      shift(
-        () => ({
-          boundary: canvasEl ? readCanvasBoundary(canvasEl) : undefined,
-          crossAxis: true,
-          padding: 8,
-        }),
-        [canvasEl]
-      ),
-    ],
-    placement: 'top',
-    strategy: 'fixed',
+    middleware: FLOATING_TOOLBAR_MIDDLEWARE,
     onOpenChange,
+    open: true,
+    placement: 'top',
+    shiftCrossAxis: true,
+    strategy: 'fixed',
   });
-  const { update } = floating;
-
-  // Opening or closing a sidebar or drawer resizes the canvas while the text
-  // stays put, so the bar is placed again inside the new canvas.
-  React.useEffect(() => {
-    const view = canvasEl?.ownerDocument.defaultView;
-
-    if (!canvasEl || !view?.ResizeObserver) return undefined;
-
-    const observer = new view.ResizeObserver(() => {
-      setCanvasWidth(readCanvasBoundary(canvasEl)?.width ?? null);
-      update();
-    });
-
-    observer.observe(canvasEl);
-
-    return () => observer.disconnect();
-  }, [canvasEl, update]);
   const dismiss = useDismiss(floating.context, {
     escapeKey: !ownedOverlayOpen,
     outsidePress: (event) => {
@@ -727,9 +623,9 @@ function PositionedFloatingToolbar({
     };
   }, [editor, floatingEl]);
 
-  if (!ownerDoc?.body) return null;
+  if (!floating.portalRoot) return null;
 
-  // A scrolling editor container clips absolute descendants, so the bar renders in the body.
+  // A scrolling editor container clips absolute descendants, so the bar renders in the resolved portal root.
   return createPortal(
     <Toolbar
       {...getFloatingProps()}
@@ -738,17 +634,11 @@ function PositionedFloatingToolbar({
       data-editor-keep-selection-visible=""
       data-slot="floating-toolbar"
       onOverlayOpenChange={onOverlayOpenChange}
-      style={{
-        ...floating.style,
-        maxWidth:
-          canvasWidth === null
-            ? undefined
-            : `min(${Math.max(0, canvasWidth - 16)}px, calc(100vw - 1rem))`,
-      }}
+      style={floating.style}
       className="fixed z-50 no-scrollbar flex w-fit max-w-[calc(100vw-1rem)] animate-none items-center overflow-x-auto rounded-lg border border-border bg-popover p-1 whitespace-nowrap opacity-100 shadow-md transition-none [scrollbar-width:none] print:hidden [&::-webkit-scrollbar]:hidden"
     >
       {children}
     </Toolbar>,
-    ownerDoc.body
+    floating.portalRoot
   );
 }

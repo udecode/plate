@@ -21,6 +21,108 @@ export function getOwnerWindow(
   return typeof window === 'undefined' ? null : window;
 }
 
+export function resolveOverlayPortalContainer(
+  anchor: Element | null | undefined
+): Element | DocumentFragment | null {
+  if (!anchor) return null;
+
+  const doc = anchor.ownerDocument;
+  const view = doc?.defaultView;
+  const modalDialog = anchor.closest(
+    'dialog[open], [role="dialog"][aria-modal="true"], [data-slot="dialog-content"]'
+  );
+
+  if (modalDialog) return modalDialog;
+
+  const root = anchor.getRootNode();
+
+  if (view && root instanceof view.ShadowRoot) {
+    let top: Element | null = anchor;
+
+    while (top?.parentElement && top.parentNode !== root) {
+      top = top.parentElement;
+    }
+
+    return top && top.parentNode === root && top !== anchor ? top : root;
+  }
+
+  return doc?.body ?? null;
+}
+
+const noopSubscribe = () => () => {};
+const getClientBody = () =>
+  typeof document === 'undefined' ? null : document.body;
+const getServerBody = () => null;
+
+function resolveNodeBody(node: Node | null | undefined): HTMLElement | null {
+  if (!node) return null;
+
+  const doc = node.nodeType === 9 ? (node as Document) : node.ownerDocument;
+
+  return doc?.body ?? null;
+}
+
+export function useOwnerBodyContainer(
+  node: Node | null | undefined,
+  container?: Element | DocumentFragment | null,
+  fallbackNode?: Node | null
+): Element | DocumentFragment | null {
+  const editor = useOptionalEditor();
+  const clientBody = React.useSyncExternalStore(
+    noopSubscribe,
+    getClientBody,
+    getServerBody
+  );
+
+  return (
+    container ??
+    resolveNodeBody(node) ??
+    resolveNodeBody(fallbackNode) ??
+    editor?.api.dom.resolveWindow()?.document.body ??
+    clientBody
+  );
+}
+
+export function useFocusWithin(
+  ref: React.RefObject<HTMLElement | null>,
+  options?: { doc?: Document | null; enabled?: boolean }
+): boolean {
+  const enabled = options?.enabled ?? true;
+  const docOverride = options?.doc;
+  const [focused, setFocused] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!enabled) return undefined;
+
+    const doc =
+      docOverride ??
+      ref.current?.ownerDocument ??
+      (typeof document === 'undefined' ? null : document);
+
+    if (!doc) return undefined;
+
+    const NodeCtor = doc.defaultView?.Node ?? Node;
+    // When focus moves into a portaled toolbar, React renders the editor blur before the button focus arrives. Capture-phase document listeners see relatedTarget first.
+    const trackFocus = (event: FocusEvent) => {
+      const next =
+        event.type === 'focusin' ? event.target : event.relatedTarget;
+
+      setFocused(next instanceof NodeCtor && !!ref.current?.contains(next));
+    };
+
+    doc.addEventListener('focusin', trackFocus, true);
+    doc.addEventListener('focusout', trackFocus, true);
+
+    return () => {
+      doc.removeEventListener('focusin', trackFocus, true);
+      doc.removeEventListener('focusout', trackFocus, true);
+      setFocused(false);
+    };
+  }, [docOverride, enabled, ref]);
+
+  return enabled && focused;
+}
+
 export type FloatingToolbarYieldMode = 'all' | 'desktop';
 export type FloatingToolbarSurface = 'desktop' | 'keyboard';
 export type FloatingToolbarYieldSnapshot = {
@@ -49,8 +151,17 @@ const EMPTY_YIELD_SNAPSHOT: FloatingToolbarYieldSnapshot = {
 
 const floatingToolbarYields = new WeakMap<object, FloatingToolbarYieldRecord>();
 
+function getYieldOwner(editor: object): object {
+  try {
+    return getEditorRuntimeOwner(editor as Editor);
+  } catch {
+    return editor;
+  }
+}
+
 function getYieldRecord(editor: object): FloatingToolbarYieldRecord {
-  let record = floatingToolbarYields.get(editor);
+  const owner = getYieldOwner(editor);
+  let record = floatingToolbarYields.get(owner);
 
   if (!record) {
     record = {
@@ -62,7 +173,7 @@ function getYieldRecord(editor: object): FloatingToolbarYieldRecord {
         keyboard: EMPTY_YIELD_SNAPSHOT,
       },
     };
-    floatingToolbarYields.set(editor, record);
+    floatingToolbarYields.set(owner, record);
   }
 
   return record;
@@ -132,7 +243,7 @@ function syncYieldSnapshots(
 }
 
 function deleteYieldEntry(editor: object, token: symbol) {
-  const record = floatingToolbarYields.get(editor);
+  const record = floatingToolbarYields.get(getYieldOwner(editor));
 
   if (!record?.entries.has(token)) return;
 
@@ -213,8 +324,9 @@ export function useFloatingToolbarYielded(
     ),
     () =>
       editor
-        ? (floatingToolbarYields.get(editor)?.snapshots[surface] ??
-          EMPTY_YIELD_SNAPSHOT)
+        ? (floatingToolbarYields.get(getYieldOwner(editor))?.snapshots[
+            surface
+          ] ?? EMPTY_YIELD_SNAPSHOT)
         : EMPTY_YIELD_SNAPSHOT,
     () => EMPTY_YIELD_SNAPSHOT
   );
@@ -282,7 +394,7 @@ function measureViewport(view: Window) {
   );
 }
 
-function watchViewport(doc?: Document) {
+export function watchViewport(doc?: Document) {
   const view =
     doc?.defaultView ?? (typeof window === 'undefined' ? null : window);
 

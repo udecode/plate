@@ -7,6 +7,9 @@ import {
 } from 'platejs/static';
 import * as React from 'react';
 
+export const EDITOR_EXPORT_PADDING =
+  '0 max(clamp(24px, 12.5%, 64px), calc(50% - 350px))';
+
 export const editorVariants = cva(
   cn(
     'group/editor',
@@ -33,6 +36,7 @@ export const editorVariants = cva(
         default:
           'size-full px-[max(clamp(24px,12.5%,64px),calc(50%-350px))] pt-4 pb-72 text-base',
         demo: 'size-full px-[max(clamp(24px,12.5%,64px),calc(50%-350px))] pt-4 pb-72 text-base',
+        export: 'px-[max(clamp(24px,12.5%,64px),calc(50%-350px))] py-0',
         fullWidth: 'size-full px-[clamp(24px,15%,96px)] pt-4 pb-72 text-base',
         none: '',
         select: 'px-3 py-2 text-base data-readonly:w-fit',
@@ -43,12 +47,18 @@ export const editorVariants = cva(
 
 export function EditorStatic({
   className,
+  style,
   variant,
   ...props
 }: EditorStaticProps & VariantProps<typeof editorVariants>) {
+  // Exported HTML can be opened offline without the app stylesheet, so the export variant keeps inline padding beside the utility class.
+  const resolvedStyle =
+    variant === 'export' ? { padding: EDITOR_EXPORT_PADDING, ...style } : style;
+
   return (
     <EditorStaticPrimitive
       className={cn(editorVariants({ variant }), className)}
+      style={resolvedStyle}
       {...props}
     />
   );
