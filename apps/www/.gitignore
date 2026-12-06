@@ -8,3 +8,5 @@
 *.tsbuildinfo
 src/__registry__/create-preview
 src/__registry__/overlays
+src/registry/changelog/index.json
+src/registry/changelog/components.json

@@ -2979,6 +2979,10 @@ export const steps = [
       'apps/www/src/registry/',
       'oxfmt.config.ts'
     ),
+    ignoredReads: [
+      'apps/www/src/registry/changelog/components.json',
+      'apps/www/src/registry/changelog/index.json',
+    ],
     key: [],
   },
   {
@@ -3400,6 +3404,8 @@ export const steps = [
       'apps/www/.source/',
       'apps/www/src/__registry__/create-preview/',
       'apps/www/src/__registry__/overlays/',
+      'apps/www/src/registry/changelog/components.json',
+      'apps/www/src/registry/changelog/index.json',
       'packages/cli/dist/',
     ],
     write:

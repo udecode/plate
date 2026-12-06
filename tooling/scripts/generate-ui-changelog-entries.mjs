@@ -16,6 +16,10 @@ const DEFAULT_RELEASE_INDEX = 'apps/www/src/generated/release-index.json';
 const DEFAULT_CHANGESET_DIR = '.changeset';
 const GITHUB_REPO_URL = 'https://github.com/udecode/plate';
 const REGISTRY_CHANGELOG_PUBLIC_PATH = '/registry/changelog';
+export const AGGREGATE_ARTIFACT_NAMES = new Set([
+  'components.json',
+  'index.json',
+]);
 
 const MONTHS = new Map([
   ['January', '01'],
@@ -343,6 +347,7 @@ function isLikelyRegistryId(value) {
 
 function parseArgs(argv) {
   const args = {
+    aggregates: false,
     check: false,
     date: null,
     inferProvenance: true,
@@ -370,6 +375,11 @@ function parseArgs(argv) {
 
       return next.value;
     };
+
+    if (arg === '--aggregates') {
+      args.aggregates = true;
+      continue;
+    }
 
     if (arg === '--write') {
       args.write = true;
@@ -443,6 +453,15 @@ function parseArgs(argv) {
 }
 
 export function validateArgs(args) {
+  if (
+    args.aggregates &&
+    (args.check || args.write || args.limit || args.newEntryId)
+  ) {
+    throw new Error(
+      '--aggregates cannot be combined with --check, --write, --limit, or --new.'
+    );
+  }
+
   if (args.write && args.limit) {
     throw new Error(
       '--write cannot be combined with --limit because partial writes would produce incomplete changelog artifacts.'
@@ -808,6 +827,7 @@ function printUsage() {
   console.log(`Usage:
   node tooling/scripts/generate-ui-changelog-entries.mjs [--limit 10] [--write]
   node tooling/scripts/generate-ui-changelog-entries.mjs --check
+  node tooling/scripts/generate-ui-changelog-entries.mjs --aggregates
   node tooling/scripts/generate-ui-changelog-entries.mjs --new <id> --summary "<summary>" --items <item-a,item-b> [--kind fix]
 
 Options:
@@ -822,7 +842,8 @@ Options:
   --items <ids>           Comma-separated registry item ids for --new.
   --kind <kind>           Entry kind for --new. Defaults to behavior.
   --date <YYYY-MM-DD>     Entry date for --new. Defaults to the date prefix in --new id.
-  --check                 Verify generated JSON is current without writing.
+  --aggregates            Materialize gitignored index.json and components.json from tracked event JSON files.
+  --check                 Verify tracked generated event JSON is current and materialize gitignored aggregates.
   --write                 Write files. Omit for a dry run.`);
 }
 
@@ -1164,11 +1185,10 @@ export function buildRegistryChangelogIndexes(outputs) {
   return { components, index };
 }
 
-function getRegistryChangelogArtifactOutputs(outputs, outDir) {
+function getRegistryChangelogAggregateOutputs(outputs, outDir) {
   const { components, index } = buildRegistryChangelogIndexes(outputs);
 
   return [
-    ...outputs,
     {
       entry: index,
       targetPath: path.join(outDir, 'index.json'),
@@ -1178,6 +1198,51 @@ function getRegistryChangelogArtifactOutputs(outputs, outDir) {
       targetPath: path.join(outDir, 'components.json'),
     },
   ];
+}
+
+export function writeRegistryChangelogAggregates(outputs, outDir) {
+  const aggregateOutputs = getRegistryChangelogAggregateOutputs(
+    outputs,
+    outDir
+  );
+  const writtenPaths = [];
+
+  fs.mkdirSync(outDir, { recursive: true });
+
+  for (const output of aggregateOutputs) {
+    const serialized = `${JSON.stringify(output.entry, null, 2)}\n`;
+    const existing = fs.existsSync(output.targetPath)
+      ? fs.readFileSync(output.targetPath, 'utf-8')
+      : null;
+
+    if (existing !== serialized) {
+      fs.writeFileSync(output.targetPath, serialized);
+      writtenPaths.push(output.targetPath);
+    }
+  }
+
+  return writtenPaths;
+}
+
+export function materializeRegistryChangelogAggregatesFromDir(
+  outDir = DEFAULT_OUT_DIR
+) {
+  const eventNames = getJsonFileNames(outDir).filter(
+    (name) => !AGGREGATE_ARTIFACT_NAMES.has(name)
+  );
+  const outputs = eventNames.map((name) => {
+    const targetPath = path.join(outDir, name);
+
+    return {
+      entry: JSON.parse(fs.readFileSync(targetPath, 'utf-8')),
+      targetPath,
+    };
+  });
+
+  return {
+    eventCount: outputs.length,
+    writtenPaths: writeRegistryChangelogAggregates(outputs, outDir),
+  };
 }
 
 export function buildRegistryChangelogEvents(
@@ -1898,7 +1963,11 @@ function toReleaseMetadata(release, source) {
   return metadata;
 }
 
-export function pruneStaleRegistryChangelogEvents(outputs, outDir) {
+export function pruneStaleRegistryChangelogEvents(
+  outputs,
+  outDir,
+  { ignoreNames = new Set() } = {}
+) {
   if (!outDir || !fs.existsSync(outDir)) return [];
 
   const expectedPaths = new Set(
@@ -1907,7 +1976,13 @@ export function pruneStaleRegistryChangelogEvents(outputs, outDir) {
   const removedPaths = [];
 
   for (const entry of fs.readdirSync(outDir, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+    if (
+      !entry.isFile() ||
+      !entry.name.endsWith('.json') ||
+      ignoreNames.has(entry.name)
+    ) {
+      continue;
+    }
 
     const filePath = path.resolve(outDir, entry.name);
 
@@ -1922,9 +1997,11 @@ export function pruneStaleRegistryChangelogEvents(outputs, outDir) {
 
 export function writeRegistryChangelogEvents(
   outputs,
-  { format = false, pruneOutDir = null } = {}
+  { format = false, ignoreNames = new Set(), pruneOutDir = null } = {}
 ) {
-  const removedPaths = pruneStaleRegistryChangelogEvents(outputs, pruneOutDir);
+  const removedPaths = pruneStaleRegistryChangelogEvents(outputs, pruneOutDir, {
+    ignoreNames,
+  });
 
   for (const output of outputs) {
     fs.mkdirSync(path.dirname(output.targetPath), { recursive: true });
@@ -1970,7 +2047,7 @@ function createTempArtifactOutputs(outputs, tempOutDir) {
 export function checkRegistryChangelogArtifacts(
   outputs,
   outDir,
-  { format = true } = {}
+  { format = true, ignoreNames = new Set() } = {}
 ) {
   const tempOutDir = fs.mkdtempSync(
     path.join(os.tmpdir(), 'registry-changelog-check-')
@@ -1983,8 +2060,12 @@ export function checkRegistryChangelogArtifacts(
     pruneOutDir: tempOutDir,
   });
 
-  const expectedNames = getJsonFileNames(tempOutDir);
-  const actualNames = getJsonFileNames(outDir);
+  const expectedNames = getJsonFileNames(tempOutDir).filter(
+    (name) => !ignoreNames.has(name)
+  );
+  const actualNames = getJsonFileNames(outDir).filter(
+    (name) => !ignoreNames.has(name)
+  );
 
   for (const name of expectedNames) {
     const actualPath = path.join(outDir, name);
@@ -2018,6 +2099,18 @@ function main() {
   const args = parseArgs(process.argv.slice(2));
 
   validateArgs(args);
+
+  if (args.aggregates) {
+    const { eventCount, writtenPaths } =
+      materializeRegistryChangelogAggregatesFromDir(args.outDir);
+
+    console.log(
+      writtenPaths.length > 0
+        ? `Materialized ${writtenPaths.length} registry changelog aggregate files from ${eventCount} tracked events.`
+        : `Registry changelog aggregates are up to date (${eventCount} tracked events).`
+    );
+    return;
+  }
 
   if (args.newEntryId) {
     const targetPath = createRegistryChangelogEntrySource({
@@ -2080,24 +2173,20 @@ function main() {
         sourcePath: args.source,
       });
   const skippedRows = selectedRows.filter((row) => row.items.length === 0);
-  const artifactOutputs = getRegistryChangelogArtifactOutputs(
-    outputs,
-    args.outDir
-  );
 
   const readArtifact = (targetPath) =>
     fs.existsSync(targetPath) ? fs.readFileSync(targetPath, 'utf-8') : null;
   let changedPaths = [];
 
   if (args.write) {
-    const before = artifactOutputs.map((output) =>
-      readArtifact(output.targetPath)
-    );
-    const { removedPaths } = writeRegistryChangelogEvents(artifactOutputs, {
+    const before = outputs.map((output) => readArtifact(output.targetPath));
+    const { removedPaths } = writeRegistryChangelogEvents(outputs, {
       format: true,
+      ignoreNames: AGGREGATE_ARTIFACT_NAMES,
       pruneOutDir: args.outDir,
     });
-    changedPaths = artifactOutputs
+    writeRegistryChangelogAggregates(outputs, args.outDir);
+    changedPaths = outputs
       .filter(
         (output, index) => readArtifact(output.targetPath) !== before[index]
       )
@@ -2109,10 +2198,9 @@ function main() {
   }
 
   if (args.check) {
-    const failures = checkRegistryChangelogArtifacts(
-      artifactOutputs,
-      args.outDir
-    );
+    const failures = checkRegistryChangelogArtifacts(outputs, args.outDir, {
+      ignoreNames: AGGREGATE_ARTIFACT_NAMES,
+    });
 
     if (failures.length > 0) {
       console.error('Registry changelog artifacts are out of date:');
@@ -2128,6 +2216,10 @@ function main() {
       process.exitCode = 1;
       return;
     }
+
+    // Materialize gitignored aggregate files on demand once tracked per-event
+    // JSON files pass freshness checks, matching build-registry.mts overlays.
+    writeRegistryChangelogAggregates(outputs, args.outDir);
   }
 
   console.log(
@@ -2154,7 +2246,7 @@ function main() {
 
   for (const targetPath of args.write
     ? changedPaths
-    : artifactOutputs.map((output) => output.targetPath)) {
+    : outputs.map((output) => output.targetPath)) {
     console.log(relativePath(targetPath));
   }
 

@@ -96,6 +96,9 @@ const sharedLintInputs = () => [
 ];
 const aggregateTaskInputs = () =>
   runnerInputs('tooling/scripts/run-entrypoint-package-task.mjs');
+const LINT_HARNESS_TASK = 'source-hash:lint-harness';
+const TEST_HARNESS_TASK = 'source-hash:test-harness';
+const TSCONFIG_HASH_TASK = 'source-hash:tsconfig';
 
 const compareStrings = (left, right) => left.localeCompare(right, 'en');
 
@@ -738,7 +741,12 @@ const vitestConfigFiles = (packageName, partitionName, runtimeTestFiles) =>
     )
     .map((suite) => path.join(packageRoot(packageName), suite.config));
 
-const runtimeTestTaskGraph = (packageName, partitionName, runtimeTestFiles) => {
+const runtimeTestTaskGraph = (
+  packageName,
+  partitionName,
+  runtimeTestFiles,
+  sharedInputsSet
+) => {
   const loadedFiles = runtimeTestClosure(packageName, partitionName, [
     ...runtimeTestFiles,
     ...testPreloadFiles,
@@ -770,8 +778,118 @@ const runtimeTestTaskGraph = (packageName, partitionName, runtimeTestFiles) => {
         ...effectInputs(testSideFiles),
         ...loadedFiles.flatMap(tsconfigChain).map(rootInput),
       ]),
-    ].sort(compareStrings),
+    ]
+      .filter((input) => !sharedInputsSet.has(input))
+      .sort(compareStrings),
   };
+};
+
+const sharedTestHarnessInputs = (packageName) => {
+  const preloadLoaded = runtimeTestClosure(
+    packageName,
+    undefined,
+    testPreloadFiles
+  );
+  const preloadTestSide = preloadLoaded.filter(
+    (filename) => !isTypecheckedSource(filename)
+  );
+
+  return [
+    ...new Set([
+      ...runtimeTestHarnessInputs(),
+      ...preloadTestSide.flatMap((filename) => {
+        const relativePath = packageRelativePath(packageName, filename);
+
+        return relativePath.startsWith('../') ? [rootInput(filename)] : [];
+      }),
+      ...effectInputs(preloadTestSide),
+      ...preloadLoaded.flatMap(tsconfigChain).map(rootInput),
+    ]),
+  ].sort(compareStrings);
+};
+
+const packageTsconfigInputs = (packageName) =>
+  [
+    ...new Set(
+      tsconfigChain(path.join(packageRoot(packageName), 'tsconfig.json')).map(
+        rootInput
+      )
+    ),
+  ].sort(compareStrings);
+
+const canonicalTaskId = (packageName, taskRef) =>
+  taskRef.includes('#') ? taskRef : `${packageName}#${taskRef}`;
+
+let cachedSourcePartitionReachability = null;
+
+const getSourcePartitionReachability = () => {
+  if (cachedSourcePartitionReachability) {
+    return cachedSourcePartitionReachability;
+  }
+
+  const directGraph = new Map();
+
+  for (const pkgName of Object.keys(entrypointDags)) {
+    for (const partName of Object.keys(
+      entrypointDags[pkgName].taskPartitions
+    )) {
+      const id = `${pkgName}#${partitionSourceHashTask(partName)}`;
+      const deps = collectSourceTaskDependencies(
+        pkgName,
+        getPackagePartitionSourceFiles(pkgName, partName),
+        { currentPartitionName: partName }
+      ).map((dep) => canonicalTaskId(pkgName, dep));
+
+      directGraph.set(id, deps);
+    }
+  }
+
+  const reachableFrom = new Map();
+  const computeReachable = (startId) => {
+    if (reachableFrom.has(startId)) return reachableFrom.get(startId);
+
+    const seen = new Set();
+    const visit = (currentId) => {
+      for (const nextId of directGraph.get(currentId) ?? []) {
+        if (seen.has(nextId)) continue;
+        seen.add(nextId);
+        visit(nextId);
+      }
+    };
+
+    visit(startId);
+    reachableFrom.set(startId, seen);
+    return seen;
+  };
+
+  for (const id of directGraph.keys()) {
+    computeReachable(id);
+  }
+
+  cachedSourcePartitionReachability = reachableFrom;
+  return reachableFrom;
+};
+
+// Turbo hashes the transitive closure of `dependsOn`, so keeping only the
+// transitive reduction of acyclic `source-hash:partition:*` edges preserves the
+// exact task closure while stopping upstream import edits from churning every
+// downstream task's `dependsOn` array.
+const reduceSourceTaskDependencies = (packageName, deps) => {
+  const reachability = getSourcePartitionReachability();
+  const canonical = deps.map((dep) => ({
+    id: canonicalTaskId(packageName, dep),
+    raw: dep,
+  }));
+
+  return canonical
+    .filter(
+      ({ id }) =>
+        !canonical.some(
+          (other) => other.id !== id && reachability.get(other.id)?.has(id)
+        )
+    )
+    .map(({ raw }) => raw)
+    .sort(compareStrings);
 };
 
 const buildInputs = [
@@ -802,6 +920,25 @@ export const createPackageTurboConfig = (packageName) => {
   const lintTasks = [];
   const testTasks = [];
   const partitionTaskDependencies = new Map();
+  const sharedTestInputs = sharedTestHarnessInputs(packageName);
+  const sharedTestInputsSet = new Set(sharedTestInputs);
+  const baseTsconfigInputs = packageTsconfigInputs(packageName);
+  const baseTsconfigInputsSet = new Set(baseTsconfigInputs);
+
+  tasks[LINT_HARNESS_TASK] = {
+    cache: true,
+    dependsOn: [],
+    inputs: sharedLintInputs(),
+    outputLogs: 'errors-only',
+    outputs: [],
+  };
+  tasks[TSCONFIG_HASH_TASK] = {
+    cache: true,
+    dependsOn: [],
+    inputs: baseTsconfigInputs,
+    outputLogs: 'errors-only',
+    outputs: [],
+  };
 
   for (const partitionName of partitionNames) {
     const sourceFiles = getPackagePartitionSourceFiles(
@@ -819,16 +956,13 @@ export const createPackageTurboConfig = (packageName) => {
 
     tasks[lintTask] = {
       cache: true,
-      dependsOn: [],
-      inputs: [
-        ...(definition.taskPartitions[partitionName].includes('root')
-          ? [
-              '$TURBO_DEFAULT$',
-              ...packageTaskInputs(definition, partitionName).slice(1),
-            ]
-          : packageTaskInputs(definition, partitionName)),
-        ...sharedLintInputs(),
-      ],
+      dependsOn: [LINT_HARNESS_TASK],
+      inputs: definition.taskPartitions[partitionName].includes('root')
+        ? [
+            '$TURBO_DEFAULT$',
+            ...packageTaskInputs(definition, partitionName).slice(1),
+          ]
+        : packageTaskInputs(definition, partitionName),
       outputLogs: 'errors-only',
       outputs: [],
     };
@@ -836,20 +970,23 @@ export const createPackageTurboConfig = (packageName) => {
       const testGraph = runtimeTestTaskGraph(
         packageName,
         partitionName,
-        runtimeTestFiles
+        runtimeTestFiles,
+        sharedTestInputsSet
       );
 
       testTasks.push(testTask);
       tasks[testTask] = {
         cache: true,
-        dependsOn: testGraph.dependsOn,
+        dependsOn: [
+          ...reduceSourceTaskDependencies(packageName, testGraph.dependsOn),
+          TEST_HARNESS_TASK,
+        ].sort(compareStrings),
         inputs: [
           ...narrowShadowedTestNegations(
             packageTaskInputs(definition, partitionName),
             testGraph.inputs
           ),
           ...testGraph.inputs,
-          ...runtimeTestHarnessInputs(),
         ],
         env: partitionTestEnv(packageName),
         outputLogs: 'errors-only',
@@ -865,7 +1002,10 @@ export const createPackageTurboConfig = (packageName) => {
     partitionTaskDependencies.set(partitionName, sourceTaskDependencies);
     tasks[partitionSourceHashTask(partitionName)] = {
       cache: true,
-      dependsOn: sourceTaskDependencies,
+      dependsOn: [
+        ...reduceSourceTaskDependencies(packageName, sourceTaskDependencies),
+        TSCONFIG_HASH_TASK,
+      ].sort(compareStrings),
       inputs: [
         ...partitionSourceOwnerGlobs(definition, partitionName),
         ...sourceTestInputNegations,
@@ -874,8 +1014,20 @@ export const createPackageTurboConfig = (packageName) => {
             ...effectInputs(sourceFiles),
             ...sourceFiles.flatMap(tsconfigChain).map(rootInput),
           ]),
-        ].sort(compareStrings),
+        ]
+          .filter((input) => !baseTsconfigInputsSet.has(input))
+          .sort(compareStrings),
       ],
+      outputLogs: 'errors-only',
+      outputs: [],
+    };
+  }
+
+  if (testTasks.length > 0) {
+    tasks[TEST_HARNESS_TASK] = {
+      cache: true,
+      dependsOn: [],
+      inputs: sharedTestInputs,
       outputLogs: 'errors-only',
       outputs: [],
     };
