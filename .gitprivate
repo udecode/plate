@@ -141,7 +141,6 @@ vitest.config.*
 /tooling/scripts/check-removed-api-teaching.*
 /tooling/scripts/director/
 /tooling/scripts/dispatch.*
-/tooling/scripts/fix-first-principles.*
 /tooling/scripts/fix-red-first.*
 /tooling/scripts/ga-cutover.*
 /tooling/scripts/gdocs.*
@@ -159,7 +158,6 @@ vitest.config.*
 /tooling/scripts/proof-worktree.*
 /tooling/scripts/publish-templates.*
 /tooling/scripts/radar/
-/tooling/scripts/read-budget.*
 /tooling/scripts/red-recurrence.*
 /tooling/scripts/registry-copies.*
 /tooling/scripts/relapse*

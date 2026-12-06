@@ -10,10 +10,8 @@ if (!existsSync(syncScript)) {
   process.exit(0);
 }
 
-const run = (command, args) => {
-  const result = spawnSync(command, args, { cwd: root, stdio: 'inherit' });
-  if (result.status !== 0) process.exit(result.status ?? 1);
-};
-
-run('bun', ['x', 'skiller@latest', 'apply']);
-run(process.execPath, [syncScript]);
+const result = spawnSync(process.execPath, [syncScript], {
+  cwd: root,
+  stdio: 'inherit',
+});
+if (result.status !== 0) process.exit(result.status ?? 1);

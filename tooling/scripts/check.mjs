@@ -3001,9 +3001,8 @@ export const steps = [
     run: 'node tooling/scripts/sync-resources.mjs --check',
     fix: 'pnpm run prepare',
     invariant:
-      'Mirrored .agents/skills/ and .claude/skills/ stay synced with .agents/rules/ and have valid relative links.',
+      'Symlinked .claude/skills/ stay synced with .agents/skills/ and have valid relative links.',
     affected: touches(
-      '.agents/rules/',
       '.agents/skills/',
       '.claude/skills/',
       'skills-lock.json',
@@ -3034,7 +3033,7 @@ export const steps = [
     land: true,
     private: true,
     run: 'node tooling/scripts/check-agent-contracts.mjs',
-    fix: 'Fix the reported agent contract violation above (run pnpm run prepare after editing .agents/rules/) and rerun node tooling/scripts/check-agent-contracts.mjs',
+    fix: 'Fix the reported agent contract violation above (run pnpm run prepare to sync .claude/skills symlinks) and rerun node tooling/scripts/check-agent-contracts.mjs',
     invariant:
       'Agent rule/playbook/skill size budgets, models sheet, hooks, skill index, formal-checks sections, CEO queue, parity backlog, and buyer release-channel contracts pass.',
     affected: (files) =>
@@ -3045,7 +3044,6 @@ export const steps = [
         '.agents/playbooks/',
         '.agents/pstack.json',
         '.agents/pstack/',
-        '.agents/rules/',
         '.agents/skills/',
         '.changeset/pre.json',
         '.claude/pstack-models.md',
@@ -3062,14 +3060,11 @@ export const steps = [
         'skills/plate/',
         'tooling/scripts/ceo/',
         'tooling/scripts/check-agent-contracts',
-        'tooling/scripts/fix-first-principles.mjs',
         'tooling/scripts/fix-red-first.mjs',
         'tooling/scripts/notify.mjs',
         'tooling/scripts/private-files.mjs',
-        'tooling/scripts/read-budget.mjs',
         'tooling/scripts/registry-copies.mjs',
-        'tooling/scripts/release-channel.mjs',
-        'tooling/scripts/type-probe-guard.mjs'
+        'tooling/scripts/release-channel.mjs'
       )(files) ||
       files.some((file) =>
         /^docs\/plans\/topics\/[^/]+-parity\.md$/u.test(file)

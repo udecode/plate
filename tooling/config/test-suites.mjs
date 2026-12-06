@@ -1,7 +1,6 @@
 // Node contracts do not need the editor's DOM preload. Bun-only CLI flags keep
 // the selected suite on Bun so reporter, watch, and bail behavior stays intact.
 export const TEST_NODE_FILE_PATTERNS = [
-  '.agents/rules/**/*.test.mjs',
   'tooling/device/**/*.test.mjs',
   'tooling/scripts/**/*.test.mjs',
   // oxlint's RuleTester refuses to run under Bun.
@@ -15,7 +14,6 @@ export const TEST_ISOLATED_FILE_PATTERNS = [
 ];
 
 export const TEST_FILE_PATTERNS = [
-  '.agents/rules/**/*.test.mjs',
   'apps/**/*.spec.{ts,tsx}',
   'apps/**/*.test.{ts,tsx,mts,mjs}',
   'benchmarks/editor/benchmarks/*.test.ts',
