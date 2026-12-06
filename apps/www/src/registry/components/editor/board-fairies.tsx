@@ -5,7 +5,6 @@ import {
   CheckIcon,
   MousePointer2Icon,
   ScanIcon,
-  SparklesIcon,
   StickyNoteIcon,
   XIcon,
 } from 'lucide-react';
@@ -63,6 +62,7 @@ import {
   resetSummaryBlockForDraft,
 } from '@/registry/components/editor/board-fairies-engine';
 import { BOARD_COLORS, paint } from '@/registry/components/editor/board-styles';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
 
 type BoardFairyBurst = Readonly<{
@@ -1319,7 +1319,7 @@ function BoardFairiesDock() {
           type="button"
           onClick={dropAllFairies}
         >
-          <SparklesIcon className="size-3.5" />
+          <PlateAiIcon className="size-3.5" />
           {allDone ? 'Run again' : 'Drop all 3'}
         </Button>
       )}

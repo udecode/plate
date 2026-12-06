@@ -1,6 +1,6 @@
 'use client';
 
-import { PlusIcon, SparklesIcon } from 'lucide-react';
+import { PlusIcon } from 'lucide-react';
 import type { Value } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
@@ -31,6 +31,7 @@ import {
   compileGuardrailRulepack,
   type GuardrailRulepack,
 } from '@/registry/components/editor/guardrails-engine';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { EditorKit } from '@/registry/components/editor/plugins';
 
 const INITIAL_VALUE: Value = [
@@ -178,7 +179,7 @@ export default function GuardrailsDemo() {
               </PopoverContent>
             </Popover>
             <Button onClick={insertAiDraft} size="sm" variant="outline">
-              <SparklesIcon />
+              <PlateAiIcon />
               Insert AI draft
             </Button>
           </div>

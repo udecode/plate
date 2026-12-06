@@ -7,7 +7,6 @@ import {
   DownloadIcon,
   ImageIcon,
   LockIcon,
-  SparklesIcon,
   TableIcon,
 } from 'lucide-react';
 import { ImagePlugin } from 'platejs/media/react';
@@ -28,6 +27,7 @@ import {
 } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
 import { ImageElement } from '@/registry/components/editor/media-image';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   buildDocumentSafeCsv,
   createPhotoUrlStore,
@@ -648,7 +648,7 @@ export function ScreenshotVisionPopover() {
           aria-label="Photo reader"
           className="gap-1.5 px-2 text-xs font-medium"
         >
-          <SparklesIcon className="size-3.5" />
+          <PlateAiIcon className="size-3.5" />
           <span className="hidden sm:inline">
             {vision.enabled && vision.apiKey ? 'Vision' : 'Offline'}
           </span>

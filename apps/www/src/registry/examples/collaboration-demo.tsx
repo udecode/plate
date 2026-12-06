@@ -1,11 +1,6 @@
 'use client';
 
-import {
-  Loader2Icon,
-  RefreshCwIcon,
-  SparklesIcon,
-  UnplugIcon,
-} from 'lucide-react';
+import { Loader2Icon, RefreshCwIcon, UnplugIcon } from 'lucide-react';
 import { createSyncServerAgent } from 'platejs/ai';
 import { AuthoredPlugin } from 'platejs/authored';
 import { MarkdownPlugin } from 'platejs/markdown';
@@ -22,6 +17,7 @@ import { Button } from '@/components/ui/button';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { ListKit } from '@/registry/components/editor/list';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   CollaborationPlugin,
   resolveRemoteCursorStyle,
@@ -227,7 +223,7 @@ export default function CollaborativeEditingDemo(): React.ReactNode {
                   data-icon="inline-start"
                 />
               ) : (
-                <SparklesIcon data-icon="inline-start" />
+                <PlateAiIcon data-icon="inline-start" />
               )}
               Ask AI co-author
             </Button>

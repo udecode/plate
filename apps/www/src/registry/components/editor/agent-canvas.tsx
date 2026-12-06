@@ -14,19 +14,18 @@ import {
   MoveUpRightIcon,
   PenLineIcon,
   Rows3Icon,
-  SparklesIcon,
   StickyNote,
   StrikethroughIcon,
   TableIcon,
   Trash2Icon,
   Undo2Icon,
-  WandSparklesIcon,
   XIcon,
 } from 'lucide-react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {
   type AgentCanvasInkSteerPacket,
@@ -523,7 +522,7 @@ export function InkSteerCard({
           size="sm"
           variant="outline"
         >
-          <WandSparklesIcon />
+          <PlateAiIcon />
           {screenshot ? 'Mark the hotspot' : 'Mark key passage'}
         </Button>
         <Input
@@ -942,7 +941,7 @@ export function BoardChatDock({
           {plan ? (
             <div className="space-y-1.5">
               <p className="flex items-center gap-1.5 font-medium">
-                <SparklesIcon className="size-3.5 text-muted-foreground" />
+                <PlateAiIcon className="size-3.5 text-muted-foreground" />
                 {plan.overlay.label}
               </p>
               {plan.action === 'summarize-to-doc' ? (
@@ -1696,7 +1695,7 @@ export function AgentCanvasWorkspace({
                   data-message-role="assistant"
                 >
                   <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground text-background">
-                    <SparklesIcon className="size-3.5" />
+                    <PlateAiIcon className="size-3.5" />
                   </span>
                   <div className="min-w-0 flex-1 space-y-2 text-sm leading-relaxed">
                     <span className="text-[11px] text-muted-foreground">

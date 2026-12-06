@@ -1,6 +1,7 @@
-import { SparklesIcon } from 'lucide-react';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
+
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import { BaseAiBlockPlugin } from './ai-block-plugin';
 
@@ -26,7 +27,7 @@ export function AiBlockElementStatic(
         className="flex items-center gap-2 border-b border-border/80 bg-muted/30 px-3 py-1.5 text-sm"
         contentEditable={false}
       >
-        <SparklesIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        <PlateAiIcon className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate text-foreground/90">
           {prompt || 'AI block'}
         </span>

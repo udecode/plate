@@ -316,7 +316,7 @@ export function DeepResearchCitationElement(
                   {source?.title ?? `@${key}`}
                 </p>
                 {evidence && (
-                  <blockquote className="rounded-md border-l-2 border-emerald-500/60 bg-muted/50 px-2.5 py-1.5 text-xs leading-relaxed text-muted-foreground">
+                  <blockquote className="rounded-l-none rounded-r-md border-l-2 border-emerald-500/60 bg-muted/50 px-2.5 py-1.5 text-xs leading-relaxed text-muted-foreground">
                     “{evidence.quote}”
                   </blockquote>
                 )}

@@ -2794,6 +2794,22 @@ export const steps = [
     key: [],
   },
   {
+    name: 'ui-slop',
+    land: true,
+    run: 'node tooling/scripts/check-ui-slop.mjs',
+    fix: "Replace sparkle/wand icons with <PlateAiIcon /> from '@/registry/components/editor/plate-ai-icon' and square curved single-side borders (e.g. rounded-r-md rounded-l-none border-l-2)",
+    invariant:
+      'Plate and template UI avoid curved single-side border hooks and generic sparkle/wand AI icon slop.',
+    affected: touches(
+      'apps/www/src/',
+      'private-apps/potion/src/',
+      'private-apps/paper/src/',
+      'private-apps/agent/src/',
+      'tooling/scripts/check-ui-slop.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'demo-craft',
     land: true,
     run: 'node tooling/scripts/check-demo-craft.mjs --check',

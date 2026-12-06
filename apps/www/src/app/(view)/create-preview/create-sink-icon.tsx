@@ -3,6 +3,7 @@
 import * as React from 'react';
 
 import type { SinkIconName, SinkSurface } from '@/components/sink/sink-types';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import { IconPlaceholder } from './icon-placeholder';
 
@@ -11,7 +12,10 @@ type PlaceholderIconProps = Pick<
   'hugeicons' | 'lucide' | 'phosphor' | 'remixicon' | 'tabler'
 >;
 
-const CREATE_SINK_ICONS: Record<SinkIconName, PlaceholderIconProps> = {
+const CREATE_SINK_ICONS: Record<
+  Exclude<SinkIconName, 'plateAi'>,
+  PlaceholderIconProps
+> = {
   baseline: {
     hugeicons: 'TextColorIcon',
     lucide: 'BaselineIcon',
@@ -131,13 +135,6 @@ const CREATE_SINK_ICONS: Record<SinkIconName, PlaceholderIconProps> = {
     remixicon: 'RiSquareRoot',
     tabler: 'IconSquareRoot',
   },
-  sparkles: {
-    hugeicons: 'SparklesIcon',
-    lucide: 'SparklesIcon',
-    phosphor: 'SparkleIcon',
-    remixicon: 'RiSparklingLine',
-    tabler: 'IconSparkles',
-  },
   strikethrough: {
     hugeicons: 'TextStrikethroughIcon',
     lucide: 'StrikethroughIcon',
@@ -159,20 +156,6 @@ const CREATE_SINK_ICONS: Record<SinkIconName, PlaceholderIconProps> = {
     remixicon: 'RiUnderline',
     tabler: 'IconUnderline',
   },
-  wand: {
-    hugeicons: 'MagicWand01Icon',
-    lucide: 'Wand',
-    phosphor: 'MagicWandIcon',
-    remixicon: 'RiMagicLine',
-    tabler: 'IconWand',
-  },
-  wandSparkles: {
-    hugeicons: 'MagicWand01Icon',
-    lucide: 'WandSparklesIcon',
-    phosphor: 'MagicWandIcon',
-    remixicon: 'RiMagicLine',
-    tabler: 'IconWand',
-  },
   x: {
     hugeicons: 'Cancel01Icon',
     lucide: 'X',
@@ -189,6 +172,10 @@ export function CreateSinkIcon({
   className?: string;
   name: SinkIconName;
 }) {
+  if (name === 'plateAi') {
+    return <PlateAiIcon className={className} />;
+  }
+
   return <IconPlaceholder {...CREATE_SINK_ICONS[name]} className={className} />;
 }
 

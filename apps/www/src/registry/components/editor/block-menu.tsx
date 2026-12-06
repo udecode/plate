@@ -17,7 +17,6 @@ import {
   RefreshCwIcon,
   RotateCcwIcon,
   ScissorsIcon,
-  SparklesIcon,
   Trash2Icon,
 } from 'lucide-react';
 import {
@@ -95,6 +94,7 @@ import {
   BACKGROUND_COLORS,
   TEXT_COLORS,
 } from '@/registry/components/editor/font-color-toolbar-button';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { useCoarsePointer } from '@/registry/components/editor/toolbar-overlay';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 import {
@@ -638,7 +638,7 @@ function QuickActionItems({
 
             current.api.show();
           }}
-          icon={<SparklesIcon />}
+          icon={<PlateAiIcon />}
           keys={ai.shortcuts.show?.keys}
           label="Ask AI"
           parts={parts}

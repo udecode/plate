@@ -4,10 +4,10 @@ import {
   Link2Icon,
   LockIcon,
   ShieldCheckIcon,
-  SparklesIcon,
 } from 'lucide-react';
 import type * as React from 'react';
 
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   type AgentConnectorManifest,
   type AgentSkillSpec,
@@ -170,7 +170,7 @@ export function AgentAutomationsSummaryStatic({
       data-slot="agent-automations-summary"
     >
       <SummarySection
-        icon={<SparklesIcon aria-hidden className="size-3.5" />}
+        icon={<PlateAiIcon aria-hidden className="size-3.5" />}
         title="Skills"
       >
         {skills.map((skill) => (

@@ -1439,7 +1439,7 @@ export function RecordsCalendarView({
                         key={span.id}
                         aria-pressed={selected}
                         className={cn(
-                          'relative z-10 mx-1 my-0.5 cursor-pointer truncate rounded border-l-2 px-1.5 text-left text-xs leading-5 font-medium text-foreground transition-shadow hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                          'relative z-10 mx-1 my-0.5 cursor-pointer truncate rounded-r rounded-l-none border-l-2 px-1.5 text-left text-xs leading-5 font-medium text-foreground transition-shadow hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
                           calendarSpanTone(span.id),
                           span.continuesBefore &&
                             'ml-0 rounded-l-none border-l-0',

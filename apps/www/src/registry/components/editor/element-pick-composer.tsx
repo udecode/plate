@@ -16,9 +16,7 @@ import {
   PaletteIcon,
   RotateCcwIcon,
   Share2Icon,
-  SparklesIcon,
   Undo2Icon,
-  WandSparklesIcon,
 } from 'lucide-react';
 import * as React from 'react';
 
@@ -79,6 +77,7 @@ import {
 } from '@/registry/components/editor/element-pick-composer-engine';
 import { Marker, MarkerContent } from '@/registry/components/editor/marker';
 import { Message, MessageContent } from '@/registry/components/editor/message';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { PromptEditor } from '@/registry/components/editor/prompt-editor';
 import {
   formatPromptMention,
@@ -123,7 +122,7 @@ export function ElementPickByokPopover({
           type="button"
           variant="ghost"
         >
-          <SparklesIcon className="size-3.5" />
+          <PlateAiIcon className="size-3.5" />
           {byok.enabled && (
             <span className="absolute top-1 right-1 size-1.5 rounded-full bg-violet-500" />
           )}
@@ -286,10 +285,10 @@ const renderButtonIcon = (
       return <ArrowRightIcon className="size-4" />;
     }
     case 'sparkles': {
-      return <SparklesIcon className="size-4" />;
+      return <PlateAiIcon className="size-4" />;
     }
     case 'zap': {
-      return <WandSparklesIcon className="size-4" />;
+      return <PlateAiIcon className="size-4" />;
     }
     default: {
       return null;
@@ -1870,7 +1869,7 @@ export function ElementPickComposerWorkspace({
                     <MessageContent className="w-full gap-2">
                       <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                         <span className="grid size-4 place-items-center rounded-full bg-foreground text-background">
-                          <SparklesIcon className="size-2.5" />
+                          <PlateAiIcon className="size-2.5" />
                         </span>
                         Plate AI
                       </span>

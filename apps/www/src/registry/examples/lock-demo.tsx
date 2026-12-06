@@ -1,6 +1,6 @@
 'use client';
 
-import { LockIcon, LockOpenIcon, SparklesIcon } from 'lucide-react';
+import { LockIcon, LockOpenIcon } from 'lucide-react';
 import { BaseLockPlugin } from 'platejs/lock';
 import { useIsLocked, useIsOwnLocked } from 'platejs/lock/react';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
@@ -19,6 +19,7 @@ import { FieldKit } from '@/registry/components/editor/field';
 import { ListKit } from '@/registry/components/editor/list';
 import { LockKit } from '@/registry/components/editor/lock';
 import { MarkdownKit } from '@/registry/components/editor/markdown';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { TableKit } from '@/registry/components/editor/table';
 import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
@@ -69,7 +70,7 @@ function LockToolbar() {
       </ToolbarButton>
 
       <AIToolbarButton aria-label="Ask AI" tooltip="Ask AI">
-        <SparklesIcon className="size-4" />
+        <PlateAiIcon className="size-4" />
         <span>Ask AI</span>
       </AIToolbarButton>
     </Toolbar>

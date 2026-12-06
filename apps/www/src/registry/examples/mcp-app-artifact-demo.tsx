@@ -1,11 +1,12 @@
 'use client';
 
 import { cn } from 'cn';
-import { ArrowUpIcon, Code2, SparklesIcon } from 'lucide-react';
+import { ArrowUpIcon, Code2 } from 'lucide-react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { ArtifactSandboxPane } from '@/registry/components/editor/artifact-sandbox';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { PromptEditor } from '@/registry/components/editor/prompt-editor';
 import {
   formatPromptMention,
@@ -57,7 +58,7 @@ export function McpAppArtifactDemo() {
       >
         <header className="flex items-center gap-2 border-b px-4 py-3">
           <span className="flex size-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <SparklesIcon className="size-3.5" />
+            <PlateAiIcon className="size-3.5" />
           </span>
           <div className="min-w-0">
             <h2 className="truncate text-sm font-semibold">

@@ -22,7 +22,6 @@ import {
   Play,
   RotateCcw,
   Scan,
-  Sparkles,
   StickyNote,
   TriangleAlert,
   Undo2,
@@ -83,6 +82,7 @@ import {
   readAppStyles,
   stripDarkClass,
 } from '@/registry/components/editor/export-document-shell';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 
 export const DEFAULT_DECK_PRESENTATION: readonly BasePluginInput[] = [
@@ -3039,7 +3039,7 @@ function DeckPresenterModal({
                 type="button"
                 variant="ghost"
               >
-                <Sparkles className="mr-1 size-3.5" />
+                <PlateAiIcon className="mr-1 size-3.5" />
                 AI
               </Button>
             )}

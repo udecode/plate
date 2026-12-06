@@ -8,7 +8,6 @@ import {
   EyeIcon,
   FileTextIcon,
   LockIcon,
-  SparklesIcon,
 } from 'lucide-react';
 import type { EditorDocumentValue } from 'platejs';
 import {
@@ -31,6 +30,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
 import {
@@ -550,7 +550,7 @@ const PREVIEW_MODES: ReadonlyArray<{
   },
   { label: 'Mobile', mode: 'email-mobile' },
   {
-    icon: <SparklesIcon className="size-3.5" />,
+    icon: <PlateAiIcon className="size-3.5" />,
     label: 'Dark',
     mode: 'email-dark',
   },

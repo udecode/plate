@@ -9,7 +9,6 @@ import {
   PaletteIcon,
   PenLineIcon,
   ShieldCheckIcon,
-  SparklesIcon,
   TriangleAlertIcon,
   UserIcon,
 } from 'lucide-react';
@@ -34,6 +33,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import type { MentionContextSource } from '@/registry/components/editor/mention';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   type BuildingBlockDefinition,
   type DropdownPreset,
@@ -749,7 +749,7 @@ export function FormatAiComposer({
       role="region"
     >
       <div className="flex min-w-0 items-center gap-1.5 px-1 text-xs font-medium">
-        <SparklesIcon className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" />
+        <PlateAiIcon className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" />
         <span className="shrink-0 whitespace-nowrap">Format with AI</span>
         {exemplar && (
           <span className="min-w-0 flex-1 truncate font-normal text-muted-foreground">

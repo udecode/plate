@@ -14,7 +14,6 @@ import {
   MessageSquareTextIcon,
   MoreHorizontalIcon,
   RemoveFormattingIcon,
-  SparklesIcon,
   StrikethroughIcon,
   SubscriptIcon,
   SuperscriptIcon,
@@ -52,6 +51,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   ToolbarButton,
   ToolbarGroup,
@@ -250,7 +250,7 @@ function AskAIMenu({ chat }: { chat: InlineAIChat }) {
           data-slot="ai-toolbar-button"
           pressed={open}
         >
-          <SparklesIcon />
+          <PlateAiIcon />
           Ask AI
         </ToolbarButton>
       </DropdownMenuTrigger>
@@ -262,7 +262,7 @@ function AskAIMenu({ chat }: { chat: InlineAIChat }) {
         sideOffset={6}
       >
         <DropdownMenuItem finalFocus={false} onSelect={() => showAI()}>
-          <SparklesIcon className="text-muted-foreground" />
+          <PlateAiIcon className="text-muted-foreground" />
           Ask AI…
         </DropdownMenuItem>
 

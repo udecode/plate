@@ -19,9 +19,7 @@ import {
   PenLine,
   PencilLine,
   SmileIcon,
-  SparklesIcon,
   SquareIcon,
-  Wand,
   X,
 } from 'lucide-react';
 import {
@@ -64,6 +62,7 @@ import {
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import {
@@ -709,7 +708,7 @@ export function AIMenu() {
           className="flex h-11 items-center gap-2 px-3 text-sm text-muted-foreground select-none"
           data-slot="ai-menu-status"
         >
-          <SparklesIcon className="size-4 shrink-0 animate-pulse text-amber-700 dark:text-amber-400" />
+          <PlateAiIcon className="size-4 shrink-0 animate-pulse text-amber-700 dark:text-amber-400" />
           <span className="grow">
             {chat.status === 'submitted'
               ? 'Thinking...'
@@ -735,7 +734,7 @@ export function AIMenu() {
           className="flex items-center gap-2 border-b px-3 py-1"
           data-slot="ai-menu-prompt"
         >
-          <SparklesIcon className="size-4 shrink-0 text-amber-700 dark:text-amber-400" />
+          <PlateAiIcon className="size-4 shrink-0 text-amber-700 dark:text-amber-400" />
           <CommandPlainInput
             className="h-9 min-w-0 flex-1 rounded-none bg-transparent px-0 py-1 text-base outline-none placeholder:text-muted-foreground md:text-sm"
             onKeyDown={(event) => {
@@ -986,7 +985,7 @@ const SELECTION_GROUPS: readonly AIMenuGroup[] = [
       editItem(
         'improveWriting',
         'Improve writing',
-        <Wand />,
+        <PlateAiIcon />,
         'Improve the writing for clarity and flow, without changing meaning or adding new information.'
       ),
       editItem(
@@ -1305,7 +1304,7 @@ export function AILoadingBar() {
       data-slot="ai-loading-bar"
       data-state={writing ? 'writing' : 'thinking'}
     >
-      <SparklesIcon className="size-4 shrink-0 animate-pulse text-amber-700 dark:text-amber-400" />
+      <PlateAiIcon className="size-4 shrink-0 animate-pulse text-amber-700 dark:text-amber-400" />
       <span>{writing ? 'Writing...' : 'Thinking...'}</span>
       {chat?.demoMode && (
         <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-700 dark:border-amber-400/30 dark:bg-amber-400/15 dark:text-amber-300">

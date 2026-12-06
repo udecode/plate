@@ -1,6 +1,6 @@
 'use client';
 
-import { CheckIcon, SparklesIcon, TriangleAlertIcon } from 'lucide-react';
+import { CheckIcon, TriangleAlertIcon } from 'lucide-react';
 import { fillsField, type FieldRefusal } from 'platejs/field';
 import { FieldPlugin } from 'platejs/field/react';
 import {
@@ -31,6 +31,7 @@ import {
 import { FieldToolbarButton } from '@/registry/components/editor/field-toolbar-button';
 import { MarkdownKit } from '@/registry/components/editor/markdown';
 import { MentionKit } from '@/registry/components/editor/mention';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { TableKit } from '@/registry/components/editor/table';
 import { Toolbar } from '@/registry/components/editor/toolbar';
 import { fieldLease as fieldLeaseCn } from '@/registry/examples/values/cn/field-value';
@@ -171,7 +172,7 @@ function FieldWorkspace({ lease }: { lease: FieldLease }) {
             variant={fillRole === null ? 'default' : 'ghost'}
             onClick={prefill}
           >
-            <SparklesIcon />
+            <PlateAiIcon />
             {copy.prefill}
           </Button>
         )}

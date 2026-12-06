@@ -11,7 +11,6 @@ import {
   LockIcon,
   RefreshCwIcon,
   ShieldCheckIcon,
-  SparklesIcon,
   XIcon,
 } from 'lucide-react';
 import {
@@ -57,6 +56,7 @@ import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { LinkKit } from '@/registry/components/editor/link';
 import { ListKit } from '@/registry/components/editor/list';
 import { MarkdownKit } from '@/registry/components/editor/markdown';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { ReferenceKit } from '@/registry/components/editor/reference';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 
@@ -906,7 +906,7 @@ export function VaultBridgeWorkbench({
               size="sm"
               variant="ghost"
             >
-              <SparklesIcon data-icon="inline-start" />
+              <PlateAiIcon data-icon="inline-start" />
               Agent diff
             </Button>
           )}
@@ -1015,7 +1015,7 @@ export function VaultBridgeWorkbench({
                 className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/40 px-4 py-2 text-xs"
                 data-vault-proposal={proposal.status}
               >
-                <SparklesIcon className="size-3.5 text-muted-foreground" />
+                <PlateAiIcon className="size-3.5 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate">
                   <b className="font-medium">{proposal.authorId}</b> ·{' '}
                   {proposal.summary}

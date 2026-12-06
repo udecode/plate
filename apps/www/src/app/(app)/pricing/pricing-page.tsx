@@ -10,7 +10,6 @@ import {
   CopyIcon,
   MinusIcon,
   ScaleIcon,
-  SparklesIcon,
   XIcon,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -44,6 +43,7 @@ import {
 } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {
   BusinessDeliverables,
@@ -968,7 +968,7 @@ export function PricingPageClient({
           <div className="flex flex-col justify-between gap-6 md:flex-row md:items-start">
             <div className="max-w-3xl">
               <div className="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-muted-foreground uppercase">
-                <SparklesIcon className="size-3.5 text-foreground" />
+                <PlateAiIcon className="size-3.5 text-foreground" />
                 <span>{t.foundingBadge}</span>
               </div>
               <h2

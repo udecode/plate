@@ -5,10 +5,8 @@ import {
   LassoIcon,
   MousePointer2Icon,
   PenLineIcon,
-  SparklesIcon,
   SquareIcon,
   StickyNoteIcon,
-  WandSparklesIcon,
   XIcon,
 } from 'lucide-react';
 import { type Editor, ElementApi } from 'platejs';
@@ -61,6 +59,7 @@ import {
   mergeLiveBlockState,
   sanitizeLiveBlockSpec,
 } from '@/registry/components/editor/live-block-engine';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   classifyLassoSelection,
   compileSketchToSpec,
@@ -387,7 +386,7 @@ export function SketchByokPopover() {
           type="button"
           variant="ghost"
         >
-          <WandSparklesIcon className="size-3.5" />
+          <PlateAiIcon className="size-3.5" />
           AI
           {byok.enabled && (
             <span className="size-1.5 rounded-full bg-violet-500" />
@@ -548,7 +547,7 @@ function SketchDock({
         type="button"
         onClick={onMakeReal}
       >
-        <SparklesIcon className="size-3.5" />
+        <PlateAiIcon className="size-3.5" />
         Make Real
       </Button>
     </Toolbar>
@@ -974,7 +973,7 @@ function SketchLassoOverlay({
               top: Math.max(scanBox.y - 14, 8),
             }}
           >
-            <SparklesIcon className="size-3 animate-pulse" />
+            <PlateAiIcon className="size-3 animate-pulse" />
             {scan?.label}
           </div>
         )}

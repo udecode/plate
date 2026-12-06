@@ -7,7 +7,6 @@ import {
   FileTextIcon,
   LockIcon,
   LockOpenIcon,
-  SparklesIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
 import { BaseLockPlugin } from 'platejs/lock';
@@ -33,6 +32,7 @@ import {
   actorMatchesOwners,
   evaluateDocumentGovernance,
 } from '@/registry/components/editor/approval-engine';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 export type ApprovalActorIdentity = Readonly<{
   actor: string;
@@ -760,7 +760,7 @@ export function ApprovalGovernancePanel({
             size="xs"
             variant={ready ? 'default' : 'outline'}
           >
-            <SparklesIcon />
+            <PlateAiIcon />
             Hand off to agent
           </Button>
         ) : null}

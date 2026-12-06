@@ -18,12 +18,9 @@ import {
   PilcrowIcon,
   QuoteIcon,
   RadicalIcon,
-  SparklesIcon,
   StrikethroughIcon,
   TableIcon,
   UnderlineIcon,
-  WandIcon,
-  WandSparklesIcon,
   XIcon,
 } from 'lucide-react';
 import { CommentsPlugin } from 'platejs/comments/react';
@@ -113,6 +110,7 @@ import {
 import { MarkToolbarButton } from '@/registry/components/editor/mark-toolbar-button';
 import { BaseMathKit } from '@/registry/components/editor/math-static';
 import { ModeToolbarButton } from '@/registry/components/editor/mode-toolbar-button';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { BaseTableKit } from '@/registry/components/editor/table-static';
@@ -139,14 +137,12 @@ const HOME_SINK_ICONS: Record<
   paintBucket: PaintBucketIcon,
   penLine: PenLineIcon,
   pilcrow: PilcrowIcon,
+  plateAi: PlateAiIcon,
   quote: QuoteIcon,
   radical: RadicalIcon,
-  sparkles: SparklesIcon,
   strikethrough: StrikethroughIcon,
   table: TableIcon,
   underline: UnderlineIcon,
-  wand: WandIcon,
-  wandSparkles: WandSparklesIcon,
   x: XIcon,
 };
 

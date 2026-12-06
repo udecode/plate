@@ -1,6 +1,6 @@
 'use client';
 
-import { CheckIcon, SparklesIcon, TriangleAlertIcon } from 'lucide-react';
+import { CheckIcon, TriangleAlertIcon } from 'lucide-react';
 import { createEditor } from 'platejs';
 import { FieldPlugin } from 'platejs/field/react';
 import {
@@ -31,6 +31,7 @@ import {
   FieldKit,
 } from '@/registry/components/editor/field';
 import { BaseFieldKit } from '@/registry/components/editor/field-static';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { submitLease as submitLeaseCn } from '@/registry/examples/values/cn/field-submit-value';
 import {
   noneAccepted,
@@ -122,7 +123,7 @@ function SubmitWorkspace({ lease }: { lease: SubmitLease }) {
             variant={fillRole === null ? 'default' : 'ghost'}
             onClick={prefill}
           >
-            <SparklesIcon />
+            <PlateAiIcon />
             {copy.prefill}
           </Button>
         )}

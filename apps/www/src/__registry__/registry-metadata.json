@@ -1,5 +1,5 @@
 {
-  "generation": "6295c687828244377474f8b443462323a42c793528a210bd9a8dd07abd5ad148",
+  "generation": "d3bdbd09a3dcedf342ac45463be9884bb031f10750a63ccd8bf7d5566c60dc27",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -180,6 +180,7 @@
             "@plate/editor-plugins-static",
             "@plate/editor-static",
             "@plate/floating-popover",
+            "@plate/plate-ai-icon",
             "@plate/toolbar-overlay",
             "@plate/use-chat",
             "button"
@@ -213,7 +214,6 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -221,6 +221,7 @@
           ],
           "registryDependencies": [
             "@plate/editor",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "@plate/use-shortcut-props"
           ]
@@ -915,6 +916,7 @@
           ],
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "button",
             "popover"
@@ -967,6 +969,7 @@
             "@plate/editor",
             "@plate/marker",
             "@plate/message-scroller",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "badge",
             "button",
@@ -1301,6 +1304,7 @@
           "registryDependencies": [
             "@plate/draw-toolbar-button",
             "@plate/floating-popover",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button"
           ]
@@ -1384,6 +1388,7 @@
           "registryDependencies": [
             "@plate/ink",
             "@plate/suggestion",
+            "@plate/plate-ai-icon",
             "button",
             "input"
           ]
@@ -1430,6 +1435,7 @@
             "@plate/basic-blocks-static",
             "@plate/basic-marks-static",
             "@plate/editor-static",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button",
             "popover"
@@ -1471,6 +1477,7 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button",
             "popover",
@@ -1515,6 +1522,7 @@
           "registryDependencies": [
             "@plate/records",
             "@plate/media-image",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button",
             "input",
@@ -1683,6 +1691,7 @@
           "registryDependencies": [
             "@plate/board",
             "@plate/live-block",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button",
             "input",
@@ -1741,6 +1750,7 @@
             "@plate/editor",
             "@plate/marker",
             "@plate/message",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "@plate/suggestion",
             "@plate/user-directory",
@@ -1796,6 +1806,7 @@
             "@plate/bubble",
             "@plate/editor",
             "@plate/message",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "@plate/records",
             "button",
@@ -1848,6 +1859,7 @@
             "@plate/bubble",
             "@plate/marker",
             "@plate/message",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "button",
             "input",
@@ -1900,6 +1912,7 @@
             "@plate/basic-blocks",
             "@plate/basic-marks",
             "@plate/editor",
+            "@plate/plate-ai-icon",
             "button",
             "popover",
             "separator",
@@ -1949,6 +1962,7 @@
             "@plate/basic-nodes",
             "@plate/bubble",
             "@plate/message",
+            "@plate/plate-ai-icon",
             "@plate/suggestion",
             "@plate/user-directory",
             "button",
@@ -2121,6 +2135,7 @@
           "registryDependencies": [
             "@plate/suggestion",
             "@plate/board",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button"
           ]
@@ -2204,6 +2219,7 @@
             "@plate/basic-blocks",
             "@plate/basic-marks",
             "@plate/editor",
+            "@plate/plate-ai-icon",
             "button"
           ]
         },
@@ -2422,13 +2438,36 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "@plate/user-directory",
             "avatar"
           ]
+        },
+        {
+          "description": "Minimal monochrome Plate AI mark (Plate horizontal bar plus two expressive eyes) with bare and tile variants and eight live states.",
+          "files": [
+            {
+              "path": "components/editor/plate-ai-icon.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/plate-ai-icon.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ai"
+              }
+            ],
+            "examples": [
+              "ai-demo"
+            ]
+          },
+          "name": "plate-ai-icon",
+          "title": "Plate AI Icon",
+          "type": "registry:component"
         },
         {
           "description": "Solo AI caret and activity status pill for editors without SyncPlugin.",
@@ -2455,13 +2494,13 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
             "unified@^11.0.5"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "@plate/user-directory"
           ]
         },
@@ -2612,6 +2651,7 @@
             "@plate/editor",
             "@plate/link",
             "@plate/list",
+            "@plate/plate-ai-icon",
             "@plate/reference",
             "button",
             "popover"
@@ -2665,6 +2705,7 @@
             "@plate/editor",
             "@plate/link",
             "@plate/list",
+            "@plate/plate-ai-icon",
             "@plate/reference",
             "@plate/suggestion-review-bar",
             "@plate/user-directory",
@@ -2750,6 +2791,7 @@
             "@plate/link",
             "@plate/list",
             "@plate/markdown",
+            "@plate/plate-ai-icon",
             "@plate/reference",
             "@plate/suggestion",
             "badge",
@@ -4340,6 +4382,7 @@
             "@plate/marker",
             "@plate/message",
             "@plate/message-scroller",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "@plate/use-chat",
             "button",
@@ -4381,6 +4424,7 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "@plate/remote-cursor-overlay",
             "@plate/user-directory",
             "badge",
@@ -4511,6 +4555,7 @@
             "@plate/editor-context-menu",
             "@plate/editor-dropdown-menu",
             "@plate/font-color-toolbar-button",
+            "@plate/plate-ai-icon",
             "@plate/toolbar-overlay",
             "@plate/turn-into-block",
             "@plate/use-shortcut-props"
@@ -4616,6 +4661,7 @@
           ],
           "registryDependencies": [
             "@plate/floating-popover",
+            "@plate/plate-ai-icon",
             "@plate/plate-ui",
             "checkbox",
             "popover",
@@ -4782,6 +4828,7 @@
             "@plate/board",
             "@plate/editor-dropdown-menu",
             "@plate/editor-plugins-static",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "badge",
             "button",
@@ -4824,6 +4871,7 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "button",
             "popover"
           ]
@@ -5313,6 +5361,7 @@
             "@plate/suggestion",
             "@plate/comment",
             "@plate/floating-popover",
+            "@plate/plate-ai-icon",
             "@plate/use-visible-anchor",
             "@plate/user-directory",
             "avatar",
@@ -5888,6 +5937,7 @@
             "@plate/media-toolbar-button",
             "@plate/mode-toolbar-button",
             "@plate/more-toolbar-button",
+            "@plate/plate-ai-icon",
             "@plate/table-toolbar-button",
             "@plate/toolbar",
             "@plate/turn-into-toolbar-button"
@@ -5957,6 +6007,7 @@
             "@plate/font-color-toolbar-button",
             "@plate/link-toolbar-button",
             "@plate/mark-toolbar-button",
+            "@plate/plate-ai-icon",
             "@plate/suggestion-toolbar-button",
             "@plate/toolbar",
             "@plate/turn-into-toolbar-button",
@@ -6446,6 +6497,7 @@
             "@plate/inline-combobox",
             "@plate/inline-tabs-static",
             "@plate/media-url-dialog",
+            "@plate/plate-ai-icon",
             "@plate/turn-into-block",
             "@plate/web-bookmark-static",
             "alert-dialog",
@@ -6563,6 +6615,7 @@
           ],
           "registryDependencies": [
             "@plate/inline-tabs-static",
+            "@plate/plate-ai-icon",
             "@plate/user-directory",
             "button",
             "select"
@@ -6866,6 +6919,7 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "button",
             "input"
           ]
@@ -7028,6 +7082,7 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "button"
           ]
         },
@@ -7105,6 +7160,7 @@
             "lucide-react"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "@plate/records",
             "button",
             "input"
@@ -7187,6 +7243,7 @@
             "@plate/basic-nodes",
             "@plate/code-block",
             "@plate/diff",
+            "@plate/plate-ai-icon",
             "@plate/suggestion",
             "@plate/suggestion-review-bar",
             "@plate/user-directory",
@@ -7661,6 +7718,7 @@
           ],
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button",
             "input"
@@ -7710,6 +7768,7 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "button"
           ]
         },
@@ -7762,6 +7821,7 @@
             "@plate/reference",
             "@plate/floating-popover",
             "@plate/inline-combobox",
+            "@plate/plate-ai-icon",
             "button"
           ]
         },
@@ -7851,6 +7911,7 @@
             "@plate/link",
             "@plate/floating-popover",
             "@plate/inline-combobox",
+            "@plate/plate-ai-icon",
             "@plate/use-mounted",
             "button"
           ]
@@ -7974,6 +8035,7 @@
             "@plate/editor-static",
             "@plate/list-static",
             "@plate/lock-static",
+            "@plate/plate-ai-icon",
             "@plate/reference-static",
             "@plate/suggestion-review-bar",
             "@plate/suggestion-style",
@@ -8068,6 +8130,7 @@
             "@plate/editor-plugins-static",
             "@plate/editor-static",
             "@plate/inert-remote-media",
+            "@plate/plate-ai-icon",
             "@plate/workspace-ai-drawer-static",
             "button",
             "dialog",
@@ -8435,6 +8498,7 @@
             "@plate/agent-automation-engine",
             "@plate/agent-automations-static",
             "@plate/editor-dropdown-menu",
+            "@plate/plate-ai-icon",
             "button",
             "input",
             "switch",
@@ -8469,7 +8533,8 @@
             "lucide-react"
           ],
           "registryDependencies": [
-            "@plate/agent-automation-engine"
+            "@plate/agent-automation-engine",
+            "@plate/plate-ai-icon"
           ]
         },
         {
@@ -8577,6 +8642,7 @@
             "@plate/ai-block-engine",
             "@plate/ai-block-static",
             "@plate/editor-dropdown-menu",
+            "@plate/plate-ai-icon",
             "button",
             "textarea"
           ]
@@ -8611,11 +8677,11 @@
           "type": "registry:component",
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/ai-block-engine"
+            "@plate/ai-block-engine",
+            "@plate/plate-ai-icon"
           ]
         },
         {
@@ -8780,6 +8846,7 @@
           "registryDependencies": [
             "@plate/ai-block-engine",
             "@plate/editor-dropdown-menu",
+            "@plate/plate-ai-icon",
             "button"
           ]
         },
@@ -9245,6 +9312,7 @@
             "@plate/dropdown-chip",
             "@plate/suggestion",
             "@plate/mention",
+            "@plate/plate-ai-icon",
             "button",
             "input",
             "popover"
@@ -9420,6 +9488,7 @@
             "@plate/ai",
             "@plate/ai-config",
             "@plate/editor-command",
+            "@plate/plate-ai-icon",
             "button",
             "dialog",
             "input",
@@ -10661,6 +10730,7 @@
           "registryDependencies": [
             "@plate/command-argument-popover",
             "@plate/command-bar",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "button",
             "input-group"
@@ -10693,6 +10763,7 @@
           ],
           "registryDependencies": [
             "@plate/agent-composer",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "button",
             "input-group"
@@ -10826,13 +10897,13 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
             "@plate/basic-nodes",
             "@plate/editor",
             "@plate/lock",
+            "@plate/plate-ai-icon",
             "@plate/row-automations",
             "@plate/table"
           ]
@@ -11011,6 +11082,7 @@
           ],
           "registryDependencies": [
             "@plate/artifact-sandbox",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "button"
           ]
@@ -11335,6 +11407,7 @@
             "@plate/basic-nodes",
             "@plate/editor",
             "@plate/list",
+            "@plate/plate-ai-icon",
             "@plate/remote-cursor-overlay",
             "@plate/sync-review",
             "@plate/sync-status-indicator",
@@ -12207,6 +12280,7 @@
             "@plate/ink",
             "@plate/ink-gestures",
             "@plate/mode-toolbar-button",
+            "@plate/plate-ai-icon",
             "@plate/suggestion",
             "@plate/suggestion-review-bar",
             "@plate/toolbar",
@@ -12439,7 +12513,6 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
@@ -12448,6 +12521,7 @@
             "@plate/editor",
             "@plate/list",
             "@plate/lock",
+            "@plate/plate-ai-icon",
             "@plate/suggestion",
             "@plate/toc"
           ]
@@ -12649,6 +12723,7 @@
             "@plate/basic-marks",
             "@plate/editor",
             "@plate/live-block",
+            "@plate/plate-ai-icon",
             "button",
             "popover"
           ]
@@ -12925,6 +13000,7 @@
             "@plate/cursor-chat",
             "@plate/editor",
             "@plate/list",
+            "@plate/plate-ai-icon",
             "@plate/remote-cursor-overlay",
             "@plate/user-directory",
             "button"
@@ -13131,6 +13207,7 @@
             "@plate/editor",
             "@plate/editor-plugins",
             "@plate/guardrails",
+            "@plate/plate-ai-icon",
             "button",
             "input",
             "native-select",
@@ -13877,6 +13954,7 @@
             "@plate/markdown",
             "@plate/mention",
             "@plate/mention-static",
+            "@plate/plate-ai-icon",
             "@plate/table",
             "@plate/table-static",
             "@plate/toolbar",
@@ -13920,6 +13998,7 @@
             "@plate/editor",
             "@plate/field",
             "@plate/list",
+            "@plate/plate-ai-icon",
             "@plate/procedure-runner",
             "@plate/slash",
             "button"
@@ -14257,6 +14336,7 @@
             "@plate/editor",
             "@plate/field",
             "@plate/field-static",
+            "@plate/plate-ai-icon",
             "button",
             "toggle-group"
           ]
@@ -14407,6 +14487,7 @@
             "@plate/list",
             "@plate/lock",
             "@plate/markdown",
+            "@plate/plate-ai-icon",
             "@plate/suggestion",
             "@plate/table",
             "@plate/toolbar"
@@ -15738,6 +15819,7 @@
             "@plate/editor-plugins-static",
             "@plate/editor-static",
             "@plate/floating-popover",
+            "@plate/plate-ai-icon",
             "@plate/toolbar-overlay",
             "@plate/use-chat",
             "button"
@@ -15771,7 +15853,6 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -15779,6 +15860,7 @@
           ],
           "registryDependencies": [
             "@plate/editor",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "@plate/use-shortcut-props"
           ]
@@ -16473,6 +16555,7 @@
           ],
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "button",
             "popover"
@@ -16525,6 +16608,7 @@
             "@plate/editor",
             "@plate/marker",
             "@plate/message-scroller",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "badge",
             "button",
@@ -16859,6 +16943,7 @@
           "registryDependencies": [
             "@plate/draw-toolbar-button",
             "@plate/floating-popover",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button"
           ]
@@ -16942,6 +17027,7 @@
           "registryDependencies": [
             "@plate/ink",
             "@plate/suggestion",
+            "@plate/plate-ai-icon",
             "button",
             "input"
           ]
@@ -16988,6 +17074,7 @@
             "@plate/basic-blocks-static",
             "@plate/basic-marks-static",
             "@plate/editor-static",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button",
             "popover"
@@ -17029,6 +17116,7 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button",
             "popover",
@@ -17073,6 +17161,7 @@
           "registryDependencies": [
             "@plate/records",
             "@plate/media-image",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button",
             "input",
@@ -17241,6 +17330,7 @@
           "registryDependencies": [
             "@plate/board",
             "@plate/live-block",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button",
             "input",
@@ -17299,6 +17389,7 @@
             "@plate/editor",
             "@plate/marker",
             "@plate/message",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "@plate/suggestion",
             "@plate/user-directory",
@@ -17354,6 +17445,7 @@
             "@plate/bubble",
             "@plate/editor",
             "@plate/message",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "@plate/records",
             "button",
@@ -17406,6 +17498,7 @@
             "@plate/bubble",
             "@plate/marker",
             "@plate/message",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "button",
             "input",
@@ -17458,6 +17551,7 @@
             "@plate/basic-blocks",
             "@plate/basic-marks",
             "@plate/editor",
+            "@plate/plate-ai-icon",
             "button",
             "popover",
             "separator",
@@ -17507,6 +17601,7 @@
             "@plate/basic-nodes",
             "@plate/bubble",
             "@plate/message",
+            "@plate/plate-ai-icon",
             "@plate/suggestion",
             "@plate/user-directory",
             "button",
@@ -17679,6 +17774,7 @@
           "registryDependencies": [
             "@plate/suggestion",
             "@plate/board",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button"
           ]
@@ -17762,6 +17858,7 @@
             "@plate/basic-blocks",
             "@plate/basic-marks",
             "@plate/editor",
+            "@plate/plate-ai-icon",
             "button"
           ]
         },
@@ -17980,13 +18077,36 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "@plate/user-directory",
             "avatar"
           ]
+        },
+        {
+          "description": "Minimal monochrome Plate AI mark (Plate horizontal bar plus two expressive eyes) with bare and tile variants and eight live states.",
+          "files": [
+            {
+              "path": "components/editor/plate-ai-icon.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/plate-ai-icon.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ai"
+              }
+            ],
+            "examples": [
+              "ai-demo"
+            ]
+          },
+          "name": "plate-ai-icon",
+          "title": "Plate AI Icon",
+          "type": "registry:component"
         },
         {
           "description": "Solo AI caret and activity status pill for editors without SyncPlugin.",
@@ -18013,13 +18133,13 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
             "unified@^11.0.5"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "@plate/user-directory"
           ]
         },
@@ -18170,6 +18290,7 @@
             "@plate/editor",
             "@plate/link",
             "@plate/list",
+            "@plate/plate-ai-icon",
             "@plate/reference",
             "button",
             "popover"
@@ -18223,6 +18344,7 @@
             "@plate/editor",
             "@plate/link",
             "@plate/list",
+            "@plate/plate-ai-icon",
             "@plate/reference",
             "@plate/suggestion-review-bar",
             "@plate/user-directory",
@@ -18308,6 +18430,7 @@
             "@plate/link",
             "@plate/list",
             "@plate/markdown",
+            "@plate/plate-ai-icon",
             "@plate/reference",
             "@plate/suggestion",
             "badge",
@@ -19895,6 +20018,7 @@
             "@plate/marker",
             "@plate/message",
             "@plate/message-scroller",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "@plate/use-chat",
             "button",
@@ -19936,6 +20060,7 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "@plate/remote-cursor-overlay",
             "@plate/user-directory",
             "badge",
@@ -20066,6 +20191,7 @@
             "@plate/editor-context-menu",
             "@plate/editor-dropdown-menu",
             "@plate/font-color-toolbar-button",
+            "@plate/plate-ai-icon",
             "@plate/toolbar-overlay",
             "@plate/turn-into-block",
             "@plate/use-shortcut-props"
@@ -20171,6 +20297,7 @@
           ],
           "registryDependencies": [
             "@plate/floating-popover",
+            "@plate/plate-ai-icon",
             "@plate/plate-ui",
             "checkbox",
             "popover",
@@ -20337,6 +20464,7 @@
             "@plate/board",
             "@plate/editor-dropdown-menu",
             "@plate/editor-plugins-static",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "badge",
             "button",
@@ -20379,6 +20507,7 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "button",
             "popover"
           ]
@@ -20868,6 +20997,7 @@
             "@plate/suggestion",
             "@plate/comment",
             "@plate/floating-popover",
+            "@plate/plate-ai-icon",
             "@plate/use-visible-anchor",
             "@plate/user-directory",
             "avatar",
@@ -21443,6 +21573,7 @@
             "@plate/media-toolbar-button",
             "@plate/mode-toolbar-button",
             "@plate/more-toolbar-button",
+            "@plate/plate-ai-icon",
             "@plate/table-toolbar-button",
             "@plate/toolbar",
             "@plate/turn-into-toolbar-button"
@@ -21512,6 +21643,7 @@
             "@plate/font-color-toolbar-button",
             "@plate/link-toolbar-button",
             "@plate/mark-toolbar-button",
+            "@plate/plate-ai-icon",
             "@plate/suggestion-toolbar-button",
             "@plate/toolbar",
             "@plate/turn-into-toolbar-button",
@@ -22001,6 +22133,7 @@
             "@plate/inline-combobox",
             "@plate/inline-tabs-static",
             "@plate/media-url-dialog",
+            "@plate/plate-ai-icon",
             "@plate/turn-into-block",
             "@plate/web-bookmark-static",
             "alert-dialog",
@@ -22118,6 +22251,7 @@
           ],
           "registryDependencies": [
             "@plate/inline-tabs-static",
+            "@plate/plate-ai-icon",
             "@plate/user-directory",
             "button",
             "select"
@@ -22421,6 +22555,7 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "button",
             "input"
           ]
@@ -22583,6 +22718,7 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "button"
           ]
         },
@@ -22660,6 +22796,7 @@
             "lucide-react"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "@plate/records",
             "button",
             "input"
@@ -22742,6 +22879,7 @@
             "@plate/basic-nodes",
             "@plate/code-block",
             "@plate/diff",
+            "@plate/plate-ai-icon",
             "@plate/suggestion",
             "@plate/suggestion-review-bar",
             "@plate/user-directory",
@@ -23216,6 +23354,7 @@
           ],
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button",
             "input"
@@ -23265,6 +23404,7 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "button"
           ]
         },
@@ -23317,6 +23457,7 @@
             "@plate/reference",
             "@plate/floating-popover",
             "@plate/inline-combobox",
+            "@plate/plate-ai-icon",
             "button"
           ]
         },
@@ -23406,6 +23547,7 @@
             "@plate/link",
             "@plate/floating-popover",
             "@plate/inline-combobox",
+            "@plate/plate-ai-icon",
             "@plate/use-mounted",
             "button"
           ]
@@ -23529,6 +23671,7 @@
             "@plate/editor-static",
             "@plate/list-static",
             "@plate/lock-static",
+            "@plate/plate-ai-icon",
             "@plate/reference-static",
             "@plate/suggestion-review-bar",
             "@plate/suggestion-style",
@@ -23623,6 +23766,7 @@
             "@plate/editor-plugins-static",
             "@plate/editor-static",
             "@plate/inert-remote-media",
+            "@plate/plate-ai-icon",
             "@plate/workspace-ai-drawer-static",
             "button",
             "dialog",
@@ -23990,6 +24134,7 @@
             "@plate/agent-automation-engine",
             "@plate/agent-automations-static",
             "@plate/editor-dropdown-menu",
+            "@plate/plate-ai-icon",
             "button",
             "input",
             "switch",
@@ -24024,7 +24169,8 @@
             "lucide-react"
           ],
           "registryDependencies": [
-            "@plate/agent-automation-engine"
+            "@plate/agent-automation-engine",
+            "@plate/plate-ai-icon"
           ]
         },
         {
@@ -24132,6 +24278,7 @@
             "@plate/ai-block-engine",
             "@plate/ai-block-static",
             "@plate/editor-dropdown-menu",
+            "@plate/plate-ai-icon",
             "button",
             "textarea"
           ]
@@ -24166,11 +24313,11 @@
           "type": "registry:component",
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/ai-block-engine"
+            "@plate/ai-block-engine",
+            "@plate/plate-ai-icon"
           ]
         },
         {
@@ -24335,6 +24482,7 @@
           "registryDependencies": [
             "@plate/ai-block-engine",
             "@plate/editor-dropdown-menu",
+            "@plate/plate-ai-icon",
             "button"
           ]
         },
@@ -24800,6 +24948,7 @@
             "@plate/dropdown-chip",
             "@plate/suggestion",
             "@plate/mention",
+            "@plate/plate-ai-icon",
             "button",
             "input",
             "popover"
@@ -24975,6 +25124,7 @@
             "@plate/ai",
             "@plate/ai-config",
             "@plate/editor-command",
+            "@plate/plate-ai-icon",
             "button",
             "dialog",
             "input",
@@ -26216,6 +26366,7 @@
           "registryDependencies": [
             "@plate/command-argument-popover",
             "@plate/command-bar",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "button",
             "input-group"
@@ -26248,6 +26399,7 @@
           ],
           "registryDependencies": [
             "@plate/agent-composer",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "button",
             "input-group"
@@ -26381,13 +26533,13 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
             "@plate/basic-nodes",
             "@plate/editor",
             "@plate/lock",
+            "@plate/plate-ai-icon",
             "@plate/row-automations",
             "@plate/table"
           ]
@@ -26566,6 +26718,7 @@
           ],
           "registryDependencies": [
             "@plate/artifact-sandbox",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "button"
           ]
@@ -26890,6 +27043,7 @@
             "@plate/basic-nodes",
             "@plate/editor",
             "@plate/list",
+            "@plate/plate-ai-icon",
             "@plate/remote-cursor-overlay",
             "@plate/sync-review",
             "@plate/sync-status-indicator",
@@ -27762,6 +27916,7 @@
             "@plate/ink",
             "@plate/ink-gestures",
             "@plate/mode-toolbar-button",
+            "@plate/plate-ai-icon",
             "@plate/suggestion",
             "@plate/suggestion-review-bar",
             "@plate/toolbar",
@@ -27994,7 +28149,6 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
@@ -28003,6 +28157,7 @@
             "@plate/editor",
             "@plate/list",
             "@plate/lock",
+            "@plate/plate-ai-icon",
             "@plate/suggestion",
             "@plate/toc"
           ]
@@ -28204,6 +28359,7 @@
             "@plate/basic-marks",
             "@plate/editor",
             "@plate/live-block",
+            "@plate/plate-ai-icon",
             "button",
             "popover"
           ]
@@ -28480,6 +28636,7 @@
             "@plate/cursor-chat",
             "@plate/editor",
             "@plate/list",
+            "@plate/plate-ai-icon",
             "@plate/remote-cursor-overlay",
             "@plate/user-directory",
             "button"
@@ -28686,6 +28843,7 @@
             "@plate/editor",
             "@plate/editor-plugins",
             "@plate/guardrails",
+            "@plate/plate-ai-icon",
             "button",
             "input",
             "native-select",
@@ -29432,6 +29590,7 @@
             "@plate/markdown",
             "@plate/mention",
             "@plate/mention-static",
+            "@plate/plate-ai-icon",
             "@plate/table",
             "@plate/table-static",
             "@plate/toolbar",
@@ -29475,6 +29634,7 @@
             "@plate/editor",
             "@plate/field",
             "@plate/list",
+            "@plate/plate-ai-icon",
             "@plate/procedure-runner",
             "@plate/slash",
             "button"
@@ -29812,6 +29972,7 @@
             "@plate/editor",
             "@plate/field",
             "@plate/field-static",
+            "@plate/plate-ai-icon",
             "button",
             "toggle-group"
           ]
@@ -29962,6 +30123,7 @@
             "@plate/list",
             "@plate/lock",
             "@plate/markdown",
+            "@plate/plate-ai-icon",
             "@plate/suggestion",
             "@plate/table",
             "@plate/toolbar"
@@ -31293,6 +31455,7 @@
             "@plate/editor-plugins-static",
             "@plate/editor-static",
             "@plate/floating-popover",
+            "@plate/plate-ai-icon",
             "@plate/toolbar-overlay",
             "@plate/use-chat",
             "button"
@@ -31326,7 +31489,6 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -31334,6 +31496,7 @@
           ],
           "registryDependencies": [
             "@plate/editor",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "@plate/use-shortcut-props"
           ]
@@ -32028,6 +32191,7 @@
           ],
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "button",
             "popover"
@@ -32080,6 +32244,7 @@
             "@plate/editor",
             "@plate/marker",
             "@plate/message-scroller",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "badge",
             "button",
@@ -32414,6 +32579,7 @@
           "registryDependencies": [
             "@plate/draw-toolbar-button",
             "@plate/floating-popover",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button"
           ]
@@ -32497,6 +32663,7 @@
           "registryDependencies": [
             "@plate/ink",
             "@plate/suggestion",
+            "@plate/plate-ai-icon",
             "button",
             "input"
           ]
@@ -32543,6 +32710,7 @@
             "@plate/basic-blocks-static",
             "@plate/basic-marks-static",
             "@plate/editor-static",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button",
             "popover"
@@ -32584,6 +32752,7 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button",
             "popover",
@@ -32628,6 +32797,7 @@
           "registryDependencies": [
             "@plate/records",
             "@plate/media-image",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button",
             "input",
@@ -32796,6 +32966,7 @@
           "registryDependencies": [
             "@plate/board",
             "@plate/live-block",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button",
             "input",
@@ -32854,6 +33025,7 @@
             "@plate/editor",
             "@plate/marker",
             "@plate/message",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "@plate/suggestion",
             "@plate/user-directory",
@@ -32909,6 +33081,7 @@
             "@plate/bubble",
             "@plate/editor",
             "@plate/message",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "@plate/records",
             "button",
@@ -32961,6 +33134,7 @@
             "@plate/bubble",
             "@plate/marker",
             "@plate/message",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "button",
             "input",
@@ -33013,6 +33187,7 @@
             "@plate/basic-blocks",
             "@plate/basic-marks",
             "@plate/editor",
+            "@plate/plate-ai-icon",
             "button",
             "popover",
             "separator",
@@ -33062,6 +33237,7 @@
             "@plate/basic-nodes",
             "@plate/bubble",
             "@plate/message",
+            "@plate/plate-ai-icon",
             "@plate/suggestion",
             "@plate/user-directory",
             "button",
@@ -33234,6 +33410,7 @@
           "registryDependencies": [
             "@plate/suggestion",
             "@plate/board",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button"
           ]
@@ -33317,6 +33494,7 @@
             "@plate/basic-blocks",
             "@plate/basic-marks",
             "@plate/editor",
+            "@plate/plate-ai-icon",
             "button"
           ]
         },
@@ -33535,13 +33713,36 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "@plate/user-directory",
             "avatar"
           ]
+        },
+        {
+          "description": "Minimal monochrome Plate AI mark (Plate horizontal bar plus two expressive eyes) with bare and tile variants and eight live states.",
+          "files": [
+            {
+              "path": "components/editor/plate-ai-icon.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/plate-ai-icon.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ai"
+              }
+            ],
+            "examples": [
+              "ai-demo"
+            ]
+          },
+          "name": "plate-ai-icon",
+          "title": "Plate AI Icon",
+          "type": "registry:component"
         },
         {
           "description": "Solo AI caret and activity status pill for editors without SyncPlugin.",
@@ -33568,13 +33769,13 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
             "unified@^11.0.5"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "@plate/user-directory"
           ]
         },
@@ -33725,6 +33926,7 @@
             "@plate/editor",
             "@plate/link",
             "@plate/list",
+            "@plate/plate-ai-icon",
             "@plate/reference",
             "button",
             "popover"
@@ -33778,6 +33980,7 @@
             "@plate/editor",
             "@plate/link",
             "@plate/list",
+            "@plate/plate-ai-icon",
             "@plate/reference",
             "@plate/suggestion-review-bar",
             "@plate/user-directory",
@@ -33863,6 +34066,7 @@
             "@plate/link",
             "@plate/list",
             "@plate/markdown",
+            "@plate/plate-ai-icon",
             "@plate/reference",
             "@plate/suggestion",
             "badge",
@@ -35448,6 +35652,7 @@
             "@plate/marker",
             "@plate/message",
             "@plate/message-scroller",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "@plate/use-chat",
             "button",
@@ -35489,6 +35694,7 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "@plate/remote-cursor-overlay",
             "@plate/user-directory",
             "badge",
@@ -35619,6 +35825,7 @@
             "@plate/editor-context-menu",
             "@plate/editor-dropdown-menu",
             "@plate/font-color-toolbar-button",
+            "@plate/plate-ai-icon",
             "@plate/toolbar-overlay",
             "@plate/turn-into-block",
             "@plate/use-shortcut-props"
@@ -35724,6 +35931,7 @@
           ],
           "registryDependencies": [
             "@plate/floating-popover",
+            "@plate/plate-ai-icon",
             "@plate/plate-ui",
             "checkbox",
             "popover",
@@ -35890,6 +36098,7 @@
             "@plate/board",
             "@plate/editor-dropdown-menu",
             "@plate/editor-plugins-static",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "badge",
             "button",
@@ -35932,6 +36141,7 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "button",
             "popover"
           ]
@@ -36421,6 +36631,7 @@
             "@plate/suggestion",
             "@plate/comment",
             "@plate/floating-popover",
+            "@plate/plate-ai-icon",
             "@plate/use-visible-anchor",
             "@plate/user-directory",
             "avatar",
@@ -36996,6 +37207,7 @@
             "@plate/media-toolbar-button",
             "@plate/mode-toolbar-button",
             "@plate/more-toolbar-button",
+            "@plate/plate-ai-icon",
             "@plate/table-toolbar-button",
             "@plate/toolbar",
             "@plate/turn-into-toolbar-button"
@@ -37065,6 +37277,7 @@
             "@plate/font-color-toolbar-button",
             "@plate/link-toolbar-button",
             "@plate/mark-toolbar-button",
+            "@plate/plate-ai-icon",
             "@plate/suggestion-toolbar-button",
             "@plate/toolbar",
             "@plate/turn-into-toolbar-button",
@@ -37554,6 +37767,7 @@
             "@plate/inline-combobox",
             "@plate/inline-tabs-static",
             "@plate/media-url-dialog",
+            "@plate/plate-ai-icon",
             "@plate/turn-into-block",
             "@plate/web-bookmark-static",
             "alert-dialog",
@@ -37671,6 +37885,7 @@
           ],
           "registryDependencies": [
             "@plate/inline-tabs-static",
+            "@plate/plate-ai-icon",
             "@plate/user-directory",
             "button",
             "select"
@@ -37974,6 +38189,7 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "button",
             "input"
           ]
@@ -38136,6 +38352,7 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "button"
           ]
         },
@@ -38213,6 +38430,7 @@
             "lucide-react"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "@plate/records",
             "button",
             "input"
@@ -38295,6 +38513,7 @@
             "@plate/basic-nodes",
             "@plate/code-block",
             "@plate/diff",
+            "@plate/plate-ai-icon",
             "@plate/suggestion",
             "@plate/suggestion-review-bar",
             "@plate/user-directory",
@@ -38769,6 +38988,7 @@
           ],
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
+            "@plate/plate-ai-icon",
             "@plate/toolbar",
             "button",
             "input"
@@ -38818,6 +39038,7 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/plate-ai-icon",
             "button"
           ]
         },
@@ -38870,6 +39091,7 @@
             "@plate/reference",
             "@plate/floating-popover",
             "@plate/inline-combobox",
+            "@plate/plate-ai-icon",
             "button"
           ]
         },
@@ -38959,6 +39181,7 @@
             "@plate/link",
             "@plate/floating-popover",
             "@plate/inline-combobox",
+            "@plate/plate-ai-icon",
             "@plate/use-mounted",
             "button"
           ]
@@ -39082,6 +39305,7 @@
             "@plate/editor-static",
             "@plate/list-static",
             "@plate/lock-static",
+            "@plate/plate-ai-icon",
             "@plate/reference-static",
             "@plate/suggestion-review-bar",
             "@plate/suggestion-style",
@@ -39176,6 +39400,7 @@
             "@plate/editor-plugins-static",
             "@plate/editor-static",
             "@plate/inert-remote-media",
+            "@plate/plate-ai-icon",
             "@plate/workspace-ai-drawer-static",
             "button",
             "dialog",
@@ -39543,6 +39768,7 @@
             "@plate/agent-automation-engine",
             "@plate/agent-automations-static",
             "@plate/editor-dropdown-menu",
+            "@plate/plate-ai-icon",
             "button",
             "input",
             "switch",
@@ -39577,7 +39803,8 @@
             "lucide-react"
           ],
           "registryDependencies": [
-            "@plate/agent-automation-engine"
+            "@plate/agent-automation-engine",
+            "@plate/plate-ai-icon"
           ]
         },
         {
@@ -39685,6 +39912,7 @@
             "@plate/ai-block-engine",
             "@plate/ai-block-static",
             "@plate/editor-dropdown-menu",
+            "@plate/plate-ai-icon",
             "button",
             "textarea"
           ]
@@ -39719,11 +39947,11 @@
           "type": "registry:component",
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/ai-block-engine"
+            "@plate/ai-block-engine",
+            "@plate/plate-ai-icon"
           ]
         },
         {
@@ -39888,6 +40116,7 @@
           "registryDependencies": [
             "@plate/ai-block-engine",
             "@plate/editor-dropdown-menu",
+            "@plate/plate-ai-icon",
             "button"
           ]
         },
@@ -40353,6 +40582,7 @@
             "@plate/dropdown-chip",
             "@plate/suggestion",
             "@plate/mention",
+            "@plate/plate-ai-icon",
             "button",
             "input",
             "popover"
@@ -40528,6 +40758,7 @@
             "@plate/ai",
             "@plate/ai-config",
             "@plate/editor-command",
+            "@plate/plate-ai-icon",
             "button",
             "dialog",
             "input",
@@ -41769,6 +42000,7 @@
           "registryDependencies": [
             "@plate/command-argument-popover",
             "@plate/command-bar",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "button",
             "input-group"
@@ -41801,6 +42033,7 @@
           ],
           "registryDependencies": [
             "@plate/agent-composer",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "button",
             "input-group"
@@ -41934,13 +42167,13 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
             "@plate/basic-nodes",
             "@plate/editor",
             "@plate/lock",
+            "@plate/plate-ai-icon",
             "@plate/row-automations",
             "@plate/table"
           ]
@@ -42119,6 +42352,7 @@
           ],
           "registryDependencies": [
             "@plate/artifact-sandbox",
+            "@plate/plate-ai-icon",
             "@plate/prompt-editor",
             "button"
           ]
@@ -42443,6 +42677,7 @@
             "@plate/basic-nodes",
             "@plate/editor",
             "@plate/list",
+            "@plate/plate-ai-icon",
             "@plate/remote-cursor-overlay",
             "@plate/sync-review",
             "@plate/sync-status-indicator",
@@ -43315,6 +43550,7 @@
             "@plate/ink",
             "@plate/ink-gestures",
             "@plate/mode-toolbar-button",
+            "@plate/plate-ai-icon",
             "@plate/suggestion",
             "@plate/suggestion-review-bar",
             "@plate/toolbar",
@@ -43547,7 +43783,6 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
@@ -43556,6 +43791,7 @@
             "@plate/editor",
             "@plate/list",
             "@plate/lock",
+            "@plate/plate-ai-icon",
             "@plate/suggestion",
             "@plate/toc"
           ]
@@ -43757,6 +43993,7 @@
             "@plate/basic-marks",
             "@plate/editor",
             "@plate/live-block",
+            "@plate/plate-ai-icon",
             "button",
             "popover"
           ]
@@ -44033,6 +44270,7 @@
             "@plate/cursor-chat",
             "@plate/editor",
             "@plate/list",
+            "@plate/plate-ai-icon",
             "@plate/remote-cursor-overlay",
             "@plate/user-directory",
             "button"
@@ -44239,6 +44477,7 @@
             "@plate/editor",
             "@plate/editor-plugins",
             "@plate/guardrails",
+            "@plate/plate-ai-icon",
             "button",
             "input",
             "native-select",
@@ -44985,6 +45224,7 @@
             "@plate/markdown",
             "@plate/mention",
             "@plate/mention-static",
+            "@plate/plate-ai-icon",
             "@plate/table",
             "@plate/table-static",
             "@plate/toolbar",
@@ -45028,6 +45268,7 @@
             "@plate/editor",
             "@plate/field",
             "@plate/list",
+            "@plate/plate-ai-icon",
             "@plate/procedure-runner",
             "@plate/slash",
             "button"
@@ -45365,6 +45606,7 @@
             "@plate/editor",
             "@plate/field",
             "@plate/field-static",
+            "@plate/plate-ai-icon",
             "button",
             "toggle-group"
           ]
@@ -45515,6 +45757,7 @@
             "@plate/list",
             "@plate/lock",
             "@plate/markdown",
+            "@plate/plate-ai-icon",
             "@plate/suggestion",
             "@plate/table",
             "@plate/toolbar"

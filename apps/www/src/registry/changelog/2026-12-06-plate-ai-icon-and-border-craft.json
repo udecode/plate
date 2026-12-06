@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-plate-ai-icon-and-border-craft",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-plate-ai-icon-and-border-craft.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "update",
+  "summary": "Add PlateAiIcon across AI UI and square single-side accent borders",
+  "targets": [
+    {
+      "name": "plate-ai-icon",
+      "files": ["apps/www/src/registry/components/editor/plate-ai-icon.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/ai-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-menu",
+      "files": ["apps/www/src/registry/components/editor/ai-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-caret",
+      "files": ["apps/www/src/registry/components/editor/ai-caret.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
+        "apps/www/src/registry/lib/workspace-ai-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "deep-research",
+      "files": ["apps/www/src/registry/components/editor/deep-research.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-dataviz",
+      "files": ["apps/www/src/registry/components/editor/records-dataviz.tsx"],
+      "definitionFiles": [],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-plate-ai-icon-and-border-craft-1",
+      "kind": "behavior",
+      "summary": "Add `<PlateAiIcon />` with `bare` and `tile` variants plus `idle`, `thinking`, `writing`, `serious`, `confirm`, `listening`, `done`, and `blocked` expression states.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["plate-ai-icon"],
+      "source": {
+        "line": 12,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-plate-ai-icon-and-border-craft",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-06-plate-ai-icon-and-border-craft-2",
+      "kind": "behavior",
+      "summary": "Replace generic sparkle and wand icons with `<PlateAiIcon />` and square bordered single-side edges (`rounded-r-md rounded-l-none border-l-2`).",
+      "details": [],
+      "migrationNotes": [
+        "Replace generic sparkle and wand icons with `<PlateAiIcon />` and square bordered single-side edges (`rounded-r-md rounded-l-none border-l-2`)."
+      ],
+      "targets": [
+        "ai-toolbar-button",
+        "ai-menu",
+        "ai-caret",
+        "workspace-ai-drawer",
+        "deep-research",
+        "records-dataviz"
+      ],
+      "source": {
+        "line": 13,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-plate-ai-icon-and-border-craft",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

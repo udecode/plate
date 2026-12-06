@@ -9,7 +9,6 @@ import {
   MessageSquareTextIcon,
   RotateCcwIcon,
   SlidersHorizontalIcon,
-  SparklesIcon,
   XIcon,
 } from 'lucide-react';
 import {
@@ -61,6 +60,7 @@ import {
   readMeetingChange,
   readMeetingLinks,
 } from '@/registry/components/editor/meeting-to-spec-engine';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   BacklinksPanel,
   createReferenceWorkspaceStore,
@@ -472,7 +472,7 @@ function MeetingWorkspace({ onReset }: { onReset: () => void }) {
                   {busy ? (
                     <Loader2Icon className="animate-spin" />
                   ) : (
-                    <SparklesIcon />
+                    <PlateAiIcon />
                   )}
                   Enhance
                 </Button>

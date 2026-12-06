@@ -76,7 +76,7 @@ export function SinkFixedToolbarButtons({ kit }: { kit: SinkKit }) {
 
       <ToolbarGroup>
         <AIToolbarButton tooltip="AI commands">
-          <Icon name="wandSparkles" />
+          <Icon name="plateAi" />
         </AIToolbarButton>
       </ToolbarGroup>
 
@@ -159,7 +159,7 @@ export function SinkFloatingToolbarButtons({ kit }: { kit: SinkKit }) {
     <>
       <ToolbarGroup>
         <AIToolbarButton tooltip="AI commands">
-          <Icon name="wandSparkles" />
+          <Icon name="plateAi" />
           Ask AI
         </AIToolbarButton>
       </ToolbarGroup>
@@ -690,7 +690,7 @@ export function AIAssistantCard({
       data-slot="card"
     >
       <div className="flex items-center gap-2 text-xs font-medium">
-        <Icon className="size-3.5 text-primary" name="sparkles" />
+        <Icon className="size-3.5 text-primary" name="plateAi" />
         <span>Rewrite concisely</span>
         <span
           className={cn(
@@ -885,7 +885,7 @@ export function BlockMenuCard({ kit }: { kit: SinkKit }) {
             'flex items-center bg-accent text-accent-foreground'
           )}
         >
-          <Icon className="size-4" name="wand" />
+          <Icon className="size-4" name="plateAi" />
           <span>Ask AI</span>
         </div>
         <div className={cn(surface.menuSubTrigger, 'flex items-center')}>

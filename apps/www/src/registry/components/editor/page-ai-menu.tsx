@@ -8,7 +8,6 @@ import {
   ExternalLinkIcon,
   FileTextIcon,
   ShieldCheckIcon,
-  SparklesIcon,
 } from 'lucide-react';
 import { NodeApi } from 'platejs';
 import { MarkdownPlugin } from 'platejs/markdown';
@@ -26,6 +25,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   type AiBlockContextSection,
   evaluatePageAiChromePolicy,
@@ -172,7 +172,7 @@ export function PageAiMenu({
             variant="outline"
           >
             {cloudSafe.allowed ? (
-              <SparklesIcon />
+              <PlateAiIcon />
             ) : (
               <ShieldCheckIcon className="text-amber-600 dark:text-amber-400" />
             )}
@@ -195,7 +195,7 @@ export function PageAiMenu({
                   if (policy?.allowCopyForAi) onAskAi(policy.copyMarkdown);
                 }}
               >
-                <SparklesIcon />
+                <PlateAiIcon />
                 Ask AI about this page
               </DropdownMenuItem>
             ) : null}

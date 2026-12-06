@@ -8,7 +8,6 @@ import {
   Copy,
   FileText,
   Link2,
-  Sparkles,
 } from 'lucide-react';
 import * as React from 'react';
 import type { ComponentPropsWithoutRef, Ref } from 'react';
@@ -29,6 +28,7 @@ import {
 import { Separator } from '@/components/ui/separator';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { cn } from '@/lib/utils';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import { Icons } from './icons';
 
@@ -95,7 +95,7 @@ const menuItems = [
   {
     getHref: (context: DocsCopyPageItemContext) =>
       getLLMPromptUrl('https://claude.ai/new', context),
-    icon: Sparkles,
+    icon: PlateAiIcon,
     key: 'claude',
     label: 'Ask in Claude',
   },

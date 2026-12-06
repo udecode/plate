@@ -13,9 +13,7 @@ import {
   PenLine,
   Play,
   RotateCcw,
-  SparklesIcon,
   TriangleAlert,
-  WandSparkles,
   X,
 } from 'lucide-react';
 import { type Decoration, definePlugin, TextApi } from 'platejs';
@@ -30,6 +28,7 @@ import {
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   appendReplayEvent,
   type AuthorshipOrigin,
@@ -267,7 +266,7 @@ function OriginIcon({
     return <Copy className={className} />;
   }
   if (origin === 'ai') {
-    return <SparklesIcon className={className} />;
+    return <PlateAiIcon className={className} />;
   }
 
   return <KeyboardIcon className={className} />;
@@ -1035,7 +1034,7 @@ export function WritingReplayPlayer({
                     size="sm"
                     variant="outline"
                   >
-                    <WandSparkles className="size-3 text-violet-600 dark:text-violet-400" />
+                    <PlateAiIcon className="size-3 text-violet-600 dark:text-violet-400" />
                     {isStreamingAi ? 'Streaming…' : 'Stream AI'}
                   </Button>
                 </div>
@@ -1232,7 +1231,7 @@ export function WritingReplayPlayer({
                 onClick={() => seekTo(firstAiIndex)}
                 type="button"
               >
-                <SparklesIcon className="size-3" />
+                <PlateAiIcon className="size-3" />
                 <span>AI block</span>
               </button>
             )}

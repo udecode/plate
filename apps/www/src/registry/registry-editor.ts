@@ -1213,6 +1213,23 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
+      'Minimal monochrome Plate AI mark (Plate horizontal bar plus two expressive eyes) with bare and tile variants and eight live states.',
+    files: [
+      {
+        path: 'components/editor/plate-ai-icon.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/ai' }],
+      examples: ['ai-demo'],
+    },
+    name: 'plate-ai-icon',
+    title: 'Plate AI Icon',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Solo AI caret and activity status pill for editors without SyncPlugin.',
     files: [
       {

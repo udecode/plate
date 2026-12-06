@@ -70,7 +70,6 @@ import {
   ServerIcon,
   SlashIcon,
   SmileIcon,
-  SparklesIcon,
   SplitSquareVerticalIcon,
   SquareDashedIcon,
   SquareMIcon,
@@ -92,12 +91,13 @@ import {
   UsersIcon,
 } from 'lucide-react';
 
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import type { SidebarNavItem } from '@/types/nav';
 
 export const DocIcons = {
-  ai: SparklesIcon,
-  'ai-menu': SparklesIcon,
-  'ai-toolbar-button': SparklesIcon,
+  ai: PlateAiIcon,
+  'ai-menu': PlateAiIcon,
+  'ai-toolbar-button': PlateAiIcon,
   'alert-dialog': SquareStackIcon,
   'align-toolbar-button': AlignCenterIcon,
   autoformat: PercentIcon,

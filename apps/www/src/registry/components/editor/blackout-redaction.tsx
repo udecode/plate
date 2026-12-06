@@ -8,7 +8,6 @@ import {
   LockIcon,
   RotateCcwIcon,
   ScanIcon,
-  SparklesIcon,
   XIcon,
 } from 'lucide-react';
 import { createEditor, type EditorDocumentValue, NodeApi } from 'platejs';
@@ -56,6 +55,7 @@ import {
   verifyClientZeroLeak,
 } from '@/registry/components/editor/blackout-redaction-engine';
 import { EditorStatic } from '@/registry/components/editor/editor-static';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
 /** Chisel-tip black marker that turns a drag into a redaction. */
@@ -496,7 +496,7 @@ function PiiProposalRow({
           </span>
           {span.source === 'ai' && (
             <span className="inline-flex items-center gap-0.5 rounded bg-violet-500/10 px-1 py-px text-xs font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">
-              <SparklesIcon className="size-2.5" />
+              <PlateAiIcon className="size-2.5" />
               AI
             </span>
           )}
@@ -650,7 +650,7 @@ export function BlackoutPiiButton({
               size="xs"
               variant="outline"
             >
-              <SparklesIcon
+              <PlateAiIcon
                 className={cn(aiStatus === 'scanning' && 'animate-pulse')}
               />
               {aiStatus === 'scanning' ? 'Scanning…' : 'Run AI scan'}

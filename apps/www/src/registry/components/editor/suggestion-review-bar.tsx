@@ -6,7 +6,6 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronUpIcon,
-  SparklesIcon,
   Undo2Icon,
   XIcon,
 } from 'lucide-react';
@@ -48,6 +47,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { BaseInlineTabGroupPlugin } from '@/registry/components/editor/inline-tabs-plugin';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   isAIAuthorId,
   useUser,
@@ -393,7 +393,7 @@ function AuthorOption({ authorId }: { authorId: string }) {
   return (
     <SelectItem className="text-xs" value={`${AUTHOR_VALUE_PREFIX}${authorId}`}>
       {isAIAuthorId(authorId) && (
-        <SparklesIcon className="size-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
+        <PlateAiIcon className="size-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
       )}
       {user?.name ?? authorId}
     </SelectItem>
@@ -406,7 +406,7 @@ function ActiveAuthorLabel({ authorId }: { authorId: string }) {
   return (
     <span className="flex min-w-0 items-center gap-1 font-medium text-foreground">
       {isAIAuthorId(authorId) && (
-        <SparklesIcon className="size-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
+        <PlateAiIcon className="size-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
       )}
       <span className="truncate">{user?.name ?? authorId}</span>
     </span>

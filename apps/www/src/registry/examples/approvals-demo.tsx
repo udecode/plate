@@ -1,7 +1,6 @@
 'use client';
 
 import { cn } from 'cn';
-import { SparklesIcon } from 'lucide-react';
 import type { InitialValue } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
@@ -18,6 +17,7 @@ import {
 } from '@/registry/components/editor/editor';
 import { ListKit } from '@/registry/components/editor/list';
 import { LockKit } from '@/registry/components/editor/lock';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { TocKit } from '@/registry/components/editor/toc';
 import {
@@ -98,7 +98,7 @@ function ApprovalsWorkbench({
                   type="button"
                 >
                   {role.isAgent ? (
-                    <SparklesIcon className="size-3.5" />
+                    <PlateAiIcon className="size-3.5" />
                   ) : (
                     <span
                       aria-hidden

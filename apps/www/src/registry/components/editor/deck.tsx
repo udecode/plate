@@ -1,6 +1,6 @@
 'use client';
 
-import { Check, Frame, Sparkles, Undo2, Wand2, X } from 'lucide-react';
+import { Check, Frame, Undo2, X } from 'lucide-react';
 import { createEditorView, type Editor, type Value } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { useOptionalEditor } from 'platejs/react';
@@ -11,6 +11,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import type { DeckJsonNode } from '@/registry/components/editor/deck-projection';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 export type DeckSlideLayoutKind =
   | 'bullets'
@@ -1665,7 +1666,7 @@ export function DeckLayoutPanel({
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Sparkles className="size-4 text-foreground" />
+          <PlateAiIcon className="size-4 text-foreground" />
           <h2 className="text-sm font-semibold">AI Slide Layout Generator</h2>
           {controller.plan && (
             <Badge
@@ -1753,7 +1754,7 @@ export function DeckLayoutPanel({
             type="button"
             variant="outline"
           >
-            <Wand2 className="mr-1.5 size-3.5" />
+            <PlateAiIcon className="mr-1.5 size-3.5" />
             {controller.isGenerating ? 'Planning...' : 'Preview slides'}
           </Button>
           <Button

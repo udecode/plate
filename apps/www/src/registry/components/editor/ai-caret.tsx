@@ -1,7 +1,6 @@
 'use client';
 
 import { cn } from 'cn';
-import { SparklesIcon } from 'lucide-react';
 import type { EditorAgent } from 'platejs/ai';
 import {
   useEditorAgentCaretGeometry,
@@ -10,6 +9,7 @@ import {
 import { type Editor, useEditor } from 'platejs/react';
 import * as React from 'react';
 
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { useUser } from '@/registry/components/editor/user-directory';
 
 const AI_STATE_LABELS: Readonly<Record<string, string>> = {
@@ -213,7 +213,17 @@ export function AiCaret({
           data-ai-state={presence.state}
           data-slot="ai-caret-pill"
         >
-          <SparklesIcon aria-hidden className="size-3 shrink-0" />
+          <PlateAiIcon
+            aria-hidden
+            className="size-3 shrink-0"
+            state={
+              presence.state === 'writing'
+                ? 'writing'
+                : presence.state === 'thinking' || presence.state === 'reading'
+                  ? 'thinking'
+                  : 'idle'
+            }
+          />
           <span className="truncate">{name}</span>
           {statusLabel && (
             <span className="shrink-0" data-ai-caret-status="">
@@ -282,7 +292,7 @@ export function AiCaret({
             : caretTop + caretHeight,
         }}
       >
-        <SparklesIcon aria-hidden className="size-3 shrink-0" />
+        <PlateAiIcon aria-hidden className="size-3 shrink-0" />
         <span className="truncate">{name}</span>
         {statusLabel && (
           <span className="shrink-0" data-ai-caret-status="">

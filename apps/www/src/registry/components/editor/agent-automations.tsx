@@ -10,7 +10,6 @@ import {
   MessageSquareIcon,
   PlayIcon,
   ShieldCheckIcon,
-  SparklesIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
 import { type Descendant, type Editor, createEditorView } from 'platejs';
@@ -29,6 +28,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   type AgentConnectorManifest,
   type AgentSkillSpec,
@@ -819,7 +819,7 @@ export function SkillPluginStudio({
         className="flex flex-col gap-2"
       >
         <div className="flex flex-wrap items-center gap-1.5">
-          <SparklesIcon aria-hidden className="size-4" />
+          <PlateAiIcon aria-hidden className="size-4" />
           <h3 className="text-sm font-semibold" id={`${formId}-skill`}>
             Skill
           </h3>

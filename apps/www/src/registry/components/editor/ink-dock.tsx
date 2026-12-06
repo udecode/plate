@@ -10,7 +10,6 @@ import {
   EyeOffIcon,
   HandIcon,
   RotateCcw,
-  SparklesIcon,
   Trash2Icon,
   X,
 } from 'lucide-react';
@@ -44,6 +43,7 @@ import {
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
 
 /** Request payload passed when the user triggers Send on `InkDock`. */
@@ -764,7 +764,7 @@ export function InkDock() {
                     {sentFlash ? (
                       <CheckIcon className="me-1.5 size-3.5" />
                     ) : (
-                      <SparklesIcon className="me-1.5 size-3.5" />
+                      <PlateAiIcon className="me-1.5 size-3.5" />
                     )}
                     {sentFlash ? 'Sent' : 'Send'}
                   </Button>
@@ -959,7 +959,7 @@ export function InkDock() {
                 onClick={handleSendOwn}
                 tooltip="Send your ink to agent"
               >
-                {sentFlash ? <CheckIcon /> : <SparklesIcon />}
+                {sentFlash ? <CheckIcon /> : <PlateAiIcon />}
                 <span className="text-xs font-medium max-sm:sr-only">
                   {sentFlash ? 'Sent' : 'Send'}
                 </span>

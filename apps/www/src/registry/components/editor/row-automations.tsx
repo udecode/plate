@@ -6,7 +6,6 @@ import {
   EyeOffIcon,
   LockIcon,
   MessageSquareTextIcon,
-  SparklesIcon,
   XIcon,
 } from 'lucide-react';
 import { type Descendant, ElementApi, NodeApi } from 'platejs';
@@ -16,6 +15,7 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {
   type RowAutomationActor,
@@ -312,7 +312,7 @@ function RunTimeline({
             <span className="font-medium">{run.triggerKind}</span>
             <span className="truncate text-muted-foreground">
               {run.actorIsAgent ? (
-                <SparklesIcon className="mr-0.5 inline size-3" />
+                <PlateAiIcon className="mr-0.5 inline size-3" />
               ) : null}
               {nameOf(run.actorId)}
             </span>

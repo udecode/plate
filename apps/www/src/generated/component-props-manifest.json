@@ -8272,6 +8272,43 @@
         ]
       }
     ],
+    "plate-ai-icon": [
+      {
+        "name": "PlateAiIcon",
+        "props": [
+          {
+            "name": "state",
+            "required": false,
+            "type": "PlateAiIconState",
+            "default": "'idle'"
+          },
+          {
+            "name": "variant",
+            "required": false,
+            "type": "PlateAiIconVariant",
+            "default": "'bare'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/plate-ai-icon.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "ai-icon"
+            ]
+          },
+          {
+            "name": "data-state"
+          },
+          {
+            "name": "data-variant"
+          }
+        ],
+        "extends": [
+          "React.SVGProps<SVGSVGElement>"
+        ]
+      }
+    ],
     "playbook": [
       {
         "name": "ClauseElement",

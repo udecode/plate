@@ -19,7 +19,6 @@ import {
   QuoteIcon,
   RotateCcwIcon,
   Share2Icon,
-  SparklesIcon,
   SquareIcon,
   XIcon,
 } from 'lucide-react';
@@ -84,6 +83,7 @@ import {
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { CodeBlockKit } from '@/registry/components/editor/code-block';
 import { DocumentDiff } from '@/registry/components/editor/diff';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import {
@@ -2359,7 +2359,7 @@ function WorkspaceMessage({
       data-state={turn?.status}
     >
       <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-foreground text-background">
-        <SparklesIcon className="size-3.5" />
+        <PlateAiIcon className="size-3.5" />
       </div>
       <div className="min-w-0 flex-1 pt-0.5 text-sm leading-6">
         <p>{message.text}</p>

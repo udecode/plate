@@ -78,7 +78,6 @@ import {
   Settings,
   Settings2,
   Smile,
-  Sparkles,
   Square,
   Strikethrough,
   Subscript,
@@ -91,11 +90,12 @@ import {
   Ungroup,
   Unlink,
   UploadIcon,
-  Wand,
   WrapText,
   X,
 } from 'lucide-react';
 import React from 'react';
+
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 export type Icon = LucideIcon;
 
@@ -201,7 +201,7 @@ const tailwind = (props: LucideProps) => (
 
 export const Icons = {
   add: Plus,
-  ai: Sparkles,
+  ai: PlateAiIcon,
   alignCenter: AlignCenter,
   alignJustify: AlignJustify,
   alignLeft: AlignLeft,
@@ -258,7 +258,7 @@ export const Icons = {
   highlight: Highlighter,
   hr: Minus,
   image: Image,
-  improve: Wand,
+  improve: PlateAiIcon,
   indent: Indent,
   italic: Italic,
   kbd: Keyboard,

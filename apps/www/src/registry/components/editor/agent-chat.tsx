@@ -18,7 +18,6 @@ import {
   MessageSquareTextIcon,
   QuoteIcon,
   RotateCcwIcon,
-  SparklesIcon,
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
@@ -69,6 +68,7 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from '@/registry/components/editor/message-scroller';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import { PromptEditor } from '@/registry/components/editor/prompt-editor';
 import {
@@ -1500,7 +1500,7 @@ function AgentChatSession({
       data-status={chat.status}
     >
       <header className="flex items-center gap-2 border-b px-3 py-2">
-        <SparklesIcon className="size-4 text-muted-foreground" aria-hidden />
+        <PlateAiIcon className="size-4 text-muted-foreground" aria-hidden />
         <h2 className="grow text-sm font-medium">Document agent</h2>
         {canClear && (
           <Button

@@ -9,7 +9,6 @@ import {
   MicIcon,
   PencilIcon,
   PinIcon,
-  WandSparklesIcon,
   XIcon,
 } from 'lucide-react';
 import * as React from 'react';
@@ -27,6 +26,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {
   applyPromptSlotValues,
@@ -565,7 +565,7 @@ export function PromptVoiceControl({
           aria-live="polite"
           className="inline-flex h-6 min-w-0 items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300"
         >
-          <WandSparklesIcon className="size-3 shrink-0" />
+          <PlateAiIcon className="size-3 shrink-0" />
           <span className="truncate">
             {first
               ? `Fixed: "${first.from}" → "${first.to}"`

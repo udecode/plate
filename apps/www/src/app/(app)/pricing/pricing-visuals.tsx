@@ -11,7 +11,6 @@ import {
   LockIcon,
   PenToolIcon,
   ShieldCheckIcon,
-  SparklesIcon,
   TicketIcon,
   UserIcon,
   XIcon,
@@ -20,6 +19,7 @@ import * as React from 'react';
 
 import { BUSINESS_CANARY_COUNT } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 type VisualLocale = 'cn' | 'en';
 type Tone = 'amber' | 'emerald' | 'neutral' | 'rose' | 'sky' | 'violet';
@@ -812,7 +812,7 @@ const SLICE_VISUALS: Record<string, (locale: VisualLocale) => React.ReactNode> =
       return (
         <Sheet>
           <div className="flex items-center gap-1 rounded-md border px-1.5 py-1 shadow-xs">
-            <SparklesIcon
+            <PlateAiIcon
               aria-hidden
               className="size-3 shrink-0 text-violet-500"
             />

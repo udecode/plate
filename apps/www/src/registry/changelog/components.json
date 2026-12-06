@@ -11,6 +11,7 @@
     ],
     "ai-menu": [
       "2026-12-06-ai-show-changes-toggle",
+      "2026-12-06-plate-ai-icon-and-border-craft",
       "2026-12-05-floating-toolbar-boundary-and-margin-cards",
       "2026-12-05-notion-ai-parity",
       "2026-12-04-ui-async-resilience",
@@ -80,6 +81,7 @@
     ],
     "workspace-ai-drawer": [
       "2026-12-06-ai-show-changes-toggle",
+      "2026-12-06-plate-ai-icon-and-border-craft",
       "2026-12-06-workspace-ai-chat-actions",
       "2026-12-05-notion-ai-parity",
       "2026-12-05-workspace-ai-drawer-controls",
@@ -249,6 +251,25 @@
       "2026-08-04-infer-node-props-from-plugins",
       "2025-11-20-biome-ultracite"
     ],
+    "plate-ai-icon": ["2026-12-06-plate-ai-icon-and-border-craft"],
+    "ai-toolbar-button": [
+      "2026-12-06-plate-ai-icon-and-border-craft",
+      "2026-12-05-floating-toolbar-boundary-and-margin-cards",
+      "2026-12-05-notion-ai-parity",
+      "2026-12-04-notion-grade-editor-menus",
+      "2026-11-30-toolbar-composition-and-parity",
+      "2026-11-29-ai-agent-and-webmcp",
+      "2026-11-29-editor-can-menus-and-shortcut-labels",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "ai-caret": [
+      "2026-12-06-plate-ai-icon-and-border-craft",
+      "2026-12-05-fix-light-surface-primary-contrast",
+      "2026-12-01-agent-bridge-confinement-and-comments",
+      "2026-11-30-ai-first-class-author"
+    ],
+    "deep-research": ["2026-12-06-plate-ai-icon-and-border-craft"],
+    "records-dataviz": ["2026-12-06-plate-ai-icon-and-border-craft"],
     "comment-toolbar-button": [
       "2026-12-06-preview-comment-anchors",
       "2026-12-05-floating-toolbar-selection-card",
@@ -1008,11 +1029,6 @@
       "2026-08-18-complete-v54-ast-contracts",
       "2026-08-17-flat-editor-registry"
     ],
-    "ai-caret": [
-      "2026-12-05-fix-light-surface-primary-contrast",
-      "2026-12-01-agent-bridge-confinement-and-comments",
-      "2026-11-30-ai-first-class-author"
-    ],
     "select-editor": [
       "2026-12-05-fix-safari-subscript-shortcut-and-tag-drop",
       "2026-12-01-inline-void-chip-drag",
@@ -1041,15 +1057,6 @@
       "2026-12-05-floating-toolbar-boundary-and-margin-cards",
       "2026-12-02-comments-reactions-search-and-draft-guards",
       "2026-11-28-authored-user-directory-and-discussion-cleanup"
-    ],
-    "ai-toolbar-button": [
-      "2026-12-05-floating-toolbar-boundary-and-margin-cards",
-      "2026-12-05-notion-ai-parity",
-      "2026-12-04-notion-grade-editor-menus",
-      "2026-11-30-toolbar-composition-and-parity",
-      "2026-11-29-ai-agent-and-webmcp",
-      "2026-11-29-editor-can-menus-and-shortcut-labels",
-      "2026-08-17-flat-editor-registry"
     ],
     "floating-toolbar-buttons": [
       "2026-12-05-floating-toolbar-selection-card",

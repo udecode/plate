@@ -12,7 +12,6 @@ import {
   LockOpenIcon,
   PlusIcon,
   RefreshCwIcon,
-  SparklesIcon,
   SquareSplitHorizontalIcon,
   UnlinkIcon,
   UsersIcon,
@@ -46,6 +45,7 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {
   applyStatusTrackerMutation,
@@ -1447,7 +1447,7 @@ export function UnlinkedMentionsDrawer({
         type="button"
         variant="outline"
       >
-        <SparklesIcon className="size-3.5 text-foreground" />
+        <PlateAiIcon className="size-3.5 text-foreground" />
         <span>Unlinked mentions</span>
         <span
           className={cn(
@@ -1479,7 +1479,7 @@ export function UnlinkedMentionsDrawer({
             <div className="flex items-center justify-between border-b border-border px-4 py-3">
               <div className="flex flex-col gap-0.5">
                 <div className="flex items-center gap-2">
-                  <SparklesIcon className="size-4 text-foreground" />
+                  <PlateAiIcon className="size-4 text-foreground" />
                   <h2 className="text-sm font-semibold text-foreground">
                     Unlinked mentions
                   </h2>

@@ -12,7 +12,6 @@ import {
   LinkIcon,
   LockIcon,
   PencilLineIcon,
-  SparklesIcon,
   StarIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
@@ -67,6 +66,7 @@ import {
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { Bubble, BubbleContent } from '@/registry/components/editor/bubble';
 import { Message, MessageContent } from '@/registry/components/editor/message';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import {
   UserDirectoryProvider,
@@ -709,7 +709,7 @@ export function ArtifactForkRemixWorkspace({
                 return (
                   <Message key={entry.id}>
                     <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
-                      <SparklesIcon className="size-3" />
+                      <PlateAiIcon className="size-3" />
                     </span>
                     <MessageContent className="gap-2">
                       <p className="text-sm leading-relaxed text-foreground">

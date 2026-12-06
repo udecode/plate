@@ -39,13 +39,10 @@ import {
   SettingsIcon,
   ShareIcon,
   ShieldCheckIcon,
-  SparklesIcon,
   SquareIcon,
   SquarePenIcon,
   Trash2Icon,
   Undo2Icon,
-  WandIcon,
-  WandSparklesIcon,
   XIcon,
 } from 'lucide-react';
 import { type Value, ElementApi, NodeApi, TextApi } from 'platejs';
@@ -111,6 +108,7 @@ import {
 } from '@/registry/components/editor/dropdown-menu';
 import { EditorStatic } from '@/registry/components/editor/editor-static';
 import { InertRemoteMediaPlugin } from '@/registry/components/editor/inert-remote-media';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import {
   ACCESS_LABELS,
@@ -402,7 +400,7 @@ const STARTER_PROMPTS: ReadonlyArray<{
   label: string;
 }> = [
   { icon: <FileTextIcon />, label: 'Summarize this page' },
-  { icon: <WandIcon />, label: 'Improve writing' },
+  { icon: <PlateAiIcon />, label: 'Improve writing' },
   { icon: <PenLineIcon />, label: 'Draft with page context' },
   { icon: <LanguagesIcon />, label: 'Translate this page' },
 ];
@@ -413,7 +411,7 @@ const VIEWS: ReadonlyArray<{
   value: Exclude<DrawerView, 'chat'>;
 }> = [
   { icon: <LightbulbIcon />, label: 'Personalize', value: 'memory' },
-  { icon: <WandSparklesIcon />, label: 'Skills', value: 'skills' },
+  { icon: <PlateAiIcon />, label: 'Skills', value: 'skills' },
   { icon: <ClockIcon />, label: 'Tasks', value: 'tasks' },
 ];
 
@@ -1650,7 +1648,7 @@ function AssistantMessage({
             className="flex items-center gap-2 text-sm text-muted-foreground"
             data-slot="workspace-ai-thinking"
           >
-            <SparklesIcon className="size-4 animate-pulse" />
+            <PlateAiIcon className="size-4 animate-pulse" />
             Thinking…
           </div>
         )
@@ -1902,7 +1900,7 @@ export function WorkspaceSearchOrAsk({
               onMouseEnter={() => setHighlight(0)}
               type="button"
             >
-              <SparklesIcon className="size-4 text-muted-foreground" />
+              <PlateAiIcon className="size-4 text-muted-foreground" />
               <span className="flex-1 truncate">{askAction.label}</span>
               <kbd className="text-[11px] text-muted-foreground">Enter</kbd>
             </button>
@@ -2070,7 +2068,7 @@ export function AgentAccessSettingsPanel({
     <div className="flex flex-col text-sm" data-workspace-ai-agent-access="">
       <div className="flex items-start gap-2.5 pb-3">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted">
-          <SparklesIcon className="size-4 text-foreground/80" />
+          <PlateAiIcon className="size-4 text-foreground/80" />
         </span>
         <div className="min-w-0">
           <h3 className="leading-tight font-semibold">Agent access settings</h3>
@@ -3583,7 +3581,7 @@ export function WorkspaceAiDrawer({
             data-workspace-ai-launcher=""
             onClick={() => setOpen(true)}
           >
-            <SparklesIcon />
+            <PlateAiIcon />
             {agentName}
           </Button>
         )}
@@ -3647,7 +3645,7 @@ export function WorkspaceAiDrawer({
             }
             variant="ghost"
           >
-            <SparklesIcon />
+            <PlateAiIcon />
           </Button>
           {view !== 'chat' ? (
             <span className="min-w-0 truncate text-sm font-medium">
@@ -4321,7 +4319,10 @@ export function WorkspaceAiDrawer({
                 data-slot="workspace-ai-empty"
               >
                 <span className="flex size-9 items-center justify-center rounded-full border border-border/80 bg-background shadow-xs">
-                  <SparklesIcon className="size-4 text-foreground/80" />
+                  <PlateAiIcon
+                    className="size-5 text-foreground"
+                    variant="tile"
+                  />
                 </span>
                 <div className="flex flex-col gap-1">
                   <p className="text-base font-semibold">
@@ -4571,7 +4572,7 @@ export function WorkspaceAiDrawer({
                   <PageChip
                     data-workspace-ai-active-skill={skill.id}
                     icon={
-                      <WandSparklesIcon className="size-3 shrink-0 text-muted-foreground" />
+                      <PlateAiIcon className="size-3 shrink-0 text-muted-foreground" />
                     }
                     key={skill.id}
                     onRemove={() =>
@@ -4846,7 +4847,7 @@ export function WorkspaceAiDrawer({
                             className="flex min-w-0 items-center gap-2 rounded-sm px-2 py-1 hover:bg-muted"
                             key={skill.id}
                           >
-                            <WandSparklesIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                            <PlateAiIcon className="size-3.5 shrink-0 text-muted-foreground" />
                             <span className="min-w-0 flex-1 truncate">
                               {skill.label}
                             </span>

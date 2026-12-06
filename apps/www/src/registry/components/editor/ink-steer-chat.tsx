@@ -11,7 +11,6 @@ import {
   MousePointer2Icon,
   PlusIcon,
   RotateCcwIcon,
-  SparklesIcon,
   Undo2Icon,
   XIcon,
 } from 'lucide-react';
@@ -73,6 +72,7 @@ import {
   MarkerIcon,
 } from '@/registry/components/editor/marker';
 import { Message, MessageContent } from '@/registry/components/editor/message';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { PromptEditor } from '@/registry/components/editor/prompt-editor';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
@@ -411,7 +411,7 @@ export function InkSteerByokPopover() {
           type="button"
           variant="ghost"
         >
-          <SparklesIcon className="size-3.5" />
+          <PlateAiIcon className="size-3.5" />
           {byok.enabled && (
             <span className="absolute top-1 right-1 size-1.5 rounded-full bg-violet-500" />
           )}
@@ -943,7 +943,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
             <MessageContent className="w-full gap-1.5">
               <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                 <span className="grid size-4 place-items-center rounded-full bg-foreground text-background">
-                  <SparklesIcon className="size-2.5" />
+                  <PlateAiIcon className="size-2.5" />
                 </span>
                 Plate AI
               </span>

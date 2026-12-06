@@ -5,7 +5,6 @@ import {
   PencilLineIcon,
   PlayIcon,
   RotateCcwIcon,
-  SparklesIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
 import type { Value } from 'platejs';
@@ -24,6 +23,7 @@ import {
 } from '@/registry/components/editor/editor';
 import { FieldKit } from '@/registry/components/editor/field';
 import { ListKit } from '@/registry/components/editor/list';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   computeProcedureRevisionHash,
   createProcedureRun,
@@ -214,7 +214,7 @@ export default function ProcedureDemo() {
                   type="button"
                   onClick={runOpsAgent}
                 >
-                  <SparklesIcon className="size-3.5" />
+                  <PlateAiIcon className="size-3.5" />
                   Run ops agent
                 </Button>
                 {newRunButton}

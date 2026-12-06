@@ -14,7 +14,6 @@ import {
   ListFilterIcon,
   PencilIcon,
   PlusIcon,
-  SparklesIcon,
   TextIcon,
   Trash2Icon,
   XIcon,
@@ -89,6 +88,7 @@ import {
   FloatingPopoverContent,
   FloatingPopoverTrigger,
 } from '@/registry/components/editor/floating-popover';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {
   AI_ACTIONS,
@@ -580,7 +580,7 @@ function PropertyHeader({
           onRun={() => onRunAutofill('all')}
         />
       ) : (
-        <SparklesIcon
+        <PlateAiIcon
           aria-label="AI autofill column"
           className="size-3.5 shrink-0 text-muted-foreground"
         />
@@ -885,7 +885,7 @@ export function AddPropertyMenu({
         onKeyDownCapture={moveFocusByArrow}
       >
         <p className="flex items-center gap-1.5 px-2 pt-0.5 pb-1 text-xs text-muted-foreground">
-          <SparklesIcon className="size-3.5" />
+          <PlateAiIcon className="size-3.5" />
           AI autofill
         </p>
         <div className="grid grid-cols-1 gap-0.5">

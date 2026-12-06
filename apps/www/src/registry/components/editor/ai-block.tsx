@@ -6,7 +6,6 @@ import {
   LockIcon,
   PencilIcon,
   RefreshCwIcon,
-  SparklesIcon,
   SquareIcon,
 } from 'lucide-react';
 import {
@@ -41,6 +40,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   AI_BLOCK_DEFAULT_AUTHOR_ID,
   AI_BLOCK_MAX_PROMPT_CHARS,
@@ -714,7 +714,7 @@ export function AiBlockElement(
             data-slot="ai-block-header"
           >
             <div className="flex min-w-0 flex-1 items-start gap-2 sm:items-center">
-              <SparklesIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground sm:mt-0" />
+              <PlateAiIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground sm:mt-0" />
               <span
                 className={cn(
                   'line-clamp-2 min-w-0 flex-1 text-sm sm:line-clamp-1',
@@ -795,7 +795,7 @@ export function AiBlockElement(
               className="flex items-center gap-1.5 text-xs text-muted-foreground motion-safe:animate-pulse"
               role="status"
             >
-              <SparklesIcon className="size-3" />
+              <PlateAiIcon className="size-3" />
               Generating…
             </div>
             {streamingMarkdown ? (
@@ -960,7 +960,7 @@ function AiBlockPromptForm({
       }}
     >
       <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-        <SparklesIcon className="size-3.5" />
+        <PlateAiIcon className="size-3.5" />
         AI block
       </div>
       <Textarea

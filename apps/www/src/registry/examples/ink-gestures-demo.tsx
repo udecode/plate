@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import { BadgeHelpIcon, SparklesIcon } from 'lucide-react';
+import { BadgeHelpIcon } from 'lucide-react';
 import type { Value } from 'platejs';
 import { InkPlugin } from 'platejs/ink/react';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
@@ -33,6 +33,7 @@ import {
   InkGesturesController,
 } from '@/registry/components/editor/ink-gestures';
 import { ModeToolbarButton } from '@/registry/components/editor/mode-toolbar-button';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import {
@@ -226,7 +227,7 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
             pressed={gesturesEnabled}
             tooltip="Turn strokes into edits"
           >
-            <SparklesIcon className="size-3.5" />
+            <PlateAiIcon className="size-3.5" />
             <span className="hidden sm:inline">Gestures</span>
           </ToolbarButton>
           <UndoToolbarButton aria-label="Undo" />

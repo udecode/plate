@@ -9,7 +9,6 @@ import {
   GitBranchIcon,
   PlusIcon,
   SearchIcon,
-  SparklesIcon,
   UsersIcon,
   XIcon,
 } from 'lucide-react';
@@ -22,6 +21,7 @@ import {
   InputGroupButton,
 } from '@/components/ui/input-group';
 import { CommandBar } from '@/registry/components/editor/command-bar';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   type PromptCommand,
   PromptEditor,
@@ -53,7 +53,7 @@ function GroupIcon({ group }: { group?: string }) {
 
 const COMMAND_ICONS: Record<string, React.ReactNode> = {
   review: <CheckCheckIcon className="size-4" />,
-  summarize: <SparklesIcon className="size-4" />,
+  summarize: <PlateAiIcon className="size-4" />,
 };
 
 const CONTEXT_SOURCES = CONTEXT_GROUPS.map((group) => ({
@@ -74,7 +74,7 @@ function ContextChip({ refId }: { refId: string }) {
 
 const AgentAvatar = () => (
   <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
-    <SparklesIcon className="size-3.5" />
+    <PlateAiIcon className="size-3.5" />
   </div>
 );
 

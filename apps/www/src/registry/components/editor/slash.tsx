@@ -29,7 +29,6 @@ import {
   PenToolIcon,
   Quote,
   RadicalIcon,
-  SparklesIcon,
   Square,
   SuperscriptIcon,
   Table,
@@ -97,6 +96,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   applyLeafFormat,
   isLeafFormatActive,
@@ -582,7 +582,7 @@ const groups: Group[] = [
     items: [
       {
         focusEditor: false,
-        icon: <SparklesIcon />,
+        icon: <PlateAiIcon />,
         isAvailable: (editor) => editor.plugin(AIPlugin).installed,
         keywords: ['ask', 'assistant'],
         label: 'AI',
@@ -793,7 +793,7 @@ const groups: Group[] = [
       {
         // The new block's prompt field takes focus.
         focusEditor: false,
-        icon: <SparklesIcon />,
+        icon: <PlateAiIcon />,
         isAvailable: (editor) =>
           editor.plugin(BaseAiBlockPlugin).installed &&
           !editor.read.nodes.above({ type: BaseAiBlockPlugin }),

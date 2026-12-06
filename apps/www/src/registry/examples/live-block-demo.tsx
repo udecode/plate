@@ -4,7 +4,6 @@ import {
   ListTodoIcon,
   PlusIcon,
   SlidersHorizontalIcon,
-  SparklesIcon,
   Undo2Icon,
 } from 'lucide-react';
 import {
@@ -39,6 +38,7 @@ import {
   LIVE_BLOCK_TYPE,
   type LiveBlockSpec,
 } from '@/registry/components/editor/live-block-engine';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 const STREAM_DRAFT: LiveBlockSpec = {
   elements: {
@@ -259,7 +259,7 @@ function BriefToolbar() {
               type="button"
               onClick={() => void stream()}
             >
-              <SparklesIcon className="mt-0.5 size-4 shrink-0 text-primary" />
+              <PlateAiIcon className="mt-0.5 size-4 shrink-0 text-primary" />
               <span className="flex flex-col gap-0.5">
                 <span className="text-sm font-medium">Stream AI Spec</span>
                 <span className="text-xs text-muted-foreground">

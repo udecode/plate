@@ -1,13 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import {
-  BoldIcon,
-  CheckIcon,
-  SparklesIcon,
-  Trash2Icon,
-  XIcon,
-} from 'lucide-react';
+import { BoldIcon, CheckIcon, Trash2Icon, XIcon } from 'lucide-react';
 import type { Editor } from 'platejs';
 import type { InkLine, InkMark } from 'platejs/ink';
 import { InkPlugin } from 'platejs/ink/react';
@@ -32,6 +26,7 @@ import {
   pickDominantInkBlock,
   suggestInlineEdits,
 } from '@/registry/components/editor/ink-gestures-engine';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 /** Notification emitted whenever a pen stroke fires an ink-to-action gesture. */
 export type InkGestureEvent = Readonly<{
@@ -592,7 +587,7 @@ export function InkGesturesController({
             <div className="mb-2 flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
                 <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-violet-500/15 text-violet-600 dark:text-violet-400">
-                  <SparklesIcon className="size-2.5" />
+                  <PlateAiIcon className="size-2.5" />
                 </span>
                 <span className="truncate">
                   Edit &ldquo;{shortenLabel(circleTarget.text, 22)}&rdquo;

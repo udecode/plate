@@ -12,7 +12,6 @@ import {
   MessageSquareIcon,
   PenLineIcon,
   ShieldCheckIcon,
-  SparklesIcon,
   TableIcon,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -22,6 +21,7 @@ import { LabelPill } from '@/components/label-pill';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { toLinkHref } from '@/lib/withLocale';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 const COPY = {
   cn: {
@@ -493,7 +493,7 @@ function PotionAiDraft() {
       </div>
       <div className="absolute inset-x-4 bottom-4 rounded-lg border bg-background p-2 shadow-sm @lg:inset-x-5">
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <SparklesIcon className="size-3.5 text-foreground" />
+          <PlateAiIcon className="size-3.5 text-foreground" />
           <span className="flex-1 truncate">
             Make it shorter and more direct
           </span>
@@ -752,7 +752,7 @@ function AgentArtifacts() {
         Plan the launch with a doc, board, and tracker
       </div>
       <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <SparklesIcon className="size-3.5 text-foreground" />
+        <PlateAiIcon className="size-3.5 text-foreground" />
         Created 4 live artifacts
       </div>
       <div className="grid grid-cols-2 gap-2">
@@ -877,7 +877,7 @@ function AgentMcpApps() {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <SparklesIcon className="size-3.5 text-foreground" />
+        <PlateAiIcon className="size-3.5 text-foreground" />
         The release checklist needs your approval
       </div>
       <div className="overflow-hidden rounded-md border bg-background shadow-xs">

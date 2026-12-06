@@ -13,7 +13,6 @@ import {
   PlayIcon,
   PlusIcon,
   RotateCcwIcon,
-  SparklesIcon,
   TableIcon,
 } from 'lucide-react';
 import type { Editor as PlateEditor } from 'platejs';
@@ -70,6 +69,7 @@ import {
 } from '@/registry/components/editor/chat-table-morph-engine';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { Message, MessageContent } from '@/registry/components/editor/message';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { PromptEditor } from '@/registry/components/editor/prompt-editor';
 import { LedgerTableKit } from '@/registry/components/editor/records';
 import {
@@ -159,7 +159,7 @@ export function ChatTableMorphByokPopover({
           type="button"
           variant="ghost"
         >
-          <SparklesIcon className="size-3.5" />
+          <PlateAiIcon className="size-3.5" />
           {byok.enabled && (
             <span className="absolute top-1 right-1 size-1.5 rounded-full bg-violet-500" />
           )}
@@ -679,7 +679,7 @@ function ChatTurn({
           <div className="flex flex-wrap items-center gap-2">
             <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
               <span className="grid size-4 place-items-center rounded-full bg-foreground text-background">
-                <SparklesIcon className="size-2.5" />
+                <PlateAiIcon className="size-2.5" />
               </span>
               Plate AI
             </span>

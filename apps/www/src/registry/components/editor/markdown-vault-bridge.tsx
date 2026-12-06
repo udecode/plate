@@ -9,7 +9,6 @@ import {
   GitForkIcon,
   LockIcon,
   ShieldCheckIcon,
-  SparklesIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
 import {
@@ -52,6 +51,7 @@ import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { LinkKit } from '@/registry/components/editor/link';
 import { ListKit } from '@/registry/components/editor/list';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   createReferenceWorkspaceStore,
   ReferenceCombobox,
@@ -550,7 +550,7 @@ export function MarkdownVaultBridgeWorkspace() {
               size="sm"
               variant="outline"
             >
-              <SparklesIcon />
+              <PlateAiIcon />
               Agent edit
             </Button>
             <Button

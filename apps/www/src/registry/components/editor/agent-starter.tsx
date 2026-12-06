@@ -14,11 +14,9 @@ import {
   PlusIcon,
   QuoteIcon,
   RotateCcwIcon,
-  SparklesIcon,
   TableIcon,
   Trash2Icon,
   UnplugIcon,
-  WandSparklesIcon,
   XIcon,
 } from 'lucide-react';
 import type { Value } from 'platejs';
@@ -61,6 +59,7 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from '@/registry/components/editor/message-scroller';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   PinnedSkillBar,
   PromptAttachmentStrip,
@@ -712,7 +711,7 @@ function InkPane({
           size="sm"
           onClick={() => onSteer(ink)}
         >
-          <WandSparklesIcon className="size-3.5" />
+          <PlateAiIcon className="size-3.5" />
           Steer with Ink
         </Button>
       </div>
@@ -1551,7 +1550,7 @@ export function AgentStarterWorkspace({
               {thread.title}
             </h2>
             <Badge className="shrink-0 gap-1 font-normal" variant="outline">
-              <SparklesIcon className="size-3" />
+              <PlateAiIcon className="size-3" />
               {model?.label ?? thread.modelId}
             </Badge>
           </header>
@@ -1563,7 +1562,7 @@ export function AgentStarterWorkspace({
                   {thread.messages.length === 0 ? (
                     <Marker className="m-auto w-auto" variant="default">
                       <MarkerIcon>
-                        <SparklesIcon />
+                        <PlateAiIcon />
                       </MarkerIcon>
                       <MarkerContent>
                         Ask for a draft, a board or a table to get started.
@@ -1592,7 +1591,7 @@ export function AgentStarterWorkspace({
                       ) : (
                         <div className="group/assistant flex gap-2.5">
                           <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
-                            <SparklesIcon className="size-3.5" />
+                            <PlateAiIcon className="size-3.5" />
                           </div>
                           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                             <Bubble variant="ghost">

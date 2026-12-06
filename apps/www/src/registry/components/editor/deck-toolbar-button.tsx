@@ -1,6 +1,6 @@
 'use client';
 
-import { FileText, Frame, Play, Sparkles } from 'lucide-react';
+import { FileText, Frame, Play } from 'lucide-react';
 import type { BasePluginInput } from 'platejs';
 import { useModelEditor } from 'platejs/react';
 import * as React from 'react';
@@ -31,6 +31,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
 export type DeckToolbarButtonProps = DeckSlideClassNames &
@@ -143,7 +144,7 @@ export function DeckToolbarButton({
               setLayoutOpen(true);
             }}
           >
-            <Sparkles className="mr-2 size-4" />
+            <PlateAiIcon className="mr-2 size-4" />
             Generate slides from outline
           </DropdownMenuItem>
           <DropdownMenuItem

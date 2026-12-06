@@ -7,7 +7,6 @@ import {
   ChevronRightIcon,
   Loader2Icon,
   LockIcon,
-  SparklesIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
 import type { Editor } from 'platejs';
@@ -19,6 +18,7 @@ import React from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { resolveRemoteCursorStyle } from '@/registry/components/editor/remote-cursor-overlay';
 import { useUser } from '@/registry/components/editor/user-directory';
 
@@ -341,7 +341,7 @@ export function AgentTraceDrawer({
           ) : (
             <ChevronRightIcon className="size-3.5 text-muted-foreground" />
           )}
-          <SparklesIcon className="size-3.5 text-muted-foreground" />
+          <PlateAiIcon className="size-3.5 text-muted-foreground" />
           <span>Agent traces</span>
           <Badge className="px-1.5 py-0 text-[11px]" variant="secondary">
             {allTraces.length}

@@ -6,7 +6,6 @@ import {
   Check,
   ExternalLink,
   Hash,
-  Sparkles,
   TriangleAlert,
 } from 'lucide-react';
 import { defineIndex } from 'platejs';
@@ -40,6 +39,7 @@ import {
   rankOptions,
   useInlineComboboxQuery,
 } from '@/registry/components/editor/inline-combobox';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {
   BaseCitationPlugin,
@@ -920,7 +920,7 @@ export function DiligenceGroundingPanel({
     >
       <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2.5">
         <div className="flex items-center gap-2">
-          <Sparkles className="size-4 text-foreground" />
+          <PlateAiIcon className="size-4 text-foreground" />
           <h3 className="text-sm font-semibold text-foreground">
             Corpus Grounding
           </h3>

@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import { CheckIcon, SparklesIcon, XIcon } from 'lucide-react';
+import { CheckIcon, XIcon } from 'lucide-react';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
 import { useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
@@ -13,6 +13,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   applyToneMorphPosition,
   clampMorphPosition,
@@ -540,7 +541,7 @@ export function ToneMorphEnginePopover() {
           aria-label="Rewrite engine"
           className="gap-1.5 px-2 text-xs font-medium"
         >
-          <SparklesIcon className="size-3.5" />
+          <PlateAiIcon className="size-3.5" />
           <span className="hidden sm:inline">
             {chromeOn ? 'Chrome AI' : 'Local'}
           </span>

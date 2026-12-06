@@ -1,11 +1,6 @@
 'use client';
 
-import {
-  ArrowUpIcon,
-  ClipboardPasteIcon,
-  PlayIcon,
-  SparklesIcon,
-} from 'lucide-react';
+import { ArrowUpIcon, ClipboardPasteIcon, PlayIcon } from 'lucide-react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -14,6 +9,7 @@ import {
   InputGroupAddon,
   InputGroupButton,
 } from '@/components/ui/input-group';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   PinnedSkillBar,
   PromptAttachmentStrip,
@@ -57,7 +53,7 @@ function MessageView({ message }: { message: ChatMessage }) {
     return (
       <div className="flex gap-2.5">
         <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
-          <SparklesIcon className="size-3.5" />
+          <PlateAiIcon className="size-3.5" />
         </div>
         <div className="min-w-0 flex-1 rounded-xl border bg-background p-3 shadow-xs">
           <div className="text-sm font-semibold">{message.title}</div>

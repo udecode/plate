@@ -1,6 +1,6 @@
 'use client';
 
-import { FileTextIcon, Grid2X2Icon, SparklesIcon } from 'lucide-react';
+import { FileTextIcon, Grid2X2Icon } from 'lucide-react';
 import { createEditor, EditorRoot } from 'platejs/react';
 import {
   createSyncServer,
@@ -21,6 +21,7 @@ import {
 } from '@/registry/components/editor/cursor-chat-engine';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { ListKit } from '@/registry/components/editor/list';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   CollaborationPlugin,
   resolveRemoteCursorStyle,
@@ -223,7 +224,7 @@ export default function CursorChatDemo(): React.ReactNode {
               ))}
             </div>
             <Button data-slot="cursor-chat-trigger" onClick={shipIt} size="sm">
-              <SparklesIcon data-icon="inline-start" />
+              <PlateAiIcon data-icon="inline-start" />
               Say "ship it!"
             </Button>
           </div>

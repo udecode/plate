@@ -8,7 +8,6 @@ import {
   MicIcon,
   ScrollTextIcon,
   ShieldCheckIcon,
-  SparklesIcon,
   SquareIcon,
 } from 'lucide-react';
 import { type Path, type Point, ElementApi, NodeApi, TextApi } from 'platejs';
@@ -36,6 +35,7 @@ import {
   meetingCitationPillClassName,
   meetingSpeakerTone,
 } from '@/registry/components/editor/meeting-notes-workspace-static';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import {
   type VoiceTarget,
@@ -546,7 +546,7 @@ export function MeetingNotesWorkspace({
               {listening ? 'Stop' : 'Dictate'}
             </Button>
             <Button onClick={enhance} size="sm">
-              <SparklesIcon />
+              <PlateAiIcon />
               Enhance
             </Button>
             <Button

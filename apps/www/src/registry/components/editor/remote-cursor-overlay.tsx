@@ -1,7 +1,6 @@
 'use client';
 
 import { cn } from 'cn';
-import { SparklesIcon } from 'lucide-react';
 import type { EditableSiblingProps } from 'platejs/react';
 import {
   SyncReactPlugin,
@@ -12,6 +11,7 @@ import {
 import React from 'react';
 
 import { Avatar, AvatarImage } from '@/components/ui/avatar';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { useUser } from '@/registry/components/editor/user-directory';
 
 type CursorEditor = Parameters<typeof useSyncRemoteCursor>[1];
@@ -254,7 +254,7 @@ function RemoteCursor({
             <AvatarImage alt="" src={user.avatarUrl} />
           </Avatar>
         ) : isAI ? (
-          <SparklesIcon
+          <PlateAiIcon
             aria-hidden
             className={cn('size-3 shrink-0', isStreaming && CURSOR_PULSE)}
           />
@@ -306,7 +306,7 @@ function RemoteOnlinePill({
         color: labelColor,
       }}
     >
-      <SparklesIcon aria-hidden className="size-3 shrink-0" />
+      <PlateAiIcon aria-hidden className="size-3 shrink-0" />
       <span className="truncate">{name}</span>
       {statusLabel && (
         <span

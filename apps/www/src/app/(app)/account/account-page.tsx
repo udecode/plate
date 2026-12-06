@@ -12,7 +12,6 @@ import {
   LogOutIcon,
   RefreshCwIcon,
   ShieldCheckIcon,
-  SparklesIcon,
   Trash2Icon,
   UserPlusIcon,
 } from 'lucide-react';
@@ -32,6 +31,7 @@ import {
 } from '@/components/ui/select';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { FOUNDING_PLUS_SUMMARY, getTierCheckoutHref } from '@/lib/pricing';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {
   type AccountLocale,
@@ -876,7 +876,7 @@ export function AccountPageClient({
                     )}
                     {state.data.entitlement.isFoundingPlus && (
                       <Badge variant="outline">
-                        <SparklesIcon className="mr-1 size-3" />
+                        <PlateAiIcon className="mr-1 size-3" />
                         {t.foundingDiscountBadge}
                       </Badge>
                     )}

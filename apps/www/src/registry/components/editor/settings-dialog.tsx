@@ -10,7 +10,6 @@ import {
   Eye,
   EyeOff,
   Settings,
-  Wand2Icon,
 } from 'lucide-react';
 import * as React from 'react';
 
@@ -37,6 +36,7 @@ import {
   CommandItem,
   CommandList,
 } from '@/registry/components/editor/command';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import { getAIConfig, setAIConfig } from './ai-config';
 
@@ -352,7 +352,7 @@ export function SettingsDialog({
           <div className="space-y-4">
             <div className="flex items-center gap-2">
               <div className="flex size-8 items-center justify-center rounded-full bg-muted text-foreground">
-                <Wand2Icon className="size-4" />
+                <PlateAiIcon className="size-4" />
               </div>
               <h4 className="font-semibold">AI</h4>
             </div>

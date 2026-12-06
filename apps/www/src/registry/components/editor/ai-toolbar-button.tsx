@@ -1,12 +1,12 @@
 'use client';
 
 import { cn } from 'cn';
-import { SparklesIcon } from 'lucide-react';
 import { AIPlugin } from 'platejs/ai/react';
 import { type Editor, useEditor, useEditorReadOnly } from 'platejs/react';
 import * as React from 'react';
 
 import { useEditorActionGuard } from '@/registry/components/editor/editor';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 
@@ -82,7 +82,7 @@ export function AIToolbarButton({
     >
       {children ?? (
         <>
-          <SparklesIcon />
+          <PlateAiIcon />
           Ask AI
         </>
       )}

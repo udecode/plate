@@ -522,7 +522,7 @@ export const SLASH_COMMANDS: ReadonlyArray<{
   label: string;
   shortcut: string;
 }> = [
-  { icon: 'sparkles', label: 'Ask AI', shortcut: '⌘J' },
+  { icon: 'plateAi', label: 'Ask AI', shortcut: '⌘J' },
   { icon: 'heading1', label: 'Heading 1', shortcut: '#' },
   { icon: 'list', label: 'Bulleted list', shortcut: '-' },
   { icon: 'lightbulb', label: 'Callout', shortcut: '/cal' },

@@ -14,11 +14,9 @@ import {
   PenLineIcon,
   RefreshCwIcon,
   ShieldCheckIcon,
-  SparklesIcon,
   TriangleAlertIcon,
   UnlinkIcon,
   UsersIcon,
-  WandSparklesIcon,
 } from 'lucide-react';
 import {
   type Editor,
@@ -63,6 +61,7 @@ import {
   rankOptions,
   useInlineComboboxQuery,
 } from '@/registry/components/editor/inline-combobox';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { useMounted } from '@/registry/hooks/use-mounted';
 
 import {
@@ -687,7 +686,7 @@ function renderProviderIcon(parsed: ParsedSmartChipUrl | null) {
     }
     case 'linear': {
       return (
-        <SparklesIcon className="size-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
+        <PlateAiIcon className="size-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
       );
     }
     case 'hubspot': {
@@ -797,7 +796,7 @@ function SmartChipSummarySlot({
         data-slot="smart-chip-summary"
         data-state="ready"
       >
-        <WandSparklesIcon className="mt-0.5 size-3 shrink-0 text-violet-600 dark:text-violet-400" />
+        <PlateAiIcon className="mt-0.5 size-3 shrink-0 text-violet-600 dark:text-violet-400" />
         <span>{state.summary}</span>
       </span>
     );
@@ -821,7 +820,7 @@ function SmartChipSummarySlot({
         {loading ? (
           <Loader2Icon className="mr-1 size-3 animate-spin" />
         ) : (
-          <WandSparklesIcon className="mr-1 size-3" />
+          <PlateAiIcon className="mr-1 size-3" />
         )}
         AI summary
       </Button>
@@ -1537,7 +1536,7 @@ export function SmartChipToolbarButton() {
       type="button"
       variant="secondary"
     >
-      <SparklesIcon className="mr-1 size-3.5" />
+      <PlateAiIcon className="mr-1 size-3.5" />
       Convert to chip
     </Button>
   );

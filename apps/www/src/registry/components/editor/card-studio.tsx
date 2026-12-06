@@ -18,7 +18,6 @@ import {
   PenToolIcon,
   PlaneIcon,
   SlidersHorizontalIcon,
-  SparklesIcon,
   Undo2Icon,
   UsersIcon,
   XIcon,
@@ -96,6 +95,7 @@ import {
   computeWordDiffOps,
 } from '@/registry/components/editor/card-studio-engine';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 /**
  * Inline red strike / green insert rendering for AI tone, language and voice
@@ -173,7 +173,7 @@ const INK_COLORS = [
 function renderStickerIcon(id: CoverStickerId): React.ReactNode {
   if (id === 'airmail') return <PlaneIcon />;
   if (id === 'postmark') return <CircleIcon />;
-  if (id === 'star') return <SparklesIcon />;
+  if (id === 'star') return <PlateAiIcon />;
 
   return <PenToolIcon />;
 }

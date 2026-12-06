@@ -19,12 +19,10 @@ import {
   Plus,
   RotateCcw,
   SendIcon,
-  SparklesIcon,
   StickyNote,
   Trash2Icon,
   TriangleAlert,
   Undo2,
-  WandSparkles,
   X,
 } from 'lucide-react';
 import type { BasePluginInput, Descendant, Editor } from 'platejs';
@@ -79,6 +77,7 @@ import {
   projectDeck,
   selectDeckSlideRootIndices,
 } from '@/registry/components/editor/deck-projection';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 export type DeckWorkbenchView = 'document' | 'slides';
 export type DeckWorkbenchStageMode = 'comment' | 'edit' | 'ink';
@@ -543,7 +542,7 @@ function DeckDesignPanel({
             type="button"
             variant="outline"
           >
-            <WandSparkles className="size-3.5" />
+            <PlateAiIcon className="size-3.5" />
             Shuffle
           </Button>
           <Button
@@ -1489,7 +1488,7 @@ function DeckWorkbenchInner({
                 type="button"
                 variant={drawer === 'agent' ? 'secondary' : 'ghost'}
               >
-                <SparklesIcon className="size-3.5" />
+                <PlateAiIcon className="size-3.5" />
                 Agent
               </Button>
             </>
@@ -1695,7 +1694,7 @@ function DeckWorkbenchInner({
                 {status.tone === 'error' ? (
                   <TriangleAlert className="size-3.5 shrink-0" />
                 ) : (
-                  <SparklesIcon className="size-3.5 shrink-0" />
+                  <PlateAiIcon className="size-3.5 shrink-0" />
                 )}
                 <span className="min-w-0">{status.message}</span>
                 {status.tone !== 'busy' && (
@@ -1987,7 +1986,7 @@ function DeckWorkbenchInner({
                   >
                     <div className="flex items-center justify-between border-b pb-2.5">
                       <div className="flex items-center gap-1.5 font-semibold">
-                        <SparklesIcon className="size-3.5" />
+                        <PlateAiIcon className="size-3.5" />
                         <span>
                           Slide Agent
                           {activeSlide ? ` · Slide ${activeIndex + 1}` : ''}

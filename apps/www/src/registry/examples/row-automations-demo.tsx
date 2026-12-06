@@ -1,7 +1,6 @@
 'use client';
 
 import { cn } from 'cn';
-import { SparklesIcon } from 'lucide-react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -12,6 +11,7 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { LockKit } from '@/registry/components/editor/lock';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { RowAutomationsWorkbench } from '@/registry/components/editor/row-automations';
 import {
   TableDataToolsContext,
@@ -79,7 +79,7 @@ function RowAutomationsDemoWorkbench({
                   onClick={() => setActorId(person.actorId)}
                 >
                   {person.isAgent ? (
-                    <SparklesIcon className="size-3.5" />
+                    <PlateAiIcon className="size-3.5" />
                   ) : (
                     <span
                       aria-hidden

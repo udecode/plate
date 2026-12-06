@@ -7,7 +7,6 @@ import {
   PlusIcon,
   RefreshCwIcon,
   Search,
-  SparklesIcon,
   TableIcon,
 } from 'lucide-react';
 import {
@@ -18,6 +17,7 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {
   type AutofillColumnSpec,
@@ -427,7 +427,7 @@ export function LinkedViewElement(
                     {isRunning ? (
                       <RefreshCwIcon className="size-3 animate-spin" />
                     ) : (
-                      <SparklesIcon className="size-3" />
+                      <PlateAiIcon className="size-3" />
                     )}
                     {column.name}
                     {staleCount > 0 ? ` (${staleCount})` : ' · Fresh'}
@@ -664,7 +664,7 @@ export function LinkedViewElement(
                       <th className="px-2 py-1.5 font-medium" key={col.id}>
                         <span className="inline-flex items-center gap-1">
                           {col.kind === 'ai-autofill' && (
-                            <SparklesIcon className="size-3 text-foreground" />
+                            <PlateAiIcon className="size-3 text-foreground" />
                           )}
                           {col.name}
                         </span>

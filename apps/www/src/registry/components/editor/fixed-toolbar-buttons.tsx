@@ -9,7 +9,6 @@ import {
   PaintBucketIcon,
   StrikethroughIcon,
   UnderlineIcon,
-  WandSparklesIcon,
 } from 'lucide-react';
 import {
   BaseAudioPlugin,
@@ -32,6 +31,7 @@ import {
 } from 'platejs/react';
 import * as React from 'react';
 
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { ToolbarGroup } from '@/registry/components/editor/toolbar';
 
 import { AIToolbarButton } from './ai-toolbar-button';
@@ -99,7 +99,7 @@ export function FixedToolbarButtons({
         <>
           <ToolbarGroup>
             <AIToolbarButton tooltip="AI commands">
-              <WandSparklesIcon />
+              <PlateAiIcon />
             </AIToolbarButton>
           </ToolbarGroup>
 

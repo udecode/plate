@@ -51,14 +51,12 @@ export type SinkIconName =
   | 'paintBucket'
   | 'penLine'
   | 'pilcrow'
+  | 'plateAi'
   | 'quote'
   | 'radical'
-  | 'sparkles'
   | 'strikethrough'
   | 'table'
   | 'underline'
-  | 'wand'
-  | 'wandSparkles'
   | 'x';
 
 export type SinkSurface = {

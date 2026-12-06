@@ -1,12 +1,6 @@
 'use client';
 
-import {
-  AlignLeftIcon,
-  LanguagesIcon,
-  Loader2Icon,
-  SparklesIcon,
-  WandSparklesIcon,
-} from 'lucide-react';
+import { AlignLeftIcon, LanguagesIcon, Loader2Icon } from 'lucide-react';
 import {
   applyDatabaseAutofillResult,
   type DatabaseAutofillAction,
@@ -31,6 +25,7 @@ import {
 import { toast } from 'sonner';
 
 import { cn } from '@/lib/utils';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import { isCellEmpty } from './database-cell';
 
@@ -58,7 +53,7 @@ export const AI_ACTIONS: ReadonlyArray<{
   {
     action: 'custom',
     description: 'Fill each cell from your own instructions',
-    icon: <WandSparklesIcon />,
+    icon: <PlateAiIcon />,
     label: 'Custom prompt',
     propertyName: 'AI prompt',
   },
@@ -285,7 +280,7 @@ export function AutofillRuleEditor({
   return (
     <div className="space-y-2 px-2 py-1.5" data-autofill-editor="">
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground [&_svg]:size-3.5">
-        <SparklesIcon />
+        <PlateAiIcon />
         AI autofill
       </p>
       <div className="grid grid-cols-3 gap-1" role="radiogroup">
@@ -359,7 +354,7 @@ export function AutofillRuleEditor({
               {busy ? (
                 <Loader2Icon className="animate-spin" />
               ) : (
-                <SparklesIcon />
+                <PlateAiIcon />
               )}
               Fill all rows
             </button>
@@ -428,7 +423,7 @@ export function AutofillButton({
       title={label}
       type="button"
     >
-      {busy ? <Loader2Icon className="animate-spin" /> : <SparklesIcon />}
+      {busy ? <Loader2Icon className="animate-spin" /> : <PlateAiIcon />}
     </button>
   );
 }

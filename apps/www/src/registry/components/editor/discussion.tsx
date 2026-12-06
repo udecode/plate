@@ -6,7 +6,6 @@ import {
   MessageSquareTextIcon,
   MessagesSquareIcon,
   PencilLineIcon,
-  SparklesIcon,
   XIcon,
 } from 'lucide-react';
 import {
@@ -77,6 +76,7 @@ import {
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   isAIAuthorId,
   useUser,
@@ -995,7 +995,7 @@ export function SuggestionDiscussionCard({
           <AvatarImage alt={user?.name} src={user?.avatarUrl} />
           {isAIAuthorId(group.authorId) ? (
             <AvatarFallback className="bg-amber-500/15 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300">
-              <SparklesIcon className="size-3" />
+              <PlateAiIcon className="size-3" />
             </AvatarFallback>
           ) : (
             <AvatarFallback>{user?.name?.[0] ?? '?'}</AvatarFallback>

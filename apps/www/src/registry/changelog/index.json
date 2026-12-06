@@ -261,6 +261,32 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-plate-ai-icon-and-border-craft",
+      "href": "/registry/changelog/2026-12-06-plate-ai-icon-and-border-craft.json",
+      "status": "draft",
+      "kind": "update",
+      "summary": "Add PlateAiIcon across AI UI and square single-side accent borders",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "plate-ai-icon",
+        "ai-toolbar-button",
+        "ai-menu",
+        "ai-caret",
+        "workspace-ai-drawer",
+        "deep-research",
+        "records-dataviz"
+      ],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-polish-deck-workbench-mobile-and-controls",
       "href": "/registry/changelog/2026-12-06-polish-deck-workbench-mobile-and-controls.json",
       "status": "draft",
