@@ -245,10 +245,6 @@ const main = () => {
   run('contract reachability audit', 'node', [
     'tooling/scripts/check-contract-reachability.mjs',
   ]);
-  run('React Compiler source contract audit', 'node', [
-    'tooling/scripts/check-react-compiler-contract.mjs',
-    '--check',
-  ]);
   run('Plate docs code contract audit', 'node', [
     'tooling/scripts/check-plate-doc-code-contracts.mjs',
   ]);

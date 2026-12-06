@@ -2723,20 +2723,44 @@ export const steps = [
     key: [],
   },
   {
+    name: 'react-compiler-contract',
+    land: true,
+    quick: true,
+    run: 'node tooling/scripts/check-react-compiler-contract.mjs --check',
+    fix: 'Remove manual React.memo/displayName assignments, move render-time editor/plugin state reads into selector hooks or handlers, or align React 19 compiler/manifest config, then rerun node tooling/scripts/check-react-compiler-contract.mjs --check',
+    invariant:
+      'Copied registry components avoid manual React.memo, displayName assignments, and render-time editor/plugin state reads, and workspace React Compiler configs and manifests stay aligned on React 19.',
+    affected: (files) =>
+      touches(
+        'apps/www/next.config.ts',
+        'apps/plite/next.config.ts',
+        'oxlint.config.ts',
+        'pnpm-lock.yaml',
+        'tooling/config/tsdown.config.ts',
+        'tooling/scripts/check-react-compiler-contract'
+      )(files) ||
+      files.some(
+        (file) =>
+          (file.startsWith('apps/www/src/registry/') &&
+            /\.tsx?$/u.test(file)) ||
+          (/(?:^|\/)package\.json$/u.test(file) &&
+            !file.startsWith('apps/www/public/') &&
+            !file.startsWith('docs/transplant/') &&
+            !file.startsWith('templates/'))
+      ),
+    key: [],
+  },
+  {
     name: 'core-audits',
     private: true,
     run: 'pnpm check:core',
     fix: 'Fix the failing sub-audit printed above and rerun pnpm check:core',
     invariant:
-      'Core package kit exports, contract test reachability, React Compiler render-read rules, and Plate docs code contracts pass.',
+      'Core package kit exports, contract test reachability, and Plate docs code contracts pass.',
     affected: (files) =>
       source(files) ||
       touches('content/docs/')(files) ||
-      files.some(
-        (file) =>
-          /^packages\/[^/]+\/README\.md$/u.test(file) ||
-          /^private-apps\/(?:.*\/)?package\.json$/u.test(file)
-      ),
+      files.some((file) => /^packages\/[^/]+\/README\.md$/u.test(file)),
     key: [],
   },
   {
