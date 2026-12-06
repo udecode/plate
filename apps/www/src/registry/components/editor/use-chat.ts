@@ -743,7 +743,12 @@ export function useInlineAIChat(): InlineAIChat {
 
       const ai = (retiredRun?.editor ?? retiredEditor).plugin(AIPlugin);
 
-      if (ai.installed && ai.store.get('status') === 'streaming') {
+      // A reviewing draft or an open menu also holds a speculative session,
+      // so switching pages resets those too.
+      if (
+        ai.installed &&
+        (ai.store.get('status') !== 'idle' || ai.store.get('open'))
+      ) {
         ai.api.reset();
       }
     };
@@ -754,6 +759,7 @@ export function useInlineAIChat(): InlineAIChat {
     options: Readonly<{
       editor?: Editor;
       intent?: InlineAIIntent;
+      preserveShowChanges?: boolean;
       previousDraft?: string | null;
     }>
   ) => {
@@ -775,6 +781,7 @@ export function useInlineAIChat(): InlineAIChat {
 
     let previousDraft = options.previousDraft ?? null;
     let requestedIntent = options.intent;
+    let isFollowUp = false;
 
     if (ai.store.get('status') === 'reviewing') {
       // A follow-up while reviewing refines the draft. Read it before discard
@@ -786,6 +793,7 @@ export function useInlineAIChat(): InlineAIChat {
       ) {
         previousDraft = previous.text;
         requestedIntent ??= previous.intent;
+        isFollowUp = true;
       }
 
       ai.api.discard();
@@ -825,6 +833,7 @@ export function useInlineAIChat(): InlineAIChat {
       authorId: aiUser.id,
       filter: aiVisibilityFilter,
       mode: request.mode,
+      preserveShowChanges: options.preserveShowChanges ?? isFollowUp,
       ...(request.lockedBlocks ? { lockedBlocks: request.lockedBlocks } : {}),
       ...(request.tableCells ? { tableCells: request.tableCells } : {}),
     });
@@ -884,6 +893,7 @@ export function useInlineAIChat(): InlineAIChat {
       return send(run.prompt, {
         editor: run.editor,
         intent: run.intent,
+        preserveShowChanges: true,
         previousDraft: run.previousDraft,
       });
     },

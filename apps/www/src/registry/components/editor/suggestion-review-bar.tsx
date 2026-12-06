@@ -327,15 +327,19 @@ const outcomeMessageOf = (
 };
 
 const REVIEW_VIEWS = [
-  { label: 'Markup', title: 'Show suggestions inline', value: 'markup' },
+  {
+    label: 'Show changes',
+    title: 'Show changes inline',
+    value: 'markup',
+  },
   {
     label: 'Final',
-    title: 'Preview with every suggestion accepted',
+    title: 'Clean preview with changes applied',
     value: 'final',
   },
   {
     label: 'Original',
-    title: 'Preview with every suggestion rejected',
+    title: 'Preview original without changes',
     value: 'original',
   },
 ] as const;
@@ -361,6 +365,9 @@ function ReviewViewToggle({
           key={option.value}
           aria-pressed={value === option.value}
           className="h-5.5 px-2 text-xs font-medium text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-2xs dark:hover:bg-transparent dark:data-[state=active]:bg-background"
+          data-slot={
+            option.value === 'markup' ? 'suggestion-show-changes' : undefined
+          }
           data-state={value === option.value ? 'active' : 'inactive'}
           onClick={() => onChange(option.value)}
           size="xs"

@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-ai-show-changes-toggle",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-ai-show-changes-toggle.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add live Show changes toggle across inline AI, Workspace AI, AI Block, and SuggestionReviewBar",
+  "targets": [
+    {
+      "name": "ai-kit",
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for ai-kit."
+        }
+      ]
+    },
+    {
+      "name": "ai-menu",
+      "files": ["apps/www/src/registry/components/editor/ai-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion-kit",
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for suggestion-kit."
+        }
+      ]
+    },
+    {
+      "name": "suggestion-review-bar",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-review-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-block",
+      "files": ["apps/www/src/registry/components/editor/ai-block.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
+        "apps/www/src/registry/lib/workspace-ai-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-ai-live-changes-toggle-across-39d30d00",
+      "kind": "new",
+      "summary": "Add live Show changes toggle across inline AI, Workspace AI, AI Block, and SuggestionReviewBar",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "ai-kit",
+        "ai-menu",
+        "suggestion-kit",
+        "suggestion-review-bar",
+        "ai-block",
+        "workspace-ai-drawer"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-ai-show-changes-toggle",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

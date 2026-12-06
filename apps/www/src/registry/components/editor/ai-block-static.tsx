@@ -19,14 +19,14 @@ export function AiBlockElementStatic(
   return (
     <EditorElement
       {...props}
-      className="my-2 rounded-lg border border-violet-500/20 bg-violet-500/[0.03]"
+      className="my-2 overflow-hidden rounded-lg border border-border bg-card"
       data-slot="ai-block"
     >
       <div
-        className="flex items-center gap-2 border-b border-violet-500/15 px-3 py-1.5 text-sm"
+        className="flex items-center gap-2 border-b border-border/80 bg-muted/30 px-3 py-1.5 text-sm"
         contentEditable={false}
       >
-        <SparklesIcon className="size-4 shrink-0 text-violet-600" />
+        <SparklesIcon className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate text-foreground/90">
           {prompt || 'AI block'}
         </span>

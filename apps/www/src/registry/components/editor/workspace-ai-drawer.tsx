@@ -43,6 +43,7 @@ import {
   SquareIcon,
   SquarePenIcon,
   Trash2Icon,
+  Undo2Icon,
   WandIcon,
   WandSparklesIcon,
   XIcon,
@@ -50,17 +51,26 @@ import {
 import { type Value, ElementApi, NodeApi, TextApi } from 'platejs';
 import {
   type AIContextRecordProvider,
+  type AIDiffSegment,
   type AIContextRecordRef,
   type AIEditPatch,
   type AIEditPatchSession,
   applyAIEditPatches,
+  computeAIDraftDiff,
   createAIEditPatchSession,
   type EditorReadBlock,
   type EditorVisibilityFilter,
   serializeAIWorkspaceContext,
 } from 'platejs/ai';
+import { AuthoredPlugin } from 'platejs/authored';
 import { type MarkdownStream, MarkdownPlugin } from 'platejs/markdown';
-import { type Editor, EditorProvider, useCreateEditor } from 'platejs/react';
+import {
+  type Editor,
+  EditorProvider,
+  useCreateEditor,
+  useEditorHistory,
+  useEditorSelector,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -282,7 +292,13 @@ type TaskPlan = Awaited<ReturnType<typeof planScheduledAiTaskRun>>;
 
 type Outcome =
   | { kind: 'answer' }
-  | { kind: 'applied'; count: number; mode: 'edit' | 'suggest' }
+  | {
+      count: number;
+      edits?: readonly WorkspaceAiEdit[];
+      kind: 'applied';
+      mode: 'edit' | 'suggest';
+      pageId?: string;
+    }
   | { kind: 'blocked'; reason: string }
   | {
       deliveryCeiling?: 'edit' | 'suggest';
@@ -830,6 +846,116 @@ function MenuSelect<T extends string>({
   );
 }
 
+const PATCH_DIFF_TONE: Record<AIDiffSegment['kind'], string> = {
+  delete:
+    'text-muted-foreground/80 line-through decoration-muted-foreground/60',
+  equal: 'text-foreground',
+  insert:
+    'rounded-xs bg-emerald-500/15 px-0.5 text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-200',
+};
+
+const PATCH_TEXT =
+  'rounded-md px-2 py-1 text-xs leading-relaxed break-words whitespace-pre-wrap';
+
+/** One edit as a word-level redline, or its clean result when `diff` is off. */
+function PatchPreview({
+  after,
+  before,
+  diff,
+}: {
+  after: string;
+  before: string;
+  diff: boolean;
+}) {
+  const segments = React.useMemo(
+    () =>
+      diff && before && after
+        ? computeAIDraftDiff(before, after).segments
+        : null,
+    [after, before, diff]
+  );
+
+  if (segments) {
+    return (
+      <p
+        className={cn(PATCH_TEXT, 'line-clamp-8 bg-muted/40')}
+        data-slot="workspace-ai-patch-diff"
+      >
+        {segments.map((segment, index) => (
+          <span
+            className={PATCH_DIFF_TONE[segment.kind]}
+            data-ai-diff={segment.kind}
+            key={index}
+          >
+            {segment.text}
+          </span>
+        ))}
+      </p>
+    );
+  }
+  if (!after) {
+    return before ? (
+      diff ? (
+        <p
+          className={cn(
+            PATCH_TEXT,
+            'line-clamp-4 bg-muted/40',
+            PATCH_DIFF_TONE.delete
+          )}
+          data-slot="workspace-ai-patch-before"
+        >
+          {before}
+        </p>
+      ) : (
+        <p
+          className="px-2 text-xs text-muted-foreground italic"
+          data-slot="workspace-ai-patch-removed"
+        >
+          Removed block
+        </p>
+      )
+    ) : null;
+  }
+
+  return (
+    <p
+      className={cn(
+        PATCH_TEXT,
+        'line-clamp-6',
+        diff
+          ? 'bg-emerald-500/10 text-emerald-800 dark:bg-emerald-400/10 dark:text-emerald-200'
+          : 'bg-muted/40 text-foreground'
+      )}
+      data-slot="workspace-ai-patch-after"
+    >
+      {after}
+    </p>
+  );
+}
+
+function ShowChangesButton({
+  onToggle,
+  pressed,
+}: {
+  onToggle: () => void;
+  pressed: boolean;
+}) {
+  return (
+    <Button
+      aria-pressed={pressed}
+      className="extend-touch-target h-6 rounded-md border border-border/80 bg-muted/60 px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground aria-pressed:border-border aria-pressed:bg-secondary aria-pressed:text-foreground"
+      data-workspace-ai-show-changes=""
+      onClick={onToggle}
+      onMouseDown={(event) => event.preventDefault()}
+      size="xs"
+      type="button"
+      variant="ghost"
+    >
+      {pressed ? 'Hide changes' : 'Show changes'}
+    </Button>
+  );
+}
+
 function EditProposalCard({
   activePageId,
   blocks,
@@ -842,6 +968,7 @@ function EditProposalCard({
   pending: Extract<Outcome, { kind: 'pending' }>;
 }) {
   const ready = pending.pageId === activePageId;
+  const [showChanges, setShowChanges] = React.useState(true);
 
   return (
     <div
@@ -850,13 +977,18 @@ function EditProposalCard({
       data-state="pending"
       data-workspace-ai-tool="editor_edit"
     >
-      <div className="flex items-center gap-1.5 border-b border-border/60 px-2.5 py-1.5 text-xs font-medium">
+      <div className="flex items-center gap-1.5 border-b border-border/60 py-1 ps-2.5 pe-1.5 text-xs font-medium">
         <PenLineIcon className="size-3.5 shrink-0 text-muted-foreground" />
-        Proposed {plural(pending.edits.length, 'change')}
+        <span className="min-w-0 flex-1 truncate">
+          Proposed {plural(pending.edits.length, 'change')}
+        </span>
+        <ShowChangesButton
+          onToggle={() => setShowChanges((current) => !current)}
+          pressed={showChanges}
+        />
       </div>
       <ol className="flex max-h-72 flex-col divide-y divide-border/60 overflow-y-auto overscroll-contain">
         {pending.edits.map((edit) => {
-          const before = patchBefore(edit, blocks);
           const after = patchAfter(edit);
 
           return (
@@ -873,22 +1005,11 @@ function EditProposalCard({
                   {patchTarget(edit, blocks)}
                 </span>
               </div>
-              {before && (
-                <p
-                  className="line-clamp-4 rounded-md bg-red-500/10 px-2 py-1 text-xs leading-relaxed break-words whitespace-pre-wrap text-red-700 line-through decoration-red-500/60 dark:text-red-400"
-                  data-slot="workspace-ai-patch-before"
-                >
-                  {before}
-                </p>
-              )}
-              {after && (
-                <p
-                  className="line-clamp-6 rounded-md bg-emerald-500/10 px-2 py-1 text-xs leading-relaxed break-words whitespace-pre-wrap text-emerald-700 dark:text-emerald-400"
-                  data-slot="workspace-ai-patch-after"
-                >
-                  {after}
-                </p>
-              )}
+              <PatchPreview
+                after={after}
+                before={patchBefore(edit, blocks)}
+                diff={showChanges}
+              />
             </li>
           );
         })}
@@ -910,6 +1031,243 @@ function EditProposalCard({
           Approve
         </Button>
       </div>
+    </div>
+  );
+}
+
+function AppliedEditSummary({
+  activePageId,
+  agentId,
+  blocks,
+  editor,
+  isLatestForPage,
+  outcome,
+}: {
+  activePageId: string;
+  agentId: string;
+  blocks: Readonly<Record<string, string>>;
+  editor: Editor | null;
+  isLatestForPage: boolean;
+  outcome: Extract<Outcome, { kind: 'applied' }>;
+}) {
+  if (!editor) {
+    return <AppliedEditStaticSummary blocks={blocks} outcome={outcome} />;
+  }
+
+  return (
+    <AppliedEditLiveSummary
+      activePageId={activePageId}
+      agentId={agentId}
+      blocks={blocks}
+      editor={editor}
+      isLatestForPage={isLatestForPage}
+      outcome={outcome}
+    />
+  );
+}
+
+function AppliedEditStaticSummary({
+  blocks,
+  outcome,
+}: {
+  blocks: Readonly<Record<string, string>>;
+  outcome: Extract<Outcome, { kind: 'applied' }>;
+}) {
+  const [showPanel, setShowPanel] = React.useState(false);
+  const edits = outcome.edits ?? [];
+
+  return (
+    <div
+      className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border/80 bg-card/60 px-2.5 py-2"
+      data-state="applied"
+      data-workspace-ai-tool="editor_edit"
+    >
+      <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
+        <CheckIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+        <span className="truncate">
+          {outcome.mode === 'edit'
+            ? `Edited ${plural(outcome.count, 'block')}`
+            : `Suggested ${plural(outcome.count, 'change')}`}
+        </span>
+      </div>
+      {edits.length > 0 && (
+        <div className="flex items-center gap-1.5">
+          <ShowChangesButton
+            onToggle={() => setShowPanel((current) => !current)}
+            pressed={showPanel}
+          />
+        </div>
+      )}
+      {showPanel && edits.length > 0 && (
+        <ol
+          className="flex max-h-72 flex-col gap-2 overflow-y-auto overscroll-contain"
+          data-slot="workspace-ai-applied-changes"
+        >
+          {edits.map((edit) => (
+            <li
+              className="flex min-w-0 flex-col gap-1"
+              key={`${edit.mode ?? 'replace'}:${edit.blockId}:${patchAfter(edit)}`}
+            >
+              <span className="truncate text-xs text-muted-foreground">
+                {patchTarget(edit, blocks)}
+              </span>
+              <PatchPreview
+                after={patchAfter(edit)}
+                before={patchBefore(edit, blocks)}
+                diff
+              />
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+function AppliedEditLiveSummary({
+  activePageId,
+  agentId,
+  blocks,
+  editor,
+  isLatestForPage,
+  outcome,
+}: {
+  activePageId: string;
+  agentId: string;
+  blocks: Readonly<Record<string, string>>;
+  editor: Editor;
+  isLatestForPage: boolean;
+  outcome: Extract<Outcome, { kind: 'applied' }>;
+}) {
+  const onPage = activePageId === (outcome.pageId ?? activePageId);
+  const hasPendingChanges = useEditorSelector(
+    editor,
+    (current) => {
+      const authored = current.plugin(AuthoredPlugin);
+
+      return (
+        authored.installed &&
+        authored.read.changes({ limit: 1 }).items.length > 0
+      );
+    },
+    { dependsOn: 'authored' }
+  );
+  const view = useEditorSelector(
+    editor,
+    (current) => {
+      const authored = current.plugin(AuthoredPlugin);
+
+      return authored.installed ? authored.read.view() : null;
+    },
+    { dependsOn: 'authored' }
+  );
+  const lastIntentRef = React.useRef<'edit' | 'propose'>('propose');
+  const viewIntent = view && 'intent' in view ? view.intent : null;
+  const [showPanel, setShowPanel] = React.useState(false);
+  const { canUndo, undo } = useEditorHistory({
+    editor,
+    filter: { authors: [agentId] },
+  });
+
+  React.useEffect(() => {
+    if (viewIntent) lastIntentRef.current = viewIntent;
+  }, [viewIntent]);
+
+  // Pending suggestions on the open page toggle the page itself between
+  // inline changes and the clean result; anything else shows a redline here.
+  const liveView =
+    outcome.mode === 'suggest' &&
+    activePageId === outcome.pageId &&
+    hasPendingChanges &&
+    view !== null;
+  const edits = liveView ? [] : (outcome.edits ?? []);
+  const showingChanges = liveView ? !('preview' in view) : showPanel;
+  const toggleChanges = () => {
+    if (!liveView) {
+      setShowPanel((current) => !current);
+
+      return;
+    }
+
+    editor
+      .plugin(AuthoredPlugin)
+      .api.setView(
+        showingChanges
+          ? { preview: 'proposed' }
+          : { intent: lastIntentRef.current }
+      );
+  };
+  const canToggle = liveView || edits.length > 0;
+  const showUndo = isLatestForPage && onPage && canUndo;
+  const handleUndo = () => {
+    if (liveView && !showingChanges) {
+      editor
+        .plugin(AuthoredPlugin)
+        .api.setView({ intent: lastIntentRef.current });
+    }
+    undo();
+  };
+
+  return (
+    <div
+      className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border/80 bg-card/60 px-2.5 py-2"
+      data-state="applied"
+      data-workspace-ai-tool="editor_edit"
+    >
+      <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
+        <CheckIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+        <span className="truncate">
+          {outcome.mode === 'edit'
+            ? `Edited ${plural(outcome.count, 'block')}`
+            : `Suggested ${plural(outcome.count, 'change')}`}
+        </span>
+      </div>
+      {(canToggle || showUndo) && (
+        <div className="flex items-center gap-1.5">
+          {canToggle && (
+            <ShowChangesButton
+              onToggle={toggleChanges}
+              pressed={showingChanges}
+            />
+          )}
+          {showUndo && (
+            <Button
+              className="extend-touch-target h-6 px-1.5 text-xs text-muted-foreground"
+              data-workspace-ai-undo=""
+              onClick={handleUndo}
+              onMouseDown={(event) => event.preventDefault()}
+              size="xs"
+              type="button"
+              variant="ghost"
+            >
+              <Undo2Icon />
+              Undo
+            </Button>
+          )}
+        </div>
+      )}
+      {showPanel && edits.length > 0 && (
+        <ol
+          className="flex max-h-72 flex-col gap-2 overflow-y-auto overscroll-contain"
+          data-slot="workspace-ai-applied-changes"
+        >
+          {edits.map((edit) => (
+            <li
+              className="flex min-w-0 flex-col gap-1"
+              key={`${edit.mode ?? 'replace'}:${edit.blockId}:${patchAfter(edit)}`}
+            >
+              <span className="truncate text-xs text-muted-foreground">
+                {patchTarget(edit, blocks)}
+              </span>
+              <PatchPreview
+                after={patchAfter(edit)}
+                before={patchBefore(edit, blocks)}
+                diff
+              />
+            </li>
+          ))}
+        </ol>
+      )}
     </div>
   );
 }
@@ -1221,7 +1579,10 @@ function ContextPageToggles({
 
 function AssistantMessage({
   activePageId,
+  agentId,
   copy,
+  editor,
+  isLatestAppliedForPage,
   markdownEditor,
   message,
   onCopy,
@@ -1230,7 +1591,10 @@ function AssistantMessage({
   onResolve,
 }: {
   activePageId: string;
+  agentId: string;
   copy: Readonly<{ id: string; ok: boolean }> | null;
+  editor: Editor | null;
+  isLatestAppliedForPage: boolean;
   markdownEditor: ReturnType<typeof useCreateEditor>;
   message: AiMessage;
   onCopy: () => void;
@@ -1321,18 +1685,14 @@ function AssistantMessage({
         </div>
       )}
       {outcome.kind === 'applied' && (
-        <span
-          className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400"
-          data-state="applied"
-          data-workspace-ai-tool="editor_edit"
-        >
-          <CheckIcon className="size-3.5 shrink-0" />
-          <span className="truncate">
-            {outcome.mode === 'edit'
-              ? `Edited ${plural(outcome.count, 'block')}`
-              : `Suggested ${plural(outcome.count, 'change')} · review on page`}
-          </span>
-        </span>
+        <AppliedEditSummary
+          activePageId={activePageId}
+          agentId={agentId}
+          blocks={message.blocks}
+          editor={editor}
+          isLatestForPage={isLatestAppliedForPage}
+          outcome={outcome}
+        />
       )}
       {outcome.kind === 'blocked' && (
         <span className="text-xs text-muted-foreground">{outcome.reason}</span>
@@ -2078,6 +2438,20 @@ export function WorkspaceAiDrawer({
     plugins: [...BaseEditorKit, InertRemoteMediaPlugin],
   });
 
+  // A staged session pins a speculative lane on its page's editor, so leaving
+  // that page disposes it. The pending card stays, and approving it after
+  // returning applies the edits afresh.
+  React.useEffect(() => {
+    const sessions = stagedSessionsRef.current;
+
+    for (const [messageId, entry] of sessions) {
+      if (entry.editor === editor) continue;
+
+      entry.session.dispose();
+      sessions.delete(messageId);
+    }
+  }, [activePageId, editor]);
+
   React.useEffect(() => {
     const sessions = stagedSessionsRef.current;
 
@@ -2087,7 +2461,7 @@ export function WorkspaceAiDrawer({
       }
       sessions.clear();
     };
-  }, [activePageId, editor]);
+  }, []);
 
   React.useEffect(() => {
     const urls = objectUrlsRef.current;
@@ -2430,8 +2804,10 @@ export function WorkspaceAiDrawer({
 
     return {
       count: receipt.affectedBlockIds.length,
+      edits,
       kind: 'applied',
       mode: effectiveMode,
+      pageId,
     };
   };
 
@@ -2806,8 +3182,10 @@ export function WorkspaceAiDrawer({
         outcome = receipt.ok
           ? {
               count: receipt.affectedBlockIds.length,
+              edits: pending.edits,
               kind: 'applied',
               mode: effectiveMode,
+              pageId: pending.pageId,
             }
           : { kind: 'blocked', reason: receipt.reason };
       }
@@ -4002,7 +4380,18 @@ export function WorkspaceAiDrawer({
                 ) : (
                   <AssistantMessage
                     activePageId={activePageId}
+                    agentId={access.agentId}
                     copy={copy}
+                    editor={editor}
+                    isLatestAppliedForPage={
+                      message.outcome.kind === 'applied' &&
+                      messages.findLastIndex(
+                        (item) =>
+                          item.role === 'ai' &&
+                          item.outcome.kind === 'applied' &&
+                          (item.outcome.pageId ?? activePageId) === activePageId
+                      ) === messages.indexOf(message)
+                    }
                     key={message.id}
                     markdownEditor={markdownEditor}
                     message={message}

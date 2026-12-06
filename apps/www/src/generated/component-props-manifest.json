@@ -1496,6 +1496,7 @@
               "accept",
               "refresh",
               "reject",
+              "show-changes",
               "stop"
             ]
           },

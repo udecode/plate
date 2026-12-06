@@ -1,5 +1,6 @@
 'use client';
 
+import { cn } from 'cn';
 import {
   type BasePluginInput,
   BaseParagraphPlugin,
@@ -11,6 +12,7 @@ import {
   type Editor,
   type RenderNodeWrapperProps,
   type WrapRootProps,
+  useEditor,
   useEditorSelector,
   usePluginStore,
 } from 'platejs/react';
@@ -70,25 +72,32 @@ function AIInlinePreview({
   element: Element;
   presentation?: readonly BasePluginInput[];
 }) {
+  const editor = useEditor();
   const hasDraft = usePluginStore(AIPlugin, hasDetachedDraft);
+  const showChanges = usePluginStore(AIPlugin, 'showChanges');
+  const hasSource = usePluginStore(
+    AIPlugin,
+    (state) => state.sourceText.length > 0
+  );
+  const turnCount = usePluginStore(AIPlugin, 'turnCount');
   const rewrites = React.use(InlineAIChatContext)?.intent === 'edit';
-  const replacesEmptyParagraph = useEditorSelector((editor) => {
-    const paragraph = editor.read.nodes.get(element, {
-      type: editor.plugin(BaseParagraphPlugin).schema.type,
+  const replacesEmptyParagraph = useEditorSelector((current) => {
+    const paragraph = current.read.nodes.get(element, {
+      type: current.plugin(BaseParagraphPlugin).schema.type,
     });
 
-    return !!paragraph && editor.read.nodes.isEmpty(paragraph[0]);
+    return !!paragraph && current.read.nodes.isEmpty(paragraph[0]);
   });
   // Narrow table columns would stretch around an in-flow menu, so the menu
   // floats over table cells instead.
-  const insideTableCell = useEditorSelector((editor) => {
-    const cell = editor.plugin(BaseTableCellPlugin);
-    const entry = editor.read.nodes.get(element);
+  const insideTableCell = useEditorSelector((current) => {
+    const cell = current.plugin(BaseTableCellPlugin);
+    const entry = current.read.nodes.get(element);
 
     return (
       cell.installed &&
       !!entry &&
-      !!editor.read.nodes.above({ at: entry[1], type: BaseTableCellPlugin })
+      !!current.read.nodes.above({ at: entry[1], type: BaseTableCellPlugin })
     );
   });
 
@@ -97,11 +106,32 @@ function AIInlinePreview({
       <div hidden={hasDraft && replacesEmptyParagraph}>{children}</div>
       {hasDraft && rewrites && (
         <div
-          className="mt-1 text-xs text-muted-foreground select-none"
+          className="mt-1.5 mb-1 flex items-center justify-between gap-2 select-none"
           contentEditable={false}
           data-editor-ai-preview-label=""
         >
-          Replaces the highlighted text
+          <span className="truncate text-xs text-muted-foreground">
+            {turnCount > 1
+              ? `Refined draft · Turn ${turnCount}`
+              : 'Replaces selected text'}
+          </span>
+          {hasSource && (
+            <button
+              aria-pressed={showChanges}
+              className={cn(
+                'extend-touch-target h-6 shrink-0 rounded-full border px-2.5 text-xs transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                showChanges
+                  ? 'border-border bg-secondary font-medium text-foreground'
+                  : 'border-border/80 bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'
+              )}
+              data-slot="ai-show-changes"
+              type="button"
+              onClick={() => editor.plugin(AIPlugin).api.toggleShowChanges()}
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              {showChanges ? 'Hide changes' : 'Show changes'}
+            </button>
+          )}
         </div>
       )}
       {hasDraft && (

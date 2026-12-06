@@ -12036,6 +12036,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/ai:AIDiffResult": {
+          "aliases": [],
+          "documentation": "Bounded word-level diff result between original and proposed AI content.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "AIDiffResult",
+          "runtime": false,
+          "signature": "type AIDiffResult = Readonly<{\n  hasChanges: boolean;\n  segments: readonly AIDiffSegment[];\n  truncated: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:AIDiffSegment": {
+          "aliases": [],
+          "documentation": "One coalesced diff span returned by `computeAIDraftDiff`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "AIDiffSegment",
+          "runtime": false,
+          "signature": "type AIDiffSegment = Readonly<{\n  kind: 'delete' | 'equal' | 'insert';\n  text: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/ai:AIEditPatch": {
           "aliases": [],
           "documentation": "Transport-agnostic block-addressed edit patch aligned 1:1 with `editor_edit`.\nEvery patch binds to the target block's `expectedRevision` from the snapshot\nthe model saw.",
@@ -12187,6 +12209,28 @@
           "name": "CommitAIEditPatchSessionOptions",
           "runtime": false,
           "signature": "type CommitAIEditPatchSessionOptions = Readonly<{\n  delivery?: AIEditPatchDelivery;\n  reason?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:computeAIDraftDiff": {
+          "aliases": [],
+          "documentation": "Compute a pure, bounded word-and-whitespace-preserving diff between original\ncontent and streaming or completed AI draft content. Emits zero editor\nmutations and never touches `SpeculativeLane` or room sync state.",
+          "entrypoint": "platejs/ai",
+          "kind": "const",
+          "name": "computeAIDraftDiff",
+          "runtime": true,
+          "signature": "computeAIDraftDiff: (before: string | readonly Descendant[], after: string | readonly Descendant[], options?: ComputeAIDraftDiffOptions) => AIDiffResult",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:ComputeAIDraftDiffOptions": {
+          "aliases": [],
+          "documentation": "Options for `computeAIDraftDiff`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "ComputeAIDraftDiffOptions",
+          "runtime": false,
+          "signature": "type ComputeAIDraftDiffOptions = Readonly<{\n  /**\n   * Maximum token count per side for the LCS diff matrix after stripping\n   * common leading/trailing tokens. Inputs beyond this bound fall back to a\n   * single replace span and set `truncated: true`. Defaults to `400`.\n   */\n  maxTokens?: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -12619,6 +12663,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/ai:extractAIPlainText": {
+          "aliases": [],
+          "documentation": "Extract plain text from a string or Plate descendant list, joining sibling\nblocks with newlines so words across adjacent blocks never fuse together.",
+          "entrypoint": "platejs/ai",
+          "kind": "const",
+          "name": "extractAIPlainText",
+          "runtime": true,
+          "signature": "extractAIPlainText: (input: string | readonly Descendant[]) => string",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/ai:getAIEditPatchSchema": {
           "aliases": [],
           "documentation": "Build the framework-agnostic JSON Schema for a batch of structured\n`AIEditPatch` operations, aligned 1:1 with `editor_edit`.",
@@ -12991,7 +13046,7 @@
           "kind": "type",
           "name": "AIDraftSnapshot",
           "runtime": false,
-          "signature": "type AIDraftSnapshot = Readonly<{\n  anchorKey: NodeKey | null;\n  changeId: string | null;\n  draftNodes: Value;\n  error: string | null;\n  mode: AIDraftMode | null;\n  root: RootKey | undefined;\n  status: AIPluginStatus;\n}>;",
+          "signature": "type AIDraftSnapshot = Readonly<{\n  anchorKey: NodeKey | null;\n  changeId: string | null;\n  draftNodes: Value;\n  error: string | null;\n  mode: AIDraftMode | null;\n  root: RootKey | undefined;\n  sourceText: string;\n  status: AIPluginStatus;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -13013,7 +13068,7 @@
           "kind": "const",
           "name": "AIPlugin",
           "runtime": true,
-          "signature": "AIPlugin: Plugin<Readonly<{\n  readonly name: \"ai\";\n  readonly initialState: {\n    readonly anchorKey: NodeKey | null;\n    readonly authorId: string;\n    readonly changeId: string | null;\n    readonly draftNodes: readonly {\n      readonly [x: string]: unknown;\n      readonly children: readonly ( /*elided*/ any | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly id?: string;\n      readonly type: string;\n    }[];\n    readonly error: string | null;\n    readonly mode: AIDraftMode | null;\n    readonly open: boolean;\n    readonly status: AIPluginStatus;\n  };\n  readonly activate: true;\n  readonly api: {\n    /** Accept the active pending AI suggestion and close the menu on commit. */\n    readonly accept: () => AIDraftActionResult;\n    /** Apply a detached AI draft into the document and close the menu on commit. */\n    readonly apply: (options?: Readonly<{\n      mode?: 'insert-below' | 'replace';\n    }>) => AIDraftActionResult;\n    /** Discard the active draft or pending suggestion without closing the menu. */\n    readonly discard: () => void;\n    /** Locate a comment target range inside the active session's captured selection. */\n    readonly findCommentRange: (match: AIDraftCommentMatch) => Range | null;\n    /** Finalize the active stream and land either a reviewable draft or suggestion. */\n    readonly finish: () => AIDraftActionResult;\n    /** Close the inline AI menu, discard any unaccepted output, and reset store state. */\n    readonly hide: () => void;\n    /** Append a Markdown delta to the active streaming draft session. */\n    readonly push: (markdownDelta: string) => AIDraftSnapshot | null;\n    /** Apply one framed table cell replacement against the session allowlist. */\n    readonly pushTableCell: (record: AIDraftTableCellRecord) => AIDraftActionResult;\n    /** Reject the active pending AI suggestion and close the menu on commit. */\n    readonly reject: () => AIDraftActionResult;\n    /** Dispose the active session, discard unaccepted output, and reset all store state. */\n    readonly reset: () => void;\n    /** Replace the accumulated Markdown in the active streaming draft session. */\n    readonly set: (accumulatedMarkdown: string) => AIDraftSnapshot | null;\n    /** Record or clear an inline AI error and release `streaming` status if active. */\n    readonly setError: (message: string | null) => void;\n    /** Open the inline AI menu when the invoking editor view is writable. */\n    readonly show: () => boolean;\n    /**\n     * Start a fresh streaming draft session on the invoking editor view,\n     * synchronously marking `status: 'streaming'` before the first chunk arrives.\n     */\n    readonly start: (options: AIPluginStartOptions) => AIDraftSnapshot;\n    /** Stop an in-flight stream and retain any completed draft or suggestion for review. */\n    readonly stop: () => AIDraftActionResult;\n    /** Commit the active detached AI draft as an `AuthoredPlugin` suggestion and close the menu. */\n    readonly suggest: (options?: Readonly<{\n      mode?: 'insert-below' | 'replace';\n    }>) => AIDraftActionResult;\n  };\n}>> & Readonly<Record<never, never>>",
+          "signature": "AIPlugin: Plugin<Readonly<{\n  readonly name: \"ai\";\n  readonly initialState: {\n    readonly anchorKey: NodeKey | null;\n    readonly authorId: string;\n    readonly changeId: string | null;\n    readonly draftNodes: readonly {\n      readonly [x: string]: unknown;\n      readonly children: readonly ( /*elided*/ any | {\n        readonly [x: string]: unknown;\n        readonly text: string;\n      })[];\n      readonly id?: string;\n      readonly type: string;\n    }[];\n    readonly error: string | null;\n    readonly mode: AIDraftMode | null;\n    readonly open: boolean;\n    readonly showChanges: boolean;\n    readonly sourceText: string;\n    readonly status: AIPluginStatus;\n    readonly turnCount: number;\n  };\n  readonly activate: true;\n  readonly api: {\n    /** Accept the active pending AI suggestion and close the menu on commit. */\n    readonly accept: () => AIDraftActionResult;\n    /** Apply a detached AI draft into the document and close the menu on commit. */\n    readonly apply: (options?: Readonly<{\n      mode?: 'insert-below' | 'replace';\n    }>) => AIDraftActionResult;\n    /** Discard the active draft or pending suggestion without closing the menu. */\n    readonly discard: () => void;\n    /** Locate a comment target range inside the active session's captured selection. */\n    readonly findCommentRange: (match: AIDraftCommentMatch) => Range | null;\n    /** Finalize the active stream and land either a reviewable draft or suggestion. */\n    readonly finish: () => AIDraftActionResult;\n    /** Close the inline AI menu, discard any unaccepted output, and reset store state. */\n    readonly hide: () => void;\n    /** Append a Markdown delta to the active streaming draft session. */\n    readonly push: (markdownDelta: string) => AIDraftSnapshot | null;\n    /** Apply one framed table cell replacement against the session allowlist. */\n    readonly pushTableCell: (record: AIDraftTableCellRecord) => AIDraftActionResult;\n    /** Reject the active pending AI suggestion and close the menu on commit. */\n    readonly reject: () => AIDraftActionResult;\n    /** Dispose the active session, discard unaccepted output, and reset all store state. */\n    readonly reset: () => void;\n    /** Replace the accumulated Markdown in the active streaming draft session. */\n    readonly set: (accumulatedMarkdown: string) => AIDraftSnapshot | null;\n    /** Record or clear an inline AI error and release `streaming` status if active. */\n    readonly setError: (message: string | null) => void;\n    /** Switch inline AI preview between clean result and inline redline diff without mutating document state. */\n    readonly setShowChanges: (show: boolean) => void;\n    /** Open the inline AI menu when the invoking editor view is writable. */\n    readonly show: () => boolean;\n    /**\n     * Start a fresh streaming draft session on the invoking editor view,\n     * synchronously marking `status: 'streaming'` before the first chunk arrives.\n     */\n    readonly start: (options: AIPluginStartOptions) => AIDraftSnapshot;\n    /** Toggle inline AI preview between clean result and inline redline diff without mutating document state. */\n    readonly toggleShowChanges: () => boolean;\n    /** Stop an in-flight stream and retain any completed draft or suggestion for review. */\n    readonly stop: () => AIDraftActionResult;\n    /** Commit the active detached AI draft as an `AuthoredPlugin` suggestion and close the menu. */\n    readonly suggest: (options?: Readonly<{\n      mode?: 'insert-below' | 'replace';\n    }>) => AIDraftActionResult;\n  };\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },
@@ -13024,7 +13079,7 @@
           "kind": "type",
           "name": "AIPluginStartOptions",
           "runtime": false,
-          "signature": "type AIPluginStartOptions = Omit<AIDraftSessionOptions, 'authorId'> & Readonly<{\n  authorId?: string;\n}>;",
+          "signature": "type AIPluginStartOptions = Omit<AIDraftSessionOptions, 'authorId'> & Readonly<{\n  authorId?: string;\n  /** Keep the active `showChanges` toggle and increment `turnCount` for a follow-up turn. */\n  preserveShowChanges?: boolean;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -13035,7 +13090,7 @@
           "kind": "type",
           "name": "AIPluginState",
           "runtime": false,
-          "signature": "type AIPluginState = {\n  anchorKey: NodeKey | null;\n  authorId: string;\n  changeId: string | null;\n  draftNodes: Value;\n  error: string | null;\n  mode: AIDraftMode | null;\n  open: boolean;\n  status: AIPluginStatus;\n};",
+          "signature": "type AIPluginState = {\n  anchorKey: NodeKey | null;\n  authorId: string;\n  changeId: string | null;\n  draftNodes: Value;\n  error: string | null;\n  mode: AIDraftMode | null;\n  open: boolean;\n  showChanges: boolean;\n  sourceText: string;\n  status: AIPluginStatus;\n  turnCount: number;\n};",
           "source": null,
           "typeParameters": []
         },

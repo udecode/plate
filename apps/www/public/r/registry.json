@@ -4185,6 +4185,7 @@
       "title": "AI",
       "description": "Streaming edits and command menu.",
       "dependencies": [
+        "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs",
         "remark-parse@^11.0.0",

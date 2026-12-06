@@ -536,6 +536,18 @@ export function AiBlockElement(
     },
     { dependsOn: 'authored' }
   );
+  const authoredView = useEditorSelector(
+    (current) => {
+      const authored = current.plugin(AuthoredPlugin);
+
+      return authored.installed ? authored.read.view() : null;
+    },
+    { dependsOn: 'authored' }
+  );
+  const lastIntentRef = React.useRef<'edit' | 'propose'>('propose');
+  const viewIntent =
+    authoredView && 'intent' in authoredView ? authoredView.intent : null;
+  const showingChanges = !authoredView || !('preview' in authoredView);
   const [lastRefresh, setLastRefresh] = React.useState<{
     changeId: string;
     refreshedAt: number;
@@ -577,6 +589,10 @@ export function AiBlockElement(
   }, [prompt, reviewedPrompt]);
 
   React.useEffect(() => () => abortRef.current?.abort(), []);
+
+  React.useEffect(() => {
+    if (viewIntent) lastIntentRef.current = viewIntent;
+  }, [viewIntent]);
 
   const refresh = async (nextPrompt = prompt) => {
     const controller = new AbortController();
@@ -630,10 +646,26 @@ export function AiBlockElement(
     void refresh(next.prompt);
   };
 
+  const toggleChanges = () => {
+    editor
+      .plugin(AuthoredPlugin)
+      .api.setView(
+        showingChanges
+          ? { preview: 'proposed' }
+          : { intent: lastIntentRef.current }
+      );
+  };
+
   const decide = (action: 'accept' | 'reject') => {
     const changes = getAiBlockRefreshChanges(editor, blockId);
 
     if (changes.length === 0) return;
+    // A preview view takes no writes, so deciding returns to inline changes.
+    if (!showingChanges) {
+      editor
+        .plugin(AuthoredPlugin)
+        .api.setView({ intent: lastIntentRef.current });
+    }
 
     editor.update((tx) => {
       tx.plugin(AuthoredPlugin).decide([{ action, changes }]);
@@ -654,7 +686,8 @@ export function AiBlockElement(
         : lastRefresh && lastOutcome === 'rejected'
           ? 'Last refresh rejected'
           : null;
-  const canReview = pendingAt !== null && !readOnly && !busy;
+  const isPreview = authoredView !== null && 'preview' in authoredView;
+  const canReview = pendingAt !== null && (!readOnly || isPreview) && !busy;
 
   return (
     <EditorElement
@@ -806,6 +839,20 @@ export function AiBlockElement(
             </div>
             {canReview ? (
               <div className="ms-auto flex items-center gap-1.5">
+                {authoredView && (
+                  <Button
+                    aria-pressed={showingChanges}
+                    className="extend-touch-target h-7 px-2 text-xs text-muted-foreground"
+                    data-ai-block-action="show-changes"
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                    onClick={toggleChanges}
+                    onMouseDown={(event) => event.preventDefault()}
+                  >
+                    {showingChanges ? 'Hide changes' : 'Show changes'}
+                  </Button>
+                )}
                 <Button
                   className="extend-touch-target h-7 px-2 text-xs"
                   data-ai-block-action="reject"

@@ -1,5 +1,5 @@
 {
-  "generation": "f401f4facded488620281d5bcbdc443180d62b4d4f90f3a34aba0b85115f12cb",
+  "generation": "85610329c2cb90414db0cf172a32a68abd0a37fd66ce826593b3a473ee46858c",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -4277,6 +4277,7 @@
             "label": "New"
           },
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs",
             "remark-parse@^11.0.0",
@@ -19664,6 +19665,7 @@
             "label": "New"
           },
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs",
             "remark-parse@^11.0.0",
@@ -35049,6 +35051,7 @@
             "label": "New"
           },
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs",
             "remark-parse@^11.0.0",

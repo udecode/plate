@@ -33,6 +33,7 @@ import {
   RangeApi,
   TextApi,
 } from 'platejs';
+import { type AIDiffSegment, computeAIDraftDiff } from 'platejs/ai';
 import { type AIDraftActionResult, AIPlugin } from 'platejs/ai/react';
 import { AuthoredPlugin } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
@@ -179,6 +180,9 @@ export function AIChatEditor({
   const endNodeRef = React.useRef<HTMLElement | null>(null);
   const draftNodes = usePluginStore(AIPlugin, 'draftNodes');
   const streaming = usePluginStore(AIPlugin, 'status') === 'streaming';
+  const sourceText = usePluginStore(AIPlugin, 'sourceText');
+  const showDiff =
+    usePluginStore(AIPlugin, 'showChanges') && sourceText.length > 0;
   // Renders the latest draft when rendering falls behind the stream,
   // skipping drafts that were never shown.
   const deferredDraftNodes = React.useDeferredValue(draftNodes);
@@ -211,7 +215,7 @@ export function AIChatEditor({
 
     const draft = draftRef.current;
 
-    if (!draft || !lastPathKey) return undefined;
+    if (!draft || !lastPathKey || showDiff) return undefined;
 
     const candidate = draft.querySelector<HTMLElement>(
       `[data-editor-node="text"][data-editor-path="${lastPathKey}"][data-editor-root="main"]`
@@ -232,11 +236,11 @@ export function AIChatEditor({
         endNodeRef.current = null;
       }
     };
-  }, [deferredDraftNodes, lastPathKey, previewPresentation]);
+  }, [deferredDraftNodes, lastPathKey, previewPresentation, showDiff]);
 
   const preview = React.useMemo(
     () =>
-      hasDraft ? (
+      hasDraft && !showDiff ? (
         <EditorStatic
           variant="none"
           editor={editor}
@@ -244,20 +248,40 @@ export function AIChatEditor({
           inertRemoteMedia
           presentation={previewPresentation}
           className={cn(
-            '[&_[data-editor-string]]:border-b-2 [&_[data-editor-string]]:border-b-amber-300 [&_[data-editor-string]]:bg-amber-500/10 [&_[data-editor-string]]:text-amber-950 dark:[&_[data-editor-string]]:border-b-amber-400/50 dark:[&_[data-editor-string]]:bg-amber-400/15 dark:[&_[data-editor-string]]:text-amber-100',
+            'rounded-md border-s-2 border-amber-400/70 bg-amber-500/[0.06] ps-3 dark:border-amber-400/50 dark:bg-amber-400/[0.07]',
             streaming &&
               '[&_[data-editor-ai-end]]:after:ms-1.5 [&_[data-editor-ai-end]]:after:inline-block [&_[data-editor-ai-end]]:after:size-3 [&_[data-editor-ai-end]]:after:rounded-full [&_[data-editor-ai-end]]:after:bg-amber-600 [&_[data-editor-ai-end]]:after:align-middle [&_[data-editor-ai-end]]:after:content-[""] dark:[&_[data-editor-ai-end]]:after:bg-amber-400'
           )}
         />
       ) : null,
-    [deferredDraftNodes, editor, hasDraft, previewPresentation, streaming]
+    [
+      deferredDraftNodes,
+      editor,
+      hasDraft,
+      previewPresentation,
+      showDiff,
+      streaming,
+    ]
   );
 
-  const endWithoutText = streaming && lastPathKey === null;
+  const diff = React.useMemo(
+    () =>
+      showDiff ? computeAIDraftDiff(sourceText, deferredDraftNodes) : null,
+    [deferredDraftNodes, showDiff, sourceText]
+  );
+
+  const endWithoutText = streaming && !showDiff && lastPathKey === null;
 
   return (
     <div ref={draftRef} data-editor-ai-draft="">
       {preview}
+      {diff && (
+        <AIDiffText
+          className="rounded-md border-s-2 border-border bg-muted/25 px-3 py-2"
+          segments={diff.segments}
+          streaming={streaming}
+        />
+      )}
       {/* Stays mounted: adding or removing it flips whether the preview is
           the last child, and `:last-child` descendant rules then restyle the
           whole preview. */}
@@ -268,6 +292,51 @@ export function AIChatEditor({
           endWithoutText ? 'inline-block' : 'hidden'
         )}
       />
+    </div>
+  );
+}
+
+const AI_DIFF_SEGMENT_CLASS: Record<AIDiffSegment['kind'], string> = {
+  delete:
+    'text-muted-foreground/80 line-through decoration-muted-foreground/60',
+  equal: 'text-foreground',
+  insert:
+    'rounded-xs bg-emerald-500/15 px-0.5 text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-200',
+};
+
+/** Word-level redline of an AI rewrite: struck deletions, tinted insertions. */
+function AIDiffText({
+  className,
+  segments,
+  streaming = false,
+}: Readonly<{
+  className?: string;
+  segments: readonly AIDiffSegment[];
+  streaming?: boolean;
+}>) {
+  return (
+    <div
+      className={cn(
+        'text-sm leading-relaxed break-words whitespace-pre-wrap',
+        className
+      )}
+      data-editor-ai-diff=""
+    >
+      {segments.map((segment, index) => (
+        <span
+          key={index}
+          className={AI_DIFF_SEGMENT_CLASS[segment.kind]}
+          data-ai-diff={segment.kind}
+        >
+          {segment.text}
+        </span>
+      ))}
+      {streaming && (
+        <span
+          className="ms-1.5 inline-block size-3 rounded-full bg-amber-600 align-middle dark:bg-amber-400"
+          data-editor-ai-end=""
+        />
+      )}
     </div>
   );
 }
@@ -527,8 +596,21 @@ export function AIMenu() {
     if (!inlineHost || !inlineOpen) return undefined;
 
     const { ownerDocument } = inlineHost;
+    // The draft preview and the loading bar carry their own controls, such as
+    // the show changes toggle, so presses there keep the menu open.
+    const previewWrapper = inlineHost.closest(
+      '[data-editor-ai-preview-wrapper]'
+    );
     const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && inlineHost.contains(event.target)) {
+      const { target } = event;
+
+      if (
+        target instanceof Node &&
+        (inlineHost.contains(target) ||
+          previewWrapper?.contains(target) ||
+          (target instanceof Element &&
+            target.closest('[data-slot="ai-loading-bar"]')))
+      ) {
         return;
       }
 
@@ -1201,6 +1283,11 @@ export function AILoadingBar() {
     AIPlugin,
     (state) => state.draftNodes.length > 0
   );
+  const showChanges = usePluginStore(AIPlugin, 'showChanges');
+  const hasSource = usePluginStore(
+    AIPlugin,
+    (state) => state.sourceText.length > 0
+  );
 
   if (status !== 'streaming' || mode !== 'detached') return null;
 
@@ -1224,6 +1311,22 @@ export function AILoadingBar() {
         <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-700 dark:border-amber-400/30 dark:bg-amber-400/15 dark:text-amber-300">
           Demo
         </span>
+      )}
+      {writing && hasSource && chat?.intent === 'edit' && (
+        <Button
+          aria-pressed={showChanges}
+          size="sm"
+          variant="ghost"
+          className={cn(
+            'extend-touch-target h-7 rounded-full text-xs',
+            showChanges && 'bg-secondary text-foreground'
+          )}
+          data-slot="ai-loading-show-changes"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => editor.plugin(AIPlugin).api.toggleShowChanges()}
+        >
+          {showChanges ? 'Hide changes' : 'Show changes'}
+        </Button>
       )}
       <Button
         size="sm"

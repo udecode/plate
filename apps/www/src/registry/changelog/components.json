@@ -1,6 +1,92 @@
 {
   "schemaVersion": 1,
   "components": {
+    "ai-kit": [
+      "2026-12-06-ai-show-changes-toggle",
+      "2026-08-13-ai-request-refs",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2026-07-26-plugin-store-state",
+      "2026-03-27-snapshot-ai-streaming-preview-task-pr-flow",
+      "2025-11-20-biome-ultracite"
+    ],
+    "ai-menu": [
+      "2026-12-06-ai-show-changes-toggle",
+      "2026-12-05-floating-toolbar-boundary-and-margin-cards",
+      "2026-12-05-notion-ai-parity",
+      "2026-12-04-ui-async-resilience",
+      "2026-12-03-streaming-scroll-and-caret",
+      "2026-12-03-ui-sdk-default-base",
+      "2026-12-01-ui-menu-parity-print-and-deps",
+      "2026-11-30-agent-chat-webmcp-and-ai-menu",
+      "2026-11-30-ai-menu-preview-presentation",
+      "2026-11-30-toolbar-composition-and-parity",
+      "2026-11-29-ai-agent-and-webmcp",
+      "2026-11-27-add-lock-kit",
+      "2026-11-27-dark-mode-editor-chrome",
+      "2026-11-23-ai-menu-refused-accept",
+      "2026-11-20-drop-editor-selection-view",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-ai-menu-acts-on-board-note-text",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-11-05-remove-ai-leaf",
+      "2026-10-08-registry-install-dependencies",
+      "2026-09-30-streaming-preview-deferred-render",
+      "2026-09-28-markdown-streaming-demo-lifecycle",
+      "2026-09-21-ai-edit-suggestions",
+      "2026-09-17-ai-comment-recovery",
+      "2026-09-15-history-actions",
+      "2026-09-10-ai-menu-focus",
+      "2026-09-08-ai-session",
+      "2026-09-08-keyboard-dismissal",
+      "2026-08-31-transient-editor-geometry",
+      "2026-08-28-canonical-editor-api-names",
+      "2026-08-24-react-compiler-owned-editor-state",
+      "2026-08-24-single-selection-authority",
+      "2026-08-17-flat-editor-registry",
+      "2026-08-16-direct-react-component-families",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2026-08-03-use-schema-handles",
+      "2026-07-31-simplify-ai-chat-source-commands",
+      "2026-07-26-plugin-store-state",
+      "2026-01-09-support-using-ai-features-tables-improve-prompts",
+      "2025-11-20-biome-ultracite"
+    ],
+    "suggestion-kit": [
+      "2026-12-06-ai-show-changes-toggle",
+      "2026-07-26-plugin-store-state",
+      "2026-07-24-compose-markdown-footnotes",
+      "2026-07-24-decouple-suggestion-trailing-block",
+      "2026-04-29-codex-fix-discussion-suggestion-regressions",
+      "2025-10-21-add-rejectaisuggestions",
+      "2025-10-17-fix-react-decouple"
+    ],
+    "suggestion-review-bar": [
+      "2026-12-06-ai-show-changes-toggle",
+      "2026-12-06-suggestion-review-bar-rewind-and-author-undo",
+      "2026-12-05-comment-composer-card",
+      "2026-12-05-floating-toolbar-boundary-and-margin-cards",
+      "2026-12-05-polish-suggestion-review-bar",
+      "2026-12-04-inline-tabs-ai-block",
+      "2026-12-03-suggestions-review-craft",
+      "2026-12-01-suggestion-review-bar",
+      "2026-12-01-ui-menu-parity-print-and-deps"
+    ],
+    "ai-block": [
+      "2026-12-06-ai-show-changes-toggle",
+      "2026-12-05-ai-block-inline-setup-streaming",
+      "2026-12-05-workspace-ai-drawer-controls",
+      "2026-12-04-inline-tabs-ai-block"
+    ],
+    "workspace-ai-drawer": [
+      "2026-12-06-ai-show-changes-toggle",
+      "2026-12-06-workspace-ai-chat-actions",
+      "2026-12-05-notion-ai-parity",
+      "2026-12-05-workspace-ai-drawer-controls",
+      "2026-12-05-workspace-ai-drawer-pending-ask",
+      "2026-12-05-workspace-ai-streaming-and-controls",
+      "2026-12-04-workspace-ai-drawer"
+    ],
     "cursor-chat": [
       "2026-12-06-cursor-chat-spatial-pointer",
       "2026-12-02-cursor-chat-demo"
@@ -146,16 +232,6 @@
       "2026-09-18-ui-commands-and-installation",
       "2026-09-08-inline-combobox-input",
       "2026-08-17-flat-editor-registry"
-    ],
-    "suggestion-review-bar": [
-      "2026-12-06-suggestion-review-bar-rewind-and-author-undo",
-      "2026-12-05-comment-composer-card",
-      "2026-12-05-floating-toolbar-boundary-and-margin-cards",
-      "2026-12-05-polish-suggestion-review-bar",
-      "2026-12-04-inline-tabs-ai-block",
-      "2026-12-03-suggestions-review-craft",
-      "2026-12-01-suggestion-review-bar",
-      "2026-12-01-ui-menu-parity-print-and-deps"
     ],
     "sync-review": [
       "2026-12-06-sync-review-stale-refusal",
@@ -502,14 +578,6 @@
       "2026-01-20-add-docx-file-import-word-export-support",
       "2025-10-17-fix-react-decouple"
     ],
-    "workspace-ai-drawer": [
-      "2026-12-06-workspace-ai-chat-actions",
-      "2026-12-05-notion-ai-parity",
-      "2026-12-05-workspace-ai-drawer-controls",
-      "2026-12-05-workspace-ai-drawer-pending-ask",
-      "2026-12-05-workspace-ai-streaming-and-controls",
-      "2026-12-04-workspace-ai-drawer"
-    ],
     "agent-memory-engine": ["2026-12-05-agent-memory"],
     "agent-memory": [
       "2026-12-05-agent-memory",
@@ -517,11 +585,6 @@
     ],
     "agent-memory-static": ["2026-12-05-agent-memory"],
     "agent-projects-memory-demo": ["2026-12-05-agent-memory"],
-    "ai-block": [
-      "2026-12-05-ai-block-inline-setup-streaming",
-      "2026-12-05-workspace-ai-drawer-controls",
-      "2026-12-04-inline-tabs-ai-block"
-    ],
     "dnd": [
       "2026-12-05-block-handle-menu",
       "2026-12-05-dnd-core-extraction",
@@ -859,48 +922,6 @@
       "2026-12-05-floating-toolbar-boundary-and-margin-cards",
       "2026-12-02-comments-reactions-search-and-draft-guards",
       "2026-11-28-authored-user-directory-and-discussion-cleanup"
-    ],
-    "ai-menu": [
-      "2026-12-05-floating-toolbar-boundary-and-margin-cards",
-      "2026-12-05-notion-ai-parity",
-      "2026-12-04-ui-async-resilience",
-      "2026-12-03-streaming-scroll-and-caret",
-      "2026-12-03-ui-sdk-default-base",
-      "2026-12-01-ui-menu-parity-print-and-deps",
-      "2026-11-30-agent-chat-webmcp-and-ai-menu",
-      "2026-11-30-ai-menu-preview-presentation",
-      "2026-11-30-toolbar-composition-and-parity",
-      "2026-11-29-ai-agent-and-webmcp",
-      "2026-11-27-add-lock-kit",
-      "2026-11-27-dark-mode-editor-chrome",
-      "2026-11-23-ai-menu-refused-accept",
-      "2026-11-20-drop-editor-selection-view",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-ai-menu-acts-on-board-note-text",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-11-05-remove-ai-leaf",
-      "2026-10-08-registry-install-dependencies",
-      "2026-09-30-streaming-preview-deferred-render",
-      "2026-09-28-markdown-streaming-demo-lifecycle",
-      "2026-09-21-ai-edit-suggestions",
-      "2026-09-17-ai-comment-recovery",
-      "2026-09-15-history-actions",
-      "2026-09-10-ai-menu-focus",
-      "2026-09-08-ai-session",
-      "2026-09-08-keyboard-dismissal",
-      "2026-08-31-transient-editor-geometry",
-      "2026-08-28-canonical-editor-api-names",
-      "2026-08-24-react-compiler-owned-editor-state",
-      "2026-08-24-single-selection-authority",
-      "2026-08-17-flat-editor-registry",
-      "2026-08-16-direct-react-component-families",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2026-08-03-use-schema-handles",
-      "2026-07-31-simplify-ai-chat-source-commands",
-      "2026-07-26-plugin-store-state",
-      "2026-01-09-support-using-ai-features-tables-improve-prompts",
-      "2025-11-20-biome-ultracite"
     ],
     "ai-toolbar-button": [
       "2026-12-05-floating-toolbar-boundary-and-margin-cards",
@@ -3326,13 +3347,6 @@
       "2026-07-26-fix-code-drawing-demo",
       "2026-01-28-add-code-drawing-node"
     ],
-    "ai-kit": [
-      "2026-08-13-ai-request-refs",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2026-07-26-plugin-store-state",
-      "2026-03-27-snapshot-ai-streaming-preview-task-pr-flow",
-      "2025-11-20-biome-ultracite"
-    ],
     "heading-node": [
       "2026-08-13-fix-heading-renderer-types",
       "2026-08-13-fix-registry-install-dependencies",
@@ -3561,14 +3575,6 @@
       "2025-12-15-add-option-editor-collaborative-features"
     ],
     "slash-kit": ["2026-07-26-plugin-store-state"],
-    "suggestion-kit": [
-      "2026-07-26-plugin-store-state",
-      "2026-07-24-compose-markdown-footnotes",
-      "2026-07-24-decouple-suggestion-trailing-block",
-      "2026-04-29-codex-fix-discussion-suggestion-regressions",
-      "2025-10-21-add-rejectaisuggestions",
-      "2025-10-17-fix-react-decouple"
-    ],
     "tabbable-kit": [
       "2026-07-26-plugin-store-state",
       "2026-07-24-compose-markdown-footnotes",

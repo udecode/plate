@@ -32,6 +32,7 @@ import {
 } from '../../facade';
 import { isListItem } from '../../features/list/lib/listIndex.internal';
 import { type MarkdownStream, MarkdownPlugin } from '../../markdown';
+import { extractAIPlainText } from './aiDraftDiff';
 import {
   applyMinimalTextBlockEdits,
   fillEmptyListItem,
@@ -82,6 +83,7 @@ export type AIDraftSnapshot = Readonly<{
   error: string | null;
   mode: AIDraftMode | null;
   root: RootKey | undefined;
+  sourceText: string;
   status: AIPluginStatus;
 }>;
 
@@ -372,6 +374,12 @@ export const createAIDraftSession = (
   }
 
   const anchorKey: NodeKey | null = targetNodeKeys.at(-1) ?? null;
+  const sourceText =
+    visibleEntries.length > 0
+      ? extractAIPlainText(
+          projectBlocksForRoot(editor, pinnedRoot, visibleEntries)
+        )
+      : '';
 
   let disposed = false;
   let hasTableCellEdits = false;
@@ -480,6 +488,7 @@ export const createAIDraftSession = (
     error: null,
     mode,
     root: pinnedRoot,
+    sourceText,
     status: 'streaming',
   });
 

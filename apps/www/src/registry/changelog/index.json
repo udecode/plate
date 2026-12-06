@@ -2,6 +2,31 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-06-ai-show-changes-toggle",
+      "href": "/registry/changelog/2026-12-06-ai-show-changes-toggle.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add live Show changes toggle across inline AI, Workspace AI, AI Block, and SuggestionReviewBar",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "ai-kit",
+        "ai-menu",
+        "suggestion-kit",
+        "suggestion-review-bar",
+        "ai-block",
+        "workspace-ai-drawer"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-cursor-chat-spatial-pointer",
       "href": "/registry/changelog/2026-12-06-cursor-chat-spatial-pointer.json",
       "status": "draft",

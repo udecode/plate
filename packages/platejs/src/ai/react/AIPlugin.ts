@@ -40,12 +40,19 @@ export type AIPluginState = {
   error: string | null;
   mode: AIDraftMode | null;
   open: boolean;
+  showChanges: boolean;
+  sourceText: string;
   status: AIPluginStatus;
+  turnCount: number;
 };
 
 /** Options accepted by `AIPlugin.api.start`, defaulting `authorId` to the plugin store value. */
 export type AIPluginStartOptions = Omit<AIDraftSessionOptions, 'authorId'> &
-  Readonly<{ authorId?: string }>;
+  Readonly<{
+    authorId?: string;
+    /** Keep the active `showChanges` toggle and increment `turnCount` for a follow-up turn. */
+    preserveShowChanges?: boolean;
+  }>;
 
 const EMPTY_ACTION_RESULT: AIDraftActionResult = Object.freeze({
   status: 'empty',
@@ -59,7 +66,10 @@ const initialState: AIPluginState = {
   error: null,
   mode: null,
   open: false,
+  showChanges: false,
+  sourceText: '',
   status: 'idle',
+  turnCount: 0,
 };
 
 const resolveAnchorKey = (targetEditor: Editor): NodeKey | null => {
@@ -121,6 +131,7 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
       draftNodes: snapshot.draftNodes,
       error: snapshot.error,
       mode: snapshot.mode,
+      sourceText: snapshot.sourceText,
       status: snapshot.status,
     });
   };
@@ -155,6 +166,7 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
       changeId: snap.changeId,
       draftNodes: nextDraftNodes,
       mode: snap.mode,
+      sourceText: snap.sourceText,
       status: nextStatus,
     });
   };
@@ -179,7 +191,10 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
             error: null,
             mode: null,
             open: false,
+            showChanges: false,
+            sourceText: '',
             status: 'idle',
+            turnCount: 0,
           });
         } else {
           syncFromSnapshot(session.getSnapshot());
@@ -204,7 +219,10 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
             error: null,
             mode: null,
             open: false,
+            showChanges: false,
+            sourceText: '',
             status: 'idle',
+            turnCount: 0,
           });
         } else {
           syncFromSnapshot(session.getSnapshot());
@@ -245,7 +263,10 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
           error: null,
           mode: null,
           open: false,
+          showChanges: false,
+          sourceText: '',
           status: 'idle',
+          turnCount: 0,
         });
       },
       /** Append a Markdown delta to the active streaming draft session. */
@@ -269,7 +290,10 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
             error: null,
             mode: null,
             open: false,
+            showChanges: false,
+            sourceText: '',
             status: 'idle',
+            turnCount: 0,
           });
         } else {
           syncFromSnapshot(session.getSnapshot());
@@ -287,7 +311,10 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
           error: null,
           mode: null,
           open: false,
+          showChanges: false,
+          sourceText: '',
           status: 'idle',
+          turnCount: 0,
         });
       },
       /** Replace the accumulated Markdown in the active streaming draft session. */
@@ -310,6 +337,10 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
           status: nextStatus,
         });
       },
+      /** Switch inline AI preview between clean result and inline redline diff without mutating document state. */
+      setShowChanges: (show: boolean) => {
+        store.set({ showChanges: show });
+      },
       /** Open the inline AI menu when the invoking editor view is writable. */
       show: (): boolean => {
         if (commandEditor.read.view.isReadOnly()) return false;
@@ -331,6 +362,13 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
        * synchronously marking `status: 'streaming'` before the first chunk arrives.
        */
       start: (options: AIPluginStartOptions): AIDraftSnapshot => {
+        const previousShowChanges = options.preserveShowChanges
+          ? store.get('showChanges')
+          : false;
+        const nextTurnCount = options.preserveShowChanges
+          ? store.get('turnCount') + 1
+          : 1;
+
         discardActiveSession();
 
         const nextSession = createAIDraftSession(commandEditor, {
@@ -347,10 +385,21 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
           draftNodes: initialSnapshot.draftNodes,
           error: null,
           mode: options.mode,
+          showChanges: previousShowChanges,
+          sourceText: initialSnapshot.sourceText,
           status: 'streaming',
+          turnCount: nextTurnCount,
         });
 
         return initialSnapshot;
+      },
+      /** Toggle inline AI preview between clean result and inline redline diff without mutating document state. */
+      toggleShowChanges: (): boolean => {
+        const next = !store.get('showChanges');
+
+        store.set({ showChanges: next });
+
+        return next;
       },
       /** Stop an in-flight stream and retain any completed draft or suggestion for review. */
       stop: (): AIDraftActionResult => {
@@ -379,7 +428,10 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
             error: null,
             mode: null,
             open: false,
+            showChanges: false,
+            sourceText: '',
             status: 'idle',
+            turnCount: 0,
           });
         } else {
           syncFromSnapshot(session.getSnapshot());
