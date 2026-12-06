@@ -19,7 +19,7 @@ export type {
 } from '../interfaces/editor';
 export { readEditorOptions } from './editor-options';
 export { failInvariant } from './fail-invariant';
-export { sha256HexSync, sha256Sync } from '../core/sha256';
+export { sha256HexSync } from '../core/sha256';
 export {
   claimsHistoryReplay,
   getDocumentValueNode,
@@ -102,7 +102,6 @@ export {
   getBranchDynamicPluginInputs,
   registerEditorBranchFactory,
   shareBranchDocumentStore,
-  type EditorBranchFactory,
   type EditorBranchFactoryInput,
 } from '../core/branch';
 export { setEditorDefaultAuthor } from '../core/public-state';
@@ -192,11 +191,7 @@ export type {
   InternalPluginPublicationEntry,
 } from '../core/editor-runtime';
 export { isEditorLens } from '../core/lens';
-export {
-  getEditorViewLens,
-  getViewLensSession,
-  isEditorLensView,
-} from '../core/lens-host';
+export { getEditorViewLens, isEditorLensView } from '../core/lens-host';
 export {
   getCompiledEditorSchema,
   getPluginContributions,
@@ -254,16 +249,8 @@ export {
   withEditorUpdateRootScope,
 } from '../core/public-state';
 export type { ElementPropertyWrite } from '../core/public-state';
-export type {
-  EditorTargetRuntime,
-  TargetFreshnessRequest,
-} from '../interfaces/editor';
 export { projectRangeInSnapshot } from '../range-projection';
-export {
-  EditorRefusalError,
-  publishEditorRefusal,
-  subscribeEditorRefusals,
-} from '../core/refusal';
+export { EditorRefusalError, subscribeEditorRefusals } from '../core/refusal';
 export {
   hasNonWritableAt,
   hasNonWritableContributors,
@@ -342,15 +329,12 @@ export {
 export { createEditorSelectorStore } from '../core/selector-store';
 export { isGeckoDOMHost } from './dom-host-engine';
 export {
-  isElementFactoryRenderer,
   setDOMTextSyncRendererCapability,
   setElementFactoryRendererCapability,
   setRetainedTextFlowRendererCapability,
 } from './dom-text-sync';
 export { createCompiledHotkeyMatcher } from './hotkey-matcher';
 export {
-  type EditableKeyDownFallbackEvent,
-  type EditableKeyDownFallbackHandler,
   registerEditableKeyDownFallback,
   runEditableKeyDownFallback,
 } from './editable-key-down-fallback';

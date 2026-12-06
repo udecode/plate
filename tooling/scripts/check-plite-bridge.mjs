@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // TypeScript 7 exposes its checker only under `typescript/unstable/*`, so this
 // gate uses the stable TypeScript 6 API.
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
@@ -242,6 +242,7 @@ const moduleOf = (source) => {
 };
 
 const bridgeKeys = new Map();
+const bridgeNames = new Set();
 
 if (bridge) {
   const bridgeModule = moduleOf(bridge.source);
@@ -250,10 +251,64 @@ if (bridge) {
     ? resolveExports(checker, bridgeModule)
     : []) {
     bridgeKeys.set(key, name);
+    bridgeNames.add(name);
   }
 
   if (bridgeKeys.size === 0) {
     problems.push(`${BRIDGE}: resolved to no bindings`);
+  }
+}
+
+// TypeScript .d.ts emission in platejs references these carrier types structurally
+// without an explicit source import (TS2883 if omitted from plitejs/internal).
+const DTS_CARRIER_BRIDGES = new Set(['SchemaNodeTypeProvider']);
+
+function findDeadBridgeBindings(rootDir, names) {
+  const remaining = new Set(
+    [...names].filter((name) => !DTS_CARRIER_BRIDGES.has(name))
+  );
+  const scanDirs = [
+    'packages/platejs',
+    'packages/plitejs/test',
+    'packages/plitejs/type-tests',
+    'packages/plitejs/scripts',
+    'packages/test',
+    'apps/plite',
+    'benchmarks',
+    'tooling',
+  ];
+  const skip = new Set(['dist', 'node_modules', '.next', '__registry__']);
+  const stack = scanDirs
+    .map((rel) => path.join(rootDir, rel))
+    .filter((dir) => existsSync(dir));
+  while (stack.length > 0 && remaining.size > 0) {
+    const dir = stack.pop();
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (skip.has(entry.name)) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(full);
+      } else if (/\.[cm]?[jt]sx?$/u.test(entry.name)) {
+        const text = readFileSync(full, 'utf-8');
+        for (const name of [...remaining]) {
+          if (
+            text.includes(name) &&
+            new RegExp(`\\b${name}\\b`, 'u').test(text)
+          ) {
+            remaining.delete(name);
+          }
+        }
+      }
+    }
+  }
+  return [...remaining].sort((a, b) => a.localeCompare(b));
+}
+
+if (bridgeNames.size > 0) {
+  for (const deadName of findDeadBridgeBindings(repoRoot, bridgeNames)) {
+    problems.push(
+      `${BRIDGE} exports ${deadName}, which has zero first-party callers (VISION.md: an export leaves plitejs/internal once no first-party code imports it)`
+    );
   }
 }
 

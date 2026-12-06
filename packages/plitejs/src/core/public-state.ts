@@ -246,7 +246,6 @@ export {
   readPoint,
   resolveEditorNodeKeyForNode,
   resolveLocationRoot,
-  runWithMutationRoot,
   resolveNodeTargetLocation,
   retainTransactionSnapshotIndex,
   saveEditorSchemaDocument,

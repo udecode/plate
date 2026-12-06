@@ -121,7 +121,7 @@ export type EditorBranchFactoryInput = Readonly<{
   trustedSharedSource?: Editor;
 }>;
 
-export type EditorBranchFactory = (input: EditorBranchFactoryInput) => Editor;
+type EditorBranchFactory = (input: EditorBranchFactoryInput) => Editor;
 
 type DefaultBranchEditorCreator = (
   input: Readonly<{

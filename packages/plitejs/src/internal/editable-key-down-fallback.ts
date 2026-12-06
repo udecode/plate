@@ -4,7 +4,7 @@ export type EditableKeyDownFallbackEvent = Readonly<{
   preventDefault: () => void;
 }>;
 
-export type EditableKeyDownFallbackHandler = (
+type EditableKeyDownFallbackHandler = (
   event: EditableKeyDownFallbackEvent
 ) => boolean | void;
 

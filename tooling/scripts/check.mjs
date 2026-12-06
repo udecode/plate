@@ -2691,6 +2691,7 @@ export const steps = [
   },
   {
     name: 'knip',
+    land: true,
     run: 'node tooling/scripts/check-knip.mjs',
     fix: 'Delete unused files, exports, types, or dependencies (or run node tooling/scripts/check-knip.mjs --lower after cleaning existing baseline entries)',
     invariant:

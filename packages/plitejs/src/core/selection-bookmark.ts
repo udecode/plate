@@ -11,7 +11,6 @@ import type { Range } from '../interfaces/range';
 import {
   type EditorSelection,
   type GridCellSelection,
-  type MultiRangeSelection,
   type NodeSelectionMode,
   type Selection,
   SelectionApi,
@@ -929,5 +928,3 @@ export const resolveSelectionBookmark = (
     }
   }
 };
-
-export type { GridCellSelection, MultiRangeSelection };

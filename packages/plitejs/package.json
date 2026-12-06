@@ -23,7 +23,8 @@
     "directory": "packages/plitejs"
   },
   "files": [
-    "dist/**/*"
+    "dist/**/*",
+    "!dist/**/*.map"
   ],
   "type": "module",
   "sideEffects": false,

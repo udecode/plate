@@ -15,7 +15,7 @@ import {
 import { gridSchemaSpecOf, type GridSchemaSpec } from './change/v4/grid';
 import type { CompiledEditorSchema } from './schema-compiler';
 
-export type GridSelectionCellEntry = Readonly<{
+type GridSelectionCellEntry = Readonly<{
   cellAstIndex: number;
   col: number;
   colSpan: number;
@@ -25,7 +25,7 @@ export type GridSelectionCellEntry = Readonly<{
   rowSpan: number;
 }>;
 
-export type CompiledGridSelectionLayout = Readonly<{
+type CompiledGridSelectionLayout = Readonly<{
   byCellPathKey: ReadonlyMap<string, GridSelectionCellEntry>;
   cells: readonly GridSelectionCellEntry[];
   colCount: number;
@@ -98,7 +98,7 @@ const readElementAtPath = (
  * skipped without shifting true AST child indices. Overlapping spans mark
  * `hasCollision = true` without aborting layout, matching Plate table safety.
  */
-export const compileGridSelectionLayout = (
+const compileGridSelectionLayout = (
   schema: CompiledEditorSchema,
   gridNode: JsonElementNode,
   gridPath: Path

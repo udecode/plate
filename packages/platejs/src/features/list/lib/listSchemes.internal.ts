@@ -320,7 +320,7 @@ export const formatListOrdinal = (
   }
 };
 
-export const formatCssListMarker = (label: string): string => {
+const formatCssListMarker = (label: string): string => {
   const withSpace = /\s$/.test(label) ? label : `${label} `;
   const escaped = withSpace.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
 

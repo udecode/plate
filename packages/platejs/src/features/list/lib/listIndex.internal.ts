@@ -49,7 +49,6 @@ import {
 
 export {
   createListLevels,
-  formatCssListMarker,
   formatListOrdinal,
   getElementListStyle,
   isListItem,
@@ -711,24 +710,6 @@ export const readListRevisions = (editor: Editor) =>
       index.revision,
     ])
   );
-
-/** The current number of one key; without `root`, from the first root holding it. */
-export const readListOrdinalByKey = (
-  editor: Editor,
-  root: RootKey | undefined,
-  key: NodeKey
-) => {
-  const roots = getLaneRoots(editor);
-
-  if (root !== undefined) return roots?.get(root)?.byKey.get(key)?.ordinal;
-  for (const index of roots?.values() ?? []) {
-    const item = index.byKey.get(key);
-
-    if (item) return item.ordinal;
-  }
-
-  return undefined;
-};
 
 /** The current marker of one key, including expanded compound labels when present. */
 export const readListMarkerByKey = (
