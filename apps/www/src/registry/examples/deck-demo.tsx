@@ -42,17 +42,50 @@ const notes = (summary: string, body: string) => ({
   type: 'details',
 });
 
+const bullet = (text: string) => ({
+  children: [{ text }],
+  indent: 1,
+  listType: 'bulleted',
+  type: 'paragraph',
+});
+const metric = (label: string, value: string, caption: string) => ({
+  props: { caption, label, value },
+  type: 'Metric',
+});
+const frameNote = (
+  shapeId: string,
+  text: string,
+  fill: string,
+  x: number,
+  y: number,
+  width: number,
+  zIndex: string
+) => ({
+  children: [p(text)],
+  fill,
+  place: { frame: 'deck-frame-1', frameOrigin: { x: 24, y: 36 }, x, y },
+  shapeId,
+  size: { height: 110, width },
+  type: 'boardNote',
+  zIndex,
+});
+
 const deckDemoValue = {
   children: [
-    h(1, 'Plate Deck: One Document, Live Slides [90s]'),
+    h(1, 'Q3 Launch Review: Team Plan'),
     p(
-      'Present structured documents, live KPI blocks, and whiteboard frames with zero proprietary slide schema.'
+      'Self-serve annual billing launches September 30 with live workspace templates and unified billing controls.'
     ),
+    bullet(
+      'Launch readiness: billing, onboarding, and support runbooks signed off'
+    ),
+    bullet('Pricing guardrails: $18 per seat, billed annually, 3-seat minimum'),
+    bullet('Rollout cadence: 10% of new teams in week one, everyone by Oct 14'),
     notes(
       'Speaker notes',
-      'Press S for notes and per-slide timer, T to cycle themes, L for laser pointer, W for whiteout, and ? for shortcuts.'
+      'Open with the ask: approve the September 30 launch. Keep this slide under 90 seconds.'
     ),
-    h(2, 'Live KPI Visual Slide'),
+    h(2, 'Q3 Launch Metrics'),
     {
       children: [{ text: '' }],
       id: 'live-deck-demo-kpis',
@@ -61,22 +94,9 @@ const deckDemoValue = {
           c1: { children: ['m1'], props: {}, type: 'Card' },
           c2: { children: ['m2'], props: {}, type: 'Card' },
           c3: { children: ['m3'], props: {}, type: 'Card' },
-          m1: {
-            props: {
-              caption: 'Zero drift',
-              label: 'Sync latency',
-              value: '0 ms',
-            },
-            type: 'Metric',
-          },
-          m2: {
-            props: { caption: 'MIT + Pro', label: 'Shared themes', value: '4' },
-            type: 'Metric',
-          },
-          m3: {
-            props: { caption: 'HTML, PDF, PPTX', label: 'Exports', value: '3' },
-            type: 'Metric',
-          },
+          m1: metric('Annual target', '$18 / seat', 'Billed yearly'),
+          m2: metric('Design partners', '42 teams', 'Ready for cutover'),
+          m3: metric('Launch date', 'Sep 30', 'Self-serve GA'),
           root: {
             children: ['c1', 'c2', 'c3'],
             props: { columns: 3, gap: 'md' },
@@ -84,21 +104,21 @@ const deckDemoValue = {
           },
         },
         root: 'root',
-        title: 'Live KPI Visual Slide',
+        title: 'Q3 Launch Metrics',
       },
       stateMode: 'document',
       stateVersion: 1,
-      title: 'Live KPI Visual Slide',
+      title: 'Q3 Launch Metrics',
       type: 'liveBlock',
     },
-    h(2, 'Two-Column Architecture'),
+    h(2, 'Rollout Plan'),
     {
       children: [
         {
           children: [
-            h(3, 'Document flow'),
+            h(3, 'Self-serve launch'),
             p(
-              'Split on headings and dividers while keeping columns, code, and tables live.'
+              'Annual billing, workspace templates, and in-app upgrades go live for every new team.'
             ),
           ],
           type: 'column',
@@ -106,9 +126,9 @@ const deckDemoValue = {
         },
         {
           children: [
-            h(3, 'Audience safety'),
+            h(3, 'Enterprise guardrails'),
             p(
-              'Speaker notes, draft slides, and off-frame board scratchpads stay private.'
+              'Invoice billing, seat caps, and SSO stay behind sales review until Q4.'
             ),
           ],
           type: 'column',
@@ -123,77 +143,47 @@ const deckDemoValue = {
       height: 440,
       type: 'board',
     },
-    notes('Notes: System Topology', 'Point out the live projection arrow.'),
+    notes(
+      'Notes: Rollout Pipeline',
+      'Walk left to right: the beta cohort graduates at the September 30 gate.'
+    ),
     h(2, '[draft] Internal Q4 Pricing Notes'),
-    p(
-      'This draft slide is omitted automatically from audience presentation mode.'
-    ),
-    h(2, 'One Document. Every Surface.'),
-    p(
-      'Edit inline on the slide stage, shuffle persisted CRDT themes, pin spatial comments, and present with speaker notes from one canonical Plate tree.'
-    ),
+    p('Test a $22 seat price for teams above 50 seats before Q4 planning.'),
+    h(2, 'Decisions for Sign-Off'),
+    bullet('Approve September 30 as the self-serve launch date'),
+    bullet('Lock launch pricing at $18 per seat, billed annually'),
+    bullet('Name one owner for the October 14 full rollout'),
   ],
   roots: {
     'board:deck-demo': [
       {
         children: [{ text: '' }],
-        name: 'System Topology',
+        name: 'Rollout Pipeline',
         place: { origin: { x: 24, y: 36 }, x: 24, y: 36 },
         shapeId: 'deck-frame-1',
         size: { height: 340, width: 600 },
         type: 'boardFrame',
         zIndex: 'a0',
       },
+      frameNote('deck-note-beta', 'Beta Cohort', 'blue', 24, 44, 185, 'a1'),
+      frameNote('deck-note-ga', 'Self-Serve GA', 'green', 375, 44, 200, 'a2'),
       {
-        children: [p('Plate Document AST')],
-        fill: 'blue',
-        place: {
-          frame: 'deck-frame-1',
-          frameOrigin: { x: 24, y: 36 },
-          x: 24,
-          y: 44,
-        },
-        shapeId: 'deck-note-ast',
-        size: { height: 120, width: 185 },
-        type: 'boardNote',
-        zIndex: 'a1',
-      },
-      {
-        children: [p('Live 16:9 Stage & PDF')],
-        fill: 'green',
-        place: {
-          frame: 'deck-frame-1',
-          frameOrigin: { x: 24, y: 36 },
-          x: 375,
-          y: 44,
-        },
-        shapeId: 'deck-note-stage',
-        size: { height: 120, width: 200 },
-        type: 'boardNote',
-        zIndex: 'a2',
-      },
-      {
-        children: [p('projectDeck')],
-        end: { anchor: [0, 0.5], shape: 'deck-note-stage', x: 399, y: 140 },
+        children: [p('Sep 30 gate')],
+        end: { anchor: [0, 0.5], shape: 'deck-note-ga', x: 399, y: 135 },
         shapeId: 'deck-arrow-1',
-        start: { anchor: [1, 0.5], shape: 'deck-note-ast', x: 233, y: 140 },
+        start: { anchor: [1, 0.5], shape: 'deck-note-beta', x: 233, y: 135 },
         type: 'boardArrow',
         zIndex: 'a3',
       },
-      {
-        children: [p('Speaker notes: Zero-schema projection arrow.')],
-        fill: 'yellow',
-        place: {
-          frame: 'deck-frame-1',
-          frameOrigin: { x: 24, y: 36 },
-          x: 24,
-          y: 196,
-        },
-        shapeId: 'deck-note-private',
-        size: { height: 110, width: 220 },
-        type: 'boardNote',
-        zIndex: 'a4',
-      },
+      frameNote(
+        'deck-note-private',
+        'Speaker notes: Highlight 42 design partners ready for billing cutover.',
+        'yellow',
+        24,
+        196,
+        240,
+        'a4'
+      ),
       {
         children: [p('Off-frame scratchpad: internal budget $42k')],
         fill: 'red',

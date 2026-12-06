@@ -1,5 +1,5 @@
 {
-  "generation": "c97affec08eea37d9ce7c3cdc62c7c40ee375ed986abd6c301640ad0acccdd0f",
+  "generation": "140372430f9a7b4147cbd312e1355af0b812dd53864ce2f135106560c5740500",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -4784,6 +4784,7 @@
             "@plate/toolbar",
             "badge",
             "button",
+            "select",
             "textarea"
           ]
         },
@@ -20337,6 +20338,7 @@
             "@plate/toolbar",
             "badge",
             "button",
+            "select",
             "textarea"
           ]
         },
@@ -35888,6 +35890,7 @@
             "@plate/toolbar",
             "badge",
             "button",
+            "select",
             "textarea"
           ]
         },

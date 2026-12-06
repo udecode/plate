@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-polish-deck-workbench-mobile-and-controls",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-polish-deck-workbench-mobile-and-controls.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Polish Slide Studio mobile layout, Design inspector controls, touch targets, and demo copy",
+  "targets": [
+    {
+      "name": "deck",
+      "files": [
+        "apps/www/src/registry/components/editor/deck-design.ts",
+        "apps/www/src/registry/components/editor/deck-lenses.ts",
+        "apps/www/src/registry/components/editor/deck-presenter.tsx",
+        "apps/www/src/registry/components/editor/deck-projection.ts",
+        "apps/www/src/registry/components/editor/deck-toolbar-button.tsx",
+        "apps/www/src/registry/components/editor/deck-workbench.tsx",
+        "apps/www/src/registry/components/editor/deck.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "deck-demo",
+      "files": ["apps/www/src/registry/examples/deck-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-deck-polish-slide-studio-mobile-3b2d4198",
+      "kind": "fix",
+      "summary": "Polish Slide Studio mobile layout, Design inspector controls, touch targets, and demo copy",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["deck", "deck-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-polish-deck-workbench-mobile-and-controls",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

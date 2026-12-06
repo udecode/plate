@@ -189,7 +189,7 @@ export function BlockPreviewFrame({
             setView(next);
           }}
         >
-          <TabsList className="grid h-8! grid-cols-2 items-center rounded-lg p-1 *:data-[slot=tabs-trigger]:h-6 *:data-[slot=tabs-trigger]:rounded-sm *:data-[slot=tabs-trigger]:px-2.5 *:data-[slot=tabs-trigger]:text-xs">
+          <TabsList className="grid h-8! grid-cols-2 items-center rounded-lg p-1 *:data-[slot=tabs-trigger]:h-6 *:data-[slot=tabs-trigger]:rounded-sm *:data-[slot=tabs-trigger]:px-2.5 *:data-[slot=tabs-trigger]:text-xs *:data-[slot=tabs-trigger]:text-foreground/75 *:data-[slot=tabs-trigger]:hover:text-foreground *:data-[slot=tabs-trigger]:data-[state=active]:text-foreground">
             <TabsTrigger value="preview">{copy.preview}</TabsTrigger>
             <TabsTrigger value="code">{copy.code}</TabsTrigger>
           </TabsList>
@@ -470,7 +470,7 @@ function BlockSourceView({
                   'truncate px-4 py-1 text-left font-mono text-xs transition-colors',
                   active
                     ? 'bg-muted-foreground/15 text-code-foreground'
-                    : 'text-code-foreground/60 hover:text-code-foreground'
+                    : 'text-code-foreground/85 hover:text-code-foreground'
                 )}
                 title={name}
                 type="button"

@@ -4653,6 +4653,7 @@
         "https://platejs.org/r/toolbar.json",
         "badge",
         "button",
+        "select",
         "textarea"
       ],
       "files": [

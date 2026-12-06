@@ -302,7 +302,7 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
         >
           <div
             ref={railRef}
-            className="no-scrollbar min-w-0 overflow-x-auto px-4 data-[overflow=both]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem,black_calc(100%-2.5rem),transparent)] data-[overflow=left]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem)] data-[overflow=right]:[mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] md:flex-1 md:pr-0 md:pl-6"
+            className="no-scrollbar min-w-0 overflow-x-auto pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] data-[overflow=both]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem,black_calc(100%-2.5rem),transparent)] data-[overflow=left]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem)] data-[overflow=right]:[mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] md:flex-1 md:pr-0 md:pl-6"
             data-overflow={railOverflow}
           >
             <div className="flex w-max items-center gap-5" role="tablist">
@@ -330,7 +330,7 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
                         'text-xs font-normal tabular-nums transition-colors',
                         active
                           ? 'text-muted-foreground'
-                          : 'text-muted-foreground/60 group-hover:text-muted-foreground'
+                          : 'text-muted-foreground group-hover:text-foreground'
                       )}
                     >
                       {getTabCount(value)}
@@ -341,7 +341,7 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
             </div>
           </div>
           <div
-            className="order-first px-4 pt-2 md:order-none md:w-60 md:shrink-0 md:p-0"
+            className="order-first pt-2 pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] md:order-none md:w-60 md:shrink-0 md:p-0"
             role="search"
           >
             <InputGroup className="h-9 shadow-none md:h-8">
@@ -470,7 +470,7 @@ function FilteredBlocks({
           {copy.matches(blocks.length)} "{query}"
         </p>
         <Button
-          className="h-7 shrink-0 px-2 text-muted-foreground hover:text-foreground"
+          className="extend-touch-target h-7 shrink-0 px-2 text-muted-foreground hover:text-foreground"
           size="sm"
           type="button"
           variant="ghost"

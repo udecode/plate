@@ -389,6 +389,38 @@ export function resetDeckDesign(editor: Editor): boolean {
 }
 
 /**
+ * Switch to a base theme preset in one undo step. Drops color and font
+ * overrides (so the preset palette actually shows) but keeps type sizes.
+ */
+export function applyDeckThemePreset(
+  editor: Editor,
+  theme: DeckThemeName
+): DeckDesignRecord {
+  const existing = readDeckDesignRecord(editor.read.value());
+  const nextRecord: DeckDesignRecord = {
+    ...(existing?.bodySizePx === undefined
+      ? {}
+      : { bodySizePx: existing.bodySizePx }),
+    ...(existing?.heroSizePx === undefined
+      ? {}
+      : { heroSizePx: existing.heroSizePx }),
+    theme,
+  };
+
+  if (!editor.plugin(DeckDesignPlugin).installed) return nextRecord;
+
+  editor.update((tx) => {
+    tx.history.newBatch();
+    if (existing) {
+      tx.records.drop(deckDesignRecordSet, DECK_DESIGN_RECORD_ID);
+    }
+    tx.records.put(deckDesignRecordSet, DECK_DESIGN_RECORD_ID, nextRecord);
+  });
+
+  return nextRecord;
+}
+
+/**
  * Cycle to the next curated high-contrast `DeckDesignShufflePreset` and
  * persist it when `DeckDesignPlugin` is installed.
  */

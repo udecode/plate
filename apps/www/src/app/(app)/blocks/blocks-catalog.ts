@@ -148,7 +148,7 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
     },
     'deck-demo': {
       description:
-        'Present a slide deck built from headings, columns and speaker notes.',
+        'Edit slides inline on a 16:9 stage, restyle with themes or Shuffle, pin review comments, sketch with Ink, ask the Slide Agent, then present with speaker notes.',
       title: 'Deck',
     },
     'discussion-demo': {

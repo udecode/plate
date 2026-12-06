@@ -20,7 +20,9 @@ import {
   RotateCcw,
   SendIcon,
   SparklesIcon,
+  StickyNote,
   Trash2Icon,
+  TriangleAlert,
   Undo2,
   WandSparkles,
   X,
@@ -33,13 +35,23 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import {
   checkSlideDensityWarnings,
   decideAllPendingDeckProposals,
 } from '@/registry/components/editor/deck';
 import {
   DECK_FONT_PRESETS,
   type DeckDesignRecord,
+  DeckDesignPlugin,
   applyDeckDesignUpdate,
+  applyDeckThemePreset,
   loadDeckGoogleFont,
   readDeckDesignRecord,
   resetDeckDesign,
@@ -58,6 +70,7 @@ import {
 } from '@/registry/components/editor/deck-presenter';
 import {
   DECK_THEME_NAMES,
+  DECK_THEMES,
   type DeckJsonNode,
   type DeckSlide,
   type DeckThemeName,
@@ -104,7 +117,8 @@ export type DeckWorkbenchProps = DeckSlideClassNames &
       batch: DeckSlideCommentsBatch
     ) => Promise<void> | void;
     onRequestSlideAi?: (
-      context: DeckSlideAiContext & Readonly<{ prompt?: string }>
+      context: DeckSlideAiContext &
+        Readonly<{ prompt?: string; signal?: AbortSignal }>
     ) => Promise<void> | void;
     onViewChange?: (view: DeckWorkbenchView) => void;
     options?: ProjectDeckOptions;
@@ -320,9 +334,180 @@ export function formatDeckSlideCommentsPrompt(
   ].join('\n');
 }
 
+const DECK_TIGHT_LINE_CHARS = 72;
+const DECK_TRAILING_FILLER_RE =
+  /\s+(?:a|an|and|as|at|by|for|in|of|on|or|the|to|with)$/i;
+
+/** Shorten one slide line to a single clause under `DECK_TIGHT_LINE_CHARS`. */
+function tightenSlideLine(text: string): string {
+  const firstSentence = text.split(/(?<=[.!?])\s+/)[0] ?? text;
+
+  if (firstSentence.length <= DECK_TIGHT_LINE_CHARS) return firstSentence;
+
+  const head = firstSentence.slice(0, DECK_TIGHT_LINE_CHARS);
+  const lastComma = head.lastIndexOf(',');
+  let out =
+    lastComma > DECK_TIGHT_LINE_CHARS / 2
+      ? head.slice(0, lastComma)
+      : head.replace(/\s+\S*$/, '');
+
+  while (DECK_TRAILING_FILLER_RE.test(out)) {
+    out = out.replace(DECK_TRAILING_FILLER_RE, '');
+  }
+
+  return `${out.replace(/[\s,;:]+$/, '')}.`;
+}
+
+/**
+ * Local Slide Agent pass used when no AI handler is wired: shortens every
+ * plain-text line on a document slide that runs past `DECK_TIGHT_LINE_CHARS`,
+ * in one undo step. Returns how many lines changed.
+ */
+function tightenDeckSlide(
+  editor: Editor,
+  slide: DeckSlide,
+  options?: ProjectDeckOptions
+): number {
+  const range = getDocumentSlideBlockRange(editor, slide, options);
+
+  if (!range) return 0;
+
+  const children = editor.read.value().children as unknown as DeckJsonNode[];
+  const headingType = options?.types?.heading ?? 'heading';
+  const edits: Array<{ index: number; text: string }> = [];
+
+  for (let index = range.start; index < range.end; index++) {
+    const block = children[index];
+    const leaves = block?.children ?? [];
+    const isPlainText =
+      block?.type !== headingType &&
+      leaves.length > 0 &&
+      leaves.every(
+        (leaf) =>
+          typeof leaf.text === 'string' && Object.keys(leaf).length === 1
+      );
+
+    if (!isPlainText) continue;
+
+    const text = leaves.map((leaf) => leaf.text).join('');
+
+    if (text.length <= DECK_TIGHT_LINE_CHARS) continue;
+    edits.push({ index, text: tightenSlideLine(text) });
+  }
+
+  if (edits.length === 0) return 0;
+
+  editor.update((tx) => {
+    tx.history.newBatch();
+    for (const edit of edits) {
+      tx.nodes.replaceChildren([{ text: edit.text }], { at: [edit.index] });
+    }
+  });
+
+  return edits.length;
+}
+
+function isWideViewport(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return true;
+
+  return window.matchMedia('(min-width: 768px)').matches;
+}
+
+function DeckRangeField({
+  label,
+  max,
+  min,
+  onChange,
+  step,
+  value,
+}: Readonly<{
+  label: string;
+  max: number;
+  min: number;
+  onChange: (value: number) => void;
+  step: number;
+  value: number;
+}>) {
+  const fill = ((value - min) / (max - min)) * 100;
+
+  return (
+    <label className="flex flex-col gap-2">
+      <span className="flex items-center justify-between">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="font-mono text-foreground tabular-nums">
+          {value}px
+        </span>
+      </span>
+      <input
+        aria-label={label}
+        className="h-1.5 w-full cursor-pointer appearance-none rounded-full outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-moz-range-thumb]:size-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border [&::-moz-range-thumb]:border-foreground/30 [&::-moz-range-thumb]:bg-background [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-foreground/30 [&::-webkit-slider-thumb]:bg-background [&::-webkit-slider-thumb]:shadow-sm"
+        max={max}
+        min={min}
+        onChange={(event) => onChange(Number(event.target.value))}
+        step={step}
+        style={{
+          background: `linear-gradient(to right, var(--foreground) ${fill}%, var(--border) ${fill}%)`,
+        }}
+        type="range"
+        value={value}
+      />
+    </label>
+  );
+}
+
+function DeckFontSelect({
+  label,
+  onChange,
+  value,
+}: Readonly<{
+  label: string;
+  onChange: (value: string) => void;
+  value: string;
+}>) {
+  const id = React.useId();
+  const selected =
+    DECK_FONT_PRESETS.find((preset) => preset.value === value)?.value ?? '';
+
+  return (
+    <div className="flex flex-col gap-1">
+      <label className="text-muted-foreground" htmlFor={id}>
+        {label}
+      </label>
+      <Select
+        onValueChange={(next) => {
+          loadDeckGoogleFont(next);
+          onChange(next);
+        }}
+        value={selected}
+      >
+        <SelectTrigger
+          aria-label={label}
+          className="w-full text-xs shadow-none"
+          id={id}
+          size="sm"
+        >
+          <SelectValue placeholder="Theme default" />
+        </SelectTrigger>
+        <SelectContent>
+          {DECK_FONT_PRESETS.map((preset) => (
+            <SelectItem
+              className="text-xs"
+              key={preset.label}
+              value={preset.value}
+            >
+              {preset.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
 function DeckDesignPanel({
   design,
   onClose,
+  onPreset,
   onReset,
   onShuffle,
   onUpdate,
@@ -330,36 +515,40 @@ function DeckDesignPanel({
 }: Readonly<{
   design: DeckDesignRecord;
   onClose: () => void;
+  onPreset: (theme: DeckThemeName) => void;
   onReset: () => void;
   onShuffle: () => void;
   onUpdate: (patch: DeckDesignRecord) => void;
   tokens: DeckThemeTokens;
 }>) {
+  const hasColorOverrides = Boolean(design.bg || design.text || design.accent);
+
   return (
     <div
-      className="flex h-full flex-col gap-4 overflow-y-auto p-3.5 text-xs"
+      className="flex h-full flex-col gap-4 overflow-y-auto overscroll-contain p-3.5 text-xs"
       data-slot="deck-design-panel"
     >
       <div className="flex items-center justify-between border-b pb-2.5">
         <div className="flex items-center gap-1.5 font-semibold">
-          <PaletteIcon className="size-3.5 text-muted-foreground" />
-          <span>Design tokens</span>
+          <PaletteIcon className="size-3.5" />
+          <span>Design</span>
         </div>
         <div className="flex items-center gap-1">
           <Button
             aria-label="Shuffle deck theme"
-            className="h-7 gap-1 px-2 text-xs"
+            className="extend-touch-target h-7 gap-1 px-2 text-xs"
             data-slot="deck-design-shuffle"
             onClick={onShuffle}
             size="sm"
             type="button"
-            variant="ghost"
+            variant="outline"
           >
             <WandSparkles className="size-3.5" />
             Shuffle
           </Button>
           <Button
             aria-label="Close design panel"
+            className="extend-touch-target"
             onClick={onClose}
             size="icon-sm"
             type="button"
@@ -371,33 +560,47 @@ function DeckDesignPanel({
       </div>
 
       <div className="space-y-1.5">
-        <span className="text-xs font-medium text-muted-foreground uppercase">
-          Preset
-        </span>
+        <span className="font-medium text-muted-foreground">Theme</span>
         <div className="grid grid-cols-2 gap-1.5">
-          {DECK_THEME_NAMES.map((name) => (
-            <button
-              aria-pressed={(design.theme ?? 'minimal') === name}
-              className={cn(
-                'rounded-md border px-2.5 py-1.5 text-left font-medium capitalize transition-colors',
-                (design.theme ?? 'minimal') === name
-                  ? 'border-primary bg-primary/10 text-foreground'
-                  : 'border-border text-muted-foreground hover:bg-muted'
-              )}
-              key={name}
-              onClick={() => onUpdate({ theme: name })}
-              type="button"
-            >
-              {name}
-            </button>
-          ))}
+          {DECK_THEME_NAMES.map((name) => {
+            const preset = DECK_THEMES[name];
+            const selected =
+              (design.theme ?? 'minimal') === name && !hasColorOverrides;
+
+            return (
+              <button
+                aria-pressed={selected}
+                className={cn(
+                  'flex items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-left font-medium capitalize transition-colors',
+                  selected
+                    ? 'border-foreground bg-muted text-foreground'
+                    : 'border-border text-foreground/80 hover:border-foreground/40 hover:text-foreground'
+                )}
+                data-state={selected ? 'on' : 'off'}
+                key={name}
+                onClick={() => onPreset(name)}
+                type="button"
+              >
+                {name}
+                <span aria-hidden className="flex -space-x-1">
+                  {[preset.background, preset.foreground, preset.accent].map(
+                    (color) => (
+                      <span
+                        className="size-3 rounded-full ring-1 ring-foreground/20"
+                        key={color}
+                        style={{ backgroundColor: color }}
+                      />
+                    )
+                  )}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      <div className="space-y-2">
-        <span className="text-xs font-medium text-muted-foreground uppercase">
-          Colors
-        </span>
+      <div className="space-y-1.5">
+        <span className="font-medium text-muted-foreground">Colors</span>
         {(
           [
             ['Background', 'bg', tokens.background],
@@ -409,14 +612,14 @@ function DeckDesignPanel({
             className="flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5"
             key={key}
           >
-            <span className="text-muted-foreground">{label}</span>
+            <span className="text-foreground">{label}</span>
             <span className="flex items-center gap-2">
-              <span className="font-mono text-xs text-muted-foreground">
+              <span className="font-mono text-muted-foreground uppercase">
                 {value}
               </span>
               <input
                 aria-label={`${label} color`}
-                className="size-5 cursor-pointer rounded border-0 bg-transparent p-0"
+                className="size-6 cursor-pointer appearance-none overflow-hidden rounded-full border bg-transparent p-0 [&::-moz-color-swatch]:rounded-full [&::-moz-color-swatch]:border-0 [&::-webkit-color-swatch]:rounded-full [&::-webkit-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-0"
                 onChange={(event) => onUpdate({ [key]: event.target.value })}
                 type="color"
                 value={value}
@@ -426,103 +629,42 @@ function DeckDesignPanel({
         ))}
       </div>
 
-      <div className="space-y-2">
-        <span className="text-xs font-medium text-muted-foreground uppercase">
-          Typography
-        </span>
-        <label className="flex flex-col gap-1">
-          <span className="text-muted-foreground">Display font</span>
-          <select
-            aria-label="Display font"
-            className="h-8 rounded-md border bg-background px-2 text-xs"
-            onChange={(event) => {
-              loadDeckGoogleFont(event.target.value);
-              onUpdate({ displayFont: event.target.value });
-            }}
-            value={tokens.headingFontFamily}
-          >
-            {DECK_FONT_PRESETS.map((preset) => (
-              <option key={preset.label} value={preset.value}>
-                {preset.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-muted-foreground">Body font</span>
-          <select
-            aria-label="Body font"
-            className="h-8 rounded-md border bg-background px-2 text-xs"
-            onChange={(event) => {
-              loadDeckGoogleFont(event.target.value);
-              onUpdate({ bodyFont: event.target.value });
-            }}
-            value={tokens.fontFamily}
-          >
-            {DECK_FONT_PRESETS.map((preset) => (
-              <option key={preset.label} value={preset.value}>
-                {preset.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="flex items-center justify-between text-muted-foreground">
-            <span>Hero size</span>
-            <span className="font-mono tabular-nums">
-              {tokens.heroSizePx ?? 56}px
-            </span>
-          </span>
-          <input
-            aria-label="Hero size"
-            max={96}
-            min={36}
-            onChange={(event) =>
-              onUpdate({ heroSizePx: Number(event.target.value) })
-            }
-            step={2}
-            type="range"
-            value={tokens.heroSizePx ?? 56}
-          />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="flex items-center justify-between text-muted-foreground">
-            <span>Body size</span>
-            <span className="font-mono tabular-nums">
-              {tokens.bodySizePx ?? 24}px
-            </span>
-          </span>
-          <input
-            aria-label="Body size"
-            max={36}
-            min={16}
-            onChange={(event) =>
-              onUpdate({ bodySizePx: Number(event.target.value) })
-            }
-            step={1}
-            type="range"
-            value={tokens.bodySizePx ?? 24}
-          />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="flex items-center justify-between text-muted-foreground">
-            <span>Corner radius</span>
-            <span className="font-mono tabular-nums">
-              {tokens.radiusPx ?? 14}px
-            </span>
-          </span>
-          <input
-            aria-label="Corner radius"
-            max={28}
-            min={0}
-            onChange={(event) =>
-              onUpdate({ radiusPx: Number(event.target.value) })
-            }
-            step={2}
-            type="range"
-            value={tokens.radiusPx ?? 14}
-          />
-        </label>
+      <div className="space-y-3">
+        <span className="font-medium text-muted-foreground">Typography</span>
+        <DeckFontSelect
+          label="Display font"
+          onChange={(displayFont) => onUpdate({ displayFont })}
+          value={tokens.headingFontFamily}
+        />
+        <DeckFontSelect
+          label="Body font"
+          onChange={(bodyFont) => onUpdate({ bodyFont })}
+          value={tokens.fontFamily}
+        />
+        <DeckRangeField
+          label="Hero size"
+          max={96}
+          min={36}
+          onChange={(heroSizePx) => onUpdate({ heroSizePx })}
+          step={2}
+          value={tokens.heroSizePx ?? 56}
+        />
+        <DeckRangeField
+          label="Body size"
+          max={36}
+          min={16}
+          onChange={(bodySizePx) => onUpdate({ bodySizePx })}
+          step={1}
+          value={tokens.bodySizePx ?? 24}
+        />
+        <DeckRangeField
+          label="Corner radius"
+          max={28}
+          min={0}
+          onChange={(radiusPx) => onUpdate({ radiusPx })}
+          step={2}
+          value={tokens.radiusPx ?? 14}
+        />
       </div>
 
       <div className="mt-auto border-t pt-3">
@@ -562,6 +704,33 @@ function DeckSlidePinOverlay({
   onSelectPin: (id: string | null) => void;
   pins: readonly DeckSlidePin[];
 }>) {
+  const overlayRef = React.useRef<HTMLDivElement>(null);
+  const hasOpenPin = activePinId !== null;
+  const onKeyDown = React.useEffectEvent((event: KeyboardEvent) => {
+    if (event.key === 'Escape') onCloseDraft();
+  });
+  const onPointerDown = React.useEffectEvent((event: PointerEvent) => {
+    const target = event.target as Node | null;
+
+    if (target && overlayRef.current?.contains(target)) return;
+    onCloseDraft();
+  });
+
+  React.useEffect(() => {
+    if (!hasOpenPin) return undefined;
+
+    const handleKeyDown = (event: KeyboardEvent) => onKeyDown(event);
+    const handlePointerDown = (event: PointerEvent) => onPointerDown(event);
+
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('pointerdown', handlePointerDown);
+
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('pointerdown', handlePointerDown);
+    };
+  }, [hasOpenPin]);
+
   return (
     <div
       className={cn(
@@ -570,6 +739,7 @@ function DeckSlidePinOverlay({
       )}
       data-slot="deck-pin-overlay"
       data-state={active ? 'active' : 'idle'}
+      ref={overlayRef}
     >
       {active && (
         <button
@@ -577,6 +747,12 @@ function DeckSlidePinOverlay({
           className="absolute inset-0 cursor-crosshair border-0 bg-transparent"
           data-slot="deck-pin-capture"
           onClick={(event) => {
+            // A click outside the open pin note closes it before placing more.
+            if (activePinId) {
+              onCloseDraft();
+              return;
+            }
+
             const rect = event.currentTarget.getBoundingClientRect();
             const hasBox = rect.width > 0 && rect.height > 0;
             const xPct = hasBox
@@ -632,14 +808,16 @@ function DeckSlidePinOverlay({
           <div
             className="pointer-events-auto absolute z-30 -translate-x-1/2 -translate-y-1/2"
             data-slot="deck-slide-pin"
+            data-state={isSelected ? 'open' : 'closed'}
             key={pin.id}
             style={{ left: `${pin.xPct}%`, top: `${pin.yPct}%` }}
           >
             <button
+              aria-expanded={isSelected}
               aria-label={`Slide comment pin ${idx + 1}`}
               className={cn(
-                'flex size-6 items-center justify-center rounded-full border-2 border-white font-mono text-xs font-semibold text-white shadow-md transition-transform hover:scale-110',
-                pin.sent ? 'bg-emerald-600' : 'bg-rose-600',
+                'extend-touch-target flex size-6 items-center justify-center rounded-full border-2 border-white font-mono text-xs font-semibold text-white shadow-md transition-transform hover:scale-110',
+                pin.sent ? 'bg-emerald-700' : 'bg-rose-600',
                 isSelected && 'scale-110 ring-2 ring-rose-500/40'
               )}
               onClick={() => onSelectPin(isSelected ? null : pin.id)}
@@ -650,18 +828,26 @@ function DeckSlidePinOverlay({
 
             {isSelected && (
               <div
-                className="absolute top-7 left-1/2 z-40 w-60 -translate-x-1/2 rounded-lg border bg-popover p-2.5 text-xs text-popover-foreground shadow-xl"
+                className={cn(
+                  'absolute z-40 w-60 rounded-lg border bg-popover p-2.5 text-xs text-popover-foreground shadow-xl',
+                  pin.yPct > 62 ? 'bottom-8' : 'top-8',
+                  pin.xPct < 24
+                    ? 'left-0'
+                    : pin.xPct > 76
+                      ? 'right-0'
+                      : 'left-1/2 -translate-x-1/2'
+                )}
                 data-slot="deck-pin-popover"
               >
                 <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <span className="font-medium">
+                  <span className="truncate font-medium">
                     Pin #{idx + 1}
                     {pin.targetId ? ` · ${pin.targetId}` : ''}
                   </span>
                   <div className="flex items-center gap-0.5">
                     <button
                       aria-label="Delete pin"
-                      className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-destructive"
+                      className="extend-touch-target rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive"
                       onClick={() => onRemove(pin.id)}
                       type="button"
                     >
@@ -669,7 +855,7 @@ function DeckSlidePinOverlay({
                     </button>
                     <button
                       aria-label="Close pin note"
-                      className="rounded p-1 text-muted-foreground hover:bg-muted"
+                      className="extend-touch-target rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                       onClick={onCloseDraft}
                       type="button"
                     >
@@ -677,9 +863,10 @@ function DeckSlidePinOverlay({
                     </button>
                   </div>
                 </div>
-                <textarea
+                <Textarea
                   aria-label="Pin review note"
-                  className="min-h-14 w-full resize-none rounded border bg-background p-1.5 text-xs outline-none focus:border-primary"
+                  autoFocus
+                  className="min-h-14 resize-none px-2 py-1.5 text-base shadow-none md:text-xs"
                   onChange={(event) => onBodyChange(pin.id, event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' && !event.shiftKey) {
@@ -712,6 +899,35 @@ export function DeckWorkbench(props: DeckWorkbenchProps) {
   if (!editor) return null;
 
   return <DeckWorkbenchInner {...props} editor={editor} />;
+}
+
+type DeckStageStatus = Readonly<{
+  message: string;
+  tone: 'busy' | 'error' | 'info';
+}>;
+
+const DECK_TOGGLE_CLASS =
+  'extend-touch-target inline-flex items-center gap-1 rounded-sm px-2 py-1 font-medium transition-colors';
+const DECK_TOGGLE_ON_CLASS = 'bg-background text-foreground shadow-xs';
+const DECK_TOGGLE_OFF_CLASS = 'text-foreground/70 hover:text-foreground';
+
+function readSlideLines(slide: DeckSlide): string[] {
+  if (slide.kind !== 'document') return [];
+
+  return slide.document.children
+    .map((node) =>
+      (node.children ?? [])
+        .map((child) => (typeof child.text === 'string' ? child.text : ''))
+        .join('')
+        .trim()
+    )
+    .filter((line) => line.length > 0 && line !== slide.title);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error && error.message
+    ? error.message
+    : 'Unknown error';
 }
 
 function DeckWorkbenchInner({
@@ -764,8 +980,11 @@ function DeckWorkbenchInner({
   const [activePinId, setActivePinId] = React.useState<string | null>(null);
   const [overflowPx, setOverflowPx] = React.useState(0);
   const [agentPrompt, setAgentPrompt] = React.useState('');
-  const [agentBusy, setAgentBusy] = React.useState(false);
-  const [agentStatus, setAgentStatus] = React.useState<string | null>(null);
+  const [status, setStatus] = React.useState<DeckStageStatus | null>(null);
+  const agentAbortRef = React.useRef<AbortController | null>(null);
+  const agentBusy = status?.tone === 'busy';
+
+  React.useEffect(() => () => agentAbortRef.current?.abort(), []);
 
   const editorValue = useEditorSelector(editor, (current) =>
     current.read.value()
@@ -778,6 +997,7 @@ function DeckWorkbenchInner({
     );
   });
   const hasInkPlugin = editor.plugin(InkPlugin).installed;
+  const hasDesignPlugin = editor.plugin(DeckDesignPlugin).installed;
 
   const storedDesign = React.useMemo(
     () => readDeckDesignRecord(editorValue),
@@ -830,25 +1050,17 @@ function DeckWorkbenchInner({
   const densityWarnings = React.useMemo(() => {
     if (!activeSlide || activeSlide.kind !== 'document') return [];
 
-    const bullets = activeSlide.document.children
-      .map((node) => {
-        const text = (node.children ?? [])
-          .map((child) => (typeof child.text === 'string' ? child.text : ''))
-          .join('')
-          .trim();
+    // Lint the whole deck so each warning carries the real slide number.
+    const label = `Slide ${activeIndex + 1} (`;
 
-        return text;
-      })
-      .filter((line) => line.length > 0 && line !== activeSlide.title);
-
-    return checkSlideDensityWarnings([
-      {
-        bullets,
-        layout: 'bullets',
-        title: activeSlide.title,
-      },
-    ]);
-  }, [activeSlide]);
+    return checkSlideDensityWarnings(
+      deck.slides.map((slide) => ({
+        bullets: readSlideLines(slide),
+        layout: 'bullets' as const,
+        title: slide.title,
+      }))
+    ).filter((warning) => warning.startsWith(label));
+  }, [activeIndex, activeSlide, deck.slides]);
 
   const handleDesignUpdate = React.useCallback(
     (patch: DeckDesignRecord) => {
@@ -859,6 +1071,15 @@ function DeckWorkbenchInner({
     [editor]
   );
 
+  const handleDesignPreset = React.useCallback(
+    (name: DeckThemeName) => {
+      const next = applyDeckThemePreset(editor, name);
+
+      setLocalDesign(hasDesignPlugin ? {} : next);
+    },
+    [editor, hasDesignPlugin]
+  );
+
   const handleDesignReset = React.useCallback(() => {
     resetDeckDesign(editor);
     setLocalDesign({});
@@ -867,8 +1088,8 @@ function DeckWorkbenchInner({
   const handleDesignShuffle = React.useCallback(() => {
     const next = shuffleDeckDesign(editor, effectiveDesign);
 
-    setLocalDesign(next);
-  }, [editor, effectiveDesign]);
+    setLocalDesign(hasDesignPlugin ? {} : next);
+  }, [editor, effectiveDesign, hasDesignPlugin]);
 
   const setInkToolActive = React.useCallback(
     (enabled: boolean) => {
@@ -890,123 +1111,194 @@ function DeckWorkbenchInner({
 
   const switchStageMode = React.useCallback(
     (next: DeckWorkbenchStageMode) => {
+      if (next === 'comment' && stageMode === 'comment') {
+        setDrawer((prev) => (prev === 'comments' ? null : 'comments'));
+        return;
+      }
+
       setStageMode(next);
       setInkToolActive(next === 'ink');
-      if (next === 'comment') setDrawer('comments');
+      // On narrow screens the drawer covers the stage, so pins come first.
+      if (next === 'comment' && isWideViewport()) setDrawer('comments');
     },
-    [setInkToolActive]
+    [setInkToolActive, stageMode]
+  );
+
+  const closePinDraft = React.useCallback(() => setActivePinId(null), []);
+
+  /** Abort any in-flight agent run and start a new one. */
+  const beginAgentRun = React.useCallback((message: string) => {
+    agentAbortRef.current?.abort();
+    const controller = new AbortController();
+
+    agentAbortRef.current = controller;
+    setStatus({ message, tone: 'busy' });
+
+    return controller;
+  }, []);
+
+  const runLocalSlideAgent = React.useCallback(
+    (slide: DeckSlide, slideNumber: number, promptText: string) => {
+      if (slide.kind !== 'document') {
+        return `Slide ${slideNumber} is a whiteboard frame. Edit its stickies directly on the stage.`;
+      }
+      if (/kpi|metric|chart/i.test(promptText)) {
+        return 'KPI conversion needs a connected AI model. Try "Tighten to 3 short bullets" or "Add speaker notes".';
+      }
+      if (/note/i.test(promptText)) {
+        if (slide.notesText.trim()) {
+          return `Slide ${slideNumber} already has speaker notes. Edit them in Document view.`;
+        }
+
+        const range = getDocumentSlideBlockRange(editor, slide, options);
+
+        if (!range) return `Slide ${slideNumber} has no editable blocks.`;
+
+        editor.update((tx) => {
+          tx.history.newBatch();
+          tx.nodes.insert(
+            [
+              {
+                children: [
+                  {
+                    children: [{ text: 'Speaker notes' }],
+                    type: 'summary',
+                  },
+                  {
+                    children: [
+                      {
+                        text: `Walk through "${slide.title}" in 60 seconds and pause for questions.`,
+                      },
+                    ],
+                    type: 'paragraph',
+                  },
+                ],
+                type: 'details',
+              },
+            ],
+            { at: [range.end] }
+          );
+        });
+
+        return `Added speaker notes to slide ${slideNumber}. Press Cmd+Z to undo.`;
+      }
+
+      const changed = tightenDeckSlide(editor, slide, options);
+
+      if (changed === 0) {
+        return `Slide ${slideNumber} is already tight: every line is under ${DECK_TIGHT_LINE_CHARS} characters.`;
+      }
+
+      return `Tightened ${changed} line${changed === 1 ? '' : 's'} on slide ${slideNumber}. Press Cmd+Z to undo.`;
+    },
+    [editor, options]
   );
 
   const runSlideAgent = React.useCallback(
     async (promptText: string) => {
-      if (!activeSlide || !promptText.trim()) return;
-      setAgentBusy(true);
-      setAgentStatus(`Editing slide ${activeSlide.slideNumber}...`);
+      const prompt = promptText.trim();
+
+      if (!activeSlide || !prompt) return;
+
+      const slideNumber = activeIndex + 1;
+      const controller = beginAgentRun(`Editing slide ${slideNumber}...`);
 
       try {
         if (onRequestSlideAi) {
           await onRequestSlideAi({
             overflowPx,
-            prompt: promptText.trim(),
+            prompt,
+            signal: controller.signal,
             slide: activeSlide,
             slideIndex: activeIndex,
             theme: resolvedTokens,
             totalSlides: deck.slides.length,
           });
-          setAgentStatus(`Updated slide ${activeSlide.slideNumber}`);
-        } else if (/speaker note/i.test(promptText)) {
-          const range = getDocumentSlideBlockRange(
-            editor,
-            activeSlide,
-            options
-          );
-
-          if (range) {
-            editor.update((tx) => {
-              tx.history.newBatch();
-              tx.nodes.insert(
-                [
-                  {
-                    children: [
-                      {
-                        children: [{ text: 'Speaker notes' }],
-                        type: 'summary',
-                      },
-                      {
-                        children: [
-                          {
-                            text: `Walk through "${activeSlide.title}" in 60 seconds and pause for questions.`,
-                          },
-                        ],
-                        type: 'paragraph',
-                      },
-                    ],
-                    type: 'details',
-                  },
-                ],
-                { at: [range.end] }
-              );
-            });
-            setAgentStatus(
-              `Added speaker notes to slide ${activeSlide.slideNumber}`
-            );
-          }
+          if (controller.signal.aborted) return;
+          setStatus({ message: `Updated slide ${slideNumber}`, tone: 'info' });
         } else {
-          setAgentStatus('Connect onRequestSlideAi to run custom AI prompts.');
+          setStatus({
+            message: runLocalSlideAgent(activeSlide, slideNumber, prompt),
+            tone: 'info',
+          });
         }
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setStatus({
+          message: `Slide Agent failed on slide ${slideNumber}: ${errorMessage(error)}`,
+          tone: 'error',
+        });
       } finally {
-        setAgentBusy(false);
+        if (agentAbortRef.current === controller) agentAbortRef.current = null;
       }
     },
     [
       activeIndex,
       activeSlide,
+      beginAgentRun,
       deck.slides.length,
-      editor,
       onRequestSlideAi,
-      options,
       overflowPx,
       resolvedTokens,
+      runLocalSlideAgent,
     ]
   );
 
   const applyAllComments = React.useCallback(async () => {
     if (unsentPins.length === 0) return;
 
-    const prompt = formatDeckSlideCommentsPrompt(unsentPins);
-
-    setAgentBusy(true);
-    setAgentStatus(`Applying ${unsentPins.length} pinned comments...`);
+    const batch = unsentPins;
+    const count = batch.length;
+    const noun = count === 1 ? 'comment' : 'comments';
+    const hasHandler = Boolean(
+      onApplySlideComments || (onRequestSlideAi && activeSlide)
+    );
+    const controller = beginAgentRun(
+      hasHandler ? `Applying ${count} pinned ${noun}...` : 'Resolving...'
+    );
 
     try {
+      const prompt = formatDeckSlideCommentsPrompt(batch);
+
       if (onApplySlideComments) {
-        await onApplySlideComments({
-          pins: unsentPins,
-          prompt,
-          slide: activeSlide,
-        });
+        await onApplySlideComments({ pins: batch, prompt, slide: activeSlide });
       } else if (onRequestSlideAi && activeSlide) {
         await onRequestSlideAi({
           overflowPx,
           prompt,
+          signal: controller.signal,
           slide: activeSlide,
           slideIndex: activeIndex,
           theme: resolvedTokens,
           totalSlides: deck.slides.length,
         });
       }
-      const sentIds = new Set(unsentPins.map((pin) => pin.id));
+      if (controller.signal.aborted) return;
+
+      const sentIds = new Set(batch.map((pin) => pin.id));
 
       setPins((prev) =>
         prev.map((pin) => (sentIds.has(pin.id) ? { ...pin, sent: true } : pin))
       );
-      setAgentStatus(`Applied ${unsentPins.length} pinned comments`);
+      setStatus({
+        message: hasHandler
+          ? `Applied ${count} pinned ${noun}`
+          : `Marked ${count} ${noun} resolved`,
+        tone: 'info',
+      });
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setStatus({
+        message: `Couldn't apply ${count} ${noun}: ${errorMessage(error)}`,
+        tone: 'error',
+      });
     } finally {
-      setAgentBusy(false);
+      if (agentAbortRef.current === controller) agentAbortRef.current = null;
     }
   }, [
     activeIndex,
     activeSlide,
+    beginAgentRun,
     deck.slides.length,
     onApplySlideComments,
     onRequestSlideAi,
@@ -1015,11 +1307,35 @@ function DeckWorkbenchInner({
     unsentPins,
   ]);
 
+  const handlePrint = React.useCallback(async () => {
+    try {
+      const printed = await printDeck(editor, {
+        ...options,
+        presentation,
+        projection,
+        theme: resolvedTokens,
+      });
+
+      if (!printed) {
+        setStatus({
+          message: 'Nothing to print yet. Add a slide first.',
+          tone: 'error',
+        });
+      }
+    } catch (error) {
+      setStatus({
+        message: `Couldn't open the print dialog: ${errorMessage(error)}`,
+        tone: 'error',
+      });
+    }
+  }, [editor, options, presentation, projection, resolvedTokens]);
+
   const slideClassNames: DeckSlideClassNames = {
     contentClassName,
     slideClassName,
     staticClassName,
   };
+  const hasAiHandler = Boolean(onRequestSlideAi);
 
   return (
     <div
@@ -1031,25 +1347,27 @@ function DeckWorkbenchInner({
       data-view={view}
     >
       <div
-        className="flex flex-wrap items-center justify-between gap-2 border-b bg-background/95 px-3 py-1.5"
+        className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b bg-background px-3 py-1.5 md:flex-nowrap"
         data-slot="deck-workbench-header"
       >
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           {leadingControls}
           {children && (
             <div
-              className="inline-flex rounded-md border bg-muted/50 p-0.5 text-xs"
+              className="inline-flex shrink-0 rounded-md border bg-muted/50 p-0.5 text-xs"
               data-slot="deck-view-switcher"
               role="tablist"
             >
               <button
                 aria-selected={view === 'document'}
                 className={cn(
-                  'inline-flex items-center gap-1 rounded-sm px-2.5 py-1 font-medium transition-colors',
+                  DECK_TOGGLE_CLASS,
+                  'px-2.5',
                   view === 'document'
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
+                    ? DECK_TOGGLE_ON_CLASS
+                    : DECK_TOGGLE_OFF_CLASS
                 )}
+                data-state={view === 'document' ? 'active' : 'inactive'}
                 onClick={() => setView('document')}
                 role="tab"
                 type="button"
@@ -1060,18 +1378,20 @@ function DeckWorkbenchInner({
               <button
                 aria-selected={view === 'slides'}
                 className={cn(
-                  'inline-flex items-center gap-1 rounded-sm px-2.5 py-1 font-medium transition-colors',
+                  DECK_TOGGLE_CLASS,
+                  'px-2.5',
                   view === 'slides'
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
+                    ? DECK_TOGGLE_ON_CLASS
+                    : DECK_TOGGLE_OFF_CLASS
                 )}
+                data-state={view === 'slides' ? 'active' : 'inactive'}
                 onClick={() => setView('slides')}
                 role="tab"
                 type="button"
               >
                 <Columns2 className="size-3.5" />
                 Slides
-                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                <span className="font-mono tabular-nums">
                   {deck.slides.length}
                 </span>
               </button>
@@ -1079,36 +1399,38 @@ function DeckWorkbenchInner({
           )}
 
           {view === 'slides' && (
-            <div className="inline-flex rounded-md border bg-muted/50 p-0.5 text-xs">
+            <div className="inline-flex shrink-0 rounded-md border bg-muted/50 p-0.5 text-xs">
               <button
                 aria-pressed={stageMode === 'edit'}
                 className={cn(
-                  'inline-flex items-center gap-1 rounded-sm px-2 py-1 font-medium transition-colors',
+                  DECK_TOGGLE_CLASS,
                   stageMode === 'edit'
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
+                    ? DECK_TOGGLE_ON_CLASS
+                    : DECK_TOGGLE_OFF_CLASS
                 )}
                 data-slot="deck-mode-edit"
+                data-state={stageMode === 'edit' ? 'on' : 'off'}
                 onClick={() => switchStageMode('edit')}
                 type="button"
               >
                 <PencilIcon className="size-3.5" />
-                Edit
+                <span className="max-sm:sr-only">Edit</span>
               </button>
               <button
                 aria-pressed={stageMode === 'comment'}
                 className={cn(
-                  'inline-flex items-center gap-1 rounded-sm px-2 py-1 font-medium transition-colors',
+                  DECK_TOGGLE_CLASS,
                   stageMode === 'comment'
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
+                    ? DECK_TOGGLE_ON_CLASS
+                    : DECK_TOGGLE_OFF_CLASS
                 )}
                 data-slot="deck-mode-comment"
+                data-state={stageMode === 'comment' ? 'on' : 'off'}
                 onClick={() => switchStageMode('comment')}
                 type="button"
               >
                 <MessageSquare className="size-3.5" />
-                Comment
+                <span className="max-sm:sr-only">Comment</span>
                 {unsentPins.length > 0 && (
                   <span className="rounded-full bg-rose-600 px-1.5 font-mono text-xs text-white tabular-nums">
                     {unsentPins.length}
@@ -1119,30 +1441,32 @@ function DeckWorkbenchInner({
                 <button
                   aria-pressed={stageMode === 'ink'}
                   className={cn(
-                    'inline-flex items-center gap-1 rounded-sm px-2 py-1 font-medium transition-colors',
+                    DECK_TOGGLE_CLASS,
                     stageMode === 'ink'
-                      ? 'bg-background text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
+                      ? DECK_TOGGLE_ON_CLASS
+                      : DECK_TOGGLE_OFF_CLASS
                   )}
                   data-slot="deck-mode-ink"
+                  data-state={stageMode === 'ink' ? 'on' : 'off'}
                   onClick={() => switchStageMode('ink')}
                   type="button"
                 >
                   <PenTool className="size-3.5" />
-                  Ink
+                  <span className="max-sm:sr-only">Ink</span>
                 </button>
               )}
             </div>
           )}
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           {view === 'slides' && (
             <>
               <Button
                 aria-pressed={drawer === 'design'}
-                className="h-7 gap-1 px-2 text-xs"
+                className="extend-touch-target h-7 gap-1 px-2 text-xs"
                 data-slot="deck-drawer-design-trigger"
+                data-state={drawer === 'design' ? 'on' : 'off'}
                 onClick={() =>
                   setDrawer((prev) => (prev === 'design' ? null : 'design'))
                 }
@@ -1155,8 +1479,9 @@ function DeckWorkbenchInner({
               </Button>
               <Button
                 aria-pressed={drawer === 'agent'}
-                className="h-7 gap-1 px-2 text-xs"
+                className="extend-touch-target h-7 gap-1 px-2 text-xs"
                 data-slot="deck-drawer-agent-trigger"
+                data-state={drawer === 'agent' ? 'on' : 'off'}
                 onClick={() =>
                   setDrawer((prev) => (prev === 'agent' ? null : 'agent'))
                 }
@@ -1170,18 +1495,19 @@ function DeckWorkbenchInner({
             </>
           )}
           <Button
-            aria-label="Open presenter console"
-            className="hidden h-7 gap-1 px-2 text-xs sm:inline-flex"
+            className="extend-touch-target h-7 gap-1 px-2 text-xs"
             data-slot="deck-presenter-console-trigger"
             onClick={() => setPresentState({ open: true, showNotes: true })}
             size="sm"
+            title="Present with speaker notes and timer"
             type="button"
             variant="ghost"
           >
+            <StickyNote className="size-3.5" />
             Notes
           </Button>
           <Button
-            className="h-7 gap-1 px-2.5 text-xs"
+            className="extend-touch-target h-7 gap-1 px-2.5 text-xs"
             data-slot="deck-workbench-present"
             onClick={() => setPresentState({ open: true, showNotes: false })}
             size="sm"
@@ -1198,13 +1524,13 @@ function DeckWorkbenchInner({
           {children}
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 overflow-hidden bg-muted/25">
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40 md:flex-row dark:bg-zinc-950/90">
           <aside
             aria-label="Slide thumbnails"
-            className="flex w-44 shrink-0 flex-col border-r bg-background/80 lg:w-52"
+            className="order-2 flex shrink-0 items-stretch border-t bg-background md:order-none md:w-48 md:flex-col md:border-t-0 md:border-r lg:w-52"
             data-slot="deck-thumbnail-rail"
           >
-            <div className="flex-1 space-y-2 overflow-y-auto p-2.5">
+            <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto overscroll-contain px-3 py-2 md:flex-col md:overflow-x-hidden md:overflow-y-auto md:p-2.5">
               {deck.slides.map((slide, idx) => {
                 const isActive = idx === activeIndex;
                 const slidePinCount = pins.filter(
@@ -1214,7 +1540,7 @@ function DeckWorkbenchInner({
                 return (
                   <div
                     className={cn(
-                      'group relative rounded-lg border bg-background p-1.5 transition-colors',
+                      'group relative w-28 shrink-0 rounded-lg border bg-background p-1.5 transition-colors md:w-auto',
                       isActive
                         ? 'border-primary ring-2 ring-primary/20'
                         : 'border-border hover:border-foreground/30'
@@ -1240,12 +1566,10 @@ function DeckWorkbenchInner({
                         />
                       </div>
                       <div className="mt-1.5 flex items-center justify-between gap-1 overflow-hidden text-xs">
-                        <span className="min-w-0 flex-1 overflow-hidden">
-                          <span className="block truncate font-medium">
-                            {slide.title}
-                          </span>
+                        <span className="min-w-0 flex-1 truncate font-medium">
+                          {slide.title}
                         </span>
-                        <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+                        <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
                           {slide.slideNumber}
                         </span>
                       </div>
@@ -1258,10 +1582,15 @@ function DeckWorkbenchInner({
                     )}
 
                     {slide.kind === 'document' && (
-                      <div className="mt-1 flex items-center justify-end gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+                      <div
+                        className={cn(
+                          'mt-1 flex items-center justify-end gap-0.5 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(pointer:coarse)]:opacity-100',
+                          isActive ? 'opacity-100' : 'opacity-0'
+                        )}
+                      >
                         <button
                           aria-label={`Move slide ${slide.slideNumber} up`}
-                          className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                          className="extend-touch-target rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
                           disabled={idx === 0}
                           onClick={() =>
                             moveDeckSlide(
@@ -1278,7 +1607,7 @@ function DeckWorkbenchInner({
                         </button>
                         <button
                           aria-label={`Move slide ${slide.slideNumber} down`}
-                          className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                          className="extend-touch-target rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
                           disabled={idx >= deck.slides.length - 1}
                           onClick={() =>
                             moveDeckSlide(
@@ -1295,7 +1624,7 @@ function DeckWorkbenchInner({
                         </button>
                         <button
                           aria-label={`Duplicate slide ${slide.slideNumber}`}
-                          className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                          className="extend-touch-target rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                           onClick={() =>
                             duplicateDeckSlide(editor, slide, options)
                           }
@@ -1305,7 +1634,7 @@ function DeckWorkbenchInner({
                         </button>
                         <button
                           aria-label={`Delete slide ${slide.slideNumber}`}
-                          className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-destructive disabled:opacity-30"
+                          className="extend-touch-target rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:opacity-40"
                           disabled={deck.slides.length <= 1}
                           onClick={() =>
                             deleteDeckSlide(
@@ -1326,9 +1655,9 @@ function DeckWorkbenchInner({
               })}
             </div>
 
-            <div className="border-t p-2">
+            <div className="flex shrink-0 items-center border-l p-2 md:border-t md:border-l-0">
               <Button
-                className="h-7 w-full gap-1 text-xs"
+                className="extend-touch-target h-7 gap-1 text-xs md:w-full"
                 data-slot="deck-add-slide"
                 onClick={() =>
                   insertDeckSlideAfter(editor, activeSlide, options)
@@ -1344,27 +1673,36 @@ function DeckWorkbenchInner({
           </aside>
 
           <main
-            className="relative flex min-w-0 flex-1 flex-col items-center justify-center overflow-hidden p-4 md:p-6"
+            className="relative order-1 flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center overflow-hidden p-3 md:order-none md:p-6"
             data-agent-active={agentBusy ? 'true' : 'false'}
             data-slot="deck-workbench-stage"
           >
-            {(agentBusy || agentStatus) && (
+            {status && (
               <div
                 className={cn(
-                  'mb-3 inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs shadow-xs',
-                  agentBusy
-                    ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
-                    : 'border-border bg-background text-muted-foreground'
+                  'mb-3 inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1 text-xs shadow-xs',
+                  status.tone === 'busy' &&
+                    'border-amber-500/40 bg-amber-50 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200',
+                  status.tone === 'error' &&
+                    'border-rose-500/40 bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300',
+                  status.tone === 'info' &&
+                    'border-border bg-background text-foreground'
                 )}
                 data-slot="deck-agent-presence"
+                data-state={status.tone}
+                role={status.tone === 'error' ? 'alert' : 'status'}
               >
-                <SparklesIcon className="size-3.5" />
-                <span>{agentStatus}</span>
-                {!agentBusy && (
+                {status.tone === 'error' ? (
+                  <TriangleAlert className="size-3.5 shrink-0" />
+                ) : (
+                  <SparklesIcon className="size-3.5 shrink-0" />
+                )}
+                <span className="min-w-0">{status.message}</span>
+                {status.tone !== 'busy' && (
                   <button
                     aria-label="Dismiss status"
-                    className="rounded-full p-0.5 hover:bg-muted"
-                    onClick={() => setAgentStatus(null)}
+                    className="extend-touch-target shrink-0 rounded-full p-0.5 transition-colors hover:bg-muted"
+                    onClick={() => setStatus(null)}
                     type="button"
                   >
                     <X className="size-3" />
@@ -1375,13 +1713,13 @@ function DeckWorkbenchInner({
 
             {hasPendingAuthored && (
               <div
-                className="mb-3 flex w-full max-w-4xl items-center justify-between rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-1.5 text-xs"
+                className="mb-3 flex w-full max-w-4xl items-center justify-between gap-2 rounded-lg border border-blue-500/30 bg-blue-50 px-3 py-1.5 text-xs text-blue-900 dark:bg-blue-950/60 dark:text-blue-200"
                 data-slot="deck-workbench-authored-bar"
               >
                 <span className="font-medium">Pending AI slide edits</span>
                 <div className="flex items-center gap-1.5">
                   <Button
-                    className="h-6 gap-1 px-2 text-xs"
+                    className="extend-touch-target h-6 gap-1 px-2 text-xs"
                     onClick={() =>
                       decideAllPendingDeckProposals(editor, 'reject')
                     }
@@ -1393,7 +1731,7 @@ function DeckWorkbenchInner({
                     Reject
                   </Button>
                   <Button
-                    className="h-6 gap-1 px-2 text-xs"
+                    className="extend-touch-target h-6 gap-1 px-2 text-xs"
                     onClick={() =>
                       decideAllPendingDeckProposals(editor, 'accept')
                     }
@@ -1411,7 +1749,7 @@ function DeckWorkbenchInner({
               className={cn(
                 'relative min-h-0 w-full flex-1 rounded-xl transition-shadow',
                 agentBusy &&
-                  'ring-2 ring-amber-500/50 shadow-[0_0_32px_rgba(245,158,11,0.18)]'
+                  'shadow-[0_0_32px_rgba(245,158,11,0.18)] ring-2 ring-amber-500/50'
               )}
             >
               {activeSlide ? (
@@ -1426,6 +1764,10 @@ function DeckWorkbenchInner({
                   slide={activeSlide}
                   theme={resolvedTokens}
                   {...slideClassNames}
+                  slideClassName={cn(
+                    'shadow-lg ring-1 ring-border/70 dark:ring-white/12',
+                    slideClassName
+                  )}
                 />
               ) : (
                 <div className="flex size-full items-center justify-center text-sm text-muted-foreground">
@@ -1444,7 +1786,7 @@ function DeckWorkbenchInner({
                       )
                     )
                   }
-                  onCloseDraft={() => setActivePinId(null)}
+                  onCloseDraft={closePinDraft}
                   onPlace={({ targetId, xPct, yPct }) => {
                     const id = `pin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
@@ -1454,7 +1796,7 @@ function DeckWorkbenchInner({
                         body: '',
                         id,
                         slideId: activeSlide.id,
-                        slideNumber: activeSlide.slideNumber,
+                        slideNumber: activeIndex + 1,
                         slideTitle: activeSlide.title,
                         targetId,
                         xPct,
@@ -1462,7 +1804,7 @@ function DeckWorkbenchInner({
                       },
                     ]);
                     setActivePinId(id);
-                    setDrawer('comments');
+                    if (isWideViewport()) setDrawer('comments');
                   }}
                   onRemove={(id) => {
                     setPins((prev) => prev.filter((pin) => pin.id !== id));
@@ -1474,9 +1816,10 @@ function DeckWorkbenchInner({
               )}
             </div>
 
-            <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
+            <div className="mt-3 flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
               <Button
                 aria-label="Previous slide"
+                className="extend-touch-target"
                 disabled={activeIndex <= 0}
                 onClick={() => {
                   const prev = deck.slides[activeIndex - 1];
@@ -1489,13 +1832,14 @@ function DeckWorkbenchInner({
               >
                 <ChevronLeft className="size-4" />
               </Button>
-              <span className="font-mono tabular-nums">
+              <span className="font-mono whitespace-nowrap text-foreground tabular-nums">
                 {activeIndex >= 0
                   ? `${activeIndex + 1} / ${deck.slides.length}`
                   : '0 / 0'}
               </span>
               <Button
                 aria-label="Next slide"
+                className="extend-touch-target"
                 disabled={activeIndex >= deck.slides.length - 1}
                 onClick={() => {
                   const next = deck.slides[activeIndex + 1];
@@ -1510,14 +1854,9 @@ function DeckWorkbenchInner({
               </Button>
               <Button
                 aria-label="Print slides as PDF"
-                className="h-7 gap-1 px-2 text-xs"
+                className="extend-touch-target h-7 gap-1 px-2 text-xs"
                 onClick={() => {
-                  void printDeck(editor, {
-                    ...options,
-                    presentation,
-                    projection,
-                    theme: resolvedTokens,
-                  }).catch(() => {});
+                  void handlePrint();
                 }}
                 size="sm"
                 type="button"
@@ -1530,190 +1869,217 @@ function DeckWorkbenchInner({
           </main>
 
           {drawer && (
-            <aside
-              aria-label="Slide inspector"
-              className="w-72 shrink-0 border-l bg-background"
-              data-drawer={drawer}
-              data-slot="deck-workbench-drawer"
-            >
-              {drawer === 'design' && (
-                <DeckDesignPanel
-                  design={effectiveDesign}
-                  onClose={() => setDrawer(null)}
-                  onReset={handleDesignReset}
-                  onShuffle={handleDesignShuffle}
-                  onUpdate={handleDesignUpdate}
-                  tokens={resolvedTokens}
-                />
-              )}
+            <>
+              <button
+                aria-label="Close slide inspector"
+                className="absolute inset-0 z-20 bg-black/30 md:hidden"
+                onClick={() => setDrawer(null)}
+                tabIndex={-1}
+                type="button"
+              />
+              <aside
+                aria-label="Slide inspector"
+                className="overflow-hidden overscroll-contain bg-background max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:w-[min(20rem,92vw)] max-md:border-l max-md:shadow-2xl md:w-72 md:shrink-0 md:border-l"
+                data-drawer={drawer}
+                data-slot="deck-workbench-drawer"
+              >
+                {drawer === 'design' && (
+                  <DeckDesignPanel
+                    design={effectiveDesign}
+                    onClose={() => setDrawer(null)}
+                    onPreset={handleDesignPreset}
+                    onReset={handleDesignReset}
+                    onShuffle={handleDesignShuffle}
+                    onUpdate={handleDesignUpdate}
+                    tokens={resolvedTokens}
+                  />
+                )}
 
-              {drawer === 'comments' && (
-                <div
-                  className="flex h-full flex-col gap-3 p-3.5 text-xs"
-                  data-slot="deck-comments-panel"
-                >
-                  <div className="flex items-center justify-between border-b pb-2.5">
-                    <div className="flex items-center gap-1.5 font-semibold">
-                      <MapPinIcon className="size-3.5 text-rose-600" />
-                      <span>Pinned comments ({pins.length})</span>
-                    </div>
-                    <Button
-                      aria-label="Close comments panel"
-                      onClick={() => setDrawer(null)}
-                      size="icon-sm"
-                      type="button"
-                      variant="ghost"
-                    >
-                      <X className="size-3.5" />
-                    </Button>
-                  </div>
-
-                  {pins.length === 0 ? (
-                    <p className="text-muted-foreground">
-                      Switch to Comment mode and click anywhere on a slide to
-                      drop a pin, then apply the whole batch in one pass.
-                    </p>
-                  ) : (
-                    <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
-                      {pins.map((pin, idx) => (
-                        <div className="rounded-md border p-2" key={pin.id}>
-                          <div className="mb-1 flex items-center justify-between gap-1">
-                            <button
-                              className="truncate font-medium hover:underline"
-                              onClick={() => {
-                                setSelectedSlideId(pin.slideId);
-                                setActivePinId(pin.id);
-                              }}
-                              type="button"
-                            >
-                              #{idx + 1} · Slide {pin.slideNumber}
-                            </button>
-                            <button
-                              aria-label={`Remove comment ${idx + 1}`}
-                              className="rounded p-0.5 text-muted-foreground hover:text-destructive"
-                              onClick={() =>
-                                setPins((prev) =>
-                                  prev.filter((item) => item.id !== pin.id)
-                                )
-                              }
-                              type="button"
-                            >
-                              <Trash2Icon className="size-3" />
-                            </button>
-                          </div>
-                          <p className="text-muted-foreground">
-                            {pin.body.trim() ||
-                              'Click pin on slide to add note.'}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  <Button
-                    className="mt-auto w-full gap-1.5 text-xs"
-                    data-slot="deck-apply-comments"
-                    disabled={unsentPins.length === 0 || agentBusy}
-                    onClick={() => {
-                      void applyAllComments();
-                    }}
-                    size="sm"
-                    type="button"
+                {drawer === 'comments' && (
+                  <div
+                    className="flex h-full flex-col gap-3 overflow-y-auto overscroll-contain p-3.5 text-xs"
+                    data-slot="deck-comments-panel"
                   >
-                    <SendIcon className="size-3.5" />
-                    Apply {unsentPins.length} comment
-                    {unsentPins.length === 1 ? '' : 's'}
-                  </Button>
-                </div>
-              )}
-
-              {drawer === 'agent' && (
-                <div
-                  className="flex h-full flex-col gap-3 p-3.5 text-xs"
-                  data-slot="deck-agent-panel"
-                >
-                  <div className="flex items-center justify-between border-b pb-2.5">
-                    <div className="flex items-center gap-1.5 font-semibold">
-                      <SparklesIcon className="size-3.5 text-muted-foreground" />
-                      <span>
-                        Slide Agent
-                        {activeSlide ? ` · #${activeSlide.slideNumber}` : ''}
-                      </span>
-                    </div>
-                    <Button
-                      aria-label="Close agent panel"
-                      onClick={() => setDrawer(null)}
-                      size="icon-sm"
-                      type="button"
-                      variant="ghost"
-                    >
-                      <X className="size-3.5" />
-                    </Button>
-                  </div>
-
-                  {(overflowPx > 0 || densityWarnings.length > 0) && (
-                    <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-800 dark:text-amber-200">
-                      {overflowPx > 0 && (
-                        <div>Overflow +{overflowPx}px past 16:9 stage.</div>
-                      )}
-                      {densityWarnings.map((warning) => (
-                        <div key={warning}>{warning}</div>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap gap-1.5">
-                    {[
-                      'Tighten to 3 short bullets',
-                      'Convert to KPI metrics',
-                      'Add speaker notes',
-                      ...(overflowPx > 0 ? ['Fix vertical overflow'] : []),
-                    ].map((quickPrompt) => (
-                      <button
-                        className="rounded-full border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                        disabled={agentBusy}
-                        key={quickPrompt}
-                        onClick={() => {
-                          void runSlideAgent(quickPrompt);
-                        }}
+                    <div className="flex items-center justify-between border-b pb-2.5">
+                      <div className="flex items-center gap-1.5 font-semibold">
+                        <MapPinIcon className="size-3.5 text-rose-600 dark:text-rose-400" />
+                        <span>Pinned comments ({pins.length})</span>
+                      </div>
+                      <Button
+                        aria-label="Close comments panel"
+                        className="extend-touch-target"
+                        onClick={() => setDrawer(null)}
+                        size="icon-sm"
                         type="button"
+                        variant="ghost"
                       >
-                        {quickPrompt}
-                      </button>
-                    ))}
-                  </div>
+                        <X className="size-3.5" />
+                      </Button>
+                    </div>
 
-                  <form
-                    className="mt-auto flex flex-col gap-2"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      const text = agentPrompt.trim();
+                    {pins.length === 0 ? (
+                      <p className="text-muted-foreground">
+                        Click anywhere on the slide to drop a pin, write what
+                        should change, then apply the whole batch at once.
+                      </p>
+                    ) : (
+                      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
+                        {pins.map((pin, idx) => (
+                          <div className="rounded-md border p-2" key={pin.id}>
+                            <div className="mb-1 flex items-center justify-between gap-1">
+                              <button
+                                className="truncate font-medium hover:underline"
+                                onClick={() => {
+                                  setSelectedSlideId(pin.slideId);
+                                  setActivePinId(pin.id);
+                                }}
+                                type="button"
+                              >
+                                #{idx + 1} · Slide {pin.slideNumber}
+                                {pin.sent ? ' · resolved' : ''}
+                              </button>
+                              <button
+                                aria-label={`Remove comment ${idx + 1}`}
+                                className="extend-touch-target rounded p-0.5 text-muted-foreground transition-colors hover:text-destructive"
+                                onClick={() =>
+                                  setPins((prev) =>
+                                    prev.filter((item) => item.id !== pin.id)
+                                  )
+                                }
+                                type="button"
+                              >
+                                <Trash2Icon className="size-3" />
+                              </button>
+                            </div>
+                            <p className="text-muted-foreground">
+                              {pin.body.trim() ||
+                                'Click the pin on the slide to add a note.'}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
-                      if (!text) return;
-                      setAgentPrompt('');
-                      void runSlideAgent(text);
-                    }}
-                  >
-                    <textarea
-                      aria-label="Ask Slide Agent"
-                      className="min-h-20 w-full resize-none rounded-md border bg-background p-2 text-xs outline-none focus:border-primary"
-                      onChange={(event) => setAgentPrompt(event.target.value)}
-                      placeholder="Make this headline punchier or split into two columns..."
-                      value={agentPrompt}
-                    />
                     <Button
-                      className="w-full gap-1.5 text-xs"
-                      disabled={!agentPrompt.trim() || agentBusy}
+                      className="mt-auto w-full gap-1.5 text-xs"
+                      data-slot="deck-apply-comments"
+                      disabled={unsentPins.length === 0 || agentBusy}
+                      onClick={() => {
+                        void applyAllComments();
+                      }}
                       size="sm"
-                      type="submit"
+                      type="button"
                     >
                       <SendIcon className="size-3.5" />
-                      Run on slide
+                      {onApplySlideComments || hasAiHandler
+                        ? 'Apply'
+                        : 'Resolve'}{' '}
+                      {unsentPins.length} comment
+                      {unsentPins.length === 1 ? '' : 's'}
                     </Button>
-                  </form>
-                </div>
-              )}
-            </aside>
+                  </div>
+                )}
+
+                {drawer === 'agent' && (
+                  <div
+                    className="flex h-full flex-col gap-3 overflow-y-auto overscroll-contain p-3.5 text-xs"
+                    data-slot="deck-agent-panel"
+                  >
+                    <div className="flex items-center justify-between border-b pb-2.5">
+                      <div className="flex items-center gap-1.5 font-semibold">
+                        <SparklesIcon className="size-3.5" />
+                        <span>
+                          Slide Agent
+                          {activeSlide ? ` · Slide ${activeIndex + 1}` : ''}
+                        </span>
+                      </div>
+                      <Button
+                        aria-label="Close agent panel"
+                        className="extend-touch-target"
+                        onClick={() => setDrawer(null)}
+                        size="icon-sm"
+                        type="button"
+                        variant="ghost"
+                      >
+                        <X className="size-3.5" />
+                      </Button>
+                    </div>
+
+                    {overflowPx > 0 || densityWarnings.length > 0 ? (
+                      <div className="space-y-1 rounded-md border border-amber-500/40 bg-amber-50 p-2 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                        {overflowPx > 0 && (
+                          <div>
+                            Content runs {overflowPx}px past the 16:9 frame.
+                          </div>
+                        )}
+                        {densityWarnings.map((warning) => (
+                          <div key={warning}>{warning}</div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-muted-foreground">
+                        Slide {activeIndex + 1} fits the frame. Pick a quick
+                        action or describe the change you want.
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        'Tighten to 3 short bullets',
+                        ...(hasAiHandler ? ['Convert to KPI metrics'] : []),
+                        'Add speaker notes',
+                        ...(overflowPx > 0 ? ['Fix vertical overflow'] : []),
+                      ].map((quickPrompt) => (
+                        <button
+                          className="rounded-full border px-2.5 py-1 text-xs text-foreground/80 transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+                          disabled={agentBusy}
+                          key={quickPrompt}
+                          onClick={() => {
+                            void runSlideAgent(quickPrompt);
+                          }}
+                          type="button"
+                        >
+                          {quickPrompt}
+                        </button>
+                      ))}
+                    </div>
+
+                    <form
+                      className="mt-auto flex flex-col gap-2"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const text = agentPrompt.trim();
+
+                        if (!text) return;
+                        setAgentPrompt('');
+                        void runSlideAgent(text);
+                      }}
+                    >
+                      <Textarea
+                        aria-label="Ask Slide Agent"
+                        className="min-h-20 resize-none px-2 py-1.5 text-base shadow-none md:text-xs"
+                        onChange={(event) => setAgentPrompt(event.target.value)}
+                        placeholder={
+                          hasAiHandler
+                            ? 'Make this headline punchier or split into two columns...'
+                            : 'Try "tighten" or "add speaker notes"...'
+                        }
+                        value={agentPrompt}
+                      />
+                      <Button
+                        className="w-full gap-1.5 text-xs"
+                        disabled={!agentPrompt.trim() || agentBusy}
+                        size="sm"
+                        type="submit"
+                      >
+                        <SendIcon className="size-3.5" />
+                        Run on slide
+                      </Button>
+                    </form>
+                  </div>
+                )}
+              </aside>
+            </>
           )}
         </div>
       )}

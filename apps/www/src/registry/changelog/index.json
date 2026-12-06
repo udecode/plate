@@ -207,6 +207,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-polish-deck-workbench-mobile-and-controls",
+      "href": "/registry/changelog/2026-12-06-polish-deck-workbench-mobile-and-controls.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Polish Slide Studio mobile layout, Design inspector controls, touch targets, and demo copy",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["deck", "deck-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-preview-comment-anchors",
       "href": "/registry/changelog/2026-12-06-preview-comment-anchors.json",
       "status": "draft",

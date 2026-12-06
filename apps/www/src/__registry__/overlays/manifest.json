@@ -948,7 +948,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "c97affec08eea37d9ce7c3cdc62c7c40ee375ed986abd6c301640ad0acccdd0f",
+  "generation": "140372430f9a7b4147cbd312e1355af0b812dd53864ce2f135106560c5740500",
   "itemCount": 375,
   "payloads": {
     "overlays/base-luma/agent-artifact-workspace.json": "ea68fdb36a7e440a25663b2fd9554e06d61d53a2158c67f5e2788f88ac231f2a",
@@ -1887,7 +1887,7 @@
     "r/date-reminder.json": "61de5598951e49635cd92765d0d2aded5c18b7994457a1bc52390187ae64eb9f",
     "r/date-static.json": "45debffc301770ce772ae122443e7fb81c8ed306e5ea1d261574eaa55ecf5060",
     "r/date.json": "e42de273d5a478096d875b1b7ae31ad594b0202f0ba25dd0ba44a3e6e4225e87",
-    "r/deck.json": "43c91edd84e4836eb3d77a1383baa76cec62aa150d9d4783abd45c69bd562ed9",
+    "r/deck.json": "887eb50a884e351d0bbfaaec180bce79e92c5c37a3d663c35057454653cdc6a0",
     "r/deep-research-demo.json": "d855cdb32dc4587908045355e0e573950e87cc0811ceca6fecf8ef987a677d68",
     "r/deep-research-engine.json": "8beb7659447098e7f6d3c59a08e681a3430a2e7738bc54262640c322e5fe8d86",
     "r/deep-research-static.json": "94bfab75739e5b2b8c887f3a4d8d21331b127642caaec856dacb98c64b29adfe",
@@ -2079,7 +2079,7 @@
     "r/recovery-kit-sheet.json": "3edb7d64a4efe43ce504e93ddfdb84f7dbee323920864c8c831c25cd003072f3",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "e1df0cdd6f0cdeec4d7601ead2117f0209b4eb5b8b1ad8d10f7f676f0add4400",
-    "r/registry.json": "691600cf45a9eeab60cf639f9dfd7082981efbb65f0ca763b4b63982c8b96463",
+    "r/registry.json": "47a02012de54cda5f14d542e86048ba5c0f6c9ed316fbce09e64f7aef9a8b75f",
     "r/remote-cursor-overlay.json": "951f89163698b6323d295d417c340dcfc41ac134ed52cab3b83fe7a1bf3bb4e0",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/row-automations-demo.json": "1d146aed91f868a5a15602fca49155e56f5e08f1b85df2ae041b25c9fa3fbdf4",

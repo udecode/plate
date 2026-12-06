@@ -128,6 +128,7 @@
       "2026-12-06-deck-studio-workbench",
       "2026-12-06-deck-themes-live-blocks-presenter",
       "2026-12-06-fix-live-slide-typing-rerenders",
+      "2026-12-06-polish-deck-workbench-mobile-and-controls",
       "2026-12-05-bidirectional-live-deck-lenses",
       "2026-12-04-deck-ai-layout-panel",
       "2026-12-02-add-deck-presenter",
@@ -135,6 +136,7 @@
     ],
     "deck-demo": [
       "2026-12-06-deck-studio-workbench",
+      "2026-12-06-polish-deck-workbench-mobile-and-controls",
       "2026-12-02-add-deck-presenter"
     ],
     "document-tabs": [
