@@ -151,7 +151,7 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
 };
 
 /** Decode the character references the attribute writer emits. */
-export const decodeMarkdownTagAttribute = (value: string) =>
+const decodeMarkdownTagAttribute = (value: string) =>
   value.replace(ENTITY, (match, decimal, hex, named) => {
     if (named) return NAMED_ENTITIES[named] ?? match;
     const codePoint = decimal

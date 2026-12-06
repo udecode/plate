@@ -182,7 +182,7 @@ const materializedPluginsCache = new WeakMap<
   }>
 >();
 
-export const getCachedRemarkPlugins = (
+const getCachedRemarkPlugins = (
   runtime: MarkdownRuntime
 ): DeserializeMdContext['remarkPlugins'] => {
   const { remarkPlugins } = runtime.options;

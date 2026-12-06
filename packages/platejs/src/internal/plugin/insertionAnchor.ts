@@ -20,7 +20,7 @@ export const insertionAnchor =
   >('insertion-anchor');
 
 /** The block an insert from `entry` lands after: a contributed anchor, or `entry`. */
-export const resolveInsertionAnchor = (
+const resolveInsertionAnchor = (
   editor: Editor,
   state: Pick<EditorCoreStateView, 'getField' | 'key' | 'nodes' | 'view'>,
   entry: NodeEntry<Element>

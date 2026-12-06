@@ -63,7 +63,7 @@ type BlockSegment = Readonly<{
   streamStart: number;
 }>;
 
-export type CommentRootStreamBlock = Readonly<{
+type CommentRootStreamBlock = Readonly<{
   elementId: string | null;
   kind: 'block' | 'void';
   path: Path;
@@ -1219,7 +1219,7 @@ const findElementByIdInNodes = (
   return null;
 };
 
-export type ElementTargetRangeFailureReason =
+type ElementTargetRangeFailureReason =
   | 'ambiguous-quote'
   | 'element-not-found'
   | 'empty-range'

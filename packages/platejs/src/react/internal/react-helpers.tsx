@@ -1,4 +1,4 @@
-import React, { type DependencyList } from 'react';
+import React from 'react';
 
 type PossibleRef<T> = React.Ref<T> | undefined;
 
@@ -7,7 +7,7 @@ const setRef = <T,>(ref: PossibleRef<T>, value: T | null) => {
   if (ref !== null && ref !== undefined) ref.current = value;
 };
 
-export const composeRefs =
+const composeRefs =
   <T,>(...refs: Array<PossibleRef<T>>) =>
   (node: T | null) => {
     const cleanups = refs.map((ref) => setRef(ref, node));
@@ -32,20 +32,3 @@ export const useIsomorphicLayoutEffect =
   'createElement' in window.document
     ? React.useLayoutEffect
     : React.useEffect;
-
-export const useStableFn = <A extends unknown[], R>(
-  fn: (...args: A) => R,
-  deps: DependencyList = []
-) => {
-  const fnRef = React.useRef(fn);
-
-  useIsomorphicLayoutEffect(() => {
-    fnRef.current = fn;
-  }, [fn]);
-
-  return React.useCallback(
-    (...args: A) => fnRef.current(...args),
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- The caller owns callback identity while invocation reads the latest function.
-    deps
-  );
-};

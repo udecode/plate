@@ -70,7 +70,7 @@ import {
   trimIncompleteRegisteredTag,
 } from './markdownTailHeal';
 
-export type MarkdownStreamMetrics = Readonly<{
+type MarkdownStreamMetrics = Readonly<{
   appendCodeFastPaths: number;
   appendTextFastPaths: number;
   fullTailParses: number;

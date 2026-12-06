@@ -41,12 +41,12 @@ export type PlateScope = Readonly<{
 }>;
 
 const stopNothing = () => {};
-export const subscribeNothing = () => stopNothing;
+const subscribeNothing = () => stopNothing;
 
 const readNothing = () => null;
 const readTrue = () => true;
 const readFalse = () => false;
-export const readBoolean = (value: boolean) => (value ? readTrue : readFalse);
+const readBoolean = (value: boolean) => (value ? readTrue : readFalse);
 
 const readViewFact: Record<ViewFact, (editor: Editor) => boolean> = {
   composing: (editor) => editor.read.view.isComposing(),

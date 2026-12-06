@@ -240,7 +240,7 @@ const scanMarkdownTagStyles = (
   return result;
 };
 
-export type MarkdownMarkWrapResult =
+type MarkdownMarkWrapResult =
   | Readonly<{ kind: 'node'; node: MdRootContent }>
   | Readonly<{ kind: 'refused'; message: string; owner: string }>
   | Readonly<{ kind: 'unsafe'; message: string; nodeType: string }>
@@ -260,7 +260,7 @@ type MarkdownMarkAcceptance =
  * How a mark value is written. Standard containers wrap the encoded text,
  * `inlineCode` turns the innermost text into code, and `wrap` writes a tag.
  */
-export type MarkdownMarkWriter = Readonly<{
+type MarkdownMarkWriter = Readonly<{
   /** Acceptance shape used for equal-priority cross-owner conflict checks. */
   acceptance: MarkdownMarkAcceptance;
   /** Whether this writer represents the mark value. */

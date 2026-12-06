@@ -3,5 +3,3 @@ export type UnionToIntersection<U> = (
 ) extends (value: infer I) => void
   ? I
   : never;
-
-export type NoInfer<T> = [T][T extends any ? 0 : never];

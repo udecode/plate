@@ -10,7 +10,6 @@ import { createPlateRuntimePlugins } from './createPlateRuntimePlugins';
 import { setPlateRuntimeCandidate } from './plateRuntime';
 import {
   collectPlatePluginSourceCandidates,
-  type PlatePluginSourceGroups,
   type PlatePluginSourceInput,
   snapshotPlatePluginSources,
 } from './pluginDescriptorSnapshot';
@@ -23,7 +22,6 @@ import {
 } from './pluginStore';
 import { resolveAndSortPlugins } from './resolvePluginGraph';
 
-export type { PlatePluginSourceGroups };
 export {
   collectPlatePluginSourceCandidates,
   createPlateModelPublication,

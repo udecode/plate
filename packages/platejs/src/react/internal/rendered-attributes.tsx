@@ -14,7 +14,7 @@ import type {
 import type { PliteReactEditor } from './plite-types';
 import { useIsomorphicLayoutEffect } from './react-helpers';
 
-export type PlateRenderedAttributeStoreMetrics = Readonly<{
+type PlateRenderedAttributeStoreMetrics = Readonly<{
   changedNodeCount: number;
   nodeSubscriptionCount: number;
   publicationCount: number;

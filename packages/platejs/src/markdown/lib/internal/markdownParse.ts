@@ -310,7 +310,7 @@ const compileMarkdownTree = (
   );
 };
 
-export const reportByteLimit = (
+const reportByteLimit = (
   source: string,
   options: MarkdownParsePolicy,
   diagnostics: MarkdownDiagnostics

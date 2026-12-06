@@ -11,13 +11,13 @@ import { ElementApi, TextApi } from '../../../core';
 import type { MdRootContent } from '../mdast';
 import type { DeserializeMdContext, MdMarks } from '../types';
 
-export const BR_TAG = /<br\s*\/?>/gi;
-export const ONLY_BR_TAGS = /^(?:\s*<br\s*\/?>)+\s*$/i;
-export const SINGLE_BR_TAG = /^<br\s*\/?>$/i;
+const BR_TAG = /<br\s*\/?>/gi;
+const ONLY_BR_TAGS = /^(?:\s*<br\s*\/?>)+\s*$/i;
+const SINGLE_BR_TAG = /^<br\s*\/?>$/i;
 
 // The writer prints it between two blocks its join keeps apart.
-export const WRITER_SEPARATOR = '<!---->';
-export const WRITTEN_BREAK_HTML = '<br />';
+const WRITER_SEPARATOR = '<!---->';
+const WRITTEN_BREAK_HTML = '<br />';
 export const TRAILING_BREAK_HTML = '\n<br />';
 
 /**
@@ -29,9 +29,9 @@ export const TRAILING_BREAK_HTML = '\n<br />';
 export const LONE_BREAK_HTML = `${WRITTEN_BREAK_HTML}${WRITER_SEPARATOR}`;
 
 /** Markdown drops an empty paragraph, so the writer gives it this text. */
-export const EMPTY_PARAGRAPH_TEXT = '\u200B';
-export const LITERAL_EMPTY_PARAGRAPH_HTML = '&#x200B;';
-export const LITERAL_CARRIAGE_RETURN_HTML = '&#xD;';
+const EMPTY_PARAGRAPH_TEXT = '\u200B';
+const LITERAL_EMPTY_PARAGRAPH_HTML = '&#x200B;';
+const LITERAL_CARRIAGE_RETURN_HTML = '&#xD;';
 
 const characterReferenceLengths = new WeakMap<MdText, number>();
 const literalEmptyParagraphMarkers = new WeakSet<MdText>();

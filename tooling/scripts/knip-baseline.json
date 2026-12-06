@@ -129,13 +129,6 @@
     "packages/platejs/src/internal/plugin/getPlateDecorationSources.ts": [
       "isMarkDecoration"
     ],
-    "packages/platejs/src/internal/plugin/insertionAnchor.ts": [
-      "resolveInsertionAnchor"
-    ],
-    "packages/platejs/src/internal/plugin/resolvePlugin.ts": [
-      "resolvePlugin",
-      "validatePlugin"
-    ],
     "packages/platejs/src/lib/plugins/html/htmlDom.ts": [
       "MATHML_ELEMENT_NAMES"
     ],
@@ -145,27 +138,8 @@
     "packages/platejs/src/lib/plugins/input-rules/markInputRule.internal.ts": [
       "resolveMarkSpan"
     ],
-    "packages/platejs/src/markdown/lib/internal/markdownBreaks.ts": [
-      "BR_TAG",
-      "EMPTY_PARAGRAPH_TEXT",
-      "LITERAL_CARRIAGE_RETURN_HTML",
-      "LITERAL_EMPTY_PARAGRAPH_HTML",
-      "ONLY_BR_TAGS",
-      "SINGLE_BR_TAG",
-      "WRITER_SEPARATOR",
-      "WRITTEN_BREAK_HTML"
-    ],
-    "packages/platejs/src/markdown/lib/internal/markdownParse.ts": [
-      "reportByteLimit"
-    ],
-    "packages/platejs/src/markdown/lib/internal/markdownRuntime.ts": [
-      "getCachedRemarkPlugins"
-    ],
     "packages/platejs/src/markdown/lib/internal/markdownStream.ts": [
       "getMarkdownStreamMetrics"
-    ],
-    "packages/platejs/src/markdown/lib/internal/markdownTags.ts": [
-      "decodeMarkdownTagAttribute"
     ],
     "packages/platejs/src/math/lib/mathmlTexSymbols.internal.ts": [
       "MATHML_TEX_KATEX_VERSION"
@@ -197,14 +171,6 @@
     ],
     "packages/platejs/src/react/features/ink/inkPlacement.internal.ts": [
       "getInkPlacementMetrics"
-    ],
-    "packages/platejs/src/react/internal/plate-context.tsx": [
-      "readBoolean",
-      "subscribeNothing"
-    ],
-    "packages/platejs/src/react/internal/react-helpers.tsx": [
-      "composeRefs",
-      "useStableFn"
     ],
     "packages/platejs/src/react/internal/rendered-attributes.tsx": [
       "PlateRenderedAttributeProvider"
@@ -1183,14 +1149,6 @@
       "TableSelectionExpansion",
       "TableSelectionViewMetrics"
     ],
-    "packages/platejs/src/internal/comments/comment-anchor.internal.ts": [
-      "CommentRootStreamBlock",
-      "ElementTargetRangeFailureReason"
-    ],
-    "packages/platejs/src/internal/plugin/resolvePlugins.ts": [
-      "PlatePluginSourceGroups"
-    ],
-    "packages/platejs/src/internal/types.ts": ["NoInfer"],
     "packages/platejs/src/lib/editor/Editor.ts": [
       "InferBaseEditorPlugins",
       "InternalBaseEditorMutationProvider"
@@ -1225,13 +1183,6 @@
     "packages/platejs/src/lib/plugin/pluginDefinitionMerge.internal.ts": [
       "CompatiblePluginContribution"
     ],
-    "packages/platejs/src/markdown/lib/internal/markdownMappings.ts": [
-      "MarkdownMarkWrapResult",
-      "MarkdownMarkWriter"
-    ],
-    "packages/platejs/src/markdown/lib/internal/markdownStream.ts": [
-      "MarkdownStreamMetrics"
-    ],
     "packages/platejs/src/math/lib/mathmlTex.internal.ts": [
       "MathmlTexChoice",
       "MathmlTexLoss"
@@ -1241,9 +1192,6 @@
     ],
     "packages/platejs/src/react/features/board/boardView.internal.ts": [
       "BoardInteraction"
-    ],
-    "packages/platejs/src/react/internal/rendered-attributes.tsx": [
-      "PlateRenderedAttributeStoreMetrics"
     ],
     "packages/platejs/src/react/plite-react.ts": [
       "EditorReadOnlyProviderProps"

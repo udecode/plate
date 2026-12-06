@@ -698,12 +698,7 @@ export const resolvePluginWithConfigurations = <P extends AnyBasePlugin>(
   });
 };
 
-export const resolvePlugin = <P extends AnyBasePlugin>(
-  editor: Editor,
-  plugin: P
-): P => resolvePluginWithConfigurations(editor, plugin).plugin;
-
-export const validatePlugin = (
+const validatePlugin = (
   editor: Editor,
   plugin: Pick<AnyBasePlugin, 'name'>
 ) => {
