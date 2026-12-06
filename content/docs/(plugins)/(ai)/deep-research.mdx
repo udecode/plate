@@ -1,0 +1,154 @@
+---
+title: Deep Research
+description: Confirm an editable research plan, stream multi-step source progress with Effort and Persistent budgets, and co-edit reports with snippet-verified web and workspace citations.
+docs:
+  - route: /docs/pro/slices/citations
+    title: Citations
+  - route: /docs/suggestion
+    title: Suggestions
+  - route: /docs/agent-automations
+    title: Agent Automations
+---
+
+<ComponentPreview
+  name="deep-research-demo"
+  height="720px"
+  caption="Click any [1] pill to inspect the captured source quote and SHA-256 fingerprint. Open Plan & Rail to edit steps or change Effort, then click Run Research to propose a verified follow-up section as a tracked suggestion."
+/>
+
+Deep Research composes five copied primitives over Plate's existing [Citations](/docs/pro/slices/citations), [Suggestions](/docs/suggestion), and [Agent Trace Drawer](/docs/ai):
+
+- `<ResearchPlanCard>` lets users edit, reorder, enable, or add steps and pins `planDigestSha256` before starting.
+- `<ResearchBudgetDial>` switches between `Quick`, `Standard`, `Deep`, and `Persistent` (async Cron) presets while clamping requests to Org Managed Policy ceilings.
+- `<ResearchProgressRail>` displays step progress, blocked egress counts, CaMeL taint state, verified source cards, and `<AgentTraceDrawer />` tool traces.
+- `DeepResearchCitationKit` renders clickable IEEE `[1]` pills backed by `<DeepResearchSourcesProvider>` popovers showing `"Snippet verified in fetched source"` or `"Workspace source verified"`, the exact quoted excerpt, clickable source URL, and snapshot hash.
+- `<DeepResearchSummaryStatic>` renders the approved plan, budget ceiling, and verified source ledger in a zero-JS Server Component.
+
+All five share `deep-research-engine.ts`, a pure zero-import module.
+
+## Kit usage
+
+<Steps>
+
+### Installation
+
+Start with an [Editor](/docs/editor), [Citations](/docs/pro/slices/citations), and [Suggestions](/docs/suggestion). Then install Deep Research:
+
+```bash
+npx shadcn@latest add @plate/deep-research
+```
+
+<ComponentSource name="deep-research" />
+
+### Connect a research producer
+
+A producer receives the approved `plan`, `planDigestSha256`, and clamped `budget`, and returns the captured `sources`, `steps`, and `report` with verbatim quote evidences:
+
+```tsx title="lib/research-producer.ts"
+import type { DeepResearchRunProducer } from '@/components/editor/deep-research';
+
+export const runResearchBrief: DeepResearchRunProducer = async ({
+  budget,
+  plan,
+  planDigestSha256,
+}) => {
+  const res = await fetch('/api/deep-research/runs', {
+    body: JSON.stringify({ budget, plan, planDigestSha256 }),
+    headers: { 'content-type': 'application/json' },
+    method: 'POST',
+  });
+  return res.json();
+};
+```
+
+### Mount the workspace
+
+`useDeepResearchWorkspace` verifies every claim's snippet against captured snapshots before proposing blocks via `AuthoredPlugin`, and wraps the editor in `<DeepResearchWorkspace>` so IEEE `[1]` pills stay synced with live source metadata.
+
+```tsx title="components/editor/research-brief-editor.tsx" showLineNumbers
+'use client';
+
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { BasicNodesKit } from '@/components/editor/basic-nodes';
+import {
+  DeepResearchCitationKit,
+  DeepResearchWorkspace,
+  ResearchPlanCard,
+  ResearchProgressRail,
+  useDeepResearchWorkspace,
+} from '@/components/editor/deep-research';
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import { SuggestionKit } from '@/components/editor/suggestion';
+import { SuggestionReviewBar } from '@/components/editor/suggestion-review-bar';
+import {
+  buildCitedPlateReportValue,
+  createDemoDeepResearchFixtures,
+} from '@/lib/deep-research-engine';
+import { runResearchBrief } from '@/lib/research-producer';
+
+const FIXTURES = createDemoDeepResearchFixtures();
+const PLUGINS = [
+  ...BasicNodesKit,
+  ...SuggestionKit,
+  ...DeepResearchCitationKit,
+];
+
+export function ResearchBriefEditor() {
+  const editor = useCreateEditor({
+    initialValue: buildCitedPlateReportValue(FIXTURES.report) as never,
+    plugins: PLUGINS,
+  });
+  const research = useDeepResearchWorkspace({
+    editor,
+    initialPlan: FIXTURES.plan,
+    initialReport: FIXTURES.report,
+    initialSources: FIXTURES.sources,
+    initialSteps: FIXTURES.steps,
+    orgPolicy: FIXTURES.orgPolicy,
+    produce: runResearchBrief,
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <DeepResearchWorkspace
+        bibliography={research.bibliography}
+        invalidatedKeys={research.invalidatedKeys}
+        sources={research.sources}
+        verification={research.verification}
+      >
+        <SuggestionReviewBar />
+        <EditorContainer>
+          <Editor />
+        </EditorContainer>
+        <ResearchPlanCard
+          budget={research.budget}
+          clampedFields={research.clampedFields}
+          onApprove={() => void research.runPlan()}
+          onEffortChange={research.setEffort}
+          onPlanChange={research.setPlan}
+          orgPolicy={FIXTURES.orgPolicy}
+          plan={research.plan}
+          running={research.running}
+        />
+        <ResearchProgressRail
+          budget={research.budget}
+          costMicrosUsd={research.costMicrosUsd}
+          runId={research.report.runId}
+          sources={research.sources}
+          steps={research.steps}
+          taintState={research.taintState}
+          verification={research.verification}
+        />
+      </DeepResearchWorkspace>
+    </EditorRoot>
+  );
+}
+```
+
+</Steps>
+
+## Pro and Business
+
+- **Plate Pro (`@plate-pro/deep-research`)** adds a self-hosted Cloudflare D1 and Cron resumable Worker with atomic pre-dispatch lease and budget reservation, five BYO search and scrape adapters (`tavily`, `exa`, `brave`, `firecrawl`, `mcp-search`) plus SSRF-checked fetch, `Persistent` async completion, a Playwright proof suite, and one-command deployment via `plate-deploy-cloudflare`. See [Deep Research module](/docs/pro/slices/deep-research) and [Pricing](/pricing).
+- **Plate Business (`policy.deepResearch`)** adds the server-side `ResearchEgressFirewall` (two-channel provider vs web-fetch policy, dual-transport SSRF and per-hop redirect checks, monotonic CaMeL capability taint plus multi-layer secret DLP, symmetric CSPRNG Spotlighting, server-resolved `CloudSafe` and snippet grounding, content-bound single-use `onAdmit`, per-run hash-chained WORM `pdr1.` receipts) and deterministic CI counterexamples via `plate verify --suite deep-research`. See [Security Kernel](/docs/business/security-kernel), [Plate Verify CI](/docs/business/verify), and [Pricing](/pricing).

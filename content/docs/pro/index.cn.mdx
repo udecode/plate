@@ -1,9 +1,9 @@
 ---
 title: Plate Pro
-description: 使用 Potion、Paper、Plate Agent、40 个自有源码 @plate-pro/* 模块与部署技能快速交付生产级工作区。
+description: 使用 Potion、Paper、Plate Agent、41 个自有源码 @plate-pro/* 模块与部署技能快速交付生产级工作区。
 ---
 
-Plate Pro（按年 `$1,490/年`，折合 `$124/月`，为早期组织锁定的 Beta 优惠价，不设月付方案；按组织统一计费，不限开发者与自有应用）提供自有源码的全栈模板、40 个 `@plate-pro/*` 模块以及 4 个面向自托管部署与持续升级的编程智能体技能。
+Plate Pro（按年 `$1,490/年`，折合 `$124/月`，为早期组织锁定的 Beta 优惠价，不设月付方案；按组织统一计费，不限开发者与自有应用）提供自有源码的全栈模板、41 个 `@plate-pro/*` 模块以及 4 个面向自托管部署与持续升级的编程智能体技能。
 
 - **零厂商托管：** 每个模板与 Worker 模块均运行在你自己的 Cloudflare、Vercel、Expo 或 VPC 基础设施中。
 - **零私有 `.npmrc` 锁定：** 模块通过 shadcn 与 Plate CLI 配合 Bearer `PLATE_API_KEY` 直接安装为归你所有的 TypeScript 源码文件。
@@ -22,11 +22,12 @@ Plate Pro 包含四个全栈模板，架构与部署方式详见 [Pro 模板](/c
 
 ## 自有源码 `@plate-pro/*` 模块
 
-按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-pro` 后，即可将任意 40 个模块直接安装到你的代码库。
+按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-pro` 后，即可将任意 41 个模块直接安装到你的代码库。
 
 | 模块 | 包含能力 | 文档与演示 | 安装命令 |
 | --- | --- | --- | --- |
 | `@plate-pro/agent-automations` | 自托管 Cloudflare Worker、D1 状态存储与 Cron 触发器，支持用户自定义技能、定时任务、Always Ask 恢复令牌与 AES-256-GCM 连接器密钥库 | [文档](/docs/pro/slices/agent-automations)、[演示](/blocks/agent-skills-tasks-demo) | `npx shadcn@latest add @plate-pro/agent-automations` |
+| `@plate-pro/deep-research` | 自托管 Cloudflare Worker 与 D1/Cron 深度研究引擎，支持可编辑研究计划、Effort/Persistent 预算上限、BYO Tavily/Exa/Brave/Firecrawl/MCP 适配器与片段校验 Plate 引用 | [文档](/docs/pro/slices/deep-research)、[演示](/blocks/deep-research-demo) | `npx shadcn@latest add @plate-pro/deep-research` |
 | `@plate-pro/agent-memory` | 无 `platejs` 依赖的 Cloudflare Worker 与 D1/Postgres 存储，支持项目指令与文件、FTS5 长期记忆检索与溯源引用、无痕零持久化会话与线程分支检查点 | [文档](/docs/pro/slices/agent-memory)、[演示](/blocks/agent-projects-memory-demo) | `npx shadcn@latest add @plate-pro/agent-memory` |
 | `@plate-pro/agent-starter` | 全栈 Next.js 16 + AI SDK v7 智能体工作区入门套件，含 D1/Postgres 持久化、Better Auth、`collab-do` 同步及部署升级套件 | [文档](/cn/docs/pro/slices/agent-starter)、[演示](/blocks/agent-starter-demo) | `npx shadcn@latest add @plate-pro/agent-starter` |
 | `@plate-pro/agent-workspace` | 无 `platejs` 依赖的 Cloudflare Worker 与 D1 原子持久化层，支持实时智能体产物、轮次检查点、历史回退与版本化分享链接 | [文档](/cn/docs/pro/slices/agent-workspace)、[演示](/blocks/chat-doc-artifact-demo) | `npx shadcn@latest add @plate-pro/agent-workspace` |

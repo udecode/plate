@@ -8334,6 +8334,71 @@
       "type": "registry:component"
     },
     {
+      "name": "deep-research",
+      "title": "Deep Research Workspace",
+      "description": "Deep Research planner and citation workspace: editable <ResearchPlanCard> with plan digest pinning, clamped <ResearchBudgetDial> (Quick/Standard/Deep/Persistent), live collapsible <ResearchProgressRail> bridging <AgentTraceDrawer />, and clickable IEEE [1] verified web and workspace citation pills over CitationKit.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/agent-trace-drawer.json",
+        "https://platejs.org/r/citation.json",
+        "https://platejs.org/r/deep-research-engine.json",
+        "https://platejs.org/r/deep-research-static.json",
+        "https://platejs.org/r/floating-popover.json",
+        "button",
+        "input"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/deep-research.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/deep-research.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/deep-research",
+            "title": "Deep Research"
+          }
+        ],
+        "examples": [
+          "deep-research-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "deep-research-static",
+      "title": "Deep Research Static",
+      "description": "Zero-JS React Server Component summary (<DeepResearchSummaryStatic>) and neutral source/verification badges for approved research plans, effort budgets, and verified source ledgers.",
+      "registryDependencies": [
+        "https://platejs.org/r/deep-research-engine.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/deep-research-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/deep-research-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/deep-research",
+            "title": "Deep Research"
+          }
+        ],
+        "examples": [
+          "deep-research-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "ai-block",
       "title": "AI Block",
       "description": "A persistent AI block: a prompt and context scope whose body refreshes as a tracked suggestion you accept or reject, with CloudSafe pages locked.",
@@ -9679,6 +9744,18 @@
       "files": [
         {
           "path": "src/registry/lib/agent-automation-engine.ts",
+          "type": "registry:lib"
+        }
+      ],
+      "type": "registry:lib"
+    },
+    {
+      "name": "deep-research-engine",
+      "description": "Zero-dependency deep research engine: editable research plans with SHA-256 pinning, monotonic Effort and Persistent budget clamping, two-channel provider and web-fetch egress firewall with IP-literal and trailing-dot blocking, monotonic CaMeL capability taint plus multi-layer secret DLP, invisible-first HTML extraction and symmetric nonce-bound Spotlighting, and snippet-verified web and workspace citation grounding.",
+      "dependencies": [],
+      "files": [
+        {
+          "path": "src/registry/lib/deep-research-engine.ts",
           "type": "registry:lib"
         }
       ],
@@ -11480,6 +11557,45 @@
           {
             "route": "/docs/agent-automations",
             "title": "Agent Automations"
+          }
+        ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "deep-research-demo",
+      "title": "Deep research & verified citations",
+      "description": "Confirm an editable Research Plan, tune Effort or Persistent budgets under Org Managed Policy ceilings, inspect live multi-step source progress and blocked egress traces, and co-edit a Plate report where every claim carries clickable snippet-verified web and workspace [1] citations.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-blocks.json",
+        "https://platejs.org/r/basic-marks.json",
+        "https://platejs.org/r/deep-research.json",
+        "https://platejs.org/r/deep-research-engine.json",
+        "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/list.json",
+        "https://platejs.org/r/suggestion.json",
+        "https://platejs.org/r/suggestion-review-bar.json",
+        "https://platejs.org/r/user-directory.json",
+        "button",
+        "sheet",
+        "tabs"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/deep-research-demo.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "containerClassName": "h-dvh",
+        "docs": [
+          {
+            "route": "/docs/deep-research",
+            "title": "Deep Research"
           }
         ]
       },

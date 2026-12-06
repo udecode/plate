@@ -2535,6 +2535,40 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
+      'Deep Research planner and citation workspace: editable <ResearchPlanCard> with plan digest pinning, clamped <ResearchBudgetDial> (Quick/Standard/Deep/Persistent), live collapsible <ResearchProgressRail> bridging <AgentTraceDrawer />, and clickable IEEE [1] verified web and workspace citation pills over CitationKit.',
+    files: [
+      {
+        path: 'components/editor/deep-research.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/deep-research', title: 'Deep Research' }],
+      examples: ['deep-research-demo'],
+    },
+    name: 'deep-research',
+    title: 'Deep Research Workspace',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Zero-JS React Server Component summary (<DeepResearchSummaryStatic>) and neutral source/verification badges for approved research plans, effort budgets, and verified source ledgers.',
+    files: [
+      {
+        path: 'components/editor/deep-research-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/deep-research', title: 'Deep Research' }],
+      examples: ['deep-research-demo'],
+    },
+    name: 'deep-research-static',
+    title: 'Deep Research Static',
+    type: 'registry:component',
+  },
+  {
+    description:
       'A persistent AI block: a prompt and context scope whose body refreshes as a tracked suggestion you accept or reject, with CloudSafe pages locked.',
     files: [
       {

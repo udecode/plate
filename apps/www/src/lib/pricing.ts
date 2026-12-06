@@ -200,7 +200,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'early-access',
-        label: `Paper flagship app, Plate Agent starter & ${PRO_SLICE_COUNT} @plate-pro/* modules (agent-automations, agent-memory, agent-starter, agent-workspace, approvals, board-workspace, branch-review, change-requests, citations, collab-do, context-chips, database-block, deck, disclosure, doc-audio, doc-share, docs-press, document-tabs, e2ee-vault, emailpress, floating-discussion, format-blocks, gitsync, guardrails, ink-loop, live-blocks, mcp-apps, meeting-docs, playbooks, playwright-suite, potion-mobile, procedures, smart-chips, sources, synced-block, templates, vault-mcp, workspace-ai, workspace-migrator, workspace-types)`,
+        label: `Paper flagship app, Plate Agent starter & ${PRO_SLICE_COUNT} @plate-pro/* modules (agent-automations, agent-memory, agent-starter, agent-workspace, approvals, board-workspace, branch-review, change-requests, citations, collab-do, context-chips, database-block, deck, deep-research, disclosure, doc-audio, doc-share, docs-press, document-tabs, e2ee-vault, emailpress, floating-discussion, format-blocks, gitsync, guardrails, ink-loop, live-blocks, mcp-apps, meeting-docs, playbooks, playwright-suite, potion-mobile, procedures, smart-chips, sources, synced-block, templates, vault-mcp, workspace-ai, workspace-migrator, workspace-types)`,
       },
       {
         availability: 'early-access',

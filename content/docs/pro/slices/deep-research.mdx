@@ -1,0 +1,78 @@
+---
+title: Deep Research
+description: Run multi-step resumable Deep Research workflows on your own Cloudflare Worker and D1 database, with editable plans, BYO search adapters, and verified Plate citations.
+---
+
+<ComponentPreview
+  name="deep-research-demo"
+  caption="Confirm an editable Research Plan, watch the Source & Tool Progress Rail with an Effort/Persistent budget dial, and review a co-editable Plate report where every claim carries verified citations."
+/>
+
+<ProSliceInfo name="deep-research" />
+
+## What it solves
+
+- Runs multi-step Deep Research workflows on your own Cloudflare Worker and D1 database with atomic pre-dispatch lease and budget reservations, so Worker restarts resume cleanly from the last committed checkpoint.
+- Connects to your own Tavily, Exa, Brave, Firecrawl, or MCP search keys with transport-only credential injection and per-hop SSRF redirect checks.
+- Supports `Persistent` async runs scheduled via Cloudflare Cron Triggers (`triggers.crons`) with bounded runs and steps per tick.
+- Publishes verified reports as tracked Plate `AuthoredPlugin` suggestions with clickable IEEE `[1]` citations backed by exact snippet hashes.
+- With Plate Business, adds domain allowlists, per-hop SSRF and DNS-rebinding defense, secret-taint egress blocking, untrusted-web spotlighting, and signed append-only audit logs verified by `plate verify --suite deep-research`.
+
+## Quickstart
+
+```ts
+import { D1DeepResearchStore } from '@/lib/deep-research/deep-research-store';
+import { createDeepResearchWorker } from '@/lib/deep-research/deep-research-worker';
+
+function buildWorker(env: {
+  TAVILY_API_KEY: string;
+  WORKSPACE_DB: D1Database;
+}) {
+  return createDeepResearchWorker({
+    allowedOrigins: ['https://app.example.com'],
+    authenticate: async (req) => verifySession(req),
+    businessGuard: securityKernel.createBusinessDeepResearchGuard(),
+    providers: {
+      tavily: {
+        apiKey: env.TAVILY_API_KEY,
+        provider: 'tavily',
+      },
+    },
+    requireBusinessGuard: true,
+    store: new D1DeepResearchStore(env.WORKSPACE_DB),
+  });
+}
+
+export default {
+  fetch(
+    request: Request,
+    env: { TAVILY_API_KEY: string; WORKSPACE_DB: D1Database }
+  ) {
+    return buildWorker(env).fetch(request);
+  },
+  scheduled(
+    controller: ScheduledController,
+    env: { TAVILY_API_KEY: string; WORKSPACE_DB: D1Database },
+    ctx: ExecutionContext
+  ) {
+    ctx.waitUntil(
+      buildWorker(env).handleScheduled({
+        scheduledTime: controller.scheduledTime,
+      })
+    );
+  },
+};
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/deep-research` or `npx @platejs/cli sync @plate-pro/deep-research` copies `@/lib/deep-research/README.md` into your repository with the 5-table D1 schema SQL, Cron Trigger config, BYO provider adapter notes, `plate-deploy-cloudflare` (`v1.44.0+`) deploy and smoke commands, and Business guard wiring.
+
+## Related
+
+- [Deep Research](/docs/deep-research)
+- [Plate Agent Starter](/docs/pro/slices/agent-starter)
+- [Citations](/docs/pro/slices/citations)
+- [Security Kernel](/docs/business/security-kernel)
+- [Plate Verify CI](/docs/business/verify)
+- [Pricing](/pricing)

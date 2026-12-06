@@ -76,6 +76,7 @@
     "[Copilot](/docs/copilot)",
     "[Format Blocks](/docs/format-blocks)",
     "[Agent Automations](/docs/agent-automations)",
+    "[Deep Research](/docs/deep-research)",
     "[Live Blocks](/docs/live-block)",
     "[Prompt Editor](/docs/prompt-editor)",
     "---Collaboration & Review---",
@@ -256,7 +257,7 @@
         "title": "Plate Pro",
         "titleCn": "Plate Pro",
         "label": "Pro",
-        "description": "Ship production workspaces with Potion, Paper, Plate Agent, 40 copy-owned @plate-pro/* modules, and deploy skills.",
+        "description": "Ship production workspaces with Potion, Paper, Plate Agent, 41 copy-owned @plate-pro/* modules, and deploy skills.",
         "keywords": [
           "pro",
           "potion",
@@ -294,7 +295,7 @@
         "title": "Plate Business",
         "titleCn": "Plate Business",
         "label": "Business",
-        "description": "Enforce self-hosted server security boundaries, run 62 must-fail security canaries, and gate PRs with plate verify CI.",
+        "description": "Enforce self-hosted server security boundaries, run 63 must-fail security canaries, and gate PRs with plate verify CI.",
         "keywords": [
           "business",
           "security",

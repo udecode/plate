@@ -1,9 +1,9 @@
 ---
 title: Plate Business
-description: Enforce self-hosted server security boundaries, run 62 must-fail security canaries, and gate PRs with plate verify CI.
+description: Enforce self-hosted server security boundaries, run 63 must-fail security canaries, and gate PRs with plate verify CI.
 ---
 
-Plate Business (`$4,990/yr` annual, `$416/mo` equiv, Beta rate locked for early organizations, no monthly plan, flat per organization with unlimited developers and own apps) includes everything in [Plate Pro](/docs/pro) plus copy-owned TypeScript server security modules, 62 deterministic must-fail security canaries, and `plate verify` CI running inside your own infrastructure.
+Plate Business (`$4,990/yr` annual, `$416/mo` equiv, Beta rate locked for early organizations, no monthly plan, flat per organization with unlimited developers and own apps) includes everything in [Plate Pro](/docs/pro) plus copy-owned TypeScript server security modules, 63 deterministic must-fail security canaries, and `plate verify` CI running inside your own infrastructure.
 
 - **Zero customer PII:** Plate never hosts production sync rooms, never inspects end-user documents, and never phones home at runtime.
 - **Copy-owned TypeScript:** Security modules install into `src/server/plate-security/` via `@platejs/cli sync` with Bearer auth and zero private `.npmrc` packages.
@@ -27,15 +27,15 @@ npx @platejs/cli skills sync --registry https://api.platejs.org/skills/business 
 | --- | --- | --- | --- |
 | `@plate-business/security-kernel` | `src/server/plate-security/security-kernel/*` | Unified `createPlateSecurity(policy)` kernel: wire-level `projectRead` redaction, multi-root document tab and synced-block ACLs, propose-only AI agent sandboxes, mutation budgets, revision-pinned approvals, signed comparison receipts, append-only SHA-256 audit chains, and `PlateSecurityProfile` export. | [Security Kernel](/docs/business/security-kernel) |
 | `@plate-business/compliance-pdf` | `src/server/plate-security/compliance-pdf/*` | Zero-network `renderCompliancePdf` worker: irreversible AST and byte-level raster image-region redaction, EXIF/metadata stripping before HTML/Typst render, SSRF-hardened media inlining, JS-disabled offline Chromium/Playwright or Typst PDF/A-2b rendering, forensic watermarks, `/Info` and `/ID` metadata scrubbing, and signed SHA-256 attestations. | [Compliance PDF](/docs/business/compliance-pdf) |
-| `@plate-business/security-proof` | `src/server/plate-security/security-proof/*` | All 62 deterministic must-fail security canaries (`runPlateSecurityCanaries`) and `assertSecurityProfileReady` verifier wired to `plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share,scoped-lens,print-chrome,format-transfer,doc-audio,agent-memory,agent-automations`. | [Security Proof](/docs/business/security-proof) |
+| `@plate-business/security-proof` | `src/server/plate-security/security-proof/*` | All 63 deterministic must-fail security canaries (`runPlateSecurityCanaries`) and `assertSecurityProfileReady` verifier wired to `plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share,scoped-lens,print-chrome,format-transfer,doc-audio,agent-memory,agent-automations,deep-research`. | [Security Proof](/docs/business/security-proof) |
 
 ### Wire-redaction scope
 
 `SyncServerOptions.lens` enforces single-room wire-level partial-tree and sub-block text redaction for live `read`, `suggest`, and `edit` WebSocket peers with grant-transition token fencing, presence coordinate masking, and server write confinement. `SyncServerOptions.projectRead` covers read-only peers, `server.getDocument`, server-side `createSyncServerAgent`, and Compliance PDF/Markdown exports; `kernel.createSubRoomConfig(...)` remains available when counterparties require separate compartmentalized rooms.
 
-## Five security boundaries proved by 62 must-fail canaries
+## Five security boundaries proved by 63 must-fail canaries
 
-`@plate-business/security-proof` ships 62 deterministic canaries across five buyer security boundaries. Every canary verifies both that your policy blocks the attack and that its negative control trips when the guard is removed.
+`@plate-business/security-proof` ships 63 deterministic canaries across five buyer security boundaries. Every canary verifies both that your policy blocks the attack and that its negative control trips when the guard is removed.
 
 - **Data redaction & ACLs:** Wire-level block, heading section, document tab, comment, portal, Row Owner, and field redaction plus aggregate oracle suppression.
 - **AI agent, Live Blocks & MCP Apps sandboxing:** Propose-only grants, mutation budgets, tool allowlists, Live Blocks and MCP Apps CSP guards, design-token locks, zero-echo DLP, and non-escalation.
@@ -43,7 +43,7 @@ npx @platejs/cli skills sync --registry https://api.platejs.org/skills/business 
 - **Safe imports, webhooks & Compliance PDF:** Quarantined CSV/XLSX/Airtable imports, redacted Excel workbooks, SSRF-fenced webhooks, and zero-network PDF/A exports.
 - **PR-blocking verification (`plate verify`):** Deterministic CI suites with positive/negative controls, shrunk counterexamples, and SARIF output for GitHub Code Scanning.
 
-### Complete 62-canary coverage table
+### Complete 63-canary coverage table
 
 | # | Canary ID | Security boundary proved |
 | --- | --- | --- |
@@ -109,6 +109,7 @@ npx @platejs/cli skills sync --registry https://api.platejs.org/skills/business 
 | 60 | `doc-audio-redaction-cache-cloudsafe-and-receipt` | Pre-TTS document redaction and tab-ACL projection forcing accepted-only speech, live re-projection on cached audio and VTT reads preventing post-revocation poisoning, pre-projection `CloudSafe` egress refusal, audio-button schema locking with zero-oracle scrubbing, and signed append-only receipts. |
 | 61 | `agent-memory-firewall-taint-isolation-incognito-gdpr` | Taint-tracked anti-poisoning blocking untrusted tool/web/document memory writes without single-use human confirmation, strict Project and Tenant isolation with SyncServer admission fencing, project-less Incognito zero-persistence proofs, pre-write `CloudSafe`/PII scrubbing, and salted two-phase GDPR forget with signed append-only receipts. |
 | 62 | `agent-automations-firewall` | Mandatory server Always Ask pause with signed single-use human resume tokens, non-loosening org policy clamping, fire-time creator ACL and connector scope rechecks, skill instruction-drift locks, secret-in-arguments refusal, suggest-only server admission, and signed append-only audit logs. |
+| 63 | `deep-research-egress-firewall` | Domain allowlists and per-hop SSRF/DNS-rebinding blocking, secret-taint egress gating, prompt-injection spotlighting, snippet-verified citations, suggest-only server admission, and signed append-only audit logs. |
 
 ## `plate verify` CI and GitHub Action
 
@@ -120,7 +121,7 @@ PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify --suite editor,sync-secu
 
 Supported suites and outputs:
 
-- `--suite`: Run default suites (`editor`, `sync-security`, `ai-sandbox`) or opt-in domain suites such as `doc-share`, `print-chrome`, `doc-audio`, `agent-memory`, and `agent-automations` (see [Plate Verify CI](/docs/business/verify) for all 25 suites).
+- `--suite`: Run default suites (`editor`, `sync-security`, `ai-sandbox`) or opt-in domain suites such as `doc-share`, `print-chrome`, `doc-audio`, `agent-memory`, `agent-automations`, and `deep-research` (see [Plate Verify CI](/docs/business/verify) for all 26 suites).
 - `--format`: `text`, `json`, or `sarif` (uploads directly to GitHub Code Scanning).
 - `--baseline <path>`, `--init-baseline`, `--update-baseline`: Pin known findings and block regressions on every PR.
 - `--seed <int>`, `--replay <file>`, `--emit-test <dir>`: Deterministically replay shrunk counterexamples and emit regression tests.

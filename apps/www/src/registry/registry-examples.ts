@@ -827,6 +827,23 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'Confirm an editable Research Plan, tune Effort or Persistent budgets under Org Managed Policy ceilings, inspect live multi-step source progress and blocked egress traces, and co-edit a Plate report where every claim carries clickable snippet-verified web and workspace [1] citations.',
+    files: [
+      {
+        path: 'examples/deep-research-demo.tsx',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      containerClassName: 'h-dvh',
+      docs: [{ route: '/docs/deep-research', title: 'Deep Research' }],
+    },
+    name: 'deep-research-demo',
+    title: 'Deep research & verified citations',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Search a 12-document release workspace through SQLite in the browser: type in the editor and BM25 hits update live, filter by team or priority, page with keyset cursors, and flip a deliverable status to move the budget rollup.',
     files: [
       {

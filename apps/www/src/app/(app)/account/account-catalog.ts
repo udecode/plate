@@ -288,6 +288,11 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title:
           'Unattended automations: Always Ask pauses, policy locks & run-time ACL checks',
       },
+      {
+        id: 'deep-research-egress-firewall',
+        title:
+          'Deep Research egress firewall: SSRF blocking, secret-taint DLP, spotlighting & signed audits',
+      },
     ],
     id: 'publishing',
   },
@@ -591,6 +596,28 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     registryDependencies: [],
     relatedPluginHref: '/docs/deck',
     title: 'Slide Deck Compiler & Presenter Room',
+  },
+  {
+    category: 'workspace',
+    demoHref: '/blocks/deep-research-demo',
+    description:
+      'Self-hosted Cloudflare Worker + D1/Cron Deep Research engine with editable plans, Effort/Persistent budget caps, BYO Tavily/Exa/Brave/Firecrawl/MCP adapters, per-hop SSRF fetch, verified Plate citations, and Business ResearchEgressFirewall hooks.',
+    docHref: '/docs/pro/slices/deep-research',
+    files: [
+      '@lib/deep-research/deep-research-engine.ts',
+      '@lib/deep-research/deep-research-store.ts',
+      '@lib/deep-research/deep-research-worker.ts',
+      '@lib/deep-research/README.md',
+    ],
+    infra: 'Cloudflare Workers + D1 + Cron Triggers',
+    name: 'deep-research',
+    registryDependencies: [
+      '@plate/deep-research-engine',
+      '@plate/deep-research',
+      '@plate/deep-research-static',
+    ],
+    relatedPluginHref: '/docs/deep-research',
+    title: 'Deep Research Resumable Worker',
   },
   {
     category: 'governance',
@@ -931,7 +958,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   {
     category: 'workspace',
     description:
-      '15 runnable Playwright browser proof suites covering typing, IME composition, slash menus, tables, two-tab sync, Ink, document sharing, Page Chrome pagination/sections/press routes, Format Blocks, document audio, agent project memory & branching, agent automations, and mobile viewports.',
+      '16 runnable Playwright browser proof suites covering typing, IME composition, slash menus, tables, two-tab sync, Ink, document sharing, Page Chrome pagination/sections/press routes, Format Blocks, document audio, agent project memory & branching, agent automations, deep research, and mobile viewports.',
     docHref: '/docs/pro/slices/playwright-suite',
     files: [
       '~/tests/e2e/plate-proof-suite.ts',
@@ -939,6 +966,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       '~/tests/e2e/doc-audio-proof-suite.ts',
       '~/tests/e2e/agent-memory-proof-suite.ts',
       '~/tests/e2e/agent-automations-proof-suite.ts',
+      '~/tests/e2e/deep-research-proof-suite.ts',
       '~/tests/e2e/plate-proof-suite.md',
     ],
     infra: 'Playwright test runner (local or CI)',
@@ -1146,7 +1174,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
 export const PRO_SKILLS: readonly SkillCatalogItem[] = [
   {
     description:
-      '1-command Cloudflare Workers, Durable Objects, D1, R2, Cron Triggers, and Browser Run deploy (v1.43.0) with live agent-automations, agent-memory, doc-audio, format-blocks, print-chrome, and workspace smoke verification.',
+      '1-command Cloudflare Workers, Durable Objects, D1, R2, Cron Triggers, and Browser Run deploy (v1.44.0) with live deep-research, agent-automations, agent-memory, doc-audio, format-blocks, print-chrome, and workspace smoke verification.',
     name: 'plate-deploy-cloudflare',
     tier: 'pro',
     title: 'Deploy Plate on Cloudflare Workers',
@@ -1204,7 +1232,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share,scoped-lens,print-chrome,format-transfer,doc-audio,agent-memory,agent-automations.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share,scoped-lens,print-chrome,format-transfer,doc-audio,agent-memory,agent-automations,deep-research.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',

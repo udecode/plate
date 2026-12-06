@@ -232,4 +232,17 @@ export const registryLib: Registry['items'] = [
     name: 'agent-automation-engine',
     type: 'registry:lib',
   },
+  {
+    dependencies: [],
+    description:
+      'Zero-dependency deep research engine: editable research plans with SHA-256 pinning, monotonic Effort and Persistent budget clamping, two-channel provider and web-fetch egress firewall with IP-literal and trailing-dot blocking, monotonic CaMeL capability taint plus multi-layer secret DLP, invisible-first HTML extraction and symmetric nonce-bound Spotlighting, and snippet-verified web and workspace citation grounding.',
+    files: [
+      {
+        path: 'lib/deep-research-engine.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'deep-research-engine',
+    type: 'registry:lib',
+  },
 ];

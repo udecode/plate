@@ -106,6 +106,11 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
         'Write reusable agent skills, schedule recurring tasks that land as tracked changes, and approve each tool call before it runs.',
       title: 'Agent skills, tasks & approvals',
     },
+    'deep-research-demo': {
+      description:
+        'Confirm an editable research plan, watch a live multi-step progress rail with Effort and Persistent caps, and co-edit a cited report with snippet-verified web and workspace source pills.',
+      title: 'Deep research & verified citations',
+    },
     'doc-share-demo': {
       description:
         'Switch Owner, Editor, Commenter and Viewer roles with suggest-only locks, expiring guest links, comment tasks, named versions and two-doc compare.',

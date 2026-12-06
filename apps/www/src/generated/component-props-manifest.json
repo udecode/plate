@@ -4539,6 +4539,146 @@
         ]
       }
     ],
+    "deep-research": [
+      {
+        "name": "DeepResearchCitationElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/deep-research.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-citation-keys"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "citation-chip",
+              "deep-research-citation"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Clickable `[1]` verified web & workspace source pill wired into `#17 CitationKit`. Visible numbers derive from IEEE document order; source verification binds by stable key.",
+        "extends": [
+          "EditorElementProps<typeof BaseCitationPlugin>"
+        ]
+      },
+      {
+        "name": "ResearchBudgetDial",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/deep-research.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "research-budget-dial"
+            ]
+          }
+        ],
+        "description": "Effort & Persistent budget dial clamped to Org Managed Policy ceilings.",
+        "extends": [
+          "Readonly<{ budget: ResearchBudget; clampedFields: readonly string[]; onEffortChange: (effort: ResearchEffortLevel) => void; orgPolicy: OrgDeepResearchManagedPolicy; }>"
+        ]
+      },
+      {
+        "name": "ResearchPlanCard",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/deep-research.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-action",
+            "values": [
+              "approve-research-plan"
+            ]
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "research-plan-card"
+            ]
+          }
+        ],
+        "description": "Editable pre-run Research Plan approval card with live planDigestSha256 pin.",
+        "extends": [
+          "Readonly<{ budget: ResearchBudget; clampedFields: readonly string[]; onApprove: () => void; onEffortChange: (effort: ResearchEffortLevel) => void; onPlanChange: (plan: ResearchPlan) => void; orgPolicy: OrgDeepResearchManagedPolicy; plan: ResearchPlan; running?: boolean; }>"
+        ]
+      },
+      {
+        "name": "ResearchProgressRail",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/deep-research.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "research-progress-rail"
+            ]
+          }
+        ],
+        "description": "Collapsible live Source & Tool Progress Rail bridging `#3 AgentTraceDrawer`.",
+        "extends": [
+          "Readonly<{ budget: ResearchBudget; costMicrosUsd: number; onRecheckCitations?: () => void; runId: string; sources: readonly ResearchSourceRecord[]; steps: readonly ResearchStepRecord[]; taintState: ResearchTaintState; verification?: ResearchCitationVerificationResult | null; }>"
+        ]
+      }
+    ],
+    "deep-research-static": [
+      {
+        "name": "DeepResearchSummaryStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/deep-research-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "deep-research-summary-static"
+            ]
+          }
+        ],
+        "description": "Zero-JS React Server Component summary for an approved Deep Research plan, clamped effort budget, and verified web + workspace source ledger.",
+        "extends": [
+          "Readonly<{ budget: ResearchBudget; className?: string; plan: ResearchPlan; planDigestSha256: string; sources: readonly ResearchSourceRecord[]; verification?: ResearchCitationVerificationResult; }>"
+        ]
+      },
+      {
+        "name": "ResearchVerificationBadge",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/deep-research-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "research-verification-badge"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "extends": [
+          "Readonly<{ state: 'needs-recheck' | 'unverified' | 'verified-web' | 'verified-workspace'; }>"
+        ]
+      },
+      {
+        "name": "SourceKindBadge",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/deep-research-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "research-source-kind-badge"
+            ]
+          },
+          {
+            "name": "data-source-kind"
+          }
+        ],
+        "extends": [
+          "Readonly<{ label: string; sourceKind: 'web' | 'workspace'; }>"
+        ]
+      }
+    ],
     "details": [
       {
         "name": "DetailsElement",
