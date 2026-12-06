@@ -1,17 +1,19 @@
 ---
 title: Deck
-description: Present structured documents and board frames as a live slide deck with speaker notes and 16:9 print export.
+description: Present structured documents and board frames as bidirectional live slide lenses with speaker notes, workspace multi-doc decks, and 16:9 print export.
 ---
 
-<ComponentPreview name="deck-demo" caption="Open Present deck from the toolbar to step through heading slides, board frames, speaker notes, and the slide overview." />
+<ComponentPreview name="deck-demo" caption="Open Present deck from the toolbar to edit live slides, switch between Live edit and Locked modes, step through board frames and speaker notes, or open the slide overview." />
 
 <PackageInfo>
 
 ## Features
 
-- Projects headings (`h1` and `h2`), horizontal rules (`horizontalRule`), and embedded `board` frames (`boardFrame`) directly into slides with no separate presentation format or document migration.
+- Projects headings (`h1` and `h2`), horizontal rules (`horizontalRule`), and embedded `board` frames (`boardFrame`) directly into live bidirectional slides with no separate presentation format or document migration.
+- Renders live Plate plugins (tables, code blocks, ink marks, math equations, columns, and callouts) inside `DeckPresenter` and `DeckSlideCanvas` via writable `EditorLens` views (`mode="live"`, default) with a Live edit / Locked toggle and optional `mode="static"` snapshot rendering.
 - Extracts speaker notes before rendering audience slides, keeping notes out of the audience stage across `details` blocks, `callout` blocks (`variant: 'speaker-notes'`), board sticky notes, and trailing `Notes: <Frame>` disclosure blocks.
-- Hides slides and sub-sections prefixed with `[draft]` or `[hidden]` (along with nested headings, boards, frames, and footnote definitions inside hidden sections) and prunes orphaned footnote definitions.
+- Hides slides and sub-sections prefixed with `[draft]` or `[hidden]` (along with nested headings, boards, frames, and footnote definitions inside hidden sections), confines off-frame board scratchpads and pending `AuthoredPlugin` changes, and prunes orphaned footnote definitions.
+- Composes multi-document live slide decks across a `Workspace` through `createDeckSlideExcerpt` and `createDeckMultiBuffer`.
 - Presents a full-screen 16:9 stage with keyboard navigation, slide overview grid (`O` or `G`), blackout (`B` or `.`), fullscreen toggle (`F`), and a single-screen speaker notes drawer (`S`) with a timer and next-slide preview.
 - Syncs presenter and audience browser tabs through `createDeckSyncChannel` (`BroadcastChannel` with `localStorage` fallback).
 - Prints slides to 16:9 PDF through `printDeck`, defaulting to accepted content when `AuthoredPlugin` is installed so pending suggestions never leak into handouts.
@@ -24,12 +26,13 @@ description: Present structured documents and board frames as a live slide deck 
 
 ### Installation
 
-The `deck` registry item installs the pure slide projector, full-screen presenter stage, and toolbar menu into your project.
+The `deck` registry item installs the pure slide projector, bidirectional slide lenses, full-screen presenter stage, and toolbar menu into your project.
 
 <ComponentSource name="deck" />
 
 - `deck-projection.ts`: pure `projectDeck` function that splits documents and board frames into typed slides while stripping speaker notes and hidden sections.
-- `deck-presenter.tsx`: `DeckPresenter`, `DEFAULT_DECK_PRESENTATION`, `createDeckSyncChannel`, and `printDeck`.
+- `deck-lenses.ts`: `createDeckSlideLens`, `createDeckSlideExcerpt`, and `createDeckMultiBuffer` for bidirectional writable `EditorLens` slide views and multi-document `MultiBuffer` decks.
+- `deck-presenter.tsx`: `DeckPresenter`, `DeckSlideCanvas`, `DeckLiveSlide`, `createDeckSlideView`, `useDeckSlideLens`, `projectEditorDeck`, `DEFAULT_DECK_PRESENTATION`, `createDeckSyncChannel`, and `printDeck`.
 - `deck-toolbar-button.tsx`: `DeckToolbarButton` dropdown menu for launching Present deck, Present board frames, and Print slides (PDF).
 
 ### Add toolbar button
@@ -91,13 +94,32 @@ export function CustomDeckControls() {
       </button>
       <DeckPresenter
         channelId="team-review"
+        editable
         editor={editor}
+        mode="live"
         onOpenChange={setOpen}
         open={open}
       />
     </>
   );
 }
+```
+
+## Bidirectional live lenses
+
+In `mode="live"` (the default for `DeckPresenter` and `DeckSlideCanvas`), document slides mount `<DeckLiveSlide>` over a writable `EditorLens` created by `createDeckSlideLens`. Edits made on a slide write directly back to the canonical document blocks in real time, and document edits update the slide immediately without cloning document trees. Speaker notes, `[draft]` / `[hidden]` sections, off-frame board scratchpads, and pending `AuthoredPlugin` suggestions stay excluded from the audience view.
+
+Board-frame slides stay read-only on the presenter stage while headless frame lenses built with `createDeckSlideLens` and `createDeckSlideView` sync edits both ways. Pass `editable={false}` to lock live editing by default (viewers can toggle Live edit / Locked in `DeckPresenter`), or pass `mode="static"` to render static snapshots via `EditorStatic`.
+
+To build a live multi-document slide deck across a `Workspace`, pass projected slides from one or more documents to `createDeckMultiBuffer`:
+
+```ts
+import { createDeckMultiBuffer } from '@/components/editor/deck-lenses';
+
+const deckBuffer = createDeckMultiBuffer(workspace, [
+  { doc: 'doc://roadmap', slide: roadmapSlide },
+  { doc: 'doc://metrics', slide: metricsSlide },
+]);
 ```
 
 ## Slide boundaries
@@ -158,18 +180,31 @@ Projects a Plate document (`{ children, roots? }`) into a `DeckProjection` (`{ s
 
 ### `DeckPresenter`
 
-Full-screen modal portal stage that renders projected slides with `EditorStatic`.
+Full-screen modal portal stage that renders projected slides via live bidirectional `EditorLens` views (`mode="live"`, default) or static `EditorStatic` snapshots (`mode="static"`).
 
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |
 | `open` | `boolean` | Required | Controls whether the presentation overlay is mounted. |
 | `onOpenChange` | `(open: boolean) => void` | Required | Called when the presenter closes via button or `Escape`. |
 | `editor` | `Editor` | Context editor | Optional editor instance when rendered outside `EditorRoot`. |
-| `presentation` | `readonly BasePluginInput[]` | `DEFAULT_DECK_PRESENTATION` | Static plugin kit passed to `EditorStatic`. |
+| `mode` | `'live' \| 'static'` | `'live'` | Renders live bidirectional `EditorLens` slides (`'live'`) or static snapshots (`'static'`). |
+| `editable` | `boolean` | `true` | Initial live-editing state for document slides in `'live'` mode; toggleable in the presenter toolbar. |
+| `presentation` | `readonly BasePluginInput[]` | `DEFAULT_DECK_PRESENTATION` | Static plugin kit used for `'static'` mode, board frames, overview thumbnails, and print export. |
 | `projection` | `'accepted' \| 'proposed'` | `'accepted'` | Authored-change view used when `AuthoredPlugin` is active. |
 | `options` | `ProjectDeckOptions` | `{}` | Options forwarded to `projectDeck`. |
 | `channelId` | `string` | `undefined` | Enables cross-tab slide and blackout sync through `createDeckSyncChannel`. |
 | `initialSlideId` | `string` | First slide | Slide id to display when opening the presenter. |
+
+### `DeckLiveSlide` and `DeckSlideCanvas`
+
+- `DeckLiveSlide`: mounts `<EditorRoot editor={editor} lens={lens}>` for one projected document slide with optional `editable`, `authored`, `projection`, and `options`.
+- `DeckSlideCanvas`: renders a single 16:9 slide card in `'live'` (default) or `'static'` mode, falling back to static board rendering for board frames on stage.
+
+### Live lenses and workspace multi-doc decks
+
+- `createDeckSlideLens(slide, options?)`: creates a writable bidirectional `EditorLens` projecting only that slide's canonical blocks (`readOnly: true` locks writes).
+- `createDeckSlideView(editor, slide, options?)` and `useDeckSlideLens(slide, options?)`: create a headless lens view over an `Editor` or memoize a slide lens in React.
+- `createDeckSlideExcerpt(doc, slide, options?)` and `createDeckMultiBuffer(workspace, sources, options?)`: compose live editable slides from one or more `Workspace` documents into a single `MultiBuffer`.
 
 ### `printDeck(editor, options?)`
 

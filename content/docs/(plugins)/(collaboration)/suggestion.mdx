@@ -27,6 +27,7 @@ Typing inside struck text, or confirming a word with an input method there, land
 - Accept or reject pending spans in one click from a hover quick-action pill (plus Comment when `DiscussionKit` is installed)
 - Keep the active card local to each mounted view
 - Read native authored changes and review cards for custom review UI
+- Rewind individual accept/reject decisions across intervening edits, reload, and synced rooms, and run per-author selective undo
 - Save pending changes with the complete document
 - Add review cards and comment replies through copied registry UI
 
@@ -171,7 +172,7 @@ const { activeId, setActiveId } = useActiveAuthored();
 
 `useAuthoredGroups(query?)` returns pending review cards in document order as `read.groups` summaries. Omit `query` for the whole document, pass `{ authorId }` to filter by author, or pass `{ at }` for a block key or location. For a top-level block key (`{ at: blockKey }`), it rereads when the calling component renders, when the view changes, or when a review delta names that block or one of its current cards. A delta names top-level blocks only, so for a nested block key it rereads when that component renders or when one of its current cards changes. Document-wide and location queries also reread after document commits so block reorders and path shifts stay current. Read `editor.plugin(AuthoredPlugin).read.groupOf(card.id)` when a control needs the latest summary for a card ID. Read a card's changes a page at a time with `read.changes({ group: card.id })`, or the changes and parts a review card shows with `read.groupDetails(card.id, { limit })`.
 
-For a keyboard-driven multi-hunk review bar (`F7` / `Shift+F7` to step through pending suggestions, `Mod+Shift+Y` to accept and advance, `Mod+Shift+U` to reject and advance, an author filter, a `Markup` / `Final` / `Original` preview switcher, and undoable bulk accept/reject), install `@plate/suggestion-review-bar` and mount `<SuggestionReviewBar />` inside `<EditorRoot>`.
+For a keyboard-driven multi-hunk review bar (`F7` / `Shift+F7` to step through pending suggestions, `Mod+Shift+Y` to accept and advance, `Mod+Shift+U` to reject and advance, an author filter with an author-scoped Undo button, a `Markup` / `Final` / `Original` preview switcher, and bulk accept/reject with decision-rewind toast Undo), install `@plate/suggestion-review-bar` and mount `<SuggestionReviewBar />` inside `<EditorRoot>`.
 
 In the current view, clicking a marked element activates the first card its `data-editor-authored-groups` attribute names. Clicking unmarked editor content clears it. In Safari with an input method such as WeType, a tap gets no click of its own, so its press activates or clears instead. A drag clears the active card when the card under the pointer changes from the one where the drag started, or when the pointer leaves the editor. Unmounting the view, switching it to another intent or preview, or deciding the card also clears stale active state. Use `setActiveId` when a custom card or control needs to activate a card directly.
 
@@ -269,6 +270,45 @@ When locked blocks may be present, wrap the call in `editor.update.result(...)` 
 
 One call decides every change together, so it never returns `blocked`. When it applies, it leaves the same document as deciding the changes one at a time in any order, where each `blocked` step adds the changes its `with` names. One case still depends on order. When a suggested Enter cut a link into pieces and other suggestions remove or unwrap a piece or a node between them, rejecting the Enter can rejoin the pieces differently one at a time than in one call. One undo restores every change it decided. When the schema refuses the decided document, the result is `invalid` and nothing changes. The copied `ModeToolbarButton` offers this as **Accept all suggestions** and **Reject all suggestions** in its menu.
 
+### Rewind a decision and per-author undo
+
+Rewind a single recorded accept or reject decision back to pending across intervening edits, reloads (`History.fromJSON`), and live sync rooms with `authored.read.canRewind(target?)` and `authored.api.rewind(target?)`:
+
+```tsx
+import { AuthoredPlugin, type AuthoredRewindTarget } from 'platejs/authored';
+
+const authored = editor.plugin(AuthoredPlugin);
+const target: AuthoredRewindTarget = { changeId };
+
+if (authored.read.canRewind(target)) {
+  const result = authored.api.rewind(target);
+}
+```
+
+Omit `target` to rewind the newest recorded decision step, pass `{ changeId }` to target the newest decision step that settled that change ID, or pass `{ stepId }` for an exact commit step. `rewind` returns a `HistoryResult`: it blocks with `'history-not-installed'`, `'read-only'`, or `'propose-only'` when the calling view cannot replay history, returns `'empty'` when no matching decision step exists, or returns `'busy'` while another history replay is pending.
+
+Editor and view commits auto-attribute to the author set on `createEditor({ userId })` or `createEditorView(editor, { authorId })`, while system, sync, workspace remote, branch, and history replay commits stay unattributed. To offer per-author selective undo in React controls (as `<SuggestionReviewBar>` does when filtered to one author), pass `filter` to `useEditorHistory`:
+
+```tsx
+import { useEditorHistory } from 'platejs/react';
+
+function UndoAuthorButton({ authorId }: { authorId: string }) {
+  const { canUndo, undo } = useEditorHistory({
+    filter: { authors: [authorId] },
+  });
+
+  if (!canUndo) return null;
+
+  return (
+    <button onClick={undo} type="button">
+      Undo author edit
+    </button>
+  );
+}
+```
+
+`useEditorHistory` also accepts `onMissingParent` and returns `revert` for selective multi-entry rollback, respecting root visibility and read-only gating. Configure `HistoryPlugin` with `initialState: { ignoredOrigins, trackedOrigins }` (`platejs`) to filter origins, and import causal selective history types (`HistoryScopeFilter`, `HistoryRevertTarget`, `HistoryMissingParentPolicy`, `HistoryReplayOptions`, `HistoryRevertOptions`) from `platejs/history`.
+
 ### Decide a table
 
 Accepting a struck table, row, or column, or rejecting a suggested one, removes it with every pending change inside it, another author's text included. One undo brings back the table, row, or column with those changes pending when the table has not changed since. A change that lies wholly inside the removed table, row, or column leaves the review with no verdict, so its card disappears and `authored.read.outcome(id)` returns `null` for it, as [Authored Changes](/docs/authored-changes#how-a-change-left-the-review) describes. The change that struck or added the table, row, or column keeps its verdict.
@@ -342,7 +382,7 @@ Preserve input for non-applied results and thrown errors. Comments authorizes du
 
 ### `AuthoredPlugin`
 
-Import from `platejs/authored`. It owns change records, identity, the view's intent, and CSS-free semantic `data-editor-authored-*` attributes. `platejs/authored` also exports `isAuthoredRefusal`, `suggestionColorOf`, and `AUTHORED_COLOR_COUNT`.
+Import from `platejs/authored`. It owns change records, identity, the view's intent, decision rewind (`read.canRewind(target?)`, `api.rewind(target?)`, `AuthoredRewindTarget`), and CSS-free semantic `data-editor-authored-*` attributes. `platejs/authored` also exports `isAuthoredRefusal`, `suggestionColorOf`, and `AUTHORED_COLOR_COUNT`.
 
 ### `AuthoredReactPlugin`
 
@@ -354,6 +394,7 @@ Import from `platejs/authored/react`. It extends `AuthoredPlugin` with exact-vie
 | --- | --- |
 | `useAuthoredGroups(query?)` | Summaries of pending review cards in document order, optionally filtered by `{ at?, authorId? }`. |
 | `useActiveAuthored()` | The view-local active card's `activeId` and the `setActiveId` function. |
+| `useEditorHistory({ filter?, onMissingParent? })` | From `platejs/react`: view-aware `undo`, `redo`, `revert`, `canUndo`, and `canRedo` with optional per-author `HistoryScopeFilter` (`{ authors: [authorId] }`). |
 
 ### `SuggestionKit`
 

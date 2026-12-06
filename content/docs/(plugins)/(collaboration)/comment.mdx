@@ -25,8 +25,8 @@ For comments alongside proposed edits, see [Discussion](/docs/discussion).
 - Session undo and redo for successful local thread creation
 - Overlapping threads and comments spanning text segments
 - Document-level discovery with instant search and **All**, **Open**, **Mine**, and **Resolved** filters
-- Thread rows in your own tables, and quote-verified `CommentAnchor` records saved with each document revision
-- Incremental remote sync via versioned `applyRemote({ upserts, deletes })`
+- Thread rows in your own tables with quote-verified `CommentAnchor` records (`storage: 'external'`, default), or opt-in built-in CRDT record storage (`storage: 'crdt'`) for native real-time sync
+- Incremental remote sync via versioned `applyRemote({ upserts, deletes })` for external storage, or automatic document CRDT sync with `storage: 'crdt'`
 - App data on threads and messages, including per-message emoji reactions in the copied UI
 - Comments under another author, such as an AI
 - Read-only and preview-view commenting plus static highlights
@@ -419,16 +419,43 @@ comments.applyRemote({
 
 - **Monotonic versions and tombstones:** Assign an increasing integer `version` per thread on the server. `applyRemote` ignores stale upserts and stale deletes whose `version` is older than local state or a recorded delete tombstone.
 - **Echo reconciliation:** Include the initiating `mutationId` on echoed broadcasts. If the local `mutate` call is still in flight, `applyRemote` buffers the matching echo so local completion applies cleanly without tripping stale checks or breaking undo replay.
-- **Snapshot hydration and re-verification:** If an upsert's anchor references blocks that have not yet arrived over sync, Comments keeps the raw anchor and attaches it lazily when its block IDs, a `replace` commit, or a sync snapshot commit (`collaboration-snapshot`) arrives. On a sync snapshot commit, Comments also re-verifies touched live anchors against their saved quotes, rebinding moved blocks and demoting unmatched anchors to unresolved rather than painting them onto unrelated text. Applications using `platejs/sync` can push comment upserts and deletes from `mutate` through `server.broadcast` and feed them into `applyRemote` through `editor.api.sync.subscribeEvent`, including for peers with read-only document access.
+- **Snapshot hydration and re-verification:** If an upsert's anchor references blocks that have not yet arrived over sync, Comments keeps the raw anchor and attaches it lazily when its block IDs, a `replace` commit, or a sync snapshot commit (`collaboration-snapshot`) arrives. On a sync snapshot commit, Comments also re-verifies touched live anchors against their saved quotes, rebinding moved blocks and demoting unmatched anchors to unresolved rather than painting them onto unrelated text. Applications using `platejs/sync` with external storage can push comment upserts and deletes from `mutate` through `server.broadcast` and feed them into `applyRemote` through `editor.api.sync.subscribeEvent`, including for peers with read-only document access.
+
+#### Built-in CRDT sync
+
+To store and replicate threads, messages, resolution state, app metadata, and quote-verified anchors directly in the synced document instead of wiring external tables and `applyRemote`, opt into `storage: 'crdt'` on both the client editor and the `SyncServer` host editor:
+
+```tsx
+import { BaseCommentsPlugin } from "platejs/comments";
+import { CommentsPlugin } from "platejs/comments/react";
+
+// Client editor
+CommentsPlugin.configure({
+  initialState: {
+    storage: "crdt",
+  },
+});
+
+// SyncServer host editor (matches the client schema)
+BaseCommentsPlugin.configure({
+  initialState: {
+    storage: "crdt",
+  },
+});
+```
+
+- **Normalized CRDT record sets:** `storage: 'crdt'` declares two typed document record sets (`comment-threads` and `comment-messages` with `history: 'retain'` and `suggestWritable: true`). Concurrent replies, message edits, resolutions, and metadata updates converge automatically across synced editors.
+- **Schema parity and default isolation:** `storage: 'external'` stays the default with zero document record sets. When opting into `storage: 'crdt'`, configure `BaseCommentsPlugin` with `storage: 'crdt'` in the `SyncServer` host plugins so client and server schemas match.
+- **Anchor freshness and authorization:** Local text edits refresh live CRDT anchors automatically so late joiners reattach cleanly, and anchor revisions fingerprint stored document content so comment record writes do not detach live anchors. Custom `mutate` adapters still run before CRDT record publication and roll back cleanly on refusal.
 
 ### Ownership
 
 | Owner | Responsibility |
 | --- | --- |
-| `platejs/comments` | Own records, quote-verified anchors, `encodeCommentAnchor`, `fitCommentBody`, versioned `applyRemote`, actions, subscriptions, change-target attachment resolution, and private native range handles |
+| `platejs/comments` | Own records, optional `storage: 'crdt'` document record sets, quote-verified anchors, `encodeCommentAnchor`, `fitCommentBody`, versioned `applyRemote`, actions, subscriptions, change-target attachment resolution, and private native range handles |
 | `platejs/comments/react` | Add selection commands, shortcuts, highlight clicks, `useActiveCommentIds`, `usePendingComment`, `useCommentThread`, `useOpenCommentThreadIds`, and `useCommentThreadIndex` |
 | Copied `comment`, `comment-toolbar-button`, `user-directory`, and `discussion` items | Style highlights; supply author profiles; render forms, cards, live block triggers, Floating Discussion, and document-level discovery |
-| Your application | Store thread rows, save `anchors()` with each document revision, broadcast incremental remote updates, supply author profiles to `UserDirectoryProvider`, and authorize mutations |
+| Your application | Choose `storage: 'external'` (store thread rows, save `anchors()`, and broadcast `applyRemote` updates) or `storage: 'crdt'` (configure matching `SyncServer` plugins), supply author profiles to `UserDirectoryProvider`, and authorize mutations |
 
 Comment messages remain separate from document nodes and marks. A message edit notifies that thread's subscribers without resolving anchors or refreshing editor decorations. Author profiles live in the copied `UserDirectoryProvider` mounted above `EditorRoot`; read them with `useUser(id)` or `useUserDirectory()`, and merge profiles at runtime with `mergeUsers` when `writable` is `true`. Threads, replies and resolutions record the author of the view they run through, else the editor's `userId`, or the local user, `'local'`, when the editor has none.
 
@@ -489,7 +516,7 @@ Review every report row, then save `migrated.output` together with the non-null 
 
 ### Plugins
 
-- `BaseCommentsPlugin`, `encodeCommentAnchor`, and `fitCommentBody` from `platejs/comments` own headless data, quote-verified anchors, comment-body schema fitting, versioned remote reconciliation, and unified range and change attachment resolution.
+- `BaseCommentsPlugin`, `CommentStorageMode` (`'crdt' | 'external'`, default `'external'` via `initialState.storage`), `encodeCommentAnchor`, and `fitCommentBody` from `platejs/comments` own headless data, optional CRDT record storage, quote-verified anchors, comment-body schema fitting, versioned remote reconciliation, and unified range and change attachment resolution.
 - `CommentsPlugin`, `useActiveCommentIds`, `usePendingComment`, `useCommentThread`, `useOpenCommentThreadIds`, and `useCommentThreadIndex` from `platejs/comments/react` add React view interactions, subscription hooks for active/pending/open threads, and an area-scoped thread index (`blockThreads`, `groupThreads`, and `threadBlocks`).
 
 ### Data and anchors
