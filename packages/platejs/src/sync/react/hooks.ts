@@ -6,6 +6,8 @@ import {
   useSyncRemoteCursor as useRuntimeSyncRemoteCursor,
   useSyncRemoteCursorGeometry as useRuntimeSyncRemoteCursorGeometry,
   useSyncRemoteCursorIds as useRuntimeSyncRemoteCursorIds,
+  useSyncRemotePointer as useRuntimeSyncRemotePointer,
+  useSyncRemotePointerIds as useRuntimeSyncRemotePointerIds,
   useSyncStatus as useRuntimeSyncStatus,
 } from 'plitejs/sync/react';
 import type { RefObject } from 'react';
@@ -21,6 +23,7 @@ import type {
   SyncApi,
   SyncKeptItem,
   SyncRemoteCursor,
+  SyncRemotePointer,
   SyncStatus,
 } from '../index';
 
@@ -28,6 +31,13 @@ import type {
 export type UseSyncRemoteCursorGeometryOptions = Readonly<{
   editableRef: RefObject<HTMLElement | null>;
   editor?: AnyEditor | null;
+}>;
+
+/** Options for `useSyncRemotePointerIds` and `useSyncRemotePointer`. */
+export type UseSyncRemotePointerOptions = Readonly<{
+  editor?: AnyEditor | null;
+  /** Optional surface filter (exact match against `pointer.surface`; omit for all surfaces). */
+  surface?: string;
 }>;
 
 const useResolvedSyncEditor = (
@@ -113,5 +123,38 @@ export function useSyncRemoteCursorGeometry(
   return useRuntimeSyncRemoteCursorGeometry(peer, {
     editableRef,
     editor: resolved,
+  });
+}
+
+/**
+ * Subscribes to the sorted list of remote peer IDs with an active spatial
+ * pointer (optionally filtered to `surface`), using `editor` or the enclosing
+ * `<EditorRoot>` / `<EditorController>`.
+ */
+export function useSyncRemotePointerIds(
+  options?: UseSyncRemotePointerOptions
+): readonly string[] {
+  const resolved = useResolvedSyncEditor(options?.editor);
+
+  return useRuntimeSyncRemotePointerIds({
+    editor: resolved,
+    ...(options?.surface === undefined ? {} : { surface: options.surface }),
+  });
+}
+
+/**
+ * Subscribes to one remote collaborator's spatial pointer identified by `peer`
+ * (optionally restricted to `surface`) on `editor` or the enclosing
+ * `<EditorRoot>` / `<EditorController>`.
+ */
+export function useSyncRemotePointer(
+  peer: string,
+  options?: UseSyncRemotePointerOptions
+): SyncRemotePointer | null {
+  const resolved = useResolvedSyncEditor(options?.editor);
+
+  return useRuntimeSyncRemotePointer(peer, {
+    editor: resolved,
+    ...(options?.surface === undefined ? {} : { surface: options.surface }),
   });
 }

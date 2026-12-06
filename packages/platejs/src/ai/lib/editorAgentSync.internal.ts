@@ -61,7 +61,12 @@ export type SyncServerAgentPresenceSelection = Readonly<{
 export type SyncServerAgentPresenceInput = Readonly<{
   epoch?: string;
   meta?: Readonly<Record<string, unknown>>;
-  selection: SyncServerAgentPresenceSelection | null;
+  pointer?: Readonly<{
+    surface?: string;
+    x: number;
+    y: number;
+  }>;
+  selection?: SyncServerAgentPresenceSelection | null;
   ttlMs?: number;
   version?: number;
 }>;
@@ -77,7 +82,9 @@ export type SyncServerAgentGrant = Readonly<{
   actor: string;
   decide: boolean;
   delegatedActors?: ReadonlyArray<
-    string | Readonly<{ access?: 'edit' | 'suggest'; actor: string }>
+    | string
+    | Readonly<{ access?: 'edit' | 'suggest'; actor: string }>
+    | Readonly<{ access?: 'edit' | 'suggest'; prefix: string }>
   >;
   expiresAt?: number;
   meta?: Readonly<Record<string, unknown>>;

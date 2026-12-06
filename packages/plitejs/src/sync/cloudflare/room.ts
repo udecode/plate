@@ -76,6 +76,10 @@ export class SyncRoomHost<
   readonly #byPeer = new Map<string, RoomSocket>();
   readonly #connections: ConnectionStore;
   readonly #coreStateByPeer = new Map<string, string>();
+  readonly #coreSnapshotByPeer = new Map<
+    string,
+    Exclude<SyncConnectionSnapshot, { kind: 'closed' }>
+  >();
   readonly #dirtyPresence = new Map<string, SyncPresencePeerState | null>();
   readonly #held = new Map<RoomSocket, Held>();
   readonly #onOutboxPending?: (
@@ -179,6 +183,7 @@ export class SyncRoomHost<
         if (restored && restored.kind !== 'closed') {
           livePeers.add(attachment.peer);
           this.#coreStateByPeer.set(attachment.peer, coreStateJsonOf(restored));
+          this.#coreSnapshotByPeer.set(attachment.peer, restored);
           this.#hold(socket, room, restored, attachment.peer);
         } else {
           socket.close(1011, 'The room lost this connection.');
@@ -235,6 +240,7 @@ export class SyncRoomHost<
       this.#connections.removeMany(orphaned);
       for (const peer of orphaned) {
         this.#coreStateByPeer.delete(peer);
+        this.#coreSnapshotByPeer.delete(peer);
         this.#dirtyPresence.delete(peer);
       }
     }
@@ -407,6 +413,7 @@ export class SyncRoomHost<
         this.#byPeer.delete(held.peer);
       }
       this.#coreStateByPeer.delete(held.peer);
+      this.#coreSnapshotByPeer.delete(held.peer);
       this.#dirtyPresence.delete(held.peer);
     }
   }
@@ -461,6 +468,7 @@ export class SyncRoomHost<
 
         this.#dirtyPresence.delete(peer);
         this.#coreStateByPeer.delete(peer);
+        this.#coreSnapshotByPeer.delete(peer);
         this.#connections.remove(peer);
       }
 
@@ -491,32 +499,49 @@ export class SyncRoomHost<
       }
     }
 
-    const nextCoreJson = coreStateJsonOf(snapshot);
-    const prevCoreJson = this.#coreStateByPeer.get(peer);
+    const prevSnapshot = this.#coreSnapshotByPeer.get(peer);
+    const sameCoreFastPath =
+      prevSnapshot !== undefined &&
+      prevSnapshot.kind === 'joined' &&
+      snapshot.kind === 'joined' &&
+      prevSnapshot.epoch === snapshot.epoch &&
+      prevSnapshot.grant === snapshot.grant &&
+      prevSnapshot.refused === snapshot.refused &&
+      prevSnapshot.schema === snapshot.schema &&
+      prevSnapshot.lensCursor === undefined &&
+      snapshot.lensCursor === undefined;
 
-    if (prevCoreJson !== nextCoreJson) {
-      let deadline: number | null;
+    if (!sameCoreFastPath) {
+      const nextCoreJson = coreStateJsonOf(snapshot);
+      const prevCoreJson = this.#coreStateByPeer.get(peer);
 
-      try {
-        deadline = this.#connections.putState(snapshot);
-      } catch (error) {
+      if (prevCoreJson !== nextCoreJson) {
+        let deadline: number | null;
+
         try {
-          socket.close(1011, 'The room failed to persist connection state.');
-        } catch {
-          // Ignore close throws on already-closed sockets.
+          deadline = this.#connections.putState(snapshot);
+        } catch (error) {
+          try {
+            socket.close(1011, 'The room failed to persist connection state.');
+          } catch {
+            // Ignore close throws on already-closed sockets.
+          }
+          this.#drop(socket);
+          throw error;
         }
-        this.#drop(socket);
-        throw error;
+
+        this.#coreStateByPeer.set(peer, nextCoreJson);
+        this.#coreSnapshotByPeer.set(peer, snapshot);
+        this.#dirtyPresence.delete(peer);
+
+        if (deadline !== null) {
+          void this.#ensureAlarm(deadline);
+        }
+
+        return;
       }
 
-      this.#coreStateByPeer.set(peer, nextCoreJson);
-      this.#dirtyPresence.delete(peer);
-
-      if (deadline !== null) {
-        void this.#ensureAlarm(deadline);
-      }
-
-      return;
+      this.#coreSnapshotByPeer.set(peer, snapshot);
     }
 
     // Core grant/state is unchanged: trail presence-only updates by 2 s in one transaction.

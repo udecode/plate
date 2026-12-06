@@ -35,6 +35,10 @@ import {
   type SyncVerdict,
   sameDocument,
 } from '../protocol';
+import {
+  resolveDelegatedActorAccess,
+  SYNC_MAX_DELEGATED_ACTORS,
+} from '../wire/delegated';
 import { readRoomEventPayload } from '../wire/json';
 import type { SyncPresenceServerFrame } from '../wire/presence';
 import {
@@ -529,8 +533,11 @@ export const createWriter = ({
   judge,
   onConfirmedEntry,
   onDurabilityChange,
+  isPlainEdit,
+  onDelegatedPruned,
   onEvent,
   onPresence,
+  onProjectedGrant,
   onSnapshot,
   rebuild,
   record: opened,
@@ -564,8 +571,17 @@ export const createWriter = ({
     after: JsonEditorValue
   ) => void;
   onDurabilityChange?: () => void;
+  isPlainEdit?: (
+    step: Readonly<{
+      after: JsonEditorValue;
+      before: JsonEditorValue;
+      change: DocumentChange;
+    }>
+  ) => boolean;
+  onDelegatedPruned?: (actors: readonly string[]) => void;
   onEvent?: (event: SyncRoomEvent) => void;
   onPresence?: (frame: SyncPresenceServerFrame) => void;
+  onProjectedGrant?: () => void;
   onSnapshot?: (document: JsonEditorValue, version: number) => void;
   rebuild?: (entry: StepRebuild) => void;
   record: OutboxRecord;
@@ -734,12 +750,132 @@ export const createWriter = ({
     refreshConfirmedDigest(record.confirmed.document);
   }
 
+  const delegatedTouchOrder = new Map<string, number>();
+  let delegatedTouchTick = 0;
+
+  const readDelegatedHeadEntry = (
+    head: OutboxHead,
+    actorName: string
+  ): NonNullable<OutboxHead['delegated']>[string] | undefined =>
+    head.delegated && Object.hasOwn(head.delegated, actorName)
+      ? head.delegated[actorName]
+      : undefined;
+
+  const defineDelegatedEntry = (
+    dest: Record<string, NonNullable<OutboxHead['delegated']>[string]>,
+    actorName: string,
+    entry: NonNullable<OutboxHead['delegated']>[string]
+  ) => {
+    Object.defineProperty(dest, actorName, {
+      configurable: true,
+      enumerable: true,
+      value: entry,
+      writable: true,
+    });
+  };
+
+  const withDelegatedHeadEntry = (
+    head: OutboxHead,
+    actorName: string,
+    entry: NonNullable<OutboxHead['delegated']>[string]
+  ): OutboxHead => {
+    delegatedTouchTick += 1;
+    delegatedTouchOrder.set(actorName, delegatedTouchTick);
+
+    const nextDelegated: Record<
+      string,
+      NonNullable<OutboxHead['delegated']>[string]
+    > = {};
+
+    if (head.delegated) {
+      for (const [key, value] of Object.entries(head.delegated)) {
+        if (key !== actorName) defineDelegatedEntry(nextDelegated, key, value);
+      }
+    }
+    defineDelegatedEntry(nextDelegated, actorName, entry);
+
+    return {
+      ...head,
+      delegated: nextDelegated,
+    };
+  };
+
+  const pruneDelegatedHead = (
+    head: OutboxHead,
+    batches: readonly SavedBatch[]
+  ): Readonly<{ head: OutboxHead; pruned: readonly string[] }> => {
+    const { delegated } = head;
+
+    if (!delegated) return { head, pruned: [] };
+
+    const entries = Object.entries(delegated);
+
+    if (entries.length <= SYNC_MAX_DELEGATED_ACTORS) {
+      return { head, pruned: [] };
+    }
+
+    const activeActors = new Set<string>();
+
+    for (const batch of batches) {
+      if (batch.submitActor !== undefined) {
+        activeActors.add(batch.submitActor);
+      }
+    }
+
+    const excess = entries.length - SYNC_MAX_DELEGATED_ACTORS;
+    const evictable = entries
+      .filter(
+        ([actorName, info]) =>
+          !activeActors.has(actorName) &&
+          (pendingConditional === null ||
+            info.writer !== pendingConditional.writer)
+      )
+      .sort(
+        ([a], [b]) =>
+          (delegatedTouchOrder.get(a) ?? 0) - (delegatedTouchOrder.get(b) ?? 0)
+      );
+
+    if (evictable.length === 0) return { head, pruned: [] };
+
+    const prunedSet = new Set<string>();
+    const pruned: string[] = [];
+
+    for (const [actorName] of evictable.slice(0, excess)) {
+      prunedSet.add(actorName);
+      pruned.push(actorName);
+      delegatedTouchOrder.delete(actorName);
+    }
+
+    const nextDelegated: Record<
+      string,
+      NonNullable<OutboxHead['delegated']>[string]
+    > = {};
+
+    for (const [actorName, info] of entries) {
+      if (!prunedSet.has(actorName)) {
+        defineDelegatedEntry(nextDelegated, actorName, info);
+      }
+    }
+
+    return { head: { ...head, delegated: nextDelegated }, pruned };
+  };
+
   const save = (write: OutboxWrite) => {
     if (destroyed) return 0;
 
     const before = record.batches;
 
     record = applyWrite(record, write);
+    const pruneResult = pruneDelegatedHead(record.head, record.batches);
+    const persistedWrite: OutboxWrite =
+      pruneResult.head === record.head
+        ? write
+        : { ...write, head: pruneResult.head };
+
+    if (pruneResult.head !== record.head) {
+      record = { ...record, head: pruneResult.head };
+      onDelegatedPruned?.(pruneResult.pruned);
+    }
     if (write.confirmed !== undefined) {
       if (
         write.confirmed.version === null ||
@@ -754,13 +890,13 @@ export const createWriter = ({
 
     const forgets = misplacedSteps(before, record.batches);
 
-    if (forgets.length === 0) return writes.add(write);
+    if (forgets.length === 0) return writes.add(persistedWrite);
 
     const rebuilds = [...record.rebuilds, ...forgets];
 
     record = { ...record, rebuilds };
 
-    const queued = writes.add({ ...write, rebuilds });
+    const queued = writes.add({ ...persistedWrite, rebuilds });
 
     for (const entry of forgets) rebuild?.(entry);
 
@@ -1128,6 +1264,89 @@ export const createWriter = ({
     showExactly();
   };
 
+  const isDelegatedBatchRevoked = (
+    batch: SavedBatch,
+    beforeDoc: JsonEditorValue
+  ): boolean => {
+    if (
+      batch.state === 'kept' ||
+      batch.submitActor === undefined ||
+      batch.submitActor === record.head.actor ||
+      access === undefined
+    ) {
+      return false;
+    }
+
+    const effective = resolveDelegatedActorAccess(
+      delegatedActorsGrant,
+      access,
+      record.head.actor,
+      batch.submitActor
+    );
+
+    if (effective === null) return true;
+    if (effective === 'edit') return false;
+    // Server lifts plain 'suggest' edits on #13 lens peers into canonical proposals.
+    if (projected) return false;
+    if (!isPlainEdit) return true;
+
+    try {
+      const change =
+        batch.state === 'withheld'
+          ? frameChangeOf(batch.frame)
+          : DocumentChange.fromJSON(batch.change);
+      const bound = bindV4DocumentChange(change, beforeDoc);
+      const afterDoc = bound.apply(beforeDoc);
+
+      return isPlainEdit({ after: afterDoc, before: beforeDoc, change: bound });
+    } catch {
+      return false;
+    }
+  };
+
+  let delegatedRevocationPending = false;
+
+  const convertRevokedDelegatedDrafts = () => {
+    if (
+      destroyed ||
+      stopped ||
+      access === undefined ||
+      access === 'read' ||
+      !caughtUp() ||
+      deferredShow ||
+      awaitingProjectedSnapshot
+    ) {
+      return;
+    }
+
+    delegatedRevocationPending = false;
+
+    while (true) {
+      const positions = shownAt(record.batches, record.confirmed.document);
+      const revoked = record.batches.find((batch) => {
+        if (batch.state === 'kept') return false;
+        if (
+          (batch.state === 'sent' || batch.state === 'withheld') &&
+          handedOnConnection &&
+          batch.frame === savedFrame
+        ) {
+          return false;
+        }
+        const pos = positions.get(batch.seq);
+
+        return isDelegatedBatchRevoked(batch, pos ?? record.confirmed.document);
+      });
+
+      if (!revoked || revoked.state === 'kept') break;
+      if (revoked.state === 'sent' || revoked.state === 'withheld') {
+        savedFrame = null;
+        handedFrame = null;
+        handedOnConnection = false;
+      }
+      keep(revoked, { kind: 'refused', reason: 'grant' });
+    }
+  };
+
   const movedDecision: KeepAs = (batch) =>
     batch.decision !== null &&
     (batch.state === 'saved' ||
@@ -1400,6 +1619,8 @@ export const createWriter = ({
   };
 
   const keep = (batch: InFlight | UnsentBatch, reason: KeptReason) => {
+    const keepingInFlight = batch.state !== 'saved' || !inFlight();
+
     if (batch.state === 'withheld') {
       const conflicted =
         reason.kind === 'conflict' ||
@@ -1449,8 +1670,10 @@ export const createWriter = ({
       );
       showExactly();
     }
-    stalled = false;
-    holdOnLink(null);
+    if (keepingInFlight) {
+      stalled = false;
+      holdOnLink(null);
+    }
   };
 
   const cross = (change: DocumentChange, version: number) => {
@@ -1800,23 +2023,17 @@ export const createWriter = ({
     let nextSubmitSeq: number;
 
     if (batch.submitActor && batch.submitWriter) {
-      const currentDelegated = head.delegated?.[batch.submitActor];
+      const currentDelegated = readDelegatedHeadEntry(head, batch.submitActor);
       const baseSeq = Math.max(
         currentDelegated?.nextSeq ?? 1,
         (batch.submitSeq ?? batch.seq) + 1
       );
 
       nextSubmitSeq = baseSeq;
-      nextHead = {
-        ...head,
-        delegated: {
-          ...head.delegated,
-          [batch.submitActor]: {
-            nextSeq: baseSeq + 1,
-            writer: batch.submitWriter,
-          },
-        },
-      };
+      nextHead = withDelegatedHeadEntry(head, batch.submitActor, {
+        nextSeq: baseSeq + 1,
+        writer: batch.submitWriter,
+      });
     } else {
       const baseSeq = Math.max(
         head.nextSeq,
@@ -2059,6 +2276,17 @@ export const createWriter = ({
       for (let next = sendable(); next; next = sendable()) {
         const { base, front } = next;
         const { change, origin, seq } = front;
+
+        if (isDelegatedBatchRevoked(front, record.confirmed.document)) {
+          try {
+            keep(front, { kind: 'refused', reason: 'grant' });
+          } catch {
+            stop({ kind: 'invalid' });
+          }
+          changed();
+          continue;
+        }
+
         const live = savedLive.has(seq);
         const verdict =
           front.decision && origin?.since.length
@@ -2236,6 +2464,7 @@ export const createWriter = ({
           if (nextProjected !== projected || (nextProjected && tokenChanged)) {
             if (nextProjected) {
               awaitingProjectedSnapshot = true;
+              onProjectedGrant?.();
             } else {
               awaitingProjectedSnapshot = false;
             }
@@ -2249,7 +2478,19 @@ export const createWriter = ({
             }
             save({ head: withProjectedHead(record.head, projected) });
           }
-          if (event.access === 'read') {
+          delegatedRevocationPending = true;
+          convertReadOnlyDrafts();
+          convertRevokedDelegatedDrafts();
+          if (
+            event.access === 'read' ||
+            (delegatedRevocationPending &&
+              record.batches.some(
+                (batch) =>
+                  batch.state !== 'kept' &&
+                  batch.submitActor !== undefined &&
+                  batch.submitActor !== record.head.actor
+              ))
+          ) {
             holdOnLink(null);
           } else {
             release();
@@ -2447,7 +2688,16 @@ export const createWriter = ({
             handedOnConnection = false;
             joined = true;
             target = event.version;
-            if (event.access === 'read') {
+            delegatedRevocationPending = true;
+            if (
+              event.access === 'read' ||
+              record.batches.some(
+                (batch) =>
+                  batch.state !== 'kept' &&
+                  batch.submitActor !== undefined &&
+                  batch.submitActor !== record.head.actor
+              )
+            ) {
               holdOnLink(null);
             } else {
               release();
@@ -2489,6 +2739,7 @@ export const createWriter = ({
           joined = true;
           target = event.version;
           if (nextProjected) {
+            onProjectedGrant?.();
             if (
               deferredShow ||
               !wasProjected ||
@@ -2545,7 +2796,19 @@ export const createWriter = ({
               showExactly();
             }
           }
-          if (event.access === 'read') {
+          delegatedRevocationPending = true;
+          convertReadOnlyDrafts();
+          convertRevokedDelegatedDrafts();
+          if (
+            event.access === 'read' ||
+            (delegatedRevocationPending &&
+              record.batches.some(
+                (batch) =>
+                  batch.state !== 'kept' &&
+                  batch.submitActor !== undefined &&
+                  batch.submitActor !== record.head.actor
+              ))
+          ) {
             holdOnLink(null);
           } else {
             release();
@@ -2570,6 +2833,12 @@ export const createWriter = ({
         }
       }
       convertReadOnlyDrafts();
+      if (delegatedRevocationPending) {
+        convertRevokedDelegatedDrafts();
+        if (!delegatedRevocationPending && access !== 'read') {
+          release();
+        }
+      }
     } catch {
       stop({ kind: 'invalid' });
     }
@@ -2802,7 +3071,7 @@ export const createWriter = ({
         | undefined;
 
       if (delegated) {
-        const currentDelegated = head.delegated?.[delegated.actor];
+        const currentDelegated = readDelegatedHeadEntry(head, delegated.actor);
         const submitWriter = currentDelegated?.writer ?? delegated.writer;
         const submitSeq = currentDelegated?.nextSeq ?? 1;
 
@@ -2811,13 +3080,10 @@ export const createWriter = ({
           submitSeq,
           submitWriter,
         };
-        nextDelegated = {
-          ...head.delegated,
-          [delegated.actor]: {
-            nextSeq: submitSeq + 1,
-            writer: submitWriter,
-          },
-        };
+        nextDelegated = withDelegatedHeadEntry(head, delegated.actor, {
+          nextSeq: submitSeq + 1,
+          writer: submitWriter,
+        }).delegated;
       }
 
       return {
@@ -2854,7 +3120,7 @@ export const createWriter = ({
         | undefined;
 
       if (delegated) {
-        const currentDelegated = head.delegated?.[delegated.actor];
+        const currentDelegated = readDelegatedHeadEntry(head, delegated.actor);
         const submitWriter = currentDelegated?.writer ?? delegated.writer;
         const submitSeq = currentDelegated?.nextSeq ?? 1;
 
@@ -2863,13 +3129,10 @@ export const createWriter = ({
           submitSeq,
           submitWriter,
         };
-        nextDelegated = {
-          ...head.delegated,
-          [delegated.actor]: {
-            nextSeq: submitSeq + 1,
-            writer: submitWriter,
-          },
-        };
+        nextDelegated = withDelegatedHeadEntry(head, delegated.actor, {
+          nextSeq: submitSeq + 1,
+          writer: submitWriter,
+        }).delegated;
       }
 
       return {
@@ -3033,7 +3296,7 @@ export const createWriter = ({
         | undefined;
 
       if (delegated) {
-        const currentDelegated = head.delegated?.[delegated.actor];
+        const currentDelegated = readDelegatedHeadEntry(head, delegated.actor);
         const submitWriter = currentDelegated?.writer ?? delegated.writer;
         const submitSeq = currentDelegated?.nextSeq ?? 1;
 
@@ -3042,16 +3305,10 @@ export const createWriter = ({
           submitSeq,
           submitWriter,
         };
-        nextHead = {
-          ...nextHead,
-          delegated: {
-            ...head.delegated,
-            [delegated.actor]: {
-              nextSeq: submitSeq + 1,
-              writer: submitWriter,
-            },
-          },
-        };
+        nextHead = withDelegatedHeadEntry(nextHead, delegated.actor, {
+          nextSeq: submitSeq + 1,
+          writer: submitWriter,
+        });
       }
 
       save({
@@ -3172,7 +3429,7 @@ export const createWriter = ({
       if (initialProblem) return initialProblem;
 
       const currentDelegated = delegated
-        ? record.head.delegated?.[delegated.actor]
+        ? readDelegatedHeadEntry(record.head, delegated.actor)
         : undefined;
       const writerId = delegated
         ? (currentDelegated?.writer ?? delegated.writer)
@@ -3201,7 +3458,7 @@ export const createWriter = ({
 
       if (afterDigestProblem) return afterDigestProblem;
       const liveSeq = delegated
-        ? (record.head.delegated?.[delegated.actor]?.nextSeq ?? 1)
+        ? (readDelegatedHeadEntry(record.head, delegated.actor)?.nextSeq ?? 1)
         : record.head.nextSeq;
 
       if (liveSeq !== seq) {
@@ -3221,16 +3478,10 @@ export const createWriter = ({
 
       if (delegated) {
         save({
-          head: {
-            ...record.head,
-            delegated: {
-              ...record.head.delegated,
-              [delegated.actor]: {
-                nextSeq: seq + 1,
-                writer: writerId,
-              },
-            },
-          },
+          head: withDelegatedHeadEntry(record.head, delegated.actor, {
+            nextSeq: seq + 1,
+            writer: writerId,
+          }),
         });
       } else {
         save({ head: { ...record.head, nextSeq: seq + 1 } });

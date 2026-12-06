@@ -13,6 +13,8 @@ import {
   useSyncRemoteCursor,
   useSyncRemoteCursorGeometry,
   useSyncRemoteCursorIds,
+  useSyncRemotePointer,
+  useSyncRemotePointerIds,
 } from 'platejs/sync/react';
 import * as React from 'react';
 
@@ -858,95 +860,109 @@ const BOARD_STICKIES: readonly BoardSticky[] = [
   },
 ];
 
-function RemoteBoardCursorPeer({
-  containerRef,
-  onBurst,
-  peer,
-}: {
-  readonly containerRef: React.RefObject<HTMLDivElement | null>;
-  readonly onBurst: (request: BurstRequest) => void;
-  readonly peer: string;
-}) {
-  const editor = useEditor();
-  const cursor = useSyncRemoteCursor(peer, editor);
-  const user = useUser(cursor?.actor);
-  const chat = parseCursorChatMeta(cursor?.meta);
-  const lastBurstSeqRef = React.useRef(0);
-  const seedRef = React.useRef(500);
+const BOARD_SURFACE = 'board';
 
-  const bx = chat?.boardX;
-  const by = chat?.boardY;
-
-  React.useEffect(() => {
-    if (!chat || !chat.burstEmoji || chat.burstSeq <= 0) return;
-    if (chat.burstSeq <= lastBurstSeqRef.current) return;
-
-    lastBurstSeqRef.current = chat.burstSeq;
-    seedRef.current += 1;
-
-    const rect = containerRef.current?.getBoundingClientRect();
-    const originX =
-      rect && bx !== undefined ? rect.left + bx : rect ? rect.left + 140 : 200;
-    const originY =
-      rect && by !== undefined ? rect.top + by : rect ? rect.top + 90 : 180;
-
-    onBurst({
-      emoji: chat.burstEmoji,
-      originX,
-      originY,
-      particles: resolveEmoteParticles(chat.burstEmoji),
-      seed: seedRef.current + chat.burstSeq * 23,
+const RemoteBoardCursorPeer = React.memo(
+  ({
+    containerRef,
+    onBurst,
+    peer,
+  }: {
+    readonly containerRef: React.RefObject<HTMLDivElement | null>;
+    readonly onBurst: (request: BurstRequest) => void;
+    readonly peer: string;
+  }) => {
+    const editor = useEditor();
+    const remotePointer = useSyncRemotePointer(peer, {
+      editor,
+      surface: BOARD_SURFACE,
     });
-  }, [bx, by, chat, containerRef, onBurst]);
+    const user = useUser(remotePointer?.actor);
+    const chat = parseCursorChatMeta(remotePointer?.meta);
+    const lastBurstSeqRef = React.useRef(0);
+    const seedRef = React.useRef(500);
 
-  if (!cursor || !chat || bx === undefined || by === undefined) return null;
+    const bx = remotePointer?.pointer.x;
+    const by = remotePointer?.pointer.y;
 
-  const { color, labelColor } = resolveRemoteCursorStyle(cursor.actor);
-  const name = user?.name?.trim() || cursor.actor || peer;
-  const preview = findPreviewEmote(chat.text);
-  const hasBubble = chat.text.length > 0 || chat.phase === 'typing';
+    React.useEffect(() => {
+      if (!chat || !chat.burstEmoji || chat.burstSeq <= 0) return;
+      if (chat.burstSeq <= lastBurstSeqRef.current) return;
 
-  return (
-    <div
-      className="pointer-events-none absolute z-30 transition-[left,top] duration-75"
-      data-remote-actor={cursor.actor}
-      data-remote-peer={peer}
-      data-slot="board-cursor-chat-remote"
-      style={{ left: bx, top: by }}
-    >
-      <svg
-        aria-hidden="true"
-        className="size-4 drop-shadow-xs"
-        fill={color}
-        viewBox="0 0 18 18"
-      >
-        <path
-          d="M2.5 2.2L15.2 7.4L9.7 9.8L7.3 15.3L2.5 2.2Z"
-          stroke="white"
-          strokeLinejoin="round"
-          strokeWidth="1.4"
-        />
-      </svg>
+      lastBurstSeqRef.current = chat.burstSeq;
+      seedRef.current += 1;
+
+      const rect = containerRef.current?.getBoundingClientRect();
+      const originX =
+        rect && bx !== undefined
+          ? rect.left + bx
+          : rect
+            ? rect.left + 140
+            : 200;
+      const originY =
+        rect && by !== undefined ? rect.top + by : rect ? rect.top + 90 : 180;
+
+      onBurst({
+        emoji: chat.burstEmoji,
+        originX,
+        originY,
+        particles: resolveEmoteParticles(chat.burstEmoji),
+        seed: seedRef.current + chat.burstSeq * 23,
+      });
+    }, [bx, by, chat, containerRef, onBurst]);
+
+    if (!remotePointer || bx === undefined || by === undefined) return null;
+
+    const { color, labelColor } = resolveRemoteCursorStyle(remotePointer.actor);
+    const name = user?.name?.trim() || remotePointer.actor || peer;
+    const preview = chat ? findPreviewEmote(chat.text) : null;
+    const hasBubble =
+      chat !== null && (chat.text.length > 0 || chat.phase === 'typing');
+
+    return (
       <div
-        className="mt-0.5 ml-2.5 inline-flex max-w-52 items-center gap-1 rounded-2xl rounded-tl-xs px-2.5 py-1 text-xs font-medium shadow-md ring-1 ring-black/10"
-        style={{ backgroundColor: color, color: labelColor }}
+        className="pointer-events-none absolute z-30 transition-[left,top] duration-75"
+        data-remote-actor={remotePointer.actor}
+        data-remote-peer={peer}
+        data-slot="board-cursor-chat-remote"
+        style={{ left: bx, top: by }}
       >
-        <span className="shrink-0 font-semibold opacity-85">{name}</span>
-        {hasBubble &&
-          (chat.text.length > 0 ? (
-            <span className="truncate">{chat.text}</span>
-          ) : (
-            <TypingDots color={labelColor} />
-          ))}
-        {preview && (
-          <span aria-hidden className="shrink-0 text-sm leading-none">
-            {preview.emoji}
-          </span>
-        )}
+        <svg
+          aria-hidden="true"
+          className="size-4 drop-shadow-xs"
+          fill={color}
+          viewBox="0 0 18 18"
+        >
+          <path
+            d="M2.5 2.2L15.2 7.4L9.7 9.8L7.3 15.3L2.5 2.2Z"
+            stroke="white"
+            strokeLinejoin="round"
+            strokeWidth="1.4"
+          />
+        </svg>
+        <div
+          className="mt-0.5 ml-2.5 inline-flex max-w-52 items-center gap-1 rounded-2xl rounded-tl-xs px-2.5 py-1 text-xs font-medium shadow-md ring-1 ring-black/10"
+          style={{ backgroundColor: color, color: labelColor }}
+        >
+          <span className="shrink-0 font-semibold opacity-85">{name}</span>
+          {hasBubble &&
+            chat !== null &&
+            (chat.text.length > 0 ? (
+              <span className="truncate">{chat.text}</span>
+            ) : (
+              <TypingDots color={labelColor} />
+            ))}
+          {preview && (
+            <span aria-hidden className="shrink-0 text-sm leading-none">
+              {preview.emoji}
+            </span>
+          )}
+        </div>
       </div>
-    </div>
-  );
-}
+    );
+  }
+);
+RemoteBoardCursorPeer.displayName = 'RemoteBoardCursorPeer';
 
 function RemoteBoardPeers({
   containerRef,
@@ -956,7 +972,7 @@ function RemoteBoardPeers({
   readonly onBurst: (request: BurstRequest) => void;
 }) {
   const editor = useEditor();
-  const peerIds = useSyncRemoteCursorIds(editor);
+  const peerIds = useSyncRemotePointerIds({ editor, surface: BOARD_SURFACE });
 
   return (
     <>
@@ -1004,8 +1020,23 @@ export function BoardCursorChatSurface({
   const dismissTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
-  const lastMoveSentAtRef = React.useRef(0);
   const { particles, spawnBurst } = useEmoteBurstEngine();
+
+  const publishBoardPointer = React.useCallback(
+    (nextPointer: Readonly<{ x: number; y: number }>) => {
+      if (!syncApi) return;
+      try {
+        syncApi.setPresencePointer({
+          surface: BOARD_SURFACE,
+          x: nextPointer.x,
+          y: nextPointer.y,
+        });
+      } catch {
+        // Ignore refused writes in read-only views.
+      }
+    },
+    [syncApi]
+  );
 
   const publishBoardPresence = React.useCallback(
     (
@@ -1014,26 +1045,35 @@ export function BoardCursorChatSurface({
       nextText: string
     ) => {
       if (!syncApi) return;
+      publishBoardPointer(nextPointer);
       try {
+        const hasChat =
+          nextPhase === 'typing' ||
+          nextText.length > 0 ||
+          (burstSeqRef.current > 0 && lastBurstEmojiRef.current !== null);
+
         syncApi.setPresenceMeta(
-          encodeCursorChatMeta({
-            boardX: nextPointer.x,
-            boardY: nextPointer.y,
-            burstEmoji: lastBurstEmojiRef.current,
-            burstSeq: burstSeqRef.current,
-            phase: nextPhase,
-            text: nextText,
-          })
+          hasChat
+            ? encodeCursorChatMeta({
+                burstEmoji: lastBurstEmojiRef.current,
+                burstSeq: burstSeqRef.current,
+                phase: nextPhase,
+                text: nextText,
+              })
+            : null
         );
       } catch {
         // Ignore refused writes in read-only views.
       }
     },
-    [syncApi]
+    [publishBoardPointer, syncApi]
   );
 
+  const initialX = initialPointer.x;
+  const initialY = initialPointer.y;
+
   React.useEffect(() => {
-    publishBoardPresence(initialPointer, 'sent', '');
+    publishBoardPointer({ x: initialX, y: initialY });
 
     return () => {
       if (dismissTimerRef.current !== null) {
@@ -1041,13 +1081,14 @@ export function BoardCursorChatSurface({
       }
       if (syncApi) {
         try {
+          syncApi.setPresencePointer(null);
           syncApi.setPresenceMeta(null);
         } catch {
           // Ignore on teardown.
         }
       }
     };
-  }, [initialPointer, publishBoardPresence, syncApi]);
+  }, [initialX, initialY, publishBoardPointer, syncApi]);
 
   const fireBurst = React.useCallback(
     (emoji: string, customParticles?: readonly string[]) => {
@@ -1197,7 +1238,7 @@ export function BoardCursorChatSurface({
 
         pointerRef.current = next;
         setPointer(next);
-        publishBoardPresence(next, open ? phase : 'sent', open ? text : '');
+        publishBoardPointer(next);
       }}
       onPointerEnter={() => {
         boardActiveRef.current = true;
@@ -1206,11 +1247,6 @@ export function BoardCursorChatSurface({
         boardActiveRef.current = false;
       }}
       onPointerMove={(event) => {
-        const now = performance.now();
-
-        if (now - lastMoveSentAtRef.current < 45) return;
-        lastMoveSentAtRef.current = now;
-
         const rect = event.currentTarget.getBoundingClientRect();
         const next = {
           x: Math.round(
@@ -1223,7 +1259,7 @@ export function BoardCursorChatSurface({
 
         pointerRef.current = next;
         setPointer(next);
-        publishBoardPresence(next, open ? phase : 'sent', open ? text : '');
+        publishBoardPointer(next);
       }}
     >
       {BOARD_STICKIES.map((sticky) => (

@@ -22,8 +22,10 @@ import {
 } from '../../internal/root-location';
 import {
   canonicalPresenceMeta,
+  samePresencePointer,
   type SyncPresenceMeta,
   type SyncPresencePeerState,
+  type SyncPresencePointer,
   type SyncPresenceServerFrame,
   type SyncWirePoint,
   type SyncWireSelection,
@@ -31,13 +33,22 @@ import {
 
 const MAX_ENTRY_RING = 64;
 
-/** Remote collaborator presence projected onto the local editor's live document. */
+/** Remote collaborator text-selection presence projected onto the local editor's live document. */
 export type SyncRemoteCursor = Readonly<{
   actor: string;
   /** Optional ephemeral metadata advertised by the peer (`<= 256 B`). */
   meta?: SyncPresenceMeta;
   peer: string;
   selection: Range | null;
+}>;
+
+/** Remote collaborator's active spatial pointer projected from ephemeral sync presence. */
+export type SyncRemotePointer = Readonly<{
+  actor: string;
+  /** Optional ephemeral metadata advertised by the peer (`<= 256 B`). */
+  meta?: SyncPresenceMeta;
+  peer: string;
+  pointer: SyncPresencePointer;
 }>;
 
 const rootChildrenOf = (
@@ -377,6 +388,7 @@ type RingEntry = Readonly<{
 
 const EMPTY_IDS: readonly string[] = Object.freeze([]);
 const EMPTY_CURSORS: readonly SyncRemoteCursor[] = Object.freeze([]);
+const EMPTY_POINTERS: readonly SyncRemotePointer[] = Object.freeze([]);
 
 const samePoint = (left: Point, right: Point): boolean =>
   left.offset === right.offset &&
@@ -401,6 +413,18 @@ const sameCursor = (
   sameRange(left.selection, right.selection) &&
   canonicalPresenceMeta(left.meta) === canonicalPresenceMeta(right.meta);
 
+const sameRemotePointer = (
+  left: SyncRemotePointer | undefined,
+  right: SyncRemotePointer | undefined
+): boolean =>
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    left.peer === right.peer &&
+    left.actor === right.actor &&
+    samePresencePointer(left.pointer, right.pointer) &&
+    canonicalPresenceMeta(left.meta) === canonicalPresenceMeta(right.meta));
+
 type TrackedRawPeer = SyncPresencePeerState &
   Readonly<{
     sourceSelection: SyncWireSelection | null;
@@ -422,26 +446,62 @@ const sameWireSelection = (
     sameWirePoint(left.anchor, right.anchor) &&
     sameWirePoint(left.focus, right.focus));
 
+const pointerOfRaw = (
+  raw: SyncPresencePeerState
+): SyncRemotePointer | undefined =>
+  raw.pointer === undefined
+    ? undefined
+    : Object.freeze({
+        actor: raw.actor,
+        ...(raw.meta === undefined ? {} : { meta: raw.meta }),
+        peer: raw.peer,
+        pointer: raw.pointer,
+      });
+
 /**
  * Tracks ephemeral remote collaborator presence, projecting each remote
  * selection forward through confirmed entries (via a bounded ring buffer +
  * future-version re-projection) and local unsent edits onto the live editor
- * document.
+ * document, while keeping spatial pointer subscriptions isolated and O(1) per
+ * peer move.
  */
 export const createPresenceTracker = () => {
   const rawPeers = new Map<string, TrackedRawPeer>();
   const projected = new Map<string, SyncRemoteCursor>();
+  const projectedPointers = new Map<string, SyncRemotePointer>();
   const ring: RingEntry[] = [];
   let confirmedVersion: number | null = null;
   let cachedIds: readonly string[] = EMPTY_IDS;
   let cachedCursors: readonly SyncRemoteCursor[] = EMPTY_CURSORS;
+  let cachedPointerIds: readonly string[] | null = EMPTY_IDS;
+  let cachedPointers: readonly SyncRemotePointer[] | null = EMPTY_POINTERS;
+  const surfacePeers = new Map<string, Set<string>>();
+  const surfacePointerIdsCache = new Map<string, readonly string[]>();
+  const surfacePointersCache = new Map<string, readonly SyncRemotePointer[]>();
 
   const anyListeners = new Set<() => void>();
   const idListeners = new Set<() => void>();
   const peerListeners = new Map<string, Set<() => void>>();
+  const selectionListeners = new Map<string, Set<() => void>>();
 
-  const notifyAll = (
+  const anyPointerListeners = new Set<() => void>();
+  const surfaceAnyPointerListeners = new Map<string, Set<() => void>>();
+  const pointerIdListeners = new Set<() => void>();
+  const surfacePointerIdListeners = new Map<string, Set<() => void>>();
+  const peerPointerListeners = new Map<string, Set<() => void>>();
+  const peerSurfacePointerListeners = new Map<
+    string,
+    Map<string, Set<() => void>>
+  >();
+
+  const fireSet = (set: ReadonlySet<() => void> | undefined) => {
+    if (!set || set.size === 0) return;
+    for (const listener of [...set]) listener();
+  };
+
+  const notifyCursors = (
     changedPeers: ReadonlySet<string>,
+    selectionChangedPeers: ReadonlySet<string>,
     idsChanged: boolean
   ) => {
     if (idsChanged) {
@@ -458,19 +518,296 @@ export const createPresenceTracker = () => {
         nextCursors.length === 0 ? EMPTY_CURSORS : Object.freeze(nextCursors);
     }
 
-    if (idsChanged) {
-      for (const listener of [...idListeners]) listener();
+    if (idsChanged) fireSet(idListeners);
+    for (const peer of changedPeers) fireSet(peerListeners.get(peer));
+    for (const peer of selectionChangedPeers) {
+      fireSet(selectionListeners.get(peer));
     }
-    for (const peer of changedPeers) {
-      const set = peerListeners.get(peer);
+    if (idsChanged || changedPeers.size > 0) fireSet(anyListeners);
+  };
 
-      if (set) {
-        for (const listener of [...set]) listener();
+  const addSurfacePeer = (surface: string, peerId: string) => {
+    let set = surfacePeers.get(surface);
+
+    if (!set) {
+      set = new Set();
+      surfacePeers.set(surface, set);
+    }
+    set.add(peerId);
+  };
+
+  const removeSurfacePeer = (surface: string, peerId: string) => {
+    const set = surfacePeers.get(surface);
+
+    if (!set) return;
+    set.delete(peerId);
+    if (set.size === 0) {
+      surfacePeers.delete(surface);
+      surfacePointerIdsCache.delete(surface);
+      surfacePointersCache.delete(surface);
+    }
+  };
+
+  const getAllPointerIds = (): readonly string[] => {
+    if (cachedPointerIds !== null) return cachedPointerIds;
+    if (projectedPointers.size === 0) {
+      cachedPointerIds = EMPTY_IDS;
+
+      return cachedPointerIds;
+    }
+
+    const nextIds = [...projectedPointers.keys()].sort((a, b) =>
+      a.localeCompare(b)
+    );
+
+    cachedPointerIds = Object.freeze(nextIds);
+
+    return cachedPointerIds;
+  };
+
+  const getSurfacePointerIds = (surface: string): readonly string[] => {
+    const cached = surfacePointerIdsCache.get(surface);
+
+    if (cached !== undefined) return cached;
+
+    const peers = surfacePeers.get(surface);
+
+    if (!peers || peers.size === 0) return EMPTY_IDS;
+
+    const ids = Object.freeze([...peers].sort((a, b) => a.localeCompare(b)));
+
+    surfacePointerIdsCache.set(surface, ids);
+
+    return ids;
+  };
+
+  const getAllPointers = (): readonly SyncRemotePointer[] => {
+    if (cachedPointers !== null) return cachedPointers;
+
+    const ids = getAllPointerIds();
+
+    if (ids.length === 0) {
+      cachedPointers = EMPTY_POINTERS;
+
+      return cachedPointers;
+    }
+
+    const items: SyncRemotePointer[] = [];
+
+    for (const peer of ids) {
+      const entry = projectedPointers.get(peer);
+
+      if (entry) items.push(entry);
+    }
+    cachedPointers = items.length === 0 ? EMPTY_POINTERS : Object.freeze(items);
+
+    return cachedPointers;
+  };
+
+  const getSurfacePointers = (
+    surface: string
+  ): readonly SyncRemotePointer[] => {
+    const cached = surfacePointersCache.get(surface);
+
+    if (cached !== undefined) return cached;
+
+    const ids = getSurfacePointerIds(surface);
+
+    if (ids.length === 0) return EMPTY_POINTERS;
+
+    const items: SyncRemotePointer[] = [];
+
+    for (const peer of ids) {
+      const entry = projectedPointers.get(peer);
+
+      if (entry && entry.pointer.surface === surface) {
+        items.push(entry);
       }
     }
-    if (idsChanged || changedPeers.size > 0) {
-      for (const listener of [...anyListeners]) listener();
+    if (items.length === 0) return EMPTY_POINTERS;
+
+    const frozen = Object.freeze(items);
+
+    surfacePointersCache.set(surface, frozen);
+
+    return frozen;
+  };
+
+  const notifyPointers = (
+    changedPeers: ReadonlyMap<
+      string,
+      Readonly<{
+        nextSurface: string | undefined;
+        prevSurface: string | undefined;
+      }>
+    >,
+    allIdsChanged: boolean,
+    changedIdSurfaces: ReadonlySet<string>,
+    changedValueSurfaces: ReadonlySet<string>
+  ) => {
+    if (allIdsChanged) {
+      cachedPointerIds = projectedPointers.size === 0 ? EMPTY_IDS : null;
     }
+    if (allIdsChanged || changedPeers.size > 0) {
+      cachedPointers = projectedPointers.size === 0 ? EMPTY_POINTERS : null;
+    }
+    for (const surface of changedIdSurfaces) {
+      surfacePointerIdsCache.delete(surface);
+      surfacePointersCache.delete(surface);
+    }
+    for (const surface of changedValueSurfaces) {
+      surfacePointersCache.delete(surface);
+    }
+
+    if (allIdsChanged) fireSet(pointerIdListeners);
+    for (const surface of changedIdSurfaces) {
+      fireSet(surfacePointerIdListeners.get(surface));
+    }
+    for (const [peer, { nextSurface, prevSurface }] of changedPeers) {
+      fireSet(peerPointerListeners.get(peer));
+      const bySurface = peerSurfacePointerListeners.get(peer);
+
+      if (bySurface) {
+        if (prevSurface !== undefined) fireSet(bySurface.get(prevSurface));
+        if (nextSurface !== undefined && nextSurface !== prevSurface) {
+          fireSet(bySurface.get(nextSurface));
+        }
+      }
+    }
+    if (allIdsChanged || changedPeers.size > 0) {
+      fireSet(anyPointerListeners);
+    }
+    for (const surface of changedValueSurfaces) {
+      fireSet(surfaceAnyPointerListeners.get(surface));
+    }
+  };
+
+  const syncAllPointers = () => {
+    const changedPeers = new Map<
+      string,
+      Readonly<{
+        nextSurface: string | undefined;
+        prevSurface: string | undefined;
+      }>
+    >();
+    let allIdsChanged = false;
+    const changedIdSurfaces = new Set<string>();
+    const changedValueSurfaces = new Set<string>();
+
+    for (const [peerId, prev] of [...projectedPointers]) {
+      const raw = rawPeers.get(peerId);
+
+      if (!raw || raw.pointer === undefined) {
+        projectedPointers.delete(peerId);
+        allIdsChanged = true;
+        const prevSurface = prev.pointer.surface;
+
+        if (prevSurface !== undefined) removeSurfacePeer(prevSurface, peerId);
+        changedPeers.set(peerId, { nextSurface: undefined, prevSurface });
+        if (prevSurface !== undefined) {
+          changedIdSurfaces.add(prevSurface);
+          changedValueSurfaces.add(prevSurface);
+        }
+      }
+    }
+
+    for (const [peerId, raw] of rawPeers) {
+      const next = pointerOfRaw(raw);
+
+      if (!next) continue;
+      const prev = projectedPointers.get(peerId);
+
+      if (!prev) {
+        projectedPointers.set(peerId, next);
+        allIdsChanged = true;
+        const nextSurface = next.pointer.surface;
+
+        if (nextSurface !== undefined) addSurfacePeer(nextSurface, peerId);
+        changedPeers.set(peerId, { nextSurface, prevSurface: undefined });
+        if (nextSurface !== undefined) {
+          changedIdSurfaces.add(nextSurface);
+          changedValueSurfaces.add(nextSurface);
+        }
+        continue;
+      }
+      if (!sameRemotePointer(prev, next)) {
+        const prevSurface = prev.pointer.surface;
+        const nextSurface = next.pointer.surface;
+
+        projectedPointers.set(peerId, next);
+        changedPeers.set(peerId, { nextSurface, prevSurface });
+        if (prevSurface !== nextSurface) {
+          if (prevSurface !== undefined) {
+            removeSurfacePeer(prevSurface, peerId);
+            changedIdSurfaces.add(prevSurface);
+          }
+          if (nextSurface !== undefined) {
+            addSurfacePeer(nextSurface, peerId);
+            changedIdSurfaces.add(nextSurface);
+          }
+        }
+        if (prevSurface !== undefined) changedValueSurfaces.add(prevSurface);
+        if (nextSurface !== undefined) changedValueSurfaces.add(nextSurface);
+      }
+    }
+
+    if (allIdsChanged || changedPeers.size > 0) {
+      notifyPointers(
+        changedPeers,
+        allIdsChanged,
+        changedIdSurfaces,
+        changedValueSurfaces
+      );
+    }
+  };
+
+  const syncSinglePeerPointer = (
+    peerId: string,
+    raw: SyncPresencePeerState | undefined
+  ) => {
+    const prev = projectedPointers.get(peerId);
+    const next = raw ? pointerOfRaw(raw) : undefined;
+
+    if (sameRemotePointer(prev, next)) return;
+
+    const prevSurface = prev?.pointer.surface;
+    const nextSurface = next?.pointer.surface;
+    const allIdsChanged = (prev === undefined) !== (next === undefined);
+    const changedIdSurfaces = new Set<string>();
+    const changedValueSurfaces = new Set<string>();
+
+    if (next === undefined) {
+      projectedPointers.delete(peerId);
+      if (prevSurface !== undefined) removeSurfacePeer(prevSurface, peerId);
+    } else {
+      projectedPointers.set(peerId, next);
+      if (prevSurface !== nextSurface) {
+        if (prevSurface !== undefined) removeSurfacePeer(prevSurface, peerId);
+        if (nextSurface !== undefined) addSurfacePeer(nextSurface, peerId);
+      }
+    }
+
+    if (allIdsChanged || prevSurface !== nextSurface) {
+      if (prevSurface !== undefined) changedIdSurfaces.add(prevSurface);
+      if (nextSurface !== undefined) changedIdSurfaces.add(nextSurface);
+    }
+    if (prevSurface !== undefined) changedValueSurfaces.add(prevSurface);
+    if (nextSurface !== undefined) changedValueSurfaces.add(nextSurface);
+
+    const changedPeers = new Map<
+      string,
+      Readonly<{
+        nextSurface: string | undefined;
+        prevSurface: string | undefined;
+      }>
+    >([[peerId, { nextSurface, prevSurface }]]);
+
+    notifyPointers(
+      changedPeers,
+      allIdsChanged,
+      changedIdSurfaces,
+      changedValueSurfaces
+    );
   };
 
   const projectPeer = (
@@ -568,12 +905,16 @@ export const createPresenceTracker = () => {
     if (rawPeers.size === 0 && projected.size === 0) return;
 
     const changedPeers = new Set<string>();
+    const selectionChangedPeers = new Set<string>();
     let idsChanged = false;
 
     for (const peerId of [...projected.keys()]) {
       if (!rawPeers.has(peerId)) {
+        const prev = projected.get(peerId);
+
         projected.delete(peerId);
         changedPeers.add(peerId);
+        if (prev?.selection !== null) selectionChangedPeers.add(peerId);
         idsChanged = true;
       }
     }
@@ -587,11 +928,14 @@ export const createPresenceTracker = () => {
       if (!sameCursor(prev, next)) {
         projected.set(peerId, next);
         changedPeers.add(peerId);
+        if (!sameRange(prev?.selection ?? null, next.selection)) {
+          selectionChangedPeers.add(peerId);
+        }
       }
     }
 
     if (idsChanged || changedPeers.size > 0) {
-      notifyAll(changedPeers, idsChanged);
+      notifyCursors(changedPeers, selectionChangedPeers, idsChanged);
     }
   };
 
@@ -629,6 +973,9 @@ export const createPresenceTracker = () => {
         actor: incoming.actor,
         ...(incoming.meta === undefined ? {} : { meta: incoming.meta }),
         peer: incoming.peer,
+        ...(incoming.pointer === undefined
+          ? {}
+          : { pointer: incoming.pointer }),
         selection: previous.selection,
         sourceSelection: previous.sourceSelection,
         sourceVersion: previous.sourceVersion,
@@ -645,12 +992,61 @@ export const createPresenceTracker = () => {
 
   return {
     clear: () => {
-      if (rawPeers.size === 0 && projected.size === 0) return;
+      if (
+        rawPeers.size === 0 &&
+        projected.size === 0 &&
+        projectedPointers.size === 0
+      ) {
+        return;
+      }
       const prevIds = new Set(projected.keys());
+      const prevSelectionIds = new Set<string>();
+
+      for (const [peerId, cursor] of projected) {
+        if (cursor.selection !== null) prevSelectionIds.add(peerId);
+      }
+
+      const prevPointers = new Map(projectedPointers);
 
       rawPeers.clear();
       projected.clear();
-      notifyAll(prevIds, true);
+      projectedPointers.clear();
+      surfacePeers.clear();
+      surfacePointerIdsCache.clear();
+      surfacePointersCache.clear();
+
+      if (prevIds.size > 0) {
+        notifyCursors(prevIds, prevSelectionIds, true);
+      }
+      if (prevPointers.size > 0) {
+        const changedPeers = new Map<
+          string,
+          Readonly<{
+            nextSurface: string | undefined;
+            prevSurface: string | undefined;
+          }>
+        >();
+        const changedSurfaces = new Set<string>();
+
+        for (const [peerId, entry] of prevPointers) {
+          const prevSurface = entry.pointer.surface;
+
+          changedPeers.set(peerId, { nextSurface: undefined, prevSurface });
+          if (prevSurface !== undefined) changedSurfaces.add(prevSurface);
+        }
+        notifyPointers(changedPeers, true, changedSurfaces, changedSurfaces);
+      }
+    },
+    clearPointers: () => {
+      if (projectedPointers.size === 0) return;
+      for (const [peerId, raw] of rawPeers) {
+        if (raw.pointer !== undefined) {
+          const { pointer: _dropped, ...rest } = raw;
+
+          rawPeers.set(peerId, rest);
+        }
+      }
+      syncAllPointers();
     },
     handleFrame: (
       frame: SyncPresenceServerFrame,
@@ -660,23 +1056,76 @@ export const createPresenceTracker = () => {
     ) => {
       switch (frame.type) {
         case 'presence': {
+          const previousRaw = rawPeers.get(frame.peer);
           const incoming: SyncPresencePeerState = {
             actor: frame.actor,
             ...(frame.meta === undefined ? {} : { meta: frame.meta }),
             peer: frame.peer,
+            ...(frame.pointer === undefined ? {} : { pointer: frame.pointer }),
             selection: frame.selection,
             version: frame.version,
           };
+          const merged = mergeIncomingPeer(incoming, previousRaw);
 
-          rawPeers.set(
-            frame.peer,
-            mergeIncomingPeer(incoming, rawPeers.get(frame.peer))
-          );
-          break;
+          rawPeers.set(frame.peer, merged);
+
+          // O(1) per-peer fast path: skip selection re-decoding and cursor
+          // notifications completely when only the spatial pointer changed.
+          const cursorInputsUnchanged =
+            previousRaw !== undefined &&
+            projected.has(frame.peer) &&
+            previousRaw.actor === merged.actor &&
+            previousRaw.version === merged.version &&
+            sameWireSelection(previousRaw.selection, merged.selection) &&
+            canonicalPresenceMeta(previousRaw.meta) ===
+              canonicalPresenceMeta(merged.meta);
+
+          if (!cursorInputsUnchanged) {
+            const had = projected.has(frame.peer);
+            const prevCursor = projected.get(frame.peer);
+            const nextCursor = projectPeer(
+              merged,
+              currentDoc,
+              unsentChanges,
+              unsentBase
+            );
+            const cursorChanged = !sameCursor(prevCursor, nextCursor);
+
+            if (!had || cursorChanged) {
+              projected.set(frame.peer, nextCursor);
+              const changedPeers = new Set([frame.peer]);
+              const selectionChangedPeers = sameRange(
+                prevCursor?.selection ?? null,
+                nextCursor.selection
+              )
+                ? new Set<string>()
+                : new Set([frame.peer]);
+
+              notifyCursors(changedPeers, selectionChangedPeers, !had);
+            }
+          }
+
+          syncSinglePeerPointer(frame.peer, merged);
+
+          return;
         }
         case 'presence_leave': {
           rawPeers.delete(frame.peer);
-          break;
+          const prevCursor = projected.get(frame.peer);
+
+          if (prevCursor !== undefined) {
+            projected.delete(frame.peer);
+            notifyCursors(
+              new Set([frame.peer]),
+              prevCursor.selection !== null
+                ? new Set([frame.peer])
+                : new Set<string>(),
+              true
+            );
+          }
+          syncSinglePeerPointer(frame.peer, undefined);
+
+          return;
         }
         case 'presence_state': {
           const previousPeers = new Map(rawPeers);
@@ -688,10 +1137,10 @@ export const createPresenceTracker = () => {
               mergeIncomingPeer(peer, previousPeers.get(peer.peer))
             );
           }
-          break;
+          reproject(currentDoc, unsentChanges, unsentBase);
+          syncAllPointers();
         }
       }
-      reproject(currentDoc, unsentChanges, unsentBase);
     },
     recordConfirmedEntry: (
       version: number,
@@ -725,11 +1174,30 @@ export const createPresenceTracker = () => {
       ring.length = 0;
       reproject(currentDoc, unsentChanges, unsentBase);
     },
-    reproject,
     remoteCursor: (peer: string): SyncRemoteCursor | null =>
       projected.get(peer) ?? null,
     remoteCursorIds: (): readonly string[] => cachedIds,
     remoteCursors: (): readonly SyncRemoteCursor[] => cachedCursors,
+    remotePointer: (
+      peer: string,
+      surface?: string
+    ): SyncRemotePointer | null => {
+      const entry = projectedPointers.get(peer);
+
+      if (!entry) return null;
+      if (surface !== undefined && entry.pointer.surface !== surface) {
+        return null;
+      }
+
+      return entry;
+    },
+    remotePointerIds: (surface?: string): readonly string[] =>
+      surface === undefined
+        ? getAllPointerIds()
+        : getSurfacePointerIds(surface),
+    remotePointers: (surface?: string): readonly SyncRemotePointer[] =>
+      surface === undefined ? getAllPointers() : getSurfacePointers(surface),
+    reproject,
     subscribeCursor: (peer: string, listener: () => void) => {
       let set = peerListeners.get(peer);
 
@@ -751,11 +1219,112 @@ export const createPresenceTracker = () => {
         idListeners.delete(listener);
       };
     },
+    subscribePointer: (
+      peer: string,
+      listener: () => void,
+      surface?: string
+    ) => {
+      if (surface === undefined) {
+        let set = peerPointerListeners.get(peer);
+
+        if (!set) {
+          set = new Set();
+          peerPointerListeners.set(peer, set);
+        }
+        set.add(listener);
+
+        return () => {
+          set.delete(listener);
+          if (set.size === 0) peerPointerListeners.delete(peer);
+        };
+      }
+
+      let bySurface = peerSurfacePointerListeners.get(peer);
+
+      if (!bySurface) {
+        bySurface = new Map();
+        peerSurfacePointerListeners.set(peer, bySurface);
+      }
+
+      let set = bySurface.get(surface);
+
+      if (!set) {
+        set = new Set();
+        bySurface.set(surface, set);
+      }
+      set.add(listener);
+
+      return () => {
+        set.delete(listener);
+        if (set.size === 0) {
+          bySurface.delete(surface);
+          if (bySurface.size === 0) peerSurfacePointerListeners.delete(peer);
+        }
+      };
+    },
+    subscribePointerIds: (listener: () => void, surface?: string) => {
+      if (surface === undefined) {
+        pointerIdListeners.add(listener);
+
+        return () => {
+          pointerIdListeners.delete(listener);
+        };
+      }
+
+      let set = surfacePointerIdListeners.get(surface);
+
+      if (!set) {
+        set = new Set();
+        surfacePointerIdListeners.set(surface, set);
+      }
+      set.add(listener);
+
+      return () => {
+        set.delete(listener);
+        if (set.size === 0) surfacePointerIdListeners.delete(surface);
+      };
+    },
+    subscribePointers: (listener: () => void, surface?: string) => {
+      if (surface === undefined) {
+        anyPointerListeners.add(listener);
+
+        return () => {
+          anyPointerListeners.delete(listener);
+        };
+      }
+
+      let set = surfaceAnyPointerListeners.get(surface);
+
+      if (!set) {
+        set = new Set();
+        surfaceAnyPointerListeners.set(surface, set);
+      }
+      set.add(listener);
+
+      return () => {
+        set.delete(listener);
+        if (set.size === 0) surfaceAnyPointerListeners.delete(surface);
+      };
+    },
     subscribeRemoteCursors: (listener: () => void) => {
       anyListeners.add(listener);
 
       return () => {
         anyListeners.delete(listener);
+      };
+    },
+    subscribeSelection: (peer: string, listener: () => void) => {
+      let set = selectionListeners.get(peer);
+
+      if (!set) {
+        set = new Set();
+        selectionListeners.set(peer, set);
+      }
+      set.add(listener);
+
+      return () => {
+        set.delete(listener);
+        if (set.size === 0) selectionListeners.delete(peer);
       };
     },
   };

@@ -8,10 +8,6 @@ export type CursorChatPhase = 'sent' | 'typing';
 
 /** Ephemeral cursor chat and emote burst payload carried over sync presence. */
 export type CursorChatPresence = Readonly<{
-  /** Optional board-local X coordinate (integer px) when chatting on a board. */
-  boardX?: number;
-  /** Optional board-local Y coordinate (integer px) when chatting on a board. */
-  boardY?: number;
   /** Emote glyph triggered by the most recent burst, if any. */
   burstEmoji: string | null;
   /** Monotonic sequence counter so remote peers fire each burst exactly once. */
@@ -341,15 +337,6 @@ export const encodeCursorChatMeta = (
     base.be = state.burstEmoji;
     base.bs = Math.max(0, Math.floor(state.burstSeq));
   }
-  if (
-    typeof state.boardX === 'number' &&
-    Number.isFinite(state.boardX) &&
-    typeof state.boardY === 'number' &&
-    Number.isFinite(state.boardY)
-  ) {
-    base.bx = Math.round(state.boardX);
-    base.by = Math.round(state.boardY);
-  }
 
   const normalizedText = state.text.replace(/\s+/g, ' ');
   const fullCandidate: Record<string, unknown> = {
@@ -383,11 +370,6 @@ export const parseCursorChatMeta = (
 
   const hasText = typeof meta.cc === 'string';
   const hasPhase = meta.cp === 't' || meta.cp === 's';
-  const hasBoard =
-    typeof meta.bx === 'number' &&
-    Number.isFinite(meta.bx) &&
-    typeof meta.by === 'number' &&
-    Number.isFinite(meta.by);
   const hasBurst =
     typeof meta.bs === 'number' &&
     Number.isSafeInteger(meta.bs) &&
@@ -395,14 +377,11 @@ export const parseCursorChatMeta = (
     typeof meta.be === 'string' &&
     meta.be.length > 0;
 
-  if (!hasText && !hasPhase && !hasBoard && !hasBurst) {
+  if (!hasText && !hasPhase && !hasBurst) {
     return null;
   }
 
   return {
-    ...(hasBoard
-      ? { boardX: meta.bx as number, boardY: meta.by as number }
-      : {}),
     burstEmoji: hasBurst ? (meta.be as string) : null,
     burstSeq: hasBurst ? (meta.bs as number) : 0,
     phase: meta.cp === 's' ? 'sent' : 'typing',

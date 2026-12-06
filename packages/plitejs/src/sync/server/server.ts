@@ -99,9 +99,11 @@ import {
   parsePresenceClientFrame,
   readPresenceMeta,
   readPresencePeerState,
+  readPresencePointer,
   SYNC_PRESENCE_PREFIX,
   type SyncPresenceMeta,
   type SyncPresencePeerState,
+  type SyncPresencePointer,
   type SyncWireSelection,
 } from '../wire/presence';
 import {
@@ -322,15 +324,24 @@ const resolveRoomAuthored = (
 
 export type { SyncAccess, SyncDelegatedActor, SyncGrant } from './grant';
 
-/** Ephemeral or durable non-socket presence update for a server actor (such as an AI agent). */
+/**
+ * Full-replace durable non-socket presence update for a server actor (such as
+ * an AI agent). Each call replaces the lease's complete presence snapshot
+ * (`selection`, `pointer`, `meta`); pass `null` to `server.setPresence` to
+ * clear the lease. Because leases persist durably in `SyncStorage`, use
+ * WebSocket `p:` frames for high-frequency spatial pointer streaming.
+ */
 export type SyncServerPresenceInput = Readonly<{
   /** Optional room epoch guard; updates for a mismatched loaded epoch return `{ ok: false, reason: 'epoch' }`. */
   epoch?: string;
   meta?: SyncPresenceMeta;
-  selection: SyncWireSelection | null;
+  /** Optional spatial pointer coordinate (`{ surface?, x, y }`). Omitting clears any prior pointer on this lease. */
+  pointer?: SyncPresencePointer;
+  /** Optional wire selection (defaults to `null` when omitted). */
+  selection?: SyncWireSelection | null;
   /** Lease duration in ms (default 30_000; throws RangeError outside 1_000..300_000; clamped by grant.expiresAt). */
   ttlMs?: number;
-  /** Authoritative room version that produced `selection` (required when `selection !== null` on an unloaded room). */
+  /** Authoritative room version that produced `selection` (required when `selection` is non-null on an unloaded room). */
   version?: number;
 }>;
 
@@ -835,6 +846,7 @@ type Peer = {
   lensVersion: number;
   needsRestoredPresenceSeed: boolean;
   open: boolean;
+  pendingColdLeaves: Map<string, SyncPresencePeerState>;
   presence: SyncPresencePeerState | null;
   projectedToCanonical: Map<number, number>;
   projectionToken: string | null;
@@ -945,10 +957,12 @@ type Slot = {
   grantEpoch: number;
   hookDepth: number;
   hookTurns: Array<Promise<unknown>>;
+  hydratedLeases: boolean;
   idle?: ReturnType<typeof setTimeout>;
+  lastKnownSchema: string | null;
+  name: string;
   observerChain: Promise<void>;
   peers: Set<Peer>;
-  hydratedLeases: boolean;
   pendingObservers: number;
   pendingTurns: number;
   room: LoadedRoom | null;
@@ -1893,6 +1907,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       : storedHistory(room, base);
 
   const unload = (name: string, slot: Slot) => {
+    if (slot.room !== null) {
+      slot.lastKnownSchema = slot.room.schema;
+    }
     slot.room = null;
     if (
       slots.get(name) === slot &&
@@ -1940,6 +1957,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         hookDepth: 0,
         hookTurns: [Promise.resolve()],
         hydratedLeases: false,
+        lastKnownSchema: null,
+        name,
         observerChain: Promise.resolve(),
         peers: new Set(),
         pendingObservers: 0,
@@ -2163,9 +2182,38 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         peer.needsRestoredPresenceSeed = false;
         const now = Date.now();
 
+        for (const [departedId, departedState] of peer.pendingColdLeaves) {
+          const proj = presenceForRecipient(
+            departedState,
+            peer,
+            room,
+            room.name,
+            false
+          );
+
+          if (
+            (proj.selection !== null ||
+              proj.meta !== undefined ||
+              proj.pointer !== undefined) &&
+            live(peer, now)
+          ) {
+            peer.sendRaw(
+              encodePresenceServerFrame({
+                peer: departedId,
+                type: 'presence_leave',
+              })
+            );
+          }
+        }
+        peer.pendingColdLeaves.clear();
         for (const [leaseId, lease] of slot.serverPresence) {
           if (lease.expiresAt <= now) continue;
-          const proj = presenceForRecipient(lease.presence, peer, room);
+          const proj = presenceForRecipient(
+            lease.presence,
+            peer,
+            room,
+            room.name
+          );
 
           if (proj.selection !== null || proj.meta !== undefined) {
             peer.lastDeliveredPresence.set(leaseId, presenceDedupKey(proj));
@@ -2175,7 +2223,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           if (other === peer || !live(other, now) || other.presence === null) {
             continue;
           }
-          const proj = presenceForRecipient(other.presence, peer, room);
+          const proj = presenceForRecipient(
+            other.presence,
+            peer,
+            room,
+            room.name
+          );
 
           if (proj.selection !== null || proj.meta !== undefined) {
             peer.lastDeliveredPresence.set(other.id, presenceDedupKey(proj));
@@ -4308,6 +4361,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     peer.projectedToCanonical.clear();
     peer.canonicalToProjected.clear();
     peer.lastDeliveredPresence.clear();
+    peer.pendingColdLeaves.clear();
   };
 
   const resolveGrantLens = (
@@ -4518,10 +4572,27 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     version: overrideVersion ?? state.version,
   });
 
+  const stripPresencePointer = (
+    state: SyncPresencePeerState
+  ): SyncPresencePeerState => {
+    if (state.pointer === undefined) return state;
+
+    return {
+      actor: state.actor,
+      ...(state.meta === undefined ? {} : { meta: state.meta }),
+      peer: state.peer,
+      selection: state.selection,
+      version: state.version,
+    };
+  };
+
   const presenceForRecipient = (
     state: SyncPresencePeerState,
     recipient: Peer,
-    room?: LoadedRoom | null
+    room: LoadedRoom | null | undefined,
+    roomName: string,
+    readProjected?: boolean,
+    expectedColdSchema?: string | null
   ): SyncPresencePeerState => {
     if (recipient.lens !== null && recipient.grant !== null) {
       const targetVersion = recipient.lensVersion;
@@ -4575,31 +4646,51 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       };
     }
 
-    if (isProjectedGrant(recipient.grant, room?.name)) {
+    if (readProjected ?? isProjectedGrant(recipient.grant, roomName)) {
       return maskProjectedPresence(state);
     }
 
-    if (
-      room &&
-      state.selection !== null &&
-      recipient.schema &&
-      recipient.schema !== room.schema
-    ) {
-      const peerDocRes = translateDocForPeer(
-        room,
-        documentOf(room.value),
-        recipient.schema
-      );
+    if (state.selection !== null && recipient.schema) {
+      if (room && recipient.schema !== room.schema) {
+        const peerDocRes = translateDocForPeer(
+          room,
+          documentOf(room.value),
+          recipient.schema
+        );
 
-      if (
-        !peerDocRes.ok ||
-        !hasElementIdInDocument(
-          peerDocRes.document,
-          state.selection.anchor.id
-        ) ||
-        !hasElementIdInDocument(peerDocRes.document, state.selection.focus.id)
+        if (
+          !peerDocRes.ok ||
+          !hasElementIdInDocument(
+            peerDocRes.document,
+            state.selection.anchor.id
+          ) ||
+          !hasElementIdInDocument(peerDocRes.document, state.selection.focus.id)
+        ) {
+          return {
+            actor: state.actor,
+            ...(state.meta === undefined ? {} : { meta: state.meta }),
+            peer: state.peer,
+            ...(state.pointer === undefined ? {} : { pointer: state.pointer }),
+            selection: null,
+            version: state.version,
+          };
+        }
+      } else if (
+        !room &&
+        schemaLenses !== undefined &&
+        (expectedColdSchema == null || recipient.schema !== expectedColdSchema)
       ) {
-        return maskProjectedPresence(state);
+        // While the room is cold and recipient schema differs from the sender
+        // or last known room schema, drop selection fail-closed while keeping
+        // schema-independent pointer and meta.
+        return {
+          actor: state.actor,
+          ...(state.meta === undefined ? {} : { meta: state.meta }),
+          peer: state.peer,
+          ...(state.pointer === undefined ? {} : { pointer: state.pointer }),
+          selection: null,
+          version: state.version,
+        };
       }
     }
 
@@ -4609,33 +4700,56 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   const presenceDedupKey = (state: SyncPresencePeerState): string =>
     JSON.stringify({
       meta: state.meta ?? null,
+      pointer: state.pointer ?? null,
       selection: state.selection,
     });
 
   const deliverPresenceFrameToPeer = (
     recipient: Peer,
     state: SyncPresencePeerState,
-    room: LoadedRoom | null
+    room: LoadedRoom | null,
+    roomName: string,
+    readProjected?: boolean,
+    expectedColdSchema?: string | null
   ) => {
-    const projectedState = presenceForRecipient(state, recipient, room);
+    const isReadProjected =
+      recipient.lens === null &&
+      (readProjected ?? isProjectedGrant(recipient.grant, roomName));
+    const projectedState = presenceForRecipient(
+      state,
+      recipient,
+      room,
+      roomName,
+      isReadProjected,
+      expectedColdSchema
+    );
     const encoded = encodePresenceServerFrame({
       ...projectedState,
       type: 'presence',
     });
 
     if (recipient.lens !== null) {
-      // Suppress initial null-selection (no meta) and repeated identical (selection, meta)
-      // frames (ignoring lensVersion bumps) so hidden cursor movement emits zero frames.
+      // Suppress initial empty presence and repeated identical (selection, pointer, meta)
+      // frames (ignoring lensVersion bumps) so hidden cursor/pointer movement emits zero frames.
       const key = presenceDedupKey(projectedState);
       const prev = recipient.lastDeliveredPresence.get(state.peer);
 
       if (
         prev === undefined &&
         projectedState.selection === null &&
-        projectedState.meta === undefined
+        projectedState.meta === undefined &&
+        projectedState.pointer === undefined
       ) {
         return;
       }
+      if (prev === key) return;
+      recipient.lastDeliveredPresence.set(state.peer, key);
+    } else if (isReadProjected) {
+      // Deduplicate identical masked frames for projectRead recipients so pointer
+      // movement does not emit redundant frames or reveal activity cadence.
+      const key = presenceDedupKey(projectedState);
+      const prev = recipient.lastDeliveredPresence.get(state.peer);
+
       if (prev === key) return;
       recipient.lastDeliveredPresence.set(state.peer, key);
     }
@@ -4662,19 +4776,24 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           if (!other.needsRestoredPresenceSeed) continue;
           if (expiredState) {
             if (expiredState.selection === null) continue;
-            if (slot.room !== null) {
-              const projected = presenceForRecipient(
-                expiredState,
-                other,
-                slot.room
-              );
+            if (slot.room === null) {
+              other.pendingColdLeaves.set(peerId, expiredState);
+              continue;
+            }
+            const projected = presenceForRecipient(
+              expiredState,
+              other,
+              slot.room,
+              slot.name,
+              false
+            );
 
-              if (
-                projected.selection === null &&
-                projected.meta === undefined
-              ) {
-                continue;
-              }
+            if (
+              projected.selection === null &&
+              projected.meta === undefined &&
+              projected.pointer === undefined
+            ) {
+              continue;
             }
           }
         }
@@ -4688,18 +4807,29 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   const broadcastPresenceToAll = (slot: Slot, state: SyncPresencePeerState) => {
     const now = Date.now();
     let fullRaw: string | null = null;
-    let maskedRaw: string | null = null;
+    const expectedColdSchema = slot.lastKnownSchema ?? cachedServerSchema;
 
     for (const other of [...slot.peers]) {
       if (!live(other, now)) continue;
-      if (other.lens !== null) {
-        deliverPresenceFrameToPeer(other, state, slot.room);
-      } else if (isProjectedGrant(other.grant, slot.room?.name)) {
-        maskedRaw ??= encodePresenceServerFrame({
-          ...maskProjectedPresence(state),
-          type: 'presence',
-        });
-        other.sendRaw(maskedRaw);
+      const readProjected =
+        other.lens === null && isProjectedGrant(other.grant, slot.name);
+      const needsSchemaFilter =
+        other.schema !== '' &&
+        (slot.room !== null
+          ? other.schema !== slot.room.schema
+          : schemaLenses !== undefined &&
+            (expectedColdSchema === null ||
+              other.schema !== expectedColdSchema));
+
+      if (other.lens !== null || readProjected || needsSchemaFilter) {
+        deliverPresenceFrameToPeer(
+          other,
+          state,
+          slot.room,
+          slot.name,
+          readProjected,
+          expectedColdSchema
+        );
       } else {
         fullRaw ??= encodePresenceServerFrame({
           ...state,
@@ -4936,6 +5066,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   ) => {
     const now = Date.now();
     const activePeers: SyncPresencePeerState[] = [];
+    const targetReadProjected =
+      target.lens === null && isProjectedGrant(target.grant, slot.name);
 
     for (const [peerId, lease] of [...slot.serverPresence]) {
       if (lease.expiresAt <= now) {
@@ -4960,18 +5092,21 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       const projectedLease = presenceForRecipient(
         resolvedState,
         target,
-        slot.room
+        slot.room,
+        slot.name,
+        targetReadProjected
       );
 
       if (
         target.lens !== null &&
         projectedLease.selection === null &&
-        projectedLease.meta === undefined
+        projectedLease.meta === undefined &&
+        projectedLease.pointer === undefined
       ) {
         continue;
       }
       activePeers.push(projectedLease);
-      if (target.lens !== null) {
+      if (target.lens !== null || targetReadProjected) {
         target.lastDeliveredPresence.set(
           peerId,
           presenceDedupKey(projectedLease)
@@ -4984,18 +5119,21 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         const projected = presenceForRecipient(
           other.presence,
           target,
-          slot.room
+          slot.room,
+          slot.name,
+          targetReadProjected
         );
 
         if (
           target.lens !== null &&
           projected.selection === null &&
-          projected.meta === undefined
+          projected.meta === undefined &&
+          projected.pointer === undefined
         ) {
           continue;
         }
         activePeers.push(projected);
-        if (target.lens !== null) {
+        if (target.lens !== null || targetReadProjected) {
           target.lastDeliveredPresence.set(
             other.id,
             presenceDedupKey(projected)
@@ -5020,18 +5158,32 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   ) => {
     const now = Date.now();
     let fullRaw: string | null = null;
-    let maskedRaw: string | null = null;
+    const expectedColdSchema =
+      (sender.schema !== '' ? sender.schema : null) ??
+      slot.lastKnownSchema ??
+      cachedServerSchema;
 
     for (const other of [...slot.peers]) {
       if (other === sender || !live(other, now)) continue;
-      if (other.lens !== null) {
-        deliverPresenceFrameToPeer(other, state, slot.room);
-      } else if (isProjectedGrant(other.grant, slot.room?.name)) {
-        maskedRaw ??= encodePresenceServerFrame({
-          ...maskProjectedPresence(state),
-          type: 'presence',
-        });
-        other.sendRaw(maskedRaw);
+      const readProjected =
+        other.lens === null && isProjectedGrant(other.grant, slot.name);
+      const needsSchemaFilter =
+        other.schema !== '' &&
+        (slot.room !== null
+          ? other.schema !== slot.room.schema
+          : schemaLenses !== undefined &&
+            (expectedColdSchema === null ||
+              other.schema !== expectedColdSchema));
+
+      if (other.lens !== null || readProjected || needsSchemaFilter) {
+        deliverPresenceFrameToPeer(
+          other,
+          state,
+          slot.room,
+          slot.name,
+          readProjected,
+          expectedColdSchema
+        );
       } else {
         fullRaw ??= encodePresenceServerFrame({
           ...state,
@@ -5190,6 +5342,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       peer.projectedToCanonical.clear();
       peer.canonicalToProjected.clear();
       peer.lastDeliveredPresence.clear();
+      peer.pendingColdLeaves.clear();
       recordPeerLensMapping(peer, nextProjectedVersion, activeRoom.head);
       peer.lastCanonicalProjected = projected.document;
       peer.lastProjected = peerProjected.document;
@@ -5200,11 +5353,17 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           peer.presence.selection
         );
 
-        if (
-          sanitizedSel === null &&
-          (peer.presence.selection !== null || peer.presence.meta !== undefined)
-        ) {
-          peer.presence = maskProjectedPresence(peer.presence);
+        if (sanitizedSel === null) {
+          if (
+            peer.presence.selection !== null ||
+            peer.presence.meta !== undefined ||
+            peer.presence.pointer !== undefined
+          ) {
+            peer.presence = maskProjectedPresence(peer.presence);
+            broadcastPresenceState(slot, peer, peer.presence);
+          }
+        } else if (peer.presence.pointer !== undefined) {
+          peer.presence = stripPresencePointer(peer.presence);
           broadcastPresenceState(slot, peer, peer.presence);
         }
       }
@@ -5261,9 +5420,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     peer.lastProjected = translated.document;
     peer.sentThrough = activeRoom.head;
     if (
-      !wasProjected &&
       peer.presence &&
-      (peer.presence.selection !== null || peer.presence.meta !== undefined)
+      (peer.presence.selection !== null ||
+        peer.presence.meta !== undefined ||
+        peer.presence.pointer !== undefined)
     ) {
       peer.presence = maskProjectedPresence(peer.presence);
       broadcastPresenceState(slot, peer, peer.presence);
@@ -5280,7 +5440,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       type: 'snapshot',
       version: activeRoom.head,
     });
-    if (!wasProjected && live(peer, Date.now())) {
+    if (!wasReadProjected && live(peer, Date.now())) {
       deliverPresenceState(slot, peer, true);
     }
   };
@@ -5681,6 +5841,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       peer.projectedToCanonical.clear();
       peer.canonicalToProjected.clear();
       peer.lastDeliveredPresence.clear();
+      peer.pendingColdLeaves.clear();
       recordPeerLensMapping(peer, nextProjectedVersion, room.head);
       peer.sentThrough = room.head;
       peer.lastCanonicalProjected = projected.document;
@@ -5957,11 +6118,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     const leaveBroadcast = () => {
       const slot = slots.get(request.room);
       const removed = slot?.peers.delete(peer) ?? false;
-      const hadPresence = peer.presence !== null;
+      const previousPresence = peer.presence;
 
       peer.presence = null;
-      if (removed && hadPresence && slot) {
-        broadcastPresenceLeavePeer(slot, peer.id);
+      if (removed && previousPresence !== null && slot) {
+        broadcastPresenceLeavePeer(slot, peer.id, previousPresence);
       }
     };
 
@@ -6039,6 +6200,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         keptJoined && restoredGrant && restoredLens !== null
       ),
       open: restored?.kind !== 'closed' && !restoreLensFailed,
+      pendingColdLeaves: new Map(),
       presence: (() => {
         if (!keptJoined || !restoredGrant || keptJoined.presence === null) {
           return null;
@@ -6047,8 +6209,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
         if (!sanitized) return null;
 
-        return isReadOnlyProjectedGrant(request.room, restoredGrant)
-          ? maskProjectedPresence(sanitized)
+        if (isReadOnlyProjectedGrant(request.room, restoredGrant)) {
+          return maskProjectedPresence(sanitized);
+        }
+
+        return restoredLens !== null
+          ? stripPresencePointer(sanitized)
           : sanitized;
       })(),
       projectedToCanonical: restoredProjectedToCanonical,
@@ -6625,6 +6791,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
                 ? { meta: frame.meta }
                 : {}),
               peer: peer.id,
+              ...(!projectedSender && frame.pointer !== undefined
+                ? { pointer: frame.pointer }
+                : {}),
               selection: projectedSender ? null : frame.selection,
               version: frame.version,
             };
@@ -8110,6 +8279,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     let parsedSelection: SyncWireSelection | null = null;
     let parsedMeta: SyncPresenceMeta | undefined;
+    let parsedPointer: SyncPresencePointer | undefined;
     let ttlMs = DEFAULT_SERVER_PRESENCE_TTL_MS;
     let requestedVersion: number | undefined;
     let requestedEpoch: string | undefined;
@@ -8118,10 +8288,23 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       if (!isPlainObject(presence)) {
         throw new TypeError('Invalid sync server presence payload.');
       }
-      if (presence.selection !== null && !isWireSelection(presence.selection)) {
+      if (
+        presence.selection !== undefined &&
+        presence.selection !== null &&
+        !isWireSelection(presence.selection)
+      ) {
         throw new TypeError('Invalid sync server presence selection.');
       }
-      parsedSelection = cloneWireSelection(presence.selection);
+      parsedSelection = cloneWireSelection(presence.selection ?? null);
+
+      if (presence.pointer !== undefined) {
+        const checkedPointer = readPresencePointer(presence.pointer);
+
+        if (!checkedPointer) {
+          throw new TypeError('Invalid sync server presence pointer.');
+        }
+        parsedPointer = checkedPointer;
+      }
 
       if (presence.meta !== undefined) {
         const checkedMeta = readPresenceMeta(presence.meta);
@@ -8241,6 +8424,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         const activeLens = lensResolved.lens;
         let effectiveSelection: SyncWireSelection | null = null;
         let effectiveMeta: SyncPresenceMeta | undefined;
+        let effectivePointer: SyncPresencePointer | undefined;
         let effectiveVersion: number;
 
         if (activeLens !== null) {
@@ -8313,13 +8497,16 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             checkedGrant.access !== 'read' && effectiveSelection !== null
               ? parsedMeta
               : undefined;
+          effectivePointer = undefined;
         } else if (projectRead && checkedGrant.access === 'read') {
           effectiveSelection = null;
           effectiveMeta = undefined;
+          effectivePointer = undefined;
           effectiveVersion = requestedVersion ?? slot.room?.head ?? 0;
         } else {
           effectiveSelection = parsedSelection;
           effectiveMeta = parsedMeta;
+          effectivePointer = parsedPointer;
           if (effectiveSelection !== null) {
             const resolvedVersion = requestedVersion ?? slot.room?.head ?? null;
 
@@ -8338,6 +8525,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           actor: checkedGrant.actor,
           ...(effectiveMeta === undefined ? {} : { meta: effectiveMeta }),
           peer: peerId,
+          ...(effectivePointer === undefined
+            ? {}
+            : { pointer: effectivePointer }),
           selection: effectiveSelection,
           version: effectiveVersion,
         };

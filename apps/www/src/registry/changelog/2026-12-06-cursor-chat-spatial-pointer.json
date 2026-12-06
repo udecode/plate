@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-cursor-chat-spatial-pointer",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-cursor-chat-spatial-pointer.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Switch cursor-chat board pointers to first-class spatial pointer presence",
+  "targets": [
+    {
+      "name": "cursor-chat",
+      "files": [
+        "apps/www/src/registry/components/editor/cursor-chat-engine.ts",
+        "apps/www/src/registry/components/editor/cursor-chat.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "cursor-chat-demo",
+      "files": ["apps/www/src/registry/examples/cursor-chat-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-cursor-chat-switch-board-pointers-first-7cde69d0",
+      "kind": "behavior",
+      "summary": "Switch cursor-chat board pointers to first-class spatial pointer presence",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["cursor-chat", "cursor-chat-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-cursor-chat-spatial-pointer",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

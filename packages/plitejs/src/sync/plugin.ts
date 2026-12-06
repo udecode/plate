@@ -46,7 +46,7 @@ import {
   SyncOpenCancelledError,
 } from './client/client';
 import type { OutboxStore } from './client/outbox';
-import type { SyncRemoteCursor } from './client/presence';
+import type { SyncRemoteCursor, SyncRemotePointer } from './client/presence';
 import {
   refused,
   type SyncKeptAction,
@@ -57,7 +57,20 @@ import {
   createWebLocks,
 } from './client/storage-outbox';
 import type { SyncStop } from './client/writer';
-import { readPresenceMeta, type SyncPresenceMeta } from './wire/presence';
+import {
+  matchesDelegatedActorMatcher,
+  normalizeDelegatedActorMatchers,
+  resolveDelegatedActorAccess,
+  sameDelegatedActors,
+  type SyncDelegatedActorMatcher,
+} from './wire/delegated';
+import {
+  readPresenceMeta,
+  readPresencePointer,
+  samePresencePointer,
+  type SyncPresenceMeta,
+  type SyncPresencePointer,
+} from './wire/presence';
 import type { SyncDocumentSnapshot, SyncRoomEvent } from './wire/protocol';
 import type { StorageAdapter } from './wire/storage-adapter';
 import type { Clock, SyncTransport } from './wire/transport';
@@ -102,6 +115,7 @@ export type SyncConnectionState =
   | 'stopped';
 
 export { isSyncRefusal, type SyncRefusal, type SyncStoppedReason };
+export type { SyncDelegatedActorMatcher };
 
 /** Point-in-time connection, access, and local reconnect-buffer state. */
 export type SyncStatus = Readonly<{
@@ -128,8 +142,8 @@ export type SyncStatus = Readonly<{
 export type SyncPluginOptions = Readonly<{
   /** Actor identity for this session (or lazy resolver called at activation). */
   actor?: string | ((editor: AnyEditor) => string);
-  /** Optional delegated actors this session may propose on behalf of. */
-  delegatedActors?: readonly string[];
+  /** Optional delegated actors or delimiter-terminated prefixes this session may act on behalf of. */
+  delegatedActors?: readonly SyncDelegatedActorMatcher[];
   /**
    * Optional integrity-checked server snapshot from `server.getDocument()` for
    * SSR hydration without a redundant cold snapshot download.
@@ -157,6 +171,10 @@ export type SyncApi = Readonly<{
   remoteCursor: (peer: string) => SyncRemoteCursor | null;
   /** Returns all active remote cursors projected onto the current document. */
   remoteCursors: () => readonly SyncRemoteCursor[];
+  /** Returns the active spatial pointer for `peer`, or `null` if absent or on a different `surface`. */
+  remotePointer: (peer: string, surface?: string) => SyncRemotePointer | null;
+  /** Returns all active remote spatial pointers (or only those on `surface` when provided). */
+  remotePointers: (surface?: string) => readonly SyncRemotePointer[];
   /** Reconnects with a fresh token, or reruns a failed open. No-op on `'epoch'`/`'ahead'`/`'invalid'` stops. */
   restart: () => void;
   /** Switches this sync client offline (`false`) or online (`true`). */
@@ -168,6 +186,13 @@ export type SyncApi = Readonly<{
    * views.
    */
   setPresenceMeta: (meta: SyncPresenceMeta | null) => void;
+  /**
+   * Advertises a spatial pointer coordinate (`{ x, y, surface? }`) with this
+   * peer's ephemeral presence, or clears it with `null`. Throws `TypeError` on
+   * non-finite coordinates, invalid `surface`, or unknown fields, and refuses
+   * read-only document, preview, or propose-only views.
+   */
+  setPresencePointer: (pointer: SyncPresencePointer | null) => void;
   /** Returns the current connection and outbox status snapshot. */
   status: () => SyncStatus;
   /**
@@ -181,6 +206,11 @@ export type SyncApi = Readonly<{
   subscribeKept: (listener: () => void) => () => void;
   /** Subscribes to changes in any remote collaborator cursor. */
   subscribeRemoteCursors: (listener: () => void) => () => void;
+  /** Subscribes to changes in remote collaborator spatial pointers (optionally filtered to `surface`). */
+  subscribeRemotePointers: (
+    listener: () => void,
+    surface?: string
+  ) => () => void;
   /** Subscribes to changes in the sync status snapshot. */
   subscribeStatus: (listener: () => void) => () => void;
   /** Resolves when connected, caught up, and `unsent === 0`. Rejects on stopped, offline, or destroy. */
@@ -199,15 +229,36 @@ export type SyncController = Readonly<{
   remoteCursor: (peer: string) => SyncRemoteCursor | null;
   remoteCursorIds: () => readonly string[];
   remoteCursors: () => readonly SyncRemoteCursor[];
+  remotePointer: (peer: string, surface?: string) => SyncRemotePointer | null;
+  remotePointerIds: (surface?: string) => readonly string[];
+  remotePointers: (surface?: string) => readonly SyncRemotePointer[];
   restart: (view: AnyEditor) => void;
   setOnline: (online: boolean, view: AnyEditor) => void;
   setPresenceMeta: (meta: SyncPresenceMeta | null, view: AnyEditor) => void;
+  setPresencePointer: (
+    pointer: SyncPresencePointer | null,
+    view: AnyEditor
+  ) => void;
   status: () => SyncStatus;
   subscribeEvent: (listener: (event: SyncRoomEvent) => void) => () => void;
   subscribeKept: (listener: () => void) => () => void;
   subscribeRemoteCursor: (peer: string, listener: () => void) => () => void;
   subscribeRemoteCursorIds: (listener: () => void) => () => void;
   subscribeRemoteCursors: (listener: () => void) => () => void;
+  subscribeRemotePointer: (
+    peer: string,
+    listener: () => void,
+    surface?: string
+  ) => () => void;
+  subscribeRemotePointerIds: (
+    listener: () => void,
+    surface?: string
+  ) => () => void;
+  subscribeRemotePointers: (
+    listener: () => void,
+    surface?: string
+  ) => () => void;
+  subscribeRemoteSelection: (peer: string, listener: () => void) => () => void;
   subscribeStatus: (listener: () => void) => () => void;
   whenSynced: () => Promise<void>;
 }>;
@@ -222,6 +273,7 @@ export const getActiveSyncController = (
 
 const EMPTY_KEPT: readonly SyncKeptItem[] = Object.freeze([]);
 const EMPTY_CURSORS: readonly SyncRemoteCursor[] = Object.freeze([]);
+const EMPTY_POINTERS: readonly SyncRemotePointer[] = Object.freeze([]);
 const EMPTY_IDS: readonly string[] = Object.freeze([]);
 
 /** @internal */
@@ -287,53 +339,6 @@ const sameKeptList = (
   left.length === right.length &&
   left.every((item, index) => item === right[index]);
 
-const delegatedActorAccessOf = (
-  delegatedActors: readonly SyncDelegatedActor[],
-  parentAccess: SyncAccess,
-  actor: string
-): 'edit' | 'suggest' | null => {
-  if (parentAccess === 'read') return null;
-
-  for (const entry of delegatedActors) {
-    if (typeof entry === 'string') {
-      if (entry === actor) return 'suggest';
-      continue;
-    }
-    if (entry.actor === actor) {
-      return entry.access === 'edit' && parentAccess === 'edit'
-        ? 'edit'
-        : 'suggest';
-    }
-  }
-
-  return null;
-};
-
-const sameDelegatedActors = (
-  left: readonly SyncDelegatedActor[],
-  right: readonly SyncDelegatedActor[]
-): boolean => {
-  if (left.length !== right.length) return false;
-
-  for (let i = 0; i < left.length; i += 1) {
-    const a = left[i];
-    const b = right[i];
-
-    if (typeof a === 'string' && typeof b === 'string') {
-      if (a !== b) return false;
-      continue;
-    }
-    if (typeof a === 'object' && typeof b === 'object') {
-      if (a.actor !== b.actor || a.access !== b.access) return false;
-      continue;
-    }
-
-    return false;
-  }
-
-  return true;
-};
-
 /** @internal */
 export const createViewSyncApi = (
   editor: AnyEditor,
@@ -345,17 +350,26 @@ export const createViewSyncApi = (
     recover: () => getController().recover(editor),
     remoteCursor: (peer) => getController().remoteCursor(peer),
     remoteCursors: () => getController().remoteCursors(),
+    remotePointer: (peer, surface) =>
+      getController().remotePointer(peer, surface),
+    remotePointers: (surface) => getController().remotePointers(surface),
     restart: () => getController().restart(editor),
     setOnline: (online) => getController().setOnline(online, editor),
     setPresenceMeta: (meta) => {
       assertCanPublishPresenceMeta(editor, 'sync.setPresenceMeta');
       getController().setPresenceMeta(meta, editor);
     },
+    setPresencePointer: (pointer) => {
+      assertCanPublishPresenceMeta(editor, 'sync.setPresencePointer');
+      getController().setPresencePointer(pointer, editor);
+    },
     status: () => getController().status(),
     subscribeEvent: (listener) => getController().subscribeEvent(listener),
     subscribeKept: (listener) => getController().subscribeKept(listener),
     subscribeRemoteCursors: (listener) =>
       getController().subscribeRemoteCursors(listener),
+    subscribeRemotePointers: (listener, surface) =>
+      getController().subscribeRemotePointers(listener, surface),
     subscribeStatus: (listener) => getController().subscribeStatus(listener),
     whenSynced: () => getController().whenSynced(),
   });
@@ -466,15 +480,23 @@ export const sync = (options: SyncPluginOptions) => {
           remoteCursor: () => null,
           remoteCursorIds: () => EMPTY_IDS,
           remoteCursors: () => EMPTY_CURSORS,
+          remotePointer: () => null,
+          remotePointerIds: () => EMPTY_IDS,
+          remotePointers: () => EMPTY_POINTERS,
           restart: () => {},
           setOnline: () => {},
           setPresenceMeta: () => {},
+          setPresencePointer: () => {},
           status: () => branchStatus,
           subscribeEvent: noopUnsubscribe,
           subscribeKept: noopUnsubscribe,
           subscribeRemoteCursor: () => () => {},
           subscribeRemoteCursorIds: noopUnsubscribe,
           subscribeRemoteCursors: noopUnsubscribe,
+          subscribeRemotePointer: () => () => {},
+          subscribeRemotePointerIds: noopUnsubscribe,
+          subscribeRemotePointers: noopUnsubscribe,
+          subscribeRemoteSelection: () => () => {},
           subscribeStatus: noopUnsubscribe,
           whenSynced: () =>
             Promise.reject(new Error('Sync is inactive on a document branch.')),
@@ -498,6 +520,9 @@ export const sync = (options: SyncPluginOptions) => {
       let client: SyncClient | null = null;
       let desiredOnline: boolean | null = null;
       let desiredPresenceMeta: SyncPresenceMeta | undefined;
+      let desiredPresencePointer: SyncPresencePointer | undefined;
+      let hasDesiredPresenceMeta = false;
+      let hasDesiredPresencePointer = false;
       let cachedStatus: SyncStatus = INITIAL_STATUS;
       let cachedDecide = false;
       let cachedDelegatedActors: readonly SyncDelegatedActor[] = Object.freeze(
@@ -509,8 +534,8 @@ export const sync = (options: SyncPluginOptions) => {
       let lastBlock: AdmissionBlock = 'opening';
       let lastReadOnlyContribution = false;
       let resolvedActor = resolveActor(editor, options.actor).actor;
-      const configuredDelegatedActors = new Set(
-        (options.delegatedActors ?? []).filter((name) => name.length > 0)
+      const configuredDelegatedMatchers = normalizeDelegatedActorMatchers(
+        options.delegatedActors
       );
       let retryOpen: (() => void) | null = null;
       let pendingOpen: Promise<void> = Promise.resolve();
@@ -521,6 +546,13 @@ export const sync = (options: SyncPluginOptions) => {
       const cursorListeners = new Set<() => void>();
       const cursorIdListeners = new Set<() => void>();
       const perPeerListeners = new Map<string, Set<() => void>>();
+      const perPeerSelectionListeners = new Map<string, Set<() => void>>();
+      const pointerListeners = new Map<string | undefined, Set<() => void>>();
+      const pointerIdListeners = new Map<string | undefined, Set<() => void>>();
+      const perPeerPointerListeners = new Map<
+        string,
+        Map<string | undefined, Set<() => void>>
+      >();
       const preOpenSyncWaiters = new Set<
         Readonly<{ reject: (error: Error) => void; resolve: () => void }>
       >();
@@ -530,6 +562,13 @@ export const sync = (options: SyncPluginOptions) => {
       let stopCursorsSub: (() => void) | null = null;
       let stopCursorIdsSub: (() => void) | null = null;
       const stopPerPeerSubs = new Map<string, () => void>();
+      const stopPerPeerSelectionSubs = new Map<string, () => void>();
+      const stopPointerSubs = new Map<string | undefined, () => void>();
+      const stopPointerIdSubs = new Map<string | undefined, () => void>();
+      const stopPerPeerPointerSubs = new Map<
+        string,
+        Map<string | undefined, () => void>
+      >();
 
       const notify = (set: ReadonlySet<() => void>) => {
         notifyObservers(editor, set, 'snapshot-listener', (listener) => {
@@ -627,6 +666,64 @@ export const sync = (options: SyncPluginOptions) => {
         stopPerPeerSubs.set(peer, stop);
       };
 
+      const attachPeerSelectionSub = (peer: string) => {
+        if (!client || stopPerPeerSelectionSubs.has(peer)) return;
+        const stop = client.subscribeRemoteSelection(peer, () => {
+          const set = perPeerSelectionListeners.get(peer);
+
+          if (set) notify(set);
+        });
+
+        stopPerPeerSelectionSubs.set(peer, stop);
+      };
+
+      const attachPointerSub = (surface: string | undefined) => {
+        if (!client || stopPointerSubs.has(surface)) return;
+        const stop = client.subscribeRemotePointers(() => {
+          const set = pointerListeners.get(surface);
+
+          if (set) notify(set);
+        }, surface);
+
+        stopPointerSubs.set(surface, stop);
+      };
+
+      const attachPointerIdSub = (surface: string | undefined) => {
+        if (!client || stopPointerIdSubs.has(surface)) return;
+        const stop = client.subscribeRemotePointerIds(() => {
+          const set = pointerIdListeners.get(surface);
+
+          if (set) notify(set);
+        }, surface);
+
+        stopPointerIdSubs.set(surface, stop);
+      };
+
+      const attachPeerPointerSub = (
+        peer: string,
+        surface: string | undefined
+      ) => {
+        if (!client) return;
+        let bySurface = stopPerPeerPointerSubs.get(peer);
+
+        if (bySurface?.has(surface)) return;
+        if (!bySurface) {
+          bySurface = new Map();
+          stopPerPeerPointerSubs.set(peer, bySurface);
+        }
+        const stop = client.subscribeRemotePointer(
+          peer,
+          () => {
+            const set = perPeerPointerListeners.get(peer)?.get(surface);
+
+            if (set) notify(set);
+          },
+          surface
+        );
+
+        bySurface.set(surface, stop);
+      };
+
       const controller: SyncController = {
         decide: (id, action, view) => {
           assertCanMutateSync(view, 'sync.decide');
@@ -656,6 +753,12 @@ export const sync = (options: SyncPluginOptions) => {
         remoteCursor: (peer) => client?.remoteCursor(peer) ?? null,
         remoteCursorIds: () => client?.remoteCursorIds() ?? EMPTY_IDS,
         remoteCursors: () => client?.remoteCursors() ?? EMPTY_CURSORS,
+        remotePointer: (peer, surface) =>
+          client?.remotePointer(peer, surface) ?? null,
+        remotePointerIds: (surface) =>
+          client?.remotePointerIds(surface) ?? EMPTY_IDS,
+        remotePointers: (surface) =>
+          client?.remotePointers(surface) ?? EMPTY_POINTERS,
         restart: (view) => {
           assertCanMutateSync(view, 'sync.restart');
           if (!client) {
@@ -687,6 +790,7 @@ export const sync = (options: SyncPluginOptions) => {
         },
         setPresenceMeta: (meta, view) => {
           assertCanPublishPresenceMeta(view, 'sync.setPresenceMeta');
+          hasDesiredPresenceMeta = true;
           if (meta === null) {
             desiredPresenceMeta = undefined;
           } else {
@@ -700,6 +804,25 @@ export const sync = (options: SyncPluginOptions) => {
             desiredPresenceMeta = parsed;
           }
           client?.setPresenceMeta(desiredPresenceMeta ?? null);
+        },
+        setPresencePointer: (pointer, view) => {
+          assertCanPublishPresenceMeta(view, 'sync.setPresencePointer');
+          hasDesiredPresencePointer = true;
+          let nextPointer: SyncPresencePointer | undefined;
+
+          if (pointer !== null) {
+            const parsed = readPresencePointer(pointer);
+
+            if (!parsed) {
+              throw new TypeError('Invalid sync presence pointer.');
+            }
+            nextPointer = parsed;
+          }
+          if (samePresencePointer(desiredPresencePointer, nextPointer)) {
+            return;
+          }
+          desiredPresencePointer = nextPointer;
+          client?.setPresencePointer(desiredPresencePointer ?? null);
         },
         status: () => cachedStatus,
         subscribeEvent: (listener) => {
@@ -749,6 +872,108 @@ export const sync = (options: SyncPluginOptions) => {
             cursorListeners.delete(listener);
           };
         },
+        subscribeRemotePointer: (peer, listener, surface) => {
+          let bySurface = perPeerPointerListeners.get(peer);
+
+          if (!bySurface) {
+            bySurface = new Map();
+            perPeerPointerListeners.set(peer, bySurface);
+          }
+
+          let set = bySurface.get(surface);
+
+          if (!set) {
+            set = new Set();
+            bySurface.set(surface, set);
+          }
+          set.add(listener);
+          attachPeerPointerSub(peer, surface);
+
+          return () => {
+            set?.delete(listener);
+            if (set?.size === 0) {
+              bySurface?.delete(surface);
+              const stopMap = stopPerPeerPointerSubs.get(peer);
+              const stop = stopMap?.get(surface);
+
+              if (stop) {
+                stop();
+                stopMap?.delete(surface);
+                if (stopMap?.size === 0) stopPerPeerPointerSubs.delete(peer);
+              }
+              if (bySurface?.size === 0) perPeerPointerListeners.delete(peer);
+            }
+          };
+        },
+        subscribeRemotePointerIds: (listener, surface) => {
+          let set = pointerIdListeners.get(surface);
+
+          if (!set) {
+            set = new Set();
+            pointerIdListeners.set(surface, set);
+          }
+          set.add(listener);
+          attachPointerIdSub(surface);
+
+          return () => {
+            set?.delete(listener);
+            if (set?.size === 0) {
+              pointerIdListeners.delete(surface);
+              const stop = stopPointerIdSubs.get(surface);
+
+              if (stop) {
+                stop();
+                stopPointerIdSubs.delete(surface);
+              }
+            }
+          };
+        },
+        subscribeRemotePointers: (listener, surface) => {
+          let set = pointerListeners.get(surface);
+
+          if (!set) {
+            set = new Set();
+            pointerListeners.set(surface, set);
+          }
+          set.add(listener);
+          attachPointerSub(surface);
+
+          return () => {
+            set?.delete(listener);
+            if (set?.size === 0) {
+              pointerListeners.delete(surface);
+              const stop = stopPointerSubs.get(surface);
+
+              if (stop) {
+                stop();
+                stopPointerSubs.delete(surface);
+              }
+            }
+          };
+        },
+        subscribeRemoteSelection: (peer, listener) => {
+          let set = perPeerSelectionListeners.get(peer);
+
+          if (!set) {
+            set = new Set();
+            perPeerSelectionListeners.set(peer, set);
+          }
+          set.add(listener);
+          attachPeerSelectionSub(peer);
+
+          return () => {
+            set?.delete(listener);
+            if (set?.size === 0) {
+              perPeerSelectionListeners.delete(peer);
+              const stop = stopPerPeerSelectionSubs.get(peer);
+
+              if (stop) {
+                stop();
+                stopPerPeerSelectionSubs.delete(peer);
+              }
+            }
+          };
+        },
         subscribeStatus: (listener) => {
           statusListeners.add(listener);
 
@@ -796,9 +1021,10 @@ export const sync = (options: SyncPluginOptions) => {
             };
           }
 
-          const delegatedAccess = delegatedActorAccessOf(
+          const delegatedAccess = resolveDelegatedActorAccess(
             cachedDelegatedActors,
             access,
+            resolvedActor,
             targetActor
           );
 
@@ -866,11 +1092,16 @@ export const sync = (options: SyncPluginOptions) => {
           if (
             activeAuthor !== undefined &&
             activeAuthor !== resolvedActor &&
-            configuredDelegatedActors.has(activeAuthor) &&
+            matchesDelegatedActorMatcher(
+              configuredDelegatedMatchers,
+              resolvedActor,
+              activeAuthor
+            ) &&
             cachedStatus.access !== undefined &&
-            delegatedActorAccessOf(
+            resolveDelegatedActorAccess(
               cachedDelegatedActors,
               cachedStatus.access,
+              resolvedActor,
               activeAuthor
             ) === null
           ) {
@@ -925,13 +1156,14 @@ export const sync = (options: SyncPluginOptions) => {
               return openSyncClient({
                 actor,
                 ...(injected?.clock ? { clock: injected.clock } : {}),
-                delegatedActors: options.delegatedActors,
+                delegatedActors: configuredDelegatedMatchers,
                 editor,
                 ...(options.initial === undefined
                   ? {}
                   : { initial: options.initial }),
                 initialOnline: () => desiredOnline ?? true,
                 initialPresenceMeta: () => desiredPresenceMeta,
+                initialPresencePointer: () => desiredPresencePointer,
                 isCancelled: () => released || attemptId !== openAttempt,
                 locks,
                 onReady: () => {
@@ -982,9 +1214,29 @@ export const sync = (options: SyncPluginOptions) => {
               for (const peer of perPeerListeners.keys()) {
                 attachPeerSub(peer);
               }
+              for (const peer of perPeerSelectionListeners.keys()) {
+                attachPeerSelectionSub(peer);
+              }
+              for (const surface of pointerListeners.keys()) {
+                attachPointerSub(surface);
+              }
+              for (const surface of pointerIdListeners.keys()) {
+                attachPointerIdSub(surface);
+              }
+              for (const [peer, bySurface] of perPeerPointerListeners) {
+                for (const surface of bySurface.keys()) {
+                  attachPeerPointerSub(peer, surface);
+                }
+              }
 
               if (desiredOnline !== null) {
                 openedClient.setOnline(desiredOnline);
+              }
+              if (hasDesiredPresenceMeta) {
+                openedClient.setPresenceMeta(desiredPresenceMeta ?? null);
+              }
+              if (hasDesiredPresencePointer) {
+                openedClient.setPresencePointer(desiredPresencePointer ?? null);
               }
               syncSnapshots();
               setOpening(false);
@@ -995,6 +1247,12 @@ export const sync = (options: SyncPluginOptions) => {
               notify(cursorListeners);
               notify(cursorIdListeners);
               for (const set of perPeerListeners.values()) notify(set);
+              for (const set of perPeerSelectionListeners.values()) notify(set);
+              for (const set of pointerListeners.values()) notify(set);
+              for (const set of pointerIdListeners.values()) notify(set);
+              for (const bySurface of perPeerPointerListeners.values()) {
+                for (const set of bySurface.values()) notify(set);
+              }
             })
             .catch((error: unknown) => {
               if (
@@ -1040,13 +1298,25 @@ export const sync = (options: SyncPluginOptions) => {
           stopCursorIdsSub = null;
           notifyObservers(
             editor,
-            new Set(stopPerPeerSubs.values()),
+            new Set([
+              ...stopPerPeerSubs.values(),
+              ...stopPerPeerSelectionSubs.values(),
+              ...stopPointerSubs.values(),
+              ...stopPointerIdSubs.values(),
+              ...[...stopPerPeerPointerSubs.values()].flatMap((bySurface) => [
+                ...bySurface.values(),
+              ]),
+            ]),
             'snapshot-listener',
             (stop) => {
               stop();
             }
           );
           stopPerPeerSubs.clear();
+          stopPerPeerSelectionSubs.clear();
+          stopPointerSubs.clear();
+          stopPointerIdSubs.clear();
+          stopPerPeerPointerSubs.clear();
           if (client) {
             if (!injected) {
               rememberReopenWriter(options.room, actor, client.state().writer);
@@ -1063,6 +1333,12 @@ export const sync = (options: SyncPluginOptions) => {
           notify(cursorListeners);
           notify(cursorIdListeners);
           for (const set of perPeerListeners.values()) notify(set);
+          for (const set of perPeerSelectionListeners.values()) notify(set);
+          for (const set of pointerListeners.values()) notify(set);
+          for (const set of pointerIdListeners.values()) notify(set);
+          for (const bySurface of perPeerPointerListeners.values()) {
+            for (const set of bySurface.values()) notify(set);
+          }
         };
       });
 

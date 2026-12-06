@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-06-cursor-chat-spatial-pointer",
+      "href": "/registry/changelog/2026-12-06-cursor-chat-spatial-pointer.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Switch cursor-chat board pointers to first-class spatial pointer presence",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["cursor-chat", "cursor-chat-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-fix-document-tabs-outline",
       "href": "/registry/changelog/2026-12-06-fix-document-tabs-outline.json",
       "status": "draft",

@@ -2,7 +2,15 @@ import type {
   SyncDelegatedActor,
   SyncGrant,
 } from '../../core/authored-runtime';
-import { hasLoneSurrogate, readJsonMeta, utf8ByteLength } from '../wire/json';
+import {
+  isValidActor,
+  isValidDelegatedPrefix,
+  resolveDelegatedActorAccess,
+  SYNC_MAX_DELEGATED_ACTORS,
+  SYNC_MAX_GRANT_BYTES,
+  SYNC_MAX_GRANT_META_BYTES,
+} from '../wire/delegated';
+import { readJsonMeta, utf8ByteLength } from '../wire/json';
 
 export type {
   ChangeClaim,
@@ -20,20 +28,16 @@ export type {
   SyncWriteCheck,
 } from '../../core/authored-runtime';
 
-const MAX_ACTOR_LENGTH = 256;
-const MAX_DELEGATED_ACTORS = 32;
-export const SYNC_MAX_GRANT_BYTES = 1024;
+export {
+  SYNC_MAX_DELEGATED_ACTORS,
+  SYNC_MAX_GRANT_BYTES,
+  SYNC_MAX_GRANT_META_BYTES,
+} from '../wire/delegated';
+
 /** Maximum serialized UTF-8 byte size allowed for entry metadata on a sync submission. */
 export const SYNC_MAX_ENTRY_META_BYTES = 4096;
 
 const POLICY_CODE_PATTERN = /^[\u0021-\u007E]{1,64}$/;
-
-const isValidActor = (value: unknown): value is string =>
-  typeof value === 'string' &&
-  value.length > 0 &&
-  value.length <= MAX_ACTOR_LENGTH &&
-  !value.includes('\0') &&
-  !hasLoneSurrogate(value);
 
 export const isValidPolicyCode = (value: unknown): value is string =>
   typeof value === 'string' && POLICY_CODE_PATTERN.test(value);
@@ -48,31 +52,13 @@ export const readEntryMeta = (
 export const delegatedAccessOf = (
   grant: SyncGrant,
   actor: string
-): 'edit' | 'suggest' | null => {
-  if (grant.access === 'read' || !grant.delegatedActors) return null;
-
-  for (const entry of grant.delegatedActors) {
-    if (typeof entry === 'string') {
-      if (entry === actor) return 'suggest';
-      continue;
-    }
-    if (entry.actor === actor) {
-      return entry.access === 'edit' && grant.access === 'edit'
-        ? 'edit'
-        : 'suggest';
-    }
-  }
-
-  return null;
-};
-
-export const delegatedActorNamesOf = (grant: SyncGrant): readonly string[] => {
-  if (grant.access === 'read' || !grant.delegatedActors) return [];
-
-  return grant.delegatedActors.map((entry) =>
-    typeof entry === 'string' ? entry : entry.actor
+): 'edit' | 'suggest' | null =>
+  resolveDelegatedActorAccess(
+    grant.delegatedActors,
+    grant.access,
+    grant.actor,
+    actor
   );
-};
 
 export const isGrantExpired = (grant: SyncGrant, now = Date.now()): boolean =>
   grant.expiresAt !== undefined && grant.expiresAt <= now;
@@ -120,7 +106,7 @@ export const readSyncGrant = (
   let normalizedMeta: Readonly<Record<string, unknown>> | undefined;
 
   if (meta !== undefined) {
-    const parsedMeta = readJsonMeta(meta, SYNC_MAX_GRANT_BYTES);
+    const parsedMeta = readJsonMeta(meta, SYNC_MAX_GRANT_META_BYTES);
 
     if (parsedMeta === null) return null;
     normalizedMeta = parsedMeta;
@@ -149,39 +135,48 @@ export const readSyncGrant = (
     if (delegatedActors !== undefined) {
       if (
         !Array.isArray(delegatedActors) ||
-        delegatedActors.length > MAX_DELEGATED_ACTORS
+        delegatedActors.length > SYNC_MAX_DELEGATED_ACTORS
       ) {
         return null;
       }
 
-      const seen = new Set<string>();
+      const seenActors = new Set<string>();
+      const seenPrefixes = new Set<string>();
       const list: SyncDelegatedActor[] = [];
 
       for (const entry of delegatedActors) {
         if (typeof entry === 'string') {
-          if (!isValidActor(entry) || entry === actor || seen.has(entry)) {
+          if (
+            !isValidActor(entry) ||
+            entry === actor ||
+            seenActors.has(entry)
+          ) {
             return null;
           }
-          seen.add(entry);
+          seenActors.add(entry);
           list.push(entry);
           continue;
         }
-        if (!isPlainObject(entry)) return null;
-
-        for (const key of Object.keys(entry)) {
-          if (key !== 'actor' && key !== 'access') return null;
-        }
-
-        const entryActor = entry.actor;
-        const entryAccess = entry.access;
-
         if (
-          !isValidActor(entryActor) ||
-          entryActor === actor ||
-          seen.has(entryActor)
+          !isPlainObject(entry) ||
+          Object.getOwnPropertySymbols(entry).length > 0
         ) {
           return null;
         }
+
+        for (const key of Object.keys(entry)) {
+          if (key !== 'actor' && key !== 'prefix' && key !== 'access') {
+            return null;
+          }
+        }
+
+        const hasActor = Object.hasOwn(entry, 'actor');
+        const hasPrefix = Object.hasOwn(entry, 'prefix');
+
+        if (hasActor === hasPrefix) return null;
+
+        const entryAccess = entry.access;
+
         if (
           entryAccess !== undefined &&
           entryAccess !== 'suggest' &&
@@ -192,11 +187,40 @@ export const readSyncGrant = (
         if (entryAccess === 'edit' && access !== 'edit') {
           return null;
         }
-        seen.add(entryActor);
+
+        if (hasActor) {
+          const entryActor = entry.actor;
+
+          if (
+            !isValidActor(entryActor) ||
+            entryActor === actor ||
+            seenActors.has(entryActor)
+          ) {
+            return null;
+          }
+          seenActors.add(entryActor);
+          list.push(
+            Object.freeze({
+              access: entryAccess ?? 'suggest',
+              actor: entryActor,
+            })
+          );
+          continue;
+        }
+
+        const entryPrefix = entry.prefix;
+
+        if (
+          !isValidDelegatedPrefix(entryPrefix) ||
+          seenPrefixes.has(entryPrefix)
+        ) {
+          return null;
+        }
+        seenPrefixes.add(entryPrefix);
         list.push(
           Object.freeze({
             access: entryAccess ?? 'suggest',
-            actor: entryActor,
+            prefix: entryPrefix,
           })
         );
       }

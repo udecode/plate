@@ -80,10 +80,18 @@ import {
   type SyncRoomEvent,
 } from '../protocol';
 import {
+  matchesDelegatedActorMatcher,
+  normalizeDelegatedActorMatchers,
+  type SyncDelegatedActorMatcher,
+} from '../wire/delegated';
+import {
   canonicalPresenceMeta,
   encodePresenceClientFrame,
   readPresenceMeta,
+  readPresencePointer,
+  samePresencePointer,
   type SyncPresenceMeta,
+  type SyncPresencePointer,
 } from '../wire/presence';
 import { type Fits, shownValue } from './chain';
 import {
@@ -112,6 +120,7 @@ import {
   createPresenceTracker,
   encodeSelectionToWire,
   type SyncRemoteCursor,
+  type SyncRemotePointer,
 } from './presence';
 import { previewOfChange, textOfChange } from './preview';
 import {
@@ -233,16 +242,34 @@ export type SyncClient = Readonly<{
   remoteCursor: (peer: string) => SyncRemoteCursor | null;
   remoteCursorIds: () => readonly string[];
   remoteCursors: () => readonly SyncRemoteCursor[];
+  remotePointer: (peer: string, surface?: string) => SyncRemotePointer | null;
+  remotePointerIds: (surface?: string) => readonly string[];
+  remotePointers: (surface?: string) => readonly SyncRemotePointer[];
   recover: () => Promise<void>;
   restart: () => void;
   setOnline: (online: boolean) => void;
   setPresenceMeta: (meta: SyncPresenceMeta | null) => void;
+  setPresencePointer: (pointer: SyncPresencePointer | null) => void;
   state: () => SyncClientState & Readonly<{ draining: number }>;
   subscribe: (listener: () => void) => () => void;
   subscribeEvent: (listener: (event: SyncRoomEvent) => void) => () => void;
   subscribeRemoteCursor: (peer: string, listener: () => void) => () => void;
   subscribeRemoteCursorIds: (listener: () => void) => () => void;
   subscribeRemoteCursors: (listener: () => void) => () => void;
+  subscribeRemotePointer: (
+    peer: string,
+    listener: () => void,
+    surface?: string
+  ) => () => void;
+  subscribeRemotePointerIds: (
+    listener: () => void,
+    surface?: string
+  ) => () => void;
+  subscribeRemotePointers: (
+    listener: () => void,
+    surface?: string
+  ) => () => void;
+  subscribeRemoteSelection: (peer: string, listener: () => void) => () => void;
   whenSynced: () => Promise<void>;
 }>;
 
@@ -259,11 +286,12 @@ export type ClientOptions = Readonly<{
   actor: string;
   clock?: Clock;
   decisions?: SyncClientDecisions;
-  delegatedActors?: readonly string[];
+  delegatedActors?: readonly SyncDelegatedActorMatcher[];
   editor: AnyEditor;
   initial?: SyncDocumentSnapshot;
   initialOnline?: () => boolean;
   initialPresenceMeta?: () => SyncPresenceMeta | undefined;
+  initialPresencePointer?: () => SyncPresencePointer | undefined;
   isCancelled?: () => boolean;
   lifecycleDoc?: SyncDocumentLifecycleTarget | null;
   lifecycleWin?: SyncBrowserLifecycleTarget | null;
@@ -413,6 +441,7 @@ const startClient = (
     editor,
     initialOnline,
     initialPresenceMeta,
+    initialPresencePointer,
     lifecycleDoc,
     lifecycleWin,
     onReady,
@@ -586,6 +615,8 @@ const startClient = (
 
   const presence = createPresenceTracker();
   let localPresenceMeta: SyncPresenceMeta | undefined = initialPresenceMeta?.();
+  let localPresencePointer: SyncPresencePointer | undefined =
+    initialPresencePointer?.();
   let lastSentPresence: string | null = null;
   let lastPresenceSentAt = Number.NEGATIVE_INFINITY;
   let cancelPresenceThrottle: (() => void) | null = null;
@@ -632,6 +663,9 @@ const startClient = (
     );
     const frame = encodePresenceClientFrame({
       ...(localPresenceMeta === undefined ? {} : { meta: localPresenceMeta }),
+      ...(localPresencePointer === undefined
+        ? {}
+        : { pointer: localPresencePointer }),
       selection: wireSelection,
       version,
     });
@@ -737,6 +771,20 @@ const startClient = (
   };
 
   let browserLifecycle: ReturnType<typeof attachBrowserLifecycle> | null = null;
+  const { commitAuthoredActors } = resolvedDecisions;
+  const isPlainEdit = commitAuthoredActors
+    ? (
+        step: Readonly<{
+          after: JsonEditorValue;
+          before: JsonEditorValue;
+          change: DocumentChange;
+        }>
+      ) => commitAuthoredActors(step).hasPlainEdit
+    : undefined;
+  const configuredDelegated = normalizeDelegatedActorMatchers(delegatedActors);
+  const delegatedWriters = new Map<string, string>();
+  const delegatedMints = new Map<string, ElementIdMint>();
+
   const writer = createWriter({
     asOpened,
     changed: writerChanged,
@@ -769,6 +817,13 @@ const startClient = (
     onDurabilityChange: () => {
       browserLifecycle?.syncBeforeUnload();
     },
+    isPlainEdit,
+    onDelegatedPruned: (actors) => {
+      for (const name of actors) {
+        delegatedWriters.delete(name);
+        delegatedMints.delete(name);
+      }
+    },
     onEvent: (event) => {
       if (destroyed) return;
       withoutUpdateTagContext(editor, () => {
@@ -786,9 +841,14 @@ const startClient = (
       const currentDoc = editor.read.value();
       const unsent = unsentOf();
 
-      lastProjectedDoc = currentDoc;
-      lastProjectedBatches = writer.outbox().batches;
+      if (frame.type === 'presence_state') {
+        lastProjectedDoc = currentDoc;
+        lastProjectedBatches = writer.outbox().batches;
+      }
       presence.handleFrame(frame, currentDoc, unsent.changes, unsent.base);
+    },
+    onProjectedGrant: () => {
+      presence.clearPointers();
     },
     onSnapshot: (_doc, version) => {
       const currentDoc = editor.read.value();
@@ -856,6 +916,7 @@ const startClient = (
       fits,
       fresh: false,
       gridSpec,
+      isPlainEdit,
       isSetValued,
       judge,
       onDurabilityChange: () => {
@@ -892,19 +953,41 @@ const startClient = (
 
   for (const entry of writer.rebuilds()) rebuild(entry);
 
-  const delegatedSet = new Set(
-    (delegatedActors ?? []).filter((name) => name.length > 0 && name !== actor)
-  );
-  const delegatedWriters = new Map<string, string>();
-  const delegatedMints = new Map<string, ElementIdMint>();
+  const isConfiguredDelegated = (name: string): boolean =>
+    matchesDelegatedActorMatcher(configuredDelegated, actor, name);
 
-  for (const name of delegatedSet) {
-    delegatedWriters.set(
-      name,
-      record.head.delegated?.[name]?.writer ?? randomUuid()
-    );
-    delegatedMints.set(name, createElementIdMint());
-  }
+  const getOrCreateDelegatedWriter = (name: string): string | undefined => {
+    if (!isConfiguredDelegated(name)) return undefined;
+
+    let delegatedWriter = delegatedWriters.get(name);
+
+    if (delegatedWriter === undefined) {
+      const delegatedHead = writer.outbox().head.delegated;
+
+      delegatedWriter =
+        delegatedHead && Object.hasOwn(delegatedHead, name)
+          ? (delegatedHead[name]?.writer ?? randomUuid())
+          : randomUuid();
+      delegatedWriters.set(name, delegatedWriter);
+    }
+
+    return delegatedWriter;
+  };
+
+  const getOrCreateDelegatedMint = (
+    name: string
+  ): ElementIdMint | undefined => {
+    if (!isConfiguredDelegated(name)) return undefined;
+
+    let mint = delegatedMints.get(name);
+
+    if (mint === undefined) {
+      mint = createElementIdMint();
+      delegatedMints.set(name, mint);
+    }
+
+    return mint;
+  };
 
   const routeDelegated = (
     change: DocumentChange,
@@ -913,7 +996,7 @@ const startClient = (
   ): Readonly<{ actor: string; writer: string }> | undefined => {
     const activeViewAuthor = getViewAuthor(getAuthoredUpdateView(editor));
     const onDelegatedView =
-      activeViewAuthor !== undefined && delegatedSet.has(activeViewAuthor);
+      activeViewAuthor !== undefined && isConfiguredDelegated(activeViewAuthor);
 
     if (
       activeViewAuthor !== undefined &&
@@ -925,11 +1008,11 @@ const startClient = (
       );
     }
 
-    if (delegatedSet.size === 0) return undefined;
+    if (configuredDelegated.length === 0) return undefined;
 
     if (!resolvedDecisions.commitAuthoredActors) {
       if (onDelegatedView && activeViewAuthor !== undefined) {
-        const delegatedWriter = delegatedWriters.get(activeViewAuthor);
+        const delegatedWriter = getOrCreateDelegatedWriter(activeViewAuthor);
 
         if (delegatedWriter !== undefined) {
           return { actor: activeViewAuthor, writer: delegatedWriter };
@@ -941,7 +1024,7 @@ const startClient = (
 
     if (resolvedDecisions.changesVerdicts(change)) {
       if (onDelegatedView && activeViewAuthor !== undefined) {
-        const delegatedWriter = delegatedWriters.get(activeViewAuthor);
+        const delegatedWriter = getOrCreateDelegatedWriter(activeViewAuthor);
 
         if (
           delegatedWriter !== undefined &&
@@ -972,7 +1055,7 @@ const startClient = (
     });
     const mutatedActors = info.mutatedActors ?? info.actors;
     const mintedDelegated = info.mintedActors.filter((name) =>
-      delegatedSet.has(name)
+      isConfiguredDelegated(name)
     );
 
     if (info.mintedActors.length > 1 && mintedDelegated.length > 0) {
@@ -990,7 +1073,7 @@ const startClient = (
       }
 
       const delegatedWriter =
-        only === undefined ? undefined : delegatedWriters.get(only);
+        only === undefined ? undefined : getOrCreateDelegatedWriter(only);
 
       if (only !== undefined && delegatedWriter !== undefined) {
         const mutatesOtherActor = mutatedActors.some((name) => name !== only);
@@ -1017,7 +1100,7 @@ const startClient = (
         (name) => name !== activeViewAuthor
       );
       const referencesOtherDelegate = info.actors.some(
-        (name) => name !== activeViewAuthor && delegatedSet.has(name)
+        (name) => name !== activeViewAuthor && isConfiguredDelegated(name)
       );
       const foreignOnlyActors =
         info.actors.length > 0 && !info.actors.includes(activeViewAuthor);
@@ -1033,7 +1116,7 @@ const startClient = (
         );
       }
 
-      const delegatedWriter = delegatedWriters.get(activeViewAuthor);
+      const delegatedWriter = getOrCreateDelegatedWriter(activeViewAuthor);
 
       if (
         delegatedWriter !== undefined &&
@@ -1211,11 +1294,11 @@ const startClient = (
   const resumePlacement = suspendMovePlacement(getEditorRuntimeOwner(editor));
   const unbindRoom = bindSharedRoom(editor);
   const stopWriterScope = registerSyncWriterScope(editor, (name) =>
-    name === actor ? writerId : (delegatedWriters.get(name) ?? null)
+    name === actor ? writerId : (getOrCreateDelegatedWriter(name) ?? null)
   );
   const stopActorMint = registerSyncActorElementMint(
     editor,
-    (name) => delegatedMints.get(name) ?? null
+    (name) => getOrCreateDelegatedMint(name) ?? null
   );
 
   const detach = () => {
@@ -1287,7 +1370,7 @@ const startClient = (
       return { ok: true };
     }
 
-    const delegatedWriter = delegatedWriters.get(viewAuthor);
+    const delegatedWriter = getOrCreateDelegatedWriter(viewAuthor);
 
     if (!delegatedWriter) return { ok: false };
     if (policy === undefined) return { ok: false };
@@ -1363,7 +1446,7 @@ const startClient = (
     }
 
     const decideMint = route.delegated
-      ? (delegatedMints.get(route.delegated.actor) ??
+      ? (getOrCreateDelegatedMint(route.delegated.actor) ??
         getCompiledEditorSchema(editor).elementIdMint)
       : getCompiledEditorSchema(editor).elementIdMint;
     const freshChange = remintIntroducedIds(rebased.change, rebased.view, () =>
@@ -1622,7 +1705,7 @@ const startClient = (
     }
 
     const adoptedMint = route.delegated
-      ? (delegatedMints.get(route.delegated.actor) ??
+      ? (getOrCreateDelegatedMint(route.delegated.actor) ??
         getCompiledEditorSchema(editor).elementIdMint)
       : getCompiledEditorSchema(editor).elementIdMint;
     const freshChange = remintIntroducedIds(targetChange, targetHead, () =>
@@ -1862,6 +1945,9 @@ const startClient = (
     remoteCursor: presence.remoteCursor,
     remoteCursorIds: presence.remoteCursorIds,
     remoteCursors: presence.remoteCursors,
+    remotePointer: presence.remotePointer,
+    remotePointerIds: presence.remotePointerIds,
+    remotePointers: presence.remotePointers,
     recover: () => {
       const recovered = deciding.then(() => writer.recover());
 
@@ -1901,6 +1987,23 @@ const startClient = (
       localPresenceMeta = nextMeta;
       sendLocalPresence(false);
     },
+    setPresencePointer: (pointer) => {
+      let nextPointer: SyncPresencePointer | undefined;
+
+      if (pointer !== null) {
+        const parsed = readPresencePointer(pointer);
+
+        if (!parsed) {
+          throw new TypeError('Invalid sync presence pointer.');
+        }
+        nextPointer = parsed;
+      }
+      if (samePresencePointer(localPresencePointer, nextPointer)) {
+        return;
+      }
+      localPresencePointer = nextPointer;
+      sendLocalPresence(false);
+    },
     state: currentState,
     subscribe: (listener) => {
       listeners.add(listener);
@@ -1915,6 +2018,10 @@ const startClient = (
     subscribeRemoteCursor: presence.subscribeCursor,
     subscribeRemoteCursorIds: presence.subscribeIds,
     subscribeRemoteCursors: presence.subscribeRemoteCursors,
+    subscribeRemotePointer: presence.subscribePointer,
+    subscribeRemotePointerIds: presence.subscribePointerIds,
+    subscribeRemotePointers: presence.subscribePointers,
+    subscribeRemoteSelection: presence.subscribeSelection,
     whenSynced: () => {
       if (destroyed) {
         return Promise.reject(new Error('Sync session was destroyed.'));

@@ -161,20 +161,16 @@ export default function CursorChatDemo(): React.ReactNode {
     for (const timer of timersRef.current.splice(0)) clearTimeout(timer);
     const { emoji, text } = REACTIONS[sentRef.current % REACTIONS.length];
     sentRef.current += 1;
-    const { x, y } = PEERS[1].boardPointer;
-    const board = surface === 'board' ? { boardX: x, boardY: y } : null;
     for (const [step, delay] of FRAME_DELAYS.entries()) {
       const chat =
         step < 4 ? text.slice(0, (text.length * (step + 1)) / 4) : '';
       const meta = encodeCursorChatMeta({
-        ...board,
         burstEmoji: step === 3 ? emoji : null,
         burstSeq: sentRef.current,
         phase: step < 3 ? 'typing' : 'sent',
         text: chat,
       });
-      const show = () =>
-        lin.api.sync.setPresenceMeta(board || chat ? meta : null);
+      const show = () => lin.api.sync.setPresenceMeta(chat ? meta : null);
       timersRef.current.push(setTimeout(show, delay));
     }
   };

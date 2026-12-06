@@ -1794,6 +1794,33 @@ export const steps = [
     key: [],
   },
   {
+    name: 'spatial-pointer-agent-scale-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:spatial-pointer-agent-scale-invariants',
+    light: 'pnpm check:spatial-pointer-agent-scale-invariants --light',
+    invariant:
+      'Spatial pointer wire normalization, O(1) per-peer subscription isolation with zero selection decodes on pointer-only moves, #13 lens / projectRead / DO hibernation / #18 schema pointer confinement, #15 durable lease pointer hydration, and 256-explicit + delimiter-terminated prefix delegated actor scale with revocation-safe outbox handling hold.',
+    fix: 'Fix packages/plitejs/src/sync/{wire/presence.ts,wire/delegated.ts,wire/transport.ts,server/grant.ts,server/server.ts,cloudflare/room.ts,client/presence.ts,client/client.ts,client/writer.ts,plugin.ts,react/hooks.ts} and rerun pnpm check spatial-pointer-agent-scale-invariants',
+    affected: runsScript(
+      'packages/plitejs/scripts/spatial-pointer-agent-scale-invariants.ts',
+      'packages/plitejs/src/core/authored-runtime.ts',
+      'packages/plitejs/src/sync/wire/presence.ts',
+      'packages/plitejs/src/sync/wire/delegated.ts',
+      'packages/plitejs/src/sync/wire/transport.ts',
+      'packages/plitejs/src/sync/server/grant.ts',
+      'packages/plitejs/src/sync/server/server.ts',
+      'packages/plitejs/src/sync/cloudflare/room.ts',
+      'packages/plitejs/src/sync/client/presence.ts',
+      'packages/plitejs/src/sync/client/client.ts',
+      'packages/plitejs/src/sync/client/writer.ts',
+      'packages/plitejs/src/sync/plugin.ts',
+      'packages/plitejs/src/sync/react/hooks.ts',
+      'packages/platejs/src/sync/'
+    ),
+    key: [],
+  },
+  {
     name: 'outbox-actor-leases-invariants',
     cores: 2,
     private: true,

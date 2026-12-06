@@ -1,16 +1,29 @@
-import { readJsonMeta } from './json';
+import { hasLoneSurrogate, readJsonMeta } from './json';
 import { measureMessage } from './protocol';
 
 export const SYNC_PRESENCE_PREFIX = 'p:';
 
-/** Max UTF-8 bytes allowed on the wire for any single ephemeral presence frame. */
+/** Max UTF-8 bytes allowed on the wire for any single inbound client ephemeral presence frame. */
 export const SYNC_MAX_PRESENCE_BYTES = 4096;
 
 /** Largest UTF-8 byte size allowed for serialized `p:` presence metadata. */
 export const SYNC_MAX_PRESENCE_META_BYTES = 256;
 
+/** Maximum UTF-16 code-unit length allowed for a spatial pointer surface name. */
+export const SYNC_MAX_PRESENCE_SURFACE_LENGTH = 64;
+
 /** Plain JSON object advertised with a peer's ephemeral presence (`<= 256 B`). */
 export type SyncPresenceMeta = Readonly<Record<string, unknown>>;
+
+/** Spatial 2D pointer coordinate advertised in ephemeral sync presence. */
+export type SyncPresencePointer = Readonly<{
+  /** Optional surface namespace (1..64 chars), e.g. `'board'` or `'document'`. */
+  surface?: string;
+  /** Finite horizontal coordinate in the named surface's coordinate space. */
+  x: number;
+  /** Finite vertical coordinate in the named surface's coordinate space. */
+  y: number;
+}>;
 
 /** Wire-encoded selection endpoint addressed by element ID, text-stream offset, and optional named root. */
 export type SyncWirePoint = Readonly<{
@@ -27,6 +40,7 @@ export type SyncWireSelection = Readonly<{
 
 export type SyncPresenceClientFrame = Readonly<{
   meta?: SyncPresenceMeta;
+  pointer?: SyncPresencePointer;
   selection: SyncWireSelection | null;
   version: number;
 }>;
@@ -35,6 +49,7 @@ export type SyncPresencePeerState = Readonly<{
   actor: string;
   meta?: SyncPresenceMeta;
   peer: string;
+  pointer?: SyncPresencePointer;
   selection: SyncWireSelection | null;
   version: number;
 }>;
@@ -44,6 +59,7 @@ export type SyncPresenceServerFrame =
       actor: string;
       meta?: SyncPresenceMeta;
       peer: string;
+      pointer?: SyncPresencePointer;
       selection: SyncWireSelection | null;
       type: 'presence';
       version: number;
@@ -60,8 +76,72 @@ export type SyncPresenceServerFrame =
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (!isRecord(value)) return false;
+
+  const proto = Object.getPrototypeOf(value) as unknown;
+
+  return proto === Object.prototype || proto === null;
+};
+
 const isSafeCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+const isValidSurface = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.length > 0 &&
+  value.length <= SYNC_MAX_PRESENCE_SURFACE_LENGTH &&
+  !value.includes('\0') &&
+  !hasLoneSurrogate(value);
+
+/**
+ * Validates and normalizes a spatial pointer coordinate (`-0` -> `0`, finite
+ * `x`/`y`, optional `surface` 1..64 chars, strict plain object with no extra or
+ * symbol keys).
+ */
+export const readPresencePointer = (
+  value: unknown
+): SyncPresencePointer | null => {
+  if (!isPlainObject(value) || Object.getOwnPropertySymbols(value).length > 0) {
+    return null;
+  }
+
+  for (const key of Object.keys(value)) {
+    if (key !== 'x' && key !== 'y' && key !== 'surface') return null;
+  }
+
+  const { surface, x, y } = value;
+
+  if (
+    typeof x !== 'number' ||
+    !Number.isFinite(x) ||
+    typeof y !== 'number' ||
+    !Number.isFinite(y)
+  ) {
+    return null;
+  }
+
+  if (surface !== undefined && !isValidSurface(surface)) {
+    return null;
+  }
+
+  return Object.freeze({
+    ...(surface === undefined ? {} : { surface }),
+    x: x === 0 ? 0 : x,
+    y: y === 0 ? 0 : y,
+  });
+};
+
+export const samePresencePointer = (
+  left: SyncPresencePointer | undefined,
+  right: SyncPresencePointer | undefined
+): boolean =>
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    left.x === right.x &&
+    left.y === right.y &&
+    left.surface === right.surface);
 
 const isWirePoint = (value: unknown): value is SyncWirePoint =>
   isRecord(value) &&
@@ -134,6 +214,15 @@ export const readPresencePeerState = (
     return null;
   }
 
+  let parsedPointer: SyncPresencePointer | undefined;
+
+  if (value.pointer !== undefined) {
+    const checked = readPresencePointer(value.pointer);
+
+    if (!checked) return null;
+    parsedPointer = checked;
+  }
+
   const parsedMeta =
     value.meta === undefined
       ? undefined
@@ -143,6 +232,7 @@ export const readPresencePeerState = (
     actor: value.actor,
     ...(parsedMeta === undefined ? {} : { meta: parsedMeta }),
     peer: value.peer,
+    ...(parsedPointer === undefined ? {} : { pointer: parsedPointer }),
     selection: cloneWireSelection(value.selection),
     version: value.version,
   };
@@ -191,8 +281,18 @@ export const parsePresenceClientFrame = (
     meta = checked;
   }
 
+  let pointer: SyncPresencePointer | undefined;
+
+  if (parsed.pointer !== undefined) {
+    const checked = readPresencePointer(parsed.pointer);
+
+    if (!checked) return null;
+    pointer = checked;
+  }
+
   return {
     ...(meta === undefined ? {} : { meta }),
+    ...(pointer === undefined ? {} : { pointer }),
     selection: cloneWireSelection(parsed.selection),
     version: parsed.version,
   };
@@ -222,6 +322,9 @@ export const parsePresenceServerFrame = (
             actor: peerState.actor,
             ...(peerState.meta === undefined ? {} : { meta: peerState.meta }),
             peer: peerState.peer,
+            ...(peerState.pointer === undefined
+              ? {}
+              : { pointer: peerState.pointer }),
             selection: peerState.selection,
             type: 'presence',
             version: peerState.version,

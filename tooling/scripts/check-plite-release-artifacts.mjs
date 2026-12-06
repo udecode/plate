@@ -1062,6 +1062,8 @@ export const PLATE_FACADE_DIFFS = {
       'useSyncRemoteCursor',
       'useSyncRemoteCursorGeometry',
       'useSyncRemoteCursorIds',
+      'useSyncRemotePointer',
+      'useSyncRemotePointerIds',
       'useSyncStatus',
     ],
   },

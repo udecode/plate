@@ -1,7 +1,9 @@
 import type { AnyEditor, Editor, Value } from '../../interfaces/editor';
 import {
   SYNC_MAX_PRESENCE_META_BYTES,
+  SYNC_MAX_PRESENCE_SURFACE_LENGTH,
   type SyncPresenceMeta,
+  type SyncPresencePointer,
   type SyncWirePoint,
   type SyncWireSelection,
 } from '../wire/presence';
@@ -13,7 +15,12 @@ import {
   type SyncRoomEvent,
   type SyncSubmitRefusal,
 } from '../wire/protocol';
-import { SYNC_MAX_ENTRY_META_BYTES } from './grant';
+import {
+  SYNC_MAX_DELEGATED_ACTORS,
+  SYNC_MAX_ENTRY_META_BYTES,
+  SYNC_MAX_GRANT_BYTES,
+  SYNC_MAX_GRANT_META_BYTES,
+} from './grant';
 import { loopbackTransport } from './loopback';
 import { memoryStorage } from './memory-storage';
 import {
@@ -120,9 +127,13 @@ export {
   loopbackTransport,
   memoryStorage,
   parseSyncUpgradeProtocol,
+  SYNC_MAX_DELEGATED_ACTORS,
   SYNC_MAX_ENTRY_META_BYTES,
   SYNC_MAX_EVENT_BYTES,
+  SYNC_MAX_GRANT_BYTES,
+  SYNC_MAX_GRANT_META_BYTES,
   SYNC_MAX_PRESENCE_META_BYTES,
+  SYNC_MAX_PRESENCE_SURFACE_LENGTH,
   SYNC_WEBSOCKET_PROTOCOL,
   webSocketHandler,
 };
@@ -173,6 +184,7 @@ export type {
   SyncOutboxListOptions,
   SyncPeerMatch,
   SyncPresenceMeta,
+  SyncPresencePointer,
   SyncProjectedConnectionCursor,
   SyncProjectionCursor,
   SyncProjectionCursorCommit,

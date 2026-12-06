@@ -85,14 +85,20 @@ export const isSyncRefusal = (value: unknown): value is SyncRefusal => {
 };
 
 /**
- * Delegated actor authorization inside a parent `SyncGrant`. Plain strings
- * default fail-closed to `'suggest'`; `'edit'` requires a parent `'edit'` grant.
+ * Delegated actor authorization inside a parent `SyncGrant`. Plain strings and
+ * omitted `access` default fail-closed to `'suggest'`; `'edit'` requires a
+ * parent `'edit'` grant. Prefix entries (`{ prefix }`) must end with `:` or `/`
+ * and authorize strict proper extensions (`actor.length > prefix.length`).
  */
 export type SyncDelegatedActor =
   | string
   | Readonly<{
       access?: 'suggest' | 'edit';
       actor: string;
+    }>
+  | Readonly<{
+      access?: 'suggest' | 'edit';
+      prefix: string;
     }>;
 
 /** Neutral sync/authored capability contracts shared between core, authored, and sync without cross-entrypoint imports. */
@@ -101,7 +107,7 @@ export type SyncGrant = Readonly<{
   actor: string;
   /** Optional Unix epoch milliseconds when this grant expires. */
   expiresAt?: number;
-  /** Optional caller-defined JSON metadata (validated & frozen inside the 1024 B grant budget). */
+  /** Optional caller-defined JSON metadata (validated & frozen inside the 1024 B meta budget). */
   meta?: Readonly<Record<string, unknown>>;
 }> &
   (
@@ -113,7 +119,7 @@ export type SyncGrant = Readonly<{
     | Readonly<{
         access: 'edit' | 'suggest';
         decide: boolean;
-        /** Optional delegated actors this session may act for (strings default to `'suggest'`; `'edit'` requires parent `'edit'`; always `decide: false`). */
+        /** Optional delegated actors or delimiter-terminated prefixes this session may act for (always `decide: false`). */
         delegatedActors?: readonly SyncDelegatedActor[];
       }>
   );

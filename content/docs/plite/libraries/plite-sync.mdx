@@ -18,7 +18,7 @@ npm install plitejs react react-dom
 | Subpath | Purpose |
 | --- | --- |
 | `plitejs/sync` | Headless `sync()` plugin, `webSocketTransport()`, and client types. |
-| `plitejs/sync/react` | `remoteCursorDecoration` and React hooks for status, kept conflicts, and remote cursors. |
+| `plitejs/sync/react` | `remoteCursorDecoration` and React hooks for status, kept conflicts, remote cursors, and spatial pointers. |
 | `plitejs/sync/server` | `createSyncServer()`, `memoryStorage()`, `loopbackTransport()`, `webSocketHandler()`, and protocol helpers. |
 | `plitejs/sync/postgres` | Driver-free `postgresStorage({ transaction })` adapter and `postgresSyncSchemaSql()` DDL helper. |
 | `plitejs/sync/cloudflare` | `syncRoom()`, `SyncRoomHost`, and `sqliteStorage()` for Cloudflare Durable Objects. |
@@ -97,7 +97,7 @@ const editor = createEditor({
 });
 ```
 
-`sync()` mounts a 14-method service at `editor.api.sync`:
+`sync()` mounts the room service at `editor.api.sync`:
 
 ```ts
 const status = editor.api.sync.status();
@@ -106,8 +106,9 @@ const stopEvents = editor.api.sync.subscribeEvent((event) => {
   if (event.name === "comment:created") refreshComments(event.payload);
 });
 
-// Advertise optional bounded presence metadata (<= 256 UTF-8 bytes)
+// Advertise optional bounded presence metadata (<= 256 UTF-8 bytes) and spatial pointer
 editor.api.sync.setPresenceMeta({ status: "editing" });
+editor.api.sync.setPresencePointer({ surface: "board", x: 320, y: 180 });
 
 // Pause and resume sync, then wait until caught up with unsent === 0
 editor.api.sync.setOnline(false);
@@ -138,20 +139,20 @@ When an offline or policy-refused batch cannot merge automatically, it moves to 
 
 `createSyncServer` provides five neutral server hooks:
 
-- **`SyncGrant.meta`:** Plain JSON metadata validated recursively inside the 1,024-byte grant budget and forwarded to `onAdmit` and `projectRead` (`onAdmit` can copy fields into `entryMeta` for `onSettled`).
+- **`SyncGrant.meta` and `delegatedActors`:** `SyncGrant.meta` accepts plain JSON metadata validated recursively within `SYNC_MAX_GRANT_META_BYTES` (`1024` UTF-8 bytes) inside the `SYNC_MAX_GRANT_BYTES` (`16384` UTF-8 bytes) grant envelope and forwards it to `onAdmit` and `projectRead` (`onAdmit` can copy fields into `entryMeta` for `onSettled`). `delegatedActors` accepts up to `SYNC_MAX_DELEGATED_ACTORS` (`256`) entries of `string`, `{ access: 'suggest' | 'edit'; actor: string }`, or O(1)-byte delimiter-terminated `{ access?: 'suggest' | 'edit'; prefix: string }` (`2..128` chars ending in `:` or `/`; exact actor beats prefix, longest prefix wins, and the grant's own `actor` never matches a delegated rule). Grants with more than `32` entries or `{ prefix }` entries require upgraded v2 clients, and `sync({ delegatedActors })` throws `TypeError` on invalid entries.
 - **`onAdmit(ctx)`:** Async write admission before settlement returning `{ allow: true, entryMeta?, outbox? }` (`entryMeta <= 4096` bytes persisted on `StoredEntry`, optional `outbox` intents committed in the same storage transaction) or `{ allow: false, reason: 'policy' | 'grant', code? }` (`1` to `64` printable ASCII characters). May run more than once for a batch if a storage CAS retry fires.
 - **`triggers` (`defineTrigger` from `plitejs`):** Synchronous pure commit hooks evaluated after admission against `ctx.before`, `ctx.after`, `ctx.change`, `ctx.changed`, `ctx.read`, `ctx.origin`, and `ctx.hopDepth`. Each trigger suppresses self-origin loops (`origin === 'trigger:<id>'`), exact/prefix `ignoreOrigins`, and commits at or above `maxHopDepth` (default `8`, max `32`). Emitted `OutboxIntent` rows persist atomically with the document entry in `SyncStorage.settle`; throwing or returning a thenable rolls back the room editor and refuses the batch.
-- **`lens(grant, { room })`:** Return an `EditorLens` (including optional sub-block `text.mask` via `defineLens`) or `null` for any `'read'`, `'suggest'`, or `'edit'` grant. When non-null, `lens` takes precedence over `projectRead` for that grant. The server streams ID-anchored `projectDocumentChange` deltas under `SYNC_LENS_WRITER`, emits zero frames on hidden-only commits, lifts inbound writes with `liftLensChange` (replaying plain `'suggest'` edits through `authored()` in propose mode), verifies post-rebase head confinement, reconciles server-rewritten echoes via `txId`, fences grant changes with `projectionToken`, persists `lensCursor` across Durable Object hibernation, and remaps presence selections bidirectionally across `text.mask` while suppressing hidden-block and interior-mask cursors.
-- **`projectRead(document, grant)` and `projectionKey?(grant)`:** Per-commit memoized read projection on cloned `JsonEditorValue` for `access: 'read'` peers when `lens` is unset or returns `null`. Projected read peers receive schema-validated snapshots only, never write to canonical outboxes, suppress presence selections bidirectionally, and fail closed (`1011`) per viewer on error.
+- **`lens(grant, { room })`:** Return an `EditorLens` (including optional sub-block `text.mask` via `defineLens`) or `null` for any `'read'`, `'suggest'`, or `'edit'` grant. When non-null, `lens` takes precedence over `projectRead` for that grant. The server streams ID-anchored `projectDocumentChange` deltas under `SYNC_LENS_WRITER`, emits zero frames on hidden-only commits, lifts inbound writes with `liftLensChange` (replaying plain `'suggest'` edits through `authored()` in propose mode), verifies post-rebase head confinement, reconciles server-rewritten echoes via `txId`, fences grant changes with `projectionToken`, persists `lensCursor` across Durable Object hibernation, remaps presence selections bidirectionally across `text.mask` while suppressing hidden-block and interior-mask cursors, and strips spatial `pointer` presence bidirectionally.
+- **`projectRead(document, grant)` and `projectionKey?(grant)`:** Per-commit memoized read projection on cloned `JsonEditorValue` for `access: 'read'` peers when `lens` is unset or returns `null`. Projected read peers receive schema-validated snapshots only, never write to canonical outboxes, suppress presence selections and spatial pointers bidirectionally, and fail closed (`1011`) per viewer on error.
 - **`server.broadcast(room, event, match?)`:** Push a best-effort one-way `SyncRoomEvent` (`{ name, payload? }`, up to `SYNC_MAX_EVENT_BYTES = 16384` UTF-8 bytes) to live, non-expired, non-rejoining peers without writing to `SyncStorage` (cold restored rooms read `storage.peek` only for epoch verification). When `lens` or `projectRead` is active on a peer, `broadcast` fails closed and excludes that peer both when `match` is omitted and when `match` is a `SyncPeerMatch` object; pass an explicit synchronous `(grant, peer) => boolean` predicate returning literal `true` to opt projected peers in. Subscribe on clients via `editor.api.sync.subscribeEvent(listener)` (buffered in order behind document frames during IME composition, capped at 64 held events).
-- **`server.setPresence(room, grant, presence, options?)` and `server.listActorLeases(room)`:** Persist (`SyncServerPresenceInput`: `{ selection, meta?, ttlMs?, version? }`, `ttlMs` in `1000..300000`) or clear (`null`) a durable TTL-leased headless actor presence record in `SyncStorage` (`maxActorLeases` default `256`, max `1024`). Returns `Promise<SyncActorLeaseResult>` with a room-monotonic `generation` token (preserved on matching `options.expectedGeneration` renewal, bumped on takeover, surviving `resetEpoch`). Active leases broadcast on `p:` frames, remap coordinates across active `lens` views, hydrate on cold servers, and expire automatically.
+- **`server.setPresence(room, grant, presence, options?)` and `server.listActorLeases(room)`:** Persist (`SyncServerPresenceInput`: `{ selection?, pointer?, meta?, ttlMs?, version? }`, full-replace on every call, `ttlMs` in `1000..300000`) or clear (`null`) a durable TTL-leased headless actor presence record in `SyncStorage` (`maxActorLeases` default `256`, max `1024`). Returns `Promise<SyncActorLeaseResult>` with a room-monotonic `generation` token (preserved on matching `options.expectedGeneration` renewal, bumped on takeover, surviving `resetEpoch`). Active leases broadcast on `p:` frames, remap selections across active `lens` views while stripping `pointer` on projected recipients, hydrate on cold servers, and expire automatically.
 - **Transactional outbox and projection cursors:** Drain committed outbox intents with `server.claimOutbox(room, { consumer, leaseMs?, limit?, topics? })`, acknowledge strictly with `server.ackOutbox(room, { claimToken, consumer, seqs })`, inspect pending rows without exposing claim tokens via `server.listOutbox(room, options?)`, and discover rooms with claimable intents via `server.listOutboxRooms(limit?)`. Track incremental read-model sync per consumer with `server.readProjectionDelta(room, consumer, { limit? })` (returning `'up-to-date'`, paged `'delta'`, or materialized `'snapshot'` on cold start, compaction, or `resetEpoch`) and `server.commitProjectionCursor(room, consumer, update)`.
 - **`server.getDocument(room, options?)`:** Turn-free snapshot reader returning `SyncDocumentSnapshot | null` (including canonical head `revision` on unprojected head reads), safe inside `onAdmit` and `onSettled`. Fails closed when `lens` or `projectRead` is configured unless `{ grant }` or `{ raw: true }` is passed.
 - **`onSettled` / `onRefused` and `retentionMs` / `onBeforeCompact`:** Per-room FIFO detached observer chain (`onSettled` receives `revision`, `origin`, `hopDepth`, and committed `outbox`; errors route to `onError`; use `onRefused` as an out-of-band kill switch to call `server.disconnect` or `server.updateGrant` without deadlocking) plus configurable history retention (default 30 days; `null` disables compaction) and exact-range pre-compaction archival or veto via `onBeforeCompact({ epoch, floor, room, throughVersion })` (at-least-once if a storage CAS retry fires).
 
 ## Authored changes
 
-Install `authored()` on both client editors and the server `editor` factory. `createSyncServer` detects the `authored()` capability automatically, enforces `SyncGrant` permissions (`access: 'read' | 'suggest' | 'edit'`, `decide`, optional `expiresAt`, `meta`, and per-actor `delegatedActors` as `string | { access: 'suggest' | 'edit'; actor: string }`), and synchronizes authored review marks, `authored-meta` records, and verdict records with document content. Use `server.run(room, grant, (view) => ..., options?)` or `server.update(room, grant, (tx, view) => ..., options?)` to run serialized server-side reads, suggestions, or direct edits under `server:<actor>` with isolated per-actor element ID minting. Pass `options` to fence and deduplicate server turns: `ifHead: { epoch, version?, revision? }` guards against concurrent head or revision movement (`'room-head'` refusal), `lease: { generation, leaseId? }` verifies durable actor lease ownership (`'lease'` refusal), `idempotencyKey` (or `cause: outboxIntent`) persists an actor-scoped receipt so retries return `{ duplicate: true, ok: true, receipt: { status: 'duplicate', ... }, revision }` without re-running `fn`, and `origin`/`hopDepth` (or `commitOrigin` update annotations) carry loop-prevention lineage into triggers and outbox intents. On synced client editors, `applyDiff()` from `plitejs/diff` commits through the same conditional-head slot when `unsent === 0` and records one isolated local Undo step.
+Install `authored()` on both client editors and the server `editor` factory. `createSyncServer` detects the `authored()` capability automatically, enforces `SyncGrant` permissions (`access: 'read' | 'suggest' | 'edit'`, `decide`, optional `expiresAt`, `meta`, and per-actor `delegatedActors` as `string | { access: 'suggest' | 'edit'; actor: string } | { access?: 'suggest' | 'edit'; prefix: string }`), and synchronizes authored review marks, `authored-meta` records, and verdict records with document content. Use `server.run(room, grant, (view) => ..., options?)` or `server.update(room, grant, (tx, view) => ..., options?)` to run serialized server-side reads, suggestions, or direct edits under `server:<actor>` with isolated per-actor element ID minting. Pass `options` to fence and deduplicate server turns: `ifHead: { epoch, version?, revision? }` guards against concurrent head or revision movement (`'room-head'` refusal), `lease: { generation, leaseId? }` verifies durable actor lease ownership (`'lease'` refusal), `idempotencyKey` (or `cause: outboxIntent`) persists an actor-scoped receipt so retries return `{ duplicate: true, ok: true, receipt: { status: 'duplicate', ... }, revision }` without re-running `fn`, and `origin`/`hopDepth` (or `commitOrigin` update annotations) carry loop-prevention lineage into triggers and outbox intents. On synced client editors, `applyDiff()` from `plitejs/diff` commits through the same conditional-head slot when `unsent === 0` and records one isolated local Undo step.
 
 ```ts
 import { createEditor } from "plitejs";
@@ -186,9 +187,9 @@ Give every production room a named `id` and `version` in its `defineEditorSchema
 
 Multi-root documents (`EditorDocumentValue` with `children` and named `roots`) synchronize in one canonical `DocumentChange` per commit, including root-qualified remote cursor selections.
 
-## React hooks and remote cursors
+## React hooks, remote cursors, and spatial pointers
 
-`plitejs/sync/react` exports `remoteCursorDecoration` and six React hooks that accept an explicit `editor` or read from the enclosing `<EditorRoot>`:
+`plitejs/sync/react` exports `remoteCursorDecoration` and eight React hooks that accept an explicit `editor` or read from the enclosing `<EditorRoot>`:
 
 ```tsx
 import {
@@ -198,19 +199,22 @@ import {
   useSyncRemoteCursor,
   useSyncRemoteCursorGeometry,
   useSyncRemoteCursorIds,
+  useSyncRemotePointer,
+  useSyncRemotePointerIds,
   useSyncStatus,
 } from "plitejs/sync/react";
 ```
 
 - `useSyncApi(editor?)` returns the view-bound `SyncApi`, or `null` when `editor` is absent or `sync()` is not installed.
-
 - `useSyncStatus(editor?)` returns `SyncStatus` (`{ access?, connection, decide?, stalled, stoppedReason?, unsent, version }`) where `connection` is `'opening' | 'connecting' | 'connected' | 'offline' | 'stopped'`. `sync()` exposes read-only state automatically while `connection === 'stopped'` or `access === 'read'` and blocks core writes while `connection === 'opening'`; transient `'connecting'` and `'offline'` states stay writable.
 - `useSyncKept(editor?)` returns the list of `SyncKeptItem` entries waiting for review.
 - `useSyncRemoteCursorIds(editor?)` returns sorted active remote peer IDs.
-- `useSyncRemoteCursor(peer, editor?)` returns `{ actor, meta?, peer, selection } | null` for one peer.
+- `useSyncRemoteCursor(peer, editor?)` returns `{ actor, meta?, peer, selection } | null` for one peer. Text-cursor hooks do not carry `pointer` and do not re-render on pointer-only moves.
 - `useSyncRemoteCursorGeometry(peer, { editableRef, editor? })` returns DOM `RangeGeometry | null` inside `editableRef`. Draw carets and labels only when `geometry.visible` is non-null, and clip paint to `geometry.clipRect`.
+- `useSyncRemotePointerIds(options?)` returns sorted active remote peer IDs that currently advertise a spatial `pointer` (`options?: { editor?, surface? }`; filtered to exact `options.surface` when provided, or all surfaces when omitted). Its array reference stays stable across coordinate-only moves on the same surface.
+- `useSyncRemotePointer(peer, options?)` returns `SyncRemotePointer` (`{ actor, meta?, peer, pointer: { x, y, surface? } }`) for one peer (or `null` when absent or on another surface), isolating re-renders to that peer (`options?: { editor?, surface? }`).
 
-To observe remote cursors or advertise bounded presence metadata (`<= 256` UTF-8 bytes, masked under `projectRead`, blocked on document/preview/propose-only views) without React, call `editor.api.sync.remoteCursors()`, `editor.api.sync.remoteCursor(peer)`, `editor.api.sync.setPresenceMeta(meta | null)`, and `editor.api.sync.subscribeRemoteCursors(listener)`.
+To observe remote cursors or spatial pointers, or to advertise presence without React, call `editor.api.sync.remoteCursors()`, `editor.api.sync.remoteCursor(peer)`, `editor.api.sync.remotePointers(surface?)`, `editor.api.sync.remotePointer(peer, surface?)`, `editor.api.sync.setPresenceMeta(meta | null)` (`<= 256` UTF-8 bytes), `editor.api.sync.setPresencePointer(pointer | null)` (`{ x, y, surface? }`, finite numbers, optional `surface` of `1..64` UTF-16 code units without NUL or lone surrogates; throttled at 50 ms on the wire and masked under `lens`/`projectRead`, blocked on document/preview/propose-only views), `editor.api.sync.subscribeRemoteCursors(listener)`, and `editor.api.sync.subscribeRemotePointers(listener, surface?)`.
 
 ## PostgreSQL storage
 

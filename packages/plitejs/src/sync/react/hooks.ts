@@ -15,7 +15,7 @@ import {
   useRangeGeometryOwner,
 } from '../../react/range-geometry';
 import type { SyncKeptItem } from '../client/client';
-import type { SyncRemoteCursor } from '../client/presence';
+import type { SyncRemoteCursor, SyncRemotePointer } from '../client/presence';
 import {
   createViewSyncApi,
   getActiveSyncController,
@@ -32,6 +32,7 @@ const GET_IDLE_STATUS = () => INITIAL_STATUS;
 const GET_EMPTY_KEPT = () => EMPTY_KEPT;
 const GET_EMPTY_IDS = () => EMPTY_IDS;
 const GET_NULL_CURSOR = (): SyncRemoteCursor | null => null;
+const GET_NULL_POINTER = (): SyncRemotePointer | null => null;
 const IDLE_RANGE_GEOMETRY_OWNER: RangeGeometryOwner = Object.freeze({
   activate: () => () => {},
   getServerSnapshot: () => null,
@@ -179,7 +180,7 @@ export function useSyncRemoteCursorGeometry(
             {
               read: () => controller.remoteCursor(peer)?.selection ?? null,
               subscribe: (_view, listener) =>
-                controller.subscribeRemoteCursor(peer, listener),
+                controller.subscribeRemoteSelection(peer, listener),
             },
             editableRef
           )
@@ -188,4 +189,66 @@ export function useSyncRemoteCursorGeometry(
   );
 
   return useRangeGeometryOwner(owner);
+}
+
+/** Options for `useSyncRemotePointerIds` and `useSyncRemotePointer`. */
+export type UseSyncRemotePointerOptions = Readonly<{
+  editor?: AnyEditor | null;
+  /** Optional surface filter (exact match against `pointer.surface`; omit for all surfaces). */
+  surface?: string;
+}>;
+
+/**
+ * Subscribes to the sorted list of remote peer IDs with an active spatial
+ * pointer (optionally filtered to `surface`). Coordinate moves on already-listed
+ * peers emit zero notifications.
+ */
+export function useSyncRemotePointerIds(
+  options?: UseSyncRemotePointerOptions
+): readonly string[] {
+  const contextEditor = useOptionalEditorContext() as AnyEditor | null;
+  const controller = resolveController(options?.editor, contextEditor);
+  const surface = options?.surface;
+
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      controller
+        ? controller.subscribeRemotePointerIds(listener, surface)
+        : () => {},
+    [controller, surface]
+  );
+  const getSnapshot = useCallback(
+    () => (controller ? controller.remotePointerIds(surface) : GET_EMPTY_IDS()),
+    [controller, surface]
+  );
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/**
+ * Subscribes to one remote collaborator's spatial pointer identified by `peer`
+ * (optionally restricted to `surface`), without waking on text selection changes.
+ */
+export function useSyncRemotePointer(
+  peer: string,
+  options?: UseSyncRemotePointerOptions
+): SyncRemotePointer | null {
+  const contextEditor = useOptionalEditorContext() as AnyEditor | null;
+  const controller = resolveController(options?.editor, contextEditor);
+  const surface = options?.surface;
+
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      controller
+        ? controller.subscribeRemotePointer(peer, listener, surface)
+        : () => {},
+    [controller, peer, surface]
+  );
+  const getSnapshot = useCallback(
+    () =>
+      controller ? controller.remotePointer(peer, surface) : GET_NULL_POINTER(),
+    [controller, peer, surface]
+  );
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

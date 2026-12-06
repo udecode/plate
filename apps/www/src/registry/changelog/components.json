@@ -1,6 +1,15 @@
 {
   "schemaVersion": 1,
   "components": {
+    "cursor-chat": [
+      "2026-12-06-cursor-chat-spatial-pointer",
+      "2026-12-02-cursor-chat-demo"
+    ],
+    "cursor-chat-demo": [
+      "2026-12-06-cursor-chat-spatial-pointer",
+      "2026-12-03-polish-cursor-chat-demo",
+      "2026-12-02-cursor-chat-demo"
+    ],
     "document-tabs": [
       "2026-12-06-fix-document-tabs-outline",
       "2026-12-04-ui-async-resilience",
@@ -1482,10 +1491,6 @@
       "2026-12-03-polish-context-chips-demo",
       "2026-12-02-simplify-wave-3b-demos"
     ],
-    "cursor-chat-demo": [
-      "2026-12-03-polish-cursor-chat-demo",
-      "2026-12-02-cursor-chat-demo"
-    ],
     "document-migration-demo": [
       "2026-12-03-polish-document-migration-demo",
       "2026-11-28-reads-selector-hooks",
@@ -1818,7 +1823,6 @@
       "2026-09-03-code-block-text-flow",
       "2026-09-03-huge-code-block-demo"
     ],
-    "cursor-chat": ["2026-12-02-cursor-chat-demo"],
     "document-tabs-demo": [
       "2026-12-02-document-tabs",
       "2026-12-02-polish-document-tabs-demo"

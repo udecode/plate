@@ -18,7 +18,7 @@ export type { DocumentChangeJson } from '../core/change/document-change';
 export type { SyncLocks } from './client/claim';
 export type { SyncKeptItem } from './client/client';
 export type { KeptReason } from './client/outbox';
-export type { SyncRemoteCursor } from './client/presence';
+export type { SyncRemoteCursor, SyncRemotePointer } from './client/presence';
 export type {
   SyncKeptAction,
   SyncKeptRefusal,
@@ -31,6 +31,7 @@ export {
   sync,
   type SyncApi,
   type SyncConnectionState,
+  type SyncDelegatedActorMatcher,
   type SyncPlugin,
   type SyncPluginOptions,
   type SyncRefusal,
@@ -39,7 +40,9 @@ export {
 } from './plugin';
 export {
   SYNC_MAX_PRESENCE_META_BYTES,
+  SYNC_MAX_PRESENCE_SURFACE_LENGTH,
   type SyncPresenceMeta,
+  type SyncPresencePointer,
 } from './wire/presence';
 export type { SyncDocumentSnapshot, SyncRoomEvent } from './wire/protocol';
 export type { StorageAdapter } from './wire/storage-adapter';
