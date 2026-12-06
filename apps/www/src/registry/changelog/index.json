@@ -20,6 +20,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-fix-plugin-rules-merge-demo",
+      "href": "/registry/changelog/2026-12-06-fix-plugin-rules-merge-demo.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fix Plugin Rules merge demo to remove an empty heading above a paragraph in one Backspace",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["plugin-rules-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-sync-review-stale-refusal",
       "href": "/registry/changelog/2026-12-06-sync-review-stale-refusal.json",
       "status": "draft",

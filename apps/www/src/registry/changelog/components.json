@@ -7,6 +7,10 @@
       "2026-12-02-document-tabs",
       "2026-12-02-polish-document-tabs-demo"
     ],
+    "plugin-rules-demo": [
+      "2026-12-06-fix-plugin-rules-merge-demo",
+      "2026-10-11-fix-demo-values"
+    ],
     "sync-review": [
       "2026-12-06-sync-review-stale-refusal",
       "2026-11-30-sync-ui-parity",
@@ -2963,7 +2967,6 @@
       "2026-10-11-fix-demo-values",
       "2026-08-13-fix-registry-install-dependencies"
     ],
-    "plugin-rules-demo": ["2026-10-11-fix-demo-values"],
     "align-demo": ["2026-10-11-fix-demo-values"],
     "markdown-joiner-transform": [
       "2026-09-29-markdown-joiner-removal",

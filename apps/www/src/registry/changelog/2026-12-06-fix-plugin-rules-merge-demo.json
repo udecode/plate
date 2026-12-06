@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-fix-plugin-rules-merge-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-fix-plugin-rules-merge-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix Plugin Rules merge demo to remove an empty heading above a paragraph in one Backspace",
+  "targets": [
+    {
+      "name": "plugin-rules-demo",
+      "files": [
+        "apps/www/src/registry/examples/demo.tsx",
+        "apps/www/src/registry/examples/values/plugin-rules-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-plugin-rules-fix-merge-demo-remove-d1c13884",
+      "kind": "fix",
+      "summary": "Fix Plugin Rules merge demo to remove an empty heading above a paragraph in one Backspace",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["plugin-rules-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-fix-plugin-rules-merge-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

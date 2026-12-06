@@ -98,10 +98,14 @@ export const pluginRulesValue: Value = (
     </hp>
 
     <hp>
-      <text />
+      <htext bold>Empty heading removal:</htext>
     </hp>
     <hheading level={2}>
-      Backspace at start removes empty paragraph above
+      <text />
     </hheading>
+    <hp>
+      Backspace at start removes the empty heading above and keeps this
+      paragraph.
+    </hp>
   </fragment>
 );

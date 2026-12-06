@@ -425,20 +425,22 @@ const plugins = [
 
 Before pressing `Backspace` at start:
 ```tsx
-<p>
-  <text />
-</p>
 <h1>
-  |Heading content
+  <text />
 </h1>
+<p>
+  |Paragraph content
+</p>
 ```
 
-After (empty paragraph removed):
+After (empty heading removed):
 ```tsx
-<h1>
-  |Heading content
-</h1>
+<p>
+  |Paragraph content
+</p>
 ```
+
+`Backspace` runs the current block's `rules.delete.start` before merging, so pressing `Backspace` at the start of a heading resets it to a paragraph before a later `Backspace` removes an empty block above.
 
 An empty block in a required `schema.content.prefix` slot, such as a title, is
 the exception. When the next sibling's content fits that slot as it stands, no
