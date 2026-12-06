@@ -64,6 +64,7 @@
     "check:heightmap-pagination-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/heightmap-pagination-invariants.ts",
     "check:diff-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/diff-invariants.ts",
     "check:native-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/native-invariants.ts",
+    "check:model-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/model-invariants.ts",
     "check:selection-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/selection-invariants.ts",
     "check:composing-gate-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/composing-gate-invariants.ts",
     "check:structured-selection-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/structured-selection-invariants.ts",

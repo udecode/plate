@@ -1,3 +1,4 @@
+import { cloneValue } from '../../core/clone';
 import type { EditorSchemaIdentity } from '../../interfaces/schema';
 import { randomUuid } from '../../internal/random-uuid';
 import {
@@ -266,7 +267,7 @@ const toPublicOutboxIntent = (row: StoredOutboxRow): OutboxIntent => ({
   hopDepth: row.hopDepth,
   idempotencyKey: row.idempotencyKey,
   origin: row.origin,
-  payload: structuredClone(row.payload),
+  payload: cloneValue(row.payload),
   principal: row.principal,
   revision: row.revision,
   room: row.room,
@@ -286,12 +287,12 @@ const toClaimedOutboxIntent = (row: StoredOutboxRow): ClaimedOutboxIntent => ({
 
 const cloneLease = (lease: SyncActorLease): SyncActorLease => ({
   ...lease,
-  presence: structuredClone(lease.presence),
+  presence: cloneValue(lease.presence),
 });
 
 const cloneCursor = (cursor: SyncProjectionCursor): SyncProjectionCursor => ({
   ...cursor,
-  ...(cursor.meta === undefined ? {} : { meta: structuredClone(cursor.meta) }),
+  ...(cursor.meta === undefined ? {} : { meta: cloneValue(cursor.meta) }),
 });
 
 const asStorageCall = <T>(read: () => T) =>
@@ -850,7 +851,7 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
           generation,
           leaseId: input.leaseId,
           peer: input.peer,
-          presence: structuredClone(input.presence),
+          presence: cloneValue(input.presence),
           renewedAt: input.now,
           ttlMs: Math.max(0, input.expiresAt - input.now),
         };

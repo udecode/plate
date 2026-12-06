@@ -62,6 +62,19 @@ const plateJsPlugins = {
 const htmlParserOwnerMessage =
   'Parse HTML with parseHtmlAst from packages/platejs/src/lib/plugins/html/htmlAst.ts, which needs no browser DOM.';
 
+const structuredCloneOwnerMessage =
+  'Use cloneValue from packages/plitejs/src/core/clone.ts (or cloneEditorJsonValue from packages/platejs/src/facade.ts) instead of raw structuredClone so Hermes runtimes and SharedArrayBuffer detachment stay guarded.';
+
+const structuredCloneGlobalRestriction = {
+  message: structuredCloneOwnerMessage,
+  name: 'structuredClone',
+};
+
+const structuredClonePropertyRestriction = {
+  message: structuredCloneOwnerMessage,
+  property: 'structuredClone',
+};
+
 const docxDomParserOwnerMessage =
   'DOCX Word paste builds a DOM document only through parseDocxHtml in packages/platejs/src/docx/html/domParser.internal.ts. HTML that needs no DOM document goes through parseHtmlAst from packages/platejs/src/lib/plugins/html/htmlAst.ts.';
 
@@ -458,13 +471,33 @@ const config = defineConfig({
       },
     },
     {
+      files: ['packages/plitejs/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}'],
+      excludeFiles: [
+        'packages/plitejs/src/core/clone.ts',
+        'packages/plitejs/src/**/*.spec.*',
+        'packages/plitejs/src/**/*.test.*',
+        'packages/plitejs/src/**/__tests__/**',
+      ],
+      rules: {
+        'no-restricted-globals': ['error', structuredCloneGlobalRestriction],
+        'no-restricted-properties': [
+          'error',
+          structuredClonePropertyRestriction,
+        ],
+      },
+    },
+    {
       files: [
         'packages/plitejs/src/dom/plugin/dom-clipboard-runtime.ts',
         'packages/plitejs/src/dom/plugin/dom-drag.ts',
         'packages/plitejs/src/react/editable/content-root-navigation.ts',
       ],
       rules: {
-        'no-restricted-properties': ['error', editorWindowRestriction],
+        'no-restricted-properties': [
+          'error',
+          editorWindowRestriction,
+          structuredClonePropertyRestriction,
+        ],
       },
     },
     {
@@ -479,11 +512,13 @@ const config = defineConfig({
         'no-restricted-globals': [
           'error',
           { name: 'DOMParser', message: htmlParserOwnerMessage },
+          structuredCloneGlobalRestriction,
         ],
         'no-restricted-properties': [
           'error',
           { property: 'DOMParser', message: htmlParserOwnerMessage },
           nodeConstantRestriction,
+          structuredClonePropertyRestriction,
         ],
       },
     },
@@ -501,11 +536,23 @@ const config = defineConfig({
         'no-restricted-globals': [
           'error',
           { name: 'DOMParser', message: docxDomParserOwnerMessage },
+          structuredCloneGlobalRestriction,
         ],
         'no-restricted-properties': [
           'error',
           { property: 'DOMParser', message: docxDomParserOwnerMessage },
           nodeConstantRestriction,
+          structuredClonePropertyRestriction,
+        ],
+      },
+    },
+    {
+      files: ['packages/platejs/src/docx/html/domParser.internal.ts'],
+      rules: {
+        'no-restricted-globals': ['error', structuredCloneGlobalRestriction],
+        'no-restricted-properties': [
+          'error',
+          structuredClonePropertyRestriction,
         ],
       },
     },

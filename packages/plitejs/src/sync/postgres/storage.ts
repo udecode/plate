@@ -1,3 +1,4 @@
+import { cloneValue } from '../../core/clone';
 import type { EditorSchemaIdentity } from '../../interfaces/schema';
 import { randomUuid } from '../../internal/random-uuid';
 import {
@@ -1455,7 +1456,7 @@ export const postgresStorage = ({
             generation,
             leaseId: input.leaseId,
             peer: input.peer,
-            presence: structuredClone(input.presence),
+            presence: cloneValue(input.presence),
             renewedAt: input.now,
             ttlMs,
           },
@@ -2073,7 +2074,7 @@ export const postgresStorage = ({
             hopDepth: item.intent.hopDepth,
             idempotencyKey: item.intent.idempotencyKey,
             origin: item.intent.origin,
-            payload: structuredClone(item.payload),
+            payload: cloneValue(item.payload),
             principal: item.intent.principal,
             revision: nextRevision,
             room: name,

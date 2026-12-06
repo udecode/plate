@@ -27,6 +27,7 @@ import { hasInternalDocumentChangeStepFirstAt } from '../core/change/replay-step
 import type { KeptWrap } from '../core/change/root-change';
 import { isElementNode, type JsonNode, nodeProps } from '../core/change/tokens';
 import { extractV4Between } from '../core/change/v4/extract';
+import { cloneFrozen } from '../core/clone';
 import { MAIN_ROOT_KEY } from '../core/public-root';
 import { getEditorDocumentValue } from '../core/public-state';
 import { recordOpsToJson } from '../core/record-store';
@@ -74,7 +75,6 @@ import {
 } from './history-session-replay';
 import {
   additionalRoot,
-  cloneFrozen,
   copyBatchMeta,
   historyBatchStepId,
   historyCarriedOf,

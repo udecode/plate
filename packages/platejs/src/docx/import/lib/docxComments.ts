@@ -5,6 +5,7 @@ import {
   NodeApi,
   type Range,
 } from '../../../core';
+import { cloneEditorJsonValue } from '../../../facade';
 import {
   BaseCommentsPlugin,
   type CommentData,
@@ -199,7 +200,7 @@ export const fromDocxComments = (
       const data = toCommentReactionData(comment.reactions);
 
       return {
-        body: structuredClone(comment.body),
+        body: cloneEditorJsonValue(comment.body),
         createdAt: timestamp(comment.createdAt),
         ...(data ? { data } : {}),
         id: `word:${comment.id}`,

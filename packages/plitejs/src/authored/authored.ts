@@ -53,6 +53,7 @@ import {
   extractRegisterSteps,
   extractV4Between,
 } from '../core/change/v4/extract';
+import { cloneValue } from '../core/clone';
 import {
   type CommandProjection,
   type CommandProjectionMap,
@@ -2419,7 +2420,7 @@ export const createAuthoredPlugin = (
                 at: unit.at,
                 changeId: unit.changeId,
                 ...(unit.data !== undefined
-                  ? { data: structuredClone(unit.data) }
+                  ? { data: cloneValue(unit.data) }
                   : {}),
               });
               let batch = active.batchMeta.get(update);
@@ -3334,9 +3335,7 @@ export const createAuthoredPlugin = (
               );
             }
             const data =
-              input.data !== undefined
-                ? structuredClone(input.data)
-                : undefined;
+              input.data !== undefined ? cloneValue(input.data) : undefined;
 
             if (
               input.changeId !== undefined &&

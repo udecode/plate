@@ -9,11 +9,12 @@ import {
   isUnboundV4DocumentChange,
 } from '../../core/change/document-change';
 import { DocumentIndex } from '../../core/change/document-index';
-import { cloneFrozen, jsonEqual } from '../../core/change/json';
+import { jsonEqual } from '../../core/change/json';
 import { RootChange, type RootChangeJson } from '../../core/change/root-change';
 import type { JsonNode } from '../../core/change/tokens';
 import { applyV4Steps } from '../../core/change/v4/apply';
 import { extractV4Between } from '../../core/change/v4/extract';
+import { cloneFrozen } from '../../core/clone';
 import { getCompiledEditorSchemaFromApi } from '../../core/editor-schema';
 import { schemaSetValuedResolver } from '../../core/schema-compiler';
 import { lawCheckEnabled } from '../../internal/law-check';

@@ -1,3 +1,4 @@
+import { areLiveValuesEqual, cloneFrozen } from '../core/clone';
 import {
   assertNamedDocumentRootKey,
   isDocumentRootKey,
@@ -253,79 +254,50 @@ const isStrictPoint = (value: unknown): value is Point =>
 const isMarks = (value: unknown): value is Readonly<Record<string, unknown>> =>
   isRecord(value);
 
-const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
-  if (!isRecord(value)) return false;
+const assertAcyclicMarkValue = (
+  value: unknown,
+  seen = new Set<object>()
+): void => {
+  if (value === null || typeof value !== 'object') return;
+  if (seen.has(value)) {
+    throw new Error('Invalid text selection marks.');
+  }
 
-  const proto = Object.getPrototypeOf(value);
-
-  return proto === Object.prototype || proto === null;
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      for (let index = 0; index < value.length; index += 1) {
+        if (index in value) assertAcyclicMarkValue(value[index], seen);
+      }
+      return;
+    }
+    if (value instanceof Map) {
+      for (const [k, v] of value.entries()) {
+        assertAcyclicMarkValue(k, seen);
+        assertAcyclicMarkValue(v, seen);
+      }
+      return;
+    }
+    if (value instanceof Set) {
+      for (const item of value.values()) {
+        assertAcyclicMarkValue(item, seen);
+      }
+      return;
+    }
+    for (const key of Object.keys(value)) {
+      assertAcyclicMarkValue((value as Record<string, unknown>)[key], seen);
+    }
+  } finally {
+    seen.delete(value);
+  }
 };
 
-const cloneAndFreezeMarkValue = <T>(value: T, seen = new Set<object>()): T => {
-  if (Array.isArray(value)) {
-    if (seen.has(value)) {
-      throw new Error('Invalid text selection marks.');
-    }
+const freezeSelectionMarks = (
+  marks: Readonly<Record<string, unknown>>
+): Readonly<Record<string, unknown>> => {
+  assertAcyclicMarkValue(marks);
 
-    seen.add(value);
-    const frozen = Object.freeze(
-      value.map((entry) => cloneAndFreezeMarkValue(entry, seen))
-    ) as T;
-    seen.delete(value);
-
-    return frozen;
-  }
-  if (isPlainRecord(value)) {
-    if (seen.has(value)) {
-      throw new Error('Invalid text selection marks.');
-    }
-
-    seen.add(value);
-    const copy: Record<string, unknown> = {};
-
-    for (const [key, entry] of Object.entries(value)) {
-      copy[key] = cloneAndFreezeMarkValue(entry, seen);
-    }
-
-    seen.delete(value);
-
-    return Object.freeze(copy) as T;
-  }
-
-  return value;
-};
-
-const equalValue = (left: unknown, right: unknown): boolean => {
-  if (Object.is(left, right)) return true;
-  if (Array.isArray(left) || Array.isArray(right)) {
-    return (
-      Array.isArray(left) &&
-      Array.isArray(right) &&
-      left.length === right.length &&
-      left.every((value, index) => equalValue(value, right[index]))
-    );
-  }
-  if (
-    typeof left !== 'object' ||
-    left === null ||
-    typeof right !== 'object' ||
-    right === null
-  ) {
-    return false;
-  }
-
-  const leftRecord = left as Record<string, unknown>;
-  const rightRecord = right as Record<string, unknown>;
-  const keys = Object.keys(leftRecord);
-
-  return (
-    keys.length === Object.keys(rightRecord).length &&
-    keys.every(
-      (key) =>
-        Object.hasOwn(rightRecord, key) &&
-        equalValue(leftRecord[key], rightRecord[key])
-    )
-  );
+  return cloneFrozen(marks);
 };
 
 type MultiRangeSelectionOptions = Readonly<{
@@ -382,7 +354,7 @@ const sharesGridParent = (anchorCellPath: Path, focusCellPath: Path) =>
 
 export const SelectionApi = Object.freeze({
   equals(left: Selection, right: Selection): boolean {
-    return equalValue(left, right);
+    return areLiveValuesEqual(left, right);
   },
   grid(input: GridCellSelectionInput): GridCellSelection {
     if (
@@ -817,7 +789,7 @@ export const SelectionApi = Object.freeze({
       anchor,
       focus,
       kind: 'text',
-      ...(marks === undefined ? {} : { marks: cloneAndFreezeMarkValue(marks) }),
+      ...(marks === undefined ? {} : { marks: freezeSelectionMarks(marks) }),
     });
   },
 });

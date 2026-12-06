@@ -23,6 +23,7 @@ import {
   locateAt,
 } from '../../../core';
 import {
+  cloneEditorJsonValue,
   MAIN_ROOT_KEY,
   findEndMatterLandingIndex,
   getUpdateStartValue,
@@ -1181,7 +1182,7 @@ export const BaseFootnotePlugin = withStaticReuseKey(
         }
 
         const paragraphType = editor.plugin(BaseParagraphPlugin).schema.type;
-        const clonedFragment = fragment ? structuredClone(fragment) : [];
+        const clonedFragment = fragment ? cloneEditorJsonValue(fragment) : [];
         const children: Element[] = [];
         let inlineChildren: Descendant[] = [];
         const flushInlineChildren = () => {
@@ -1316,7 +1317,7 @@ export const BaseFootnotePlugin = withStaticReuseKey(
                 completeIndices.add(rootIndex);
                 preservedDefinitions.push({
                   key: tx.key([rootIndex]) ?? undefined,
-                  node: structuredClone(child) as FootnoteDefinitionNode,
+                  node: cloneEditorJsonValue(child) as FootnoteDefinitionNode,
                 });
               }
             }

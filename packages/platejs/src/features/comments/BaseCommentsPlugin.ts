@@ -31,6 +31,7 @@ import {
 import {
   type AnchorValue,
   captureHistoryAnchor,
+  cloneEditorJsonValue,
   getAnchorRuntimeId,
   getInternalEditorRuntimeOwner,
   type HistoryRangeAnchor,
@@ -4804,7 +4805,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           return freezeComment({
             elementId,
             quote,
-            range: structuredClone(range),
+            range: cloneEditorJsonValue(range),
             status: 'attached',
             type: 'range',
           });
@@ -4990,7 +4991,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           isDocumentView(commandEditor) || isProposeOnlyView(commandEditor)
             ? null
             : freezeComment(
-                structuredClone(
+                cloneEditorJsonValue(
                   composer ? resolveIn(commandEditor, composer.anchor) : null
                 )
               ),

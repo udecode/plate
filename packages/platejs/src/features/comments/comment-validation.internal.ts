@@ -5,7 +5,7 @@ import {
   NodeApi,
   type Value,
 } from '../../core';
-import { MAIN_ROOT_KEY } from '../../facade';
+import { cloneEditorJsonValue, MAIN_ROOT_KEY } from '../../facade';
 import type {
   CommentData,
   CommentsLoadIssue,
@@ -287,7 +287,7 @@ export const retainIds = (previous: readonly string[], next: string[]) =>
 
 export const normalizeBody = (body: Value) => {
   if (!NodeApi.isNodeList(body, { deep: true })) return null;
-  const next = structuredClone(body);
+  const next = cloneEditorJsonValue(body);
   return next
     .map((node) => NodeApi.string(node))
     .join('\n')

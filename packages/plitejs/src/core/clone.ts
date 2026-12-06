@@ -131,10 +131,68 @@ const containsSharedArrayBuffer = (
   return false;
 };
 
+const getBoxedPrimitiveTag = (
+  value: object
+): '[object Boolean]' | '[object Number]' | '[object String]' | null => {
+  const tag = Object.prototype.toString.call(value);
+
+  return tag === '[object Boolean]' ||
+    tag === '[object Number]' ||
+    tag === '[object String]'
+    ? tag
+    : null;
+};
+
+const createDataCloneError = (message: string): Error =>
+  typeof DOMException === 'function'
+    ? new DOMException(message, 'DataCloneError')
+    : new TypeError(message);
+
+const cloneError = (value: Error, clones: WeakMap<object, unknown>): Error => {
+  const Ctor =
+    value.name === 'EvalError'
+      ? EvalError
+      : value.name === 'RangeError'
+        ? RangeError
+        : value.name === 'ReferenceError'
+          ? ReferenceError
+          : value.name === 'SyntaxError'
+            ? SyntaxError
+            : value.name === 'TypeError'
+              ? TypeError
+              : value.name === 'URIError'
+                ? URIError
+                : Error;
+  const copy = new Ctor(value.message);
+
+  clones.set(value, copy);
+  if (typeof value.stack === 'string') {
+    Object.defineProperty(copy, 'stack', {
+      configurable: true,
+      enumerable: false,
+      value: value.stack,
+      writable: true,
+    });
+  }
+  if (Object.hasOwn(value, 'cause')) {
+    Object.defineProperty(copy, 'cause', {
+      configurable: true,
+      enumerable: false,
+      value: cloneValueFallback((value as { cause?: unknown }).cause, clones),
+      writable: true,
+    });
+  }
+
+  return copy;
+};
+
 const cloneValueFallback = (
   value: unknown,
   clones = new WeakMap<object, unknown>()
 ): unknown => {
+  if (typeof value === 'function' || typeof value === 'symbol') {
+    throw createDataCloneError('Value could not be cloned.');
+  }
   if (value === null || typeof value !== 'object') return value;
   if (clones.has(value)) return clones.get(value);
   if (isSharedArrayBuffer(value)) {
@@ -153,7 +211,32 @@ const cloneValueFallback = (
     return copy;
   }
   if (ArrayBuffer.isView(value)) {
-    const cloned = cloneBufferView(value);
+    let cloned: ArrayBufferView<ArrayBuffer>;
+
+    if (isSharedArrayBuffer(value.buffer)) {
+      cloned = cloneBufferView(value);
+    } else {
+      const clonedBuffer = cloneValueFallback(
+        value.buffer,
+        clones
+      ) as ArrayBuffer;
+
+      if (value instanceof DataView) {
+        cloned = new DataView(clonedBuffer, value.byteOffset, value.byteLength);
+      } else {
+        const Ctor = value.constructor as new (
+          buffer: ArrayBuffer,
+          byteOffset: number,
+          length: number
+        ) => ArrayBufferView<ArrayBuffer>;
+
+        cloned = new Ctor(
+          clonedBuffer,
+          value.byteOffset,
+          (value as ArrayBufferView & { readonly length: number }).length
+        );
+      }
+    }
 
     clones.set(value, cloned);
 
@@ -168,6 +251,16 @@ const cloneValueFallback = (
   }
   if (value instanceof RegExp) {
     const copy = new RegExp(value.source, value.flags);
+
+    clones.set(value, copy);
+
+    return copy;
+  }
+  if (value instanceof Error) {
+    return cloneError(value, clones);
+  }
+  if (getBoxedPrimitiveTag(value) !== null) {
+    const copy = new Object(value.valueOf());
 
     clones.set(value, copy);
 
@@ -302,8 +395,8 @@ export const freezeOwnedJsonValue = <T extends object>(value: T): T => {
   return value;
 };
 
-// Primitives clone to themselves; skipping the host call matters because
-// every projected read clones the (usually null) selection.
+// Primitives (including Symbol annotation tokens) clone to themselves; skipping
+// the host call matters because every projected read clones selection.
 export const cloneValue = <T>(value: T): T => {
   if (value === null || typeof value !== 'object') return value;
   if (
@@ -584,6 +677,28 @@ const areLiveValuesEqualInner = (
       right instanceof RegExp &&
       left.source === right.source &&
       left.flags === right.flags
+    );
+  }
+  const leftBoxTag = getBoxedPrimitiveTag(left);
+  const rightBoxTag = getBoxedPrimitiveTag(right);
+
+  if (leftBoxTag !== null || rightBoxTag !== null) {
+    return (
+      leftBoxTag === rightBoxTag && Object.is(left.valueOf(), right.valueOf())
+    );
+  }
+  if (left instanceof Error || right instanceof Error) {
+    return (
+      left instanceof Error &&
+      right instanceof Error &&
+      left.constructor === right.constructor &&
+      left.name === right.name &&
+      left.message === right.message &&
+      areLiveValuesEqualInner(
+        (left as { cause?: unknown }).cause,
+        (right as { cause?: unknown }).cause,
+        seen
+      )
     );
   }
   if (left instanceof ArrayBuffer || right instanceof ArrayBuffer) {

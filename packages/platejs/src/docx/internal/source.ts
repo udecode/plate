@@ -1,4 +1,5 @@
 import type { EditorDocumentValue, EditorSchemaIdentity } from '../../core';
+import { cloneEditorJsonValue } from '../../facade';
 import type { BoundedDocxPackage } from './docxPackage';
 import {
   findDocxSourceViolations,
@@ -32,7 +33,7 @@ const sourceStates = new WeakMap<DocxSource, DocxSourceState>();
 let constructDocxSource: (input: DocxSourceInput) => DocxSource;
 
 const cloneFrozen = <T>(value: T): T => {
-  const clone = structuredClone(value);
+  const clone = cloneEditorJsonValue(value);
   const freeze = (candidate: unknown): void => {
     if (candidate === null || typeof candidate !== 'object') return;
     if (Object.isFrozen(candidate)) return;

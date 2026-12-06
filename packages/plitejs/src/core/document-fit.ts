@@ -329,7 +329,9 @@ export const compileDocumentFitter = <V extends Value>(
 
       return Object.freeze({
         document,
-        ranges: positions?.ranges,
+        ranges: positions?.ranges
+          ? snapshotEditorJsonValue(positions.ranges, 'Editor ranges')
+          : undefined,
         selection:
           positions?.selection &&
           snapshotEditorJsonValue(

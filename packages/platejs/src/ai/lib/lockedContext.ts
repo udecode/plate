@@ -10,6 +10,7 @@ import {
   RangeApi,
   TextApi,
 } from '../../core';
+import { cloneEditorJsonValue } from '../../facade';
 import { BaseTableCellPlugin, BaseTablePlugin } from '../../features/table';
 import { MarkdownPlugin } from '../../markdown';
 import {
@@ -501,7 +502,7 @@ export const serializeAISelectionMarkdown = (
     return hidden;
   });
   const selection = editor.read.selection();
-  const blocks: Element[] = entries.map(([node]) => structuredClone(node));
+  const blocks: Element[] = entries.map(([node]) => cloneEditorJsonValue(node));
 
   if (includeSelectionMarkers && selection && RangeApi.isExpanded(selection)) {
     const [start, end] = RangeApi.edges(selection);

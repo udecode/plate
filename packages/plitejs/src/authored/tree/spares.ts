@@ -1,3 +1,4 @@
+import { cloneValue } from '../../core/clone';
 import type { ConstructionSlot } from '../../core/content-completion';
 import { canonicalRecordJson } from '../../core/record-store';
 import type { Element } from '../../interfaces/element';
@@ -76,7 +77,7 @@ export const takeSpare = (
   if (!taken) return null;
   used.add(taken.key);
 
-  return { key: taken.key, node: structuredClone(taken.spare.node) };
+  return { key: taken.key, node: cloneValue(taken.spare.node) };
 };
 
 export const putRootSpares = (

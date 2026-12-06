@@ -24,6 +24,7 @@ import {
   mapV4StreamPoints,
   type MapV4PointOptions,
 } from '../../core/change/v4/map-point';
+import { cloneValue } from '../../core/clone';
 import { withoutRepairOrphans } from '../../core/document-admission';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { isEditorLens } from '../../core/lens';
@@ -1541,7 +1542,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
           try {
             migrated = await migrate({
-              document: structuredClone(documentOf(baseValue)),
+              document: cloneValue(documentOf(baseValue)),
               from,
               room: name,
               to: schemaIdentity,
@@ -2098,13 +2099,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       ...event,
       ...(event.change === undefined
         ? {}
-        : { change: structuredClone(event.change) }),
+        : { change: cloneValue(event.change) }),
       ...(event.entryMeta === undefined
         ? {}
-        : { entryMeta: structuredClone(event.entryMeta) }),
+        : { entryMeta: cloneValue(event.entryMeta) }),
       ...(event.outbox === undefined
         ? {}
-        : { outbox: Object.freeze(structuredClone(event.outbox)) }),
+        : { outbox: Object.freeze(cloneValue(event.outbox)) }),
     });
 
     enqueueObserver(event.room, () => onSettled(frozen));
@@ -2142,7 +2143,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     const meta =
       grant.meta === undefined
         ? undefined
-        : Object.freeze(structuredClone(grant.meta));
+        : Object.freeze(cloneValue(grant.meta));
 
     return grant.access === 'read'
       ? Object.freeze({
@@ -3478,9 +3479,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     if (triggers.length > 0) {
       const triggerCtx: SyncTriggerContext<TEditor> = {
         actor: effectiveGrant.actor,
-        after: structuredClone(documentOf(headValue)),
+        after: cloneValue(documentOf(headValue)),
         at,
-        before: structuredClone(documentOf(room.value)),
+        before: cloneValue(documentOf(room.value)),
         change: admittedCommit,
         changed: admission.changed,
         epoch: room.epoch,
@@ -3558,9 +3559,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       if (onAdmit) {
         let decision: SyncAdmitDecision;
         const admitContext: SyncAdmitContext = {
-          after: structuredClone(documentOf(headValue)),
-          before: structuredClone(documentOf(room.value)),
-          change: structuredClone(published),
+          after: cloneValue(documentOf(headValue)),
+          before: cloneValue(documentOf(room.value)),
+          change: cloneValue(published),
           epoch: room.epoch,
           grant: effectiveGrant,
           hopDepth: commitHopDepth,
@@ -4477,7 +4478,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       return { document: documentOf(doc), ok: true };
     }
     try {
-      const projected = projectRead(structuredClone(documentOf(doc)), grant);
+      const projected = projectRead(cloneValue(documentOf(doc)), grant);
 
       if (typeof projected !== 'object' || projected === null) {
         return {
@@ -8119,7 +8120,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       }
       finalDoc = projected.document;
     } else {
-      finalDoc = structuredClone(finalDoc);
+      finalDoc = cloneValue(finalDoc);
     }
 
     let returnedSchema = schema;

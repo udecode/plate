@@ -18,6 +18,7 @@ import {
   SelectionApi,
 } from '../../../core';
 import {
+  cloneEditorJsonValue,
   type CompiledEditorSchema,
   getCompiledEditorSchema,
   getEditorAuthoredDocumentCapability,
@@ -234,7 +235,7 @@ const snapshotOutputOptions = (
     styles:
       options.styles === undefined
         ? undefined
-        : structuredClone(options.styles),
+        : cloneEditorJsonValue(options.styles),
     title: options.title,
   });
 
@@ -1386,7 +1387,7 @@ export async function exportDocx(
   throwIfDocxAborted(captured.signal);
   const hasCommentsOption = options.comments !== undefined;
   const comments = Object.freeze(
-    (options.comments ?? []).map((comment) => structuredClone(comment))
+    (options.comments ?? []).map((comment) => cloneEditorJsonValue(comment))
   );
 
   if (new Set(comments.map(({ id }) => id)).size !== comments.length) {

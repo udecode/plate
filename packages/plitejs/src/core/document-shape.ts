@@ -22,7 +22,6 @@ import {
 } from './clone';
 import { isBuiltRecordsJson, preserveValueRecords } from './record-store';
 import {
-  cloneEditorJsonValue,
   getEditorJsonArrayItems,
   getEditorJsonRecordEntries,
   isEditorJsonValue,
@@ -268,7 +267,7 @@ export const deduplicateDocumentNodes = (
   const placed = new Set<Descendant>();
   const place = (node: Descendant): Descendant => {
     if (placed.has(node)) {
-      return snapshotEditorJsonValue(cloneEditorJsonValue(node), label);
+      return snapshotEditorJsonValue(node, label, { detach: true });
     }
     placed.add(node);
 

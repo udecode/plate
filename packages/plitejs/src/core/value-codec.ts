@@ -10,6 +10,7 @@ import type {
 import type { EditorJsonValue } from '../interfaces/json';
 import { lazyRootOf } from './change/lazy-root';
 import {
+  cloneValue,
   freezeOwnedJsonValue,
   isOwnedArray,
   isOwnedJsonValue,
@@ -351,34 +352,19 @@ export const textPropertiesEqual = (left: Text, right: Text) => {
   );
 };
 
-export const cloneEditorJsonValue = <T>(value: T): T => {
-  if (Array.isArray(value)) {
-    const cloned = new Array<unknown>(value.length);
-
-    for (let index = 0; index < value.length; index++) {
-      cloned[index] = cloneEditorJsonValue(value[index]);
-    }
-
-    return cloned as T;
-  }
-  if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [
-        key,
-        cloneEditorJsonValue(item),
-      ])
-    ) as T;
-  }
-
-  return value;
-};
+export const cloneEditorJsonValue = <T>(value: T): T => cloneValue(value);
 
 /**
  * Validate, detach, and freeze JSON-compatible data in one pass.
  *
  * @internal
  */
-export const snapshotEditorJsonValue = <T>(value: T, label: string): T => {
+export const snapshotEditorJsonValue = <T>(
+  value: T,
+  label: string,
+  options?: Readonly<{ detach?: boolean }>
+): T => {
+  const detach = options?.detach === true;
   const invalid: () => never = () => {
     throw new Error(`${label} must encode to JSON-compatible data.`);
   };
@@ -400,7 +386,7 @@ export const snapshotEditorJsonValue = <T>(value: T, label: string): T => {
         return input;
       }
       case 'object': {
-        const owned: boolean = isOwnedJsonValue(input);
+        const owned: boolean = !detach && isOwnedJsonValue(input);
 
         if (owned) return input;
         const nextSeen =

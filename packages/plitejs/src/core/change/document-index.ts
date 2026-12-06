@@ -1,5 +1,6 @@
 import { getDefined } from '../../internal/get-defined';
 import {
+  isOwnedArray,
   isOwnedJsonValue,
   isStructurallyImmutable,
   rememberDocumentNode,
@@ -663,7 +664,10 @@ export class DocumentIndex {
 
     index.lazyFromValue = true;
 
-    return DocumentIndex.remember(index);
+    return DocumentIndex.remember(
+      index,
+      nodes !== value || isOwnedJsonValue(value) || isOwnedArray(value)
+    );
   }
 
   /** @internal */
@@ -704,11 +708,11 @@ export class DocumentIndex {
     );
   }
 
-  private static remember(document: DocumentIndex) {
+  private static remember(document: DocumentIndex, own = true) {
     const value = getDefined(document.valueCache);
 
     DocumentIndex.immutableCache.set(value, document);
-    rememberOwnedArray(value);
+    if (own) rememberOwnedArray(value);
 
     return document;
   }

@@ -1,14 +1,22 @@
 import {
+  cloneFrozen as cloneLiveFrozen,
+  containsMutableBuiltin,
   freezeFresh,
   freezeOwnedJsonValue,
   isOwnedJsonValue,
-  isStructurallyImmutable,
 } from '../clone';
 
 export type JsonRecord = Record<string, unknown>;
 
 export const isRecord = (value: unknown): value is JsonRecord =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isPlainRecord = (value: unknown): value is JsonRecord => {
+  if (!isRecord(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+
+  return proto === Object.prototype || proto === null;
+};
 
 export const jsonEqual = (left: unknown, right: unknown): boolean => {
   if (Object.is(left, right)) return true;
@@ -48,62 +56,68 @@ export const cloneJson = <T>(value: T): T => {
   return value;
 };
 
-const DEEP_IMMUTABLE_VALUES = new WeakSet<object>();
+export const deepFreeze = <T>(value: T): T => freezeFresh(value);
 
-export const deepFreeze = <T>(value: T): T => {
-  if (
-    typeof value !== 'object' ||
-    value === null ||
-    DEEP_IMMUTABLE_VALUES.has(value) ||
-    isOwnedJsonValue(value)
-  ) {
-    return value;
-  }
-
-  for (const item of Array.isArray(value) ? value : Object.values(value)) {
-    deepFreeze(item);
-  }
-  if (!isStructurallyImmutable(value)) Object.freeze(value);
-  DEEP_IMMUTABLE_VALUES.add(value);
-
-  return value;
-};
-
-export const cloneFrozen = <T>(value: T): T => {
+const cloneFrozenInner = <T>(
+  value: T,
+  seen: WeakSet<object> | undefined,
+  depth: number
+): T => {
   if (value === null || typeof value !== 'object') return value;
   const owned: boolean = isOwnedJsonValue(value);
 
   if (owned) return value;
-  if (Array.isArray(value)) {
-    const copy = new Array<unknown>(value.length);
 
-    for (let index = 0; index < value.length; index += 1) {
-      copy[index] = cloneFrozen(value[index]);
-    }
+  const nextSeen = seen ?? (depth > 8 ? new WeakSet<object>() : undefined);
 
-    return freezeOwnedJsonValue(copy) as T;
+  if (nextSeen) {
+    if (nextSeen.has(value)) return cloneLiveFrozen(value);
+    nextSeen.add(value);
   }
-  if (isRecord(value)) {
-    const copy: JsonRecord = {};
-    const keys = Object.keys(value);
 
-    for (const key of keys) {
-      const cloned = cloneFrozen(value[key]);
+  try {
+    if (Array.isArray(value)) {
+      const copy = new Array<unknown>(value.length);
+      let hasMutable = false;
 
-      if (key === '__proto__') {
-        Object.defineProperty(copy, key, {
-          configurable: true,
-          enumerable: true,
-          value: cloned,
-          writable: true,
-        });
-      } else {
-        copy[key] = cloned;
+      for (let index = 0; index < value.length; index += 1) {
+        const cloned = cloneFrozenInner(value[index], nextSeen, depth + 1);
+
+        if (containsMutableBuiltin(cloned)) hasMutable = true;
+        copy[index] = cloned;
       }
+
+      return (hasMutable ? freezeFresh(copy) : freezeOwnedJsonValue(copy)) as T;
+    }
+    if (isPlainRecord(value)) {
+      const copy: JsonRecord = {};
+      const keys = Object.keys(value);
+      let hasMutable = false;
+
+      for (const key of keys) {
+        const cloned = cloneFrozenInner(value[key], nextSeen, depth + 1);
+
+        if (containsMutableBuiltin(cloned)) hasMutable = true;
+        if (key === '__proto__') {
+          Object.defineProperty(copy, key, {
+            configurable: true,
+            enumerable: true,
+            value: cloned,
+            writable: true,
+          });
+        } else {
+          copy[key] = cloned;
+        }
+      }
+
+      return (hasMutable ? freezeFresh(copy) : freezeOwnedJsonValue(copy)) as T;
     }
 
-    return freezeOwnedJsonValue(copy) as T;
+    return cloneLiveFrozen(value);
+  } finally {
+    nextSeen?.delete(value);
   }
-
-  return freezeFresh(value);
 };
+
+export const cloneFrozen = <T>(value: T): T =>
+  cloneFrozenInner(value, undefined, 0);

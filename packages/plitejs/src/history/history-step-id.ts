@@ -36,25 +36,6 @@ export type HistoryEntryRefusal = Readonly<{
   salvagedChange?: DocumentChange;
 }>;
 
-export const cloneFrozen = <T>(value: T): T => {
-  const clone = structuredClone(value);
-  const pending: object[] = clone && typeof clone === 'object' ? [clone] : [];
-  const seen = new WeakSet<object>();
-
-  while (pending.length > 0) {
-    const item = pending.pop();
-
-    if (!item || seen.has(item)) continue;
-    seen.add(item);
-    for (const nested of Object.values(item)) {
-      if (nested && typeof nested === 'object') pending.push(nested);
-    }
-    Object.freeze(item);
-  }
-
-  return clone;
-};
-
 const omitPrimaryPointRoot = <T extends { readonly root?: string }>(
   point: T
 ) => {

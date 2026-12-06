@@ -1,3 +1,4 @@
+import { cloneValue } from '../../core/clone';
 import {
   createMemoryLocks,
   createWebLocks,
@@ -545,13 +546,7 @@ const waitWithTimeout = (
     });
   });
 
-const cloneWire = <T>(value: T): T => {
-  if (typeof structuredClone === 'function') {
-    return structuredClone(value);
-  }
-
-  return value;
-};
+const cloneWire = <T>(value: T): T => cloneValue(value);
 
 /**
  * Creates a deterministic in-process multi-tab hub (`locks`, `BroadcastChannel` bus,
