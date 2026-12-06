@@ -667,15 +667,18 @@ export const resolveRangeGeometry = (
 
   if (rangeRoot && getEditorRuntimeRoot(editor) !== rangeRoot) return null;
 
+  const collapsed = RangeApi.isCollapsed(range);
   let domRange: globalThis.Range;
   let focusDOMRange: globalThis.Range;
 
   try {
     const resolvedRange = DOMEditor.resolveRawDOMRange(editor, range);
-    const resolvedFocusRange = DOMEditor.resolveRawDOMRange(editor, {
-      anchor: range.focus,
-      focus: range.focus,
-    });
+    const resolvedFocusRange = collapsed
+      ? resolvedRange
+      : DOMEditor.resolveRawDOMRange(editor, {
+          anchor: range.focus,
+          focus: range.focus,
+        });
 
     if (!resolvedRange || !resolvedFocusRange) return null;
     domRange = resolvedRange;
@@ -684,12 +687,7 @@ export const resolveRangeGeometry = (
     return null;
   }
 
-  return resolveDOMRangeGeometry(
-    editable,
-    domRange,
-    focusDOMRange,
-    RangeApi.isCollapsed(range)
-  );
+  return resolveDOMRangeGeometry(editable, domRange, focusDOMRange, collapsed);
 };
 
 export const resolveDOMRangeGeometry = (

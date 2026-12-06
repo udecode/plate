@@ -4,6 +4,7 @@ import {
   readDocumentRootChildren,
   readNamedRootChildren,
 } from '../../../internal/root-location';
+import { countCoreWork } from '../../work';
 import type { DocumentIndex } from '../document-index';
 import { lazyRootOf, visitRootNames } from '../lazy-root';
 import {
@@ -81,6 +82,7 @@ const indexElementSubtree = (
   root: string,
   parentId: string | null
 ) => {
+  countCoreWork('v4PointMapIndexedNodes');
   const id = elementIdOf(node);
 
   if (id !== null) {

@@ -226,6 +226,8 @@ export type CoreWork = {
   pathNodeKeyEnumerations: number;
   /** Elements walked while indexing snapshots inside `rebaseV4Changes`. */
   v4RebaseIndexedNodes: number;
+  /** Elements walked while indexing a document to map points through structural steps. */
+  v4PointMapIndexedNodes: number;
 };
 
 /**
@@ -363,6 +365,7 @@ export const coreWork: CoreWork = {
   selectorResultValues: 0,
   pathNodeKeyEnumerations: 0,
   v4RebaseIndexedNodes: 0,
+  v4PointMapIndexedNodes: 0,
 };
 
 /** @internal */

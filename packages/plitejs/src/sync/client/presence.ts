@@ -846,6 +846,17 @@ export const createPresenceTracker = () => {
           );
         }
       }
+      // Every reprojection would otherwise map this selection through the
+      // same confirmed entries again, once per peer per local keystroke.
+      const tracked = rawPeers.get(raw.peer);
+
+      if (tracked === raw) {
+        rawPeers.set(raw.peer, {
+          ...tracked,
+          selection: wire,
+          version: confirmedVersion,
+        });
+      }
     }
 
     if (wire && unsentChanges.length > 0) {

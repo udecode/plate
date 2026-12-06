@@ -2179,14 +2179,6 @@ const createHistoryPlugin = <
       getValueRecords(target) === getValueRecords(after)
         ? target
         : withValueRecords(deriveValue(target, {}), getValueRecords(after));
-    const lastEntry = peekJoinableUndoEntry(editor);
-
-    for (const cause of takeDroppedHistoryCauses(editor)) {
-      reportFailedHistoryReplay(editor, 'undo', cause);
-    }
-    const lastEntryHasSessionEffect = lastEntry?.batch.effects.some(
-      (effect) => typeof getEffectTypeRuntime(effect.type).history === 'object'
-    );
     const currentTime = globalThis.performance.now();
     const currentStartedAt = getEditorCommitStartedAt(commit);
     const previousAutomaticGroupTime = runtime.lastAutomaticGroupTime;
@@ -2216,6 +2208,23 @@ const createHistoryPlugin = <
       previousAutomaticGroupTime !== undefined &&
       Math.max(0, currentStartedAt - previousAutomaticGroupTime) <=
         getHistoryNewBatchDelay(options);
+    // Resolving the top undo entry maps it through every change queued since
+    // it was made, so only a commit that can still merge pays for that.
+    const canMerge =
+      !pendingReplayEdited &&
+      sessionEffects.length === 0 &&
+      !explicitPush &&
+      (explicitMerge ||
+        withinAutomaticWindow ||
+        prepared.group?.native?.composition !== undefined);
+    const lastEntry = canMerge ? peekJoinableUndoEntry(editor) : undefined;
+
+    for (const cause of takeDroppedHistoryCauses(editor)) {
+      reportFailedHistoryReplay(editor, 'undo', cause);
+    }
+    const lastEntryHasSessionEffect = lastEntry?.batch.effects.some(
+      (effect) => typeof getEffectTypeRuntime(effect.type).history === 'object'
+    );
     const nativeMerge = canMergeNativeHistory(
       prepared.group?.native,
       lastEntry?.group?.native,
