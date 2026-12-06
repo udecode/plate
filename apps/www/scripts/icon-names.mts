@@ -66,6 +66,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiArchiveLine',
     tabler: 'IconArchive',
   },
+  ArchiveRestore: {
+    hugeicons: 'ArchiveArrowUpIcon',
+    lucide: 'ArchiveRestoreIcon',
+    phosphor: 'TrayArrowUpIcon',
+    remixicon: 'RiInboxUnarchiveLine',
+    tabler: 'IconArchiveOff',
+  },
   ArrowDown: {
     hugeicons: 'ArrowDownIcon',
     lucide: 'ArrowDownIcon',
@@ -787,6 +794,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiMapPinLine',
     tabler: 'IconMapPin',
   },
+  Maximize2: {
+    hugeicons: 'ArrowExpand01Icon',
+    lucide: 'Maximize2Icon',
+    phosphor: 'ArrowsOutSimpleIcon',
+    remixicon: 'RiExpandDiagonalLine',
+    tabler: 'IconArrowsMaximize',
+  },
   Megaphone: {
     hugeicons: 'Megaphone01Icon',
     lucide: 'Megaphone',
@@ -878,6 +892,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiPaletteLine',
     tabler: 'IconPalette',
   },
+  PanelRight: {
+    hugeicons: 'PanelRightIcon',
+    lucide: 'PanelRightIcon',
+    phosphor: 'SidebarSimpleIcon',
+    remixicon: 'RiSideBarLine',
+    tabler: 'IconLayoutSidebarRight',
+  },
   Paperclip: {
     hugeicons: 'PaperclipIcon',
     lucide: 'PaperclipIcon',
@@ -927,6 +948,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiEditLine',
     tabler: 'IconPencilMinus',
   },
+  PictureInPicture2: {
+    hugeicons: 'PictureInPicture01Icon',
+    lucide: 'PictureInPicture2Icon',
+    phosphor: 'PictureInPictureIcon',
+    remixicon: 'RiPictureInPicture2Line',
+    tabler: 'IconPictureInPicture',
+  },
   Pilcrow: {
     hugeicons: 'ParagraphIcon',
     lucide: 'Pilcrow',
@@ -940,6 +968,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'PushPinIcon',
     remixicon: 'RiPushpinLine',
     tabler: 'IconPin',
+  },
+  PinOff: {
+    hugeicons: 'PinOffIcon',
+    lucide: 'PinOffIcon',
+    phosphor: 'PushPinSlashIcon',
+    remixicon: 'RiUnpinLine',
+    tabler: 'IconPinnedOff',
   },
   Pipette: {
     hugeicons: 'DropperIcon',
@@ -1066,6 +1101,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'GearIcon',
     remixicon: 'RiSettingsLine',
     tabler: 'IconSettings',
+  },
+  Share: {
+    hugeicons: 'Share08Icon',
+    lucide: 'ShareIcon',
+    phosphor: 'ExportIcon',
+    remixicon: 'RiShare2Line',
+    tabler: 'IconShare2',
   },
   Share2: {
     hugeicons: 'Share08Icon',

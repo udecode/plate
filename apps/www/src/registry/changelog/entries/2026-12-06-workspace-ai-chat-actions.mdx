@@ -1,0 +1,16 @@
+---
+id: 2026-12-06-workspace-ai-chat-actions
+date: 2026-12-06
+status: draft
+kind: behavior
+summary: 'Add chat actions and layout modes to the Workspace AI drawer'
+change: { 'type': 'source', 'date': '2026-12-06', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-06-workspace-ai-drawer-chat-actions-layout-modes-ef20f9e6","kind":"behavior","migrationNotes":[]} -->
+
+- **`workspace-ai-drawer`**: Add pin, rename, archive, delete, and copy-link actions for chats, with a searchable chat list grouped by Pinned, Today, Yesterday, and older.
+- **`workspace-ai-drawer`**: Add `layoutMode` and `onLayoutModeChange` so hosts can show the drawer docked, floating, or full screen.
+- **`workspace-ai-drawer`**: Accept `editor: null` so the drawer keeps chatting and mentioning pages while no page is open.

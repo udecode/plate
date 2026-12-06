@@ -2,6 +2,8 @@
 
 import { cn } from 'cn';
 import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
   ArrowDownToLineIcon,
   ArrowLeftIcon,
   ArrowUpIcon,
@@ -11,25 +13,36 @@ import {
   ClockIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  ChevronsRightIcon,
   CopyIcon,
   FileTextIcon,
   GitForkIcon,
   GlobeIcon,
   LanguagesIcon,
   LightbulbIcon,
+  Link2Icon,
   Loader2Icon,
+  Maximize2Icon,
   MessageSquareIcon,
+  MoreHorizontalIcon,
+  PanelRightIcon,
   PaperclipIcon,
+  PencilIcon,
   PenLineIcon,
+  PictureInPicture2Icon,
+  PinIcon,
+  PinOffIcon,
   PlayIcon,
   PlusIcon,
   ScrollTextIcon,
   SearchIcon,
   SettingsIcon,
+  ShareIcon,
   ShieldCheckIcon,
   SparklesIcon,
   SquareIcon,
   SquarePenIcon,
+  Trash2Icon,
   WandIcon,
   WandSparklesIcon,
   XIcon,
@@ -79,9 +92,11 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { EditorStatic } from '@/registry/components/editor/editor-static';
@@ -302,14 +317,21 @@ type Message =
 
 export type WorkspaceAiThread = {
   activeBranchId: string;
+  /** Set while the chat is archived; archived chats leave the main list. */
+  archivedAtMs?: number | null;
   branches: readonly ThreadBranchNode[];
   id: string;
   messagesByBranch: Readonly<Record<string, readonly Message[]>>;
-  /** The first prompt, or `null` until the thread has one. */
+  /** Set while the chat is pinned to the top of the list. */
+  pinnedAtMs?: number | null;
+  /** The first prompt or a rename, or `null` until the thread has one. */
   title: string | null;
-  /** Last time a turn started or finished, for sorting saved chats. */
+  /** Last time a turn started or finished or the chat was renamed. */
   updatedAtMs?: number;
 };
+
+/** Where the host shows the drawer: docked, as a floating card, or full screen. */
+export type WorkspaceAiLayoutMode = 'floating' | 'fullscreen' | 'sidebar';
 
 type Thread = WorkspaceAiThread;
 
@@ -378,6 +400,87 @@ const VIEWS: ReadonlyArray<{
   { icon: <WandSparklesIcon />, label: 'Skills', value: 'skills' },
   { icon: <ClockIcon />, label: 'Tasks', value: 'tasks' },
 ];
+
+const LAYOUT_MODES: ReadonlyArray<{
+  icon: React.ReactNode;
+  label: string;
+  value: WorkspaceAiLayoutMode;
+}> = [
+  { icon: <PanelRightIcon />, label: 'Sidebar', value: 'sidebar' },
+  { icon: <PictureInPicture2Icon />, label: 'Floating', value: 'floating' },
+  { icon: <Maximize2Icon />, label: 'Full screen', value: 'fullscreen' },
+];
+
+const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+
+const startOfDay = (ms: number) => new Date(ms).setHours(0, 0, 0, 0);
+
+/** Compact age for the chat list: `now`, `20m`, `19h`, `2d`, `5w`. */
+const formatAge = (ms: number, nowMs: number) => {
+  const minutes = Math.floor(Math.max(0, nowMs - ms) / MINUTE_MS);
+
+  if (minutes < 1) return 'now';
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 60 * 24) return `${Math.floor(minutes / 60)}h`;
+  if (minutes < 60 * 24 * 7) return `${Math.floor(minutes / (60 * 24))}d`;
+
+  return `${Math.floor(minutes / (60 * 24 * 7))}w`;
+};
+
+/** `just now`, `12m ago`, `3h ago`, then a short date such as `Dec 6`. */
+const formatUpdated = (ms: number, nowMs: number) => {
+  const minutes = Math.floor(Math.max(0, nowMs - ms) / MINUTE_MS);
+
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 60 * 24) return `${Math.floor(minutes / 60)}h ago`;
+
+  return new Date(ms).toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+  });
+};
+
+/** Pinned chats first, then by recency under Today, Yesterday, and older. */
+const groupThreads = (threads: readonly Thread[], nowMs: number) => {
+  const today = startOfDay(nowMs);
+  const groups: Array<{ label: string; threads: Thread[] }> = [
+    { label: 'Pinned', threads: [] },
+    { label: 'Today', threads: [] },
+    { label: 'Yesterday', threads: [] },
+    { label: 'Previous 7 days', threads: [] },
+    { label: 'Older', threads: [] },
+  ];
+  const sorted = [...threads].sort(
+    (a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0)
+  );
+
+  for (const thread of sorted) {
+    const updated = thread.updatedAtMs ?? 0;
+    const index = thread.pinnedAtMs
+      ? 0
+      : updated >= today
+        ? 1
+        : updated >= today - DAY_MS
+          ? 2
+          : updated >= today - 7 * DAY_MS
+            ? 3
+            : 4;
+
+    groups[index]?.threads.push(thread);
+  }
+
+  return groups.filter((group) => group.threads.length > 0);
+};
+
+const threadLink = (threadId: string) => {
+  const url = new URL(window.location.href);
+
+  url.searchParams.set('chat', threadId);
+
+  return url.toString();
+};
 
 const MENTION_KIND_LABELS: Readonly<
   Record<Exclude<MentionOption['kind'], 'document'>, string>
@@ -772,7 +875,7 @@ function EditProposalCard({
               </div>
               {before && (
                 <p
-                  className="line-clamp-4 rounded-md bg-red-500/10 px-2 py-1 text-xs leading-relaxed break-words whitespace-pre-wrap text-red-800 line-through decoration-red-500/60 dark:text-red-300"
+                  className="line-clamp-4 rounded-md bg-red-500/10 px-2 py-1 text-xs leading-relaxed break-words whitespace-pre-wrap text-red-700 line-through decoration-red-500/60 dark:text-red-400"
                   data-slot="workspace-ai-patch-before"
                 >
                   {before}
@@ -780,7 +883,7 @@ function EditProposalCard({
               )}
               {after && (
                 <p
-                  className="line-clamp-6 rounded-md bg-emerald-500/10 px-2 py-1 text-xs leading-relaxed break-words whitespace-pre-wrap text-emerald-800 dark:text-emerald-300"
+                  className="line-clamp-6 rounded-md bg-emerald-500/10 px-2 py-1 text-xs leading-relaxed break-words whitespace-pre-wrap text-emerald-700 dark:text-emerald-400"
                   data-slot="workspace-ai-patch-after"
                 >
                   {after}
@@ -1131,7 +1234,7 @@ function AssistantMessage({
   markdownEditor: ReturnType<typeof useCreateEditor>;
   message: AiMessage;
   onCopy: () => void;
-  onInsert: () => void;
+  onInsert?: () => void;
   onOpenPage?: (pageId: string) => void;
   onResolve: (
     pending: Extract<Outcome, { kind: 'pending' }>,
@@ -1219,7 +1322,7 @@ function AssistantMessage({
       )}
       {outcome.kind === 'applied' && (
         <span
-          className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-800 dark:text-emerald-300"
+          className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400"
           data-state="applied"
           data-workspace-ai-tool="editor_edit"
         >
@@ -1254,16 +1357,18 @@ function AssistantMessage({
             {copyState?.ok ? <CheckIcon /> : <CopyIcon />}
             {copyState ? (copyState.ok ? 'Copied' : 'Copy failed') : 'Copy'}
           </Button>
-          <Button
-            className="text-muted-foreground"
-            data-workspace-ai-insert=""
-            onClick={onInsert}
-            size="xs"
-            variant="ghost"
-          >
-            <ArrowDownToLineIcon />
-            Insert into page
-          </Button>
+          {onInsert && (
+            <Button
+              className="text-muted-foreground"
+              data-workspace-ai-insert=""
+              onClick={onInsert}
+              size="xs"
+              variant="ghost"
+            >
+              <ArrowDownToLineIcon />
+              Insert into page
+            </Button>
+          )}
         </div>
       )}
     </div>
@@ -1779,19 +1884,25 @@ export function WorkspaceAiDrawer({
   editFilter = 'allow-all',
   editor,
   embedded = false,
+  hideActivePageChip = false,
+  layoutMode = 'sidebar',
   members,
   memories: memoriesProp,
   model: modelProp,
   models = DEFAULT_WORKSPACE_AI_MODELS,
   onActiveThreadIdChange,
   onApprovalModeChange,
+  onCopyThreadLink,
+  onDeleteThread,
   onInsertText,
+  onLayoutModeChange,
   onMemoriesChange,
   onModelChange,
   onOpenChange,
   onOpenPage,
   onPendingAskHandled,
   onSearchOpenChange,
+  onShareThread,
   onThreadsChange,
   open: openProp,
   pendingAsk,
@@ -1829,10 +1940,17 @@ export function WorkspaceAiDrawer({
   demoBadge?: string;
   /** Visibility filter constraining which blocks Workspace AI can edit. */
   editFilter?: EditorVisibilityFilter;
-  /** Editor of the active page. */
-  editor: Editor;
+  /**
+   * Editor of the active page, or `null` while none is open. Without it the
+   * drawer still chats, searches, and mentions pages, but cannot edit.
+   */
+  editor: Editor | null;
   /** Fills its container and drops the floating launcher. */
   embedded?: boolean;
+  /** Hides the active page chip, such as when `activePageId` is not a real page. */
+  hideActivePageChip?: boolean;
+  /** How the host shows the drawer; `fullscreen` centers the chat column. */
+  layoutMode?: WorkspaceAiLayoutMode;
   members: Readonly<Record<string, WorkspaceAiMember>>;
   /** Controls the memory list; pair with `onMemoriesChange`. */
   memories?: readonly AgentMemoryEntry[];
@@ -1841,8 +1959,14 @@ export function WorkspaceAiDrawer({
   models?: readonly WorkspaceAiModelOption[];
   onActiveThreadIdChange?: (threadId: string | null) => void;
   onApprovalModeChange?: (mode: WorkspaceAiApprovalMode) => void;
+  /** Replaces the default copy, which puts the page URL with `?chat=<id>` on the clipboard. */
+  onCopyThreadLink?: (threadId: string) => void;
+  /** Called after the drawer drops a deleted chat from `threads`. */
+  onDeleteThread?: (threadId: string) => void;
   /** Replaces the default "Insert into page", which adds paragraphs below the selection. */
   onInsertText?: (text: string) => void;
+  /** Shows the layout switcher; the host moves the drawer. */
+  onLayoutModeChange?: (mode: WorkspaceAiLayoutMode) => void;
   onMemoriesChange?: (memories: readonly AgentMemoryEntry[]) => void;
   onModelChange?: (modelId: string) => void;
   onOpenChange?: (open: boolean) => void;
@@ -1850,6 +1974,8 @@ export function WorkspaceAiDrawer({
   /** Called once the drawer has taken `pendingAsk`, so the host can clear it. */
   onPendingAskHandled?: (id: number) => void;
   onSearchOpenChange: (open: boolean) => void;
+  /** Replaces the header's share button action; defaults to copying the chat link. */
+  onShareThread?: (threadId: string) => void;
   /** Fires on every thread change, including each streamed chunk. */
   onThreadsChange?: (threads: readonly WorkspaceAiThread[]) => void;
   /** Controls whether the drawer is open; pair with `onOpenChange`. */
@@ -1901,6 +2027,10 @@ export function WorkspaceAiDrawer({
   const [uncontrolledActiveThreadId, setUncontrolledActiveThreadId] =
     React.useState<string | null>(null);
   const [threadsOpen, setThreadsOpen] = React.useState(false);
+  const [threadQuery, setThreadQuery] = React.useState('');
+  const [showArchived, setShowArchived] = React.useState(false);
+  const [renaming, setRenaming] = React.useState<string | null>(null);
+  const [listNowMs, setListNowMs] = React.useState(() => Date.now());
   const [forkError, setForkError] = React.useState<string | null>(null);
   const [toolsOpen, setToolsOpen] = React.useState(false);
   const [toolsView, setToolsView] = React.useState<'pages' | 'root'>('root');
@@ -1929,6 +2059,7 @@ export function WorkspaceAiDrawer({
   );
   const [studioSkillId, setStudioSkillId] = React.useState<string | null>(null);
   const composerRef = React.useRef<HTMLTextAreaElement>(null);
+  const renameInputRef = React.useRef<HTMLInputElement>(null);
   const focusComposerTimerRef = React.useRef<number | null>(null);
   const suppressMentionBlurRef = React.useRef(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
@@ -2034,7 +2165,9 @@ export function WorkspaceAiDrawer({
   };
   const busy = pendingThreadId !== null;
   const activeThread =
-    threads.find((thread) => thread.id === activeThreadId) ?? threads[0];
+    threads.find((thread) => thread.id === activeThreadId) ??
+    threads.find((thread) => !thread.archivedAtMs) ??
+    threads[0];
   const messages = activeThread ? branchMessages(activeThread) : [];
   const activeModel = models.find((option) => option.id === model);
 
@@ -2046,7 +2179,7 @@ export function WorkspaceAiDrawer({
     agentAccess(page.pageId) !== 'none';
 
   const activePage = pageById(activePageId);
-  const activeAttached = detachedPageId !== activePageId;
+  const activeAttached = !hideActivePageChip && detachedPageId !== activePageId;
   const capability = describeApproval(
     resolveWorkspaceApproval(access, activePageId, approvalMode, policy)
   );
@@ -2150,7 +2283,8 @@ export function WorkspaceAiDrawer({
   const produce = automationConfig.produce ?? produceTaskRun;
   const automations = useAgentAutomations({
     connectors: automationConfig.connectors,
-    editor,
+    // The drawer never calls `run`, so the preview editor stands in for no page.
+    editor: editor ?? markdownEditor,
     orgPolicy: automationConfig.orgPolicy,
     produce,
     skills: automationConfig.skills,
@@ -2191,6 +2325,10 @@ export function WorkspaceAiDrawer({
       cancelled = true;
     };
   }, [access, contextPages, members, policy, runsToday, tasks]);
+
+  React.useEffect(() => {
+    if (renaming) renameInputRef.current?.select();
+  }, [renaming]);
 
   React.useEffect(() => {
     if (!copy) return undefined;
@@ -2432,12 +2570,13 @@ export function WorkspaceAiDrawer({
 
     try {
       const context = await compile(pageId, attached, instructionIds, skillIds);
-      const workspaceSnapshot = pageId
-        ? serializeAIWorkspaceContext(target, {
-            filter: editFilter,
-            ...(recordProviders ? { recordProviders } : {}),
-          })
-        : null;
+      const workspaceSnapshot =
+        pageId && target
+          ? serializeAIWorkspaceContext(target, {
+              filter: editFilter,
+              ...(recordProviders ? { recordProviders } : {}),
+            })
+          : null;
       const readPageIds = dedupe([
         ...context.attachedPageIds,
         ...context.instructionPageIds,
@@ -2506,15 +2645,18 @@ export function WorkspaceAiDrawer({
       let outcome: Outcome = { kind: 'answer' };
 
       if (edits.length > 0) {
-        outcome = pageId
-          ? applyOrBlock(messageId, pageId, edits, target, {
-              deliveryCeiling: reply.deliveryCeiling,
-              reason: reply.reason,
-            })
-          : {
-              kind: 'blocked',
-              reason: 'Attach the active page to let me edit it.',
-            };
+        outcome =
+          pageId && target
+            ? applyOrBlock(messageId, pageId, edits, target, {
+                deliveryCeiling: reply.deliveryCeiling,
+                reason: reply.reason,
+              })
+            : {
+                kind: 'blocked',
+                reason: pageId
+                  ? 'Open the page to let me edit it.'
+                  : 'Attach the active page to let me edit it.',
+              };
       }
 
       patch((message) => ({
@@ -2643,13 +2785,18 @@ export function WorkspaceAiDrawer({
                 delivery,
                 ...(pending.reason ? { reason: pending.reason } : {}),
               })
-            : applyAIEditPatches(editor, pending.edits, {
-                access: effectiveMode,
-                authorId: access.agentId,
-                delivery,
-                filter: editFilter,
-                ...(pending.reason ? { reason: pending.reason } : {}),
-              });
+            : editor
+              ? applyAIEditPatches(editor, pending.edits, {
+                  access: effectiveMode,
+                  authorId: access.agentId,
+                  delivery,
+                  filter: editFilter,
+                  ...(pending.reason ? { reason: pending.reason } : {}),
+                })
+              : ({
+                  ok: false,
+                  reason: 'Open the page to apply these edits.',
+                } as const);
 
         if (stagedEntry) {
           stagedEntry.session.dispose();
@@ -2681,6 +2828,89 @@ export function WorkspaceAiDrawer({
 
     setThreads((current) => [thread, ...current]);
     setActiveThreadId(thread.id);
+  };
+
+  const selectThread = (threadId: string) => {
+    setActiveThreadId(threadId);
+    setThreadsOpen(false);
+    setView('chat');
+  };
+
+  /** Moves off `threadId` when it is open, to the newest other chat or a new one. */
+  const leaveThread = (threadId: string) => {
+    if (activeThread?.id !== threadId) return;
+
+    const next = threadsRef.current.find(
+      (thread) => thread.id !== threadId && !thread.archivedAtMs
+    );
+
+    if (next) {
+      setActiveThreadId(next.id);
+      return;
+    }
+
+    const thread = createWorkspaceAiThread({ ownerId, tenantId });
+
+    setThreads((current) => [thread, ...current]);
+    setActiveThreadId(thread.id);
+  };
+
+  const renameThread = (threadId: string, title: string) => {
+    const next = title.trim();
+
+    setRenaming(null);
+    if (!next) return;
+    updateThread(threadId, (thread) =>
+      thread.title === next
+        ? thread
+        : { ...thread, title: next, updatedAtMs: Date.now() }
+    );
+  };
+
+  const togglePin = (threadId: string) =>
+    updateThread(threadId, (thread) => ({
+      ...thread,
+      pinnedAtMs: thread.pinnedAtMs ? null : Date.now(),
+    }));
+
+  const toggleArchive = (threadId: string) => {
+    const archived = threadsRef.current.find(
+      (thread) => thread.id === threadId
+    )?.archivedAtMs;
+
+    updateThread(threadId, (thread) => ({
+      ...thread,
+      archivedAtMs: archived ? null : Date.now(),
+    }));
+    if (!archived) leaveThread(threadId);
+  };
+
+  const deleteThread = (threadId: string) => {
+    if (runRef.current?.threadId === threadId) stop();
+    setThreads((current) => current.filter((thread) => thread.id !== threadId));
+    leaveThread(threadId);
+    onDeleteThread?.(threadId);
+  };
+
+  const copyThreadLink = async (threadId: string) => {
+    if (onCopyThreadLink) {
+      onCopyThreadLink(threadId);
+      return;
+    }
+
+    const copyId = `link:${threadId}`;
+
+    try {
+      await navigator.clipboard.writeText(threadLink(threadId));
+      setCopy({ id: copyId, ok: true });
+    } catch {
+      setCopy({ id: copyId, ok: false });
+    }
+  };
+
+  const shareThread = (threadId: string) => {
+    if (onShareThread) onShareThread(threadId);
+    else void copyThreadLink(threadId);
   };
 
   const forkBranch = () => {
@@ -2736,6 +2966,7 @@ export function WorkspaceAiDrawer({
       onInsertText(text);
       return;
     }
+    if (!editor) return;
 
     const block = editor.read.nodes.block();
     const at = [block ? (block[1][0] ?? 0) + 1 : editor.read.children().length];
@@ -2894,7 +3125,7 @@ export function WorkspaceAiDrawer({
       note(plan.reason);
       return;
     }
-    if (task.targetPageId !== activePageId) {
+    if (task.targetPageId !== activePageId || !editor) {
       note(
         `Open ${pageById(task.targetPageId)?.title ?? 'the target page'} to preview this run.`
       );
@@ -2982,7 +3213,19 @@ export function WorkspaceAiDrawer({
     );
   }
 
-  const viewLabel = VIEWS.find((item) => item.value === view)?.label;
+  const archivedThreads = threads.filter((thread) => thread.archivedAtMs);
+  const threadQueryText = threadQuery.trim().toLowerCase();
+  const matchesQuery = (thread: Thread) =>
+    (thread.title ?? 'New chat').toLowerCase().includes(threadQueryText);
+  const threadGroups = groupThreads(
+    threads.filter((thread) => !thread.archivedAtMs && matchesQuery(thread)),
+    listNowMs
+  );
+  const shownArchived = archivedThreads.filter(matchesQuery);
+  // An empty chat is not saved yet, so it has no link to share or state to keep.
+  const threadSaved = messages.length > 0;
+  const linkCopy =
+    activeThread && copy?.id === `link:${activeThread.id}` ? copy : null;
   const branches =
     activeThread?.branches.map((branch) => ({
       ...branch,
@@ -3007,10 +3250,67 @@ export function WorkspaceAiDrawer({
     >
       {search}
       <header className="flex h-11 min-w-0 shrink-0 items-center gap-1 overflow-hidden border-b border-border/60 px-2">
-        {view === 'chat' ? (
-          <>
-            <SparklesIcon className="ms-1 size-4 shrink-0 text-foreground/80" />
-            <Popover onOpenChange={setThreadsOpen} open={threadsOpen}>
+        <div className="flex min-w-0 flex-1 items-center gap-1">
+          <Button
+            aria-label={view === 'chat' ? 'Workspace tools' : 'Back to chat'}
+            aria-pressed={view !== 'chat'}
+            className={cn(
+              'extend-touch-target size-7 shrink-0 text-muted-foreground',
+              view !== 'chat' && 'bg-muted text-foreground'
+            )}
+            data-workspace-ai-tab={view === 'chat' ? undefined : 'chat'}
+            data-workspace-ai-tools-toggle=""
+            onClick={() => openView(view === 'chat' ? 'memory' : 'chat')}
+            size="icon-sm"
+            title={
+              view === 'chat'
+                ? 'Personalize, skills, and tasks'
+                : 'Back to chat'
+            }
+            variant="ghost"
+          >
+            <SparklesIcon />
+          </Button>
+          {view !== 'chat' ? (
+            <span className="min-w-0 truncate text-sm font-medium">
+              Workspace tools
+            </span>
+          ) : activeThread && renaming === activeThread.id ? (
+            <input
+              aria-label="Chat title"
+              className="h-7 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 text-base outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 md:text-sm"
+              data-workspace-ai-rename-input=""
+              defaultValue={activeThread.title ?? ''}
+              key={activeThread.id}
+              onBlur={(event) =>
+                renameThread(activeThread.id, event.currentTarget.value)
+              }
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  renameThread(activeThread.id, event.currentTarget.value);
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setRenaming(null);
+                }
+              }}
+              placeholder="New chat"
+              ref={renameInputRef}
+            />
+          ) : (
+            <Popover
+              onOpenChange={(next) => {
+                setThreadsOpen(next);
+                if (next) setListNowMs(Date.now());
+                else {
+                  setThreadQuery('');
+                  setShowArchived(false);
+                }
+              }}
+              open={threadsOpen}
+            >
               <PopoverTrigger asChild>
                 <button
                   className="flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded-md px-1.5 py-1 text-sm font-medium hover:bg-muted"
@@ -3028,133 +3328,201 @@ export function WorkspaceAiDrawer({
               </PopoverTrigger>
               <PopoverContent
                 align="start"
-                className="flex max-h-[min(28rem,70vh)] w-72 max-w-[calc(100vw-2rem)] flex-col overflow-y-auto overscroll-contain p-1"
+                className="flex max-h-[min(28rem,70vh)] w-72 max-w-[calc(100vw-2rem)] flex-col p-0"
+                data-slot="workspace-ai-thread-menu"
               >
-                <p className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
-                  Chats
-                </p>
-                {threads.map((thread) => (
+                <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-2.5">
+                  <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  <input
+                    aria-label="Search chats"
+                    className="h-9 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground md:text-sm"
+                    data-workspace-ai-thread-search=""
+                    onChange={(event) => setThreadQuery(event.target.value)}
+                    placeholder="Search chats..."
+                    value={threadQuery}
+                  />
+                </div>
+                <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain p-1">
+                  {showArchived ? (
+                    <>
+                      <p className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
+                        Archived
+                      </p>
+                      {shownArchived.length === 0 && (
+                        <p className="px-2 py-1.5 text-sm text-muted-foreground">
+                          No archived chats
+                        </p>
+                      )}
+                      {shownArchived.map((thread) => (
+                        <div
+                          className="group/thread flex min-w-0 items-center gap-1 rounded-sm pe-1 hover:bg-muted"
+                          data-workspace-ai-archived-thread={thread.id}
+                          key={thread.id}
+                        >
+                          <button
+                            className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-start text-sm"
+                            onClick={() => selectThread(thread.id)}
+                            type="button"
+                          >
+                            <ArchiveIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                            <span className="flex-1 truncate">
+                              {thread.title ?? 'New chat'}
+                            </span>
+                          </button>
+                          <Button
+                            aria-label={`Unarchive ${thread.title ?? 'chat'}`}
+                            className="size-6 text-muted-foreground"
+                            onClick={() => toggleArchive(thread.id)}
+                            size="icon-sm"
+                            title="Unarchive"
+                            variant="ghost"
+                          >
+                            <ArchiveRestoreIcon />
+                          </Button>
+                          <Button
+                            aria-label={`Delete ${thread.title ?? 'chat'}`}
+                            className="size-6 text-muted-foreground hover:text-destructive"
+                            onClick={() => deleteThread(thread.id)}
+                            size="icon-sm"
+                            title="Delete"
+                            variant="ghost"
+                          >
+                            <Trash2Icon />
+                          </Button>
+                        </div>
+                      ))}
+                    </>
+                  ) : (
+                    <>
+                      {threadGroups.length === 0 && (
+                        <p className="px-2 py-1.5 text-sm text-muted-foreground">
+                          No matching chats
+                        </p>
+                      )}
+                      {threadGroups.map((group) => (
+                        <div className="flex flex-col" key={group.label}>
+                          <p className="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+                            {group.label}
+                          </p>
+                          {group.threads.map((thread) => (
+                            <button
+                              aria-current={
+                                thread.id === activeThread?.id
+                                  ? 'true'
+                                  : undefined
+                              }
+                              className={cn(
+                                'flex w-full min-w-0 items-center gap-2 rounded-sm px-2 py-1.5 text-start text-sm hover:bg-muted',
+                                thread.id === activeThread?.id && 'bg-muted/70'
+                              )}
+                              data-workspace-ai-thread-option={thread.id}
+                              key={thread.id}
+                              onClick={() => selectThread(thread.id)}
+                              type="button"
+                            >
+                              {thread.pinnedAtMs ? (
+                                <PinIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                              ) : (
+                                <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                              )}
+                              <span className="flex-1 truncate">
+                                {thread.title ?? 'New chat'}
+                              </span>
+                              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                                {formatAge(
+                                  thread.updatedAtMs ?? listNowMs,
+                                  listNowMs
+                                )}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      ))}
+                      {activeThread && branches.length > 1 && (
+                        <ThreadBranchTree
+                          activeBranchId={activeThread.activeBranchId}
+                          branches={branches}
+                          className="mt-1 border-t border-border/60 px-1 pt-2"
+                          incognito={incognito}
+                          onSelectBranch={(branchId) => {
+                            updateThread(activeThread.id, (thread) => ({
+                              ...thread,
+                              activeBranchId: branchId,
+                            }));
+                            setThreadsOpen(false);
+                          }}
+                        />
+                      )}
+                    </>
+                  )}
+                  {forkError && (
+                    <p
+                      className="px-2 py-1 text-xs text-destructive"
+                      role="alert"
+                    >
+                      {forkError}
+                    </p>
+                  )}
+                </div>
+                <div className="flex shrink-0 flex-col border-t border-border/60 p-1">
+                  {!showArchived && (
+                    <>
+                      <button
+                        className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-sm hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
+                        data-workspace-ai-fork-branch=""
+                        disabled={messages.length === 0 || busy || incognito}
+                        onClick={forkBranch}
+                        title={
+                          incognito
+                            ? 'Branches are not saved in Incognito'
+                            : undefined
+                        }
+                        type="button"
+                      >
+                        <GitForkIcon className="size-3.5 text-muted-foreground" />
+                        Fork branch
+                      </button>
+                      <button
+                        className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-sm hover:bg-muted"
+                        data-workspace-ai-new-chat-option=""
+                        onClick={newChat}
+                        type="button"
+                      >
+                        <PlusIcon className="size-3.5 text-muted-foreground" />
+                        New chat
+                      </button>
+                    </>
+                  )}
                   <button
-                    aria-current={
-                      thread.id === activeThread?.id ? 'true' : undefined
-                    }
-                    className={cn(
-                      'flex w-full min-w-0 items-center gap-2 rounded-sm px-2 py-1.5 text-start text-sm hover:bg-muted',
-                      thread.id === activeThread?.id && 'bg-muted/70'
-                    )}
-                    data-workspace-ai-thread-option={thread.id}
-                    key={thread.id}
-                    onClick={() => {
-                      setActiveThreadId(thread.id);
-                      setThreadsOpen(false);
-                      setView('chat');
-                    }}
+                    aria-pressed={showArchived}
+                    className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-sm hover:bg-muted"
+                    data-workspace-ai-archived-toggle=""
+                    onClick={() => setShowArchived(!showArchived)}
                     type="button"
                   >
-                    <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="flex-1 truncate">
-                      {thread.title ?? 'New chat'}
+                    {showArchived ? (
+                      <ArrowLeftIcon className="size-3.5 text-muted-foreground" />
+                    ) : (
+                      <ArchiveIcon className="size-3.5 text-muted-foreground" />
+                    )}
+                    <span className="flex-1">
+                      {showArchived ? 'Back to chats' : 'Archived chats'}
                     </span>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {plural(branchMessages(thread).length, 'message')}
-                    </span>
+                    {!showArchived && archivedThreads.length > 0 && (
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {archivedThreads.length}
+                      </span>
+                    )}
                   </button>
-                ))}
-                {activeThread && branches.length > 1 && (
-                  <ThreadBranchTree
-                    activeBranchId={activeThread.activeBranchId}
-                    branches={branches}
-                    className="mt-1 border-t border-border/60 px-1 pt-2"
-                    incognito={incognito}
-                    onSelectBranch={(branchId) => {
-                      updateThread(activeThread.id, (thread) => ({
-                        ...thread,
-                        activeBranchId: branchId,
-                      }));
-                      setThreadsOpen(false);
-                    }}
-                  />
-                )}
-                {forkError && (
-                  <p
-                    className="px-2 py-1 text-xs text-destructive"
-                    role="alert"
-                  >
-                    {forkError}
-                  </p>
-                )}
-                <div className="-mx-1 my-1 h-px shrink-0 bg-border" />
-                <button
-                  className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-sm hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
-                  data-workspace-ai-fork-branch=""
-                  disabled={messages.length === 0 || busy || incognito}
-                  onClick={forkBranch}
-                  title={
-                    incognito
-                      ? 'Branches are not saved in Incognito'
-                      : undefined
-                  }
-                  type="button"
-                >
-                  <GitForkIcon className="size-3.5 text-muted-foreground" />
-                  Fork branch
-                </button>
-                <button
-                  className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-sm hover:bg-muted"
-                  data-workspace-ai-new-chat-option=""
-                  onClick={newChat}
-                  type="button"
-                >
-                  <PlusIcon className="size-3.5 text-muted-foreground" />
-                  New chat
-                </button>
+                </div>
               </PopoverContent>
             </Popover>
-          </>
-        ) : (
-          <>
-            <Button
-              aria-label="Back to chat"
-              className="extend-touch-target"
-              data-workspace-ai-tab="chat"
-              onClick={() => setView('chat')}
-              size="icon-sm"
-              variant="ghost"
-            >
-              <ArrowLeftIcon />
-            </Button>
-            <span className="min-w-0 truncate text-sm font-medium">
-              {viewLabel}
-            </span>
-          </>
-        )}
-        <div className="ms-auto flex shrink-0 items-center gap-0.5">
-          {VIEWS.map((item) => (
-            <Button
-              aria-label={item.label}
-              aria-pressed={view === item.value}
-              className={cn(
-                'extend-touch-target text-muted-foreground',
-                view === item.value && 'bg-muted text-foreground'
-              )}
-              data-workspace-ai-tab={
-                item.value === 'tasks' ? 'tasks' : undefined
-              }
-              data-workspace-ai-view-trigger={item.value}
-              key={item.value}
-              onClick={() =>
-                openView(view === item.value ? 'chat' : item.value)
-              }
-              size="icon-sm"
-              title={item.label}
-              variant="ghost"
-            >
-              {item.icon}
-            </Button>
-          ))}
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-0.5">
           <Button
             aria-label="New chat"
-            className="extend-touch-target text-muted-foreground"
+            className="extend-touch-target size-7 text-muted-foreground"
             data-workspace-ai-new-chat=""
             onClick={newChat}
             size="icon-sm"
@@ -3163,20 +3531,199 @@ export function WorkspaceAiDrawer({
           >
             <SquarePenIcon />
           </Button>
-          {(!embedded || onOpenChange) && (
+          <Button
+            aria-label="Share chat"
+            className="extend-touch-target size-7 text-muted-foreground"
+            data-workspace-ai-share=""
+            disabled={!threadSaved}
+            onClick={() => activeThread && shareThread(activeThread.id)}
+            size="icon-sm"
+            title={
+              linkCopy
+                ? linkCopy.ok
+                  ? 'Link copied'
+                  : 'Copy failed'
+                : 'Share chat link'
+            }
+            variant="ghost"
+          >
+            {linkCopy?.ok ? <CheckIcon /> : <ShareIcon />}
+          </Button>
+          {onLayoutModeChange && (
             <Button
-              aria-label={`Collapse ${agentName}`}
-              className="extend-touch-target text-muted-foreground"
-              onClick={() => setOpen(false)}
+              aria-label={
+                layoutMode === 'sidebar'
+                  ? 'Switch to floating'
+                  : 'Dock to sidebar'
+              }
+              className="extend-touch-target size-7 text-muted-foreground"
+              data-workspace-ai-layout-toggle=""
+              onClick={() =>
+                onLayoutModeChange(
+                  layoutMode === 'sidebar' ? 'floating' : 'sidebar'
+                )
+              }
               size="icon-sm"
-              title="Collapse"
+              title={
+                layoutMode === 'sidebar'
+                  ? 'Switch to floating'
+                  : 'Dock to sidebar'
+              }
               variant="ghost"
             >
-              <ChevronRightIcon />
+              {layoutMode === 'sidebar' ? (
+                <PictureInPicture2Icon />
+              ) : (
+                <PanelRightIcon />
+              )}
+            </Button>
+          )}
+          <DropdownMenu
+            modal={false}
+            onOpenChange={(next) => {
+              if (next) setListNowMs(Date.now());
+            }}
+          >
+            <DropdownMenuTrigger>
+              <button
+                aria-label="Chat actions"
+                className="extend-touch-target flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-4"
+                data-workspace-ai-thread-actions=""
+                title="More actions"
+                type="button"
+              >
+                <MoreHorizontalIcon />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="w-56 max-w-[calc(100vw-2rem)]"
+              sideOffset={6}
+            >
+              <DropdownMenuItem
+                data-workspace-ai-thread-action="copy-link"
+                disabled={!threadSaved}
+                onSelect={() =>
+                  activeThread && void copyThreadLink(activeThread.id)
+                }
+              >
+                <Link2Icon />
+                Copy link
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                data-workspace-ai-thread-action="pin"
+                disabled={!threadSaved}
+                onSelect={() => activeThread && togglePin(activeThread.id)}
+              >
+                {activeThread?.pinnedAtMs ? <PinOffIcon /> : <PinIcon />}
+                {activeThread?.pinnedAtMs ? 'Unpin' : 'Pin'}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                data-workspace-ai-thread-action="rename"
+                disabled={!activeThread}
+                finalFocus={() => renameInputRef.current?.select()}
+                onSelect={() => activeThread && setRenaming(activeThread.id)}
+              >
+                <PencilIcon />
+                Rename
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                data-workspace-ai-thread-action="archive"
+                disabled={!threadSaved}
+                onSelect={() => activeThread && toggleArchive(activeThread.id)}
+              >
+                {activeThread?.archivedAtMs ? (
+                  <ArchiveRestoreIcon />
+                ) : (
+                  <ArchiveIcon />
+                )}
+                {activeThread?.archivedAtMs ? 'Unarchive' : 'Archive'}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="text-destructive focus:text-destructive [&_svg]:text-current!"
+                data-workspace-ai-thread-action="delete"
+                disabled={!threadSaved}
+                onSelect={() => activeThread && deleteThread(activeThread.id)}
+              >
+                <Trash2Icon />
+                Delete
+              </DropdownMenuItem>
+              {onLayoutModeChange && (
+                <>
+                  <DropdownMenuSeparator />
+                  {LAYOUT_MODES.map((mode) => (
+                    <DropdownMenuItem
+                      data-workspace-ai-layout-option={mode.value}
+                      key={mode.value}
+                      onSelect={() => onLayoutModeChange(mode.value)}
+                    >
+                      {mode.icon}
+                      <span className="flex-1">{mode.label}</span>
+                      {layoutMode === mode.value && (
+                        <CheckIcon className="ms-auto" />
+                      )}
+                    </DropdownMenuItem>
+                  ))}
+                </>
+              )}
+              {activeThread?.updatedAtMs !== undefined && threadSaved && (
+                <>
+                  <DropdownMenuSeparator />
+                  <p
+                    className="px-2 py-1.5 text-xs text-muted-foreground"
+                    data-workspace-ai-thread-updated=""
+                  >
+                    Last updated{' '}
+                    {formatUpdated(activeThread.updatedAtMs, listNowMs)}
+                  </p>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {(!embedded || onOpenChange) && (
+            <Button
+              aria-label="Collapse AI panel"
+              className="extend-touch-target size-7 text-muted-foreground"
+              data-workspace-ai-collapse=""
+              onClick={() => setOpen(false)}
+              size="icon-sm"
+              title="Close panel"
+              variant="ghost"
+            >
+              {layoutMode === 'sidebar' ? <ChevronsRightIcon /> : <XIcon />}
             </Button>
           )}
         </div>
       </header>
+
+      {view !== 'chat' && (
+        <div
+          aria-label="Workspace tools"
+          className="flex shrink-0 gap-1 border-b border-border/60 px-2 py-1.5"
+          role="tablist"
+        >
+          {VIEWS.map((item) => (
+            <button
+              aria-selected={view === item.value}
+              className={cn(
+                'flex h-7 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-3.5 [&_svg]:shrink-0',
+                view === item.value && 'bg-muted text-foreground'
+              )}
+              data-workspace-ai-tab={
+                item.value === 'tasks' ? 'tasks' : undefined
+              }
+              data-workspace-ai-view-trigger={item.value}
+              key={item.value}
+              onClick={() => openView(item.value)}
+              role="tab"
+              type="button"
+            >
+              {item.icon}
+              <span className="truncate">{item.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {view === 'memory' && (
         <div
@@ -3312,7 +3859,7 @@ export function WorkspaceAiDrawer({
                         <span className="text-muted-foreground">Checking…</span>
                       )}
                       {plan?.allowed && (
-                        <span className="text-emerald-700 dark:text-emerald-300">
+                        <span className="text-emerald-700 dark:text-emerald-400">
                           Ready · runs as{' '}
                           {plan.effectiveAccess === 'edit'
                             ? 'direct edit'
@@ -3356,26 +3903,38 @@ export function WorkspaceAiDrawer({
               })}
             </ul>
           )}
-          <EditorProvider editor={editor}>
-            <ScheduledTasksPanel
-              approvals={automations.approvals}
-              className="min-w-0"
-              governance={automations.governance}
-              onApprovalDecide={automations.decide}
-              onRunComplete={automations.recordRun}
-              onTasksChange={automations.setTasks}
-              produce={produce}
-              skills={automations.skills}
-              tasks={automations.tasks}
-            />
-          </EditorProvider>
+          {editor ? (
+            <EditorProvider editor={editor}>
+              <ScheduledTasksPanel
+                approvals={automations.approvals}
+                className="min-w-0"
+                governance={automations.governance}
+                onApprovalDecide={automations.decide}
+                onRunComplete={automations.recordRun}
+                onTasksChange={automations.setTasks}
+                produce={produce}
+                skills={automations.skills}
+                tasks={automations.tasks}
+              />
+            </EditorProvider>
+          ) : (
+            <p
+              className="text-sm text-muted-foreground"
+              data-workspace-ai-tasks-empty=""
+            >
+              Open a page to schedule and run tasks on it.
+            </p>
+          )}
         </div>
       )}
 
       {view === 'chat' && (
         <>
           <div
-            className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-4"
+            className={cn(
+              'flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-4',
+              layoutMode === 'fullscreen' && 'mx-auto w-full max-w-3xl'
+            )}
             data-workspace-ai-thread=""
           >
             {messages.length === 0 ? (
@@ -3391,8 +3950,11 @@ export function WorkspaceAiDrawer({
                     What would you like to work on?
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    Ask about {activePage?.title ?? 'this page'}, or ask for an
-                    edit. Edits follow your approval mode.
+                    Ask about{' '}
+                    {hideActivePageChip
+                      ? 'your workspace'
+                      : (activePage?.title ?? 'this page')}
+                    , or ask for an edit. Edits follow your approval mode.
                   </p>
                 </div>
                 <div className="-mx-2 flex flex-col">
@@ -3445,7 +4007,11 @@ export function WorkspaceAiDrawer({
                     markdownEditor={markdownEditor}
                     message={message}
                     onCopy={() => void copyText(message.id, message.text)}
-                    onInsert={() => insertText(message.text)}
+                    onInsert={
+                      onInsertText || editor
+                        ? () => insertText(message.text)
+                        : undefined
+                    }
                     onOpenPage={onOpenPage}
                     onResolve={(pending, approve) =>
                       activeThread &&
@@ -3464,7 +4030,10 @@ export function WorkspaceAiDrawer({
           </div>
 
           <form
-            className="flex min-w-0 shrink-0 flex-col gap-1.5 px-3 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+            className={cn(
+              'flex min-w-0 shrink-0 flex-col gap-1.5 px-3 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))]',
+              layoutMode === 'fullscreen' && 'mx-auto w-full max-w-3xl'
+            )}
             onSubmit={(event) => {
               event.preventDefault();
               void send(draft);
@@ -3472,7 +4041,7 @@ export function WorkspaceAiDrawer({
           >
             {capability.reason && (
               <p
-                className="rounded-md bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800 dark:text-amber-200"
+                className="rounded-md bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-700 dark:text-amber-400"
                 data-workspace-ai-clamp=""
               >
                 {capability.reason}
@@ -3550,7 +4119,7 @@ export function WorkspaceAiDrawer({
                 </div>
               )}
               <div className="flex min-w-0 flex-wrap items-center gap-1">
-                {activeAttached && activePage ? (
+                {hideActivePageChip ? null : activeAttached && activePage ? (
                   <PageChip
                     data-workspace-ai-active-chip=""
                     onRemove={() => setDetachedPageId(activePageId)}
@@ -3910,7 +4479,7 @@ export function WorkspaceAiDrawer({
                           onEdit={setEditingPageId}
                         />
                         {filteredDirectives > 0 && (
-                          <p className="px-2 pt-1 text-xs text-amber-700 dark:text-amber-300">
+                          <p className="px-2 pt-1 text-xs text-amber-700 dark:text-amber-400">
                             {plural(filteredDirectives, 'control directive')}{' '}
                             will be filtered before {agentName} reads these
                             pages.

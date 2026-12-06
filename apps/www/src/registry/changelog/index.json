@@ -253,6 +253,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-workspace-ai-chat-actions",
+      "href": "/registry/changelog/2026-12-06-workspace-ai-chat-actions.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add chat actions and layout modes to the Workspace AI drawer",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["workspace-ai-drawer"],
+      "entries": 3,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-05-agent-memory",
       "href": "/registry/changelog/2026-12-05-agent-memory.json",
       "status": "draft",

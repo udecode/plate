@@ -12120,8 +12120,8 @@
           {
             "name": "editor",
             "required": true,
-            "type": "Editor",
-            "description": "Editor of the active page."
+            "type": "Editor | null",
+            "description": "Editor of the active page, or `null` while none is open. Without it the drawer still chats, searches, and mentions pages, but cannot edit."
           },
           {
             "name": "members",
@@ -12247,6 +12247,20 @@
             "description": "Fills its container and drops the floating launcher."
           },
           {
+            "name": "hideActivePageChip",
+            "required": false,
+            "type": "boolean",
+            "default": "false",
+            "description": "Hides the active page chip, such as when `activePageId` is not a real page."
+          },
+          {
+            "name": "layoutMode",
+            "required": false,
+            "type": "WorkspaceAiLayoutMode",
+            "default": "'sidebar'",
+            "description": "How the host shows the drawer; `fullscreen` centers the chat column."
+          },
+          {
             "name": "memories",
             "required": false,
             "type": "readonly AgentMemoryEntry[]",
@@ -12275,10 +12289,28 @@
             "type": "(mode: WorkspaceAiApprovalMode) => void"
           },
           {
+            "name": "onCopyThreadLink",
+            "required": false,
+            "type": "(threadId: string) => void",
+            "description": "Replaces the default copy, which puts the page URL with `?chat=<id>` on the clipboard."
+          },
+          {
+            "name": "onDeleteThread",
+            "required": false,
+            "type": "(threadId: string) => void",
+            "description": "Called after the drawer drops a deleted chat from `threads`."
+          },
+          {
             "name": "onInsertText",
             "required": false,
             "type": "(text: string) => void",
             "description": "Replaces the default \"Insert into page\", which adds paragraphs below the selection."
+          },
+          {
+            "name": "onLayoutModeChange",
+            "required": false,
+            "type": "(mode: WorkspaceAiLayoutMode) => void",
+            "description": "Shows the layout switcher; the host moves the drawer."
           },
           {
             "name": "onMemoriesChange",
@@ -12305,6 +12337,12 @@
             "required": false,
             "type": "(id: number) => void",
             "description": "Called once the drawer has taken `pendingAsk`, so the host can clear it."
+          },
+          {
+            "name": "onShareThread",
+            "required": false,
+            "type": "(threadId: string) => void",
+            "description": "Replaces the header's share button action; defaults to copying the chat link."
           },
           {
             "name": "onThreadsChange",
@@ -12362,6 +12400,7 @@
               "workspace-ai-empty",
               "workspace-ai-mention-empty",
               "workspace-ai-mention-menu",
+              "workspace-ai-thread-menu",
               "workspace-ai-tools-menu"
             ]
           },
@@ -12387,6 +12426,12 @@
             "name": "data-workspace-ai-approval-select"
           },
           {
+            "name": "data-workspace-ai-archived-thread"
+          },
+          {
+            "name": "data-workspace-ai-archived-toggle"
+          },
+          {
             "name": "data-workspace-ai-attach"
           },
           {
@@ -12397,6 +12442,9 @@
           },
           {
             "name": "data-workspace-ai-clamp"
+          },
+          {
+            "name": "data-workspace-ai-collapse"
           },
           {
             "name": "data-workspace-ai-composer"
@@ -12430,6 +12478,12 @@
           },
           {
             "name": "data-workspace-ai-launcher"
+          },
+          {
+            "name": "data-workspace-ai-layout-option"
+          },
+          {
+            "name": "data-workspace-ai-layout-toggle"
           },
           {
             "name": "data-workspace-ai-mention-inline"
@@ -12468,6 +12522,9 @@
             "name": "data-workspace-ai-reattach"
           },
           {
+            "name": "data-workspace-ai-rename-input"
+          },
+          {
             "name": "data-workspace-ai-run-preview"
           },
           {
@@ -12475,6 +12532,9 @@
           },
           {
             "name": "data-workspace-ai-send"
+          },
+          {
+            "name": "data-workspace-ai-share"
           },
           {
             "name": "data-workspace-ai-skill"
@@ -12492,10 +12552,7 @@
             "name": "data-workspace-ai-stop"
           },
           {
-            "name": "data-workspace-ai-tab",
-            "values": [
-              "chat"
-            ]
+            "name": "data-workspace-ai-tab"
           },
           {
             "name": "data-workspace-ai-task"
@@ -12507,13 +12564,38 @@
             "name": "data-workspace-ai-tasks"
           },
           {
+            "name": "data-workspace-ai-tasks-empty"
+          },
+          {
             "name": "data-workspace-ai-thread"
+          },
+          {
+            "name": "data-workspace-ai-thread-action",
+            "values": [
+              "archive",
+              "copy-link",
+              "delete",
+              "pin",
+              "rename"
+            ]
+          },
+          {
+            "name": "data-workspace-ai-thread-actions"
           },
           {
             "name": "data-workspace-ai-thread-option"
           },
           {
+            "name": "data-workspace-ai-thread-search"
+          },
+          {
             "name": "data-workspace-ai-thread-switcher"
+          },
+          {
+            "name": "data-workspace-ai-thread-updated"
+          },
+          {
+            "name": "data-workspace-ai-tools-toggle"
           },
           {
             "name": "data-workspace-ai-tools-trigger"
