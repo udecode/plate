@@ -11,7 +11,7 @@
     "spec-evidence": "node --experimental-strip-types scripts/build-spec-evidence.mts",
     "spec-evidence:check": "pnpm spec-evidence --check",
     "prebuild": "pnpm build:changelog && PLATE_WWW_ASYNC_DOCS=0 PLATE_WWW_DYNAMIC_DOCS=0 pnpm build:source && PLATE_WWW_ASYNC_DOCS=1 PLATE_WWW_DYNAMIC_DOCS=0 fumadocs-mdx source.config.ts .source-async",
-    "build": "pnpm build:changelog && PLATE_WWW_ASYNC_DOCS=1 pnpm build:registry && PLATE_WWW_ASYNC_DOCS=1 PLATE_WWW_WEBPACK=1 node scripts/build-next.mjs --webpack",
+    "build": "PLATE_WWW_ASYNC_DOCS=1 pnpm build:registry && PLATE_WWW_ASYNC_DOCS=1 PLATE_WWW_WEBPACK=1 node scripts/build-next.mjs --webpack",
     "build:changelog": "node ../../tooling/scripts/generate-ui-changelog-entries.mjs --aggregates --out-dir src/registry/changelog",
     "build:registry": "tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/build-registry.mts",
     "build:source": "fumadocs-mdx source.config.ts .source",
@@ -42,8 +42,12 @@
     "test:www-browser:firefox": "node scripts/run-www-browser.mjs firefox",
     "test:www-browser:webkit": "node scripts/run-www-browser.mjs webkit",
     "test:create-install": "tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/registry-create-install-e2e.mts",
-    "typecheck": "pnpm editor:check && pnpm build:changelog && rimraf .next/types && next typegen && pnpm build:source && pnpm build:registry --check && tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-docs-source-parity.mts && tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-registry-source.mts && node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.json && node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.package-integration.json",
-    "typecheck:watch": "pnpm build:source && concurrently \"node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --watch\" \"node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.package-integration.json --watch\""
+    "typecheck": "pnpm editor:check && pnpm typecheck:registry && pnpm typecheck:docs && pnpm typecheck:tsc",
+    "typecheck:dev": "node scripts/sync-next-types.mjs && node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.dev.json",
+    "typecheck:docs": "pnpm build:source && tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-docs-source-parity.mts && tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-docs-color-reads.mts",
+    "typecheck:registry": "pnpm build:changelog && pnpm build:registry --check --skip-overlays && tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-registry-source.mts --skip-docs",
+    "typecheck:tsc": "node scripts/ensure-typecheck-inputs.mjs && node scripts/sync-next-types.mjs && node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.typecheck.json && node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.package-integration.json",
+    "typecheck:watch": "pnpm build:source && concurrently \"node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.typecheck.json --watch\" \"node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.package-integration.json --watch\""
   },
   "dependencies": {
     "@ai-sdk/gateway": "^4.0.157",

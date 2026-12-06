@@ -51,6 +51,10 @@ export function readIconPlaceholders(source: string, filePath: string) {
 }
 
 function toIconPlaceholders(source: string, filePath: string) {
+  if (!source.includes(LUCIDE_PACKAGE)) {
+    return source;
+  }
+
   const uses = collectLucideUses(source, filePath);
   const { elements, importRanges, otherNames } = uses;
   const problems = getIconProblems(filePath, uses);

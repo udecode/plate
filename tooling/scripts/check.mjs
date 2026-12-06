@@ -3431,29 +3431,64 @@ export const steps = [
     key: [],
   },
   {
-    name: 'www',
+    name: 'www-docs',
     land: true,
     cores: 2,
-    holds: [
-      'packages/plitejs/dist',
-      'packages/platejs/dist',
-      'packages/cli/dist',
-      'apps/www/.source',
-      'apps/www/.next',
-    ],
-    run: 'pnpm turbo run build --filter=@platejs/cli && pnpm --filter www typecheck',
+    holds: ['apps/www/.source'],
+    run: 'pnpm --filter www typecheck:docs',
+    fix: 'Fix docs parity, broken links, or doc color reads and rerun pnpm --filter www typecheck:docs',
     invariant:
-      'www docs source parity, registry source, Next route types, and TypeScript compile cleanly.',
+      'www docs source parity, links, package specifiers, and doc color reads match tracked sources.',
     affected: touches(
-      'apps/www/',
+      'apps/www/docs-redirects.json',
+      'apps/www/package.json',
+      'apps/www/scripts/check-docs-color-reads.mts',
+      'apps/www/scripts/check-docs-source-parity.mts',
+      'apps/www/scripts/css-reads.mts',
+      'apps/www/scripts/tsconfig.scripts.json',
+      'apps/www/source.config.ts',
+      'apps/www/src/__registry__/registry-metadata.json',
+      'apps/www/src/app/(app)/account/account-catalog.ts',
+      'apps/www/src/app/cn/docs/',
+      'apps/www/src/generated/api-reference-manifest.json',
+      'apps/www/src/lib/',
+      'apps/www/src/registry/registry',
       'content/',
       'docs/plite/reference/',
-      'packages/',
+      'packages/platejs/package.json',
+      'packages/plitejs/package.json',
       'skills/plate/',
-      'tooling/entrypoints/',
       'tooling/scripts/build-package-docs.mjs',
       'tooling/scripts/docs-sources.mjs',
       'tooling/scripts/finding-baseline.mjs',
+      'tooling/scripts/private-files.mjs'
+    ),
+    key: [],
+    ignoredReads: ['apps/www/.source/'],
+  },
+  {
+    name: 'www-registry',
+    land: true,
+    cores: 2,
+    run: 'pnpm --filter www typecheck:registry',
+    invariant:
+      'www registry metadata, public payloads, changelog aggregates, and source color/dependency rules are fresh and valid.',
+    affected: touches(
+      'apps/www/package.json',
+      'apps/www/public/r/',
+      'apps/www/registry-shadcn.json',
+      'apps/www/scripts/',
+      'apps/www/src/__registry__/',
+      'apps/www/src/app/(app)/account/account-catalog.ts',
+      'apps/www/src/app/(app)/examples/plite/plite-example-styles.css',
+      'apps/www/src/app/globals.css',
+      'apps/www/src/lib/',
+      'apps/www/src/registry/',
+      'packages/platejs/package.json',
+      'packages/plitejs/package.json',
+      'tooling/entrypoints/',
+      'tooling/scripts/docs-sources.mjs',
+      'tooling/scripts/generate-ui-changelog-entries.mjs',
       'tooling/scripts/private-files.mjs'
     ),
     key: [],
@@ -3463,15 +3498,121 @@ export const steps = [
     // unchanged outputs, so they never change what it writes or validates.
     ignoredReads: [
       'apps/www/.registry-build/create-preview.sha256',
-      'apps/www/.source/',
       'apps/www/src/__registry__/create-preview/',
       'apps/www/src/__registry__/overlays/',
       'apps/www/src/registry/changelog/components.json',
       'apps/www/src/registry/changelog/index.json',
-      'packages/cli/dist/',
+    ],
+    write: 'pnpm --filter www build:registry',
+  },
+  {
+    name: 'www-editor-schema',
+    land: true,
+    cores: 2,
+    holds: [
+      'packages/plitejs/dist',
+      'packages/platejs/dist',
+      'packages/cli/dist',
+    ],
+    run: 'pnpm turbo run build --filter=@platejs/cli && pnpm --filter www editor:check',
+    invariant:
+      'www generated editor schema and TypeScript contract match EditorKit plugins.',
+    affected: (files) =>
+      touches(
+        'apps/www/package.json',
+        'apps/www/tsconfig.json',
+        'packages/cli/',
+        'packages/platejs/package.json',
+        'packages/plitejs/package.json'
+      )(files) ||
+      files.some(
+        (file) =>
+          !TEST.test(file) &&
+          (/^packages\/(?:platejs|plitejs)\/src\//u.test(file) ||
+            file.startsWith('apps/www/src/components/') ||
+            file.startsWith('apps/www/src/lib/') ||
+            file.startsWith('apps/www/src/registry/components/editor/') ||
+            file.startsWith('apps/www/src/registry/hooks/') ||
+            file.startsWith('apps/www/src/registry/lib/'))
+      ),
+    key: [],
+    ignoredReads: ['packages/cli/dist/'],
+    write:
+      'pnpm turbo run build --filter=@platejs/cli && pnpm --filter www editor:generate',
+  },
+  {
+    name: 'www',
+    land: true,
+    cores: 2,
+    holds: ['apps/www/.source', 'apps/www/.next'],
+    run: 'pnpm --filter www typecheck:tsc',
+    invariant:
+      'www Next route types and public TypeScript targets compile cleanly.',
+    affected: (files) =>
+      touches(
+        'config/main-checkout.mjs',
+        'config/workspace-source-entries.mjs'
+      )(files) ||
+      files.some((file) => {
+        if (/^packages\/(?:platejs|plitejs|test)\/package\.json$/u.test(file)) {
+          return true;
+        }
+        if (
+          /^packages\/(?:platejs|plitejs|test)\/src\//u.test(file) &&
+          !TEST.test(file)
+        ) {
+          return true;
+        }
+        if (!file.startsWith('apps/www/')) return false;
+        if (file === 'apps/www/tsconfig.dev.json') return false;
+        if (file.startsWith('apps/www/src/registry/changelog/')) return false;
+        if (
+          file.startsWith('apps/www/public/') &&
+          file !== 'apps/www/public/r/registry.json'
+        ) {
+          return false;
+        }
+        if (
+          file.startsWith('apps/www/src/app/dev/') &&
+          !file.startsWith('apps/www/src/app/dev/editor-perf/') &&
+          file !== 'apps/www/src/app/dev/table-perf/contract.ts' &&
+          file !== 'apps/www/src/app/dev/suggestion-performance/contract.ts'
+        ) {
+          return false;
+        }
+        return true;
+      }),
+    key: [],
+    ignoredReads: [
+      'apps/www/.next/',
+      'apps/www/.source/',
+      'apps/www/src/__registry__/create-preview/',
     ],
     write:
       'pnpm turbo run build --filter=@platejs/cli && pnpm --filter www editor:generate && pnpm --filter www api-reference && pnpm --filter www build:registry',
+  },
+  {
+    name: 'www-dev',
+    land: true,
+    private: true,
+    cores: 2,
+    holds: ['apps/www/.next'],
+    run: 'pnpm --filter www typecheck:dev',
+    fix: 'Fix TypeScript errors in private apps/www/src/app/dev/ proof routes and rerun pnpm --filter www typecheck:dev',
+    invariant: 'Private apps/www/src/app/dev proof routes compile cleanly.',
+    affected: touches(
+      'apps/www/package.json',
+      'apps/www/scripts/sync-next-types.mjs',
+      'apps/www/src/__tests__/package-integration/kit-lifetime-probe/',
+      'apps/www/src/__tests__/package-integration/multi-editor-browser-probe.tsx',
+      'apps/www/src/app/dev/',
+      'apps/www/src/components/ui/button.tsx',
+      'apps/www/src/components/ui/tooltip.tsx',
+      'apps/www/tsconfig.dev.json',
+      'apps/www/tsconfig.json'
+    ),
+    key: [],
+    ignoredReads: ['apps/www/.next/'],
   },
   {
     name: 'www-build',
@@ -3568,6 +3709,8 @@ export const manualOnly = {
   'typecheck:all':
     'Typechecks every workspace, which the typecheck, plite-app-typecheck and www-typecheck steps cover.',
   'typecheck:watch': 'Watch mode.',
+  'www typecheck':
+    'Composite script whose sub-checks are covered by the www-editor-schema, www-registry, www-docs, and www steps.',
 };
 
 export const activeFormalSteps = steps.filter(

@@ -44,8 +44,27 @@ type DependencyRequirement = {
   range: string | null;
 };
 
+type TransformSource = NonNullable<
+  DeriveRegistryDependenciesOptions['transformSource']
+>;
+
+export type DeriveRegistryDependenciesCache = {
+  importsByContent: Map<string, ModuleImport[]>;
+  sourcesByPath: Map<string, string>;
+  transformedByTransform: WeakMap<TransformSource, Map<string, string>>;
+};
+
+export function createDeriveRegistryDependenciesCache(): DeriveRegistryDependenciesCache {
+  return {
+    importsByContent: new Map(),
+    sourcesByPath: new Map(),
+    transformedByTransform: new WeakMap(),
+  };
+}
+
 export type DeriveRegistryDependenciesOptions = {
   sourceRoot: string;
+  cache?: DeriveRegistryDependenciesCache;
   entrypointDags?: EntrypointDags;
   hostProvidedAliases?: readonly string[];
   hostProvidedPackages?: readonly string[];
@@ -469,26 +488,50 @@ export function deriveRegistryDependencies(
         visit(initialTarget.packageName, initialTarget.entrypointName);
       };
 
+      const { cache, transformSource } = options;
+      let transformCache: Map<string, string> | null = null;
+      if (cache && transformSource) {
+        transformCache =
+          cache.transformedByTransform.get(transformSource) ?? null;
+        if (!transformCache) {
+          transformCache = new Map<string, string>();
+          cache.transformedByTransform.set(transformSource, transformCache);
+        }
+      }
+
       for (const file of item.files ?? []) {
         const sourcePath = assertSourcePath(options.sourceRoot, file.path);
-        let source: string;
+        let source = cache?.sourcesByPath.get(sourcePath);
 
-        try {
-          source = readFileSync(sourcePath, 'utf-8');
-        } catch (error) {
-          throw new Error(
-            `${item.name}:${file.path}: unable to read registry source: ${error instanceof Error ? error.message : String(error)}`,
-            { cause: error }
-          );
+        if (source === undefined) {
+          try {
+            source = readFileSync(sourcePath, 'utf-8');
+          } catch (error) {
+            throw new Error(
+              `${item.name}:${file.path}: unable to read registry source: ${error instanceof Error ? error.message : String(error)}`,
+              { cause: error }
+            );
+          }
+          cache?.sourcesByPath.set(sourcePath, source);
         }
 
-        const served = options.transformSource
-          ? options.transformSource({
+        let served: string;
+        if (options.transformSource) {
+          const transformKey = `${file.path}\0${file.type}\0${source}`;
+          const cachedTransformed = transformCache?.get(transformKey);
+          if (cachedTransformed === undefined) {
+            served = options.transformSource({
               content: source,
               path: file.path,
               type: file.type,
-            })
-          : source;
+            });
+            transformCache?.set(transformKey, served);
+          } else {
+            served = cachedTransformed;
+          }
+        } else {
+          served = source;
+        }
 
         for (const { name, pattern } of colorItemPatterns) {
           if (
@@ -505,9 +548,16 @@ export function deriveRegistryDependencies(
         }
         if (!isImportableRegistrySource(file.path)) continue;
 
-        for (const imported of parseModuleImports(served, {
-          filePath: file.path,
-        })) {
+        const importKey = `${file.path}\0${served}`;
+        let parsedImports = cache?.importsByContent.get(importKey);
+        if (parsedImports === undefined) {
+          parsedImports = parseModuleImports(served, {
+            filePath: file.path,
+          });
+          cache?.importsByContent.set(importKey, parsedImports);
+        }
+
+        for (const imported of parsedImports) {
           const context = formatContext(item.name, file.path, imported);
           const { specifier } = imported;
 

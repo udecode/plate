@@ -966,17 +966,15 @@ export class NativeTypeScriptSession {
     const virtualConfigs = await Promise.all(
       [...helperPathsByConfig].map(async ([configPath, helperPaths]) => {
         const { fileNames } = await this.#api.parseConfigFile(configPath);
+        const declarationFiles = fileNames
+          .filter((fileName) => /\.d\.[cm]?ts$/iu.test(fileName))
+          .map((fileName) => resolve(fileName));
 
         return [
           this.#virtualConfigPath(configPath),
           JSON.stringify({
             extends: configPath,
-            files: [
-              ...new Set([
-                ...fileNames.map((fileName) => resolve(fileName)),
-                ...helperPaths,
-              ]),
-            ],
+            files: [...new Set([...declarationFiles, ...helperPaths])],
             include: [],
           }),
         ] as const;

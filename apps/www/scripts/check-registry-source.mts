@@ -770,13 +770,15 @@ assert(
   ].join('\n')
 );
 
-for (const { file } of listDocPages(
-  fileURLToPath(new URL('../../../', import.meta.url))
-)) {
-  await assertSourceColorReads(
-    file,
-    readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf-8')
-  );
+if (!process.argv.includes('--skip-docs')) {
+  for (const { file } of listDocPages(
+    fileURLToPath(new URL('../../../', import.meta.url))
+  )) {
+    await assertSourceColorReads(
+      file,
+      readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf-8')
+    );
+  }
 }
 
 console.info('Registry source check passed.');

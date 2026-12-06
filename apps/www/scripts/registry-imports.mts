@@ -227,6 +227,8 @@ export function parseModuleImports(
     sourceType: 'unambiguous',
   });
   const imports = new Map<string, ModuleImport>();
+  const mayUseRequire = /\brequire\b/u.test(source);
+  const mayHaveNestedImport = mayUseRequire || /\bimport\s*\(/u.test(source);
 
   const addImports = (node: AstNode, kind: string) => {
     const specifiers = getLiteralSpecifiers(node);
@@ -241,6 +243,31 @@ export function parseModuleImports(
     }
   };
 
+  if (!mayHaveNestedImport) {
+    for (const statement of program.body as unknown as AstNode[]) {
+      if (
+        (statement.type === 'ImportDeclaration' ||
+          statement.type === 'ExportAllDeclaration' ||
+          statement.type === 'ExportNamedDeclaration') &&
+        isAstNode(statement.source)
+      ) {
+        addImports(statement.source, 'module specifier');
+      } else if (
+        statement.type === 'TSImportEqualsDeclaration' &&
+        isAstNode(statement.moduleReference) &&
+        statement.moduleReference.type === 'TSExternalModuleReference' &&
+        isAstNode(statement.moduleReference.expression)
+      ) {
+        addImports(
+          statement.moduleReference.expression,
+          'TypeScript import-equals'
+        );
+      }
+    }
+
+    return [...imports.values()];
+  }
+
   const visit = (value: unknown, shadowedRequire: boolean) => {
     if (Array.isArray(value)) {
       for (const child of value) visit(child, shadowedRequire);
@@ -250,7 +277,9 @@ export function parseModuleImports(
     if (!isAstNode(value)) return;
 
     const nextShadowedRequire =
-      shadowedRequire || (isScopeNode(value) && scopeBindsRequire(value));
+      !mayUseRequire ||
+      shadowedRequire ||
+      (isScopeNode(value) && scopeBindsRequire(value));
 
     if (
       (value.type === 'ImportDeclaration' ||
