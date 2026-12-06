@@ -164,24 +164,33 @@ export default function BoardFairiesDemo() {
 function BoardFairiesHeader({ onReset }: { onReset: () => void }) {
   const editor = useEditor();
   const { canUndo } = useEditorHistory({ editor });
-  const counts = useEditorSelector((current) => {
-    const boardKey = findBoardBlockKey(current, BOARD_ID);
+  const counts = useEditorSelector(
+    (current) => {
+      const boardKey = findBoardBlockKey(current, BOARD_ID);
 
-    if (!boardKey) return { arrows: 0, frames: 0, notes: 0 };
+      if (!boardKey) return { arrows: 0, frames: 0, notes: 0 };
 
-    const shapes = current.plugin(BaseBoardPlugin).read.shapes(boardKey);
-    let arrows = 0;
-    let frames = 0;
-    let notes = 0;
+      const shapes = current.plugin(BaseBoardPlugin).read.shapes(boardKey);
+      let arrows = 0;
+      let frames = 0;
+      let notes = 0;
 
-    for (const shape of shapes) {
-      if (shape.kind === 'arrow') arrows += 1;
-      else if (shape.kind === 'frame') frames += 1;
-      else if (shape.node.type === 'boardNote') notes += 1;
+      for (const shape of shapes) {
+        if (shape.kind === 'arrow') arrows += 1;
+        else if (shape.kind === 'frame') frames += 1;
+        else if (shape.node.type === 'boardNote') notes += 1;
+      }
+
+      return { arrows, frames, notes };
+    },
+    {
+      dependsOn: 'structure',
+      equalityFn: (left, right) =>
+        left.arrows === right.arrows &&
+        left.frames === right.frames &&
+        left.notes === right.notes,
     }
-
-    return { arrows, frames, notes };
-  });
+  );
 
   return (
     <header className="flex shrink-0 items-center justify-between gap-2 border-b bg-background/95 px-4 py-2 backdrop-blur-xs">

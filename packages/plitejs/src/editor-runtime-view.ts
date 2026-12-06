@@ -1125,11 +1125,16 @@ const applyViewGroupTable = <T extends object>(
 const copyDynamicKeys = (
   target: Record<PropertyKey, unknown>,
   source: object,
-  reservedKeys: ReadonlySet<string>
+  reservedKeys: ReadonlySet<string>,
+  skipMaps?: ReadonlyArray<ReadonlyMap<string, unknown>>
 ) => {
   for (const key of Object.keys(source)) {
     if (reservedKeys.has(key) || Object.hasOwn(target, key)) continue;
-    target[key] = Reflect.get(source, key, source);
+    if (skipMaps?.some((map) => map.has(key))) continue;
+    const descriptor = Object.getOwnPropertyDescriptor(source, key);
+    if (descriptor) {
+      Object.defineProperty(target, key, descriptor);
+    }
   }
 };
 
@@ -1687,7 +1692,10 @@ const withViewReadState = <V extends Value>(
   );
 
   built[VIEW_PAGE] = createViewPageReader(editor, viewState, state.children);
-  copyDynamicKeys(built, state, new Set(Object.keys(readStateTable)));
+  const readRegistry = getPluginRegistry(editor);
+  copyDynamicKeys(built, state, new Set(Object.keys(readStateTable)), [
+    readRegistry.stateGroups,
+  ]);
   scopedState = Object.freeze(built) as unknown as EditorStateView<V, any>;
 
   return scopedState;
@@ -2189,10 +2197,12 @@ const withViewTransaction = <V extends Value>(
     viewState,
     transaction.children
   );
+  const txRegistry = getPluginRegistry(editor);
   copyDynamicKeys(
     built,
     transaction,
-    new Set([...Object.keys(txTable), 'command', 'persisted', 'plugin'])
+    new Set([...Object.keys(txTable), 'command', 'persisted', 'plugin']),
+    [txRegistry.stateGroups, txRegistry.txGroups]
   );
   scopedTx = Object.freeze(built) as unknown as EditorUpdateTransaction<V, any>;
 

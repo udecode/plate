@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-fix-custom-view-typing-perf",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-fix-custom-view-typing-perf.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix typing latency across Deck, Column, Document Tabs, Card Studio, Board, and Diff views by scoping selectors, preserving sibling slide references, and removing redundant snapshot cloning.",
+  "targets": [
+    {
+      "name": "deck",
+      "files": [
+        "apps/www/src/registry/components/editor/deck-design.ts",
+        "apps/www/src/registry/components/editor/deck-lenses.ts",
+        "apps/www/src/registry/components/editor/deck-presenter.tsx",
+        "apps/www/src/registry/components/editor/deck-projection.ts",
+        "apps/www/src/registry/components/editor/deck-toolbar-button.tsx",
+        "apps/www/src/registry/components/editor/deck-workbench.tsx",
+        "apps/www/src/registry/components/editor/deck.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "column",
+      "files": ["apps/www/src/registry/components/editor/column.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "document-tabs",
+      "files": [
+        "apps/www/src/registry/components/editor/document-tabs-engine.ts",
+        "apps/www/src/registry/components/editor/document-tabs-plugin.ts",
+        "apps/www/src/registry/components/editor/document-tabs-static.tsx",
+        "apps/www/src/registry/components/editor/document-tabs.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "card-studio",
+      "files": [
+        "apps/www/src/registry/components/editor/card-studio-engine.ts",
+        "apps/www/src/registry/components/editor/card-studio.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "board",
+      "files": [
+        "apps/www/src/registry/components/editor/board-static.tsx",
+        "apps/www/src/registry/components/editor/board-styles.tsx",
+        "apps/www/src/registry/components/editor/board.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "board-fairies",
+      "files": [
+        "apps/www/src/registry/components/editor/board-fairies-engine.ts",
+        "apps/www/src/registry/components/editor/board-fairies.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-menu",
+      "files": ["apps/www/src/registry/components/editor/block-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "row-automations",
+      "files": [
+        "apps/www/src/registry/components/editor/row-automations-engine.ts",
+        "apps/www/src/registry/components/editor/row-automations-static.tsx",
+        "apps/www/src/registry/components/editor/row-automations.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "sketch-to-block",
+      "files": [
+        "apps/www/src/registry/components/editor/sketch-to-block-engine.ts",
+        "apps/www/src/registry/components/editor/sketch-to-block.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-artifact-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "apps/www/src/registry/components/editor/agent-workspace-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-fork-remix",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-fork-remix-engine.ts",
+        "apps/www/src/registry/components/editor/artifact-fork-remix.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-deck-fix-typing-latency-across-b8f426c8",
+      "kind": "fix",
+      "summary": "Fix typing latency across Deck, Column, Document Tabs, Card Studio, Board, and Diff views by scoping selectors, preserving sibling slide references, and removing redundant snapshot cloning.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "deck",
+        "column",
+        "document-tabs",
+        "card-studio",
+        "board",
+        "board-fairies",
+        "block-menu",
+        "row-automations",
+        "sketch-to-block",
+        "agent-artifact-workspace",
+        "artifact-fork-remix"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-fix-custom-view-typing-perf",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

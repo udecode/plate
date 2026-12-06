@@ -3917,6 +3917,29 @@ export const createEditorRecordsReadApi = (
   return Object.freeze(api);
 };
 
+const LAZY_READ_GROUP_VIEWS = new WeakSet<object>();
+
+/** @internal */
+export const hasLazyReadGroups = (view: object) =>
+  LAZY_READ_GROUP_VIEWS.has(view);
+
+/** @internal */
+export const buildEditorViewReadGroup = (
+  state: Record<string, unknown>,
+  editor: Editor,
+  presentation: ViewPresentation,
+  name: string,
+  factory: (state: EditorStateView, editor: Editor) => unknown
+): unknown => {
+  const factoryState = createReadFactoryState<EditorStateView>(state);
+  setStatePresentation(factoryState.state, presentation);
+  try {
+    return freezeReadMethodTree(name, factory(factoryState.state, editor));
+  } finally {
+    factoryState.finish();
+  }
+};
+
 export const createEditorViewReadState = <T extends object>(
   editor: Editor,
   core: T,
@@ -3925,18 +3948,37 @@ export const createEditorViewReadState = <T extends object>(
   const state = { ...core } as Record<string, unknown>;
   setStatePresentation(state, presentation);
   for (const [name, registration] of getPluginRegistry(editor).stateGroups) {
-    const factoryState = createReadFactoryState<EditorStateView>(state);
-    setStatePresentation(factoryState.state, presentation);
-    try {
-      state[name] = freezeReadMethodTree(
-        name,
-        registration.factory(factoryState.state, editor)
-      );
-    } finally {
-      factoryState.finish();
-    }
+    let group: unknown;
+    let buildState: 'building' | 'built' | 'unbuilt' = 'unbuilt';
+
+    Object.defineProperty(state, name, {
+      enumerable: true,
+      get: () => {
+        if (buildState === 'built') return group;
+        if (buildState === 'building') return undefined;
+        buildState = 'building';
+        try {
+          group = buildEditorViewReadGroup(
+            state,
+            editor,
+            presentation,
+            name,
+            registration.factory
+          );
+          buildState = 'built';
+        } catch (error) {
+          buildState = 'unbuilt';
+          throw error;
+        }
+
+        return group;
+      },
+    });
   }
-  return Object.freeze(state) as T;
+  const frozen = Object.freeze(state) as T;
+  LAZY_READ_GROUP_VIEWS.add(frozen);
+
+  return frozen;
 };
 
 export const evaluateSchemaCanWrap = <V extends Value>(

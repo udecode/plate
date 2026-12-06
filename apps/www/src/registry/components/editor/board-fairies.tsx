@@ -1371,23 +1371,38 @@ function BoardFairiesCanvasOverlay({ boardKey }: { boardKey: NodeKey }) {
     return () => cancelAnimationFrame(frameId);
   }, [fit]);
 
-  const shapeBoxes = useEditorSelector((current) => {
-    const entries = current.plugin(BoardPlugin).read.shapes(boardKey);
+  const shapeBoxes = useEditorSelector(
+    (current) => {
+      const entries = current.plugin(BoardPlugin).read.shapes(boardKey);
 
-    return entries.flatMap((entry) =>
-      entry.kind === 'shape'
-        ? [
-            {
-              height: entry.size.height,
-              id: entry.id,
-              width: entry.size.width,
-              x: entry.place.x,
-              y: entry.place.y,
-            },
-          ]
-        : []
-    );
-  });
+      return entries.flatMap((entry) =>
+        entry.kind === 'shape'
+          ? [
+              {
+                height: entry.size.height,
+                id: entry.id,
+                width: entry.size.width,
+                x: entry.place.x,
+                y: entry.place.y,
+              },
+            ]
+          : []
+      );
+    },
+    {
+      dependsOn: ['structure', 'properties'],
+      equalityFn: (left, right) =>
+        left.length === right.length &&
+        left.every(
+          (item, index) =>
+            item.id === right[index]?.id &&
+            item.x === right[index]?.x &&
+            item.y === right[index]?.y &&
+            item.width === right[index]?.width &&
+            item.height === right[index]?.height
+        ),
+    }
+  );
 
   const toScreen = (point: BoardPlace) => ({
     x: (point.x - camera.x) * camera.zoom,
@@ -1638,13 +1653,16 @@ export function BoardFairiesElement(
 export function BoardFairiesSummaryBar() {
   const editor = useEditor();
   const { dropFairy, isSummaryStreaming, poses } = useBoardFairiesContext();
-  const hasPendingProposal = useEditorSelector((current) => {
-    const authored = current.plugin(AuthoredPlugin);
+  const hasPendingProposal = useEditorSelector(
+    (current) => {
+      const authored = current.plugin(AuthoredPlugin);
 
-    return authored.installed
-      ? Boolean(authored.read.change(FAIRY_SUMMARY_CHANGE_ID))
-      : false;
-  });
+      return authored.installed
+        ? Boolean(authored.read.change(FAIRY_SUMMARY_CHANGE_ID))
+        : false;
+    },
+    { dependsOn: 'authored' }
+  );
 
   const { sera } = FAIRY_BY_ID;
   const seraPose = poses.sera;

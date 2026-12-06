@@ -487,7 +487,9 @@ export function RowAutomationsWorkbench({
   tableTitle?: string;
 }) {
   const editor = useEditor();
-  const table = useEditorSelector((ed) => findTable(ed.read.children()));
+  const table = useEditorSelector((ed) => findTable(ed.read.children()), {
+    dependsOn: 'document',
+  });
   const [meta, setMeta] = React.useState(initialRows);
   const [runs, setRuns] = React.useState<readonly RowAutomationRunRecord[]>([]);
   const [requests, setRequests] = React.useState<readonly RowUpdateRequest[]>(

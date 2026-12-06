@@ -432,7 +432,14 @@ export function CardStudioWorkspace({ className }: { className?: string }) {
   const [bodyMode, setBodyMode] = React.useState<'merged' | 'template'>(
     'merged'
   );
-  const [template, setTemplate] = React.useState(DEFAULT_LETTER_BODY);
+  const [seedTemplate, setSeedTemplate] = React.useState(DEFAULT_LETTER_BODY);
+  const templateRef = React.useRef(DEFAULT_LETTER_BODY);
+  const handleTemplateChange = React.useCallback((next: string) => {
+    templateRef.current = next;
+  }, []);
+  const syncSeedTemplate = React.useCallback(() => {
+    setSeedTemplate(templateRef.current);
+  }, []);
   const [fontId, setFontId] = React.useState<LetterFontId>('handwriting');
   const [soraSigned, setSoraSigned] = React.useState(false);
   const [userStrokes, setUserStrokes] = React.useState<InkStroke[]>([]);
@@ -471,8 +478,8 @@ export function CardStudioWorkspace({ className }: { className?: string }) {
     {
       initialValue: toLetterValue(
         bodyMode === 'template'
-          ? template
-          : resolveMergeTemplate(template, recipient)
+          ? seedTemplate
+          : resolveMergeTemplate(seedTemplate, recipient)
       ),
       plugins: [...BasicBlocksKit, ...BasicMarksKit, ...CardStudioLetterKit],
       userId: 'studio',
@@ -497,10 +504,23 @@ export function CardStudioWorkspace({ className }: { className?: string }) {
     []
   );
 
-  const stepRecipient = (delta: number) =>
+  const stepRecipient = (delta: number) => {
+    syncSeedTemplate();
     setRecipientIndex((current) => (current + delta + total) % total);
+  };
+
+  const jumpRecipient = (index: number) => {
+    syncSeedTemplate();
+    setRecipientIndex(index);
+  };
+
+  const changeBodyMode = (next: 'merged' | 'template') => {
+    syncSeedTemplate();
+    setBodyMode(next);
+  };
 
   const loadRows = (rows: RecipientRecord[] | null) => {
+    syncSeedTemplate();
     setCustomRows(rows);
     setRecipientIndex(0);
     setBatchVersion((current) => current + 1);
@@ -523,7 +543,7 @@ export function CardStudioWorkspace({ className }: { className?: string }) {
       coverTitle,
       format: formatId,
       includeBleedAndMarks: showBleed,
-      letterBody: template,
+      letterBody: templateRef.current,
       letterClosing: DEFAULT_LETTER_CLOSING,
       letterSalutation: DEFAULT_LETTER_SALUTATION,
       rail: railId,
@@ -587,7 +607,7 @@ export function CardStudioWorkspace({ className }: { className?: string }) {
         <div className="flex min-w-0 flex-1 justify-center">
           <RecipientStepper
             customRows={customRows}
-            onJump={setRecipientIndex}
+            onJump={jumpRecipient}
             onLoadRows={loadRows}
             onStep={stepRecipient}
             recipient={recipient}
@@ -701,8 +721,8 @@ export function CardStudioWorkspace({ className }: { className?: string }) {
                           key={editorKey}
                           mode={bodyMode}
                           onFont={setFontId}
-                          onMode={setBodyMode}
-                          onTemplateChange={setTemplate}
+                          onMode={changeBodyMode}
+                          onTemplateChange={handleTemplateChange}
                           recipient={recipient}
                           total={total}
                         />
@@ -2179,19 +2199,29 @@ function LetterSheet({
   recipient: RecipientRecord;
   total: number;
 }) {
-  const bodyText = useEditorSelector((current) =>
-    readLetterParagraphs(current)
-      .map((paragraph) => paragraph.text)
-      .join('\n\n')
-  );
+  const editor = useEditor();
   const font =
     FONT_OPTIONS.find((option) => option.id === fontId) ?? FONT_OPTIONS[0];
 
   React.useEffect(() => {
-    onTemplateChange(
-      mode === 'template' ? bodyText : unmergeLetter(bodyText, recipient)
-    );
-  }, [bodyText, mode, onTemplateChange, recipient]);
+    const sync = () => {
+      const bodyText = readLetterParagraphs(editor)
+        .map((paragraph) => paragraph.text)
+        .join('\n\n');
+
+      onTemplateChange(
+        mode === 'template' ? bodyText : unmergeLetter(bodyText, recipient)
+      );
+    };
+
+    sync();
+
+    return editor.subscribeCommit((commit) => {
+      if (commit.changed.hasAny('document')) {
+        sync();
+      }
+    });
+  }, [editor, mode, onTemplateChange, recipient]);
 
   return (
     <div
@@ -2493,8 +2523,10 @@ function LetterDock({
   recipient: RecipientRecord;
 }) {
   const editor = useEditor();
-  const pending = useEditorSelector((current) =>
-    Boolean(current.plugin(AuthoredPlugin).read.change(LETTER_CHANGE_ID))
+  const pending = useEditorSelector(
+    (current) =>
+      Boolean(current.plugin(AuthoredPlugin).read.change(LETTER_CHANGE_ID)),
+    { dependsOn: 'authored' }
   );
   const { canUndo, undo } = useEditorHistory({ editor });
   const [activeTone, setActiveTone] = React.useState<LetterToneId | null>(null);

@@ -51,9 +51,8 @@ import {
   applyDeckDesignUpdate,
   applyDeckThemePreset,
   loadDeckGoogleFont,
-  readDeckDesignRecord,
   resetDeckDesign,
-  resolveDeckDesignTokens,
+  resolveDeckDesignTokensFromRecord,
   shuffleDeckDesign,
 } from '@/registry/components/editor/deck-design';
 import {
@@ -65,6 +64,8 @@ import {
   type DeckSlideTransition,
   type DeckStepRevealMode,
   printDeck,
+  useDeckDesignRecord,
+  useProjectedDeck,
 } from '@/registry/components/editor/deck-presenter';
 import {
   DECK_THEME_NAMES,
@@ -74,6 +75,7 @@ import {
   type DeckThemeName,
   type DeckThemeTokens,
   type ProjectDeckOptions,
+  extractDeckNodeText,
   projectDeck,
   selectDeckSlideRootIndices,
 } from '@/registry/components/editor/deck-projection';
@@ -885,6 +887,194 @@ function DeckSlidePinOverlay({
   );
 }
 
+function DeckActiveThumbnailTitle({
+  editor,
+  slide,
+}: Readonly<{ editor: Editor; slide: DeckSlide }>) {
+  const firstIndex = slide.source.blockIndices?.[0];
+  const liveTitle = useEditorSelector(
+    editor,
+    (current) => {
+      if (slide.kind !== 'document' || firstIndex === undefined) {
+        return slide.title;
+      }
+
+      const block = current.read.children()[firstIndex] as
+        | DeckJsonNode
+        | undefined;
+
+      if (!block) return slide.title;
+
+      const blockType = typeof block.type === 'string' ? block.type : '';
+
+      if (blockType === 'heading' || /^h[1-6]$/i.test(blockType)) {
+        const cleaned = extractDeckNodeText(block)
+          .trim()
+          .replace(/^\[(?:draft|hidden)\](?:\s+|$)/i, '')
+          .replace(
+            /\s*\[(?:\d{1,3}m(?:\s*\d{1,2}s)?|\d{1,4}s|\d{1,2}:\d{2})\]\s*$/i,
+            ''
+          )
+          .trim();
+
+        return cleaned || slide.title;
+      }
+
+      return slide.title;
+    },
+    { dependsOn: 'document' }
+  );
+
+  return <span className="block truncate font-medium">{liveTitle}</span>;
+}
+
+const DeckThumbnailItem = React.memo(
+  ({
+    editor,
+    index,
+    isActive,
+    onDelete,
+    onDuplicate,
+    onMove,
+    onSelect,
+    options,
+    pinCount,
+    presentation,
+    slide,
+    slideClassNames,
+    theme,
+    totalSlides,
+  }: Readonly<{
+    editor: Editor;
+    index: number;
+    isActive: boolean;
+    onDelete: (slide: DeckSlide, total: number) => void;
+    onDuplicate: (slide: DeckSlide) => void;
+    onMove: (fromIndex: number, toIndex: number) => void;
+    onSelect: (slideId: string) => void;
+    options?: ProjectDeckOptions;
+    pinCount: number;
+    presentation: readonly BasePluginInput[];
+    slide: DeckSlide;
+    slideClassNames: DeckSlideClassNames;
+    theme: DeckThemeTokens;
+    totalSlides: number;
+  }>) => (
+    <div
+      className={cn(
+        'group relative w-28 shrink-0 rounded-lg border bg-background p-1.5 transition-colors md:w-auto',
+        isActive
+          ? 'border-primary ring-2 ring-primary/20'
+          : 'border-border hover:border-foreground/30'
+      )}
+      data-active={isActive ? 'true' : 'false'}
+      data-slot="deck-thumbnail-item"
+    >
+      <button
+        aria-current={isActive ? 'true' : undefined}
+        className="block w-full text-left"
+        onClick={() => onSelect(slide.id)}
+        type="button"
+      >
+        <div className="aspect-video w-full overflow-hidden rounded border bg-muted/40">
+          <DeckSlideCanvas
+            editor={editor}
+            liveThumbnail={isActive}
+            mode="static"
+            options={options}
+            presentation={presentation}
+            slide={slide}
+            theme={theme}
+            {...slideClassNames}
+          />
+        </div>
+        <div className="mt-1.5 flex items-center justify-between gap-1 overflow-hidden text-xs">
+          <span className="min-w-0 flex-1 overflow-hidden">
+            {isActive && slide.kind === 'document' ? (
+              <DeckActiveThumbnailTitle editor={editor} slide={slide} />
+            ) : (
+              <span className="block truncate font-medium">{slide.title}</span>
+            )}
+          </span>
+          <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+            {slide.slideNumber}
+          </span>
+        </div>
+      </button>
+
+      {pinCount > 0 && (
+        <span className="absolute top-2.5 right-2.5 flex size-5 items-center justify-center rounded-full bg-rose-600 font-mono text-xs font-semibold text-white">
+          {pinCount}
+        </span>
+      )}
+
+      {slide.kind === 'document' && (
+        <div
+          className={cn(
+            'mt-1 flex items-center justify-end gap-0.5 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(pointer:coarse)]:opacity-100',
+            isActive ? 'opacity-100' : 'opacity-0'
+          )}
+        >
+          <button
+            aria-label={`Move slide ${slide.slideNumber} up`}
+            className="extend-touch-target rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+            disabled={index === 0}
+            onClick={() => onMove(index, index - 1)}
+            type="button"
+          >
+            <ArrowUpIcon className="size-3" />
+          </button>
+          <button
+            aria-label={`Move slide ${slide.slideNumber} down`}
+            className="extend-touch-target rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+            disabled={index >= totalSlides - 1}
+            onClick={() => onMove(index, index + 1)}
+            type="button"
+          >
+            <ArrowDownIcon className="size-3" />
+          </button>
+          <button
+            aria-label={`Duplicate slide ${slide.slideNumber}`}
+            className="extend-touch-target rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            onClick={() => onDuplicate(slide)}
+            type="button"
+          >
+            <Copy className="size-3" />
+          </button>
+          <button
+            aria-label={`Delete slide ${slide.slideNumber}`}
+            className="extend-touch-target rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:opacity-40"
+            disabled={totalSlides <= 1}
+            onClick={() => onDelete(slide, totalSlides)}
+            type="button"
+          >
+            <Trash2Icon className="size-3" />
+          </button>
+        </div>
+      )}
+    </div>
+  )
+);
+
+DeckThumbnailItem.displayName = 'DeckThumbnailItem';
+
+function DeckSlideCountBadge({
+  editor,
+  options,
+}: Readonly<{ editor: Editor; options?: ProjectDeckOptions }>) {
+  const slideCount = useEditorSelector(
+    editor,
+    (current) =>
+      projectDeck(
+        current.read.value() as unknown as Parameters<typeof projectDeck>[0],
+        options
+      ).slides.length,
+    { dependsOn: 'structure' }
+  );
+
+  return <span className="font-mono tabular-nums">{slideCount}</span>;
+}
+
 /**
  * Slide Studio authoring workbench for Plate Deck. Pairs a live 16:9 thumbnail
  * rail, bidirectional live slide stage, persisted CRDT `DeckDesignPanel`,
@@ -985,31 +1175,21 @@ function DeckWorkbenchInner({
 
   React.useEffect(() => () => agentAbortRef.current?.abort(), []);
 
-  const editorValue = useEditorSelector(editor, (current) =>
-    current.read.value()
-  );
-  const hasPendingAuthored = useEditorSelector(editor, (current) => {
-    const authored = current.plugin(AuthoredPlugin);
-
-    return (
-      authored.installed && authored.read.changes({ limit: 1 }).items.length > 0
-    );
-  });
   const hasInkPlugin = editor.plugin(InkPlugin).installed;
   const hasDesignPlugin = editor.plugin(DeckDesignPlugin).installed;
-
-  const storedDesign = React.useMemo(
-    () => readDeckDesignRecord(editorValue),
-    [editorValue]
-  );
+  const storedDesign = useDeckDesignRecord(editor);
   const effectiveDesign = React.useMemo<DeckDesignRecord>(
     () => ({ ...localDesign, ...storedDesign }),
     [localDesign, storedDesign]
   );
   const resolvedTokens = React.useMemo(
     () =>
-      resolveDeckDesignTokens(editorValue, theme ?? 'minimal', effectiveDesign),
-    [editorValue, effectiveDesign, theme]
+      resolveDeckDesignTokensFromRecord(
+        storedDesign,
+        theme ?? 'minimal',
+        effectiveDesign
+      ),
+    [effectiveDesign, storedDesign, theme]
   );
 
   React.useEffect(() => {
@@ -1017,49 +1197,10 @@ function DeckWorkbenchInner({
     loadDeckGoogleFont(resolvedTokens.fontFamily);
   }, [resolvedTokens.fontFamily, resolvedTokens.headingFontFamily]);
 
-  const deck = React.useMemo(
-    () =>
-      projectDeck(
-        editorValue as unknown as Parameters<typeof projectDeck>[0],
-        options
-      ),
-    [editorValue, options]
-  );
-
-  const activeIndex = React.useMemo(() => {
-    if (deck.slides.length === 0) return -1;
-    const found = selectedSlideId
-      ? deck.slides.findIndex((slide) => slide.id === selectedSlideId)
-      : -1;
-
-    return found === -1 ? 0 : found;
-  }, [deck.slides, selectedSlideId]);
-
-  const activeSlide =
-    activeIndex >= 0 ? (deck.slides[activeIndex] ?? null) : null;
-  const activeSlidePins = React.useMemo(
-    () =>
-      activeSlide ? pins.filter((pin) => pin.slideId === activeSlide.id) : [],
-    [activeSlide, pins]
-  );
   const unsentPins = React.useMemo(
     () => pins.filter((pin) => !pin.sent && pin.body.trim().length > 0),
     [pins]
   );
-  const densityWarnings = React.useMemo(() => {
-    if (!activeSlide || activeSlide.kind !== 'document') return [];
-
-    // Lint the whole deck so each warning carries the real slide number.
-    const label = `Slide ${activeIndex + 1} (`;
-
-    return checkSlideDensityWarnings(
-      deck.slides.map((slide) => ({
-        bullets: readSlideLines(slide),
-        layout: 'bullets' as const,
-        title: slide.title,
-      }))
-    ).filter((warning) => warning.startsWith(label));
-  }, [activeIndex, activeSlide, deck.slides]);
 
   const handleDesignUpdate = React.useCallback(
     (patch: DeckDesignRecord) => {
@@ -1193,119 +1334,6 @@ function DeckWorkbenchInner({
     [editor, options]
   );
 
-  const runSlideAgent = React.useCallback(
-    async (promptText: string) => {
-      const prompt = promptText.trim();
-
-      if (!activeSlide || !prompt) return;
-
-      const slideNumber = activeIndex + 1;
-      const controller = beginAgentRun(`Editing slide ${slideNumber}...`);
-
-      try {
-        if (onRequestSlideAi) {
-          await onRequestSlideAi({
-            overflowPx,
-            prompt,
-            signal: controller.signal,
-            slide: activeSlide,
-            slideIndex: activeIndex,
-            theme: resolvedTokens,
-            totalSlides: deck.slides.length,
-          });
-          if (controller.signal.aborted) return;
-          setStatus({ message: `Updated slide ${slideNumber}`, tone: 'info' });
-        } else {
-          setStatus({
-            message: runLocalSlideAgent(activeSlide, slideNumber, prompt),
-            tone: 'info',
-          });
-        }
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        setStatus({
-          message: `Slide Agent failed on slide ${slideNumber}: ${errorMessage(error)}`,
-          tone: 'error',
-        });
-      } finally {
-        if (agentAbortRef.current === controller) agentAbortRef.current = null;
-      }
-    },
-    [
-      activeIndex,
-      activeSlide,
-      beginAgentRun,
-      deck.slides.length,
-      onRequestSlideAi,
-      overflowPx,
-      resolvedTokens,
-      runLocalSlideAgent,
-    ]
-  );
-
-  const applyAllComments = React.useCallback(async () => {
-    if (unsentPins.length === 0) return;
-
-    const batch = unsentPins;
-    const count = batch.length;
-    const noun = count === 1 ? 'comment' : 'comments';
-    const hasHandler = Boolean(
-      onApplySlideComments || (onRequestSlideAi && activeSlide)
-    );
-    const controller = beginAgentRun(
-      hasHandler ? `Applying ${count} pinned ${noun}...` : 'Resolving...'
-    );
-
-    try {
-      const prompt = formatDeckSlideCommentsPrompt(batch);
-
-      if (onApplySlideComments) {
-        await onApplySlideComments({ pins: batch, prompt, slide: activeSlide });
-      } else if (onRequestSlideAi && activeSlide) {
-        await onRequestSlideAi({
-          overflowPx,
-          prompt,
-          signal: controller.signal,
-          slide: activeSlide,
-          slideIndex: activeIndex,
-          theme: resolvedTokens,
-          totalSlides: deck.slides.length,
-        });
-      }
-      if (controller.signal.aborted) return;
-
-      const sentIds = new Set(batch.map((pin) => pin.id));
-
-      setPins((prev) =>
-        prev.map((pin) => (sentIds.has(pin.id) ? { ...pin, sent: true } : pin))
-      );
-      setStatus({
-        message: hasHandler
-          ? `Applied ${count} pinned ${noun}`
-          : `Marked ${count} ${noun} resolved`,
-        tone: 'info',
-      });
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      setStatus({
-        message: `Couldn't apply ${count} ${noun}: ${errorMessage(error)}`,
-        tone: 'error',
-      });
-    } finally {
-      if (agentAbortRef.current === controller) agentAbortRef.current = null;
-    }
-  }, [
-    activeIndex,
-    activeSlide,
-    beginAgentRun,
-    deck.slides.length,
-    onApplySlideComments,
-    onRequestSlideAi,
-    overflowPx,
-    resolvedTokens,
-    unsentPins,
-  ]);
-
   const handlePrint = React.useCallback(async () => {
     try {
       const printed = await printDeck(editor, {
@@ -1329,13 +1357,15 @@ function DeckWorkbenchInner({
     }
   }, [editor, options, presentation, projection, resolvedTokens]);
 
-  const slideClassNames: DeckSlideClassNames = {
-    contentClassName,
-    slideClassName,
-    staticClassName,
-  };
+  const slideClassNames = React.useMemo<DeckSlideClassNames>(
+    () => ({
+      contentClassName,
+      slideClassName,
+      staticClassName,
+    }),
+    [contentClassName, slideClassName, staticClassName]
+  );
   const hasAiHandler = Boolean(onRequestSlideAi);
-
   return (
     <div
       className={cn(
@@ -1390,9 +1420,7 @@ function DeckWorkbenchInner({
               >
                 <Columns2 className="size-3.5" />
                 Slides
-                <span className="font-mono tabular-nums">
-                  {deck.slides.length}
-                </span>
+                <DeckSlideCountBadge editor={editor} options={options} />
               </button>
             </div>
           )}
@@ -1523,571 +1551,52 @@ function DeckWorkbenchInner({
           {children}
         </div>
       ) : (
-        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40 md:flex-row dark:bg-zinc-950/90">
-          <aside
-            aria-label="Slide thumbnails"
-            className="order-2 flex shrink-0 items-stretch border-t bg-background md:order-none md:w-48 md:flex-col md:border-t-0 md:border-r lg:w-52"
-            data-slot="deck-thumbnail-rail"
-          >
-            <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto overscroll-contain px-3 py-2 md:flex-col md:overflow-x-hidden md:overflow-y-auto md:p-2.5">
-              {deck.slides.map((slide, idx) => {
-                const isActive = idx === activeIndex;
-                const slidePinCount = pins.filter(
-                  (pin) => pin.slideId === slide.id && !pin.sent
-                ).length;
-
-                return (
-                  <div
-                    className={cn(
-                      'group relative w-28 shrink-0 rounded-lg border bg-background p-1.5 transition-colors md:w-auto',
-                      isActive
-                        ? 'border-primary ring-2 ring-primary/20'
-                        : 'border-border hover:border-foreground/30'
-                    )}
-                    data-active={isActive ? 'true' : 'false'}
-                    data-slot="deck-thumbnail-item"
-                    key={slide.id}
-                  >
-                    <button
-                      aria-current={isActive ? 'true' : undefined}
-                      className="block w-full text-left"
-                      onClick={() => setSelectedSlideId(slide.id)}
-                      type="button"
-                    >
-                      <div className="aspect-video w-full overflow-hidden rounded border bg-muted/40">
-                        <DeckSlideCanvas
-                          editor={editor}
-                          mode="static"
-                          presentation={presentation}
-                          slide={slide}
-                          theme={resolvedTokens}
-                          {...slideClassNames}
-                        />
-                      </div>
-                      <div className="mt-1.5 flex items-center justify-between gap-1 overflow-hidden text-xs">
-                        <span className="min-w-0 flex-1 truncate font-medium">
-                          {slide.title}
-                        </span>
-                        <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
-                          {slide.slideNumber}
-                        </span>
-                      </div>
-                    </button>
-
-                    {slidePinCount > 0 && (
-                      <span className="absolute top-2.5 right-2.5 flex size-5 items-center justify-center rounded-full bg-rose-600 font-mono text-xs font-semibold text-white">
-                        {slidePinCount}
-                      </span>
-                    )}
-
-                    {slide.kind === 'document' && (
-                      <div
-                        className={cn(
-                          'mt-1 flex items-center justify-end gap-0.5 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(pointer:coarse)]:opacity-100',
-                          isActive ? 'opacity-100' : 'opacity-0'
-                        )}
-                      >
-                        <button
-                          aria-label={`Move slide ${slide.slideNumber} up`}
-                          className="extend-touch-target rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
-                          disabled={idx === 0}
-                          onClick={() =>
-                            moveDeckSlide(
-                              editor,
-                              deck.slides,
-                              idx,
-                              idx - 1,
-                              options
-                            )
-                          }
-                          type="button"
-                        >
-                          <ArrowUpIcon className="size-3" />
-                        </button>
-                        <button
-                          aria-label={`Move slide ${slide.slideNumber} down`}
-                          className="extend-touch-target rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
-                          disabled={idx >= deck.slides.length - 1}
-                          onClick={() =>
-                            moveDeckSlide(
-                              editor,
-                              deck.slides,
-                              idx,
-                              idx + 1,
-                              options
-                            )
-                          }
-                          type="button"
-                        >
-                          <ArrowDownIcon className="size-3" />
-                        </button>
-                        <button
-                          aria-label={`Duplicate slide ${slide.slideNumber}`}
-                          className="extend-touch-target rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                          onClick={() =>
-                            duplicateDeckSlide(editor, slide, options)
-                          }
-                          type="button"
-                        >
-                          <Copy className="size-3" />
-                        </button>
-                        <button
-                          aria-label={`Delete slide ${slide.slideNumber}`}
-                          className="extend-touch-target rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:opacity-40"
-                          disabled={deck.slides.length <= 1}
-                          onClick={() =>
-                            deleteDeckSlide(
-                              editor,
-                              slide,
-                              deck.slides.length,
-                              options
-                            )
-                          }
-                          type="button"
-                        >
-                          <Trash2Icon className="size-3" />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="flex shrink-0 items-center border-l p-2 md:border-t md:border-l-0">
-              <Button
-                className="extend-touch-target h-7 gap-1 text-xs md:w-full"
-                data-slot="deck-add-slide"
-                onClick={() =>
-                  insertDeckSlideAfter(editor, activeSlide, options)
-                }
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                <Plus className="size-3.5" />
-                New slide
-              </Button>
-            </div>
-          </aside>
-
-          <main
-            className="relative order-1 flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center overflow-hidden p-3 md:order-none md:p-6"
-            data-agent-active={agentBusy ? 'true' : 'false'}
-            data-slot="deck-workbench-stage"
-          >
-            {status && (
-              <div
-                className={cn(
-                  'mb-3 inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1 text-xs shadow-xs',
-                  status.tone === 'busy' &&
-                    'border-amber-500/40 bg-amber-50 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200',
-                  status.tone === 'error' &&
-                    'border-rose-500/40 bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300',
-                  status.tone === 'info' &&
-                    'border-border bg-background text-foreground'
-                )}
-                data-slot="deck-agent-presence"
-                data-state={status.tone}
-                role={status.tone === 'error' ? 'alert' : 'status'}
-              >
-                {status.tone === 'error' ? (
-                  <TriangleAlert className="size-3.5 shrink-0" />
-                ) : (
-                  <PlateAiIcon className="size-3.5 shrink-0" />
-                )}
-                <span className="min-w-0">{status.message}</span>
-                {status.tone !== 'busy' && (
-                  <button
-                    aria-label="Dismiss status"
-                    className="extend-touch-target shrink-0 rounded-full p-0.5 transition-colors hover:bg-muted"
-                    onClick={() => setStatus(null)}
-                    type="button"
-                  >
-                    <X className="size-3" />
-                  </button>
-                )}
-              </div>
-            )}
-
-            {hasPendingAuthored && (
-              <div
-                className="mb-3 flex w-full max-w-4xl items-center justify-between gap-2 rounded-lg border border-blue-500/30 bg-blue-50 px-3 py-1.5 text-xs text-blue-900 dark:bg-blue-950/60 dark:text-blue-200"
-                data-slot="deck-workbench-authored-bar"
-              >
-                <span className="font-medium">Pending AI slide edits</span>
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    className="extend-touch-target h-6 gap-1 px-2 text-xs"
-                    onClick={() =>
-                      decideAllPendingDeckProposals(editor, 'reject')
-                    }
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                  >
-                    <Undo2 className="size-3" />
-                    Reject
-                  </Button>
-                  <Button
-                    className="extend-touch-target h-6 gap-1 px-2 text-xs"
-                    onClick={() =>
-                      decideAllPendingDeckProposals(editor, 'accept')
-                    }
-                    size="sm"
-                    type="button"
-                  >
-                    <Check className="size-3" />
-                    Accept
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            <div
-              className={cn(
-                'relative min-h-0 w-full flex-1 rounded-xl transition-shadow',
-                agentBusy &&
-                  'shadow-[0_0_32px_rgba(245,158,11,0.18)] ring-2 ring-amber-500/50'
-              )}
-            >
-              {activeSlide ? (
-                <DeckSlideCanvas
-                  editable={stageMode !== 'comment'}
-                  editor={editor}
-                  mode="live"
-                  onOverflowChange={setOverflowPx}
-                  options={options}
-                  presentation={presentation}
-                  projection={projection}
-                  slide={activeSlide}
-                  theme={resolvedTokens}
-                  {...slideClassNames}
-                  slideClassName={cn(
-                    'shadow-lg ring-1 ring-border/70 dark:ring-white/12',
-                    slideClassName
-                  )}
-                />
-              ) : (
-                <div className="flex size-full items-center justify-center text-sm text-muted-foreground">
-                  Add a heading or slide to begin.
-                </div>
-              )}
-
-              {activeSlide && (
-                <DeckSlidePinOverlay
-                  active={stageMode === 'comment'}
-                  activePinId={activePinId}
-                  onBodyChange={(id, body) =>
-                    setPins((prev) =>
-                      prev.map((pin) =>
-                        pin.id === id ? { ...pin, body, sent: false } : pin
-                      )
-                    )
-                  }
-                  onCloseDraft={closePinDraft}
-                  onPlace={({ targetId, xPct, yPct }) => {
-                    const id = `pin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-
-                    setPins((prev) => [
-                      ...prev,
-                      {
-                        body: '',
-                        id,
-                        slideId: activeSlide.id,
-                        slideNumber: activeIndex + 1,
-                        slideTitle: activeSlide.title,
-                        targetId,
-                        xPct,
-                        yPct,
-                      },
-                    ]);
-                    setActivePinId(id);
-                    if (isWideViewport()) setDrawer('comments');
-                  }}
-                  onRemove={(id) => {
-                    setPins((prev) => prev.filter((pin) => pin.id !== id));
-                    setActivePinId((prev) => (prev === id ? null : prev));
-                  }}
-                  onSelectPin={setActivePinId}
-                  pins={activeSlidePins}
-                />
-              )}
-            </div>
-
-            <div className="mt-3 flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
-              <Button
-                aria-label="Previous slide"
-                className="extend-touch-target"
-                disabled={activeIndex <= 0}
-                onClick={() => {
-                  const prev = deck.slides[activeIndex - 1];
-
-                  if (prev) setSelectedSlideId(prev.id);
-                }}
-                size="icon-sm"
-                type="button"
-                variant="ghost"
-              >
-                <ChevronLeft className="size-4" />
-              </Button>
-              <span className="font-mono whitespace-nowrap text-foreground tabular-nums">
-                {activeIndex >= 0
-                  ? `${activeIndex + 1} / ${deck.slides.length}`
-                  : '0 / 0'}
-              </span>
-              <Button
-                aria-label="Next slide"
-                className="extend-touch-target"
-                disabled={activeIndex >= deck.slides.length - 1}
-                onClick={() => {
-                  const next = deck.slides[activeIndex + 1];
-
-                  if (next) setSelectedSlideId(next.id);
-                }}
-                size="icon-sm"
-                type="button"
-                variant="ghost"
-              >
-                <ChevronRight className="size-4" />
-              </Button>
-              <Button
-                aria-label="Print slides as PDF"
-                className="extend-touch-target h-7 gap-1 px-2 text-xs"
-                onClick={() => {
-                  void handlePrint();
-                }}
-                size="sm"
-                type="button"
-                variant="ghost"
-              >
-                <FileTextIcon className="size-3.5" />
-                PDF
-              </Button>
-            </div>
-          </main>
-
-          {drawer && (
-            <>
-              <button
-                aria-label="Close slide inspector"
-                className="absolute inset-0 z-20 bg-black/30 md:hidden"
-                onClick={() => setDrawer(null)}
-                tabIndex={-1}
-                type="button"
-              />
-              <aside
-                aria-label="Slide inspector"
-                className="overflow-hidden overscroll-contain bg-background max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:w-[min(20rem,92vw)] max-md:border-l max-md:shadow-2xl md:w-72 md:shrink-0 md:border-l"
-                data-drawer={drawer}
-                data-slot="deck-workbench-drawer"
-              >
-                {drawer === 'design' && (
-                  <DeckDesignPanel
-                    design={effectiveDesign}
-                    onClose={() => setDrawer(null)}
-                    onPreset={handleDesignPreset}
-                    onReset={handleDesignReset}
-                    onShuffle={handleDesignShuffle}
-                    onUpdate={handleDesignUpdate}
-                    tokens={resolvedTokens}
-                  />
-                )}
-
-                {drawer === 'comments' && (
-                  <div
-                    className="flex h-full flex-col gap-3 overflow-y-auto overscroll-contain p-3.5 text-xs"
-                    data-slot="deck-comments-panel"
-                  >
-                    <div className="flex items-center justify-between border-b pb-2.5">
-                      <div className="flex items-center gap-1.5 font-semibold">
-                        <MapPinIcon className="size-3.5 text-rose-600 dark:text-rose-400" />
-                        <span>Pinned comments ({pins.length})</span>
-                      </div>
-                      <Button
-                        aria-label="Close comments panel"
-                        className="extend-touch-target"
-                        onClick={() => setDrawer(null)}
-                        size="icon-sm"
-                        type="button"
-                        variant="ghost"
-                      >
-                        <X className="size-3.5" />
-                      </Button>
-                    </div>
-
-                    {pins.length === 0 ? (
-                      <p className="text-muted-foreground">
-                        Click anywhere on the slide to drop a pin, write what
-                        should change, then apply the whole batch at once.
-                      </p>
-                    ) : (
-                      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
-                        {pins.map((pin, idx) => (
-                          <div className="rounded-md border p-2" key={pin.id}>
-                            <div className="mb-1 flex items-center justify-between gap-1">
-                              <button
-                                className="truncate font-medium hover:underline"
-                                onClick={() => {
-                                  setSelectedSlideId(pin.slideId);
-                                  setActivePinId(pin.id);
-                                }}
-                                type="button"
-                              >
-                                #{idx + 1} · Slide {pin.slideNumber}
-                                {pin.sent ? ' · resolved' : ''}
-                              </button>
-                              <button
-                                aria-label={`Remove comment ${idx + 1}`}
-                                className="extend-touch-target rounded p-0.5 text-muted-foreground transition-colors hover:text-destructive"
-                                onClick={() =>
-                                  setPins((prev) =>
-                                    prev.filter((item) => item.id !== pin.id)
-                                  )
-                                }
-                                type="button"
-                              >
-                                <Trash2Icon className="size-3" />
-                              </button>
-                            </div>
-                            <p className="text-muted-foreground">
-                              {pin.body.trim() ||
-                                'Click the pin on the slide to add a note.'}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    <Button
-                      className="mt-auto w-full gap-1.5 text-xs"
-                      data-slot="deck-apply-comments"
-                      disabled={unsentPins.length === 0 || agentBusy}
-                      onClick={() => {
-                        void applyAllComments();
-                      }}
-                      size="sm"
-                      type="button"
-                    >
-                      <SendIcon className="size-3.5" />
-                      {onApplySlideComments || hasAiHandler
-                        ? 'Apply'
-                        : 'Resolve'}{' '}
-                      {unsentPins.length} comment
-                      {unsentPins.length === 1 ? '' : 's'}
-                    </Button>
-                  </div>
-                )}
-
-                {drawer === 'agent' && (
-                  <div
-                    className="flex h-full flex-col gap-3 overflow-y-auto overscroll-contain p-3.5 text-xs"
-                    data-slot="deck-agent-panel"
-                  >
-                    <div className="flex items-center justify-between border-b pb-2.5">
-                      <div className="flex items-center gap-1.5 font-semibold">
-                        <PlateAiIcon className="size-3.5" />
-                        <span>
-                          Slide Agent
-                          {activeSlide ? ` · Slide ${activeIndex + 1}` : ''}
-                        </span>
-                      </div>
-                      <Button
-                        aria-label="Close agent panel"
-                        className="extend-touch-target"
-                        onClick={() => setDrawer(null)}
-                        size="icon-sm"
-                        type="button"
-                        variant="ghost"
-                      >
-                        <X className="size-3.5" />
-                      </Button>
-                    </div>
-
-                    {overflowPx > 0 || densityWarnings.length > 0 ? (
-                      <div className="space-y-1 rounded-md border border-amber-500/40 bg-amber-50 p-2 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
-                        {overflowPx > 0 && (
-                          <div>
-                            Content runs {overflowPx}px past the 16:9 frame.
-                          </div>
-                        )}
-                        {densityWarnings.map((warning) => (
-                          <div key={warning}>{warning}</div>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="text-muted-foreground">
-                        Slide {activeIndex + 1} fits the frame. Pick a quick
-                        action or describe the change you want.
-                      </p>
-                    )}
-
-                    <div className="flex flex-wrap gap-1.5">
-                      {[
-                        'Tighten to 3 short bullets',
-                        ...(hasAiHandler ? ['Convert to KPI metrics'] : []),
-                        'Add speaker notes',
-                        ...(overflowPx > 0 ? ['Fix vertical overflow'] : []),
-                      ].map((quickPrompt) => (
-                        <button
-                          className="rounded-full border px-2.5 py-1 text-xs text-foreground/80 transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
-                          disabled={agentBusy}
-                          key={quickPrompt}
-                          onClick={() => {
-                            void runSlideAgent(quickPrompt);
-                          }}
-                          type="button"
-                        >
-                          {quickPrompt}
-                        </button>
-                      ))}
-                    </div>
-
-                    <form
-                      className="mt-auto flex flex-col gap-2"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        const text = agentPrompt.trim();
-
-                        if (!text) return;
-                        setAgentPrompt('');
-                        void runSlideAgent(text);
-                      }}
-                    >
-                      <Textarea
-                        aria-label="Ask Slide Agent"
-                        className="min-h-20 resize-none px-2 py-1.5 text-base shadow-none md:text-xs"
-                        onChange={(event) => setAgentPrompt(event.target.value)}
-                        placeholder={
-                          hasAiHandler
-                            ? 'Make this headline punchier or split into two columns...'
-                            : 'Try "tighten" or "add speaker notes"...'
-                        }
-                        value={agentPrompt}
-                      />
-                      <Button
-                        className="w-full gap-1.5 text-xs"
-                        disabled={!agentPrompt.trim() || agentBusy}
-                        size="sm"
-                        type="submit"
-                      >
-                        <SendIcon className="size-3.5" />
-                        Run on slide
-                      </Button>
-                    </form>
-                  </div>
-                )}
-              </aside>
-            </>
-          )}
-        </div>
+        <DeckSlidesWorkspace
+          activePinId={activePinId}
+          agentAbortRef={agentAbortRef}
+          agentBusy={agentBusy}
+          agentPrompt={agentPrompt}
+          beginAgentRun={beginAgentRun}
+          closePinDraft={closePinDraft}
+          drawer={drawer}
+          editor={editor}
+          effectiveDesign={effectiveDesign}
+          hasAiHandler={hasAiHandler}
+          onApplySlideComments={onApplySlideComments}
+          onDesignPreset={handleDesignPreset}
+          onDesignReset={handleDesignReset}
+          onDesignShuffle={handleDesignShuffle}
+          onDesignUpdate={handleDesignUpdate}
+          onPrint={handlePrint}
+          onRequestSlideAi={onRequestSlideAi}
+          options={options}
+          overflowPx={overflowPx}
+          pins={pins}
+          presentation={presentation}
+          projection={projection}
+          resolvedTokens={resolvedTokens}
+          runLocalSlideAgent={runLocalSlideAgent}
+          selectedSlideId={selectedSlideId}
+          setActivePinId={setActivePinId}
+          setAgentPrompt={setAgentPrompt}
+          setDrawer={setDrawer}
+          setOverflowPx={setOverflowPx}
+          setPins={setPins}
+          setSelectedSlideId={setSelectedSlideId}
+          setStatus={setStatus}
+          slideClassName={slideClassName}
+          slideClassNames={slideClassNames}
+          stageMode={stageMode}
+          status={status}
+          unsentPins={unsentPins}
+        />
       )}
 
       <DeckPresenter
         channelId={channelId}
         defaultShowNotes={presentState.showNotes}
         editor={editor}
-        initialSlideId={activeSlide?.id}
+        initialSlideId={selectedSlideId ?? undefined}
         onOpenChange={(nextOpen) =>
           setPresentState((prev) => ({ ...prev, open: nextOpen }))
         }
@@ -2102,6 +1611,748 @@ function DeckWorkbenchInner({
         transition={transition}
         {...slideClassNames}
       />
+    </div>
+  );
+}
+
+function DeckSlidesWorkspace({
+  activePinId,
+  agentAbortRef,
+  agentBusy,
+  agentPrompt,
+  beginAgentRun,
+  closePinDraft,
+  drawer,
+  editor,
+  effectiveDesign,
+  hasAiHandler,
+  onApplySlideComments,
+  onDesignPreset,
+  onDesignReset,
+  onDesignShuffle,
+  onDesignUpdate,
+  onPrint,
+  onRequestSlideAi,
+  options,
+  overflowPx,
+  pins,
+  presentation,
+  projection,
+  resolvedTokens,
+  runLocalSlideAgent,
+  selectedSlideId,
+  setActivePinId,
+  setAgentPrompt,
+  setDrawer,
+  setOverflowPx,
+  setPins,
+  setSelectedSlideId,
+  setStatus,
+  slideClassName,
+  slideClassNames,
+  stageMode,
+  status,
+  unsentPins,
+}: Readonly<{
+  activePinId: string | null;
+  agentAbortRef: React.RefObject<AbortController | null>;
+  agentBusy: boolean;
+  agentPrompt: string;
+  beginAgentRun: (message: string) => AbortController;
+  closePinDraft: () => void;
+  drawer: DeckWorkbenchDrawer;
+  editor: Editor;
+  effectiveDesign: DeckDesignRecord;
+  hasAiHandler: boolean;
+  onApplySlideComments?: DeckWorkbenchProps['onApplySlideComments'];
+  onDesignPreset: (name: DeckThemeName) => void;
+  onDesignReset: () => void;
+  onDesignShuffle: () => void;
+  onDesignUpdate: (patch: DeckDesignRecord) => void;
+  onPrint: () => Promise<void>;
+  onRequestSlideAi?: DeckWorkbenchProps['onRequestSlideAi'];
+  options?: ProjectDeckOptions;
+  overflowPx: number;
+  pins: readonly DeckSlidePin[];
+  presentation: readonly BasePluginInput[];
+  projection: 'accepted' | 'proposed';
+  resolvedTokens: DeckThemeTokens;
+  runLocalSlideAgent: (
+    slide: DeckSlide,
+    slideNumber: number,
+    promptText: string
+  ) => string;
+  selectedSlideId: string | null;
+  setActivePinId: React.Dispatch<React.SetStateAction<string | null>>;
+  setAgentPrompt: React.Dispatch<React.SetStateAction<string>>;
+  setDrawer: React.Dispatch<React.SetStateAction<DeckWorkbenchDrawer>>;
+  setOverflowPx: React.Dispatch<React.SetStateAction<number>>;
+  setPins: React.Dispatch<React.SetStateAction<readonly DeckSlidePin[]>>;
+  setSelectedSlideId: React.Dispatch<React.SetStateAction<string | null>>;
+  setStatus: React.Dispatch<React.SetStateAction<DeckStageStatus | null>>;
+  slideClassName?: string;
+  slideClassNames: DeckSlideClassNames;
+  stageMode: DeckWorkbenchStageMode;
+  status: DeckStageStatus | null;
+  unsentPins: readonly DeckSlidePin[];
+}>) {
+  const { deck } = useProjectedDeck(
+    editor,
+    options,
+    projection,
+    drawer === 'agent' ? null : (selectedSlideId ?? 'slide-1')
+  );
+  const hasPendingAuthored = useEditorSelector(
+    editor,
+    (current) => {
+      const authored = current.plugin(AuthoredPlugin);
+
+      return (
+        authored.installed &&
+        authored.read.changes({ limit: 1 }).items.length > 0
+      );
+    },
+    { dependsOn: 'authored' }
+  );
+
+  const activeIndex = React.useMemo(() => {
+    if (deck.slides.length === 0) return -1;
+    const found = selectedSlideId
+      ? deck.slides.findIndex((slide) => slide.id === selectedSlideId)
+      : -1;
+
+    return found === -1 ? 0 : found;
+  }, [deck.slides, selectedSlideId]);
+
+  const activeSlide =
+    activeIndex >= 0 ? (deck.slides[activeIndex] ?? null) : null;
+  const activeSlidePins = React.useMemo(
+    () =>
+      activeSlide ? pins.filter((pin) => pin.slideId === activeSlide.id) : [],
+    [activeSlide, pins]
+  );
+  const pinCountBySlideId = React.useMemo(() => {
+    const counts = new Map<string, number>();
+
+    for (const pin of pins) {
+      if (!pin.sent) {
+        counts.set(pin.slideId, (counts.get(pin.slideId) ?? 0) + 1);
+      }
+    }
+
+    return counts;
+  }, [pins]);
+
+  const liveStageSlideClassName = React.useMemo(
+    () =>
+      cn('shadow-lg ring-1 ring-border/70 dark:ring-white/12', slideClassName),
+    [slideClassName]
+  );
+
+  const densityWarnings = React.useMemo(() => {
+    if (drawer !== 'agent' || !activeSlide || activeSlide.kind !== 'document') {
+      return [];
+    }
+
+    // Lint the whole deck so each warning carries the real slide number.
+    const label = `Slide ${activeIndex + 1} (`;
+
+    return checkSlideDensityWarnings(
+      deck.slides.map((slide) => ({
+        bullets: readSlideLines(slide),
+        layout: 'bullets' as const,
+        title: slide.title,
+      }))
+    ).filter((warning) => warning.startsWith(label));
+  }, [activeIndex, activeSlide, deck.slides, drawer]);
+
+  const handleMoveSlide = React.useCallback(
+    (fromIndex: number, toIndex: number) => {
+      const latest = projectDeck(editor.read.value(), options);
+
+      moveDeckSlide(editor, latest.slides, fromIndex, toIndex, options);
+    },
+    [editor, options]
+  );
+
+  const handleDuplicateSlide = React.useCallback(
+    (slide: DeckSlide) => {
+      duplicateDeckSlide(editor, slide, options);
+    },
+    [editor, options]
+  );
+
+  const handleDeleteSlide = React.useCallback(
+    (slide: DeckSlide, total: number) => {
+      deleteDeckSlide(editor, slide, total, options);
+    },
+    [editor, options]
+  );
+
+  const runSlideAgent = React.useCallback(
+    async (promptText: string) => {
+      const prompt = promptText.trim();
+
+      if (!activeSlide || !prompt) return;
+
+      const slideNumber = activeIndex + 1;
+      const controller = beginAgentRun(`Editing slide ${slideNumber}...`);
+
+      try {
+        if (onRequestSlideAi) {
+          await onRequestSlideAi({
+            overflowPx,
+            prompt,
+            signal: controller.signal,
+            slide: activeSlide,
+            slideIndex: activeIndex,
+            theme: resolvedTokens,
+            totalSlides: deck.slides.length,
+          });
+          if (controller.signal.aborted) return;
+          setStatus({ message: `Updated slide ${slideNumber}`, tone: 'info' });
+        } else {
+          setStatus({
+            message: runLocalSlideAgent(activeSlide, slideNumber, prompt),
+            tone: 'info',
+          });
+        }
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setStatus({
+          message: `Slide Agent failed on slide ${slideNumber}: ${errorMessage(error)}`,
+          tone: 'error',
+        });
+      } finally {
+        if (agentAbortRef.current === controller) agentAbortRef.current = null;
+      }
+    },
+    [
+      activeIndex,
+      activeSlide,
+      agentAbortRef,
+      beginAgentRun,
+      deck.slides.length,
+      onRequestSlideAi,
+      overflowPx,
+      resolvedTokens,
+      runLocalSlideAgent,
+      setStatus,
+    ]
+  );
+
+  const applyAllComments = React.useCallback(async () => {
+    if (unsentPins.length === 0) return;
+
+    const batch = unsentPins;
+    const count = batch.length;
+    const noun = count === 1 ? 'comment' : 'comments';
+    const hasHandler = Boolean(
+      onApplySlideComments || (onRequestSlideAi && activeSlide)
+    );
+    const controller = beginAgentRun(
+      hasHandler ? `Applying ${count} pinned ${noun}...` : 'Resolving...'
+    );
+
+    try {
+      const prompt = formatDeckSlideCommentsPrompt(batch);
+
+      if (onApplySlideComments) {
+        await onApplySlideComments({ pins: batch, prompt, slide: activeSlide });
+      } else if (onRequestSlideAi && activeSlide) {
+        await onRequestSlideAi({
+          overflowPx,
+          prompt,
+          signal: controller.signal,
+          slide: activeSlide,
+          slideIndex: activeIndex,
+          theme: resolvedTokens,
+          totalSlides: deck.slides.length,
+        });
+      }
+      if (controller.signal.aborted) return;
+
+      const sentIds = new Set(batch.map((pin) => pin.id));
+
+      setPins((prev) =>
+        prev.map((pin) => (sentIds.has(pin.id) ? { ...pin, sent: true } : pin))
+      );
+      setStatus({
+        message: hasHandler
+          ? `Applied ${count} pinned ${noun}`
+          : `Marked ${count} ${noun} resolved`,
+        tone: 'info',
+      });
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setStatus({
+        message: `Couldn't apply ${count} ${noun}: ${errorMessage(error)}`,
+        tone: 'error',
+      });
+    } finally {
+      if (agentAbortRef.current === controller) agentAbortRef.current = null;
+    }
+  }, [
+    activeIndex,
+    activeSlide,
+    agentAbortRef,
+    beginAgentRun,
+    deck.slides.length,
+    onApplySlideComments,
+    onRequestSlideAi,
+    overflowPx,
+    resolvedTokens,
+    setPins,
+    setStatus,
+    unsentPins,
+  ]);
+
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40 md:flex-row dark:bg-zinc-950/90">
+      <aside
+        aria-label="Slide thumbnails"
+        className="order-2 flex shrink-0 items-stretch border-t bg-background md:order-none md:w-48 md:flex-col md:border-t-0 md:border-r lg:w-52"
+        data-slot="deck-thumbnail-rail"
+      >
+        <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto overscroll-contain px-3 py-2 md:flex-col md:overflow-x-hidden md:overflow-y-auto md:p-2.5">
+          {deck.slides.map((slide, idx) => (
+            <DeckThumbnailItem
+              editor={editor}
+              index={idx}
+              isActive={idx === activeIndex}
+              key={slide.id}
+              onDelete={handleDeleteSlide}
+              onDuplicate={handleDuplicateSlide}
+              onMove={handleMoveSlide}
+              onSelect={setSelectedSlideId}
+              options={options}
+              pinCount={pinCountBySlideId.get(slide.id) ?? 0}
+              presentation={presentation}
+              slide={slide}
+              slideClassNames={slideClassNames}
+              theme={resolvedTokens}
+              totalSlides={deck.slides.length}
+            />
+          ))}
+        </div>
+
+        <div className="flex shrink-0 items-center border-l p-2 md:border-t md:border-l-0">
+          <Button
+            className="extend-touch-target h-7 gap-1 text-xs md:w-full"
+            data-slot="deck-add-slide"
+            onClick={() => insertDeckSlideAfter(editor, activeSlide, options)}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            <Plus className="size-3.5" />
+            New slide
+          </Button>
+        </div>
+      </aside>
+
+      <main
+        className="relative order-1 flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center overflow-hidden p-3 md:order-none md:p-6"
+        data-agent-active={agentBusy ? 'true' : 'false'}
+        data-slot="deck-workbench-stage"
+      >
+        {status && (
+          <div
+            className={cn(
+              'mb-3 inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1 text-xs shadow-xs',
+              status.tone === 'busy' &&
+                'border-amber-500/40 bg-amber-50 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200',
+              status.tone === 'error' &&
+                'border-rose-500/40 bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300',
+              status.tone === 'info' &&
+                'border-border bg-background text-foreground'
+            )}
+            data-slot="deck-agent-presence"
+            data-state={status.tone}
+            role={status.tone === 'error' ? 'alert' : 'status'}
+          >
+            {status.tone === 'error' ? (
+              <TriangleAlert className="size-3.5 shrink-0" />
+            ) : (
+              <PlateAiIcon className="size-3.5 shrink-0" />
+            )}
+            <span className="min-w-0">{status.message}</span>
+            {status.tone !== 'busy' && (
+              <button
+                aria-label="Dismiss status"
+                className="extend-touch-target shrink-0 rounded-full p-0.5 transition-colors hover:bg-muted"
+                onClick={() => setStatus(null)}
+                type="button"
+              >
+                <X className="size-3" />
+              </button>
+            )}
+          </div>
+        )}
+
+        {hasPendingAuthored && (
+          <div
+            className="mb-3 flex w-full max-w-4xl items-center justify-between gap-2 rounded-lg border border-blue-500/30 bg-blue-50 px-3 py-1.5 text-xs text-blue-900 dark:bg-blue-950/60 dark:text-blue-200"
+            data-slot="deck-workbench-authored-bar"
+          >
+            <span className="font-medium">Pending AI slide edits</span>
+            <div className="flex items-center gap-1.5">
+              <Button
+                className="extend-touch-target h-6 gap-1 px-2 text-xs"
+                onClick={() => decideAllPendingDeckProposals(editor, 'reject')}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <Undo2 className="size-3" />
+                Reject
+              </Button>
+              <Button
+                className="extend-touch-target h-6 gap-1 px-2 text-xs"
+                onClick={() => decideAllPendingDeckProposals(editor, 'accept')}
+                size="sm"
+                type="button"
+              >
+                <Check className="size-3" />
+                Accept
+              </Button>
+            </div>
+          </div>
+        )}
+
+        <div
+          className={cn(
+            'relative min-h-0 w-full flex-1 rounded-xl transition-shadow',
+            agentBusy &&
+              'shadow-[0_0_32px_rgba(245,158,11,0.18)] ring-2 ring-amber-500/50'
+          )}
+        >
+          {activeSlide ? (
+            <DeckSlideCanvas
+              editable={stageMode !== 'comment'}
+              editor={editor}
+              mode="live"
+              onOverflowChange={setOverflowPx}
+              options={options}
+              presentation={presentation}
+              projection={projection}
+              slide={activeSlide}
+              theme={resolvedTokens}
+              {...slideClassNames}
+              slideClassName={liveStageSlideClassName}
+            />
+          ) : (
+            <div className="flex size-full items-center justify-center text-sm text-muted-foreground">
+              Add a heading or slide to begin.
+            </div>
+          )}
+
+          {activeSlide && (
+            <DeckSlidePinOverlay
+              active={stageMode === 'comment'}
+              activePinId={activePinId}
+              onBodyChange={(id, body) =>
+                setPins((prev) =>
+                  prev.map((pin) =>
+                    pin.id === id ? { ...pin, body, sent: false } : pin
+                  )
+                )
+              }
+              onCloseDraft={closePinDraft}
+              onPlace={({ targetId, xPct, yPct }) => {
+                const id = `pin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+                setPins((prev) => [
+                  ...prev,
+                  {
+                    body: '',
+                    id,
+                    slideId: activeSlide.id,
+                    slideNumber: activeIndex + 1,
+                    slideTitle: activeSlide.title,
+                    targetId,
+                    xPct,
+                    yPct,
+                  },
+                ]);
+                setActivePinId(id);
+                if (isWideViewport()) setDrawer('comments');
+              }}
+              onRemove={(id) => {
+                setPins((prev) => prev.filter((pin) => pin.id !== id));
+                setActivePinId((prev) => (prev === id ? null : prev));
+              }}
+              onSelectPin={setActivePinId}
+              pins={activeSlidePins}
+            />
+          )}
+        </div>
+
+        <div className="mt-3 flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+          <Button
+            aria-label="Previous slide"
+            className="extend-touch-target"
+            disabled={activeIndex <= 0}
+            onClick={() => {
+              const prev = deck.slides[activeIndex - 1];
+
+              if (prev) setSelectedSlideId(prev.id);
+            }}
+            size="icon-sm"
+            type="button"
+            variant="ghost"
+          >
+            <ChevronLeft className="size-4" />
+          </Button>
+          <span className="font-mono whitespace-nowrap text-foreground tabular-nums">
+            {activeIndex >= 0
+              ? `${activeIndex + 1} / ${deck.slides.length}`
+              : '0 / 0'}
+          </span>
+          <Button
+            aria-label="Next slide"
+            className="extend-touch-target"
+            disabled={activeIndex >= deck.slides.length - 1}
+            onClick={() => {
+              const next = deck.slides[activeIndex + 1];
+
+              if (next) setSelectedSlideId(next.id);
+            }}
+            size="icon-sm"
+            type="button"
+            variant="ghost"
+          >
+            <ChevronRight className="size-4" />
+          </Button>
+          <Button
+            aria-label="Print slides as PDF"
+            className="extend-touch-target h-7 gap-1 px-2 text-xs"
+            onClick={() => {
+              void onPrint();
+            }}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            <FileTextIcon className="size-3.5" />
+            PDF
+          </Button>
+        </div>
+      </main>
+
+      {drawer && (
+        <>
+          <button
+            aria-label="Close slide inspector"
+            className="absolute inset-0 z-20 bg-black/30 md:hidden"
+            onClick={() => setDrawer(null)}
+            tabIndex={-1}
+            type="button"
+          />
+          <aside
+            aria-label="Slide inspector"
+            className="overflow-hidden overscroll-contain bg-background max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:w-[min(20rem,92vw)] max-md:border-l max-md:shadow-2xl md:w-72 md:shrink-0 md:border-l"
+            data-drawer={drawer}
+            data-slot="deck-workbench-drawer"
+          >
+            {drawer === 'design' && (
+              <DeckDesignPanel
+                design={effectiveDesign}
+                onClose={() => setDrawer(null)}
+                onPreset={onDesignPreset}
+                onReset={onDesignReset}
+                onShuffle={onDesignShuffle}
+                onUpdate={onDesignUpdate}
+                tokens={resolvedTokens}
+              />
+            )}
+
+            {drawer === 'comments' && (
+              <div
+                className="flex h-full flex-col gap-3 overflow-y-auto overscroll-contain p-3.5 text-xs"
+                data-slot="deck-comments-panel"
+              >
+                <div className="flex items-center justify-between border-b pb-2.5">
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    <MapPinIcon className="size-3.5 text-rose-600 dark:text-rose-400" />
+                    <span>Pinned comments ({pins.length})</span>
+                  </div>
+                  <Button
+                    aria-label="Close comments panel"
+                    className="extend-touch-target"
+                    onClick={() => setDrawer(null)}
+                    size="icon-sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    <X className="size-3.5" />
+                  </Button>
+                </div>
+
+                {pins.length === 0 ? (
+                  <p className="text-muted-foreground">
+                    Click anywhere on the slide to drop a pin, write what should
+                    change, then apply the whole batch at once.
+                  </p>
+                ) : (
+                  <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
+                    {pins.map((pin, idx) => (
+                      <div className="rounded-md border p-2" key={pin.id}>
+                        <div className="mb-1 flex items-center justify-between gap-1">
+                          <button
+                            className="truncate font-medium hover:underline"
+                            onClick={() => {
+                              setSelectedSlideId(pin.slideId);
+                              setActivePinId(pin.id);
+                            }}
+                            type="button"
+                          >
+                            #{idx + 1} · Slide {pin.slideNumber}
+                            {pin.sent ? ' · resolved' : ''}
+                          </button>
+                          <button
+                            aria-label={`Remove comment ${idx + 1}`}
+                            className="extend-touch-target rounded p-0.5 text-muted-foreground transition-colors hover:text-destructive"
+                            onClick={() =>
+                              setPins((prev) =>
+                                prev.filter((item) => item.id !== pin.id)
+                              )
+                            }
+                            type="button"
+                          >
+                            <Trash2Icon className="size-3" />
+                          </button>
+                        </div>
+                        <p className="text-muted-foreground">
+                          {pin.body.trim() ||
+                            'Click the pin on the slide to add a note.'}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <Button
+                  className="mt-auto w-full gap-1.5 text-xs"
+                  data-slot="deck-apply-comments"
+                  disabled={unsentPins.length === 0 || agentBusy}
+                  onClick={() => {
+                    void applyAllComments();
+                  }}
+                  size="sm"
+                  type="button"
+                >
+                  <SendIcon className="size-3.5" />
+                  {onApplySlideComments || hasAiHandler
+                    ? 'Apply'
+                    : 'Resolve'}{' '}
+                  {unsentPins.length} comment
+                  {unsentPins.length === 1 ? '' : 's'}
+                </Button>
+              </div>
+            )}
+
+            {drawer === 'agent' && (
+              <div
+                className="flex h-full flex-col gap-3 overflow-y-auto overscroll-contain p-3.5 text-xs"
+                data-slot="deck-agent-panel"
+              >
+                <div className="flex items-center justify-between border-b pb-2.5">
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    <PlateAiIcon className="size-3.5" />
+                    <span>
+                      Slide Agent
+                      {activeSlide ? ` · Slide ${activeIndex + 1}` : ''}
+                    </span>
+                  </div>
+                  <Button
+                    aria-label="Close agent panel"
+                    className="extend-touch-target"
+                    onClick={() => setDrawer(null)}
+                    size="icon-sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    <X className="size-3.5" />
+                  </Button>
+                </div>
+
+                {overflowPx > 0 || densityWarnings.length > 0 ? (
+                  <div className="space-y-1 rounded-md border border-amber-500/40 bg-amber-50 p-2 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                    {overflowPx > 0 && (
+                      <div>
+                        Content runs {overflowPx}px past the 16:9 frame.
+                      </div>
+                    )}
+                    {densityWarnings.map((warning) => (
+                      <div key={warning}>{warning}</div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-muted-foreground">
+                    Slide {activeIndex + 1} fits the frame. Pick a quick action
+                    or describe the change you want.
+                  </p>
+                )}
+
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    'Tighten to 3 short bullets',
+                    ...(hasAiHandler ? ['Convert to KPI metrics'] : []),
+                    'Add speaker notes',
+                    ...(overflowPx > 0 ? ['Fix vertical overflow'] : []),
+                  ].map((quickPrompt) => (
+                    <button
+                      className="rounded-full border px-2.5 py-1 text-xs text-foreground/80 transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+                      disabled={agentBusy}
+                      key={quickPrompt}
+                      onClick={() => {
+                        void runSlideAgent(quickPrompt);
+                      }}
+                      type="button"
+                    >
+                      {quickPrompt}
+                    </button>
+                  ))}
+                </div>
+
+                <form
+                  className="mt-auto flex flex-col gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const text = agentPrompt.trim();
+
+                    if (!text) return;
+                    setAgentPrompt('');
+                    void runSlideAgent(text);
+                  }}
+                >
+                  <Textarea
+                    aria-label="Ask Slide Agent"
+                    className="min-h-20 resize-none px-2 py-1.5 text-base shadow-none md:text-xs"
+                    onChange={(event) => setAgentPrompt(event.target.value)}
+                    placeholder={
+                      hasAiHandler
+                        ? 'Make this headline punchier or split into two columns...'
+                        : 'Try "tighten" or "add speaker notes"...'
+                    }
+                    value={agentPrompt}
+                  />
+                  <Button
+                    className="w-full gap-1.5 text-xs"
+                    disabled={!agentPrompt.trim() || agentBusy}
+                    size="sm"
+                    type="submit"
+                  >
+                    <SendIcon className="size-3.5" />
+                    Run on slide
+                  </Button>
+                </form>
+              </div>
+            )}
+          </aside>
+        </>
+      )}
     </div>
   );
 }

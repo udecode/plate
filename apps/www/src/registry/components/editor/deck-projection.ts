@@ -357,6 +357,181 @@ type MutableSlideDraft = {
   title: string;
 };
 
+const FRAME_SLIDE_SOURCE = new WeakMap<
+  DeckSlideDocument,
+  Readonly<{
+    block: DeckJsonNode;
+    rawShapes: readonly DeckJsonNode[];
+    records: unknown;
+  }>
+>();
+
+const sameRefArray = (
+  left: readonly unknown[] | undefined,
+  right: readonly unknown[] | undefined
+): boolean => {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+
+  return true;
+};
+
+const sameShallowRecords = (
+  left: Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined,
+  right: Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined
+): boolean => {
+  if (left === right) return true;
+  if (!left || !right) return false;
+
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+
+  if (leftKeys.length !== rightKeys.length) return false;
+
+  for (const setKey of leftKeys) {
+    if (!Object.hasOwn(right, setKey)) return false;
+    const leftSet = left[setKey];
+    const rightSet = right[setKey];
+
+    if (leftSet === rightSet) continue;
+    if (!leftSet || !rightSet) return false;
+
+    const itemKeys = Object.keys(leftSet);
+    const rightItemKeys = Object.keys(rightSet);
+
+    if (itemKeys.length !== rightItemKeys.length) return false;
+    for (const itemKey of itemKeys) {
+      if (
+        !Object.hasOwn(rightSet, itemKey) ||
+        leftSet[itemKey] !== rightSet[itemKey]
+      ) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+};
+
+const sameSlideRoots = (
+  left: Readonly<Record<string, readonly DeckJsonNode[]>> | undefined,
+  right: Readonly<Record<string, readonly DeckJsonNode[]>> | undefined
+): boolean => {
+  if (left === right) return true;
+  if (!left || !right) return false;
+
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+
+  if (leftKeys.length !== rightKeys.length) return false;
+
+  for (const key of leftKeys) {
+    if (!Object.hasOwn(right, key)) return false;
+    if (!sameRefArray(left[key], right[key])) return false;
+  }
+
+  return true;
+};
+
+const sameDeckSlideDocument = (
+  previous: DeckSlide,
+  next: DeckSlide
+): boolean => {
+  if (previous.document === next.document) return true;
+
+  const prevFrame = FRAME_SLIDE_SOURCE.get(previous.document);
+  const nextFrame = FRAME_SLIDE_SOURCE.get(next.document);
+
+  if (prevFrame && nextFrame) {
+    return (
+      prevFrame.block === nextFrame.block &&
+      prevFrame.rawShapes === nextFrame.rawShapes &&
+      prevFrame.records === nextFrame.records
+    );
+  }
+
+  return (
+    sameRefArray(previous.document.children, next.document.children) &&
+    sameSlideRoots(previous.document.roots, next.document.roots) &&
+    sameShallowRecords(previous.document.records, next.document.records)
+  );
+};
+
+const sameDeckSlide = (previous: DeckSlide, next: DeckSlide): boolean =>
+  previous === next ||
+  (previous.id === next.id &&
+    previous.index === next.index &&
+    previous.slideNumber === next.slideNumber &&
+    previous.kind === next.kind &&
+    previous.hidden === next.hidden &&
+    previous.title === next.title &&
+    previous.notesText === next.notesText &&
+    previous.durationSeconds === next.durationSeconds &&
+    previous.stageSize.width === next.stageSize.width &&
+    previous.stageSize.height === next.stageSize.height &&
+    previous.source.anchorBlockId === next.source.anchorBlockId &&
+    previous.source.boardRootKey === next.source.boardRootKey &&
+    previous.source.documentSlideIndex === next.source.documentSlideIndex &&
+    previous.source.frameId === next.source.frameId &&
+    previous.source.hasNestedRedactions === next.source.hasNestedRedactions &&
+    sameRefArray(previous.source.blockIndices, next.source.blockIndices) &&
+    sameRefArray(previous.notesBlocks, next.notesBlocks) &&
+    sameDeckSlideDocument(previous, next));
+
+/**
+ * Reconcile a fresh `DeckProjection` against the previous one so unchanged
+ * sibling slides preserve their exact `DeckSlide` and `slide.document` object
+ * references across keystrokes.
+ */
+export function reconcileDeckProjection(
+  previous: DeckProjection | null,
+  next: DeckProjection
+): DeckProjection {
+  if (!previous) return next;
+
+  const previousById = new Map<string, DeckSlide>();
+
+  for (const slide of previous.slides) {
+    previousById.set(slide.id, slide);
+  }
+
+  let allReused = previous.slides.length === next.slides.length;
+  const reconciledSlides = next.slides.map((slide, index) => {
+    const candidate = previousById.get(slide.id);
+
+    if (candidate && sameDeckSlide(candidate, slide)) {
+      if (previous.slides[index] !== candidate) allReused = false;
+
+      return candidate;
+    }
+
+    allReused = false;
+
+    return slide;
+  });
+
+  if (
+    allReused &&
+    previous.title === next.title &&
+    previous.stats.extractedNoteCount === next.stats.extractedNoteCount &&
+    previous.stats.hiddenSlideCount === next.stats.hiddenSlideCount &&
+    previous.stats.strippedOffFrameShapeCount ===
+      next.stats.strippedOffFrameShapeCount &&
+    previous.stats.totalSourceSlides === next.stats.totalSourceSlides
+  ) {
+    return previous;
+  }
+
+  return {
+    ...next,
+    slides: reconciledSlides,
+  };
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -1896,12 +2071,20 @@ export function projectDeck(
             document.records
           );
 
+          const frameSlideDocument: DeckSlideDocument = {
+            children: [frameBoardNode],
+            ...(frameSlideRecords ? { records: frameSlideRecords } : {}),
+            roots: frameRoots,
+          };
+
+          FRAME_SLIDE_SOURCE.set(frameSlideDocument, {
+            block,
+            rawShapes,
+            records: document.records?.liveBlockStateDoc,
+          });
+
           emitted.push({
-            document: {
-              children: [frameBoardNode],
-              ...(frameSlideRecords ? { records: frameSlideRecords } : {}),
-              roots: frameRoots,
-            },
+            document: frameSlideDocument,
             ...(frameDurationSeconds !== undefined
               ? { durationSeconds: frameDurationSeconds }
               : {}),

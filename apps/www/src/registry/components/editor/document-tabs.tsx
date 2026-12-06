@@ -421,7 +421,14 @@ export function DocumentTabsWorkspace({
           : [],
       };
     },
-    { dependsOn: 'document' }
+    {
+      dependsOn: 'document',
+      equalityFn: (left, right) =>
+        left.hasManifest === right.hasManifest &&
+        left.manifestNodes === right.manifestNodes &&
+        left.tabRootKeys.length === right.tabRootKeys.length &&
+        left.tabRootKeys.every((key, idx) => key === right.tabRootKeys[idx]),
+    }
   );
 
   const extracted = React.useMemo(() => {
@@ -561,7 +568,17 @@ export function DocumentTabsWorkspace({
 
       return fallback;
     },
-    { dependsOn: 'document' }
+    {
+      dependsOn: 'document',
+      equalityFn: (left, right) =>
+        left.length === right.length &&
+        left.every(
+          (item, idx) =>
+            item.key === right[idx]?.key &&
+            item.level === right[idx]?.level &&
+            item.title === right[idx]?.title
+        ),
+    }
   );
 
   const pageLayout = usePageLayout();

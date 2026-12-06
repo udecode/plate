@@ -266,6 +266,47 @@ export function sanitizeDeckDesignRecord(raw: unknown): DeckDesignRecord {
   };
 }
 
+/** Compare two `DeckDesignRecord` values structurally. */
+export function sameDeckDesignRecord(
+  left: DeckDesignRecord | undefined,
+  right: DeckDesignRecord | undefined
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+
+  return (
+    left.accent === right.accent &&
+    left.bg === right.bg &&
+    left.bodyFont === right.bodyFont &&
+    left.bodySizePx === right.bodySizePx &&
+    left.displayFont === right.displayFont &&
+    left.heroSizePx === right.heroSizePx &&
+    left.radiusPx === right.radiusPx &&
+    left.text === right.text &&
+    left.theme === right.theme
+  );
+}
+
+/** Read persisted `deckDesign` overrides directly from an editor without reading full children. */
+export function readDeckDesignFromEditor(
+  editor: Editor
+): DeckDesignRecord | undefined {
+  if (!editor.plugin(DeckDesignPlugin).installed) {
+    return readDeckDesignRecord(editor.read.value());
+  }
+
+  const raw = editor.read.records.get(
+    deckDesignRecordSet,
+    DECK_DESIGN_RECORD_ID
+  );
+
+  if (raw === undefined) return undefined;
+
+  const clean = sanitizeDeckDesignRecord(raw);
+
+  return Object.keys(clean).length > 0 ? clean : undefined;
+}
+
 /** Read persisted `deckDesign` overrides from a document value. */
 export function readDeckDesignRecord(
   value: EditorDocumentValue | undefined
@@ -295,15 +336,14 @@ function isDarkHex(hex: string): boolean {
 }
 
 /**
- * Resolve effective `DeckThemeTokens` by merging persisted `deckDesign`
- * document records over the base theme (or explicit fallback).
+ * Resolve effective `DeckThemeTokens` directly from a persisted
+ * `DeckDesignRecord` without re-reading the full document.
  */
-export function resolveDeckDesignTokens(
-  value: EditorDocumentValue | undefined,
+export function resolveDeckDesignTokensFromRecord(
+  stored: DeckDesignRecord | undefined,
   fallbackTheme: DeckThemeName | DeckThemeTokens = 'minimal',
   overrideRecord?: DeckDesignRecord
 ): DeckThemeTokens {
-  const stored = readDeckDesignRecord(value);
   const merged: DeckDesignRecord = {
     ...stored,
     ...overrideRecord,
@@ -339,6 +379,22 @@ export function resolveDeckDesignTokens(
     radiusPx: merged.radiusPx ?? base.radiusPx,
     surface: merged.bg ? (dark ? '#141414' : '#f8fafc') : base.surface,
   };
+}
+
+/**
+ * Resolve effective `DeckThemeTokens` by merging persisted `deckDesign`
+ * document records over the base theme (or explicit fallback).
+ */
+export function resolveDeckDesignTokens(
+  value: EditorDocumentValue | undefined,
+  fallbackTheme: DeckThemeName | DeckThemeTokens = 'minimal',
+  overrideRecord?: DeckDesignRecord
+): DeckThemeTokens {
+  return resolveDeckDesignTokensFromRecord(
+    readDeckDesignRecord(value),
+    fallbackTheme,
+    overrideRecord
+  );
 }
 
 /**

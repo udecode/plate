@@ -25,6 +25,7 @@ type RootReader = Readonly<{
 type StaticProjectionEntry = Readonly<{
   input: EditorDocumentValue;
   projected: EditorDocumentValue;
+  view: Editor;
 }>;
 
 type StaticViewBucket = Readonly<{
@@ -115,6 +116,120 @@ const containerChildPrefixLen = (left: unknown, right: unknown): number => {
   if (!sameStaticElementProps(left, right)) return 0;
 
   return prefixLen(left.children, right.children);
+};
+
+const sameArrayRefs = (
+  left: readonly unknown[],
+  right: readonly unknown[]
+): boolean => {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+
+  return true;
+};
+
+const sameStaticRoots = (
+  left: EditorDocumentValue['roots'],
+  right: EditorDocumentValue['roots']
+): boolean => {
+  if (left === right) return true;
+  if (!left || !right) return false;
+
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+
+  if (leftKeys.length !== rightKeys.length) return false;
+
+  for (const key of leftKeys) {
+    if (!Object.hasOwn(right, key)) return false;
+    const leftNodes = left[key];
+    const rightNodes = right[key];
+
+    if (!leftNodes || !rightNodes || !sameArrayRefs(leftNodes, rightNodes)) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const sameShallowRecord = (
+  left: Readonly<Record<string, unknown>> | undefined,
+  right: Readonly<Record<string, unknown>> | undefined
+): boolean => {
+  if (left === right) return true;
+  if (!left || !right) return false;
+
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+
+  if (leftKeys.length !== rightKeys.length) return false;
+
+  for (const key of leftKeys) {
+    if (!Object.hasOwn(right, key) || left[key] !== right[key]) return false;
+  }
+
+  return true;
+};
+
+const sameStaticRecords = (
+  left: EditorDocumentValue['records'],
+  right: EditorDocumentValue['records']
+): boolean => {
+  if (left === right) return true;
+  if (!left || !right) return false;
+
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+
+  if (leftKeys.length !== rightKeys.length) return false;
+
+  for (const key of leftKeys) {
+    if (!Object.hasOwn(right, key)) return false;
+    if (!sameShallowRecord(left[key], right[key])) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const sameStaticDocumentInput = (
+  left: EditorDocumentValue,
+  right: EditorDocumentValue
+): boolean =>
+  left === right ||
+  (sameArrayRefs(left.children, right.children) &&
+    sameStaticRoots(left.roots, right.roots) &&
+    sameStaticRecords(left.records, right.records) &&
+    sameShallowRecord(
+      (left as Readonly<Record<string, unknown>>).meta as
+        | Readonly<Record<string, unknown>>
+        | undefined,
+      (right as Readonly<Record<string, unknown>>).meta as
+        | Readonly<Record<string, unknown>>
+        | undefined
+    ));
+
+const findExactPreviousProjection = (
+  bucket: StaticViewBucket,
+  document: EditorDocumentValue
+): StaticProjectionEntry | undefined => {
+  const firstBlock = document.children[0];
+
+  if (!firstBlock || typeof firstBlock !== 'object') return undefined;
+
+  const candidates = bucket.byFirstBlock.get(firstBlock);
+
+  if (!candidates) return undefined;
+
+  return candidates.find((candidate) =>
+    sameStaticDocumentInput(candidate.input, document)
+  );
 };
 
 const findBestPreviousProjection = (
@@ -422,18 +537,25 @@ export const getStaticDocumentView = (
     let view = bucket.byFragment.get(fragment);
 
     if (!view) {
-      const reused = withReusedStaticBlocks(
-        findBestPreviousProjection(bucket, inputDocument),
-        inputDocument
-      );
+      const exact = findExactPreviousProjection(bucket, inputDocument);
 
-      view = projectEditorView(editor, { fragment: reused.children });
-      attachStaticViewMetadata(editor, view, peers, inert);
+      if (exact) {
+        ({ view } = exact);
+      } else {
+        const reused = withReusedStaticBlocks(
+          findBestPreviousProjection(bucket, inputDocument),
+          inputDocument
+        );
+
+        view = projectEditorView(editor, { fragment: reused.children });
+        attachStaticViewMetadata(editor, view, peers, inert);
+      }
       bucket.byFragment.set(fragment, view);
     }
     recordProjection(bucket, {
       input: inputDocument,
       projected: view.read.value(),
+      view,
     });
 
     return view;
@@ -443,18 +565,25 @@ export const getStaticDocumentView = (
     let view = bucket.byDocument.get(document);
 
     if (!view) {
-      view = projectEditorView(editor, {
-        document: withReusedStaticBlocks(
-          findBestPreviousProjection(bucket, document),
-          document
-        ),
-      });
-      attachStaticViewMetadata(editor, view, peers, inert);
+      const exact = findExactPreviousProjection(bucket, document);
+
+      if (exact) {
+        ({ view } = exact);
+      } else {
+        view = projectEditorView(editor, {
+          document: withReusedStaticBlocks(
+            findBestPreviousProjection(bucket, document),
+            document
+          ),
+        });
+        attachStaticViewMetadata(editor, view, peers, inert);
+      }
       bucket.byDocument.set(document, view);
     }
     recordProjection(bucket, {
       input: document,
       projected: view.read.value(),
+      view,
     });
 
     return view;

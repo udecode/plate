@@ -298,7 +298,7 @@ function ArtifactEditor({
   return (
     <EditorRoot
       editor={editor}
-      onValueChange={({ value }) => onValueChange?.(structuredClone(value))}
+      onValueChange={({ value }) => onValueChange?.(value)}
     >
       <EditorContent
         aria-label={label}

@@ -10439,6 +10439,7 @@
         "source-hash:partition:authored",
         "source-hash:partition:core",
         "source-hash:partition:footnote",
+        "source-hash:partition:root",
         "source-hash:partition:standard-basic-nodes",
         "source-hash:partition:standard-basic-styles",
         "source-hash:partition:standard-list",

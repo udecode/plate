@@ -557,7 +557,7 @@ function ArtifactEditorHost({
   return (
     <EditorRoot
       editor={editor}
-      onValueChange={({ value }) => onValueChange(structuredClone(value))}
+      onValueChange={({ value }) => onValueChange(value)}
     >
       {children(editor)}
     </EditorRoot>

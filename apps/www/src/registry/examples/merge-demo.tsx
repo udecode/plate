@@ -277,7 +277,7 @@ export default function MergeDemo() {
       <EditorRoot
         editor={editor}
         onValueChange={({ value }) => {
-          setCurrentSnapshot(structuredClone(value));
+          setCurrentSnapshot(value);
         }}
       >
         <MergeWorkspace

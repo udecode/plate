@@ -207,6 +207,13 @@ function useBlockMenuState() {
       };
     },
     {
+      dependsOn: [
+        'selection',
+        'structure',
+        'properties',
+        'readOnly',
+        'authored',
+      ],
       equalityFn: (a, b) =>
         a.continueNumbering === b.continueNumbering &&
         a.duplicate === b.duplicate &&
@@ -326,7 +333,16 @@ function TurnIntoSubContent({
   const quoteRefused = useEditorSelector(
     (current) =>
       state.quoteInstalled &&
-      !current.can((tx) => tx.plugin(BaseBlockquotePlugin).toggle())
+      !current.can((tx) => tx.plugin(BaseBlockquotePlugin).toggle()),
+    {
+      dependsOn: [
+        'selection',
+        'structure',
+        'properties',
+        'readOnly',
+        'authored',
+      ],
+    }
   );
   const quote = editor.plugin(BaseBlockquotePlugin);
   const quoteShortcut = formatShortcut(
@@ -1046,6 +1062,13 @@ function BlockContextMenuItems() {
       };
     },
     {
+      dependsOn: [
+        'selection',
+        'structure',
+        'properties',
+        'readOnly',
+        'authored',
+      ],
       equalityFn: (a, b) =>
         a.canToggle === b.canToggle &&
         a.isSelectionAllLocked === b.isSelectionAllLocked &&

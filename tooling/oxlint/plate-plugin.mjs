@@ -3143,6 +3143,220 @@ const noParametersTypeof = {
   },
 };
 
+const hasDependsOnProperty = (optionsNode) => {
+  if (!optionsNode) return false;
+  if (optionsNode.type !== 'ObjectExpression') return true;
+  return optionsNode.properties.some(
+    (prop) =>
+      prop.type === 'SpreadElement' ||
+      (prop.type === 'Property' &&
+        !prop.computed &&
+        ((prop.key.type === 'Identifier' && prop.key.name === 'dependsOn') ||
+          (prop.key.type === 'Literal' && prop.key.value === 'dependsOn')))
+  );
+};
+
+const findHeavySelectorCall = (node, visited = new Set()) => {
+  if (!node || typeof node !== 'object' || typeof node.type !== 'string') {
+    return null;
+  }
+  if (visited.has(node)) return null;
+  visited.add(node);
+
+  if (
+    node.type === 'CallExpression' &&
+    node.callee?.type === 'MemberExpression'
+  ) {
+    const prop = node.callee.property;
+    const obj = node.callee.object;
+
+    if (!node.callee.computed && prop?.type === 'Identifier') {
+      if (prop.name === 'can') {
+        return { kind: 'can', node };
+      }
+      if (
+        (prop.name === 'value' ||
+          prop.name === 'changes' ||
+          prop.name === 'change') &&
+        obj?.type === 'MemberExpression' &&
+        !obj.computed &&
+        obj.property?.type === 'Identifier' &&
+        obj.property.name === 'read'
+      ) {
+        return {
+          kind: prop.name === 'value' ? 'value' : 'authored',
+          node,
+        };
+      }
+    }
+  }
+
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'parent' || key === 'loc' || key === 'range') continue;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (
+          item &&
+          typeof item === 'object' &&
+          typeof item.type === 'string' &&
+          !isFunction(item)
+        ) {
+          const hit = findHeavySelectorCall(item, visited);
+          if (hit) return hit;
+        }
+      }
+    } else if (
+      value &&
+      typeof value === 'object' &&
+      typeof value.type === 'string' &&
+      !isFunction(value)
+    ) {
+      const hit = findHeavySelectorCall(value, visited);
+      if (hit) return hit;
+    }
+  }
+
+  return null;
+};
+
+const noUnscopedHeavySelector = {
+  create(context) {
+    return {
+      CallExpression(node) {
+        if (
+          node.callee?.type !== 'Identifier' ||
+          node.callee.name !== 'useEditorSelector'
+        ) {
+          return;
+        }
+
+        const [arg0, arg1, arg2] = node.arguments;
+        const selectorArg = isFunction(arg0)
+          ? arg0
+          : isFunction(arg1)
+            ? arg1
+            : null;
+        const optionsArg = isFunction(arg0)
+          ? arg1
+          : isFunction(arg1)
+            ? arg2
+            : null;
+
+        if (!selectorArg || hasDependsOnProperty(optionsArg)) return;
+
+        const hit = findHeavySelectorCall(selectorArg.body);
+
+        if (!hit) return;
+
+        const messageId =
+          hit.kind === 'can'
+            ? 'unscopedCan'
+            : hit.kind === 'authored'
+              ? 'unscopedAuthored'
+              : 'unscopedValue';
+
+        context.report({ messageId, node: hit.node });
+      },
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Require an explicit `dependsOn` scope on `useEditorSelector` calls that read `.read.value()`, `.can(...)`, or authored `.read.changes(...)` / `.read.change(...)`.',
+    },
+    messages: {
+      unscopedAuthored:
+        "Scope `useEditorSelector` reading authored changes with `{ dependsOn: 'authored' }` so plain typing and selection changes do not poll AuthoredPlugin on every commit.",
+      unscopedCan:
+        "Scope `useEditorSelector` calling `.can()` with `dependsOn` (such as `['structure', 'properties', 'readOnly', 'authored']`) so plain text typing does not run dry-run transactions on every keystroke.",
+      unscopedValue:
+        "Scope `useEditorSelector` reading `.read.value()` with `{ dependsOn: 'document' }` (or a narrower recordSet/nodeKey dependency) so selection, focus, and composition events do not re-read the whole document.",
+    },
+    type: 'problem',
+  },
+};
+
+const findStructuredCloneCall = (node, visited = new Set()) => {
+  if (!node || typeof node !== 'object' || typeof node.type !== 'string') {
+    return null;
+  }
+  if (visited.has(node)) return null;
+  visited.add(node);
+  if (
+    node.type === 'CallExpression' &&
+    node.callee?.type === 'Identifier' &&
+    node.callee.name === 'structuredClone'
+  ) {
+    return node;
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'parent' || key === 'loc' || key === 'range') continue;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item && typeof item === 'object' && typeof item.type === 'string') {
+          const hit = findStructuredCloneCall(item, visited);
+          if (hit) return hit;
+        }
+      }
+    } else if (
+      value &&
+      typeof value === 'object' &&
+      typeof value.type === 'string'
+    ) {
+      const hit = findStructuredCloneCall(value, visited);
+      if (hit) return hit;
+    }
+  }
+  return null;
+};
+
+const noCloneOnValueChange = {
+  create(context) {
+    const checkCallback = (fnNode) => {
+      if (!isFunction(fnNode)) return;
+      const cloneCall = findStructuredCloneCall(fnNode.body);
+      if (cloneCall) {
+        context.report({ messageId: 'cloneOnValueChange', node: cloneCall });
+      }
+    };
+
+    return {
+      JSXAttribute(node) {
+        if (
+          node.name?.type !== 'JSXIdentifier' ||
+          node.name.name !== 'onValueChange'
+        ) {
+          return;
+        }
+        if (node.value?.type === 'JSXExpressionContainer') {
+          checkCallback(node.value.expression);
+        }
+      },
+      Property(node) {
+        if (
+          node.computed ||
+          node.key?.type !== 'Identifier' ||
+          node.key.name !== 'onValueChange'
+        ) {
+          return;
+        }
+        checkCallback(node.value);
+      },
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Disallow `structuredClone()` inside `onValueChange` callbacks; Plate value snapshots are already immutable.',
+    },
+    messages: {
+      cloneOnValueChange:
+        "Do not call `structuredClone()` inside `onValueChange`. Plate's `value` snapshot is already immutable; cloning on every keystroke causes O(N) typing latency.",
+    },
+    type: 'problem',
+  },
+};
+
 export { noAsNever };
 
 export default {
@@ -3170,6 +3384,7 @@ export default {
       'no-builder-satisfies',
       noBuilderSatisfies
     ),
+    'no-clone-on-value-change': noCloneOnValueChange,
     'no-dom-window-timer': noDOMWindowTimer,
     'no-editor-pick': withBaseline('no-editor-pick', noEditorPick),
     'no-existence-only-test': withBaseline(
@@ -3231,6 +3446,7 @@ export default {
       'no-unjustified-prevent-default',
       noUnjustifiedPreventDefault
     ),
+    'no-unscoped-heavy-selector': noUnscopedHeavySelector,
     'no-wall-clock-bound': withBaseline(
       'no-wall-clock-bound',
       noWallClockBound

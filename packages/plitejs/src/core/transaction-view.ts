@@ -228,8 +228,8 @@ import {
 } from './state-handles';
 import { getTransactionViewRuntimeHost } from './state-hosts';
 import {
+  buildEditorViewReadGroup,
   createEditorRecordsReadApi,
-  createEditorViewReadState,
   getActiveMutationRoot,
   getChildren,
   getEditorDocumentRoots,
@@ -438,45 +438,88 @@ export const createEditorViewTransactionState = <T extends object>(
   if (!scope) {
     throw new Error('An editor view transaction requires an active draft.');
   }
-  const state = {
-    ...createEditorViewReadState(editor, core, presentation),
-  } as Record<string, unknown>;
+  const state = { ...core } as Record<string, unknown>;
   setStatePresentation(state, presentation);
   const registry = getPluginRegistry(editor);
-  if (!registry.stateGroups.has('plugin')) delete state.plugin;
+  if (!registry.stateGroups.has('plugin') && !registry.txGroups.has('plugin')) {
+    delete state.plugin;
+  }
   const assertActive = () =>
     assertActiveTransaction(owner, scope.snapshot.token);
-  const context = projectContext(getUpdateContext(owner));
+  let cachedContext: EditorUpdateContext<Editor> | undefined;
+  const resolveContext = () =>
+    (cachedContext ??= projectContext(getUpdateContext(owner)));
+  const txState = state as EditorUpdateTransaction;
+
+  const buildReadOnlyGroup = (name: string) => {
+    const registration = registry.stateGroups.get(name);
+    if (!registration) return undefined;
+
+    return guardTransactionValue(
+      buildEditorViewReadGroup(
+        state,
+        editor,
+        presentation,
+        name,
+        registration.factory
+      ),
+      assertActive,
+      new WeakMap()
+    );
+  };
+
   for (const [name] of registry.stateGroups) {
-    if (!registry.txGroups.has(name)) {
-      state[name] = guardTransactionValue(
-        state[name],
-        assertActive,
-        new WeakMap()
-      );
+    if (registry.txGroups.has(name)) continue;
+
+    if (name === 'plugin') {
+      state.plugin = buildReadOnlyGroup(name);
+    } else {
+      defineLazyUpdateGroup(state, name, () => buildReadOnlyGroup(name));
     }
   }
-  const txState = state as EditorUpdateTransaction;
+
   for (const [name, registration] of registry.txGroups) {
-    const update = registration.factory(txState, editor, context);
-    assertUpdateMethodTreeProtocolKeys(name, update);
-    const { group, origin } = mergeTransactionGroup(state[name], update);
-    state[name] = guardTransactionValue(
-      group,
-      assertActive,
-      new WeakMap(),
-      origin,
-      {
-        editor,
-        transaction: txState,
-        group: name,
-        path: [],
-      },
-      scope.kind === 'spec' && !scope.allowTxOnly
-    );
+    const build = () => {
+      assertActive();
+      const readRegistration = registry.stateGroups.get(name);
+      const read = readRegistration
+        ? buildEditorViewReadGroup(
+            state,
+            editor,
+            presentation,
+            name,
+            readRegistration.factory
+          )
+        : undefined;
+      const update = registration.factory(txState, editor, resolveContext());
+      assertUpdateMethodTreeProtocolKeys(name, update);
+      const { group, origin } = mergeTransactionGroup(read, update);
+
+      return guardTransactionValue(
+        group,
+        assertActive,
+        new WeakMap(),
+        origin,
+        {
+          editor,
+          transaction: txState,
+          group: name,
+          path: [],
+        },
+        scope.kind === 'spec' && !scope.allowTxOnly
+      );
+    };
+
+    if (name === 'plugin') {
+      state.plugin = build();
+    } else {
+      defineLazyUpdateGroup(state, name, build);
+    }
   }
+
   state.plugin = createTransactionPluginSelector(registry, state, state.plugin);
   const frozen = Object.freeze(state) as T;
+  LAZY_UPDATE_GROUP_VIEWS.add(frozen);
   UPDATE_VIEW_BINDINGS.set(frozen, {
     editor,
     snapshot: scope.snapshot,

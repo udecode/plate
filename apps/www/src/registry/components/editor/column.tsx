@@ -639,6 +639,7 @@ function ColumnFloatingToolbarControls({
       };
     },
     {
+      dependsOn: ['structure', 'properties', 'readOnly', 'authored'],
       equalityFn: (a, b) =>
         a.activePreset === b.activePreset &&
         a.canRemove === b.canRemove &&

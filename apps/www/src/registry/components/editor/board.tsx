@@ -579,41 +579,44 @@ export function BoardToolbar() {
       ? only
       : null;
   });
-  const frame = useEditorSelector((editor) => {
-    if (!selectedFrame) return null;
+  const frame = useEditorSelector(
+    (editor) => {
+      if (!selectedFrame) return null;
 
-    const lock = editor.plugin(BaseLockPlugin);
+      const lock = editor.plugin(BaseLockPlugin);
 
-    if (!lock.installed) return selectedFrame.id;
-    if (lock.read.isLocked(selectedFrame.key)) return null;
+      if (!lock.installed) return selectedFrame.id;
+      if (lock.read.isLocked(selectedFrame.key)) return null;
 
-    const owner = editor.read
-      .roots()
-      .find((entry) => entry.root === selectedFrame.root)?.owners[0];
-    const boardKey =
-      owner &&
-      (owner.root
-        ? createEditorView(editor, { root: owner.root })
-        : editor
-      ).key(owner.path);
+      const owner = editor.read
+        .roots()
+        .find((entry) => entry.root === selectedFrame.root)?.owners[0];
+      const boardKey =
+        owner &&
+        (owner.root
+          ? createEditorView(editor, { root: owner.root })
+          : editor
+        ).key(owner.path);
 
-    if (
-      boardKey &&
-      editor
-        .plugin(BoardPlugin)
-        .read.shapes(boardKey)
-        .some(
-          (shape) =>
-            shape.kind === 'shape' &&
-            shape.frame === selectedFrame.id &&
-            lock.read.isLocked(shape.key)
-        )
-    ) {
-      return null;
-    }
+      if (
+        boardKey &&
+        editor
+          .plugin(BoardPlugin)
+          .read.shapes(boardKey)
+          .some(
+            (shape) =>
+              shape.kind === 'shape' &&
+              shape.frame === selectedFrame.id &&
+              lock.read.isLocked(shape.key)
+          )
+      ) {
+        return null;
+      }
 
-    return selectedFrame.id;
-  });
+      return selectedFrame.id;
+    },
+    { dependsOn: ['structure', 'properties', 'authored'] }
+  );
   const { fit, removeFrame, setTool, zoomIn, zoomOut } = useBoardActions();
 
   return (

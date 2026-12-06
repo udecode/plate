@@ -117,6 +117,36 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-fix-custom-view-typing-perf",
+      "href": "/registry/changelog/2026-12-06-fix-custom-view-typing-perf.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fix typing latency across Deck, Column, Document Tabs, Card Studio, Board, and Diff views by scoping selectors, preserving sibling slide references, and removing redundant snapshot cloning.",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "deck",
+        "column",
+        "document-tabs",
+        "card-studio",
+        "board",
+        "board-fairies",
+        "block-menu",
+        "row-automations",
+        "sketch-to-block",
+        "agent-artifact-workspace",
+        "artifact-fork-remix"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-fix-deck-and-static-whitespace",
       "href": "/registry/changelog/2026-12-06-fix-deck-and-static-whitespace.json",
       "status": "draft",

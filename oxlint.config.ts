@@ -718,7 +718,9 @@ const config = defineConfig({
       ],
       excludeFiles: ['**/*.spec.*', '**/*.test.*', '**/__tests__/**'],
       rules: {
+        'plate/no-clone-on-value-change': 'error',
         'plate/no-dom-window-timer': 'error',
+        'plate/no-unscoped-heavy-selector': 'error',
       },
     },
     {

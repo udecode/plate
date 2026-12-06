@@ -53,9 +53,16 @@ import {
   BoardStaticKit,
 } from '@/registry/components/editor/board-static';
 import {
+  DECK_DESIGN_RECORD_ID,
+  DECK_DESIGN_RECORD_SET,
+  DeckDesignPlugin,
+  type DeckDesignRecord,
   loadDeckGoogleFont,
+  readDeckDesignFromEditor,
   readDeckDesignRecord,
   resolveDeckDesignTokens,
+  resolveDeckDesignTokensFromRecord,
+  sameDeckDesignRecord,
 } from '@/registry/components/editor/deck-design';
 import {
   type DeckSlideLensOptions,
@@ -65,15 +72,18 @@ import {
 } from '@/registry/components/editor/deck-lenses';
 import {
   DECK_THEMES,
+  type DeckJsonNode,
   type DeckProjection,
   type DeckSlide,
   type DeckThemeName,
   type DeckThemeTokens,
   type ProjectDeckOptions,
   deckThemeToCssVars,
+  extractDeckNodeText,
   getNextDeckTheme,
   isDeckThemeName,
   projectDeck,
+  reconcileDeckProjection,
   resolveDeckTheme,
 } from '@/registry/components/editor/deck-projection';
 import {
@@ -460,6 +470,193 @@ function resolveProjectedEditorDocument(
 }
 
 /**
+ * Subscribe to the persisted `deckDesign` record scoped only to its record set
+ * so typing inside slide text never triggers design recalculation or re-renders.
+ */
+export function useDeckDesignRecord(
+  editor: Editor
+): DeckDesignRecord | undefined {
+  const hasDeckDesignPlugin = editor.plugin(DeckDesignPlugin).installed;
+
+  return useEditorSelector(
+    editor,
+    (current) => readDeckDesignFromEditor(current),
+    {
+      dependsOn: hasDeckDesignPlugin
+        ? { id: DECK_DESIGN_RECORD_ID, recordSet: DECK_DESIGN_RECORD_SET }
+        : 'document',
+      equalityFn: sameDeckDesignRecord,
+    }
+  );
+}
+
+const HIDDEN_TITLE_MARKER_RE = /^\[(?:draft|hidden)\](?:\s+|$)/i;
+const TRAILING_DURATION_RE =
+  /\s*\[(\d{1,3}m(?:\s*\d{1,2}s)?|\d{1,4}s|\d{1,2}:\d{2})\]\s*$/i;
+
+function canReuseDeckOnActiveSlideTextEdit(
+  editor: Editor,
+  previous: DeckProjection,
+  activeSlideId: string
+): boolean {
+  const commit = editor.read.lastCommit();
+
+  if (!commit) return false;
+  if (
+    commit.changed.hasAny('structure') ||
+    commit.changed.hasAny('properties') ||
+    commit.changed.hasAny('records') ||
+    commit.changed.hasAny('root-order')
+  ) {
+    return false;
+  }
+
+  const authored = editor.plugin(AuthoredPlugin);
+
+  if (
+    authored.installed &&
+    authored.read.changes({ limit: 1 }).items.length > 0
+  ) {
+    return false;
+  }
+
+  const activeSlide = previous.slides.find((s) => s.id === activeSlideId);
+
+  if (
+    !activeSlide ||
+    activeSlide.kind !== 'document' ||
+    activeSlide.source.hasNestedRedactions ||
+    !activeSlide.source.blockIndices?.length
+  ) {
+    return false;
+  }
+
+  const touchedKeys = commit.changed.nodeKeys('text');
+
+  if (touchedKeys.length === 0) return false;
+
+  const activeIndices = new Set(activeSlide.source.blockIndices);
+  const children = editor.read.children();
+
+  for (const key of touchedKeys) {
+    const entry = editor.read.nodes.get(key);
+
+    if (!entry) return false;
+
+    const topIndex = entry[1][0];
+
+    if (topIndex === undefined || !activeIndices.has(topIndex)) return false;
+
+    const topBlock = children[topIndex] as unknown as DeckJsonNode | undefined;
+
+    if (!topBlock) return false;
+
+    const blockType = typeof topBlock.type === 'string' ? topBlock.type : '';
+
+    if (
+      blockType === 'details' ||
+      blockType === 'callout' ||
+      blockType === 'footnoteDefinition'
+    ) {
+      return false;
+    }
+
+    if (blockType === 'heading' || /^h[1-6]$/i.test(blockType)) {
+      const text = extractDeckNodeText(topBlock).trim();
+      const isHidden = HIDDEN_TITLE_MARKER_RE.test(text);
+
+      if (isHidden !== activeSlide.hidden) return false;
+      const withoutHidden = text.replace(HIDDEN_TITLE_MARKER_RE, '').trim();
+      const hasDurationToken = TRAILING_DURATION_RE.test(withoutHidden);
+
+      if (hasDurationToken !== (activeSlide.durationSeconds !== undefined)) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Project the editor into slides with structural sharing so unchanged sibling
+ * slides preserve their exact `DeckSlide` and `slide.document` references.
+ * When `activeLiveSlideId` is provided, pure text edits inside that slide skip
+ * full-deck re-projection because the active stage and active thumbnail read
+ * directly from the slide's persistent live lens view.
+ */
+export function useProjectedDeck(
+  editor: Editor,
+  options?: ProjectDeckOptions,
+  projection: 'accepted' | 'proposed' = 'accepted',
+  activeLiveSlideId?: string | null
+): Readonly<{ deck: DeckProjection; projectionError: string | null }> {
+  const previousRef = React.useRef<DeckProjection | null>(null);
+  const previousActiveIdRef = React.useRef<string | null | undefined>(
+    activeLiveSlideId
+  );
+
+  return useEditorSelector(
+    editor,
+    (current) => {
+      // Force a fresh projection when switching away from a live-edited slide
+      // so its now-inactive static thumbnail receives its latest blocks.
+      const switchedSlide = previousActiveIdRef.current !== activeLiveSlideId;
+
+      previousActiveIdRef.current = activeLiveSlideId;
+
+      if (
+        !switchedSlide &&
+        previousRef.current &&
+        activeLiveSlideId &&
+        canReuseDeckOnActiveSlideTextEdit(
+          current,
+          previousRef.current,
+          activeLiveSlideId
+        )
+      ) {
+        return { deck: previousRef.current, projectionError: null };
+      }
+
+      try {
+        const next = projectDeck(
+          resolveProjectedEditorDocument(current, projection),
+          options
+        );
+        const reconciled = reconcileDeckProjection(previousRef.current, next);
+
+        previousRef.current = reconciled;
+
+        return { deck: reconciled, projectionError: null };
+      } catch (error) {
+        return {
+          deck: {
+            slides: [],
+            stats: {
+              extractedNoteCount: 0,
+              hiddenSlideCount: 0,
+              strippedOffFrameShapeCount: 0,
+              totalSourceSlides: 0,
+            },
+            title: options?.title ?? 'Presentation',
+          },
+          projectionError:
+            error instanceof Error
+              ? error.message
+              : 'Unable to project slides for this document.',
+        };
+      }
+    },
+    {
+      dependsOn: ['document', 'authored'],
+      equalityFn: (left, right) =>
+        left.deck === right.deck &&
+        left.projectionError === right.projectionError,
+    }
+  );
+}
+
+/**
  * Project the editor's live document into deck slides, resolving pending
  * authored changes first, so embedded and full-screen decks share one
  * projection.
@@ -784,18 +981,25 @@ export function DeckLiveSlide({
     (current) => current.read.view.isReadOnly(),
     { dependsOn: 'readOnly' }
   );
-  const hasPendingAuthored = useEditorSelector(editor, (current) => {
-    if (authored) return false;
+  const hasPendingAuthored = useEditorSelector(
+    editor,
+    (current) => {
+      if (authored) return false;
 
-    const plugin = current.plugin(AuthoredPlugin);
+      const plugin = current.plugin(AuthoredPlugin);
 
-    return (
-      plugin.installed && plugin.read.changes({ limit: 1 }).items.length > 0
-    );
-  });
+      return (
+        plugin.installed && plugin.read.changes({ limit: 1 }).items.length > 0
+      );
+    },
+    { dependsOn: 'authored' }
+  );
 
-  const hasBoardPlugin = useEditorSelector(editor, (current) =>
-    current.read.schema.isVoid({ children: [{ text: '' }], type: 'board' })
+  const hasBoardPlugin = useEditorSelector(
+    editor,
+    (current) =>
+      current.read.schema.isVoid({ children: [{ text: '' }], type: 'board' }),
+    { dependsOn: 'structure' }
   );
 
   const effectiveAuthored = React.useMemo<
@@ -1017,307 +1221,398 @@ function formatDurationBadge(seconds: number): string {
   return `${mins}m${secs}s`;
 }
 
+function DeckStaticLiveLensThumbnail({
+  className,
+  editor,
+  options,
+  presentation,
+  slide,
+  staticClassName,
+}: Readonly<{
+  className?: string;
+  editor: Editor;
+  options?: ProjectDeckOptions;
+  presentation: readonly BasePluginInput[];
+  slide: DeckSlide;
+  staticClassName?: string;
+}>) {
+  const lensOptions = React.useMemo<DeckSlideLensOptions>(
+    () => ({ ...options, readOnly: true }),
+    [options]
+  );
+  const slideLens = useDeckSlideLens(slide, lensOptions);
+  const slideView = React.useMemo(
+    () =>
+      slideLens
+        ? createEditorView(editor, { lens: slideLens, readOnly: true })
+        : null,
+    [editor, slideLens]
+  );
+
+  const slideRevision = useEditorSelector(
+    slideView ?? editor,
+    (current) => current.read.revision(),
+    { dependsOn: 'document' }
+  );
+
+  if (!slideView) {
+    return (
+      <EditorStatic
+        className={cn(
+          'whitespace-break-spaces break-words',
+          staticClassName === undefined &&
+            slide.kind === 'document' &&
+            DEFAULT_SLIDE_TYPOGRAPHY_CLASS_NAME,
+          staticClassName,
+          className
+        )}
+        document={slide.document as unknown as EditorDocumentValue}
+        editor={editor}
+        presentation={presentation}
+      />
+    );
+  }
+
+  return (
+    <EditorStatic
+      className={cn(
+        'whitespace-break-spaces break-words',
+        staticClassName === undefined &&
+          slide.kind === 'document' &&
+          DEFAULT_SLIDE_TYPOGRAPHY_CLASS_NAME,
+        staticClassName,
+        className
+      )}
+      data-deck-thumb-rev={slideRevision}
+      editor={slideView}
+      presentation={presentation}
+    />
+  );
+}
+
 /**
  * One projected slide scaled to fit its viewport. Defaults to `mode="live"`
  * using a bidirectional Plite `#4` `EditorLens` over live Plate plugins; pass
  * `mode="static"` for non-interactive thumbnails (overview grid, next preview).
- * Hostless mounts (thumbnails, overview, print, or `Live edit`) always reveal
- * every block cleanly.
+ * Pass `liveThumbnail` on the active static thumbnail so it updates directly
+ * from a persistent read-only lens view without per-keystroke `projectEditorView`
+ * allocation.
  */
-export function DeckSlideCanvas({
-  className,
-  contentClassName,
-  editable = true,
-  editor,
-  mode = 'live',
-  onOverflowChange,
-  options,
-  presentation,
-  projection = 'accepted',
-  revealedStep,
-  slide,
-  slideClassName,
-  staticClassName,
-  theme,
-}: DeckSlideClassNames &
-  Readonly<{
-    className?: string;
-    editable?: boolean;
-    editor: Editor;
-    mode?: DeckSlideRenderMode;
-    onOverflowChange?: (overflowPx: number) => void;
-    options?: ProjectDeckOptions;
-    presentation: readonly BasePluginInput[];
-    projection?: 'accepted' | 'proposed';
-    revealedStep?: number;
-    slide: DeckSlide;
-    theme?: DeckThemeName | DeckThemeTokens;
-  }>) {
-  const viewportRef = React.useRef<HTMLDivElement>(null);
-  const stageContentRef = React.useRef<HTMLDivElement>(null);
-  const [scale, setScale] = React.useState(1);
-  const [overflowState, setOverflowState] = React.useState<{
-    px: number;
-    slideId: string;
-  }>({ px: 0, slideId: '' });
-  const overflowPx =
-    mode === 'live' &&
-    slide.kind === 'document' &&
-    overflowState.slideId === slide.id
-      ? overflowState.px
-      : 0;
+export const DeckSlideCanvas = React.memo(
+  ({
+    className,
+    contentClassName,
+    editable = true,
+    editor,
+    liveThumbnail = false,
+    mode = 'live',
+    onOverflowChange,
+    options,
+    presentation,
+    projection = 'accepted',
+    revealedStep,
+    slide,
+    slideClassName,
+    staticClassName,
+    theme,
+  }: DeckSlideClassNames &
+    Readonly<{
+      className?: string;
+      editable?: boolean;
+      editor: Editor;
+      liveThumbnail?: boolean;
+      mode?: DeckSlideRenderMode;
+      onOverflowChange?: (overflowPx: number) => void;
+      options?: ProjectDeckOptions;
+      presentation: readonly BasePluginInput[];
+      projection?: 'accepted' | 'proposed';
+      revealedStep?: number;
+      slide: DeckSlide;
+      theme?: DeckThemeName | DeckThemeTokens;
+    }>) => {
+    const viewportRef = React.useRef<HTMLDivElement>(null);
+    const stageContentRef = React.useRef<HTMLDivElement>(null);
+    const [scale, setScale] = React.useState(1);
+    const [overflowState, setOverflowState] = React.useState<{
+      px: number;
+      slideId: string;
+    }>({ px: 0, slideId: '' });
+    const overflowPx =
+      mode === 'live' &&
+      slide.kind === 'document' &&
+      overflowState.slideId === slide.id
+        ? overflowState.px
+        : 0;
 
-  const themeVars = React.useMemo(
-    () => (theme ? deckThemeToCssVars(theme) : undefined),
-    [theme]
-  );
-  const resolvedTheme = React.useMemo(
-    () => (theme ? resolveDeckTheme(theme) : null),
-    [theme]
-  );
-  const themeName = isDeckThemeName(theme) ? theme : undefined;
+    const themeVars = React.useMemo(
+      () => (theme ? deckThemeToCssVars(theme) : undefined),
+      [theme]
+    );
+    const resolvedTheme = React.useMemo(
+      () => (theme ? resolveDeckTheme(theme) : null),
+      [theme]
+    );
+    const themeName = isDeckThemeName(theme) ? theme : undefined;
 
-  React.useLayoutEffect(() => {
-    const el = viewportRef.current;
+    React.useLayoutEffect(() => {
+      const el = viewportRef.current;
 
-    if (!el) return undefined;
+      if (!el) return undefined;
 
-    const update = () => {
-      const rect = el.getBoundingClientRect();
+      const update = () => {
+        const rect = el.getBoundingClientRect();
 
-      if (rect.width <= 0 || rect.height <= 0) return;
-      const next = Math.min(
-        rect.width / slide.stageSize.width,
-        rect.height / slide.stageSize.height
-      );
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const next = Math.min(
+          rect.width / slide.stageSize.width,
+          rect.height / slide.stageSize.height
+        );
 
-      setScale(Number.isFinite(next) && next > 0 ? next : 1);
-    };
+        setScale(Number.isFinite(next) && next > 0 ? next : 1);
+      };
 
-    update();
+      update();
 
-    if (typeof ResizeObserver === 'undefined') return undefined;
+      if (typeof ResizeObserver === 'undefined') return undefined;
 
-    const observer = new ResizeObserver(update);
+      const observer = new ResizeObserver(update);
 
-    observer.observe(el);
+      observer.observe(el);
 
-    return () => observer.disconnect();
-  }, [slide.stageSize.height, slide.stageSize.width]);
+      return () => observer.disconnect();
+    }, [slide.stageSize.height, slide.stageSize.width]);
 
-  // Measure vertical overflow of projected document slides on the 16:9 stage.
-  React.useEffect(() => {
-    if (mode !== 'live' || slide.kind !== 'document') {
-      onOverflowChange?.(0);
+    // Measure vertical overflow of projected document slides on the 16:9 stage.
+    React.useEffect(() => {
+      if (mode !== 'live' || slide.kind !== 'document') {
+        onOverflowChange?.(0);
 
-      return undefined;
-    }
-
-    const stageEl = stageContentRef.current;
-
-    if (!stageEl) return undefined;
-
-    const measure = () => {
-      const clientH = stageEl.clientHeight;
-      const scrollH = stageEl.scrollHeight;
-      const next =
-        clientH > 0 && scrollH > 0
-          ? (() => {
-              const delta = Math.max(0, Math.round(scrollH - clientH));
-
-              return delta > 4 ? delta : 0;
-            })()
-          : 0;
-
-      setOverflowState((prev) =>
-        prev.slideId === slide.id && prev.px === next
-          ? prev
-          : { px: next, slideId: slide.id }
-      );
-      onOverflowChange?.(next);
-    };
-
-    const raf =
-      typeof requestAnimationFrame === 'function'
-        ? requestAnimationFrame(measure)
-        : null;
-
-    const ro =
-      typeof ResizeObserver !== 'undefined'
-        ? new ResizeObserver(measure)
-        : null;
-    const mo =
-      typeof MutationObserver !== 'undefined'
-        ? new MutationObserver(measure)
-        : null;
-
-    ro?.observe(stageEl);
-    mo?.observe(stageEl, {
-      characterData: true,
-      childList: true,
-      subtree: true,
-    });
-
-    return () => {
-      if (raf !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(raf);
+        return undefined;
       }
-      ro?.disconnect();
-      mo?.disconnect();
-    };
-  }, [mode, onOverflowChange, slide.id, slide.kind]);
 
-  // Progressive step visibility on live audience slides; hostless/static/edit
-  // mounts leave all blocks fully visible.
-  React.useLayoutEffect(() => {
-    const stageEl = stageContentRef.current;
+      const stageEl = stageContentRef.current;
 
-    if (!stageEl) return;
+      if (!stageEl) return undefined;
 
-    const editorRoot = stageEl.querySelector<HTMLElement>(
-      '[data-deck-live-slide]'
-    );
+      const measure = () => {
+        const clientH = stageEl.clientHeight;
+        const scrollH = stageEl.scrollHeight;
+        const next =
+          clientH > 0 && scrollH > 0
+            ? (() => {
+                const delta = Math.max(0, Math.round(scrollH - clientH));
 
-    if (!editorRoot) return;
+                return delta > 4 ? delta : 0;
+              })()
+            : 0;
 
-    const blocks = Array.from(editorRoot.children).filter(
-      (child): child is HTMLElement => child instanceof HTMLElement
-    );
-    const activeStepping =
+        setOverflowState((prev) =>
+          prev.slideId === slide.id && prev.px === next
+            ? prev
+            : { px: next, slideId: slide.id }
+        );
+        onOverflowChange?.(next);
+      };
+
+      const raf =
+        typeof requestAnimationFrame === 'function'
+          ? requestAnimationFrame(measure)
+          : null;
+
+      const ro =
+        typeof ResizeObserver !== 'undefined'
+          ? new ResizeObserver(measure)
+          : null;
+
+      ro?.observe(stageEl);
+      const liveEditorRoot = stageEl.querySelector<HTMLElement>(
+        '[data-deck-live-slide]'
+      );
+
+      if (liveEditorRoot) {
+        ro?.observe(liveEditorRoot);
+      }
+
+      return () => {
+        if (raf !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(raf);
+        }
+        ro?.disconnect();
+      };
+    }, [mode, onOverflowChange, slide.id, slide.kind]);
+
+    const stepCount =
       mode === 'live' &&
       !editable &&
       revealedStep !== undefined &&
-      slide.kind === 'document' &&
-      countDeckSlideSteps(slide) > 0;
-    const reduced = prefersReducedMotion();
+      slide.kind === 'document'
+        ? countDeckSlideSteps(slide)
+        : 0;
 
-    for (let idx = 0; idx < blocks.length; idx += 1) {
-      const blockEl = blocks[idx];
+    // Progressive step visibility on live audience slides; hostless/static/edit
+    // mounts leave all blocks fully visible.
+    React.useLayoutEffect(() => {
+      if (mode !== 'live' || editable || revealedStep === undefined) return;
 
-      if (!blockEl) continue;
+      const stageEl = stageContentRef.current;
 
-      const hidden = activeStepping && idx > 0 && idx > revealedStep;
+      if (!stageEl) return;
 
-      if (hidden) {
-        blockEl.setAttribute('data-deck-step-hidden', 'true');
-        blockEl.style.opacity = '0';
-        blockEl.style.visibility = 'hidden';
-        blockEl.style.transition = reduced
-          ? 'none'
-          : 'opacity 180ms cubic-bezier(0, 0, 0.2, 1)';
-      } else {
-        blockEl.removeAttribute('data-deck-step-hidden');
-        blockEl.style.opacity = '';
-        blockEl.style.visibility = '';
-        blockEl.style.transition =
-          activeStepping && !reduced
-            ? 'opacity 180ms cubic-bezier(0, 0, 0.2, 1)'
-            : '';
+      const editorRoot = stageEl.querySelector<HTMLElement>(
+        '[data-deck-live-slide]'
+      );
+
+      if (!editorRoot) return;
+
+      const blocks = Array.from(editorRoot.children).filter(
+        (child): child is HTMLElement => child instanceof HTMLElement
+      );
+      const activeStepping = slide.kind === 'document' && stepCount > 0;
+      const reduced = prefersReducedMotion();
+
+      for (let idx = 0; idx < blocks.length; idx += 1) {
+        const blockEl = blocks[idx];
+
+        if (!blockEl) continue;
+
+        const hidden = activeStepping && idx > 0 && idx > revealedStep;
+
+        if (hidden) {
+          blockEl.setAttribute('data-deck-step-hidden', 'true');
+          blockEl.style.opacity = '0';
+          blockEl.style.visibility = 'hidden';
+          blockEl.style.transition = reduced
+            ? 'none'
+            : 'opacity 180ms cubic-bezier(0, 0, 0.2, 1)';
+        } else {
+          blockEl.removeAttribute('data-deck-step-hidden');
+          blockEl.style.opacity = '';
+          blockEl.style.visibility = '';
+          blockEl.style.transition =
+            activeStepping && !reduced
+              ? 'opacity 180ms cubic-bezier(0, 0, 0.2, 1)'
+              : '';
+        }
       }
-    }
-  }, [editable, mode, revealedStep, slide]);
+    }, [editable, mode, revealedStep, slide.id, slide.kind, stepCount]);
 
-  const hasBoardPlugin = useEditorSelector(editor, (current) =>
-    current.read.schema.isVoid({ children: [{ text: '' }], type: 'board' })
-  );
-  const isLiveBoardFrame =
-    mode === 'live' &&
-    editable &&
-    slide.kind === 'frame' &&
-    Boolean(slide.source.boardRootKey) &&
-    hasBoardPlugin;
+    const hasBoardPlugin = useEditorSelector(
+      editor,
+      (current) =>
+        current.read.schema.isVoid({ children: [{ text: '' }], type: 'board' }),
+      { dependsOn: 'structure' }
+    );
+    const isLiveBoardFrame =
+      mode === 'live' &&
+      editable &&
+      slide.kind === 'frame' &&
+      Boolean(slide.source.boardRootKey) &&
+      hasBoardPlugin;
 
-  return (
-    <div
-      className={cn(
-        'relative flex size-full items-center justify-center overflow-hidden',
-        className
-      )}
-      ref={viewportRef}
-    >
+    return (
       <div
         className={cn(
-          'relative overflow-hidden border bg-background text-foreground shadow-2xl',
-          themeName === 'dark' && 'dark',
-          slideClassName
+          'relative flex size-full items-center justify-center overflow-hidden',
+          className
         )}
-        data-deck-slide-kind={slide.kind}
-        data-deck-slide-mode={mode}
-        data-deck-theme={themeName}
-        data-slide-id={slide.id}
-        style={{
-          ...(themeVars as React.CSSProperties | undefined),
-          ...(resolvedTheme
-            ? {
-                backgroundColor: resolvedTheme.background,
-                borderColor: resolvedTheme.border,
-                borderRadius: `${resolvedTheme.radiusPx ?? 12}px`,
-                color: resolvedTheme.foreground,
-                fontFamily: resolvedTheme.fontFamily,
-              }
-            : { borderRadius: '0.5rem' }),
-          height: slide.stageSize.height * scale,
-          width: slide.stageSize.width * scale,
-        }}
+        ref={viewportRef}
       >
         <div
           className={cn(
-            'relative overflow-hidden',
-            slide.kind === 'document' && 'box-border p-14',
-            contentClassName
+            'relative overflow-hidden border bg-background text-foreground shadow-2xl',
+            themeName === 'dark' && 'dark',
+            slideClassName
           )}
-          ref={stageContentRef}
-          style={
-            isLiveBoardFrame
-              ? { height: '100%', width: '100%' }
-              : {
-                  height: slide.stageSize.height,
-                  transform: `scale(${scale})`,
-                  transformOrigin: 'top left',
-                  width: slide.stageSize.width,
+          data-deck-slide-kind={slide.kind}
+          data-deck-slide-mode={mode}
+          data-deck-theme={themeName}
+          data-slide-id={slide.id}
+          style={{
+            ...(themeVars as React.CSSProperties | undefined),
+            ...(resolvedTheme
+              ? {
+                  backgroundColor: resolvedTheme.background,
+                  borderColor: resolvedTheme.border,
+                  borderRadius: `${resolvedTheme.radiusPx ?? 12}px`,
+                  color: resolvedTheme.foreground,
+                  fontFamily: resolvedTheme.fontFamily,
                 }
-          }
+              : { borderRadius: '0.5rem' }),
+            height: slide.stageSize.height * scale,
+            width: slide.stageSize.width * scale,
+          }}
         >
-          {mode === 'live' ? (
-            <DeckLiveSlide
-              editable={editable}
-              editor={editor}
-              options={options}
-              presentation={presentation}
-              projection={projection}
-              slide={slide}
-              staticClassName={staticClassName}
-            />
-          ) : (
-            <EditorStatic
-              className={cn(
-                'whitespace-break-spaces break-words',
-                staticClassName === undefined &&
-                  slide.kind === 'document' &&
-                  DEFAULT_SLIDE_TYPOGRAPHY_CLASS_NAME,
-                staticClassName
-              )}
-              document={slide.document as unknown as EditorDocumentValue}
-              editor={editor}
-              presentation={presentation}
-            />
+          <div
+            className={cn(
+              'relative overflow-hidden',
+              slide.kind === 'document' && 'box-border p-14',
+              contentClassName
+            )}
+            ref={stageContentRef}
+            style={
+              isLiveBoardFrame
+                ? { height: '100%', width: '100%' }
+                : {
+                    height: slide.stageSize.height,
+                    transform: `scale(${scale})`,
+                    transformOrigin: 'top left',
+                    width: slide.stageSize.width,
+                  }
+            }
+          >
+            {mode === 'live' ? (
+              <DeckLiveSlide
+                editable={editable}
+                editor={editor}
+                options={options}
+                presentation={presentation}
+                projection={projection}
+                slide={slide}
+                staticClassName={staticClassName}
+              />
+            ) : liveThumbnail &&
+              slide.kind === 'document' &&
+              !slide.source.hasNestedRedactions ? (
+              <DeckStaticLiveLensThumbnail
+                editor={editor}
+                options={options}
+                presentation={presentation}
+                slide={slide}
+                staticClassName={staticClassName}
+              />
+            ) : (
+              <EditorStatic
+                className={cn(
+                  'whitespace-break-spaces break-words',
+                  staticClassName === undefined &&
+                    slide.kind === 'document' &&
+                    DEFAULT_SLIDE_TYPOGRAPHY_CLASS_NAME,
+                  staticClassName
+                )}
+                document={slide.document as unknown as EditorDocumentValue}
+                editor={editor}
+                presentation={presentation}
+              />
+            )}
+          </div>
+
+          {mode === 'live' && editable && overflowPx > 0 && (
+            <div
+              className="pointer-events-none absolute right-3 bottom-3 z-20 flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-950/85 px-2.5 py-1 text-[11px] font-medium text-amber-200 shadow-sm backdrop-blur-sm"
+              data-slot="deck-overflow-badge"
+              role="status"
+            >
+              <TriangleAlert className="size-3" />
+              Overflow +{overflowPx}px
+            </div>
           )}
         </div>
-
-        {mode === 'live' && editable && overflowPx > 0 && (
-          <div
-            className="pointer-events-none absolute right-3 bottom-3 z-20 flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-950/85 px-2.5 py-1 text-[11px] font-medium text-amber-200 shadow-sm backdrop-blur-sm"
-            data-slot="deck-overflow-badge"
-            role="status"
-          >
-            <TriangleAlert className="size-3" />
-            Overflow +{overflowPx}px
-          </div>
-        )}
       </div>
-    </div>
-  );
-}
+    );
+  }
+);
+
+DeckSlideCanvas.displayName = 'DeckSlideCanvas';
 
 /**
  * Full-screen live presentation overlay over headings, `horizontalRule`,
@@ -1574,21 +1869,23 @@ function DeckPresenterModal({
   slideClassNames: DeckSlideClassNames;
   transition: DeckSlideTransition;
 }>) {
-  const editorValue = useEditorSelector(editor, (current) =>
-    current.read.value()
-  );
   const editorReadOnly = useEditorSelector(
     editor,
     (current) => current.read.view.isReadOnly(),
     { dependsOn: 'readOnly' }
   );
-  const hasPendingAuthored = useEditorSelector(editor, (current) => {
-    const authored = current.plugin(AuthoredPlugin);
+  const hasPendingAuthored = useEditorSelector(
+    editor,
+    (current) => {
+      const authored = current.plugin(AuthoredPlugin);
 
-    return (
-      authored.installed && authored.read.changes({ limit: 1 }).items.length > 0
-    );
-  });
+      return (
+        authored.installed &&
+        authored.read.changes({ limit: 1 }).items.length > 0
+      );
+    },
+    { dependsOn: 'authored' }
+  );
 
   const [liveEditingEnabled, setLiveEditingEnabled] = React.useState(editable);
   const [authoredPreviewMode, setAuthoredPreviewMode] = React.useState<
@@ -1603,18 +1900,17 @@ function DeckPresenterModal({
   const [themeOverride, setThemeOverride] = React.useState<
     DeckThemeName | DeckThemeTokens | undefined
   >(initialTheme);
-  const storedDesign = React.useMemo(
-    () => readDeckDesignRecord(editorValue),
-    [editorValue]
-  );
+  const storedDesign = useDeckDesignRecord(editor);
   const activeTheme = React.useMemo<
     DeckThemeName | DeckThemeTokens | undefined
   >(() => {
     if (themeOverride !== undefined) return themeOverride;
-    if (storedDesign) return resolveDeckDesignTokens(editorValue, 'minimal');
+    if (storedDesign) {
+      return resolveDeckDesignTokensFromRecord(storedDesign, 'minimal');
+    }
 
     return undefined;
-  }, [editorValue, storedDesign, themeOverride]);
+  }, [storedDesign, themeOverride]);
   const [stepRevealMode, setStepRevealMode] =
     React.useState<DeckStepRevealMode>(initialStepReveal);
   const [revealedStep, setRevealedStep] = React.useState(0);
@@ -1622,38 +1918,11 @@ function DeckPresenterModal({
   const [inkActive, setInkActive] = React.useState(false);
   const hasInkPlugin = editor.plugin(InkPlugin).installed;
 
-  const { deck, projectionError } = React.useMemo(() => {
-    try {
-      const projected = projectDocumentForDeck(
-        editorValue,
-        hasPendingAuthored,
-        editor,
-        effectiveProjection
-      );
-
-      return {
-        deck: projectDeck(projected, options),
-        projectionError: null as string | null,
-      };
-    } catch (error) {
-      return {
-        deck: {
-          slides: [],
-          stats: {
-            extractedNoteCount: 0,
-            hiddenSlideCount: 0,
-            strippedOffFrameShapeCount: 0,
-            totalSourceSlides: 0,
-          },
-          title: options?.title ?? 'Presentation',
-        },
-        projectionError:
-          error instanceof Error
-            ? error.message
-            : 'Unable to project slides for this document.',
-      };
-    }
-  }, [editor, editorValue, effectiveProjection, hasPendingAuthored, options]);
+  const { deck, projectionError } = useProjectedDeck(
+    editor,
+    options,
+    effectiveProjection
+  );
 
   const [selectedSlideId, setSelectedSlideId] = React.useState<string | null>(
     null
@@ -3235,25 +3504,17 @@ function DeckEmbedInner({
   const [revealedStep, setRevealedStep] = React.useState(0);
   const [isFullscreen, setIsFullscreen] = React.useState(false);
 
-  const editorValue = useEditorSelector(editor, (current) =>
-    current.read.value()
-  );
-  const projectedDoc = useEditorSelector(editor, (current) =>
-    resolveProjectedEditorDocument(current, projection)
-  );
-  const deck = React.useMemo(
-    () => projectDeck(projectedDoc, options),
-    [options, projectedDoc]
-  );
+  const { deck } = useProjectedDeck(editor, options, projection);
+  const storedDesign = useDeckDesignRecord(editor);
 
   const activeTheme = React.useMemo(() => {
     if (theme !== undefined) return theme;
-    if (readDeckDesignRecord(editorValue)) {
-      return resolveDeckDesignTokens(editorValue, 'minimal');
+    if (storedDesign) {
+      return resolveDeckDesignTokensFromRecord(storedDesign, 'minimal');
     }
 
     return undefined;
-  }, [editorValue, theme]);
+  }, [storedDesign, theme]);
 
   React.useEffect(() => {
     if (!activeTheme) return;
@@ -3514,25 +3775,17 @@ function DeckSlidePreviewInner({
   const hostRef = React.useRef<HTMLDivElement>(null);
   const [settledKey, setSettledKey] = React.useState<string | null>(null);
 
-  const editorValue = useEditorSelector(editor, (current) =>
-    current.read.value()
-  );
-  const projectedDoc = useEditorSelector(editor, (current) =>
-    resolveProjectedEditorDocument(current, projection)
-  );
-  const deck = React.useMemo(
-    () => projectDeck(projectedDoc, options),
-    [options, projectedDoc]
-  );
+  const { deck } = useProjectedDeck(editor, options, projection);
+  const storedDesign = useDeckDesignRecord(editor);
 
   const activeTheme = React.useMemo(() => {
     if (theme !== undefined) return theme;
-    if (readDeckDesignRecord(editorValue)) {
-      return resolveDeckDesignTokens(editorValue, 'minimal');
+    if (storedDesign) {
+      return resolveDeckDesignTokensFromRecord(storedDesign, 'minimal');
     }
 
     return undefined;
-  }, [editorValue, theme]);
+  }, [storedDesign, theme]);
 
   const targetIndex = Math.trunc(slideNumber) - 1;
   const slide =

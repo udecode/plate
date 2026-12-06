@@ -1048,12 +1048,14 @@ export function SketchBoardElement(
   const readOnly = useEditorReadOnly();
   const { byok, notifySync, preset } = React.useContext(SketchToBlockContext);
   const boardKey = editor.key(props.element);
-  const hasBlock = useEditorSelector((current) =>
-    current.read
-      .value()
-      .children.some(
-        (node) => ElementApi.isElement(node) && node.type === LIVE_BLOCK_TYPE
-      )
+  const hasBlock = useEditorSelector(
+    (current) =>
+      current.read
+        .value()
+        .children.some(
+          (node) => ElementApi.isElement(node) && node.type === LIVE_BLOCK_TYPE
+        ),
+    { dependsOn: 'structure' }
   );
   const [mode, setMode] = React.useState<'board' | 'lasso'>(() =>
     hasBlock ? 'board' : 'lasso'

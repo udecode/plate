@@ -29,6 +29,7 @@ import {
   getTransactionSnapshot,
   getTransactionSpecContext,
   getUpdateView,
+  hasLazyReadGroups,
   hasLazyUpdateGroups,
   lookupElementId,
   withEditorUpdateRootScope,
@@ -350,7 +351,8 @@ export const resolvePluginMethod = (
 
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     const lazyGroup =
-      descriptor?.get !== undefined && hasLazyUpdateGroups(value);
+      descriptor?.get !== undefined &&
+      (hasLazyUpdateGroups(value) || hasLazyReadGroups(value));
 
     if (!descriptor || !('value' in descriptor || lazyGroup)) {
       if (typeof value === 'function' && (key === 'call' || key === 'apply')) {

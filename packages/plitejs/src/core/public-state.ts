@@ -228,6 +228,7 @@ export {
   getLiveText,
   getNodeKey,
   getNodeTargetRoot,
+  hasLazyReadGroups,
   getPathByNodeKey,
   getSelectionGrid,
   getSelectionMarks,
