@@ -143,7 +143,6 @@
 
   --highlight: oklch(0.852 0.199 91.936); /* Yellow 400 */
 
-  --editor-primary: oklch(0.715 0.143 215.221); /* Cyan 500 */
   --editor-insert: oklch(0.508 0.118 165.612);
 
   --editor-suggestion-1: oklch(0.432 0.095 166.913);
@@ -212,7 +211,6 @@
 
   --highlight: oklch(0.769 0.188 70.08); /* Amber 500 */
 
-  --editor-primary: oklch(0.865 0.127 207.078); /* Cyan 300 */
   --editor-insert: oklch(0.765 0.177 163.223);
 
   --editor-suggestion-1: oklch(0.845 0.143 164.978);

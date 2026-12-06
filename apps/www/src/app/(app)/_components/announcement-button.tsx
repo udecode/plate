@@ -18,7 +18,7 @@ export function AnnouncementButton({
       className="mb-2 h-6 max-w-full gap-1.5 border-border/80 bg-background px-2.5 text-muted-foreground transition-colors hover:text-foreground pointer-coarse:h-auto pointer-coarse:min-h-9 pointer-coarse:px-3"
     >
       <Link href={{ pathname: href }}>
-        <span className="size-1.5 shrink-0 rounded-full bg-editor-primary" />
+        <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
         <span className="truncate">{label}</span>
         <ArrowRightIcon className="shrink-0" />
       </Link>

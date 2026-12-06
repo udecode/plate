@@ -350,11 +350,10 @@ export async function assertThemeEntries(
   for (const { prop, scope, value } of declarations) {
     const rule = scope.join(' ');
     if (prop.startsWith('--editor-')) {
-      const isRootOrDark = rule === ':root' || rule === '.dark';
-      if (isRootOrDark && FALLBACK_TOKENS.has(prop.slice(2))) {
-        continue;
-      }
-      const expected = isRootOrDark ? owned[rule].get(prop) : undefined;
+      const expected =
+        rule === ':root' || rule === '.dark'
+          ? owned[rule].get(prop)
+          : undefined;
       assert(
         expected === value,
         `Expected ${rule || 'root'} ${prop} in ${label} (${value}) to match a registry color item in :root or .dark, found ${expected ?? 'none'}`
