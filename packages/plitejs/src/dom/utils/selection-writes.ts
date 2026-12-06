@@ -58,29 +58,42 @@ const toLiveDOMRange = (
   }
 };
 
+/**
+ * Reads a cloned live `Range` from `selection` without retargeting Shadow DOM
+ * selections to their shadow host or throwing when `getRangeAt` is absent.
+ */
+export const readShadowAwareDOMSelectionRange = (
+  scope: Document | Element | ShadowRoot,
+  selection: Selection | null
+): Range | null => {
+  if (!selection) return null;
+
+  const tree = scope.getRootNode() as Document | ShadowRoot;
+
+  if (tree.nodeType === tree.DOCUMENT_FRAGMENT_NODE) {
+    const composed = readComposedSelectionRange(scope, selection);
+
+    if (composed) return toLiveDOMRange(tree, composed);
+    if (readsSelectionAsHost(tree)) return null;
+  }
+
+  if (selection.rangeCount === 0) return null;
+
+  try {
+    return readDOMSelectionRange(selection);
+  } catch {
+    return null;
+  }
+};
+
 const readTableSelectionRange = (
   tree: Document | ShadowRoot,
   selection: Selection,
-  canReadLiveRange: boolean,
   expandedOnly = false
 ): Range | null => {
-  if (readsSelectionAsHost(tree)) {
-    const composed = readComposedSelectionRange(tree, selection);
+  const range = readShadowAwareDOMSelectionRange(tree, selection);
 
-    return composed && (!expandedOnly || !composed.collapsed)
-      ? toLiveDOMRange(tree, composed)
-      : null;
-  }
-
-  if (
-    !canReadLiveRange ||
-    selection.rangeCount === 0 ||
-    (expandedOnly && selection.isCollapsed)
-  ) {
-    return null;
-  }
-
-  return readDOMSelectionRange(selection);
+  return range && (!expandedOnly || !range.collapsed) ? range : null;
 };
 
 const collectVisibleCells = (
@@ -322,12 +335,11 @@ export const changeDOMSelection = (
   beforeChange?.();
   if (canCommit && !canCommit()) return false;
 
-  const canReadLiveRange = typeof selection.getRangeAt === 'function';
   const previousRange = hasDOMHostQuirk(
     tree,
     'webkit-table-cell-selection-paint'
   )
-    ? readTableSelectionRange(tree, selection, canReadLiveRange, true)
+    ? readTableSelectionRange(tree, selection, true)
     : null;
   const previousTableCells = previousRange
     ? collectIntersectingTableCells(previousRange)
@@ -347,7 +359,7 @@ export const changeDOMSelection = (
   if (previousTableCells.length > 0) {
     const nextRange =
       points !== null && !sameDOMPoint(points.anchor, points.focus)
-        ? readTableSelectionRange(tree, selection, canReadLiveRange)
+        ? readTableSelectionRange(tree, selection)
         : null;
     const cellsToFlush = nextRange
       ? previousTableCells.filter((cell) => !nextRange.intersectsNode(cell))

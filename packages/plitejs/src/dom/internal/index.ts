@@ -107,6 +107,7 @@ export {
   observeRootBoundaryEvent,
   readEditableDOMSelectionEndpoints,
   readEditableDOMSelectionPoints,
+  readEditableDOMSelectionRange,
   resolveDOMReach,
   resolveDOMTargetView,
   writeEditableDOMSelection,

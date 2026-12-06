@@ -637,6 +637,9 @@ export class EditableDOMRuntime {
   private selectionExportHandler:
     | ((options?: DOMRootSelectionExportOptions) => boolean)
     | null = null;
+  private scrollSelectionIntoViewHandler:
+    | ((editor: ReactRuntimeEditor, domRange: DOMRange) => void)
+    | null = null;
   readonly compositionLease = new CompositionLease();
 
   private providerHistoryFocus:
@@ -1687,6 +1690,19 @@ export class EditableDOMRuntime {
     handler: ((options?: DOMRootSelectionExportOptions) => boolean) | null
   ) {
     this.selectionExportHandler = handler;
+  }
+
+  updateScrollSelectionIntoViewHandler(
+    handler: ((editor: ReactRuntimeEditor, domRange: DOMRange) => void) | null
+  ) {
+    this.scrollSelectionIntoViewHandler = handler;
+  }
+
+  scrollSelectionIntoView(domRange: DOMRange): boolean {
+    if (!this.connected || !this.scrollSelectionIntoViewHandler) return false;
+
+    this.scrollSelectionIntoViewHandler(this.editorValue, domRange);
+    return true;
   }
 
   get isHistoryReplayInFlight() {

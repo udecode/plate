@@ -1471,9 +1471,12 @@ export const steps = [
       'packages/plitejs/src/react/editable/press-fence.ts',
       'packages/plitejs/src/react/editable/runtime-before-input-events.ts',
       'packages/plitejs/src/react/editable/runtime-focus-mouse-events.ts',
+      'packages/plitejs/src/react/editable/runtime-root-lifecycle.ts',
       'packages/plitejs/src/react/editable/selection-change-listener.ts',
+      'packages/plitejs/src/react/editable/selection-export.ts',
       'packages/plitejs/src/react/editable/selection-reconciler.ts',
       'packages/plitejs/src/react/editable/unread-press.ts',
+      'packages/plitejs/src/react/editable/visual-viewport-scroll.ts',
       'tooling/scripts/finding-baseline.mjs'
     ),
     key: [],

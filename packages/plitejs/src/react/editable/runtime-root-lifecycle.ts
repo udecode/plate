@@ -1,17 +1,11 @@
 import type { RefObject } from 'react';
 
-import { RangeApi } from '../..';
 import { runCleanupsLifo } from '../../core/editor-view-lifetime';
 import {
   clearCaretUnlessHeldElsewhere,
   mayClearCaret,
 } from '../../core/view-carets';
-import {
-  containsShadowAware,
-  type DOMRange,
-  getSelection,
-  readDOMSelectionRange,
-} from '../../dom';
+import { containsShadowAware, type DOMRange, getSelection } from '../../dom';
 import {
   clearEditableDOMSelection,
   type DOMPhaseScheduler,
@@ -20,7 +14,6 @@ import {
   isEventInsideRoot,
   isSelectionProbeActive,
   observeRootBoundaryEvent,
-  readEditableDOMSelectionEndpoints,
   readEditableDOMSelectionPoints,
 } from '../../dom/internal';
 import { isDOMHTMLElement } from '../../dom/utils/dom';
@@ -37,11 +30,10 @@ import {
 } from './input-controller';
 import { attachEditableGlobalDragLifecycleListeners } from './input-router';
 import { setEditorFocused } from './runtime-editor-api';
-import { readRuntimeSelectionRange } from './runtime-selection-state';
 import { shouldSkipSelectionScroll } from './selection-side-effect-policy';
 import {
-  isDOMRangeOutsideVisualViewport,
   isVisualViewportShrunk,
+  readObscuredEditableDOMSelectionRange,
 } from './visual-viewport-scroll';
 
 export const attachEditableOutsideFocusBoundaryListener = ({
@@ -333,44 +325,7 @@ export const attachEditableVisualViewportResizeListener = ({
             return null;
           }
 
-          const root = liveRoot.getRootNode() as Document | ShadowRoot;
-          const domSelection = getSelection(root);
-
-          if (!domSelection || domSelection.rangeCount === 0) return null;
-
-          const { anchorNode, focusNode } = readEditableDOMSelectionEndpoints(
-            liveRoot,
-            domSelection
-          );
-
-          if (
-            !anchorNode ||
-            !focusNode ||
-            !containsShadowAware(liveRoot, anchorNode) ||
-            !containsShadowAware(liveRoot, focusNode)
-          ) {
-            return null;
-          }
-
-          const domRange = readDOMSelectionRange(domSelection);
-          const runtimeSelection = readRuntimeSelectionRange(editor);
-          const { direction } = domSelection as Selection & {
-            direction?: string;
-          };
-          const isBackward =
-            direction === 'backward'
-              ? true
-              : direction === 'forward'
-                ? false
-                : Boolean(
-                    runtimeSelection && RangeApi.isBackward(runtimeSelection)
-                  );
-
-          if (!isDOMRangeOutsideVisualViewport(domRange, isBackward)) {
-            return null;
-          }
-
-          return domRange;
+          return readObscuredEditableDOMSelectionRange(liveRoot, editor);
         },
         write: (domRange) => {
           pendingCancel = null;

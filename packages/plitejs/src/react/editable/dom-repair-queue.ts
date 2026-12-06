@@ -31,9 +31,9 @@ import {
 import {
   isElementFocused,
   readEditableDOMSelectionEndpoints,
+  readEditableDOMSelectionRange,
   writeEditableDOMSelection,
 } from '../../dom/plugin/dom-root-runtime';
-import { readDOMSelectionRange } from '../../dom/utils/selection-writes';
 import {
   getPliteNodeElementByPath,
   getPliteNodePathFromDOMElement,
@@ -953,21 +953,27 @@ export const createDOMRepairQueue = ({
           }
 
           const scrollCurrentDOMSelectionIntoView = () => {
-            const root = ReactEditor.resolveDocumentOrShadowRoot(editor);
+            const editable = rootRef.current;
 
-            if (!root) return false;
-            const domSelection = getSelection(root);
+            if (!editable) return false;
+            const domSelection = getSelection(
+              editable.getRootNode() as Document | ShadowRoot
+            );
 
             if (!isSelectableDOMSelection(editor, domSelection)) {
               return false;
             }
 
+            const domRange = readEditableDOMSelectionRange(
+              editable,
+              domSelection
+            );
+
+            if (!domRange) return false;
+
             if (!shouldSkipSelectionScroll(editor)) {
               profileDOMRepairDuration('scroll-current-selection', () => {
-                scrollSelectionIntoView(
-                  editor,
-                  readDOMSelectionRange(domSelection)
-                );
+                scrollSelectionIntoView(editor, domRange);
               });
             }
             return true;
@@ -1128,7 +1134,6 @@ export const createDOMRepairQueue = ({
             domRange.setStart(domNode, domOffset);
             domRange.setEnd(domNode, domOffset);
             const matchesDOMCaret = () => {
-              if (domSelection.rangeCount === 0) return false;
               const endpoints = readEditableDOMSelectionEndpoints(
                 editable,
                 domSelection

@@ -42,6 +42,7 @@ import {
   readDOMSelectionPoints,
   readDOMSelectionRange,
   readDOMSelectionRecord,
+  readShadowAwareDOMSelectionRange,
   readsSelectionAsHost,
 } from '../utils/selection-writes';
 import { EDITOR_TO_DOM_SCOPE_LISTENERS } from '../utils/weak-maps';
@@ -677,6 +678,25 @@ export const readEditableDOMSelectionPoints = (
   }
 
   return readDOMSelectionPoints(selection);
+};
+
+export const readEditableDOMSelectionRange = (
+  editable: Element,
+  selection: Selection | null,
+  options?: Readonly<{ contained?: boolean }>
+): globalThis.Range | null => {
+  const range = readShadowAwareDOMSelectionRange(editable, selection);
+
+  if (!range) return null;
+  if (
+    options?.contained !== false &&
+    (!containsShadowAware(editable, range.startContainer) ||
+      !containsShadowAware(editable, range.endContainer))
+  ) {
+    return null;
+  }
+
+  return range;
 };
 
 export const isSelectionOwnedByEditable = (

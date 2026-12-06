@@ -1,5 +1,11 @@
-import { type DOMRange, isDOMElement } from '../../dom';
-import { getVisibleViewportBox } from '../../dom/internal';
+import { RangeApi } from '../..';
+import { type DOMRange, getSelection, isDOMElement } from '../../dom';
+import {
+  getVisibleViewportBox,
+  readEditableDOMSelectionRange,
+} from '../../dom/internal';
+import type { ReactRuntimeEditor } from '../plugin/react-editor';
+import { readRuntimeSelectionRange } from './runtime-selection-state';
 
 const VISUAL_VIEWPORT_MARGIN = 4;
 const VISUAL_VIEWPORT_TOLERANCE = 1;
@@ -84,4 +90,36 @@ export const isDOMRangeOutsideVisualViewport = (
     rect.top < bounds.top - VISUAL_VIEWPORT_TOLERANCE ||
     rect.bottom > bounds.bottom + VISUAL_VIEWPORT_TOLERANCE
   );
+};
+
+export const readObscuredEditableDOMSelectionRange = (
+  rootElement: Element,
+  editor: ReactRuntimeEditor,
+  options?: Readonly<{ isBackward?: boolean }>
+): DOMRange | null => {
+  const tree = rootElement.getRootNode() as Document | ShadowRoot;
+  const domSelection = getSelection(tree);
+  const domRange = readEditableDOMSelectionRange(rootElement, domSelection);
+
+  if (!domRange) return null;
+
+  let isBackward = options?.isBackward;
+
+  if (isBackward === undefined) {
+    const { direction } = (domSelection ?? {}) as Selection & {
+      direction?: string;
+    };
+    const runtimeSelection = readRuntimeSelectionRange(editor);
+
+    isBackward =
+      direction === 'backward'
+        ? true
+        : direction === 'forward'
+          ? false
+          : Boolean(runtimeSelection && RangeApi.isBackward(runtimeSelection));
+  }
+
+  return isDOMRangeOutsideVisualViewport(domRange, isBackward)
+    ? domRange
+    : null;
 };

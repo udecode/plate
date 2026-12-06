@@ -1,4 +1,10 @@
-import { type Path, type Range, RangeApi } from '../..';
+import {
+  type Anchor,
+  type NodeKey,
+  type Path,
+  type Range,
+  RangeApi,
+} from '../..';
 import { lazyRootOf } from '../../core/change/lazy-root';
 import { setEditorCompositionPending } from '../../core/public-state';
 import { getPlacementGeneration, placedSince } from '../../core/view-carets';
@@ -26,7 +32,11 @@ import {
 } from '../../dom/utils/selection-writes';
 import type { OpenedInput } from '../../dom/utils/weak-maps';
 import { createNativeGroupingId } from './input-history';
-import { type AnyEditor, setEditorMarks } from './runtime-editor-api';
+import {
+  type AnyEditor,
+  type getEditorCurrentMarks,
+  setEditorMarks,
+} from './runtime-editor-api';
 import { claimPageSelection } from './unread-press';
 
 type DOMInputRuntime = DOMRootRuntime['domInputRuntime'];
@@ -183,9 +193,78 @@ export type ClearedNodeSelectionState = Readonly<{
   selectionChangeSeq: number;
 }>;
 
+export type AndroidCompositionSegment = Readonly<{
+  end: number;
+  key: NodeKey;
+  start: number;
+}>;
+
+export type AndroidCompositionDOMPlacement = Readonly<{
+  element: Element;
+  next: ChildNode | null;
+  parent: ParentNode;
+}>;
+
+export type AndroidCompositionLine = Readonly<{
+  element: Element;
+  key: NodeKey;
+  placements: readonly AndroidCompositionDOMPlacement[];
+}>;
+
+export type AndroidCompositionKeyedPoint = Readonly<{
+  key: NodeKey;
+  offset: number;
+}>;
+
+export type AndroidCompositionBase = Readonly<{
+  backward: boolean;
+  end: AndroidCompositionKeyedPoint;
+  from: number;
+  lineKey: NodeKey;
+  lines: readonly AndroidCompositionLine[];
+  marks: ReturnType<typeof getEditorCurrentMarks>;
+  nodes: ReadonlySet<Text>;
+  seesPartOfRange: boolean;
+  segments: readonly AndroidCompositionSegment[];
+  start: AndroidCompositionKeyedPoint;
+  target: Anchor<Range>;
+  text: string;
+  to: number;
+}>;
+
+export type AndroidCompositionRun = {
+  base: AndroidCompositionBase;
+  cancelEnd: (() => void) | null;
+  inputTarget: OpenedInput;
+  marks: AndroidCompositionBase['marks'];
+  release: () => void;
+  setComposing: (composing: boolean) => void;
+  text: string | null | undefined;
+};
+
+export type AndroidCrossBlockDOMSnapshot = {
+  cancelTimeout: (() => void) | null;
+  lines: readonly AndroidCompositionLine[];
+  releaseCommit: () => void;
+};
+
+type AndroidCompositionLineRebuild = {
+  pending: Set<() => void>;
+  rebuildLine: (lineKey: NodeKey) => void;
+  runOwnedDOMMutation: (callback: () => void) => void;
+};
+
+export type AndroidCompositionControllerState = {
+  cancelCaretScroll: (() => void) | null;
+  crossBlockSnapshot: AndroidCrossBlockDOMSnapshot | null;
+  lineRebuild: AndroidCompositionLineRebuild | null;
+  run: AndroidCompositionRun | null;
+};
+
 export type EditableInputControllerState = {
   activeIntent: InputIntent | null;
   activeSelectionExport: ActiveSelectionExport | null;
+  androidComposition?: AndroidCompositionControllerState | null;
   clearedNodeSelectionState: ClearedNodeSelectionState | null;
   compositionReceipt: CompositionReceipt | null;
   readonly compositionSession: {
@@ -376,6 +455,7 @@ export const createEditableInputControllerState = (
     {
       activeIntent: null,
       activeSelectionExport: null,
+      androidComposition: null,
       clearedNodeSelectionState: null,
       compositionReceipt: null,
       compositionSession: null,

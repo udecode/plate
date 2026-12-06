@@ -77,8 +77,8 @@ import {
 import { claimPageSelection } from './unread-press';
 import { reachesRoot } from './view-caret-restore';
 import {
-  isDOMRangeOutsideVisualViewport,
   isVisualViewportShrunk,
+  readObscuredEditableDOMSelectionRange,
 } from './visual-viewport-scroll';
 
 export type EditableDOMSelectionSyncOptions = {
@@ -703,18 +703,16 @@ export const syncEditableDOMSelectionToEditor = ({
           ) {
             if (
               !skipScroll &&
-              domSelection.rangeCount > 0 &&
               (isVisualViewportShrunk(editorElement) ||
                 (runtime.isAndroidHost && runtime.receivedUserInput.current))
             ) {
-              const currentRange = readDOMSelectionRange(domSelection);
+              const currentRange = readObscuredEditableDOMSelectionRange(
+                editorElement,
+                editor,
+                { isBackward: RangeApi.isBackward(projectedSelection) }
+              );
 
-              if (
-                isDOMRangeOutsideVisualViewport(
-                  currentRange,
-                  RangeApi.isBackward(projectedSelection)
-                )
-              ) {
+              if (currentRange) {
                 scrollSelectionIntoView(editor, currentRange);
               }
             }

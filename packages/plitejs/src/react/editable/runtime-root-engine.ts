@@ -255,6 +255,7 @@ export const useEditableRootRuntime = ({
     scrollSelectionIntoView,
   });
   runtime.updateSelectionExportHandler(syncDOMSelectionToEditor);
+  runtime.updateScrollSelectionIntoViewHandler(scrollSelectionIntoView);
   runtime.updateSelectionExportAfterDOMCommitHandler(() => {
     const root = runtime.rootElement;
 
