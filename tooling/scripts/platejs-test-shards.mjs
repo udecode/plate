@@ -109,6 +109,8 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'lock-react',
       'mention',
       'mention-react',
+      'non-printing',
+      'non-printing-react',
       'reference',
       'sync',
       'sync-cloudflare',

@@ -6071,6 +6071,32 @@
       "type": "registry:component"
     },
     {
+      "name": "non-printing",
+      "title": "Non-Printing Characters",
+      "description": "A view-only toggle that displays spaces, non-breaking spaces, tabs, soft line breaks, paragraph endings, and manual breaks over editor decorations.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/toolbar.json",
+        "https://platejs.org/r/use-shortcut-props.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/non-printing.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/non-printing.tsx"
+        }
+      ],
+      "meta": {
+        "examples": [
+          "non-printing-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "link",
       "title": "Link",
       "description": "A component for rendering hyperlinks with hover states.",

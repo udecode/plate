@@ -2593,6 +2593,15 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Toggle view-only non-printing characters for spaces, tabs, soft breaks, paragraph endings, and page or section breaks.',
+      files: [
+        { path: 'examples/non-printing-demo.tsx', type: 'registry:example' },
+      ],
+      name: 'non-printing-demo',
+      type: 'registry:example',
+    },
+    {
+      description:
         'Hyperlinks with toolbar insertion, floating actions, and URL autolink.',
       files: [
         { path: 'examples/link-demo.tsx', type: 'registry:example' },

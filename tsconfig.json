@@ -90,6 +90,12 @@
         "./packages/platejs/src/react/features/mention/index.ts"
       ],
       "platejs/migrations": ["./packages/platejs/src/migrations/index.ts"],
+      "platejs/non-printing": [
+        "./packages/platejs/src/features/non-printing/index.ts"
+      ],
+      "platejs/non-printing/react": [
+        "./packages/platejs/src/react/features/non-printing/index.ts"
+      ],
       "platejs/pagination": ["./packages/platejs/src/pagination/index.ts"],
       "platejs/pagination/react": [
         "./packages/platejs/src/pagination/react/index.ts"

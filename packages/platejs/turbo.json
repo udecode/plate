@@ -74,6 +74,8 @@
         "lint:partition:mention",
         "lint:partition:mention-react",
         "lint:partition:migrations",
+        "lint:partition:non-printing",
+        "lint:partition:non-printing-react",
         "lint:partition:pagination",
         "lint:partition:pagination-react",
         "lint:partition:proxies",
@@ -389,6 +391,7 @@
         "!src/features/lock/**",
         "!src/features/media/**",
         "!src/features/mention/**",
+        "!src/features/non-printing/**",
         "!src/features/reference/**",
         "!src/features/table/**",
         "!src/features/toc/**",
@@ -407,6 +410,7 @@
         "!src/react/features/lock/**",
         "!src/react/features/media/**",
         "!src/react/features/mention/**",
+        "!src/react/features/non-printing/**",
         "!src/react/features/table/**",
         "!src/react/features/toc/**",
         "!src/react/features/combobox/**",
@@ -627,6 +631,9 @@
         "!test/features/mention/**",
         "!test/features/mention.*",
         "!test/features/mention-*",
+        "!test/features/non-printing/**",
+        "!test/features/non-printing.*",
+        "!test/features/non-printing-*",
         "!test/features/reference/**",
         "!test/features/reference.*",
         "!test/features/reference-*",
@@ -681,6 +688,9 @@
         "!test/react/features/mention/**",
         "!test/react/features/mention.*",
         "!test/react/features/mention-*",
+        "!test/react/features/non-printing/**",
+        "!test/react/features/non-printing.*",
+        "!test/react/features/non-printing-*",
         "!test/react/features/table/**",
         "!test/react/features/table.*",
         "!test/react/features/table-*",
@@ -1119,6 +1129,30 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "lint:partition:non-printing": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/features/non-printing/**",
+        "test/features/non-printing/**",
+        "test/features/non-printing.*",
+        "test/features/non-printing-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:non-printing-react": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/react/features/non-printing/**",
+        "test/react/features/non-printing/**",
+        "test/react/features/non-printing.*",
+        "test/react/features/non-printing-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "lint:partition:pagination": {
       "cache": true,
       "dependsOn": ["source-hash:lint-harness"],
@@ -1216,6 +1250,7 @@
         "!src/react/features/lock/**",
         "!src/react/features/media/**",
         "!src/react/features/mention/**",
+        "!src/react/features/non-printing/**",
         "!src/react/features/table/**",
         "!src/react/features/toc/**",
         "!src/react/features/combobox/**",
@@ -1296,6 +1331,9 @@
         "!test/react/features/mention/**",
         "!test/react/features/mention.*",
         "!test/react/features/mention-*",
+        "!test/react/features/non-printing/**",
+        "!test/react/features/non-printing.*",
+        "!test/react/features/non-printing-*",
         "!test/react/features/table/**",
         "!test/react/features/table.*",
         "!test/react/features/table-*",
@@ -1565,6 +1603,9 @@
         "!test/features/mention/**",
         "!test/features/mention.*",
         "!test/features/mention-*",
+        "!test/features/non-printing/**",
+        "!test/features/non-printing.*",
+        "!test/features/non-printing-*",
         "!test/features/reference/**",
         "!test/features/reference.*",
         "!test/features/reference-*",
@@ -1619,6 +1660,9 @@
         "!test/react/features/mention/**",
         "!test/react/features/mention.*",
         "!test/react/features/mention-*",
+        "!test/react/features/non-printing/**",
+        "!test/react/features/non-printing.*",
+        "!test/react/features/non-printing-*",
         "!test/react/features/table/**",
         "!test/react/features/table.*",
         "!test/react/features/table-*",
@@ -2391,6 +2435,7 @@
         "!src/features/lock/**",
         "!src/features/media/**",
         "!src/features/mention/**",
+        "!src/features/non-printing/**",
         "!src/features/reference/**",
         "!src/features/table/**",
         "!src/features/toc/**",
@@ -2409,6 +2454,7 @@
         "!src/react/features/lock/**",
         "!src/react/features/media/**",
         "!src/react/features/mention/**",
+        "!src/react/features/non-printing/**",
         "!src/react/features/table/**",
         "!src/react/features/toc/**",
         "!src/react/features/combobox/**",
@@ -2959,6 +3005,36 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:non-printing": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/features/non-printing/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:non-printing-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:non-printing",
+        "source-hash:partition:react-core",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/react/features/non-printing/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:pagination": {
       "cache": true,
       "dependsOn": [
@@ -3068,6 +3144,7 @@
         "!src/react/features/lock/**",
         "!src/react/features/media/**",
         "!src/react/features/mention/**",
+        "!src/react/features/non-printing/**",
         "!src/react/features/table/**",
         "!src/react/features/toc/**",
         "!src/react/features/combobox/**",
@@ -3750,6 +3827,8 @@
         "test:partition:media",
         "test:partition:mention",
         "test:partition:migrations",
+        "test:partition:non-printing",
+        "test:partition:non-printing-react",
         "test:partition:pagination-react",
         "test:partition:proxies",
         "test:partition:react-core",
@@ -4296,6 +4375,7 @@
         "!src/features/lock/**",
         "!src/features/media/**",
         "!src/features/mention/**",
+        "!src/features/non-printing/**",
         "!src/features/reference/**",
         "!src/features/table/**",
         "!src/features/toc/**",
@@ -4314,6 +4394,7 @@
         "!src/react/features/lock/**",
         "!src/react/features/media/**",
         "!src/react/features/mention/**",
+        "!src/react/features/non-printing/**",
         "!src/react/features/table/**",
         "!src/react/features/toc/**",
         "!src/react/features/combobox/**",
@@ -4534,6 +4615,9 @@
         "!test/features/mention/**",
         "!test/features/mention.*",
         "!test/features/mention-*",
+        "!test/features/non-printing/**",
+        "!test/features/non-printing.*",
+        "!test/features/non-printing-*",
         "!test/features/reference/**",
         "!test/features/reference.*",
         "!test/features/reference-*",
@@ -4588,6 +4672,9 @@
         "!test/react/features/mention/**",
         "!test/react/features/mention.*",
         "!test/react/features/mention-*",
+        "!test/react/features/non-printing/**",
+        "!test/react/features/non-printing.*",
+        "!test/react/features/non-printing-*",
         "!test/react/features/table/**",
         "!test/react/features/table.*",
         "!test/react/features/table-*",
@@ -5537,6 +5624,56 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "test:partition:non-printing": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:non-printing",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/features/non-printing/**",
+        "test/features/non-printing/**",
+        "test/features/non-printing.*",
+        "test/features/non-printing-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:non-printing-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:non-printing-react",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/react/features/non-printing/**",
+        "test/react/features/non-printing/**",
+        "test/react/features/non-printing.*",
+        "test/react/features/non-printing-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "test:partition:pagination-react": {
       "cache": true,
       "dependsOn": [
@@ -5642,6 +5779,7 @@
         "!src/react/features/lock/**",
         "!src/react/features/media/**",
         "!src/react/features/mention/**",
+        "!src/react/features/non-printing/**",
         "!src/react/features/table/**",
         "!src/react/features/toc/**",
         "!src/react/features/combobox/**",
@@ -5722,6 +5860,9 @@
         "!test/react/features/mention/**",
         "!test/react/features/mention.*",
         "!test/react/features/mention-*",
+        "!test/react/features/non-printing/**",
+        "!test/react/features/non-printing.*",
+        "!test/react/features/non-printing-*",
         "!test/react/features/table/**",
         "!test/react/features/table.*",
         "!test/react/features/table-*",
@@ -6043,6 +6184,9 @@
         "!test/features/mention/**",
         "!test/features/mention.*",
         "!test/features/mention-*",
+        "!test/features/non-printing/**",
+        "!test/features/non-printing.*",
+        "!test/features/non-printing-*",
         "!test/features/reference/**",
         "!test/features/reference.*",
         "!test/features/reference-*",
@@ -6097,6 +6241,9 @@
         "!test/react/features/mention/**",
         "!test/react/features/mention.*",
         "!test/react/features/mention-*",
+        "!test/react/features/non-printing/**",
+        "!test/react/features/non-printing.*",
+        "!test/react/features/non-printing-*",
         "!test/react/features/table/**",
         "!test/react/features/table.*",
         "!test/react/features/table-*",

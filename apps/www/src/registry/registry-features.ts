@@ -1231,6 +1231,22 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'A view-only toggle that displays spaces, non-breaking spaces, tabs, soft line breaks, paragraph endings, and manual breaks over editor decorations.',
+    files: [
+      {
+        path: 'components/editor/non-printing.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      examples: ['non-printing-demo'],
+    },
+    name: 'non-printing',
+    title: 'Non-Printing Characters',
+    type: 'registry:component',
+  },
+  {
     files: [
       {
         path: 'components/editor/link.tsx',

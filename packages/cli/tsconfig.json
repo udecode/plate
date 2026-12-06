@@ -74,6 +74,10 @@
         "../platejs/src/react/features/mention/index.ts"
       ],
       "platejs/migrations": ["../platejs/src/migrations/index.ts"],
+      "platejs/non-printing": ["../platejs/src/features/non-printing/index.ts"],
+      "platejs/non-printing/react": [
+        "../platejs/src/react/features/non-printing/index.ts"
+      ],
       "platejs/pagination": ["../platejs/src/pagination/index.ts"],
       "platejs/pagination/react": ["../platejs/src/pagination/react/index.ts"],
       "platejs/react": ["../platejs/src/react/index.tsx"],

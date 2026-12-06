@@ -298,6 +298,16 @@
       "import": "./dist/react/features/mention/index.js",
       "default": "./dist/react/features/mention/index.js"
     },
+    "./non-printing": {
+      "types": "./dist/features/non-printing/index.d.ts",
+      "import": "./dist/features/non-printing/index.js",
+      "default": "./dist/features/non-printing/index.js"
+    },
+    "./non-printing/react": {
+      "types": "./dist/react/features/non-printing/index.d.ts",
+      "import": "./dist/react/features/non-printing/index.js",
+      "default": "./dist/react/features/non-printing/index.js"
+    },
     "./migrations": {
       "types": "./dist/migrations/index.d.ts",
       "import": "./dist/migrations/index.js",
@@ -490,6 +500,8 @@
     "lint:partition:mention": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs mention",
     "lint:partition:mention-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs mention-react",
     "lint:partition:migrations": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs migrations",
+    "lint:partition:non-printing": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs non-printing",
+    "lint:partition:non-printing-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs non-printing-react",
     "lint:partition:pagination": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs pagination",
     "lint:partition:pagination-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs pagination-react",
     "lint:partition:proxies": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs proxies",
@@ -577,6 +589,8 @@
     "test:partition:media": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs media",
     "test:partition:mention": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs mention",
     "test:partition:migrations": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs migrations",
+    "test:partition:non-printing": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs non-printing",
+    "test:partition:non-printing-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs non-printing-react",
     "test:partition:pagination-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs pagination-react",
     "test:partition:proxies": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs proxies",
     "test:partition:react-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs react-core",

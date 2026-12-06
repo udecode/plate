@@ -96,6 +96,7 @@ export const publicFeatureDependencies = Object.freeze({
   lock: [],
   media: ['dom'],
   mention: [],
+  'non-printing': [],
   reference: [],
   table: ['authored', 'dom'],
   toc: ['standard/basic-nodes'],
@@ -117,6 +118,7 @@ export const publicFeatureReactEntrypoints = Object.freeze([
   'lock',
   'media',
   'mention',
+  'non-printing',
   'table',
   'toc',
 ]);
@@ -145,6 +147,7 @@ const standardReactPeerDependencies = {
   ink: ['react'],
   list: ['react'],
   lock: ['react'],
+  'non-printing': ['react'],
   resizable: ['react'],
   table: ['react'],
   details: ['react'],

@@ -1,5 +1,5 @@
 {
-  "generation": "69973e4cb1a66dbdfe930e70f11c5a95b484fc62d1bf409745e4f53cfc156875",
+  "generation": "b95133e7a9a28b6a0048d72c91c4b4298bc465fb6003952a1024814b12d6c4ea",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -6159,6 +6159,33 @@
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
             "platejs"
+          ]
+        },
+        {
+          "description": "A view-only toggle that displays spaces, non-breaking spaces, tabs, soft line breaks, paragraph endings, and manual breaks over editor decorations.",
+          "files": [
+            {
+              "path": "components/editor/non-printing.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/non-printing.tsx"
+            }
+          ],
+          "meta": {
+            "examples": [
+              "non-printing-demo"
+            ]
+          },
+          "name": "non-printing",
+          "title": "Non-Printing Characters",
+          "type": "registry:component",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/toolbar",
+            "@plate/use-shortcut-props"
           ]
         },
         {
@@ -14894,6 +14921,31 @@
           "registryDependencies": [
             "@plate/editor",
             "@plate/editor-plugins"
+          ]
+        },
+        {
+          "description": "Toggle view-only non-printing characters for spaces, tabs, soft breaks, paragraph endings, and page or section breaks.",
+          "files": [
+            {
+              "path": "examples/non-printing-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "name": "non-printing-demo",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/non-printing",
+            "@plate/page-chrome",
+            "@plate/toolbar"
           ]
         },
         {
@@ -21799,6 +21851,33 @@
           ]
         },
         {
+          "description": "A view-only toggle that displays spaces, non-breaking spaces, tabs, soft line breaks, paragraph endings, and manual breaks over editor decorations.",
+          "files": [
+            {
+              "path": "components/editor/non-printing.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/non-printing.tsx"
+            }
+          ],
+          "meta": {
+            "examples": [
+              "non-printing-demo"
+            ]
+          },
+          "name": "non-printing",
+          "title": "Non-Printing Characters",
+          "type": "registry:component",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/toolbar",
+            "@plate/use-shortcut-props"
+          ]
+        },
+        {
           "files": [
             {
               "path": "components/editor/link.tsx",
@@ -30531,6 +30610,31 @@
           "registryDependencies": [
             "@plate/editor",
             "@plate/editor-plugins"
+          ]
+        },
+        {
+          "description": "Toggle view-only non-printing characters for spaces, tabs, soft breaks, paragraph endings, and page or section breaks.",
+          "files": [
+            {
+              "path": "examples/non-printing-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "name": "non-printing-demo",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/non-printing",
+            "@plate/page-chrome",
+            "@plate/toolbar"
           ]
         },
         {
@@ -37434,6 +37538,33 @@
           ]
         },
         {
+          "description": "A view-only toggle that displays spaces, non-breaking spaces, tabs, soft line breaks, paragraph endings, and manual breaks over editor decorations.",
+          "files": [
+            {
+              "path": "components/editor/non-printing.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/non-printing.tsx"
+            }
+          ],
+          "meta": {
+            "examples": [
+              "non-printing-demo"
+            ]
+          },
+          "name": "non-printing",
+          "title": "Non-Printing Characters",
+          "type": "registry:component",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/toolbar",
+            "@plate/use-shortcut-props"
+          ]
+        },
+        {
           "files": [
             {
               "path": "components/editor/link.tsx",
@@ -46166,6 +46297,31 @@
           "registryDependencies": [
             "@plate/editor",
             "@plate/editor-plugins"
+          ]
+        },
+        {
+          "description": "Toggle view-only non-printing characters for spaces, tabs, soft breaks, paragraph endings, and page or section breaks.",
+          "files": [
+            {
+              "path": "examples/non-printing-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "name": "non-printing-demo",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/non-printing",
+            "@plate/page-chrome",
+            "@plate/toolbar"
           ]
         },
         {

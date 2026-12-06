@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-non-printing",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-non-printing.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add NonPrintingKit and NonPrintingToolbarButton for toggling view-only non-printing characters",
+  "targets": [
+    {
+      "name": "non-printing",
+      "files": ["apps/www/src/registry/components/editor/non-printing.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-non-printing-nonprintingkit-nonprintingtoolbarbutton-toggling-view-94d570a0",
+      "kind": "new",
+      "summary": "Add NonPrintingKit and NonPrintingToolbarButton for toggling view-only non-printing characters",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["non-printing"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-non-printing",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

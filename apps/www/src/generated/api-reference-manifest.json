@@ -22641,6 +22641,127 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/non-printing:BaseNonPrintingPlugin": {
+          "aliases": [],
+          "documentation": "View-only non-printing characters overlay built over editor decorations.\nRenders markers for spaces, non-breaking spaces, tabs, soft line breaks,\nparagraph endings, and manual page/column/section breaks without mutating\ndocument content, selection, clipboard output, or undo history.",
+          "entrypoint": "platejs/non-printing",
+          "kind": "const",
+          "name": "BaseNonPrintingPlugin",
+          "runtime": true,
+          "signature": "BaseNonPrintingPlugin: BasePlugin<Readonly<{\n  readonly initialState: {\n    readonly defaultEnabled: boolean;\n    readonly symbols: {\n      readonly columnBreak?: string | undefined;\n      readonly nbsp?: string | undefined;\n      readonly pageBreak?: string | undefined;\n      readonly paragraph?: string | undefined;\n      readonly sectionBreak?: string | undefined;\n      readonly softBreak?: string | undefined;\n      readonly space?: string | undefined;\n      readonly tab?: string | undefined;\n    };\n  };\n  readonly initialViewState: {\n    readonly enabled: boolean | null;\n  };\n  readonly name: \"nonPrinting\";\n  readonly decorate: true;\n  readonly shortcuts: true;\n  readonly api: {\n    /** Return whether non-printing characters are visible in this view. */\n    readonly isEnabled: () => boolean;\n    /** Show or hide non-printing characters in this view without mutating the document. */\n    readonly setEnabled: (enabled: boolean) => boolean;\n    /** Toggle non-printing characters visibility in this view. */\n    readonly toggle: () => boolean;\n  };\n}>> & Readonly<Record<never, never>>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/non-printing:collectNonPrintingEntryDecorations": {
+          "aliases": [],
+          "documentation": "Collect block-level break and paragraph-ending decorations for one entry.\nWhen `renderWidget` is provided (React), emits zero-shift inline/block widget\ndecorations; in headless mode, emits node decorations for breaks and leaf blocks.",
+          "entrypoint": "platejs/non-printing",
+          "kind": "const",
+          "name": "collectNonPrintingEntryDecorations",
+          "runtime": true,
+          "signature": "collectNonPrintingEntryDecorations: <TWidget = never>(view: NonPrintingReadView, entry: NodeEntry, symbols: NonPrintingSymbols, renderWidget?: () => TWidget) => ReadonlyArray<Decoration<TWidget>>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/non-printing:collectNonPrintingTextDecorations": {
+          "aliases": [],
+          "documentation": "Collect inline whitespace and soft-break mark decorations for one text entry.",
+          "entrypoint": "platejs/non-printing",
+          "kind": "const",
+          "name": "collectNonPrintingTextDecorations",
+          "runtime": true,
+          "signature": "collectNonPrintingTextDecorations: (view: NonPrintingReadView, [node, path]: NodeEntry, symbols: NonPrintingSymbols) => readonly MarkDecoration[]",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/non-printing:DEFAULT_NON_PRINTING_SYMBOLS": {
+          "aliases": [],
+          "documentation": "Default formatting glyphs and break labels matching Google Docs and Word conventions.",
+          "entrypoint": "platejs/non-printing",
+          "kind": "const",
+          "name": "DEFAULT_NON_PRINTING_SYMBOLS",
+          "runtime": true,
+          "signature": "DEFAULT_NON_PRINTING_SYMBOLS: NonPrintingSymbols",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/non-printing:NonPrintingMarkKind": {
+          "aliases": [],
+          "documentation": "Non-printing formatting mark categories rendered by `BaseNonPrintingPlugin`.",
+          "entrypoint": "platejs/non-printing",
+          "kind": "type",
+          "name": "NonPrintingMarkKind",
+          "runtime": false,
+          "signature": "type NonPrintingMarkKind = 'column-break' | 'nbsp' | 'page-break' | 'paragraph' | 'section-break' | 'soft-break' | 'space' | 'tab';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/non-printing:NonPrintingState": {
+          "aliases": [],
+          "documentation": "Editor-scoped configuration for `BaseNonPrintingPlugin`.",
+          "entrypoint": "platejs/non-printing",
+          "kind": "type",
+          "name": "NonPrintingState",
+          "runtime": false,
+          "signature": "type NonPrintingState = Readonly<{\n  /** Whether newly mounted views start with non-printing characters visible. */\n  defaultEnabled: boolean;\n  /** Optional overrides for displayed glyphs and break labels. */\n  symbols: Partial<NonPrintingSymbols>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/non-printing:NonPrintingSymbols": {
+          "aliases": [],
+          "documentation": "Display glyphs and break labels used by `BaseNonPrintingPlugin`.",
+          "entrypoint": "platejs/non-printing",
+          "kind": "type",
+          "name": "NonPrintingSymbols",
+          "runtime": false,
+          "signature": "type NonPrintingSymbols = Readonly<{\n  columnBreak: string;\n  nbsp: string;\n  pageBreak: string;\n  paragraph: string;\n  sectionBreak: string;\n  softBreak: string;\n  space: string;\n  tab: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/non-printing:NonPrintingViewState": {
+          "aliases": [],
+          "documentation": "View-scoped visibility override for `BaseNonPrintingPlugin`.",
+          "entrypoint": "platejs/non-printing",
+          "kind": "type",
+          "name": "NonPrintingViewState",
+          "runtime": false,
+          "signature": "type NonPrintingViewState = Readonly<{\n  enabled: boolean | null;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/non-printing:resolveNonPrintingSymbols": {
+          "aliases": [],
+          "documentation": "Merge user symbol overrides with `DEFAULT_NON_PRINTING_SYMBOLS`.",
+          "entrypoint": "platejs/non-printing",
+          "kind": "const",
+          "name": "resolveNonPrintingSymbols",
+          "runtime": true,
+          "signature": "resolveNonPrintingSymbols: (overrides: Partial<NonPrintingSymbols> | undefined) => NonPrintingSymbols",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/non-printing/react:NonPrintingPlugin": {
+          "aliases": [],
+          "documentation": "React plugin for toggling view-only non-printing formatting marks.\nRenders zero-shift inline and block widget decorations for paragraph endings\nand manual breaks alongside text mark decorations for spaces, non-breaking\nspaces, tabs, and soft line breaks.",
+          "entrypoint": "platejs/non-printing/react",
+          "kind": "const",
+          "name": "NonPrintingPlugin",
+          "runtime": true,
+          "signature": "NonPrintingPlugin: Plugin<Omit<Readonly<{\n  readonly initialState: {\n    readonly defaultEnabled: boolean;\n    readonly symbols: {\n      readonly columnBreak?: string | undefined;\n      readonly nbsp?: string | undefined;\n      readonly pageBreak?: string | undefined;\n      readonly paragraph?: string | undefined;\n      readonly sectionBreak?: string | undefined;\n      readonly softBreak?: string | undefined;\n      readonly space?: string | undefined;\n      readonly tab?: string | undefined;\n    };\n  };\n  readonly initialViewState: {\n    readonly enabled: boolean | null;\n  };\n  readonly name: \"nonPrinting\";\n  readonly decorate: true;\n  readonly shortcuts: true;\n  readonly api: {\n    readonly isEnabled: () => boolean;\n    readonly setEnabled: (enabled: boolean) => boolean;\n    readonly toggle: () => boolean;\n  };\n}>, \"dependencies\" | \"name\"> & Readonly<{\n  name: \"nonPrinting\";\n}> & Readonly<Record<never, never>>>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/non-printing/react:useNonPrinting": {
+          "aliases": [],
+          "documentation": "Subscribe to and control non-printing character visibility for the current\neditor view. Returns `{ enabled: false, installed: false }` without throwing\nwhen `NonPrintingPlugin` is not installed.",
+          "entrypoint": "platejs/non-printing/react",
+          "kind": "const",
+          "name": "useNonPrinting",
+          "runtime": true,
+          "signature": "useNonPrinting: () => Readonly<{\n  enabled: boolean;\n  installed: boolean;\n  setEnabled: (enabled: boolean) => boolean;\n  toggle: () => boolean;\n}>",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/pagination:BasePaginationPlugin": {
           "aliases": [],
           "documentation": "Headless pagination plugin registering the shared `layout.page` state field for Node/server and DOCX pipelines.",

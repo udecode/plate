@@ -7989,6 +7989,24 @@
         "description": "`card` opens the menu without animation."
       }
     ],
+    "non-printing": [
+      {
+        "name": "NonPrintingToolbarButton",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/non-printing.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "non-printing-toolbar-button"
+            ]
+          }
+        ],
+        "extends": [
+          "React.ComponentProps<typeof ToolbarButton>"
+        ]
+      }
+    ],
     "page-ai-menu": [
       {
         "name": "PageAiMenu",
