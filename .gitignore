@@ -18,6 +18,14 @@ templates/my-app
 
 # Generated files
 /docs/plans/artifacts/**
+/docs/plans/topics/media/*.mp3
+/docs/plans/topics/media/.local/
+/docs/editor-issue-harvester/lexical/full/classified-issues.json
+/docs/editor-issue-harvester/lexical/full/classified-issues.tsv
+/docs/editor-issue-harvester/lexical/full/issue-closure-ledger.tsv
+/docs/editor-issue-harvester/prosemirror/full/classified-issues.json
+/docs/editor-issue-harvester/prosemirror/full/classified-issues.tsv
+/docs/editor-issue-harvester/prosemirror/full/issue-closure-ledger.tsv
 /.audit/
 # udecode/plate-private's git directory, a folder in a clone and a file in a
 # worktree; .gitprivate lists the files it tracks.
