@@ -198,6 +198,8 @@ export type CoreWork = {
   recordWrites: number;
   /** Retypes the authored recorder lowered to a replacement of the node. */
   retypeLowerings: number;
+  /** Owner commits a lens projected for its views, once per lens however many views show it. */
+  lensCommitProjections: number;
   /** Changes the authored recorder applied to lower a retype to a replacement. */
   retypeLoweringApplies: number;
   /** Unique properties read to judge whether a retype crosses a unique target. */
@@ -351,6 +353,7 @@ export const coreWork: CoreWork = {
   recordTexts: 0,
   recordWrites: 0,
   retypeLowerings: 0,
+  lensCommitProjections: 0,
   retypeLoweringApplies: 0,
   uniqueCrossingChecks: 0,
   uniqueDirectoryWrites: 0,

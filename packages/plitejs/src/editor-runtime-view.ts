@@ -1354,9 +1354,13 @@ const createLastCommitPolicy = <V extends Value>(
   const activeLensSession = viewState.lensSession;
 
   if (activeLensSession) {
-    return valuePolicy(
-      (): EditorCommit<V> | null =>
-        activeLensSession.getLastVisibleCommit() as EditorCommit<V> | null
+    return valuePolicy((): EditorCommit<V> | null =>
+      readLensLastVisibleCommit(
+        editor,
+        viewState,
+        viewState.editor as Editor<V> | null,
+        activeLensSession
+      )
     );
   }
 
@@ -2180,6 +2184,45 @@ const PROJECTED_VIEW_COMMITS = new WeakMap<
   WeakMap<ViewState, ProjectedViewCommit | null>
 >();
 
+const resolveLensCommitStream = <V extends Value>(
+  editor: Editor<V>,
+  viewState: ViewState,
+  viewEditor: Editor<V> | null,
+  sourceChange: EditorCommit<V>
+): Readonly<{ commit: EditorCommit<V>; streamKey: object | undefined }> => {
+  const commit = getAuthoredViewCommit(viewEditor ?? editor, sourceChange);
+
+  return {
+    commit,
+    streamKey: commit === sourceChange ? undefined : viewState.presentation,
+  };
+};
+
+const readLensLastVisibleCommit = <V extends Value>(
+  editor: Editor<V>,
+  viewState: ViewState,
+  viewEditor: Editor<V> | null,
+  activeLens: NonNullable<ViewState['lensSession']>
+): EditorCommit<V> | null => {
+  const ownerLast = editor.read.lastCommit();
+
+  if (!ownerLast) {
+    return activeLens.getLastVisibleCommit(null) as EditorCommit<V> | null;
+  }
+
+  const { commit, streamKey } = resolveLensCommitStream(
+    editor,
+    viewState,
+    viewEditor,
+    ownerLast
+  );
+
+  return activeLens.getLastVisibleCommit(
+    commit,
+    streamKey
+  ) as EditorCommit<V> | null;
+};
+
 const projectViewCommit = <V extends Value>(
   editor: Editor<V>,
   viewState: ViewState,
@@ -2192,10 +2235,19 @@ const projectViewCommit = <V extends Value>(
     return (byView.get(viewState) ?? null) as ProjectedViewCommit<V> | null;
   }
 
-  let commit = getAuthoredViewCommit(getViewEditor() ?? editor, sourceChange);
+  const resolved = resolveLensCommitStream(
+    editor,
+    viewState,
+    getViewEditor(),
+    sourceChange
+  );
+  let { commit } = resolved;
 
   if (viewState.lensSession) {
-    const lensProjected = viewState.lensSession.projectCommit(commit);
+    const lensProjected = viewState.lensSession.projectCommit(
+      commit,
+      resolved.streamKey
+    );
 
     if (!lensProjected) {
       if (!byView) {
@@ -2273,10 +2325,15 @@ export const projectEditorViewCommit = <V extends Value>(
     let beforeSnapshot: EditorSnapshot<V> | undefined;
     let snapshot: EditorSnapshot<V> | undefined;
     const activeLens = viewState.lensSession;
-    const lastVisible = activeLens?.getLastVisibleCommit() as
-      | EditorCommit<V>
-      | null
-      | undefined;
+    const { streamKey } = resolveLensCommitStream(
+      owner,
+      viewState,
+      editor,
+      sourceChange
+    );
+    const lastVisible = activeLens
+      ? readLensLastVisibleCommit(owner, viewState, editor, activeLens)
+      : undefined;
 
     if (activeLens && !lastVisible) {
       const snap = activeLens.project(
@@ -2293,7 +2350,8 @@ export const projectEditorViewCommit = <V extends Value>(
       );
       const emptyCommit = activeLens.createEmptyProjectedCommit<V>(
         snap,
-        sourceChange.tags
+        sourceChange.tags,
+        streamKey
       );
 
       return {
@@ -2580,7 +2638,12 @@ const createViewRuntime = <V extends Value>(
     getLastCommit: customPolicy((base) => () => {
       if (viewState.document) return null;
       if (viewState.lensSession) {
-        return viewState.lensSession.getLastVisibleCommit() as EditorCommit<V> | null;
+        return readLensLastVisibleCommit(
+          editor,
+          viewState,
+          getViewEditor(),
+          viewState.lensSession
+        );
       }
 
       const commit = base();
@@ -2989,7 +3052,7 @@ export const createEditorViewRuntime = <
       ? composeLenses(sourceView.lens, options.lens)
       : (options.lens ?? sourceView?.lens);
   const lensSession = effectiveLens
-    ? getLensRuntimeHost().createLensSession(runtimeEditor, effectiveLens)
+    ? getLensRuntimeHost().lensSessionOf(runtimeEditor, effectiveLens)
     : undefined;
 
   const confine = !document && (requestedProposeOnly || !!inheritedConfinement);

@@ -1,3 +1,5 @@
+import type { AnyEditor as Editor } from '../interfaces/editor';
+import type { EditorLens } from '../interfaces/lens';
 import {
   composeLenses as composeLensesRaw,
   defineLens as defineLensRaw,
@@ -12,13 +14,38 @@ import { wrapLensTransaction } from './lens-transaction';
 
 let registered = false;
 
+/**
+ * A session projects the owner's commits through one lens and holds nothing
+ * else, so every view over the same lens shares it and projects each commit
+ * once.
+ */
+const SESSIONS = new WeakMap<Editor, WeakMap<EditorLens, LensSession>>();
+
+const lensSessionOf = (owner: Editor, lens: EditorLens) => {
+  let byLens = SESSIONS.get(owner);
+
+  if (!byLens) {
+    byLens = new WeakMap();
+    SESSIONS.set(owner, byLens);
+  }
+
+  let session = byLens.get(lens);
+
+  if (!session) {
+    session = new LensSession(owner, lens);
+    byLens.set(lens, session);
+  }
+
+  return session;
+};
+
 /** Register the lens runtime host idempotently so tree-shaking bundlers keep it when lenses are created. */
 export const ensureLensRuntimeHost = (): void => {
   if (registered) return;
   registered = true;
   registerLensRuntimeHost({
     areProjectedDocsEqual,
-    createLensSession: (owner, lens) => new LensSession(owner, lens),
+    lensSessionOf,
     diffProjectedDocuments,
     wrapLensTransaction,
   });

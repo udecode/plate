@@ -766,6 +766,40 @@ export const encodeCommentAnchorFromStream = (
 };
 
 /**
+ * Whether `stored` still resolves at Tier 1 to the range `fresh` encodes from
+ * the current document. Both carry the same endpoints and quote, and the stored
+ * context still scores against the current text, which `fresh`'s context holds
+ * up to `CONTEXT_LENGTH` characters on each side. Only a `fill.*` endpoint
+ * needs a matching revision, so `fresh` carries one only then.
+ */
+export const commentAnchorStillResolves = (
+  stored: CommentAnchor,
+  fresh: CommentAnchor
+): boolean => {
+  if (
+    stored.root !== fresh.root ||
+    (fresh.revision !== undefined && stored.revision !== fresh.revision) ||
+    stored.start.elementId !== fresh.start.elementId ||
+    stored.start.offset !== fresh.start.offset ||
+    stored.end.elementId !== fresh.end.elementId ||
+    stored.end.offset !== fresh.end.offset ||
+    stored.quote.exact !== fresh.quote.exact
+  ) {
+    return false;
+  }
+
+  const prefix = fresh.quote.prefix ?? '';
+  const { hasContext, score } = scoreQuoteContext(
+    `${prefix}${fresh.quote.exact}${fresh.quote.suffix ?? ''}`,
+    prefix.length,
+    prefix.length + fresh.quote.exact.length,
+    stored.quote
+  );
+
+  return !hasContext || score > 0;
+};
+
+/**
  * Whether a Tier 1 or Tier 2 resolve of `anchor` could land inside `element`.
  * `false` only when the single-block quote is absent from the block text, which
  * both tiers require verbatim.

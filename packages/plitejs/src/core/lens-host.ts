@@ -15,7 +15,7 @@ export type LensRuntimeHost = Readonly<{
     left: EditorDocumentValue,
     right: EditorDocumentValue
   ) => boolean;
-  createLensSession: (owner: Editor, lens: EditorLens) => LensSession;
+  lensSessionOf: (owner: Editor, lens: EditorLens) => LensSession;
   diffProjectedDocuments: (
     beforeDoc: EditorDocumentValue,
     afterDoc: EditorDocumentValue,

@@ -145,6 +145,7 @@ import type { CompiledEditorSchema } from './schema-compiler/types';
 import { settleSelectionMode } from './selection-protocol';
 import { snapshotIndexOf } from './snapshot-index';
 import { registerDocumentValueRoots } from './unique-directory';
+import { countCoreWork } from './work';
 
 const getRegisteredLensIndexHost = () => getLensIndexHost();
 
@@ -769,6 +770,18 @@ const getLastTextPointInSubtree = (
  * NodeKey preservation, coordinate lifting, record ACLs, commit projection,
  * index cache isolation, and non-interference verification.
  */
+type LensCommitStream = {
+  committedVersion: number;
+  lastVisibleCommitValue: EditorCommit | null;
+  readonly projectedCommits: WeakMap<EditorCommit, EditorCommit | null>;
+};
+
+const createLensCommitStream = (): LensCommitStream => ({
+  committedVersion: 0,
+  lastVisibleCommitValue: null,
+  projectedCommits: new WeakMap(),
+});
+
 export class LensSession {
   readonly internal: InternalEditorLens;
   readonly lens: EditorLens;
@@ -787,19 +800,15 @@ export class LensSession {
     | undefined;
 
   private cachedSnapshot: LensProjectionSnapshot | undefined;
-  private committedVersion = 0;
+  private readonly canonicalStream: LensCommitStream = createLensCommitStream();
   private readonly dirtyListeners = new Set<() => void>();
   private lastMemoConfigRev = -1;
   private lastMemoSchemaId: unknown = undefined;
-  private lastVisibleCommitValue: EditorCommit | null = null;
   private materializing = false;
+  private readonly previewStreams = new WeakMap<object, LensCommitStream>();
   private projectionRevision = 1;
   private unsubscribeOwnerDirty: (() => void) | null = null;
   private readonly emittedCommits = new WeakSet<EditorCommit>();
-  private readonly projectedCommits = new WeakMap<
-    EditorCommit,
-    EditorCommit | null
-  >();
 
   // O(1) per-block memoization for pure `blocks.where` predicates that never read
   // `siblings`, `childIndex`, `index`, or `records` (or only read `block` + `records`).
@@ -921,14 +930,32 @@ export class LensSession {
     return true;
   }
 
-  getLastVisibleCommit(): EditorCommit | null {
-    const ownerLast = this.owner.read.lastCommit();
+  private streamOf(streamKey?: object): LensCommitStream {
+    if (!streamKey) return this.canonicalStream;
 
-    if (ownerLast && !this.projectedCommits.has(ownerLast)) {
-      this.projectCommit(ownerLast);
+    let stream = this.previewStreams.get(streamKey);
+
+    if (!stream) {
+      stream = createLensCommitStream();
+      this.previewStreams.set(streamKey, stream);
     }
 
-    return this.lastVisibleCommitValue;
+    return stream;
+  }
+
+  getLastVisibleCommit(
+    sourceCommit?: EditorCommit | null,
+    streamKey?: object
+  ): EditorCommit | null {
+    const stream = this.streamOf(streamKey);
+    const ownerLast =
+      sourceCommit === undefined ? this.owner.read.lastCommit() : sourceCommit;
+
+    if (ownerLast && !stream.projectedCommits.has(ownerLast)) {
+      this.projectCommit(ownerLast, streamKey);
+    }
+
+    return stream.lastVisibleCommitValue;
   }
 
   getProjectionRevision(): number {
@@ -4488,16 +4515,20 @@ export class LensSession {
   // Commit Projection & Hidden-Only Commit Suppression
 
   projectCommit<V extends Value>(
-    sourceCommit: EditorCommit<V>
+    sourceCommit: EditorCommit<V>,
+    streamKey?: object
   ): EditorCommit<V> | null {
     if (this.emittedCommits.has(sourceCommit)) {
       return sourceCommit;
     }
-    if (this.projectedCommits.has(sourceCommit)) {
-      return (this.projectedCommits.get(sourceCommit) ??
+    const stream = this.streamOf(streamKey);
+
+    if (stream.projectedCommits.has(sourceCommit)) {
+      return (stream.projectedCommits.get(sourceCommit) ??
         null) as EditorCommit<V> | null;
     }
 
+    countCoreWork('lensCommitProjections');
     const beforeDoc = getEditorCommitValue(sourceCommit, 'before');
     const afterDoc = getEditorCommitValue(sourceCommit, 'after');
     const commitSessions = getEditorCommitSessionRecords(sourceCommit);
@@ -4541,14 +4572,14 @@ export class LensSession {
     // Suppress commits that touched ONLY hidden blocks, hidden roots, hidden records,
     // or hidden selection (zero side-channel leaks and zero wasted React re-renders).
     if (!docChanged && !sessionChanged && !selectionChanged && !configChanged) {
-      this.projectedCommits.set(sourceCommit, null);
+      stream.projectedCommits.set(sourceCommit, null);
       return null;
     }
 
-    const prevVersion = this.committedVersion;
+    const prevVersion = stream.committedVersion;
     const nextVersion = prevVersion + 1;
 
-    this.committedVersion = nextVersion;
+    stream.committedVersion = nextVersion;
 
     const projectedChanges: DocumentChange = docChanged
       ? diffProjectedDocuments(
@@ -4659,8 +4690,8 @@ export class LensSession {
     });
 
     this.emittedCommits.add(projected);
-    this.projectedCommits.set(sourceCommit, projected);
-    this.lastVisibleCommitValue = projected;
+    stream.projectedCommits.set(sourceCommit, projected);
+    stream.lastVisibleCommitValue = projected;
 
     return projected;
   }
@@ -4668,14 +4699,16 @@ export class LensSession {
   /** Build a zero-delta projected commit from `snap` (used when no visible commit has occurred yet). */
   createEmptyProjectedCommit<V extends Value = Value>(
     snap: LensProjectionSnapshot,
-    tags: readonly string[] = []
+    tags: readonly string[] = [],
+    streamKey?: object
   ): EditorCommit<V> {
+    const version = this.streamOf(streamKey).committedVersion;
     const idx = snapshotIndexOf(this.owner, snap.document.children, 'stored');
     const emptySnapshot = Object.freeze({
       children: snap.document.children as unknown as ReadValue<V>,
       index: idx,
       selection: null,
-      version: this.committedVersion,
+      version,
     });
     const projected = createEditorCommit<V>(
       {
@@ -4717,8 +4750,8 @@ export class LensSession {
         tags,
       },
       {
-        previousVersion: this.committedVersion,
-        version: this.committedVersion,
+        previousVersion: version,
+        version,
       }
     );
 

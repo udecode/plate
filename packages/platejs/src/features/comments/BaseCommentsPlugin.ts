@@ -66,6 +66,7 @@ import {
   type CommentAnchors,
   type CommentAnchorSchema,
   type CommentRootStream,
+  commentAnchorStillResolves,
   encodeCommentAnchorFromStream,
   encodeCommentAnchorInChildren,
   isFillElementId,
@@ -1981,23 +1982,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     });
   };
 
-  const sameStoredAnchor = (
-    left: CommentAnchor | null | undefined,
-    right: CommentAnchor | null | undefined
-  ): boolean => {
-    if (!left || !right) return left === right;
-    return (
-      left.root === right.root &&
-      left.start.elementId === right.start.elementId &&
-      left.start.offset === right.start.offset &&
-      left.end.elementId === right.end.elementId &&
-      left.end.offset === right.end.offset &&
-      left.quote.exact === right.quote.exact &&
-      left.quote.prefix === right.quote.prefix &&
-      left.quote.suffix === right.quote.suffix
-    );
-  };
-
   const refreshCrdtAnchorsAfterLocalEdit = (
     commit: EditorCommit,
     anchorCandidates: Set<string>
@@ -2056,7 +2040,11 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         | CommentAnchor
         | null
         | undefined;
-      if (sameStoredAnchor(existingAnchor, fresh)) continue;
+      // A synced rewrite that only refreshes the quote context would fan out
+      // to every peer on each keystroke next to the anchor.
+      if (existingAnchor && commentAnchorStillResolves(existingAnchor, fresh)) {
+        continue;
+      }
       lastEncodedAnchors.set(id, fresh);
       patches.push({ anchor: fresh, id });
     }
