@@ -92,6 +92,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-remote-cursor-motion",
+      "href": "/registry/changelog/2026-12-06-remote-cursor-motion.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Glide remote cursors, blink idle carets, and give writing AI carets a solid glow",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["remote-cursor-overlay"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-single-multiline-suggestion-margin-badge",
       "href": "/registry/changelog/2026-12-06-single-multiline-suggestion-margin-badge.json",
       "status": "draft",

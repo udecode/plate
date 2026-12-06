@@ -1,0 +1,14 @@
+---
+id: 2026-12-06-remote-cursor-motion
+date: 2026-12-06
+status: draft
+kind: behavior
+summary: 'Glide remote cursors, blink idle carets, and give writing AI carets a solid glow'
+change: { 'type': 'source', 'date': '2026-12-06', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-06-remote-cursor-glide-and-blink","kind":"behavior","migrationNotes":["A `remote-cursor-overlay` copied before this change positions carets and labels with `left` and `top` and never animates them. Add `remote-cursor-overlay` again with `shadcn add --overwrite`, which replaces local edits to that file."]} -->
+
+- **`remote-cursor-overlay`**: Glide remote carets and labels to new positions over 90 ms once their first position is painted, blink idle carets, keep a writing AI caret solid with a glow in the peer's color and a pulsing sparkle icon, and pulse the status text while an AI peer is thinking or reading. With reduced motion on, cursors jump without gliding, blinking, or pulsing.

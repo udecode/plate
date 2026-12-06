@@ -119,6 +119,27 @@ export const CollaborationPlugin = SyncReactPlugin.map(({ api, editor }) => ({
 
 const LABEL_INSET = 4;
 
+const CURSOR_KEYFRAMES =
+  '@keyframes remote-caret-blink{0%,55%{opacity:1}62%,93%{opacity:0.2}100%{opacity:1}}';
+
+const CURSOR_GLIDE =
+  'motion-safe:group-data-motion/cursor:transition-[transform,height] motion-safe:group-data-motion/cursor:duration-[90ms] motion-safe:group-data-motion/cursor:ease-[cubic-bezier(0.22,1,0.36,1)]';
+
+const CURSOR_PULSE = 'motion-safe:animate-pulse';
+
+// Glide only after the first painted position, so a new cursor appears in place instead of sliding from its pre-measure spot.
+const armCursorMotion = (clip: HTMLDivElement | null) => {
+  if (!clip) return undefined;
+
+  let frame = requestAnimationFrame(() => {
+    frame = requestAnimationFrame(() => {
+      clip.dataset.motion = '';
+    });
+  });
+
+  return () => cancelAnimationFrame(frame);
+};
+
 function RemoteCursor({
   editableRef,
   editor,
@@ -137,6 +158,8 @@ function RemoteCursor({
   const [labelSize, setLabelSize] = React.useState({ height: 0, width: 0 });
   const name = user?.name?.trim() || cursor?.actor || peer;
   const { isAI, state: aiState, statusLabel } = resolveAIStatus(cursor?.meta);
+  const isStreaming = isAI && aiState === 'writing';
+  const isWorking = isAI && (aiState === 'thinking' || aiState === 'reading');
   const clipRect =
     cursor?.selection && geometry?.visible?.focusRect
       ? geometry.clipRect
@@ -168,10 +191,14 @@ function RemoteCursor({
     Math.max(caretLeft, LABEL_INSET),
     Math.max(LABEL_INSET, clipRect.width - labelSize.width - LABEL_INSET)
   );
+  const labelTop = labelAbove
+    ? caretTop - labelSize.height
+    : caretTop + caretHeight;
 
   return (
     <div
-      className="pointer-events-none fixed overflow-hidden"
+      ref={armCursorMotion}
+      className="group/cursor pointer-events-none fixed overflow-hidden"
       data-remote-cursor-clip=""
       style={{
         height: clipRect.height,
@@ -181,23 +208,31 @@ function RemoteCursor({
       }}
     >
       <span
-        className="absolute w-0.5"
+        className={cn(
+          'absolute top-0 left-0 rounded-full',
+          CURSOR_GLIDE,
+          isStreaming
+            ? 'w-[2.5px]'
+            : 'w-0.5 motion-safe:animate-[remote-caret-blink_1.05s_linear_infinite]'
+        )}
         data-ai-cursor={isAI ? '' : undefined}
         data-ai-state={aiState}
         data-remote-actor={cursor.actor}
         data-remote-caret=""
         data-remote-peer={peer}
+        data-streaming={isStreaming ? '' : undefined}
         style={{
           backgroundColor: color,
+          boxShadow: isStreaming ? `0 0 8px 1px ${color}88` : undefined,
           height: caretHeight,
-          left: caretLeft,
-          top: caretTop,
+          transform: `translate3d(${caretLeft}px, ${caretTop}px, 0)`,
         }}
       />
       <span
         ref={labelRef}
         className={cn(
-          'absolute inline-flex items-center gap-1 truncate px-1.5 py-0.5 text-xs',
+          'absolute top-0 left-0 inline-flex items-center gap-1 truncate px-1.5 py-0.5 text-xs',
+          CURSOR_GLIDE,
           labelAbove
             ? 'rounded-t-sm [border-bottom-right-radius:var(--radius-sm)]'
             : 'rounded-b-sm [border-top-right-radius:var(--radius-sm)]'
@@ -210,11 +245,8 @@ function RemoteCursor({
         style={{
           backgroundColor: color,
           color: labelColor,
-          left: labelLeft,
           maxWidth: clipRect.width - 2 * LABEL_INSET,
-          top: labelAbove
-            ? caretTop - labelSize.height
-            : caretTop + caretHeight,
+          transform: `translate3d(${labelLeft}px, ${labelTop}px, 0)`,
         }}
       >
         {user?.avatarUrl ? (
@@ -222,11 +254,17 @@ function RemoteCursor({
             <AvatarImage alt="" src={user.avatarUrl} />
           </Avatar>
         ) : isAI ? (
-          <SparklesIcon aria-hidden className="size-3 shrink-0" />
+          <SparklesIcon
+            aria-hidden
+            className={cn('size-3 shrink-0', isStreaming && CURSOR_PULSE)}
+          />
         ) : null}
         <span className="truncate">{name}</span>
         {statusLabel && (
-          <span className="shrink-0 opacity-85" data-remote-cursor-status="">
+          <span
+            className={cn('shrink-0 opacity-85', isWorking && CURSOR_PULSE)}
+            data-remote-cursor-status=""
+          >
             · {statusLabel}
           </span>
         )}
@@ -253,6 +291,7 @@ function RemoteOnlinePill({
 
   const name = user?.name?.trim() || cursor.actor || peer;
   const { color, labelColor } = resolveRemoteCursorStyle(cursor.actor);
+  const isWorking = aiState === 'thinking' || aiState === 'reading';
 
   return (
     <span
@@ -270,7 +309,10 @@ function RemoteOnlinePill({
       <SparklesIcon aria-hidden className="size-3 shrink-0" />
       <span className="truncate">{name}</span>
       {statusLabel && (
-        <span className="shrink-0 opacity-85" data-remote-cursor-status="">
+        <span
+          className={cn('shrink-0 opacity-85', isWorking && CURSOR_PULSE)}
+          data-remote-cursor-status=""
+        >
           · {statusLabel}
         </span>
       )}
@@ -338,6 +380,7 @@ export function RemoteCursorOverlay({
       className="pointer-events-none fixed inset-0 print:hidden"
       data-remote-cursor-overlay=""
     >
+      {peerIds.length > 0 && <style>{CURSOR_KEYFRAMES}</style>}
       {peerIds.map((peer) => (
         <RemoteCursor
           editableRef={editableRef}
