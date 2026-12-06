@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
-import { build } from './esbuild';
+import { build, externalizeBuiltPlatePackages } from './esbuild';
 import { replaceArtifacts } from './generate';
 
 const CSS_FILE_PATTERN = /\.css$/;
@@ -134,6 +134,7 @@ const migrateDocuments = async (
             );
           },
         },
+        externalizeBuiltPlatePackages(),
         {
           name: 'plate-empty-styles',
           setup(context) {

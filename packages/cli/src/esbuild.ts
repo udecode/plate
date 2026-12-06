@@ -1,7 +1,113 @@
-import { type BuildOptions, build as esbuildBuild, stop } from 'esbuild';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
+import {
+  type BuildOptions,
+  build as esbuildBuild,
+  type OnResolveArgs,
+  type Plugin,
+  stop,
+} from 'esbuild';
+
+const BUILT_PLATE_DIST_PATTERN =
+  /(?:^|[\\/])(?:platejs|plitejs)[\\/]dist[\\/].+\.(?:m?js)$/;
+const PLATE_PACKAGE_SPECIFIER_PATTERN = /^(?:platejs|plitejs)(?:\/|$)/;
 const STOPPED_SERVICE_PATTERN =
   /The service (?:was stopped|is no longer running)/;
+
+const esmDirectoryCache = new Map<string, boolean>();
+
+const isEsmDirectory = (directory: string): boolean => {
+  const cached = esmDirectoryCache.get(directory);
+
+  if (cached !== undefined) return cached;
+
+  const packageJsonPath = join(directory, 'package.json');
+
+  if (existsSync(packageJsonPath)) {
+    let isModule = false;
+
+    try {
+      const parsed = JSON.parse(readFileSync(packageJsonPath, 'utf-8')) as {
+        type?: unknown;
+      };
+
+      isModule = parsed.type === 'module';
+    } catch {
+      isModule = false;
+    }
+    esmDirectoryCache.set(directory, isModule);
+
+    return isModule;
+  }
+
+  const parent = dirname(directory);
+  const result = parent === directory ? false : isEsmDirectory(parent);
+
+  esmDirectoryCache.set(directory, result);
+
+  return result;
+};
+
+const isBuiltEsmFile = (filePath: string): boolean => {
+  if (filePath.endsWith('.mjs')) return true;
+  if (!filePath.endsWith('.js')) return false;
+
+  return isEsmDirectory(dirname(filePath));
+};
+
+/**
+ * Externalize prebuilt `platejs`/`plitejs` ESM entrypoints to `file://` URLs so
+ * disposable CLI runners load installed package dist directly instead of
+ * rebundling the framework on every invocation. Source `.ts`/`.tsx` mappings
+ * (unbuilt workspace fallback) still bundle normally.
+ */
+export const externalizeBuiltPlatePackages = (): Plugin => ({
+  name: 'plate-external-built-packages',
+  setup(context) {
+    const resolveExternal = async (args: OnResolveArgs) => {
+      if (
+        typeof args.pluginData === 'object' &&
+        args.pluginData !== null &&
+        'skipPlateExternal' in args.pluginData
+      ) {
+        return null;
+      }
+      const resolved = await context.resolve(args.path, {
+        importer: args.importer,
+        kind: args.kind,
+        pluginData: {
+          ...(typeof args.pluginData === 'object' && args.pluginData !== null
+            ? args.pluginData
+            : {}),
+          skipPlateExternal: true,
+        },
+        resolveDir: args.resolveDir,
+      });
+
+      if (
+        resolved.errors.length > 0 ||
+        !resolved.path ||
+        !isBuiltEsmFile(resolved.path)
+      ) {
+        return null;
+      }
+
+      return {
+        external: true,
+        path: pathToFileURL(resolved.path).href,
+        sideEffects: resolved.sideEffects,
+      };
+    };
+
+    context.onResolve(
+      { filter: PLATE_PACKAGE_SPECIFIER_PATTERN },
+      resolveExternal
+    );
+    context.onResolve({ filter: BUILT_PLATE_DIST_PATTERN }, resolveExternal);
+  },
+});
 
 /**
  * esbuild shares one service process per host process and never respawns it,

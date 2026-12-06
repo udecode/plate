@@ -27,7 +27,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import type { EditorSchemaContract } from 'platejs/compiler';
 
-import { build } from './esbuild';
+import { build, externalizeBuiltPlatePackages } from './esbuild';
 import {
   type CompiledApplicationProperty,
   type CompiledPluginBinding,
@@ -101,7 +101,7 @@ const bundleEditor = (entryPath: string) => {
     },
     format: 'esm',
     jsx: 'automatic',
-    logLevel: 'info',
+    logLevel: 'silent',
     logOverride: { 'ignored-bare-import': 'silent' },
     mainFields: ['module', 'main'],
     platform: 'node',
@@ -114,6 +114,7 @@ const bundleEditor = (entryPath: string) => {
           }));
         },
       },
+      externalizeBuiltPlatePackages(),
       {
         name: 'plate-empty-styles',
         setup(context) {
@@ -285,7 +286,7 @@ const readEditor = async (
   let imported: unknown;
 
   try {
-    writeDurableFile(outputPath, output.text);
+    writeFileSync(outputPath, output.text, 'utf-8');
     await evaluateEditor(outputPath, resultPath, cwd);
     imported = JSON.parse(readFileSync(resultPath, 'utf-8'));
   } finally {
