@@ -37,6 +37,7 @@ import {
   isDocumentView,
   isEditorClosingOrDestroyed,
   isProposeOnlyView,
+  isRangeReplacedAsSlice,
   liftAuthoredRange,
   liftAuthoredViewRange,
   MAIN_ROOT_KEY,
@@ -1089,11 +1090,34 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     stopTransactionGuard = registerEditorTransactionGuard(
       editor,
       ({ before, commit }) => {
-        if (
-          destroyed ||
-          (anchors.size === 0 && orphans.size === 0) ||
-          !commit.tags.includes('collaboration-snapshot')
-        ) {
+        if (destroyed || (anchors.size === 0 && orphans.size === 0)) {
+          return undefined;
+        }
+        const isSnapshot = commit.tags.includes('collaboration-snapshot');
+        let needsNamedRootBefore = false;
+        if (!isSnapshot && commit.changed.hasAny('document')) {
+          for (const anchor of anchors.values()) {
+            if (
+              anchor.root !== undefined &&
+              commit.changed.has('document', anchor.root)
+            ) {
+              needsNamedRootBefore = true;
+              break;
+            }
+          }
+          if (!needsNamedRootBefore) {
+            for (const anchor of orphans.values()) {
+              if (
+                anchor.root !== undefined &&
+                commit.changed.has('document', anchor.root)
+              ) {
+                needsNamedRootBefore = true;
+                break;
+              }
+            }
+          }
+        }
+        if (!isSnapshot && !needsNamedRootBefore) {
           return undefined;
         }
         return () => {
@@ -1138,8 +1162,35 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         return;
       }
 
+      // Plite carries a `nearest` anchor onto the content of an atomic
+      // replacement, even when the anchored text was only part of what was
+      // replaced, so those threads re-resolve their quote like on a snapshot.
+      const replacedSliceIds = new Set<string>();
+      if (!isSnapshotCommit && commit.changed.hasAny('document')) {
+        for (const changedAnchor of commit.changed.anchors()) {
+          const id = trackedAnchorIds.get(changedAnchor);
+          const preRange = id === undefined ? null : lastLiveRanges.get(id);
+          if (!id || !preRange || RangeApi.isCollapsed(preRange)) continue;
+          const { root } = changedAnchor;
+          const before =
+            root === undefined
+              ? { children: commit.before.children }
+              : beforeDocument;
+          if (
+            before &&
+            isRangeReplacedAsSlice(commit.changes, before, preRange, root)
+          ) {
+            replacedSliceIds.add(id);
+          }
+        }
+      }
+
       const snapshotDetachedIds = new Set<string>();
-      if (isSnapshotCommit || unresolvedAnchors.size() > 0) {
+      if (
+        isSnapshotCommit ||
+        replacedSliceIds.size > 0 ||
+        unresolvedAnchors.size() > 0
+      ) {
         const isHydration =
           commit.changed.hasAny('replace') || isSnapshotCommit;
         const placedRoots = new Set<string>(commit.changed.rootPlacements());
@@ -1171,7 +1222,10 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         const changedIds = new Set<string>();
         const initialUnresolvedIds = new Set(unresolvedAnchors.keys());
 
-        if (isSnapshotCommit && (anchors.size > 0 || orphans.size > 0)) {
+        if (
+          (isSnapshotCommit && (anchors.size > 0 || orphans.size > 0)) ||
+          replacedSliceIds.size > 0
+        ) {
           const rootChangedPathsCache = new Map<
             string,
             Readonly<{ hasDeletedPresence: boolean; paths: readonly Path[] }>
@@ -1231,7 +1285,11 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             isOrphan: boolean
           ) => {
             for (const [id, live] of [...map.entries()]) {
-              if (inFlightMutations.has(id) || rangesAwaitingMutate.has(id)) {
+              if (
+                inFlightMutations.has(id) ||
+                rangesAwaitingMutate.has(id) ||
+                (!isSnapshotCommit && !replacedSliceIds.has(id))
+              ) {
                 continue;
               }
               const saved = lastEncodedAnchors.get(id);
@@ -1274,6 +1332,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                   ? rangeTouchedBySnapshot(mappedRange, root)
                   : true;
               if (
+                !replacedSliceIds.has(id) &&
                 mappedAttached &&
                 mappedRange &&
                 !touchedByLivePaths &&

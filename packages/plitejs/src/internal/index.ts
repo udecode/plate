@@ -43,6 +43,7 @@ export {
   captureHistoryAnchor,
   getAnchorRuntimeId,
   type HistoryRangeAnchor,
+  isRangeReplacedAsSlice,
   mapHistoryAnchor,
   resolveStoredAnchor,
   restoreHistoryAnchor,

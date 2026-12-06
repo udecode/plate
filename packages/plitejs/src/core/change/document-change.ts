@@ -1215,6 +1215,44 @@ const documentReplacementRuns = (
   return result;
 };
 
+const firstRunEndingAfter = (
+  runs: readonly DocumentReplacementRun[],
+  from: number
+) => {
+  let low = 0;
+  let high = runs.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (runs[middle].to <= from) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+};
+
+/**
+ * Test whether an expanded range lies inside one atomic replacement without
+ * covering all of it, so no inserted content corresponds to the range.
+ *
+ * @internal
+ */
+export const isDocumentRangeReplacementSlice = (
+  change: DocumentChange,
+  root: string,
+  readRange: () => readonly [number, number]
+) => {
+  const runs = documentReplacementRuns(change, root);
+  if (!runs.length) return false;
+  const [first, second] = readRange();
+  if (first === second) return false;
+  const from = Math.min(first, second);
+  const to = Math.max(first, second);
+  const run = runs[firstRunEndingAfter(runs, from)];
+
+  return Boolean(
+    run && run.from <= from && run.to >= to && (run.from < from || run.to > to)
+  );
+};
+
 /** Map an expanded range to content inserted by the same atomic replacement. */
 export const mapDocumentRangeReplacement = (
   change: DocumentChange,
@@ -1231,13 +1269,7 @@ export const mapDocumentRangeReplacement = (
 
   const from = Math.min(first, second);
   const to = Math.max(first, second);
-  let low = 0;
-  let high = runs.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if (runs[middle].to <= from) low = middle + 1;
-    else high = middle;
-  }
+  const low = firstRunEndingAfter(runs, from);
   const firstRun = runs[low];
   if (!firstRun || firstRun.from >= to) return null;
 

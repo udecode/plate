@@ -87,6 +87,7 @@ import {
   getAuthoritativeV4Steps,
   getInternalDocumentRootChange,
   getV4Steps,
+  isDocumentRangeReplacementSlice,
   isLoweredV4DocumentChange,
   valueRootIndex,
 } from './change/document-change';
@@ -175,6 +176,31 @@ export const captureHistoryAnchor = (
     value: sourceValue,
     ...(voidTypes.length > 0 ? { voidTypes: Object.freeze(voidTypes) } : {}),
   });
+};
+
+/**
+ * Test whether a change removed a range as part of a larger atomic replacement.
+ * A `nearest` anchor on that range lands on replacement content unrelated to
+ * the range.
+ */
+export const isRangeReplacedAsSlice = (
+  change: DocumentChange,
+  before: Pick<EditorDocumentValue, 'children' | 'roots'>,
+  range: Range,
+  root: string | undefined
+) => {
+  const rootKey = root ?? 'main';
+  const value = before as JsonEditorValue;
+  if (!hasRoot(value, rootKey)) return false;
+  try {
+    return isDocumentRangeReplacementSlice(change, rootKey, () => {
+      const index = valueRootIndex(value, rootKey);
+
+      return [index.positionAt(range.anchor), index.positionAt(range.focus)];
+    });
+  } catch {
+    return false;
+  }
 };
 
 /** Map a saved history range anchor through a committed change against its tracked snapshot. */
