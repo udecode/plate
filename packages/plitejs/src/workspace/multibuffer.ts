@@ -72,6 +72,11 @@ import { type Descendant, NodeApi } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';
 import { type Point, PointApi } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
+import {
+  type MultiRangeSelection,
+  SelectionApi,
+  type TextSelection,
+} from '../interfaces/selection';
 import { TextApi } from '../interfaces/text';
 import { readNamedRootChildren } from '../internal/root-location';
 import { WorkspaceError } from './errors';
@@ -135,12 +140,6 @@ export type MultiBufferExcerpt = Readonly<{
   startBlockIndex: number;
   status: ExcerptStatus;
   writable: boolean;
-}>;
-
-/** Canonical sorted, disjoint multi-range selection in composite editor coordinates. */
-export type MultiBufferSelection = Readonly<{
-  primaryIndex: number;
-  ranges: readonly [Range, ...Range[]];
 }>;
 
 /** Resolved block location mapping composite index to canonical source coordinates. */
@@ -218,7 +217,7 @@ export type MultiBufferSnapshot = Readonly<{
   excerptCount: number;
   readyCount: number;
   revision: number;
-  selection: MultiBufferSelection | null;
+  selection: MultiRangeSelection | TextSelection | null;
   writableCount: number;
 }>;
 
@@ -277,8 +276,8 @@ export type MultiBuffer<TCompositeEditor extends Editor = Editor> = Readonly<{
   ) => MultiBufferEditResult;
   setExcerpts: (inputs: readonly ExcerptInput[]) => readonly string[];
   setSelection: (
-    selection: MultiBufferSelection | Range | null
-  ) => MultiBufferSelection | null;
+    selection: MultiRangeSelection | TextSelection | Range | null
+  ) => MultiRangeSelection | TextSelection | null;
   snapshot: () => MultiBufferSnapshot;
   subscribe: (listener: () => void) => () => void;
   toCompositeBlockIndex: (
@@ -931,13 +930,11 @@ export const createMultiBuffer = <
   >();
   const listeners = new Set<() => void>();
 
-  let multiSelection: MultiBufferSelection | null = null;
   let cachedSnapshot: MultiBufferSnapshot | null = null;
   let reconcilingComposite = false;
   let activeOwnMerge = false;
   let deferredClearAll = false;
   const deferredDeltaDocIds = new Set<DocId>();
-  let pendingAroundSelection: MultiBufferSelection | null = null;
   let pluginInstalled = false;
 
   const nextTxid = (override?: string): string => {
@@ -1618,7 +1615,7 @@ export const createMultiBuffer = <
     },
     currentChildren: readonly Descendant[],
     nextBlocks: readonly Element[],
-    prevSelection: Range | null
+    prevSelection: MultiRangeSelection | TextSelection | Range | null
   ): void => {
     const currentLen = currentChildren.length;
     const nextLen = nextBlocks.length;
@@ -1701,15 +1698,50 @@ export const createMultiBuffer = <
     if (nextBlocks.length === 0) {
       tx.selection.set(null);
     } else if (prevSelection) {
-      const nextAnchor = remapPointAcrossLeafSplit(prevSelection.anchor);
-      const nextFocus = remapPointAcrossLeafSplit(prevSelection.focus);
+      if (SelectionApi.isMultiRange(prevSelection)) {
+        const remapped: Range[] = [];
+        let primaryIndex = 0;
+        let bestDist = Number.POSITIVE_INFINITY;
 
-      if (nextAnchor && nextFocus) {
-        tx.selection.set({
-          anchor: nextAnchor,
-          focus: nextFocus,
-          kind: 'text',
-        });
+        for (let i = 0; i < prevSelection.ranges.length; i += 1) {
+          const range = prevSelection.ranges[i];
+          const nextAnchor = remapPointAcrossLeafSplit(range.anchor);
+          const nextFocus = remapPointAcrossLeafSplit(range.focus);
+
+          if (nextAnchor && nextFocus) {
+            const dist = Math.abs(i - prevSelection.primaryIndex);
+
+            if (dist < bestDist) {
+              bestDist = dist;
+              primaryIndex = remapped.length;
+            }
+            remapped.push({ anchor: nextAnchor, focus: nextFocus });
+          }
+        }
+
+        if (remapped.length === 0) {
+          tx.selection.set(null);
+        } else {
+          tx.selection.set(
+            SelectionApi.multiRange(
+              remapped as unknown as readonly [Range, ...Range[]],
+              { primaryIndex }
+            )
+          );
+        }
+      } else {
+        const nextAnchor = remapPointAcrossLeafSplit(prevSelection.anchor);
+        const nextFocus = remapPointAcrossLeafSplit(prevSelection.focus);
+
+        if (nextAnchor && nextFocus) {
+          tx.selection.set({
+            anchor: nextAnchor,
+            focus: nextFocus,
+            kind: 'text',
+          });
+        } else {
+          tx.selection.set(null);
+        }
       }
     }
   };
@@ -1733,9 +1765,13 @@ export const createMultiBuffer = <
 
     if (same) return;
 
-    const prevSelection = reconcileOptions?.preserveLiveCaret
-      ? compositeEditor.read.selection()
-      : null;
+    const liveSelection = compositeEditor.read.selection.value();
+    const selectionToPreserve =
+      liveSelection &&
+      (SelectionApi.isMultiRange(liveSelection) ||
+        SelectionApi.isText(liveSelection))
+        ? liveSelection
+        : null;
 
     reconcilingComposite = true;
     try {
@@ -1744,8 +1780,8 @@ export const createMultiBuffer = <
           tx,
           currentChildren,
           nextBlocks,
-          prevSelection && RangeApi.isRange(prevSelection)
-            ? prevSelection
+          reconcileOptions?.preserveLiveCaret || selectionToPreserve !== null
+            ? selectionToPreserve
             : null
         );
       });
@@ -1754,30 +1790,6 @@ export const createMultiBuffer = <
     }
 
     syncCompositeIdsFromEditor();
-
-    if (nextBlocks.length === 0) {
-      multiSelection = null;
-    } else if (multiSelection) {
-      const validRanges = multiSelection.ranges.filter(
-        (range) =>
-          isValidTextPointInChildren(nextBlocks, range.anchor) &&
-          isValidTextPointInChildren(nextBlocks, range.focus)
-      );
-
-      if (validRanges.length === 0) {
-        multiSelection = null;
-      } else {
-        const primaryIndex = Math.min(
-          multiSelection.primaryIndex,
-          validRanges.length - 1
-        );
-
-        multiSelection = Object.freeze({
-          primaryIndex,
-          ranges: Object.freeze(validRanges as [Range, ...Range[]]),
-        });
-      }
-    }
   };
 
   const reconcileDocIds = (
@@ -3341,6 +3353,7 @@ export const createMultiBuffer = <
 
   const runAroundReplaceRanges = (
     state: {
+      selection: { value: () => unknown };
       transaction: (fn: (tx: any) => void) => any;
       value: () => EditorDocumentValue;
     },
@@ -3360,7 +3373,9 @@ export const createMultiBuffer = <
     }
 
     const currentChildren = state.value().children;
-    const prevPrimaryIndex = multiSelection?.primaryIndex ?? 0;
+    const prevSel = state.selection.value();
+    const prevPrimaryIndex =
+      prevSel && SelectionApi.isMultiRange(prevSel) ? prevSel.primaryIndex : 0;
     const plannedCarets = computePostEditCarets(currentChildren, edits);
     const result = replaceRangesImpl(edits, undefined, true, false);
 
@@ -3421,25 +3436,20 @@ export const createMultiBuffer = <
       remappedRanges.length > 0
         ? Math.max(0, Math.min(remappedRanges.length - 1, prevPrimaryIndex))
         : 0;
-    const primaryRange = remappedRanges[clampedPrimaryIdx] ?? null;
-
-    pendingAroundSelection =
+    const nextSelection: MultiRangeSelection | TextSelection | null =
       remappedRanges.length > 0
-        ? Object.freeze({
-            primaryIndex: isMultiCursor ? clampedPrimaryIdx : 0,
-            ranges: Object.freeze(
-              (isMultiCursor ? remappedRanges : [remappedRanges[0]]) as [
-                Range,
-                ...Range[],
-              ]
-            ),
-          })
+        ? isMultiCursor
+          ? SelectionApi.multiRange(
+              remappedRanges as unknown as readonly [Range, ...Range[]],
+              { primaryIndex: clampedPrimaryIdx }
+            )
+          : SelectionApi.text(remappedRanges[0])
         : null;
 
     return state.transaction((tx) => {
       tx.tags.add('history-skip');
       tx.annotations.set(AROUND_RECONCILE_ANNOTATION, true);
-      applyCompositeDiffToTx(tx, currentChildren, nextBlocks, primaryRange);
+      applyCompositeDiffToTx(tx, currentChildren, nextBlocks, nextSelection);
     });
   };
 
@@ -3570,11 +3580,13 @@ export const createMultiBuffer = <
 
         if (rejectAroundUnavailable(dryRun)) return false;
 
-        if (multiSelection && multiSelection.ranges.length > 1) {
+        const sel = state.selection.value();
+
+        if (sel && SelectionApi.isMultiRange(sel)) {
           const edits: MultiBufferRangeEdit[] = [];
           const { children } = state.value();
 
-          for (const range of multiSelection.ranges) {
+          for (const range of sel.ranges) {
             if (RangeApi.isExpanded(range)) {
               edits.push({ range, text: '' });
             } else {
@@ -3606,8 +3618,6 @@ export const createMultiBuffer = <
 
           return false;
         }
-
-        const sel = state.selection();
 
         if (sel && RangeApi.isRange(sel)) {
           if (RangeApi.isExpanded(sel) && spansMultipleExcerpts(sel)) {
@@ -3674,15 +3684,12 @@ export const createMultiBuffer = <
         if (rejectAroundUnavailable(dryRun)) return false;
 
         const explicitAt = input.options?.at;
+        const sel = state.selection.value();
 
-        if (
-          explicitAt === undefined &&
-          multiSelection &&
-          multiSelection.ranges.length > 1
-        ) {
+        if (explicitAt === undefined && sel && SelectionApi.isMultiRange(sel)) {
           return runAroundReplaceRanges(
             state,
-            multiSelection.ranges.map((range) => ({
+            sel.ranges.map((range) => ({
               range,
               text: input.text,
             })),
@@ -3690,7 +3697,6 @@ export const createMultiBuffer = <
           );
         }
 
-        const sel = state.selection();
         const target =
           explicitAt && RangeApi.isRange(explicitAt)
             ? explicitAt
@@ -3749,18 +3755,18 @@ export const createMultiBuffer = <
 
         if (rejectAroundUnavailable(dryRun)) return false;
 
-        if (multiSelection && multiSelection.ranges.length > 1) {
+        const sel = state.selection.value();
+
+        if (sel && SelectionApi.isMultiRange(sel)) {
           return runAroundReplaceRanges(
             state,
-            multiSelection.ranges.map((range) => ({
+            sel.ranges.map((range) => ({
               range,
               text: '\n',
             })),
             true
           );
         }
-
-        const sel = state.selection();
 
         if (sel && RangeApi.isRange(sel)) {
           if (RangeApi.isExpanded(sel) && spansMultipleExcerpts(sel)) {
@@ -4196,7 +4202,6 @@ export const createMultiBuffer = <
         }
       }
       if (!matchesReconciled) {
-        pendingAroundSelection = null;
         const refusal = notifyRefusal(
           makeRefusal(
             'cross-excerpt-boundary',
@@ -4207,33 +4212,14 @@ export const createMultiBuffer = <
         throw new EditorRefusalError(refusal, refusal.message);
       }
 
-      const nextMultiSel = pendingAroundSelection;
-
-      pendingAroundSelection = null;
-
       return () => {
         syncCompositeIdsFromEditor();
-        if (nextMultiSel) {
-          multiSelection = nextMultiSel;
-        }
         emitChange();
       };
     }
 
     if (ctx.change.empty) {
       return () => {
-        const sel = compositeEditor.read.selection();
-
-        if (sel && RangeApi.isRange(sel)) {
-          multiSelection = Object.freeze({
-            primaryIndex: 0,
-            ranges: Object.freeze([
-              { anchor: sel.anchor, focus: sel.focus },
-            ] as [Range, ...Range[]]),
-          });
-        } else {
-          multiSelection = null;
-        }
         emitChange();
       };
     }
@@ -4511,17 +4497,6 @@ export const createMultiBuffer = <
     const committedDocId = rec.docId;
 
     return () => {
-      const sel = compositeEditor.read.selection();
-
-      if (sel && RangeApi.isRange(sel)) {
-        multiSelection = Object.freeze({
-          primaryIndex: 0,
-          ranges: Object.freeze([{ anchor: sel.anchor, focus: sel.focus }] as [
-            Range,
-            ...Range[],
-          ]),
-        });
-      }
       reconcileDocIds([committedDocId], {
         fromForeignDelta: false,
         preserveLiveCaret: true,
@@ -5008,11 +4983,23 @@ export const createMultiBuffer = <
     });
   };
 
+  const readCompositeSelection = ():
+    | MultiRangeSelection
+    | TextSelection
+    | null => {
+    if (disposed || tree.summary.blockCount === 0) return null;
+    const sel = compositeEditor.read.selection.value();
+
+    if (!sel) return null;
+    if (SelectionApi.isMultiRange(sel) || SelectionApi.isText(sel)) return sel;
+
+    return null;
+  };
+
   const setSelectionImpl = (
-    input: MultiBufferSelection | Range | null
-  ): MultiBufferSelection | null => {
+    input: MultiRangeSelection | TextSelection | Range | null
+  ): MultiRangeSelection | TextSelection | null => {
     if (disposed || input === null || tree.summary.blockCount === 0) {
-      multiSelection = null;
       reconcilingComposite = true;
       try {
         compositeEditor.update.selection.set(null);
@@ -5024,25 +5011,31 @@ export const createMultiBuffer = <
       return null;
     }
 
-    const rawRanges =
-      'ranges' in input
-        ? input.ranges
-        : ([input] as readonly [Range, ...Range[]]);
-    const rawPrimary =
-      'ranges' in input
-        ? rawRanges[
-            Math.max(0, Math.min(rawRanges.length - 1, input.primaryIndex))
-          ]
-        : input;
+    const rawRanges = SelectionApi.isMultiRange(input)
+      ? input.ranges
+      : ([input] as readonly [Range, ...Range[]]);
+    const rawPrimaryIndex = SelectionApi.isMultiRange(input)
+      ? Math.max(0, Math.min(rawRanges.length - 1, input.primaryIndex))
+      : 0;
 
     const { children } = compositeEditor.read.value();
     const validRanges: Range[] = [];
+    let mappedPrimaryIndex = 0;
+    let bestDist = Number.POSITIVE_INFINITY;
 
-    for (const r of rawRanges) {
+    for (let index = 0; index < rawRanges.length; index += 1) {
+      const r = rawRanges[index];
+
       if (
         isValidTextPointInChildren(children, r.anchor) &&
         isValidTextPointInChildren(children, r.focus)
       ) {
+        const dist = Math.abs(index - rawPrimaryIndex);
+
+        if (dist < bestDist) {
+          bestDist = dist;
+          mappedPrimaryIndex = validRanges.length;
+        }
         validRanges.push(
           Object.freeze({
             anchor: Object.freeze({
@@ -5059,48 +5052,25 @@ export const createMultiBuffer = <
     }
 
     if (validRanges.length === 0) {
-      multiSelection = null;
+      reconcilingComposite = true;
+      try {
+        compositeEditor.update.selection.set(null);
+      } finally {
+        reconcilingComposite = false;
+      }
       emitChange();
 
       return null;
     }
 
-    // Canonicalize: sort by start ascending and drop overlapping duplicates.
-    validRanges.sort(compareRangesByStart);
-    const canonical: Range[] = [validRanges[0]];
-
-    for (let i = 1; i < validRanges.length; i += 1) {
-      const prev = canonical.at(-1);
-      const cur = validRanges[i];
-
-      if (!prev || !rangesOverlap(prev, cur)) {
-        canonical.push(cur);
-      }
-    }
-
-    let primaryIndex = canonical.findIndex(
-      (r) =>
-        PointApi.equals(r.anchor, rawPrimary.anchor) &&
-        PointApi.equals(r.focus, rawPrimary.focus)
+    const nextSelection = SelectionApi.multiRange(
+      validRanges as unknown as readonly [Range, ...Range[]],
+      { primaryIndex: mappedPrimaryIndex }
     );
-
-    if (primaryIndex === -1) primaryIndex = 0;
-
-    const nextSelection: MultiBufferSelection = Object.freeze({
-      primaryIndex,
-      ranges: Object.freeze(canonical as [Range, ...Range[]]),
-    });
-
-    multiSelection = nextSelection;
-    const primary = nextSelection.ranges[primaryIndex];
 
     reconcilingComposite = true;
     try {
-      compositeEditor.update.selection.set({
-        anchor: primary.anchor,
-        focus: primary.focus,
-        kind: 'text',
-      });
+      compositeEditor.update.selection.set(nextSelection);
     } finally {
       reconcilingComposite = false;
     }
@@ -5125,7 +5095,6 @@ export const createMultiBuffer = <
       autoOpenedDocs.clear();
       deferredDeltaDocIds.clear();
       deferredClearAll = false;
-      pendingAroundSelection = null;
 
       for (const entry of tree.toArray()) {
         unregisterExcerptCompositeIds(entry.item);
@@ -5141,7 +5110,6 @@ export const createMultiBuffer = <
       idToLocator.clear();
       compositeIdOwner.clear();
       tree = SumTree.empty(EXCERPT_TREE_MONOID);
-      multiSelection = null;
       cachedSnapshot = null;
       listeners.clear();
       try {
@@ -5211,7 +5179,7 @@ export const createMultiBuffer = <
           excerptCount: s.excerptCount,
           readyCount: s.readyCount,
           revision,
-          selection: multiSelection,
+          selection: readCompositeSelection(),
           writableCount: s.writableCount,
         });
       }

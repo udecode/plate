@@ -511,15 +511,62 @@ export const applyEditableCut = ({
     });
 
     if (selection) {
-      if (SelectionApi.isNode(selection)) {
+      if (SelectionApi.isNode(selection) || SelectionApi.isGrid(selection)) {
+        const command: EditableCommand = {
+          direction: 'backward',
+          kind: 'delete',
+        };
+        const cutSource = SelectionApi.isNode(selection)
+          ? selection
+          : (() => {
+              const grid = editor.read.selection.grid(selection);
+
+              return grid
+                ? SelectionApi.nodes(grid.cellPaths, {
+                    anchorPath: grid.anchorCellPath,
+                    focusPath: grid.focusCellPath,
+                    mode: 'block',
+                    ...(grid.root === undefined ? {} : { root: grid.root }),
+                  })
+                : null;
+            })();
+
+        if (cutSource) {
+          cutWithAnchors(editor, clipboardData, cutSource, () =>
+            applyEditableCommand({ command, editor })
+          );
+        } else {
+          applyEditableCommand({ command, editor });
+        }
+
+        return clipboardResult({
+          command,
+          repair: {
+            focus: true,
+            kind: 'sync-selection',
+            selectionSourceTransition: {
+              preferModelSelection: true,
+              reason: 'model-command',
+              selectionSource: 'model-owned',
+            },
+          },
+        });
+      }
+
+      if (SelectionApi.isMultiRange(selection)) {
+        const primary = selection.ranges[selection.primaryIndex];
         const command: EditableCommand = {
           direction: 'backward',
           kind: 'delete',
         };
 
-        cutWithAnchors(editor, clipboardData, selection, () =>
-          applyEditableCommand({ command, editor })
-        );
+        if (RangeApi.isExpanded(primary)) {
+          cutWithAnchors(editor, clipboardData, primary, () =>
+            applyEditableCommand({ command, editor })
+          );
+        } else {
+          applyEditableCommand({ command, editor });
+        }
 
         return clipboardResult({
           command,

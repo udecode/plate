@@ -95,6 +95,7 @@ import {
   createEditorViewTransactionState,
   doesSelectionIntersect,
   flushEditorViewState,
+  getActiveUpdateRoot,
   getBaseCallRoot,
   getCurrentSelection,
   getCurrentSelectionRoot,
@@ -103,6 +104,7 @@ import {
   getReadProjection,
   getUpdateView,
   withEditorViewSelectionRead,
+  getSelectionGrid,
   getSelectionNodeEntries,
   getTargetRuntime,
   isInTransaction,
@@ -203,7 +205,11 @@ import { type EditorLens, EditorLensError } from './interfaces/lens';
 import type { Descendant } from './interfaces/node';
 import { type Range, RangeApi } from './interfaces/range';
 import type { EditorSchemaIdentity } from './interfaces/schema';
-import { SelectionApi, type EditorSelection } from './interfaces/selection';
+import {
+  type GridCellSelection,
+  SelectionApi,
+  type EditorSelection,
+} from './interfaces/selection';
 import { getDefined } from './internal/get-defined';
 import { withImplicitRangeRoot } from './internal/root-location';
 
@@ -902,6 +908,23 @@ const withViewSelection = (
           root: viewState.root,
         });
   }
+  if (SelectionApi.isGrid(selection)) {
+    return selection.root === viewState.root
+      ? selection
+      : SelectionApi.grid({
+          anchorCellPath: selection.anchorCellPath,
+          focusCellPath: selection.focusCellPath,
+          root: viewState.root,
+        });
+  }
+  if (SelectionApi.isMultiRange(selection)) {
+    return SelectionApi.multiRange(
+      selection.ranges.map((range) =>
+        withImplicitRangeRoot(range, viewState.root)
+      ) as [Range, ...Range[]],
+      { primaryIndex: selection.primaryIndex }
+    );
+  }
   if (!RangeApi.isRange(selection)) {
     return selection;
   }
@@ -1295,6 +1318,14 @@ const createSelectionReadParts = <V extends Value>(
         semanticSelection(),
         target,
         selectionRanges()
+      )
+    ),
+    grid: valuePolicy((target?: GridCellSelection) =>
+      getSelectionGrid(
+        editor,
+        target ?? semanticSelection(),
+        getScopedState().value(),
+        viewState.root ?? MAIN_ROOT_KEY
       )
     ),
     intersects: valuePolicy((target: NodeTarget) =>
@@ -1746,13 +1777,29 @@ const withViewTransaction = <V extends Value>(
                 mode: selectionInput.mode,
                 root: viewState.root,
               })
-            : RangeApi.isRange(selectionInput)
-              ? {
-                  ...selectionInput,
-                  anchor: { ...selectionInput.anchor, root: viewState.root },
-                  focus: { ...selectionInput.focus, root: viewState.root },
-                }
-              : selectionInput
+            : SelectionApi.isGrid(selectionInput)
+              ? SelectionApi.grid({
+                  anchorCellPath: selectionInput.anchorCellPath,
+                  focusCellPath: selectionInput.focusCellPath,
+                  root: viewState.root,
+                })
+              : SelectionApi.isMultiRange(selectionInput)
+                ? SelectionApi.multiRange(
+                    selectionInput.ranges.map((range) =>
+                      withImplicitRangeRoot(range, viewState.root)
+                    ) as [Range, ...Range[]],
+                    { primaryIndex: selectionInput.primaryIndex }
+                  )
+                : RangeApi.isRange(selectionInput)
+                  ? {
+                      ...selectionInput,
+                      anchor: {
+                        ...selectionInput.anchor,
+                        root: viewState.root,
+                      },
+                      focus: { ...selectionInput.focus, root: viewState.root },
+                    }
+                  : selectionInput
           : selectionInput;
 
       // A replacement that names no records keeps the editor's.
@@ -2031,6 +2078,17 @@ const withViewTransaction = <V extends Value>(
           if (target == null) {
             runSelectionMutation(() => {
               base(null);
+            });
+            return;
+          }
+
+          const activeUpdateRoot = getActiveUpdateRoot(editor);
+          if (
+            viewState.root !== MAIN_ROOT_KEY &&
+            activeUpdateRoot === MAIN_ROOT_KEY
+          ) {
+            withEditorViewSelectionRead(editor, undefined, () => {
+              base(target);
             });
             return;
           }

@@ -11,7 +11,13 @@ export const isPlainTextPasteTarget = (
   state: EditorCoreStateView,
   at?: NodeTarget | Selection
 ): boolean => {
-  if (at === null || (at !== undefined && SelectionApi.isNode(at))) {
+  if (
+    at === null ||
+    (at !== undefined &&
+      (SelectionApi.isNode(at) ||
+        SelectionApi.isGrid(at) ||
+        SelectionApi.isMultiRange(at)))
+  ) {
     return false;
   }
 

@@ -369,7 +369,12 @@ export const editorCommands: EditorCommands = Object.freeze({
     },
     build: ({ input, state }) => {
       const target = readCommandTarget(state, input.at) ?? undefined;
-      const at = SelectionApi.isNode(target) ? undefined : target;
+      const at =
+        SelectionApi.isNode(target) ||
+        SelectionApi.isGrid(target) ||
+        SelectionApi.isMultiRange(target)
+          ? undefined
+          : target;
       const range = readLandingRange(state, target);
       const root = rootOrUpdateRoot(range?.anchor.root ?? range?.focus.root);
 

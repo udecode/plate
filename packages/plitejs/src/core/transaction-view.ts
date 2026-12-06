@@ -67,7 +67,11 @@ import type {
   RecordSetHandle,
   SchemaPropertyHandle,
 } from '../interfaces/schema';
-import { type NodeSelection, SelectionApi } from '../interfaces/selection';
+import {
+  type GridCellSelection,
+  type NodeSelection,
+  SelectionApi,
+} from '../interfaces/selection';
 import type {
   BlockDuplicateOptions,
   NodeDuplicateOptions,
@@ -135,6 +139,7 @@ import { projectEditorExportSlice } from './editor-read-execution';
 import {
   getEditorRuntime,
   getEditorRuntimeOwner,
+  getEditorRuntimeRoot,
   getEditorSchema,
 } from './editor-runtime';
 import { getCompiledEditorSchemaFromApi } from './editor-schema';
@@ -1073,7 +1078,24 @@ export const getUpdateView = <
   >(
     (props, { at: explicitAt, voids, wrap } = {}) => {
       assertActive();
-      const at = explicitAt ?? getCurrentSelection(editor) ?? undefined;
+      const rawAt = explicitAt ?? getCurrentSelection(editor) ?? undefined;
+      if (!rawAt) return false;
+      const at = SelectionApi.isMultiRange(rawAt)
+        ? rawAt.ranges[rawAt.primaryIndex]
+        : SelectionApi.isGrid(rawAt)
+          ? (() => {
+              const grid = state.selection.grid(rawAt);
+
+              return grid
+                ? SelectionApi.nodes(grid.cellPaths, {
+                    anchorPath: grid.anchorCellPath,
+                    focusPath: grid.focusCellPath,
+                    mode: 'block',
+                    ...(grid.root === undefined ? {} : { root: grid.root }),
+                  })
+                : undefined;
+            })()
+          : rawAt;
       if (!at) return false;
       return runInTargetRoot(
         editor,
@@ -1380,7 +1402,25 @@ export const getUpdateView = <
       voids,
     } = inputOptions;
     assertActive();
-    const at = explicitAt ?? getCurrentSelection(editor) ?? undefined;
+    const rawAt = explicitAt ?? getCurrentSelection(editor) ?? undefined;
+
+    if (!rawAt) return;
+    const at = SelectionApi.isMultiRange(rawAt)
+      ? rawAt.ranges[rawAt.primaryIndex]
+      : SelectionApi.isGrid(rawAt)
+        ? (() => {
+            const grid = state.selection.grid(rawAt);
+
+            return grid
+              ? SelectionApi.nodes(grid.cellPaths, {
+                  anchorPath: grid.anchorCellPath,
+                  focusPath: grid.focusCellPath,
+                  mode: 'block',
+                  ...(grid.root === undefined ? {} : { root: grid.root }),
+                })
+              : undefined;
+          })()
+        : rawAt;
 
     if (!at) return;
     runInTargetRoot(
@@ -1588,7 +1628,13 @@ export const getUpdateView = <
       );
     }
 
-    return runTargetMutation({ at: target }, (resolvedOptions) => {
+    const resolvedTarget = SelectionApi.isMultiRange(target)
+      ? target.ranges[target.primaryIndex]
+      : SelectionApi.isGrid(target)
+        ? target.focusCellPath
+        : target;
+
+    return runTargetMutation({ at: resolvedTarget }, (resolvedOptions) => {
       const targetAt = resolvedOptions?.at;
       const block = targetAt && blockAt(targetAt, 'end');
 
@@ -3013,6 +3059,8 @@ export const getUpdateView = <
     selection: Object.freeze(
       Object.assign(() => state.selection(), {
         contains: (target: NodeTarget) => state.selection.contains(target),
+        grid: (selection?: GridCellSelection) =>
+          state.selection.grid(selection),
         intersects: (target: NodeTarget) => state.selection.intersects(target),
         isAcrossBlocks: (options?: EditorSelectionBlockOptions) =>
           state.selection.isAcrossBlocks(options),
@@ -3064,6 +3112,7 @@ export const getUpdateView = <
                   editor,
                   SelectionApi.root(target) ??
                     getActiveMutationRoot(editor) ??
+                    getActiveUpdateRoot(editor) ??
                     MAIN_ROOT_KEY,
                   () => select(editor, target)
                 );
@@ -3092,6 +3141,15 @@ export const getUpdateView = <
           },
           (command, [target], primitive) => {
             if (target == null) {
+              primitive(target);
+              return;
+            }
+            if (
+              SelectionApi.isSelection(target) &&
+              SelectionApi.root(target) === undefined &&
+              getActiveUpdateRoot(editor) === MAIN_ROOT_KEY &&
+              getEditorRuntimeRoot(editor) !== MAIN_ROOT_KEY
+            ) {
               primitive(target);
               return;
             }

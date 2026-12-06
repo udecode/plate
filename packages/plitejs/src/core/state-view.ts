@@ -56,7 +56,10 @@ import { type Range, RangeApi } from '../interfaces/range';
 import type { RecordSetHandle, SchemaRecordScope } from '../interfaces/schema';
 import {
   type EditorSelection,
+  type GridCellSelection,
+  type MultiRangeSelection,
   type NodeSelection,
+  type ResolvedGridSelection,
   SelectionApi,
 } from '../interfaces/selection';
 import type { Text } from '../interfaces/text';
@@ -122,9 +125,11 @@ import {
   hasEditorRuntime,
   type InternalEditorRuntime,
 } from './editor-runtime';
+import { getCompiledEditorSchemaFromApi } from './editor-schema';
 import { compareFractionalKeys } from './fractional-index';
 import { getContentSlice } from './get-content-slice';
 import { getFragment } from './get-fragment';
+import { resolveGridSelectionInValue } from './grid-selection';
 import { topologyHolding } from './identity-owner';
 import { readEditorIndex } from './index-engine';
 import { normalizeEditorValue } from './initial-value';
@@ -325,13 +330,13 @@ export const setEditorStateViewTransform = (
 /** @internal */
 export const resolveLocationRoot = (
   editor: Editor,
-  target: NodeTarget | NodeSelection | undefined
+  target: NodeTarget | EditorSelection | undefined
 ): RootKey => {
   if (target === undefined) return getEditorUpdateRoot(editor);
 
   if (typeof target === 'object' && target !== null) {
-    if (SelectionApi.isNode(target)) {
-      return target.root ?? getEditorUpdateRoot(editor);
+    if (SelectionApi.isSelection(target)) {
+      return SelectionApi.root(target) ?? getEditorUpdateRoot(editor);
     }
 
     const locationRoot = getReadLocationRoot(
@@ -2306,17 +2311,46 @@ type SelectionQueryState<V extends Value = Value> = Pick<
   'nodes' | 'ranges'
 >;
 
+export const getSelectionGrid = <V extends Value>(
+  editor: Editor<V>,
+  selection: Selection,
+  documentValue: EditorDocumentValue = getEditorDocumentValue(editor),
+  fallbackRoot: string = MAIN_ROOT_KEY
+): ResolvedGridSelection | null => {
+  if (!SelectionApi.isGrid(selection)) return null;
+
+  const compiled = getCompiledEditorSchemaFromApi(getEditorSchema(editor));
+
+  if (!compiled) return null;
+
+  return resolveGridSelectionInValue(
+    compiled,
+    selection,
+    documentValue,
+    selection.root ?? fallbackRoot
+  );
+};
+
 export const getSelectionNodeEntries = <V extends Value>(
   editor: Editor<V>,
   state: Pick<EditorCoreStateView<V>, 'nodes'>,
   selection: Selection,
   fallbackRoot: string = MAIN_ROOT_KEY
 ): ReadonlyArray<NodeEntry<DescendantIn<V>>> => {
-  if (!SelectionApi.isNode(selection)) return [];
+  if (!SelectionApi.isNode(selection) && !SelectionApi.isGrid(selection)) {
+    return [];
+  }
 
   const root = selection.root ?? fallbackRoot;
+  const paths = SelectionApi.isNode(selection)
+    ? selection.paths
+    : (getSelectionGrid(editor, selection, getEditorDocumentValue(editor), root)
+        ?.cellPaths ?? []);
+
+  if (paths.length === 0) return [];
+
   const entries = withEditorRootChildren(editor, root, () =>
-    selection.paths.flatMap((path) => {
+    paths.flatMap((path) => {
       const entry = state.nodes.get(path, {
         match: (node): node is DescendantIn<V> => NodeApi.isDescendant(node),
       });
@@ -2876,6 +2910,13 @@ export const getStateView = <
             )
           );
         },
+        grid: (selection?: GridCellSelection) =>
+          getSelectionGrid(
+            editor,
+            selection ?? getCurrentSelection(editor),
+            getEditorDocumentValue(editor),
+            getCurrentSelectionRoot(editor)
+          ),
         intersects: (target: NodeTarget) => {
           const selection = getCurrentSelection(editor);
 
@@ -3029,76 +3070,100 @@ export const getStateView = <
         getEditorSchema(editor).isBlock(node) &&
         (match?.(node, path) ?? true);
 
-      if (SelectionApi.isNode(target)) {
-        return withEditorRootChildren(
-          editor,
-          getNodeSelectionRoot(
-            editor,
-            target,
-            inputOptions.at === undefined ? 'stored' : 'target'
-          ),
-          () => {
-            const entries: Array<NodeEntry<Element>> = [];
-            const seen = new Set<string>();
-            const {
-              at: _at,
-              coverage,
-              reverse: _reverse,
-              ...queryOptions
-            } = inputOptions;
-            const full = coverage === 'full';
+      if (SelectionApi.isNode(target) || SelectionApi.isGrid(target)) {
+        const targetPaths = SelectionApi.isNode(target)
+          ? target.paths
+          : (getSelectionGrid(
+              editor,
+              target,
+              getEditorDocumentValue(editor),
+              target.root ?? getCurrentSelectionRoot(editor)
+            )?.cellPaths ?? []);
+        const targetRoot = SelectionApi.isNode(target)
+          ? getNodeSelectionRoot(
+              editor,
+              target,
+              inputOptions.at === undefined ? 'stored' : 'target'
+            )
+          : (target.root ?? getCurrentSelectionRoot(editor));
 
-            for (const path of target.paths) {
-              if (!NodeApi.has(editor, path)) continue;
+        return withEditorRootChildren(editor, targetRoot, () => {
+          const entries: Array<NodeEntry<Element>> = [];
+          const seen = new Set<string>();
+          const {
+            at: _at,
+            coverage,
+            reverse: _reverse,
+            ...queryOptions
+          } = inputOptions;
+          const full = coverage === 'full';
 
-              const selectedBlocks = (
-                Array.from(
-                  getNodes(editor as unknown as Editor, {
-                    ...queryOptions,
-                    at: path,
-                    match: matchesBlock,
-                    mode: full ? 'all' : (queryOptions.mode ?? 'lowest'),
-                  })
-                ) as Array<NodeEntry<Element>>
-              ).filter(
-                ([, blockPath]) =>
-                  !full ||
-                  PathApi.equals(path, blockPath) ||
-                  PathApi.isAncestor(path, blockPath)
-              );
-              const fallbackBlock =
-                selectedBlocks.length === 0 && !full
-                  ? readBlock({ at: path, match: matchesBlock })
-                  : undefined;
-              const blocks =
-                selectedBlocks.length > 0
-                  ? selectedBlocks
-                  : fallbackBlock
-                    ? [fallbackBlock as NodeEntry<Element>]
-                    : [];
+          for (const path of targetPaths) {
+            if (!NodeApi.has(editor, path)) continue;
 
-              for (const block of blocks) {
-                const key = block[1].join(',');
+            const selectedBlocks = (
+              Array.from(
+                getNodes(editor as unknown as Editor, {
+                  ...queryOptions,
+                  at: path,
+                  match: matchesBlock,
+                  mode: full ? 'all' : (queryOptions.mode ?? 'lowest'),
+                })
+              ) as Array<NodeEntry<Element>>
+            ).filter(
+              ([, blockPath]) =>
+                !full ||
+                PathApi.equals(path, blockPath) ||
+                PathApi.isAncestor(path, blockPath)
+            );
+            const fallbackBlock =
+              selectedBlocks.length === 0 && !full
+                ? readBlock({ at: path, match: matchesBlock })
+                : undefined;
+            const blocks =
+              selectedBlocks.length > 0
+                ? selectedBlocks
+                : fallbackBlock
+                  ? [fallbackBlock as NodeEntry<Element>]
+                  : [];
 
-                if (!seen.has(key)) {
-                  seen.add(key);
-                  entries.push(block);
-                }
+            for (const block of blocks) {
+              const key = block[1].join(',');
+
+              if (!seen.has(key)) {
+                seen.add(key);
+                entries.push(block);
               }
             }
-
-            const read = full
-              ? narrowCoveredBlocks(
-                  entries.toSorted(([, a], [, b]) => PathApi.compare(a, b)),
-                  queryOptions.mode
-                )
-              : entries;
-
-            return Object.freeze(
-              inputOptions.reverse ? read.toReversed() : read
-            );
           }
-        );
+
+          const read = full
+            ? narrowCoveredBlocks(
+                entries.toSorted(([, a], [, b]) => PathApi.compare(a, b)),
+                queryOptions.mode
+              )
+            : entries;
+
+          return Object.freeze(inputOptions.reverse ? read.toReversed() : read);
+        });
+      }
+
+      if (SelectionApi.isMultiRange(target)) {
+        const seen = new Set<string>();
+        const entries: Array<NodeEntry<Element>> = [];
+
+        for (const range of target.ranges) {
+          for (const entry of readBlocks({ ...inputOptions, at: range })) {
+            const key = entry[1].join(',');
+
+            if (!seen.has(key)) {
+              seen.add(key);
+              entries.push(entry);
+            }
+          }
+        }
+
+        return Object.freeze(entries);
       }
 
       const { coverage, ...targetOptions } = inputOptions;
@@ -3564,6 +3629,39 @@ export const getStateView = <
                   .join('')
             );
           }
+          if (SelectionApi.isGrid(resolvedTarget)) {
+            const grid = getSelectionGrid(
+              editor,
+              resolvedTarget,
+              getEditorDocumentValue(editor),
+              resolvedTarget.root ?? getCurrentSelectionRoot(editor)
+            );
+
+            if (!grid) return '';
+
+            return withEditorRootChildren(
+              editor,
+              resolvedTarget.root ?? getCurrentSelectionRoot(editor),
+              () =>
+                grid.cellPaths
+                  .filter((path) => NodeApi.has(editor, path))
+                  .map((path) => getEditorRuntime(editor).string(path, options))
+                  .join('')
+            );
+          }
+          if (SelectionApi.isMultiRange(resolvedTarget)) {
+            return resolvedTarget.ranges
+              .map((range) =>
+                readAtNodeTarget(editor, range, '', (at) =>
+                  withLocationRootRead(editor, at, () =>
+                    hasLocationPath(editor, at)
+                      ? getEditorRuntime(editor).string(at, options)
+                      : ''
+                  )
+                )
+              )
+              .join('');
+          }
           return readAtNodeTarget(editor, resolvedTarget, '', (at) =>
             withLocationRootRead(editor, at, () =>
               hasLocationPath(editor, at)
@@ -3596,29 +3694,61 @@ export const getStateView = <
             const root = getCurrentSelectionRoot(editor);
 
             if (root === MAIN_ROOT_KEY) return current;
-            if (SelectionApi.isNode(current)) {
-              return SelectionApi.nodes(current.paths, {
-                anchorPath: current.anchorPath,
-                focusPath: current.focusPath,
-                mode: current.mode,
-                root,
-              });
-            }
-
-            return SelectionApi.text(
-              {
-                anchor: { ...current.anchor, root },
-                focus: { ...current.focus, root },
-              },
-              {
-                ...(current.affinity === undefined
-                  ? {}
-                  : { affinity: current.affinity }),
-                ...(current.marks === undefined
-                  ? {}
-                  : { marks: current.marks }),
+            switch (current.kind) {
+              case 'node': {
+                return SelectionApi.nodes(current.paths, {
+                  anchorPath: current.anchorPath,
+                  focusPath: current.focusPath,
+                  mode: current.mode,
+                  root,
+                });
               }
-            );
+
+              case 'grid': {
+                return SelectionApi.grid({
+                  anchorCellPath: current.anchorCellPath,
+                  focusCellPath: current.focusCellPath,
+                  root,
+                });
+              }
+
+              case 'multi-range': {
+                return Object.freeze({
+                  ...current,
+                  ranges: Object.freeze(
+                    current.ranges.map((range) =>
+                      Object.freeze({
+                        anchor: { ...range.anchor, root },
+                        focus: { ...range.focus, root },
+                      })
+                    )
+                  ) as MultiRangeSelection['ranges'],
+                });
+              }
+
+              case 'text': {
+                return SelectionApi.text(
+                  {
+                    anchor: { ...current.anchor, root },
+                    focus: { ...current.focus, root },
+                  },
+                  {
+                    ...(current.affinity === undefined
+                      ? {}
+                      : { affinity: current.affinity }),
+                    ...(current.marks === undefined
+                      ? {}
+                      : { marks: current.marks }),
+                  }
+                );
+              }
+
+              default: {
+                const _exhaustive: never = current;
+
+                return _exhaustive;
+              }
+            }
           })
         );
 
@@ -3836,18 +3966,23 @@ export const evaluateSchemaCanWrap = <V extends Value>(
           )
         : getCurrentSelection(editor));
 
-    if (!target || SelectionApi.isNode(target)) return false;
+    if (!target || SelectionApi.isNode(target) || SelectionApi.isGrid(target)) {
+      return false;
+    }
+    const resolvedWrapTarget = SelectionApi.isMultiRange(target)
+      ? target.ranges[target.primaryIndex]
+      : target;
 
     if (options.root !== undefined) {
       const explicitRoot = options.root;
 
       return withRoutedCallerScope(editor, () =>
         withEditorRootChildren(editor, explicitRoot, () =>
-          hasLocationPath(editor, target)
+          hasLocationPath(editor, resolvedWrapTarget)
             ? canWrapAtTarget(
                 editor as unknown as Editor,
                 element,
-                stripLocationRoots(target),
+                stripLocationRoots(resolvedWrapTarget),
                 {
                   replace: options.replace,
                   root: explicitRoot,
@@ -3861,13 +3996,13 @@ export const evaluateSchemaCanWrap = <V extends Value>(
 
     return withLocationRootRead(
       editor,
-      target,
+      resolvedWrapTarget,
       () =>
-        hasLocationPath(editor, target)
+        hasLocationPath(editor, resolvedWrapTarget)
           ? canWrapAtTarget(
               editor as unknown as Editor,
               element,
-              stripLocationRoots(target),
+              stripLocationRoots(resolvedWrapTarget),
               {
                 replace: options.replace,
                 root: getCurrentChildrenRoot(editor),

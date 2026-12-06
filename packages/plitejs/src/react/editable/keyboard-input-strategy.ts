@@ -215,6 +215,30 @@ const qualifySelectionRoot = (
         });
   }
 
+  if (SelectionApi.isGrid(selection)) {
+    return selection.root
+      ? selection
+      : SelectionApi.grid({
+          anchorCellPath: selection.anchorCellPath,
+          focusCellPath: selection.focusCellPath,
+          root,
+        });
+  }
+
+  if (SelectionApi.isMultiRange(selection)) {
+    return Object.freeze({
+      ...selection,
+      ranges: Object.freeze(
+        selection.ranges.map((range) =>
+          Object.freeze({
+            anchor: { ...range.anchor, root: range.anchor.root ?? root },
+            focus: { ...range.focus, root: range.focus.root ?? root },
+          })
+        )
+      ) as typeof selection.ranges,
+    });
+  }
+
   return {
     anchor: { ...selection.anchor, root: selection.anchor.root ?? root },
     focus: { ...selection.focus, root: selection.focus.root ?? root },

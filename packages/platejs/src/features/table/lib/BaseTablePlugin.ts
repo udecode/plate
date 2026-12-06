@@ -17,6 +17,7 @@ import {
   ElementApi,
   type ElementEntry,
   type ElementOf,
+  type GridCellSelection,
   type Location,
   locateAt,
   type NamedRootKey,
@@ -45,6 +46,7 @@ import {
   readNamedRootChildren,
   resolveLocationRoot,
   splitTopLevelEndMatter,
+  withEditorUpdateRootScope,
 } from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
 import { partitionEndMatter } from '../../../internal/plugin/endMatterPartition';
@@ -97,6 +99,7 @@ import {
   type TablePasteDiagnostic,
 } from './internal/paste';
 import {
+  createTableCellSelection,
   getTableSelectionNeighbor,
   isRectangularTableSelection,
   readTableSelection,
@@ -1437,7 +1440,7 @@ const resolveHeaderTarget = (
     const resolved = resolveDirectTableTarget(
       state,
       types,
-      SelectionApi.isNode(at) ? undefined : at
+      SelectionApi.isNode(at) || SelectionApi.isGrid(at) ? undefined : at
     );
 
     if (!resolved) return null;
@@ -1473,7 +1476,7 @@ const resolveHeaderTarget = (
     const resolved = resolveDirectTableTarget(
       state,
       types,
-      SelectionApi.isNode(at) ? undefined : at
+      SelectionApi.isNode(at) || SelectionApi.isGrid(at) ? undefined : at
     );
 
     if (!resolved) return null;
@@ -1495,7 +1498,11 @@ const resolveHeaderTarget = (
     };
   }
 
-  if (at !== undefined && !SelectionApi.isNode(at)) {
+  if (
+    at !== undefined &&
+    !SelectionApi.isNode(at) &&
+    !SelectionApi.isGrid(at)
+  ) {
     const direct = state.nodes.get(at, { match: ElementApi.isElement });
 
     if (direct?.[0].type === types.tableType) {
@@ -1704,23 +1711,27 @@ const isEditableTableCellOrRowSelection = (
 const setTableCellNodeSelection = (
   tx: {
     selection: {
-      set: (selection: ReturnType<typeof SelectionApi.nodes>) => void;
+      set: (
+        selection:
+          | ReturnType<typeof SelectionApi.grid>
+          | ReturnType<typeof SelectionApi.nodes>
+      ) => void;
     };
   },
   view: NonNullable<ReturnType<typeof readTableSelection>>
 ) => {
-  const cellPaths = view.cellEntries.map(([, path]) => path);
-
-  if (cellPaths.length === 0) return;
-
-  tx.selection.set(
-    SelectionApi.nodes(cellPaths as [Path, ...Path[]], {
-      anchorPath: view.tablePath.concat(view.anchor.path),
-      focusPath: view.tablePath.concat(view.focus.path),
-      mode: 'block',
-      ...(view.root === undefined ? {} : { root: view.root }),
-    })
+  const nextSelection = createTableCellSelection(
+    view.context,
+    view.tablePath,
+    view.anchors,
+    view.anchor,
+    view.focus,
+    view.root
   );
+
+  if (!nextSelection) return;
+
+  tx.selection.set(nextSelection);
 };
 
 export type TableCellElement = ElementOf<typeof BaseTableCellPlugin>;
@@ -2048,7 +2059,11 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
           let targetTable: Element | null = null;
           let targetBounds: TableSelectionView['bounds'] | undefined;
 
-          if (at !== undefined && !SelectionApi.isNode(at)) {
+          if (
+            at !== undefined &&
+            !SelectionApi.isNode(at) &&
+            !SelectionApi.isGrid(at)
+          ) {
             const direct = state.nodes.get(at, { match: ElementApi.isElement });
 
             if (direct?.[0].type === type) {
@@ -2108,7 +2123,11 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
             tableType: context.schema.type,
           });
         const resolveTableEntry = (at?: TableTargetOptions['at']) => {
-          if (at !== undefined && !SelectionApi.isNode(at)) {
+          if (
+            at !== undefined &&
+            !SelectionApi.isNode(at) &&
+            !SelectionApi.isGrid(at)
+          ) {
             const direct = tx.nodes.get(at, { type: BaseTableSchemaPlugin });
 
             if (direct) return direct;
@@ -2587,10 +2606,22 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
                 },
                 { at: destinationKey }
               );
-              tx.selection.setNodes([destinationKey], {
-                anchor: destinationKey,
-                focus: destinationKey,
-              });
+              const destEntry = tx.nodes.get(destinationKey);
+
+              if (destEntry) {
+                tx.selection.set(
+                  SelectionApi.grid({
+                    anchorCellPath: destEntry[1],
+                    focusCellPath: destEntry[1],
+                    ...(view.root === undefined ? {} : { root: view.root }),
+                  })
+                );
+              } else {
+                tx.selection.setNodes([destinationKey], {
+                  anchor: destinationKey,
+                  focus: destinationKey,
+                });
+              }
 
               return true;
             }
@@ -2653,10 +2684,22 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
                   );
                 }
               }
-              tx.selection.setNodes([selectedKey], {
-                anchor: selectedKey,
-                focus: selectedKey,
-              });
+              const selEntry = tx.nodes.get(selectedKey);
+
+              if (selEntry) {
+                tx.selection.set(
+                  SelectionApi.grid({
+                    anchorCellPath: selEntry[1],
+                    focusCellPath: selEntry[1],
+                    ...(view.root === undefined ? {} : { root: view.root }),
+                  })
+                );
+              } else {
+                tx.selection.setNodes([selectedKey], {
+                  anchor: selectedKey,
+                  focus: selectedKey,
+                });
+              }
 
               return true;
             }
@@ -3185,19 +3228,33 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               );
             };
             const commitAnchors = (
+              tableContext: TableContext,
+              tablePath: Path,
               anchors: readonly TableGridAnchor[],
               anchorCell: TableGridAnchor,
-              focusCell: TableGridAnchor
+              focusCell: TableGridAnchor,
+              root?: string
             ) => {
               if (anchors.length === 0) return false;
-
-              tx.selection.setNodes(
-                anchors.map((entry) => entry.cell),
-                {
-                  anchor: anchorCell.cell,
-                  focus: focusCell.cell,
-                }
+              const publicRoot = root && root !== 'main' ? root : undefined;
+              const nextSelection = createTableCellSelection(
+                tableContext,
+                tablePath,
+                anchors,
+                anchorCell,
+                focusCell,
+                publicRoot
               );
+
+              if (!nextSelection) return false;
+
+              if (publicRoot === undefined && tx.view.root() !== undefined) {
+                withEditorUpdateRootScope(activeEditor, 'main', () => {
+                  tx.selection.set(nextSelection);
+                });
+              } else {
+                tx.selection.set(nextSelection);
+              }
 
               return true;
             };
@@ -3252,7 +3309,14 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
                 minRow: Math.min(anchorCell.row, focusCell.row),
               });
 
-              return commitAnchors(anchors, anchorCell, focusCell);
+              return commitAnchors(
+                tableContext,
+                anchorTable[1],
+                anchors,
+                anchorCell,
+                focusCell,
+                anchorResolved.root
+              );
             }
 
             if ('colIndex' in options && options.colIndex !== undefined) {
@@ -3289,7 +3353,14 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               const last = anchors.at(-1);
 
               return first && last
-                ? commitAnchors(anchors, first, last)
+                ? commitAnchors(
+                    tableContext,
+                    tableEntry[1],
+                    anchors,
+                    first,
+                    last,
+                    resolved?.root
+                  )
                 : false;
             }
 
@@ -3327,7 +3398,14 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               const last = anchors.at(-1);
 
               return first && last
-                ? commitAnchors(anchors, first, last)
+                ? commitAnchors(
+                    tableContext,
+                    tableEntry[1],
+                    anchors,
+                    first,
+                    last,
+                    resolved?.root
+                  )
                 : false;
             }
 
@@ -3358,7 +3436,14 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               const last = tableContext.grid.anchors.at(-1);
 
               return first && last
-                ? commitAnchors(tableContext.grid.anchors, first, last)
+                ? commitAnchors(
+                    tableContext,
+                    tableEntry[1],
+                    tableContext.grid.anchors,
+                    first,
+                    last,
+                    resolved?.root
+                  )
                 : false;
             }
 
@@ -3385,7 +3470,14 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               const last = anchors.at(-1);
 
               return first && last
-                ? commitAnchors(anchors, first, last)
+                ? commitAnchors(
+                    tableContext,
+                    tableEntry[1],
+                    anchors,
+                    first,
+                    last,
+                    resolved.root
+                  )
                 : false;
             }
 
@@ -3397,7 +3489,14 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
             if (!cellAnchor) return false;
 
             if (options.scope === 'cell') {
-              return commitAnchors([cellAnchor], cellAnchor, cellAnchor);
+              return commitAnchors(
+                tableContext,
+                tableEntry[1],
+                [cellAnchor],
+                cellAnchor,
+                cellAnchor,
+                resolved.root
+              );
             }
 
             const initialBounds =
@@ -3418,7 +3517,16 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
             const first = anchors[0];
             const last = anchors.at(-1);
 
-            return first && last ? commitAnchors(anchors, first, last) : false;
+            return first && last
+              ? commitAnchors(
+                  tableContext,
+                  tableEntry[1],
+                  anchors,
+                  first,
+                  last,
+                  resolved.root
+                )
+              : false;
           }),
           moveColumn: txLocate(
             locateAt(0),
@@ -3859,7 +3967,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
     const cellType = context.editor.plugin(BaseTableCellPlugin).schema.type;
     const readSelection = (
       state: EditorStateView,
-      at?: Location | TableTargetOptions['at']
+      at?: GridCellSelection | Location | TableTargetOptions['at']
     ) =>
       readTableSelection(state, {
         at,
@@ -3874,6 +3982,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
           const view = readSelection(state, input.options.at);
           const hasNodeSelection =
             SelectionApi.isNode(input.options.at) ||
+            SelectionApi.isGrid(input.options.at) ||
             (input.options.at === undefined &&
               state.selection.nodes().length > 0);
 
@@ -3984,6 +4093,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
           const view = readSelection(state, input.options.at);
           const hasNodeSelection =
             SelectionApi.isNode(input.options.at) ||
+            SelectionApi.isGrid(input.options.at) ||
             (input.options.at === undefined &&
               state.selection.nodes().length > 0);
 
@@ -4020,11 +4130,34 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
             }
           }
 
-          const target = input.options.at ?? state.selection();
+          const target = input.options.at ?? state.selection.value();
           const range = target && RangeApi.isRange(target) ? target : null;
           const liveTables: LiveTableEntry[] = [];
 
-          if (target && SelectionApi.isNode(target)) {
+          if (target && SelectionApi.isGrid(target)) {
+            const targetRoot = SelectionApi.root(target);
+            const rootChildren =
+              targetRoot === undefined
+                ? null
+                : readNamedRootChildren(
+                    context.editor.read.value().roots,
+                    targetRoot
+                  );
+            const resolvedGrid = state.selection.grid(target);
+            const paths = resolvedGrid
+              ? resolvedGrid.cellPaths
+              : [target.anchorCellPath, target.focusCellPath];
+
+            for (const path of paths) {
+              const node = rootChildren
+                ? getNodeAtPath(rootChildren, path)
+                : state.nodes.get(path)?.[0];
+
+              if (node) {
+                collectLiveTables(node, path, context.schema.type, liveTables);
+              }
+            }
+          } else if (target && SelectionApi.isNode(target)) {
             const targetRoot = SelectionApi.root(target);
             const rootChildren =
               targetRoot === undefined
@@ -4267,10 +4400,14 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
         }),
         handle(editorCommands.delete, ({ input, state }) => {
           const selection = state.selection();
+          const selectionValue = state.selection.value();
 
-          if (!selection) return false;
+          if (!selection && !selectionValue) return false;
 
-          if (state.selection.nodeMode() !== null) {
+          if (
+            state.selection.nodeMode() !== null ||
+            SelectionApi.isGrid(selectionValue)
+          ) {
             const view = readTableSelection(state, {
               cellTypes: [
                 context.editor.plugin(BaseTableCellPlugin).schema.type,
@@ -4294,7 +4431,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
             });
           }
 
-          if (!state.selection.isCollapsed()) {
+          if (!selection || !state.selection.isCollapsed()) {
             return false;
           }
 
@@ -4524,11 +4661,63 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
                 ) ?? selectedPaths.at(-1);
 
               if (firstPath && anchorPath && focusPath) {
-                tx.selection.setNodes([firstPath, ...selectedPaths.slice(1)], {
-                  anchor: anchorPath,
-                  focus: focusPath,
-                  ...(root === undefined ? {} : { root }),
-                });
+                const tablePath = anchorPath.slice(0, -2);
+                const sameGrid =
+                  tablePath.length > 0 &&
+                  PathApi.equals(tablePath, focusPath.slice(0, -2)) &&
+                  selectedPaths.every(
+                    (path) =>
+                      path.length === tablePath.length + 2 &&
+                      PathApi.equals(path.slice(0, -2), tablePath)
+                  );
+                const tableNode = sameGrid
+                  ? tx.nodes.get(
+                      root === undefined
+                        ? tablePath
+                        : { offset: 0, path: tablePath, root },
+                      { match: ElementApi.isElement }
+                    )?.[0]
+                  : null;
+                let pastedSelection:
+                  | ReturnType<typeof SelectionApi.grid>
+                  | ReturnType<typeof SelectionApi.nodes>
+                  | null = null;
+
+                if (sameGrid && tableNode) {
+                  const pastedContext = createDetachedTableContext(
+                    tableNode,
+                    tablePath
+                  );
+                  const pastedAnchors = selectedPaths
+                    .map((path) => pastedContext.anchorAtPath(path))
+                    .filter((anchor): anchor is TableGridAnchor => !!anchor);
+                  const pastedAnchor = pastedContext.anchorAtPath(anchorPath);
+                  const pastedFocus = pastedContext.anchorAtPath(focusPath);
+
+                  if (pastedAnchor && pastedFocus) {
+                    pastedSelection = createTableCellSelection(
+                      pastedContext,
+                      tablePath,
+                      pastedAnchors,
+                      pastedAnchor,
+                      pastedFocus,
+                      root
+                    );
+                  }
+                }
+
+                if (pastedSelection) {
+                  tx.selection.set(pastedSelection);
+                } else {
+                  tx.selection.setNodes(
+                    [firstPath, ...selectedPaths.slice(1)],
+                    {
+                      anchor: anchorPath,
+                      focus: focusPath,
+                      ...(root === undefined ? {} : { root }),
+                    }
+                  );
+                }
               }
             } else {
               const end = tx.points.end(plan.focusCell);

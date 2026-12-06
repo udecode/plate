@@ -60,9 +60,7 @@ export const isSelectionInEditorView = (
     return true;
   }
 
-  const selectionRoot = SelectionApi.isNode(selection)
-    ? (selection.root ?? MAIN_ROOT_KEY)
-    : (selection.anchor.root ?? MAIN_ROOT_KEY);
+  const selectionRoot = SelectionApi.root(selection) ?? MAIN_ROOT_KEY;
   const viewRoot = toInternalRoot(editor.read((state) => state.view.root()));
 
   return selectionRoot === viewRoot;
@@ -471,11 +469,22 @@ export const shouldImportChangedExpandedDOMSelection = ({
     return false;
   }
 
-  return (
+  if (
     !currentSelection ||
-    !RangeApi.isRange(currentSelection) ||
-    !RangeApi.equals(currentSelection, nextSelection)
-  );
+    (!RangeApi.isRange(currentSelection) &&
+      !SelectionApi.isMultiRange(currentSelection))
+  ) {
+    return true;
+  }
+
+  if (SelectionApi.isMultiRange(currentSelection)) {
+    return !RangeApi.equals(
+      currentSelection.ranges[currentSelection.primaryIndex],
+      nextSelection
+    );
+  }
+
+  return !RangeApi.equals(currentSelection, nextSelection);
 };
 
 export const shouldApplyDOMSelectionChange = ({

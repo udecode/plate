@@ -37,6 +37,12 @@ export const path: EditorStaticApi['path'] = (editor, at, options = {}) => {
     resolvedAt = resolvedAt.path;
   }
 
+  if (!LocationApi.isPath(resolvedAt)) {
+    throw new Error(
+      `Cannot resolve editor path from invalid location: ${JSON.stringify(at)}`
+    );
+  }
+
   if (depth != null) {
     resolvedAt = resolvedAt.slice(0, depth);
   }

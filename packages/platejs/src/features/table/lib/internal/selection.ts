@@ -2,6 +2,7 @@ import type {
   EditorStateView,
   Element,
   ElementEntry,
+  GridCellSelection,
   Location,
   Node,
   NodeKey,
@@ -47,7 +48,7 @@ export type TableSelectionView = Readonly<{
   grid: TableGrid;
   hasCellKey: (key: NodeKey) => boolean;
   root?: string;
-  selection: NodeSelection | Range;
+  selection: GridCellSelection | NodeSelection | Range;
   selectsCells: boolean;
   table: Element;
   tableKey: NodeKey;
@@ -56,7 +57,7 @@ export type TableSelectionView = Readonly<{
 }>;
 
 type ReadTableSelectionOptions = Readonly<{
-  at?: NodeSelection | NodeTarget;
+  at?: GridCellSelection | NodeSelection | NodeTarget;
   cellTypes: readonly string[];
   expansion?: TableSelectionExpansion;
   tableType: string;
@@ -260,10 +261,16 @@ export const readTableSelection = (
     return view;
   };
   const requested = at ?? currentSelection;
+
+  if (SelectionApi.isMultiRange(requested)) {
+    return publish(null);
+  }
+
   const location =
     requested === undefined ||
     requested === null ||
     SelectionApi.isNode(requested) ||
+    SelectionApi.isGrid(requested) ||
     RangeApi.isRange(requested) ||
     PointApi.isPoint(requested) ||
     PathApi.isPath(requested)
@@ -271,6 +278,80 @@ export const readTableSelection = (
       : (state.ranges.get(requested) ?? state.nodes.path(requested));
 
   if (!location) return publish(null);
+
+  if (SelectionApi.isGrid(location)) {
+    const { root } = location;
+    const tablePath = location.anchorCellPath.slice(0, -2);
+
+    if (
+      tablePath.length === 0 ||
+      !PathApi.equals(tablePath, location.focusCellPath.slice(0, -2))
+    ) {
+      return publish(null);
+    }
+
+    const tableAt: Location =
+      root === undefined ? tablePath : { offset: 0, path: tablePath, root };
+    const tableEntry = state.nodes.get(tableAt, {
+      match: ElementApi.isElement,
+    });
+
+    if (!tableEntry || tableEntry[0].type !== tableType) {
+      return publish(null);
+    }
+
+    const [table] = tableEntry;
+    const context =
+      createTableContext(state, tablePath, root) ??
+      failInvariant('Expected value to be defined');
+    const anchor = context.anchorAtPath(location.anchorCellPath);
+    const focus = context.anchorAtPath(location.focusCellPath);
+
+    if (!anchor || !focus) return publish(null);
+
+    const endpointBounds =
+      getTableSelectionBounds([anchor, focus]) ??
+      failInvariant('Expected value to be defined');
+    const bounds =
+      expansion === 'span-closure'
+        ? closeBoundsOverSpans(context, endpointBounds)
+        : endpointBounds;
+    const { anchors, complete } = getAnchorsWithinBounds(context, bounds);
+
+    if (anchors.length === 0) return publish(null);
+
+    const cellEntries = anchors.map((cell): ElementEntry<TableCellElement> => [
+      cell.cell,
+      tablePath.concat(cell.path),
+    ]);
+    const keyAt = (path: Path) =>
+      state.key(root === undefined ? path : { offset: 0, path, root }) ??
+      failInvariant('Expected node key to be defined');
+    const cellKeys = Object.freeze(cellEntries.map(([, path]) => keyAt(path)));
+    const cellKeySet = new Set(cellKeys);
+
+    return publish(
+      Object.freeze({
+        anchor,
+        anchors: Object.freeze(anchors),
+        bounds: Object.freeze(bounds),
+        cellKeys,
+        cellEntries: Object.freeze(cellEntries),
+        complete,
+        context,
+        focus,
+        grid: context.grid,
+        hasCellKey: (key: NodeKey) => cellKeySet.has(key),
+        ...(root === undefined ? {} : { root }),
+        selection: location,
+        selectsCells: true,
+        table,
+        tableKey: keyAt(tablePath),
+        tablePath,
+        version: snapshot.version,
+      })
+    );
+  }
 
   if (SelectionApi.isNode(location)) {
     const { root } = location;
@@ -374,6 +455,7 @@ export const readTableSelection = (
     requested !== undefined &&
     requested !== null &&
     !SelectionApi.isNode(requested) &&
+    !SelectionApi.isGrid(requested) &&
     !RangeApi.isRange(requested) &&
     !PointApi.isPoint(requested)
       ? requested
@@ -650,24 +732,109 @@ export const readTableSelection = (
   );
 };
 
-export const createTableNodeSelection = (
-  view: TableSelectionView
-): NodeSelection | null => {
-  if (view.cellEntries.length <= 1) return null;
+const matchesExactAnchors = (
+  expected: readonly TableGridAnchor[],
+  actual: readonly TableGridAnchor[]
+): boolean =>
+  expected.length === actual.length &&
+  expected.every((anchor, index) => actual[index] === anchor);
 
-  const paths = view.cellEntries.map(([, path]) => path);
+const tryGridSelectionForAnchors = (
+  context: TableContext,
+  tablePath: Path,
+  anchors: readonly TableGridAnchor[],
+  preferredAnchor: TableGridAnchor,
+  preferredFocus: TableGridAnchor,
+  root?: string
+): GridCellSelection | null => {
+  if (anchors.length === 0) return null;
+
+  const tryPair = (
+    first: TableGridAnchor | null | undefined,
+    second: TableGridAnchor | null | undefined
+  ): GridCellSelection | null => {
+    if (!first || !second) return null;
+    const endpointBounds = getTableSelectionBounds([first, second]);
+
+    if (!endpointBounds) return null;
+    const closed = selectTableBounds(context, endpointBounds);
+
+    if (!matchesExactAnchors(anchors, closed.anchors)) return null;
+
+    return SelectionApi.grid({
+      anchorCellPath: tablePath.concat(first.path),
+      focusCellPath: tablePath.concat(second.path),
+      ...(root === undefined ? {} : { root }),
+    });
+  };
+
+  const direct = tryPair(preferredAnchor, preferredFocus);
+
+  if (direct) return direct;
+
+  const bounds = getTableSelectionBounds(anchors);
+
+  if (!bounds) return null;
+
+  return (
+    tryPair(
+      context.anchorAt(bounds.minRow, bounds.minCol),
+      context.anchorAt(bounds.maxRow, bounds.maxCol)
+    ) ??
+    tryPair(
+      context.anchorAt(bounds.minRow, bounds.maxCol),
+      context.anchorAt(bounds.maxRow, bounds.minCol)
+    )
+  );
+};
+
+export const createTableCellSelection = (
+  context: TableContext,
+  tablePath: Path,
+  anchors: readonly TableGridAnchor[],
+  anchorCell: TableGridAnchor,
+  focusCell: TableGridAnchor,
+  root?: string
+): GridCellSelection | NodeSelection | null => {
+  if (anchors.length === 0) return null;
+
+  const gridSelection = tryGridSelectionForAnchors(
+    context,
+    tablePath,
+    anchors,
+    anchorCell,
+    focusCell,
+    root
+  );
+
+  if (gridSelection) return gridSelection;
+
+  const paths = anchors.map((entry) => tablePath.concat(entry.path));
   const first = paths[0];
-  const anchorPath = view.tablePath.concat(view.anchor.path);
-  const focusPath = view.tablePath.concat(view.focus.path);
 
   if (!first) return null;
 
   return SelectionApi.nodes([first, ...paths.slice(1)], {
-    anchorPath,
-    focusPath,
+    anchorPath: tablePath.concat(anchorCell.path),
+    focusPath: tablePath.concat(focusCell.path),
     mode: 'block',
-    ...(view.root === undefined ? {} : { root: view.root }),
+    ...(root === undefined ? {} : { root }),
   });
+};
+
+export const createTableNodeSelection = (
+  view: TableSelectionView
+): GridCellSelection | NodeSelection | null => {
+  if (view.cellEntries.length <= 1) return null;
+
+  return createTableCellSelection(
+    view.context,
+    view.tablePath,
+    view.anchors,
+    view.anchor,
+    view.focus,
+    view.root
+  );
 };
 
 export const readTableSelectionViewMetrics = (): TableSelectionViewMetrics => ({

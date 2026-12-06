@@ -83,7 +83,11 @@ const getVerticalNavigationFocus = (
   selection: Selection
 ): Point | null =>
   readPliteViewSelection(editor)?.focus.point ??
-  (selection && !SelectionApi.isNode(selection) ? selection.focus : null);
+  (selection && SelectionApi.isText(selection)
+    ? selection.focus
+    : selection && SelectionApi.isMultiRange(selection)
+      ? selection.ranges[selection.primaryIndex].focus
+      : null);
 
 const resolveVerticalGoalX = (
   editor: ReactRuntimeEditor,

@@ -85,6 +85,7 @@ import {
   removeNodes,
   splitNodesKeepingType,
 } from '../transforms-node';
+import { select } from '../transforms-selection/select';
 import {
   getEmptyBlockBesideGrid,
   getGridBesideBlockEdge,
@@ -463,7 +464,13 @@ const resolveDeleteTarget = (
   if (!at) {
     return null;
   }
-  if (SelectionApi.isNode(at)) return null;
+  if (
+    SelectionApi.isNode(at) ||
+    SelectionApi.isGrid(at) ||
+    SelectionApi.isMultiRange(at)
+  ) {
+    return null;
+  }
   const initialAt = at;
 
   let isCollapsed = false;
@@ -2473,6 +2480,61 @@ export const deleteText: TextMutationMethods['delete'] = (
   editor,
   options = {}
 ) => {
+  if (options.at === undefined) {
+    const currentSelection = getCurrentSelection(editor);
+
+    if (currentSelection && SelectionApi.isMultiRange(currentSelection)) {
+      const { primaryIndex } = currentSelection;
+      const count = currentSelection.ranges.length;
+
+      for (let i = count - 1; i >= 0; i -= 1) {
+        const live = getCurrentSelection(editor);
+        const currentRange =
+          live && SelectionApi.isMultiRange(live)
+            ? live.ranges[i]
+            : live && SelectionApi.isText(live) && i === 0
+              ? live
+              : undefined;
+
+        if (!currentRange) continue;
+
+        deleteText(editor, { ...options, at: currentRange });
+
+        const after = getCurrentSelection(editor);
+
+        if (after && SelectionApi.isMultiRange(after) && after.ranges[i]) {
+          const edge = options.reverse
+            ? RangeApi.start(after.ranges[i])
+            : RangeApi.end(after.ranges[i]);
+          const nextRanges = after.ranges.map((r, idx) =>
+            idx === i ? { anchor: edge, focus: edge } : r
+          ) as [Range, ...Range[]];
+
+          select(
+            editor,
+            SelectionApi.multiRange(nextRanges, {
+              primaryIndex: Math.min(primaryIndex, nextRanges.length - 1),
+            })
+          );
+        }
+      }
+      return;
+    }
+
+    if (currentSelection && SelectionApi.isGrid(currentSelection)) {
+      const ranges = editor.read.selection.ranges();
+
+      for (let i = ranges.length - 1; i >= 0; i -= 1) {
+        const cellRange = ranges[i];
+
+        if (cellRange && RangeApi.isExpanded(cellRange)) {
+          deleteText(editor, { ...options, at: cellRange });
+        }
+      }
+      return;
+    }
+  }
+
   inRemovalRoot(editor, options.at, (tx, site) => {
     if (
       !options.voids &&

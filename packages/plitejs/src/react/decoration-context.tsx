@@ -8,6 +8,7 @@ import {
 
 import type { NodeKey, Range } from '..';
 import {
+  type CompiledNodeDecoration,
   type ContainerBlockDecorations,
   type DecorationContainerKey,
   type DecorationSlice,
@@ -26,6 +27,9 @@ export type PliteDecorationStore = Readonly<{
     containerKey: DecorationContainerKey
   ) => ContainerBlockDecorations<ReactNode>;
   getBlockFolds: () => ReadonlyArray<ResolvedBlockFold<ReactNode>>;
+  getNodeDecorationsSnapshot: (
+    nodeKey: NodeKey
+  ) => readonly CompiledNodeDecoration[];
   getNodeSnapshot: (nodeKey: NodeKey) => readonly DecorationSlice[];
   getTextStructuralSnapshot: (
     nodeKey: NodeKey
@@ -41,6 +45,10 @@ export type PliteDecorationStore = Readonly<{
   ) => () => void;
   subscribeBlockContainer: (
     containerKey: DecorationContainerKey,
+    listener: () => void
+  ) => () => void;
+  subscribeNodeDecorations: (
+    nodeKey: NodeKey,
     listener: () => void
   ) => () => void;
   subscribeNodeKey: (nodeKey: NodeKey, listener: () => void) => () => void;

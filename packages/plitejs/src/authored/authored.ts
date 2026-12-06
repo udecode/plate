@@ -3898,7 +3898,9 @@ export const createAuthoredPlugin = (
           input.removal ??
           (selectionBefore &&
           (SelectionApi.isNode(selectionBefore) ||
-            !RangeApi.isCollapsed(selectionBefore))
+            SelectionApi.isGrid(selectionBefore) ||
+            (SelectionApi.isText(selectionBefore) &&
+              !RangeApi.isCollapsed(selectionBefore)))
             ? {
                 root: input.selectionBeforeRoot,
                 selection: selectionBefore,
@@ -3923,7 +3925,25 @@ export const createAuthoredPlugin = (
               stored.nodeRange(selection.paths[0]).from,
               stored.nodeRange(getDefined(selection.paths.at(-1))).to,
             ]
-          : RangeApi.edges(selection).map((point) => stored.positionAt(point));
+          : SelectionApi.isGrid(selection)
+            ? (() => {
+                const a = stored.nodeRange(selection.anchorCellPath);
+                const f = stored.nodeRange(selection.focusCellPath);
+
+                return [Math.min(a.from, f.from), Math.max(a.to, f.to)];
+              })()
+            : SelectionApi.isMultiRange(selection)
+              ? (() => {
+                  const first = RangeApi.start(selection.ranges[0]);
+                  const last = RangeApi.end(
+                    getDefined(selection.ranges.at(-1))
+                  );
+
+                  return [stored.positionAt(first), stored.positionAt(last)];
+                })()
+              : RangeApi.edges(selection).map((point) =>
+                  stored.positionAt(point)
+                );
 
         if (
           !(input.change.empty

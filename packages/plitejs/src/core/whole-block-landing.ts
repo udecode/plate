@@ -110,10 +110,16 @@ export const resolveLandingRange = (
 export const readLandingRange = (
   state: LandingStateView,
   target: NodeTarget | EditorSelection | null | undefined
-): Range | null =>
-  !target || SelectionApi.isNode(target)
-    ? null
-    : (resolveLandingRange(state, target) ?? null);
+): Range | null => {
+  if (!target || SelectionApi.isNode(target) || SelectionApi.isGrid(target)) {
+    return null;
+  }
+  if (SelectionApi.isMultiRange(target)) {
+    return target.ranges[target.primaryIndex];
+  }
+
+  return resolveLandingRange(state, target) ?? null;
+};
 
 const getGridRole = (state: LandingStateView, node: Element) => {
   const structure = getCompiledEditorSchemaFromApi(

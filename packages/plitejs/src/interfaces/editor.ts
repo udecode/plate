@@ -118,8 +118,10 @@ import type {
 } from './schema';
 import type {
   EditorSelection,
+  GridCellSelection,
   NodeSelection,
   NodeSelectionMode,
+  ResolvedGridSelection,
   Selection,
 } from './selection';
 import { SelectionApi } from './selection';
@@ -990,6 +992,8 @@ export type EditorStateSelectionApi<
   V extends Value = Value,
 > = (() => Range | null) & {
   contains: (target: NodeTarget) => boolean;
+  /** Resolve the span-closed 2D cell footprint of the active (or supplied) `GridCellSelection`. */
+  grid: (selection?: GridCellSelection) => ResolvedGridSelection | null;
   intersects: (target: NodeTarget) => boolean;
   isAcrossBlocks: (options?: EditorSelectionBlockOptions) => boolean;
   isAtBlockEnd: (options?: EditorSelectionBlockOptions) => boolean;
@@ -1002,10 +1006,10 @@ export type EditorStateSelectionApi<
   isWithinBlock: (options?: EditorSelectionBlockOptions) => boolean;
   /** How the current node selection was made, or `null` without one. */
   nodeMode: () => NodeSelectionMode | null;
-  /** Exact live entries in the current node selection. */
+  /** Exact live entries in the current node or grid selection. */
   nodes: () => ReadonlyArray<NodeEntry<ReadDescendant<ValueDescendant<V>>>>;
   ranges: () => readonly Range[];
-  /** Return the complete semantic selection (`TextSelection`, `NodeSelection`, or `null`), preserving root metadata. */
+  /** Return the complete semantic selection (`TextSelection`, `NodeSelection`, `MultiRangeSelection`, `GridCellSelection`, or `null`), preserving root metadata. */
   value: () => Selection<TSelection>;
 };
 
@@ -1055,7 +1059,7 @@ export type EditorStateFragmentApi<V extends Value = Value> = (
 ) => ReadonlyArray<ReadDescendant<DescendantIn<V>>>;
 
 export type EditorSliceReadOptions = Readonly<{
-  at?: NodeSelection | Range;
+  at?: GridCellSelection | NodeSelection | Range;
 }>;
 
 export type EditorStateSliceApi<V extends Value = Value> = {

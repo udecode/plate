@@ -81,6 +81,11 @@ import {
   readEditorDocument,
   type EditorDocumentShapeIssue,
 } from './document-shape';
+import {
+  copyCompiledEditorSchemaApi,
+  getCompiledEditorSchemaFromApi,
+  registerCompiledEditorSchemaApi,
+} from './editor-runtime';
 import { loadElementIds } from './element-id';
 import {
   countElementOwnedRootBuilds,
@@ -1148,10 +1153,6 @@ const getElementAncestors = (
   return ancestors;
 };
 
-const COMPILED_SCHEMA_BY_API = new WeakMap<
-  EditorStateSchemaApi<any>,
-  () => CompiledEditorSchema | null
->();
 const INTERNAL_BY_API = new WeakMap<object, InternalEditorSchemaApi>();
 const REPRESENTATION_EDITOR_BY_API = new WeakMap<object, Editor>();
 const VALIDATED_DOCUMENT_ROOTS = new Map<string, WeakSet<object>>();
@@ -1211,14 +1212,7 @@ const referencedKeysOf = (schema: CompiledEditorSchema) => {
 const rootNodes = (document: DocumentIndex) =>
   document.nodes as NodeList<Descendant>;
 
-/**
- * Resolve the exact compiled artifact behind a candidate schema API.
- *
- * @internal
- */
-export const getCompiledEditorSchemaFromApi = (
-  schemaApi: EditorStateSchemaApi<any>
-) => COMPILED_SCHEMA_BY_API.get(schemaApi)?.() ?? null;
+export { getCompiledEditorSchemaFromApi };
 
 /** @internal */
 export const getInternalEditorSchemaFromApi = (
@@ -1254,11 +1248,10 @@ export const withMintingFitDocument = <V extends Value = Value>(
       },
     })
   ) as InternalEditorSchemaApi<V>;
-  const compiled = COMPILED_SCHEMA_BY_API.get(schemaApi);
   const internal = INTERNAL_BY_API.get(schemaApi);
   const representation = REPRESENTATION_EDITOR_BY_API.get(schemaApi);
 
-  if (compiled) COMPILED_SCHEMA_BY_API.set(wrapped, compiled);
+  copyCompiledEditorSchemaApi(schemaApi, wrapped);
   if (internal) INTERNAL_BY_API.set(wrapped, internal);
   if (representation) REPRESENTATION_EDITOR_BY_API.set(wrapped, representation);
 
@@ -6842,7 +6835,7 @@ export const createEditorSchema = <V extends Value = Value>(
     validateTextPropertiesAtValue,
   });
 
-  COMPILED_SCHEMA_BY_API.set(api, getDeclarativeSchema);
+  registerCompiledEditorSchemaApi(api, getDeclarativeSchema);
   INTERNAL_BY_API.set(api, api);
   REPRESENTATION_EDITOR_BY_API.set(api, representationEditor);
 

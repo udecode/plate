@@ -36,7 +36,11 @@ export const applyToggleMark = (
 
     if (!selection) return;
 
-    if (SelectionApi.isNode(selection)) {
+    if (
+      SelectionApi.isNode(selection) ||
+      SelectionApi.isGrid(selection) ||
+      SelectionApi.isMultiRange(selection)
+    ) {
       const schema = getEditorSchema(editor);
       const root = getSelectionRoot(editor, selection);
       const entries = withTransactionSpecDraftRead(editor, () =>

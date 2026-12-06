@@ -12,6 +12,7 @@ import type {
 } from '../../interfaces/decoration';
 import type { Editor } from '../../interfaces/editor';
 import { RangeApi, type Range } from '../../interfaces/range';
+import { SelectionApi } from '../../interfaces/selection';
 import type {
   AnchorGeometry,
   AnchorGeometryOptions,
@@ -279,13 +280,17 @@ export const createMultiBufferDecorationSource = <
 
       const sel = snapshot.selection;
 
-      if (sel && sel.ranges.length > 1) {
+      if (sel && SelectionApi.isMultiRange(sel)) {
         for (let i = 0; i < sel.ranges.length; i += 1) {
           if (i === sel.primaryIndex) continue;
           const range = sel.ranges[i];
           const startBlock = RangeApi.start(range).path[0];
 
-          if (RangeApi.isExpanded(range) && startBlock === blockIndex) {
+          if (
+            options.selectionAttributes !== undefined &&
+            RangeApi.isExpanded(range) &&
+            startBlock === blockIndex
+          ) {
             decorations.push({
               attributes: selectionAttributes,
               key: `${sourceId}:selection:${i}`,

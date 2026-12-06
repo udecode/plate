@@ -484,6 +484,17 @@ export type * from './interfaces/json';
 export * from './interfaces/location';
 export * from './interfaces/node';
 export * from './interfaces/selection';
+export {
+  createSelectionBookmark,
+  isSelectionBookmark,
+  mapSelectionBookmark,
+  resolveSelectionBookmark,
+  type MapSelectionBookmarkOptions,
+  type SelectionBookmark,
+  type SelectionNodeBookmark,
+  type SelectionPointBookmark,
+  type SelectionRangeBookmark,
+} from './core/selection-bookmark';
 export type * from './interfaces/schema';
 export type * from './interfaces/schema-validation';
 export * from './interfaces/path';

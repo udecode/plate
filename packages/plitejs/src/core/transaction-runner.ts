@@ -3117,11 +3117,7 @@ export const getCurrentCaret = (editor: Editor): SettledCaret => {
 export const getSelectionRoot = (
   editor: Editor,
   selection: NonNullable<Selection> | Range
-): string =>
-  (SelectionApi.isNode(selection)
-    ? selection.root
-    : (selection.anchor.root ?? selection.focus.root)) ??
-  getCurrentSelectionRoot(editor);
+): string => SelectionApi.root(selection) ?? getCurrentSelectionRoot(editor);
 
 export const getBaseCallRoot = (editor: Editor): string =>
   readCurrentSelection(editor) ||
@@ -3134,7 +3130,7 @@ export const getPublicSelection = (editor: Editor): Range | null => {
   const selection = readCurrentSelection(owner);
 
   if (selection === undefined || selection === null) return null;
-  if (SelectionApi.isNode(selection)) {
+  if (!SelectionApi.isText(selection)) {
     return getSelectionRange(
       owner,
       selection,
@@ -3458,20 +3454,52 @@ const withSelectionRoot = (
   if (root === MAIN_ROOT_KEY || SelectionApi.root(selection) !== undefined) {
     return selection;
   }
-  if (SelectionApi.isNode(selection)) {
-    return SelectionApi.nodes(selection.paths, {
-      anchorPath: selection.anchorPath,
-      focusPath: selection.focusPath,
-      mode: selection.mode,
-      root,
-    });
-  }
+  switch (selection.kind) {
+    case 'node': {
+      return SelectionApi.nodes(selection.paths, {
+        anchorPath: selection.anchorPath,
+        focusPath: selection.focusPath,
+        mode: selection.mode,
+        root,
+      });
+    }
 
-  return {
-    ...selection,
-    anchor: { ...selection.anchor, root },
-    focus: { ...selection.focus, root },
-  };
+    case 'grid': {
+      return SelectionApi.grid({
+        anchorCellPath: selection.anchorCellPath,
+        focusCellPath: selection.focusCellPath,
+        root,
+      });
+    }
+
+    case 'multi-range': {
+      return Object.freeze({
+        ...selection,
+        ranges: Object.freeze(
+          selection.ranges.map((range) =>
+            Object.freeze({
+              anchor: { ...range.anchor, root },
+              focus: { ...range.focus, root },
+            })
+          )
+        ) as typeof selection.ranges,
+      });
+    }
+
+    case 'text': {
+      return {
+        ...selection,
+        anchor: { ...selection.anchor, root },
+        focus: { ...selection.focus, root },
+      };
+    }
+
+    default: {
+      const _exhaustive: never = selection;
+
+      return _exhaustive;
+    }
+  }
 };
 
 const sameTargetPlacement = (
@@ -3482,7 +3510,7 @@ const sameTargetPlacement = (
 ): boolean => {
   if (left === null || right === null) return left === right;
   if (leftRoot !== rightRoot) return false;
-  if (SelectionApi.isNode(left) || SelectionApi.isNode(right)) {
+  if (!SelectionApi.isText(left) || !SelectionApi.isText(right)) {
     return SelectionApi.equals(left, right);
   }
 
@@ -4838,7 +4866,7 @@ const keepStrandedCaret = (
     if (path === null) {
       specContext.strandedCaret = { ...pending, selection };
     }
-    if (!path) return mapped;
+    if (!path || !SelectionApi.isText(selection)) return mapped;
 
     const point = { ...selection.anchor, offset: 0, path };
 
@@ -4852,7 +4880,7 @@ const keepStrandedCaret = (
 
   const held = caretBefore.selection;
 
-  if (!held || SelectionApi.isNode(held) || !RangeApi.isCollapsed(held)) {
+  if (!held || !SelectionApi.isText(held) || !RangeApi.isCollapsed(held)) {
     return mapped;
   }
 
@@ -7539,6 +7567,55 @@ const readSnapshotRecord = (input: unknown) => {
   };
 };
 
+const stripExplicitSelectionRoot = (
+  selection: EditorSelection
+): EditorSelection => {
+  switch (selection.kind) {
+    case 'node': {
+      return SelectionApi.nodes(selection.paths, {
+        anchorPath: selection.anchorPath,
+        focusPath: selection.focusPath,
+        mode: selection.mode,
+      });
+    }
+
+    case 'grid': {
+      return SelectionApi.grid({
+        anchorCellPath: selection.anchorCellPath,
+        focusCellPath: selection.focusCellPath,
+      });
+    }
+
+    case 'multi-range': {
+      return Object.freeze({
+        ...selection,
+        ranges: Object.freeze(
+          selection.ranges.map((range) =>
+            Object.freeze({
+              anchor: stripLocationRoots(range.anchor),
+              focus: stripLocationRoots(range.focus),
+            })
+          )
+        ) as typeof selection.ranges,
+      });
+    }
+
+    case 'text': {
+      return {
+        ...selection,
+        anchor: stripLocationRoots(selection.anchor),
+        focus: stripLocationRoots(selection.focus),
+      };
+    }
+
+    default: {
+      const _exhaustive: never = selection;
+
+      return _exhaustive;
+    }
+  }
+};
+
 const readDirectSnapshotInput = (
   editor: Editor,
   transformedInput: SnapshotInput
@@ -7728,17 +7805,7 @@ export const replaceTransformedSnapshot = (
     });
     const representationSelection =
       explicitSelection !== null
-        ? SelectionApi.isNode(explicitSelection)
-          ? SelectionApi.nodes(explicitSelection.paths, {
-              anchorPath: explicitSelection.anchorPath,
-              focusPath: explicitSelection.focusPath,
-              mode: explicitSelection.mode,
-            })
-          : {
-              ...explicitSelection,
-              anchor: stripLocationRoots(explicitSelection.anchor),
-              focus: stripLocationRoots(explicitSelection.focus),
-            }
+        ? stripExplicitSelectionRoot(explicitSelection)
         : null;
     const selectedInputChildren =
       selectedRoot === MAIN_ROOT_KEY
@@ -8332,20 +8399,60 @@ export const resolveSnapshotSelection = (
 
   if (selection === undefined || selection === null) return null;
 
-  if (SelectionApi.isNode(selection)) {
-    return selection.paths.every((path) => NodeApi.has(editor, path))
-      ? SelectionApi.nodes(selection.paths, {
-          anchorPath: selection.anchorPath,
-          focusPath: selection.focusPath,
-          mode: selection.mode,
-        })
-      : null;
+  switch (selection.kind) {
+    case 'node': {
+      return selection.paths.every((path) => NodeApi.has(editor, path))
+        ? SelectionApi.nodes(selection.paths, {
+            anchorPath: selection.anchorPath,
+            focusPath: selection.focusPath,
+            mode: selection.mode,
+          })
+        : null;
+    }
+
+    case 'grid': {
+      return NodeApi.has(editor, selection.anchorCellPath) &&
+        NodeApi.has(editor, selection.focusCellPath)
+        ? SelectionApi.grid({
+            anchorCellPath: selection.anchorCellPath,
+            focusCellPath: selection.focusCellPath,
+          })
+        : null;
+    }
+
+    case 'multi-range': {
+      const resolvedRanges: Range[] = [];
+
+      for (const range of selection.ranges) {
+        const anchor = resolveSnapshotPoint(editor, range.anchor);
+        const focus = resolveSnapshotPoint(editor, range.focus);
+
+        if (anchor && focus) resolvedRanges.push({ anchor, focus });
+      }
+
+      if (resolvedRanges.length === 0) return null;
+
+      return SelectionApi.multiRange(resolvedRanges as [Range, ...Range[]], {
+        primaryIndex: Math.min(
+          selection.primaryIndex,
+          resolvedRanges.length - 1
+        ),
+      });
+    }
+
+    case 'text': {
+      const anchor = resolveSnapshotPoint(editor, selection.anchor);
+      const focus = resolveSnapshotPoint(editor, selection.focus);
+
+      return anchor && focus ? { ...selection, anchor, focus } : null;
+    }
+
+    default: {
+      const _exhaustive: never = selection;
+
+      return _exhaustive;
+    }
   }
-
-  const anchor = resolveSnapshotPoint(editor, selection.anchor);
-  const focus = resolveSnapshotPoint(editor, selection.focus);
-
-  return anchor && focus ? { ...selection, anchor, focus } : null;
 };
 
 const resolveSnapshotPoint = (editor: Editor, point: Point): Point | null => {
@@ -8427,17 +8534,7 @@ export const initializeEditorSchemaSnapshot = (
       : MAIN_ROOT_KEY;
   const representationSelection =
     explicitSelection !== null
-      ? SelectionApi.isNode(explicitSelection)
-        ? SelectionApi.nodes(explicitSelection.paths, {
-            anchorPath: explicitSelection.anchorPath,
-            focusPath: explicitSelection.focusPath,
-            mode: explicitSelection.mode,
-          })
-        : {
-            ...explicitSelection,
-            anchor: stripLocationRoots(explicitSelection.anchor),
-            focus: stripLocationRoots(explicitSelection.focus),
-          }
+      ? stripExplicitSelectionRoot(explicitSelection)
       : null;
   const inputDocument = {
     children: snapshotInput.children as Value,

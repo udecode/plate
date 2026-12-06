@@ -448,7 +448,6 @@ export {
   type MultiBufferPointLocation,
   type MultiBufferRangeEdit,
   type MultiBufferRefusalReason,
-  type MultiBufferSelection,
   type MultiBufferSnapshot,
   normalizeVaultPath,
   openWorkspace,

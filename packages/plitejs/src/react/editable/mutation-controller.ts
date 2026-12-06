@@ -613,17 +613,33 @@ const applyRootLocalSelectionMoveCommand = ({
       failInvariant('Expected a document edge point for selection move');
     }
 
+    const textRange = SelectionApi.isMultiRange(selection)
+      ? selection.ranges[selection.primaryIndex]
+      : SelectionApi.isText(selection)
+        ? selection
+        : null;
+
+    if (!textRange) return false;
+
     dispatchCommand(editor, editorCommands.select, {
       target: command.extend
-        ? createRange(selection.anchor, point)
+        ? createRange(textRange.anchor, point)
         : createRange(point, point),
     });
     return true;
   }
 
+  const activeRange = SelectionApi.isMultiRange(selection)
+    ? selection.ranges[selection.primaryIndex]
+    : SelectionApi.isText(selection)
+      ? selection
+      : null;
+
+  if (!activeRange) return false;
+
   if (command.axis === 'line-boundary') {
     dispatchCommand(editor, editorCommands.select, {
-      target: getLineBoundarySelection(editor, selection, {
+      target: getLineBoundarySelection(editor, activeRange, {
         extend: Boolean(command.extend),
         reverse: Boolean(command.reverse),
       }),
@@ -640,7 +656,7 @@ const applyRootLocalSelectionMoveCommand = ({
     return true;
   }
 
-  if (RangeApi.isCollapsed(selection)) {
+  if (RangeApi.isCollapsed(activeRange)) {
     editorMove(editor, {
       reverse: command.reverse,
       unit: getSelectionMoveUnit(command),

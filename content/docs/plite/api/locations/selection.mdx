@@ -4,11 +4,16 @@ description: "Read active ranges, check node membership, and run semantic select
 ---
 
 `editor.read.selection()` returns the active Slate-shaped range. Plite owns the
-complete serializable selection state: text selection or one directional exact
-node selection. Plugins cannot add selection kinds.
+complete serializable selection state: text selection, directional exact node
+selection, canonical multi-range text selection, or 2D grid cell selection.
+Plugins cannot add selection kinds.
 
 ```typescript
-type EditorSelection = TextSelection | NodeSelection;
+type EditorSelection =
+  | GridCellSelection
+  | MultiRangeSelection
+  | NodeSelection
+  | TextSelection;
 type Selection<TSelection extends EditorSelection = EditorSelection> =
   | TSelection
   | null;
@@ -49,11 +54,20 @@ selection-kind test.
 
 #### `editor.read.selection.value() => Selection`
 
-Read the complete serializable selection (`TextSelection | NodeSelection | null`).
+Read the complete serializable selection (`GridCellSelection | MultiRangeSelection | NodeSelection | TextSelection | null`).
 On a model editor, this returns the active selection in any root, preserving
-named roots and exact `NodeSelection` fields. On a root-scoped view editor, it
+named roots and exact structured selection fields. On a root-scoped view editor, it
 returns the selection for that view's root or `null`. Use `state.selection.value()`
 or `tx.selection.value()` inside a read or update callback.
+
+#### `editor.read.selection.grid(selection?: GridCellSelection) => ResolvedGridSelection | null`
+
+Resolve the active `GridCellSelection` (or an explicit `GridCellSelection`) against
+the schema-declared grid structure (`structure: { kind: 'grid' }`) into its
+span-closed 2D bounds, `gridPath`, and row-major `cellPaths`. Returns `null`
+when no grid selection is active or the endpoints do not resolve inside one grid.
+Use `state.selection.grid()` or `tx.selection.grid()` inside a read or update
+callback.
 
 #### `editor.read.selection.nodeMode() => NodeSelectionMode | null`
 
@@ -69,7 +83,8 @@ type NodeSelectionMode = "block" | "object";
 #### `editor.read.selection.ranges() => readonly Range[]`
 
 Read every exact range in the current selection. Text selections return one
-range and node selections return one range per selected path. Each result is a
+range, multi-range selections return their ascending disjoint ranges, and node
+or grid selections return one range per selected node or cell. Each result is a
 plain `Range`. A missing selection returns an empty array.
 
 Use `state.selection.ranges()` or `tx.selection.ranges()` inside a read or
@@ -120,14 +135,35 @@ on a collapsed text selection.
 
 Strictly check the built-in node-selection shape and canonical path membership.
 
+#### `SelectionApi.isMultiRange(value: unknown) => value is MultiRangeSelection`
+
+Strictly check the built-in multi-range selection shape (`>= 2` ascending,
+disjoint ranges in one root with a valid `primaryIndex`).
+
+#### `SelectionApi.isGrid(value: unknown) => value is GridCellSelection`
+
+Strictly check the built-in 2D grid cell selection shape (`anchorCellPath` and
+`focusCellPath` sharing one grid ancestor path).
+
 #### `SelectionApi.root(selection) => NamedRootKey | undefined`
 
-Read the named root declared by a text or node selection. A primary-root
-selection returns `undefined`.
+Read the named root declared by a text, node, multi-range, or grid selection. A
+primary-root selection returns `undefined`.
 
 #### `SelectionApi.text(range: Range, options?) => TextSelection`
 
 Create a text selection from a range and optional affinity or insertion marks.
+
+#### `SelectionApi.multiRange(ranges: readonly [Range, ...Range[]], options?) => MultiRangeSelection | TextSelection`
+
+Canonicalize one or more text ranges in one root by sorting in document order
+and merging touching or overlapping ranges (preserving the primary range's
+direction). Collapses to a `TextSelection` when one canonical range remains.
+
+#### `SelectionApi.grid(options: GridCellSelectionOptions) => GridCellSelection`
+
+Create a 2D grid cell selection from `anchorCellPath`, `focusCellPath`, and an
+optional named `root`. Both cell paths must share the same grid ancestor path.
 
 #### `SelectionApi.nodes(paths: readonly [Path, ...Path[]], options: NodeSelectionOptions) => NodeSelection`
 
@@ -143,6 +179,31 @@ Read exact selected entries with `editor.read.selection.nodes()` or
 `tx.selection.nodes()`. Use `editor.read.nodes.blocks()` to project the active
 selection to schema blocks. `ranges()` projects one range per selected node,
 while `contains` and `intersects` evaluate those exact projections.
+
+## Selection bookmarks
+
+Create pure-JSON bookmarks (without embedded document copies) for any
+`EditorSelection` arm, map them forward through `DocumentChange` transactions
+(including CRDT sync, branches, and history undo/redo), and resolve them back
+to a validated `EditorSelection | null`.
+
+```typescript
+import {
+  createSelectionBookmark,
+  mapSelectionBookmark,
+  resolveSelectionBookmark,
+} from "plitejs";
+
+const bookmark = createSelectionBookmark(editor);
+
+if (bookmark) {
+  const mapped = mapSelectionBookmark(bookmark, commit.changes);
+  const restored = mapped ? resolveSelectionBookmark(editor, mapped) : null;
+}
+```
+
+Pass `{ base }` to `mapSelectionBookmark` when mapping through an unbound V4
+`DocumentChange` loaded via `DocumentChange.fromJSON`.
 
 ## Editor validation
 

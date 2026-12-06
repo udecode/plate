@@ -129,6 +129,63 @@ export const applyInsertTextCommand: EditorStaticApi['insertText'] = (
         );
       }
 
+      if (!hasExplicitAt && SelectionApi.isMultiRange(target)) {
+        const { primaryIndex } = target;
+        const count = target.ranges.length;
+
+        tx.setSelection(target);
+        for (let i = count - 1; i >= 0; i -= 1) {
+          const live = tx.getModelSelection();
+          const currentRange =
+            live && SelectionApi.isMultiRange(live)
+              ? live.ranges[i]
+              : live && SelectionApi.isText(live) && i === 0
+                ? live
+                : undefined;
+
+          if (
+            !currentRange ||
+            shouldIgnoreTarget(editor, currentRange, options)
+          ) {
+            continue;
+          }
+
+          const limited = limitTextInsert(getEditorStateView(editor), text, {
+            at: currentRange,
+          });
+
+          if (limited.length === 0 && text.length > 0) continue;
+
+          const nextOptions = {
+            ...options,
+            at: currentRange,
+          };
+
+          copyExplicitReplacementMarks(options, nextOptions);
+          applyInsertText(editor, limited, nextOptions);
+
+          const after = tx.getModelSelection();
+
+          if (after && SelectionApi.isMultiRange(after) && after.ranges[i]) {
+            const end = RangeApi.end(after.ranges[i]);
+            const nextRanges = after.ranges.map((r, idx) =>
+              idx === i ? { anchor: end, focus: end } : r
+            ) as [Range, ...Range[]];
+
+            tx.setSelection(
+              SelectionApi.multiRange(nextRanges, {
+                primaryIndex: Math.min(primaryIndex, nextRanges.length - 1),
+              })
+            );
+          } else if (after && SelectionApi.isText(after)) {
+            const end = RangeApi.end(after);
+
+            tx.setSelection(SelectionApi.text({ anchor: end, focus: end }));
+          }
+        }
+        return;
+      }
+
       if (
         !target ||
         !LocationApi.isLocation(target) ||

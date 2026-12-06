@@ -7,6 +7,7 @@ import {
 } from 'react';
 
 import { SelectionApi } from '../..';
+import { isModelOnlySelection } from '../../core/selection-protocol';
 import {
   capturePlacement,
   getPlacementGeneration,
@@ -683,7 +684,7 @@ export const useRuntimeFocusMouseEvents = ({
 
       const handled = onMouseUp?.(event) ?? event.defaultPrevented;
 
-      if (SelectionApi.isNode(readRuntimeSelection(editor))) {
+      if (isModelOnlySelection(readRuntimeSelection(editor))) {
         syncDOMSelectionToEditor();
         return;
       }

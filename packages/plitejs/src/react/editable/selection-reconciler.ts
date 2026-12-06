@@ -13,9 +13,9 @@ import {
   PointApi,
   type Range,
   RangeApi,
-  SelectionApi,
 } from '../..';
 import { tripleClickedBlock } from '../../core/editor-commands';
+import { isModelOnlySelection } from '../../core/selection-protocol';
 import {
   containsShadowAware,
   type DOMRange,
@@ -359,7 +359,7 @@ export const applyEditableClick = ({
     !domSelectionEndpoints.focusNode;
   const modelSelectionOwnsClick =
     isEditableModelSelectionPreferred(inputController) &&
-    (SelectionApi.isNode(readRuntimeSelection(editor)) || domHasNoRange);
+    (isModelOnlySelection(readRuntimeSelection(editor)) || domHasNoRange);
   const modelTargetOwnsSelection =
     modelSelectionOwnsClick ||
     preferModelSelectionForSelectableOwnerTarget({

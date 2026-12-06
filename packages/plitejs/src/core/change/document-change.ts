@@ -923,6 +923,17 @@ export const getAuthoritativeV4Steps = (
 };
 
 /** @internal */
+export const getDocumentChangeLazyBefore = (
+  change: DocumentChange
+): JsonEditorValue | undefined => {
+  const state = requireDocumentChangeState(change);
+
+  return state.lazySteps?.kind === 'snapshot'
+    ? state.lazySteps.before
+    : undefined;
+};
+
+/** @internal */
 export const getV4Steps = (
   change: DocumentChange
 ): readonly V4Step[] | null => {

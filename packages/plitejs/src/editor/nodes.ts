@@ -88,6 +88,62 @@ export function* nodes<T extends Node>(
     return;
   }
 
+  if (SelectionApi.isGrid(at)) {
+    const grid = editor.read.selection.grid(at);
+
+    if (!grid) return;
+    const paths = reverse ? [...grid.cellPaths].reverse() : grid.cellPaths;
+
+    if (mode === 'all') {
+      for (const path of paths) {
+        yield* nodes(editor, {
+          ...options,
+          at: path,
+        } as EditorNodesOptions<Node>) as Generator<
+          NodeEntry<T>,
+          void,
+          undefined
+        >;
+      }
+      return;
+    }
+    const entries = paths.flatMap((path) => {
+      const node = NodeApi.getIf(editor, path);
+
+      return node && match(node, path)
+        ? ([[node, path]] as unknown as Array<NodeEntry<T>>)
+        : [];
+    });
+
+    if (universal && entries.length !== paths.length) return;
+    yield* entries;
+    return;
+  }
+
+  if (SelectionApi.isMultiRange(at)) {
+    const ranges = reverse ? [...at.ranges].reverse() : at.ranges;
+    const seen = new Set<string>();
+
+    for (const range of ranges) {
+      for (const entry of nodes(editor, {
+        ...options,
+        at: range,
+      } as EditorNodesOptions<Node>) as Generator<
+        NodeEntry<T>,
+        void,
+        undefined
+      >) {
+        const key = entry[1].join(',');
+
+        if (!seen.has(key)) {
+          seen.add(key);
+          yield entry;
+        }
+      }
+    }
+    return;
+  }
+
   let from: Path;
   let to: Path;
 

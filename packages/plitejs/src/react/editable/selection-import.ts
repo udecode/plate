@@ -11,6 +11,7 @@ import {
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { isEditorLensView } from '../../core/lens-host';
 import { asSelectionMotion } from '../../core/public-state';
+import { isModelOnlySelection } from '../../core/selection-protocol';
 import { getSelectionStateCaret } from '../../core/selection-state';
 import {
   clearCaretUnlessHeldElsewhere,
@@ -756,7 +757,7 @@ export const applyEditableDOMSelectionChange = ({
   const currentSelectionRange = getSelectionDOMRange(editor, currentSelection);
 
   if (
-    SelectionApi.isNode(currentSelection) &&
+    isModelOnlySelection(currentSelection) &&
     !selectionAnchorNode &&
     !selectionFocusNode
   ) {

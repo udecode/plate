@@ -19,6 +19,7 @@ import {
   type Path,
   PathApi,
   type Point,
+  type Range,
   SelectionApi,
   type Value,
 } from '../interfaces';
@@ -143,9 +144,13 @@ export const replaceChildren = <
     at.every((part, depth) => path[depth] === part) &&
     path[at.length] >= index &&
     path[at.length] < index + replacedChildren.length;
-  const retainedSelection = SelectionApi.isNode(selection)
-    ? selection.paths.every(pathIsReplaced)
-      ? (() => {
+  const retainedSelection = (() => {
+    if (!selection) return undefined;
+
+    switch (selection.kind) {
+      case 'node': {
+        if (!selection.paths.every(pathIsReplaced)) return undefined;
+        {
           const mapped = selection.paths.map((path) => {
             const target = NodeApi.get(editor, path);
             const relativePath = findNodeReferencePath(children, target);
@@ -177,20 +182,104 @@ export const replaceChildren = <
             mode: selection.mode,
             ...(selection.root === undefined ? {} : { root: selection.root }),
           });
-        })()
-      : undefined
-    : SelectionApi.isText(selection) &&
-        pointIsReplaced(selection.anchor) &&
-        pointIsReplaced(selection.focus)
-      ? (() => {
+        }
+      }
+
+      case 'grid': {
+        if (
+          !pathIsReplaced(selection.anchorCellPath) ||
+          !pathIsReplaced(selection.focusCellPath)
+        ) {
+          return undefined;
+        }
+        const mapCell = (cellPath: Path) => {
+          const target = NodeApi.get(editor, cellPath);
+          const relativePath = findNodeReferencePath(children, target);
+
+          return relativePath
+            ? [...at, index + relativePath[0], ...relativePath.slice(1)]
+            : null;
+        };
+        const anchorCellPath = mapCell(selection.anchorCellPath);
+        const focusCellPath = mapCell(selection.focusCellPath);
+
+        if (
+          !anchorCellPath ||
+          !focusCellPath ||
+          anchorCellPath.length < 3 ||
+          focusCellPath.length !== anchorCellPath.length ||
+          !PathApi.equals(
+            anchorCellPath.slice(0, -2),
+            focusCellPath.slice(0, -2)
+          )
+        ) {
+          return null;
+        }
+
+        return SelectionApi.grid({
+          anchorCellPath,
+          focusCellPath,
+          ...(selection.root === undefined ? {} : { root: selection.root }),
+        });
+      }
+
+      case 'multi-range': {
+        if (
+          !selection.ranges.some(
+            (range) =>
+              pointIsReplaced(range.anchor) || pointIsReplaced(range.focus)
+          )
+        ) {
+          return undefined;
+        }
+        const mappedRanges: Range[] = [];
+
+        for (const range of selection.ranges) {
+          const anchor = pointIsReplaced(range.anchor)
+            ? mapPointByReference(range.anchor)
+            : range.anchor;
+          const focus = pointIsReplaced(range.focus)
+            ? mapPointByReference(range.focus)
+            : range.focus;
+
+          if (!anchor || !focus) return null;
+          mappedRanges.push({ anchor, focus });
+        }
+
+        if (mappedRanges.length === 0) return null;
+
+        return SelectionApi.multiRange(mappedRanges as [Range, ...Range[]], {
+          primaryIndex: Math.min(
+            selection.primaryIndex,
+            mappedRanges.length - 1
+          ),
+        });
+      }
+
+      case 'text': {
+        if (
+          !pointIsReplaced(selection.anchor) ||
+          !pointIsReplaced(selection.focus)
+        ) {
+          return undefined;
+        }
+        {
           const anchor = mapPointByReference(selection.anchor);
           const focus = mapPointByReference(selection.focus);
 
           if (!anchor || !focus) return null;
 
           return { ...selection, anchor, focus };
-        })()
-      : undefined;
+        }
+      }
+
+      default: {
+        const _exhaustive: never = selection;
+
+        return _exhaustive;
+      }
+    }
+  })();
   const selectionAfter =
     newSelection === undefined ? retainedSelection : newSelection;
   const storedCopies = findNewNodes(owner, children, at, index);

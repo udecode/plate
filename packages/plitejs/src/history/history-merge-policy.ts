@@ -123,8 +123,16 @@ const selectionReplacesContentInRoot = (
   root: RootKey
 ) => {
   if (!selection) return false;
-  if (SelectionApi.isNode(selection)) {
+  if (SelectionApi.isNode(selection) || SelectionApi.isGrid(selection)) {
     return (SelectionApi.root(selection) ?? fallbackRoot) === root;
+  }
+  if (SelectionApi.isMultiRange(selection)) {
+    const selectionRoot = SelectionApi.root(selection) ?? fallbackRoot;
+
+    return (
+      selectionRoot === root &&
+      selection.ranges.some((range) => !RangeApi.isCollapsed(range))
+    );
   }
 
   return Boolean(

@@ -1743,6 +1743,29 @@ export const steps = [
     key: [],
   },
   {
+    name: 'structured-selection-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:structured-selection-invariants',
+    light: 'pnpm check:structured-selection-invariants --light',
+    invariant:
+      'MultiRangeSelection canonicalization and reverse-order algebra, 2D GridCellSelection occupancy/span-closure/AST-index/5000-row O(1) cache work count, and pure-JSON SelectionBookmark round-trip/V4/branch/history transforms without fill.* ID leaks.',
+    fix: 'Fix packages/plitejs/src/interfaces/selection.ts, packages/plitejs/src/core/{grid-selection,selection-bookmark,selection-protocol}.ts, or packages/plitejs/src/editor/; debug with pnpm check:structured-selection-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/structured-selection-invariants.ts',
+      'packages/plitejs/src/interfaces/selection.ts',
+      'packages/plitejs/src/core/grid-selection.ts',
+      'packages/plitejs/src/core/selection-bookmark.ts',
+      'packages/plitejs/src/core/selection-protocol.ts',
+      'packages/plitejs/src/react/node-decoration-host.ts',
+      'packages/plitejs/src/react/selection-decorations.ts',
+      'packages/plitejs/src/workspace/multibuffer.ts',
+      'packages/platejs/src/features/table/lib/internal/selection.ts',
+      'packages/platejs/src/react/features/table/TablePlugin.tsx'
+    ),
+    key: [],
+  },
+  {
     name: 'workspace-transclusion-invariants',
     cores: 2,
     private: true,

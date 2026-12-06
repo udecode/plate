@@ -33,11 +33,7 @@ import { type Path, PathApi } from '../interfaces/path';
 import { type Point, PointApi } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
 import type { RecordSetHandle, SchemaRecordScope } from '../interfaces/schema';
-import {
-  type NodeSelection,
-  SelectionApi,
-  type TextSelection,
-} from '../interfaces/selection';
+import { type EditorSelection, SelectionApi } from '../interfaces/selection';
 import { TextApi } from '../interfaces/text';
 import { getDefined } from '../internal/get-defined';
 import { readNamedRootChildren } from '../internal/root-location';
@@ -2340,69 +2336,148 @@ export class LensSession {
   ): Selection {
     if (!selection) return null;
 
-    if (SelectionApi.isNode(selection)) {
-      const root = toInternalRoot(selection.root) || defaultRoot;
-      const anchorPath = this.mapCanonicalPathToView(
-        selection.anchorPath,
-        root,
-        snap
-      );
-      const focusPath = this.mapCanonicalPathToView(
-        selection.focusPath,
-        root,
-        snap
-      );
+    switch (selection.kind) {
+      case 'node': {
+        const root = toInternalRoot(selection.root) || defaultRoot;
+        const anchorPath = this.mapCanonicalPathToView(
+          selection.anchorPath,
+          root,
+          snap
+        );
+        const focusPath = this.mapCanonicalPathToView(
+          selection.focusPath,
+          root,
+          snap
+        );
 
-      if (!anchorPath || !focusPath) return null;
+        if (!anchorPath || !focusPath) return null;
 
-      const mappedPaths: Path[] = [];
+        const mappedPaths: Path[] = [];
 
-      for (const p of selection.paths) {
-        const mapped = this.mapCanonicalPathToView(p, root, snap);
+        for (const p of selection.paths) {
+          const mapped = this.mapCanonicalPathToView(p, root, snap);
 
-        if (!mapped) return null;
-        mappedPaths.push(mapped);
+          if (!mapped) return null;
+          mappedPaths.push(mapped);
+        }
+
+        const firstMapped = mappedPaths[0];
+
+        if (!firstMapped) return null;
+
+        return SelectionApi.nodes([firstMapped, ...mappedPaths.slice(1)], {
+          anchorPath,
+          focusPath,
+          mode: selection.mode,
+          ...(selection.root !== undefined ? { root: selection.root } : {}),
+        });
       }
 
-      const firstMapped = mappedPaths[0];
+      case 'grid': {
+        const root = toInternalRoot(selection.root) || defaultRoot;
+        const anchorCellPath = this.mapCanonicalPathToView(
+          selection.anchorCellPath,
+          root,
+          snap
+        );
+        const focusCellPath = this.mapCanonicalPathToView(
+          selection.focusCellPath,
+          root,
+          snap
+        );
 
-      if (!firstMapped) return null;
+        if (
+          !anchorCellPath ||
+          !focusCellPath ||
+          anchorCellPath.length < 3 ||
+          focusCellPath.length !== anchorCellPath.length ||
+          !PathApi.equals(
+            anchorCellPath.slice(0, -2),
+            focusCellPath.slice(0, -2)
+          )
+        ) {
+          return null;
+        }
 
-      return SelectionApi.nodes([firstMapped, ...mappedPaths.slice(1)], {
-        anchorPath,
-        focusPath,
-        mode: selection.mode,
-        ...(selection.root !== undefined ? { root: selection.root } : {}),
-      });
+        return SelectionApi.grid({
+          anchorCellPath,
+          focusCellPath,
+          ...(selection.root !== undefined ? { root: selection.root } : {}),
+        });
+      }
+
+      case 'multi-range': {
+        const mappedRanges: Range[] = [];
+
+        for (const range of selection.ranges) {
+          const anchorRoot = toInternalRoot(range.anchor.root) || defaultRoot;
+          const focusRoot = toInternalRoot(range.focus.root) || defaultRoot;
+
+          if (anchorRoot !== focusRoot) continue;
+          const anchor = this.mapCanonicalPointToView(
+            range.anchor,
+            anchorRoot,
+            snap
+          );
+          const focus = this.mapCanonicalPointToView(
+            range.focus,
+            focusRoot,
+            snap
+          );
+
+          if (anchor && focus) {
+            mappedRanges.push({ anchor, focus });
+          }
+        }
+
+        if (mappedRanges.length === 0) return null;
+
+        return SelectionApi.multiRange(mappedRanges as [Range, ...Range[]], {
+          primaryIndex: Math.min(
+            selection.primaryIndex,
+            mappedRanges.length - 1
+          ),
+        });
+      }
+
+      case 'text': {
+        const anchorRoot = toInternalRoot(selection.anchor.root) || defaultRoot;
+        const focusRoot = toInternalRoot(selection.focus.root) || defaultRoot;
+
+        if (anchorRoot !== focusRoot) return null;
+
+        const anchor = this.mapCanonicalPointToView(
+          selection.anchor,
+          anchorRoot,
+          snap
+        );
+        const focus = this.mapCanonicalPointToView(
+          selection.focus,
+          focusRoot,
+          snap
+        );
+
+        if (!anchor || !focus) return null;
+
+        return SelectionApi.text(
+          { anchor, focus },
+          {
+            ...(selection.affinity !== undefined
+              ? { affinity: selection.affinity }
+              : {}),
+            ...(selection.marks !== undefined
+              ? { marks: selection.marks }
+              : {}),
+          }
+        );
+      }
+
+      default: {
+        const _exhaustive: never = selection;
+
+        return _exhaustive;
+      }
     }
-
-    const anchorRoot = toInternalRoot(selection.anchor.root) || defaultRoot;
-    const focusRoot = toInternalRoot(selection.focus.root) || defaultRoot;
-
-    if (anchorRoot !== focusRoot) return null;
-
-    const anchor = this.mapCanonicalPointToView(
-      selection.anchor,
-      anchorRoot,
-      snap
-    );
-    const focus = this.mapCanonicalPointToView(
-      selection.focus,
-      focusRoot,
-      snap
-    );
-
-    if (!anchor || !focus) return null;
-
-    return SelectionApi.text(
-      { anchor, focus },
-      {
-        ...(selection.affinity !== undefined
-          ? { affinity: selection.affinity }
-          : {}),
-        ...(selection.marks !== undefined ? { marks: selection.marks } : {}),
-      }
-    );
   }
 
   /**
@@ -2770,7 +2845,7 @@ export class LensSession {
     target: EditorSelectionTarget,
     defaultRoot: string,
     snap: LensProjectionSnapshot
-  ): NodeSelection | TextSelection | null {
+  ): EditorSelection | null {
     if (SelectionApi.isNode(target)) {
       const root = toInternalRoot(target.root) || defaultRoot;
       const paths: Path[] = [];
@@ -2809,6 +2884,62 @@ export class LensSession {
       } catch {
         return null;
       }
+    }
+
+    if (SelectionApi.isGrid(target)) {
+      const root = toInternalRoot(target.root) || defaultRoot;
+
+      try {
+        const anchorCellPath = this.liftViewPath(
+          target.anchorCellPath,
+          'existing',
+          root,
+          snap
+        );
+        const focusCellPath = this.liftViewPath(
+          target.focusCellPath,
+          'existing',
+          root,
+          snap
+        );
+
+        if (
+          anchorCellPath.length < 3 ||
+          focusCellPath.length !== anchorCellPath.length ||
+          !PathApi.equals(
+            anchorCellPath.slice(0, -2),
+            focusCellPath.slice(0, -2)
+          )
+        ) {
+          return null;
+        }
+
+        return SelectionApi.grid({
+          anchorCellPath,
+          focusCellPath,
+          ...(target.root !== undefined ? { root: target.root } : {}),
+        });
+      } catch {
+        return null;
+      }
+    }
+
+    if (SelectionApi.isMultiRange(target)) {
+      const liftedRanges: Range[] = [];
+
+      for (const range of target.ranges) {
+        try {
+          liftedRanges.push(this.liftViewRange(range, defaultRoot, snap).range);
+        } catch {
+          return null;
+        }
+      }
+
+      if (liftedRanges.length === 0) return null;
+
+      return SelectionApi.multiRange(liftedRanges as [Range, ...Range[]], {
+        primaryIndex: Math.min(target.primaryIndex, liftedRanges.length - 1),
+      });
     }
 
     if (RangeApi.isRange(target)) {

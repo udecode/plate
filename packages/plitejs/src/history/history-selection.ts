@@ -33,24 +33,60 @@ export const cloneSelection = (
 ): Selection => {
   if (!selection) return null;
 
-  if (SelectionApi.isNode(selection)) {
-    const selectionRoot = selection.root ?? root;
+  switch (selection.kind) {
+    case 'node': {
+      const selectionRoot = selection.root ?? root;
 
-    return SelectionApi.nodes(selection.paths, {
-      anchorPath: selection.anchorPath,
-      focusPath: selection.focusPath,
-      mode: selection.mode,
-      ...(selectionRoot && selectionRoot !== MAIN_ROOT_KEY
-        ? { root: selectionRoot }
-        : {}),
-    });
+      return SelectionApi.nodes(selection.paths, {
+        anchorPath: selection.anchorPath,
+        focusPath: selection.focusPath,
+        mode: selection.mode,
+        ...(selectionRoot && selectionRoot !== MAIN_ROOT_KEY
+          ? { root: selectionRoot }
+          : {}),
+      });
+    }
+
+    case 'grid': {
+      const selectionRoot = selection.root ?? root;
+
+      return SelectionApi.grid({
+        anchorCellPath: selection.anchorCellPath,
+        focusCellPath: selection.focusCellPath,
+        ...(selectionRoot && selectionRoot !== MAIN_ROOT_KEY
+          ? { root: selectionRoot }
+          : {}),
+      });
+    }
+
+    case 'multi-range': {
+      return Object.freeze({
+        ...selection,
+        ranges: Object.freeze(
+          selection.ranges.map((range) =>
+            Object.freeze({
+              anchor: clonePoint(range.anchor, root),
+              focus: clonePoint(range.focus, root),
+            })
+          )
+        ) as typeof selection.ranges,
+      });
+    }
+
+    case 'text': {
+      return {
+        ...selection,
+        anchor: clonePoint(selection.anchor, root),
+        focus: clonePoint(selection.focus, root),
+      };
+    }
+
+    default: {
+      const _exhaustive: never = selection;
+
+      return _exhaustive;
+    }
   }
-
-  return {
-    ...selection,
-    anchor: clonePoint(selection.anchor, root),
-    focus: clonePoint(selection.focus, root),
-  };
 };
 
 const getBatchRoots = <V extends Value>(batch: Batch<V>) =>

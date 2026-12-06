@@ -72,17 +72,50 @@ const isSetRoot = (site: SetSite, root: string) =>
 
 const memberOf = (selection: EditorSelection | null): number | null => {
   if (!selection) return null;
-  if (SelectionApi.isNode(selection)) {
-    const slot = selection.paths[0][0];
 
-    return slot !== undefined &&
-      selection.paths.every((path) => path[0] === slot)
-      ? slot
-      : null;
+  switch (selection.kind) {
+    case 'node': {
+      const slot = selection.paths[0][0];
+
+      return slot !== undefined &&
+        selection.paths.every((path) => path[0] === slot)
+        ? slot
+        : null;
+    }
+
+    case 'grid': {
+      const anchorSlot = selection.anchorCellPath[0];
+      const focusSlot = selection.focusCellPath[0];
+
+      return anchorSlot !== undefined && anchorSlot === focusSlot
+        ? anchorSlot
+        : null;
+    }
+
+    case 'multi-range': {
+      const slot = selection.ranges[0].anchor.path[0];
+
+      return slot !== undefined &&
+        selection.ranges.every(
+          (range) =>
+            range.anchor.path[0] === slot && range.focus.path[0] === slot
+        )
+        ? slot
+        : null;
+    }
+
+    case 'text': {
+      const { anchor, focus } = selection;
+
+      return anchor.path[0] === focus.path[0] ? (anchor.path[0] ?? null) : null;
+    }
+
+    default: {
+      const _exhaustive: never = selection;
+
+      return _exhaustive;
+    }
   }
-  const { anchor, focus } = selection;
-
-  return anchor.path[0] === focus.path[0] ? (anchor.path[0] ?? null) : null;
 };
 
 const memberEdge = (
@@ -229,8 +262,8 @@ const nextSession = (
   const sameRun =
     !!previous.selection &&
     !!selection &&
-    !SelectionApi.isNode(previous.selection) &&
-    !SelectionApi.isNode(selection) &&
+    SelectionApi.isText(previous.selection) &&
+    SelectionApi.isText(selection) &&
     previous.root === root &&
     previous.selection.anchor.path[0] === selection.anchor.path[0];
 
@@ -267,11 +300,68 @@ export const settleCaret = (
     });
   }
   const member = root === previous.root ? memberOf(previous.selection) : null;
-  const selection = SelectionApi.isNode(written)
-    ? law === 'move' && member !== null && leavesMember(written, member)
-      ? previous.selection
-      : keepNodeMember(written, member)
-    : settleText(site, root, written, member, law);
+  const selection = (() => {
+    switch (written.kind) {
+      case 'node': {
+        return law === 'move' &&
+          member !== null &&
+          leavesMember(written, member)
+          ? previous.selection
+          : keepNodeMember(written, member);
+      }
+
+      case 'grid': {
+        const slot = written.anchorCellPath[0];
+
+        return law === 'move' && member !== null && slot !== member
+          ? previous.selection
+          : brand(written);
+      }
+
+      case 'multi-range': {
+        const primary = written.ranges[written.primaryIndex];
+        const keepSlot =
+          law === 'move' && member !== null
+            ? member
+            : (primary.anchor.path[0] ?? 0);
+        const clampedRanges: Range[] = [];
+
+        for (const range of written.ranges) {
+          const clamped = clampToMember(site, root, range, keepSlot);
+
+          if (SelectionApi.isText(clamped)) {
+            clampedRanges.push({
+              anchor: clamped.anchor,
+              focus: clamped.focus,
+            });
+          }
+        }
+
+        if (clampedRanges.length === 0) {
+          return memberSelection(root, keepSlot);
+        }
+
+        return brand(
+          SelectionApi.multiRange(clampedRanges as [Range, ...Range[]], {
+            primaryIndex: Math.min(
+              written.primaryIndex,
+              clampedRanges.length - 1
+            ),
+          })
+        );
+      }
+
+      case 'text': {
+        return settleText(site, root, written, member, law);
+      }
+
+      default: {
+        const _exhaustive: never = written;
+
+        return _exhaustive;
+      }
+    }
+  })();
 
   return Object.freeze({
     root,
@@ -343,9 +433,9 @@ export const settleRange = (
   }
   const kept = clampToMember(site, root, range, anchorSlot ?? 0);
 
-  return SelectionApi.isNode(kept)
-    ? null
-    : ({ anchor: kept.anchor, focus: kept.focus } as SettledRange);
+  return SelectionApi.isText(kept)
+    ? ({ anchor: kept.anchor, focus: kept.focus } as SettledRange)
+    : null;
 };
 
 export const settleShown = (

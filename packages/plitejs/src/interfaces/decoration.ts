@@ -19,6 +19,25 @@ export type DecorationAttributes = Readonly<
   }
 >;
 
+/** Allowed HTML/ARIA/data/style attributes painted on an element host via `NodeDecoration`. */
+export type NodeDecorationAttributes = Readonly<
+  {
+    style?: Readonly<CSSProperties<string | number>>;
+  } & {
+    [name: `aria-${string}`]: DecorationAttributeValue;
+    [name: `data-${string}`]: DecorationAttributeValue;
+  }
+>;
+
+/** Element-level transient attribute/style decoration painted directly on a mounted element DOM host. */
+export type NodeDecoration = Readonly<{
+  at: Path;
+  attributes: NodeDecorationAttributes;
+  key: string;
+  kind: 'node';
+  root?: RootKey;
+}>;
+
 /** Valid HTML host element tags for block-level widget and replace decorations. */
 export type DecorationBlockTag = 'div' | 'li' | 'span' | 'tr';
 
@@ -134,6 +153,7 @@ export type ReplaceDecoration<TWidget = never> =
 export type Decoration<TWidget = never> =
   | AtomicDecoration
   | MarkDecoration
+  | NodeDecoration
   | ReplaceDecoration<TWidget>
   | WidgetDecoration<TWidget>;
 

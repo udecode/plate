@@ -91,7 +91,11 @@ export const resolveDirectTableTarget = (
   let selectionCol: number | null = null;
   let selectionRow: number | null = null;
 
-  if (at !== undefined && !SelectionApi.isNode(at)) {
+  if (
+    at !== undefined &&
+    !SelectionApi.isNode(at) &&
+    !SelectionApi.isGrid(at)
+  ) {
     const direct = state.nodes.get(at, { match: ElementApi.isElement });
 
     if (direct?.[0].type === tableType) {

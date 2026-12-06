@@ -6,6 +6,7 @@ import {
   PathApi,
   type Range,
   RangeApi,
+  SelectionApi,
   type Text,
   TextApi,
 } from '../..';
@@ -369,7 +370,11 @@ const preventNoneditableComposition = ({
   if (phase === 'end' && nonWritable && lease && selection) {
     const startPath = RangeApi.isRange(selection)
       ? RangeApi.start(selection).path
-      : selection.paths[0];
+      : SelectionApi.isMultiRange(selection)
+        ? RangeApi.start(selection.ranges[selection.primaryIndex]).path
+        : SelectionApi.isGrid(selection)
+          ? selection.anchorCellPath
+          : selection.paths[0];
     const blockPath = startPath && startPath.length > 0 ? [startPath[0]] : null;
     const blockKey = blockPath ? editorGetNodeKey(editor, blockPath) : null;
 

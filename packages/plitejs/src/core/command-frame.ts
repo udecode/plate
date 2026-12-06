@@ -1239,21 +1239,60 @@ const createFramePlace = (
     root: string,
     onRefuse: Refuse
   ): Selection => {
-    if (selection?.kind !== 'text') {
-      if (selection) {
+    if (!selection) return null;
+
+    switch (selection.kind) {
+      case 'node': {
         refusesStruck(
           selection.paths,
           SelectionApi.root(selection) ?? root,
           onRefuse
         );
+
+        return map(selection, root);
       }
 
-      return map(selection, root);
+      case 'grid': {
+        refusesStruck(
+          [selection.anchorCellPath, selection.focusCellPath],
+          SelectionApi.root(selection) ?? root,
+          onRefuse
+        );
+
+        return map(selection, root);
+      }
+
+      case 'multi-range': {
+        const placedRanges: Range[] = [];
+
+        for (const range of selection.ranges) {
+          const placed = span(range, root, onRefuse);
+
+          if (placed) placedRanges.push(placed);
+        }
+
+        if (placedRanges.length === 0) return null;
+
+        return SelectionApi.multiRange(placedRanges as [Range, ...Range[]], {
+          primaryIndex: Math.min(
+            selection.primaryIndex,
+            placedRanges.length - 1
+          ),
+        });
+      }
+
+      case 'text': {
+        const placed = span(selection, root, onRefuse);
+
+        return placed && { ...selection, ...placed };
+      }
+
+      default: {
+        const _exhaustive: never = selection;
+
+        return _exhaustive;
+      }
     }
-
-    const placed = span(selection, root, onRefuse);
-
-    return placed && { ...selection, ...placed };
   };
 
   return Object.freeze({

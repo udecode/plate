@@ -29,6 +29,7 @@ import {
   ELEMENT_TO_EDITOR,
 } from '../../dom/utils/weak-maps';
 import { EditorContext } from '../context';
+import { DecorationContext } from '../decoration-context';
 import {
   EditableDOMRuntime,
   findMountedEditableDOMRuntime,
@@ -44,6 +45,11 @@ import {
 } from '../editable/runtime-editor-api';
 import { readRuntimeNode } from '../editable/runtime-live-state';
 import { getTextBlockDirection } from '../editable/text-direction';
+import {
+  applyNodeDecorationsToElement,
+  clearNodeDecorationsFromElement,
+  reapplyNodeDecorationsAfterRender,
+} from '../node-decoration-host';
 import { recordPliteReactRender } from '../render-profiler';
 import { EditableDOMRuntimeContext } from './use-claim-editable-dom-commit';
 import { useRequiredEditorSelectorContext } from './use-editor-selector';
@@ -897,6 +903,7 @@ const usePliteNodeRefBinding = (
   } = {}
 ) => {
   const editableRuntime = useContext(EditableDOMRuntimeContext);
+  const decorationStore = useContext(DecorationContext);
   const nodeRef = useRef<Node | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const providedEditorNode = options.editorNode ?? null;
@@ -933,8 +940,32 @@ const usePliteNodeRefBinding = (
         nextNode.getAttribute('data-editor-node') === 'text'
           ? editableRuntime?.externalText.claimNativeProjection(nodeKey)
           : undefined;
+      const isElementHost =
+        isDOMHTMLElement(nextNode) &&
+        nextNode.getAttribute('data-editor-node') === 'element';
+      let unsubscribeNodeDecorations: (() => void) | undefined;
+
+      if (isElementHost && decorationStore) {
+        applyNodeDecorationsToElement(
+          nextNode,
+          decorationStore.getNodeDecorationsSnapshot(nodeKey)
+        );
+        unsubscribeNodeDecorations = decorationStore.subscribeNodeDecorations(
+          nodeKey,
+          () => {
+            applyNodeDecorationsToElement(
+              nextNode,
+              decorationStore.getNodeDecorationsSnapshot(nodeKey)
+            );
+          }
+        );
+      }
       editableRuntime?.renderContract.noteBind(nodeKey);
       cleanupRef.current = () => {
+        unsubscribeNodeDecorations?.();
+        if (isElementHost) {
+          clearNodeDecorationsFromElement(nextNode);
+        }
         releaseNativeClaim?.();
         editableRuntime?.restorePrunedLineBeforeUnbind();
         detachNode();
@@ -947,6 +978,7 @@ const usePliteNodeRefBinding = (
     },
     [
       cleanupBinding,
+      decorationStore,
       editableRuntime,
       editor,
       providedEditorNode,
@@ -978,6 +1010,15 @@ const usePliteNodeRefBinding = (
         element.getAttribute('data-editor-path') !== livePath.join(','))
     ) {
       syncPliteElementPath({ editor, element, path: livePath, nodeKey });
+    }
+    if (
+      decorationStore &&
+      element.getAttribute('data-editor-node') === 'element'
+    ) {
+      reapplyNodeDecorationsAfterRender(
+        element,
+        decorationStore.getNodeDecorationsSnapshot(nodeKey)
+      );
     }
   });
 

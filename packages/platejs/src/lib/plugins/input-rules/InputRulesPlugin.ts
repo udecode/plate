@@ -146,8 +146,20 @@ const toModelSelection = (
   viewRoot: NamedRootKey | undefined
 ): Selection => {
   if (!selection || !viewRoot || SelectionApi.root(selection)) return selection;
-  if (SelectionApi.isNode(selection)) {
+  if (SelectionApi.isNode(selection) || SelectionApi.isGrid(selection)) {
     return { ...selection, root: viewRoot };
+  }
+  if (SelectionApi.isMultiRange(selection)) {
+    return SelectionApi.multiRange(
+      selection.ranges.map((range) => ({
+        anchor: { ...range.anchor, root: viewRoot },
+        focus: { ...range.focus, root: viewRoot },
+      })) as unknown as readonly [
+        (typeof selection.ranges)[number],
+        ...Array<(typeof selection.ranges)[number]>,
+      ],
+      { primaryIndex: selection.primaryIndex }
+    );
   }
 
   return {

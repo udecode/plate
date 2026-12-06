@@ -17,7 +17,7 @@ import type {
 } from '../interfaces/editor';
 import { NodeApi, type Descendant, type NodeEntry } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';
-import { RangeApi } from '../interfaces/range';
+import { type Range, RangeApi } from '../interfaces/range';
 import type { RecordSetHandle } from '../interfaces/schema';
 import { SelectionApi } from '../interfaces/selection';
 import { failInvariant } from '../internal/fail-invariant';
@@ -464,21 +464,15 @@ const getSelectionNodeKeys = (
   const paths = new Map<string, Path>();
   const addPath = (path: Path) => paths.set(pathKey(path), path);
 
-  if (SelectionApi.isNode(selection)) {
-    for (const path of selection.paths) {
-      for (let depth = path.length; depth > 0; depth--) {
-        addPath(path.slice(0, depth));
-      }
-    }
-  } else if (RangeApi.isRange(selection)) {
-    for (const point of [selection.anchor, selection.focus]) {
+  const addRangePaths = (range: Range) => {
+    for (const point of [range.anchor, range.focus]) {
       for (let depth = point.path.length; depth > 0; depth--) {
         addPath(point.path.slice(0, depth));
       }
     }
 
-    if (!RangeApi.isCollapsed(selection)) {
-      const [start, end] = RangeApi.edges(selection);
+    if (!RangeApi.isCollapsed(range)) {
+      const [start, end] = RangeApi.edges(range);
       const [first = 0, ...startRest] = start.path;
       const [last = 0, ...endRest] = end.path;
       const spanned = children().slice(first, last + 1);
@@ -494,6 +488,74 @@ const getSelectionNodeKeys = (
 
         if (path.length > 0) addPath([top + first, ...rest]);
       }
+    }
+  };
+
+  switch (selection.kind) {
+    case 'node': {
+      for (const path of selection.paths) {
+        for (let depth = path.length; depth > 0; depth--) {
+          addPath(path.slice(0, depth));
+        }
+      }
+      break;
+    }
+
+    case 'grid': {
+      const gridPath = selection.anchorCellPath.slice(0, -2);
+      const addAncestors = (path: Path) => {
+        for (let depth = path.length; depth > 0; depth--) {
+          addPath(path.slice(0, depth));
+        }
+      };
+
+      addAncestors(selection.anchorCellPath);
+      addAncestors(selection.focusCellPath);
+
+      const gridTop = gridPath[0];
+      const topNode =
+        gridTop === undefined ? undefined : children().at(gridTop);
+
+      if (topNode && NodeApi.isElement(topNode)) {
+        let gridNode: Descendant | undefined = topNode;
+
+        for (let i = 1; i < gridPath.length; i += 1) {
+          gridNode =
+            gridNode && NodeApi.isElement(gridNode)
+              ? gridNode.children[gridPath[i]]
+              : undefined;
+        }
+        if (gridNode && NodeApi.isElement(gridNode)) {
+          for (let r = 0; r < gridNode.children.length; r += 1) {
+            const row = gridNode.children[r];
+
+            if (!row || !NodeApi.isElement(row)) continue;
+            addPath([...gridPath, r]);
+            for (let c = 0; c < row.children.length; c += 1) {
+              addPath([...gridPath, r, c]);
+            }
+          }
+        }
+      }
+      break;
+    }
+
+    case 'multi-range': {
+      for (const range of selection.ranges) {
+        addRangePaths(range);
+      }
+      break;
+    }
+
+    case 'text': {
+      addRangePaths(selection);
+      break;
+    }
+
+    default: {
+      const _exhaustive: never = selection;
+
+      return _exhaustive;
     }
   }
 

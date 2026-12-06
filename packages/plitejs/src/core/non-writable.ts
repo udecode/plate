@@ -10,9 +10,10 @@ import { type Descendant, NodeApi } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';
 import { PointApi } from '../interfaces/point';
 import { RangeApi } from '../interfaces/range';
-import { type NodeSelection, SelectionApi } from '../interfaces/selection';
+import { type EditorSelection, SelectionApi } from '../interfaces/selection';
 import { rootNodesOf } from './change/document-index';
 import { getEditorRuntimeOwner, getEditorSchema } from './editor-runtime';
+import { resolveGridSelectionInValue } from './grid-selection';
 import { definePluginPoint } from './plugin-point';
 import {
   getCompiledEditorSchema,
@@ -22,6 +23,7 @@ import { MAIN_ROOT_KEY } from './public-root';
 import {
   getActiveEditorTransaction,
   getEditorDocumentRoots,
+  getEditorDocumentValue,
   getEditorReadDepth,
   getEditorStateView,
   getReadProjection,
@@ -390,7 +392,7 @@ const getNodeInRoot = (
  */
 export const hasNonWritableAt = (
   editor: AnyEditor,
-  at: Location | NodeSelection | NodeKey | null | undefined,
+  at: EditorSelection | Location | NodeKey | null | undefined,
   {
     includeReadOnly = true,
     root,
@@ -398,6 +400,14 @@ export const hasNonWritableAt = (
 ): boolean => {
   if (at == null) return false;
   if (!includeReadOnly && !hasNonWritableContributors(editor)) return false;
+
+  if (SelectionApi.isMultiRange(at)) {
+    const multiRoot = root ?? SelectionApi.root(at);
+
+    return at.ranges.some((range) =>
+      hasNonWritableAt(editor, range, { includeReadOnly, root: multiRoot })
+    );
+  }
 
   const evaluate = (state: Pick<AnyEditor['read'], 'nodes'>): boolean => {
     const roots = getEditorDocumentRoots(editor);
@@ -508,6 +518,46 @@ export const hasNonWritableAt = (
         defaultRoot,
         includeReadOnly
       );
+    }
+
+    if (SelectionApi.isGrid(at)) {
+      const checkContributors = hasNonWritableContributors(editor);
+      const schema = getCompiledEditorSchema(getEditorRuntimeOwner(editor));
+      const resolved = schema
+        ? resolveGridSelectionInValue(
+            schema,
+            at,
+            getEditorDocumentValue(editor),
+            defaultRoot
+          )
+        : null;
+      const paths = resolved
+        ? resolved.cellPaths
+        : [at.anchorCellPath, at.focusCellPath];
+
+      for (const path of paths) {
+        if (
+          hasNonWritableElementInAncestors(
+            editor,
+            roots,
+            path,
+            defaultRoot,
+            includeReadOnly
+          )
+        ) {
+          return true;
+        }
+
+        if (checkContributors) {
+          const node = getNodeInRoot(roots, defaultRoot, path);
+
+          if (node && hasNonWritableDescendant(editor, node, false, roots)) {
+            return true;
+          }
+        }
+      }
+
+      return false;
     }
 
     if (SelectionApi.isNode(at)) {

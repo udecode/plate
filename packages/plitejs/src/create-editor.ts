@@ -289,7 +289,7 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
             if (!SelectionApi.isSelection(explicitSelection)) {
               assertSelectionSupported(editor, explicitSelection);
             }
-            if (!SelectionApi.isNode(explicitSelection)) {
+            if (SelectionApi.isText(explicitSelection)) {
               if (
                 explicitSelection.anchor.root !== explicitSelection.focus.root
               ) {

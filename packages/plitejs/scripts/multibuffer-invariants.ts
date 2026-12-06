@@ -15,6 +15,7 @@ import {
   defineLens,
   type EditorDocumentValue,
   editorCommands,
+  SelectionApi,
 } from '../src';
 import { authored } from '../src/authored';
 import { fractionalKeyBetween } from '../src/core/fractional-index';
@@ -763,25 +764,27 @@ const runOverlapMultiCursorAndLifecycleLaws = async (): Promise<void> => {
   markReached('canonical-overlap-refusal');
 
   // 5b: Multi-cursor native insertText across e1 (docA@0), e2 (docA@6), e3 (docB@3)!
-  const sel = mb1.setSelection({
-    primaryIndex: 0,
-    ranges: [
-      {
-        anchor: { offset: 0, path: [0, 0] },
-        focus: { offset: 0, path: [0, 0] },
-      },
-      {
-        anchor: { offset: 6, path: [1, 0] },
-        focus: { offset: 6, path: [1, 0] },
-      },
-      {
-        anchor: { offset: 3, path: [2, 0] },
-        focus: { offset: 3, path: [2, 0] },
-      },
-    ],
-  });
+  const sel = mb1.setSelection(
+    SelectionApi.multiRange(
+      [
+        {
+          anchor: { offset: 0, path: [0, 0] },
+          focus: { offset: 0, path: [0, 0] },
+        },
+        {
+          anchor: { offset: 6, path: [1, 0] },
+          focus: { offset: 6, path: [1, 0] },
+        },
+        {
+          anchor: { offset: 3, path: [2, 0] },
+          focus: { offset: 3, path: [2, 0] },
+        },
+      ],
+      { primaryIndex: 0 }
+    )
+  );
 
-  assert.equal(sel?.ranges.length, 3);
+  assert.equal(SelectionApi.isMultiRange(sel) ? sel.ranges.length : 0, 3);
   mb1.editor.update.text.insert('*');
 
   assert.equal(textsOf(mustEditor(ws, docA).read.value())[1], '*abcdef*');
@@ -1371,19 +1374,21 @@ const runPanelRegressionWitnesses = async (): Promise<void> => {
       ],
     });
 
-    mb.setSelection({
-      primaryIndex: 0,
-      ranges: [
-        {
-          anchor: { offset: 5, path: [0, 0] },
-          focus: { offset: 5, path: [0, 0] },
-        },
-        {
-          anchor: { offset: 5, path: [1, 0] },
-          focus: { offset: 5, path: [1, 0] },
-        },
-      ],
-    });
+    mb.setSelection(
+      SelectionApi.multiRange(
+        [
+          {
+            anchor: { offset: 5, path: [0, 0] },
+            focus: { offset: 5, path: [0, 0] },
+          },
+          {
+            anchor: { offset: 5, path: [1, 0] },
+            focus: { offset: 5, path: [1, 0] },
+          },
+        ],
+        { primaryIndex: 0 }
+      )
+    );
     mb.editor.update.text.insert('X');
     mb.editor.update.text.insert('Y');
     assert.deepEqual(textsOf(mustEditor(ws, docA).read.value()), [
@@ -1402,19 +1407,21 @@ const runPanelRegressionWitnesses = async (): Promise<void> => {
       'abcdefghij',
     ]);
 
-    mb.setSelection({
-      primaryIndex: 0,
-      ranges: [
-        {
-          anchor: { offset: 0, path: [0, 0] },
-          focus: { offset: 3, path: [0, 0] },
-        },
-        {
-          anchor: { offset: 0, path: [1, 0] },
-          focus: { offset: 3, path: [1, 0] },
-        },
-      ],
-    });
+    mb.setSelection(
+      SelectionApi.multiRange(
+        [
+          {
+            anchor: { offset: 0, path: [0, 0] },
+            focus: { offset: 3, path: [0, 0] },
+          },
+          {
+            anchor: { offset: 0, path: [1, 0] },
+            focus: { offset: 3, path: [1, 0] },
+          },
+        ],
+        { primaryIndex: 0 }
+      )
+    );
     mb.editor.update.text.insert('X');
     mb.editor.update.text.insert('Y');
     assert.deepEqual(textsOf(mustEditor(ws, docA).read.value()), ['XY3456789']);
@@ -1682,19 +1689,21 @@ const runPanelRegressionWitnesses = async (): Promise<void> => {
     assert.deepEqual(textsOf(mustEditor(ws, docB).read.value()), ['BBBB']);
 
     // Explicit options.at on insertText ignores multi-cursor and writes only to targeted doc!
-    mb.setSelection({
-      primaryIndex: 0,
-      ranges: [
-        {
-          anchor: { offset: 2, path: [0, 0] },
-          focus: { offset: 2, path: [0, 0] },
-        },
-        {
-          anchor: { offset: 2, path: [3, 0] },
-          focus: { offset: 2, path: [3, 0] },
-        },
-      ],
-    });
+    mb.setSelection(
+      SelectionApi.multiRange(
+        [
+          {
+            anchor: { offset: 2, path: [0, 0] },
+            focus: { offset: 2, path: [0, 0] },
+          },
+          {
+            anchor: { offset: 2, path: [3, 0] },
+            focus: { offset: 2, path: [3, 0] },
+          },
+        ],
+        { primaryIndex: 0 }
+      )
+    );
     mb.editor.update.text.insert('Z', { at: { offset: 0, path: [0, 0] } });
     assert.equal(textsOf(mustEditor(ws, docA).read.value())[0], 'ZAAAA');
     assert.deepEqual(textsOf(mustEditor(ws, docB).read.value()), ['BBBB']);
@@ -1767,19 +1776,21 @@ const runPanelRegressionWitnesses = async (): Promise<void> => {
 
     const mbMc = createMultiBuffer(ws, { excerpts: [{ doc: docMc, id: 'e' }] });
 
-    mbMc.setSelection({
-      primaryIndex: 0,
-      ranges: [
-        {
-          anchor: { offset: 0, path: [1, 0] },
-          focus: { offset: 0, path: [1, 0] },
-        },
-        {
-          anchor: { offset: 4, path: [2, 0] },
-          focus: { offset: 4, path: [2, 0] },
-        },
-      ],
-    });
+    mbMc.setSelection(
+      SelectionApi.multiRange(
+        [
+          {
+            anchor: { offset: 0, path: [1, 0] },
+            focus: { offset: 0, path: [1, 0] },
+          },
+          {
+            anchor: { offset: 4, path: [2, 0] },
+            focus: { offset: 4, path: [2, 0] },
+          },
+        ],
+        { primaryIndex: 0 }
+      )
+    );
     mbMc.editor.update.text.deleteBackward();
     mbMc.editor.update.text.insert('Z');
     assert.deepEqual(textsOf(mustEditor(ws, docMc).read.value()), [

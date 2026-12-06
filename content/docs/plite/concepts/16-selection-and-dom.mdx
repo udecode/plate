@@ -23,10 +23,10 @@ Do not close a selection bug with only one layer unless the bug only exists in t
 
 Plite has two selection systems in a React editor:
 
-| Selection        | What it means                                                                                     |
-| ---------------- | ------------------------------------------------------------------------------------------------- |
-| Model selection  | The serializable `TextSelection`, `NodeSelection`, or `null` stored by the Plite editor.          |
-| Native selection | The browser `Selection` visible in the contenteditable DOM. Only text selection projects to it. |
+| Selection        | What it means                                                                                                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Model selection  | The serializable `TextSelection`, `NodeSelection`, `MultiRangeSelection`, `GridCellSelection`, or `null` stored by the Plite editor.                                |
+| Native selection | The browser `Selection` visible in the contenteditable DOM. Text selection and the primary range of a `MultiRangeSelection` project to it; secondary ranges and `GridCellSelection` paint through decorations without re-rendering element hosts. |
 
 Most editor code should write the model selection and let Plite export the DOM/native selection. Plite imports the native selection when the browser is the current source of truth, such as user selection movement or native input.
 

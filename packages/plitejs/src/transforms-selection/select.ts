@@ -66,6 +66,34 @@ export const select: SelectionMutationMethods['select'] = (editor, target) => {
     return;
   }
 
+  if (SelectionApi.isGrid(target)) {
+    const root =
+      target.root ??
+      getEditorUpdateRoot(editor) ??
+      getCurrentSelectionRoot(editor);
+
+    writeSelection(
+      editor,
+      SelectionApi.grid({
+        anchorCellPath: target.anchorCellPath,
+        focusCellPath: target.focusCellPath,
+        ...(root === 'main' ? {} : { root }),
+      }),
+      root
+    );
+    return;
+  }
+
+  if (SelectionApi.isMultiRange(target)) {
+    const root =
+      SelectionApi.root(target) ??
+      getEditorUpdateRoot(editor) ??
+      getCurrentSelectionRoot(editor);
+
+    writeSelection(editor, target, root);
+    return;
+  }
+
   const commandRangeRootMeta = getCommandRangeRootMeta(
     target,
     getEditorUpdateRoot(editor) ?? getCurrentSelectionRoot(editor)

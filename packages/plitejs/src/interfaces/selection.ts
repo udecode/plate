@@ -45,7 +45,58 @@ export type NodeSelection = Readonly<{
     | Readonly<{ mode: 'object'; paths: readonly [Path] }>
   );
 
-export type EditorSelection = NodeSelection | TextSelection;
+/**
+ * Canonical multi-range text selection (`ranges.length >= 2`, sorted ascending
+ * and pairwise disjoint within one document root). Single-range inputs
+ * normalize to `TextSelection` via `SelectionApi.multiRange`.
+ */
+export type MultiRangeSelection = Readonly<{
+  kind: 'multi-range';
+  /** Index of the primary (native-DOM-owning) range in `ranges`. */
+  primaryIndex: number;
+  ranges: readonly [Range, Range, ...Range[]];
+}>;
+
+/**
+ * Schema-neutral 2D grid cell selection addressed by its anchor and focus cell
+ * paths inside one owning grid (`gridPath = anchorCellPath.slice(0, -2)`).
+ */
+export type GridCellSelection = Readonly<{
+  /** Exact path of the anchor cell (`[...gridPath, rowIndex, cellIndex]`). */
+  anchorCellPath: Path;
+  /** Exact path of the active focus cell (`[...gridPath, rowIndex, cellIndex]`). */
+  focusCellPath: Path;
+  kind: 'grid';
+  /**
+   * Named root containing the grid. Omit to target the primary root.
+   */
+  root?: NamedRootKey;
+}>;
+
+/** Inclusive 2D slot bounds of a resolved grid selection. */
+export type GridSelectionBounds = Readonly<{
+  maxCol: number;
+  maxRow: number;
+  minCol: number;
+  minRow: number;
+}>;
+
+/** Span-closed 2D cell footprint resolved from a `GridCellSelection`. */
+export type ResolvedGridSelection = Readonly<{
+  anchorCellPath: Path;
+  bounds: GridSelectionBounds;
+  cellPaths: readonly [Path, ...Path[]];
+  complete: boolean;
+  focusCellPath: Path;
+  gridPath: Path;
+  root?: NamedRootKey;
+}>;
+
+export type EditorSelection =
+  | GridCellSelection
+  | MultiRangeSelection
+  | NodeSelection
+  | TextSelection;
 
 export type Selection<
   TSelection extends EditorSelection = EditorSelection,
@@ -277,9 +328,144 @@ const equalValue = (left: unknown, right: unknown): boolean => {
   );
 };
 
+type MultiRangeSelectionOptions = Readonly<{
+  primaryIndex?: number;
+}>;
+
+type GridCellSelectionInput = Readonly<{
+  anchorCellPath: Path;
+  focusCellPath: Path;
+  root?: NamedRootKey;
+}>;
+
+const readStrictRange = (value: unknown): Range | null => {
+  if (!isRecord(value) || !hasOnlyKeys(value, ['anchor', 'focus'])) {
+    return null;
+  }
+
+  const anchor = readStrictPoint(value.anchor);
+  const focus = readStrictPoint(value.focus);
+
+  if (!anchor || !focus || anchor.root !== focus.root) {
+    return null;
+  }
+
+  return { anchor, focus };
+};
+
+const freezeRange = (range: Range): Range =>
+  Object.freeze({
+    anchor: Object.freeze({
+      offset: range.anchor.offset,
+      path: Object.freeze([...range.anchor.path]),
+      ...(range.anchor.root === undefined ? {} : { root: range.anchor.root }),
+    }),
+    focus: Object.freeze({
+      offset: range.focus.offset,
+      path: Object.freeze([...range.focus.path]),
+      ...(range.focus.root === undefined ? {} : { root: range.focus.root }),
+    }),
+  });
+
+const rangeEdges = (range: Range): readonly [Point, Point, boolean] => {
+  const backward = PointApi.compare(range.anchor, range.focus) > 0;
+
+  return backward
+    ? [range.focus, range.anchor, true]
+    : [range.anchor, range.focus, false];
+};
+
+const sharesGridParent = (anchorCellPath: Path, focusCellPath: Path) =>
+  anchorCellPath.length >= 3 &&
+  focusCellPath.length === anchorCellPath.length &&
+  PathApi.equals(anchorCellPath.slice(0, -2), focusCellPath.slice(0, -2));
+
 export const SelectionApi = Object.freeze({
   equals(left: Selection, right: Selection): boolean {
     return equalValue(left, right);
+  },
+  grid(input: GridCellSelectionInput): GridCellSelection {
+    if (
+      !isRecord(input) ||
+      !hasOnlyKeys(input, ['anchorCellPath', 'focusCellPath', 'root'])
+    ) {
+      throw new Error('Invalid grid cell selection.');
+    }
+
+    const anchorCellPath = readStrictPath(input.anchorCellPath);
+    const focusCellPath = readStrictPath(input.focusCellPath);
+
+    if (
+      !anchorCellPath ||
+      !focusCellPath ||
+      !sharesGridParent(anchorCellPath, focusCellPath)
+    ) {
+      throw new Error(
+        'Grid cell selection endpoints must share one owning grid path.'
+      );
+    }
+    if (input.root !== undefined) {
+      assertNamedDocumentRootKey(input.root);
+    }
+
+    return Object.freeze({
+      anchorCellPath: Object.freeze(anchorCellPath),
+      focusCellPath: Object.freeze(focusCellPath),
+      kind: 'grid',
+      ...(input.root === undefined ? {} : { root: input.root }),
+    });
+  },
+  isGrid(value: unknown): value is GridCellSelection {
+    return (
+      isRecord(value) &&
+      hasOnlyKeys(value, ['anchorCellPath', 'focusCellPath', 'kind', 'root']) &&
+      value.kind === 'grid' &&
+      (value.root === undefined ||
+        (typeof value.root === 'string' &&
+          value.root !== 'main' &&
+          isDocumentRootKey(value.root))) &&
+      isStrictPath(value.anchorCellPath) &&
+      isStrictPath(value.focusCellPath) &&
+      sharesGridParent(value.anchorCellPath, value.focusCellPath)
+    );
+  },
+  isMultiRange(value: unknown): value is MultiRangeSelection {
+    if (
+      !isRecord(value) ||
+      !hasOnlyKeys(value, ['kind', 'primaryIndex', 'ranges']) ||
+      value.kind !== 'multi-range' ||
+      !Array.isArray(value.ranges) ||
+      value.ranges.length < 2 ||
+      !Number.isSafeInteger(value.primaryIndex) ||
+      (value.primaryIndex as number) < 0 ||
+      (value.primaryIndex as number) >= value.ranges.length
+    ) {
+      return false;
+    }
+
+    let expectedRoot: NamedRootKey | undefined;
+    let prevEnd: Point | null = null;
+
+    for (let index = 0; index < value.ranges.length; index += 1) {
+      if (!(index in value.ranges)) return false;
+      const range = readStrictRange(value.ranges[index]);
+
+      if (!range) return false;
+      if (index === 0) {
+        expectedRoot = range.anchor.root;
+      } else if (range.anchor.root !== expectedRoot) {
+        return false;
+      }
+
+      const [start, end] = rangeEdges(range);
+
+      if (prevEnd && PointApi.compare(prevEnd, start) >= 0) {
+        return false;
+      }
+      prevEnd = end;
+    }
+
+    return true;
   },
   isNode(value: unknown): value is NodeSelection {
     return (
@@ -312,6 +498,8 @@ export const SelectionApi = Object.freeze({
     if (!isRecord(value) || typeof value.kind !== 'string') return false;
     if (value.kind === 'node') return SelectionApi.isNode(value);
     if (value.kind === 'text') return SelectionApi.isText(value);
+    if (value.kind === 'multi-range') return SelectionApi.isMultiRange(value);
+    if (value.kind === 'grid') return SelectionApi.isGrid(value);
 
     return false;
   },
@@ -329,6 +517,126 @@ export const SelectionApi = Object.freeze({
       (value.marks === undefined || isMarks(value.marks)) &&
       (value.marks === undefined || PointApi.equals(value.anchor, value.focus))
     );
+  },
+  multiRange(
+    ranges: readonly [Range, ...Range[]],
+    options: MultiRangeSelectionOptions = {}
+  ): MultiRangeSelection | TextSelection {
+    if (!Array.isArray(ranges) || ranges.length === 0) {
+      throw new Error('A multi-range selection requires at least one range.');
+    }
+    if (!isRecord(options) || !hasOnlyKeys(options, ['primaryIndex'])) {
+      throw new Error('Invalid multi-range selection options.');
+    }
+
+    const rawPrimaryIndex = options.primaryIndex ?? 0;
+
+    if (
+      !Number.isSafeInteger(rawPrimaryIndex) ||
+      rawPrimaryIndex < 0 ||
+      rawPrimaryIndex >= ranges.length
+    ) {
+      throw new Error('Multi-range selection primaryIndex is out of bounds.');
+    }
+
+    type Entry = {
+      backward: boolean;
+      end: Point;
+      isPrimary: boolean;
+      start: Point;
+    };
+
+    const entries: Entry[] = [];
+    let expectedRoot: NamedRootKey | undefined;
+
+    for (let index = 0; index < ranges.length; index += 1) {
+      if (!(index in ranges)) {
+        throw new Error('Invalid multi-range selection range.');
+      }
+
+      const candidate = ranges[index];
+
+      if (!isRecord(candidate)) {
+        throw new Error('Invalid multi-range selection range.');
+      }
+
+      const anchor = readStrictPoint(candidate.anchor);
+      const focus = readStrictPoint(candidate.focus);
+
+      if (!anchor || !focus) {
+        throw new Error('Invalid multi-range selection range.');
+      }
+      if (anchor.root !== focus.root) {
+        throw new Error('Cannot target multiple editor roots in one range.');
+      }
+      if (index === 0) {
+        expectedRoot = anchor.root;
+      } else if (anchor.root !== expectedRoot) {
+        throw new Error(
+          'Cannot target multiple editor roots in one multi-range selection.'
+        );
+      }
+
+      const [start, end, backward] = rangeEdges({ anchor, focus });
+
+      entries.push({
+        backward,
+        end,
+        isPrimary: index === rawPrimaryIndex,
+        start,
+      });
+    }
+
+    entries.sort(
+      (left, right) =>
+        PointApi.compare(left.start, right.start) ||
+        PointApi.compare(left.end, right.end)
+    );
+
+    const merged: Entry[] = [entries[0]];
+
+    for (let index = 1; index < entries.length; index += 1) {
+      const current = merged.at(-1);
+      const next = entries[index];
+
+      if (!current) continue;
+
+      if (PointApi.compare(current.end, next.start) >= 0) {
+        if (PointApi.compare(next.end, current.end) > 0) {
+          current.end = next.end;
+        }
+        if (next.isPrimary) {
+          current.isPrimary = true;
+          current.backward = next.backward;
+        }
+      } else {
+        merged.push(next);
+      }
+    }
+
+    const toRange = (entry: Entry): Range => {
+      const isCollapsed = PointApi.equals(entry.start, entry.end);
+      const backward = !isCollapsed && entry.backward;
+
+      return freezeRange({
+        anchor: backward ? entry.end : entry.start,
+        focus: backward ? entry.start : entry.end,
+      });
+    };
+
+    if (merged.length === 1) {
+      return SelectionApi.text(toRange(merged[0]));
+    }
+
+    let primaryIndex = merged.findIndex((entry) => entry.isPrimary);
+
+    if (primaryIndex === -1) primaryIndex = 0;
+
+    return Object.freeze({
+      kind: 'multi-range',
+      primaryIndex,
+      ranges: Object.freeze(merged.map(toRange) as [Range, Range, ...Range[]]),
+    });
   },
   nodes(
     paths: readonly [Path, ...Path[]],
@@ -389,7 +697,17 @@ export const SelectionApi = Object.freeze({
   root(selection: Range | Selection): NamedRootKey | undefined {
     if (!selection) return undefined;
 
-    if (SelectionApi.isNode(selection)) return selection.root;
+    if (SelectionApi.isNode(selection) || SelectionApi.isGrid(selection)) {
+      return selection.root;
+    }
+
+    if (SelectionApi.isMultiRange(selection)) {
+      const { root } = selection.ranges[0].anchor;
+
+      if (root !== undefined) assertNamedDocumentRootKey(root);
+
+      return root;
+    }
 
     const anchorRoot = selection.anchor.root;
     const focusRoot = selection.focus.root;

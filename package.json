@@ -64,6 +64,7 @@
     "check:diff-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/diff-invariants.ts",
     "check:native-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/native-invariants.ts",
     "check:selection-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/selection-invariants.ts",
+    "check:structured-selection-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/structured-selection-invariants.ts",
     "check:editing-ranges-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/editing-ranges-invariants.ts",
     "check:index-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/index-invariants.ts",
     "check:branch-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/branch-invariants.ts",

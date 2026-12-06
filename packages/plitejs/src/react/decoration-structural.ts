@@ -4,6 +4,7 @@ import {
   type DecorationBlockTag,
   type EditorSnapshot,
   NodeApi,
+  type NodeDecorationAttributes,
   type NodeKey,
   type Path,
   PathApi,
@@ -29,6 +30,7 @@ export const RESERVED_DECORATION_HOST_ATTRIBUTES: ReadonlySet<string> = new Set(
     'data-editor-decoration-replace',
     'data-editor-decoration-side',
     'data-editor-decoration-widget',
+    'data-editor-dom-sync',
     'data-editor-leaf',
     'data-editor-leaf-end',
     'data-editor-leaf-start',
@@ -41,9 +43,22 @@ export const RESERVED_DECORATION_HOST_ATTRIBUTES: ReadonlySet<string> = new Set(
     'data-editor-root-chrome-ignore',
     'data-editor-string',
     'data-editor-text-flow',
+    'data-editor-text-flow-host',
     'data-editor-zero-width',
   ]
 );
+
+export type CompiledNodeDecoration = Readonly<{
+  attributes: NodeDecorationAttributes;
+  identity: string;
+  key: string;
+  nodeKey: NodeKey;
+  sourceId: string;
+  sourceOrder: number;
+}>;
+
+export const EMPTY_NODE_DECORATIONS: readonly CompiledNodeDecoration[] =
+  Object.freeze([]);
 
 export type CompiledInlineWidget<TWidget = unknown> = Readonly<{
   attributes?: DecorationAttributes;
@@ -261,6 +276,27 @@ const areRenderPayloadsEqual = (
 
   return Object.is(left.render, right.render);
 };
+
+export const areNodeDecorationsEqual = (
+  left: readonly CompiledNodeDecoration[],
+  right: readonly CompiledNodeDecoration[]
+): boolean =>
+  left === right ||
+  (left.length === right.length &&
+    left.every((item, index) => {
+      const other = right[index];
+
+      return (
+        item === other ||
+        (!!other &&
+          item.identity === other.identity &&
+          item.nodeKey === other.nodeKey &&
+          areOptionalDecorationAttributesEqual(
+            item.attributes,
+            other.attributes
+          ))
+      );
+    }));
 
 export const areInlineWidgetsEqual = (
   left: CompiledInlineWidget,
@@ -1028,7 +1064,28 @@ export const arbitrateStructuralDecorations = <TWidget = unknown>({
 
   for (const nodeKey of allTextKeys) {
     const replaces = replacesByNodeKey.get(nodeKey) ?? [];
-    const widgets = widgetsByNodeKey.get(nodeKey) ?? [];
+    const rawWidgets = widgetsByNodeKey.get(nodeKey) ?? [];
+    let widgets = rawWidgets;
+
+    if (rawWidgets.length > 1) {
+      const nonDefaultOffsets = new Set<number>();
+
+      for (const widget of rawWidgets) {
+        if (
+          widget.attributes?.['data-editor-multi-range-caret'] === undefined
+        ) {
+          nonDefaultOffsets.add(widget.offset);
+        }
+      }
+
+      if (nonDefaultOffsets.size > 0) {
+        widgets = rawWidgets.filter(
+          (widget) =>
+            widget.attributes?.['data-editor-multi-range-caret'] ===
+              undefined || !nonDefaultOffsets.has(widget.offset)
+        );
+      }
+    }
 
     replaces.sort((left, right) => left.start - right.start);
     widgets.sort((left, right) => {

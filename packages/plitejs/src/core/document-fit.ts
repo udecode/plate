@@ -5,6 +5,7 @@ import type {
   EditorSchemaVocabulary,
   Element,
   NamedRootKey,
+  Point,
   Range,
   RootKey,
   Selection,
@@ -242,10 +243,33 @@ export const compileDocumentFitter = <V extends Value>(
     const namesRoot = (named: RootKey | undefined, unnamed: RootKey) =>
       (named ?? unnamed) === root;
 
+    const isValidPoint = (point: Point) => {
+      const node = getDescendant(children, point.path);
+
+      return (
+        namesRoot(point.root, root) &&
+        node !== null &&
+        NodeApi.isText(node) &&
+        point.offset <= node.text.length
+      );
+    };
+
     if (SelectionApi.isNode(selection)) {
       return (
         namesRoot(selection.root, 'main') &&
         selection.paths.every((path) => getDescendant(children, path) !== null)
+      );
+    }
+    if (SelectionApi.isGrid(selection)) {
+      return (
+        namesRoot(selection.root, 'main') &&
+        getDescendant(children, selection.anchorCellPath) !== null &&
+        getDescendant(children, selection.focusCellPath) !== null
+      );
+    }
+    if (SelectionApi.isMultiRange(selection)) {
+      return selection.ranges.every(
+        (range) => isValidPoint(range.anchor) && isValidPoint(range.focus)
       );
     }
     let text: unknown;
@@ -260,16 +284,7 @@ export const compileDocumentFitter = <V extends Value>(
 
     if (!SelectionApi.isText(text)) return false;
 
-    return [text.anchor, text.focus].every((point) => {
-      const node = getDescendant(children, point.path);
-
-      return (
-        namesRoot(point.root, root) &&
-        node !== null &&
-        NodeApi.isText(node) &&
-        point.offset <= node.text.length
-      );
-    });
+    return [text.anchor, text.focus].every(isValidPoint);
   };
 
   const reuseCanonicalDocument = (

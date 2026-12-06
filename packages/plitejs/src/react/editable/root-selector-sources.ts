@@ -6,7 +6,7 @@ import {
 } from 'react';
 
 import type { EditorCommit, NodeKey, Path } from '../..';
-import { NodeApi, SelectionApi } from '../..';
+import { NodeApi } from '../..';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { subscribeCommit } from '../../core/listener-state';
 import {
@@ -34,16 +34,37 @@ const isSelectionChangeForRoot = (root: string, change: EditorCommit) =>
 const getSelectionPathKey = (
   selection: EditorCommit['selectionAfter'],
   root: string | undefined
-) =>
-  selection
-    ? `${toInternalRoot(root)}:${
-        SelectionApi.isNode(selection)
-          ? selection.paths.map((path) => path.join('.')).join(';')
-          : `${selection.anchor.path.join('.')}:${selection.focus.path.join(
-              '.'
-            )}`
-      }`
-    : 'null';
+) => {
+  if (!selection) return 'null';
+
+  const prefix = toInternalRoot(root);
+
+  switch (selection.kind) {
+    case 'node': {
+      return `${prefix}:n:${selection.paths.map((path) => path.join('.')).join(';')}`;
+    }
+
+    case 'grid': {
+      return `${prefix}:g:${selection.anchorCellPath.join('.')}:${selection.focusCellPath.join('.')}`;
+    }
+
+    case 'multi-range': {
+      return `${prefix}:m:${selection.primaryIndex}:${selection.ranges
+        .map((r) => `${r.anchor.path.join('.')}:${r.focus.path.join('.')}`)
+        .join(';')}`;
+    }
+
+    case 'text': {
+      return `${prefix}:${selection.anchor.path.join('.')}:${selection.focus.path.join('.')}`;
+    }
+
+    default: {
+      const _exhaustive: never = selection;
+
+      return _exhaustive;
+    }
+  }
+};
 
 const isSelectionPathChangeForRoot = (root: string, change: EditorCommit) =>
   isSelectionChangeForRoot(root, change) &&
@@ -155,9 +176,28 @@ export const useSelectionPaths = (enabled: boolean) => {
         return null;
       }
 
-      return SelectionApi.isNode(selection)
-        ? selection.paths
-        : ([selection.anchor.path, selection.focus.path] as const);
+      switch (selection.kind) {
+        case 'node': {
+          return selection.paths;
+        }
+        case 'grid': {
+          return [selection.anchorCellPath, selection.focusCellPath] as const;
+        }
+        case 'multi-range': {
+          return selection.ranges.flatMap((range) => [
+            range.anchor.path,
+            range.focus.path,
+          ]);
+        }
+        case 'text': {
+          return [selection.anchor.path, selection.focus.path] as const;
+        }
+        default: {
+          const _exhaustive: never = selection;
+
+          return _exhaustive;
+        }
+      }
     },
     [enabled]
   );

@@ -1,6 +1,6 @@
 import { useContext } from 'react';
 
-import { RangeApi } from '../..';
+import { SelectionApi } from '../..';
 import { DecorationContext } from '../decoration-context';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import { snapSelectionOutOfAtomicRanges } from './atomic-range-navigation';
@@ -52,15 +52,40 @@ export const useDecorationDOMRepairBridge = ({
       const intervals = decorationStore.getAtomicIntervals();
 
       if (intervals.length > 0) {
-        const selection = runtime.editor.read((state) => state.selection());
+        const selection = runtime.editor.read((state) =>
+          state.selection.value()
+        );
 
-        if (selection && RangeApi.isRange(selection)) {
+        if (selection && SelectionApi.isText(selection)) {
           const snapped = snapSelectionOutOfAtomicRanges(selection, intervals);
 
           if (snapped !== selection) {
             runtime.editor.update((tx) => {
               tx.tags.add('history-skip');
               tx.selection.set(snapped);
+            });
+          }
+        } else if (selection && SelectionApi.isMultiRange(selection)) {
+          let changed = false;
+          const snappedRanges = selection.ranges.map((range) => {
+            const snapped = snapSelectionOutOfAtomicRanges(range, intervals);
+
+            if (snapped !== range) changed = true;
+            return snapped;
+          });
+
+          if (changed) {
+            const next = SelectionApi.multiRange(
+              snappedRanges as unknown as readonly [
+                (typeof snappedRanges)[number],
+                ...Array<(typeof snappedRanges)[number]>,
+              ],
+              { primaryIndex: selection.primaryIndex }
+            );
+
+            runtime.editor.update((tx) => {
+              tx.tags.add('history-skip');
+              tx.selection.set(next);
             });
           }
         }

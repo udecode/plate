@@ -1,9 +1,8 @@
-import {
-  type DocumentChange,
-  type EditorDocumentValue,
-  type HistoryScopeFilter,
-  SelectionApi,
-  type Value,
+import type {
+  DocumentChange,
+  EditorDocumentValue,
+  HistoryScopeFilter,
+  Value,
 } from '..';
 import type { CarriedRun } from '../core/change/carried-run';
 import type { CarryProgram } from '../core/change/carry-program';
@@ -68,14 +67,44 @@ const omitPrimaryPointRoot = <T extends { readonly root?: string }>(
 
 export const omitPrimarySelectionRoot = <T extends Batch['selectionAfter']>(
   selection: T
-): T =>
-  !selection || SelectionApi.isNode(selection)
-    ? selection
-    : {
+): T => {
+  if (!selection) return selection;
+
+  switch (selection.kind) {
+    case 'node':
+    case 'grid': {
+      return selection;
+    }
+
+    case 'multi-range': {
+      return Object.freeze({
+        ...selection,
+        ranges: Object.freeze(
+          selection.ranges.map((range) =>
+            Object.freeze({
+              anchor: omitPrimaryPointRoot(range.anchor),
+              focus: omitPrimaryPointRoot(range.focus),
+            })
+          )
+        ),
+      }) as unknown as T;
+    }
+
+    case 'text': {
+      return {
         ...selection,
         anchor: omitPrimaryPointRoot(selection.anchor),
         focus: omitPrimaryPointRoot(selection.focus),
-      };
+      } as unknown as T;
+    }
+
+    default: {
+      const _exhaustive: never = selection;
+
+      return _exhaustive;
+    }
+  }
+};
 
 export const additionalRoot = (root: string | undefined) =>
   root && isDocumentRootKey(root) && root !== MAIN_ROOT_KEY ? root : undefined;

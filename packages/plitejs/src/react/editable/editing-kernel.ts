@@ -739,6 +739,14 @@ export const createEditableKernelResult = ({
   };
 };
 
+const isSliceDeleteSelection = (selection: Range | Selection) =>
+  Boolean(
+    selection &&
+    (SelectionApi.isNode(selection) ||
+      SelectionApi.isGrid(selection) ||
+      (RangeApi.isRange(selection) && RangeApi.isExpanded(selection)))
+  );
+
 const deleteSliceOrCommand = ({
   direction,
   selection,
@@ -748,8 +756,7 @@ const deleteSliceOrCommand = ({
   selection: Range | Selection;
   unit?: 'block' | 'line' | 'word';
 }): EditableCommand =>
-  selection &&
-  (SelectionApi.isNode(selection) || RangeApi.isExpanded(selection))
+  isSliceDeleteSelection(selection)
     ? { direction, kind: 'delete-slice', selection }
     : { direction, kind: 'delete', unit };
 
@@ -762,11 +769,7 @@ const getBeforeInputDeleteCommand = ({
 }): EditableCommand | null => {
   // Only a drop this editor settled may remove a drag source.
   if (inputType === 'deleteByDrag') return null;
-  if (
-    selection &&
-    (SelectionApi.isNode(selection) || RangeApi.isExpanded(selection)) &&
-    inputType.startsWith('delete')
-  ) {
+  if (isSliceDeleteSelection(selection) && inputType.startsWith('delete')) {
     return {
       direction: inputType.endsWith('Backward') ? 'backward' : 'forward',
       kind: 'delete-slice',

@@ -7,6 +7,7 @@ import {
   type EditorStateView,
   type EditorUpdateTransaction,
   editorCommands,
+  type GridCellSelection,
   type NodeKey,
   type NodeSelection,
   NodeApi as PliteNode,
@@ -520,7 +521,7 @@ const writeModelBackedRangeData = <V extends Value>(
   editor: DOMEditor<V>,
   data: Pick<DataTransfer, 'getData' | 'setData'>,
   clipboardFormatKey: string,
-  range: NodeSelection | Range,
+  range: GridCellSelection | NodeSelection | Range,
   slice = editor.read.slice.export({ at: range })
 ) => {
   writeDOMDataTransferFragment(editor, data, {
@@ -773,22 +774,27 @@ export const writeDOMSelectionData = <V extends Value>(
   if (!selection) return undefined;
 
   const range =
-    part && !SelectionApi.isNode(selection) ? part(editor, selection) : null;
+    part && SelectionApi.isText(selection) ? part(editor, selection) : null;
 
-  return range
-    ? writeDOMRangeData(editor, data, range, {
-        slice: editor.read.slice.export({ at: range }),
-      })
-    : writeDOMRangeData(editor, data, selection, {
-        slice: editor.read.slice.export(),
-      });
+  if (range) {
+    return writeDOMRangeData(editor, data, range, {
+      slice: editor.read.slice.export({ at: range }),
+    });
+  }
+  const target = SelectionApi.isMultiRange(selection)
+    ? selection.ranges[selection.primaryIndex]
+    : selection;
+
+  return writeDOMRangeData(editor, data, target, {
+    slice: editor.read.slice.export(),
+  });
 };
 
 /** Write clipboard payloads for one model range without changing selection. */
 export const writeDOMRangeData = <V extends Value>(
   editor: DOMEditor<V>,
   data: Pick<DataTransfer, 'getData' | 'setData'>,
-  range: NodeSelection | Range,
+  range: GridCellSelection | NodeSelection | Range,
   options: Readonly<{
     coverage?: DOMCoverageSession;
     slice?: ContentSliceValue<V>;
@@ -796,7 +802,7 @@ export const writeDOMRangeData = <V extends Value>(
 ) => {
   const clipboardFormatKey = getDOMClipboardFormatKey(editor);
 
-  if (SelectionApi.isNode(range)) {
+  if (SelectionApi.isNode(range) || SelectionApi.isGrid(range)) {
     writeModelBackedRangeData(
       editor,
       data,

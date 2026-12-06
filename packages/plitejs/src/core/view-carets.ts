@@ -12,6 +12,7 @@ import { type Path, PathApi } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
 import {
+  type MultiRangeSelection,
   type NodeSelectionMode,
   type Selection,
   type SelectionAssociation,
@@ -71,6 +72,8 @@ type KeyedPoint = Readonly<{ key: NodeKey; offset: number }>;
  * A parked selection held by the keys of the nodes it sits in, so it keeps its
  * place through every step that touches none of them.
  */
+type KeyedRange = Readonly<{ anchor: KeyedPoint; focus: KeyedPoint }>;
+
 type KeyedSelection =
   | Readonly<{
       affinity?: SelectionAssociation;
@@ -85,6 +88,17 @@ type KeyedSelection =
       kind: 'node';
       mode: NodeSelectionMode;
       nodes: readonly NodeKey[];
+    }>
+  | Readonly<{
+      kind: 'multi-range';
+      primaryIndex: number;
+      ranges: readonly [KeyedRange, KeyedRange, ...KeyedRange[]];
+    }>
+  | Readonly<{
+      anchorCell: NodeKey;
+      fallback: KeyedPoint;
+      focusCell: NodeKey;
+      kind: 'grid';
     }>;
 
 export type Bookmark = Readonly<{
@@ -285,10 +299,38 @@ export const subscribeCaretOwner = (editor: Editor, listener: () => void) => {
   };
 };
 
-const keysOf = ({ selection }: Bookmark): NodeKey[] =>
-  selection.kind === 'text'
-    ? [selection.anchor.key, selection.focus.key]
-    : [...selection.nodes, selection.fallback.key];
+const keysOf = ({ selection }: Bookmark): NodeKey[] => {
+  switch (selection.kind) {
+    case 'text': {
+      return [selection.anchor.key, selection.focus.key];
+    }
+
+    case 'node': {
+      return [...selection.nodes, selection.fallback.key];
+    }
+
+    case 'multi-range': {
+      return selection.ranges.flatMap((range) => [
+        range.anchor.key,
+        range.focus.key,
+      ]);
+    }
+
+    case 'grid': {
+      return [
+        selection.anchorCell,
+        selection.focusCell,
+        selection.fallback.key,
+      ];
+    }
+
+    default: {
+      const _exhaustive: never = selection;
+
+      return _exhaustive;
+    }
+  }
+};
 
 type BookmarkWrite = readonly [
   presentation: ViewPresentation,
@@ -462,52 +504,122 @@ export const keyBookmark = (
   lens: KeyLens,
   fallback?: () => Point
 ): Bookmark | null => {
-  if (selection.kind === 'text') {
-    const anchor = keyPoint(lens, selection.anchor);
-    const focus = keyPoint(lens, selection.focus);
+  switch (selection.kind) {
+    case 'text': {
+      const anchor = keyPoint(lens, selection.anchor);
+      const focus = keyPoint(lens, selection.focus);
 
-    return anchor && focus
-      ? {
-          generation,
-          root,
-          selection: {
-            ...(selection.affinity ? { affinity: selection.affinity } : {}),
-            anchor,
-            focus,
-            kind: 'text',
-          },
-        }
-      : null;
+      return anchor && focus
+        ? {
+            generation,
+            root,
+            selection: {
+              ...(selection.affinity ? { affinity: selection.affinity } : {}),
+              anchor,
+              focus,
+              kind: 'text',
+            },
+          }
+        : null;
+    }
+
+    case 'multi-range': {
+      const ranges: KeyedRange[] = [];
+
+      for (const range of selection.ranges) {
+        const anchor = keyPoint(lens, range.anchor);
+        const focus = keyPoint(lens, range.focus);
+
+        if (!anchor || !focus) return null;
+        ranges.push({ anchor, focus });
+      }
+
+      if (ranges.length < 2) return null;
+
+      return {
+        generation,
+        root,
+        selection: {
+          kind: 'multi-range',
+          primaryIndex: selection.primaryIndex,
+          ranges: ranges as [KeyedRange, KeyedRange, ...KeyedRange[]],
+        },
+      };
+    }
+
+    case 'grid': {
+      const fallbackPoint = fallback && keyPoint(lens, fallback());
+      const anchorCell = lens.keyAt(selection.anchorCellPath);
+      const focusCell = lens.keyAt(selection.focusCellPath);
+
+      if (!fallbackPoint) return null;
+
+      return {
+        generation,
+        root,
+        selection: {
+          anchorCell: anchorCell ?? fallbackPoint.key,
+          fallback: fallbackPoint,
+          focusCell: focusCell ?? fallbackPoint.key,
+          kind: 'grid',
+        },
+      };
+    }
+
+    case 'node': {
+      const fallbackPoint = fallback && keyPoint(lens, fallback());
+      const anchor = lens.keyAt(selection.anchorPath);
+      const focus = lens.keyAt(selection.focusPath);
+
+      if (!fallbackPoint) return null;
+
+      return {
+        generation,
+        root,
+        selection: {
+          anchor: anchor ?? fallbackPoint.key,
+          fallback: fallbackPoint,
+          focus: focus ?? fallbackPoint.key,
+          kind: 'node',
+          mode: selection.mode,
+          nodes: selection.paths.flatMap((path) => lens.keyAt(path) ?? []),
+        },
+      };
+    }
+
+    default: {
+      const _exhaustive: never = selection;
+
+      return _exhaustive;
+    }
   }
-
-  const fallbackPoint = fallback && keyPoint(lens, fallback());
-  const anchor = lens.keyAt(selection.anchorPath);
-  const focus = lens.keyAt(selection.focusPath);
-
-  if (!fallbackPoint) return null;
-
-  return {
-    generation,
-    root,
-    selection: {
-      anchor: anchor ?? fallbackPoint.key,
-      fallback: fallbackPoint,
-      focus: focus ?? fallbackPoint.key,
-      kind: 'node',
-      mode: selection.mode,
-      nodes: selection.paths.flatMap((path) => lens.keyAt(path) ?? []),
-    },
-  };
 };
 
 export const nodeFallbackPoint =
   (children: () => readonly Descendant[], selection: EditorSelection) =>
   (): Point => ({
     offset: 0,
-    path:
-      selection.kind === 'node'
-        ? firstTextPath(children(), selection.anchorPath)
-        : [...selection.anchor.path],
+    path: (() => {
+      switch (selection.kind) {
+        case 'node': {
+          return firstTextPath(children(), selection.anchorPath);
+        }
+        case 'grid': {
+          return firstTextPath(children(), selection.anchorCellPath);
+        }
+        case 'multi-range': {
+          return [...selection.ranges[selection.primaryIndex].anchor.path];
+        }
+        case 'text': {
+          return [...selection.anchor.path];
+        }
+        default: {
+          const _exhaustive: never = selection;
+
+          return _exhaustive;
+        }
+      }
+    })(),
   });
 
 const resolvePoint = (lens: KeyLens, point: KeyedPoint): Point | null => {
@@ -517,7 +629,7 @@ const resolvePoint = (lens: KeyLens, point: KeyedPoint): Point | null => {
 };
 
 export const resolveBookmarkFallback = (lens: KeyLens, bookmark: Bookmark) =>
-  bookmark.selection.kind === 'node'
+  bookmark.selection.kind === 'node' || bookmark.selection.kind === 'grid'
     ? resolvePoint(lens, bookmark.selection.fallback)
     : null;
 
@@ -525,49 +637,127 @@ export const resolveBookmark = (
   lens: KeyLens,
   { selection }: Bookmark
 ): EditorSelection | null => {
-  if (selection.kind === 'text') {
-    const anchor = resolvePoint(lens, selection.anchor);
-    const focus = resolvePoint(lens, selection.focus);
+  switch (selection.kind) {
+    case 'text': {
+      const anchor = resolvePoint(lens, selection.anchor);
+      const focus = resolvePoint(lens, selection.focus);
 
-    if (!anchor || !focus) return null;
+      if (!anchor || !focus) return null;
 
-    return SelectionApi.text(
-      { anchor, focus },
-      selection.affinity && RangeApi.isCollapsed({ anchor, focus })
-        ? { affinity: selection.affinity }
-        : {}
-    );
+      return SelectionApi.text(
+        { anchor, focus },
+        selection.affinity && RangeApi.isCollapsed({ anchor, focus })
+          ? { affinity: selection.affinity }
+          : {}
+      );
+    }
+
+    case 'multi-range': {
+      const resolvedEntries: Array<
+        Readonly<{ origIndex: number; range: Range }>
+      > = [];
+
+      for (let i = 0; i < selection.ranges.length; i += 1) {
+        const entry = selection.ranges[i];
+        const anchor = resolvePoint(lens, entry.anchor);
+        const focus = resolvePoint(lens, entry.focus);
+
+        if (anchor && focus) {
+          resolvedEntries.push({ origIndex: i, range: { anchor, focus } });
+        }
+      }
+
+      if (resolvedEntries.length === 0) return null;
+
+      let primaryIndex = 0;
+      let bestDist = Number.POSITIVE_INFINITY;
+
+      for (let i = 0; i < resolvedEntries.length; i += 1) {
+        const dist = Math.abs(
+          resolvedEntries[i].origIndex - selection.primaryIndex
+        );
+
+        if (dist < bestDist) {
+          bestDist = dist;
+          primaryIndex = i;
+        }
+      }
+
+      return SelectionApi.multiRange(
+        resolvedEntries.map((entry) => entry.range) as [Range, ...Range[]],
+        { primaryIndex }
+      );
+    }
+
+    case 'grid': {
+      const anchorPath = lens.pathOf(selection.anchorCell);
+      const focusPath = lens.pathOf(selection.focusCell);
+
+      if (
+        anchorPath &&
+        focusPath &&
+        anchorPath.length >= 3 &&
+        focusPath.length === anchorPath.length &&
+        PathApi.equals(anchorPath.slice(0, -2), focusPath.slice(0, -2))
+      ) {
+        return SelectionApi.grid({
+          anchorCellPath: [...anchorPath],
+          focusCellPath: [...focusPath],
+        });
+      }
+
+      const survivor = anchorPath ?? focusPath;
+
+      if (survivor && survivor.length >= 3) {
+        return SelectionApi.grid({
+          anchorCellPath: [...survivor],
+          focusCellPath: [...survivor],
+        });
+      }
+
+      const point = resolvePoint(lens, selection.fallback);
+
+      return point && SelectionApi.text({ anchor: point, focus: point });
+    }
+
+    case 'node': {
+      const paths: Path[] = [];
+
+      for (const key of selection.nodes) {
+        const path = lens.pathOf(key);
+
+        if (path) paths.push([...path]);
+      }
+
+      const [first] = paths;
+
+      if (first) {
+        const pathOf = (key: NodeKey) => {
+          const path = lens.pathOf(key);
+
+          return path && paths.some((kept) => PathApi.equals(kept, path))
+            ? [...path]
+            : null;
+        };
+
+        return SelectionApi.nodes([first, ...paths.slice(1)], {
+          anchorPath: pathOf(selection.anchor) ?? first,
+          focusPath: pathOf(selection.focus) ?? paths.at(-1) ?? first,
+          mode: paths.length === 1 ? selection.mode : 'block',
+        });
+      }
+
+      const point = resolvePoint(lens, selection.fallback);
+
+      return point && SelectionApi.text({ anchor: point, focus: point });
+    }
+
+    default: {
+      const _exhaustive: never = selection;
+
+      return _exhaustive;
+    }
   }
-
-  const paths: Path[] = [];
-
-  for (const key of selection.nodes) {
-    const path = lens.pathOf(key);
-
-    if (path) paths.push([...path]);
-  }
-
-  const [first] = paths;
-
-  if (first) {
-    const pathOf = (key: NodeKey) => {
-      const path = lens.pathOf(key);
-
-      return path && paths.some((kept) => PathApi.equals(kept, path))
-        ? [...path]
-        : null;
-    };
-
-    return SelectionApi.nodes([first, ...paths.slice(1)], {
-      anchorPath: pathOf(selection.anchor) ?? first,
-      focusPath: pathOf(selection.focus) ?? paths.at(-1) ?? first,
-      mode: paths.length === 1 ? selection.mode : 'block',
-    });
-  }
-
-  const point = resolvePoint(lens, selection.fallback);
-
-  return point && SelectionApi.text({ anchor: point, focus: point });
 };
 
 export type BookStep = Readonly<{
@@ -596,12 +786,21 @@ const mapBookmark = (
   const selection = resolveBookmark(keys.before, bookmark);
 
   if (!selection) return null;
-  if (bookmark.selection.kind === 'text') {
+  if (
+    bookmark.selection.kind === 'text' ||
+    bookmark.selection.kind === 'multi-range'
+  ) {
     const mapped =
       mapOrNull(selection) ??
       (selection.kind === 'text'
         ? mapOrNull(collapsed(RangeApi.start(selection)))
-        : null);
+        : selection.kind === 'multi-range'
+          ? mapOrNull(
+              collapsed(
+                RangeApi.start(selection.ranges[selection.primaryIndex])
+              )
+            )
+          : null);
 
     return mapped && keyBookmark(mapped, root, bookmark.generation, keys.after);
   }
@@ -613,10 +812,13 @@ const mapBookmark = (
 
   if (!fallbackPoint) return null;
 
-  const mapped = selection.kind === 'node' ? mapOrNull(selection) : null;
+  const mapped =
+    selection.kind === 'node' || selection.kind === 'grid'
+      ? mapOrNull(selection)
+      : null;
 
   return keyBookmark(
-    mapped?.kind === 'node'
+    mapped?.kind === 'node' || mapped?.kind === 'grid'
       ? mapped
       : SelectionApi.text({ anchor: fallbackPoint, focus: fallbackPoint }),
     root,
@@ -1186,13 +1388,41 @@ const rooted = (selection: Selection, root: string): Selection => {
   const named = toPublicRoot(root);
 
   if (!named || !selection) return selection;
-  if (SelectionApi.isNode(selection)) return { ...selection, root: named };
 
-  return {
-    ...selection,
-    anchor: { ...selection.anchor, root: named },
-    focus: { ...selection.focus, root: named },
-  };
+  switch (selection.kind) {
+    case 'node':
+    case 'grid': {
+      return { ...selection, root: named };
+    }
+
+    case 'multi-range': {
+      return Object.freeze({
+        ...selection,
+        ranges: Object.freeze(
+          selection.ranges.map((range) =>
+            Object.freeze({
+              anchor: { ...range.anchor, root: named },
+              focus: { ...range.focus, root: named },
+            })
+          )
+        ) as MultiRangeSelection['ranges'],
+      });
+    }
+
+    case 'text': {
+      return {
+        ...selection,
+        anchor: { ...selection.anchor, root: named },
+        focus: { ...selection.focus, root: named },
+      };
+    }
+
+    default: {
+      const _exhaustive: never = selection;
+
+      return _exhaustive;
+    }
+  }
 };
 
 export const resolveParkedCaret = (view: Editor): Selection => {

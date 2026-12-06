@@ -33,8 +33,12 @@ import type { DocumentIndex } from './change/document-index';
 import { getRangeEndpointAssociations } from './change/range-association';
 import { isRootChangeRangeReplaced } from './change/root-change';
 import type { JsonEditorValue } from './change/tokens';
-import { getEditorSchema } from './editor-runtime';
+import {
+  getCompiledEditorSchemaFromApi,
+  getEditorSchema,
+} from './editor-runtime';
 import type { InternalEditorSchemaApi } from './editor-schema';
+import { resolveGridSelectionInValue } from './grid-selection';
 import { toPublicRoot } from './public-root';
 import {
   carryCaret,
@@ -84,6 +88,15 @@ const hasOnlyKeys = (
   return Object.keys(value).every((key) => keySet.has(key));
 };
 
+/** Whether `selection` is a model-only selection with no native DOM range (`node` or `grid`). */
+export const isModelOnlySelection = (
+  selection: Selection
+): selection is Extract<EditorSelection, { kind: 'grid' | 'node' }> =>
+  SelectionApi.isNode(selection) || SelectionApi.isGrid(selection);
+
+const compiledSchemaOf = (context: SelectionSchemaContext) =>
+  getCompiledEditorSchemaFromApi(selectionSchema(context));
+
 const assertBuiltInSelection: (
   selection: unknown
 ) => asserts selection is EditorSelection = (selection) => {
@@ -117,6 +130,23 @@ const assertBuiltInSelection: (
     }
     if (selection.marks !== undefined) {
       assertEditorJsonValue(selection.marks, 'text selection marks');
+    }
+    return;
+  }
+
+  if (selection.kind === 'multi-range') {
+    if (!SelectionApi.isMultiRange(selection)) {
+      throw new Error('Invalid multi-range editor selection.');
+    }
+    return;
+  }
+
+  if (selection.kind === 'grid') {
+    if (!SelectionApi.isGrid(selection)) {
+      if (selection.root === MAIN_ROOT_KEY) {
+        throw new Error('Omit root to target the primary document.');
+      }
+      throw new Error('Invalid grid editor selection.');
     }
     return;
   }
@@ -242,9 +272,47 @@ const NODE_SELECTION_PERSISTENCE = {
   version: 5,
 } satisfies EditorValuePersistence<EditorSelection>;
 
+const MULTI_RANGE_SELECTION_PERSISTENCE = {
+  decode(value) {
+    if (!SelectionApi.isMultiRange(value)) {
+      throw new Error('Invalid multi-range editor selection.');
+    }
+
+    return value;
+  },
+  encode(value) {
+    if (!SelectionApi.isMultiRange(value)) {
+      throw new Error('Invalid multi-range editor selection.');
+    }
+
+    return value as unknown as EditorJsonValue;
+  },
+  version: 1,
+} satisfies EditorValuePersistence<EditorSelection>;
+
+const GRID_SELECTION_PERSISTENCE = {
+  decode(value) {
+    if (!SelectionApi.isGrid(value)) {
+      throw new Error('Invalid grid editor selection.');
+    }
+
+    return value;
+  },
+  encode(value) {
+    if (!SelectionApi.isGrid(value)) {
+      throw new Error('Invalid grid editor selection.');
+    }
+
+    return value;
+  },
+  version: 1,
+} satisfies EditorValuePersistence<EditorSelection>;
+
 const getSelectionPersistence = (kind: string) => {
   if (kind === 'text') return TEXT_SELECTION_PERSISTENCE;
   if (kind === 'node') return NODE_SELECTION_PERSISTENCE;
+  if (kind === 'multi-range') return MULTI_RANGE_SELECTION_PERSISTENCE;
+  if (kind === 'grid') return GRID_SELECTION_PERSISTENCE;
 
   throw new Error(`Unsupported editor selection kind "${kind}".`);
 };
@@ -561,6 +629,32 @@ const createMapContext = (
   });
 };
 
+const pathListToSelectionRanges = (
+  document: DocumentIndex,
+  paths: readonly Path[],
+  root: RootKey,
+  includeRoot: boolean,
+  label: string
+): readonly Range[] =>
+  Object.freeze(
+    paths.map((path) => {
+      const { from, to } = document.nodeRange(path);
+      const anchor = document.pointAt(from, 1);
+      const focus = document.pointAt(to, -1);
+
+      if (!anchor || !focus) {
+        throw new Error(
+          `${label} path [${path}] has no selectable document range.`
+        );
+      }
+
+      return projectSelectionRange({
+        anchor: publicPoint(anchor, root, includeRoot),
+        focus: publicPoint(focus, root, includeRoot),
+      });
+    })
+  );
+
 export const getSelectionRanges = (
   editor: Editor,
   selection: Selection,
@@ -569,32 +663,64 @@ export const getSelectionRanges = (
 ): readonly Range[] => {
   if (!selection) return [];
 
-  if (SelectionApi.isNode(selection)) {
-    const root = SelectionApi.root(selection) ?? fallbackRoot;
-    const includeRoot = selection.root !== undefined;
-    const document = valueRootIndex(documentValue, root);
-
-    return Object.freeze(
-      selection.paths.map((path) => {
-        const { from, to } = document.nodeRange(path);
-        const anchor = document.pointAt(from, 1);
-        const focus = document.pointAt(to, -1);
-
-        if (!anchor || !focus) {
-          throw new Error(
-            `Node selection path [${path}] has no selectable document range.`
-          );
-        }
-
-        return projectSelectionRange({
-          anchor: publicPoint(anchor, root, includeRoot),
-          focus: publicPoint(focus, root, includeRoot),
-        });
-      })
-    );
+  if (typeof selection.kind !== 'string') {
+    return Object.freeze([projectSelectionRange(selection)]);
   }
 
-  return Object.freeze([projectSelectionRange(selection)]);
+  switch (selection.kind) {
+    case 'node': {
+      const root = SelectionApi.root(selection) ?? fallbackRoot;
+      const includeRoot = selection.root !== undefined;
+      const document = valueRootIndex(documentValue, root);
+
+      return pathListToSelectionRanges(
+        document,
+        selection.paths,
+        root,
+        includeRoot,
+        'Node selection'
+      );
+    }
+
+    case 'grid': {
+      const root = SelectionApi.root(selection) ?? fallbackRoot;
+      const includeRoot = selection.root !== undefined;
+      const compiled = compiledSchemaOf(editor);
+      const resolved = compiled
+        ? resolveGridSelectionInValue(compiled, selection, documentValue, root)
+        : null;
+
+      if (!resolved) {
+        throw new Error(
+          `Grid cell selection [${selection.anchorCellPath}]..[${selection.focusCellPath}] does not resolve to a schema-declared grid.`
+        );
+      }
+
+      const document = valueRootIndex(documentValue, root);
+
+      return pathListToSelectionRanges(
+        document,
+        resolved.cellPaths,
+        root,
+        includeRoot,
+        'Grid selection'
+      );
+    }
+
+    case 'multi-range': {
+      return Object.freeze(selection.ranges.map(projectSelectionRange));
+    }
+
+    case 'text': {
+      return Object.freeze([projectSelectionRange(selection)]);
+    }
+
+    default: {
+      const _exhaustive: never = selection;
+
+      return _exhaustive;
+    }
+  }
 };
 
 const FROZEN_RANGE_SELECTION_RANGES = new WeakMap<object, Range>();
@@ -639,6 +765,36 @@ const computeNodeSelectionRange = (
   });
 };
 
+const computeGridSelectionRange = (
+  editor: Editor,
+  selection: Extract<EditorSelection, { kind: 'grid' }>,
+  documentValue: EditorDocumentValue,
+  fallbackRoot?: string
+): Range | null => {
+  const root = SelectionApi.root(selection) ?? fallbackRoot ?? 'main';
+  const includeRoot = selection.root !== undefined;
+  const document = valueRootIndex(documentValue, root);
+  const endpoints = pathListToSelectionRanges(
+    document,
+    [selection.anchorCellPath, selection.focusCellPath],
+    root,
+    includeRoot,
+    'Grid selection'
+  );
+  const anchorRange = endpoints[0];
+  const focusRange = endpoints[1];
+
+  if (!anchorRange || !focusRange) return null;
+
+  const backward =
+    PathApi.compare(selection.anchorCellPath, selection.focusCellPath) > 0;
+
+  return projectSelectionRange({
+    anchor: backward ? anchorRange.focus : anchorRange.anchor,
+    focus: backward ? focusRange.anchor : focusRange.focus,
+  });
+};
+
 /** @internal */
 export const getSelectionRange = (
   editor: Editor,
@@ -660,15 +816,38 @@ export const getSelectionRange = (
     return projected;
   }
 
+  if (SelectionApi.isMultiRange(selection)) {
+    const primary = selection.ranges[selection.primaryIndex];
+
+    if (!Object.isFrozen(selection)) {
+      return projectSelectionRange(primary);
+    }
+    const cached = FROZEN_RANGE_SELECTION_RANGES.get(selection);
+    if (cached) return cached;
+    const projected = projectSelectionRange(primary);
+    FROZEN_RANGE_SELECTION_RANGES.set(selection, projected);
+
+    return projected;
+  }
+
   const resolvedDocumentValue = documentValue ?? editor.read.value();
+  const computeRange = () =>
+    SelectionApi.isGrid(selection)
+      ? computeGridSelectionRange(
+          editor,
+          selection,
+          resolvedDocumentValue,
+          fallbackRoot
+        )
+      : computeNodeSelectionRange(
+          editor,
+          selection,
+          resolvedDocumentValue,
+          fallbackRoot
+        );
 
   if (!Object.isFrozen(selection)) {
-    return computeNodeSelectionRange(
-      editor,
-      selection,
-      resolvedDocumentValue,
-      fallbackRoot
-    );
+    return computeRange();
   }
 
   const root = SelectionApi.root(selection) ?? fallbackRoot ?? 'main';
@@ -680,12 +859,7 @@ export const getSelectionRange = (
     return cached.range;
   }
 
-  const nextRange = computeNodeSelectionRange(
-    editor,
-    selection,
-    resolvedDocumentValue,
-    fallbackRoot
-  );
+  const nextRange = computeRange();
   const range =
     cached?.range && nextRange && RangeApi.equals(cached.range, nextRange)
       ? cached.range
@@ -698,11 +872,14 @@ export const getSelectionRange = (
 
 /** @internal */
 export const getSelectionDOMRange = (
-  editor: Editor,
+  _editor: Editor,
   selection: Selection
 ): Range | null => {
   if (!selection) return null;
-  if (SelectionApi.isNode(selection)) return null;
+  if (isModelOnlySelection(selection)) return null;
+  if (SelectionApi.isMultiRange(selection)) {
+    return projectSelectionRange(selection.ranges[selection.primaryIndex]);
+  }
 
   return projectSelectionRange(selection);
 };
@@ -727,7 +904,10 @@ export const assertSelectionSupported = (
   if (!SelectionApi.isSelection(selection)) {
     if (
       isRecord(selection) &&
-      (selection.kind === 'text' || selection.kind === 'node')
+      (selection.kind === 'text' ||
+        selection.kind === 'node' ||
+        selection.kind === 'multi-range' ||
+        selection.kind === 'grid')
     ) {
       assertBuiltInSelection(selection);
     }
@@ -758,6 +938,18 @@ export const assertSelectionSupported = (
     throw new Error(
       'An object node selection must target one selectable object or atom that is not void.'
     );
+  }
+  if (SelectionApi.isGrid(selection)) {
+    const compiled = compiledSchemaOf(editor);
+
+    if (
+      !compiled ||
+      !resolveGridSelectionInValue(compiled, selection, documentValue, root)
+    ) {
+      throw new Error(
+        `Grid cell selection [${selection.anchorCellPath}]..[${selection.focusCellPath}] does not resolve to a schema-declared grid in root "${root}".`
+      );
+    }
   }
   const ranges = getSelectionRanges(editor, selection, documentValue, root);
 
@@ -831,88 +1023,181 @@ export const mapSelectionWithContext = (
   context: EditorSelectionMapContext,
   options: RangeMappingOptions = {}
 ): Selection => {
-  if (SelectionApi.isNode(selection)) {
-    const mappedEntries = selection.paths.map((path) => {
-      const mapped = context.mapPath(path, {
-        association:
-          options.association === 'backward' ? 'backward' : 'forward',
-        deletion: 'drop',
+  if (typeof selection.kind !== 'string') {
+    const raw = selection as unknown as Range;
+    const range = context.mapRange(raw, options);
+
+    return range
+      ? (Object.freeze({ ...raw, ...range }) as unknown as Selection)
+      : null;
+  }
+
+  switch (selection.kind) {
+    case 'node': {
+      const mappedEntries = selection.paths.map((path) => {
+        const mapped = context.mapPath(path, {
+          association:
+            options.association === 'backward' ? 'backward' : 'forward',
+          deletion: 'drop',
+        });
+
+        return { mapped, source: path };
       });
-
-      return { mapped, source: path };
-    });
-    const paths = mappedEntries.flatMap(({ mapped }) =>
-      mapped ? [mapped] : []
-    );
-    const first = paths[0];
-
-    if (!first) return null;
-
-    const rootOptions =
-      context.root === undefined ? ({} as const) : { root: context.root };
-    const canonical = SelectionApi.nodes([first, ...paths.slice(1)], {
-      mode: 'block',
-      ...rootOptions,
-    });
-    const backward =
-      PathApi.compare(selection.anchorPath, selection.focusPath) > 0;
-    const firstPath = canonical.paths[0];
-    const lastPath = canonical.paths.at(-1) ?? firstPath;
-    const resolveEndpoint = (source: Path, fallback: Path) => {
-      const mapped = mappedEntries.find(({ source: candidate }) =>
-        PathApi.equals(candidate, source)
-      )?.mapped;
-
-      if (!mapped) return fallback;
-
-      return (
-        canonical.paths.find(
-          (path) =>
-            PathApi.equals(path, mapped) || PathApi.isAncestor(path, mapped)
-        ) ?? fallback
+      const paths = mappedEntries.flatMap(({ mapped }) =>
+        mapped ? [mapped] : []
       );
-    };
-    const anchorPath = resolveEndpoint(
-      selection.anchorPath,
-      backward ? lastPath : firstPath
-    );
-    const focusPath = resolveEndpoint(
-      selection.focusPath,
-      backward ? firstPath : lastPath
-    );
+      const first = paths[0];
 
-    return Object.freeze(
-      SelectionApi.nodes(canonical.paths, {
-        anchorPath,
-        focusPath,
-        mode: selection.mode,
+      if (!first) return null;
+
+      const rootOptions =
+        context.root === undefined ? ({} as const) : { root: context.root };
+      const canonical = SelectionApi.nodes([first, ...paths.slice(1)], {
+        mode: 'block',
         ...rootOptions,
-      })
-    );
+      });
+      const backward =
+        PathApi.compare(selection.anchorPath, selection.focusPath) > 0;
+      const firstPath = canonical.paths[0];
+      const lastPath = canonical.paths.at(-1) ?? firstPath;
+      const resolveEndpoint = (source: Path, fallback: Path) => {
+        const mapped = mappedEntries.find(({ source: candidate }) =>
+          PathApi.equals(candidate, source)
+        )?.mapped;
+
+        if (!mapped) return fallback;
+
+        return (
+          canonical.paths.find(
+            (path) =>
+              PathApi.equals(path, mapped) || PathApi.isAncestor(path, mapped)
+          ) ?? fallback
+        );
+      };
+      const anchorPath = resolveEndpoint(
+        selection.anchorPath,
+        backward ? lastPath : firstPath
+      );
+      const focusPath = resolveEndpoint(
+        selection.focusPath,
+        backward ? firstPath : lastPath
+      );
+
+      return Object.freeze(
+        SelectionApi.nodes(canonical.paths, {
+          anchorPath,
+          focusPath,
+          mode: selection.mode,
+          ...rootOptions,
+        })
+      );
+    }
+
+    case 'grid': {
+      const pathOpts = {
+        association:
+          options.association === 'backward'
+            ? ('backward' as const)
+            : ('forward' as const),
+        deletion: 'drop' as const,
+      };
+      const anchorCell = context.mapPath(selection.anchorCellPath, pathOpts);
+      const focusCell = context.mapPath(selection.focusCellPath, pathOpts);
+
+      if (!anchorCell && !focusCell) return null;
+
+      const rootOptions =
+        context.root === undefined ? ({} as const) : { root: context.root };
+
+      if (
+        anchorCell &&
+        focusCell &&
+        anchorCell.length >= 3 &&
+        focusCell.length === anchorCell.length &&
+        PathApi.equals(anchorCell.slice(0, -2), focusCell.slice(0, -2))
+      ) {
+        return SelectionApi.grid({
+          anchorCellPath: anchorCell,
+          focusCellPath: focusCell,
+          ...rootOptions,
+        });
+      }
+
+      const survivor = anchorCell ?? focusCell;
+
+      if (!survivor || survivor.length < 3) return null;
+
+      return SelectionApi.grid({
+        anchorCellPath: survivor,
+        focusCellPath: survivor,
+        ...rootOptions,
+      });
+    }
+
+    case 'multi-range': {
+      const mappedEntries: Array<
+        Readonly<{ origIndex: number; range: Range }>
+      > = [];
+
+      for (let index = 0; index < selection.ranges.length; index += 1) {
+        const mapped = context.mapRange(selection.ranges[index], options);
+
+        if (mapped) {
+          mappedEntries.push({ origIndex: index, range: mapped });
+        }
+      }
+
+      if (mappedEntries.length === 0) return null;
+
+      let primaryIndex = 0;
+      let bestDist = Number.POSITIVE_INFINITY;
+
+      for (let i = 0; i < mappedEntries.length; i += 1) {
+        const dist = Math.abs(
+          mappedEntries[i].origIndex - selection.primaryIndex
+        );
+
+        if (dist < bestDist) {
+          bestDist = dist;
+          primaryIndex = i;
+        }
+      }
+
+      const ranges = mappedEntries.map((entry) => entry.range) as [
+        Range,
+        ...Range[],
+      ];
+
+      return SelectionApi.multiRange(ranges, { primaryIndex });
+    }
+
+    case 'text': {
+      const range = context.mapRange(selection, options);
+
+      if (!range) return null;
+
+      if (selection.affinity && options.association === undefined) {
+        const focus = context.mapPoint(selection.focus, {
+          association: selection.affinity,
+          deletion: options.deletion,
+        });
+
+        if (!focus) return null;
+
+        return RangeApi.isCollapsed(selection)
+          ? Object.freeze({ ...selection, anchor: focus, focus })
+          : Object.freeze({ ...selection, ...range, focus });
+      }
+
+      return Object.freeze({ ...selection, ...range });
+    }
+
+    default: {
+      const _exhaustive: never = selection;
+
+      return _exhaustive;
+    }
   }
-
-  const range = context.mapRange(selection, options);
-
-  if (!range) return null;
-
-  if (
-    SelectionApi.isText(selection) &&
-    selection.affinity &&
-    options.association === undefined
-  ) {
-    const focus = context.mapPoint(selection.focus, {
-      association: selection.affinity,
-      deletion: options.deletion,
-    });
-
-    if (!focus) return null;
-
-    return RangeApi.isCollapsed(selection)
-      ? Object.freeze({ ...selection, anchor: focus, focus })
-      : Object.freeze({ ...selection, ...range, focus });
-  }
-
-  return Object.freeze({ ...selection, ...range });
 };
 
 /** @internal */
@@ -1013,9 +1298,40 @@ const landSetSelection = (
   };
 
   if (change.deleteRoots.has(root)) return landAfterHolder();
-  const slots = SelectionApi.isNode(selection)
-    ? [...new Set(selection.paths.map((path) => path[0] ?? 0))]
-    : [selection.anchor.path[0] ?? 0];
+  const slots = (() => {
+    if (typeof selection.kind !== 'string') {
+      return [(selection as Range).anchor.path[0] ?? 0];
+    }
+
+    switch (selection.kind) {
+      case 'node': {
+        return [...new Set(selection.paths.map((path) => path[0] ?? 0))];
+      }
+      case 'grid': {
+        return [
+          ...new Set([
+            selection.anchorCellPath[0] ?? 0,
+            selection.focusCellPath[0] ?? 0,
+          ]),
+        ];
+      }
+      case 'multi-range': {
+        return [
+          ...new Set(
+            selection.ranges.map((range) => range.anchor.path[0] ?? 0)
+          ),
+        ];
+      }
+      case 'text': {
+        return [selection.anchor.path[0] ?? 0];
+      }
+      default: {
+        const _exhaustive: never = selection;
+
+        return _exhaustive;
+      }
+    }
+  })();
   const removed = (slot: number) =>
     context.mapPath([slot], { deletion: 'drop' }) === null;
 
@@ -1071,6 +1387,34 @@ export const mapSelectionThroughChange = (
         (path) => !rawNodeAt(valueRootIndex(before, root), path)
       )
     ) {
+      return carryCaret(site, previous, { root, selection: null });
+    }
+  } else if (SelectionApi.isGrid(selection)) {
+    const beforeDoc = valueRootIndex(before, root);
+
+    if (
+      !rawNodeAt(beforeDoc, selection.anchorCellPath) ||
+      !rawNodeAt(beforeDoc, selection.focusCellPath)
+    ) {
+      return carryCaret(site, previous, { root, selection: null });
+    }
+  } else if (SelectionApi.isMultiRange(selection)) {
+    const document = valueRootIndex(before, root);
+
+    try {
+      for (const range of selection.ranges) {
+        if (
+          pointRoot(range.anchor, root) !== root ||
+          pointRoot(range.focus, root) !== root
+        ) {
+          throw new Error(
+            'An editor selection range cannot cross document roots.'
+          );
+        }
+        document.positionAt(range.anchor);
+        document.positionAt(range.focus);
+      }
+    } catch {
       return carryCaret(site, previous, { root, selection: null });
     }
   } else if (RangeApi.isRange(selection)) {

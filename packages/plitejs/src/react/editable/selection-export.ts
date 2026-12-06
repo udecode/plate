@@ -5,6 +5,7 @@ import {
   type Selection,
   SelectionApi,
 } from '../..';
+import { isModelOnlySelection } from '../../core/selection-protocol';
 import { setShownSelectionAsView } from '../../core/view-carets';
 import {
   containsShadowAware,
@@ -429,7 +430,7 @@ export const syncEditableDOMSelectionToEditor = ({
       return true;
     }
 
-    if (isReconcile || viewSelection || !SelectionApi.isNode(selection)) {
+    if (isReconcile || viewSelection || !isModelOnlySelection(selection)) {
       runtime.inputController.state.clearedNodeSelectionState = null;
     }
 
@@ -480,7 +481,7 @@ export const syncEditableDOMSelectionToEditor = ({
       }
       if (viewSelection || !projectedSelection) {
         const isPureNodeSelection =
-          !viewSelection && SelectionApi.isNode(selection);
+          !viewSelection && isModelOnlySelection(selection);
 
         if (isPureNodeSelection) {
           const {
@@ -508,7 +509,9 @@ export const syncEditableDOMSelectionToEditor = ({
           ? 'view-selection'
           : SelectionApi.isNode(selection)
             ? 'node-selection'
-            : 'model-only-selection';
+            : SelectionApi.isGrid(selection)
+              ? 'grid-selection'
+              : 'model-only-selection';
         const clearUpdate = clearAfter(`clear-${label}-update`);
         const isSuperseded = () =>
           !SelectionApi.equals(
@@ -812,7 +815,7 @@ export const syncEditableDOMSelectionToEditor = ({
       if (!domRange) {
         if (
           isReconcile &&
-          (!selection || SelectionApi.isNode(selection) || !projectedSelection)
+          (!selection || isModelOnlySelection(selection) || !projectedSelection)
         ) {
           exportEditableDOMSelection(state, editorElement, null, {
             editor,

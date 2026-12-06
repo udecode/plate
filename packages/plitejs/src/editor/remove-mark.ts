@@ -23,17 +23,29 @@ export const applyRemoveMark: EditorStaticApi['removeMark'] = (editor, key) => {
     if (!selection) return;
 
     const root =
-      SelectionApi.isNode(selection) || RangeApi.isRange(selection)
+      SelectionApi.isSelection(selection) || RangeApi.isRange(selection)
         ? getSelectionRoot(editor, selection)
         : 'main';
     const match = (innerNode: Node, path: Path) =>
       NodeApi.isText(innerNode) && isWritableMarkLeaf(editor, path, root);
-    if (SelectionApi.isNode(selection)) {
+    if (
+      SelectionApi.isNode(selection) ||
+      SelectionApi.isGrid(selection) ||
+      SelectionApi.isMultiRange(selection)
+    ) {
       const ranges = withTransactionSpecDraftRead(editor, () =>
         editor.read.selection.ranges()
       );
 
-      for (const range of ranges) {
+      for (let i = ranges.length - 1; i >= 0; i -= 1) {
+        const range = ranges[i];
+
+        if (
+          SelectionApi.isMultiRange(selection) &&
+          RangeApi.isCollapsed(range)
+        ) {
+          continue;
+        }
         unsetNodes(editor, key, {
           at: range,
           match,

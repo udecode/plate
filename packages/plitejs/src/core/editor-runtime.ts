@@ -29,6 +29,7 @@ import type {
   EditorPointOptions,
   EditorPreviousOptions,
   EditorSnapshot,
+  EditorStateSchemaApi,
   EditorStateView,
   EditorStaticApi,
   EditorUpdateContext,
@@ -42,7 +43,11 @@ import type {
 import type { DocumentChange } from './change/document-change';
 import type { NodeList } from './change/document-index';
 import type { InternalEditorSchemaApi } from './editor-schema';
-import type { EditorSchemaContract, SchemaSides } from './schema-compiler';
+import type {
+  CompiledEditorSchema,
+  EditorSchemaContract,
+  SchemaSides,
+} from './schema-compiler';
 import type { InternalEditorUpdateOptions } from './update-policy';
 import type { ViewPresentation } from './view-presentation';
 
@@ -288,3 +293,35 @@ export const getEditorRuntimeRoot = (editor: Editor): RootKey =>
 export const getEditorSchema = <V extends Value>(
   editor: Editor<V>
 ): InternalEditorSchemaApi<V> => getEditorRuntime(editor).schema;
+
+const COMPILED_SCHEMA_BY_API = new WeakMap<
+  EditorStateSchemaApi<any>,
+  () => CompiledEditorSchema | null
+>();
+
+/** @internal */
+export const registerCompiledEditorSchemaApi = (
+  schemaApi: EditorStateSchemaApi<any>,
+  getCompiled: () => CompiledEditorSchema | null
+) => {
+  COMPILED_SCHEMA_BY_API.set(schemaApi, getCompiled);
+};
+
+/** @internal */
+export const copyCompiledEditorSchemaApi = (
+  from: EditorStateSchemaApi<any>,
+  to: EditorStateSchemaApi<any>
+) => {
+  const compiled = COMPILED_SCHEMA_BY_API.get(from);
+
+  if (compiled) COMPILED_SCHEMA_BY_API.set(to, compiled);
+};
+
+/**
+ * Resolve the exact compiled artifact behind a candidate schema API.
+ *
+ * @internal
+ */
+export const getCompiledEditorSchemaFromApi = (
+  schemaApi: EditorStateSchemaApi<any>
+) => COMPILED_SCHEMA_BY_API.get(schemaApi)?.() ?? null;

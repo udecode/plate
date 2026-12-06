@@ -123,6 +123,10 @@ import {
   useRangeGeometryOwner,
 } from '../range-geometry';
 import {
+  createPliteGridSelectionDecorationSource,
+  createPliteMultiRangeSelectionDecorationSource,
+} from '../selection-decorations';
+import {
   buildContentRootInstanceKey,
   createContentRootSlotKey,
 } from '../slot-arrival';
@@ -1652,7 +1656,25 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
       ),
     [editor, inactiveSelectionSourceId, inactiveSelectionStore]
   );
+  const gridSelectionDecorationSource = React.useMemo(
+    () =>
+      createPliteGridSelectionDecorationSource(
+        editor,
+        `core:grid-selection:${inactiveSelectionSourceId}`
+      ),
+    [editor, inactiveSelectionSourceId]
+  );
+  const multiRangeSelectionDecorationSource = React.useMemo(
+    () =>
+      createPliteMultiRangeSelectionDecorationSource(
+        editor,
+        `core:multi-range-selection:${inactiveSelectionSourceId}`
+      ),
+    [editor, inactiveSelectionSourceId]
+  );
   useRegisterPliteDecorationSource(inactiveSelectionDecorationSource);
+  useRegisterPliteDecorationSource(gridSelectionDecorationSource);
+  useRegisterPliteDecorationSource(multiRangeSelectionDecorationSource);
   const inactiveSelectionEditableRef = React.useRef<HTMLDivElement | null>(
     null
   );

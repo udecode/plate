@@ -41,6 +41,7 @@ import type { V4Place, V4PropDelta, V4Step } from '../core/change/v4/types';
 import { parseScopedElementId } from '../core/reserved-element-id';
 import { mapSelectionThroughChange } from '../core/selection-protocol';
 import type { AnyEditor, EditorDocumentValue } from '../interfaces/editor';
+import type { Range } from '../interfaces/range';
 import { SelectionApi, type Selection } from '../interfaces/selection';
 import { readNamedRootChildren } from '../internal/root-location';
 
@@ -701,7 +702,11 @@ export const mapTextSelectionViaV4 = (
   root: string,
   exact = false
 ): Selection => {
-  if (exact || !selection || !SelectionApi.isText(selection)) {
+  if (
+    exact ||
+    !selection ||
+    (!SelectionApi.isText(selection) && !SelectionApi.isMultiRange(selection))
+  ) {
     return mapSelectionThroughChange(
       editor,
       selection,
@@ -715,6 +720,50 @@ export const mapTextSelectionViaV4 = (
   const steps = getV4Steps(change);
 
   if (steps) {
+    if (SelectionApi.isMultiRange(selection)) {
+      const mappedRanges: Range[] = [];
+
+      for (const range of selection.ranges) {
+        const anchor = mapV4Point(
+          before,
+          after,
+          steps,
+          range.anchor,
+          root,
+          HISTORY_SELECTION_POINT_OPTIONS
+        );
+        const focus = mapV4Point(
+          before,
+          after,
+          steps,
+          range.focus,
+          root,
+          HISTORY_SELECTION_POINT_OPTIONS
+        );
+
+        if (!anchor || !focus) {
+          return mapSelectionThroughChange(
+            editor,
+            selection,
+            change,
+            before,
+            after,
+            root
+          ).selection;
+        }
+
+        mappedRanges.push({
+          anchor: { ...range.anchor, ...anchor },
+          focus: { ...range.focus, ...focus },
+        });
+      }
+
+      return SelectionApi.multiRange(
+        mappedRanges as unknown as readonly [Range, ...Range[]],
+        { primaryIndex: selection.primaryIndex }
+      );
+    }
+
     const anchor = mapV4Point(
       before,
       after,

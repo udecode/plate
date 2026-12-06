@@ -13,6 +13,7 @@ import {
   RangeApi,
   SelectionApi,
 } from '../..';
+import { isModelOnlySelection } from '../../core/selection-protocol';
 import {
   normalizeSelectorDependencies,
   selectorDependenciesSubscriptionKey,
@@ -121,7 +122,7 @@ export const useElementSelected = ({
       }
       if (
         (mode === 'text' || mode === 'collapsed') &&
-        SelectionApi.isNode(selection)
+        isModelOnlySelection(selection)
       ) {
         return false;
       }

@@ -22,6 +22,7 @@ import { type Path, PathApi } from '../../interfaces/path';
 import { type Point, PointApi } from '../../interfaces/point';
 import { type Range, RangeApi } from '../../interfaces/range';
 import {
+  type EditorSelection,
   type NodeSelection,
   type Selection,
   SelectionApi,
@@ -79,7 +80,7 @@ export type Lifted =
   | Readonly<{
       kind: 'stored';
       shownInBuilt?: true;
-      target: NodeSelection | TextSelection;
+      target: EditorSelection;
     }>
   | Readonly<{ kind: 'unmapped' }>;
 
@@ -404,7 +405,7 @@ export const createPreviewLens = ({
   const plainSelectionOf = (
     target: EditorSelectionTarget,
     root: string
-  ): NodeSelection | TextSelection | null => {
+  ): Selection => {
     if (PathApi.isPath(target)) {
       const index = shownIndex(root);
 
@@ -422,7 +423,7 @@ export const createPreviewLens = ({
     if (PointApi.isPoint(target)) {
       return SelectionApi.text({ anchor: target, focus: target });
     }
-    if (SelectionApi.isNode(target) || SelectionApi.isText(target)) {
+    if (SelectionApi.isSelection(target)) {
       return target;
     }
 
@@ -532,9 +533,62 @@ export const createPreviewLens = ({
 
       if (!view) return UNMAPPED;
 
-      return SelectionApi.isNode(view)
-        ? liftNodes(view, root)
-        : liftText(view, root);
+      if (SelectionApi.isNode(view)) {
+        return liftNodes(view, root);
+      }
+      if (SelectionApi.isText(view)) {
+        return liftText(view, root);
+      }
+      if (SelectionApi.isGrid(view)) {
+        const at = rootOf(view.root, root);
+        const index = shownIndex(at);
+        const anchorStored = rawNodeAt(index, view.anchorCellPath)
+          ? storedPathsOf(view.anchorCellPath, at)
+          : null;
+        const focusStored = rawNodeAt(index, view.focusCellPath)
+          ? storedPathsOf(view.focusCellPath, at)
+          : null;
+
+        if (!anchorStored?.[0] || !focusStored?.[0]) return UNMAPPED;
+        const named = toPublicRoot(at);
+
+        try {
+          return {
+            kind: 'stored',
+            target: SelectionApi.grid({
+              anchorCellPath: anchorStored[0],
+              focusCellPath: focusStored[0],
+              ...(named === undefined ? {} : { root: named }),
+            }),
+          };
+        } catch {
+          return UNMAPPED;
+        }
+      }
+
+      const liftedRanges: Range[] = [];
+
+      for (const range of view.ranges) {
+        const lifted = liftText(SelectionApi.text(range), root);
+
+        if (lifted.kind !== 'stored' || !SelectionApi.isText(lifted.target)) {
+          return UNMAPPED;
+        }
+        liftedRanges.push({
+          anchor: lifted.target.anchor,
+          focus: lifted.target.focus,
+        });
+      }
+
+      return liftedRanges.length >= 1
+        ? {
+            kind: 'stored',
+            target: SelectionApi.multiRange(
+              liftedRanges as unknown as readonly [Range, ...Range[]],
+              { primaryIndex: view.primaryIndex }
+            ),
+          }
+        : UNMAPPED;
     },
     lastView,
     liftRange,

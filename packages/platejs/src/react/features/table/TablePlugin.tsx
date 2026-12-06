@@ -1,6 +1,7 @@
 import {
   type Descendant,
   ElementApi,
+  type NodeDecoration,
   type NodeKey,
   NodeApi,
   PathApi,
@@ -15,11 +16,7 @@ import {
   readDOMSelectionRange,
   usesAppleDOMHotkeys,
 } from '../../../dom/plite-dom.internal';
-import {
-  isDocumentView,
-  readComposedSelectionRange,
-  readShownPreview,
-} from '../../../facade';
+import { readComposedSelectionRange, readShownPreview } from '../../../facade';
 import {
   BaseTableCellPlugin,
   BaseTablePlugin,
@@ -38,23 +35,11 @@ import {
   serializeTabSeparated,
 } from '../../../features/table/lib/internal/tabularText';
 import { failInvariant } from '../../../internal/failInvariant';
-import {
-  type Editor,
-  toReactPlugin,
-  useIsomorphicLayoutEffect,
-  useModelEditor,
-} from '../../core';
+import { type Editor, toReactPlugin } from '../../core';
 import {
   clearOwnedDOMSelection,
   writeFocusedDOMSelection,
 } from '../../internal/domSelectionGate.internal';
-import { useEditorContext } from '../../internal/plite-components';
-import { useClaimEditableDOMCommit } from '../../plite-react';
-import { useEditorSelector } from '../../stores/plate/useEditorSelector';
-import {
-  getTableSelectionCellRef,
-  updateTableSelectionHostState,
-} from './tableSelectionHostBinding.internal';
 
 const readInternalSelection = (
   editor: Editor,
@@ -447,7 +432,8 @@ const selectAllTable = (editor: Editor) => {
     if (!range) return;
     const allCellsSelected =
       !!currentView &&
-      SelectionApi.isNode(currentView.selection) &&
+      (SelectionApi.isNode(currentView.selection) ||
+        SelectionApi.isGrid(currentView.selection)) &&
       currentView.anchors.length === currentView.context.grid.anchors.length;
 
     if ((selection && RangeApi.equals(selection, range)) || allCellsSelected) {
@@ -568,101 +554,89 @@ export const TableRowPlugin = toReactPlugin(BaseTableRowPlugin, {
   dependencies: [TableCellPlugin],
 });
 
-type TableSelectionHostState = Readonly<{
-  anchorKey: NodeKey | null;
-  isIsolatedView: boolean;
-  ownsSelection: boolean;
-  selectedKeys: readonly NodeKey[];
-}>;
+const EMPTY_TABLE_DECORATIONS: readonly NodeDecoration[] = Object.freeze([]);
 
-const hasSameKeys = (
-  nextValue: readonly NodeKey[],
-  previousValue: readonly NodeKey[]
-) => {
-  if (nextValue === previousValue) return true;
-  if (nextValue.length !== previousValue.length) return false;
-
-  return nextValue.every((key, index) => key === previousValue[index]);
-};
-
-const hasSameTableSelectionHostState = (
-  nextValue: TableSelectionHostState | null | undefined,
-  previousValue: TableSelectionHostState | null | undefined
-) =>
-  nextValue === previousValue ||
-  (!!nextValue &&
-    !!previousValue &&
-    nextValue.anchorKey === previousValue.anchorKey &&
-    nextValue.isIsolatedView === previousValue.isIsolatedView &&
-    nextValue.ownsSelection === previousValue.ownsSelection &&
-    hasSameKeys(nextValue.selectedKeys, previousValue.selectedKeys));
-
-const readTableSelectionHostState = (
-  editor: Editor
-): TableSelectionHostState => {
-  const isIsolatedView =
-    readShownPreview(editor) !== undefined || isDocumentView(editor);
-  const ownsSelection = editor.read.selection() !== null;
+const readActiveTableSelectionKey = (editor: Editor): NodeKey | null => {
+  if (editor.read.selection.value() === null) return null;
   const view = readInternalSelection(editor);
 
-  if (!view?.selectsCells) {
-    return { anchorKey: null, isIsolatedView, ownsSelection, selectedKeys: [] };
-  }
-
-  return {
-    anchorKey: view.cellKeys[view.anchors.indexOf(view.anchor)] ?? null,
-    isIsolatedView,
-    ownsSelection,
-    selectedKeys: view.cellKeys,
-  };
+  return view?.selectsCells ? view.tableKey : null;
 };
-
-function TableSelectionHostEffect() {
-  useClaimEditableDOMCommit();
-
-  const modelEditor = useModelEditor();
-  const viewEditor = useEditorContext();
-  const modelState = useEditorSelector(
-    modelEditor,
-    () => readTableSelectionHostState(modelEditor),
-    {
-      dependsOn: ['document', 'selection'],
-      equalityFn: hasSameTableSelectionHostState,
-    }
-  );
-  const viewState = useEditorSelector(
-    viewEditor,
-    () => readTableSelectionHostState(viewEditor),
-    {
-      dependsOn: ['document', 'selection', 'authored'],
-      equalityFn: hasSameTableSelectionHostState,
-    }
-  );
-  const state =
-    viewState.ownsSelection || viewState.isIsolatedView
-      ? viewState
-      : modelState;
-
-  useIsomorphicLayoutEffect(() => {
-    updateTableSelectionHostState(viewEditor, state);
-  }, [state, viewEditor]);
-  useIsomorphicLayoutEffect(
-    () => () => {
-      // Ref lifetimes own hosts; effect replay only resets their selection paint.
-      clearTableClipboardSelectionBridge(viewEditor);
-      updateTableSelectionHostState(viewEditor, {
-        anchorKey: null,
-        selectedKeys: [],
-      });
-    },
-    [viewEditor]
-  );
-
-  return null;
-}
 
 /** Enables support for tables with React-specific features. */
 export const TablePlugin = toReactPlugin(BaseTablePlugin, {
+  decorate: {
+    observe: ({ editor, refresh }) => {
+      let previousTableKey = readActiveTableSelectionKey(editor);
+
+      if (previousTableKey) {
+        refresh({ nodeKeys: [previousTableKey] });
+      }
+
+      const sync = () => {
+        const nextTableKey = readActiveTableSelectionKey(editor);
+        const touched = new Set<NodeKey>();
+
+        if (previousTableKey) touched.add(previousTableKey);
+        if (nextTableKey) touched.add(nextTableKey);
+
+        previousTableKey = nextTableKey;
+        if (touched.size > 0) {
+          refresh({ nodeKeys: [...touched] });
+        }
+      };
+
+      const stop = editor.subscribeCommit((commit) => {
+        if (
+          !commit.selectionChanged &&
+          !commit.changed.hasAny('selection') &&
+          !(previousTableKey && commit.changed.hasAny('structure'))
+        ) {
+          return;
+        }
+        sync();
+      });
+
+      return () => {
+        stop();
+        clearTableClipboardSelectionBridge(editor);
+      };
+    },
+    read: ({ editor, entry: [node, path] }) => {
+      const tableType = editor.plugin(BaseTablePlugin).schema.type;
+
+      if (!ElementApi.isElement(node) || node.type !== tableType) {
+        return EMPTY_TABLE_DECORATIONS;
+      }
+      if (editor.read.selection.value() === null) {
+        return EMPTY_TABLE_DECORATIONS;
+      }
+
+      const view = readInternalSelection(editor);
+
+      if (!view?.selectsCells || !PathApi.equals(view.tablePath, path)) {
+        return EMPTY_TABLE_DECORATIONS;
+      }
+
+      const anchorPath = view.tablePath.concat(view.anchor.path);
+
+      return view.cellEntries.map(([, cellPath]): NodeDecoration => {
+        const isAnchor = PathApi.equals(cellPath, anchorPath);
+
+        return {
+          at: cellPath,
+          attributes: {
+            'data-table-cell-selected': 'true',
+            ...(isAnchor ? { style: { caretColor: 'transparent' } } : {}),
+          },
+          key: `table-cell-selected:${cellPath.join(',')}`,
+          kind: 'node',
+          ...(view.root === undefined ? {} : { root: view.root }),
+        };
+      });
+    },
+    static: false,
+  },
   dependencies: [TableRowPlugin],
   shortcuts: {
     tab: {
@@ -1103,24 +1077,4 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
       return undefined;
     },
   },
-}).extend({
-  inject: {
-    nodeProps: {
-      transformProps: (context) => {
-        const { editor, element } = context;
-
-        if (!element) return undefined;
-
-        const key = editor.key(element);
-
-        if (!key) return undefined;
-
-        return {
-          ref: getTableSelectionCellRef(editor, key),
-        };
-      },
-    },
-  },
-  slots: { afterEditable: TableSelectionHostEffect },
-  targetPlugins: [TableCellPlugin],
 });

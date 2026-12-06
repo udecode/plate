@@ -6,6 +6,7 @@ import {
   type EditorSelection,
   SelectionApi,
 } from '../..';
+import { isModelOnlySelection } from '../../core/selection-protocol';
 import {
   type EditableInputController,
   getSelectionChangeOrigin,
@@ -50,7 +51,8 @@ export const shouldExportModelSelectionToDOM = (
     commit?.tags.includes('semantic-command') &&
     commit?.changed.hasAny('document') &&
     modelSelection &&
-    (SelectionApi.isNode(modelSelection) ||
+    (isModelOnlySelection(modelSelection) ||
+      SelectionApi.isMultiRange(modelSelection) ||
       (RangeApi.isRange(modelSelection) && RangeApi.isExpanded(modelSelection)))
   ) {
     return true;

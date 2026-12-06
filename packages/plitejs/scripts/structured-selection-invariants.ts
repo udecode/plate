@@ -1,0 +1,1613 @@
+/**
+ * Zero-baseline formal invariant checker for `#23 structured-multirange-and-grid-selection`:
+ *   1. `MultiRangeSelection` canonicalization (sorting, touching/overlap merge,
+ *      primary direction preservation, 1-range collapse, JSON round-trip) and
+ *      reverse-order document algebra (`insert`, `delete`, `marks`).
+ *   2. 2D `GridCellSelection` occupancy, bounded fixed-point span closure,
+ *      non-row AST index preservation, nested tables, ID-less docs, colliding
+ *      spans, named roots, and 5,000-row table O(1) layout-cache work count.
+ *   3. Pure-JSON, snapshot-free `SelectionBookmark` capture, serialization,
+ *      V4 CRDT / `#3` branch / `#14` history transform mapping, `fill.*` ID
+ *      exclusion, unbound-change `options.base` requirement, marked-leaf
+ *      affinity, and partial-deletion clamping across all 4 selection arms.
+ *   4. Calibration must-fail tests against independent reference oracles.
+ *
+ * Run:
+ *   pnpm check:structured-selection-invariants
+ *   pnpm check:structured-selection-invariants --light
+ */
+import assert from 'node:assert/strict';
+
+import fc from 'fast-check';
+
+import {
+  createEditor,
+  createSelectionBookmark,
+  definePlugin,
+  DocumentChange,
+  type EditorDocumentValue,
+  type EditorSelection,
+  isSelectionBookmark,
+  mapSelectionBookmark,
+  PathApi,
+  PointApi,
+  property,
+  type Range,
+  RangeApi,
+  resolveSelectionBookmark,
+  schema,
+  SelectionApi,
+} from '../src';
+import { resolveGridSelectionInValue } from '../src/core/grid-selection';
+import { getCompiledEditorSchema } from '../src/core/plugin-registry';
+import { history } from '../src/history';
+import { assertCalibration, assertReached } from './oracle-assertions';
+
+const isLight = process.argv.includes('--light');
+const seedArg = process.argv.find((arg) => arg.startsWith('--seed='));
+const seed = seedArg
+  ? Number.parseInt(seedArg.slice('--seed='.length), 10)
+  : 20_261_206;
+
+const reached = new Set<string>();
+const markReached = (label: string): void => {
+  reached.add(label);
+};
+
+// Shared grid schema plugin matching Plate's structure declaration.
+const StructuredSelectionSchemaPlugin = definePlugin(
+  'structured-selection-schema',
+  {
+    schema: {
+      elements: {
+        badge: {
+          content: schema.content.text({ default: 'text', min: 1 }),
+          inline: true,
+        },
+        caption: schema.element.textBlock(),
+        p: schema.element.textBlock(),
+        root_host: schema.element.textBlock(),
+        table: {
+          content: schema.content.types(['caption', 'tr'], {
+            default: { type: 'tr' },
+            min: 1,
+          }),
+          structure: {
+            kind: 'grid',
+            role: 'grid',
+          },
+        },
+        td: {
+          content: schema.content.types(['p', 'table'], {
+            default: { type: 'p' },
+            min: 1,
+          }),
+          properties: {
+            colSpan: property.number(),
+            rowSpan: property.number(),
+          },
+          structure: {
+            columnSpan: 'colSpan',
+            kind: 'grid',
+            role: 'cell',
+            rowSpan: 'rowSpan',
+          },
+        },
+        tr: {
+          content: schema.content.types(['td'], {
+            default: { type: 'td' },
+            min: 1,
+          }),
+          structure: {
+            kind: 'grid',
+            role: 'row',
+          },
+        },
+      },
+      properties: [schema.textProperty('bold', property.boolean())],
+      root: schema.content.openBlocks({ default: { type: 'p' } }),
+      roots: {
+        notes: schema.content.openBlocks({ default: { type: 'p' } }),
+      },
+    },
+  }
+);
+
+const BASE_PLUGINS = [StructuredSelectionSchemaPlugin] as const;
+
+const cellNode = (
+  text: string,
+  opts?: Readonly<{ colSpan?: number; id?: string; rowSpan?: number }>
+) => ({
+  ...(opts?.id ? { id: opts.id } : {}),
+  ...(opts?.colSpan && opts.colSpan > 1 ? { colSpan: opts.colSpan } : {}),
+  ...(opts?.rowSpan && opts.rowSpan > 1 ? { rowSpan: opts.rowSpan } : {}),
+  children: [{ children: [{ text }], type: 'p' }],
+  type: 'td',
+});
+
+const rowNode = (cells: Array<ReturnType<typeof cellNode>>, id?: string) => ({
+  ...(id ? { id } : {}),
+  children: cells,
+  type: 'tr',
+});
+
+const tableNode = (children: Array<Record<string, unknown>>, id?: string) => ({
+  ...(id ? { id } : {}),
+  children,
+  type: 'table',
+});
+
+const makeParagraphsDoc = (
+  lines: readonly string[],
+  withIds = true
+): EditorDocumentValue => ({
+  children: lines.map((text, index) => ({
+    ...(withIds ? { id: `p-${index}` } : {}),
+    children: [{ text }],
+    type: 'p',
+  })),
+});
+
+const readBlockTexts = (
+  editor: ReturnType<typeof createEditor>,
+  root?: string
+): string[] => {
+  const value = editor.read.value();
+  const nodes = root ? (value.roots?.[root] ?? []) : value.children;
+
+  return nodes.map((node) =>
+    'children' in node
+      ? (node.children as ReadonlyArray<{ text?: string }>)
+          .map((child) => child.text ?? '')
+          .join('')
+      : ''
+  );
+};
+
+// Law 1: MultiRangeSelection canonicalization + reverse-order editing algebra
+
+type OracleSpan = {
+  backward: boolean;
+  block: number;
+  end: number;
+  isPrimary: boolean;
+  start: number;
+};
+
+const oracleCanonicalizeMultiRange = (
+  rawRanges: readonly Range[],
+  primaryIndex: number
+): EditorSelection => {
+  assert.ok(rawRanges.length > 0, 'Oracle requires >= 1 range');
+  const clampedPrimary = Math.max(
+    0,
+    Math.min(rawRanges.length - 1, primaryIndex)
+  );
+  const items: OracleSpan[] = rawRanges.map((range, index) => {
+    const backward = PointApi.compare(range.anchor, range.focus) > 0;
+    const [startPt, endPt] = RangeApi.edges(range);
+
+    assert.equal(startPt.path[0], endPt.path[0], 'Single-block oracle spans');
+    return {
+      backward,
+      block: startPt.path[0],
+      end: endPt.offset,
+      isPrimary: index === clampedPrimary,
+      start: startPt.offset,
+    };
+  });
+
+  items.sort((a, b) => {
+    if (a.block !== b.block) return a.block - b.block;
+    if (a.start !== b.start) return a.start - b.start;
+    if (a.end !== b.end) return a.end - b.end;
+    return 0;
+  });
+
+  const merged: OracleSpan[] = [];
+  for (const item of items) {
+    const prev = merged.at(-1);
+    if (prev && prev.block === item.block && prev.end >= item.start) {
+      const nextEnd = Math.max(prev.end, item.end);
+      const nextPrimary = prev.isPrimary || item.isPrimary;
+      const nextBackward = item.isPrimary
+        ? item.backward
+        : prev.isPrimary
+          ? prev.backward
+          : prev.backward;
+      merged[merged.length - 1] = {
+        backward: nextBackward,
+        block: prev.block,
+        end: nextEnd,
+        isPrimary: nextPrimary,
+        start: prev.start,
+      };
+    } else {
+      merged.push(item);
+    }
+  }
+
+  const toRange = (span: OracleSpan): Range => {
+    const start = { offset: span.start, path: [span.block, 0] };
+    const end = { offset: span.end, path: [span.block, 0] };
+    return span.backward
+      ? { anchor: end, focus: start }
+      : { anchor: start, focus: end };
+  };
+
+  if (merged.length === 1) {
+    return SelectionApi.text(toRange(merged[0]));
+  }
+
+  const outPrimary = merged.findIndex((item) => item.isPrimary);
+  return {
+    kind: 'multi-range',
+    primaryIndex: Math.max(outPrimary, 0),
+    ranges: merged.map(toRange) as [Range, Range, ...Range[]],
+  };
+};
+
+const assertMultiRangeMatchesOracle = (
+  lawId: string,
+  actual: EditorSelection,
+  expected: EditorSelection
+): void => {
+  assert.deepEqual(
+    actual,
+    expected,
+    `[${lawId}] MultiRangeSelection mismatch:\nactual=${JSON.stringify(actual)}\nexpected=${JSON.stringify(expected)}`
+  );
+};
+
+const runLaw1MultiRange = (): void => {
+  const runs = isLight ? 40 : 120;
+
+  fc.assert(
+    fc.property(
+      fc.array(
+        fc.record({
+          backward: fc.boolean(),
+          block: fc.integer({ max: 3, min: 0 }),
+          o1: fc.integer({ max: 12, min: 0 }),
+          o2: fc.integer({ max: 12, min: 0 }),
+        }),
+        { maxLength: 6, minLength: 1 }
+      ),
+      fc.integer({ max: 5, min: 0 }),
+      (specs, rawPrimary) => {
+        const primaryIndex = rawPrimary % specs.length;
+        const ranges: Range[] = specs.map((spec) => {
+          const s = Math.min(spec.o1, spec.o2);
+          const e = Math.max(spec.o1, spec.o2);
+          const start = { offset: s, path: [spec.block, 0] };
+          const end = { offset: e, path: [spec.block, 0] };
+          return spec.backward
+            ? { anchor: end, focus: start }
+            : { anchor: start, focus: end };
+        });
+
+        const expected = oracleCanonicalizeMultiRange(ranges, primaryIndex);
+        const actual = SelectionApi.multiRange(ranges, { primaryIndex });
+
+        assertMultiRangeMatchesOracle(
+          'MULTI_RANGE_CANONICAL_AND_ALGEBRA',
+          actual,
+          expected
+        );
+
+        // JSON round-trip check
+        const roundTripped = JSON.parse(JSON.stringify(actual));
+        assert.ok(
+          SelectionApi.isSelection(roundTripped),
+          '[MULTI_RANGE_CANONICAL_AND_ALGEBRA] JSON round-trip failed SelectionApi.isSelection'
+        );
+        assert.deepEqual(roundTripped, actual);
+
+        if (specs.length >= 2 && actual.kind === 'text') {
+          markReached('multi-range:single-collapse');
+        }
+        if (actual.kind === 'multi-range') {
+          markReached('multi-range:json-roundtrip');
+          // Verify strict ascending disjoint invariant
+          for (let i = 1; i < actual.ranges.length; i += 1) {
+            const [, prevEnd] = RangeApi.edges(actual.ranges[i - 1]);
+            const [currStart] = RangeApi.edges(actual.ranges[i]);
+            assert.ok(
+              PointApi.compare(prevEnd, currStart) < 0,
+              '[MULTI_RANGE_CANONICAL_AND_ALGEBRA] Ranges must be strictly disjoint and ascending'
+            );
+          }
+        }
+      }
+    ),
+    { numRuns: runs, seed }
+  );
+
+  // Explicit deterministic witnesses for touching merge + primary direction priority
+  const touching = SelectionApi.multiRange(
+    [
+      {
+        anchor: { offset: 0, path: [0, 0] },
+        focus: { offset: 3, path: [0, 0] },
+      },
+      {
+        anchor: { offset: 6, path: [0, 0] },
+        focus: { offset: 3, path: [0, 0] },
+      },
+    ],
+    { primaryIndex: 1 }
+  );
+  assert.deepEqual(touching, {
+    anchor: { offset: 6, path: [0, 0] },
+    focus: { offset: 0, path: [0, 0] },
+    kind: 'text',
+  });
+  markReached('multi-range:touching-merge');
+  markReached('multi-range:primary-direction-wins');
+
+  const overlapping = SelectionApi.multiRange(
+    [
+      {
+        anchor: { offset: 1, path: [0, 0] },
+        focus: { offset: 5, path: [0, 0] },
+      },
+      {
+        anchor: { offset: 3, path: [0, 0] },
+        focus: { offset: 7, path: [0, 0] },
+      },
+      {
+        anchor: { offset: 0, path: [1, 0] },
+        focus: { offset: 2, path: [1, 0] },
+      },
+    ],
+    { primaryIndex: 0 }
+  );
+  assert.equal(overlapping.kind, 'multi-range');
+  if (overlapping.kind === 'multi-range') {
+    assert.equal(overlapping.ranges.length, 2);
+    assert.deepEqual(overlapping.ranges[0], {
+      anchor: { offset: 1, path: [0, 0] },
+      focus: { offset: 7, path: [0, 0] },
+    });
+  }
+  markReached('multi-range:overlapping-merge');
+
+  // Reverse-order document algebra: insert, delete, toggleMark
+  const editor = createEditor({
+    initialValue: makeParagraphsDoc(['alpha beta', 'gamma delta', 'epsilon']),
+    plugins: [...BASE_PLUGINS],
+  });
+
+  // Insert text simultaneously at 3 carets/ranges across blocks
+  editor.update((tx) => {
+    tx.selection.set(
+      SelectionApi.multiRange([
+        {
+          anchor: { offset: 0, path: [0, 0] },
+          focus: { offset: 5, path: [0, 0] },
+        },
+        {
+          anchor: { offset: 6, path: [0, 0] },
+          focus: { offset: 10, path: [0, 0] },
+        },
+        {
+          anchor: { offset: 0, path: [1, 0] },
+          focus: { offset: 5, path: [1, 0] },
+        },
+      ])
+    );
+  });
+  editor.update((tx) => {
+    tx.text.insert('X');
+  });
+  assert.deepEqual(readBlockTexts(editor), ['X X', 'X delta', 'epsilon']);
+  markReached('multi-range:insert-text');
+
+  // Reverse-order delete across 2 ranges
+  editor.update((tx) => {
+    tx.selection.set(
+      SelectionApi.multiRange([
+        {
+          anchor: { offset: 0, path: [0, 0] },
+          focus: { offset: 1, path: [0, 0] },
+        },
+        {
+          anchor: { offset: 2, path: [1, 0] },
+          focus: { offset: 7, path: [1, 0] },
+        },
+      ])
+    );
+  });
+  editor.update((tx) => {
+    tx.text.delete();
+  });
+  assert.deepEqual(readBlockTexts(editor), [' X', 'X ', 'epsilon']);
+  markReached('multi-range:delete');
+
+  // Reverse-order mark add / toggle / remove across 2 ranges
+  const markEditor = createEditor({
+    initialValue: makeParagraphsDoc(['hello world', 'foo bar']),
+    plugins: [...BASE_PLUGINS],
+  });
+  markEditor.update((tx) => {
+    tx.selection.set(
+      SelectionApi.multiRange([
+        {
+          anchor: { offset: 0, path: [0, 0] },
+          focus: { offset: 5, path: [0, 0] },
+        },
+        {
+          anchor: { offset: 4, path: [1, 0] },
+          focus: { offset: 7, path: [1, 0] },
+        },
+      ])
+    );
+  });
+  markEditor.update((tx) => {
+    tx.marks.toggle('bold');
+  });
+  const afterToggleOn = markEditor.read.value().children;
+  assert.deepEqual(afterToggleOn[0].children, [
+    { bold: true, text: 'hello' },
+    { text: ' world' },
+  ]);
+  assert.deepEqual(afterToggleOn[1].children, [
+    { text: 'foo ' },
+    { bold: true, text: 'bar' },
+  ]);
+  markEditor.update((tx) => {
+    tx.marks.toggle('bold');
+  });
+  assert.deepEqual(markEditor.read.value().children[0].children, [
+    { text: 'hello world' },
+  ]);
+  assert.deepEqual(markEditor.read.value().children[1].children, [
+    { text: 'foo bar' },
+  ]);
+  markReached('multi-range:toggle-mark');
+};
+
+// Law 2: 2D GridCellSelection occupancy, bounded fixed-point closure, & O(1) cache
+
+type OracleCell = Readonly<{
+  col: number;
+  colSpan: number;
+  path: readonly number[];
+  row: number;
+  rowSpan: number;
+}>;
+
+const oracleResolveGridSelection = (
+  table: { children: ReadonlyArray<Record<string, unknown>> },
+  gridPath: readonly number[],
+  anchorCellPath: readonly number[],
+  focusCellPath: readonly number[]
+): {
+  bounds: { maxCol: number; maxRow: number; minCol: number; minRow: number };
+  cellPaths: ReadonlyArray<readonly number[]>;
+} | null => {
+  const occupied = new Map<string, OracleCell>();
+  const cells: OracleCell[] = [];
+  const totalRows = table.children.filter(
+    (child) => child.type === 'tr'
+  ).length;
+  let rowIndex = 0;
+
+  for (let childIdx = 0; childIdx < table.children.length; childIdx += 1) {
+    const child = table.children[childIdx];
+    if (child.type !== 'tr') continue;
+    const rowChildren =
+      (child.children as ReadonlyArray<Record<string, unknown>>) ?? [];
+    let colIndex = 0;
+
+    for (let cellIdx = 0; cellIdx < rowChildren.length; cellIdx += 1) {
+      const cell = rowChildren[cellIdx];
+      if (cell.type !== 'td') continue;
+      while (occupied.has(`${rowIndex}:${colIndex}`)) {
+        colIndex += 1;
+      }
+      const rawRowSpan =
+        typeof cell.rowSpan === 'number' && cell.rowSpan > 1 ? cell.rowSpan : 1;
+      const rowSpan = Math.min(rawRowSpan, totalRows - rowIndex);
+      const colSpan =
+        typeof cell.colSpan === 'number' && cell.colSpan > 1 ? cell.colSpan : 1;
+      const entry: OracleCell = {
+        col: colIndex,
+        colSpan,
+        path: [...gridPath, childIdx, cellIdx],
+        row: rowIndex,
+        rowSpan,
+      };
+      cells.push(entry);
+      for (let r = rowIndex; r < rowIndex + rowSpan; r += 1) {
+        for (let c = colIndex; c < colIndex + colSpan; c += 1) {
+          if (!occupied.has(`${r}:${c}`)) {
+            occupied.set(`${r}:${c}`, entry);
+          }
+        }
+      }
+      colIndex += colSpan;
+    }
+    rowIndex += 1;
+  }
+
+  const findCell = (path: readonly number[]) =>
+    cells.find((cell) => PathApi.equals(cell.path, path));
+  const anchor = findCell(anchorCellPath);
+  const focus = findCell(focusCellPath);
+  if (!anchor || !focus) return null;
+
+  let minRow = Math.min(anchor.row, focus.row);
+  let maxRow = Math.max(
+    anchor.row + anchor.rowSpan - 1,
+    focus.row + focus.rowSpan - 1
+  );
+  let minCol = Math.min(anchor.col, focus.col);
+  let maxCol = Math.max(
+    anchor.col + anchor.colSpan - 1,
+    focus.col + focus.colSpan - 1
+  );
+
+  // Brute-force fixed point over all cells intersecting [minRow..maxRow] x [minCol..maxCol]
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const cell of cells) {
+      const cMinR = cell.row;
+      const cMaxR = cell.row + cell.rowSpan - 1;
+      const cMinC = cell.col;
+      const cMaxC = cell.col + cell.colSpan - 1;
+      const intersects =
+        cMinR <= maxRow &&
+        cMaxR >= minRow &&
+        cMinC <= maxCol &&
+        cMaxC >= minCol;
+      if (!intersects) continue;
+      if (cMinR < minRow) {
+        minRow = cMinR;
+        changed = true;
+      }
+      if (cMaxR > maxRow) {
+        maxRow = cMaxR;
+        changed = true;
+      }
+      if (cMinC < minCol) {
+        minCol = cMinC;
+        changed = true;
+      }
+      if (cMaxC > maxCol) {
+        maxCol = cMaxC;
+        changed = true;
+      }
+    }
+  }
+
+  const seen = new Set<OracleCell>();
+  const cellPaths: Array<readonly number[]> = [];
+  for (let r = minRow; r <= maxRow; r += 1) {
+    for (let c = minCol; c <= maxCol; c += 1) {
+      const cell = occupied.get(`${r}:${c}`);
+      if (cell && !seen.has(cell)) {
+        seen.add(cell);
+        cellPaths.push(cell.path);
+      }
+    }
+  }
+
+  return {
+    bounds: { maxCol, maxRow, minCol, minRow },
+    cellPaths,
+  };
+};
+
+const runLaw2GridSelection = (): void => {
+  // Witness 1: Sol's 2x2 A, B(rowSpan=2), C counterexample
+  const abcTable = tableNode(
+    [
+      rowNode(
+        [cellNode('A', { id: 'A' }), cellNode('B', { id: 'B', rowSpan: 2 })],
+        'r0'
+      ),
+      rowNode([cellNode('C', { id: 'C' })], 'r1'),
+    ],
+    't-abc'
+  );
+  const abcEditor = createEditor({
+    initialValue: { children: [abcTable] },
+    plugins: [...BASE_PLUGINS],
+  });
+  abcEditor.update((tx) => {
+    tx.selection.set(
+      SelectionApi.grid({
+        anchorCellPath: [0, 0, 0],
+        focusCellPath: [0, 1, 0],
+      })
+    );
+  });
+  const abcResolved = abcEditor.read.selection.grid();
+  assert.ok(
+    abcResolved !== null,
+    '[GRID_SELECTION_OCCUPANCY_AND_CLOSURE] A..C failed'
+  );
+  assert.deepEqual(abcResolved.cellPaths, [
+    [0, 0, 0],
+    [0, 1, 0],
+  ]);
+  // A..B closes across row 0..1 col 0..1 to include A, B, and C!
+  abcEditor.update((tx) => {
+    tx.selection.set(
+      SelectionApi.grid({
+        anchorCellPath: [0, 0, 0],
+        focusCellPath: [0, 0, 1],
+      })
+    );
+  });
+  const abResolved = abcEditor.read.selection.grid();
+  assert.ok(abResolved !== null);
+  assert.deepEqual(abResolved.bounds, {
+    maxCol: 1,
+    maxRow: 1,
+    minCol: 0,
+    minRow: 0,
+  });
+  assert.deepEqual(abResolved.cellPaths, [
+    [0, 0, 0],
+    [0, 0, 1],
+    [0, 1, 0],
+  ]);
+  assert.deepEqual(
+    abcEditor.read.selection.nodes().map(([, p]) => p),
+    abResolved.cellPaths
+  );
+  assert.equal(abcEditor.read.selection.ranges().length, 3);
+  markReached('grid:span-closure-2x2-abc');
+
+  // Witness 2: Caption child before rows preserves true AST indices ([0, 1, 0], not [0, 0, 0])
+  const captionTable = tableNode(
+    [
+      { children: [{ text: 'Title' }], id: 'cap', type: 'caption' },
+      rowNode([cellNode('R0C0'), cellNode('R0C1')]),
+      rowNode([cellNode('R1C0'), cellNode('R1C1')]),
+    ],
+    't-cap'
+  );
+  const capEditor = createEditor({
+    initialValue: { children: [captionTable] },
+    plugins: [...BASE_PLUGINS],
+  });
+  capEditor.update((tx) => {
+    tx.selection.set(
+      SelectionApi.grid({
+        anchorCellPath: [0, 1, 0],
+        focusCellPath: [0, 2, 1],
+      })
+    );
+  });
+  const capGrid = capEditor.read.selection.grid();
+  assert.ok(capGrid !== null);
+  assert.deepEqual(capGrid.cellPaths, [
+    [0, 1, 0],
+    [0, 1, 1],
+    [0, 2, 0],
+    [0, 2, 1],
+  ]);
+  markReached('grid:non-row-caption-ast-index');
+
+  // Witness 3: Nested table inside outer cell
+  const nestedDoc: EditorDocumentValue = {
+    children: [
+      tableNode([
+        rowNode([
+          {
+            children: [
+              tableNode([
+                rowNode([cellNode('N00'), cellNode('N01')]),
+                rowNode([cellNode('N10'), cellNode('N11')]),
+              ]),
+            ],
+            type: 'td',
+          },
+          cellNode('Outer'),
+        ]),
+      ]),
+    ],
+  };
+  const nestedEditor = createEditor({
+    initialValue: nestedDoc,
+    plugins: [...BASE_PLUGINS],
+  });
+  nestedEditor.update((tx) => {
+    tx.selection.set(
+      SelectionApi.grid({
+        anchorCellPath: [0, 0, 0, 0, 0, 0],
+        focusCellPath: [0, 0, 0, 0, 1, 1],
+      })
+    );
+  });
+  const nestedGrid = nestedEditor.read.selection.grid();
+  assert.ok(nestedGrid !== null);
+  assert.deepEqual(nestedGrid.gridPath, [0, 0, 0, 0]);
+  assert.equal(nestedGrid.cellPaths.length, 4);
+  markReached('grid:nested-table');
+
+  // Witness 4: ID-less table + named root ('notes')
+  const namedRootEditor = createEditor({
+    initialValue: {
+      children: [{ children: [{ text: '' }], type: 'root_host' }],
+      roots: {
+        notes: [
+          tableNode([
+            rowNode([cellNode('N1'), cellNode('N2')]),
+            rowNode([cellNode('N3'), cellNode('N4')]),
+          ]),
+        ],
+      },
+    },
+    plugins: [...BASE_PLUGINS],
+  });
+  namedRootEditor.update((tx) => {
+    tx.selection.set(
+      SelectionApi.grid({
+        anchorCellPath: [0, 0, 0],
+        focusCellPath: [0, 1, 1],
+        root: 'notes',
+      })
+    );
+  });
+  const namedGrid = namedRootEditor.read.selection.grid();
+  assert.ok(namedGrid !== null);
+  assert.equal(namedGrid.root, 'notes');
+  assert.equal(namedGrid.cellPaths.length, 4);
+  markReached('grid:idless-table');
+  markReached('grid:named-root');
+
+  // Witness 5: Colliding / overflowing spans degrade safely without throwing
+  const collidingTable = tableNode([
+    rowNode([cellNode('A', { colSpan: 2, rowSpan: 2 }), cellNode('B')]),
+    rowNode([cellNode('C', { colSpan: 3 })]),
+  ]);
+  const collideEditor = createEditor({
+    initialValue: { children: [collidingTable] },
+    plugins: [...BASE_PLUGINS],
+  });
+  collideEditor.update((tx) => {
+    tx.selection.set(
+      SelectionApi.grid({
+        anchorCellPath: [0, 0, 0],
+        focusCellPath: [0, 1, 0],
+      })
+    );
+  });
+  const collideGrid = collideEditor.read.selection.grid();
+  assert.ok(collideGrid !== null && collideGrid.cellPaths.length >= 2);
+  markReached('grid:collision-tolerance');
+
+  // Property-based differential check against brute-force occupancy + fixed-point oracle
+  const propRuns = isLight ? 35 : 100;
+  fc.assert(
+    fc.property(
+      fc.integer({ max: 5, min: 2 }),
+      fc.integer({ max: 4, min: 2 }),
+      fc.boolean(),
+      fc.array(
+        fc.record({
+          colSpan: fc.integer({ max: 2, min: 1 }),
+          rowSpan: fc.integer({ max: 2, min: 1 }),
+        }),
+        { maxLength: 20, minLength: 20 }
+      ),
+      fc.integer({ max: 19, min: 0 }),
+      fc.integer({ max: 19, min: 0 }),
+      (rows, cols, withCaption, spanPool, pickA, pickB) => {
+        const occupied = new Set<string>();
+        const tableChildren: Array<Record<string, unknown>> = [];
+        if (withCaption) {
+          tableChildren.push({ children: [{ text: 'Cap' }], type: 'caption' });
+        }
+        const validCellPaths: number[][] = [];
+        let poolIdx = 0;
+
+        for (let r = 0; r < rows; r += 1) {
+          const rowCells: Array<ReturnType<typeof cellNode>> = [];
+          for (let c = 0; c < cols; c += 1) {
+            if (occupied.has(`${r}:${c}`)) continue;
+            const spec = spanPool[poolIdx % spanPool.length];
+            poolIdx += 1;
+            const maxColSpan = Math.min(spec.colSpan, cols - c);
+            const maxRowSpan = Math.min(spec.rowSpan, rows - r);
+            let colSpan = 1;
+            let rowSpan = 1;
+            let fits = true;
+            for (let rr = r; rr < r + maxRowSpan && fits; rr += 1) {
+              for (let cc = c; cc < c + maxColSpan; cc += 1) {
+                if (occupied.has(`${rr}:${cc}`)) {
+                  fits = false;
+                  break;
+                }
+              }
+            }
+            if (fits) {
+              colSpan = maxColSpan;
+              rowSpan = maxRowSpan;
+            }
+            for (let rr = r; rr < r + rowSpan; rr += 1) {
+              for (let cc = c; cc < c + colSpan; cc += 1) {
+                occupied.add(`${rr}:${cc}`);
+              }
+            }
+            const astRowIdx = tableChildren.length;
+            const astCellIdx = rowCells.length;
+            validCellPaths.push([0, astRowIdx, astCellIdx]);
+            rowCells.push(cellNode(`r${r}c${c}`, { colSpan, rowSpan }));
+          }
+          if (rowCells.length > 0) {
+            tableChildren.push(rowNode(rowCells));
+          }
+        }
+
+        if (validCellPaths.length === 0) return;
+
+        const table = tableNode(tableChildren);
+        const anchorPath = validCellPaths[pickA % validCellPaths.length];
+        const focusPath = validCellPaths[pickB % validCellPaths.length];
+        const expected = oracleResolveGridSelection(
+          table,
+          [0],
+          anchorPath,
+          focusPath
+        );
+        assert.ok(expected !== null);
+
+        const editor = createEditor({
+          initialValue: { children: [table] },
+          plugins: [...BASE_PLUGINS],
+        });
+        editor.update((tx) => {
+          tx.selection.set(
+            SelectionApi.grid({
+              anchorCellPath: anchorPath,
+              focusCellPath: focusPath,
+            })
+          );
+        });
+        const actual = editor.read.selection.grid();
+        assert.ok(
+          actual !== null,
+          '[GRID_SELECTION_OCCUPANCY_AND_CLOSURE] Expected non-null grid resolution'
+        );
+        assert.deepEqual(
+          actual.bounds,
+          expected.bounds,
+          '[GRID_SELECTION_OCCUPANCY_AND_CLOSURE] Bounds mismatch vs oracle'
+        );
+        assert.deepEqual(
+          actual.cellPaths,
+          expected.cellPaths,
+          '[GRID_SELECTION_OCCUPANCY_AND_CLOSURE] Cell paths mismatch vs oracle'
+        );
+      }
+    ),
+    { numRuns: propRuns, seed: seed + 1 }
+  );
+
+  // Witness 6: 5,000-row table drag-edge O(1) WeakMap layout cache work-count proof
+  const rowCount = 5000;
+  const largeRows = Array.from({ length: rowCount }, (_, row) =>
+    rowNode([cellNode(`${row}:0`), cellNode(`${row}:1`), cellNode(`${row}:2`)])
+  );
+  let rowScanCount = 0;
+  const proxiedRows = new Proxy(largeRows, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && /^\d+$/.test(prop)) {
+        rowScanCount += 1;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const rawLargeTable = Object.freeze(tableNode(proxiedRows));
+  const largeDoc = {
+    children: [rawLargeTable],
+  } as unknown as EditorDocumentValue;
+  const schemaHost = createEditor({
+    initialValue: { children: [tableNode([rowNode([cellNode('x')])])] },
+    plugins: [...BASE_PLUGINS],
+  });
+  const compiledSchema = getCompiledEditorSchema(schemaHost);
+
+  const firstDrag = resolveGridSelectionInValue(
+    compiledSchema,
+    SelectionApi.grid({
+      anchorCellPath: [0, 100, 0],
+      focusCellPath: [0, 100, 2],
+    }),
+    largeDoc
+  );
+  assert.ok(firstDrag !== null && firstDrag.cellPaths.length === 3);
+  const afterInitialCompileScans = rowScanCount;
+  assert.equal(afterInitialCompileScans, rowCount);
+
+  for (let step = 1; step <= 50; step += 1) {
+    const dragStep = resolveGridSelectionInValue(
+      compiledSchema,
+      SelectionApi.grid({
+        anchorCellPath: [0, 100, 0],
+        focusCellPath: [0, 100 + step, 2],
+      }),
+      largeDoc
+    );
+    assert.ok(dragStep !== null);
+    assert.equal(dragStep.cellPaths.length, (step + 1) * 3);
+  }
+  assert.equal(
+    rowScanCount,
+    afterInitialCompileScans,
+    '[GRID_SELECTION_OCCUPANCY_AND_CLOSURE] 5,000-row drag-edge resolution re-scanned rows instead of hitting WeakMap cache'
+  );
+  markReached('grid:5000-row-cache-o1');
+};
+
+// Law 3: SelectionBookmark JSON purity, V4 CRDT / branch / history transforms
+
+const assertPureJsonNoFillIds = (lawId: string, bookmark: unknown): void => {
+  const serialized = JSON.stringify(bookmark);
+  const parsed = JSON.parse(serialized);
+  assert.deepEqual(parsed, bookmark, `[${lawId}] Bookmark is not pure JSON`);
+  assert.ok(
+    isSelectionBookmark(parsed),
+    `[${lawId}] Parsed JSON failed isSelectionBookmark`
+  );
+  assert.ok(
+    !serialized.includes('"fill.'),
+    `[${lawId}] Bookmark leaked synthetic fill.* elementId: ${serialized}`
+  );
+};
+
+const captureChange = (
+  editor: ReturnType<typeof createEditor>,
+  fn: () => void
+): DocumentChange => {
+  fn();
+  const commit = editor.read.lastCommit();
+  assert.ok(commit !== null, 'Expected transaction to emit a commit');
+  return commit.changes;
+};
+
+const runLaw3SelectionBookmark = (): void => {
+  // Witness 1: All 4 arms round-trip cleanly as pure JSON
+  const docEditor = createEditor({
+    initialValue: {
+      children: [
+        { children: [{ text: 'hello world' }], id: 'b0', type: 'p' },
+        { children: [{ text: 'second line' }], id: 'b1', type: 'p' },
+        tableNode(
+          [
+            rowNode(
+              [cellNode('A', { id: 'cA' }), cellNode('B', { id: 'cB' })],
+              'r0'
+            ),
+            rowNode(
+              [cellNode('C', { id: 'cC' }), cellNode('D', { id: 'cD' })],
+              'r1'
+            ),
+          ],
+          't0'
+        ),
+      ],
+    },
+    plugins: [...BASE_PLUGINS],
+  });
+
+  const fourSelections: readonly EditorSelection[] = [
+    SelectionApi.text({
+      anchor: { offset: 2, path: [0, 0] },
+      focus: { offset: 7, path: [0, 0] },
+    }),
+    SelectionApi.nodes([[0], [1]], {
+      anchorPath: [0],
+      focusPath: [1],
+      mode: 'block',
+    }),
+    SelectionApi.multiRange([
+      {
+        anchor: { offset: 1, path: [0, 0] },
+        focus: { offset: 4, path: [0, 0] },
+      },
+      {
+        anchor: { offset: 2, path: [1, 0] },
+        focus: { offset: 6, path: [1, 0] },
+      },
+    ]),
+    SelectionApi.grid({
+      anchorCellPath: [2, 0, 0],
+      focusCellPath: [2, 1, 1],
+    }),
+  ];
+
+  for (const sel of fourSelections) {
+    const bm = createSelectionBookmark(docEditor, sel);
+    assert.ok(bm !== null);
+    assertPureJsonNoFillIds('SELECTION_BOOKMARK_ROUNDTRIP_AND_TRANSFORM', bm);
+    const resolved = resolveSelectionBookmark(
+      docEditor,
+      JSON.parse(JSON.stringify(bm))
+    );
+    assert.deepEqual(resolved, sel);
+  }
+  markReached('bookmark:all-4-arms-json');
+
+  // Witness 2: Synthetic `fill.0` IDs are never captured as durable elementId
+  const fillEditor = createEditor({
+    initialValue: {
+      children: [
+        { children: [{ text: 'fill node' }], id: 'fill.0', type: 'p' },
+      ],
+    },
+    plugins: [...BASE_PLUGINS],
+  });
+  const fillTextBm = createSelectionBookmark(
+    fillEditor,
+    SelectionApi.text({
+      anchor: { offset: 2, path: [0, 0] },
+      focus: { offset: 5, path: [0, 0] },
+    })
+  );
+  assert.ok(fillTextBm !== null);
+  assertPureJsonNoFillIds(
+    'SELECTION_BOOKMARK_ROUNDTRIP_AND_TRANSFORM',
+    fillTextBm
+  );
+  assert.deepEqual(resolveSelectionBookmark(fillEditor, fillTextBm), {
+    anchor: { offset: 2, path: [0, 0] },
+    focus: { offset: 5, path: [0, 0] },
+    kind: 'text',
+  });
+  markReached('bookmark:fill-id-excluded');
+
+  // Witness 3: Marked-leaf boundary affinity ('backward' vs 'forward')
+  const markEditor = createEditor({
+    initialValue: {
+      children: [
+        {
+          children: [{ bold: true, text: 'ab' }, { text: 'cd' }],
+          id: 'm0',
+          type: 'p',
+        },
+      ],
+    },
+    plugins: [...BASE_PLUGINS],
+  });
+  const leftEdgeSel = SelectionApi.text({
+    anchor: { offset: 2, path: [0, 0] },
+    focus: { offset: 2, path: [0, 0] },
+  });
+  const rightEdgeSel = SelectionApi.text({
+    anchor: { offset: 0, path: [0, 1] },
+    focus: { offset: 0, path: [0, 1] },
+  });
+  const leftBm = createSelectionBookmark(markEditor, leftEdgeSel);
+  const rightBm = createSelectionBookmark(markEditor, rightEdgeSel);
+  assert.ok(leftBm !== null && rightBm !== null);
+  assert.deepEqual(resolveSelectionBookmark(markEditor, leftBm), leftEdgeSel);
+  assert.deepEqual(resolveSelectionBookmark(markEditor, rightBm), rightEdgeSel);
+  markReached('bookmark:marked-leaf-affinity');
+
+  // Witness 4: V4 CRDT step transforms (insert_text, delete_text, split_node, join_nodes, move_node, unwrap_inline)
+  const v4Editor = createEditor({
+    initialValue: {
+      children: [
+        { children: [{ text: 'hello world' }], id: 'p0', type: 'p' },
+        {
+          children: [
+            { text: 'pre ' },
+            { children: [{ text: 'tag' }], id: 'in0', type: 'badge' },
+            { text: ' post' },
+          ],
+          id: 'p1',
+          type: 'p',
+        },
+        { children: [{ text: 'tail' }], id: 'p2', type: 'p' },
+      ],
+    },
+    plugins: [...BASE_PLUGINS],
+  });
+
+  // Track multi-range bookmark across insert_text + split_node + move_node + join_nodes
+  let bm = createSelectionBookmark(
+    v4Editor,
+    SelectionApi.multiRange([
+      {
+        anchor: { offset: 6, path: [0, 0] },
+        focus: { offset: 11, path: [0, 0] },
+      },
+      {
+        anchor: { offset: 1, path: [2, 0] },
+        focus: { offset: 4, path: [2, 0] },
+      },
+    ])
+  );
+  assert.ok(bm !== null);
+
+  // 4a. insert_text before first range
+  const c1 = captureChange(v4Editor, () => {
+    v4Editor.update((tx) => {
+      tx.text.insert('XX', { at: { offset: 0, path: [0, 0] } });
+    });
+  });
+  bm = mapSelectionBookmark(bm, c1);
+  assert.ok(bm !== null);
+  let resolved = resolveSelectionBookmark(v4Editor, bm);
+  assert.deepEqual(resolved, {
+    kind: 'multi-range',
+    primaryIndex: 0,
+    ranges: [
+      {
+        anchor: { offset: 8, path: [0, 0] },
+        focus: { offset: 13, path: [0, 0] },
+      },
+      {
+        anchor: { offset: 1, path: [2, 0] },
+        focus: { offset: 4, path: [2, 0] },
+      },
+    ],
+  });
+
+  // 4b. move_node moving p2 to index 0
+  const c2 = captureChange(v4Editor, () => {
+    v4Editor.update((tx) => {
+      tx.nodes.move({ at: [2], to: [0] });
+    });
+  });
+  bm = mapSelectionBookmark(bm, c2);
+  assert.ok(bm !== null);
+  resolved = resolveSelectionBookmark(v4Editor, bm);
+  assert.equal(resolved?.kind, 'multi-range');
+  if (resolved?.kind === 'multi-range') {
+    assert.deepEqual(resolved.ranges[0], {
+      anchor: { offset: 1, path: [0, 0] },
+      focus: { offset: 4, path: [0, 0] },
+    });
+    assert.deepEqual(resolved.ranges[1], {
+      anchor: { offset: 8, path: [1, 0] },
+      focus: { offset: 13, path: [1, 0] },
+    });
+  }
+
+  // 4c. split_node before the tracked word in p0 (now at path [1])
+  const c3 = captureChange(v4Editor, () => {
+    v4Editor.update((tx) => {
+      tx.nodes.split({ at: { offset: 3, path: [1, 0] } });
+    });
+  });
+  bm = mapSelectionBookmark(bm, c3);
+  assert.ok(bm !== null);
+  resolved = resolveSelectionBookmark(v4Editor, bm);
+  assert.equal(resolved?.kind, 'multi-range');
+  if (resolved?.kind === 'multi-range') {
+    // 'XXhello world' split at 3 -> 'XXh' at [1] and 'ello world' at [2]; 'world' is [5..10]
+    assert.deepEqual(resolved.ranges[1], {
+      anchor: { offset: 5, path: [2, 0] },
+      focus: { offset: 10, path: [2, 0] },
+    });
+  }
+
+  // 4d. join_nodes back together ([1] + [2])
+  const c4 = captureChange(v4Editor, () => {
+    v4Editor.update((tx) => {
+      tx.nodes.merge({ at: [2] });
+    });
+  });
+  bm = mapSelectionBookmark(bm, c4);
+  assert.ok(bm !== null);
+  resolved = resolveSelectionBookmark(v4Editor, bm);
+  assert.equal(resolved?.kind, 'multi-range');
+  if (resolved?.kind === 'multi-range') {
+    assert.deepEqual(resolved.ranges[1], {
+      anchor: { offset: 8, path: [1, 0] },
+      focus: { offset: 13, path: [1, 0] },
+    });
+  }
+
+  // 4e. unwrap_inline on badge while bookmark points inside badge text
+  const badgeBm = createSelectionBookmark(
+    v4Editor,
+    SelectionApi.text({
+      anchor: { offset: 1, path: [2, 1, 0] },
+      focus: { offset: 3, path: [2, 1, 0] },
+    })
+  );
+  assert.ok(badgeBm !== null);
+  const c5 = captureChange(v4Editor, () => {
+    v4Editor.update((tx) => {
+      tx.nodes.unwrap({ at: [2, 1] });
+    });
+  });
+  const mappedBadge = mapSelectionBookmark(badgeBm, c5);
+  assert.ok(mappedBadge !== null);
+  const resolvedBadge = resolveSelectionBookmark(v4Editor, mappedBadge);
+  assert.ok(resolvedBadge !== null && resolvedBadge.kind === 'text');
+  markReached('bookmark:v4-move-split-join-unwrap');
+
+  // Witness 5: Unbound V4 DocumentChange requires options.base (throws without it, succeeds with it)
+  const unboundBaseEditor = createEditor({
+    initialValue: makeParagraphsDoc(['abcdef', 'ghijkl']),
+    plugins: [...BASE_PLUGINS],
+  });
+  const beforeBase = unboundBaseEditor.read.value();
+  const baseBm = createSelectionBookmark(
+    unboundBaseEditor,
+    SelectionApi.text({
+      anchor: { offset: 3, path: [0, 0] },
+      focus: { offset: 5, path: [0, 0] },
+    })
+  );
+  assert.ok(baseBm !== null);
+  const editChange = captureChange(unboundBaseEditor, () => {
+    unboundBaseEditor.update((tx) => {
+      tx.text.insert('12', { at: { offset: 0, path: [0, 0] } });
+    });
+  });
+  const unboundChange = DocumentChange.fromJSON(editChange.toJSON());
+  assert.throws(
+    () => mapSelectionBookmark(baseBm, unboundChange),
+    /base/i,
+    '[SELECTION_BOOKMARK_ROUNDTRIP_AND_TRANSFORM] Unbound V4 change must require options.base'
+  );
+  const mappedUnbound = mapSelectionBookmark(baseBm, unboundChange, {
+    base: beforeBase,
+  });
+  assert.ok(mappedUnbound !== null);
+  assert.deepEqual(resolveSelectionBookmark(unboundBaseEditor, mappedUnbound), {
+    anchor: { offset: 5, path: [0, 0] },
+    focus: { offset: 7, path: [0, 0] },
+    kind: 'text',
+  });
+  markReached('bookmark:unbound-base-required');
+
+  // Witness 6: Partial deletion clamping on multi-range (2 -> 1 collapses to TextSelection; all -> null)
+  const clampMultiEditor = createEditor({
+    initialValue: makeParagraphsDoc(['one', 'two', 'three']),
+    plugins: [...BASE_PLUGINS],
+  });
+  const multiBm = createSelectionBookmark(
+    clampMultiEditor,
+    SelectionApi.multiRange([
+      {
+        anchor: { offset: 0, path: [0, 0] },
+        focus: { offset: 3, path: [0, 0] },
+      },
+      {
+        anchor: { offset: 0, path: [2, 0] },
+        focus: { offset: 5, path: [2, 0] },
+      },
+    ])
+  );
+  assert.ok(multiBm !== null);
+  const removeLast = captureChange(clampMultiEditor, () => {
+    clampMultiEditor.update((tx) => {
+      tx.nodes.remove({ at: [2] });
+    });
+  });
+  const afterPartialMulti = mapSelectionBookmark(multiBm, removeLast);
+  assert.ok(afterPartialMulti !== null);
+  const resolvedPartialMulti = resolveSelectionBookmark(
+    clampMultiEditor,
+    afterPartialMulti
+  );
+  assert.deepEqual(resolvedPartialMulti, {
+    anchor: { offset: 0, path: [0, 0] },
+    focus: { offset: 3, path: [0, 0] },
+    kind: 'text',
+  });
+  markReached('bookmark:partial-delete-multi-range-collapse');
+
+  // Witness 7: Partial deletion clamping on grid (deleting focus row clamps to surviving cell; deleting table -> null)
+  const clampGridEditor = createEditor({
+    initialValue: {
+      children: [
+        tableNode(
+          [
+            rowNode(
+              [cellNode('A', { id: 'gA' }), cellNode('B', { id: 'gB' })],
+              'gr0'
+            ),
+            rowNode(
+              [cellNode('C', { id: 'gC' }), cellNode('D', { id: 'gD' })],
+              'gr1'
+            ),
+          ],
+          'gt0'
+        ),
+        { children: [{ text: 'after' }], id: 'gp', type: 'p' },
+      ],
+    },
+    plugins: [...BASE_PLUGINS],
+  });
+  const gridBm = createSelectionBookmark(
+    clampGridEditor,
+    SelectionApi.grid({
+      anchorCellPath: [0, 0, 0],
+      focusCellPath: [0, 1, 1],
+    })
+  );
+  assert.ok(gridBm !== null);
+  const removeFocusRow = captureChange(clampGridEditor, () => {
+    clampGridEditor.update((tx) => {
+      tx.nodes.remove({ at: [0, 1] });
+    });
+  });
+  const afterRowDel = mapSelectionBookmark(gridBm, removeFocusRow);
+  assert.ok(afterRowDel !== null);
+  const resolvedGridClamp = resolveSelectionBookmark(
+    clampGridEditor,
+    afterRowDel
+  );
+  assert.ok(resolvedGridClamp !== null && resolvedGridClamp.kind === 'grid');
+  assert.deepEqual(resolvedGridClamp.anchorCellPath, [0, 0, 0]);
+  assert.deepEqual(resolvedGridClamp.focusCellPath, [0, 0, 0]);
+
+  const removeWholeTable = captureChange(clampGridEditor, () => {
+    clampGridEditor.update((tx) => {
+      tx.nodes.remove({ at: [0] });
+    });
+  });
+  const afterTableDel = mapSelectionBookmark(afterRowDel, removeWholeTable);
+  assert.equal(
+    afterTableDel
+      ? resolveSelectionBookmark(clampGridEditor, afterTableDel)
+      : null,
+    null
+  );
+  markReached('bookmark:partial-delete-grid-clamp');
+
+  // Witness 8: #3 Branch fork + rebase bookmark survival
+  const branchEditor = createEditor({
+    initialValue: makeParagraphsDoc(['first paragraph', 'second paragraph']),
+    plugins: [...BASE_PLUGINS],
+  });
+  const branch = branchEditor.branch();
+  const branchBm = createSelectionBookmark(
+    branchEditor,
+    SelectionApi.multiRange([
+      {
+        anchor: { offset: 6, path: [0, 0] },
+        focus: { offset: 15, path: [0, 0] },
+      },
+      {
+        anchor: { offset: 7, path: [1, 0] },
+        focus: { offset: 16, path: [1, 0] },
+      },
+    ])
+  );
+  assert.ok(branchBm !== null);
+  const mainChange = captureChange(branchEditor, () => {
+    branchEditor.update((tx) => {
+      tx.text.insert('TOP ', { at: { offset: 0, path: [0, 0] } });
+    });
+  });
+  branch.update((tx) => {
+    tx.text.insert('BOT ', { at: { offset: 0, path: [1, 0] } });
+  });
+  const mergeChange = captureChange(branchEditor, () => {
+    const mergeResult = branch.merge();
+    assert.equal(mergeResult.status, 'merged');
+  });
+  let mappedBranchBm = mapSelectionBookmark(branchBm, mainChange);
+  assert.ok(mappedBranchBm !== null);
+  mappedBranchBm = mapSelectionBookmark(mappedBranchBm, mergeChange);
+  assert.ok(mappedBranchBm !== null);
+  const resolvedBranchSel = resolveSelectionBookmark(
+    branchEditor,
+    mappedBranchBm
+  );
+  assert.deepEqual(resolvedBranchSel, {
+    kind: 'multi-range',
+    primaryIndex: 0,
+    ranges: [
+      {
+        anchor: { offset: 10, path: [0, 0] },
+        focus: { offset: 19, path: [0, 0] },
+      },
+      {
+        anchor: { offset: 11, path: [1, 0] },
+        focus: { offset: 20, path: [1, 0] },
+      },
+    ],
+  });
+  markReached('bookmark:branch-rebase');
+
+  // Witness 9: #14 History undo/redo bookmark survival
+  const historyPlugin = history();
+  const histEditor = createEditor({
+    initialValue: makeParagraphsDoc(['hello world']),
+    plugins: [...BASE_PLUGINS, historyPlugin],
+  });
+  let histBm = createSelectionBookmark(
+    histEditor,
+    SelectionApi.text({
+      anchor: { offset: 6, path: [0, 0] },
+      focus: { offset: 11, path: [0, 0] },
+    })
+  );
+  assert.ok(histBm !== null);
+  const edit1 = captureChange(histEditor, () => {
+    histEditor.update((tx) => {
+      tx.text.insert('NEW ', { at: { offset: 0, path: [0, 0] } });
+    });
+  });
+  histBm = mapSelectionBookmark(histBm, edit1);
+  assert.ok(histBm !== null);
+  assert.deepEqual(resolveSelectionBookmark(histEditor, histBm), {
+    anchor: { offset: 10, path: [0, 0] },
+    focus: { offset: 15, path: [0, 0] },
+    kind: 'text',
+  });
+  const undoChange = captureChange(histEditor, () => {
+    assert.equal(histEditor.api.history.undo().status, 'applied');
+  });
+  histBm = mapSelectionBookmark(histBm, undoChange);
+  assert.ok(histBm !== null);
+  assert.deepEqual(resolveSelectionBookmark(histEditor, histBm), {
+    anchor: { offset: 6, path: [0, 0] },
+    focus: { offset: 11, path: [0, 0] },
+    kind: 'text',
+  });
+  markReached('bookmark:history-undo-redo');
+
+  // Witness 10: Named root bookmark capture / map / resolve
+  const rootEditor = createEditor({
+    initialValue: {
+      children: [{ children: [{ text: '' }], id: 'h0', type: 'root_host' }],
+      roots: {
+        notes: [{ children: [{ text: 'note body' }], id: 'n0', type: 'p' }],
+      },
+    },
+    plugins: [...BASE_PLUGINS],
+  });
+  const rootSel = SelectionApi.text({
+    anchor: { offset: 5, path: [0, 0], root: 'notes' },
+    focus: { offset: 9, path: [0, 0], root: 'notes' },
+  });
+  const rootBm = createSelectionBookmark(rootEditor, rootSel);
+  assert.ok(rootBm !== null && rootBm.root === 'notes');
+  const rootChange = captureChange(rootEditor, () => {
+    rootEditor.update((tx) => {
+      tx.text.insert('my ', { at: { offset: 0, path: [0, 0], root: 'notes' } });
+    });
+  });
+  const mappedRootBm = mapSelectionBookmark(rootBm, rootChange);
+  assert.ok(mappedRootBm !== null);
+  assert.deepEqual(resolveSelectionBookmark(rootEditor, mappedRootBm), {
+    anchor: { offset: 8, path: [0, 0], root: 'notes' },
+    focus: { offset: 12, path: [0, 0], root: 'notes' },
+    kind: 'text',
+  });
+  markReached('bookmark:named-root');
+};
+
+// Law 4: Non-vacuous calibration checks (must-fail on corrupted observations)
+
+const runLaw4Calibrations = (): void => {
+  assertCalibration(
+    'multi-range-unsorted-rejected',
+    'MULTI_RANGE_CANONICAL_AND_ALGEBRA',
+    () => {
+      const expected = oracleCanonicalizeMultiRange(
+        [
+          {
+            anchor: { offset: 5, path: [0, 0] },
+            focus: { offset: 7, path: [0, 0] },
+          },
+          {
+            anchor: { offset: 0, path: [0, 0] },
+            focus: { offset: 2, path: [0, 0] },
+          },
+        ],
+        0
+      );
+      const corrupted: EditorSelection = {
+        kind: 'multi-range',
+        primaryIndex: 0,
+        ranges: [
+          {
+            anchor: { offset: 5, path: [0, 0] },
+            focus: { offset: 7, path: [0, 0] },
+          },
+          {
+            anchor: { offset: 0, path: [0, 0] },
+            focus: { offset: 2, path: [0, 0] },
+          },
+        ],
+      };
+      assertMultiRangeMatchesOracle(
+        'MULTI_RANGE_CANONICAL_AND_ALGEBRA',
+        corrupted,
+        expected
+      );
+    }
+  );
+
+  assertCalibration(
+    'grid-missing-span-closure-rejected',
+    'GRID_SELECTION_OCCUPANCY_AND_CLOSURE',
+    () => {
+      const abc = tableNode([
+        rowNode([cellNode('A'), cellNode('B', { rowSpan: 2 })]),
+        rowNode([cellNode('C')]),
+      ]);
+      const expected = oracleResolveGridSelection(
+        abc,
+        [0],
+        [0, 0, 0],
+        [0, 0, 1]
+      );
+      assert.ok(expected !== null);
+      const missingC = [
+        [0, 0, 0],
+        [0, 0, 1],
+      ];
+      assert.deepEqual(
+        missingC,
+        expected.cellPaths,
+        '[GRID_SELECTION_OCCUPANCY_AND_CLOSURE] Missing rowSpan-closed cell C'
+      );
+    }
+  );
+
+  assertCalibration(
+    'bookmark-fill-id-leak-rejected',
+    'SELECTION_BOOKMARK_ROUNDTRIP_AND_TRANSFORM',
+    () => {
+      assertPureJsonNoFillIds('SELECTION_BOOKMARK_ROUNDTRIP_AND_TRANSFORM', {
+        anchor: { elementId: 'fill.0', offset: 0, pos: 1 },
+        focus: { elementId: 'fill.0', offset: 2, pos: 3 },
+        kind: 'text',
+      });
+    }
+  );
+};
+
+const REQUIRED_WITNESSES = [
+  'multi-range:touching-merge',
+  'multi-range:overlapping-merge',
+  'multi-range:single-collapse',
+  'multi-range:primary-direction-wins',
+  'multi-range:insert-text',
+  'multi-range:delete',
+  'multi-range:toggle-mark',
+  'multi-range:json-roundtrip',
+  'grid:span-closure-2x2-abc',
+  'grid:non-row-caption-ast-index',
+  'grid:nested-table',
+  'grid:idless-table',
+  'grid:collision-tolerance',
+  'grid:named-root',
+  'grid:5000-row-cache-o1',
+  'bookmark:all-4-arms-json',
+  'bookmark:fill-id-excluded',
+  'bookmark:marked-leaf-affinity',
+  'bookmark:v4-move-split-join-unwrap',
+  'bookmark:unbound-base-required',
+  'bookmark:partial-delete-multi-range-collapse',
+  'bookmark:partial-delete-grid-clamp',
+  'bookmark:branch-rebase',
+  'bookmark:history-undo-redo',
+  'bookmark:named-root',
+] as const;
+
+const main = (): void => {
+  runLaw1MultiRange();
+  runLaw2GridSelection();
+  runLaw3SelectionBookmark();
+  runLaw4Calibrations();
+
+  for (const witness of REQUIRED_WITNESSES) {
+    assertReached(witness, reached.has(witness));
+  }
+
+  console.log(
+    `[structured-selection-invariants] PASS (${REQUIRED_WITNESSES.length} witnesses, mode=${isLight ? 'light' : 'full'}, seed=${seed})`
+  );
+};
+
+main();

@@ -4,7 +4,6 @@ import {
   type EditorDocumentValue,
   type EditorEffectType,
   type EditorSchemaIdentity,
-  SelectionApi,
   type SnapshotInput,
   type Value,
 } from '..';
@@ -1327,13 +1326,39 @@ export const decodeHistoryValue = <V extends Value>(
   });
 };
 
-const hasPrimarySelectionRoot = (selection: Batch['selectionAfter']): boolean =>
-  !SelectionApi.isNode(selection) &&
-  Boolean(
-    selection &&
-    (selection.anchor.root === MAIN_ROOT_KEY ||
-      selection.focus.root === MAIN_ROOT_KEY)
-  );
+const hasPrimarySelectionRoot = (
+  selection: Batch['selectionAfter']
+): boolean => {
+  if (!selection) return false;
+
+  switch (selection.kind) {
+    case 'node':
+    case 'grid': {
+      return false;
+    }
+
+    case 'multi-range': {
+      return selection.ranges.some(
+        (range) =>
+          range.anchor.root === MAIN_ROOT_KEY ||
+          range.focus.root === MAIN_ROOT_KEY
+      );
+    }
+
+    case 'text': {
+      return (
+        selection.anchor.root === MAIN_ROOT_KEY ||
+        selection.focus.root === MAIN_ROOT_KEY
+      );
+    }
+
+    default: {
+      const _exhaustive: never = selection;
+
+      return _exhaustive;
+    }
+  }
+};
 
 const normalizeRestoredBatch = <V extends Value>(
   batch: Batch<V>,

@@ -265,6 +265,16 @@ export const wrapLensTransaction = <V extends Value>(
       baseTx.selection.set(
         clamped ? { anchor: clamped, focus: clamped } : null
       );
+    } else if (SelectionApi.isMultiRange(liveSel)) {
+      const clamped = session.clampCanonicalPointToVisible(
+        liveSel.ranges[liveSel.primaryIndex].focus,
+        viewRoot,
+        postSnap
+      );
+
+      baseTx.selection.set(
+        clamped ? { anchor: clamped, focus: clamped } : null
+      );
     } else {
       baseTx.selection.set(null);
     }
@@ -285,13 +295,17 @@ export const wrapLensTransaction = <V extends Value>(
     if (RangeApi.isRange(at)) {
       return session.liftViewRange(at, viewRoot, snap).range;
     }
-    if (SelectionApi.isNode(at)) {
+    if (
+      SelectionApi.isNode(at) ||
+      SelectionApi.isGrid(at) ||
+      SelectionApi.isMultiRange(at)
+    ) {
       const lifted = session.liftSelectionTarget(at, viewRoot, snap);
 
       if (!lifted) {
         throw new EditorLensError(
           'hidden-target',
-          'Node selection targets a hidden node.'
+          'Selection targets a hidden node.'
         );
       }
 
@@ -482,6 +496,26 @@ export const wrapLensTransaction = <V extends Value>(
       if (SelectionApi.isNode(sel)) {
         for (const p of sel.paths) {
           assertLocationWritable(p, snap, {
+            allowGap: opts.allowGapDecompose,
+            removing: opts.removing,
+          });
+        }
+        return invoke(options);
+      }
+      if (SelectionApi.isGrid(sel)) {
+        assertLocationWritable(sel.anchorCellPath, snap, {
+          allowGap: opts.allowGapDecompose,
+          removing: opts.removing,
+        });
+        assertLocationWritable(sel.focusCellPath, snap, {
+          allowGap: opts.allowGapDecompose,
+          removing: opts.removing,
+        });
+        return invoke(options);
+      }
+      if (SelectionApi.isMultiRange(sel)) {
+        for (const range of sel.ranges) {
+          assertLocationWritable(range, snap, {
             allowGap: opts.allowGapDecompose,
             removing: opts.removing,
           });

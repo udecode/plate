@@ -95,7 +95,6 @@ export {
   type MultiBufferPointLocation,
   type MultiBufferRangeEdit,
   type MultiBufferRefusalReason,
-  type MultiBufferSelection,
   type MultiBufferSnapshot,
   WORKSPACE_MULTIBUFFER_ORIGIN,
 } from './multibuffer';
