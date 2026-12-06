@@ -117,7 +117,7 @@ type CalloutVariant = {
 
 const CALLOUT_VARIANTS: readonly CalloutVariant[] = [
   {
-    className: 'border-s-4 border-s-blue-500 bg-blue-500/10',
+    className: 'border border-blue-500/20 bg-blue-500/10',
     icon: (
       <StickyNoteIcon
         aria-hidden
@@ -129,7 +129,7 @@ const CALLOUT_VARIANTS: readonly CalloutVariant[] = [
     value: 'note',
   },
   {
-    className: 'border-s-4 border-s-green-500 bg-green-500/10',
+    className: 'border border-green-500/20 bg-green-500/10',
     icon: (
       <LightbulbIcon
         aria-hidden
@@ -141,7 +141,7 @@ const CALLOUT_VARIANTS: readonly CalloutVariant[] = [
     value: 'tip',
   },
   {
-    className: 'border-s-4 border-s-violet-500 bg-violet-500/10',
+    className: 'border border-violet-500/20 bg-violet-500/10',
     icon: (
       <MessageSquareTextIcon
         aria-hidden
@@ -155,7 +155,7 @@ const CALLOUT_VARIANTS: readonly CalloutVariant[] = [
     value: 'important',
   },
   {
-    className: 'border-s-4 border-s-amber-500 bg-amber-500/10',
+    className: 'border border-amber-500/20 bg-amber-500/10',
     icon: (
       <TriangleAlertIcon
         aria-hidden
@@ -169,7 +169,7 @@ const CALLOUT_VARIANTS: readonly CalloutVariant[] = [
     value: 'warning',
   },
   {
-    className: 'border-s-4 border-s-red-500 bg-red-500/10',
+    className: 'border border-red-500/20 bg-red-500/10',
     icon: (
       <BanIcon
         aria-hidden

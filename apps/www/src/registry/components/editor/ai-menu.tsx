@@ -247,7 +247,7 @@ export function AIChatEditor({
           inertRemoteMedia
           presentation={previewPresentation}
           className={cn(
-            'rounded-md border-s-2 border-amber-400/70 bg-amber-500/[0.06] ps-3 dark:border-amber-400/50 dark:bg-amber-400/[0.07]',
+            'rounded-s-none rounded-e-md border-s-2 border-amber-400/70 bg-amber-500/[0.06] ps-3 dark:border-amber-400/50 dark:bg-amber-400/[0.07]',
             streaming &&
               '[&_[data-editor-ai-end]]:after:ms-1.5 [&_[data-editor-ai-end]]:after:inline-block [&_[data-editor-ai-end]]:after:size-3 [&_[data-editor-ai-end]]:after:rounded-full [&_[data-editor-ai-end]]:after:bg-amber-600 [&_[data-editor-ai-end]]:after:align-middle [&_[data-editor-ai-end]]:after:content-[""] dark:[&_[data-editor-ai-end]]:after:bg-amber-400'
           )}
@@ -276,7 +276,7 @@ export function AIChatEditor({
       {preview}
       {diff && (
         <AIDiffText
-          className="rounded-md border-s-2 border-border bg-muted/25 px-3 py-2"
+          className="rounded-s-none rounded-e-md border-s-2 border-border bg-muted/25 px-3 py-2"
           segments={diff.segments}
           streaming={streaming}
         />

@@ -150,7 +150,7 @@ const TRACKED_COLORS = [
 ].join(' ');
 
 const INTERNAL_NOTE_STYLE = [
-  '[&_blockquote]:my-6 [&_blockquote]:rounded-md [&_blockquote]:border-s-2 [&_blockquote]:border-amber-500/70 [&_blockquote]:bg-amber-500/8 [&_blockquote]:py-2.5 [&_blockquote]:ps-4 [&_blockquote]:pe-3 [&_blockquote]:text-sm [&_blockquote]:leading-6 [&_blockquote]:not-italic [&_blockquote]:text-amber-900 dark:[&_blockquote]:text-amber-200',
+  '[&_blockquote]:my-6 [&_blockquote]:rounded-s-none [&_blockquote]:rounded-e-md [&_blockquote]:border-s-2 [&_blockquote]:border-amber-500/70 [&_blockquote]:bg-amber-500/8 [&_blockquote]:py-2.5 [&_blockquote]:ps-4 [&_blockquote]:pe-3 [&_blockquote]:text-sm [&_blockquote]:leading-6 [&_blockquote]:not-italic [&_blockquote]:text-amber-900 dark:[&_blockquote]:text-amber-200',
   "[&_blockquote]:before:mb-0.5 [&_blockquote]:before:block [&_blockquote]:before:text-[10px] [&_blockquote]:before:font-semibold [&_blockquote]:before:tracking-wider [&_blockquote]:before:text-amber-700 [&_blockquote]:before:uppercase [&_blockquote]:before:content-['Internal_·_author_only'] dark:[&_blockquote]:before:text-amber-300",
   '[&_blockquote_p]:mb-0!',
 ].join(' ');

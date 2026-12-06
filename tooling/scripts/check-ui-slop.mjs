@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 
 const SCAN_ROOTS = [
   'apps/www/src',
+  'apps/plite/src',
   'private-apps/potion/src',
   'private-apps/paper/src',
   'private-apps/agent/src',
@@ -16,6 +17,10 @@ const SKIP_DIRS = new Set([
   'generated',
   'node_modules',
 ]);
+
+// Upstream shadcn style sheets synced verbatim by sync-shadcn.
+const SKIP_STYLE_SHEET_RE =
+  /^apps\/www\/src\/registry\/styles\/style-[^/]+\.css$/;
 
 const SOURCE_EXT_RE = /\.(?:[cm]?tsx?|css)$/;
 const TEST_FILE_RE = /\.(?:spec|test)\.[cm]?tsx?$/;
@@ -33,39 +38,64 @@ const IMPORT_BLOCK_RE =
   /import\s+(?:type\s+)?\{([^}]+)\}\s+from\s+['"`]([^'"`]+)['"`]/g;
 
 const SINGLE_SIDE_BORDER_WIDTH_RE =
-  /^border-([lrtb])(?:-(?:[1-9]\d*|\[[^\]]+\]))?$/;
+  /^border-([lrtbse])(?:-(?:[1-9]\d*|\[[^\]]+\]))?$/;
 const FULL_BORDER_WIDTH_RE = /^border(?:-(?:[1-9]\d*|\[[^\]]+\]))?$/;
 const AXIS_BORDER_WIDTH_RE = /^border-([xy])(?:-(?:[1-9]\d*|\[[^\]]+\]))?$/;
 
 const ROUNDED_ALL_NON_ZERO_RE =
   /^rounded(?:-(?:xs|sm|md|lg|xl|2xl|3xl|4xl|full|\[[^\]]+\]))?$/;
 const ROUNDED_SIDE_NON_ZERO_RE =
-  /^rounded-([lrtb]|tl|tr|bl|br|s|e|ss|se|es|ee)-(?:xs|sm|md|lg|xl|2xl|3xl|4xl|full|\[[^\]]+\])$/;
-const ROUNDED_SIDE_ZERO_RE = /^rounded-([lrtb]|tl|tr|bl|br|s|e)-none$/;
+  /^rounded-([lrtbse]|tl|tr|bl|br|ss|se|es|ee)-(?:xs|sm|md|lg|xl|2xl|3xl|4xl|full|\[[^\]]+\])$/;
+const ROUNDED_SIDE_ZERO_RE =
+  /^rounded-([lrtbse]|tl|tr|bl|br|ss|se|es|ee)-none$/;
 
 const SIDE_TOUCHING_ROUNDED = {
   b: new Set(['b', 'bl', 'br', 'l', 'r', 's', 'e', 'es', 'ee']),
-  l: new Set(['l', 'tl', 'bl', 't', 'b', 's', 'ss', 'es']),
-  r: new Set(['r', 'tr', 'br', 't', 'b', 'e', 'se', 'ee']),
-  t: new Set(['t', 'tl', 'tr', 'l', 'r', 's', 'e', 'ss', 'se']),
+  e: new Set(['e', 'r', 'tr', 'br', 'se', 'ee', 't', 'b']),
+  l: new Set(['l', 's', 'tl', 'bl', 'ss', 'es', 't', 'b']),
+  r: new Set(['r', 'e', 'tr', 'br', 'se', 'ee', 't', 'b']),
+  s: new Set(['s', 'l', 'tl', 'bl', 'ss', 'es', 't', 'b']),
+  t: new Set(['t', 'tl', 'tr', 'ss', 'se', 'l', 'r', 's', 'e']),
 };
 
 const SIDE_ZERO_OVERRIDE = {
   b: new Set(['b']),
+  e: new Set(['e', 'r']),
   l: new Set(['l', 's']),
   r: new Set(['r', 'e']),
+  s: new Set(['s', 'l']),
   t: new Set(['t']),
 };
 
 const SIDE_OPPOSITE_CORNER_PAIRS = {
-  b: ['bl', 'br'],
-  l: ['tl', 'bl'],
-  r: ['tr', 'br'],
-  t: ['tl', 'tr'],
+  b: [
+    ['bl', 'br'],
+    ['es', 'ee'],
+  ],
+  e: [
+    ['tr', 'br'],
+    ['se', 'ee'],
+  ],
+  l: [
+    ['tl', 'bl'],
+    ['ss', 'es'],
+  ],
+  r: [
+    ['tr', 'br'],
+    ['se', 'ee'],
+  ],
+  s: [
+    ['tl', 'bl'],
+    ['ss', 'es'],
+  ],
+  t: [
+    ['tl', 'tr'],
+    ['ss', 'se'],
+  ],
 };
 
 const BORDER_FIX_HINT =
-  'Square the bordered side (e.g. rounded-r-md rounded-l-none border-l-2), use a full border, or use an inner before: accent bar.';
+  'Square the bordered side (e.g. rounded-s-none rounded-e-md border-s-2) or use a full border (e.g. rounded-md border border-blue-500/20).';
 
 const ICON_FIX_HINT =
   "Use <PlateAiIcon /> from '@/registry/components/editor/plate-ai-icon' instead of generic sparkle/wand icon slop.";
@@ -86,9 +116,19 @@ const PLATE_STATIC_IMPORT_RE =
   /import\s+(?!type\b)\{([^}]+)\}\s+from\s+['"`]platejs\/static['"`]/g;
 
 function splitVariant(token) {
-  const idx = token.lastIndexOf(':');
-  if (idx === -1) return { base: token, variant: '' };
-  return { base: token.slice(idx + 1), variant: token.slice(0, idx) };
+  let depth = 0;
+  let lastColon = -1;
+  for (let i = 0; i < token.length; i += 1) {
+    const ch = token[i];
+    if (ch === '[') depth += 1;
+    else if (ch === ']') depth = Math.max(0, depth - 1);
+    else if (ch === ':' && depth === 0) lastColon = i;
+  }
+  if (lastColon === -1) return { base: token, variant: '' };
+  return {
+    base: token.slice(lastColon + 1),
+    variant: token.slice(0, lastColon),
+  };
 }
 
 function lineNumberAt(content, index) {
@@ -349,21 +389,8 @@ function getDirectPlateStaticTagNames(content) {
   return names;
 }
 
-export function findCurvedSingleSideBorderInClasses(classString) {
-  const rawTokens = classString
-    .split(/\s+/)
-    .map((t) => t.trim())
-    .filter(Boolean);
-  if (rawTokens.length < 2) return null;
-
-  const baseTokens = [];
-  for (const token of rawTokens) {
-    const { base, variant } = splitVariant(token);
-    if (variant === '') {
-      baseTokens.push(base);
-    }
-  }
-  if (baseTokens.length < 2) return null;
+function checkTokenBucket(tokens) {
+  if (tokens.length < 2) return null;
 
   let hasFullBorder = false;
   let hasBorderX = false;
@@ -374,7 +401,7 @@ export function findCurvedSingleSideBorderInClasses(classString) {
   const roundedSides = new Set();
   const zeroSides = new Set();
 
-  for (const tok of baseTokens) {
+  for (const tok of tokens) {
     if (FULL_BORDER_WIDTH_RE.test(tok)) {
       hasFullBorder = true;
       continue;
@@ -415,16 +442,21 @@ export function findCurvedSingleSideBorderInClasses(classString) {
   if (hasBorderX && hasBorderY) return null;
 
   for (const [side, borderToken] of sideBorders) {
-    const hasPerpendicular =
-      side === 'l' || side === 'r'
-        ? hasBorderY || (sideBorders.has('t') && sideBorders.has('b'))
-        : hasBorderX || (sideBorders.has('l') && sideBorders.has('r'));
+    const isVerticalSide =
+      side === 'l' || side === 'r' || side === 's' || side === 'e';
+    const hasPerpendicular = isVerticalSide
+      ? hasBorderY || (sideBorders.has('t') && sideBorders.has('b'))
+      : hasBorderX ||
+        (sideBorders.has('l') && sideBorders.has('r')) ||
+        (sideBorders.has('s') && sideBorders.has('e'));
     if (hasPerpendicular) continue;
 
     const squaredByZero =
       hasRoundedNone ||
       [...SIDE_ZERO_OVERRIDE[side]].some((z) => zeroSides.has(z)) ||
-      SIDE_OPPOSITE_CORNER_PAIRS[side].every((c) => zeroSides.has(c));
+      SIDE_OPPOSITE_CORNER_PAIRS[side].some((pair) =>
+        pair.every((c) => zeroSides.has(c))
+      );
 
     if (squaredByZero) continue;
 
@@ -440,6 +472,55 @@ export function findCurvedSingleSideBorderInClasses(classString) {
   return null;
 }
 
+export function findCurvedSingleSideBorderInClasses(classString) {
+  const rawTokens = classString
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  if (rawTokens.length < 2) return null;
+
+  const byVariant = new Map();
+  for (const token of rawTokens) {
+    const { base, variant } = splitVariant(token);
+    const list = byVariant.get(variant) ?? [];
+    list.push(base);
+    byVariant.set(variant, list);
+  }
+
+  for (const tokens of byVariant.values()) {
+    const issue = checkTokenBucket(tokens);
+    if (issue) return issue;
+  }
+
+  return null;
+}
+
+function hasThickSingleSideBorder(value) {
+  for (const raw of value.split(/\s+/)) {
+    const { base } = splitVariant(raw.trim());
+    if (/^border-[lrtbse]-(?:[2-9]|\d{2,}|\[[^\]]+\])$/.test(base)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasUnsquaredRounded(value) {
+  let rounded = false;
+  for (const raw of value.split(/\s+/)) {
+    const { base, variant } = splitVariant(raw.trim());
+    if (variant !== '') continue;
+    if (base === 'rounded-none') rounded = false;
+    else if (
+      ROUNDED_ALL_NON_ZERO_RE.test(base) ||
+      ROUNDED_SIDE_NON_ZERO_RE.test(base)
+    ) {
+      rounded = true;
+    }
+  }
+  return rounded;
+}
+
 function extractClassLiterals(content) {
   const results = [];
   const classNameAttrRe =
@@ -452,14 +533,24 @@ function extractClassLiterals(content) {
   // Check every individual single-line string literal containing both `rounded` and `border-`
   // so conditional `cn('rounded border-l-2', cond && 'rounded-l-none')` never masks the base bug.
   const anyStringRe = /'([^'\n]*)'|"([^"\n]*)"|`([^`\n$]*)`/g;
+  const variantThickBorders = [];
   for (const m of content.matchAll(anyStringRe)) {
     const value = m[1] ?? m[2] ?? m[3] ?? '';
     if (value.includes('rounded') && value.includes('border-')) {
       results.push({ index: m.index ?? 0, value });
     }
+    if (hasThickSingleSideBorder(value)) {
+      const prefix = content.slice(
+        Math.max(0, (m.index ?? 0) - 40),
+        m.index ?? 0
+      );
+      if (/\bclassName\s*:\s*$/.test(prefix)) {
+        variantThickBorders.push({ index: m.index ?? 0, value });
+      }
+    }
   }
 
-  // Also check `cn('rounded-md', cond && 'border-l-2')` where base string + branch string combine.
+  // Also check `cn('rounded-md', cond && 'border-l-2')` and `cn('rounded-md', variant.className)`.
   const cnBaseRe =
     /\bcn\s*\(\s*(?:'([^'\n]*)'|"([^"\n]*)")\s*,([\s\S]{0,600}?)\)/g;
   for (const m of content.matchAll(cnBaseRe)) {
@@ -473,6 +564,15 @@ function extractClassLiterals(content) {
       const combined = `${base} ${part}`;
       if (combined.includes('rounded') && combined.includes('border-')) {
         results.push({ index: m.index ?? 0, value: combined });
+      }
+    }
+    if (
+      variantThickBorders.length > 0 &&
+      hasUnsquaredRounded(base) &&
+      /\.\s*className\b/.test(rest)
+    ) {
+      for (const vb of variantThickBorders) {
+        results.push({ index: vb.index, value: `${base} ${vb.value}` });
       }
     }
   }
@@ -536,14 +636,18 @@ export function checkSourceContent(relativePath, content, filePath) {
     }
   }
 
-  for (const { index, value } of extractClassLiterals(content)) {
-    const issue = findCurvedSingleSideBorderInClasses(value);
-    if (issue) {
-      const line = lineNumberAt(content, index);
-      const key = `border:${line}`;
-      if (!seenLines.has(key)) {
-        seenLines.add(key);
-        findings.push(`${relativePath}:${line}: ${issue}. ${BORDER_FIX_HINT}`);
+  if (!SKIP_STYLE_SHEET_RE.test(relativePath)) {
+    for (const { index, value } of extractClassLiterals(content)) {
+      const issue = findCurvedSingleSideBorderInClasses(value);
+      if (issue) {
+        const line = lineNumberAt(content, index);
+        const key = `border:${line}`;
+        if (!seenLines.has(key)) {
+          seenLines.add(key);
+          findings.push(
+            `${relativePath}:${line}: ${issue}. ${BORDER_FIX_HINT}`
+          );
+        }
       }
     }
   }

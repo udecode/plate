@@ -2944,10 +2944,12 @@ export const steps = [
       'Plate and template UI avoid curved single-side border hooks, generic sparkle/wand AI icon slop, and <EditorContent disableDefaultStyles> / direct platejs/static <EditorStatic> mounts that drop preserved whitespace.',
     affected: touches(
       'apps/www/src/',
+      'apps/plite/src/',
       'private-apps/potion/src/',
       'private-apps/paper/src/',
       'private-apps/agent/src/',
-      'tooling/scripts/check-ui-slop.mjs'
+      'tooling/scripts/check-ui-slop.mjs',
+      'tooling/scripts/check-ui-slop.test.mjs'
     ),
     key: [],
   },

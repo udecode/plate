@@ -1041,7 +1041,7 @@ export function SuggestionDiscussionCard({
         ))}
         {reasons.length > 0 && (
           <div
-            className="flex flex-col gap-1 rounded-md border-s-2 border-amber-500/50 bg-muted/50 px-3 py-2 text-foreground dark:border-amber-400/50"
+            className="flex flex-col gap-1 rounded-s-none rounded-e-md border-s-2 border-amber-500/50 bg-muted/50 px-3 py-2 text-foreground dark:border-amber-400/50"
             data-slot="suggestion-reason"
           >
             {reasons.map((reason) => (

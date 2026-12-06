@@ -726,7 +726,7 @@ details > summary {
 }
 
 .editor-linting-segment {
-  border-radius: 4px;
+  border-radius: 4px 4px 0 0;
   color: var(--foreground);
 }
 

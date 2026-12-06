@@ -24,6 +24,18 @@
       "diagnostics": []
     },
     {
+      "name": "callout",
+      "files": ["apps/www/src/registry/components/editor/callout.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "callout-static",
+      "files": ["apps/www/src/registry/components/editor/callout-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
       "name": "ai-toolbar-button",
       "files": [
         "apps/www/src/registry/components/editor/ai-toolbar-button.tsx"
@@ -40,6 +52,21 @@
     {
       "name": "ai-caret",
       "files": ["apps/www/src/registry/components/editor/ai-caret.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion",
+      "files": ["apps/www/src/registry/components/editor/discussion.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-fork-remix",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-fork-remix-engine.ts",
+        "apps/www/src/registry/components/editor/artifact-fork-remix.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
     },
@@ -86,15 +113,19 @@
     {
       "id": "2026-12-06-plate-ai-icon-and-border-craft-2",
       "kind": "behavior",
-      "summary": "Replace generic sparkle and wand icons with `<PlateAiIcon />` and square bordered single-side edges (`rounded-r-md rounded-l-none border-l-2`).",
+      "summary": "Replace generic sparkle and wand icons with `<PlateAiIcon />`, switch semantic callout variants to full subtle tinted borders, and square single-side accent borders (`rounded-s-none rounded-e-md border-s-2` / `rounded-r-md rounded-l-none border-l-2`).",
       "details": [],
       "migrationNotes": [
-        "Replace generic sparkle and wand icons with `<PlateAiIcon />` and square bordered single-side edges (`rounded-r-md rounded-l-none border-l-2`)."
+        "Replace generic sparkle and wand icons with `<PlateAiIcon />`, switch semantic callout variants to full subtle tinted borders, and square single-side accent borders (`rounded-s-none rounded-e-md border-s-2` / `rounded-r-md rounded-l-none border-l-2`)."
       ],
       "targets": [
+        "callout",
+        "callout-static",
         "ai-toolbar-button",
         "ai-menu",
         "ai-caret",
+        "discussion",
+        "artifact-fork-remix",
         "workspace-ai-drawer",
         "deep-research",
         "records-dataviz"
