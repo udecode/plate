@@ -59,6 +59,95 @@ const readInternalSelection = (
     })
   );
 
+const TABLE_CLIPBOARD_BRIDGE_TIMEOUT_MS = 150;
+
+const TABLE_CLIPBOARD_SELECTION_BRIDGE = new WeakMap<Editor, () => void>();
+
+const clearTableClipboardSelectionBridge = (editor: Editor) => {
+  const clear = TABLE_CLIPBOARD_SELECTION_BRIDGE.get(editor);
+
+  if (!clear) return;
+  TABLE_CLIPBOARD_SELECTION_BRIDGE.delete(editor);
+  clear();
+};
+
+// iOS Safari suppresses copy/cut events when multi-cell NodeSelection leaves
+// the DOM selection empty. Placing a transient DOM range across the selected
+// cells on Mod+C/X lets WebKit dispatch the native clipboard event into
+// TablePlugin's copy/cut handlers, which then clear it immediately.
+const bridgeTableClipboardSelection = (editor: Editor) => {
+  const view = readInternalSelection(editor);
+
+  if (
+    !view ||
+    view.cellEntries.length <= 1 ||
+    !isRectangularTableSelection(view)
+  ) {
+    return false;
+  }
+
+  const root = editor.api.dom.resolveDocumentOrShadowRoot();
+  const domSelection = root && getSelection(root);
+
+  if (
+    !domSelection ||
+    (domSelection.rangeCount > 0 && !domSelection.isCollapsed)
+  ) {
+    return false;
+  }
+
+  const firstCell = editor.api.dom.resolveDOMNode(view.cellEntries[0][0]);
+  const lastCellEntry = view.cellEntries.at(-1);
+  const lastCell =
+    lastCellEntry && editor.api.dom.resolveDOMNode(lastCellEntry[0]);
+
+  if (!firstCell || !lastCell) return false;
+
+  clearTableClipboardSelectionBridge(editor);
+
+  const [startCell, endCell] =
+    firstCell.compareDocumentPosition(lastCell) &
+    firstCell.DOCUMENT_POSITION_PRECEDING
+      ? [lastCell, firstCell]
+      : [firstCell, lastCell];
+  const doc = startCell.ownerDocument;
+  const range = doc.createRange();
+
+  range.setStart(startCell, 0);
+  range.setEnd(endCell, endCell.childNodes.length);
+  domSelection.removeAllRanges();
+  domSelection.addRange(range);
+
+  let timer: ReturnType<typeof globalThis.setTimeout> | null = null;
+  const cleanup = () => {
+    if (timer !== null) {
+      globalThis.clearTimeout(timer);
+      timer = null;
+    }
+
+    const activeRoot = editor.api.dom.resolveDocumentOrShadowRoot();
+    const activeSelection = activeRoot && getSelection(activeRoot);
+
+    if (
+      activeSelection &&
+      activeSelection.rangeCount > 0 &&
+      (readInternalSelection(editor)?.cellEntries.length ?? 0) > 1
+    ) {
+      activeSelection.removeAllRanges();
+    }
+  };
+
+  timer = globalThis.setTimeout(() => {
+    if (TABLE_CLIPBOARD_SELECTION_BRIDGE.get(editor) === cleanup) {
+      TABLE_CLIPBOARD_SELECTION_BRIDGE.delete(editor);
+      cleanup();
+    }
+  }, TABLE_CLIPBOARD_BRIDGE_TIMEOUT_MS);
+  TABLE_CLIPBOARD_SELECTION_BRIDGE.set(editor, cleanup);
+
+  return true;
+};
+
 const writeTableSelection = (
   editor: Editor,
   data: Pick<DataTransfer, 'getData' | 'setData'>
@@ -525,6 +614,7 @@ function TableSelectionHostEffect() {
   useIsomorphicLayoutEffect(
     () => () => {
       // Ref lifetimes own hosts; effect replay only resets their selection paint.
+      clearTableClipboardSelectionBridge(viewEditor);
       updateTableSelectionHostState(viewEditor, {
         anchorKey: null,
         selectedKeys: [],
@@ -553,9 +643,13 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
   },
   on: {
     copy: ({ editor, event }) => {
-      if (event.defaultPrevented) return undefined;
+      if (event.defaultPrevented) {
+        clearTableClipboardSelectionBridge(editor);
+        return undefined;
+      }
       const result = writeTableSelection(editor, event.clipboardData);
 
+      clearTableClipboardSelectionBridge(editor);
       if (result === 'unhandled') return undefined;
 
       // native-override: multi-cell table selection writes TSV and slice data to clipboardData or rejects non-rectangular cell picks instead of letting the browser copy a raw DOM range
@@ -568,10 +662,12 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
         editor.read.view.isReadOnly() ||
         readShownPreview(editor) !== undefined
       ) {
+        clearTableClipboardSelectionBridge(editor);
         return undefined;
       }
       const result = writeTableSelection(editor, event.clipboardData);
 
+      clearTableClipboardSelectionBridge(editor);
       if (result === 'unhandled') return undefined;
 
       // native-override: multi-cell table cut owns clipboardData and model slice deletion (or rejects non-rectangular cell picks) so the browser never mutates DOM table cells
@@ -786,6 +882,20 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
       }
 
       if (event.nativeEvent?.isComposing) return undefined;
+
+      const isCopyShortcut = isHotkey('mod+c', event);
+      const isCutShortcut = isHotkey('mod+x', event);
+
+      if (
+        isCopyShortcut ||
+        (isCutShortcut &&
+          !editor.read.view.isReadOnly() &&
+          readShownPreview(editor) === undefined)
+      ) {
+        bridgeTableClipboardSelection(editor);
+
+        return undefined;
+      }
 
       const isPlainKey =
         !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
