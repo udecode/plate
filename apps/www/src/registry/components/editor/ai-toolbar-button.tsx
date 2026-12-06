@@ -46,7 +46,7 @@ export const InlineAIChatContext = React.createContext<InlineAIChat | null>(
   null
 );
 
-/** Opens inline Ask AI; renders a sparkle and "Ask AI" when given no children. */
+/** Opens inline Ask AI; renders PlateAiIcon and "Ask AI" when given no children. */
 export function AIToolbarButton({
   children,
   className,
@@ -68,7 +68,7 @@ export function AIToolbarButton({
       {...props}
       {...shortcutProps}
       className={cn(
-        '[&_svg]:text-muted-foreground',
+        '[&_svg]:text-cyan-700 dark:[&_svg]:text-cyan-300',
         children === undefined && 'gap-1.5 px-2',
         className
       )}

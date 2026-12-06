@@ -1640,7 +1640,7 @@
             ]
           }
         ],
-        "description": "Opens inline Ask AI; renders a sparkle and \"Ask AI\" when given no children.",
+        "description": "Opens inline Ask AI; renders PlateAiIcon and \"Ask AI\" when given no children.",
         "extends": [
           "React.ComponentProps<typeof ToolbarButton>"
         ]

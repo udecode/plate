@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-pastel-cyan-editor-brand",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-pastel-cyan-editor-brand.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "update",
+  "summary": "Switch inline AI accents to Pastel Cyan",
+  "targets": [
+    {
+      "name": "ai-menu",
+      "files": ["apps/www/src/registry/components/editor/ai-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-caret",
+      "files": ["apps/www/src/registry/components/editor/ai-caret.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/ai-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-pastel-cyan-editor-brand-1",
+      "kind": "behavior",
+      "summary": "Switch inline AI draft borders, streaming cursors, status pills, carets, and toolbar accents from amber to Pastel Cyan so AI UI stays distinct from yellow text highlights and comments.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ai-menu", "ai-caret", "ai-toolbar-button"],
+      "source": {
+        "line": 12,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-pastel-cyan-editor-brand",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
