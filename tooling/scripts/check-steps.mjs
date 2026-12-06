@@ -6,17 +6,28 @@
 import { spawnSync } from 'node:child_process';
 import {
   appendFileSync,
+  closeSync,
   existsSync,
+  fstatSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   realpathSync,
+  renameSync,
   statSync,
+  unlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const STEP_LOG = 'plate-check-steps.jsonl';
+export const STEP_LOG_MAX_BYTES = 8 * 1024 * 1024;
+export const STEP_LOG_TARGET_BYTES = 4 * 1024 * 1024;
+export const STEP_LOG_TARGET_LINES = 20_000;
 export const INTERRUPTED = 'interrupted';
+const TRIM_LOCK_STALE_MS = 30_000;
 const CACHE = join('plate-check', 'v2');
 const DAY_MS = 86_400_000;
 const PNPM_SHIM_NODE_PATH_RE =
@@ -130,8 +141,95 @@ export const commonDir = (root) => {
   return result.status === 0 ? result.stdout.trim() : null;
 };
 
+const acquireTrimLock = (lockPath) => {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const fd = openSync(lockPath, 'wx');
+      closeSync(fd);
+      return true;
+    } catch (error) {
+      if (error?.code !== 'EEXIST') return false;
+      try {
+        if (Date.now() - statSync(lockPath).mtimeMs > TRIM_LOCK_STALE_MS) {
+          unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        // Lock already cleared by another process.
+      }
+      return false;
+    }
+  }
+  return false;
+};
+
+const trimStepLogIfOversized = (
+  logPath,
+  {
+    maxBytes = STEP_LOG_MAX_BYTES,
+    targetBytes = STEP_LOG_TARGET_BYTES,
+    targetLines = STEP_LOG_TARGET_LINES,
+  } = {}
+) => {
+  let size;
+  try {
+    ({ size } = statSync(logPath));
+  } catch {
+    return false;
+  }
+  if (size <= maxBytes) return false;
+
+  const lockPath = `${logPath}.trim.lock`;
+  if (!acquireTrimLock(lockPath)) return false;
+
+  const tmpPath = `${logPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  try {
+    const fd = openSync(logPath, 'r');
+    let chunk;
+    let offset;
+    try {
+      const currentSize = fstatSync(fd).size;
+      if (currentSize <= maxBytes) return false;
+      const readLen = Math.min(currentSize, Math.max(1, targetBytes));
+      offset = currentSize - readLen;
+      const buf = Buffer.allocUnsafe(readLen);
+      const bytesRead = readSync(fd, buf, 0, readLen, offset);
+      chunk = buf.subarray(0, bytesRead).toString('utf-8');
+    } finally {
+      closeSync(fd);
+    }
+
+    if (offset > 0) {
+      const firstNewline = chunk.indexOf('\n');
+      chunk = firstNewline === -1 ? '' : chunk.slice(firstNewline + 1);
+    }
+    const lastNewline = chunk.lastIndexOf('\n');
+    const complete = lastNewline === -1 ? '' : chunk.slice(0, lastNewline);
+    const lines = complete ? complete.split('\n').filter(Boolean) : [];
+    const kept = lines.length > targetLines ? lines.slice(-targetLines) : lines;
+    const output = kept.length > 0 ? `${kept.join('\n')}\n` : '';
+
+    writeFileSync(tmpPath, output);
+    renameSync(tmpPath, logPath);
+    return true;
+  } catch {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // Temp file already renamed or never created.
+    }
+    return false;
+  } finally {
+    try {
+      unlinkSync(lockPath);
+    } catch {
+      // Lock file already removed.
+    }
+  }
+};
+
 /** Returns a writer that appends one line per step to the clone's step log. */
-export const stepLogger = (root, fields) => {
+export const stepLogger = (root, fields, limits = {}) => {
   const common = commonDir(root);
   if (!common) return () => {};
   const head = spawnSync('git', ['rev-parse', 'HEAD'], {
@@ -144,11 +242,14 @@ export const stepLogger = (root, fields) => {
     worktree: basename(root),
     ...fields,
   };
-  return (line) =>
+  const logPath = join(common, STEP_LOG);
+  return (line) => {
     appendFileSync(
-      join(common, STEP_LOG),
+      logPath,
       `${JSON.stringify({ at: new Date().toISOString(), ...base, ...line })}\n`
     );
+    trimStepLogIfOversized(logPath, limits);
+  };
 };
 
 // Every run of every worktree appends to one log, so a torn line is skipped
