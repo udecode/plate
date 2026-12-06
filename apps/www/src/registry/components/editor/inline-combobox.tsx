@@ -48,19 +48,47 @@ type ComboboxAnchorCache = {
   ) => DOMRect | null;
 };
 
+type ValueStore<T> = {
+  get: () => T;
+  set: (next: T) => void;
+  subscribe: (listener: () => void) => () => void;
+};
+
+const createValueStore = <T,>(initial: T): ValueStore<T> => {
+  let value = initial;
+  const listeners = new Set<() => void>();
+
+  return {
+    get: () => value,
+    set: (next: T) => {
+      if (Object.is(value, next)) return;
+
+      value = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+};
+
 type InlineComboboxContextValue = {
-  activeId: string | null;
+  activeIdStore: ValueStore<string | null>;
   anchor: ComboboxAnchorCache;
   box: UseComboboxReturn;
   editableRef: React.RefObject<HTMLDivElement | null>;
-  itemCount: number;
+  itemCountStore: ValueStore<number>;
   loading: boolean;
   match: ComboboxMatch | null;
-  open: boolean;
+  openStore: ValueStore<boolean>;
   registerContent: (node: HTMLDivElement | null) => void;
   registerItem: () => () => void;
-  setClipped: React.Dispatch<React.SetStateAction<boolean>>;
-  setContentBusy: React.Dispatch<React.SetStateAction<boolean>>;
+  setClipped: (clipped: boolean) => void;
+  setContentBusy: (busy: boolean) => void;
   setHasEmpty: (hasEmpty: boolean) => void;
   onOptionPointerMove: (
     id: string,
@@ -152,27 +180,7 @@ const isScrollAffectingEditable = (
   return false;
 };
 
-const createBooleanStore = () => {
-  let value = false;
-  const listeners = new Set<() => void>();
-
-  return {
-    get: () => value,
-    set: (next: boolean) => {
-      if (value === next) return;
-
-      value = next;
-      for (const listener of listeners) listener();
-    },
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
-};
+const getFalse = () => false;
 
 const subscribeOutsideFocusDismiss = (
   editableRef: React.RefObject<HTMLDivElement | null>,
@@ -262,12 +270,12 @@ const useComboboxAnchorCache = ({
   editableRef,
   editor,
   match,
-  open,
+  openStore,
 }: {
   editableRef: React.RefObject<HTMLDivElement | null>;
   editor: ReturnType<typeof useEditor>;
   match: ComboboxMatch | null;
-  open: boolean;
+  openStore: ValueStore<boolean>;
 }): ComboboxAnchorCache => {
   const anchorKey = match ? getAnchorKey(match) : null;
   const cacheRef = React.useRef<AnchorRectCache | null>(null);
@@ -317,7 +325,7 @@ const useComboboxAnchorCache = ({
 
   React.useLayoutEffect(() => {
     matchRef.current = match;
-    if (!open) invalidatedRef.current = false;
+    if (!openStore.get()) invalidatedRef.current = false;
   });
 
   React.useLayoutEffect(() => {
@@ -325,13 +333,34 @@ const useComboboxAnchorCache = ({
   }, [anchor, anchorKey]);
 
   React.useEffect(() => {
-    if (open || !anchorKey) return undefined;
+    if (!anchorKey) return undefined;
 
-    return subscribeEditableViewport(editableRef.current, () => {
-      cacheRef.current = null;
-      anchor.resolve(matchRef.current, false);
-    });
-  }, [anchor, anchorKey, editableRef, open]);
+    let stopViewport: (() => void) | undefined;
+    const syncViewport = () => {
+      if (openStore.get()) {
+        stopViewport?.();
+        stopViewport = undefined;
+
+        return;
+      }
+
+      invalidatedRef.current = false;
+      if (!stopViewport) {
+        stopViewport = subscribeEditableViewport(editableRef.current, () => {
+          cacheRef.current = null;
+          anchor.resolve(matchRef.current, false);
+        });
+      }
+    };
+
+    syncViewport();
+    const unsubscribe = openStore.subscribe(syncViewport);
+
+    return () => {
+      unsubscribe();
+      stopViewport?.();
+    };
+  }, [anchor, anchorKey, editableRef, openStore]);
 
   return anchor;
 };
@@ -402,12 +431,22 @@ const InlineCombobox = ({
   triggerPreviousCharPattern?: UseComboboxOptions['triggerPreviousCharPattern'];
   triggerQuery?: UseComboboxOptions['triggerQuery'];
 }) => {
-  const [items, setItems] = React.useState({ count: 0, version: 0 });
-  const [contentVersion, setContentVersion] = React.useState(0);
-  const [contentBusy, setContentBusy] = React.useState(false);
-  const [hasEmpty, setHasEmpty] = React.useState(false);
-  const [activeId, setActiveId] = React.useState<string | null>(null);
-  const activeIdRef = React.useRef<string | null>(null);
+  const activeIdStore = React.useMemo(
+    () => createValueStore<string | null>(null),
+    []
+  );
+  const itemCountStore = React.useMemo(() => createValueStore(0), []);
+  const openStore = React.useMemo(() => createValueStore(false), []);
+  const itemCountRef = React.useRef(0);
+  const hasEmptyRef = React.useRef(false);
+  const contentBusyRef = React.useRef(false);
+  const clippedRef = React.useRef(false);
+  const activeRef = React.useRef(false);
+  const trailingSpaceRef = React.useRef(false);
+  const syncPendingRef = React.useRef(false);
+  const syncScheduledRef = React.useRef(false);
+  const dismissRef = React.useRef<() => void>(() => {});
+  const syncPopupRef = React.useRef<UseComboboxReturn['syncPopup']>(() => {});
   const contentRef = React.useRef<HTMLDivElement | null>(null);
   const followFirstOption = React.useRef(true);
   const lastPointer = React.useRef<{ x: number; y: number } | null>(null);
@@ -416,32 +455,24 @@ const InlineCombobox = ({
   const pointerLocked = React.useRef(true);
   const prevQuery = React.useRef('');
 
-  const registerItem = React.useCallback(() => {
-    setItems((prev) => ({ count: prev.count + 1, version: prev.version + 1 }));
+  const syncAriaPopup = React.useCallback(() => {
+    const visibleOpen = openStore.get() && !clippedRef.current;
 
-    return () => {
-      setItems((prev) => ({
-        count: Math.max(0, prev.count - 1),
-        version: prev.version + 1,
-      }));
-    };
-  }, []);
+    syncPopupRef.current({
+      activeOptionId: visibleOpen ? activeIdStore.get() : null,
+      open: visibleOpen,
+    });
+  }, [activeIdStore, openStore]);
 
-  const registerContent = React.useCallback((node: HTMLDivElement | null) => {
-    contentRef.current = node;
-    if (node) setContentVersion((version) => version + 1);
-  }, []);
-
-  const onUserScroll = React.useCallback(() => {
-    followFirstOption.current = false;
-  }, []);
-
-  const setActiveOptionId = React.useCallback((nextId: string | null) => {
-    if (activeIdRef.current !== nextId) {
-      activeIdRef.current = nextId;
-      setActiveId(nextId);
-    }
-  }, []);
+  const setActiveOptionId = React.useCallback(
+    (nextId: string | null) => {
+      if (activeIdStore.get() !== nextId) {
+        activeIdStore.set(nextId);
+        syncAriaPopup();
+      }
+    },
+    [activeIdStore, syncAriaPopup]
+  );
 
   const activateOption = React.useCallback(
     (option: HTMLElement, scroll: boolean) => {
@@ -455,6 +486,142 @@ const InlineCombobox = ({
     },
     [setActiveOptionId]
   );
+
+  const checkTrailingSpaceDismiss = React.useCallback(() => {
+    if (!trailingSpaceRef.current || contentBusyRef.current) return;
+
+    const content = contentRef.current;
+
+    if (!content || content.getAttribute('aria-busy') === 'true') return;
+    if (getOptions(content).length === 0) dismissRef.current();
+  }, []);
+
+  const syncOpenState = React.useCallback(() => {
+    const nextOpen =
+      activeRef.current && (itemCountRef.current > 0 || hasEmptyRef.current);
+
+    if (!nextOpen) clippedRef.current = false;
+    openStore.set(nextOpen);
+    syncAriaPopup();
+
+    return nextOpen;
+  }, [openStore, syncAriaPopup]);
+
+  const syncOptions = React.useCallback(
+    (queryChanged: boolean) => {
+      syncPendingRef.current = false;
+      const open = syncOpenState();
+
+      if (!open) {
+        setActiveOptionId(null);
+        followFirstOption.current = true;
+        lastPointer.current = null;
+        pointerLocked.current = true;
+        contentRef.current?.scrollTo({ top: 0 });
+
+        return;
+      }
+      if (queryChanged) {
+        followFirstOption.current = true;
+      }
+
+      const options = getOptions(contentRef.current);
+      const first = options[0];
+
+      if (!first) {
+        setActiveOptionId(null);
+
+        return;
+      }
+
+      const id = activeIdStore.get();
+
+      if (!id) {
+        activateOption(first, false);
+      } else if (id === first.id) {
+        if (queryChanged) activateOption(first, true);
+      } else if (
+        followFirstOption.current ||
+        !options.some((option) => option.id === id)
+      ) {
+        activateOption(first, true);
+      }
+    },
+    [activateOption, activeIdStore, setActiveOptionId, syncOpenState]
+  );
+
+  const scheduleOptionSync = React.useCallback(() => {
+    syncPendingRef.current = true;
+    if (syncScheduledRef.current) return;
+
+    syncScheduledRef.current = true;
+    queueMicrotask(() => {
+      syncScheduledRef.current = false;
+      if (syncPendingRef.current) {
+        syncOptions(false);
+        checkTrailingSpaceDismiss();
+      }
+    });
+  }, [checkTrailingSpaceDismiss, syncOptions]);
+
+  const registerItem = React.useCallback(() => {
+    itemCountRef.current += 1;
+    itemCountStore.set(itemCountRef.current);
+    syncOpenState();
+    scheduleOptionSync();
+
+    return () => {
+      itemCountRef.current = Math.max(0, itemCountRef.current - 1);
+      itemCountStore.set(itemCountRef.current);
+      syncOpenState();
+      scheduleOptionSync();
+    };
+  }, [itemCountStore, scheduleOptionSync, syncOpenState]);
+
+  const setHasEmpty = React.useCallback(
+    (next: boolean) => {
+      if (hasEmptyRef.current === next) return;
+
+      hasEmptyRef.current = next;
+      syncOpenState();
+      scheduleOptionSync();
+    },
+    [scheduleOptionSync, syncOpenState]
+  );
+
+  const setClipped = React.useCallback(
+    (next: boolean) => {
+      if (clippedRef.current === next) return;
+
+      clippedRef.current = next;
+      syncAriaPopup();
+    },
+    [syncAriaPopup]
+  );
+
+  const setContentBusy = React.useCallback(
+    (next: boolean) => {
+      if (contentBusyRef.current === next) return;
+
+      contentBusyRef.current = next;
+      if (!next) scheduleOptionSync();
+    },
+    [scheduleOptionSync]
+  );
+
+  const registerContent = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      contentRef.current = node;
+      if (node && trailingSpaceRef.current) {
+        scheduleOptionSync();
+      }
+    },
+    [scheduleOptionSync]
+  );
+
+  const onUserScroll = React.useCallback(() => {
+    followFirstOption.current = false;
+  }, []);
 
   const onOptionPointerMove = React.useCallback(
     (id: string, event: React.PointerEvent<HTMLDivElement>) => {
@@ -502,9 +669,8 @@ const InlineCombobox = ({
 
       if (options.length === 0) return false;
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        const index = options.findIndex(
-          (option) => option.id === activeIdRef.current
-        );
+        const currentId = activeIdStore.get();
+        const index = options.findIndex((option) => option.id === currentId);
         const next =
           event.key === 'ArrowDown'
             ? (options[index + 1] ?? options[0])
@@ -518,14 +684,13 @@ const InlineCombobox = ({
       }
       if (event.key !== 'Enter' && event.key !== 'Tab') return false;
 
-      (
-        options.find((option) => option.id === activeIdRef.current) ??
-        options[0]
-      ).click();
+      const currentId = activeIdStore.get();
+
+      (options.find((option) => option.id === currentId) ?? options[0]).click();
 
       return true;
     },
-    [activateOption, loading, onKeyDownProp]
+    [activateOption, activeIdStore, loading, onKeyDownProp]
   );
 
   const editor = useEditor();
@@ -542,94 +707,44 @@ const InlineCombobox = ({
   const { dismiss, match, syncPopup } = box;
   const query = match?.query ?? '';
   const active = !!match && (!hideWhenNoValue || query.length > 0);
-  const open = active && (items.count > 0 || hasEmpty);
-  const [clipped, setClipped] = React.useState(false);
-  const [prevOpen, setPrevOpen] = React.useState(open);
+  const trailingSpace =
+    !!match && !match.composing && !loading && /\s$/.test(query);
 
-  if (open !== prevOpen) {
-    setPrevOpen(open);
-    if (!open && clipped) {
-      setClipped(false);
-    }
-  }
-
-  const visibleOpen = open && !clipped;
-  const effectiveActiveId = visibleOpen ? activeId : null;
-  const anchor = useComboboxAnchorCache({ editableRef, editor, match, open });
+  const anchor = useComboboxAnchorCache({
+    editableRef,
+    editor,
+    match,
+    openStore,
+  });
 
   React.useLayoutEffect(() => {
-    syncPopup({ activeOptionId: effectiveActiveId, open: visibleOpen });
-  }, [effectiveActiveId, syncPopup, visibleOpen]);
+    dismissRef.current = dismiss;
+    syncPopupRef.current = syncPopup;
+    activeRef.current = active;
+    trailingSpaceRef.current = trailingSpace;
 
-  React.useLayoutEffect(() => {
     const queryChanged = prevQuery.current !== query;
 
     prevQuery.current = query;
-
-    if (!open) {
-      setActiveOptionId(null);
-      followFirstOption.current = true;
-      lastPointer.current = null;
-      pointerLocked.current = true;
-      contentRef.current?.scrollTo({ top: 0 });
-
-      return;
-    }
-    if (queryChanged) {
-      followFirstOption.current = true;
-    }
-
-    const options = getOptions(contentRef.current);
-    const first = options[0];
-
-    if (!first) {
-      setActiveOptionId(null);
-
-      return;
-    }
-
-    const id = activeIdRef.current;
-
-    if (!id) {
-      activateOption(first, false);
-    } else if (id === first.id) {
-      if (queryChanged) activateOption(first, true);
-    } else if (
-      followFirstOption.current ||
-      !options.some((option) => option.id === id)
-    ) {
-      activateOption(first, true);
-    }
-  }, [activateOption, items.version, open, query, setActiveOptionId]);
-
-  const trailingSpace =
-    !!match &&
-    !match.composing &&
-    !loading &&
-    !contentBusy &&
-    /\s$/.test(query);
+    syncOptions(queryChanged);
+  }, [active, dismiss, query, syncOptions, syncPopup, trailingSpace]);
 
   React.useEffect(() => {
-    if (!trailingSpace) return;
-
-    const content = contentRef.current;
-
-    if (!content || content.getAttribute('aria-busy') === 'true') return;
-    if (getOptions(content).length === 0) dismiss();
-  }, [contentVersion, dismiss, items.version, query, trailingSpace]);
+    if (trailingSpace) checkTrailingSpaceDismiss();
+  }, [checkTrailingSpaceDismiss, query, trailingSpace]);
 
   const contextValue = React.useMemo<InlineComboboxContextValue>(
     () => ({
-      activeId: effectiveActiveId,
+      activeIdStore,
       anchor,
       box,
       editableRef,
-      itemCount: items.count,
+      itemCountStore,
       loading,
       match,
       onOptionPointerMove,
       onUserScroll,
-      open,
+      openStore,
       registerContent,
       registerItem,
       setClipped,
@@ -637,18 +752,21 @@ const InlineCombobox = ({
       setHasEmpty,
     }),
     [
+      activeIdStore,
       anchor,
       box,
       editableRef,
-      effectiveActiveId,
-      items.count,
+      itemCountStore,
       loading,
       match,
       onOptionPointerMove,
       onUserScroll,
-      open,
+      openStore,
       registerContent,
       registerItem,
+      setClipped,
+      setContentBusy,
+      setHasEmpty,
     ]
   );
 
@@ -681,11 +799,16 @@ const InlineComboboxContent = ({
     loading,
     match,
     onUserScroll,
-    open,
+    openStore,
     registerContent,
     setClipped,
     setContentBusy,
   } = useInlineComboboxContext();
+  const open = React.useSyncExternalStore(
+    openStore.subscribe,
+    openStore.get,
+    getFalse
+  );
   const contentBusyProp =
     props['aria-busy'] === true || props['aria-busy'] === 'true';
   const hasFooter = footer != null;
@@ -704,7 +827,7 @@ const InlineComboboxContent = ({
   const matchRef = React.useRef(match);
   const openRef = React.useRef(open);
   const updateRef = React.useRef<() => void>(() => {});
-  const hasAnchorRectStore = React.useMemo(() => createBooleanStore(), []);
+  const hasAnchorRectStore = React.useMemo(() => createValueStore(false), []);
   const hasAnchorRect = React.useSyncExternalStore(
     hasAnchorRectStore.subscribe,
     hasAnchorRectStore.get,
@@ -864,28 +987,20 @@ const InlineComboboxContent = ({
     return subscribeOutsideFocusDismiss(editableRef, surfaceRef, box.dismiss);
   }, [box, editableRef, open]);
 
-  const [listboxElement, setListboxElement] =
-    React.useState<HTMLDivElement | null>(null);
   const onUserScrollRef = React.useRef(onUserScroll);
+  const scrollCleanupRef = React.useRef<(() => void) | null>(null);
 
   React.useLayoutEffect(() => {
     onUserScrollRef.current = onUserScroll;
   });
 
-  React.useEffect(() => {
-    if (!listboxElement) return undefined;
-
-    const options = { capture: true, passive: true };
-    const handleScroll = () => onUserScrollRef.current();
-
-    listboxElement.addEventListener('wheel', handleScroll, options);
-    listboxElement.addEventListener('touchmove', handleScroll, options);
-
-    return () => {
-      listboxElement.removeEventListener('wheel', handleScroll, options);
-      listboxElement.removeEventListener('touchmove', handleScroll, options);
-    };
-  }, [listboxElement]);
+  React.useEffect(
+    () => () => {
+      scrollCleanupRef.current?.();
+      scrollCleanupRef.current = null;
+    },
+    []
+  );
 
   const dismissInteraction = useDismiss(context, {
     escapeKey: false,
@@ -896,9 +1011,23 @@ const InlineComboboxContent = ({
   const floatingRef = useComposedRef(refs.setFloating);
   const setListboxRef = React.useCallback(
     (node: HTMLDivElement | null) => {
+      if (listboxRef.current !== node) {
+        scrollCleanupRef.current?.();
+        scrollCleanupRef.current = null;
+        if (node) {
+          const options = { capture: true, passive: true };
+          const handleScroll = () => onUserScrollRef.current();
+
+          node.addEventListener('wheel', handleScroll, options);
+          node.addEventListener('touchmove', handleScroll, options);
+          scrollCleanupRef.current = () => {
+            node.removeEventListener('wheel', handleScroll, options);
+            node.removeEventListener('touchmove', handleScroll, options);
+          };
+        }
+      }
       listboxRef.current = node;
       if (!hasFooter) surfaceRef.current = node;
-      setListboxElement(node);
       registerContent(node);
     },
     [hasFooter, registerContent]
@@ -916,7 +1045,9 @@ const InlineComboboxContent = ({
   );
 
   React.useLayoutEffect(() => {
-    setPortalRoot(editableRef.current?.ownerDocument.body ?? undefined);
+    const nextRoot = editableRef.current?.ownerDocument.body ?? undefined;
+
+    setPortalRoot((prev) => (prev === nextRoot ? prev : nextRoot));
   }, [editableRef, open]);
 
   return (
@@ -1020,9 +1151,14 @@ const InlineComboboxItem = ({
   const editor = useEditor();
   const generatedId = React.useId();
   const id = providedId ?? generatedId;
-  const { activeId, box, match, onOptionPointerMove, registerItem } =
+  const { activeIdStore, box, match, onOptionPointerMove, registerItem } =
     useInlineComboboxContext();
   const hasMatch = Boolean(match);
+  const isActive = React.useSyncExternalStore(
+    activeIdStore.subscribe,
+    () => activeIdStore.get() === id,
+    getFalse
+  );
 
   React.useLayoutEffect(() => {
     if (!hasMatch) return undefined;
@@ -1031,8 +1167,6 @@ const InlineComboboxItem = ({
   }, [hasMatch, id, registerItem]);
 
   if (!match) return null;
-
-  const isActive = activeId === id;
 
   return (
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Keyboard selection stays on the combobox editor root via aria-activedescendant.
@@ -1064,7 +1198,12 @@ const InlineComboboxEmpty = ({
   className,
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => {
-  const { itemCount, setHasEmpty } = useInlineComboboxContext();
+  const { itemCountStore, setHasEmpty } = useInlineComboboxContext();
+  const hasItems = React.useSyncExternalStore(
+    itemCountStore.subscribe,
+    () => itemCountStore.get() > 0,
+    getFalse
+  );
 
   React.useLayoutEffect(() => {
     setHasEmpty(true);
@@ -1074,7 +1213,7 @@ const InlineComboboxEmpty = ({
     };
   }, [setHasEmpty]);
 
-  if (itemCount > 0) return null;
+  if (hasItems) return null;
 
   return (
     <div
@@ -1099,17 +1238,45 @@ const InlineComboboxGroupContext =
 
 function InlineComboboxGroup({
   className,
+  ref,
   ...props
-}: React.HTMLAttributes<HTMLDivElement>) {
+}: React.HTMLAttributes<HTMLDivElement> & {
+  ref?: React.Ref<HTMLDivElement>;
+}) {
   const labelId = React.useId();
-  const [hasLabel, setHasLabel] = React.useState(false);
-  const value = React.useMemo(() => ({ labelId, setHasLabel }), [labelId]);
+  const groupRef = React.useRef<HTMLDivElement | null>(null);
+  const hasLabelRef = React.useRef(false);
+  const syncLabel = React.useCallback(() => {
+    const node = groupRef.current;
+
+    if (!node) return;
+    if (hasLabelRef.current) node.setAttribute('aria-labelledby', labelId);
+    else node.removeAttribute('aria-labelledby');
+  }, [labelId]);
+  const assignGroupRef = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      groupRef.current = node;
+      syncLabel();
+    },
+    [syncLabel]
+  );
+  const setGroupRef = useComposedRef(assignGroupRef, ref);
+  const value = React.useMemo(
+    () => ({
+      labelId,
+      setHasLabel: (hasLabel: boolean) => {
+        hasLabelRef.current = hasLabel;
+        syncLabel();
+      },
+    }),
+    [labelId, syncLabel]
+  );
 
   return (
     <InlineComboboxGroupContext value={value}>
       <div
         {...props}
-        aria-labelledby={hasLabel ? labelId : undefined}
+        ref={setGroupRef}
         className={cn(
           'hidden space-y-0.5 overflow-hidden p-1 text-foreground [&:has([role=option])]:block [[role=group]:has([role=option])~&]:border-t [[role=group]:has([role=option])~&]:border-border/70',
           className

@@ -485,6 +485,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-slash-menu-instant-open",
+      "href": "/registry/changelog/2026-12-06-slash-menu-instant-open.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Speed up slash menu open by replacing per-item dry-run transactions with schema checks and isolating active-option updates",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["slash", "inline-combobox"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-suggestion-review-bar-rewind-and-author-undo",
       "href": "/registry/changelog/2026-12-06-suggestion-review-bar-rewind-and-author-undo.json",
       "status": "draft",

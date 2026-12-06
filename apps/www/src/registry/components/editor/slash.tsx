@@ -158,17 +158,44 @@ export type SlashMenuItem = {
 
 type Item = SlashMenuItem;
 
-const columnsItem = (columns: 2 | 3): Item => ({
-  icon: columns === 2 ? <Columns2Icon /> : <Columns3Icon />,
-  // Column groups do not nest, so the insert is a no-op inside a column.
-  isAvailable: (editor) =>
-    editor.plugin(BaseColumnGroupPlugin).installed &&
-    !editor.read.nodes.above({ type: BaseColumnItemPlugin }),
-  keywords: ['col', 'layout'],
-  label: `${columns} columns`,
-  onSelect: (_editor, tx) =>
-    tx.plugin(BaseColumnGroupPlugin).upsert({ columns }, { select: true }),
-});
+type BuiltInSchemaProbe =
+  | { kind: 'delete' }
+  | { kind: 'duplicate' }
+  | { kind: 'inline'; type: (editor: Editor) => string }
+  | { kind: 'insert'; summarySafe?: boolean; type: (editor: Editor) => string }
+  | {
+      kind: 'turn-into';
+      summarySafe?: boolean;
+      type: (editor: Editor) => string;
+    }
+  | { kind: 'turn-into-list' };
+
+const BUILT_IN_SCHEMA_PROBES = new WeakMap<SlashMenuItem, BuiltInSchemaProbe>();
+
+const withProbe = (item: Item, probe: BuiltInSchemaProbe): Item => {
+  BUILT_IN_SCHEMA_PROBES.set(item, probe);
+
+  return item;
+};
+
+const columnsItem = (columns: 2 | 3): Item =>
+  withProbe(
+    {
+      icon: columns === 2 ? <Columns2Icon /> : <Columns3Icon />,
+      // Column groups do not nest, so the insert is a no-op inside a column.
+      isAvailable: (editor) =>
+        editor.plugin(BaseColumnGroupPlugin).installed &&
+        !editor.read.nodes.above({ type: BaseColumnItemPlugin }),
+      keywords: ['col', 'layout'],
+      label: `${columns} columns`,
+      onSelect: (_editor, tx) =>
+        tx.plugin(BaseColumnGroupPlugin).upsert({ columns }, { select: true }),
+    },
+    {
+      kind: 'insert',
+      type: (editor) => editor.plugin(BaseColumnGroupPlugin).schema.type,
+    }
+  );
 
 const MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024;
 const ACCEPTED_RASTER_IMAGE_TYPES = new Set([
@@ -327,7 +354,10 @@ const builtInImageItem = (): Item => {
 
   BUILT_IN_IMAGE_FALLBACK_ITEMS.add(item);
 
-  return item;
+  return withProbe(item, {
+    kind: 'insert',
+    type: (editor) => editor.plugin(BaseUploadPlugin).schema.type,
+  });
 };
 
 // Uploads the kind when the upload plugin accepts it, and otherwise asks for
@@ -348,28 +378,36 @@ const mediaItem = ({
     | typeof BaseFilePlugin
     | typeof BaseImagePlugin
     | typeof BaseVideoPlugin;
-}): Item => ({
-  block: (editor) =>
-    acceptsUpload(editor, kind) ? undefined : mediaUrlBlock(editor, plugin),
-  focusEditor: false,
-  icon,
-  isAvailable: (editor) =>
-    editor.plugin(plugin).installed &&
-    (acceptsUpload(editor, kind) || editor.plugin(MediaUrlPlugin).installed),
-  keywords,
-  label,
-  onClick: (editor) => {
-    if (!acceptsUpload(editor, kind)) {
-      openMediaUrl(editor, plugin);
-    } else if (!editor.read.view.isReadOnly()) {
-      editor.api.dom.focus();
+}): Item =>
+  withProbe(
+    {
+      block: (editor) =>
+        acceptsUpload(editor, kind) ? undefined : mediaUrlBlock(editor, plugin),
+      focusEditor: false,
+      icon,
+      isAvailable: (editor) =>
+        editor.plugin(plugin).installed &&
+        (acceptsUpload(editor, kind) ||
+          editor.plugin(MediaUrlPlugin).installed),
+      keywords,
+      label,
+      onClick: (editor) => {
+        if (!acceptsUpload(editor, kind)) {
+          openMediaUrl(editor, plugin);
+        } else if (!editor.read.view.isReadOnly()) {
+          editor.api.dom.focus();
+        }
+      },
+      onSelect: (editor, tx) =>
+        acceptsUpload(editor, kind)
+          ? tx.plugin(BaseUploadPlugin).upsert({ kind }, { select: true })
+          : undefined,
+    },
+    {
+      kind: 'insert',
+      type: (editor) => editor.plugin(BaseUploadPlugin).schema.type,
     }
-  },
-  onSelect: (editor, tx) =>
-    acceptsUpload(editor, kind)
-      ? tx.plugin(BaseUploadPlugin).upsert({ kind }, { select: true })
-      : undefined,
-});
+  );
 
 export type SlashMenuGroup = {
   group: string;
@@ -506,14 +544,22 @@ const HEADING_ICONS: Record<SlashHeadingLevel, React.ReactNode> = {
 const headingItem = (
   level: SlashHeadingLevel,
   keywords: readonly string[]
-): Item => ({
-  icon: HEADING_ICONS[level],
-  isAvailable: (editor) => hasHeadingLevel(editor, level),
-  keywords: [...keywords, `h${level}`, '#'.repeat(level)],
-  label: `Heading ${level}`,
-  shortcut: '#'.repeat(level),
-  onSelect: (editor, tx) => upsertHeading(editor, tx, level),
-});
+): Item =>
+  withProbe(
+    {
+      icon: HEADING_ICONS[level],
+      isAvailable: (editor) => hasHeadingLevel(editor, level),
+      keywords: [...keywords, `h${level}`, '#'.repeat(level)],
+      label: `Heading ${level}`,
+      shortcut: '#'.repeat(level),
+      onSelect: (editor, tx) => upsertHeading(editor, tx, level),
+    },
+    {
+      kind: 'insert',
+      summarySafe: true,
+      type: (editor) => editor.plugin(BaseHeadingPlugin).schema.type,
+    }
+  );
 
 const ToggleHeadingIcon = ({ level }: { level: SlashHeadingLevel }) => (
   <span className="flex items-center text-xs leading-none font-semibold">
@@ -522,25 +568,41 @@ const ToggleHeadingIcon = ({ level }: { level: SlashHeadingLevel }) => (
   </span>
 );
 
-const toggleHeadingItem = (level: SlashHeadingLevel): Item => ({
-  icon: <ToggleHeadingIcon level={level} />,
-  isAvailable: (editor) => hasToggleHeading(editor, level),
-  keywords: ['toggle', 'collapsible', `toggle h${level}`, `th${level}`],
-  label: `Toggle heading ${level}`,
-  onSelect: (editor, tx) => applyToggleHeading(editor, tx, level, 'insert'),
-});
+const toggleHeadingItem = (level: SlashHeadingLevel): Item =>
+  withProbe(
+    {
+      icon: <ToggleHeadingIcon level={level} />,
+      isAvailable: (editor) => hasToggleHeading(editor, level),
+      keywords: ['toggle', 'collapsible', `toggle h${level}`, `th${level}`],
+      label: `Toggle heading ${level}`,
+      onSelect: (editor, tx) => applyToggleHeading(editor, tx, level, 'insert'),
+    },
+    {
+      kind: 'insert',
+      type: (editor) => editor.plugin(BaseDetailsPlugin).schema.type,
+    }
+  );
 
 const TURN_INTO_PREFIX = 'Turn into ';
 
-const turnIntoToggleHeadingItem = (level: SlashHeadingLevel): Item => ({
-  icon: <ToggleHeadingIcon level={level} />,
-  isAvailable: (editor) =>
-    hasToggleHeading(editor, level) &&
-    summaryLevelAtSelection(editor) !== level,
-  keywords: ['convert', `turn toggle h${level}`, 'turn toggle heading'],
-  label: `${TURN_INTO_PREFIX}Toggle heading ${level}`,
-  onSelect: (editor, tx) => applyToggleHeading(editor, tx, level, 'turn-into'),
-});
+const turnIntoToggleHeadingItem = (level: SlashHeadingLevel): Item =>
+  withProbe(
+    {
+      icon: <ToggleHeadingIcon level={level} />,
+      isAvailable: (editor) =>
+        hasToggleHeading(editor, level) &&
+        summaryLevelAtSelection(editor) !== level,
+      keywords: ['convert', `turn toggle h${level}`, 'turn toggle heading'],
+      label: `${TURN_INTO_PREFIX}Toggle heading ${level}`,
+      onSelect: (editor, tx) =>
+        applyToggleHeading(editor, tx, level, 'turn-into'),
+    },
+    {
+      kind: 'turn-into',
+      summarySafe: true,
+      type: (editor) => editor.plugin(BaseDetailsPlugin).schema.type,
+    }
+  );
 
 const turnIntoLeafItem = ({
   format,
@@ -554,26 +616,49 @@ const turnIntoLeafItem = ({
   isInstalled: (editor: Editor) => boolean;
   keywords: readonly string[];
   target: string;
-}): Item => ({
-  icon,
-  isAvailable: (editor) =>
-    isInstalled(editor) && !isLeafFormatActive(editor, format),
-  keywords: ['convert', ...keywords],
-  label: `${TURN_INTO_PREFIX}${target}`,
-  onSelect: (editor, tx) =>
-    applyLeafFormat(tx, format, editor.plugin(BaseListPlugin).installed),
-});
+}): Item =>
+  withProbe(
+    {
+      icon,
+      isAvailable: (editor) =>
+        isInstalled(editor) && !isLeafFormatActive(editor, format),
+      keywords: ['convert', ...keywords],
+      label: `${TURN_INTO_PREFIX}${target}`,
+      onSelect: (editor, tx) =>
+        applyLeafFormat(tx, format, editor.plugin(BaseListPlugin).installed),
+    },
+    format === 'text'
+      ? {
+          kind: 'turn-into',
+          summarySafe: true,
+          type: (editor) => editor.plugin(BaseParagraphPlugin).schema.type,
+        }
+      : format.startsWith('heading-')
+        ? {
+            kind: 'turn-into',
+            summarySafe: true,
+            type: (editor) => editor.plugin(BaseHeadingPlugin).schema.type,
+          }
+        : { kind: 'turn-into-list' }
+  );
 
-const turnIntoColumnsItem = (columns: 2 | 3): Item => ({
-  icon: columns === 2 ? <Columns2Icon /> : <Columns3Icon />,
-  isAvailable: (editor) =>
-    editor.plugin(BaseColumnGroupPlugin).installed &&
-    !editor.read.nodes.above({ type: BaseColumnItemPlugin }),
-  keywords: ['convert', `turn ${columns} col`, `turn ${columns} columns`],
-  label: `${TURN_INTO_PREFIX}${columns} columns`,
-  onSelect: (_editor, tx) =>
-    tx.plugin(BaseColumnGroupPlugin).toggle({ columns }),
-});
+const turnIntoColumnsItem = (columns: 2 | 3): Item =>
+  withProbe(
+    {
+      icon: columns === 2 ? <Columns2Icon /> : <Columns3Icon />,
+      isAvailable: (editor) =>
+        editor.plugin(BaseColumnGroupPlugin).installed &&
+        !editor.read.nodes.above({ type: BaseColumnItemPlugin }),
+      keywords: ['convert', `turn ${columns} col`, `turn ${columns} columns`],
+      label: `${TURN_INTO_PREFIX}${columns} columns`,
+      onSelect: (_editor, tx) =>
+        tx.plugin(BaseColumnGroupPlugin).toggle({ columns }),
+    },
+    {
+      kind: 'turn-into',
+      type: (editor) => editor.plugin(BaseColumnGroupPlugin).schema.type,
+    }
+  );
 
 const groups: Group[] = [
   // Each label lives in exactly one group, so search never lists it twice.
@@ -594,107 +679,182 @@ const groups: Group[] = [
           ai.api.show();
         },
       },
-      {
-        icon: <Table />,
-        isAvailable: (editor) => editor.plugin(BaseTablePlugin).installed,
-        keywords: ['grid'],
-        label: 'Table',
-        onSelect: (_editor, tx) =>
-          tx.plugin(BaseTablePlugin).upsert({ header: true }, { select: true }),
-      },
-      {
-        icon: <LightbulbIcon />,
-        isAvailable: (editor) => editor.plugin(BaseCalloutPlugin).installed,
-        keywords: ['note', 'info', 'alert', 'tip'],
-        label: 'Callout',
-        onSelect: (_editor, tx) =>
-          tx.plugin(BaseCalloutPlugin).upsert({}, { select: true }),
-      },
+      withProbe(
+        {
+          icon: <Table />,
+          isAvailable: (editor) => editor.plugin(BaseTablePlugin).installed,
+          keywords: ['grid'],
+          label: 'Table',
+          onSelect: (_editor, tx) =>
+            tx
+              .plugin(BaseTablePlugin)
+              .upsert({ header: true }, { select: true }),
+        },
+        {
+          kind: 'insert',
+          type: (editor) => editor.plugin(BaseTablePlugin).schema.type,
+        }
+      ),
+      withProbe(
+        {
+          icon: <LightbulbIcon />,
+          isAvailable: (editor) => editor.plugin(BaseCalloutPlugin).installed,
+          keywords: ['note', 'info', 'alert', 'tip'],
+          label: 'Callout',
+          onSelect: (_editor, tx) =>
+            tx.plugin(BaseCalloutPlugin).upsert({}, { select: true }),
+        },
+        {
+          kind: 'insert',
+          type: (editor) => editor.plugin(BaseCalloutPlugin).schema.type,
+        }
+      ),
     ],
   },
   {
     group: 'Basic blocks',
     items: [
-      {
-        icon: <TypeIcon />,
-        isAvailable: (editor) => editor.plugin(BaseParagraphPlugin).installed,
-        keywords: ['paragraph'],
-        label: 'Text',
-        onSelect: (editor, tx) =>
-          isTitle(editor, tx)
-            ? tx.blocks.reset({ unset: ['level'] })
-            : tx.plugin(BaseParagraphPlugin).upsert({}, { select: true }),
-      },
+      withProbe(
+        {
+          icon: <TypeIcon />,
+          isAvailable: (editor) => editor.plugin(BaseParagraphPlugin).installed,
+          keywords: ['paragraph'],
+          label: 'Text',
+          onSelect: (editor, tx) =>
+            isTitle(editor, tx)
+              ? tx.blocks.reset({ unset: ['level'] })
+              : tx.plugin(BaseParagraphPlugin).upsert({}, { select: true }),
+        },
+        {
+          kind: 'insert',
+          summarySafe: true,
+          type: (editor) => editor.plugin(BaseParagraphPlugin).schema.type,
+        }
+      ),
       headingItem(1, ['title']),
       headingItem(2, ['subtitle']),
       headingItem(3, ['subtitle']),
-      {
-        icon: <ListIcon className="[&:dir(rtl)]:-scale-x-100" />,
-        isAvailable: (editor) => editor.plugin(BaseListPlugin).installed,
-        keywords: ['unordered', 'ul', '-'],
-        label: 'Bulleted list',
-        shortcut: '-',
-        onSelect: (_editor, tx) =>
-          tx
-            .plugin(BaseListPlugin)
-            .upsert({ type: 'bulleted' }, { select: true }),
-      },
-      {
-        icon: <ListOrdered />,
-        isAvailable: (editor) => editor.plugin(BaseListPlugin).installed,
-        keywords: ['ordered', 'ol', '1'],
-        label: 'Numbered list',
-        shortcut: '1.',
-        onSelect: (_editor, tx) =>
-          tx
-            .plugin(BaseListPlugin)
-            .upsert({ type: 'numbered' }, { select: true }),
-      },
-      {
-        icon: <Square />,
-        isAvailable: (editor) => editor.plugin(BaseListPlugin).installed,
-        keywords: ['checklist', 'task', 'checkbox', 'todo', '[]'],
-        label: 'To-do list',
-        shortcut: '[]',
-        onSelect: (_editor, tx) =>
-          tx.plugin(BaseListPlugin).upsert({ type: 'task' }, { select: true }),
-      },
-      {
-        icon: <ChevronRightIcon className="[&:dir(rtl)]:rotate-180" />,
-        isAvailable: (editor) => editor.plugin(BaseDetailsPlugin).installed,
-        keywords: ['toggle', 'collapsible', 'expandable', 'accordion'],
-        label: 'Details',
-        onSelect: (_editor, tx) =>
-          tx.plugin(BaseDetailsPlugin).upsert({}, { select: true }),
-      },
-      {
-        icon: <Code2 />,
-        isAvailable: (editor) => editor.plugin(BaseCodeBlockPlugin).installed,
-        keywords: ['codeblock', '```'],
-        label: 'Code Block',
-        shortcut: '```',
-        onSelect: (_editor, tx) =>
-          tx.plugin(BaseCodeBlockPlugin).upsert({}, { select: true }),
-      },
-      {
-        icon: <Quote />,
-        isAvailable: (editor) => editor.plugin(BaseBlockquotePlugin).installed,
-        keywords: ['citation', 'blockquote', 'quote', '>'],
-        label: 'Blockquote',
-        shortcut: '>',
-        onSelect: (_editor, tx) =>
-          tx.plugin(BaseBlockquotePlugin).upsert({}, { select: true }),
-      },
-      {
-        icon: <MinusIcon />,
-        isAvailable: (editor) =>
-          editor.plugin(BaseHorizontalRulePlugin).installed,
-        keywords: ['hr', 'horizontal rule', 'line', 'separator', '---'],
-        label: 'Divider',
-        shortcut: '---',
-        onSelect: (_editor, tx) =>
-          tx.plugin(BaseHorizontalRulePlugin).upsert({}, { select: true }),
-      },
+      withProbe(
+        {
+          icon: <ListIcon className="[&:dir(rtl)]:-scale-x-100" />,
+          isAvailable: (editor) => editor.plugin(BaseListPlugin).installed,
+          keywords: ['unordered', 'ul', '-'],
+          label: 'Bulleted list',
+          shortcut: '-',
+          onSelect: (_editor, tx) =>
+            tx
+              .plugin(BaseListPlugin)
+              .upsert({ type: 'bulleted' }, { select: true }),
+        },
+        {
+          kind: 'insert',
+          type: (editor) =>
+            editor.plugin(BaseParagraphPlugin).installed
+              ? editor.plugin(BaseParagraphPlugin).schema.type
+              : 'paragraph',
+        }
+      ),
+      withProbe(
+        {
+          icon: <ListOrdered />,
+          isAvailable: (editor) => editor.plugin(BaseListPlugin).installed,
+          keywords: ['ordered', 'ol', '1'],
+          label: 'Numbered list',
+          shortcut: '1.',
+          onSelect: (_editor, tx) =>
+            tx
+              .plugin(BaseListPlugin)
+              .upsert({ type: 'numbered' }, { select: true }),
+        },
+        {
+          kind: 'insert',
+          type: (editor) =>
+            editor.plugin(BaseParagraphPlugin).installed
+              ? editor.plugin(BaseParagraphPlugin).schema.type
+              : 'paragraph',
+        }
+      ),
+      withProbe(
+        {
+          icon: <Square />,
+          isAvailable: (editor) => editor.plugin(BaseListPlugin).installed,
+          keywords: ['checklist', 'task', 'checkbox', 'todo', '[]'],
+          label: 'To-do list',
+          shortcut: '[]',
+          onSelect: (_editor, tx) =>
+            tx
+              .plugin(BaseListPlugin)
+              .upsert({ type: 'task' }, { select: true }),
+        },
+        {
+          kind: 'insert',
+          type: (editor) =>
+            editor.plugin(BaseParagraphPlugin).installed
+              ? editor.plugin(BaseParagraphPlugin).schema.type
+              : 'paragraph',
+        }
+      ),
+      withProbe(
+        {
+          icon: <ChevronRightIcon className="[&:dir(rtl)]:rotate-180" />,
+          isAvailable: (editor) => editor.plugin(BaseDetailsPlugin).installed,
+          keywords: ['toggle', 'collapsible', 'expandable', 'accordion'],
+          label: 'Details',
+          onSelect: (_editor, tx) =>
+            tx.plugin(BaseDetailsPlugin).upsert({}, { select: true }),
+        },
+        {
+          kind: 'insert',
+          type: (editor) => editor.plugin(BaseDetailsPlugin).schema.type,
+        }
+      ),
+      withProbe(
+        {
+          icon: <Code2 />,
+          isAvailable: (editor) => editor.plugin(BaseCodeBlockPlugin).installed,
+          keywords: ['codeblock', '```'],
+          label: 'Code Block',
+          shortcut: '```',
+          onSelect: (_editor, tx) =>
+            tx.plugin(BaseCodeBlockPlugin).upsert({}, { select: true }),
+        },
+        {
+          kind: 'insert',
+          type: (editor) => editor.plugin(BaseCodeBlockPlugin).schema.type,
+        }
+      ),
+      withProbe(
+        {
+          icon: <Quote />,
+          isAvailable: (editor) =>
+            editor.plugin(BaseBlockquotePlugin).installed,
+          keywords: ['citation', 'blockquote', 'quote', '>'],
+          label: 'Blockquote',
+          shortcut: '>',
+          onSelect: (_editor, tx) =>
+            tx.plugin(BaseBlockquotePlugin).upsert({}, { select: true }),
+        },
+        {
+          kind: 'insert',
+          type: (editor) => editor.plugin(BaseBlockquotePlugin).schema.type,
+        }
+      ),
+      withProbe(
+        {
+          icon: <MinusIcon />,
+          isAvailable: (editor) =>
+            editor.plugin(BaseHorizontalRulePlugin).installed,
+          keywords: ['hr', 'horizontal rule', 'line', 'separator', '---'],
+          label: 'Divider',
+          shortcut: '---',
+          onSelect: (_editor, tx) =>
+            tx.plugin(BaseHorizontalRulePlugin).upsert({}, { select: true }),
+        },
+        {
+          kind: 'insert',
+          type: (editor) => editor.plugin(BaseHorizontalRulePlugin).schema.type,
+        }
+      ),
       headingItem(4, ['subheading']),
       headingItem(5, ['subheading']),
       headingItem(6, ['subheading']),
@@ -742,113 +902,182 @@ const groups: Group[] = [
           openMediaUrl(editor, BaseMediaEmbedPlugin);
         },
       },
-      {
-        focusEditor: false,
-        icon: <BookmarkIcon />,
-        isAvailable: (editor) => editor.plugin(BaseWebBookmarkPlugin).installed,
-        keywords: ['bookmark', 'web', 'link', 'card', 'preview', 'url'],
-        label: 'Web bookmark',
-        onSelect: (_editor, tx) =>
-          tx.plugin(BaseWebBookmarkPlugin).insert({}, { select: true }),
-      },
+      withProbe(
+        {
+          focusEditor: false,
+          icon: <BookmarkIcon />,
+          isAvailable: (editor) =>
+            editor.plugin(BaseWebBookmarkPlugin).installed,
+          keywords: ['bookmark', 'web', 'link', 'card', 'preview', 'url'],
+          label: 'Web bookmark',
+          onSelect: (_editor, tx) =>
+            tx.plugin(BaseWebBookmarkPlugin).insert({}, { select: true }),
+        },
+        {
+          kind: 'insert',
+          type: (editor) => editor.plugin(BaseWebBookmarkPlugin).schema.type,
+        }
+      ),
     ],
   },
   {
     group: 'Advanced blocks',
     items: [
-      {
-        icon: <TableOfContentsIcon />,
-        isAvailable: (editor) => editor.plugin(BaseTocPlugin).installed,
-        keywords: ['toc'],
-        label: 'Table of contents',
-        onSelect: (_editor, tx) =>
-          tx.plugin(BaseTocPlugin).upsert({}, { select: true }),
-      },
-      {
-        icon: <ChevronsRightIcon />,
-        isAvailable: (editor) =>
-          editor.plugin(BaseBreadcrumbBlockPlugin).installed,
-        keywords: ['breadcrumb', 'path', 'navigation', 'location', 'ancestors'],
-        label: 'Breadcrumb',
-        // A page keeps one breadcrumb; choosing it again just closes the menu.
-        onSelect: (_editor, tx) => {
-          tx.plugin(BaseBreadcrumbBlockPlugin).upsert({ select: true });
+      withProbe(
+        {
+          icon: <TableOfContentsIcon />,
+          isAvailable: (editor) => editor.plugin(BaseTocPlugin).installed,
+          keywords: ['toc'],
+          label: 'Table of contents',
+          onSelect: (_editor, tx) =>
+            tx.plugin(BaseTocPlugin).upsert({}, { select: true }),
         },
-      },
+        {
+          kind: 'insert',
+          type: (editor) => editor.plugin(BaseTocPlugin).schema.type,
+        }
+      ),
+      withProbe(
+        {
+          icon: <ChevronsRightIcon />,
+          isAvailable: (editor) =>
+            editor.plugin(BaseBreadcrumbBlockPlugin).installed,
+          keywords: [
+            'breadcrumb',
+            'path',
+            'navigation',
+            'location',
+            'ancestors',
+          ],
+          label: 'Breadcrumb',
+          // A page keeps one breadcrumb; choosing it again just closes the menu.
+          onSelect: (_editor, tx) => {
+            tx.plugin(BaseBreadcrumbBlockPlugin).upsert({ select: true });
+          },
+        },
+        {
+          kind: 'insert',
+          type: (editor) =>
+            editor.plugin(BaseBreadcrumbBlockPlugin).schema.type,
+        }
+      ),
       columnsItem(2),
       columnsItem(3),
-      {
-        icon: <Columns2Icon />,
-        // Tab groups never nest, even through a details or a callout.
-        isAvailable: (editor) =>
-          editor.plugin(BaseInlineTabGroupPlugin).installed &&
-          !editor.read.nodes.above({ type: INLINE_TAB_ITEM_TYPE }),
-        keywords: ['tabs', 'tabbed', 'segmented'],
-        label: 'Inline tabs',
-        onSelect: (_editor, tx) =>
-          tx.plugin(BaseInlineTabGroupPlugin).insert(undefined, {
-            select: true,
-          }),
-      },
-      {
-        // The new block's prompt field takes focus.
-        focusEditor: false,
-        icon: <PlateAiIcon />,
-        isAvailable: (editor) =>
-          editor.plugin(BaseAiBlockPlugin).installed &&
-          !editor.read.nodes.above({ type: BaseAiBlockPlugin }),
-        keywords: ['ai', 'ai block', 'prompt', 'refresh', 'summary'],
-        label: 'AI block',
-        onSelect: (_editor, tx) =>
-          tx.plugin(BaseAiBlockPlugin).insert({}, { select: true }),
-      },
-      {
-        focusEditor: false,
-        icon: <RadicalIcon />,
-        isAvailable: (editor) => editor.plugin(BaseEquationPlugin).installed,
-        keywords: ['math', 'latex', 'katex', 'formula', '$$'],
-        label: 'Equation',
-        onSelect: (_editor, tx) =>
-          tx.plugin(BaseEquationPlugin).upsert({}, { select: true }),
-      },
-      {
-        icon: <PenToolIcon />,
-        isAvailable: (editor) => editor.plugin(BaseBoardPlugin).installed,
-        keywords: ['draw', 'diagram', 'sketch', 'whiteboard', 'canvas'],
-        label: 'Board',
-        onSelect: (_editor, tx) =>
-          tx.plugin(BaseBoardPlugin).insert({}, { select: true }) !== undefined,
-      },
+      withProbe(
+        {
+          icon: <Columns2Icon />,
+          // Tab groups never nest, even through a details or a callout.
+          isAvailable: (editor) =>
+            editor.plugin(BaseInlineTabGroupPlugin).installed &&
+            !editor.read.nodes.above({ type: INLINE_TAB_ITEM_TYPE }),
+          keywords: ['tabs', 'tabbed', 'segmented'],
+          label: 'Inline tabs',
+          onSelect: (_editor, tx) =>
+            tx.plugin(BaseInlineTabGroupPlugin).insert(undefined, {
+              select: true,
+            }),
+        },
+        {
+          kind: 'insert',
+          type: (editor) => editor.plugin(BaseInlineTabGroupPlugin).schema.type,
+        }
+      ),
+      withProbe(
+        {
+          // The new block's prompt field takes focus.
+          focusEditor: false,
+          icon: <PlateAiIcon />,
+          isAvailable: (editor) =>
+            editor.plugin(BaseAiBlockPlugin).installed &&
+            !editor.read.nodes.above({ type: BaseAiBlockPlugin }),
+          keywords: ['ai', 'ai block', 'prompt', 'refresh', 'summary'],
+          label: 'AI block',
+          onSelect: (_editor, tx) =>
+            tx.plugin(BaseAiBlockPlugin).insert({}, { select: true }),
+        },
+        {
+          kind: 'insert',
+          type: (editor) => editor.plugin(BaseAiBlockPlugin).schema.type,
+        }
+      ),
+      withProbe(
+        {
+          focusEditor: false,
+          icon: <RadicalIcon />,
+          isAvailable: (editor) => editor.plugin(BaseEquationPlugin).installed,
+          keywords: ['math', 'latex', 'katex', 'formula', '$$'],
+          label: 'Equation',
+          onSelect: (_editor, tx) =>
+            tx.plugin(BaseEquationPlugin).upsert({}, { select: true }),
+        },
+        {
+          kind: 'insert',
+          type: (editor) => editor.plugin(BaseEquationPlugin).schema.type,
+        }
+      ),
+      withProbe(
+        {
+          icon: <PenToolIcon />,
+          isAvailable: (editor) => editor.plugin(BaseBoardPlugin).installed,
+          keywords: ['draw', 'diagram', 'sketch', 'whiteboard', 'canvas'],
+          label: 'Board',
+          onSelect: (_editor, tx) =>
+            tx.plugin(BaseBoardPlugin).insert({}, { select: true }) !==
+            undefined,
+        },
+        {
+          kind: 'insert',
+          type: (editor) => editor.plugin(BaseBoardPlugin).schema.type,
+        }
+      ),
     ],
   },
   {
     group: 'Inline',
     items: [
-      {
-        icon: <CalendarIcon />,
-        isAvailable: (editor) => editor.plugin(BaseDatePlugin).installed,
-        keywords: ['time'],
-        label: 'Date',
-        onSelect: (_editor, tx) =>
-          tx.plugin(BaseDatePlugin).insert({}, { select: true }),
-      },
-      {
-        icon: <SuperscriptIcon />,
-        isAvailable: (editor) => editor.plugin(BaseFootnotePlugin).installed,
-        keywords: ['citation', 'fn', 'footnote', '[^]'],
-        label: 'Footnote',
-        onSelect: (_editor, tx) => tx.plugin(BaseFootnotePlugin).insert(),
-      },
-      {
-        focusEditor: false,
-        icon: <RadicalIcon />,
-        isAvailable: (editor) =>
-          editor.plugin(BaseInlineEquationPlugin).installed,
-        keywords: ['math', 'latex', 'katex', 'formula', '$'],
-        label: 'Inline Equation',
-        onSelect: (_editor, tx) =>
-          tx.plugin(BaseInlineEquationPlugin).insert({}, { select: true }),
-      },
+      withProbe(
+        {
+          icon: <CalendarIcon />,
+          isAvailable: (editor) => editor.plugin(BaseDatePlugin).installed,
+          keywords: ['time'],
+          label: 'Date',
+          onSelect: (_editor, tx) =>
+            tx.plugin(BaseDatePlugin).insert({}, { select: true }),
+        },
+        {
+          kind: 'inline',
+          type: (editor) => editor.plugin(BaseDatePlugin).schema.type,
+        }
+      ),
+      withProbe(
+        {
+          icon: <SuperscriptIcon />,
+          isAvailable: (editor) => editor.plugin(BaseFootnotePlugin).installed,
+          keywords: ['citation', 'fn', 'footnote', '[^]'],
+          label: 'Footnote',
+          onSelect: (_editor, tx) => tx.plugin(BaseFootnotePlugin).insert(),
+        },
+        {
+          kind: 'inline',
+          type: (editor) => editor.plugin(BaseFootnotePlugin).schema.type,
+        }
+      ),
+      withProbe(
+        {
+          focusEditor: false,
+          icon: <RadicalIcon />,
+          isAvailable: (editor) =>
+            editor.plugin(BaseInlineEquationPlugin).installed,
+          keywords: ['math', 'latex', 'katex', 'formula', '$'],
+          label: 'Inline Equation',
+          onSelect: (_editor, tx) =>
+            tx.plugin(BaseInlineEquationPlugin).insert({}, { select: true }),
+        },
+        {
+          kind: 'inline',
+          type: (editor) => editor.plugin(BaseInlineEquationPlugin).schema.type,
+        }
+      ),
     ],
   },
   {
@@ -936,56 +1165,80 @@ const groups: Group[] = [
         keywords: ['turn todo', 'turn checklist', 'turn task'],
         target: 'To-do list',
       }),
-      {
-        icon: <ChevronRightIcon className="[&:dir(rtl)]:rotate-180" />,
-        isAvailable: (editor) =>
-          editor.plugin(BaseDetailsPlugin).installed &&
-          !editor.read.nodes.above({ type: BaseDetailsPlugin }),
-        keywords: ['convert', 'turn toggle', 'turn collapsible'],
-        label: `${TURN_INTO_PREFIX}Details`,
-        onSelect: (_editor, tx) => tx.plugin(BaseDetailsPlugin).toggle(),
-      },
+      withProbe(
+        {
+          icon: <ChevronRightIcon className="[&:dir(rtl)]:rotate-180" />,
+          isAvailable: (editor) =>
+            editor.plugin(BaseDetailsPlugin).installed &&
+            !editor.read.nodes.above({ type: BaseDetailsPlugin }),
+          keywords: ['convert', 'turn toggle', 'turn collapsible'],
+          label: `${TURN_INTO_PREFIX}Details`,
+          onSelect: (_editor, tx) => tx.plugin(BaseDetailsPlugin).toggle(),
+        },
+        {
+          kind: 'turn-into',
+          type: (editor) => editor.plugin(BaseDetailsPlugin).schema.type,
+        }
+      ),
       turnIntoToggleHeadingItem(1),
       turnIntoToggleHeadingItem(2),
       turnIntoToggleHeadingItem(3),
       turnIntoToggleHeadingItem(4),
-      {
-        icon: <Code2 />,
-        isAvailable: (editor) =>
-          editor.plugin(BaseCodeBlockPlugin).installed &&
-          !editor.read.nodes.some({ type: BaseCodeBlockPlugin }),
-        keywords: ['convert', 'turn code', 'turn codeblock'],
-        label: `${TURN_INTO_PREFIX}Code Block`,
-        onSelect: (_editor, tx) => {
-          tx.plugin(BaseCodeBlockPlugin).toggle();
+      withProbe(
+        {
+          icon: <Code2 />,
+          isAvailable: (editor) =>
+            editor.plugin(BaseCodeBlockPlugin).installed &&
+            !editor.read.nodes.some({ type: BaseCodeBlockPlugin }),
+          keywords: ['convert', 'turn code', 'turn codeblock'],
+          label: `${TURN_INTO_PREFIX}Code Block`,
+          onSelect: (_editor, tx) => {
+            tx.plugin(BaseCodeBlockPlugin).toggle();
+          },
         },
-      },
-      {
-        icon: <Quote />,
-        isAvailable: (editor) =>
-          editor.plugin(BaseBlockquotePlugin).installed &&
-          !editor.read.nodes.above({ type: BaseBlockquotePlugin }),
-        keywords: ['convert', 'turn quote', 'turn blockquote'],
-        label: `${TURN_INTO_PREFIX}Blockquote`,
-        onSelect: (editor, tx) => {
-          const toggled = tx.plugin(BaseBlockquotePlugin).toggle();
+        {
+          kind: 'turn-into',
+          type: (editor) => editor.plugin(BaseCodeBlockPlugin).schema.type,
+        }
+      ),
+      withProbe(
+        {
+          icon: <Quote />,
+          isAvailable: (editor) =>
+            editor.plugin(BaseBlockquotePlugin).installed &&
+            !editor.read.nodes.above({ type: BaseBlockquotePlugin }),
+          keywords: ['convert', 'turn quote', 'turn blockquote'],
+          label: `${TURN_INTO_PREFIX}Blockquote`,
+          onSelect: (editor, tx) => {
+            const toggled = tx.plugin(BaseBlockquotePlugin).toggle();
 
-          if (toggled && editor.plugin(BaseListPlugin).installed) {
-            tx.plugin(BaseListPlugin).clear();
-          }
+            if (toggled && editor.plugin(BaseListPlugin).installed) {
+              tx.plugin(BaseListPlugin).clear();
+            }
 
-          return toggled;
+            return toggled;
+          },
         },
-      },
-      {
-        icon: <LightbulbIcon />,
-        isAvailable: (editor) =>
-          editor.plugin(BaseCalloutPlugin).installed &&
-          !editor.read.nodes.above({ type: BaseCalloutPlugin }),
-        keywords: ['convert', 'turn callout', 'turn note'],
-        label: `${TURN_INTO_PREFIX}Callout`,
-        onSelect: (_editor, tx) => tx.plugin(BaseCalloutPlugin).toggle(),
-      },
+        {
+          kind: 'turn-into',
+          type: (editor) => editor.plugin(BaseBlockquotePlugin).schema.type,
+        }
+      ),
+      withProbe(
+        {
+          icon: <LightbulbIcon />,
+          isAvailable: (editor) =>
+            editor.plugin(BaseCalloutPlugin).installed &&
+            !editor.read.nodes.above({ type: BaseCalloutPlugin }),
+          keywords: ['convert', 'turn callout', 'turn note'],
+          label: `${TURN_INTO_PREFIX}Callout`,
+          onSelect: (_editor, tx) => tx.plugin(BaseCalloutPlugin).toggle(),
+        },
+        {
+          kind: 'turn-into',
+          type: (editor) => editor.plugin(BaseCalloutPlugin).schema.type,
+        }
+      ),
       turnIntoColumnsItem(2),
       turnIntoColumnsItem(3),
     ],
@@ -993,34 +1246,40 @@ const groups: Group[] = [
   {
     group: 'Actions',
     items: [
-      {
-        icon: <CopyIcon />,
-        keywords: ['dup', 'clone', 'copy block'],
-        label: 'Duplicate',
-        onSelect: (_editor, tx) => {
-          const entry = tx.nodes.block();
+      withProbe(
+        {
+          icon: <CopyIcon />,
+          keywords: ['dup', 'clone', 'copy block'],
+          label: 'Duplicate',
+          onSelect: (_editor, tx) => {
+            const entry = tx.nodes.block();
 
-          if (!entry) return false;
+            if (!entry) return false;
 
-          tx.blocks.duplicate({ at: entry[1], select: true });
+            tx.blocks.duplicate({ at: entry[1], select: true });
 
-          return true;
+            return true;
+          },
         },
-      },
-      {
-        icon: <Trash2Icon />,
-        keywords: ['del', 'remove', 'trash'],
-        label: 'Delete',
-        onSelect: (_editor, tx) => {
-          const entry = tx.nodes.block();
+        { kind: 'duplicate' }
+      ),
+      withProbe(
+        {
+          icon: <Trash2Icon />,
+          keywords: ['del', 'remove', 'trash'],
+          label: 'Delete',
+          onSelect: (_editor, tx) => {
+            const entry = tx.nodes.block();
 
-          if (!entry) return false;
+            if (!entry) return false;
 
-          tx.nodes.remove({ at: entry[1] });
+            tx.nodes.remove({ at: entry[1] });
 
-          return true;
+            return true;
+          },
         },
-      },
+        { kind: 'delete' }
+      ),
     ],
   },
 ];
@@ -1115,53 +1374,240 @@ const mergeGroups = (appItems: readonly SlashItem[]): readonly Group[] => {
 
 const SLASH_RUN_REFUSED = new Error('slash-run-refused');
 
+const isBlockEmptyAfterDelete = (
+  editor: Editor,
+  block: PlateElement,
+  blockPath: Path,
+  matchRange?: Range | null
+) => {
+  if (block.children.some((child) => ElementApi.isElement(child))) {
+    return false;
+  }
+
+  const blockTextLength = editor.read.text.string(blockPath).length;
+
+  if (blockTextLength === 0) return true;
+  if (!matchRange) return false;
+
+  const matchTextLength = editor.read.text.string(matchRange).length;
+
+  return blockTextLength <= matchTextLength;
+};
+
 const computeRefusedSlashLabels = (
   allGroups: readonly Group[],
   editor: Editor,
   matchRange?: Range | null
 ) => {
-  const entry = editor.read.selection() ? editor.read.nodes.block() : undefined;
+  const selection = editor.read.selection();
+  const entry = selection ? editor.read.nodes.block() : undefined;
   const readOnly = editor.read.view.isReadOnly();
+  const refused = new Set<string>();
 
-  return new Set(
-    allGroups.flatMap(({ items }) =>
-      items.flatMap(
-        ({ block, canRun, isAvailable, label, onRun, onSelect }) => {
-          if (!(isAvailable?.(editor) ?? true)) return [];
-          if (readOnly && (onSelect || onRun || block)) return [label];
-
-          const placeholder = block?.(editor);
-
-          if (placeholder) {
-            return !entry ||
-              !editor.can((tx) => {
-                if (matchRange) {
-                  tx.text.delete({ at: matchRange });
-                  tx.selection.set(RangeApi.start(matchRange));
-                }
-
-                return (
-                  tx.blocks.insert(placeholder, {
-                    after: entry[1],
-                    replaceEmpty: true,
-                  }) !== undefined
-                );
-              })
-              ? [label]
-              : [];
-          }
-          if (onSelect && !editor.can((tx) => onSelect(editor, tx))) {
-            return [label];
-          }
-          if (canRun && !editor.can((tx) => canRun(editor, tx))) {
-            return [label];
-          }
-
-          return [];
+  if (readOnly) {
+    for (const { items } of allGroups) {
+      for (const item of items) {
+        if (
+          (item.isAvailable?.(editor) ?? true) &&
+          (item.onSelect || item.onRun || item.block)
+        ) {
+          refused.add(item.label);
         }
-      )
-    )
+      }
+    }
+
+    return refused;
+  }
+
+  // `SlashCombobox` passes `matchRange` right after typing `/`, which
+  // `ComboboxOwner` already proved writable. Callers without `matchRange`
+  // (such as `EditorCommandBar`) check writability once up front.
+  const blockWritable =
+    !entry ||
+    Boolean(matchRange) ||
+    !selection ||
+    editor.can((tx) => {
+      if (!SelectionApi.isNode(selection)) {
+        tx.text.insert(' ', { at: RangeApi.start(selection) });
+      } else {
+        tx.nodes.remove({ at: entry[1] });
+      }
+    });
+
+  if (entry && !blockWritable) {
+    for (const { items } of allGroups) {
+      for (const item of items) {
+        if (
+          (item.isAvailable?.(editor) ?? true) &&
+          (item.onSelect || item.onRun || item.block)
+        ) {
+          refused.add(item.label);
+        }
+      }
+    }
+
+    return refused;
+  }
+
+  const root = selection ? SelectionApi.root(selection) : undefined;
+  const blockNode = entry?.[0];
+  const blockPath = entry?.[1];
+  const nextPath = blockPath ? PathApi.next(blockPath) : undefined;
+  const summaryPlugin = editor.plugin(BaseDetailsSummaryPlugin);
+  const inSummary = Boolean(
+    blockNode &&
+    summaryPlugin.installed &&
+    blockNode.type === summaryPlugin.schema.type
   );
+  const emptyAfterDelete =
+    blockNode && blockPath
+      ? isBlockEmptyAfterDelete(editor, blockNode, blockPath, matchRange)
+      : false;
+  const placeCache = new Map<string, boolean>();
+  const canPlaceType = (type: string, mode: 'after' | 'replace') => {
+    if (!blockPath || !nextPath) return false;
+
+    const cacheKey = `${mode}:${type}`;
+    const cached = placeCache.get(cacheKey);
+
+    if (cached !== undefined) return cached;
+
+    const allowed = editor.read.schema.canPlace(
+      [{ children: [{ text: '' }], type }],
+      {
+        at: mode === 'replace' ? blockPath : nextPath,
+        replace: mode === 'replace',
+        ...(root ? { root } : {}),
+      }
+    );
+
+    placeCache.set(cacheKey, allowed);
+
+    return allowed;
+  };
+  let canResetToList: boolean | undefined;
+  const checkTurnIntoList = () => {
+    if (canResetToList !== undefined) return canResetToList;
+    if (!blockPath) {
+      canResetToList = false;
+
+      return false;
+    }
+
+    const paragraphType = editor.plugin(BaseParagraphPlugin).installed
+      ? editor.plugin(BaseParagraphPlugin).schema.type
+      : 'paragraph';
+
+    canResetToList =
+      canPlaceType(paragraphType, 'replace') &&
+      editor.read.schema.createDefaultChild({
+        at: blockPath,
+        ...(root ? { root } : {}),
+      }) !== null;
+
+    return canResetToList;
+  };
+  let canDuplicate: boolean | undefined;
+  let canDelete: boolean | undefined;
+
+  for (const { items } of allGroups) {
+    for (const item of items) {
+      if (!(item.isAvailable?.(editor) ?? true)) continue;
+
+      const { block, canRun, label, onSelect } = item;
+      const placeholder = block?.(editor);
+
+      if (placeholder) {
+        if (!blockNode) {
+          refused.add(label);
+        } else if (editor.read.schema.isInline(placeholder)) {
+          if (
+            !editor.read.schema.allowsElementType(
+              blockNode.type,
+              placeholder.type
+            )
+          ) {
+            refused.add(label);
+          }
+        } else if (
+          !canPlaceType(
+            placeholder.type,
+            emptyAfterDelete ? 'replace' : 'after'
+          )
+        ) {
+          refused.add(label);
+        }
+        continue;
+      }
+
+      const probe = BUILT_IN_SCHEMA_PROBES.get(item);
+
+      if (probe) {
+        let allowed = true;
+
+        if (!blockNode || !blockPath || !nextPath) {
+          allowed = false;
+        } else if (probe.kind === 'insert') {
+          if (inSummary && probe.summarySafe) {
+            allowed = true;
+          } else {
+            const targetType = probe.type(editor);
+
+            allowed = inSummary
+              ? canPlaceType(targetType, 'after')
+              : canPlaceType(
+                  targetType,
+                  emptyAfterDelete ? 'replace' : 'after'
+                );
+          }
+        } else if (probe.kind === 'turn-into') {
+          allowed =
+            inSummary && probe.summarySafe
+              ? true
+              : canPlaceType(probe.type(editor), 'replace');
+        } else if (probe.kind === 'turn-into-list') {
+          allowed = inSummary ? true : checkTurnIntoList();
+        } else if (probe.kind === 'inline') {
+          allowed = editor.read.schema.allowsElementType(
+            blockNode.type,
+            probe.type(editor)
+          );
+        } else if (probe.kind === 'duplicate') {
+          canDuplicate ??= inSummary
+            ? true
+            : editor.read.schema.canPlace([blockNode], {
+                at: nextPath,
+                replace: false,
+                ...(root ? { root } : {}),
+              });
+          allowed = canDuplicate;
+        } else if (probe.kind === 'delete') {
+          canDelete ??=
+            inSummary ||
+            blockPath.length === 1 ||
+            editor.read.schema.canPlace([], {
+              at: blockPath,
+              replace: true,
+              ...(root ? { root } : {}),
+            });
+          allowed = canDelete;
+        }
+
+        if (!allowed) refused.add(label);
+        continue;
+      }
+
+      if (onSelect && !editor.can((tx) => onSelect(editor, tx))) {
+        refused.add(label);
+        continue;
+      }
+      if (canRun && !editor.can((tx) => canRun(editor, tx))) {
+        refused.add(label);
+      }
+    }
+  }
+
+  return refused;
 };
 
 const getAvailableGroups = (
@@ -1604,6 +2050,12 @@ function SlashQueryHint({ editableRef }: EditableSiblingProps) {
   const query = useInlineComboboxQuery();
   const range = match?.range;
   const empty = query === '';
+  const fontCacheRef = React.useRef<{
+    direction: string;
+    editable: HTMLElement;
+    fontFamily: string;
+    fontSize: string;
+  } | null>(null);
   const [hint, setHint] = React.useState<{
     body: HTMLElement;
     empty: boolean;
@@ -1629,8 +2081,14 @@ function SlashQueryHint({ editableRef }: EditableSiblingProps) {
         return;
       }
 
-      const { direction, fontFamily, fontSize } =
-        view.getComputedStyle(editable);
+      if (fontCacheRef.current?.editable !== editable) {
+        const { direction, fontFamily, fontSize } =
+          view.getComputedStyle(editable);
+
+        fontCacheRef.current = { direction, editable, fontFamily, fontSize };
+      }
+
+      const { direction, fontFamily, fontSize } = fontCacheRef.current;
       const rtl = direction === 'rtl';
 
       // One pill wraps `/` (4px each side) and, while the query is empty, the
@@ -1788,39 +2246,53 @@ function SlashComboboxContentView({
       computeRefusedSlashLabels(allGroups, editor, initialMatchRangeRef.current)
     );
   }, [allGroups, editor, hasUploadHandler, uploadRules]);
-  const availableGroups = getAvailableGroups(
-    allGroups,
-    editor,
-    refused,
-    uploadRules,
-    hasUploadHandler
+  const availableGroups = React.useMemo(
+    () =>
+      getAvailableGroups(
+        allGroups,
+        editor,
+        refused,
+        uploadRules,
+        hasUploadHandler
+      ),
+    [allGroups, editor, hasUploadHandler, refused, uploadRules]
   );
-  const flatAvailable = availableGroups.flatMap(({ group, items }) =>
-    items.map((item) => ({ item, group }))
-  );
-  const rankedAcrossGroups = rankOptions(
-    flatAvailable.map(({ group, item }) => ({ ...item, group })),
-    query
-  );
-  const itemByLabel = new Map(
-    flatAvailable.map(({ item }) => [item.label, item])
-  );
-  const paramMatch =
-    rankedAcrossGroups.length === 0
-      ? matchParameterizedCommand(
-          query,
-          flatAvailable.map(({ group, item }) => ({ ...item, group }))
-        )
-      : null;
-  const inlineArg = paramMatch?.inlineArg ?? '';
-  const sections = query.trim()
-    ? [
+  const trimmedQuery = query.trim();
+  const { inlineArg, itemByLabel, sections } = React.useMemo(() => {
+    if (!trimmedQuery) {
+      return {
+        inlineArg: '',
+        itemByLabel: null as Map<string, SlashMenuItem> | null,
+        sections: availableGroups,
+      };
+    }
+
+    const flatAvailable = availableGroups.flatMap(({ group, items }) =>
+      items.map((item) => ({ group, item }))
+    );
+    const searchable = flatAvailable.map(({ group, item }) => ({
+      ...item,
+      group,
+    }));
+    const rankedAcrossGroups = rankOptions(searchable, query);
+    const paramMatch =
+      rankedAcrossGroups.length === 0
+        ? matchParameterizedCommand(query, searchable)
+        : null;
+
+    return {
+      inlineArg: paramMatch?.inlineArg ?? '',
+      itemByLabel: new Map(flatAvailable.map(({ item }) => [item.label, item])),
+      sections: [
         {
           group: undefined,
           items: paramMatch ? [paramMatch.command] : rankedAcrossGroups,
         },
-      ]
-    : availableGroups;
+      ],
+    };
+  }, [availableGroups, query, trimmedQuery]);
+  const canUseImageFallback =
+    !acceptsUpload(editor, 'image') && editor.plugin(SlashPlugin).installed;
 
   return (
     <InlineComboboxContent
@@ -1864,12 +2336,11 @@ function SlashComboboxContentView({
               shortcut,
             } = item;
             const hasArgs = Boolean(args?.length);
-            const originalItem = itemByLabel.get(label) ?? item;
+            const originalItem = itemByLabel?.get(label) ?? item;
             const usesImageFallback =
               !hasArgs &&
-              BUILT_IN_IMAGE_FALLBACK_ITEMS.has(originalItem) &&
-              !acceptsUpload(editor, 'image') &&
-              editor.plugin(SlashPlugin).installed;
+              canUseImageFallback &&
+              BUILT_IN_IMAGE_FALLBACK_ITEMS.has(originalItem);
             const isTurnInto = label.startsWith(TURN_INTO_PREFIX);
             const displayLabel = isTurnInto
               ? label.slice(TURN_INTO_PREFIX.length)

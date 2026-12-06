@@ -107,6 +107,8 @@ class ComboboxOwner {
   private readonly replaced = new Map<string, string | null>();
   private readonly written = new Map<string, string | null>();
   private readonly listeners = new Set<() => void>();
+  private readonly popupListeners = new Map<ComboboxPopup, Set<() => void>>();
+  private activePublishedPopup: ComboboxPopup | null = null;
   private match: ComboboxMatch | null = null;
   private occurrence: Occurrence | null = null;
   private readonly popups: ComboboxPopup[] = [];
@@ -222,11 +224,27 @@ class ComboboxOwner {
     };
   }
 
-  subscribe = (listener: () => void) => {
-    this.listeners.add(listener);
+  subscribe = (listener: () => void, popup?: ComboboxPopup) => {
+    if (!popup) {
+      this.listeners.add(listener);
+
+      return () => {
+        this.listeners.delete(listener);
+      };
+    }
+
+    let bucket = this.popupListeners.get(popup);
+
+    if (!bucket) {
+      bucket = new Set();
+      this.popupListeners.set(popup, bucket);
+    }
+
+    bucket.add(listener);
 
     return () => {
-      this.listeners.delete(listener);
+      bucket.delete(listener);
+      if (bucket.size === 0) this.popupListeners.delete(popup);
     };
   };
 
@@ -420,18 +438,40 @@ class ComboboxOwner {
 
   private publish() {
     this.syncAria();
+
+    const prevPopup = this.activePublishedPopup;
+    const nextPopup = this.match ? (this.occurrence?.popup ?? null) : null;
+
+    this.activePublishedPopup = nextPopup;
+
+    if (prevPopup && prevPopup !== nextPopup) {
+      const prevBucket = this.popupListeners.get(prevPopup);
+
+      if (prevBucket) {
+        for (const listener of prevBucket) listener();
+      }
+    }
+    if (nextPopup) {
+      const nextBucket = this.popupListeners.get(nextPopup);
+
+      if (nextBucket) {
+        for (const listener of nextBucket) listener();
+      }
+    }
     for (const listener of this.listeners) listener();
   }
 
   private read(): ComboboxMatch | null {
     const { occurrence } = this;
-    const trigger = occurrence?.trigger.resolve(this.view);
-    const typedExtent = occurrence?.typedExtent.resolve(this.view);
+
+    if (!occurrence) return null;
+
+    const trigger = occurrence.trigger.resolve(this.view);
+    const typedExtent = occurrence.typedExtent.resolve(this.view);
     const selection = this.view.read.selection();
-    const policy = occurrence?.popup.policy;
+    const { policy } = occurrence.popup;
 
     if (
-      !occurrence ||
       !trigger ||
       !typedExtent ||
       !policy ||

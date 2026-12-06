@@ -189,8 +189,13 @@ export function useCombobox({
     ownerRef.current?.syncAria();
   });
 
+  const subscribeMatch = React.useCallback(
+    (listener: () => void) =>
+      owner ? owner.subscribe(listener, popup) : subscribeNone(),
+    [owner, popup]
+  );
   const match = React.useSyncExternalStore(
-    owner?.subscribe ?? subscribeNone,
+    subscribeMatch,
     () => owner?.getMatch(popup) ?? null,
     () => null
   );
