@@ -61,20 +61,26 @@ const toLiveDOMRange = (
 const readTableSelectionRange = (
   tree: Document | ShadowRoot,
   selection: Selection,
+  canReadLiveRange: boolean,
   expandedOnly = false
 ): Range | null => {
-  if (selection.rangeCount > 0) {
-    return expandedOnly && selection.isCollapsed
-      ? null
-      : readDOMSelectionRange(selection);
+  if (readsSelectionAsHost(tree)) {
+    const composed = readComposedSelectionRange(tree, selection);
+
+    return composed && (!expandedOnly || !composed.collapsed)
+      ? toLiveDOMRange(tree, composed)
+      : null;
   }
-  if (!readsSelectionAsHost(tree)) return null;
 
-  const composed = readComposedSelectionRange(tree, selection);
+  if (
+    !canReadLiveRange ||
+    selection.rangeCount === 0 ||
+    (expandedOnly && selection.isCollapsed)
+  ) {
+    return null;
+  }
 
-  return composed && (!expandedOnly || !composed.collapsed)
-    ? toLiveDOMRange(tree, composed)
-    : null;
+  return readDOMSelectionRange(selection);
 };
 
 const collectVisibleCells = (
@@ -316,11 +322,12 @@ export const changeDOMSelection = (
   beforeChange?.();
   if (canCommit && !canCommit()) return false;
 
+  const canReadLiveRange = typeof selection.getRangeAt === 'function';
   const previousRange = hasDOMHostQuirk(
     tree,
     'webkit-table-cell-selection-paint'
   )
-    ? readTableSelectionRange(tree, selection, true)
+    ? readTableSelectionRange(tree, selection, canReadLiveRange, true)
     : null;
   const previousTableCells = previousRange
     ? collectIntersectingTableCells(previousRange)
@@ -340,7 +347,7 @@ export const changeDOMSelection = (
   if (previousTableCells.length > 0) {
     const nextRange =
       points !== null && !sameDOMPoint(points.anchor, points.focus)
-        ? readTableSelectionRange(tree, selection)
+        ? readTableSelectionRange(tree, selection, canReadLiveRange)
         : null;
     const cellsToFlush = nextRange
       ? previousTableCells.filter((cell) => !nextRange.intersectsNode(cell))
