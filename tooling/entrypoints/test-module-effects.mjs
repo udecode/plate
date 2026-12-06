@@ -118,6 +118,8 @@ export const testModuleEffects = {
       'packages/*/package.json',
     ],
   },
+  'packages/plitejs/test/sync/multi-tab-coordinator.spec.ts':
+    'opens in-memory bun:sqlite databases and reads no repository file',
   'packages/plitejs/test/sync/postgres-storage.spec.ts':
     'connects via Bun.SQL only when PLITE_TEST_POSTGRES_URL is set and reads no repository file',
   'packages/plitejs/test/sync/scoped-writer-lens-sync.spec.ts':
