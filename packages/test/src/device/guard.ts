@@ -1,5 +1,4 @@
-// Guarded DevTools relay for the device lane
-// (docs/plans/2026-10-02-proof-device-lane.md): a WebSocket endpoint in front
+// Guarded DevTools relay for the device lane: a WebSocket endpoint in front
 // of Chrome's that refuses every command able to synthesize input.
 //
 // Node loads this file directly for tooling/device, so it has no relative

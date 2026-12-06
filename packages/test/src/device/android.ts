@@ -1,7 +1,6 @@
-// Local-only Android device access for the device lane
-// (docs/plans/2026-10-02-proof-device-lane.md). Input is limited to real
-// touches: tap, press and move. Nothing here can type text; guard.ts serves
-// the DevTools endpoint that refuses every `Input.*` command.
+// Local-only Android device access for the device lane. Input is limited to
+// real touches: tap, press and move. Nothing here can type text; guard.ts
+// serves the DevTools endpoint that refuses every `Input.*` command.
 //
 // Node loads this file directly for tooling/device/android.mjs, so it has no
 // relative imports and only erasable TypeScript.
