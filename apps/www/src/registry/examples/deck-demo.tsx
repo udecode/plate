@@ -6,7 +6,6 @@ import * as React from 'react';
 import { BoardImageKit, BoardKit } from '@/registry/components/editor/board';
 import { DeckDesignPlugin } from '@/registry/components/editor/deck-design';
 import { DEFAULT_DECK_PRESENTATION } from '@/registry/components/editor/deck-presenter';
-import { DeckToolbarButton } from '@/registry/components/editor/deck-toolbar-button';
 import { DeckWorkbench } from '@/registry/components/editor/deck-workbench';
 import { DiscussionKit } from '@/registry/components/editor/discussion';
 import {
@@ -14,7 +13,6 @@ import {
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
-import { FixedToolbar } from '@/registry/components/editor/fixed-toolbar';
 import { InkKit } from '@/registry/components/editor/ink';
 import { LiveBlockKit } from '@/registry/components/editor/live-block';
 import { BaseLiveBlockKit } from '@/registry/components/editor/live-block-static';
@@ -233,20 +231,11 @@ export default function DeckDemo() {
       <EditorRoot editor={editor}>
         <DeckWorkbench
           channelId="deck-demo"
-          className="h-full min-h-[520px]"
+          className="h-dvh rounded-none border-0 [.preview_&]:h-[556px]"
           defaultView="slides"
           presentation={DECK_DEMO_PRESENTATION}
         >
           <EditorFrame className="h-full border-0">
-            <FixedToolbar className="justify-between">
-              <span className="text-xs font-medium text-muted-foreground">
-                Canonical document source
-              </span>
-              <DeckToolbarButton
-                channelId="deck-demo"
-                presentation={DECK_DEMO_PRESENTATION}
-              />
-            </FixedToolbar>
             <EditorContainer>
               <Editor />
             </EditorContainer>
