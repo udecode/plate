@@ -1,5 +1,13 @@
 # @platejs/docx-io
 
+## 53.5.9
+
+### Patch Changes
+
+- [#5404](https://github.com/udecode/plate/pull/5404) by [@seb-mynotary](https://github.com/seb-mynotary) –
+  - Fix the export of flat lists whose indent sits on the block wrapping the list, as `BaseIndentPlugin` renders it: every item came out at level 0. The `ul`/`ol` case now reads the indent from that block when the list itself carries none.
+  - Fix a numbered list restarting at 1 when its `<ol>` carries a `start` attribute, as `BlockListStatic` writes `listStart`: the converter only read `data-start`. A list interrupted by a paragraph now keeps its numbering.
+
 ## 53.5.5
 
 ### Patch Changes
