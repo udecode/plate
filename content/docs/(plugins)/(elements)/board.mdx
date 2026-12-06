@@ -612,15 +612,13 @@ Adding the board adds element types, so it changes the app's schema identity. A 
 
 ### Bump the schema version
 
-Add a migration step for the new version. A step that only adds element types returns the document unchanged. Register the version 3 fingerprint in `sourceFingerprints` from the migration scaffold, as [document migrations](/docs/editor#document-migrations) shows.
+Add a migration step for the new version. A step that only adds element types returns the document unchanged, as [document migrations](/docs/editor#document-migrations) shows.
 
 ```ts title="src/editor.ts"
 import { defineDocumentMigrations } from 'platejs/migrations';
 
 import { BoardKit } from '@/components/editor/board';
 import { EditorKit } from '@/components/editor/plugins';
-
-import { fingerprint as v3Fingerprint } from './migrations/v4-add-board/from';
 
 export const EditorPlugins = [...EditorKit, ...BoardKit];
 
@@ -629,7 +627,6 @@ export const EditorSchema = { id: 'acme-document', version: 4 } as const;
 export const EditorMigrations = defineDocumentMigrations({
   plugins: EditorPlugins,
   schema: EditorSchema,
-  sourceFingerprints: { 3: v3Fingerprint },
   steps: { 4: ({ document }) => ({ document }) },
 });
 ```

@@ -2,7 +2,9 @@ export {
   areEditorSchemaIdentitiesEqual,
   canonicalJson,
   createSchemaMismatchError,
+  hasIncompatiblePersistedRepair,
   hashSchemaIdentityString,
+  isPersistedSchemaCompatible,
   isSchemaMismatchError,
   readEditorSchemaIdentity,
 } from './canonical';

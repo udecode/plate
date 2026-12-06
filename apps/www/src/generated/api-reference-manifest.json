@@ -22406,12 +22406,12 @@
         },
         "platejs/migrations:defineDocumentMigrations": {
           "aliases": [],
-          "documentation": "Compile one named current target and its exact historical migration chain.",
+          "documentation": "Compile one named current target and its ordered historical migration chain.",
           "entrypoint": "platejs/migrations",
           "kind": "const",
           "name": "defineDocumentMigrations",
           "runtime": true,
-          "signature": "defineDocumentMigrations: <const TPlugins extends readonly PluginReference[], const TSchema extends NamedEditorApplicationSchema, const TSteps extends DocumentMigrationSteps>(options: Readonly<{\n  /**\n   * Expected compiled fingerprint for `schema.version`. When provided,\n   * `defineDocumentMigrations` fails fast if a plugin or schema change alters\n   * the compiled fingerprint without bumping `schema.version`.\n   */\n  fingerprint?: string;\n  plugins: TPlugins;\n  schema: TSchema;\n  sourceFingerprints?: DocumentMigrationSourceFingerprints;\n  steps: TSteps;\n}> & MigrationClosure<TSteps> & MigrationContinuity<TSteps>) => DocumentMigrations<TSteps, TSchema['id'], TSchema['version']>",
+          "signature": "defineDocumentMigrations: <const TPlugins extends readonly PluginReference[], const TSchema extends NamedEditorApplicationSchema, const TSteps extends DocumentMigrationSteps>(options: Readonly<{\n  plugins: TPlugins;\n  schema: TSchema;\n  steps: TSteps;\n}> & MigrationClosure<TSteps> & MigrationContinuity<TSteps>) => DocumentMigrations<TSteps, TSchema['id'], TSchema['version']>",
           "source": null,
           "typeParameters": []
         },
@@ -22499,7 +22499,7 @@
           "kind": "type",
           "name": "DocumentMigrations",
           "runtime": false,
-          "signature": "type DocumentMigrations<TSteps extends DocumentMigrationSteps = DocumentMigrationSteps, TId extends string = string, TVersion extends number = number> = Readonly<{\n  [documentMigrationsBrand]: true;\n  fingerprint: string;\n  id: TId;\n  sourceFingerprints: DocumentMigrationSourceFingerprints;\n  steps: TSteps;\n  version: TVersion;\n}>;",
+          "signature": "type DocumentMigrations<TSteps extends DocumentMigrationSteps = DocumentMigrationSteps, TId extends string = string, TVersion extends number = number> = Readonly<{\n  [documentMigrationsBrand]: true;\n  id: TId;\n  steps: TSteps;\n  version: TVersion;\n}>;",
           "source": null,
           "typeParameters": [
             "TSteps extends DocumentMigrationSteps = DocumentMigrationSteps",
@@ -22526,17 +22526,6 @@
           "name": "DocumentMigrationSelectionContext",
           "runtime": false,
           "signature": "type DocumentMigrationSelectionContext = Readonly<{\n  mappedSelection: Selection;\n  selection: Exclude<Selection, null>;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/migrations:DocumentMigrationSourceFingerprints": {
-          "aliases": [],
-          "documentation": "Expected historical schema fingerprints keyed by source version.",
-          "entrypoint": "platejs/migrations",
-          "kind": "type",
-          "name": "DocumentMigrationSourceFingerprints",
-          "runtime": false,
-          "signature": "type DocumentMigrationSourceFingerprints = Readonly<Record<number, string | readonly string[]>>;",
           "source": null,
           "typeParameters": []
         },

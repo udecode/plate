@@ -21,12 +21,14 @@ const SCHEMA_MISMATCH_BRAND = Symbol.for('editor.schema-mismatch-error');
  */
 export const createSchemaMismatchError = (
   expected: EditorSchemaIdentity,
-  current: EditorSchemaIdentity
+  current: EditorSchemaIdentity,
+  options?: Readonly<{ cause?: unknown }>
 ): Error => {
   const error = new Error(
     `Persisted document schema ${JSON.stringify(
       expected
-    )} does not match current schema ${JSON.stringify(current)}.`
+    )} does not match current schema ${JSON.stringify(current)}.`,
+    options?.cause === undefined ? undefined : { cause: options.cause }
   );
 
   Object.defineProperty(error, SCHEMA_MISMATCH_BRAND, {
@@ -64,6 +66,48 @@ export const areEditorSchemaIdentitiesEqual = (
       (right.kind === 'named' &&
         left.id === right.id &&
         left.version === right.version)));
+
+/**
+ * Admission check for persisted document envelopes at rest. Derived schemas
+ * keep exact fingerprint equality; named schemas admit by lineage id and
+ * version so lossless additive changes do not break stored documents.
+ *
+ * @internal
+ */
+export const isPersistedSchemaCompatible = (
+  source: EditorSchemaIdentity | null,
+  current: EditorSchemaIdentity | null
+): boolean =>
+  source !== null &&
+  current !== null &&
+  (areEditorSchemaIdentitiesEqual(source, current) ||
+    (source.kind === 'named' &&
+      current.kind === 'named' &&
+      source.id === current.id &&
+      source.version === current.version));
+
+const ADDITIVE_COMPATIBLE_REPAIR_CODES = new Set([
+  'create-root',
+  'default-property',
+  'generate-property',
+  'insert-empty-text',
+  'insert-required-content',
+]);
+
+/**
+ * Whether any repair emitted while fitting a compatible same-version persisted
+ * envelope is outside the lossless additive seeding allowlist.
+ *
+ * @internal
+ */
+export const hasIncompatiblePersistedRepair = (
+  repairs: ReadonlyArray<{ code: string; impact: string }> | undefined
+): boolean =>
+  repairs?.some(
+    (repair) =>
+      repair.impact !== 'lossless' ||
+      !ADDITIVE_COMPATIBLE_REPAIR_CODES.has(repair.code)
+  ) ?? false;
 
 export const refuseSchemaIdentity = (): never => {
   throw new TypeError('Not a schema identity.');

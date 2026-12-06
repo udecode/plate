@@ -3060,16 +3060,21 @@ export const steps = [
       'Public and plate-private repositories track disjoint file sets matching .gitprivate.',
   },
   {
-    name: 'template-schema-fingerprints',
+    name: 'template-schema-compat',
     land: true,
     quick: true,
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     private: true,
     run: 'sh -c "cd private-apps/potion && node tooling/sync-plate.mjs --local --packages-only && bun test --conditions=production src/components/editor/document-migrations.test.ts && cd ../paper && node tooling/sync-plate.mjs --local --no-build --packages-only && bun test --conditions=production src/components/editor/document-migrations.test.ts"',
-    fix: 'Bump POTION_SCHEMA or PAPER_SCHEMA, register the previous fingerprint in sourceFingerprints, add a migration step, update *_SCHEMA_FINGERPRINT, and rerun pnpm check template-schema-fingerprints',
+    fix: 'Bump POTION_SCHEMA or PAPER_SCHEMA, add a migration step, refresh potion.schema.json / paper.schema.json, and rerun pnpm check template-schema-compat',
     invariant:
-      'Potion and Paper compiled named schema fingerprints match their locked versions and migrate every persisted historical fingerprint cleanly.',
-    affected: touches('packages/platejs/', 'packages/plitejs/'),
+      'Paper named schemas allow additive evolution while failing CI on unbumped breaking changes; Potion enforces browser/room parity and guards live SyncServer rooms against unbumped fingerprint drift.',
+    affected: touches(
+      'packages/platejs/',
+      'packages/plitejs/',
+      'private-apps/potion/',
+      'private-apps/paper/'
+    ),
     key: [],
     filesOnly: true,
   },

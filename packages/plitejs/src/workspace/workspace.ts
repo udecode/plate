@@ -31,8 +31,8 @@ import {
   type RecordStore,
 } from '../core/record-store';
 import {
-  areEditorSchemaIdentitiesEqual,
   type CompiledEditorSchema,
+  isPersistedSchemaCompatible,
   isSchemaMismatchError,
 } from '../core/schema-compiler';
 import { schemaSetValuedResolver } from '../core/schema-compiler/properties';
@@ -3265,12 +3265,17 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
           entry.evictedDocument = undefined;
 
+          const persisted = (editor as unknown as Editor).read.persisted();
           const migratedFromStorage =
             loadedFromStorage !== null &&
-            !areEditorSchemaIdentitiesEqual(
+            (!isPersistedSchemaCompatible(
               loadedFromStorage.envelope.schema,
-              (editor as unknown as Editor).read.persisted().schema
-            );
+              persisted.schema
+            ) ||
+              !jsonEqual(
+                loadedFromStorage.envelope.document,
+                persisted.document
+              ));
 
           if (migratedFromStorage && loadedFromStorage !== null) {
             const prevSummary = entry.summary;
@@ -5395,10 +5400,11 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           const rawProbe = probe as unknown as Editor;
 
           nextPersisted = cloneJson(rawProbe.read.persisted());
-          migrated = !areEditorSchemaIdentitiesEqual(
-            loaded.envelope.schema,
-            nextPersisted.schema
-          );
+          migrated =
+            !isPersistedSchemaCompatible(
+              loaded.envelope.schema,
+              nextPersisted.schema
+            ) || !jsonEqual(loaded.envelope.document, nextPersisted.document);
           if (migrated) {
             const probeSummaryIndex = createDocSummaryIndex(id, projection);
             const projected = rawProbe.read.index(probeSummaryIndex);

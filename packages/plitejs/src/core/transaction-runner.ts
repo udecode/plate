@@ -301,6 +301,11 @@ import {
   withRoot,
 } from './owner-store';
 import {
+  assertCompatiblePostFitAdmission,
+  assertNoDroppedInputRecords,
+  type CompatibleSchemaMismatch,
+} from './persisted-compat';
+import {
   assertSharedStateRecordSet,
   decodeMetaEntries,
   liftLegacySharedMetaRecord,
@@ -350,7 +355,9 @@ import {
   createSchemaMismatchError,
   type CompiledEditorSchema,
   contentRootSlotsOf,
+  hasIncompatiblePersistedRepair,
   internedUniquePropertiesOf,
+  isPersistedSchemaCompatible,
   tracksPlaces,
 } from './schema-compiler';
 import {
@@ -7620,16 +7627,24 @@ const stripExplicitSelectionRoot = (
 
 const readDirectSnapshotInput = (
   editor: Editor,
-  transformedInput: SnapshotInput
-): DirectSnapshotInput => {
+  transformedInput: SnapshotInput,
+  options?: Readonly<{ exactSchema?: boolean }>
+): Readonly<{
+  compatibleSchemaMismatch?: CompatibleSchemaMismatch;
+  input: DirectSnapshotInput;
+}> => {
   const { document, envelope } = readSnapshotRecord(transformedInput);
 
-  if (!envelope) return document as DirectSnapshotInput;
+  if (!envelope) return { input: document as DirectSnapshotInput };
 
   const source = envelope.schema;
   const current = getEditorSchema(editor).identity();
+  const exact = areEditorSchemaIdentitiesEqual(source, current);
+  const allowed = options?.exactSchema
+    ? exact
+    : isPersistedSchemaCompatible(source, current);
 
-  if (!areEditorSchemaIdentitiesEqual(source, current)) {
+  if (!allowed) {
     throw createSchemaMismatchError(source, current);
   }
 
@@ -7637,15 +7652,22 @@ const readDirectSnapshotInput = (
     envelope.selection === undefined
       ? {}
       : { selection: envelope.selection as PersistedSelection };
+  const compatibleSchemaMismatch = exact ? undefined : { current, source };
 
   if (!Object.hasOwn(document, 'records')) {
-    return deriveValue(document as DirectSnapshotInput, selection);
+    return {
+      compatibleSchemaMismatch,
+      input: deriveValue(document as DirectSnapshotInput, selection),
+    };
   }
 
   // Saved records stay unread here, so only the open that adopts them loads them.
   const { records, ...fields } = document as DirectSnapshotInput;
 
-  return { ...fields, records, ...selection };
+  return {
+    compatibleSchemaMismatch,
+    input: { ...fields, records, ...selection },
+  };
 };
 
 export const deserializeLocalAndLegacySharedMeta = (
@@ -7776,7 +7798,8 @@ export const replaceTransformedSnapshot = (
       );
     }
 
-    const snapshotInput = readDirectSnapshotInput(editor, transformedInput);
+    const { compatibleSchemaMismatch, input: snapshotInput } =
+      readDirectSnapshotInput(editor, transformedInput);
     const { children, roots } = keepSnapshotIds(editor, snapshotInput);
     const transaction = getTransactionSnapshot(editor);
     const explicitSelection =
@@ -7798,13 +7821,78 @@ export const replaceTransformedSnapshot = (
         ? (SelectionApi.root(explicitSelection) ?? MAIN_ROOT_KEY)
         : MAIN_ROOT_KEY);
     assertDocumentRootKey(selectedRoot);
-    const fitted = getEditorSchema(editor).fitDocumentRaw({
+    const rawFitInput = {
       children: children as Value,
       ...(snapshotInput.meta === undefined ? {} : { meta: snapshotInput.meta }),
       ...(roots === undefined
         ? {}
         : { roots: roots as Record<RootKey, Value> }),
-    });
+    };
+    const editorSchema: InternalEditorSchemaApi = getEditorSchema(editor);
+    let fitted: EditorDocumentValue;
+
+    if (compatibleSchemaMismatch) {
+      let report: ReturnType<typeof editorSchema.fitDocumentRawWithReport>;
+
+      try {
+        report = editorSchema.fitDocumentRawWithReport(rawFitInput);
+      } catch (error) {
+        throw createSchemaMismatchError(
+          compatibleSchemaMismatch.source,
+          compatibleSchemaMismatch.current,
+          { cause: error }
+        );
+      }
+      if (hasIncompatiblePersistedRepair(report.repairs)) {
+        throw createSchemaMismatchError(
+          compatibleSchemaMismatch.source,
+          compatibleSchemaMismatch.current
+        );
+      }
+      fitted = report.document;
+
+      const compiled = getCompiledEditorSchema(editor);
+      const candidateRecords = hasValueRecords(snapshotInput)
+        ? collectValueRecords(snapshotInput, compiled?.recordSets ?? new Map())
+        : null;
+
+      if (candidateRecords) {
+        assertNoDroppedInputRecords(
+          snapshotInput,
+          candidateRecords,
+          compatibleSchemaMismatch
+        );
+      }
+      const filled =
+        loadElementIds(compiled, fitted, null).fill(fitted, {
+          omitChange: true,
+        })?.value ?? fitted;
+      const candidate = candidateRecords
+        ? withValueRecords(filled, candidateRecords)
+        : filled;
+      const admission = editorDocumentAdmission(editor);
+      const probedAfter =
+        admission?.load(candidate, compiled)?.value ?? candidate;
+
+      assertCompatiblePostFitAdmission(
+        candidate,
+        probedAfter,
+        compiled,
+        compatibleSchemaMismatch,
+        candidateRecords ?? undefined
+      );
+      try {
+        editorSchema.assertDocument(candidate);
+      } catch (error) {
+        throw createSchemaMismatchError(
+          compatibleSchemaMismatch.source,
+          compatibleSchemaMismatch.current,
+          { cause: error }
+        );
+      }
+    } else {
+      fitted = editorSchema.fitDocumentRaw(rawFitInput);
+    }
     const representationSelection =
       explicitSelection !== null
         ? stripExplicitSelectionRoot(explicitSelection)
@@ -8513,7 +8601,8 @@ export const initializeEditorSchemaSnapshot = (
   input: SnapshotInput,
   selectionOverride?: Readonly<{ selection: PersistedSelection }>
 ) => {
-  const snapshotInput = readDirectSnapshotInput(editor, input);
+  const { compatibleSchemaMismatch, input: snapshotInput } =
+    readDirectSnapshotInput(editor, input);
   const effectiveSelection = selectionOverride
     ? selectionOverride.selection
     : snapshotInput.selection;
@@ -8549,17 +8638,60 @@ export const initializeEditorSchemaSnapshot = (
   const ids = admission
     ? loadElementIds(getCompiledEditorSchema(editor), inputDocument, admission)
     : null;
+  const editorSchema: InternalEditorSchemaApi = getEditorSchema(editor);
   const fit = () =>
     representationSelection
-      ? getEditorSchema(editor).fitDocumentWithSelection(inputDocument, {
+      ? editorSchema.fitDocumentWithSelection(inputDocument, {
+          ...(compatibleSchemaMismatch ? { report: true } : {}),
           root: selectedRoot,
           selection: representationSelection,
         })
-      : {
-          document: getEditorSchema(editor).fitDocument(inputDocument),
-          selection: undefined,
-        };
-  const fitted = ids ? ids.withStandInIds(fit) : fit();
+      : compatibleSchemaMismatch
+        ? {
+            ...editorSchema.fitDocumentWithReport(inputDocument),
+            selection: undefined,
+          }
+        : {
+            document: editorSchema.fitDocument(inputDocument),
+            repairs: undefined,
+            selection: undefined,
+          };
+  let fitted: ReturnType<typeof fit>;
+
+  if (compatibleSchemaMismatch) {
+    try {
+      fitted = ids ? ids.withStandInIds(fit) : fit();
+    } catch (error) {
+      throw createSchemaMismatchError(
+        compatibleSchemaMismatch.source,
+        compatibleSchemaMismatch.current,
+        { cause: error }
+      );
+    }
+    if (hasIncompatiblePersistedRepair(fitted.repairs)) {
+      throw createSchemaMismatchError(
+        compatibleSchemaMismatch.source,
+        compatibleSchemaMismatch.current
+      );
+    }
+  } else {
+    fitted = ids ? ids.withStandInIds(fit) : fit();
+  }
+
+  const compiled = getCompiledEditorSchema(editor);
+  const collectedRecords = collectValueRecords(
+    snapshotInput,
+    compiled?.recordSets ?? new Map()
+  );
+
+  if (compatibleSchemaMismatch) {
+    assertNoDroppedInputRecords(
+      snapshotInput,
+      collectedRecords,
+      compatibleSchemaMismatch
+    );
+  }
+
   const document = withValueRecords(
     {
       children: fitted.document.children,
@@ -8570,10 +8702,7 @@ export const initializeEditorSchemaSnapshot = (
         ? {}
         : { roots: fitted.document.roots }),
     },
-    collectValueRecords(
-      snapshotInput,
-      getCompiledEditorSchema(editor)?.recordSets ?? new Map()
-    )
+    collectedRecords
   );
 
   const admitted = admitEditorDocument(
@@ -8582,6 +8711,25 @@ export const initializeEditorSchemaSnapshot = (
     ids,
     admission === null ? { skipReservedId: true } : undefined
   );
+
+  if (compatibleSchemaMismatch) {
+    assertCompatiblePostFitAdmission(
+      document,
+      admitted.document,
+      compiled,
+      compatibleSchemaMismatch,
+      collectedRecords
+    );
+    try {
+      editorSchema.assertDocument(admitted.document);
+    } catch (error) {
+      throw createSchemaMismatchError(
+        compatibleSchemaMismatch.source,
+        compatibleSchemaMismatch.current,
+        { cause: error }
+      );
+    }
+  }
 
   getTransactionRunnerHost().initializeEditorSchemaDocument(
     editor,
@@ -8624,7 +8772,9 @@ export const normalizeSnapshotDocumentValue = <V extends Value>(
   input: SnapshotInput<V>
 ): EditorDocumentValue<V> => {
   const owner = getEditorRuntimeOwner(editor);
-  const snapshotInput = readDirectSnapshotInput(owner, input);
+  const { input: snapshotInput } = readDirectSnapshotInput(owner, input, {
+    exactSchema: true,
+  });
   const inputDocument = {
     children: snapshotInput.children as Value,
     ...(snapshotInput.meta === undefined ? {} : { meta: snapshotInput.meta }),

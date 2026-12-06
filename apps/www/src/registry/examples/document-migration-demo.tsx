@@ -57,7 +57,6 @@ const MigrationDemoSchema = {
 const MigrationDemoMigrations = defineDocumentMigrations({
   plugins: MigrationDemoKit,
   schema: MigrationDemoSchema,
-  sourceFingerprints: { 53: 'plate-v53' },
   steps: { 54: migrateV54 },
 });
 

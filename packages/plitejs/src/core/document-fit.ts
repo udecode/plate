@@ -62,6 +62,7 @@ import {
 import { assertEditorJsonValue, snapshotEditorJsonValue } from './value-codec';
 
 type FitSelectionInput = Readonly<{
+  report?: boolean;
   root: RootKey;
   selection: NonNullable<Selection>;
 }>;
@@ -100,6 +101,9 @@ export type CompiledDocumentFitter<V extends Value = Value> = Readonly<{
   fitDocumentRaw: <TValue extends Value>(
     input: EditorDocumentValue<TValue>
   ) => EditorDocumentValue<V>;
+  fitDocumentRawWithReport: <TValue extends Value>(
+    input: EditorDocumentValue<TValue>
+  ) => EditorSchemaFitReport<V>;
   fitDocumentWithReport: <TValue extends Value>(
     input: EditorDocumentValue<TValue>,
     options?: FitDocumentOptions
@@ -107,11 +111,13 @@ export type CompiledDocumentFitter<V extends Value = Value> = Readonly<{
   fitDocumentWithSelection: <TValue extends Value>(
     input: EditorDocumentValue<TValue>,
     options: Readonly<{
+      report?: boolean;
       root: RootKey;
       selection: NonNullable<Selection>;
     }>
   ) => Readonly<{
     document: EditorDocumentValue<V>;
+    repairs?: readonly EditorSchemaRepair[];
     selection: NonNullable<Selection>;
   }>;
   fitDocumentAndMapPositions: <TValue extends Value>(
@@ -198,6 +204,7 @@ export type DocumentFitterDelegate<V extends Value = Value> = Pick<
   CompiledDocumentFitter<V>,
   | 'fitDocument'
   | 'fitDocumentRaw'
+  | 'fitDocumentRawWithReport'
   | 'fitDocumentWithReport'
   | 'fitDocumentAndMapPositions'
   | 'fitDocumentWithSelection'
@@ -747,6 +754,15 @@ export const compileDocumentFitter = <V extends Value>(
   ): EditorDocumentValue<V> =>
     fitDocumentInput(input, undefined, undefined, 'raw').document;
 
+  const fitDocumentRawWithReport = <TValue extends Value>(
+    input: EditorDocumentValue<TValue>
+  ): EditorSchemaFitReport<V> => {
+    const collector = new EditorSchemaFitRepairCollector();
+    const { document } = fitDocumentInput(input, undefined, collector, 'raw');
+
+    return Object.freeze({ document, repairs: collector.snapshot() });
+  };
+
   const fitDocumentWithReport = <TValue extends Value>(
     input: EditorDocumentValue<TValue>,
     options?: FitDocumentOptions
@@ -766,10 +782,14 @@ export const compileDocumentFitter = <V extends Value>(
     input: EditorDocumentValue<TValue>,
     options: FitSelectionInput
   ) => {
-    const fitted = fitDocumentInput(input, { selection: options });
+    const collector = options.report
+      ? new EditorSchemaFitRepairCollector()
+      : undefined;
+    const fitted = fitDocumentInput(input, { selection: options }, collector);
 
     return Object.freeze({
       document: fitted.document,
+      ...(collector ? { repairs: collector.snapshot() } : {}),
       selection: fitted.selection as NonNullable<Selection>,
     });
   };
@@ -803,6 +823,7 @@ export const compileDocumentFitter = <V extends Value>(
   return Object.freeze({
     fitDocument,
     fitDocumentRaw,
+    fitDocumentRawWithReport,
     fitDocumentAndMapPositions,
     fitDocumentWithReport,
     fitDocumentWithSelection,
@@ -831,6 +852,8 @@ export const createCompiledDocumentFitterDelegate = <V extends Value>(
   return Object.freeze({
     fitDocument: (input, options) => getCompiled().fitDocument(input, options),
     fitDocumentRaw: (input) => getCompiled().fitDocumentRaw(input),
+    fitDocumentRawWithReport: (input) =>
+      getCompiled().fitDocumentRawWithReport(input),
     fitDocumentWithReport: (input, options) =>
       getCompiled().fitDocumentWithReport(input, options),
     fitDocumentAndMapPositions: (input, options) =>

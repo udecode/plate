@@ -516,9 +516,10 @@ schema model.
 schema without `id` and `version` returns
 `{ kind: "derived", fingerprint }`. A named lineage returns
 `{ kind: "named", id, version, fingerprint }`. The fingerprint is
-deterministic for the compiled semantics. Increment a named lineage's
-`version` whenever those semantics change; a matching ID and version with a
-different fingerprint is an invalid deployment contract.
+deterministic for the compiled semantics. Bump a named lineage's `version`
+whenever a schema change requires a migration (`diffEditorSchemaContracts`
+reports `requiresMigration: true`); additive same-version changes load
+losslessly when every stored node and record validates under the current schema.
 
 The document returned by `editor.read.value()` does not embed schema identity.
 Persist `{ document, schema }` in an application envelope when documents may
@@ -527,12 +528,14 @@ descriptors, `validationVersion`, or `unknown` policy change the compiled
 `fingerprint` (increment `validationVersion` whenever a custom `validate`
 function changes its accepted values):
 
-- **Saved envelopes:** `tx.value.replace(...)` (`editor.update.value.replace(...)`)
-  accepts a persisted `{ document, schema }` envelope and rejects it before
-  fitting content when `schema` does not match `editor.read.schema.identity()`.
-  Plite's `createEditor({ initialValue })` takes a bare document or child array,
-  not an envelope. For a named lineage, bump `version` and migrate persisted
-  envelopes to the new lineage before loading them.
+- **Saved envelopes:** `createEditor({ initialValue })` and
+  `tx.value.replace(...)` (`editor.update.value.replace(...)`) accept a
+  persisted `{ document, schema }` envelope. Derived envelopes require an exact
+  `fingerprint` match. Named envelopes admit by matching `id` and `version`,
+  and when `fingerprint` differs they refuse any lossy fit repair or validation
+  failure with a schema mismatch error before publishing. For breaking changes in a
+  named lineage, bump `version` and migrate persisted envelopes before loading
+  them.
 - **Sync rooms:** `plitejs/sync` checks the schema identity against the room's
   stored identity and stalls join or throws on local reconfiguration when the
   identity differs from the editor's compiled identity. Changing schema

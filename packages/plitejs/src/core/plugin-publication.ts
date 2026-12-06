@@ -14,7 +14,6 @@ import type {
   EditorStateField,
   ValueOf,
 } from '../interfaces/editor';
-import type { EditorSchemaIdentity } from '../interfaces/schema';
 import { getDefined } from '../internal/get-defined';
 import {
   getAuthoredUpdateView,
@@ -144,7 +143,6 @@ import {
 } from './representation';
 import {
   areEditorSchemaIdentitiesEqual,
-  createSchemaMismatchError,
   createEditorSchemaContract,
   type CompiledEditorSchema,
   type EditorSchemaContract,
@@ -359,7 +357,6 @@ const registerPluginSlots = <TEditor extends Editor>(
 
 type PluginPublicationOptions = PluginReconfigureOptions &
   Readonly<{
-    expectedSchema?: EditorSchemaIdentity;
     /** Initial construction publishes the fitted candidate document. */
     initializeDocument?: boolean;
     initialPublication?: boolean;
@@ -512,15 +509,6 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
         () => mergedCandidate
       );
 
-    if (
-      options.expectedSchema &&
-      !areEditorSchemaIdentitiesEqual(options.expectedSchema, schema.identity())
-    ) {
-      throw createSchemaMismatchError(
-        options.expectedSchema,
-        schema.identity()
-      );
-    }
     let documentChange = DocumentChange.empty;
     let preparedDocument: EditorDocumentValue | undefined;
 
@@ -799,14 +787,6 @@ const createNoopPublication = (
   let phase: 'cancelled' | 'finalized' | 'prepared' | 'published' = 'prepared';
   let documentChange = DocumentChange.empty;
   let preparedDocument: EditorDocumentValue | undefined;
-
-  if (options.expectedSchema) {
-    const current = getEditorSchema(editor).identity();
-
-    if (!areEditorSchemaIdentitiesEqual(options.expectedSchema, current)) {
-      throw createSchemaMismatchError(options.expectedSchema, current);
-    }
-  }
 
   if (loadsInitialValue(options) && options.validateDocument !== false) {
     loadOpenedRecords(editor, schema);
@@ -1663,8 +1643,7 @@ export const preparePluginPublication = (
 export const prepareInitialPluginPublication = (
   editor: Editor,
   input: PluginInput,
-  initializeDocument: boolean,
-  expectedSchema?: EditorSchemaIdentity
+  initializeDocument: boolean
 ): PreparedPluginPublication =>
   prepareScopedPluginPublication(
     editor,
@@ -1672,7 +1651,6 @@ export const prepareInitialPluginPublication = (
       getDefined(createAuthoredPluginInput(plugin, editor))
     ),
     {
-      ...(expectedSchema ? { expectedSchema } : {}),
       initialPublication: true,
       initializeDocument,
     }

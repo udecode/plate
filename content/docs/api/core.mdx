@@ -116,16 +116,9 @@ Each numeric key is the schema version produced by that step.
 ```ts
 import { defineDocumentMigrations } from "platejs/migrations";
 
-import { fingerprint as v1Fingerprint } from "./migrations/v2-add-section/from";
-import { fingerprint as v2Fingerprint } from "./migrations/v3-add-caption/from";
-
 const migrations = defineDocumentMigrations({
   plugins: EditorKit,
   schema: EditorSchema,
-  sourceFingerprints: {
-    1: v1Fingerprint,
-    2: v2Fingerprint,
-  },
   steps: {
     2: migrateDocumentV2,
     3: migrateDocumentV3,
@@ -133,10 +126,11 @@ const migrations = defineDocumentMigrations({
 });
 ```
 
-`sourceFingerprints` binds every supported historical envelope version to its
-generated schema fingerprint. The definition compiles `plugins` and `schema`
-once into the immutable current target used by every step. Plate rejects
-missing intermediate steps and historical identity drift.
+The definition compiles `plugins` and `schema` once into the immutable current
+target used by every step. Plate dispatches persisted envelopes by named schema
+`id` and `version`, rejects missing intermediate steps, wrong lineage IDs, and
+future versions, and validates same-version loads with a different fingerprint
+fail-closed against the current schema.
 
 Each step receives `{ document, legacy, from, to, target }` and returns
 `{ document, legacy?, mapRanges?, mapSelection? }`. `document` holds only
@@ -172,9 +166,9 @@ when supplied, the result also includes `anchors`, encoding migrated targets as
 `CommentAnchor` records (preserving unresolved anchors and mapping removed or collapsed
 ranges to `null`). A persisted envelope always migrates from its verified schema
 identity; `source: number | 'current'` supplies the fallback version for raw
-documents without an envelope. The runner rejects a different lineage, a future
-source, fingerprint drift, non-JSON data, invalid step results, a stored
-top-level field no step lifted, and malformed final output.
+documents without an envelope. The runner rejects a different lineage, a future source, non-JSON data, invalid
+step results, a stored top-level field no step lifted, lossy same-version
+fingerprint drift, and malformed final output.
 
 `platejs/migrations` also exports `migrateV54` (the Plate v53.3.6 to v54 step,
 including deterministic `listId` assignment when `ListPlugin` is installed) and

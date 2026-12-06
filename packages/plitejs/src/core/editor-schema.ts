@@ -22,6 +22,7 @@ import type {
 import { ElementApi, NodeApi, TextApi } from '../interfaces';
 import type { EditorJsonValue } from '../interfaces/json';
 import type {
+  EditorSchemaIdentity,
   PropertyValueDescriptor,
   SchemaPropertyHandle,
   SchemaPropertyLandingPolicy,
@@ -109,6 +110,7 @@ import {
   type ElementOwnedRootIndex,
   type ElementOwnedRootIssue,
 } from './element-owned-root-index';
+import { assertCompatiblePostFitAdmission } from './persisted-compat';
 import { assertSharedStateRecordSet } from './persisted-document';
 import {
   getRegistryContributions,
@@ -147,7 +149,9 @@ import type {
   CompiledSchemaTargetContext,
 } from './schema-compiler';
 import {
+  createSchemaMismatchError,
   getCompiledPropertyCandidates,
+  hasIncompatiblePersistedRepair,
   isWildcardSchemaRootName,
   matchesCompiledSchemaTarget,
   resolveCompiledSchemaProperty,
@@ -431,11 +435,13 @@ export type InternalEditorSchemaApi<V extends Value = Value> =
     fitDocumentWithSelection: <TValue extends Value>(
       value: EditorDocumentValue<TValue>,
       options: Readonly<{
+        report?: boolean;
         root: RootKey;
         selection: NonNullable<Selection>;
       }>
     ) => Readonly<{
       document: EditorDocumentValue<V>;
+      repairs?: readonly EditorSchemaRepair[];
       selection: NonNullable<Selection>;
     }>;
     fitDocument: <TValue extends Value>(
@@ -620,6 +626,20 @@ export type InternalEditorSchemaApi<V extends Value = Value> =
     fitDocumentRaw: <TValue extends Value>(
       input: EditorDocumentValue<TValue>
     ) => EditorDocumentValue<V>;
+    fitDocumentRawWithReport: <TValue extends Value>(
+      input: EditorDocumentValue<TValue>
+    ) => EditorSchemaFitReport<V>;
+    verifyCompatiblePersistedLoad: <TResult>(
+      source: EditorSchemaIdentity,
+      run: () => Readonly<{
+        completed: EditorDocumentValue;
+        fitted: EditorDocumentValue;
+        inputRecords?: unknown;
+        repaired: EditorDocumentValue;
+        repairs?: ReadonlyArray<{ code: string; impact: string }>;
+        result: TResult;
+      }>
+    ) => TResult;
     getElementContent: (type: string) => CompiledSchemaContentProgram | null;
     getElementOwnedRoots: (element: Element) => ReadonlyArray<
       Readonly<{
@@ -3570,6 +3590,8 @@ export const createEditorSchema = <V extends Value = Value>(
     documentFitter.fitDocument;
   const fitDocumentRaw: InternalEditorSchemaApi<V>['fitDocumentRaw'] =
     documentFitter.fitDocumentRaw;
+  const fitDocumentRawWithReport: InternalEditorSchemaApi<V>['fitDocumentRawWithReport'] =
+    documentFitter.fitDocumentRawWithReport;
   const fitDocumentWithReport: InternalEditorSchemaApi<V>['fitDocumentWithReport'] =
     documentFitter.fitDocumentWithReport;
   const fitDocumentAndMapPositions: InternalEditorSchemaApi<V>['fitDocumentAndMapPositions'] =
@@ -7065,6 +7087,37 @@ export const createEditorSchema = <V extends Value = Value>(
       }
     };
 
+  const verifyCompatiblePersistedLoad: InternalEditorSchemaApi<V>['verifyCompatiblePersistedLoad'] =
+    (source, run) => {
+      const current = getRegistry().schemaContributions.compiled.identity;
+      let outcome: ReturnType<typeof run>;
+
+      try {
+        outcome = run();
+      } catch (error) {
+        throw createSchemaMismatchError(source, current, { cause: error });
+      }
+      if (hasIncompatiblePersistedRepair(outcome.repairs)) {
+        throw createSchemaMismatchError(source, current);
+      }
+
+      assertCompatiblePostFitAdmission(
+        outcome.fitted,
+        outcome.repaired,
+        getDeclarativeSchema(),
+        { current, source },
+        undefined,
+        outcome.inputRecords
+      );
+      try {
+        assertDocument(outcome.completed);
+      } catch (error) {
+        throw createSchemaMismatchError(source, current, { cause: error });
+      }
+
+      return outcome.result;
+    };
+
   const api: InternalEditorSchemaApi<V> = Object.freeze({
     adoptDocumentBaseline: rememberValidatedDocumentRoots,
     ensureDocumentBaseline,
@@ -7150,6 +7203,8 @@ export const createEditorSchema = <V extends Value = Value>(
     fitContent,
     fitDocument,
     fitDocumentRaw,
+    fitDocumentRawWithReport,
+    verifyCompatiblePersistedLoad,
     fitDocumentAndMapPositions,
     fitDocumentWithReport,
     fitDocumentWithSelection,

@@ -9,6 +9,7 @@ import {
   stableStringify,
 } from './canonical';
 import { readEditorSchemaContract } from './contract';
+import { isWildcardSchemaRootName } from './derived-queries';
 import { canonicalDescriptor } from './properties';
 import { canonicalTarget } from './targets';
 import {
@@ -311,7 +312,9 @@ export const diffEditorSchemaContracts = (
   for (const property of addedProperties) {
     if (renamedPropertyTo.has(property)) continue;
     const required = contractPropertyRequired(property);
-    const requiresMigration = contractPropertyRequiresMaterialization(property);
+    const requiresMigration =
+      previous.unknown === 'preserve' ||
+      contractPropertyRequiresMaterialization(property);
 
     changes.push(
       contractChange(
@@ -371,7 +374,17 @@ export const diffEditorSchemaContracts = (
     after: EditorSchemaContractRoot | undefined
   ) => {
     if (!before && after) {
-      changes.push(contractChange('root-added', path, 'compatible'));
+      const requiresMigration =
+        after.content.min > 0 &&
+        (after.name === null || !isWildcardSchemaRootName(after.name));
+
+      changes.push(
+        contractChange(
+          'root-added',
+          path,
+          requiresMigration ? 'migration-required' : 'compatible'
+        )
+      );
     } else if (before && !after) {
       changes.push(contractChange('root-removed', path, 'migration-required'));
     } else if (

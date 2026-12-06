@@ -110,7 +110,7 @@ const extractSchemaTypesBody = (source: string): string => {
     : `${body}\nexport type Document = EditorDocumentValue<Value>;`;
 };
 
-const schemaTypesSnapshot = (source: string, fingerprint?: string) => {
+const schemaTypesSnapshot = (source: string) => {
   const body = extractSchemaTypesBody(source);
   const imports = [
     'EditorDocumentValue',
@@ -118,12 +118,8 @@ const schemaTypesSnapshot = (source: string, fingerprint?: string) => {
     'Element',
     'Text',
   ].join(', ');
-  const footer =
-    fingerprint === undefined
-      ? ''
-      : `\n\nexport const fingerprint = ${JSON.stringify(fingerprint)};`;
 
-  return `/* Generated schema type snapshot. Do not edit. */\nimport type { ${imports} } from 'platejs';\n\n${body}${footer}\n`;
+  return `/* Generated schema type snapshot. Do not edit. */\nimport type { ${imports} } from 'platejs';\n\n${body}\n`;
 };
 
 const migrationDirectoryName = (schema: EditorSchemaContract, name: string) => {
@@ -201,10 +197,7 @@ export const createEditorMigration = async (
   const toTypesPath = join(directory, 'to.ts');
   const migrationPath = join(directory, 'migration.ts');
   const paths = [fromTypesPath, toTypesPath, migrationPath];
-  const fromTypes = schemaTypesSnapshot(
-    previousTypesSource,
-    previous.fingerprint
-  );
+  const fromTypes = schemaTypesSnapshot(previousTypesSource);
   const toTypes = schemaTypesSnapshot(compiled.typesSource);
   const fromVersion =
     previous.identity.kind === 'named' ? previous.identity.version : 'number';

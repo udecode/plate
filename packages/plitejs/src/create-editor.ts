@@ -124,7 +124,6 @@ import type {
   Editor,
   EditorKeyApi,
   EditorCommit,
-  EditorSchemaIdentity,
   PluginInput,
   EditorSnapshot,
   EditorStateField,
@@ -191,7 +190,6 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
   explicitInitialDocument: boolean,
   options: Readonly<{
     allowEmptyDocument?: boolean;
-    expectedSchema?: EditorSchemaIdentity;
     initialize?: (
       transaction: EditorTransactionSpecBuilder<
         ValueOf<TEditor>,
@@ -221,8 +219,7 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
     : prepareInitialPluginPublication(
         editor,
         input as PluginInput,
-        !explicitInitialDocument,
-        options.expectedSchema
+        !explicitInitialDocument
       );
   const restoreDocument = saveEditorSchemaDocument(editor);
   const restoreSelection = saveEditorSchemaSelection(editor);

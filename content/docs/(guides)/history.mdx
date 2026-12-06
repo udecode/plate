@@ -316,8 +316,8 @@ history in one atomic update so `History.fromJSON` validates the history
 against the replacement document instead of the editor's current value.
 
 Decoding fails before reading any batch when the persisted schema identity does
-not match the editor. A matching schema ID and version with a different
-fingerprint means the schema semantics need a version bump.
+not match the editor's exact `fingerprint`. History entries encode raw structural
+transforms, so even additive schema changes invalidate saved undo history.
 
 ```typescript
 import { History } from "platejs/history";

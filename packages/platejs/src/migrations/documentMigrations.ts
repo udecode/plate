@@ -184,11 +184,6 @@ type DocumentMigrationSteps = Readonly<Record<number, DocumentMigrationStep>>;
 
 declare const documentMigrationsBrand: unique symbol;
 
-/** Expected historical schema fingerprints keyed by source version. */
-export type DocumentMigrationSourceFingerprints = Readonly<
-  Record<number, string | readonly string[]>
->;
-
 /** Opaque, precompiled migration definition. */
 export type DocumentMigrations<
   TSteps extends DocumentMigrationSteps = DocumentMigrationSteps,
@@ -196,9 +191,7 @@ export type DocumentMigrations<
   TVersion extends number = number,
 > = Readonly<{
   [documentMigrationsBrand]: true;
-  fingerprint: string;
   id: TId;
-  sourceFingerprints: DocumentMigrationSourceFingerprints;
   steps: TSteps;
   version: TVersion;
 }>;
@@ -446,91 +439,146 @@ const completeDocument = (
   selection: PersistedSelection | undefined,
   hasSelection: boolean,
   ranges: ReadonlyArray<Range | null> | undefined,
-  elementIds: 'fill' | 'mint'
+  elementIds: 'fill' | 'mint',
+  compatibleSourceSchema?: EditorSchemaIdentity
 ) => {
   assertUniqueElementIds(document);
   const live = ranges?.flatMap((range) => (range ? [range] : [])) ?? [];
-  const fitted =
-    isConcreteSelection(selection) || live.length > 0
-      ? authority.schema.fitDocumentAndMapPositions(document, {
-          elementIds,
-          ranges: live,
-          ...(isConcreteSelection(selection)
-            ? {
-                selection: {
-                  root: SelectionApi.root(selection) ?? 'main',
-                  selection,
-                },
-              }
-            : {}),
-        })
-      : {
-          document: authority.schema.fitDocument(document, {
+  const runComplete = () => {
+    const fitted: Readonly<{
+      document: EditorDocumentValue;
+      ranges: ReadonlyArray<Range | null>;
+      repairs?: ReadonlyArray<{ code: string; impact: string }>;
+      selection?: NonNullable<Selection>;
+    }> =
+      isConcreteSelection(selection) || live.length > 0
+        ? authority.schema.fitDocumentAndMapPositions(document, {
             elementIds,
-          }),
-          ranges: [],
-        };
-  const fittedSelection = isConcreteSelection(selection)
-    ? fitted.selection
-    : selection;
-  let mappedRanges: ReadonlyArray<Range | null> | undefined =
-    ranges &&
-    mapLiveRanges(ranges, fitted.ranges, (range, value) =>
-      readCoveringRange(
-        uncrossedRange(range, value ?? null),
+            ranges: live,
+            ...(compatibleSourceSchema ? { report: true } : {}),
+            ...(isConcreteSelection(selection)
+              ? {
+                  selection: {
+                    root: SelectionApi.root(selection) ?? 'main',
+                    selection,
+                  },
+                }
+              : {}),
+          })
+        : compatibleSourceSchema
+          ? {
+              ...authority.schema.fitDocumentWithReport(document, {
+                elementIds,
+              }),
+              ranges: [],
+            }
+          : {
+              document: authority.schema.fitDocument(document, {
+                elementIds,
+              }),
+              ranges: [],
+            };
+    const fittedSelection = isConcreteSelection(selection)
+      ? fitted.selection
+      : selection;
+    let mappedRanges: ReadonlyArray<Range | null> | undefined =
+      ranges &&
+      mapLiveRanges(ranges, fitted.ranges, (range, value) =>
+        readCoveringRange(
+          uncrossedRange(range, value ?? null),
+          fitted.document,
+          'Migrated range',
+          authority.schema
+        )
+      );
+    // A migrated document loads, so its pending changes get the spares a load
+    // stores, and surviving comment ranges map across any admission repair.
+    const repairedResult = findDocumentMigrationAuthoredCapability(
+      authority.target
+    )?.repairWithChange(fitted.document, { elementIds });
+    const repaired = repairedResult?.document ?? fitted.document;
+    if (mappedRanges && repairedResult && !repairedResult.change.empty) {
+      mappedRanges = mapRangesThroughChange(
+        authority.schema,
+        mappedRanges,
+        repairedResult.change,
         fitted.document,
-        'Migrated range',
-        authority.schema
-      )
+        repaired
+      );
+    }
+    const completed = completePersistedDocumentFields(
+      repaired,
+      authority.fields
     );
-  // A migrated document loads, so its pending changes get the spares a load
-  // stores, and surviving comment ranges map across any admission repair.
-  const repairedResult = findDocumentMigrationAuthoredCapability(
-    authority.target
-  )?.repairWithChange(fitted.document, { elementIds });
-  const repaired = repairedResult?.document ?? fitted.document;
-  if (mappedRanges && repairedResult && !repairedResult.change.empty) {
-    mappedRanges = mapRangesThroughChange(
+    const resolved = resolveSelection(fittedSelection, completed);
+
+    return {
+      completed,
+      fitted: fitted.document,
+      repaired,
+      repairs: fitted.repairs,
+      resolved,
+      result: Object.freeze({
+        document: completed,
+        ranges: mappedRanges,
+        ...(hasSelection ? { selection: resolved } : {}),
+      }),
+    };
+  };
+
+  if (compatibleSourceSchema) {
+    const out = authority.schema.verifyCompatiblePersistedLoad(
+      compatibleSourceSchema,
+      () => {
+        const inner = runComplete();
+
+        return {
+          completed: inner.completed,
+          fitted: inner.fitted,
+          inputRecords: document.records,
+          repaired: inner.repaired,
+          repairs: inner.repairs,
+          result: inner,
+        };
+      }
+    );
+
+    if (out.resolved !== undefined) {
+      assertDetachedSelectionSupported(
+        authority.schema,
+        out.resolved,
+        out.completed
+      );
+    }
+
+    return out.result;
+  }
+
+  const out = runComplete();
+
+  if (out.repaired !== out.fitted || out.completed !== out.repaired) {
+    authority.schema.assertDocument(out.completed);
+  }
+  if (out.resolved !== undefined) {
+    assertDetachedSelectionSupported(
       authority.schema,
-      mappedRanges,
-      repairedResult.change,
-      fitted.document,
-      repaired
+      out.resolved,
+      out.completed
     );
   }
-  const completed = completePersistedDocumentFields(repaired, authority.fields);
-  const resolved = resolveSelection(fittedSelection, completed);
 
-  if (repaired !== fitted.document || completed !== repaired) {
-    authority.schema.assertDocument(completed);
-  }
-  if (resolved !== undefined) {
-    assertDetachedSelectionSupported(authority.schema, resolved, completed);
-  }
-
-  return Object.freeze({
-    document: completed,
-    ranges: mappedRanges,
-    ...(hasSelection ? { selection: resolved } : {}),
-  });
+  return out.result;
 };
 
-/** Compile one named current target and its exact historical migration chain. */
+/** Compile one named current target and its ordered historical migration chain. */
 export const defineDocumentMigrations = <
   const TPlugins extends readonly RuntimePluginReference[],
   const TSchema extends NamedEditorApplicationSchema,
   const TSteps extends DocumentMigrationSteps,
 >(
   options: Readonly<{
-    /**
-     * Expected compiled fingerprint for `schema.version`. When provided,
-     * `defineDocumentMigrations` fails fast if a plugin or schema change alters
-     * the compiled fingerprint without bumping `schema.version`.
-     */
-    fingerprint?: string;
     plugins: TPlugins;
     schema: TSchema;
-    sourceFingerprints?: DocumentMigrationSourceFingerprints;
     steps: TSteps;
   }> &
     MigrationClosure<TSteps> &
@@ -561,21 +609,6 @@ export const defineDocumentMigrations = <
       'Compiled migration target does not match its named schema.'
     );
   }
-  if (options.fingerprint !== undefined) {
-    if (
-      typeof options.fingerprint !== 'string' ||
-      options.fingerprint.length === 0
-    ) {
-      throw new TypeError(
-        'Document migration fingerprint must be a non-empty string.'
-      );
-    }
-    if (options.fingerprint !== current.fingerprint) {
-      throw new Error(
-        `Schema fingerprint mismatch for ${current.id}@${current.version}. Expected ${options.fingerprint}, compiled ${current.fingerprint}. Increment schema.version to ${current.version + 1}, register "${options.fingerprint}" in sourceFingerprints[${current.version}], add step ${current.version + 1}, and update fingerprint to "${current.fingerprint}".`
-      );
-    }
-  }
 
   const steps = Object.fromEntries(
     Object.entries(options.steps).map(([rawVersion, migration]) => {
@@ -596,49 +629,6 @@ export const defineDocumentMigrations = <
       return [version, migration];
     })
   ) as TSteps;
-  const sourceFingerprints = Object.fromEntries(
-    Object.entries(options.sourceFingerprints ?? {}).map(
-      ([rawVersion, fingerprint]) => {
-        const version = Number(rawVersion);
-
-        assertVersion(version, 'Document migration source version');
-        if (version >= current.version) {
-          throw new Error(
-            `Document migration source fingerprint ${version} must precede target version ${current.version}.`
-          );
-        }
-        if (typeof fingerprint === 'string') {
-          if (fingerprint.length === 0) {
-            throw new TypeError(
-              `Document migration source fingerprint ${version} must be a non-empty string.`
-            );
-          }
-
-          return [version, fingerprint];
-        }
-        if (Array.isArray(fingerprint) && fingerprint.length > 0) {
-          const normalized: string[] = [];
-          let valid = true;
-
-          for (const entry of fingerprint) {
-            if (typeof entry !== 'string' || entry.length === 0) {
-              valid = false;
-              break;
-            }
-            normalized.push(entry);
-          }
-
-          if (valid) {
-            return [version, Object.freeze(normalized)];
-          }
-        }
-
-        throw new TypeError(
-          `Document migration source fingerprint ${version} must be a non-empty string or non-empty array of non-empty strings.`
-        );
-      }
-    )
-  );
   const migrationSchema = withMintingFitDocument(schema);
   const target = Object.freeze({
     schema: migrationSchema,
@@ -652,9 +642,7 @@ export const defineDocumentMigrations = <
     );
   }
   const definition = Object.freeze({
-    fingerprint: current.fingerprint,
     id: current.id,
-    sourceFingerprints: Object.freeze(sourceFingerprints),
     steps: Object.freeze(steps),
     version: current.version,
   }) as DocumentMigrations<TSteps, TSchema['id'], TSchema['version']>;
@@ -687,16 +675,6 @@ const readDefinition = (migrations: DocumentMigrations): MigrationAuthority => {
   return authority;
 };
 
-const matchesExpectedFingerprint = (
-  actual: string,
-  expected: string | readonly string[] | undefined
-) =>
-  typeof expected === 'string'
-    ? actual === expected
-    : Array.isArray(expected)
-      ? expected.includes(actual)
-      : false;
-
 const readEnvelopeSource = (
   identity: EditorSchemaIdentity,
   migrations: DocumentMigrations,
@@ -713,22 +691,6 @@ const readEnvelopeSource = (
   if (source > current.version) {
     throw new Error(
       `Document schema version ${source} is newer than current version ${current.version}.`
-    );
-  }
-  const expected =
-    source === current.version
-      ? current.fingerprint
-      : migrations.sourceFingerprints[source];
-
-  if (!matchesExpectedFingerprint(identity.fingerprint, expected)) {
-    if (source === current.version) {
-      throw new Error(
-        `Unknown schema fingerprint for ${migrations.id}@${source}. Got ${identity.fingerprint}, expected ${current.fingerprint}. Increment schema.version and register the previous fingerprint in sourceFingerprints.`
-      );
-    }
-
-    throw new Error(
-      `Unknown schema fingerprint for ${migrations.id}@${source}. Got ${identity.fingerprint}.`
     );
   }
 
@@ -1026,11 +988,18 @@ export const migrateDocument = <
   let selection: PersistedSelection | undefined;
   let hasSelection = false;
   let source: number;
+  let compatibleSourceSchema: EditorSchemaIdentity | undefined;
 
   if (envelope) {
     const persisted = readPersistedEnvelope(owned);
 
     source = readEnvelopeSource(persisted.schema, migrations, current);
+    if (
+      source === current.version &&
+      persisted.schema.fingerprint !== current.fingerprint
+    ) {
+      compatibleSourceSchema = persisted.schema;
+    }
     historical = persisted.document;
     hasSelection = Object.hasOwn(persisted, 'selection');
     selection = persisted.selection as PersistedSelection | undefined;
@@ -1284,7 +1253,8 @@ export const migrateDocument = <
     selection,
     hasSelection,
     ranges,
-    chain.length > 0 || commentIds !== undefined ? 'mint' : 'fill'
+    chain.length > 0 || commentIds !== undefined ? 'mint' : 'fill',
+    compatibleSourceSchema
   );
   const output = snapshotEditorJsonValue(
     {
