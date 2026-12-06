@@ -230,7 +230,8 @@ export const BaseAudioButtonPlugin = definePlugin(AUDIO_BUTTON_TYPE, {
           };
         },
         node: 'link',
-        priority: 13,
+        // Priority 14 stays distinct from BaseDropdownChipPlugin (13), citation (12), reference (11), mention (10), and link (0).
+        priority: 14,
       },
       plainText: {
         encode: () => '',

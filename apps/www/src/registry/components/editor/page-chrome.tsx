@@ -44,14 +44,17 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
-import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -698,39 +701,55 @@ export function PageSetupPopover({ className }: { className?: string }) {
         {paged ? (
           <>
             <Row label="Paper">
-              <NativeSelect
-                aria-label="Paper size"
-                className="w-28"
-                size="sm"
+              <Select
                 value={page.preset}
-                onChange={(e) =>
-                  setPage({ preset: e.target.value === 'a4' ? 'a4' : 'letter' })
-                }
+                onValueChange={(value) => {
+                  if (!value) return;
+                  setPage({ preset: value === 'a4' ? 'a4' : 'letter' });
+                }}
               >
-                <NativeSelectOption value="letter">Letter</NativeSelectOption>
-                <NativeSelectOption value="a4">A4</NativeSelectOption>
-              </NativeSelect>
+                <SelectTrigger
+                  aria-label="Paper size"
+                  className="w-28"
+                  size="sm"
+                >
+                  <SelectValue>
+                    {page.preset === 'a4' ? 'A4' : 'Letter'}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="letter">Letter</SelectItem>
+                  <SelectItem value="a4">A4</SelectItem>
+                </SelectContent>
+              </Select>
             </Row>
             <Row label="Orientation">
-              <NativeSelect
-                aria-label="Orientation"
-                className="w-28"
-                size="sm"
+              <Select
                 value={page.orientation ?? 'portrait'}
-                onChange={(e) =>
+                onValueChange={(value) => {
+                  if (!value) return;
                   setPage({
                     orientation:
-                      e.target.value === 'landscape' ? 'landscape' : 'portrait',
-                  })
-                }
+                      value === 'landscape' ? 'landscape' : 'portrait',
+                  });
+                }}
               >
-                <NativeSelectOption value="portrait">
-                  Portrait
-                </NativeSelectOption>
-                <NativeSelectOption value="landscape">
-                  Landscape
-                </NativeSelectOption>
-              </NativeSelect>
+                <SelectTrigger
+                  aria-label="Orientation"
+                  className="w-28"
+                  size="sm"
+                >
+                  <SelectValue>
+                    {page.orientation === 'landscape'
+                      ? 'Landscape'
+                      : 'Portrait'}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="portrait">Portrait</SelectItem>
+                  <SelectItem value="landscape">Landscape</SelectItem>
+                </SelectContent>
+              </Select>
             </Row>
             <Row label="Different first page">
               <Switch
@@ -767,24 +786,32 @@ export function PageSetupPopover({ className }: { className?: string }) {
           </>
         ) : (
           <Row label="Width">
-            <NativeSelect
-              aria-label="Pageless width"
-              className="w-28"
-              size="sm"
+            <Select
               value={chrome.pagelessWidth}
-              onChange={(e) => {
-                const next = PAGELESS_WIDTH_PRESETS.find(
-                  (w) => w === e.target.value
-                );
+              onValueChange={(value) => {
+                if (!value) return;
+                const next = PAGELESS_WIDTH_PRESETS.find((w) => w === value);
                 if (next) setChrome({ pagelessWidth: next });
               }}
             >
-              {PAGELESS_WIDTH_PRESETS.map((preset) => (
-                <NativeSelectOption key={preset} value={preset}>
-                  {preset.charAt(0).toUpperCase() + preset.slice(1)}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
+              <SelectTrigger
+                aria-label="Pageless width"
+                className="w-28"
+                size="sm"
+              >
+                <SelectValue>
+                  {chrome.pagelessWidth.charAt(0).toUpperCase() +
+                    chrome.pagelessWidth.slice(1)}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {PAGELESS_WIDTH_PRESETS.map((preset) => (
+                  <SelectItem key={preset} value={preset}>
+                    {preset.charAt(0).toUpperCase() + preset.slice(1)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </Row>
         )}
         <Separator />
@@ -809,24 +836,34 @@ export function PageSetupPopover({ className }: { className?: string }) {
                 })
               }
             />
-            <NativeSelect
-              aria-label="Watermark layout"
-              className="w-28"
-              size="sm"
+            <Select
               value={chrome.watermark.layout}
-              onChange={(e) => {
+              onValueChange={(value) => {
+                if (!value) return;
                 const layout = (['diagonal', 'tiled', 'banner'] as const).find(
-                  (l): l is WatermarkLayout => l === e.target.value
+                  (l): l is WatermarkLayout => l === value
                 );
                 if (layout) {
                   setChrome({ watermark: { ...chrome.watermark, layout } });
                 }
               }}
             >
-              <NativeSelectOption value="diagonal">Diagonal</NativeSelectOption>
-              <NativeSelectOption value="tiled">Tiled</NativeSelectOption>
-              <NativeSelectOption value="banner">Banner</NativeSelectOption>
-            </NativeSelect>
+              <SelectTrigger
+                aria-label="Watermark layout"
+                className="w-28"
+                size="sm"
+              >
+                <SelectValue>
+                  {chrome.watermark.layout.charAt(0).toUpperCase() +
+                    chrome.watermark.layout.slice(1)}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="diagonal">Diagonal</SelectItem>
+                <SelectItem value="tiled">Tiled</SelectItem>
+                <SelectItem value="banner">Banner</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         )}
         <Separator />

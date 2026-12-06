@@ -1,5 +1,5 @@
 {
-  "generation": "85610329c2cb90414db0cf172a32a68abd0a37fd66ce826593b3a473ee46858c",
+  "generation": "040a698669e295190b75af1b0110580ea0e886388bf4767007244eea6738f102",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -8167,8 +8167,8 @@
             "button",
             "input",
             "label",
-            "native-select",
             "popover",
+            "select",
             "separator",
             "switch",
             "toggle-group"
@@ -8244,7 +8244,8 @@
             "@plate/doc-audio-engine",
             "@plate/doc-audio-static",
             "button",
-            "popover"
+            "popover",
+            "select"
           ]
         },
         {
@@ -23555,8 +23556,8 @@
             "button",
             "input",
             "label",
-            "native-select",
             "popover",
+            "select",
             "separator",
             "switch",
             "toggle-group"
@@ -23632,7 +23633,8 @@
             "@plate/doc-audio-engine",
             "@plate/doc-audio-static",
             "button",
-            "popover"
+            "popover",
+            "select"
           ]
         },
         {
@@ -38941,8 +38943,8 @@
             "button",
             "input",
             "label",
-            "native-select",
             "popover",
+            "select",
             "separator",
             "switch",
             "toggle-group"
@@ -39018,7 +39020,8 @@
             "@plate/doc-audio-engine",
             "@plate/doc-audio-static",
             "button",
-            "popover"
+            "popover",
+            "select"
           ]
         },
         {

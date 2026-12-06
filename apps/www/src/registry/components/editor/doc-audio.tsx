@@ -44,6 +44,13 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
   type DocAudioMode,
   type DocAudioPlaybackManifest,
   type DocAudioVoiceStyle,
@@ -993,37 +1000,62 @@ export function DocAudioPlayer({
       </div>
 
       {tabs && tabs.length > 0 ? (
-        <select
-          aria-label="Audio target tab"
-          className="h-7 rounded-md border border-border bg-background px-2 text-[11px] text-foreground"
-          value={selectedTabId ?? ''}
-          onChange={(e) => {
-            const val = e.target.value || null;
-            setSelectedTabId(val);
-            if (val && onSelectTab) onSelectTab(val);
+        <Select
+          value={selectedTabId ?? '__all__'}
+          onValueChange={(value) => {
+            if (!value) return;
+            const next = value === '__all__' ? null : value;
+            setSelectedTabId(next);
+            if (next && onSelectTab) onSelectTab(next);
           }}
         >
-          <option value="">All visible tabs</option>
-          {tabs.map((tab) => (
-            <option key={tab.id} value={tab.id}>
-              {tab.label}
-            </option>
-          ))}
-        </select>
+          <SelectTrigger
+            aria-label="Audio target tab"
+            className="h-7 gap-1 px-2 text-[11px] data-[size=sm]:h-7"
+            size="sm"
+          >
+            <SelectValue>
+              {selectedTabId
+                ? (tabs.find((tab) => tab.id === selectedTabId)?.label ??
+                  'All visible tabs')
+                : 'All visible tabs'}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem className="text-xs" value="__all__">
+              All visible tabs
+            </SelectItem>
+            {tabs.map((tab) => (
+              <SelectItem className="text-xs" key={tab.id} value={tab.id}>
+                {tab.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       ) : null}
 
-      <select
-        aria-label="Playback speed"
-        className="h-7 rounded-md border border-border bg-background px-1.5 font-mono text-[11px] text-foreground"
-        value={speed}
-        onChange={(e) => setSpeed(clampDocAudioSpeed(Number(e.target.value)))}
+      <Select
+        value={String(speed)}
+        onValueChange={(value) => {
+          if (!value) return;
+          setSpeed(clampDocAudioSpeed(Number(value)));
+        }}
       >
-        {SPEED_PRESETS.map((s) => (
-          <option key={s} value={s}>
-            {s}x
-          </option>
-        ))}
-      </select>
+        <SelectTrigger
+          aria-label="Playback speed"
+          className="h-7 gap-1 px-1.5 font-mono text-[11px] data-[size=sm]:h-7"
+          size="sm"
+        >
+          <SelectValue>{speed}x</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          {SPEED_PRESETS.map((s) => (
+            <SelectItem className="font-mono text-xs" key={s} value={String(s)}>
+              {s}x
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
 
       <Popover>
         <PopoverTrigger asChild>
@@ -1048,20 +1080,32 @@ export function DocAudioPlayer({
         <PopoverContent align="end" className="w-80 space-y-2.5 p-3 text-xs">
           <div className="flex items-center justify-between">
             <span className="font-medium text-foreground">Voice Persona</span>
-            <select
-              aria-label="Voice persona"
-              className="h-7 rounded border border-border bg-background px-2 text-xs capitalize"
+            <Select
               value={voiceStyle}
-              onChange={(e) =>
-                setVoiceStyle(e.target.value as DocAudioVoiceStyle)
-              }
+              onValueChange={(value) => {
+                if (!value) return;
+                setVoiceStyle(value as DocAudioVoiceStyle);
+              }}
             >
-              {DOC_AUDIO_VOICE_STYLES.map((style) => (
-                <option key={style} value={style}>
-                  {style}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger
+                aria-label="Voice persona"
+                className="h-7 gap-1 px-2 text-xs capitalize data-[size=sm]:h-7"
+                size="sm"
+              >
+                <SelectValue>{voiceStyle}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {DOC_AUDIO_VOICE_STYLES.map((style) => (
+                  <SelectItem
+                    className="text-xs capitalize"
+                    key={style}
+                    value={style}
+                  >
+                    {style}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
           {cloudSafePrivate ? (

@@ -8016,8 +8016,8 @@
         "button",
         "input",
         "label",
-        "native-select",
         "popover",
+        "select",
         "separator",
         "switch",
         "toggle-group"
@@ -8092,7 +8092,8 @@
         "https://platejs.org/r/doc-audio-engine.json",
         "https://platejs.org/r/doc-audio-static.json",
         "button",
-        "popover"
+        "popover",
+        "select"
       ],
       "files": [
         {
