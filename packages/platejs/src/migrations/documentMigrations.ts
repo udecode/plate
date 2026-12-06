@@ -184,6 +184,11 @@ type DocumentMigrationSteps = Readonly<Record<number, DocumentMigrationStep>>;
 
 declare const documentMigrationsBrand: unique symbol;
 
+/** Expected historical schema fingerprints keyed by source version. */
+export type DocumentMigrationSourceFingerprints = Readonly<
+  Record<number, string | readonly string[]>
+>;
+
 /** Opaque, precompiled migration definition. */
 export type DocumentMigrations<
   TSteps extends DocumentMigrationSteps = DocumentMigrationSteps,
@@ -191,8 +196,9 @@ export type DocumentMigrations<
   TVersion extends number = number,
 > = Readonly<{
   [documentMigrationsBrand]: true;
+  fingerprint: string;
   id: TId;
-  sourceFingerprints: Readonly<Record<number, string>>;
+  sourceFingerprints: DocumentMigrationSourceFingerprints;
   steps: TSteps;
   version: TVersion;
 }>;
@@ -516,9 +522,15 @@ export const defineDocumentMigrations = <
   const TSteps extends DocumentMigrationSteps,
 >(
   options: Readonly<{
+    /**
+     * Expected compiled fingerprint for `schema.version`. When provided,
+     * `defineDocumentMigrations` fails fast if a plugin or schema change alters
+     * the compiled fingerprint without bumping `schema.version`.
+     */
+    fingerprint?: string;
     plugins: TPlugins;
     schema: TSchema;
-    sourceFingerprints?: Readonly<Record<number, string>>;
+    sourceFingerprints?: DocumentMigrationSourceFingerprints;
     steps: TSteps;
   }> &
     MigrationClosure<TSteps> &
@@ -548,6 +560,21 @@ export const defineDocumentMigrations = <
     throw new Error(
       'Compiled migration target does not match its named schema.'
     );
+  }
+  if (options.fingerprint !== undefined) {
+    if (
+      typeof options.fingerprint !== 'string' ||
+      options.fingerprint.length === 0
+    ) {
+      throw new TypeError(
+        'Document migration fingerprint must be a non-empty string.'
+      );
+    }
+    if (options.fingerprint !== current.fingerprint) {
+      throw new Error(
+        `Schema fingerprint mismatch for ${current.id}@${current.version}. Expected ${options.fingerprint}, compiled ${current.fingerprint}. Increment schema.version to ${current.version + 1}, register "${options.fingerprint}" in sourceFingerprints[${current.version}], add step ${current.version + 1}, and update fingerprint to "${current.fingerprint}".`
+      );
+    }
   }
 
   const steps = Object.fromEntries(
@@ -580,13 +607,35 @@ export const defineDocumentMigrations = <
             `Document migration source fingerprint ${version} must precede target version ${current.version}.`
           );
         }
-        if (typeof fingerprint !== 'string' || fingerprint.length === 0) {
-          throw new TypeError(
-            `Document migration source fingerprint ${version} must be a non-empty string.`
-          );
+        if (typeof fingerprint === 'string') {
+          if (fingerprint.length === 0) {
+            throw new TypeError(
+              `Document migration source fingerprint ${version} must be a non-empty string.`
+            );
+          }
+
+          return [version, fingerprint];
+        }
+        if (Array.isArray(fingerprint) && fingerprint.length > 0) {
+          const normalized: string[] = [];
+          let valid = true;
+
+          for (const entry of fingerprint) {
+            if (typeof entry !== 'string' || entry.length === 0) {
+              valid = false;
+              break;
+            }
+            normalized.push(entry);
+          }
+
+          if (valid) {
+            return [version, Object.freeze(normalized)];
+          }
         }
 
-        return [version, fingerprint];
+        throw new TypeError(
+          `Document migration source fingerprint ${version} must be a non-empty string or non-empty array of non-empty strings.`
+        );
       }
     )
   );
@@ -603,6 +652,7 @@ export const defineDocumentMigrations = <
     );
   }
   const definition = Object.freeze({
+    fingerprint: current.fingerprint,
     id: current.id,
     sourceFingerprints: Object.freeze(sourceFingerprints),
     steps: Object.freeze(steps),
@@ -637,6 +687,16 @@ const readDefinition = (migrations: DocumentMigrations): MigrationAuthority => {
   return authority;
 };
 
+const matchesExpectedFingerprint = (
+  actual: string,
+  expected: string | readonly string[] | undefined
+) =>
+  typeof expected === 'string'
+    ? actual === expected
+    : Array.isArray(expected)
+      ? expected.includes(actual)
+      : false;
+
 const readEnvelopeSource = (
   identity: EditorSchemaIdentity,
   migrations: DocumentMigrations,
@@ -660,9 +720,15 @@ const readEnvelopeSource = (
       ? current.fingerprint
       : migrations.sourceFingerprints[source];
 
-  if (!expected || identity.fingerprint !== expected) {
+  if (!matchesExpectedFingerprint(identity.fingerprint, expected)) {
+    if (source === current.version) {
+      throw new Error(
+        `Unknown schema fingerprint for ${migrations.id}@${source}. Got ${identity.fingerprint}, expected ${current.fingerprint}. Increment schema.version and register the previous fingerprint in sourceFingerprints.`
+      );
+    }
+
     throw new Error(
-      `Unknown schema fingerprint for ${migrations.id}@${source}.`
+      `Unknown schema fingerprint for ${migrations.id}@${source}. Got ${identity.fingerprint}.`
     );
   }
 
