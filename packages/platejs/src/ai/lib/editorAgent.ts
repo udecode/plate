@@ -4609,13 +4609,15 @@ const createEditorAgentRuntime = (
         : [input];
 
     const preparedEdits: PreparedEdit[] = [];
-    const seenKeys = new Set<NodeKey>();
+    const seenAnchorKeys = new Set<NodeKey>();
+    const seenDestructiveKeys = new Set<NodeKey>();
     const targetPaths: Array<Readonly<{ blockId: string; path: Path }>> = [];
 
     for (const rawItem of rawItems) {
       const blockId = rawItem.blockId as string;
       const expectedRevision = rawItem.expectedRevision as string;
       const mode = isSuggestEditMode(rawItem.mode) ? rawItem.mode : 'replace';
+      const isInsert = mode === 'insert_before' || mode === 'insert_after';
 
       const target = validateBlockTargetForEdit(
         blockId,
@@ -4627,7 +4629,7 @@ const createEditorAgentRuntime = (
 
       if (!target.ok) return target.error;
 
-      if (seenKeys.has(target.key)) {
+      if (!isInsert && seenDestructiveKeys.has(target.key)) {
         return makeError(
           'invalid',
           `Duplicate target block "${blockId}" in edits.`,
@@ -4635,21 +4637,27 @@ const createEditorAgentRuntime = (
         );
       }
 
-      for (const existing of targetPaths) {
-        if (
-          PathApi.isAncestor(existing.path, target.path) ||
-          PathApi.isAncestor(target.path, existing.path)
-        ) {
-          return makeError(
-            'invalid',
-            `Overlapping ancestor/descendant targets "${existing.blockId}" and "${blockId}" in edits.`,
-            preRevision
-          );
+      if (!seenAnchorKeys.has(target.key)) {
+        for (const existing of targetPaths) {
+          if (
+            PathApi.isAncestor(existing.path, target.path) ||
+            PathApi.isAncestor(target.path, existing.path)
+          ) {
+            return makeError(
+              'invalid',
+              `Overlapping ancestor/descendant targets "${existing.blockId}" and "${blockId}" in edits.`,
+              preRevision
+            );
+          }
         }
+
+        seenAnchorKeys.add(target.key);
+        targetPaths.push({ blockId: target.blockId, path: target.path });
       }
 
-      seenKeys.add(target.key);
-      targetPaths.push({ blockId: target.blockId, path: target.path });
+      if (!isInsert) {
+        seenDestructiveKeys.add(target.key);
+      }
 
       if (mode === 'delete') {
         preparedEdits.push({
@@ -5391,7 +5399,8 @@ const createEditorAgentRuntime = (
   const applyPreparedEditItem = (
     tx: EditorUpdateTransaction<any, any>,
     edit: PreparedEdit,
-    recordAffected: (id: string) => void
+    recordAffected: (id: string) => void,
+    insertedAfterCount: Map<NodeKey, number>
   ): void => {
     const liveEntry = tx.nodes.get(edit.key);
 
@@ -5413,13 +5422,27 @@ const createEditorAgentRuntime = (
     }
 
     if (edit.kind === 'insert_before' || edit.kind === 'insert_after') {
-      const insertPath =
-        edit.kind === 'insert_before' ? currentPath : PathApi.next(currentPath);
-      const parentPath = PathApi.parent(insertPath);
-      const startIndex = insertPath.at(-1) ?? 0;
+      const priorAfterCount =
+        edit.kind === 'insert_after'
+          ? (insertedAfterCount.get(edit.key) ?? 0)
+          : 0;
+      const parentPath = PathApi.parent(currentPath);
+      const anchorIndex = currentPath.at(-1) ?? 0;
+      const startIndex =
+        edit.kind === 'insert_before'
+          ? anchorIndex
+          : anchorIndex + 1 + priorAfterCount;
+      const insertPath: Path = [...parentPath, startIndex];
       const nodesToInsert = cloneDeep([...edit.blocks]);
 
       tx.nodes.insert(nodesToInsert, { at: insertPath });
+
+      if (edit.kind === 'insert_after') {
+        insertedAfterCount.set(
+          edit.key,
+          priorAfterCount + nodesToInsert.length
+        );
+      }
 
       for (let index = 0; index < nodesToInsert.length; index += 1) {
         const insertedEntry = tx.nodes.get([...parentPath, startIndex + index]);
@@ -5602,7 +5625,25 @@ const createEditorAgentRuntime = (
         }
       };
 
+      const insertedAfterCount = new Map<NodeKey, number>();
+      const insertIndices: number[] = [];
+      const mutateIndices: number[] = [];
+
       for (let index = 0; index < prepared.preparedEdits.length; index += 1) {
+        const edit = prepared.preparedEdits[index];
+
+        if (!edit) continue;
+
+        if (edit.kind === 'insert_before' || edit.kind === 'insert_after') {
+          insertIndices.push(index);
+        } else {
+          mutateIndices.push(index);
+        }
+      }
+
+      // Apply sibling insertions before in-place replace/delete so same-anchor
+      // inserts keep their anchor NodeKey live and land outside replaced blocks.
+      for (const index of [...insertIndices, ...mutateIndices]) {
         const edit = prepared.preparedEdits[index];
 
         if (!edit) continue;
@@ -5612,7 +5653,12 @@ const createEditorAgentRuntime = (
         if (lane) {
           const promoted = lane.promote({
             apply: () => {
-              applyPreparedEditItem(tx, edit, recordAffected);
+              applyPreparedEditItem(
+                tx,
+                edit,
+                recordAffected,
+                insertedAfterCount
+              );
             },
             tx,
           });
@@ -5626,7 +5672,7 @@ const createEditorAgentRuntime = (
             );
           }
         } else {
-          applyPreparedEditItem(tx, edit, recordAffected);
+          applyPreparedEditItem(tx, edit, recordAffected, insertedAfterCount);
         }
       }
 
