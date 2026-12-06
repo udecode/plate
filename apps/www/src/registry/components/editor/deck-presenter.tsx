@@ -793,6 +793,10 @@ export function DeckLiveSlide({
     );
   });
 
+  const hasBoardPlugin = useEditorSelector(editor, (current) =>
+    current.read.schema.isVoid({ children: [{ text: '' }], type: 'board' })
+  );
+
   const effectiveAuthored = React.useMemo<
     EditorViewOptions['authored'] | undefined
   >(
@@ -811,7 +815,7 @@ export function DeckLiveSlide({
     slide.kind === 'frame' &&
     !effectiveReadOnly &&
     Boolean(slide.source.boardRootKey) &&
-    editor.read.schema.isVoid({ children: [{ text: '' }], type: 'board' });
+    hasBoardPlugin;
   const requiresStaticFallback =
     (slide.kind === 'frame' && !hasLiveBoardFrame) ||
     Boolean(slide.source.hasNestedRedactions && !editable);
@@ -1211,12 +1215,15 @@ export function DeckSlideCanvas({
     }
   }, [editable, mode, revealedStep, slide]);
 
+  const hasBoardPlugin = useEditorSelector(editor, (current) =>
+    current.read.schema.isVoid({ children: [{ text: '' }], type: 'board' })
+  );
   const isLiveBoardFrame =
     mode === 'live' &&
     editable &&
     slide.kind === 'frame' &&
     Boolean(slide.source.boardRootKey) &&
-    editor.read.schema.isVoid({ children: [{ text: '' }], type: 'board' });
+    hasBoardPlugin;
 
   return (
     <div
@@ -3228,10 +3235,12 @@ function DeckEmbedInner({
   const editorValue = useEditorSelector(editor, (current) =>
     current.read.value()
   );
+  const projectedDoc = useEditorSelector(editor, (current) =>
+    resolveProjectedEditorDocument(current, projection)
+  );
   const deck = React.useMemo(
-    () =>
-      projectDeck(resolveProjectedEditorDocument(editor, projection), options),
-    [editor, options, projection]
+    () => projectDeck(projectedDoc, options),
+    [options, projectedDoc]
   );
 
   const activeTheme = React.useMemo(() => {
@@ -3505,10 +3514,12 @@ function DeckSlidePreviewInner({
   const editorValue = useEditorSelector(editor, (current) =>
     current.read.value()
   );
+  const projectedDoc = useEditorSelector(editor, (current) =>
+    resolveProjectedEditorDocument(current, projection)
+  );
   const deck = React.useMemo(
-    () =>
-      projectDeck(resolveProjectedEditorDocument(editor, projection), options),
-    [editor, options, projection]
+    () => projectDeck(projectedDoc, options),
+    [options, projectedDoc]
   );
 
   const activeTheme = React.useMemo(() => {
