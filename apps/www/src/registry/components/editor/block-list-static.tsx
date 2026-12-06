@@ -30,16 +30,21 @@ export const BlockListStatic: ListWrapper = (props) => {
   }
 
   return function BlockListStaticWrapper(innerProps) {
+    const list = innerProps.editor.plugin(BaseListPlugin);
+    const marker = list.read.marker?.(innerProps.path);
+    const listStart =
+      listType === 'numbered'
+        ? marker
+          ? marker.ordinal
+          : list.read.ordinal(innerProps.path)
+        : undefined;
+
     return (
       <List
         {...innerProps}
-        listStart={
-          listType === 'numbered'
-            ? innerProps.editor
-                .plugin(BaseListPlugin)
-                .read.ordinal(innerProps.path)
-            : undefined
-        }
+        listMarkerLabel={marker?.label}
+        listMarkerStyle={marker?.cssStyle}
+        listStart={listStart}
         listStyle={listStyle}
         listType={listType}
       />
@@ -49,12 +54,15 @@ export const BlockListStatic: ListWrapper = (props) => {
 
 function List(
   props: Parameters<NonNullable<ReturnType<ListWrapper>>>[0] & {
+    listMarkerLabel?: string;
+    listMarkerStyle?: string;
     listStart?: number;
     listStyle?: string;
     listType: ListType;
   }
 ) {
-  const { listStart, listStyle, listType } = props;
+  const { listMarkerLabel, listMarkerStyle, listStart, listStyle, listType } =
+    props;
   const isTask = listType === 'task';
   const isBullet = listType === 'bulleted';
   const isNumbered = listType === 'numbered';
@@ -62,7 +70,9 @@ function List(
   const markerStyle =
     isNumbered && listStart === undefined
       ? 'none'
-      : (listStyle ?? (isNumbered ? 'decimal' : isBullet ? 'disc' : 'none'));
+      : (listMarkerStyle ??
+        listStyle ??
+        (isNumbered ? 'decimal' : isBullet ? 'disc' : 'none'));
 
   return (
     <InnerList
@@ -73,6 +83,7 @@ function List(
           ? JSON.stringify(props.element.listLevels)
           : undefined
       }
+      data-list-marker={listMarkerLabel}
       style={{ listStyleType: markerStyle }}
       start={isNumbered ? listStart : undefined}
     >

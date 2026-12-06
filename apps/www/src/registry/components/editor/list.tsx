@@ -31,15 +31,22 @@ export const ListKit = [
 
           return element?.listType === 'bulleted';
         },
-        transformProps: ({ element, props }) => ({
-          ...props,
-          role: 'listitem',
-          style: {
-            ...props.style,
-            display: 'list-item',
-            listStyleType: element?.listStyle,
-          },
-        }),
+        transformProps: ({ editor, element, props }) => {
+          const marker = element
+            ? editor.plugin(ListPlugin).read.marker(element)
+            : undefined;
+
+          return {
+            ...props,
+            'data-list-marker': marker?.label,
+            role: 'listitem',
+            style: {
+              ...props.style,
+              display: 'list-item',
+              listStyleType: marker?.cssStyle ?? element?.listStyle,
+            },
+          };
+        },
       },
     },
     slots: {

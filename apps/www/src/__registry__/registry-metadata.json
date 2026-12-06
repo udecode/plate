@@ -1,5 +1,5 @@
 {
-  "generation": "d3bdbd09a3dcedf342ac45463be9884bb031f10750a63ccd8bf7d5566c60dc27",
+  "generation": "800291685ffc18de6a286a1da7deec611053745d85f97bbc128e03619ee9e1ef",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -704,6 +704,7 @@
           "title": "List Toolbar Button",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -16343,6 +16344,7 @@
           "title": "List Toolbar Button",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -31979,6 +31981,7 @@
           "title": "List Toolbar Button",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"

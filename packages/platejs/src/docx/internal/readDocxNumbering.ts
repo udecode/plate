@@ -12,6 +12,7 @@ export type DocxListLevel = Readonly<{
   label?: string;
   restartAfter?: number;
   start?: number;
+  style?: string;
 }>;
 
 /** The list facts one numbered Word paragraph maps to. */
@@ -55,6 +56,7 @@ const STYLE_BY_BULLET: Readonly<Record<string, string>> = {
   o: 'circle',
   '': 'square',
   '': 'disc',
+  '•': 'disc',
   '▪': 'square',
   '◦': 'circle',
 };
@@ -299,6 +301,11 @@ const toDocxListItem = (
     ? CHECKED_BY_BULLET.get(rules?.label ?? '')
     : undefined;
   const listLevels = toListLevels(num.levels);
+  const levelRule = listLevels?.[String(level + 1)];
+  const styleCoveredByLevel =
+    levelRule !== undefined &&
+    ((listStyle !== undefined && levelRule.style === listStyle) ||
+      (bullet && listStyle === undefined && levelRule.label !== undefined));
   // Word counts every instance of a definition in one sequence per level,
   // and an instance's start override resets it at the instance's first
   // paragraph there (MS-DOC 2.4.6.4), which a restart on that item counts.
@@ -318,7 +325,9 @@ const toDocxListItem = (
     listType:
       checked === undefined ? (bullet ? 'bulleted' : 'numbered') : 'task',
     ...(listLevels ? { listLevels } : {}),
-    ...(listStyle === undefined || listStyle === 'disc' ? {} : { listStyle }),
+    ...(listStyle === undefined || listStyle === 'disc' || styleCoveredByLevel
+      ? {}
+      : { listStyle }),
     ...(restart === undefined || bullet ? {} : { listRestart: restart }),
   };
 };
@@ -360,17 +369,72 @@ const readParagraphNumbering = (
 
 const toListLevels = (levels: ReadonlyMap<number, WordLevel>) => {
   const result: Record<string, DocxListLevel> = {};
+  let hasLevel0Format = false;
+  let hasDeeperFormat = false;
+  let hasAnyCustomNumberedLabel = false;
+  let hasCustomBulletLabel = false;
+  const bulletStyles = new Set<string>();
 
   for (const [index, level] of levels) {
-    // Bullet text and a level's own `%N.` add nothing to the marker Plate draws.
-    const label =
-      level.format === 'bullet' || level.label === `%${index + 1}.`
-        ? undefined
-        : level.label;
-    const entry = {
+    if (level.format === 'bullet') {
+      if (CHECKED_BY_BULLET.has(level.label ?? '')) continue;
+      const bulletStyle = STYLE_BY_BULLET[level.label ?? ''];
+
+      if (bulletStyle) bulletStyles.add(bulletStyle);
+      else if (level.label && level.label.length > 0) {
+        hasCustomBulletLabel = true;
+      }
+      continue;
+    }
+
+    const mappedFormat = STYLE_BY_FORMAT[level.format];
+
+    if (mappedFormat !== undefined) {
+      if (index === 0) hasLevel0Format = true;
+      else hasDeeperFormat = true;
+    }
+    if (level.label !== undefined && level.label !== `%${index + 1}.`) {
+      hasAnyCustomNumberedLabel = true;
+    }
+  }
+
+  const keepNumberedStyles =
+    hasDeeperFormat || (hasLevel0Format && hasAnyCustomNumberedLabel);
+  const keepBulletScheme = hasCustomBulletLabel || bulletStyles.size > 1;
+
+  for (const [index, level] of levels) {
+    if (level.format === 'bullet') {
+      if (CHECKED_BY_BULLET.has(level.label ?? '')) continue;
+
+      const bulletStyle = STYLE_BY_BULLET[level.label ?? ''];
+      const customBulletLabel =
+        bulletStyle === undefined && level.label && level.label.length > 0
+          ? level.label
+          : undefined;
+      const entry: DocxListLevel = {
+        ...(customBulletLabel === undefined
+          ? {}
+          : { label: customBulletLabel }),
+        ...(level.restart === undefined ? {} : { restartAfter: level.restart }),
+        ...(keepBulletScheme && bulletStyle !== undefined
+          ? { style: bulletStyle }
+          : {}),
+      };
+
+      if (Object.keys(entry).length > 0) result[String(index + 1)] = entry;
+      continue;
+    }
+
+    // A level's own `%N.` adds nothing to the marker Plate draws.
+    const label = level.label === `%${index + 1}.` ? undefined : level.label;
+    const style = keepNumberedStyles
+      ? (STYLE_BY_FORMAT[level.format] ?? 'decimal')
+      : undefined;
+    const entry: DocxListLevel = {
       ...(label === undefined ? {} : { label }),
       ...(level.restart === undefined ? {} : { restartAfter: level.restart }),
       ...(level.start === 1 ? {} : { start: level.start }),
+      ...(style === undefined ? {} : { style }),
     };
 
     if (Object.keys(entry).length > 0) result[String(index + 1)] = entry;

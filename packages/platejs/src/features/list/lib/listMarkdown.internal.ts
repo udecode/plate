@@ -12,7 +12,10 @@ import type {
   MarkdownOmittedPropertyInput,
 } from '../../../lib/plugin/PluginFormatContext';
 import { createListId } from './listIdentity.internal';
-import { getDocumentListOrdinal } from './listIndex.internal';
+import {
+  getDocumentListMarker,
+  getDocumentListOrdinal,
+} from './listIndex.internal';
 
 export const ownsMarkdownListType = (
   schemaView: {
@@ -56,7 +59,8 @@ export const encodeListPlainText = ({
     node.listType === 'task'
       ? `- [${node.checked ? 'x' : ' '}]`
       : node.listType === 'numbered'
-        ? `${getDocumentListOrdinal(document, root, node)}.`
+        ? (getDocumentListMarker(document, root, node)?.label ??
+          `${getDocumentListOrdinal(document, root, node)}.`)
         : '-';
 
   return `${'  '.repeat(depth)}${marker} ${children}`;

@@ -56,7 +56,7 @@ export interface BlockquoteElement extends Element {
   readonly checked?: boolean;
   readonly indent?: number;
   readonly listId?: string;
-  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; }; };
+  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; readonly style?: "circle" | "decimal" | "decimal-leading-zero" | "disc" | "lower-alpha" | "lower-roman" | "square" | "upper-alpha" | "upper-roman" | string & {  }; }; };
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
@@ -82,7 +82,7 @@ export interface CodeBlockElement extends Element {
   readonly indent?: number;
   readonly language?: string;
   readonly listId?: string;
-  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; }; };
+  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; readonly style?: "circle" | "decimal" | "decimal-leading-zero" | "disc" | "lower-alpha" | "lower-roman" | "square" | "upper-alpha" | "upper-roman" | string & {  }; }; };
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
@@ -118,7 +118,7 @@ export interface DetailsElement extends Element {
   readonly checked?: boolean;
   readonly indent?: number;
   readonly listId?: string;
-  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; }; };
+  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; readonly style?: "circle" | "decimal" | "decimal-leading-zero" | "disc" | "lower-alpha" | "lower-roman" | "square" | "upper-alpha" | "upper-roman" | string & {  }; }; };
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
@@ -166,7 +166,7 @@ export interface HeadingElement extends Element {
   readonly level: 1 | 2 | 3 | 4 | 5 | 6;
   readonly lineHeight?: number;
   readonly listId?: string;
-  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; }; };
+  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; readonly style?: "circle" | "decimal" | "decimal-leading-zero" | "disc" | "lower-alpha" | "lower-roman" | "square" | "upper-alpha" | "upper-roman" | string & {  }; }; };
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
@@ -190,7 +190,7 @@ export interface ImageElement extends Element {
   readonly crop?: { readonly bottom: number; readonly left: number; readonly right: number; readonly top: number; };
   readonly indent?: number;
   readonly listId?: string;
-  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; }; };
+  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; readonly style?: "circle" | "decimal" | "decimal-leading-zero" | "disc" | "lower-alpha" | "lower-roman" | "square" | "upper-alpha" | "upper-roman" | string & {  }; }; };
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
@@ -248,7 +248,7 @@ export interface ParagraphElement extends Element {
   readonly indent?: number;
   readonly lineHeight?: number;
   readonly listId?: string;
-  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; }; };
+  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; readonly style?: "circle" | "decimal" | "decimal-leading-zero" | "disc" | "lower-alpha" | "lower-roman" | "square" | "upper-alpha" | "upper-roman" | string & {  }; }; };
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
@@ -311,7 +311,7 @@ export interface UploadElement extends Element {
   readonly indent?: number;
   readonly kind: "audio" | "file" | "image" | "video";
   readonly listId?: string;
-  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; }; };
+  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; readonly style?: "circle" | "decimal" | "decimal-leading-zero" | "disc" | "lower-alpha" | "lower-roman" | "square" | "upper-alpha" | "upper-roman" | string & {  }; }; };
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;

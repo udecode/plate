@@ -331,6 +331,7 @@ type LevelRules = Readonly<{
   label?: string;
   restartAfter?: number;
   start?: number;
+  style?: string;
 }>;
 
 /** Convert Plate 1-based `listLevels` record into a 0-based Word level rule map. */
@@ -355,6 +356,30 @@ const getBulletChar = (level: number): string => {
   const bullets = ['\uF0B7', 'o', '\uF0A7'];
 
   return bullets[level % bullets.length];
+};
+
+const toWordBullet = (
+  style: string | undefined,
+  label: string | undefined,
+  level: number
+): Readonly<{ font: string; text: string }> => {
+  if (typeof label === 'string' && label.length > 0) {
+    return { font: 'Segoe UI Symbol', text: label };
+  }
+  switch (style) {
+    case 'disc': {
+      return { font: 'Symbol', text: '\uF0B7' };
+    }
+    case 'circle': {
+      return { font: 'Symbol', text: 'o' };
+    }
+    case 'square': {
+      return { font: 'Symbol', text: '\uF0A7' };
+    }
+    default: {
+      return { font: 'Symbol', text: getBulletChar(level) };
+    }
+  }
 };
 
 const toWordNumFmt = (style: string | undefined): string => {
@@ -592,7 +617,23 @@ class DocxNumberingRegistry {
       for (let level = 0; level < 9; level += 1) {
         const levelType = plateList?.firstKindByLevel.get(level) ?? type;
         const rules = plateList?.rules.get(level);
-        const style = plateList?.styles.get(level);
+        const observedStyle = plateList?.styles.get(level);
+        const style =
+          levelType === 'ol'
+            ? rules?.style &&
+              (observedStyle === undefined || observedStyle === 'decimal')
+              ? rules.style
+              : (observedStyle ?? rules?.style)
+            : rules?.style &&
+                (observedStyle === undefined || observedStyle === 'disc')
+              ? rules.style
+              : observedStyle !== undefined && observedStyle !== 'disc'
+                ? observedStyle
+                : rules?.style;
+        const bulletMarker =
+          levelType === 'ul'
+            ? (marker ?? toWordBullet(style, rules?.label, level))
+            : undefined;
         const indent = listTextIndent(level);
 
         levels.push(
@@ -608,7 +649,7 @@ class DocxNumberingRegistry {
               'w:val':
                 levelType === 'ol'
                   ? (rules?.label ?? toWordLvlText(style, level))
-                  : (marker?.text ?? getBulletChar(level)),
+                  : (bulletMarker?.text ?? getBulletChar(level)),
             }),
             el('w:lvlJc', { 'w:val': 'left' }),
             el('w:pPr', undefined, [
@@ -620,8 +661,8 @@ class DocxNumberingRegistry {
             levelType === 'ul'
               ? el('w:rPr', undefined, [
                   el('w:rFonts', {
-                    'w:ascii': marker?.font ?? 'Symbol',
-                    'w:hAnsi': marker?.font ?? 'Symbol',
+                    'w:ascii': bulletMarker?.font ?? 'Symbol',
+                    'w:hAnsi': bulletMarker?.font ?? 'Symbol',
                     'w:hint': 'default',
                   }),
                 ])

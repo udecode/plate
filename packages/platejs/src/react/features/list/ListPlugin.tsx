@@ -14,7 +14,9 @@ import {
 import { BaseListPlugin } from '../../../features/list/lib';
 import {
   applyListCommit,
-  readListOrdinalByKey,
+  type ListMarker,
+  type ListStyleScheme,
+  readListMarkerByKey,
   readListOrdinalChanges,
   readListRevisions,
   syncListRootIndex,
@@ -34,30 +36,59 @@ const LIST_RENUMBER_DEPENDENCIES = [
 // as in a virtualized view, walks the mounted lists instead.
 const KEYED_WRITE_LIMIT = 1024;
 
-const setStart = (
+const applyMarker = (
   list: HTMLOListElement | null | undefined,
-  ordinal: number | undefined
+  marker: ListMarker | undefined
 ) => {
-  if (list && ordinal !== undefined && list.start !== ordinal) {
-    list.start = ordinal;
+  if (!list || !marker) return;
+  if (marker.ordinal !== undefined && list.start !== marker.ordinal) {
+    list.start = marker.ordinal;
+  }
+  if (marker.label !== undefined) {
+    if (list.dataset.listMarker !== marker.label) {
+      list.dataset.listMarker = marker.label;
+    }
+    if (list.style.listStyleType !== marker.cssStyle) {
+      list.style.listStyleType = marker.cssStyle;
+    }
+  } else if (list.dataset.listMarker !== undefined) {
+    delete list.dataset.listMarker;
+    if (list.style.listStyleType !== marker.cssStyle) {
+      list.style.listStyleType = marker.cssStyle;
+    }
   }
 };
 
-const writeHost = (editor: Editor, host: HTMLElement) =>
-  setStart(
+const getDefaultLevelStyles = (editor: Editor): ListStyleScheme | undefined => {
+  const list = editor.plugin(BaseListPlugin);
+
+  return list.installed ? list.store.get().defaultLevelStyles : undefined;
+};
+
+const writeHost = (
+  editor: Editor,
+  host: HTMLElement,
+  scheme: ListStyleScheme | undefined
+) =>
+  applyMarker(
     host.querySelector('ol'),
-    readListOrdinalByKey(
+    readListMarkerByKey(
       editor,
       undefined,
-      host.dataset.editorNodeKey as NodeKey
+      host.dataset.editorNodeKey as NodeKey,
+      scheme
     )
   );
 
-const rewriteMountedLists = (editor: Editor, content: HTMLElement) => {
+const rewriteMountedLists = (
+  editor: Editor,
+  content: HTMLElement,
+  scheme: ListStyleScheme | undefined
+) => {
   for (const list of content.querySelectorAll('ol')) {
     const host = list.closest<HTMLElement>('[data-editor-node-key]');
 
-    if (host?.querySelector('ol') === list) writeHost(editor, host);
+    if (host?.querySelector('ol') === list) writeHost(editor, host, scheme);
   }
 };
 
@@ -122,12 +153,13 @@ function ListNumberWriter({ editor }: { editor: Editor }) {
     const content = dom.root();
     const previous = written.current;
     const revisions = readListRevisions(view);
+    const scheme = getDefaultLevelStyles(view);
 
     if (!content) return;
 
     written.current = revisions;
     if (previewChanged) {
-      rewriteMountedLists(view, content);
+      rewriteMountedLists(view, content, scheme);
 
       return;
     }
@@ -148,21 +180,21 @@ function ListNumberWriter({ editor }: { editor: Editor }) {
           : readListOrdinalChanges(view, indexRoot, from)?.keys;
 
       if (!keys) {
-        rewriteMountedLists(view, content);
+        rewriteMountedLists(view, content, scheme);
 
         return;
       }
       (indexRoot === root ? own : other).push(...keys);
     }
     if (own.length + other.length > KEYED_WRITE_LIMIT) {
-      rewriteMountedLists(view, content);
+      rewriteMountedLists(view, content, scheme);
 
       return;
     }
     for (const key of own) {
-      setStart(
+      applyMarker(
         dom.resolveDOMNode(key)?.querySelector('ol'),
-        readListOrdinalByKey(view, root, key)
+        readListMarkerByKey(view, root, key, scheme)
       );
     }
     if (other.length === 0) return;
@@ -171,7 +203,7 @@ function ListNumberWriter({ editor }: { editor: Editor }) {
         .map((key) => `[data-editor-node-key="${CSS.escape(key)}"]`)
         .join(',')
     )) {
-      writeHost(view, host);
+      writeHost(view, host, scheme);
     }
   }, [editor, lastCommit, preview, root, view]);
 
@@ -189,19 +221,20 @@ export const ListPlugin = toReactPlugin(BaseListPlugin, {
       return (innerProps) => {
         const numbered = listType === 'numbered';
         const List = numbered ? 'ol' : 'ul';
-        const ordinal = numbered
-          ? innerProps.editor
-              .plugin(ListPlugin)
-              .read.ordinal(innerProps.element)
-          : undefined;
+        const marker = innerProps.editor
+          .plugin(ListPlugin)
+          .read.marker(innerProps.element);
+        const ordinal = numbered ? marker?.ordinal : undefined;
 
         return (
           <List
+            data-list-marker={marker?.label}
             style={{
               listStyleType:
-                numbered && ordinal === undefined
+                marker?.cssStyle ??
+                (numbered && ordinal === undefined
                   ? 'none'
-                  : (listStyle ?? (numbered ? 'decimal' : 'disc')),
+                  : (listStyle ?? (numbered ? 'decimal' : 'disc'))),
             }}
             start={ordinal}
           >

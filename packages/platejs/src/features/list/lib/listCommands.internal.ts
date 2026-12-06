@@ -32,7 +32,8 @@ import {
   isListItem,
   isListLevels,
   LIST_FIELDS,
-  normalizeListStyle,
+  resolveDefaultListStyle,
+  type ListStyleScheme,
 } from './listIndex.internal';
 
 type ListMatch = (node: Descendant, path: Path) => boolean;
@@ -127,11 +128,36 @@ export const applyListClear = (
   return changed;
 };
 
+const collectListMembers = (
+  children: readonly Descendant[],
+  listIds: ReadonlySet<string | undefined>,
+  parentPath: Path = [],
+  result: Array<NodeEntry<Element>> = []
+): Array<NodeEntry<Element>> => {
+  children.forEach((node, index) => {
+    if (!ElementApi.isElement(node)) return;
+
+    const path = [...parentPath, index];
+
+    if (
+      isListItem(node) &&
+      node.listType !== 'task' &&
+      listIds.has(typeof node.listId === 'string' ? node.listId : undefined)
+    ) {
+      result.push([node, path]);
+    }
+    collectListMembers(node.children, listIds, path, result);
+  });
+
+  return result;
+};
+
 export const applyListSet = (
   editor: Editor,
   tx: EditorUpdateTransaction,
   match: ListMatch,
-  { at, checked, style, type }: ListSetOptions
+  { at, checked, levels, style, type }: ListSetOptions,
+  scheme?: ListStyleScheme
 ): boolean => {
   if (
     (at === undefined && !tx.selection()) ||
@@ -180,20 +206,54 @@ export const applyListSet = (
     checked === undefined &&
     selectedBlockCount === 1 &&
     tx.selection.nodes().length === 0;
+  const hasLevelsChange = levels !== undefined;
+  const expandWholeList =
+    hasLevelsChange &&
+    at === undefined &&
+    entries.some(([node]) => isListItem(node));
+  const listMembers = expandWholeList
+    ? (() => {
+        const listIds = new Set<string | undefined>(
+          entries.flatMap(([node]) =>
+            isListItem(node)
+              ? [typeof node.listId === 'string' ? node.listId : undefined]
+              : []
+          )
+        );
+        const byPath = new Map<string, NodeEntry<Element>>();
+
+        for (const entry of entries) {
+          byPath.set(entry[1].join(','), entry);
+        }
+        for (const member of collectListMembers(
+          root ? tx.root(root) : tx.children(),
+          listIds
+        )) {
+          if (!hasNonWritableBlock(editor, member[1], root)) {
+            byPath.set(member[1].join(','), member);
+          }
+        }
+
+        return [...byPath.values()].toSorted(([, left], [, right]) =>
+          PathApi.compare(left, right)
+        );
+      })()
+    : undefined;
   // Expand single-block text selections (without explicit `at` or `checked`)
   // across the current sibling run, filtering locked peers before any write.
-  const targets =
-    isSingleTextBlock && entries.length === 1 && isListItem(entries[0][0])
+  const targets = listMembers
+    ? listMembers
+    : isSingleTextBlock && entries.length === 1 && isListItem(entries[0][0])
       ? [
           entries[0],
           ...getListRunSiblings(reader, entries[0], headingType),
         ].filter(([, path]) => !hasNonWritableBlock(editor, path, root))
       : [...entries];
   const written = keyedEntries(tx, targets);
-  const explicitStyle =
-    style === undefined || style === null
-      ? undefined
-      : normalizeListStyle(type, style);
+  const validLevels =
+    levels !== undefined && levels !== null && isListLevels(levels)
+      ? levels
+      : undefined;
   // Blocks that become list items join one list: the one the first of them
   // joins, or a fresh one.
   let identity: ReturnType<typeof resolveListIdentity> | undefined;
@@ -205,6 +265,42 @@ export const applyListSet = (
       (isListItem(node) ? Math.max(1, currentIndent || 1) : currentIndent + 1);
     const preserveExistingStyle =
       style === undefined && type !== 'task' && node.listType === type;
+
+    if (!isListItem(node)) {
+      identity ??= resolveListIdentity(reader, path, {
+        depth: indent,
+        heading: headingType !== undefined && node.type === headingType,
+        headingType,
+        listType: type,
+        style:
+          style === undefined || style === null
+            ? undefined
+            : style === resolveDefaultListStyle(type, indent, scheme)
+              ? undefined
+              : style,
+      });
+    }
+
+    const effectiveLevels =
+      levels === null
+        ? undefined
+        : validLevels !== undefined
+          ? validLevels
+          : !isListItem(node)
+            ? identity?.listLevels
+            : isListLevels(node.listLevels)
+              ? node.listLevels
+              : undefined;
+    const levelRule = effectiveLevels?.[String(Math.max(1, indent))];
+    const inheritedStyle =
+      levelRule?.style ??
+      resolveDefaultListStyle(type, Math.max(1, indent), scheme);
+    const explicitStyle =
+      style === undefined || style === null || type === 'task'
+        ? undefined
+        : style === inheritedStyle && !levelRule?.label
+          ? undefined
+          : style;
     const nextStyle =
       type === 'task' || style === null
         ? undefined
@@ -213,16 +309,6 @@ export const applyListSet = (
           : preserveExistingStyle && typeof node.listStyle === 'string'
             ? node.listStyle
             : undefined;
-
-    if (!isListItem(node)) {
-      identity ??= resolveListIdentity(reader, path, {
-        depth: indent,
-        heading: headingType !== undefined && node.type === headingType,
-        headingType,
-        listType: type,
-        style: nextStyle,
-      });
-    }
 
     const nextChecked =
       checked ?? (typeof node.checked === 'boolean' ? node.checked : false);
@@ -238,13 +324,20 @@ export const applyListSet = (
         ...(!isListItem(node) && identity?.listId !== undefined
           ? { listId: identity.listId }
           : {}),
-        ...(!isListItem(node) && identity?.listLevels !== undefined
-          ? { listLevels: identity.listLevels }
-          : {}),
+        ...(validLevels !== undefined
+          ? { listLevels: validLevels }
+          : !isListItem(node) &&
+              levels !== null &&
+              identity?.listLevels !== undefined
+            ? { listLevels: identity.listLevels }
+            : {}),
       },
       { at: key }
     );
 
+    if (levels === null && Object.hasOwn(node, 'listLevels')) {
+      tx.nodes.unset('listLevels', { at: key });
+    }
     if (type !== 'task' && Object.hasOwn(node, 'checked')) {
       tx.nodes.unset('checked', { at: key });
     }
@@ -268,7 +361,8 @@ export const applyListToggle = (
   editor: Editor,
   tx: EditorUpdateTransaction,
   match: ListMatch,
-  { at, type }: ListToggleOptions
+  { at, type }: ListToggleOptions,
+  scheme?: ListStyleScheme
 ): boolean => {
   if (
     (at === undefined && !tx.selection()) ||
@@ -302,7 +396,7 @@ export const applyListToggle = (
     return didListFieldsChange(tx, unset);
   }
 
-  return applyListSet(editor, tx, match, { at, type });
+  return applyListSet(editor, tx, match, { at, type }, scheme);
 };
 
 export const applyListRestart = (

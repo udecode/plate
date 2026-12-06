@@ -20,17 +20,21 @@ export const BlockList: ListWrapper = (props) => {
   if (!listType || listType === 'bulleted') return undefined;
 
   return function BlockListWrapper(innerProps) {
+    const list = innerProps.editor.plugin(ListPlugin);
+    const marker = list.read.marker?.(innerProps.element);
+    const listStart =
+      listType === 'numbered'
+        ? marker
+          ? marker.ordinal
+          : list.read.ordinal(innerProps.element)
+        : undefined;
+
     return (
       <List
         {...innerProps}
-        listStart={
-          listType === 'numbered'
-            ? innerProps.editor
-                .plugin(ListPlugin)
-                .read.ordinal(innerProps.element)
-            : undefined
-        }
-        listStyle={listStyle}
+        listMarkerLabel={marker?.label}
+        listStart={listStart}
+        listStyle={marker?.cssStyle ?? listStyle}
         listType={listType}
       />
     );
@@ -40,12 +44,13 @@ export const BlockList: ListWrapper = (props) => {
 function List(
   props: Parameters<ListWrapper>[0] & {
     lineBreakBadge?: React.ReactNode;
+    listMarkerLabel?: string;
     listStart?: number;
     listStyle?: string;
     listType: ListType;
   }
 ) {
-  const { listStart, listStyle, listType } = props;
+  const { listMarkerLabel, listStart, listStyle, listType } = props;
   const isTask = listType === 'task';
   const isNumbered = listType === 'numbered';
   const InnerList = isNumbered ? 'ol' : 'ul';
@@ -63,6 +68,7 @@ function List(
           ? JSON.stringify(props.element.listLevels)
           : undefined
       }
+      data-list-marker={listMarkerLabel}
       style={{ listStyleType: markerStyle }}
       start={isNumbered ? listStart : undefined}
     >

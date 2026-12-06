@@ -49,17 +49,25 @@ import {
 import { adoptListBlocks, joinInsertedListItem } from './listIdentity.internal';
 import {
   applyListCommit,
-  getElementListStyle,
+  createListLevels,
+  formatListOrdinal,
   getHeadingType,
   isListItem,
   isListLevels,
   isListOrdinal,
+  LIST_PRESETS,
+  LIST_STYLE_SCHEMES,
   LIST_TYPES,
   listItemDepth,
-  normalizeListStyle,
+  readListMarker,
   readListOrdinal,
+  resolveElementListStyle,
   type ListLevel,
   type ListLevels,
+  type ListMarker,
+  type ListPreset,
+  type ListPresetId,
+  type ListStyleScheme,
 } from './listIndex.internal';
 import {
   handleListDeleteBackward,
@@ -75,7 +83,33 @@ import {
 import { landListPaste } from './listPaste.internal';
 import { createListRules } from './listRules.internal';
 
-export type { ListLevel, ListLevels };
+export {
+  createListLevels,
+  formatListOrdinal,
+  LIST_PRESETS,
+  LIST_STYLE_SCHEMES,
+};
+export type {
+  ListLevel,
+  ListLevels,
+  ListMarker,
+  ListPreset,
+  ListPresetId,
+  ListStyleScheme,
+};
+
+/** Configuration state for `BaseListPlugin`. */
+export type ListPluginState = {
+  /**
+   * Default per-depth marker style cycles (`1`-based depth cycles through each
+   * sequence). Defaults to flat `'disc'` / `'decimal'`.
+   */
+  defaultLevelStyles: ListStyleScheme;
+};
+
+const initialListState: ListPluginState = {
+  defaultLevelStyles: LIST_STYLE_SCHEMES.flat,
+};
 
 /** Canonical list kind stored on `element.listType`. */
 export type ListType = 'bulleted' | 'numbered' | 'task';
@@ -98,7 +132,9 @@ export type ListSetOptions = {
   at?: Location | NodeSelection;
   /** Explicit checked state when `type` is `'task'`; omitted preserves existing boolean or defaults to `false`. */
   checked?: boolean;
-  /** Omitted preserves same-type `listStyle` (resets on cross-type conversion); `null` resets to default marker. */
+  /** Multi-level scheme applied across the active list; `null` clears `listLevels`. */
+  levels?: ListLevels | null;
+  /** Omitted preserves same-type `listStyle` (resets on cross-type conversion); `null` clears per-item `listStyle`. */
   style?: ListStyle | null;
   type: ListType;
 };
@@ -125,6 +161,7 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
     indentShift.of(planListIndentShift),
   ],
   dependencies: [BaseIndentPlugin],
+  initialState: initialListState,
   schema: ({ targetElementTypes }) => ({
     properties: {
       checked: schema.elementProperty(property.boolean(), {
@@ -161,7 +198,7 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
         typeChange: 'preserve-if-allowed',
       }),
       listLevels: schema.elementProperty(
-        property.json({ validate: isListLevels, validationVersion: 1 }),
+        property.json({ validate: isListLevels, validationVersion: 2 }),
         {
           landing: 'adopt',
           target: target.types(targetElementTypes),
@@ -294,7 +331,25 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
         applyListCommit(editor, commit);
       },
     },
-    read: ({ editor: readEditor, state }) => ({
+    read: ({ editor: readEditor, state, store }) => ({
+      /**
+       * Resolves the visual marker for a list item with deterministic precedence:
+       * explicit `element.listStyle` -> `element.listLevels[depth]` (`style` and
+       * expanded `label`) -> plugin `defaultLevelStyles` cycle for `(listType, depth)`.
+       */
+      marker: (at: NodeTarget<Element>): ListMarker | undefined => {
+        const entry = state.nodes.get(at, { match: ElementApi.isElement });
+
+        if (!entry) return undefined;
+
+        return readListMarker(
+          readEditor,
+          state,
+          entry[0],
+          entry[1],
+          store.get().defaultLevelStyles
+        );
+      },
       /**
        * Number shown for a numbered list item: its `listRestart`, or its count in
        * its list at its level, opened at its `listStart`, its level's `listLevels`
@@ -320,7 +375,7 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
         const selection = state.selection();
 
         if (!selection) return false;
-        const normalizedStyle = normalizeListStyle(type, style);
+        const scheme = store.get().defaultLevelStyles;
 
         return state.nodes.some({
           match: (node) => {
@@ -329,7 +384,7 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
             return (
               node.listType === type &&
               (style === undefined ||
-                getElementListStyle(node) === normalizedStyle)
+                resolveElementListStyle(node, scheme) === style)
             );
           },
         });
@@ -366,8 +421,9 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
         priority: 5,
       },
     },
-    update: ({ tx }) => {
+    update: ({ store, tx }) => {
       const match = () => getInjectMatch(editor, plugin);
+      const scheme = () => store.get().defaultLevelStyles;
       const insertList = (
         { type }: { type: ListType },
         options: BlockInsertOptions
@@ -425,10 +481,10 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
             applyListRestart(editor, tx, options)
         ),
         set: txLocate(locateAt(0), (options: ListSetOptions) =>
-          applyListSet(editor, tx, match(), options)
+          applyListSet(editor, tx, match(), options, scheme())
         ),
         toggle: txLocate(locateAt(0), (options: ListToggleOptions) =>
-          applyListToggle(editor, tx, match(), options)
+          applyListToggle(editor, tx, match(), options, scheme())
         ),
         upsert: txLocate(
           locateAt(1, 'after', 'before'),

@@ -22,19 +22,55 @@ import {
 } from '../../../facade';
 import { failInvariant } from '../../../internal/failInvariant';
 import { BaseHeadingPlugin } from '../../basic-nodes';
-import type { ListStyle, ListType } from './BaseListPlugin';
 import {
   changeLanes,
   countAll,
   createLanes,
   DEFAULT_LIST_ID,
+  hasCompoundLevelLabel,
   type EntryOrder,
   type ListEntry,
   type ListFacts,
   type ListLanes,
   numberingMetrics,
+  readAncestorEntries,
   sitsBetweenAnchors,
 } from './listNumbering.internal';
+import {
+  type AncestorValue,
+  buildListMarker,
+  isListItem,
+  isListLevels,
+  isListOrdinal,
+  listItemDepth,
+  type ListMarker,
+  type ListStyleScheme,
+} from './listSchemes.internal';
+
+export {
+  createListLevels,
+  formatCssListMarker,
+  formatListOrdinal,
+  getElementListStyle,
+  isListItem,
+  isListLevels,
+  isListOrdinal,
+  isListType,
+  LIST_PRESETS,
+  LIST_STYLE_SCHEMES,
+  LIST_TYPES,
+  listDepth,
+  listItemDepth,
+  normalizeListStyle,
+  resolveDefaultListStyle,
+  resolveElementListStyle,
+  type ListLevel,
+  type ListLevels,
+  type ListMarker,
+  type ListPreset,
+  type ListPresetId,
+  type ListStyleScheme,
+} from './listSchemes.internal';
 
 export const LIST_FIELDS = [
   'checked',
@@ -45,88 +81,6 @@ export const LIST_FIELDS = [
   'listStyle',
   'listType',
 ] as const;
-
-export const LIST_TYPES = [
-  'bulleted',
-  'numbered',
-  'task',
-] as const satisfies readonly ListType[];
-
-/** One level's numbering rules, as Word stores them per list. */
-export type ListLevel = Readonly<{
-  /** Word's level text, such as `%1.%2.`; stored for round trips, never drawn. */
-  label?: string;
-  /**
-   * The deepest shallower level whose items restart this level: 0 never
-   * restarts it, and a missing value restarts it after any shallower item.
-   */
-  restartAfter?: number;
-  /** The number a run at this level opens with when its item sets none. */
-  start?: number;
-}>;
-
-/** Level rules of one list, keyed by level, copied onto each of its items. */
-export type ListLevels = Readonly<Record<string, ListLevel>>;
-
-export const isListOrdinal = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value);
-
-const isListLevel = (value: unknown): value is ListLevel => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-
-  const { label, restartAfter, start, ...rest } = value as Record<
-    string,
-    unknown
-  >;
-
-  return (
-    Object.keys(rest).length === 0 &&
-    (label === undefined || typeof label === 'string') &&
-    (restartAfter === undefined ||
-      (isListOrdinal(restartAfter) && restartAfter >= 0)) &&
-    (start === undefined || isListOrdinal(start))
-  );
-};
-
-export const isListLevels = (value: unknown): value is ListLevels =>
-  typeof value === 'object' &&
-  value !== null &&
-  !Array.isArray(value) &&
-  Object.entries(value).every(
-    ([level, rule]) => /^[1-9]\d*$/.test(level) && isListLevel(rule)
-  );
-
-export const isListType = (value: unknown): value is ListType =>
-  LIST_TYPES.some((type) => type === value);
-
-export const isListItem = (node: Element) => isListType(node.listType);
-
-export const listItemDepth = (node: Element) =>
-  typeof node.indent === 'number' ? node.indent : 1;
-
-export const listDepth = (node: Element) =>
-  isListItem(node) ? listItemDepth(node) : Number(node.indent ?? 0);
-
-export const normalizeListStyle = (
-  type: ListType,
-  style: ListStyle | undefined
-) =>
-  (type === 'bulleted' && style === 'disc') ||
-  (type === 'numbered' && style === 'decimal') ||
-  type === 'task'
-    ? undefined
-    : style;
-
-export const getElementListStyle = (element: Element): string | undefined => {
-  const style =
-    typeof element.listStyle === 'string' ? element.listStyle : undefined;
-
-  return isListType(element.listType)
-    ? normalizeListStyle(element.listType, style)
-    : style;
-};
 
 export const getHeadingType = (editor: Editor) => {
   const heading = editor.plugin(BaseHeadingPlugin);
@@ -202,6 +156,7 @@ type RootIndex = {
   changes: Array<{ keys: NodeKey[]; revision: number }>;
   lists: Map<string, ListLanes<NodeKey>>;
   revision: number;
+  snapshot: EditorSnapshot;
 };
 
 const CHANGE_LOG_LIMIT = 64;
@@ -266,17 +221,17 @@ const contentFacts = (isContent: ContentCheck): FactsReader => {
 };
 
 const buildRootIndex = (
-  children: readonly Descendant[],
-  keyAt: (path: Path) => NodeKey | null | undefined,
+  snapshot: EditorSnapshot,
   factsOf: FactsReader
 ): RootIndex => {
+  const { children } = snapshot;
   const byKey = new Map<NodeKey, ListEntry<NodeKey>>();
   const entries = new Map<string, Array<ListEntry<NodeKey>>>();
   const lists = new Map<string, ListLanes<NodeKey>>();
 
   visitElements(children, (element, path) => {
     const facts = factsOf(element);
-    const key = facts && keyAt(path);
+    const key = facts && snapshot.index.keyAt(path);
 
     if (!facts || !key) return;
 
@@ -293,7 +248,7 @@ const buildRootIndex = (
     lists.set(id, createLanes(list));
   }
 
-  return { byKey, changes: [], children, lists, revision: 0 };
+  return { byKey, changes: [], children, lists, revision: 0, snapshot };
 };
 
 // A rebuild moves the revision and logs every key, so each view rewrites its
@@ -307,11 +262,7 @@ const rebuildRootIndex = (
   const roots = ensureLaneRoots(editor);
 
   const previous = roots.get(root);
-  const index = buildRootIndex(
-    snapshot.children,
-    (path) => snapshot.index.keyAt(path),
-    factsOf
-  );
+  const index = buildRootIndex(snapshot, factsOf);
 
   if (previous) {
     index.revision = previous.revision + 1;
@@ -364,6 +315,7 @@ export const applyListCommit = (editor: Editor, commit: EditorCommit) => {
     ) {
       if (index.children === before.children) {
         index.children = after.children;
+        index.snapshot = after;
       } else {
         rebuildRootIndex(editor, root, after, content());
       }
@@ -544,11 +496,125 @@ const updateRootIndex = (
   }
 
   index.children = after.children;
+  index.snapshot = after;
   if (changedKeys.length > 0) {
     index.revision += 1;
     index.changes.push({ keys: changedKeys, revision: index.revision });
     if (index.changes.length > CHANGE_LOG_LIMIT) index.changes.shift();
   }
+};
+
+const readIndexAncestors = (
+  index: RootIndex,
+  entry: ListEntry<NodeKey>
+): ReadonlyMap<number, AncestorValue> | undefined => {
+  if (!hasCompoundLevelLabel(entry.facts)) return undefined;
+
+  const lanes = index.lists.get(entry.facts.id);
+
+  if (!lanes) return undefined;
+
+  const entries = readAncestorEntries(lanes, entry, orderIn(index.snapshot));
+
+  if (entries.size === 0) return undefined;
+
+  const result = new Map<number, AncestorValue>();
+
+  for (const [level, ancestor] of entries) {
+    if (ancestor.ordinal === undefined) continue;
+    const ancestorPath = index.snapshot.index.pathOf(ancestor.key);
+    const ancestorNode = ancestorPath
+      ? nodeAt(index.snapshot.children, ancestorPath)
+      : undefined;
+
+    result.set(level, {
+      element: ElementApi.isElement(ancestorNode) ? ancestorNode : undefined,
+      ordinal: ancestor.ordinal,
+    });
+  }
+
+  return result;
+};
+
+/**
+ * Resolves the full visual marker (style, optional expanded compound/custom label,
+ * CSS `listStyleType`, and numeric ordinal) for a list item.
+ */
+export const readListMarker = (
+  editor: Editor,
+  state: EditorCoreStateView,
+  element: Element,
+  _path: Path,
+  scheme?: ListStyleScheme
+): ListMarker | undefined => {
+  if (!isListItem(element)) return undefined;
+  if (element.listType !== 'numbered') {
+    return buildListMarker(element, undefined, undefined, scheme);
+  }
+
+  const snapshot = state.runtime.snapshot();
+  const root = state.view.root() ?? 'main';
+  const factsOf = contentFacts(state.nodes.isContent);
+
+  if (isDocumentView(editor)) {
+    const counted = countDetached(snapshot.children, factsOf).get(element);
+
+    return buildListMarker(
+      element,
+      counted?.ordinal,
+      counted?.ancestors,
+      scheme
+    );
+  }
+
+  const roots = getLaneRoots(editor);
+  const index = roots?.get(root);
+
+  if (index && index.children !== snapshot.children) {
+    const counted = countDetached(snapshot.children, factsOf).get(element);
+
+    return buildListMarker(
+      element,
+      counted?.ordinal,
+      counted?.ancestors,
+      scheme
+    );
+  }
+
+  const key = state.key(element);
+
+  if (!key) return buildListMarker(element, undefined, undefined, scheme);
+  if (snapshot.index.pathOf(key) === null) {
+    if (state.view.root() !== undefined) {
+      return buildListMarker(element, undefined, undefined, scheme);
+    }
+
+    for (const [candidateRoot, candidateIndex] of roots ?? []) {
+      const item = candidateIndex.byKey.get(key);
+
+      if (item && candidateIndex.children === state.root(candidateRoot)) {
+        return buildListMarker(
+          element,
+          item.ordinal,
+          readIndexAncestors(candidateIndex, item),
+          scheme
+        );
+      }
+    }
+
+    return buildListMarker(element, undefined, undefined, scheme);
+  }
+
+  const activeIndex =
+    index ?? rebuildRootIndex(editor, root, snapshot, factsOf);
+  const entry = activeIndex.byKey.get(key);
+
+  return buildListMarker(
+    element,
+    entry?.ordinal,
+    entry ? readIndexAncestors(activeIndex, entry) : undefined,
+    scheme
+  );
 };
 
 /**
@@ -572,14 +638,14 @@ export const readListOrdinal = (
   const factsOf = contentFacts(state.nodes.isContent);
 
   if (isDocumentView(editor)) {
-    return countDetached(snapshot.children, factsOf).get(element);
+    return countDetached(snapshot.children, factsOf).get(element)?.ordinal;
   }
 
   const roots = getLaneRoots(editor);
   const index = roots?.get(root);
 
   if (index && index.children !== snapshot.children) {
-    return countDetached(snapshot.children, factsOf).get(element);
+    return countDetached(snapshot.children, factsOf).get(element)?.ordinal;
   }
 
   const key = state.key(element);
@@ -664,9 +730,53 @@ export const readListOrdinalByKey = (
   return undefined;
 };
 
+/** The current marker of one key, including expanded compound labels when present. */
+export const readListMarkerByKey = (
+  editor: Editor,
+  root: RootKey | undefined,
+  key: NodeKey,
+  scheme?: ListStyleScheme
+): ListMarker | undefined => {
+  const roots = getLaneRoots(editor);
+  const readFrom = (index: RootIndex): ListMarker | undefined => {
+    const item = index.byKey.get(key);
+
+    if (!item) return undefined;
+    const path = index.snapshot.index.pathOf(key);
+    const node = path ? nodeAt(index.snapshot.children, path) : undefined;
+
+    if (!ElementApi.isElement(node)) return undefined;
+
+    return buildListMarker(
+      node,
+      item.ordinal,
+      readIndexAncestors(index, item),
+      scheme
+    );
+  };
+
+  if (root !== undefined) {
+    const index = roots?.get(root);
+
+    return index ? readFrom(index) : undefined;
+  }
+  for (const index of roots?.values() ?? []) {
+    const marker = readFrom(index);
+
+    if (marker) return marker;
+  }
+
+  return undefined;
+};
+
+type DetachedListCount = Readonly<{
+  ancestors?: ReadonlyMap<number, AncestorValue>;
+  ordinal: number;
+}>;
+
 const detachedOrdinals = new WeakMap<
   readonly Descendant[],
-  WeakMap<FactsReader, WeakMap<Element, number>>
+  WeakMap<FactsReader, WeakMap<Element, DetachedListCount>>
 >();
 
 // One count of a root's content keyed by element, cached for the content's
@@ -686,7 +796,7 @@ const countDetached = (
 
   if (known) return known;
 
-  const values = new WeakMap<Element, number>();
+  const values = new WeakMap<Element, DetachedListCount>();
   const lists = new Map<string, Array<ListEntry<Element>>>();
 
   byReader.set(factsOf, values);
@@ -703,8 +813,43 @@ const countDetached = (
   });
   for (const list of lists.values()) {
     countAll(list);
+    const needsAncestors = list.some((entry) =>
+      hasCompoundLevelLabel(entry.facts)
+    );
+    const active = needsAncestors
+      ? new Map<number, AncestorValue>()
+      : undefined;
+
     for (const entry of list) {
-      if (entry.ordinal !== undefined) values.set(entry.key, entry.ordinal);
+      if (active) {
+        for (const level of [...active.keys()]) {
+          if (level > entry.facts.level) {
+            const restartAfter =
+              entry.facts.levels?.[String(level)]?.restartAfter;
+            const limit =
+              restartAfter === 0
+                ? Number.NEGATIVE_INFINITY
+                : Math.min(level - 1, restartAfter ?? level - 1);
+
+            if (entry.facts.level <= limit) active.delete(level);
+          }
+        }
+      }
+      if (entry.ordinal !== undefined) {
+        const ancestors =
+          active && hasCompoundLevelLabel(entry.facts)
+            ? new Map(active)
+            : undefined;
+
+        values.set(entry.key, {
+          ...(ancestors ? { ancestors } : {}),
+          ordinal: entry.ordinal,
+        });
+        active?.set(entry.facts.level, {
+          element: entry.key,
+          ordinal: entry.ordinal,
+        });
+      }
     }
   }
 
@@ -721,4 +866,23 @@ export const getDocumentListOrdinal = (
 ): number | undefined =>
   element.listType === 'numbered'
     ? countDetached(getDocumentRoot(document, root), readListFacts).get(element)
+        ?.ordinal
     : undefined;
+
+export const getDocumentListMarker = (
+  document: EditorDocumentValue,
+  root: RootKey,
+  element: Element,
+  scheme?: ListStyleScheme
+): ListMarker | undefined => {
+  if (!isListItem(element)) return undefined;
+  if (element.listType !== 'numbered') {
+    return buildListMarker(element, undefined, undefined, scheme);
+  }
+  const counted = countDetached(
+    getDocumentRoot(document, root),
+    readListFacts
+  ).get(element);
+
+  return buildListMarker(element, counted?.ordinal, counted?.ancestors, scheme);
+};

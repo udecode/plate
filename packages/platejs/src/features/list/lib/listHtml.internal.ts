@@ -9,11 +9,13 @@ import {
 } from '../../indent/lib/indentHtml.internal';
 import { createListId } from './listIdentity.internal';
 import {
+  getDocumentListMarker,
   getDocumentListOrdinal,
   isListLevels,
   isListOrdinal,
   isListType,
   type LIST_FIELDS,
+  listItemDepth,
   normalizeListStyle,
 } from './listIndex.internal';
 
@@ -141,11 +143,32 @@ export const decodeListHtmlProperties = ({
     element.getAttribute('data-editor-html-list-restart')
   );
   const rawListStyle = element.getAttribute('data-editor-html-list-style');
-  const listStyle =
-    rawListStyle ||
-    element.style.listStyleType ||
-    listParent?.style.listStyleType ||
-    undefined;
+  const cssListStyle =
+    element.style.listStyleType || listParent?.style.listStyleType || undefined;
+  const listLevels = readListLevels(
+    element.getAttribute('data-editor-html-list-levels') ?? undefined
+  );
+  const encodedIndent = readNumber(
+    element.getAttribute('data-editor-html-indent')
+  );
+  const levelStyle =
+    encodedIndent !== undefined
+      ? listLevels?.[String(encodedIndent)]?.style
+      : undefined;
+  const isCustomCssMarker =
+    cssListStyle !== undefined &&
+    (cssListStyle === 'none' ||
+      cssListStyle.startsWith('"') ||
+      cssListStyle.startsWith("'"));
+  const inheritedCssStyle =
+    isCustomCssMarker ||
+    (encodedListType &&
+      !rawListStyle &&
+      levelStyle !== undefined &&
+      cssListStyle === levelStyle)
+      ? undefined
+      : cssListStyle;
+  const listStyle = rawListStyle || inheritedCssStyle || undefined;
   const standaloneListType = listParent
     ? undefined
     : listStyle === undefined ||
@@ -161,12 +184,10 @@ export const decodeListHtmlProperties = ({
         : listParent?.tagName === 'UL'
           ? 'bulleted'
           : standaloneListType;
-  const normalizedListStyle = listType
-    ? normalizeListStyle(listType, listStyle)
-    : listStyle;
-  const listLevels = readListLevels(
-    element.getAttribute('data-editor-html-list-levels') ?? undefined
-  );
+  const normalizedListStyle =
+    listType && (!listLevels || levelStyle === undefined)
+      ? normalizeListStyle(listType, listStyle)
+      : listStyle;
   const listId = element.getAttribute('data-editor-html-list-id');
 
   if (checked !== undefined) preserve('data-editor-html-checked');
@@ -532,6 +553,14 @@ export const encodeListHtml = <TContent>({
     typeof node.listStyle === 'string' ? node.listStyle : undefined;
   const listType = isListType(node.listType) ? node.listType : undefined;
   const ordinal = getDocumentListOrdinal(document, root, node);
+  const levelRule = isListLevels(node.listLevels)
+    ? node.listLevels[String(Math.max(1, listItemDepth(node)))]
+    : undefined;
+  const resolvedMarker =
+    listStyle === undefined && (levelRule?.style || levelRule?.label)
+      ? getDocumentListMarker(document, root, node)
+      : undefined;
+  const htmlListStyleType = listStyle ?? resolvedMarker?.cssStyle;
 
   return {
     attributes: {
@@ -565,7 +594,7 @@ export const encodeListHtml = <TContent>({
       },
     ],
     style: {
-      listStyleType: listStyle,
+      listStyleType: htmlListStyleType,
     },
     tag: listType === 'numbered' ? ('ol' as const) : ('ul' as const),
   };

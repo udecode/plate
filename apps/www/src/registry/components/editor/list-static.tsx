@@ -15,15 +15,22 @@ export const BaseListKit = [
         nodeKey: 'listType',
         query: ({ editor, nodeProps }) =>
           !!nodeProps.element && drawsBulletOnRoot(editor, nodeProps.element),
-        transformProps: ({ element, props }) => ({
-          ...props,
-          role: 'listitem',
-          style: {
-            ...props.style,
-            display: 'list-item',
-            listStyleType: element?.listStyle,
-          },
-        }),
+        transformProps: ({ editor, element, path, props }) => {
+          const marker = element
+            ? editor.plugin(BaseListPlugin).read.marker(path ?? element)
+            : undefined;
+
+          return {
+            ...props,
+            'data-list-marker': marker?.label,
+            role: 'listitem',
+            style: {
+              ...props.style,
+              display: 'list-item',
+              listStyleType: marker?.cssStyle ?? element?.listStyle,
+            },
+          };
+        },
       },
     },
     slots: {
