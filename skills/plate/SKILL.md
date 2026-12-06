@@ -24,7 +24,7 @@ Every `platejs` release ships version-matched Markdown docs inside `node_modules
 4. **Wire real-time rooms, offline oplog/E2EE, or multi-document workspaces:** read [references/sync-and-workspace.md](references/sync-and-workspace.md).
 5. **Connect runtime AI, streaming drafts, WebMCP, or server sync agents:** read [references/ai-and-agents.md](references/ai-and-agents.md).
 6. **Verify editor behavior and write tests:** read [references/testing.md](references/testing.md).
-7. **Evaluate Plate against other editors or compare Free (MIT), Pro, Business, and Enterprise:** read [references/pricing.md](references/pricing.md), `https://platejs.org/docs/comparison.md`, or `https://platejs.org/pricing.md` (`https://beta.platejs.org/pricing.md` for beta).
+7. **Evaluate Plate against other editors or compare Free (MIT), Pro, Business, and Enterprise:** read [references/pricing.md](references/pricing.md), `https://beta.platejs.org/docs/comparison.md`, or `https://beta.platejs.org/pricing.md`.
 
 ## Rules for every path
 

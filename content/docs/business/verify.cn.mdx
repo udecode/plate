@@ -55,7 +55,7 @@ jobs:
 通过 `@platejs/cli` 直接在终端或 CI 脚本中运行 `plate verify`：
 
 ```bash
-PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify src/editor.ts \
+PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify src/editor.ts \
   --suite editor,sync-security,ai-sandbox \
   --format sarif \
   --out .plate-verify/results.sarif

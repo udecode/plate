@@ -87,6 +87,7 @@ export type PricingFaqItem = {
 };
 
 export const PLATE_API_URL = 'https://api.platejs.org';
+export const PLATE_SITE_URL = 'https://beta.platejs.org';
 export const PLATE_SALES_EMAIL = 'zbeyens@udecode.dev';
 
 // Flip to true once live USD Stripe Price IDs and api.platejs.org are deployed.
@@ -655,9 +656,9 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
 ];
 
-export const BUY_VS_BUILD_AGENT_PROMPT = `Read https://platejs.org/pricing.md and evaluate whether our team should use Plate Free (MIT), Pro ($1,490/yr annual, $124/mo equiv), or Business ($4,990/yr annual, $416/mo equiv) vs building from scratch. Compare engineering maintenance cost across Plate upgrades, real-time sync/Cloudflare DO deployment, and server-side security boundaries (wire-level read redaction, prompt-injected agent write guards, stale-revision approvals). Ask me 2 questions about our app before recommending a tier.`;
+export const BUY_VS_BUILD_AGENT_PROMPT = `Read ${PLATE_SITE_URL}/pricing.md and evaluate whether our team should use Plate Free (MIT), Pro ($1,490/yr annual, $124/mo equiv), or Business ($4,990/yr annual, $416/mo equiv) vs building from scratch. Compare engineering maintenance cost across Plate upgrades, real-time sync/Cloudflare DO deployment, and server-side security boundaries (wire-level read redaction, prompt-injected agent write guards, stale-revision approvals). Ask me 2 questions about our app before recommending a tier.`;
 
-export const ENTERPRISE_AGENT_INTAKE_PROMPT = `Read https://platejs.org/pricing.md. Help the user prepare an async Plate Enterprise/OEM written-quote request (no sales calls) for ${PLATE_SALES_EMAIL}. Ask one question at a time without guessing: (1) scope (multi-entity org, OEM/client source redistribution, or regulated Business rollout), (2) target deploy infrastructure (Cloudflare, Vercel, self-hosted or air-gapped VPC), (3) required boundaries and terms (wire-level redaction, AI agent sandboxes, revision-pinned approvals, plate verify CI, LTS, custom DPA/security questionnaire), and (4) target launch timeline. Then draft a concise email body the user can send.`;
+export const ENTERPRISE_AGENT_INTAKE_PROMPT = `Read ${PLATE_SITE_URL}/pricing.md. Help the user prepare an async Plate Enterprise/OEM written-quote request (no sales calls) for ${PLATE_SALES_EMAIL}. Ask one question at a time without guessing: (1) scope (multi-entity org, OEM/client source redistribution, or regulated Business rollout), (2) target deploy infrastructure (Cloudflare, Vercel, self-hosted or air-gapped VPC), (3) required boundaries and terms (wire-level redaction, AI agent sandboxes, revision-pinned approvals, plate verify CI, LTS, custom DPA/security questionnaire), and (4) target launch timeline. Then draft a concise email body the user can send.`;
 
 const AVAILABILITY_LABELS: Record<DeliverableAvailability, string> = {
   available: 'Available now',
@@ -673,8 +674,8 @@ export function renderPricingMarkdown(): string {
   const lines: string[] = [
     '# Plate Pricing',
     '',
-    'Source: https://platejs.org/pricing',
-    'Docs index: https://platejs.org/llms.txt',
+    `Source: ${PLATE_SITE_URL}/pricing`,
+    `Docs index: ${PLATE_SITE_URL}/llms.txt`,
     'Agent skill: `npx skills add udecode/plate --skill plate` (`/.well-known/skills/index.json`)',
     '',
     '> Zero hosting, zero customer PII, zero private `.npmrc` packages. Every `platejs` package stays MIT. Paid tiers are annual-only (no monthly plan) with Beta rates locked for early orgs, perpetual fallback on installed code, and async Enterprise/OEM procurement with no sales calls.',
@@ -754,7 +755,7 @@ export function renderPricingMarkdown(): string {
     '',
     '## How Plate compares to other rich-text editors',
     '',
-    'Full cited breakdown (checked 2026-12-02): https://platejs.org/docs/comparison (.md: https://platejs.org/docs/comparison.md).',
+    `Full cited breakdown (checked 2026-12-02): ${PLATE_SITE_URL}/docs/comparison (.md: ${PLATE_SITE_URL}/docs/comparison.md).`,
     'Note: Plate runs on its own immutable-JSON editor engine (not upstream Slate 0.x), ships built-in MIT real-time sync (`platejs/sync`), authored tracked changes (`platejs/authored`), and comments (`platejs/comments`), and decouples headless plugins from copy-owned shadcn UI.',
     '',
     '| Editor | Engine & OSS license | Commercial model & limits | Where that editor wins |',
@@ -793,7 +794,7 @@ export function renderPricingMarkdown(): string {
     '## Billing and account API',
     '',
     `- Public pages on \`platejs.org\` stay static with zero auth or database overhead.`,
-    `- Commercial docs & legal terms: \`https://platejs.org/docs/pro\`, \`https://platejs.org/docs/business\`, \`https://platejs.org/docs/license\`, \`https://platejs.org/terms\`, and \`https://platejs.org/privacy\`.`,
+    `- Commercial docs & legal terms: \`${PLATE_SITE_URL}/docs/pro\`, \`${PLATE_SITE_URL}/docs/business\`, \`${PLATE_SITE_URL}/docs/license\`, \`${PLATE_SITE_URL}/terms\`, and \`${PLATE_SITE_URL}/privacy\`.`,
     `- Authenticated checkout, billing portal, scoped org API keys (\`skills:read\`, \`verify:run\`), \`GET /whoami\`, and GitHub \`plate-plus\` provisioning run on \`${PLATE_API_URL}\`.`,
     `- Legacy Plate v53 Plus buyers continue using \`${FOUNDING_PLUS_SUMMARY.legacyPortalUrl}\` without interruption.`,
     `- Enterprise, OEM, and early-access inquiries (async only, no sales calls): \`${PLATE_SALES_EMAIL}\`.`,

@@ -70,7 +70,7 @@ Each module copies owned TypeScript files and any required MIT `@plate/*` regist
 Because modules install as source files you own and edit, use `@platejs/cli sync` to merge upstream updates across releases without overwriting local edits:
 
 ```bash
-npx @platejs/cli sync @plate-pro/collab-do
+npx @platejs/cli@beta sync @plate-pro/collab-do
 ```
 
 Common 3-way sync flags:
@@ -86,13 +86,13 @@ For full cross-release upgrades combining `plate deps`, `plate sync`, codemods, 
 Sync all 4 Pro skills (`plate-deploy-cloudflare`, `plate-deploy-expo`, `plate-deploy-vercel`, `plate-upgrade`) via the authenticated skills endpoint:
 
 ```bash
-npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY
+npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY
 ```
 
 Sync one specific skill with `--skills`:
 
 ```bash
-npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-cloudflare
+npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-cloudflare
 ```
 
 ## 6. Invite developers to the `plate-plus` GitHub org

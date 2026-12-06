@@ -50,7 +50,7 @@ Potion Mobile 是自托管的 Expo + `react-native-webview` 移动端伴侣应�
 
 ```bash
 npx shadcn@latest add @plate-pro/potion-mobile
-npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-expo
+npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-expo
 ```
 
 使用 `plate-deploy-expo` 通过 Expo EAS 构建、校验并提交 iOS 与 Android 安装包。
@@ -74,11 +74,11 @@ cd agent
 
 ```bash
 npx shadcn@latest add @plate/agent-starter @plate-pro/agent-starter
-npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-cloudflare,plate-deploy-vercel,plate-upgrade
+npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-cloudflare,plate-deploy-vercel,plate-upgrade
 ```
 
 使用 `plate-deploy-cloudflare` 部署到 Cloudflare Workers，或通过 `plate-deploy-vercel` 部署到 Vercel 并配套同步 Worker。
 
 ## 保持模板持续更新
 
-四个模板都会把完整源码直接复制到你的仓库，你可以自由修改每个组件、Schema 与路由。使用 `plate-upgrade` 技能与三方 `npx @platejs/cli sync` 拉取 Plate 新版本更新，不会覆盖本地定制代码。订阅结束后，你仍对已安装的每个模板享有永久运行与发布授权，详见[商业许可](/cn/docs/license)。
+四个模板都会把完整源码直接复制到你的仓库，你可以自由修改每个组件、Schema 与路由。使用 `plate-upgrade` 技能与三方 `npx @platejs/cli@beta sync` 拉取 Plate 新版本更新，不会覆盖本地定制代码。订阅结束后，你仍对已安装的每个模板享有永久运行与发布授权，详见[商业许可](/cn/docs/license)。

@@ -40,7 +40,7 @@ docs:
 ### 安装
 
 ```bash
-npx shadcn@latest add https://platejs.org/r/basic-blocks.json https://platejs.org/r/link.json https://platejs.org/r/discussion.json https://platejs.org/r/comment-toolbar-button.json
+npx shadcn@latest add @plate/basic-blocks @plate/link @plate/discussion @plate/comment-toolbar-button
 ```
 
 `DiscussionKit` 提供评论样式、区块触发按钮和浮动线程视图。只有需要审阅 authored change 的编辑器才需要添加 `SuggestionKit`。下方示例仅使用评论而不含建议。
@@ -143,7 +143,7 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
 静态渲染时，使用复制的 `comment-static` 项中的 `commentDecorationAttributes` 配置 `BaseCommentsPlugin`，然后将编辑器传给 `EditorStatic`。添加静态视图时安装以下项：
 
 ```bash
-npx shadcn@latest add https://platejs.org/r/comment-static.json https://platejs.org/r/editor-static.json
+npx shadcn@latest add @plate/comment-static @plate/editor-static
 ```
 
 每个独立加载的编辑器按自身文档版本解析 `CommentAnchors`。同一模型的多个视图共享已加载数据。当保存的锚点来自不同版本时，Comments 会先校验引用上下文再重新附着，未匹配的锚点保持未解析状态，而不会误落到无关文本上。

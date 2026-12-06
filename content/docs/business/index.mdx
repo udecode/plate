@@ -14,13 +14,13 @@ Plate Business (`$4,990/yr` annual, `$416/mo` equiv, Beta rate locked for early 
 Configure `@plate-business` in `components.json` per [Pro Installation](/docs/pro/installation), set `PLATE_API_KEY` in your environment, and sync all three modules plus the hardening skill:
 
 ```bash
-npx @platejs/cli sync @plate-business/security-kernel @plate-business/compliance-pdf @plate-business/security-proof
+npx @platejs/cli@beta sync @plate-business/security-kernel @plate-business/compliance-pdf @plate-business/security-proof
 ```
 
 Then sync the `plate-security-hardening` coding-agent skill:
 
 ```bash
-npx @platejs/cli skills sync --registry https://api.platejs.org/skills/business --token-env PLATE_API_KEY
+npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/business --token-env PLATE_API_KEY
 ```
 
 | Module | Install path | What it enforces | Docs |
@@ -116,7 +116,7 @@ npx @platejs/cli skills sync --registry https://api.platejs.org/skills/business 
 Run `plate verify` locally or inside any CI runner using your Business API key (`PLATE_VERIFY_KEY`). See [Plate Verify CI](/docs/business/verify) for full suite flags, baseline workflows, and SARIF setup.
 
 ```bash
-PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify --suite editor,sync-security,ai-sandbox
+PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite editor,sync-security,ai-sandbox
 ```
 
 Supported suites and outputs:

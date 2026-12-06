@@ -70,7 +70,7 @@ npx shadcn@latest add @plate-pro/collab-do @plate-pro/floating-discussion @plate
 由于模块以自有源码形式安装在你的仓库中，升级上游新版本时请使用 `@platejs/cli sync` 进行三方合并，避免覆盖本地修改：
 
 ```bash
-npx @platejs/cli sync @plate-pro/collab-do
+npx @platejs/cli@beta sync @plate-pro/collab-do
 ```
 
 常用三方同步参数：
@@ -86,13 +86,13 @@ npx @platejs/cli sync @plate-pro/collab-do
 通过鉴权技能端点一次性同步全部 4 个 Pro 技能（`plate-deploy-cloudflare`、`plate-deploy-expo`、`plate-deploy-vercel`、`plate-upgrade`）：
 
 ```bash
-npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY
+npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY
 ```
 
 使用 `--skills` 仅同步单个技能：
 
 ```bash
-npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-cloudflare
+npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-cloudflare
 ```
 
 ## 6. 邀请开发者加入 `plate-plus` GitHub 组织

@@ -2952,7 +2952,7 @@ export const steps = [
     run: 'node tooling/scripts/check-agent-contracts.mjs',
     fix: 'Fix the reported agent contract violation above (run pnpm run prepare after editing .agents/rules/) and rerun node tooling/scripts/check-agent-contracts.mjs',
     invariant:
-      'Agent rule/playbook/skill size budgets, models sheet, hooks, skill index, formal-checks sections, CEO queue, and parity backlog contracts pass.',
+      'Agent rule/playbook/skill size budgets, models sheet, hooks, skill index, formal-checks sections, CEO queue, parity backlog, and buyer release-channel contracts pass.',
     affected: (files) =>
       touches(
         'AGENTS.md',
@@ -2963,13 +2963,19 @@ export const steps = [
         '.agents/pstack/',
         '.agents/rules/',
         '.agents/skills/',
+        '.changeset/pre.json',
         '.claude/pstack-models.md',
         '.claude/settings.json',
         '.codex/hooks.json',
+        'api/wrangler.jsonc',
+        'apps/www/src/app/(app)/account/account-catalog.ts',
+        'apps/www/src/lib/pricing.ts',
+        'content/docs/',
         'docs/development/agent-skills.md',
         'docs/development/formal-checks.md',
         'docs/development/plate-workflow.md',
         'docs/plans/topics/ceo-queue.json',
+        'skills/plate/',
         'tooling/scripts/ceo/',
         'tooling/scripts/check-agent-contracts',
         'tooling/scripts/fix-first-principles.mjs',
@@ -2978,6 +2984,7 @@ export const steps = [
         'tooling/scripts/private-files.mjs',
         'tooling/scripts/read-budget.mjs',
         'tooling/scripts/registry-copies.mjs',
+        'tooling/scripts/release-channel.mjs',
         'tooling/scripts/type-probe-guard.mjs'
       )(files) ||
       files.some((file) =>

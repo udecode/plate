@@ -50,7 +50,7 @@ Potion Mobile is a self-hosted Expo + `react-native-webview` companion delivered
 
 ```bash
 npx shadcn@latest add @plate-pro/potion-mobile
-npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-expo
+npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-expo
 ```
 
 Use `plate-deploy-expo` to build, validate, and submit iOS and Android binaries through Expo EAS.
@@ -74,11 +74,11 @@ Or add the modules into an existing Next.js 16 app:
 
 ```bash
 npx shadcn@latest add @plate/agent-starter @plate-pro/agent-starter
-npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-cloudflare,plate-deploy-vercel,plate-upgrade
+npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-cloudflare,plate-deploy-vercel,plate-upgrade
 ```
 
 Deploy to Cloudflare Workers with `plate-deploy-cloudflare` or Vercel with a companion sync Worker via `plate-deploy-vercel`.
 
 ## Keeping templates up to date
 
-All four templates copy source code directly into your repository so you can modify every component, schema, and route. Run the `plate-upgrade` skill and 3-way `npx @platejs/cli sync` to pull new Plate releases without clobbering local customizations. If your subscription ends, you keep perpetual rights to run and ship every template already installed per [License](/docs/license).
+All four templates copy source code directly into your repository so you can modify every component, schema, and route. Run the `plate-upgrade` skill and 3-way `npx @platejs/cli@beta sync` to pull new Plate releases without clobbering local customizations. If your subscription ends, you keep perpetual rights to run and ship every template already installed per [License](/docs/license).

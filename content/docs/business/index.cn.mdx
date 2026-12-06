@@ -14,13 +14,13 @@ Plate Business（按年 `$4,990/年`，折合 `$416/月`，为早期组织锁定
 先按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-business` 并设置环境变量 `PLATE_API_KEY`，然后同步全部三个安全模块与安全加固技能：
 
 ```bash
-npx @platejs/cli sync @plate-business/security-kernel @plate-business/compliance-pdf @plate-business/security-proof
+npx @platejs/cli@beta sync @plate-business/security-kernel @plate-business/compliance-pdf @plate-business/security-proof
 ```
 
 接着同步 `plate-security-hardening` 编程智能体技能：
 
 ```bash
-npx @platejs/cli skills sync --registry https://api.platejs.org/skills/business --token-env PLATE_API_KEY
+npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/business --token-env PLATE_API_KEY
 ```
 
 | 模块 | 安装路径 | 强制保障内容 | 文档 |
@@ -116,7 +116,7 @@ npx @platejs/cli skills sync --registry https://api.platejs.org/skills/business 
 使用你的 Business API 密钥（`PLATE_VERIFY_KEY`）在本地或任意 CI 运行器中执行 `plate verify`。完整套件参数、基线流程与 SARIF 配置见 [Plate Verify CI](/cn/docs/business/verify)。
 
 ```bash
-PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify --suite editor,sync-security,ai-sandbox
+PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite editor,sync-security,ai-sandbox
 ```
 
 支持的套件与输出：

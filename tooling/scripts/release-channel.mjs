@@ -1,0 +1,208 @@
+// Single source of truth for Plate's active buyer release channel
+// (beta prerelease vs GA) and deterministic contract checker.
+// Reads `.changeset/pre.json` to decide whether buyer surfaces must pin
+// `@platejs/cli@beta` + `https://beta.platejs.org` or GA untagged `@platejs/cli` + `https://platejs.org`.
+
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const DEFAULT_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+
+export const RELEASE_CHANNELS = Object.freeze({
+  beta: Object.freeze({
+    apiOrigin: 'https://api.platejs.org',
+    channel: 'beta',
+    cliDistTag: 'beta',
+    cliPackage: '@platejs/cli@beta',
+    npxCli: 'npx @platejs/cli@beta',
+    platePackage: 'platejs@beta',
+    pnpmDlxCli: 'pnpm dlx @platejs/cli@beta',
+    registryUrl: 'https://beta.platejs.org/r/{style}/{name}.json',
+    siteOrigin: 'https://beta.platejs.org',
+    spaceOrigin: 'https://potion.ziad-beyens.workers.dev',
+  }),
+  ga: Object.freeze({
+    apiOrigin: 'https://api.platejs.org',
+    channel: 'ga',
+    cliDistTag: null,
+    cliPackage: '@platejs/cli',
+    npxCli: 'npx @platejs/cli',
+    platePackage: 'platejs',
+    pnpmDlxCli: 'pnpm dlx @platejs/cli',
+    registryUrl: 'https://platejs.org/r/{style}/{name}.json',
+    siteOrigin: 'https://platejs.org',
+    spaceOrigin: 'https://space.platejs.org',
+  }),
+});
+
+export function resolveReleaseChannel(root = DEFAULT_ROOT) {
+  const prePath = join(root, '.changeset/pre.json');
+  if (existsSync(prePath)) {
+    try {
+      const pre = JSON.parse(readFileSync(prePath, 'utf-8'));
+      if (pre?.mode === 'pre') {
+        const tag =
+          typeof pre.tag === 'string' && pre.tag.trim()
+            ? pre.tag.trim()
+            : 'beta';
+        if (tag === 'beta') return RELEASE_CHANNELS.beta;
+        return Object.freeze({
+          apiOrigin: RELEASE_CHANNELS.beta.apiOrigin,
+          channel: tag,
+          cliDistTag: tag,
+          cliPackage: `@platejs/cli@${tag}`,
+          npxCli: `npx @platejs/cli@${tag}`,
+          platePackage: `platejs@${tag}`,
+          pnpmDlxCli: `pnpm dlx @platejs/cli@${tag}`,
+          registryUrl: `https://${tag}.platejs.org/r/{style}/{name}.json`,
+          siteOrigin: `https://${tag}.platejs.org`,
+          spaceOrigin: RELEASE_CHANNELS.beta.spaceOrigin,
+        });
+      }
+    } catch {
+      // Fall through to GA if pre.json cannot be parsed.
+    }
+  }
+  return RELEASE_CHANNELS.ga;
+}
+
+const BUYER_SINGLE_FILES = [
+  'apps/www/src/lib/pricing.ts',
+  'apps/www/src/app/(app)/account/account-catalog.ts',
+];
+
+const BUYER_SCANNED_DIRS = [
+  {
+    dir: 'content/docs',
+    ext: /\.mdx?$/u,
+    skipDirs: new Set(['content/docs/releases']),
+  },
+  { dir: 'skills/plate', ext: /\.md$/u, skipDirs: new Set() },
+];
+
+const CLI_INVOCATION_RE =
+  /\b(?:npx|pnpm\s+dlx|bunx|yarn\s+dlx|pnpm\s+add(?:\s+(?:-D|--save-dev))?|npm\s+i(?:nstall)?(?:\s+(?:-D|--save-dev))?)\s+(@platejs\/cli(?:@[a-z0-9.-]+)?)(?=$|[\s`'")])/gu;
+
+const CHANNEL_ENDPOINT_URL_RE =
+  /https:\/\/(beta\.)?platejs\.org(?=\/(?:r|docs|pricing(?:\.md)?|llms\.txt|registry|\.well-known|terms|privacy)\b)/gu;
+
+const SKILLS_SITE_URL_RE =
+  /\bnpx\s+skills\s+add\s+(https:\/\/(?:beta\.)?platejs\.org)\b/gu;
+
+const SITE_URL_CONST_RE =
+  /\bPLATE_SITE_URL\s*=\s*['"](https:\/\/(?:beta\.)?platejs\.org)['"]/gu;
+
+const ANY_BETA_ORIGIN_RE = /https:\/\/beta\.platejs\.org\b/gu;
+const ANY_GA_ORIGIN_RE = /https:\/\/platejs\.org\b/u;
+
+const PUBLIC_SITE_URL_JSON_RE = /"PUBLIC_SITE_URL"\s*:\s*"(https:\/\/[^"]+)"/u;
+
+function walkBuyerFiles(root, relDir, extRe, skipDirs, out) {
+  const fullDir = join(root, relDir);
+  if (!existsSync(fullDir)) return;
+  for (const entry of readdirSync(fullDir, { withFileTypes: true }).sort(
+    (a, b) => a.name.localeCompare(b.name)
+  )) {
+    const rel = `${relDir}/${entry.name}`;
+    if (entry.isDirectory()) {
+      if (skipDirs.has(rel)) continue;
+      walkBuyerFiles(root, rel, extRe, skipDirs, out);
+    } else if (entry.isFile() && extRe.test(entry.name)) {
+      out.push(rel);
+    }
+  }
+}
+
+export function checkBuyerReleaseChannel(root = DEFAULT_ROOT) {
+  const active = resolveReleaseChannel(root);
+  const errors = [];
+
+  const wranglerPath = join(root, 'api/wrangler.jsonc');
+  if (existsSync(wranglerPath)) {
+    const raw = readFileSync(wranglerPath, 'utf-8');
+    const match = PUBLIC_SITE_URL_JSON_RE.exec(raw);
+    if (match && match[1] !== active.siteOrigin) {
+      errors.push(
+        `api/wrangler.jsonc sets PUBLIC_SITE_URL="${match[1]}" while active release channel is "${active.channel}" (expected "${active.siteOrigin}").`
+      );
+    }
+  }
+
+  const files = [];
+  for (const rel of BUYER_SINGLE_FILES) {
+    if (existsSync(join(root, rel))) files.push(rel);
+  }
+  for (const { dir, ext, skipDirs } of BUYER_SCANNED_DIRS) {
+    walkBuyerFiles(root, dir, ext, skipDirs, files);
+  }
+
+  for (const rel of files) {
+    const isCode = /\.[cm]?[jt]sx?$/u.test(rel);
+    const lines = readFileSync(join(root, rel), 'utf-8').split(/\r?\n/u);
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (isCode) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
+      }
+
+      for (const match of line.matchAll(CLI_INVOCATION_RE)) {
+        const found = match[1];
+        if (found !== active.cliPackage) {
+          errors.push(
+            `${rel}:${i + 1}: CLI command uses "${found}" while active release channel is "${active.channel}" (expected "${active.cliPackage}").`
+          );
+        }
+      }
+
+      for (const match of line.matchAll(SITE_URL_CONST_RE)) {
+        const foundOrigin = match[1];
+        if (foundOrigin !== active.siteOrigin) {
+          errors.push(
+            `${rel}:${i + 1}: PLATE_SITE_URL is "${foundOrigin}" while active release channel is "${active.channel}" (expected "${active.siteOrigin}").`
+          );
+        }
+      }
+
+      if (active.channel === 'ga') {
+        if (ANY_BETA_ORIGIN_RE.test(line)) {
+          ANY_BETA_ORIGIN_RE.lastIndex = 0;
+          errors.push(
+            `${rel}:${i + 1}: references "https://beta.platejs.org" while active release channel is "ga" (expected "${active.siteOrigin}").`
+          );
+        }
+        continue;
+      }
+
+      for (const match of line.matchAll(CHANNEL_ENDPOINT_URL_RE)) {
+        const foundOrigin = match[1]
+          ? 'https://beta.platejs.org'
+          : 'https://platejs.org';
+        if (foundOrigin !== active.siteOrigin) {
+          errors.push(
+            `${rel}:${i + 1}: channel URL uses "${foundOrigin}" while active release channel is "${active.channel}" (expected "${active.siteOrigin}").`
+          );
+        }
+      }
+
+      for (const match of line.matchAll(SKILLS_SITE_URL_RE)) {
+        const foundOrigin = match[1];
+        if (foundOrigin !== active.siteOrigin) {
+          errors.push(
+            `${rel}:${i + 1}: skills site URL uses "${foundOrigin}" while active release channel is "${active.channel}" (expected "${active.siteOrigin}").`
+          );
+        }
+      }
+
+      if (ANY_BETA_ORIGIN_RE.test(line) && ANY_GA_ORIGIN_RE.test(line)) {
+        errors.push(
+          `${rel}:${i + 1}: mixes "https://beta.platejs.org" and "https://platejs.org" on the same line (active release channel is "${active.channel}").`
+        );
+      }
+      ANY_BETA_ORIGIN_RE.lastIndex = 0;
+    }
+  }
+
+  return errors;
+}

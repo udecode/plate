@@ -31,12 +31,12 @@ Supported templates: `next`, `vite`, `start`, `react-router`.
 ```json
 {
   "registries": {
-    "@plate": "https://platejs.org/r/{style}/{name}.json"
+    "@plate": "https://beta.platejs.org/r/{style}/{name}.json"
   }
 }
 ```
 
-Use `https://beta.platejs.org/r/{style}/{name}.json` when targeting `platejs@beta`. Then install the starter editor:
+Then install the starter editor:
 
 ```bash
 npx shadcn@latest add @plate/editor-basic
