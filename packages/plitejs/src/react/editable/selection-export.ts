@@ -75,6 +75,10 @@ import {
 } from './selection-side-effect-policy';
 import { claimPageSelection } from './unread-press';
 import { reachesRoot } from './view-caret-restore';
+import {
+  isDOMRangeOutsideVisualViewport,
+  isVisualViewportShrunk,
+} from './visual-viewport-scroll';
 
 export type EditableDOMSelectionSyncOptions = {
   clearDelayMs?: number;
@@ -694,6 +698,23 @@ export const syncEditableDOMSelectionToEditor = ({
             samePliteRootRange(editor, pliteRange, projectedSelection) &&
             !isCollapsedElementSelection
           ) {
+            if (
+              !skipScroll &&
+              domSelection.rangeCount > 0 &&
+              (isVisualViewportShrunk(editorElement) ||
+                (runtime.isAndroidHost && runtime.receivedUserInput.current))
+            ) {
+              const currentRange = readDOMSelectionRange(domSelection);
+
+              if (
+                isDOMRangeOutsideVisualViewport(
+                  currentRange,
+                  RangeApi.isBackward(projectedSelection)
+                )
+              ) {
+                scrollSelectionIntoView(editor, currentRange);
+              }
+            }
             recordPliteReactRender({
               id: 'selection-export-skip-equal',
               kind: 'runtime-time',

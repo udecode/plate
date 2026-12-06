@@ -8,6 +8,7 @@ import {
 import { getPlacementGeneration, placedSince } from '../../core/view-carets';
 import type { DOMPhaseScheduler } from '../../dom/internal';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
+import { restoreAndroidCrossBlockDOMSnapshot } from './android-composition';
 import type { EditableDOMRuntime } from './editable-dom-runtime';
 import { prepareEditableInputKernel } from './editing-kernel';
 import { isSelectionInEditorView } from './input-controller';
@@ -199,6 +200,11 @@ export const useRuntimeInputEvents = ({
         ownership: decision.ownership,
         target: event.target,
       });
+      if (androidInputManagerRef.current) {
+        restoreAndroidCrossBlockDOMSnapshot(editor, inputController, {
+          rebuildSurvivingLines: true,
+        });
+      }
       const inputResult = runTrackedEditableCompositionMutation({
         callback: () =>
           applyEditableInput({

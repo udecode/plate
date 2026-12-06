@@ -16,6 +16,7 @@ import {
   closestShadowAware,
   type DOMPhaseScheduler,
   ensureDOMStringDisplaySentinel,
+  isAndroidDOMHost,
   resolveDOMTextFlowEntry,
   restoreDOMTextHostDisplayText,
 } from '../../dom/internal';
@@ -72,6 +73,10 @@ import {
 import { shouldSkipSelectionScroll } from './selection-side-effect-policy';
 import { withTypedTextIntent } from './typed-text';
 import { claimPageSelection } from './unread-press';
+import {
+  isDOMRangeOutsideVisualViewport,
+  isVisualViewportShrunk,
+} from './visual-viewport-scroll';
 
 export type DOMInputRepair = {
   data: string | null;
@@ -1171,7 +1176,13 @@ export const createDOMRepairQueue = ({
               inputController.state.pendingNativeTextInputRepairPathKey = null;
               textInsertRepairCompleted = true;
             }
-            if (shouldScrollTextHost && !shouldSkipSelectionScroll(editor)) {
+            if (
+              (shouldScrollTextHost ||
+                ((isVisualViewportShrunk(editable) ||
+                  isAndroidDOMHost(editable)) &&
+                  isDOMRangeOutsideVisualViewport(domRange, false))) &&
+              !shouldSkipSelectionScroll(editor)
+            ) {
               profileDOMRepairDuration('scroll-text-host', () => {
                 scrollSelectionIntoView(editor, domRange);
               });

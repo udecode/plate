@@ -5,6 +5,7 @@ import {
   type NamedRootKey,
   NodeApi,
   type NodeKey,
+  PathApi,
   type Point,
   type Range,
   RangeApi,
@@ -20,15 +21,18 @@ import { containsShadowAware, getSelection, isDOMElement } from '../../dom';
 import {
   observeRootBoundaryEvent,
   readEditableDOMSelectionEndpoints,
+  scrollDOMRangeFocusIntoViewIfNeeded,
 } from '../../dom/internal';
 import type { OpenedInput } from '../../dom/utils/weak-maps';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
-import { getParkedRange } from './dom-coverage-selection';
+import { getParkedRange, readHiddenEndTarget } from './dom-coverage-selection';
+import { getInputEventTargetRanges } from './dom-input-event';
 import { getMountedEditableDOMRuntimes } from './editable-dom-runtime';
 import {
   beginEditableCompositionSession,
   cancelCompositionReceipt,
   type EditableInputController,
+  isModelSelectionPreferred,
   openCompositionReceipt,
   replayAsAndroidCommand,
 } from './input-state';
@@ -40,6 +44,8 @@ import {
   getPathByNodeKey,
 } from './runtime-editor-api';
 import { readRuntimeSelectionRange } from './runtime-selection-state';
+import { shouldSkipSelectionScroll } from './selection-side-effect-policy';
+import { isDOMRangeOutsideVisualViewport } from './visual-viewport-scroll';
 
 const ZERO_WIDTH_SPACE_RE = /﻿/g;
 
@@ -114,7 +120,24 @@ export type AndroidCompositionEndReason =
   | 'teardown'
   | 'visibility';
 
+type AndroidCrossBlockDOMSnapshot = {
+  cancelTimeout: (() => void) | null;
+  lines: readonly AndroidCompositionLine[];
+  releaseCommit: () => void;
+};
+
+export type AndroidBeforeInputTarget = Readonly<{
+  fromModel: boolean;
+  spansBlocks: boolean;
+  spansLeaves: boolean;
+  target: Range;
+}>;
+
 const RUNS = new WeakMap<EditableInputController, AndroidCompositionRun>();
+const CROSS_BLOCK_DOM_SNAPSHOTS = new WeakMap<
+  EditableInputController,
+  AndroidCrossBlockDOMSnapshot
+>();
 const LINE_REBUILDS = new WeakMap<
   EditableInputController,
   {
@@ -253,30 +276,26 @@ const readLineSegments = (editor: ReactRuntimeEditor, lineKey: NodeKey) => {
   return { segments, text };
 };
 
-const captureBase = (
+const captureLinePlacements = (
   editor: ReactRuntimeEditor,
-  shown: Range,
-  selection: Range
-): AndroidCompositionBase | null => {
+  range: Range
+): AndroidCompositionLine[] | null => {
   const entries = editor.read((state) =>
-    state.nodes.blocks({ at: shown, mode: 'lowest' })
+    state.nodes.blocks({ at: range, mode: 'lowest' })
   );
   const lines: AndroidCompositionLine[] = [];
-  const segments: Segment[] = [];
-  const nodes = new Set<Text>();
   const root = ReactEditor.editable(editor);
 
   if (!root) return null;
-  let text = '';
 
   for (const [, path] of entries) {
     const key = getNodeKey(editor, path);
     const element = key && ReactEditor.resolveDOMNode(editor, key);
-    const read = key && readLineSegments(editor, key);
 
-    if (!key || !isDOMElement(element) || !root.contains(element) || !read) {
+    if (!key || !isDOMElement(element) || !root.contains(element)) {
       return null;
     }
+
     const placements: AndroidCompositionDOMPlacement[] = [];
 
     for (
@@ -291,11 +310,319 @@ const captureBase = (
         next: ancestor.nextSibling,
       });
     }
+
     lines.push({
-      key,
       element,
+      key,
       placements,
     });
+  }
+
+  return lines;
+};
+
+const reattachDetachedLineElements = (
+  lines: readonly AndroidCompositionLine[],
+  shouldRestoreLine?: (key: NodeKey) => boolean
+) => {
+  for (const { key, placements } of [...lines].reverse()) {
+    if (shouldRestoreLine && !shouldRestoreLine(key)) continue;
+
+    for (const { element, next, parent } of [...placements].reverse()) {
+      if (!element.isConnected && parent.isConnected) {
+        if (next?.parentNode === parent) next.before(element);
+        else parent.append(element);
+      }
+    }
+  }
+};
+
+const resolveNativeAndroidRange = (
+  editor: ReactRuntimeEditor,
+  root: Document | ShadowRoot,
+  targetRange?: StaticRange | null
+): Range | null => {
+  if (targetRange) {
+    const resolved = ReactEditor.resolveRange(editor, targetRange, {
+      exactMatch: false,
+    });
+
+    if (resolved) return resolved;
+  }
+
+  const domSelection = getSelection(root);
+
+  if (!domSelection || domSelection.rangeCount === 0) return null;
+
+  return ReactEditor.resolveRange(editor, domSelection, { exactMatch: false });
+};
+
+const isCrossBlockRange = (editor: ReactRuntimeEditor, range: Range) => {
+  if (PathApi.equals(range.anchor.path, range.focus.path)) return false;
+
+  return (
+    editor.read((state) => state.nodes.blocks({ at: range, mode: 'lowest' }))
+      .length > 1
+  );
+};
+
+/**
+ * Resolves the authoritative target range for a non-composition Android
+ * `beforeinput`. Gboard often fires a transient collapsed `selectionchange`
+ * right before an expanded cross-block `beforeinput`, leaving the imported
+ * runtime selection collapsed while `getTargetRanges()` still carries the
+ * real expanded range.
+ */
+export const resolveAndroidBeforeInputTarget = ({
+  editor,
+  editorElement,
+  event,
+  inputController,
+  root,
+}: {
+  editor: ReactRuntimeEditor;
+  editorElement: HTMLElement;
+  event: InputEvent;
+  inputController: EditableInputController;
+  root: Document | ShadowRoot;
+}): AndroidBeforeInputTarget | null => {
+  const modelRange = readRuntimeSelectionRange(editor);
+
+  if (
+    modelRange &&
+    RangeApi.isExpanded(modelRange) &&
+    readHiddenEndTarget(editor, modelRange, editorElement, inputController) ===
+      'model'
+  ) {
+    const spansLeaves = !PathApi.equals(
+      modelRange.anchor.path,
+      modelRange.focus.path
+    );
+
+    return {
+      fromModel: true,
+      spansBlocks: spansLeaves && isCrossBlockRange(editor, modelRange),
+      spansLeaves,
+      target: modelRange,
+    };
+  }
+
+  const rawTargetRange = getInputEventTargetRanges(event)[0] ?? null;
+  const nativeRange = resolveNativeAndroidRange(editor, root, rawTargetRange);
+
+  if (isModelSelectionPreferred(inputController.state) && modelRange) {
+    const spansLeaves = !PathApi.equals(
+      modelRange.anchor.path,
+      modelRange.focus.path
+    );
+
+    if (!nativeRange || !RangeApi.equals(nativeRange, modelRange)) {
+      return {
+        fromModel: true,
+        spansBlocks: spansLeaves && isCrossBlockRange(editor, modelRange),
+        spansLeaves,
+        target: modelRange,
+      };
+    }
+
+    if (spansLeaves) {
+      return {
+        fromModel: false,
+        spansBlocks: isCrossBlockRange(editor, modelRange),
+        spansLeaves: true,
+        target: modelRange,
+      };
+    }
+
+    return null;
+  }
+
+  if (!nativeRange) return null;
+
+  const spansLeaves = !PathApi.equals(
+    nativeRange.anchor.path,
+    nativeRange.focus.path
+  );
+
+  if (
+    spansLeaves ||
+    (RangeApi.isExpanded(nativeRange) &&
+      (!modelRange || RangeApi.isCollapsed(modelRange)))
+  ) {
+    return {
+      fromModel: false,
+      spansBlocks: spansLeaves && isCrossBlockRange(editor, nativeRange),
+      spansLeaves,
+      target: nativeRange,
+    };
+  }
+
+  return null;
+};
+
+const clearAndroidCrossBlockDOMSnapshot = (
+  inputController: EditableInputController
+) => {
+  const snapshot = CROSS_BLOCK_DOM_SNAPSHOTS.get(inputController);
+
+  if (!snapshot) return null;
+
+  CROSS_BLOCK_DOM_SNAPSHOTS.delete(inputController);
+  snapshot.cancelTimeout?.();
+  snapshot.releaseCommit();
+
+  return snapshot;
+};
+
+export const restoreAndroidCrossBlockDOMSnapshot = (
+  editor: ReactRuntimeEditor,
+  inputController: EditableInputController,
+  options?: { rebuildSurvivingLines?: boolean }
+) => {
+  const snapshot = clearAndroidCrossBlockDOMSnapshot(inputController);
+
+  if (!snapshot) return;
+
+  const registration = LINE_REBUILDS.get(inputController);
+  const restore = () => {
+    reattachDetachedLineElements(snapshot.lines);
+  };
+
+  if (registration) {
+    registration.runOwnedDOMMutation(restore);
+  } else {
+    restore();
+  }
+
+  if (options?.rebuildSurvivingLines && registration) {
+    for (const { key } of snapshot.lines) {
+      if (getPathByNodeKey(editor, key)) {
+        registration.rebuildLine(key);
+      }
+    }
+  }
+};
+
+/**
+ * Snapshots block placements before an uncancelable cross-block Android
+ * `beforeinput` so detached block elements are put back before React reconciles
+ * and calls `removeChild`, and surviving blocks rebuild cleanly.
+ */
+export const captureAndroidCrossBlockDOMSnapshot = (
+  editor: ReactRuntimeEditor,
+  inputController: EditableInputController,
+  range: Range
+) => {
+  restoreAndroidCrossBlockDOMSnapshot(editor, inputController, {
+    rebuildSurvivingLines: true,
+  });
+
+  const lines = captureLinePlacements(editor, range);
+
+  if (!lines || lines.length <= 1) return;
+
+  const snapshot: AndroidCrossBlockDOMSnapshot = {
+    cancelTimeout: null,
+    lines,
+    releaseCommit: () => {},
+  };
+
+  snapshot.releaseCommit = editor.subscribeCommit(() => {
+    if (CROSS_BLOCK_DOM_SNAPSHOTS.get(inputController) !== snapshot) return;
+
+    restoreAndroidCrossBlockDOMSnapshot(editor, inputController, {
+      rebuildSurvivingLines: true,
+    });
+  });
+
+  if (inputController.scheduleTask) {
+    snapshot.cancelTimeout = inputController.scheduleTask(
+      'dom-write',
+      'android-cross-block-snapshot-cleanup',
+      () => {
+        if (CROSS_BLOCK_DOM_SNAPSHOTS.get(inputController) !== snapshot) return;
+
+        restoreAndroidCrossBlockDOMSnapshot(editor, inputController, {
+          rebuildSurvivingLines: true,
+        });
+      },
+      {
+        delay: 250,
+        key: 'android-cross-block-snapshot-cleanup',
+        timing: 'timeout',
+      }
+    );
+  }
+
+  CROSS_BLOCK_DOM_SNAPSHOTS.set(inputController, snapshot);
+};
+
+const scheduleAndroidCompositionCaretScroll = (
+  editor: ReactRuntimeEditor,
+  inputController: EditableInputController
+) => {
+  if (!inputController.scheduleTask) return;
+
+  inputController.scheduleTask(
+    'selection-repair',
+    'android-composition-scroll',
+    () => {
+      if (!RUNS.has(inputController)) return;
+      if (shouldSkipSelectionScroll(editor) || !ReactEditor.isFocused(editor)) {
+        return;
+      }
+
+      const rootElement = getMountedEditableDOMRuntimes(editor).find(
+        (candidate) => candidate.inputController === inputController
+      )?.rootElement;
+
+      if (!rootElement) return;
+
+      const root = rootElement.getRootNode() as Document | ShadowRoot;
+      const domSelection = getSelection(root);
+
+      if (!domSelection || domSelection.rangeCount === 0) return;
+
+      const { anchorNode, focusNode } = readEditableDOMSelectionEndpoints(
+        rootElement,
+        domSelection
+      );
+
+      if (
+        !anchorNode ||
+        !focusNode ||
+        !containsShadowAware(rootElement, anchorNode) ||
+        !containsShadowAware(rootElement, focusNode)
+      ) {
+        return;
+      }
+
+      const currentRange = domSelection.getRangeAt(0);
+
+      if (isDOMRangeOutsideVisualViewport(currentRange, false)) {
+        scrollDOMRangeFocusIntoViewIfNeeded(currentRange, false);
+      }
+    },
+    { key: 'android-composition-scroll', timing: 'animation-frame' }
+  );
+};
+
+const captureBase = (
+  editor: ReactRuntimeEditor,
+  shown: Range,
+  selection: Range
+): AndroidCompositionBase | null => {
+  const lines = captureLinePlacements(editor, shown);
+  if (!lines) return null;
+
+  const segments: Segment[] = [];
+  const nodes = new Set<Text>();
+  let text = '';
+
+  for (const { element, key } of lines) {
+    const read = readLineSegments(editor, key);
+
+    if (!read) return null;
     for (const segment of read.segments) {
       segments.push({
         ...segment,
@@ -499,11 +826,13 @@ export const openAndroidComposition = ({
   editor,
   inputController,
   setComposing,
+  targetRange,
   text,
 }: {
   editor: ReactRuntimeEditor;
   inputController: EditableInputController;
   setComposing: (composing: boolean) => void;
+  targetRange?: StaticRange | null;
   text?: string | null;
 }) => {
   const open = RUNS.get(inputController);
@@ -512,14 +841,38 @@ export const openAndroidComposition = ({
     if (text !== undefined) open.text = text;
     open.cancelEnd?.();
     open.cancelEnd = null;
+    scheduleAndroidCompositionCaretScroll(editor, inputController);
     return;
   }
-
-  const selection = readRuntimeSelectionRange(editor);
 
   const runtime = getMountedEditableDOMRuntimes(editor).find(
     (candidate) => candidate.inputController === inputController
   );
+  let selection = readRuntimeSelectionRange(editor);
+
+  if (!isModelSelectionPreferred(inputController.state)) {
+    const rootElement = runtime?.rootElement;
+    const root = rootElement?.getRootNode() as
+      | Document
+      | ShadowRoot
+      | undefined;
+    const nativeSelection = root
+      ? resolveNativeAndroidRange(editor, root, targetRange)
+      : null;
+
+    if (
+      nativeSelection &&
+      (!PathApi.equals(
+        nativeSelection.anchor.path,
+        nativeSelection.focus.path
+      ) ||
+        (RangeApi.isExpanded(nativeSelection) &&
+          (!selection || RangeApi.isCollapsed(selection))))
+    ) {
+      selection = nativeSelection;
+    }
+  }
+
   const coverage = runtime?.domCoverage;
   const shown =
     selection && coverage && RangeApi.isExpanded(selection)
@@ -567,6 +920,7 @@ export const openAndroidComposition = ({
   openCompositionReceipt(editor, inputController);
   inputController.state.activeIntent = 'composition';
   setComposing(true);
+  scheduleAndroidCompositionCaretScroll(editor, inputController);
 };
 
 /** Ends the run after the keyboard's quiet period, unless it starts again. */
@@ -737,16 +1091,9 @@ const restoreLineElements = (
   editor: ReactRuntimeEditor,
   base: AndroidCompositionBase
 ) => {
-  for (const { key, placements } of [...base.lines].reverse()) {
-    if (!getPathByNodeKey(editor, key)) continue;
-
-    for (const { element, next, parent } of [...placements].reverse()) {
-      if (!element.isConnected && parent.isConnected) {
-        if (next?.parentNode === parent) next.before(element);
-        else parent.append(element);
-      }
-    }
-  }
+  reattachDetachedLineElements(base.lines, (key) =>
+    Boolean(getPathByNodeKey(editor, key))
+  );
 };
 
 const writeDraft = (
@@ -926,6 +1273,7 @@ export const settleAndroidCompositionBeforeInput = ({
       editor,
       inputController,
       setComposing,
+      targetRange: getInputEventTargetRanges(event)[0] ?? null,
       text: event.data,
     });
     return null;

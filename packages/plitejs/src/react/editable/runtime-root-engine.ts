@@ -445,6 +445,7 @@ export const useEditableRootRuntime = ({
   useEditableRootGlobalLifecycle({
     readOnly,
     runtime,
+    scrollSelectionIntoView,
   });
 
   const marks = editor.read((state) => state.marks());
