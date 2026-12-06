@@ -129,6 +129,7 @@
     "deck": [
       "2026-12-06-deck-studio-workbench",
       "2026-12-06-deck-themes-live-blocks-presenter",
+      "2026-12-06-fix-deck-and-static-whitespace",
       "2026-12-06-fix-live-slide-typing-rerenders",
       "2026-12-06-polish-deck-workbench-mobile-and-controls",
       "2026-12-05-bidirectional-live-deck-lenses",
@@ -142,10 +143,17 @@
       "2026-12-02-add-deck-presenter"
     ],
     "document-tabs": [
+      "2026-12-06-fix-deck-and-static-whitespace",
       "2026-12-06-fix-document-tabs-outline",
       "2026-12-04-ui-async-resilience",
       "2026-12-02-document-tabs",
       "2026-12-02-polish-document-tabs-demo"
+    ],
+    "template": [
+      "2026-12-06-fix-deck-and-static-whitespace",
+      "2026-12-04-fix-wave2-plugin-injection",
+      "2026-12-02-simplify-workflow-demos",
+      "2026-12-02-template"
     ],
     "html-export": [
       "2026-12-06-fix-html-export-mobile-padding",
@@ -1515,11 +1523,6 @@
     "smart-chip": [
       "2026-12-04-fix-ui-sdk-registry-types",
       "2026-12-04-smart-chip-salesforce-embed-writeback"
-    ],
-    "template": [
-      "2026-12-04-fix-wave2-plugin-injection",
-      "2026-12-02-simplify-workflow-demos",
-      "2026-12-02-template"
     ],
     "emailpress": [
       "2026-12-04-fix-wave2-plugin-injection",

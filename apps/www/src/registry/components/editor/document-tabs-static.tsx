@@ -73,7 +73,10 @@ export function DocumentTabsStatic({
         )}
         data-layout={selected.layout}
       >
-        <EditorStatic editor={rootView} />
+        <EditorStatic
+          className="break-words whitespace-break-spaces"
+          editor={rootView}
+        />
       </div>
     </div>
   );

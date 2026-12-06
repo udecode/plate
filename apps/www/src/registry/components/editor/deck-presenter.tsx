@@ -717,6 +717,7 @@ export async function printDeck(
     `.deck-print-slide { position: relative; width: ${PRINT_STAGE_WIDTH}px; height: ${PRINT_STAGE_HEIGHT}px; box-sizing: border-box; overflow: hidden; break-after: page; page-break-after: always; display: flex; flex-direction: column; justify-content: center; background: ${pageBg}; color: ${pageFg}; font-family: ${resolvedTheme?.fontFamily ?? 'inherit'}; -webkit-print-color-adjust: exact; print-color-adjust: exact; }`,
     '.deck-print-slide:last-child { break-after: auto; page-break-after: auto; }',
     '.deck-doc-stage { padding: 56px 72px; width: 100%; height: 100%; box-sizing: border-box; overflow: hidden; }',
+    '.deck-doc-stage .editor-editor { white-space: break-spaces; overflow-wrap: break-word; }',
     '.deck-frame-viewport { position: relative; width: 100%; height: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center; }',
     '.deck-frame-stage { position: relative; overflow: hidden; flex: none; }',
     `.deck-print-notes { position: absolute; left: 32px; right: 32px; bottom: 16px; border-top: 1px solid ${resolvedTheme?.border ?? '#d1d5db'}; padding-top: 8px; font-size: 12px; color: ${resolvedTheme?.mutedForeground ?? '#4b5563'}; white-space: pre-wrap; background: ${isDarkTheme ? 'rgba(9,9,11,0.92)' : 'rgba(255,255,255,0.92)'}; }`,
@@ -844,7 +845,7 @@ export function DeckLiveSlide({
   }, [editor, effectiveAuthored, effectiveReadOnly, slideLens]);
 
   const liveClassName = cn(
-    'size-full outline-none',
+    'relative size-full whitespace-break-spaces break-words outline-none',
     hasLiveBoardFrame &&
       '[&_.editor-gutterLeft]:hidden! [&_[data-board]]:my-0! [&_[data-board]]:h-[100cqh]! [&_[data-board]]:w-[100cqw]! [&_[data-board]]:rounded-none! [&_[data-board]]:border-0!',
     staticClassName === undefined &&
@@ -934,6 +935,7 @@ export function DeckLiveSlide({
     return (
       <EditorStatic
         className={cn(
+          'whitespace-break-spaces break-words',
           staticClassName === undefined &&
             slide.kind === 'document' &&
             DEFAULT_SLIDE_TYPOGRAPHY_CLASS_NAME,
@@ -1289,6 +1291,7 @@ export function DeckSlideCanvas({
           ) : (
             <EditorStatic
               className={cn(
+                'whitespace-break-spaces break-words',
                 staticClassName === undefined &&
                   slide.kind === 'document' &&
                   DEFAULT_SLIDE_TYPOGRAPHY_CLASS_NAME,

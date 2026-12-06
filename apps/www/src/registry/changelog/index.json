@@ -117,6 +117,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-06-fix-deck-and-static-whitespace",
+      "href": "/registry/changelog/2026-12-06-fix-deck-and-static-whitespace.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Preserve trailing spaces and line breaks in Deck live/static slides and direct EditorStatic surfaces",
+      "change": {
+        "type": "source",
+        "date": "2026-12-06",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["deck", "document-tabs", "template"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-06-fix-document-tabs-outline",
       "href": "/registry/changelog/2026-12-06-fix-document-tabs-outline.json",
       "status": "draft",

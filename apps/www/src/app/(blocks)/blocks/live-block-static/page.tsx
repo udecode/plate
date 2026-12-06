@@ -63,7 +63,10 @@ export default function LiveBlockStaticProofPage() {
       className="mx-auto max-w-3xl space-y-4 p-6"
       data-slot="live-block-static-proof"
     >
-      <EditorStatic editor={editor} />
+      <EditorStatic
+        className="break-words whitespace-break-spaces"
+        editor={editor}
+      />
     </main>
   );
 }

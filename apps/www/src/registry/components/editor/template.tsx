@@ -1148,7 +1148,10 @@ export function TemplateIntakeView({
                 'min-h-[360px] rounded-md border bg-background p-5 text-sm'
               )}
             >
-              <EditorStatic editor={previewResult.editor} />
+              <EditorStatic
+                className="break-words whitespace-break-spaces"
+                editor={previewResult.editor}
+              />
             </div>
           )
         )}
@@ -1245,7 +1248,10 @@ export function TemplateMailMergePanel({
 
       {previewEditor && (
         <div className="rounded-md border bg-background p-5 text-sm">
-          <EditorStatic editor={previewEditor} />
+          <EditorStatic
+            className="break-words whitespace-break-spaces"
+            editor={previewEditor}
+          />
         </div>
       )}
 

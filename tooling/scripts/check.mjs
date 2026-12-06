@@ -2822,9 +2822,9 @@ export const steps = [
     name: 'ui-slop',
     land: true,
     run: 'node tooling/scripts/check-ui-slop.mjs',
-    fix: "Replace sparkle/wand icons with <PlateAiIcon /> from '@/registry/components/editor/plate-ai-icon' and square curved single-side borders (e.g. rounded-r-md rounded-l-none border-l-2)",
+    fix: "Replace sparkle/wand icons with <PlateAiIcon /> from '@/registry/components/editor/plate-ai-icon', square curved single-side borders (e.g. rounded-r-md rounded-l-none border-l-2), and add whitespace-break-spaces break-words on <EditorContent disableDefaultStyles> or direct platejs/static <EditorStatic> mounts",
     invariant:
-      'Plate and template UI avoid curved single-side border hooks and generic sparkle/wand AI icon slop.',
+      'Plate and template UI avoid curved single-side border hooks, generic sparkle/wand AI icon slop, and <EditorContent disableDefaultStyles> / direct platejs/static <EditorStatic> mounts that drop preserved whitespace.',
     affected: touches(
       'apps/www/src/',
       'private-apps/potion/src/',

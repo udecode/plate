@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-fix-deck-and-static-whitespace",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-fix-deck-and-static-whitespace.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Preserve trailing spaces and line breaks in Deck live/static slides and direct EditorStatic surfaces",
+  "targets": [
+    {
+      "name": "deck",
+      "files": [
+        "apps/www/src/registry/components/editor/deck-design.ts",
+        "apps/www/src/registry/components/editor/deck-lenses.ts",
+        "apps/www/src/registry/components/editor/deck-presenter.tsx",
+        "apps/www/src/registry/components/editor/deck-projection.ts",
+        "apps/www/src/registry/components/editor/deck-toolbar-button.tsx",
+        "apps/www/src/registry/components/editor/deck-workbench.tsx",
+        "apps/www/src/registry/components/editor/deck.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "document-tabs",
+      "files": [
+        "apps/www/src/registry/components/editor/document-tabs-engine.ts",
+        "apps/www/src/registry/components/editor/document-tabs-plugin.ts",
+        "apps/www/src/registry/components/editor/document-tabs-static.tsx",
+        "apps/www/src/registry/components/editor/document-tabs.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "template",
+      "files": [
+        "apps/www/src/registry/components/editor/template-compiler.ts",
+        "apps/www/src/registry/components/editor/template-plugin.ts",
+        "apps/www/src/registry/components/editor/template-static.tsx",
+        "apps/www/src/registry/components/editor/template.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-deck-preserve-trailing-spaces-line-a9c0062e",
+      "kind": "fix",
+      "summary": "Preserve trailing spaces and line breaks in Deck live/static slides and direct EditorStatic surfaces",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["deck", "document-tabs", "template"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-fix-deck-and-static-whitespace",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

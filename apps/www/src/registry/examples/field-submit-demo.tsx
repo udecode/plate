@@ -266,7 +266,7 @@ function SubmitWorkspace({ lease }: { lease: SubmitLease }) {
           {current.ok && view === 'print' && (
             <div className="rounded-lg border bg-background px-6 py-5 shadow-xs sm:px-10 [&_h2]:mt-0">
               <EditorStatic
-                className="text-sm"
+                className="text-sm break-words whitespace-break-spaces"
                 document={current.document}
                 editor={presentation}
               />
