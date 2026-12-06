@@ -1,5 +1,6 @@
 import { canonicalJsonString as coreCanonicalJsonString } from '../../core/canonical-digest';
 import { isPlainObject } from '../wire/json';
+import { sha256HexSync } from '../wire/sha256';
 import {
   formatOpId,
   isValidPeerId,
@@ -180,8 +181,14 @@ export const encodeInjectiveFields = (
 
 /** Computes lowercase hex SHA-256 digest of raw bytes. */
 export const sha256HexBytes = async (bytes: Uint8Array): Promise<string> => {
+  const subtle = globalThis.crypto?.subtle;
+
+  if (typeof subtle?.digest !== 'function') {
+    return sha256HexSync(bytes);
+  }
+
   const digest = new Uint8Array(
-    await getSubtle().digest('SHA-256', toCryptoBytes(bytes))
+    await subtle.digest('SHA-256', toCryptoBytes(bytes))
   );
   let out = '';
 

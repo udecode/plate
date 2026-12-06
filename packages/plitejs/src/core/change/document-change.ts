@@ -5,7 +5,11 @@ import {
   readDocumentRootChildren,
   readNamedRootChildren,
 } from '../../internal/root-location';
-import { isStructurallyImmutable, rememberDocumentNodes } from '../clone';
+import {
+  cloneValue,
+  isStructurallyImmutable,
+  rememberDocumentNodes,
+} from '../clone';
 import {
   applyRecordOps,
   composeRecordOps,
@@ -1141,7 +1145,7 @@ export const documentChangeToV4JSON = (
     ...(state.records.size > 0
       ? { records: recordOpsToJson(state.records) }
       : {}),
-    ...(steps.length > 0 ? { steps: structuredClone(steps) } : {}),
+    ...(steps.length > 0 ? { steps: cloneValue(steps) } : {}),
     version: 4,
   };
 };

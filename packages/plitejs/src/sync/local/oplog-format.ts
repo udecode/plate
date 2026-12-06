@@ -112,12 +112,18 @@ export const computeOplogEntryHash = (
   );
 
 const sha256Raw = async (bytes: Uint8Array): Promise<Uint8Array> => {
+  const subtle = globalThis.crypto?.subtle;
+
+  if (typeof subtle?.digest !== 'function') {
+    return sha256Sync(bytes);
+  }
+
   const buf = new ArrayBuffer(bytes.byteLength);
   const view = new Uint8Array(buf);
 
   view.set(bytes);
 
-  return new Uint8Array(await crypto.subtle.digest('SHA-256', view));
+  return new Uint8Array(await subtle.digest('SHA-256', view));
 };
 
 /** Encodes an `OplogWirePayload` into a checksummed pure-TS `PLOP` v1 `Uint8Array`. */

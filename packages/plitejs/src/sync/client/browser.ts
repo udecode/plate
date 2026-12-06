@@ -1,3 +1,4 @@
+import { cloneValue } from '../../core/clone';
 import { createMemoryLocks, type SyncLocks } from '../wire/locks';
 import { applyWrite, type OutboxRecord, type OutboxStore } from './outbox';
 
@@ -15,12 +16,12 @@ export const createMemoryOutboxStore = (): OutboxStore => {
       Promise.resolve(
         [...records.values()]
           .filter((record) => record.head.room === room)
-          .map((record) => structuredClone(record))
+          .map((record) => cloneValue(record))
       ),
     load: (writer) => {
       const record = records.get(writer);
 
-      return Promise.resolve(record ? structuredClone(record) : null);
+      return Promise.resolve(record ? cloneValue(record) : null);
     },
     prune: (writer) => {
       records.delete(writer);
@@ -28,7 +29,7 @@ export const createMemoryOutboxStore = (): OutboxStore => {
       return Promise.resolve();
     },
     write: (writer, write) => {
-      const cloned = structuredClone(write);
+      const cloned = cloneValue(write);
       const next = applyWrite(records.get(writer) ?? null, cloned);
 
       records.set(writer, next);

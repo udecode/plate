@@ -535,13 +535,26 @@ export const localSync = (options: LocalSyncPluginOptions) => {
         return view;
       };
 
+      const getHeldDraftSubtle = (): SubtleCrypto => {
+        const subtle = globalThis.crypto?.subtle;
+
+        if (!subtle) {
+          throw new LocalSyncError(
+            'unsupported-crypto',
+            'WebCrypto (globalThis.crypto.subtle) is unavailable in this runtime.'
+          );
+        }
+
+        return subtle;
+      };
+
       const getHeldDraftKey = (): Promise<CryptoKey> | null => {
         const e2eeConfig = options.e2ee;
 
         if (!e2eeConfig) return null;
         if (!cachedHeldDraftKeyPromise) {
           cachedHeldDraftKeyPromise = (async () => {
-            const { subtle } = globalThis.crypto;
+            const subtle = getHeldDraftSubtle();
             const sharedBits = await subtle.deriveBits(
               {
                 name: 'X25519',
@@ -594,8 +607,9 @@ export const localSync = (options: LocalSyncPluginOptions) => {
         const plainBuf = new ArrayBuffer(snapshotBytes.byteLength);
 
         new Uint8Array(plainBuf).set(snapshotBytes);
+        const subtle = getHeldDraftSubtle();
         const ct = new Uint8Array(
-          await globalThis.crypto.subtle.encrypt(
+          await subtle.encrypt(
             {
               additionalData: heldDraftAad(heldDraftInstanceId),
               iv,
@@ -635,7 +649,7 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             const ctBuf = new ArrayBuffer(raw.byteLength - 12);
 
             new Uint8Array(ctBuf).set(raw.subarray(12));
-            const plain = await globalThis.crypto.subtle.decrypt(
+            const plain = await getHeldDraftSubtle().decrypt(
               {
                 additionalData: heldDraftAad(instanceId),
                 iv: new Uint8Array(ivBuf),

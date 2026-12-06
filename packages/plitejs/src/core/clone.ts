@@ -27,7 +27,7 @@ const isMutableBuiltin = (value: object): boolean =>
 const isSharedArrayBuffer = (value: unknown): value is SharedArrayBuffer =>
   HAS_SHARED_ARRAY_BUFFER && value instanceof SharedArrayBuffer;
 
-const cloneSharedBufferView = (
+const cloneBufferView = (
   view: ArrayBufferView
 ): ArrayBufferView<ArrayBuffer> => {
   const bytes = new Uint8Array(view.byteLength);
@@ -35,6 +35,9 @@ const cloneSharedBufferView = (
   bytes.set(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
   if (view instanceof DataView) {
     return new DataView(bytes.buffer);
+  }
+  if (view instanceof Uint8Array) {
+    return bytes;
   }
   const Ctor = view.constructor as new (
     buffer: ArrayBuffer
@@ -128,7 +131,7 @@ const containsSharedArrayBuffer = (
   return false;
 };
 
-const cloneDetachingSharedBuffers = (
+const cloneValueFallback = (
   value: unknown,
   clones = new WeakMap<object, unknown>()
 ): unknown => {
@@ -142,32 +145,51 @@ const cloneDetachingSharedBuffers = (
 
     return copy.buffer;
   }
+  if (value instanceof ArrayBuffer) {
+    const copy = value.slice(0);
+
+    clones.set(value, copy);
+
+    return copy;
+  }
   if (ArrayBuffer.isView(value)) {
-    const cloned = isSharedArrayBuffer(value.buffer)
-      ? cloneSharedBufferView(value)
-      : structuredClone(value);
+    const cloned = cloneBufferView(value);
 
     clones.set(value, cloned);
 
     return cloned;
   }
-  if (
-    value instanceof Date ||
-    value instanceof RegExp ||
-    value instanceof ArrayBuffer
-  ) {
-    return structuredClone(value);
+  if (value instanceof Date) {
+    const copy = new Date(value);
+
+    clones.set(value, copy);
+
+    return copy;
+  }
+  if (value instanceof RegExp) {
+    const copy = new RegExp(value.source, value.flags);
+
+    clones.set(value, copy);
+
+    return copy;
   }
   if (Array.isArray(value)) {
     const copy: unknown[] = new Array(value.length);
 
     clones.set(value, copy);
     for (const key of Object.keys(value)) {
-      Reflect.set(
-        copy,
-        key,
-        cloneDetachingSharedBuffers(Reflect.get(value, key), clones)
-      );
+      const cloned = cloneValueFallback(Reflect.get(value, key), clones);
+
+      if (key === '__proto__') {
+        Object.defineProperty(copy, key, {
+          configurable: true,
+          enumerable: true,
+          value: cloned,
+          writable: true,
+        });
+      } else {
+        Reflect.set(copy, key, cloned);
+      }
     }
 
     return copy;
@@ -177,10 +199,7 @@ const cloneDetachingSharedBuffers = (
 
     clones.set(value, copy);
     for (const [k, v] of value.entries()) {
-      copy.set(
-        cloneDetachingSharedBuffers(k, clones),
-        cloneDetachingSharedBuffers(v, clones)
-      );
+      copy.set(cloneValueFallback(k, clones), cloneValueFallback(v, clones));
     }
 
     return copy;
@@ -190,7 +209,7 @@ const cloneDetachingSharedBuffers = (
 
     clones.set(value, copy);
     for (const item of value.values()) {
-      copy.add(cloneDetachingSharedBuffers(item, clones));
+      copy.add(cloneValueFallback(item, clones));
     }
 
     return copy;
@@ -201,10 +220,21 @@ const cloneDetachingSharedBuffers = (
 
   clones.set(value, copy);
   for (const key of Object.keys(value)) {
-    copy[key] = cloneDetachingSharedBuffers(
+    const cloned = cloneValueFallback(
       (value as Record<string, unknown>)[key],
       clones
     );
+
+    if (key === '__proto__') {
+      Object.defineProperty(copy, key, {
+        configurable: true,
+        enumerable: true,
+        value: cloned,
+        writable: true,
+      });
+    } else {
+      copy[key] = cloned;
+    }
   }
 
   return copy;
@@ -276,11 +306,14 @@ export const freezeOwnedJsonValue = <T extends object>(value: T): T => {
 // every projected read clones the (usually null) selection.
 export const cloneValue = <T>(value: T): T => {
   if (value === null || typeof value !== 'object') return value;
-  if (containsSharedArrayBuffer(value)) {
-    return cloneDetachingSharedBuffers(value) as T;
+  if (
+    typeof globalThis.structuredClone !== 'function' ||
+    containsSharedArrayBuffer(value)
+  ) {
+    return cloneValueFallback(value) as T;
   }
 
-  return structuredClone(value);
+  return globalThis.structuredClone(value);
 };
 
 type CycleState = { hit: boolean };

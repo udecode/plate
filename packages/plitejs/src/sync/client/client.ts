@@ -18,6 +18,7 @@ import {
 import { jsonEqual } from '../../core/change/json';
 import type { JsonEditorValue } from '../../core/change/tokens';
 import { gridSchemaSpecOf, stepsTouchGrid } from '../../core/change/v4/grid';
+import { cloneValue } from '../../core/clone';
 import { doesChangeIntersectComposition } from '../../core/composing-scope';
 import { getEditorLifetime } from '../../core/editor-lifetime';
 import {
@@ -1519,7 +1520,7 @@ const startClient = (
 
     const text = textOfChange(batch.change);
     const item: SyncKeptItem = Object.freeze({
-      exportChange: () => structuredClone(batch.change),
+      exportChange: () => cloneValue(batch.change),
       id: keptIdOf(targetId, batch.seq),
       preview: previewOfChange(batch.change, text),
       previewDocuments: () => {

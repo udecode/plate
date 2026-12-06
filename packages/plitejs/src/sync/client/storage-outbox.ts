@@ -1,6 +1,8 @@
 import { isRecord } from '../../core/change/json';
+import { cloneValue } from '../../core/clone';
 import { isPlainObject } from '../wire/json';
 import { createWebLocks } from '../wire/locks';
+import { sha256HexSync } from '../wire/sha256';
 import type { StorageAdapter, StorageKey } from '../wire/storage-adapter';
 import {
   applyWrite,
@@ -20,10 +22,16 @@ const encodeJson = (value: unknown): Uint8Array =>
   UTF8_ENCODER.encode(JSON.stringify(value));
 
 const hashBytesHex = async (bytes: Uint8Array): Promise<string> => {
+  const subtle = globalThis.crypto?.subtle;
+
+  if (typeof subtle?.digest !== 'function') {
+    return sha256HexSync(bytes);
+  }
+
   const buf = new ArrayBuffer(bytes.byteLength);
 
   new Uint8Array(buf).set(bytes);
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buf));
+  const digest = new Uint8Array(await subtle.digest('SHA-256', buf));
   let hex = '';
 
   for (const byte of digest) {
@@ -233,7 +241,7 @@ export const createStorageOutboxStore = (
 
       for (const [writer, meta] of metas) {
         records.push(
-          structuredClone(
+          cloneValue(
             assembleRecord(meta, chunksByWriter.get(writer) ?? new Map())
           )
         );
@@ -248,7 +256,7 @@ export const createStorageOutboxStore = (
 
       const record = await loadWriterInRoom(room, writer);
 
-      return record ? structuredClone(record) : null;
+      return record ? cloneValue(record) : null;
     },
     prune: async (writer) => {
       const room = await findRoomForWriter(writer);
@@ -261,7 +269,7 @@ export const createStorageOutboxStore = (
       });
     },
     write: async (writer, write: OutboxWrite) => {
-      const cloned = structuredClone(write);
+      const cloned = cloneValue(write);
       const room =
         cloned.head?.room ?? (await findRoomForWriter(writer)) ?? options.room;
 
