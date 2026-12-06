@@ -26,7 +26,7 @@ import {
 import type { V4Step } from '../../core/change/v4/types';
 import { withoutRepairOrphans } from '../../core/document-admission';
 import type { CompiledEditorSchema } from '../../core/schema-compiler';
-import { SYNC_REBASE, sameDocument } from '../protocol';
+import { SYNC_REBASE, type SyncRebaseOptions, sameDocument } from '../protocol';
 import { MOVED } from './decision';
 import {
   type BatchOrigin,
@@ -35,7 +35,12 @@ import {
   provenanceOf,
   type SavedBatch,
 } from './outbox';
-import { appendRelevantSince, createScopedOrigin } from './scoped-origin';
+import {
+  appendRelevantSince,
+  createScopedOrigin,
+  keptOriginPast,
+  scopeKeptOrigin,
+} from './scoped-origin';
 
 export const frameChangeOf = (frame: string) =>
   DocumentChange.fromJSON(JSON.parse(frame).change);
@@ -65,14 +70,20 @@ export const leaving = (
   gap = false,
   keepFullBefore = false
 ): SavedBatch => {
+  const keeps = batch.state === 'saved' || reason !== null;
   const baseOrigin =
     keepFullBefore && before !== undefined
       ? createScopedOrigin(before, batch.change, true)
       : (batch.origin ??
         (before &&
-          createScopedOrigin(before, batch.change, batch.decision !== null)));
-  const origin =
+          createScopedOrigin(
+            before,
+            batch.change,
+            batch.decision !== null && !keeps
+          )));
+  const gapped =
     baseOrigin && gap ? { ...baseOrigin, gap: true as const } : baseOrigin;
+  const origin = gapped && keeps ? scopeKeptOrigin(gapped) : gapped;
   const withOrigin = origin ? { origin } : {};
 
   if (batch.state === 'sent') {
@@ -124,7 +135,8 @@ export const superseded = (
     step !== null &&
     batch.state === 'kept' &&
     batch.seq < settled.seq &&
-    batch.decision?.step === step
+    batch.decision?.step === step &&
+    !batch.decision.superseded
       ? [{ ...batch, decision: { ...batch.decision, superseded: true } }]
       : []
   );
@@ -292,14 +304,18 @@ const crossedOrigin = (
 export const hiddenPast = (
   batch: SavedBatch,
   carried: DocumentChange,
-  beforeDoc?: JsonEditorValue
-): SavedBatch =>
-  isShown(batch) || carried.empty || !batch.origin
-    ? batch
-    : {
-        ...batch,
-        origin: appendRelevantSince(batch.origin, carried.toJSON(), beforeDoc),
-      };
+  beforeDoc?: JsonEditorValue,
+  rebaseOptions?: SyncRebaseOptions
+): SavedBatch => {
+  if (isShown(batch) || carried.empty || !batch.origin) return batch;
+
+  const origin =
+    batch.state === 'kept'
+      ? keptOriginPast(batch.origin, carried.toJSON(), beforeDoc, rebaseOptions)
+      : appendRelevantSince(batch.origin, carried.toJSON(), beforeDoc);
+
+  return origin === batch.origin ? batch : { ...batch, origin };
+};
 
 const locateElementInList = (
   nodes: readonly JsonNode[],
@@ -562,7 +578,7 @@ export const crossChain = (
 
   for (const batch of batches) {
     if (!isShown(batch)) {
-      next.push(hiddenPast(batch, carried, before));
+      next.push(hiddenPast(batch, carried, before, { gridSpec, isSetValued }));
       continue;
     }
 

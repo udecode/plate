@@ -63,6 +63,8 @@ export type BatchOrigin = Readonly<{
     Record<string, Readonly<Record<string, string | null>>>
   >;
   change: DocumentChangeJson;
+  /** The kept change failed to rebase over `since`, which only grows. */
+  conflict?: true;
   containerChildren?: Readonly<Record<string, readonly string[]>>;
   gap?: true;
   since: readonly DocumentChangeJson[];

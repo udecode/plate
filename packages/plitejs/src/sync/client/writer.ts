@@ -1613,7 +1613,12 @@ export const createWriter = ({
           ? [
               [
                 other.seq,
-                logged ? hiddenPast(other, logged, before) : other,
+                logged
+                  ? hiddenPast(other, logged, before, {
+                      gridSpec,
+                      isSetValued,
+                    })
+                  : other,
               ] as const,
             ]
           : []
@@ -1626,7 +1631,7 @@ export const createWriter = ({
       put: [
         ...marks,
         ...crossed.put.filter((other) => !ahead.has(other.seq)),
-        ...ahead.values(),
+        ...replaced(tail, [...ahead.values()]),
       ],
       ...(entry ? { rebuilds: [...record.rebuilds, entry] } : {}),
     });

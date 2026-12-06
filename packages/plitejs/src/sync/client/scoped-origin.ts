@@ -459,6 +459,68 @@ export const appendRelevantSince = (
   };
 };
 
+/**
+ * A kept batch never decides again, so its recovery needs only the blocks its
+ * change touches. A full `before` would otherwise take every later room change
+ * into `since`, because a full origin cannot tell which changes are relevant.
+ */
+export const scopeKeptOrigin = (origin: BatchOrigin): BatchOrigin => {
+  if (origin.gap || origin.before === undefined) return origin;
+
+  try {
+    let reached = origin.before;
+    let scoped = createScopedOrigin(reached, origin.change);
+
+    for (const json of origin.since) {
+      scoped = appendRelevantSince(scoped, json, reached);
+      reached = DocumentChange.fromJSON(json).apply(reached);
+    }
+
+    return scoped;
+  } catch {
+    return { change: origin.change, gap: true, since: [] };
+  }
+};
+
+/**
+ * A kept origin past `carried`. Every id a relevant change names stays tracked,
+ * so a kept batch near busy blocks would take ever more of the room into
+ * `since`. Rebasing the kept change over `since` and capturing it again at the
+ * document it now applies at keeps the origin to the kept change's own blocks.
+ * A conflict stays a conflict, so that origin drops its blocks and `since`.
+ */
+export const keptOriginPast = (
+  origin: BatchOrigin,
+  carried: DocumentChangeJson,
+  before?: JsonEditorValue,
+  rebaseOptions?: SyncRebaseOptions
+): BatchOrigin => {
+  if (origin.conflict) return origin;
+
+  const appended = appendRelevantSince(
+    scopeKeptOrigin(origin),
+    carried,
+    before
+  );
+
+  if (appended === origin || appended.since.length === 0 || !before) {
+    return appended;
+  }
+
+  try {
+    const at = DocumentChange.fromJSON(carried).apply(before);
+    const recovered = recoverScopedOrigin(appended, at, [], at, rebaseOptions);
+
+    if (recovered.ok) return createScopedOrigin(at, recovered.change.toJSON());
+
+    return recovered.refused === 'conflict'
+      ? { change: appended.change, conflict: true, since: [] }
+      : appended;
+  } catch {
+    return appended;
+  }
+};
+
 const buildScopedBase = (origin: BatchOrigin): JsonEditorValue => {
   const byRoot = new Map<string, ScopedBlockPlacement[]>();
 
@@ -608,6 +670,7 @@ export const recoverScopedOrigin = (
     }>
   | Readonly<{ ok: false; refused: 'conflict' | 'gap' }> => {
   if (origin.gap) return { ok: false, refused: 'gap' };
+  if (origin.conflict) return { ok: false, refused: 'conflict' };
 
   const scopedBase = buildScopedBase(origin);
   let own: DocumentChange;
