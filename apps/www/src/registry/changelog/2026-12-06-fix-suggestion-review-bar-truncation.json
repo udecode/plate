@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-fix-suggestion-review-bar-truncation",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-fix-suggestion-review-bar-truncation.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep author names readable and hide narrow separator stubs in suggestion review and format bars",
+  "targets": [
+    {
+      "name": "suggestion-review-bar",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-review-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "format-blocks",
+      "files": [
+        "apps/www/src/registry/components/editor/format-blocks-static.tsx",
+        "apps/www/src/registry/components/editor/format-blocks.tsx",
+        "apps/www/src/registry/lib/format-blocks-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "card-studio",
+      "files": [
+        "apps/www/src/registry/components/editor/card-studio-engine.ts",
+        "apps/www/src/registry/components/editor/card-studio.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "smart-chip-demo",
+      "files": ["apps/www/src/registry/examples/smart-chip-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-suggestion-review-bar-keep-author-names-readable-8f8b5f69",
+      "kind": "fix",
+      "summary": "Prevent author and status labels from collapsing beside icons at narrow widths, and gate leading-separator metadata behind container queries or a dedicated row so tight bars never render orphan `·…` stubs.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "suggestion-review-bar",
+        "format-blocks",
+        "card-studio",
+        "smart-chip-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-fix-suggestion-review-bar-truncation",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

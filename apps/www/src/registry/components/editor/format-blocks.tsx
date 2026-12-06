@@ -751,14 +751,19 @@ export function FormatAiComposer({
       <div className="flex min-w-0 items-center gap-1.5 px-1 text-xs font-medium">
         <PlateAiIcon className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" />
         <span className="shrink-0 whitespace-nowrap">Format with AI</span>
-        {exemplar && (
-          <span className="min-w-0 flex-1 truncate font-normal text-muted-foreground">
-            · from {exemplar.label}
+        {exemplar && !side && (
+          <span className="@container/exemplar block min-w-0 flex-1">
+            <span
+              className="hidden truncate font-normal text-muted-foreground @[6rem]/exemplar:block"
+              title={`from ${exemplar.label}`}
+            >
+              · from {exemplar.label}
+            </span>
           </span>
         )}
         {onDockModeChange && (
           <Button
-            className="ms-auto"
+            className="ms-auto shrink-0"
             data-action="toggle-dock"
             onClick={() => onDockModeChange(side ? 'bottom-bar' : 'side-panel')}
             size="xs"
@@ -768,6 +773,14 @@ export function FormatAiComposer({
           </Button>
         )}
       </div>
+      {exemplar && side && (
+        <p
+          className="truncate px-1 text-xs font-normal text-muted-foreground"
+          title={`From ${exemplar.label}`}
+        >
+          From {exemplar.label}
+        </p>
+      )}
       <div className={cn('flex gap-1.5', side ? 'flex-col' : 'flex-wrap')}>
         {starters.map(({ icon, label, needsExemplar, run }) => (
           <Button

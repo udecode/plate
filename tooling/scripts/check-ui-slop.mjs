@@ -106,6 +106,13 @@ const EDITOR_CONTENT_WHITESPACE_FIX_HINT =
 const EDITOR_STATIC_WHITESPACE_FIX_HINT =
   "Add 'whitespace-break-spaces break-words' to className or import EditorStatic from '@/registry/components/editor/editor-static'.";
 
+const LEADING_SEPARATOR_TRUNCATE_FIX_HINT =
+  'Gate leading-separator `truncate` text with a container query (e.g. `@[5.5rem]/reason:block` inside a `@container/reason block min-w-0 flex-1` wrapper), make it `shrink-0` with a readable `max-w-*`, or place it on its own row so tight widths never render an orphan `·…` stub.';
+
+const CONTAINER_DISPLAY_RE =
+  /(?:^|[\s'"`])@(?:\[[^\]]+\]|3xs|2xs|xs|sm|md|lg|xl|2xl)(?:\/[A-Za-z0-9_-]+)?:(?:block|inline|inline-block|flex|inline-flex)(?=[\s'"`]|$)/;
+const LEADING_SEPARATOR_TEXT_RE = /^\s*(?:·|•|—)\s+\S/;
+
 const PRESERVED_WHITESPACE_CLASS_RE =
   /\bwhitespace-(?:break-spaces|pre-wrap|pre)\b/;
 const PRESERVED_WHITESPACE_STYLE_RE =
@@ -653,6 +660,35 @@ export function checkSourceContent(relativePath, content, filePath) {
   }
 
   if (relativePath.endsWith('.tsx') || relativePath.endsWith('.jsx')) {
+    const code = stripJsCommentsPreserveLines(content);
+    for (const tagName of ['span', 'div', 'p']) {
+      for (const { index, tag } of findJsxOpeningTags(content, tagName)) {
+        if (tag.endsWith('/>')) continue;
+        const classNameProp = extractBalancedProp(tag, 'className');
+        if (!classNameProp || !/\btruncate\b/.test(classNameProp)) continue;
+        if (
+          /\bshrink-0\b/.test(classNameProp) ||
+          CONTAINER_DISPLAY_RE.test(classNameProp)
+        ) {
+          continue;
+        }
+        const afterTag = code.slice(
+          index + tag.length,
+          index + tag.length + 120
+        );
+        if (LEADING_SEPARATOR_TEXT_RE.test(afterTag)) {
+          const line = lineNumberAt(content, index);
+          const key = `sep-truncate:${line}`;
+          if (!seenLines.has(key)) {
+            seenLines.add(key);
+            findings.push(
+              `${relativePath}:${line}: \`truncate\` element starts with an inline separator without \`shrink-0\` or a container-query visibility floor. ${LEADING_SEPARATOR_TRUNCATE_FIX_HINT}`
+            );
+          }
+        }
+      }
+    }
+
     for (const { index, tag } of findJsxOpeningTags(content, 'EditorContent')) {
       if (
         hasDisableDefaultStylesEnabled(tag) &&

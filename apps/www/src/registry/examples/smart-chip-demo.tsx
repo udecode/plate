@@ -253,11 +253,11 @@ export default function SmartChipDemo() {
       <EditorRoot editor={editor}>
         <div className="mx-auto w-full max-w-4xl p-4">
           <div className="overflow-hidden rounded-xl border border-border bg-background">
-            <div className="flex h-11 items-center justify-between gap-2 border-b border-border px-2">
+            <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-border px-2 py-1.5">
               <div className="flex min-w-0 items-center gap-2">
-                <span className="inline-flex min-w-0 items-center gap-1.5 truncate px-1 text-xs text-muted-foreground">
+                <span className="inline-flex shrink-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
                   <LockIcon className="size-3.5 shrink-0" />
-                  {`${access.providers.length} of ${VIEWERS[0].providers.length} apps connected`}
+                  <span>{`${access.providers.length} of ${VIEWERS[0].providers.length} apps connected`}</span>
                 </span>
                 <SmartChipToolbarButton />
               </div>

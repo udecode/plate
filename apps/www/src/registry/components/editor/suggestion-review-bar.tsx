@@ -356,7 +356,7 @@ function ReviewViewToggle({
   return (
     <div
       aria-label="Review view"
-      className="flex items-center rounded-md border border-border/80 bg-muted/50 p-0.5"
+      className="flex shrink-0 items-center rounded-md border border-border/80 bg-muted/50 p-0.5"
       data-slot="suggestion-review-view"
       role="group"
     >
@@ -402,13 +402,18 @@ function AuthorOption({ authorId }: { authorId: string }) {
 
 function ActiveAuthorLabel({ authorId }: { authorId: string }) {
   const user = useUser(authorId);
+  const name = user?.name ?? authorId;
 
   return (
-    <span className="flex min-w-0 items-center gap-1 font-medium text-foreground">
+    <span
+      className="inline-flex shrink-0 items-center gap-1 font-medium text-foreground"
+      data-slot="suggestion-review-author"
+      title={name}
+    >
       {isAIAuthorId(authorId) && (
         <PlateAiIcon className="size-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
       )}
-      <span className="truncate">{user?.name ?? authorId}</span>
+      <span className="max-w-32 truncate">{name}</span>
     </span>
   );
 }
@@ -965,14 +970,14 @@ function SuggestionReviewBarContent({
       ref={barRef}
       aria-label="Suggestion review queue"
       className={cn(
-        'flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border/80 bg-background/95 px-3 py-1.5 text-xs backdrop-blur-xs supports-[backdrop-filter]:bg-background/85 print:hidden',
+        '@container/bar flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border/80 bg-background/95 px-3 py-1.5 text-xs backdrop-blur-xs supports-[backdrop-filter]:bg-background/85 print:hidden',
         className
       )}
       data-editor-keep-selection-visible=""
       data-slot="suggestion-review-bar"
       role="region"
     >
-      <div className="-order-2 flex items-center gap-1 sm:order-none">
+      <div className="-order-2 flex shrink-0 items-center gap-1 @[34rem]/bar:order-none">
         <span
           aria-hidden="true"
           className="mr-0.5 size-1.5 shrink-0 rounded-full bg-emerald-500"
@@ -1019,21 +1024,31 @@ function SuggestionReviewBarContent({
       </div>
 
       {activeGroup && (
-        <div className="order-1 flex min-w-0 flex-1 basis-40 items-center gap-1.5 truncate text-muted-foreground sm:order-none sm:basis-0">
+        <div
+          className="order-1 flex min-w-0 basis-full items-center gap-1.5 text-muted-foreground @[48rem]/bar:order-none @[48rem]/bar:min-w-56 @[48rem]/bar:flex-1 @[48rem]/bar:basis-56"
+          data-slot="suggestion-review-meta"
+          title={
+            summary.reason
+              ? `${summary.label} — ${summary.reason}`
+              : summary.label
+          }
+        >
           <ActiveAuthorLabel authorId={activeGroup.authorId} />
-          <span className="shrink-0">· {summary.label}</span>
-          {summary.reason && (
-            <span
-              className="truncate text-foreground/80"
-              data-slot="suggestion-review-reason"
-              title={summary.reason}
-            >
-              · {summary.reason}
+          <span className="shrink-0 whitespace-nowrap">· {summary.label}</span>
+          {isPreview && !showViewToggle && (
+            <span className="shrink-0 whitespace-nowrap text-amber-600 dark:text-amber-400">
+              · Preview mode
             </span>
           )}
-          {isPreview && !showViewToggle && (
-            <span className="shrink-0 text-amber-600 dark:text-amber-400">
-              · Preview mode
+          {summary.reason && (
+            <span className="@container/reason block min-w-0 flex-1">
+              <span
+                className="hidden truncate text-foreground/80 @[5.5rem]/reason:block"
+                data-slot="suggestion-review-reason"
+                title={summary.reason}
+              >
+                · {summary.reason}
+              </span>
             </span>
           )}
         </div>
@@ -1089,7 +1104,7 @@ function SuggestionReviewBarContent({
         />
       )}
 
-      <div className="-order-1 ml-auto flex items-center gap-1 sm:order-none sm:ml-0">
+      <div className="-order-1 ml-auto flex shrink-0 items-center gap-1 @[34rem]/bar:order-none @[48rem]/bar:ml-0">
         <Button
           aria-label="Accept suggestion (Mod+Shift+Y)"
           className="hover:border-emerald-500/35 hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:border-emerald-400/35 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300"
@@ -1122,7 +1137,7 @@ function SuggestionReviewBarContent({
         <div className="flex flex-wrap items-center gap-1">
           <span
             aria-hidden="true"
-            className="mx-0.5 hidden h-4 w-px bg-border sm:block"
+            className="mx-0.5 hidden h-4 w-px bg-border @[48rem]/bar:block"
           />
           <Button
             aria-label={`Accept all suggestions${filterName ? ` by ${filterName}` : ''}`}

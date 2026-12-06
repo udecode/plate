@@ -2718,11 +2718,12 @@ function RecipientStepper({
         <PopoverTrigger asChild>
           <button
             className="flex h-6 min-w-0 items-center gap-1 rounded-md px-1.5 text-xs tabular-nums hover:bg-accent"
+            title={`${recipient.index + 1} / ${total} · ${recipient.firstName} ${recipient.lastName}`}
             type="button"
           >
-            <span className="font-medium">{recipient.index + 1}</span>
-            <span className="text-muted-foreground">/ {total}</span>
-            <span className="truncate text-muted-foreground max-sm:hidden">
+            <span className="shrink-0 font-medium">{recipient.index + 1}</span>
+            <span className="shrink-0 text-muted-foreground">/ {total}</span>
+            <span className="max-w-36 shrink-0 truncate text-muted-foreground max-sm:hidden">
               · {recipient.firstName} {recipient.lastName}
             </span>
           </button>

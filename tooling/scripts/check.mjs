@@ -2967,9 +2967,9 @@ export const steps = [
     name: 'ui-slop',
     land: true,
     run: 'node tooling/scripts/check-ui-slop.mjs',
-    fix: "Replace sparkle/wand icons with <PlateAiIcon /> from '@/registry/components/editor/plate-ai-icon', square curved single-side borders (e.g. rounded-r-md rounded-l-none border-l-2), and add whitespace-break-spaces break-words on <EditorContent disableDefaultStyles> or direct platejs/static <EditorStatic> mounts",
+    fix: "Replace sparkle/wand icons with <PlateAiIcon /> from '@/registry/components/editor/plate-ai-icon', square curved single-side borders (e.g. rounded-r-md rounded-l-none border-l-2), add whitespace-break-spaces break-words on <EditorContent disableDefaultStyles> or direct platejs/static <EditorStatic> mounts, and gate leading-separator truncate spans with a container query or shrink-0",
     invariant:
-      'Plate and template UI avoid curved single-side border hooks, generic sparkle/wand AI icon slop, and <EditorContent disableDefaultStyles> / direct platejs/static <EditorStatic> mounts that drop preserved whitespace.',
+      'Plate and template UI avoid curved single-side border hooks, generic sparkle/wand AI icon slop, <EditorContent disableDefaultStyles> / direct platejs/static <EditorStatic> mounts that drop preserved whitespace, and unguarded leading-separator truncate spans that collapse to orphan `·…` stubs.',
     affected: touches(
       'apps/www/src/',
       'apps/plite/src/',
