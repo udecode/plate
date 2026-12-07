@@ -1,6 +1,6 @@
 import type * as React from 'react';
 
-import { isComposingKeyEvent } from '../../../dom';
+import { type ComposingEditorLike, isComposingKeyEvent } from '../../../dom';
 import {
   Hotkeys,
   isHotkey,
@@ -857,12 +857,13 @@ export const keepToolbarArrowFromBrowser = (event: React.KeyboardEvent) => {
 
 export const takeTextTab = (
   core: BoardViewCore,
+  shapes: ComposingEditorLike,
   event: React.KeyboardEvent
 ) => {
   if (
     event.key !== 'Tab' ||
     event.isDefaultPrevented() ||
-    isComposingKeyEvent(event.nativeEvent) ||
+    isComposingKeyEvent(event, shapes) ||
     event.altKey ||
     event.ctrlKey ||
     event.metaKey

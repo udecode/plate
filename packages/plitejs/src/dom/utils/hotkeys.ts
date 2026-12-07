@@ -1,8 +1,5 @@
 import { usesAppleDOMHotkeys } from './environment';
-import {
-  createCompiledHotkeyMatcher,
-  type KeyboardEventLike,
-} from './hotkey-match';
+import { createCompiledHotkeyMatcher } from './hotkey-match';
 
 export type {
   HotkeyMatchOptions,
@@ -132,19 +129,48 @@ const isMoveLineEnd = create('moveLineEnd');
 
 export const isPasteWithoutFormatting = create('pasteWithoutFormatting');
 
+/** Structural keyboard event subset (native `KeyboardEvent` or React `SyntheticEvent`) accepted by `isComposingKeyEvent`. */
+export type ComposingKeyEventLike = {
+  readonly isComposing?: boolean;
+  readonly key?: string;
+  readonly keyCode?: number;
+  readonly nativeEvent?: {
+    readonly isComposing?: boolean;
+    readonly key?: string;
+    readonly keyCode?: number;
+  } | null;
+};
+
+/** Structural editor subset accepted as an optional second argument to `isComposingKeyEvent`. */
+export type ComposingEditorLike = {
+  readonly read: {
+    readonly view: {
+      readonly isComposing: () => boolean;
+    };
+  };
+};
+
 /**
- * Returns whether a keyboard event belongs to an active IME composition
- * (including Safari's `keyCode === 229` and `'Process'` key events).
+ * Returns whether a keyboard event belongs to an active IME composition,
+ * checking `isComposing`, React `nativeEvent.isComposing`, `'Process'`,
+ * Safari's `keyCode === 229`, and optional `editor.read.view.isComposing()`.
  */
 export const isComposingKeyEvent = (
-  event: KeyboardEventLike & {
-    readonly isComposing?: boolean;
-    readonly keyCode?: number;
-  }
-): boolean =>
-  Boolean(
-    event.isComposing || event.keyCode === 229 || event.key === 'Process'
+  event: ComposingKeyEventLike,
+  editor?: ComposingEditorLike | null
+): boolean => {
+  const { nativeEvent } = event;
+
+  return Boolean(
+    event.isComposing ||
+    nativeEvent?.isComposing ||
+    event.key === 'Process' ||
+    nativeEvent?.key === 'Process' ||
+    event.keyCode === 229 ||
+    nativeEvent?.keyCode === 229 ||
+    editor?.read.view.isComposing()
   );
+};
 
 // Not on `Hotkeys`: its published `isMoveLineBackward` and `isMoveLineForward`
 // match the plain line keys too, plus Option+Up and Option+Down, which step

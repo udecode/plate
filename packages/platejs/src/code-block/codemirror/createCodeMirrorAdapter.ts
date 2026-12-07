@@ -23,16 +23,16 @@ import {
   keymap,
 } from '@codemirror/view';
 
-import type {
-  ExternalTextActions,
-  ExternalTextAdapter,
-  ExternalTextChange,
-  ExternalTextDecoration,
-  ExternalTextSelection,
-  ExternalTextSelectionState,
-  ExternalTextState,
+import {
+  type ExternalTextActions,
+  type ExternalTextAdapter,
+  type ExternalTextChange,
+  type ExternalTextDecoration,
+  type ExternalTextSelection,
+  type ExternalTextSelectionState,
+  type ExternalTextState,
+  isComposingKeyEvent,
 } from '../../react/core';
-import { isComposingKeyEvent } from '../../react/utils/dispatchPlateShortcut.internal';
 
 type CodeBlockCodeMirrorConfig = Readonly<{
   language?: string;
@@ -741,7 +741,7 @@ export function createCodeMirrorAdapter({
       const handleBoundaryKey = (event: KeyboardEvent) => {
         if (
           composing ||
-          event.isComposing ||
+          isComposingKeyEvent(event) ||
           event.metaKey ||
           event.ctrlKey ||
           event.altKey

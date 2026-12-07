@@ -13,6 +13,8 @@ export {
 export type {
   ClipboardSliceRead,
   ClipboardSliceWrite,
+  ComposingEditorLike,
+  ComposingKeyEventLike,
   ContainerFrame,
   DOMApi,
   DOMClipboardApi,

@@ -1,6 +1,6 @@
 import * as React from 'react';
 
-import { useEditorReadOnly } from '../../core';
+import { isComposingKeyEvent, useEditorReadOnly } from '../../core';
 import { bindPointerSession } from '../../utils/bindPointerSession.internal';
 import {
   resizeLengthClamp,
@@ -303,7 +303,7 @@ export function ResizeHandle({
         onKeyDown?.(event);
         if (
           event.defaultPrevented ||
-          event.nativeEvent.isComposing ||
+          isComposingKeyEvent(event) ||
           event.altKey ||
           event.ctrlKey ||
           event.metaKey

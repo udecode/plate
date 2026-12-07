@@ -1,4 +1,5 @@
 import { ElementApi } from '../../../core';
+import { isComposingKeyEvent } from '../../../dom';
 import {
   captureDOMSelection,
   clearEditableDOMSelection,
@@ -31,7 +32,9 @@ const clipboardLetterOf = (event: KeyboardEvent) => {
 const clipboardCommandOf = (
   event: KeyboardEvent
 ): 'copy' | 'cut' | 'paste' | null => {
-  if (event.defaultPrevented || event.isComposing || event.altKey) return null;
+  if (event.defaultPrevented || isComposingKeyEvent(event) || event.altKey) {
+    return null;
+  }
 
   const apple = usesAppleDOMHotkeys(event);
   const hasMod = apple

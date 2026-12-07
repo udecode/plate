@@ -213,3 +213,8 @@ export {
   projectViewportRectToContainer,
   readContainerFrame,
 } from '../dom/utils/container-frame';
+export {
+  type ComposingEditorLike,
+  type ComposingKeyEventLike,
+  isComposingKeyEvent,
+} from '../dom/utils/hotkeys';

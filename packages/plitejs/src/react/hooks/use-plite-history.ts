@@ -19,6 +19,7 @@ import type {
 import { readEditorHistoryHeadRoots } from '../../core/public-state';
 import { subscribeRootViewPresentation } from '../../core/root-target';
 import type { ViewPresentation } from '../../core/view-presentation';
+import { isComposingKeyEvent } from '../../dom';
 import type { EditorHistoryFocusPolicy as EditableEditorHistoryFocusPolicy } from '../editable/editable-dom-runtime';
 import {
   getHistoryDirectionFromNativeEvent,
@@ -366,7 +367,7 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
   }, [applyHistory]);
   const onKeyDown = useCallback(
     (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+      if (event.defaultPrevented || isComposingKeyEvent(event)) return;
 
       const direction = getHistoryDirectionFromNativeEvent(event.nativeEvent);
 

@@ -9,8 +9,8 @@ import {
   subscribeEditorViewState,
 } from '../../../facade';
 import { hasInputRuleVetoAt } from '../../../lib/plugins/input-rules/inputRuleVeto.internal';
+import { isComposingKeyEvent } from '../../core';
 import type { Editor } from '../../editor';
-import { isComposingKeyEvent } from '../../utils/dispatchPlateShortcut.internal';
 import { claimEditableKeyDown } from '../../utils/editableKeyDown.internal';
 import {
   type ComboboxPolicy,
@@ -424,7 +424,7 @@ class ComboboxOwner {
       event.ctrlKey ||
       event.metaKey ||
       event.shiftKey ||
-      isComposingKeyEvent(event.nativeEvent)
+      isComposingKeyEvent(event, this.view)
     ) {
       return false;
     }

@@ -76,6 +76,8 @@ export {
 
 export { usesAppleDOMHotkeys } from './utils/environment';
 export type {
+  ComposingEditorLike,
+  ComposingKeyEventLike,
   HotkeyMatchOptions,
   HotkeyPlatform,
   HotkeySpec,

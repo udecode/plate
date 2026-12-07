@@ -1,5 +1,6 @@
 import {
   ariaKeyShortcuts,
+  type ComposingKeyEventLike,
   type HotkeyPlatform,
   type HotkeySpec,
   isComposingKeyEvent,
@@ -40,21 +41,22 @@ export type ShortcutDocumentLike = {
   querySelector?: (selector: string) => unknown;
 };
 
-/** Structural keyboard event subset accepted by `shouldHandleShortcut` and `matchShortcut`. */
+/** Structural keyboard event subset (native or React) accepted by `shouldHandleShortcut` and `matchShortcut`. */
 export type ShortcutEventLike = Pick<
   KeyboardEvent,
   | 'altKey'
   | 'code'
   | 'ctrlKey'
   | 'defaultPrevented'
-  | 'isComposing'
   | 'key'
   | 'keyCode'
   | 'metaKey'
   | 'shiftKey'
 > & {
+  readonly isComposing?: boolean;
+  readonly nativeEvent?: ComposingKeyEventLike['nativeEvent'];
   target: EventTarget | ShortcutTargetLike | null;
-  view?: Window | null;
+  view?: { readonly document?: ShortcutDocumentLike | null } | Window | null;
 };
 
 /** Options controlling when a keyboard shortcut should fire. */
@@ -245,8 +247,8 @@ export const matchShortcut = (
   options: ShortcutGuardOptions = {}
 ): boolean => {
   const matched = options.platform
-    ? isHotkey(keys, { platform: options.platform }, event as KeyboardEvent)
-    : isHotkey(keys, event as KeyboardEvent);
+    ? isHotkey(keys, { platform: options.platform }, event)
+    : isHotkey(keys, event);
 
   if (!matched) return false;
 

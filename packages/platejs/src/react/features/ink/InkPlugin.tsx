@@ -6,8 +6,7 @@ import {
   type InkPassage,
   type InkTool,
 } from '../../../features/ink/lib';
-import { toReactPlugin } from '../../core';
-import { isComposingKeyEvent } from '../../utils/dispatchPlateShortcut.internal';
+import { isComposingKeyEvent, toReactPlugin } from '../../core';
 import {
   addAnchoredInkMark,
   type InkAnchoredMarkInput,
@@ -311,7 +310,7 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
         event.altKey ||
         event.ctrlKey ||
         event.metaKey ||
-        isComposingKeyEvent(event.nativeEvent)
+        isComposingKeyEvent(event, editor)
       ) {
         return undefined;
       }

@@ -10,7 +10,13 @@ import {
   SelectionApi,
 } from '../..';
 import { isElementNonWritable } from '../../core/non-writable';
-import { getSelection, Hotkeys, isDOMElement, isDOMText } from '../../dom';
+import {
+  getSelection,
+  Hotkeys,
+  isComposingKeyEvent,
+  isDOMElement,
+  isDOMText,
+} from '../../dom';
 import type { DOMPhaseScheduler } from '../../dom/internal';
 import {
   DOMRootRuntime,
@@ -772,7 +778,7 @@ export const applyEditableKeyDown = ({
     // COMPAT: The composition end event isn't fired reliably in all browsers,
     // so we sometimes might end up stuck in a composition state even though we
     // aren't composing any more.
-    if (ReactEditor.isComposing(editor) && !nativeEvent.isComposing) {
+    if (ReactEditor.isComposing(editor) && !isComposingKeyEvent(nativeEvent)) {
       if (inputController && hasAndroidComposition(inputController)) {
         finishAndroidComposition({
           editor,

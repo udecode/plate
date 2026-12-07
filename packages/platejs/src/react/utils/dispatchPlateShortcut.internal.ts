@@ -3,15 +3,13 @@ import { isAuthoredPreview } from '../../facade';
 import type { CompiledPlateShortcut } from '../../internal/plugin/compilePlateShortcuts';
 import type { Editor } from '../../lib/editor';
 
-export { isComposingKeyEvent };
-
 export const dispatchPlateShortcut = (
   editor: Editor,
   event: KeyboardEvent,
   shortcutTable: readonly CompiledPlateShortcut[]
 ) => {
   if (
-    isComposingKeyEvent(event) ||
+    isComposingKeyEvent(event, editor) ||
     editor.read.view.isReadOnly() ||
     isAuthoredPreview(editor)
   ) {

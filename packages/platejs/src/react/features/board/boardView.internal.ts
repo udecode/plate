@@ -1724,7 +1724,8 @@ export const createBoardView = (
     subscribeShape,
     subscribeShapes: subscribeTo(everyShapeListeners),
     subscribeViewport: subscribeTo(viewportListeners),
-    takeTextTab: (event: React.KeyboardEvent) => takeTextTab(core, event),
+    takeTextTab: (event: React.KeyboardEvent) =>
+      takeTextTab(core, shapes, event),
     viewport: () => viewport,
   };
 

@@ -896,7 +896,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
         return false;
       }
 
-      if (event.nativeEvent && isComposingKeyEvent(event.nativeEvent)) {
+      if (isComposingKeyEvent(event, editor)) {
         return undefined;
       }
 
