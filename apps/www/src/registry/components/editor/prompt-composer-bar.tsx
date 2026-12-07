@@ -45,6 +45,7 @@ import {
   validatePromptSlots,
 } from './prompt-composer-engine';
 import type { PromptSkill } from './prompt-editor';
+import { stripPromptTokens } from './prompt-message';
 
 const EMPTY_NAMES: readonly string[] = [];
 // Radio items need a non-empty value, so the unset choice maps to this.
@@ -227,8 +228,7 @@ export function usePromptComposer({
   };
 }
 
-const stripMentions = (message: string) =>
-  message.replace(/<mention\b[^>]*>([^<]*)<\/mention>/gi, '$1').trim();
+const stripMentions = (message: string) => stripPromptTokens(message).trim();
 
 const pillClass =
   'inline-flex h-6 max-w-full items-center gap-1 rounded-md border bg-background ps-2 pe-1 text-xs font-medium text-foreground shadow-xs';

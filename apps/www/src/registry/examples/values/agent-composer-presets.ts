@@ -281,7 +281,9 @@ export const keyedParts = (text: string) => {
     cursor +=
       part.type === 'mention'
         ? part.ref.length + part.label.length + 1
-        : part.text.length;
+        : part.type === 'cite'
+          ? part.cite.text.length + (part.cite.comment?.length ?? 0) + 1
+          : part.text.length;
 
     return { key, part };
   });

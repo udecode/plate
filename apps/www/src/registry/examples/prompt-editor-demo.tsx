@@ -10,20 +10,23 @@ import {
   InputGroupAddon,
   InputGroupButton,
 } from '@/components/ui/input-group';
-import { PromptEditor } from '@/registry/components/editor/prompt-editor';
 import {
-  type PromptQuote,
-  appendPromptQuote,
-  formatQuotedPrompt,
-  parseQuotedPrompt,
+  PromptCiteEmbed,
+  PromptCiteReplyButton,
+  PromptCiteSelectionPopover,
+  scrollAndHighlightCite,
+} from '@/registry/components/editor/prompt-cite';
+import {
+  PromptEditor,
+  type PromptEditorHandle,
+} from '@/registry/components/editor/prompt-editor';
+import {
+  formatPromptMention,
+  parsePromptMessage,
 } from '@/registry/components/editor/prompt-message';
 import {
   PromptComposerActions,
   PromptQueueRail,
-  PromptQuoteChips,
-  PromptQuoteEmbed,
-  PromptQuoteReplyButton,
-  PromptSelectionQuotePopover,
   usePromptQueue,
 } from '@/registry/components/editor/prompt-queue';
 import {
@@ -41,7 +44,6 @@ const LARGE_PASTE_LINES = 20;
 export default function PromptEditorDemo() {
   const [text, setText] = React.useState('');
   const [files, setFiles] = React.useState<File[]>([]);
-  const [quotes, setQuotes] = React.useState<readonly PromptQuote[]>([]);
   const [modelParts, setParts] = React.useState<
     Record<string, PromptDemoModelParts>
   >({});
@@ -56,16 +58,15 @@ export default function PromptEditorDemo() {
   );
   const { messages, sendMessage, status, stop } = useChat({ chat });
   const inputRef = React.useRef<HTMLInputElement>(null);
-  const editorRef = React.useRef<{ focus: () => void }>(null);
+  const editorRef = React.useRef<PromptEditorHandle>(null);
   const listRef = React.useRef<HTMLOListElement>(null);
   const focus = () => editorRef.current?.focus();
 
   const queue = usePromptQueue({
-    draft: { files, quotes, text },
+    draft: { files, text },
     status,
     onLoad: (draft) => {
       setText(draft?.text ?? '');
-      setQuotes(draft?.quotes ?? []);
       setFiles([...(draft?.files ?? [])]);
       focus();
     },
@@ -77,15 +78,14 @@ export default function PromptEditorDemo() {
       for (const file of item.files ?? []) attached.items.add(file);
       void sendMessage({
         files: await convertFileListToFileUIParts(attached.files),
-        text: formatQuotedPrompt(item.quotes ?? [], item.text),
+        text: item.text,
       });
     },
   });
 
   const addFiles = (added: File[]) => setFiles((cur) => [...cur, ...added]);
-  const addQuote = (quote: Omit<PromptQuote, 'id'>) => {
-    setQuotes((cur) => appendPromptQuote(cur, quote, crypto.randomUUID()));
-    focus();
+  const jumpToCite = (cite: Parameters<typeof scrollAndHighlightCite>[1]) => {
+    scrollAndHighlightCite(listRef.current, cite);
   };
 
   const handlePaste: React.ClipboardEventHandler<HTMLDivElement> = (event) => {
@@ -119,25 +119,46 @@ export default function PromptEditorDemo() {
           return (
             <li
               key={message.id}
-              className="group/quote-source relative flex flex-col gap-1.5 rounded-md border p-3"
+              className="group/cite-source relative flex flex-col gap-1.5 rounded-md border p-3"
               data-role={message.role}
               data-slot="chat-message"
             >
               {message.role === 'user' ? (
                 modelParts[message.id]?.map((part, index) => {
                   if (part.type === 'text') {
-                    const parsed = parseQuotedPrompt(part.text);
+                    const parsed = parsePromptMessage(part.text);
+                    const cites = parsed.flatMap((segment) =>
+                      segment.type === 'cite' ? [segment.cite] : []
+                    );
+                    const modelText = parsed
+                      .flatMap((segment) =>
+                        segment.type === 'cite'
+                          ? []
+                          : [
+                              segment.type === 'mention'
+                                ? formatPromptMention(segment)
+                                : segment.text,
+                            ]
+                      )
+                      .join('')
+                      .trimStart();
 
                     return (
                       // oxlint-disable-next-line react-doctor/no-array-index-as-key -- A sent message's parts never change.
                       <div key={index}>
-                        <PromptQuoteEmbed quotes={parsed.quotes} />
+                        {cites.map((cite, citeIndex) => (
+                          <PromptCiteEmbed
+                            key={`${cite.sourceId}-${citeIndex}`}
+                            cite={cite}
+                            onJump={jumpToCite}
+                          />
+                        ))}
                         <p
                           className="whitespace-pre-wrap"
                           data-slot="model-part"
                           data-type="text"
                         >
-                          {parsed.text}
+                          {modelText}
                         </p>
                       </div>
                     );
@@ -165,15 +186,17 @@ export default function PromptEditorDemo() {
                 <>
                   <p
                     className="pe-6 whitespace-pre-wrap"
-                    data-assistant-quote-source={message.id}
+                    data-cite-kind="assistant"
+                    data-cite-source={message.id}
                   >
                     {reply}
                   </p>
                   {!(queue.busy && message.id === messages.at(-1)?.id) && (
-                    <PromptQuoteReplyButton
+                    <PromptCiteReplyButton
                       className="absolute top-2 right-2"
+                      sourceId={message.id}
                       text={reply}
-                      onQuote={addQuote}
+                      onCite={(cite) => editorRef.current?.cite(cite)}
                     />
                   )}
                 </>
@@ -182,7 +205,12 @@ export default function PromptEditorDemo() {
           );
         })}
       </ol>
-      <PromptSelectionQuotePopover containerRef={listRef} onQuote={addQuote} />
+      <PromptCiteSelectionPopover
+        containerRef={listRef}
+        onCite={(cite, sourceAnchor) =>
+          editorRef.current?.cite(cite, { sourceAnchor })
+        }
+      />
       <form data-status={status} onSubmit={queue.onSubmit}>
         <PromptQueueRail {...queue.railProps} className="mb-2" />
         <input
@@ -197,15 +225,8 @@ export default function PromptEditorDemo() {
           }}
         />
         <InputGroup>
-          {(files.length > 0 || quotes.length > 0) && (
+          {files.length > 0 && (
             <InputGroupAddon align="block-start" className="flex-wrap">
-              <PromptQuoteChips
-                quotes={quotes}
-                onRemove={(quote) => {
-                  setQuotes(quotes.filter((q) => q !== quote));
-                  focus();
-                }}
-              />
               {files.map((file, index) => (
                 <span
                   // oxlint-disable-next-line react-doctor/no-array-index-as-key -- Attachment chips hold no state, and two files can share a name.
@@ -233,6 +254,7 @@ export default function PromptEditorDemo() {
           <PromptEditor
             ref={editorRef}
             aria-label="Message"
+            citeContainerRef={listRef}
             className="p-3"
             complete={suggestPromptContinuation}
             items={PROMPT_MENTION_ITEMS}
@@ -240,6 +262,7 @@ export default function PromptEditorDemo() {
             value={text}
             onChange={setText}
             onFiles={addFiles}
+            onJumpToCite={jumpToCite}
             onKeyDown={queue.onKeyDown}
             onPaste={handlePaste}
           />

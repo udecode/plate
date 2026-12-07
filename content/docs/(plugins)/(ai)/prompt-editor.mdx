@@ -58,7 +58,7 @@ function ChatRoute() {
 }
 ```
 
-Import each helper from its owning module instead of re-export barrels: codec helpers (`parsePromptMessage`, `formatPromptMention`, `formatQuotedPrompt`, `parseQuotedPrompt`) from `@/components/editor/prompt-message`, parameterized command types (`CommandArgument`) from `@/components/editor/command-arguments`, and composer state helpers (`classifyPromptChipKind`, `PromptSlotSpec`, `PromptDraftSnapshot`) from `@/components/editor/prompt-composer-engine`.
+Import each helper from its owning module instead of re-export barrels: codec helpers (`parsePromptMessage`, `formatPromptMention`, `formatPromptCite`, `expandPromptCitations`, `stripPromptTokens`) from `@/components/editor/prompt-message`, citation UI and jump helpers (`PromptCiteSelectionPopover`, `PromptCiteReplyButton`, `PromptCiteEmbed`, `PromptMessageContent`, `scrollAndHighlightCite`) from `@/components/editor/prompt-cite`, parameterized command types (`CommandArgument`) from `@/components/editor/command-arguments`, and composer state helpers (`classifyPromptChipKind`, `PromptSlotSpec`, `PromptDraftSnapshot`) from `@/components/editor/prompt-composer-engine`.
 
 If your app enforces `knip --production --include exports,files,types`, delete optional copied files you do not import (such as `prompt-queue.tsx` when you do not use Queue & Steer) or ignore your copied UI directories in `knip.json`:
 
@@ -159,14 +159,14 @@ Pass `complete` to enable inline ghost-text completion across multiline drafts a
 
 Ghost completions stay suppressed while an `@`, `/`, `$`, or `#` menu is open, inside code contexts, and during controlled `value` updates. Pressing `Tab` accepts the full suggestion (`Mod+Right` accepts the next word, `Escape` dismisses, `Ctrl+Space` triggers manually). Unaccepted ghost text is never included in `onChange`, `FormData`, or submitted messages.
 
-### Queue & Steer and Quote-to-Composer
+### Queue & Steer and Cite-to-Composer
 
-Import `usePromptQueue`, `PromptQueueRail`, `PromptComposerActions`, `PromptQuoteChips`, `PromptQuoteEmbed`, `PromptQuoteReplyButton`, and `PromptSelectionQuotePopover` from `@/components/editor/prompt-queue` to add non-blocking queueing, mid-stream steering, and citation chips to any AI SDK chat form (used by both `prompt-editor-demo` and `AgentChat`):
+Import `usePromptQueue`, `PromptQueueRail`, and `PromptComposerActions` from `@/components/editor/prompt-queue`, and `PromptCiteSelectionPopover`, `PromptCiteReplyButton`, `PromptCiteEmbed`, `PromptMessageContent`, and `scrollAndHighlightCite` from `@/components/editor/prompt-cite` to add non-blocking queueing, mid-stream steering, and inline citations to any chat form (used by `prompt-editor-demo`, `AgentChat`, and `AgentStarter`):
 
 - **Queue while streaming:** While the reply runs, plain `Enter` appends the draft to `PromptQueueRail` and clears the composer. Queued items send in order once `status` returns to `'ready'`, unless `Stop` pauses the queue.
 - **Steer immediately:** `Cmd+Enter` (`Ctrl+Enter` on Windows and Linux) interrupts the running reply and sends the current draft right away; `Cmd+Shift+Enter` promotes the oldest queued item.
 - **Edit queued items:** `Alt+Up` at the start of the field pulls the last queued item back into the composer (stashing any existing draft until you save with `Enter` or cancel with `Escape`).
-- **Quote-to-Composer:** Mark assistant message elements with `data-assistant-quote-source` and mount `PromptSelectionQuotePopover` to float a `Quote` action over selected reply text, or render `PromptQuoteReplyButton` for one-click quoting. `AgentChat` also adds a `Quote` button beside active document selections.
+- **Cite-to-Composer:** Mark message or artifact text with `data-cite-source="<id>"` and mount `PromptCiteSelectionPopover` to float a `Cite` button over selected spans, or render `PromptCiteReplyButton` for one-click citing. Clicking `Cite` calls `editorRef.current?.cite(cite, { sourceAnchor })`, inserting an inline chip inside `PromptEditor`, highlighting the cited span with CSS Custom Highlights, and opening an anchored comment popover (`Enter` saves, `Cmd/Ctrl+Enter` saves and sends, `Escape` removes a newly inserted cite). Clicking any composer chip or sent `PromptCiteEmbed` card calls `scrollAndHighlightCite` to scroll back and pulse the cited passage. `AgentChat` also adds a `Cite` button beside active document selections.
 
 ### Rich-text Agent Composer (`$` skills, `#` refs, slots, stash, voice & Queue/Steer)
 
@@ -176,7 +176,7 @@ Enable `markdownReveal` for dimmed-delimiter live Markdown styling (zero hidden 
 
 ### AI SDK chat
 
-The demo sends messages, quotes, and attached files through the AI SDK's `useChat` with an abortable local transport. Pasted and dropped files go to `onFiles`, large plain-text pastes fold into attachments through `onPaste`, and removing an attachment or quote moves focus back to the field through its `ref`.
+The demo sends messages, inline citations, and attached files through the AI SDK's `useChat` with an abortable local transport. Pasted and dropped files go to `onFiles`, large plain-text pastes fold into attachments through `onPaste`, and removing an attachment moves focus back to the field through its `ref`.
 
 <ComponentSource name="prompt-editor-demo" />
 
@@ -333,8 +333,10 @@ Edit `PromptEditorPlugin` in the copied `prompt-editor.tsx` to change these rule
 - `aria-labelledby` (`string` *(optional)*): ID reference for the accessible name of the editable textbox.
 - `aria-describedby` (`string` *(optional)*): ID reference for the accessible description of the editable textbox.
 - `aria-invalid` (`React.AriaAttributes['aria-invalid']` *(optional)*): Validation state forwarded to the editable textbox.
+- `citeContainerRef` (`React.RefObject<HTMLElement | null>` *(optional)*): Scroll container queried to highlight and anchor the cited span when reopening a chip's comment popover.
 - `className` (`string` *(optional)*): Classes for the editable.
-- `ref` (`React.Ref<{ focus: () => void }>` *(optional)*): Gives the app `focus()`.
+- `onJumpToCite` (`(cite: PromptCite) => void` *(optional)*): Called when a user clicks an inline cite chip to jump back to its source passage.
+- `ref` (`React.Ref<PromptEditorHandle>` *(optional)*): Exposes `focus()` and `cite(cite, options?)`.
 
 ### parsePromptMessage
 
@@ -342,11 +344,11 @@ Edit `PromptEditorPlugin` in the copied `prompt-editor.tsx` to change these rule
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `message` | `string` | A serialized prompt message containing plain text and `<mention ref="…">label</mention>` tags. |
+| `message` | `string` | A serialized prompt message containing plain text, `<mention ref="…">label</mention>` tags, and `<cite href="prompt-cite://v1/…"/>` tags. |
 
-### formatQuotedPrompt and parseQuotedPrompt
+### expandPromptCitations and formatPromptCite
 
-Server-safe helpers in `@/components/editor/prompt-message` that prepend and extract XML-escaped `<quote source="assistant|document" label="…">text</quote>` lines ahead of a prompt message. When `quotes` is empty, `formatQuotedPrompt` returns `text` unchanged.
+Server-safe helpers in `@/components/editor/prompt-message`. `formatPromptCite` encodes a `PromptCite` as a single-line `<cite href="prompt-cite://v1/…"/>` token stored inline in the prompt string. Before sending a message to an LLM, `expandPromptCitations` replaces inline cite tokens with `[cite-N]` markers and appends a `<citations>` JSON payload separating quoted reference text from user-authored comments. When a message holds no citations, `expandPromptCitations` returns it unchanged.
 
 ## Pro and Business
 

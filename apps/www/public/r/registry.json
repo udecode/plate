@@ -875,6 +875,7 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/command-argument-popover.json",
+        "https://platejs.org/r/floating-popover.json",
         "https://platejs.org/r/inline-combobox.json",
         "https://platejs.org/r/mention.json",
         "https://platejs.org/r/plate-ui.json",
@@ -886,6 +887,11 @@
           "path": "src/registry/components/editor/prompt-editor.tsx",
           "type": "registry:component",
           "target": "@components/editor/prompt-editor.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/prompt-cite.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/prompt-cite.tsx"
         },
         {
           "path": "src/registry/components/editor/prompt-message.ts",

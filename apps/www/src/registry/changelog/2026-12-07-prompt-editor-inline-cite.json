@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-prompt-editor-inline-cite",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-prompt-editor-inline-cite.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Replace detached prompt quotes with inline cite chips, anchored comment popovers, and jump-back highlights",
+  "targets": [
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-cite.tsx",
+        "apps/www/src/registry/components/editor/prompt-composer-engine.ts",
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-markdown-reveal.ts",
+        "apps/www/src/registry/components/editor/prompt-message.ts",
+        "apps/www/src/registry/components/editor/prompt-queue.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-composer",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-composer-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-chat",
+      "files": ["apps/www/src/registry/components/editor/agent-chat.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-starter",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-starter-engine.ts",
+        "apps/www/src/registry/components/editor/agent-starter-questionnaire.tsx",
+        "apps/www/src/registry/components/editor/agent-starter.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-prompt-editor-replace-detached-quotes-inline-4a2c34cb",
+      "kind": "behavior",
+      "summary": "Replace detached prompt quotes with inline cite chips, anchored comment popovers, and jump-back highlights",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "prompt-editor",
+        "agent-composer",
+        "agent-chat",
+        "agent-starter"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-prompt-editor-inline-cite",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

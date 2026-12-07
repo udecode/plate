@@ -434,6 +434,10 @@ export const editorComponents: Registry['items'] = [
         type: 'registry:component',
       },
       {
+        path: 'components/editor/prompt-cite.tsx',
+        type: 'registry:component',
+      },
+      {
         path: 'components/editor/prompt-message.ts',
         type: 'registry:component',
       },

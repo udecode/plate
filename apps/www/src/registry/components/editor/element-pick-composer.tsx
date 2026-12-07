@@ -777,6 +777,10 @@ function PromptText({ text }: { text: string }) {
           >
             {part.label}
           </span>
+        ) : part.type === 'cite' ? (
+          <React.Fragment key={`${index}-cite`}>
+            {part.cite.comment ?? part.cite.text}
+          </React.Fragment>
         ) : (
           <React.Fragment key={`${index}-text`}>{part.text}</React.Fragment>
         )

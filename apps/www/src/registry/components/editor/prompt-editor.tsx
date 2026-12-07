@@ -4,7 +4,9 @@ import { cn } from 'cn';
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
+  PencilIcon,
   PinIcon,
+  QuoteIcon,
   XIcon,
 } from 'lucide-react';
 import {
@@ -14,7 +16,9 @@ import {
   editorCommands,
   ElementApi,
   NodeApi,
+  PathApi,
   type Point,
+  property,
   type Range,
   RangeApi,
   TextApi,
@@ -29,10 +33,12 @@ import {
   type Editor,
   type EditorElementProps,
   EditorContent,
+  EditorElement,
   EditorRoot,
   useCreateEditor,
   useEditor,
   useEditorReadOnly,
+  useElementSelected,
   usePluginStore,
 } from 'platejs/react';
 import * as React from 'react';
@@ -58,6 +64,11 @@ import {
 } from './inline-combobox';
 import { MentionElement, type MentionPreviewElement } from './mention';
 import {
+  findPromptCiteSourceAnchor,
+  PromptCiteCommentPopover,
+  type PromptCiteSourceAnchor,
+} from './prompt-cite';
+import {
   classifyPromptChipKind,
   createPromptHistoryState,
   extractPromptSlots,
@@ -72,10 +83,27 @@ import {
   scanPromptMarkdownSegment,
 } from './prompt-markdown-reveal';
 import {
+  formatPromptCite,
   formatPromptMention,
+  isPromptCite,
   parsePromptMessage,
+  type PromptCite,
   type PromptEditorItem,
+  promptCiteLabel,
+  withPromptCiteComment,
 } from './prompt-message';
+
+/** Imperative ref handle exposed by `PromptEditor`. */
+export type PromptEditorHandle = {
+  cite: (
+    cite: PromptCite,
+    options?: {
+      openComment?: boolean;
+      sourceAnchor?: PromptCiteSourceAnchor;
+    }
+  ) => boolean;
+  focus: () => void;
+};
 
 /** Context passed to a `PromptEditor` inline ghost-text completion provider. */
 export type PromptCompletionContext = Readonly<{
@@ -251,16 +279,37 @@ const isSelectionInCodeContext = (editor: Editor): boolean => {
   return isOffsetInCodeContext(lines, blockIndex, offsetInBlock);
 };
 
+const PROMPT_CITE_TYPE = 'promptCite' as const;
+let citeKeyCounter = 0;
+const nextCiteKey = () => {
+  citeKeyCounter += 1;
+
+  return `cite-${citeKeyCounter}`;
+};
+
 const isMention = (
   node: Descendant,
   mentionType: string
 ): node is Descendant & { ref: string; label?: string } =>
   ElementApi.isElementType(node, mentionType) && typeof node.ref === 'string';
 
-const serializePromptNode = (node: Descendant, mentionType: string) =>
-  isMention(node, mentionType)
-    ? formatPromptMention(node)
-    : NodeApi.string(node);
+const isCiteNode = (
+  node: Descendant
+): node is Descendant & { cite: PromptCite; citeKey: string } =>
+  ElementApi.isElementType(node, PROMPT_CITE_TYPE) && isPromptCite(node.cite);
+
+const serializePromptNode = (node: Descendant, mentionType: string) => {
+  if (isMention(node, mentionType)) return formatPromptMention(node);
+  if (isCiteNode(node)) return formatPromptCite(node.cite);
+
+  return NodeApi.string(node);
+};
+
+const serializePromptNodeCompact = (node: Descendant, mentionType: string) => {
+  if (isCiteNode(node)) return `[Cite: ${promptCiteLabel(node.cite, 48)}]`;
+
+  return serializePromptNode(node, mentionType);
+};
 
 const toMessage = (children: readonly Descendant[], mentionType: string) =>
   children
@@ -295,7 +344,7 @@ const splitPromptMessageAtPoint = (
     if (b < blockIndex) {
       prefixLines.push(
         block.children
-          .map((node) => serializePromptNode(node, mentionType))
+          .map((node) => serializePromptNodeCompact(node, mentionType))
           .join('')
       );
       continue;
@@ -304,7 +353,7 @@ const splitPromptMessageAtPoint = (
     if (b > blockIndex) {
       suffixLines.push(
         block.children
-          .map((node) => serializePromptNode(node, mentionType))
+          .map((node) => serializePromptNodeCompact(node, mentionType))
           .join('')
       );
       continue;
@@ -318,11 +367,11 @@ const splitPromptMessageAtPoint = (
 
       if (!child) continue;
       if (c < childIndex) {
-        prefixLine += serializePromptNode(child, mentionType);
+        prefixLine += serializePromptNodeCompact(child, mentionType);
       } else if (c > childIndex) {
-        suffixLine += serializePromptNode(child, mentionType);
-      } else if (isMention(child, mentionType)) {
-        prefixLine += formatPromptMention(child);
+        suffixLine += serializePromptNodeCompact(child, mentionType);
+      } else if (isMention(child, mentionType) || isCiteNode(child)) {
+        prefixLine += serializePromptNodeCompact(child, mentionType);
       } else {
         const text = NodeApi.string(child);
 
@@ -427,7 +476,7 @@ const toValue = (message: string, mentionType: string) =>
     for (const part of parsePromptMessage(line)) {
       if (part.type === 'text') {
         children.push({ text: part.text });
-      } else {
+      } else if (part.type === 'mention') {
         const prev = children.at(-1);
 
         if (!prev || ElementApi.isElement(prev)) {
@@ -439,6 +488,19 @@ const toValue = (message: string, mentionType: string) =>
           ...(part.label.trim().length > 0 ? { label: part.label } : {}),
           ref: part.ref,
           type: mentionType,
+        });
+      } else {
+        const prev = children.at(-1);
+
+        if (!prev || ElementApi.isElement(prev)) {
+          children.push({ text: '' });
+        }
+
+        children.push({
+          children: [{ text: '' }],
+          cite: part.cite,
+          citeKey: nextCiteKey(),
+          type: PROMPT_CITE_TYPE,
         });
       }
     }
@@ -504,7 +566,17 @@ const submitPromptForm = (editor: Editor, report?: () => void) => {
   if (send && !send.disabled) send.click();
 };
 
+type OpenCiteCommentState = {
+  citeKey: string;
+  removeOnCancel?: {
+    addedLeadingSpace: boolean;
+    addedTrailingSpace: boolean;
+  };
+  sourceAnchor?: PromptCiteSourceAnchor;
+};
+
 type PromptEditorCallbacks = {
+  citeContainerRef?: React.RefObject<HTMLElement | null>;
   commands: readonly PromptCommand[];
   findChipItem: (ref: string) => PromptEditorItem | undefined;
   isKnownChip: (ref: string, label: string) => boolean;
@@ -513,13 +585,19 @@ type PromptEditorCallbacks = {
     element: MentionPreviewElement,
     signal: AbortSignal
   ) => Promise<React.ReactNode>;
-  onPinSkill?: (skill: PromptSkill) => void;
+  openCiteComment: OpenCiteCommentState | null;
   pinnedSkills: readonly string[];
   recordResolvedItems: (items: readonly PromptEditorItem[]) => void;
   refSources: readonly PromptContextSource[];
   searchTimeoutMs: number;
+  setOpenCiteComment: React.Dispatch<
+    React.SetStateAction<OpenCiteCommentState | null>
+  >;
   skills: readonly PromptSkill[];
   sources: readonly PromptContextSource[];
+  onJumpToCite?: (cite: PromptCite) => void;
+  onPinSkill?: (skill: PromptSkill) => void;
+  onSubmitCiteAndSend: () => void;
 };
 
 const PromptEditorRuntimeContext =
@@ -689,6 +767,7 @@ const PromptEditorPlugin = definePlugin('promptEditor', {
       const keepKnownChips = (nodes: readonly Descendant[]): Descendant[] =>
         nodes.map((node) => {
           if (!ElementApi.isElement(node)) return node;
+          if (isCiteNode(node)) return node;
           if (!isMention(node, mentionType)) {
             return { ...node, children: keepKnownChips(node.children) };
           }
@@ -844,6 +923,250 @@ function PromptGhostText() {
     >
       {text}
     </span>
+  );
+}
+
+const PromptCitePlugin = definePlugin(PROMPT_CITE_TYPE, {
+  schema: {
+    element: {
+      properties: {
+        cite: property.json({
+          required: true,
+          validate: isPromptCite,
+          validationVersion: 1,
+        }),
+        citeKey: property.string({
+          required: true,
+          validate: (value): value is string =>
+            typeof value === 'string' && value.length > 0,
+          validationVersion: 1,
+        }),
+      },
+      void: 'markable-inline',
+    },
+  },
+});
+
+function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const selected = useElementSelected();
+  const runtime = React.useContext(PromptEditorRuntimeContext);
+  const [chipElement, setChipElement] = React.useState<HTMLSpanElement | null>(
+    null
+  );
+  const { cite } = props.element;
+  const citeKey = props.element.citeKey ?? '';
+  const openTarget =
+    runtime && citeKey && runtime.openCiteComment?.citeKey === citeKey
+      ? runtime.openCiteComment
+      : null;
+
+  const focusAfterChip = () => {
+    if (editor.read.view.isReadOnly()) return;
+
+    const path = editor.read.nodes.path(props.element);
+
+    if (path) {
+      editor.update({ history: 'skip' }, (tx) => {
+        const after = tx.points.after(path);
+
+        if (!after) return;
+
+        const nextNode = tx.nodes.get(after.path)?.[0];
+        const nextText = TextApi.isText(nextNode) ? nextNode.text : '';
+        const targetPoint =
+          nextText.startsWith(' ') && after.offset === 0
+            ? { offset: 1, path: after.path }
+            : after;
+
+        tx.selection.set({ anchor: targetPoint, focus: targetPoint });
+      });
+    }
+    editor.api.dom.focus();
+  };
+
+  const removeChip = (removeSurrounding?: {
+    addedLeadingSpace: boolean;
+    addedTrailingSpace: boolean;
+  }) => {
+    if (editor.read.view.isReadOnly()) return;
+
+    const path = editor.read.nodes.path(props.element);
+
+    if (!path) return;
+
+    editor.update((tx) => {
+      if (removeSurrounding?.addedTrailingSpace) {
+        const afterPath = PathApi.next(path);
+        const afterNode = tx.nodes.get(afterPath)?.[0];
+
+        if (TextApi.isText(afterNode) && afterNode.text.startsWith(' ')) {
+          tx.text.delete({
+            at: {
+              anchor: { offset: 0, path: afterPath },
+              focus: { offset: 1, path: afterPath },
+            },
+          });
+        }
+      }
+      tx.nodes.remove({ at: path });
+      if (removeSurrounding?.addedLeadingSpace && (path.at(-1) ?? 0) > 0) {
+        const beforePath = PathApi.previous(path);
+        const beforeNode = tx.nodes.get(beforePath)?.[0];
+
+        if (TextApi.isText(beforeNode) && beforeNode.text.endsWith(' ')) {
+          const len = beforeNode.text.length;
+
+          tx.text.delete({
+            at: {
+              anchor: { offset: len - 1, path: beforePath },
+              focus: { offset: len, path: beforePath },
+            },
+          });
+        }
+      }
+    });
+    editor.api.dom.focus();
+  };
+
+  const saveComment = (comment: string) => {
+    if (editor.read.view.isReadOnly()) return;
+
+    const nextCite = withPromptCiteComment(cite, comment);
+
+    if (nextCite.comment === cite.comment) return;
+
+    const path = editor.read.nodes.path(props.element);
+
+    if (!path) return;
+
+    editor.update((tx) => {
+      tx.nodes.set({ cite: nextCite }, { at: path });
+    });
+  };
+
+  const label = promptCiteLabel(cite, 40);
+  const resolvedSourceAnchor =
+    openTarget?.sourceAnchor ??
+    (openTarget
+      ? (findPromptCiteSourceAnchor(
+          runtime?.citeContainerRef?.current ?? null,
+          cite
+        ) ?? undefined)
+      : undefined);
+
+  return (
+    <EditorElement
+      {...props}
+      as="span"
+      className="mx-0.5 inline-block align-baseline"
+    >
+      <span
+        ref={setChipElement}
+        className={cn(
+          'inline-flex max-w-64 items-center gap-1 rounded-md border bg-muted/60 py-0.5 ps-1.5 pe-0.5 align-baseline text-xs font-medium text-foreground select-none',
+          selected && 'ring-2 ring-ring',
+          cite.comment && 'border-primary/35 bg-primary/10'
+        )}
+        contentEditable={false}
+        data-cite-has-comment={cite.comment ? 'true' : undefined}
+        data-cite-source-kind={cite.source}
+        data-slot="prompt-cite-chip"
+      >
+        <button
+          aria-label={`Jump to cited text: ${label}`}
+          className="inline-flex min-w-0 items-center gap-1 rounded-xs text-start text-inherit outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
+          data-slot="prompt-cite-jump"
+          title={cite.text}
+          type="button"
+          onClick={() => runtime?.onJumpToCite?.(cite)}
+          onMouseDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+        >
+          <QuoteIcon
+            aria-hidden
+            className="size-3 shrink-0 text-muted-foreground"
+          />
+          <span className="min-w-0 truncate">{label}</span>
+        </button>
+        {readOnly ? null : (
+          <>
+            <button
+              aria-label={
+                cite.comment
+                  ? 'Edit citation comment'
+                  : 'Add comment to citation'
+              }
+              className="inline-flex size-4 shrink-0 items-center justify-center rounded-xs text-muted-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+              data-slot="prompt-cite-comment-trigger"
+              title={cite.comment ? 'Edit comment' : 'Add comment'}
+              type="button"
+              onClick={() => {
+                runtime?.setOpenCiteComment((current) =>
+                  current?.citeKey === citeKey ? null : { citeKey }
+                );
+              }}
+              onMouseDown={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+            >
+              <PencilIcon className="size-2.5" />
+            </button>
+            <button
+              aria-label="Remove citation"
+              className="inline-flex size-4 shrink-0 items-center justify-center rounded-xs text-muted-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+              data-slot="prompt-cite-remove"
+              title="Remove citation"
+              type="button"
+              onClick={() => {
+                if (openTarget) runtime?.setOpenCiteComment(null);
+                removeChip();
+              }}
+              onMouseDown={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+            >
+              <XIcon className="size-2.5" />
+            </button>
+          </>
+        )}
+      </span>
+      {openTarget ? (
+        <PromptCiteCommentPopover
+          key={`${citeKey}:${cite.comment ?? ''}`}
+          chipElement={chipElement}
+          cite={cite}
+          open
+          sourceAnchor={resolvedSourceAnchor}
+          onCancel={() => {
+            const removeSpec = openTarget.removeOnCancel;
+
+            runtime?.setOpenCiteComment(null);
+            if (removeSpec) {
+              removeChip(removeSpec);
+            } else {
+              focusAfterChip();
+            }
+          }}
+          onClose={() => {
+            runtime?.setOpenCiteComment(null);
+            focusAfterChip();
+          }}
+          onSave={saveComment}
+          onSaveAndSend={(comment) => {
+            saveComment(comment);
+            runtime?.setOpenCiteComment(null);
+            runtime?.onSubmitCiteAndSend();
+          }}
+        />
+      ) : null}
+      {props.children}
+    </EditorElement>
   );
 }
 
@@ -1945,6 +2268,7 @@ export function PromptEditor({
   'aria-label': ariaLabel,
   'aria-labelledby': ariaLabelledBy,
   autoFocus,
+  citeContainerRef,
   className,
   commands,
   complete,
@@ -1970,6 +2294,7 @@ export function PromptEditor({
   value,
   onChange,
   onFiles,
+  onJumpToCite,
   onKeyDown,
   onPaste,
   onPinSkill,
@@ -1982,6 +2307,8 @@ export function PromptEditor({
   'aria-labelledby'?: string;
   /** Focuses the field on mount when it is not disabled. */
   autoFocus?: boolean;
+  /** Container queried when re-opening a cite chip's comment popover via its edit icon. */
+  citeContainerRef?: React.RefObject<HTMLElement | null>;
   className?: string;
   /** Parameterized `/` commands offered in this composer. */
   commands?: readonly PromptCommand[];
@@ -2015,7 +2342,7 @@ export function PromptEditor({
   placeholder?: string;
   /** Enables `Cmd/Ctrl+Shift+V` raw-paste window flag without blocking native paste. */
   rawPasteShortcut?: boolean;
-  ref?: React.Ref<{ focus: () => void }>;
+  ref?: React.Ref<PromptEditorHandle> | React.Ref<{ focus: () => void }>;
   /** Multi-source `#` reference pickers (PRs, issues, commits, branches). */
   refSources?: readonly PromptContextSource[];
   /** Timeout in ms for async `sources[].search` calls. Defaults to `5000`. */
@@ -2034,6 +2361,8 @@ export function PromptEditor({
   onChange?: (message: string) => void;
   /** Called with the files of a paste or a drop, which never enter the text. */
   onFiles?: (files: File[]) => void;
+  /** Called when the user clicks an inline cite chip to jump back to its source. */
+  onJumpToCite?: (cite: PromptCite) => void;
   /**
    * Runs after the `@` / `/` / `$` / `#` menus and the plain `Enter` send, which never
    * reaches it. Call `event.preventDefault()` to claim a key such as `ArrowUp`
@@ -2065,6 +2394,9 @@ export function PromptEditor({
         MentionPlugin.configure({
           component: PromptMentionElement,
           slots: { afterEditable: PromptEditorCombobox },
+        }),
+        PromptCitePlugin.configure({
+          component: PromptCiteElement,
         }),
         CopilotPlugin.configure({
           initialState: {
@@ -2165,6 +2497,8 @@ export function PromptEditor({
     [prompt]
   );
   const [dragOver, setDragOver] = React.useState(false);
+  const [openCiteComment, setOpenCiteComment] =
+    React.useState<OpenCiteCommentState | null>(null);
   const reported = React.useRef(value ?? '');
   const autoFocusOnMount = React.useRef(Boolean(autoFocus && !disabled));
   // Bounded ref cache of async search hits, cleared whenever `sources` changes.
@@ -2233,6 +2567,7 @@ export function PromptEditor({
 
   const runtimeCallbacks = React.useMemo<PromptEditorCallbacks>(
     () => ({
+      citeContainerRef,
       commands: commands ?? EMPTY_COMMANDS,
       findChipItem: (chipRef) =>
         staticCatalogMap.get(chipRef) ?? resolvedItemsRef.current.get(chipRef),
@@ -2245,7 +2580,11 @@ export function PromptEditor({
       },
       items: items ?? EMPTY_ITEMS,
       loadChipPreview,
+      onJumpToCite,
       onPinSkill,
+      onSubmitCiteAndSend: () =>
+        submitPromptForm(editor, () => reportRef.current()),
+      openCiteComment,
       pinnedSkills: pinnedSkills ?? EMPTY_PINNED_SKILLS,
       recordResolvedItems: (resolved) => {
         for (const item of resolved) {
@@ -2259,14 +2598,19 @@ export function PromptEditor({
       },
       refSources: refSources ?? EMPTY_SOURCES,
       searchTimeoutMs,
+      setOpenCiteComment,
       skills: skills ?? EMPTY_SKILLS,
       sources: sources ?? EMPTY_SOURCES,
     }),
     [
+      citeContainerRef,
       commands,
+      editor,
       items,
       loadChipPreview,
+      onJumpToCite,
       onPinSkill,
+      openCiteComment,
       pinnedSkills,
       refSources,
       searchTimeoutMs,
@@ -2290,8 +2634,103 @@ export function PromptEditor({
 
   React.useImperativeHandle(
     ref,
-    () => ({ focus: () => editor.api.dom.focus() }),
-    [editor]
+    () => ({
+      cite: (
+        cite: PromptCite,
+        options?: {
+          openComment?: boolean;
+          sourceAnchor?: PromptCiteSourceAnchor;
+        }
+      ) => {
+        if (disabled || !isPromptCite(cite)) return false;
+
+        const citeKey = nextCiteKey();
+        let addedLeadingSpace = false;
+        let addedTrailingSpace = false;
+
+        editor.update((tx) => {
+          const selection = tx.selection();
+          const targetPoint = selection
+            ? RangeApi.end(selection)
+            : tx.points.end([]);
+
+          if (targetPoint) {
+            tx.selection.set({ anchor: targetPoint, focus: targetPoint });
+            const leaf = tx.nodes.get(targetPoint.path)?.[0];
+
+            if (
+              TextApi.isText(leaf) &&
+              targetPoint.offset > 0 &&
+              !/\s/.test(leaf.text[targetPoint.offset - 1] ?? '')
+            ) {
+              tx.text.insert(' ');
+              addedLeadingSpace = true;
+            }
+          }
+
+          tx.nodes.insert({
+            children: [{ text: '' }],
+            cite,
+            citeKey,
+            type: PROMPT_CITE_TYPE,
+          });
+
+          const caret = tx.selection();
+
+          if (!caret) return;
+
+          const inlinePath = PathApi.parent(caret.anchor.path);
+          const inlineNode = tx.nodes.get(inlinePath)?.[0];
+
+          if (!ElementApi.isElementType(inlineNode, PROMPT_CITE_TYPE)) return;
+
+          const after = tx.points.after(inlinePath);
+
+          if (
+            after &&
+            PathApi.equals(
+              PathApi.parent(after.path),
+              PathApi.parent(inlinePath)
+            )
+          ) {
+            tx.selection.set({ anchor: after, focus: after });
+            const afterLeaf = tx.nodes.get(after.path)?.[0];
+
+            if (
+              !TextApi.isText(afterLeaf) ||
+              !/^\s/.test(afterLeaf.text.slice(after.offset))
+            ) {
+              tx.text.insert(' ');
+              addedTrailingSpace = true;
+            }
+          } else {
+            const point = { offset: 0, path: PathApi.next(inlinePath) };
+
+            tx.nodes.insert({ text: ' ' }, { at: point.path });
+            tx.selection.set({
+              anchor: { offset: 1, path: point.path },
+              focus: { offset: 1, path: point.path },
+            });
+            addedTrailingSpace = true;
+          }
+        });
+
+        if (options?.openComment === false) {
+          setOpenCiteComment(null);
+          editor.api.dom.focus();
+        } else {
+          setOpenCiteComment({
+            citeKey,
+            removeOnCancel: { addedLeadingSpace, addedTrailingSpace },
+            sourceAnchor: options?.sourceAnchor,
+          });
+        }
+
+        return true;
+      },
+      focus: () => editor.api.dom.focus(),
+    }),
+    [disabled, editor]
   );
 
   React.useLayoutEffect(() => {

@@ -881,7 +881,12 @@ export function parseElementPrompt(
         segments.push({ id, text: [] });
       }
     } else {
-      const words = part.type === 'mention' ? part.label : part.text;
+      const words =
+        part.type === 'mention'
+          ? part.label
+          : part.type === 'cite'
+            ? (part.cite.comment ?? part.cite.text)
+            : part.text;
 
       (segments.at(-1)?.text ?? lead).push(words);
     }

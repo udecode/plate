@@ -13,26 +13,20 @@ import {
   XIcon,
 } from 'lucide-react';
 import * as React from 'react';
-import { createPortal } from 'react-dom';
 
 import { Button } from '@/components/ui/button';
 import { InputGroupButton } from '@/components/ui/input-group';
 
-import { parsePromptMessage, type PromptQuote } from './prompt-message';
+import { parsePromptMessage, promptCiteLabel } from './prompt-message';
 
 /** A message that waits its turn while the agent is still replying. */
 type QueuedPrompt = Readonly<{
   files?: readonly File[];
   id: string;
-  quotes?: readonly PromptQuote[];
   text: string;
 }>;
 
 const COLLAPSED_QUEUE_COUNT = 3;
-const QUOTE_MAX_CHARS = 400;
-const VIEWPORT_PADDING = 8;
-const QUOTE_BUTTON_HEIGHT = 32;
-const QUOTE_BUTTON_WIDTH = 84;
 
 /**
  * Whether the caret sits collapsed before any text of `field`, so `Alt+Up`
@@ -92,8 +86,7 @@ export function usePromptQueue({
   // Keeps drain from firing a second item before the chat flips out of ready.
   const awaitingTurnRef = React.useRef(false);
   const stashRef = React.useRef<PromptDraft | null>(null);
-  const hasDraft =
-    draft.text.trim().length > 0 || (draft.quotes?.length ?? 0) > 0;
+  const hasDraft = draft.text.trim().length > 0;
 
   React.useLayoutEffect(() => {
     if (busy || status === 'error') {
@@ -272,23 +265,35 @@ export function usePromptQueue({
 
 function QueuedPromptPreview({ item }: { item: QueuedPrompt }) {
   if (!item.text.trim()) {
-    return (
-      <span className="italic">{item.quotes?.[0]?.text ?? 'Attachments'}</span>
-    );
+    return <span className="italic">Attachments</span>;
   }
 
-  return parsePromptMessage(item.text).map((part, index) =>
-    part.type === 'text' ? (
-      <React.Fragment key={`${index}-text`}>{part.text}</React.Fragment>
-    ) : (
+  return parsePromptMessage(item.text).map((part, index) => {
+    if (part.type === 'text') {
+      return <React.Fragment key={`${index}-text`}>{part.text}</React.Fragment>;
+    }
+    if (part.type === 'mention') {
+      return (
+        <span
+          key={`${index}-${part.ref}`}
+          className="mx-0.5 rounded-sm bg-background/80 px-1 font-medium text-foreground ring-1 ring-border"
+        >
+          @{part.label}
+        </span>
+      );
+    }
+
+    return (
       <span
-        key={`${index}-${part.ref}`}
-        className="mx-0.5 rounded-sm bg-background/80 px-1 font-medium text-foreground ring-1 ring-border"
+        // oxlint-disable-next-line react-doctor/no-array-index-as-key -- Preview segments never reorder.
+        key={`${index}-cite`}
+        className="mx-0.5 inline-flex max-w-44 items-center gap-1 rounded-sm bg-background/80 px-1 align-baseline font-medium text-foreground ring-1 ring-border"
       >
-        @{part.label}
+        <QuoteIcon aria-hidden className="size-2.5 shrink-0" />
+        <span className="truncate">{promptCiteLabel(part.cite, 32)}</span>
       </span>
-    )
-  );
+    );
+  });
 }
 
 /**
@@ -367,7 +372,9 @@ export function PromptQueueRail({
       <ol className="flex min-w-0 flex-col gap-1.5">
         {visible.map((item) => {
           const editing = item.id === editingId;
-          const quoteCount = item.quotes?.length ?? 0;
+          const citeCount = parsePromptMessage(item.text).filter(
+            (part) => part.type === 'cite'
+          ).length;
           const fileCount = item.files?.length ?? 0;
 
           return (
@@ -387,12 +394,12 @@ export function PromptQueueRail({
                 <p className="line-clamp-2 [overflow-wrap:anywhere] whitespace-pre-wrap">
                   <QueuedPromptPreview item={item} />
                 </p>
-                {(quoteCount > 0 || fileCount > 0) && (
+                {(citeCount > 0 || fileCount > 0) && (
                   <div className="flex flex-wrap gap-1">
-                    {quoteCount > 0 && (
+                    {citeCount > 0 && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-background/70 px-1.5 py-px text-[11px] ring-1 ring-border">
                         <QuoteIcon aria-hidden className="size-3" />
-                        {quoteCount} quote{quoteCount === 1 ? '' : 's'}
+                        {citeCount} cite{citeCount === 1 ? '' : 's'}
                       </span>
                     )}
                     {fileCount > 0 && (
@@ -558,264 +565,5 @@ export function PromptComposerActions({
         </InputGroupButton>
       )}
     </div>
-  );
-}
-
-/**
- * A one-click Quote for a finished reply. It shows while a
- * `group/quote-source` ancestor is hovered or focused, and always on touch.
- */
-export function PromptQuoteReplyButton({
-  className,
-  label = 'Assistant reply',
-  text,
-  onQuote,
-  ...props
-}: Omit<React.ComponentProps<typeof Button>, 'onClick'> & {
-  label?: string;
-  text: string;
-  onQuote: (quote: Omit<PromptQuote, 'id'>) => void;
-}) {
-  return (
-    <Button
-      aria-label="Quote reply"
-      className={cn(
-        'size-6 text-muted-foreground opacity-0 transition-opacity group-focus-within/quote-source:opacity-100 group-hover/quote-source:opacity-100 hover:text-foreground focus-visible:opacity-100 motion-reduce:transition-none max-sm:opacity-70 pointer-coarse:opacity-100',
-        className
-      )}
-      data-slot="prompt-quote-reply"
-      size="icon-xs"
-      title="Quote reply"
-      type="button"
-      variant="ghost"
-      {...props}
-      onClick={() =>
-        onQuote({
-          label,
-          source: 'assistant',
-          text: text.replaceAll(/\s+/g, ' ').trim().slice(0, QUOTE_MAX_CHARS),
-        })
-      }
-    >
-      <QuoteIcon />
-    </Button>
-  );
-}
-
-/** The quotes a draft carries, as removable chips above the message field. */
-export function PromptQuoteChips({
-  className,
-  quotes,
-  onRemove,
-}: {
-  className?: string;
-  quotes: readonly PromptQuote[];
-  onRemove: (quote: PromptQuote) => void;
-}) {
-  if (quotes.length === 0) return null;
-
-  return (
-    <div
-      className={cn('flex w-full min-w-0 flex-wrap gap-1.5', className)}
-      data-slot="prompt-quote-chips"
-    >
-      {quotes.map((quote) => (
-        <span
-          key={quote.id}
-          className="inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-lg border bg-muted/40 ps-2 pe-0.5 text-xs text-foreground sm:max-w-80"
-          data-quote-source={quote.source}
-          data-slot="prompt-quote-chip"
-        >
-          <QuoteIcon aria-hidden className="size-3 shrink-0 text-foreground" />
-          <span className="max-w-28 shrink-0 truncate rounded bg-background px-1 py-px text-[11px] font-medium text-muted-foreground ring-1 ring-border">
-            {quote.label}
-          </span>
-          <span className="min-w-0 truncate text-muted-foreground">
-            {quote.text}
-          </span>
-          <Button
-            aria-label={`Remove quote from ${quote.label}`}
-            className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
-            size="icon-xs"
-            type="button"
-            variant="ghost"
-            onClick={() => onRemove(quote)}
-          >
-            <XIcon />
-          </Button>
-        </span>
-      ))}
-    </div>
-  );
-}
-
-/** The quotes of a sent message, shown above its text. */
-export function PromptQuoteEmbed({
-  className,
-  quotes,
-}: {
-  className?: string;
-  quotes: readonly PromptQuote[];
-}) {
-  if (quotes.length === 0) return null;
-
-  return (
-    <div
-      className={cn('mb-1.5 flex min-w-0 flex-col gap-1.5', className)}
-      data-slot="prompt-quote-embed"
-    >
-      {quotes.map((quote) => (
-        <blockquote
-          key={quote.id}
-          className="flex min-w-0 flex-col gap-0.5 border-l-2 border-primary/50 ps-2 text-xs"
-          data-quote-source={quote.source}
-        >
-          <span className="inline-flex items-center gap-1 font-medium text-foreground/80">
-            <QuoteIcon aria-hidden className="size-3 shrink-0" />
-            <span className="truncate">{quote.label}</span>
-          </span>
-          <span className="line-clamp-3 [overflow-wrap:anywhere] text-muted-foreground">
-            {quote.text}
-          </span>
-        </blockquote>
-      ))}
-    </div>
-  );
-}
-
-const quoteSourceOf = (node: Node) =>
-  (node instanceof Element ? node : node.parentElement)?.closest(
-    '[data-assistant-quote-source]'
-  ) ?? null;
-
-/**
- * A floating Quote button over text selected inside a
- * `[data-assistant-quote-source]` element of `containerRef`.
- */
-export function PromptSelectionQuotePopover({
-  containerRef,
-  onQuote,
-}: {
-  containerRef: React.RefObject<HTMLElement | null>;
-  onQuote: (quote: Omit<PromptQuote, 'id'>) => void;
-}) {
-  const [anchor, setAnchor] = React.useState<{
-    left: number;
-    text: string;
-    top: number;
-  } | null>(null);
-
-  React.useEffect(() => {
-    const container = containerRef.current;
-
-    if (!container) return undefined;
-
-    const doc = container.ownerDocument;
-    const view = doc.defaultView;
-    const read = (show: boolean) => {
-      const selection = doc.getSelection();
-
-      if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
-        setAnchor(null);
-
-        return;
-      }
-
-      const range = selection.getRangeAt(0);
-      const source = quoteSourceOf(range.startContainer);
-      const text = selection
-        .toString()
-        .replaceAll(/\s+/g, ' ')
-        .trim()
-        .slice(0, QUOTE_MAX_CHARS);
-
-      if (
-        !source ||
-        source !== quoteSourceOf(range.endContainer) ||
-        !container.contains(source) ||
-        !text
-      ) {
-        setAnchor(null);
-
-        return;
-      }
-      if (!show) return;
-
-      const rect = range.getBoundingClientRect();
-      const maxLeft =
-        (view?.innerWidth ?? rect.right) -
-        QUOTE_BUTTON_WIDTH -
-        VIEWPORT_PADDING;
-      const above = rect.top - QUOTE_BUTTON_HEIGHT - VIEWPORT_PADDING;
-
-      setAnchor({
-        left: Math.max(
-          VIEWPORT_PADDING,
-          Math.min(rect.left + rect.width / 2 - QUOTE_BUTTON_WIDTH / 2, maxLeft)
-        ),
-        text,
-        top: above >= VIEWPORT_PADDING ? above : rect.bottom + VIEWPORT_PADDING,
-      });
-    };
-    let pointerDown = false;
-    const onPointerDown = () => {
-      pointerDown = true;
-    };
-    const onSelectionChange = () => read(!pointerDown);
-    const onPointerUp = () => {
-      pointerDown = false;
-      read(true);
-    };
-    const onKeyUp = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') read(true);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setAnchor(null);
-    };
-    const dismiss = () => setAnchor(null);
-
-    doc.addEventListener('pointerdown', onPointerDown);
-    doc.addEventListener('selectionchange', onSelectionChange);
-    doc.addEventListener('pointerup', onPointerUp);
-    doc.addEventListener('mouseup', onPointerUp);
-    doc.addEventListener('keyup', onKeyUp);
-    doc.addEventListener('keydown', onKeyDown);
-    view?.addEventListener('scroll', dismiss, true);
-
-    return () => {
-      doc.removeEventListener('pointerdown', onPointerDown);
-      doc.removeEventListener('selectionchange', onSelectionChange);
-      doc.removeEventListener('pointerup', onPointerUp);
-      doc.removeEventListener('mouseup', onPointerUp);
-      doc.removeEventListener('keyup', onKeyUp);
-      doc.removeEventListener('keydown', onKeyDown);
-      view?.removeEventListener('scroll', dismiss, true);
-    };
-  }, [containerRef]);
-
-  if (!anchor) return null;
-
-  return createPortal(
-    <Button
-      className="fixed z-50 h-8 gap-1.5 rounded-full px-3 shadow-md"
-      data-slot="quote-selection-button"
-      size="sm"
-      style={{ left: anchor.left, top: anchor.top }}
-      type="button"
-      onClick={() => {
-        onQuote({
-          label: 'Assistant reply',
-          source: 'assistant',
-          text: anchor.text,
-        });
-        containerRef.current?.ownerDocument.getSelection()?.removeAllRanges();
-        setAnchor(null);
-      }}
-      onMouseDown={(event) => event.preventDefault()}
-    >
-      <QuoteIcon />
-      Quote
-    </Button>,
-    document.body
   );
 }

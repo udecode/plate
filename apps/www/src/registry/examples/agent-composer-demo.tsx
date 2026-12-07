@@ -80,6 +80,10 @@ function MessageView({ message }: { message: ChatMessage }) {
           >
             {part.label}
           </span>
+        ) : part.type === 'cite' ? (
+          <React.Fragment key={key}>
+            {part.cite.comment ?? part.cite.text}
+          </React.Fragment>
         ) : (
           <React.Fragment key={key}>
             {part.text.replace(/\*\*|`/g, '')}

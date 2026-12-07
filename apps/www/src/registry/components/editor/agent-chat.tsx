@@ -5,7 +5,6 @@ import {
   type FileUIPart,
   type UIMessage,
   DefaultChatTransport,
-  generateId,
   getToolName,
   isToolUIPart,
   lastAssistantMessageIsCompleteWithToolCalls,
@@ -70,22 +69,27 @@ import {
 } from '@/registry/components/editor/message-scroller';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
-import { PromptEditor } from '@/registry/components/editor/prompt-editor';
 import {
-  type PromptQuote,
-  appendPromptQuote,
+  PromptCiteEmbed,
+  PromptCiteReplyButton,
+  PromptCiteSelectionPopover,
+  type PromptCiteSourceAnchor,
+  scrollAndHighlightCite,
+} from '@/registry/components/editor/prompt-cite';
+import {
+  PromptEditor,
+  type PromptEditorHandle,
+} from '@/registry/components/editor/prompt-editor';
+import {
+  createPromptCiteSelector,
+  expandPromptCitations,
   formatPromptMention,
-  formatQuotedPrompt,
   parsePromptMessage,
-  parseQuotedPrompt,
+  type PromptCite,
 } from '@/registry/components/editor/prompt-message';
 import {
   PromptComposerActions,
   PromptQueueRail,
-  PromptQuoteChips,
-  PromptQuoteEmbed,
-  PromptQuoteReplyButton,
-  PromptSelectionQuotePopover,
   usePromptQueue,
 } from '@/registry/components/editor/prompt-queue';
 import { aiUser } from '@/registry/components/editor/use-chat';
@@ -393,14 +397,30 @@ function AgentMarkdown({
 const isInkContextPart = (text: string) =>
   text.startsWith('<ink-context>\n') && text.endsWith('\n</ink-context>');
 
-/** A sent prompt, with each block or comment mention shown as a chip. */
-function UserText({ text }: { text: string }) {
+/** A sent prompt, with mentions as chips and inline cites as clickable cards. */
+function UserText({
+  text,
+  onJumpToCite,
+}: {
+  text: string;
+  onJumpToCite?: (cite: PromptCite) => void;
+}) {
   return (
-    <p className="whitespace-pre-wrap">
+    <div className="whitespace-pre-wrap">
       {parsePromptMessage(text).map((part, index) => {
-        if (part.type !== 'mention') {
+        if (part.type === 'text') {
           return (
             <React.Fragment key={`${index}-text`}>{part.text}</React.Fragment>
+          );
+        }
+        if (part.type === 'cite') {
+          return (
+            <PromptCiteEmbed
+              // oxlint-disable-next-line react-doctor/no-array-index-as-key -- A sent message's parts never reorder.
+              key={`${index}-cite`}
+              cite={part.cite}
+              onJump={onJumpToCite}
+            />
           );
         }
 
@@ -419,19 +439,21 @@ function UserText({ text }: { text: string }) {
           </span>
         );
       })}
-    </p>
+    </div>
   );
 }
 
 function AgentMessage({
   markdownEditor,
   message,
-  onQuote,
+  onCite,
+  onJumpToCite,
   streaming = false,
 }: {
   markdownEditor: ReturnType<typeof useCreateEditor>;
   message: UIMessage;
-  onQuote: (quote: Omit<PromptQuote, 'id'>) => void;
+  onCite: (cite: PromptCite) => void;
+  onJumpToCite: (cite: PromptCite) => void;
   streaming?: boolean;
 }) {
   const editor = useEditor();
@@ -496,7 +518,6 @@ function AgentMessage({
           : []
       )
       .join('');
-    const quoted = parseQuotedPrompt(text);
     const images = message.parts.filter(
       (part): part is FileUIPart =>
         part.type === 'file' &&
@@ -524,8 +545,7 @@ function AgentMessage({
                   ))}
                 </div>
               )}
-              <PromptQuoteEmbed quotes={quoted.quotes} />
-              <UserText text={quoted.text} />
+              <UserText text={text} onJumpToCite={onJumpToCite} />
             </BubbleContent>
           </Bubble>
         </MessageContent>
@@ -543,8 +563,9 @@ function AgentMessage({
             return part.text.trim() ? (
               <Bubble
                 key={key}
-                className="group/quote-source"
-                data-assistant-quote-source={message.id}
+                className="group/cite-source"
+                data-cite-kind="assistant"
+                data-cite-source={message.id}
                 variant="ghost"
               >
                 <BubbleContent>
@@ -555,11 +576,12 @@ function AgentMessage({
                   />
                 </BubbleContent>
                 {!streaming && (
-                  <PromptQuoteReplyButton
+                  <PromptCiteReplyButton
                     className="absolute top-0 right-1 -translate-y-1/2 rounded-full border bg-background shadow-xs"
-                    data-slot="agent-chat-quote-reply"
+                    data-slot="agent-chat-cite-reply"
+                    sourceId={message.id}
                     text={part.text}
-                    onQuote={onQuote}
+                    onCite={onCite}
                   />
                 )}
               </Bubble>
@@ -798,10 +820,9 @@ function AgentChatSession({
     plugins: [...BaseEditorKit, InertRemoteMediaPlugin],
   });
   const [input, setInput] = React.useState('');
-  const [quotes, setQuotes] = React.useState<readonly PromptQuote[]>([]);
   // Counts New chat presses, so a steer that resolves after one sends nothing.
   const chatSessionRef = React.useRef(0);
-  const editorRef = React.useRef<{ focus: () => void }>(null);
+  const editorRef = React.useRef<PromptEditorHandle>(null);
   const messagesRef = React.useRef<HTMLDivElement>(null);
   const [inkNotice, setInkNotice] = React.useState<string | null>(null);
   const handledInkRequestIdRef = React.useRef<number | null>(null);
@@ -865,7 +886,18 @@ function AgentChatSession({
               },
               apiKey: apiKey || undefined,
               id,
-              messages: prunePriorInkMessages(messages),
+              messages: prunePriorInkMessages(messages).map((msg) =>
+                msg.role === 'user'
+                  ? {
+                      ...msg,
+                      parts: msg.parts.map((part) =>
+                        part.type === 'text'
+                          ? { ...part, text: expandPromptCitations(part.text) }
+                          : part
+                      ),
+                    }
+                  : msg
+              ),
               mode: 'agent',
               model: model || undefined,
             },
@@ -1198,11 +1230,10 @@ function AgentChatSession({
   const busy = chat.status === 'submitted' || chat.status === 'streaming';
   const focusComposer = () => editorRef.current?.focus();
   const promptQueue = usePromptQueue({
-    draft: { quotes, text: input },
+    draft: { text: input },
     status: chat.status,
     onLoad: (draft) => {
       setInput(draft?.text ?? '');
-      setQuotes(draft?.quotes ?? []);
       focusComposer();
     },
     onSend: async (item, steer) => {
@@ -1220,7 +1251,7 @@ function AgentChatSession({
       void chat.sendMessage({
         parts: [
           {
-            text: formatQuotedPrompt(item.quotes ?? [], item.text),
+            text: item.text,
             type: 'text',
           },
         ],
@@ -1229,9 +1260,24 @@ function AgentChatSession({
     },
   });
 
-  const addQuote = (quote: Omit<PromptQuote, 'id'>) => {
-    setQuotes((current) => appendPromptQuote(current, quote, generateId()));
-    focusComposer();
+  const citeInComposer = (
+    cite: PromptCite,
+    sourceAnchor?: PromptCiteSourceAnchor
+  ) => {
+    editorRef.current?.cite(cite, { sourceAnchor });
+  };
+
+  const jumpToCite = (cite: PromptCite) => {
+    if (cite.source === 'document' && cite.blockId) {
+      const target = editor.read.nodes.byId(cite.blockId);
+
+      if (target) {
+        editor.api.dom.scrollIntoView(target.path, { scrollMode: 'if-needed' });
+
+        return;
+      }
+    }
+    scrollAndHighlightCite(messagesRef.current, cite);
   };
   const canClear =
     chat.messages.length > 0 || Boolean(chat.error) || Boolean(inkNotice);
@@ -1246,7 +1292,6 @@ function AgentChatSession({
     previousSentMarksRef.current.clear();
     setInkNotice(null);
     setInput('');
-    setQuotes([]);
     promptQueue.reset();
     chatSessionRef.current += 1;
   };
@@ -1551,7 +1596,8 @@ function AgentChatSession({
                   <AgentMessage
                     markdownEditor={markdownEditor}
                     message={message}
-                    onQuote={addQuote}
+                    onCite={citeInComposer}
+                    onJumpToCite={jumpToCite}
                     streaming={
                       chat.status === 'streaming' &&
                       index === chat.messages.length - 1
@@ -1572,9 +1618,9 @@ function AgentChatSession({
           <MessageScrollerButton />
         </MessageScroller>
       </MessageScrollerProvider>
-      <PromptSelectionQuotePopover
+      <PromptCiteSelectionPopover
         containerRef={messagesRef}
-        onQuote={addQuote}
+        onCite={citeInComposer}
       />
 
       {inkNotice && (
@@ -1664,24 +1710,32 @@ function AgentChatSession({
             {activeSelection?.selectedText && (
               <Button
                 className="h-6 gap-1.5 rounded-md px-2 text-xs text-muted-foreground"
-                data-slot="agent-chat-quote-selection"
-                onClick={() =>
-                  addQuote({
+                data-slot="agent-chat-cite-selection"
+                onClick={() => {
+                  const selector = createPromptCiteSelector(
+                    activeSelection.selectedText,
+                    0,
+                    activeSelection.selectedText.length
+                  );
+
+                  if (!selector) return;
+                  citeInComposer({
                     ...(activeSelection.firstBlockId
                       ? { blockId: activeSelection.firstBlockId }
                       : {}),
+                    ...selector,
                     label: activeSelection.label,
                     source: 'document',
-                    text: activeSelection.selectedText,
-                  })
-                }
+                    sourceId: activeSelection.firstBlockId ?? 'document',
+                  });
+                }}
                 size="xs"
-                title="Quote the selected text"
+                title="Cite the selected text"
                 type="button"
                 variant="secondary"
               >
                 <QuoteIcon className="size-3 shrink-0" />
-                Quote
+                Cite
               </Button>
             )}
             {activeCommentId && (
@@ -1719,22 +1773,10 @@ function AgentChatSession({
           </div>
         )}
         <InputGroup>
-          {quotes.length > 0 && (
-            <InputGroupAddon align="block-start">
-              <PromptQuoteChips
-                quotes={quotes}
-                onRemove={(quote) => {
-                  setQuotes((current) =>
-                    current.filter((item) => item.id !== quote.id)
-                  );
-                  focusComposer();
-                }}
-              />
-            </InputGroupAddon>
-          )}
           <PromptEditor
             ref={editorRef}
             aria-label="Message the document agent"
+            citeContainerRef={messagesRef}
             className="max-h-40 overflow-y-auto p-3 text-sm"
             items={mentionItems}
             placeholder={
@@ -1744,6 +1786,7 @@ function AgentChatSession({
             }
             value={input}
             onChange={setInput}
+            onJumpToCite={jumpToCite}
             onKeyDown={promptQueue.onKeyDown}
           />
           <InputGroupAddon align="block-end">

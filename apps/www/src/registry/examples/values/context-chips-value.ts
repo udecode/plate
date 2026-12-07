@@ -285,18 +285,26 @@ const mentionRefs = (text: string) => [
 ];
 
 /** Splits a stored prompt into parts keyed by their source offset. */
-export const keyedPromptParts = (text: string) => {
+export const keyedPromptParts = (
+  text: string
+): Array<{ key: string; ref: string } | { key: string; text: string }> => {
   let cursor = 0;
 
   return parsePromptMessage(text).map((part) => {
     const key = `${part.type}-${cursor}`;
 
-    cursor +=
-      part.type === 'mention'
-        ? part.ref.length + part.label.length + 1
-        : part.text.length;
+    if (part.type === 'mention') {
+      cursor += part.ref.length + part.label.length + 1;
 
-    return { key, part };
+      return { key, ref: part.ref };
+    }
+
+    const content =
+      part.type === 'cite' ? (part.cite.comment ?? part.cite.text) : part.text;
+
+    cursor += content.length + 1;
+
+    return { key, text: content };
   });
 };
 

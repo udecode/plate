@@ -12,7 +12,6 @@ import {
   MessageSquareTextIcon,
   PenLineIcon,
   PlusIcon,
-  QuoteIcon,
   RotateCcwIcon,
   TableIcon,
   Trash2Icon,
@@ -61,6 +60,12 @@ import {
 } from '@/registry/components/editor/message-scroller';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
+  PromptCiteEmbed,
+  PromptCiteReplyButton,
+  PromptCiteSelectionPopover,
+  scrollAndHighlightCite,
+} from '@/registry/components/editor/prompt-cite';
+import {
   PinnedSkillBar,
   PromptAttachmentStrip,
   PromptQueueRail,
@@ -79,9 +84,15 @@ import {
 import {
   type PromptContextSource,
   PromptEditor,
+  type PromptEditorHandle,
   type PromptSkill,
 } from '@/registry/components/editor/prompt-editor';
-import { parsePromptMessage } from '@/registry/components/editor/prompt-message';
+import {
+  expandPromptCitations,
+  parsePromptMessage,
+  type PromptCite,
+  stripPromptTokens,
+} from '@/registry/components/editor/prompt-message';
 
 import {
   type AgentStarterAccessMode,
@@ -313,10 +324,7 @@ const formatDelta = (value: number) =>
   `${value > 0 ? '+' : ''}${formatNumber(value)}`;
 
 const plainText = (text: string) =>
-  parsePromptMessage(text)
-    .map((part) => (part.type === 'mention' ? part.label : part.text))
-    .join('')
-    .replace(/\*\*|`/g, '');
+  stripPromptTokens(text).replace(/\*\*|`/g, '');
 
 const defaultOfflineReply = ({
   access,
@@ -400,26 +408,38 @@ const createBlankThread = (
   };
 };
 
-function MessageText({ text }: { text: string }) {
-  let cursor = 0;
+function MessageText({
+  text,
+  onJumpToCite,
+}: {
+  text: string;
+  onJumpToCite?: (cite: PromptCite) => void;
+}) {
+  return parsePromptMessage(text).map((part, index) => {
+    if (part.type === 'mention') {
+      return (
+        <span
+          key={`mention-${index}-${part.ref}`}
+          className="mx-0.5 inline-flex items-center rounded-md border bg-background/60 px-1.5 align-baseline text-[13px] font-medium"
+        >
+          {part.label}
+        </span>
+      );
+    }
+    if (part.type === 'cite') {
+      return (
+        <PromptCiteEmbed
+          // oxlint-disable-next-line react-doctor/no-array-index-as-key -- A sent message's parts never reorder.
+          key={`cite-${index}`}
+          cite={part.cite}
+          onJump={onJumpToCite}
+        />
+      );
+    }
 
-  return parsePromptMessage(text).map((part) => {
-    const key = `${part.type}-${cursor}`;
-
-    cursor +=
-      part.type === 'mention'
-        ? part.ref.length + part.label.length + 1
-        : part.text.length;
-
-    return part.type === 'mention' ? (
-      <span
-        key={key}
-        className="mx-0.5 inline-flex items-center rounded-md border bg-background/60 px-1.5 align-baseline text-[13px] font-medium"
-      >
-        {part.label}
-      </span>
-    ) : (
-      <React.Fragment key={key}>
+    return (
+      // oxlint-disable-next-line react-doctor/no-array-index-as-key -- A sent message's parts never reorder.
+      <React.Fragment key={`text-${index}`}>
         {part.text.replace(/\*\*|`/g, '')}
       </React.Fragment>
     );
@@ -1043,7 +1063,8 @@ export function AgentStarterWorkspace({
   const timersRef = React.useRef(new Set<ReturnType<typeof setTimeout>>());
   const abortRef = React.useRef<AbortController | null>(null);
   const seqRef = React.useRef(0);
-  const promptRef = React.useRef<{ focus: () => void }>(null);
+  const promptRef = React.useRef<PromptEditorHandle>(null);
+  const messagesRef = React.useRef<HTMLDivElement>(null);
   const composer = usePromptComposer({ initialMessage: initialPrompt, slots });
 
   const effectiveAccess: AgentStarterAccessMode =
@@ -1249,7 +1270,7 @@ export function AgentStarterWorkspace({
         refIds,
         requestedAccess: effectiveAccess,
         skillIds,
-        text: item.message,
+        text: expandPromptCitations(item.message),
       },
       () =>
         offlineReply({
@@ -1557,7 +1578,7 @@ export function AgentStarterWorkspace({
 
           <MessageScrollerProvider>
             <MessageScroller className="min-h-0 flex-1">
-              <MessageScrollerViewport>
+              <MessageScrollerViewport ref={messagesRef}>
                 <MessageScrollerContent className="gap-5 px-4 py-5">
                   {thread.messages.length === 0 ? (
                     <Marker className="m-auto w-auto" variant="default">
@@ -1585,32 +1606,40 @@ export function AgentStarterWorkspace({
                       {message.role === 'user' ? (
                         <Bubble align="end" variant="muted">
                           <BubbleContent>
-                            <MessageText text={message.text} />
+                            <MessageText
+                              text={message.text}
+                              onJumpToCite={(cite) => {
+                                scrollAndHighlightCite(
+                                  messagesRef.current,
+                                  cite
+                                );
+                              }}
+                            />
                           </BubbleContent>
                         </Bubble>
                       ) : (
-                        <div className="group/assistant flex gap-2.5">
+                        <div className="group/cite-source flex gap-2.5">
                           <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
                             <PlateAiIcon className="size-3.5" />
                           </div>
                           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                            <Bubble variant="ghost">
+                            <Bubble
+                              data-cite-kind="assistant"
+                              data-cite-source={message.id}
+                              variant="ghost"
+                            >
                               <BubbleContent>{message.text}</BubbleContent>
                             </Bubble>
                             <div className="flex items-center gap-1">
                               {message.traceSummary ? (
                                 <TraceSummary summary={message.traceSummary} />
                               ) : null}
-                              <button
-                                className="ms-auto inline-flex items-center gap-1 self-start rounded-md px-1 py-0.5 text-xs text-muted-foreground opacity-0 transition-opacity group-hover/assistant:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100"
-                                type="button"
-                                onClick={() =>
-                                  insertIntoComposer(`> ${message.text}\n`)
-                                }
-                              >
-                                <QuoteIcon className="size-3" />
-                                Quote
-                              </button>
+                              <PromptCiteReplyButton
+                                className="ms-auto"
+                                sourceId={message.id}
+                                text={message.text}
+                                onCite={(cite) => promptRef.current?.cite(cite)}
+                              />
                             </div>
                             {message.pendingQuestionnaire ? (
                               <AgentStarterQuestionnaireCard
@@ -1649,6 +1678,12 @@ export function AgentStarterWorkspace({
               <MessageScrollerButton className="left-1/2" />
             </MessageScroller>
           </MessageScrollerProvider>
+          <PromptCiteSelectionPopover
+            containerRef={messagesRef}
+            onCite={(cite, sourceAnchor) =>
+              promptRef.current?.cite(cite, { sourceAnchor })
+            }
+          />
 
           <form className="flex shrink-0 flex-col gap-2 p-3" onSubmit={send}>
             <PromptQueueRail
@@ -1698,12 +1733,16 @@ export function AgentStarterWorkspace({
                 {...composer.editorProps}
                 ref={promptRef}
                 aria-label="Message the agent"
+                citeContainerRef={messagesRef}
                 className="max-h-40 overflow-y-auto px-3 py-2"
                 markdownReveal
                 placeholder="Ask the agent · @ sources · # refs · $ skills"
                 refSources={refSources}
                 skills={skills}
                 sources={sources}
+                onJumpToCite={(cite) => {
+                  scrollAndHighlightCite(messagesRef.current, cite);
+                }}
               />
               <InputGroupAddon
                 align="block-end"

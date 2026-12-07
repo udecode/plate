@@ -87,11 +87,11 @@ function MessageView({ message }: { message: Message }) {
             /{message.command.name}
           </span>
         ) : null}
-        {keyedPromptParts(message.text).map(({ key, part }) =>
-          part.type === 'mention' ? (
-            <ContextChip key={key} refId={part.ref} />
+        {keyedPromptParts(message.text).map((item) =>
+          'ref' in item ? (
+            <ContextChip key={item.key} refId={item.ref} />
           ) : (
-            <React.Fragment key={key}>{part.text}</React.Fragment>
+            <React.Fragment key={item.key}>{item.text}</React.Fragment>
           )
         )}
       </div>

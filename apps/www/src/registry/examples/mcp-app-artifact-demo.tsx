@@ -101,6 +101,10 @@ export function McpAppArtifactDemo() {
                     <Code2 className="size-3" />
                     {part.label}
                   </span>
+                ) : part.type === 'cite' ? (
+                  <span key={`cite-${index}`}>
+                    {part.cite.comment ?? part.cite.text}
+                  </span>
                 ) : (
                   <span key={`text-${index}`}>{part.text}</span>
                 )

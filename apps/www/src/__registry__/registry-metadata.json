@@ -1,5 +1,5 @@
 {
-  "generation": "423e575c33c4cffdea56c2c92c9dd86c2f2cb4474f54cfea8d97c642685fbbb0",
+  "generation": "09786d7c0d3132d3d0cabd7435d919bc7c9d19f9b65f3a0284308b20c51c9fb0",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -889,6 +889,11 @@
               "target": "@components/editor/prompt-editor.tsx"
             },
             {
+              "path": "components/editor/prompt-cite.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/prompt-cite.tsx"
+            },
+            {
               "path": "components/editor/prompt-message.ts",
               "type": "registry:component",
               "target": "@components/editor/prompt-message.ts"
@@ -936,6 +941,7 @@
           ],
           "registryDependencies": [
             "@plate/command-argument-popover",
+            "@plate/floating-popover",
             "@plate/inline-combobox",
             "@plate/mention",
             "@plate/plate-ui",
@@ -16465,6 +16471,11 @@
               "target": "@components/editor/prompt-editor.tsx"
             },
             {
+              "path": "components/editor/prompt-cite.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/prompt-cite.tsx"
+            },
+            {
               "path": "components/editor/prompt-message.ts",
               "type": "registry:component",
               "target": "@components/editor/prompt-message.ts"
@@ -16512,6 +16523,7 @@
           ],
           "registryDependencies": [
             "@plate/command-argument-popover",
+            "@plate/floating-popover",
             "@plate/inline-combobox",
             "@plate/mention",
             "@plate/plate-ui",
@@ -32038,6 +32050,11 @@
               "target": "@components/editor/prompt-editor.tsx"
             },
             {
+              "path": "components/editor/prompt-cite.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/prompt-cite.tsx"
+            },
+            {
               "path": "components/editor/prompt-message.ts",
               "type": "registry:component",
               "target": "@components/editor/prompt-message.ts"
@@ -32085,6 +32102,7 @@
           ],
           "registryDependencies": [
             "@plate/command-argument-popover",
+            "@plate/floating-popover",
             "@plate/inline-combobox",
             "@plate/mention",
             "@plate/plate-ui",

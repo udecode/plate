@@ -29,6 +29,7 @@
     {
       "name": "prompt-editor",
       "files": [
+        "apps/www/src/registry/components/editor/prompt-cite.tsx",
         "apps/www/src/registry/components/editor/prompt-composer-engine.ts",
         "apps/www/src/registry/components/editor/prompt-editor.tsx",
         "apps/www/src/registry/components/editor/prompt-markdown-reveal.ts",
