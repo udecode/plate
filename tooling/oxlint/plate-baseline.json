@@ -206,11 +206,6 @@
     "packages/platejs/src/features/table/lib/internal/context.ts": [
       "state: Pick<EditorStateView, 'key' | 'nodes' | 'runtime'>,"
     ],
-    "packages/platejs/src/features/table/lib/internal/grid.ts": [
-      "const state = stateOrTable as Pick<EditorStateView, 'key' | 'nodes'>;",
-      "state: Pick<EditorStateView, 'key' | 'nodes'>,",
-      "stateOrTable: Element | Pick<EditorStateView, 'key' | 'nodes'>,"
-    ],
     "packages/platejs/src/features/table/lib/internal/selection.ts": [
       "type TableSelectionState = Pick<"
     ],
