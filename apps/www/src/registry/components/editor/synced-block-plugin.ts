@@ -806,6 +806,8 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
 
   // A pasted copy on another page embeds the source: it never becomes a second
   // `source`, and a copy pasted back onto its origin page drops the self `docUrl`.
+  // A `docUrl` that survives the self check names another page, even when this
+  // page reports no id or already hosts the root.
   const normalizePastedPortal = (
     node: Record<string, unknown>,
     activeDocId: string | undefined,
@@ -817,9 +819,7 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
       const { docUrl: _selfDocUrl, ...rest } = node;
       return rest;
     }
-    const crossPage =
-      isMissing || (parsed !== null && activeDocId !== undefined);
-    return crossPage && node.transclusionRole === 'source'
+    return (isMissing || parsed !== null) && node.transclusionRole === 'source'
       ? { ...node, transclusionRole: 'embed' }
       : node;
   };

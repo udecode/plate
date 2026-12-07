@@ -3,7 +3,7 @@ id: 2026-12-07-fix-synced-block-post-paste-propagation
 date: 2026-12-07
 status: draft
 kind: fix
-summary: 'Register and flush cross-page synced block embeds immediately on paste'
+summary: 'Normalize cross-page synced block embeds on paste and flush immediately'
 change: { 'type': 'source', 'date': '2026-12-07', 'commits': [] }
 release: { 'status': 'unresolved' }
 diagnostics: []
@@ -11,4 +11,4 @@ diagnostics: []
 
 <!-- entry: {"id":"2026-12-07-synced-block-register-flush-cross-page-b37b2654","kind":"fix","migrationNotes":[]} -->
 
-- **`synced-block`**: Register and flush cross-page synced block embeds immediately on paste
+- **`synced-block`**: Normalize cross-page synced block embeds with external origin links, flush immediately on paste, and extend touch targets on compact actions

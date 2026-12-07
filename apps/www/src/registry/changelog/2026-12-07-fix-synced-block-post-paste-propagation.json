@@ -15,7 +15,7 @@
     "status": "unresolved"
   },
   "kind": "fix",
-  "summary": "Register and flush cross-page synced block embeds immediately on paste",
+  "summary": "Normalize cross-page synced block embeds on paste and flush immediately",
   "targets": [
     {
       "name": "synced-block",
@@ -32,7 +32,7 @@
     {
       "id": "2026-12-07-synced-block-register-flush-cross-page-b37b2654",
       "kind": "fix",
-      "summary": "Register and flush cross-page synced block embeds immediately on paste",
+      "summary": "Normalize cross-page synced block embeds with external origin links, flush immediately on paste, and extend touch targets on compact actions",
       "details": [],
       "migrationNotes": [],
       "targets": ["synced-block"],

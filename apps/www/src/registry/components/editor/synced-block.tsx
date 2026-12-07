@@ -757,7 +757,7 @@ const withOriginHost = (
       isOriginal: true,
       title: origin?.title ?? originTitle ?? originDocId,
     },
-    ...byId.values(),
+    ...[...byId.values()].map(({ isOriginal: _isOriginal, ...host }) => host),
   ];
 };
 
@@ -855,15 +855,18 @@ export function SyncedBlockElement(
     { dependsOn: 'document' }
   );
   const activeDocumentId = workspace?.activeDocumentId;
+  // A `docUrl` naming another page makes this portal an embed, whatever role
+  // an older paste left on the node.
+  const isExternalOrigin = Boolean(
+    parsedDocUrl && parsedDocUrl.id !== activeDocumentId
+  );
+  const effectiveRole = isExternalOrigin ? 'embed' : transclusionRole;
   const hosts = withOriginHost(entry?.hosts ?? [], {
     activeDocumentId,
     activeTitle: activeDocumentId
       ? workspace?.workspace?.doc(activeDocumentId as DocId).summary()?.title
       : undefined,
-    originDocId:
-      parsedDocUrl && parsedDocUrl.id !== activeDocumentId
-        ? parsedDocUrl.id
-        : undefined,
+    originDocId: isExternalOrigin ? parsedDocUrl?.id : undefined,
     originTitle: sourceDocTitle,
   });
   const otherHostCount = Math.max(0, hosts.length - 1);
@@ -979,7 +982,7 @@ export function SyncedBlockElement(
                   {TRANSCLUSION_SCOPE_LABELS[transclusionScope]}
                 </span>
               )}
-              {transclusionRole === 'source' ? (
+              {effectiveRole === 'source' ? (
                 <span
                   className="inline-flex shrink-0 items-center rounded-full bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive"
                   data-slot="synced-role-badge"
@@ -988,7 +991,7 @@ export function SyncedBlockElement(
                 </span>
               ) : parsedDocUrl ? (
                 <button
-                  className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-muted sm:max-w-44"
+                  className="extend-touch-target inline-flex max-w-full min-w-0 items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-muted sm:max-w-44"
                   data-slot="synced-transclusion-origin"
                   onClick={() => workspace?.onNavigateHost?.(parsedDocUrl.id)}
                   onPointerDown={(event) => event.preventDefault()}
@@ -1005,7 +1008,7 @@ export function SyncedBlockElement(
               {hosts.length > 0 && (
                 <div className="relative">
                   <Button
-                    className="h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
+                    className="extend-touch-target h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
                     onClick={() => {
                       setHostsOpen((prev) => !prev);
                       setAccessOpen(false);
@@ -1062,7 +1065,7 @@ export function SyncedBlockElement(
               {entry?.allowedActors && (
                 <div className="relative">
                   <Button
-                    className="h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
+                    className="extend-touch-target h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
                     onClick={() => {
                       setAccessOpen((prev) => !prev);
                       setHostsOpen(false);
@@ -1104,7 +1107,7 @@ export function SyncedBlockElement(
             <div className="flex shrink-0 items-center gap-0.5">
               <Button
                 aria-busy={copying || undefined}
-                className="h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
+                className="extend-touch-target h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
                 disabled={copying}
                 onClick={handleCopyAndSync}
                 onPointerDown={(event) => event.preventDefault()}
@@ -1117,7 +1120,7 @@ export function SyncedBlockElement(
               </Button>
 
               <Button
-                className="h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
+                className="extend-touch-target h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
                 disabled={proposing}
                 onClick={handleUnsync}
                 onPointerDown={(event) => event.preventDefault()}
@@ -1136,7 +1139,7 @@ export function SyncedBlockElement(
 
               {workspace && syncedId && (
                 <Button
-                  className="h-6 px-1.5 py-0 text-xs whitespace-nowrap text-destructive hover:text-destructive"
+                  className="extend-touch-target h-6 px-1.5 py-0 text-xs whitespace-nowrap text-destructive hover:text-destructive"
                   disabled={proposing}
                   onClick={handleUnsyncAll}
                   onPointerDown={(event) => event.preventDefault()}
