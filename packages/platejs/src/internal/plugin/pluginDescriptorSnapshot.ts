@@ -119,20 +119,35 @@ const snapshotPluginDescriptorValue = (
 
   if (existing !== undefined) return existing;
   if (Array.isArray(value)) {
+    const isFrozen = Object.isFrozen(value);
     const snapshot: unknown[] = [];
     let inert = true;
+    let unchanged = isFrozen;
 
     snapshots.set(value, snapshot);
     for (let index = 0; index < value.length; index++) {
-      const child = snapshotPluginDescriptorValue(
-        value[index],
-        snapshots,
-        appendPluginDescriptorPath(context, index),
-        publishedPlugins
-      );
+      const rawChild = value[index];
+      const child =
+        !rawChild ||
+        typeof rawChild !== 'object' ||
+        isImmutablePluginData(rawChild)
+          ? rawChild
+          : snapshotPluginDescriptorValue(
+              rawChild,
+              snapshots,
+              appendPluginDescriptorPath(context, index),
+              publishedPlugins
+            );
 
       snapshot.push(child);
+      if (unchanged && child !== rawChild) unchanged = false;
       if (inert && !isImmutablePluginData(child)) inert = false;
+    }
+
+    if (unchanged && inert) {
+      snapshots.set(value, value);
+
+      return freezePluginDataSnapshot(value, true);
     }
 
     return freezePluginDataSnapshot(snapshot, inert);
@@ -146,8 +161,10 @@ const snapshotPluginDescriptorValue = (
   const ownerContext = isPluginDescriptor
     ? { name: value.name, path: [] }
     : context;
+  const isFrozen = !isPluginDescriptor && Object.isFrozen(value);
   const snapshot: Record<PropertyKey, unknown> = Object.create(prototype);
   let inert = !isPluginDescriptor;
+  let unchanged = isFrozen;
 
   snapshots.set(value, snapshot);
   for (const key of Reflect.ownKeys(value)) {
@@ -160,22 +177,38 @@ const snapshotPluginDescriptorValue = (
       );
     }
 
+    const rawChild = descriptor.value;
     const child =
       isPluginDescriptor && key === 'initialState'
-        ? snapshotPluginState(descriptor.value)
-        : snapshotPluginDescriptorValue(
-            descriptor.value,
-            snapshots,
-            appendPluginDescriptorPath(ownerContext, key),
-            publishedPlugins
-          );
+        ? snapshotPluginState(rawChild)
+        : !rawChild ||
+            typeof rawChild !== 'object' ||
+            isImmutablePluginData(rawChild)
+          ? rawChild
+          : snapshotPluginDescriptorValue(
+              rawChild,
+              snapshots,
+              appendPluginDescriptorPath(ownerContext, key),
+              publishedPlugins
+            );
 
+    if (unchanged && child !== descriptor.value) unchanged = false;
     if (inert && !isImmutablePluginData(child)) inert = false;
 
-    Object.defineProperty(snapshot, key, {
-      enumerable: descriptor.enumerable,
-      value: child,
-    });
+    if (descriptor.enumerable && key !== '__proto__') {
+      snapshot[key] = child;
+    } else {
+      Object.defineProperty(snapshot, key, {
+        enumerable: descriptor.enumerable,
+        value: child,
+      });
+    }
+  }
+
+  if (unchanged && inert) {
+    snapshots.set(value, value);
+
+    return freezePluginDataSnapshot(value, true);
   }
 
   return isPluginDescriptor
@@ -442,11 +475,18 @@ export const publishPlatePluginDescriptors = (
       } else if (key === 'initialState') {
         value = snapshotPluginState(descriptor.value);
       } else if (key === 'inject') {
-        const inject = snapshotPluginDescriptorValue(
-          descriptor.value,
-          snapshots,
-          { name: plugin.name, path: [key] },
-          publishedByName
+        const rawInject = descriptor.value;
+        const inject = (
+          !rawInject ||
+          typeof rawInject !== 'object' ||
+          isImmutablePluginData(rawInject)
+            ? rawInject
+            : snapshotPluginDescriptorValue(
+                rawInject,
+                snapshots,
+                { name: plugin.name, path: [key] },
+                publishedByName
+              )
         ) as AnyBasePlugin['inject'];
         const propertyKey = model.byName[plugin.name]?.propertyKey;
 
@@ -463,18 +503,29 @@ export const publishPlatePluginDescriptors = (
               })
             : inject;
       } else {
-        value = snapshotPluginDescriptorValue(
-          descriptor.value,
-          snapshots,
-          { name: plugin.name, path: [key] },
-          publishedByName
-        );
+        const rawValue = descriptor.value;
+
+        value =
+          !rawValue ||
+          typeof rawValue !== 'object' ||
+          isImmutablePluginData(rawValue)
+            ? rawValue
+            : snapshotPluginDescriptorValue(
+                rawValue,
+                snapshots,
+                { name: plugin.name, path: [key] },
+                publishedByName
+              );
       }
 
-      Object.defineProperty(published, key, {
-        enumerable: descriptor.enumerable,
-        value,
-      });
+      if (descriptor.enumerable && key !== '__proto__') {
+        (published as unknown as Record<PropertyKey, unknown>)[key] = value;
+      } else {
+        Object.defineProperty(published, key, {
+          enumerable: descriptor.enumerable,
+          value,
+        });
+      }
     }
   });
 

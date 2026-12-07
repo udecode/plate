@@ -18,6 +18,9 @@ const ELEMENT_NODE = 1;
 const asElement = (node: Node): Element | null =>
   node.nodeType === ELEMENT_NODE ? (node as Element) : node.parentElement;
 
+let connectedOwnerCount = 0;
+let pausedOwnerCount = 0;
+
 const findDOMSyncMutationOwner = (
   node: Node
 ): DOMSyncMutationOwnership | null => {
@@ -28,11 +31,16 @@ const findDOMSyncMutationOwner = (
 
     if (owner) return owner;
 
+    const parent = element.parentElement;
+
+    if (parent) {
+      element = parent;
+      continue;
+    }
+
     const rootNode = element.getRootNode();
 
-    element =
-      element.parentElement ??
-      ('host' in rootNode ? (rootNode.host as Element) : null);
+    element = 'host' in rootNode ? (rootNode.host as Element) : null;
   }
 
   return null;
@@ -66,7 +74,11 @@ export class DOMSyncMutationOwnership {
   }
 
   connect(root: HTMLElement | null) {
-    this.connected = true;
+    if (!this.connected) {
+      this.connected = true;
+      connectedOwnerCount += 1;
+      if (this.markingPauseDepth > 0) pausedOwnerCount += 1;
+    }
     if (this.root !== root) {
       this.setRoot(root);
     } else if (root) {
@@ -85,7 +97,11 @@ export class DOMSyncMutationOwnership {
   }
 
   destroy() {
-    this.connected = false;
+    if (this.connected) {
+      this.connected = false;
+      connectedOwnerCount -= 1;
+      if (this.markingPauseDepth > 0) pausedOwnerCount -= 1;
+    }
     this.unregisterRoot();
     this.clear();
     this.root = null;
@@ -141,12 +157,18 @@ export class DOMSyncMutationOwnership {
   }
 
   runUnmarked<T>(callback: () => T): T {
+    const wasPaused = this.markingPauseDepth > 0;
+
     this.markingPauseDepth += 1;
+    if (!wasPaused && this.connected) pausedOwnerCount += 1;
 
     try {
       return callback();
     } finally {
       this.markingPauseDepth -= 1;
+      if (this.markingPauseDepth === 0 && this.connected) {
+        pausedOwnerCount -= 1;
+      }
     }
   }
 
@@ -191,6 +213,12 @@ export const markDOMSyncMutationTarget = (
   type: MutationRecord['type'],
   attributeName: string | null = null
 ) => {
+  if (
+    connectedOwnerCount === 0 ||
+    (type !== 'characterData' && pausedOwnerCount === connectedOwnerCount)
+  ) {
+    return;
+  }
   findDOMSyncMutationOwner(target)?.mark(target, type, attributeName);
 };
 

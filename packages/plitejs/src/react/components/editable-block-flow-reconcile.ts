@@ -24,10 +24,12 @@ import { readPathByNodeKey } from '../editable/runtime-live-state';
 import type { useEditorContext } from '../hooks/use-editor-context';
 import {
   getDOMTextRenderRevision,
+  getEditorTextRenderRevisionMap,
   type NativeNodeBinder,
 } from '../hooks/use-plite-node-ref';
 import { applyNodeDecorationsToElement } from '../node-decoration-host';
 import {
+  alignBlockFlowChildNodes,
   applyElementSpec,
   applyStyleObject,
   type BlockFlowRenderers,
@@ -39,6 +41,7 @@ import {
   type NativeTextLeafRecord,
   populateTextSpan,
   sameDrawnChildKeys,
+  scanUnchangedBlockFlowEdges,
   shiftBlockFlowSubtreePaths,
   specsEqual,
   syncElementDirection,
@@ -106,14 +109,16 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     rec: NativeChildRecord,
     nextPath: Path,
     nextPathAttr: string,
-    nextPathDotKey: string
+    nextPathDotKey: string,
+    skipLiveCheck = false
   ) =>
     shiftBlockFlowSubtreePaths(
       ctx,
       rec,
       nextPath,
       nextPathAttr,
-      nextPathDotKey
+      nextPathDotKey,
+      skipLiveCheck
     );
 
   let inBatchedInitialMount = false;
@@ -565,34 +570,75 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     forceKeys: ReadonlySet<NodeKey> | null
   ): NativeChildRecord[] | null => {
     const lease = editableRuntime?.compositionLease;
+    const prevCount = prevRecords.length;
     const nextCount = nextChildren.length;
-    const nextKeys = new Array<NodeKey>(nextCount);
+    const isRootLevel = parentPath.length === 0;
+    const checkHeldDetached = explicitKeys !== null && !isRootLevel;
+    const revisionMap = getEditorTextRenderRevisionMap(editor);
+    const nextRecords = new Array<NativeChildRecord>(nextCount);
+
+    let prefixLen = 0;
+    let suffixLen = 0;
+
+    if (!forceCheckSchema && prevCount > 0 && nextCount > 0) {
+      ({ prefixLen, suffixLen } = scanUnchangedBlockFlowEdges({
+        checkHeldDetached,
+        ctx,
+        explicitKeys,
+        forceKeys,
+        isRootLevel,
+        lease,
+        nextChildren,
+        nextRecords,
+        parentNode,
+        parentPath,
+        parentPathAttr,
+        parentPathDotKey,
+        prevRecords,
+        revisionMap,
+        snapshotIndex,
+      }));
+    }
+
+    const prevMiddleEnd = prevCount - suffixLen;
+    const nextMiddleEnd = nextCount - suffixLen;
+
+    if (prefixLen === nextMiddleEnd && prefixLen === prevMiddleEnd) {
+      return nextRecords;
+    }
+
+    const middleNextCount = nextMiddleEnd - prefixLen;
+    const middleNextKeys = new Array<NodeKey>(middleNextCount);
 
     if (explicitKeys) {
-      for (let i = 0; i < nextCount; i += 1) {
-        nextKeys[i] = explicitKeys[i];
+      for (let i = 0; i < middleNextCount; i += 1) {
+        middleNextKeys[i] = explicitKeys[prefixLen + i];
       }
     } else {
-      for (let i = 0; i < nextCount; i += 1) {
-        const childPath =
-          parentPath.length === 0
-            ? ([i] as Path)
-            : ([...parentPath, i] as Path);
+      for (let i = 0; i < middleNextCount; i += 1) {
+        const idx = prefixLen + i;
+        const childPath = isRootLevel
+          ? ([idx] as Path)
+          : ([...parentPath, idx] as Path);
         const key = snapshotIndex.keyAt(childPath);
 
         if (!key) return null;
-        nextKeys[i] = key;
+        middleNextKeys[i] = key;
       }
     }
 
     const prevByKey = new Map<NodeKey, NativeChildRecord>();
 
-    for (const rec of prevRecords) {
+    for (let i = prefixLen; i < prevMiddleEnd; i += 1) {
+      const rec = prevRecords[i];
+
       prevByKey.set(rec.nodeKey, rec);
     }
-    const nextKeySet = new Set<NodeKey>(nextKeys);
+    const nextKeySet = new Set<NodeKey>(middleNextKeys);
 
-    for (const rec of prevRecords) {
+    for (let i = prefixLen; i < prevMiddleEnd; i += 1) {
+      const rec = prevRecords[i];
+
       if (!nextKeySet.has(rec.nodeKey)) {
         unbindSubtree(rec);
         if (rec.dom.parentNode === contentHost) {
@@ -602,12 +648,9 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       }
     }
 
-    const nextRecords = new Array<NativeChildRecord>(nextCount);
-
-    for (let i = 0; i < nextCount; i += 1) {
+    for (let i = prefixLen; i < nextMiddleEnd; i += 1) {
       const child = nextChildren[i];
-      const childKey = nextKeys[i];
-      const isRootLevel = parentPath.length === 0;
+      const childKey = middleNextKeys[i - prefixLen];
       const childPath = isRootLevel
         ? ([i] as Path)
         : ([...parentPath, i] as Path);
@@ -618,9 +661,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       const isLast = i === nextCount - 1;
       const isSingleChild = nextCount === 1;
       const isHeldDetached =
-        explicitKeys !== null &&
-        parentPath.length > 0 &&
-        readPathByNodeKey(editor, childKey) === null;
+        checkHeldDetached && readPathByNodeKey(editor, childKey) === null;
 
       if (!isHeldDetached) {
         NODE_TO_INDEX.set(child, i);
@@ -628,7 +669,9 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       }
 
       const prevRec = prevByKey.get(childKey);
-      const curRenderRevision = getDOMTextRenderRevision(editor, [childKey]);
+      const curRenderRevision = revisionMap
+        ? (revisionMap.get(childKey) ?? 0)
+        : 0;
       const isForced = Boolean(forceKeys?.has(childKey));
 
       if (prevRec) {
@@ -902,18 +945,13 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       nextRecords[i] = built;
     }
 
-    let cursor: ChildNode | null = tailAnchor;
-
-    for (let i = nextCount - 1; i >= 0; i -= 1) {
-      const el = nextRecords[i].dom;
-
-      if (el.parentNode !== contentHost || el.nextSibling !== cursor) {
-        markDOMSyncMutationTarget(contentHost, 'childList');
-        if (cursor) cursor.before(el);
-        else contentHost.append(el);
-      }
-      cursor = el;
-    }
+    alignBlockFlowChildNodes(
+      contentHost,
+      nextRecords,
+      prefixLen,
+      suffixLen,
+      tailAnchor
+    );
 
     return nextRecords;
   };

@@ -172,21 +172,40 @@ const snapshotPluginStateValue = (
 
   if (existing !== undefined) return existing;
   if (Array.isArray(value)) {
-    const snapshot: unknown[] = [];
+    const isFrozen = Object.isFrozen(value);
+    const snapshot: unknown[] = new Array(value.length);
+    let inert = true;
+    let unchanged = isFrozen;
 
     context.snapshots.set(value, snapshot);
-    snapshot.push(
-      ...value.map((item) => snapshotPluginStateValue(item, context))
-    );
+    for (let i = 0; i < value.length; i += 1) {
+      const item = value[i];
+      const next = snapshotPluginStateValue(item, context);
+
+      snapshot[i] = next;
+      if (unchanged && next !== item) unchanged = false;
+      if (inert && !isImmutablePluginData(next)) inert = false;
+    }
+
+    if (unchanged && inert) {
+      ownedStateSnapshots.add(value);
+      context.snapshots.set(value, value);
+
+      return freezePluginDataSnapshot(value, true);
+    }
 
     ownedStateSnapshots.add(snapshot);
 
-    return freezePluginDataSnapshot(snapshot);
+    return freezePluginDataSnapshot(snapshot, inert);
   }
   const prototype = Object.getPrototypeOf(value);
 
   if (prototype !== Object.prototype && prototype !== null) return value;
+
+  const isFrozen = Object.isFrozen(value);
   const snapshot: Record<PropertyKey, unknown> = Object.create(prototype);
+  let inert = true;
+  let unchanged = isFrozen;
 
   context.snapshots.set(value, snapshot);
   for (const key of Reflect.ownKeys(value)) {
@@ -198,24 +217,49 @@ const snapshotPluginStateValue = (
         'Plate plugin `initialState` must be data-only. Accessor properties are not supported; declare computed values as pure plugin selectors.'
       );
     }
-    Object.defineProperty(snapshot, key, {
-      enumerable: descriptor.enumerable,
-      value: snapshotPluginStateValue(descriptor.value, context),
-    });
+    const next = snapshotPluginStateValue(descriptor.value, context);
+
+    if (unchanged && next !== descriptor.value) unchanged = false;
+    if (inert && !isImmutablePluginData(next)) inert = false;
+    if (descriptor.enumerable && key !== '__proto__') {
+      snapshot[key] = next;
+    } else {
+      Object.defineProperty(snapshot, key, {
+        enumerable: descriptor.enumerable,
+        value: next,
+      });
+    }
+  }
+
+  if (unchanged && inert) {
+    ownedStateSnapshots.add(value);
+    context.snapshots.set(value, value);
+
+    return freezePluginDataSnapshot(value, true);
   }
 
   ownedStateSnapshots.add(snapshot);
 
-  return freezePluginDataSnapshot(snapshot);
+  return freezePluginDataSnapshot(snapshot, inert);
 };
 
 /** Own one initial-state graph without retaining caller-owned plain data. */
-export const snapshotPluginState = <T>(value: T, reuseSnapshots = false): T =>
-  snapshotPluginStateValue(value, {
+export const snapshotPluginState = <T>(value: T, reuseSnapshots = false): T => {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    isImmutablePluginData(value) ||
+    (reuseSnapshots && ownedStateSnapshots.has(value))
+  ) {
+    return value;
+  }
+
+  return snapshotPluginStateValue(value, {
     references: new WeakMap<object, unknown>(),
     reuseSnapshots,
     snapshots: new WeakMap<object, unknown>(),
   }) as T;
+};
 
 /** Canonicalize resolved state graphs through one editor-local token set. */
 export const createPluginStateSnapshot = () => {

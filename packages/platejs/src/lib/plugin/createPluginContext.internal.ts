@@ -243,9 +243,9 @@ const createPluginAccess = (
 
     return binding;
   };
-  const pendingPropertyHandles = new Map<string, SchemaPropertyHandle>();
+  let pendingPropertyHandles: Map<string, SchemaPropertyHandle> | undefined;
   const getPendingPropertyHandle = (localId: string) => {
-    const known = pendingPropertyHandles.get(localId);
+    const known = pendingPropertyHandles?.get(localId);
 
     if (known) return known;
     const authored = getAuthoredPluginPropertyHandle(
@@ -275,62 +275,69 @@ const createPluginAccess = (
       )
     ) as SchemaPropertyHandle;
 
+    pendingPropertyHandles ??= new Map();
     pendingPropertyHandles.set(localId, pending);
 
     return pending;
   };
-  const unpublishedProperties = new Proxy(
-    Object.create(null) as Record<PropertyKey, unknown>,
-    {
-      get(_target, localId) {
-        if (typeof localId !== 'string') return undefined;
+  let unpublishedProperties: Record<PropertyKey, unknown> | undefined;
+  const getUnpublishedProperties = () =>
+    (unpublishedProperties ??= new Proxy(
+      Object.create(null) as Record<PropertyKey, unknown>,
+      {
+        get(_target, localId) {
+          if (typeof localId !== 'string') return undefined;
 
-        return getPendingPropertyHandle(localId);
-      },
-    }
-  );
-  const authorSchema = new Proxy(
-    Object.create(null) as Record<PropertyKey, unknown>,
-    {
-      get(_target, key) {
-        if (key === 'then' || key === 'toJSON' || typeof key === 'symbol') {
-          return undefined;
-        }
-        const binding = getCompiledPlateModelBinding(editor, getPlugin());
+          return getPendingPropertyHandle(localId);
+        },
+      }
+    ));
+  let authorSchema: Record<PropertyKey, unknown> | undefined;
+  const getAuthorSchema = () =>
+    (authorSchema ??= new Proxy(
+      Object.create(null) as Record<PropertyKey, unknown>,
+      {
+        get(_target, key) {
+          if (key === 'then' || key === 'toJSON' || typeof key === 'symbol') {
+            return undefined;
+          }
+          const binding = getCompiledPlateModelBinding(editor, getPlugin());
 
-        if (!binding && key === 'properties') return unpublishedProperties;
-        if (!binding && key === 'type') {
-          const plugin = getPlugin();
+          if (!binding && key === 'properties') {
+            return getUnpublishedProperties();
+          }
+          if (!binding && key === 'type') {
+            const plugin = getPlugin();
 
-          return (
-            getCandidateApplicationElementType(editor, plugin) ??
-            resolvePluginElementType(editor as Editor, plugin)
+            return (
+              getCandidateApplicationElementType(editor, plugin) ??
+              resolvePluginElementType(editor as Editor, plugin)
+            );
+          }
+          if (!binding && key === 'key') {
+            return resolvePluginPropertyKey(editor as Editor, getPlugin());
+          }
+
+          return Reflect.get(getPublishedBinding().schema, key);
+        },
+        getOwnPropertyDescriptor(_target, key) {
+          const innerDescriptor = Object.getOwnPropertyDescriptor(
+            getPublishedBinding().schema,
+            key
           );
-        }
-        if (!binding && key === 'key') {
-          return resolvePluginPropertyKey(editor as Editor, getPlugin());
-        }
 
-        return Reflect.get(getPublishedBinding().schema, key);
-      },
-      getOwnPropertyDescriptor(_target, key) {
-        const innerDescriptor = Object.getOwnPropertyDescriptor(
-          getPublishedBinding().schema,
-          key
-        );
-
-        return innerDescriptor
-          ? { ...innerDescriptor, configurable: true }
-          : undefined;
-      },
-      has(_target, key) {
-        return key in getPublishedBinding().schema;
-      },
-      ownKeys() {
-        return Reflect.ownKeys(getPublishedBinding().schema);
-      },
-    }
-  );
+          return innerDescriptor
+            ? { ...innerDescriptor, configurable: true }
+            : undefined;
+        },
+        has(_target, key) {
+          return key in getPublishedBinding().schema;
+        },
+        ownKeys() {
+          return Reflect.ownKeys(getPublishedBinding().schema);
+        },
+      }
+    ));
   const getConsumerSchemaIdentity = (identity: 'key' | 'type') => {
     const plugin = getPlugin();
     const binding = getCompiledPlateModelBinding(editor, plugin);
@@ -388,39 +395,41 @@ const createPluginAccess = (
       return false;
     }
   };
-  const consumerSchema = new Proxy(
-    Object.create(null) as Record<PropertyKey, unknown>,
-    {
-      get(_target, key) {
-        if (key === 'then' || key === 'toJSON' || typeof key === 'symbol') {
+  let consumerSchema: Record<PropertyKey, unknown> | undefined;
+  const getConsumerSchema = () =>
+    (consumerSchema ??= new Proxy(
+      Object.create(null) as Record<PropertyKey, unknown>,
+      {
+        get(_target, key) {
+          if (key === 'then' || key === 'toJSON' || typeof key === 'symbol') {
+            return undefined;
+          }
+          if (key === 'type' || key === 'key') {
+            return getConsumerSchemaIdentity(key);
+          }
+
           return undefined;
-        }
-        if (key === 'type' || key === 'key') {
-          return getConsumerSchemaIdentity(key);
-        }
+        },
+        getOwnPropertyDescriptor(_target, key) {
+          if (key !== 'type' && key !== 'key') return undefined;
 
-        return undefined;
-      },
-      getOwnPropertyDescriptor(_target, key) {
-        if (key !== 'type' && key !== 'key') return undefined;
+          return {
+            configurable: true,
+            enumerable: true,
+            value: getConsumerSchemaIdentity(key),
+            writable: false,
+          };
+        },
+        has(_target, key) {
+          if (key !== 'type' && key !== 'key') return false;
 
-        return {
-          configurable: true,
-          enumerable: true,
-          value: getConsumerSchemaIdentity(key),
-          writable: false,
-        };
-      },
-      has(_target, key) {
-        if (key !== 'type' && key !== 'key') return false;
-
-        return hasConsumerSchemaIdentity(key);
-      },
-      ownKeys() {
-        return (['type', 'key'] as const).filter(hasConsumerSchemaIdentity);
-      },
-    }
-  );
+          return hasConsumerSchemaIdentity(key);
+        },
+        ownKeys() {
+          return (['type', 'key'] as const).filter(hasConsumerSchemaIdentity);
+        },
+      }
+    ));
   const createApiFacade = (path: readonly PropertyKey[]): unknown =>
     new Proxy(
       (...args: unknown[]) => {
@@ -457,15 +466,17 @@ const createPluginAccess = (
         },
       }
     );
-  const api = new Proxy(Object.create(null) as Record<PropertyKey, unknown>, {
-    get(_target, key) {
-      if (key === 'then' || key === 'toJSON' || typeof key === 'symbol') {
-        return undefined;
-      }
+  let api: Record<PropertyKey, unknown> | undefined;
+  const getApiFacade = () =>
+    (api ??= new Proxy(Object.create(null) as Record<PropertyKey, unknown>, {
+      get(_target, key) {
+        if (key === 'then' || key === 'toJSON' || typeof key === 'symbol') {
+          return undefined;
+        }
 
-      return createApiFacade([key]);
-    },
-  });
+        return createApiFacade([key]);
+      },
+    }));
   const getRuntimeApi = () => {
     const plugin = getPlugin();
 
@@ -474,10 +485,10 @@ const createPluginAccess = (
         typeof plugin.api === 'object' &&
         !Array.isArray(plugin.api)
         ? plugin.api
-        : api;
+        : getApiFacade();
     }
     if (getCompiledPlatePluginApi(editor, plugin) === undefined) {
-      return api;
+      return getApiFacade();
     }
 
     return Reflect.get(Reflect.get(editor, 'api'), plugin.name) ?? {};
@@ -520,59 +531,64 @@ const createPluginAccess = (
         },
       }
     );
-  const read = createReadFacade([]);
-  const update = createPluginUpdateProxy({
-    editor,
-    formatLabel: (_owner, path) =>
-      `Plugin update command "${path.map(String).join('.')}"`,
-    resolveOwner: () => getPlugin().name,
-  });
-  const store: PluginStore = Object.freeze({
-    get(key?: PropertyKey, ...args: unknown[]) {
-      const runtime = getStore();
+  let read: unknown;
+  const getReadFacade = () => (read ??= createReadFacade([]));
+  let update: unknown;
+  const getUpdateFacade = () =>
+    (update ??= createPluginUpdateProxy({
+      editor,
+      formatLabel: (_owner, path) =>
+        `Plugin update command "${path.map(String).join('.')}"`,
+      resolveOwner: () => getPlugin().name,
+    }));
+  let store: PluginStore | undefined;
+  const getStoreFacade = (): PluginStore =>
+    (store ??= Object.freeze({
+      get(key?: PropertyKey, ...args: unknown[]) {
+        const runtime = getStore();
 
-      if (runtime) {
-        // oxlint-disable-next-line typescript/unbound-method -- [P0 behavior-boundary] Reflect.apply preserves the erased plugin-store receiver and variadic contract that a direct generic call cannot express.
-        return Reflect.apply(runtime.public.get, runtime.public, [
-          key,
-          ...args,
-        ]);
-      }
-      const plugin = getPlugin();
+        if (runtime) {
+          // oxlint-disable-next-line typescript/unbound-method -- [P0 behavior-boundary] Reflect.apply preserves the erased plugin-store receiver and variadic contract that a direct generic call cannot express.
+          return Reflect.apply(runtime.public.get, runtime.public, [
+            key,
+            ...args,
+          ]);
+        }
+        const plugin = getPlugin();
 
-      if (key === undefined) return plugin.initialState;
-      const selector = Reflect.get(plugin.selectors, key);
+        if (key === undefined) return plugin.initialState;
+        const selector = Reflect.get(plugin.selectors, key);
 
-      if (typeof selector === 'function') {
-        return Reflect.apply(selector, plugin.selectors, [
-          plugin.initialState,
-          ...args,
-        ]);
-      }
-      if (Object.hasOwn(plugin.initialState, key)) {
-        return Reflect.get(plugin.initialState, key);
-      }
+        if (typeof selector === 'function') {
+          return Reflect.apply(selector, plugin.selectors, [
+            plugin.initialState,
+            ...args,
+          ]);
+        }
+        if (Object.hasOwn(plugin.initialState, key)) {
+          return Reflect.get(plugin.initialState, key);
+        }
 
-      throw new Error(
-        `Plate plugin "${plugin.name}" has no state field or selector "${String(key)}".`
-      );
-    },
-    set(value: unknown) {
-      const runtime = getStore();
+        throw new Error(
+          `Plate plugin "${plugin.name}" has no state field or selector "${String(key)}".`
+        );
+      },
+      set(value: unknown) {
+        const runtime = getStore();
 
-      if (runtime) {
-        // oxlint-disable-next-line typescript/unbound-method -- [P0 behavior-boundary] Reflect.apply preserves the erased plugin-store receiver and runtime value contract that a direct generic call cannot express.
-        Reflect.apply(runtime.public.set, runtime.public, [value]);
-      }
-    },
-    subscribe(listener: (state: object, previousState: object) => void) {
-      const runtime = getStore();
+        if (runtime) {
+          // oxlint-disable-next-line typescript/unbound-method -- [P0 behavior-boundary] Reflect.apply preserves the erased plugin-store receiver and runtime value contract that a direct generic call cannot express.
+          Reflect.apply(runtime.public.set, runtime.public, [value]);
+        }
+      },
+      subscribe(listener: (state: object, previousState: object) => void) {
+        const runtime = getStore();
 
-      return runtime
-        ? Reflect.apply(runtime.public.subscribe, runtime.public, [listener])
-        : () => {};
-    },
-  }) as PluginStore;
+        return runtime
+          ? Reflect.apply(runtime.public.subscribe, runtime.public, [listener])
+          : () => {};
+      },
+    }) as PluginStore);
   const context = {} as Record<PropertyKey, unknown>;
   if (authoring) {
     context.defineFormats =
@@ -584,39 +600,49 @@ const createPluginAccess = (
     });
     context.viewStoreOf = viewStoreOf;
   } else {
+    let viewStore: ReturnType<typeof createEditorViewStoreAccess> | undefined;
     Object.defineProperty(context, 'viewStore', {
       enumerable: true,
-      value: createEditorViewStoreAccess(editor, getPlugin),
+      get: () => (viewStore ??= createEditorViewStoreAccess(editor, getPlugin)),
     });
   }
 
-  const declaration =
-    descriptor && 'schema' in descriptor
-      ? (descriptor.schema as PluginSchemaDeclaration | undefined)
-      : undefined;
-  const compiledPlugin = getCandidate() ?? getCompiledPlatePlugin(editor, name);
-  const compiledSchemaKind = compiledPlugin
-    ? getCompiledPlateModelBinding(editor, compiledPlugin)?.kind
-    : undefined;
-  const evaluatedDeclaration =
-    compiledPlugin && compiledSchemaKind === undefined
-      ? evaluatePluginSchemaDeclaration(editor as Editor, compiledPlugin)
-      : undefined;
-  const effectiveDeclaration = evaluatedDeclaration ?? declaration;
-  const authoredSchemaKind =
-    effectiveDeclaration && typeof effectiveDeclaration === 'object'
-      ? effectiveDeclaration.element
-        ? 'element'
-        : effectiveDeclaration.mark
-          ? 'mark'
-          : 'none'
-      : 'none';
-  const exposesConsumerSchema =
-    typeof input === 'string' ||
-    compiledSchemaKind === 'element' ||
-    compiledSchemaKind === 'mark' ||
-    authoredSchemaKind === 'element' ||
-    authoredSchemaKind === 'mark';
+  let exposesSchema = authoring;
+
+  if (!authoring) {
+    if (typeof input === 'string') {
+      exposesSchema = true;
+    } else {
+      const declaration =
+        descriptor && 'schema' in descriptor
+          ? (descriptor.schema as PluginSchemaDeclaration | undefined)
+          : undefined;
+      const compiledPlugin =
+        getCandidate() ?? getCompiledPlatePlugin(editor, name);
+      const compiledSchemaKind = compiledPlugin
+        ? getCompiledPlateModelBinding(editor, compiledPlugin)?.kind
+        : undefined;
+      const evaluatedDeclaration =
+        compiledPlugin && compiledSchemaKind === undefined
+          ? evaluatePluginSchemaDeclaration(editor as Editor, compiledPlugin)
+          : undefined;
+      const effectiveDeclaration = evaluatedDeclaration ?? declaration;
+      const authoredSchemaKind =
+        effectiveDeclaration && typeof effectiveDeclaration === 'object'
+          ? effectiveDeclaration.element
+            ? 'element'
+            : effectiveDeclaration.mark
+              ? 'mark'
+              : 'none'
+          : 'none';
+
+      exposesSchema =
+        compiledSchemaKind === 'element' ||
+        compiledSchemaKind === 'mark' ||
+        authoredSchemaKind === 'element' ||
+        authoredSchemaKind === 'mark';
+    }
+  }
 
   Object.defineProperties(context, {
     api: { enumerable: true, get: getRuntimeApi },
@@ -627,17 +653,17 @@ const createPluginAccess = (
       get: () => {
         getPlugin();
 
-        return read;
+        return getReadFacade();
       },
     },
-    ...(authoring || exposesConsumerSchema
+    ...(exposesSchema
       ? {
           schema: {
             enumerable: true,
             get: () => {
               getPlugin();
 
-              return authoring ? authorSchema : consumerSchema;
+              return authoring ? getAuthorSchema() : getConsumerSchema();
             },
           },
         }
@@ -647,7 +673,7 @@ const createPluginAccess = (
       get: () => {
         getPlugin();
 
-        return store;
+        return getStoreFacade();
       },
     },
     update: {
@@ -655,7 +681,7 @@ const createPluginAccess = (
       get: () => {
         getPlugin();
 
-        return update;
+        return getUpdateFacade();
       },
     },
   });

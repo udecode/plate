@@ -850,7 +850,13 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
         )
       );
       if (commit.changed.has('structure', publicRoot)) {
-        syncPliteNodePathBindingsToDOM(editor, commit.changed, publicRoot);
+        syncPliteNodePathBindingsToDOM(
+          editor,
+          commit.changed,
+          publicRoot,
+          commit,
+          snapshot
+        );
       }
       onChange(
         textSync.requiresGlobalRender ? undefined : commit,

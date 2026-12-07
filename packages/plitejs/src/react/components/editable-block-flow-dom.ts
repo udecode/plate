@@ -1,10 +1,15 @@
 import type {
+  Descendant,
   Element as ElementNode,
   NodeKey,
   Path,
   Text as TextNode,
 } from '../..';
-import { markDOMSyncMutationTarget } from '../../dom/internal';
+import {
+  NODE_TO_INDEX,
+  NODE_TO_PARENT,
+  markDOMSyncMutationTarget,
+} from '../../dom/internal';
 import type {
   NativeDOMElementSpec,
   NativeDOMLeafSpec,
@@ -29,6 +34,7 @@ import {
   type EditableTextFlowEntry,
   type EditableTextFlowHostState,
   runTextFlowReconcile,
+  shiftTextFlowPaths,
   syncTextFlowHostInputs,
 } from './editable-text-flow';
 
@@ -673,9 +679,10 @@ export const shiftBlockFlowSubtreePaths = (
   rec: NativeChildRecord,
   nextPath: Path,
   nextPathAttr: string,
-  nextPathDotKey: string
+  nextPathDotKey: string,
+  skipLiveCheck = false
 ) => {
-  if (readPathByNodeKey(ctx.editor, rec.nodeKey) === null) {
+  if (!skipLiveCheck && readPathByNodeKey(ctx.editor, rec.nodeKey) === null) {
     ctx.binder.unbind(rec.dom, rec.node, rec.pathDotKey, rec.nodeKey);
 
     return;
@@ -697,29 +704,220 @@ export const shiftBlockFlowSubtreePaths = (
 
   if (rec.kind === 'element') {
     if (rec.textFlow) {
-      const nextEntries = rec.textFlow.entries.map((entry, idx) => ({
-        ...entry,
-        path: [...nextPath, idx] as Path,
-      }));
+      const prevEntries = rec.textFlow.entries;
+      const nextEntries = new Array<EditableTextFlowEntry>(prevEntries.length);
+
+      for (let idx = 0; idx < prevEntries.length; idx += 1) {
+        const entry = prevEntries[idx];
+
+        nextEntries[idx] = {
+          ...entry,
+          path:
+            nextPath.length === 1
+              ? ([nextPath[0], idx] as Path)
+              : ([...nextPath, idx] as Path),
+        };
+      }
 
       rec.textFlow.entries = nextEntries;
-      syncTextFlowHostInputs(
-        rec.textFlow.host,
-        ctx.editor,
-        ctx.decorationStore,
-        ctx.editableRuntime,
-        nextEntries
-      );
-      runTextFlowReconcile(rec.textFlow.host, false);
+      if (
+        !shiftTextFlowPaths(
+          rec.textFlow.host,
+          ctx.editor,
+          ctx.decorationStore,
+          ctx.editableRuntime,
+          nextEntries
+        )
+      ) {
+        syncTextFlowHostInputs(
+          rec.textFlow.host,
+          ctx.editor,
+          ctx.decorationStore,
+          ctx.editableRuntime,
+          nextEntries
+        );
+        runTextFlowReconcile(rec.textFlow.host, false);
+      }
     }
     for (let i = 0; i < rec.children.length; i += 1) {
       shiftBlockFlowSubtreePaths(
         ctx,
         rec.children[i],
-        [...nextPath, i] as Path,
+        nextPath.length === 1
+          ? ([nextPath[0], i] as Path)
+          : ([...nextPath, i] as Path),
         `${nextPathAttr},${i}`,
-        `${nextPathDotKey}.${i}`
+        `${nextPathDotKey}.${i}`,
+        skipLiveCheck
       );
     }
+  }
+};
+
+export const scanUnchangedBlockFlowEdges = ({
+  checkHeldDetached,
+  ctx,
+  explicitKeys,
+  forceKeys,
+  isRootLevel,
+  lease,
+  nextChildren,
+  nextRecords,
+  parentNode,
+  parentPath,
+  parentPathAttr,
+  parentPathDotKey,
+  prevRecords,
+  revisionMap,
+  snapshotIndex,
+}: Readonly<{
+  checkHeldDetached: boolean;
+  ctx: Readonly<{
+    binder: NativeNodeBinder;
+    decorationStore: ReturnType<typeof useDecorationManager>;
+    editableRuntime: EditableDOMRuntime | null;
+    editor: ReturnType<typeof useEditorContext>;
+  }>;
+  explicitKeys: readonly NodeKey[] | null;
+  forceKeys: ReadonlySet<NodeKey> | null;
+  isRootLevel: boolean;
+  lease: EditableDOMRuntime['compositionLease'] | undefined;
+  nextChildren: readonly Descendant[];
+  nextRecords: NativeChildRecord[];
+  parentNode: ElementNode | ReturnType<typeof useEditorContext>;
+  parentPath: Path;
+  parentPathAttr: string;
+  parentPathDotKey: string;
+  prevRecords: readonly NativeChildRecord[];
+  revisionMap: ReadonlyMap<NodeKey, number> | undefined;
+  snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>;
+}>): Readonly<{ prefixLen: number; suffixLen: number }> => {
+  const prevCount = prevRecords.length;
+  const nextCount = nextChildren.length;
+  const minCount = Math.min(prevCount, nextCount);
+  const nextIsSingleChild = nextCount === 1;
+  let prefixLen = 0;
+
+  while (prefixLen < minCount) {
+    const prevRec = prevRecords[prefixLen];
+    const child = nextChildren[prefixLen];
+
+    if (
+      prevRec.node !== child ||
+      prevRec.isLast !== (prefixLen === nextCount - 1) ||
+      prevRec.isSingleChild !== nextIsSingleChild
+    ) {
+      break;
+    }
+    const childKey = explicitKeys
+      ? explicitKeys[prefixLen]
+      : snapshotIndex.keyAt(
+          isRootLevel
+            ? ([prefixLen] as Path)
+            : ([...parentPath, prefixLen] as Path)
+        );
+
+    if (
+      !childKey ||
+      prevRec.nodeKey !== childKey ||
+      forceKeys?.has(childKey) ||
+      (revisionMap ? (revisionMap.get(childKey) ?? 0) : 0) !==
+        prevRec.ownRenderRevision ||
+      lease?.keepsDrawn(childKey) ||
+      (checkHeldDetached && readPathByNodeKey(ctx.editor, childKey) === null)
+    ) {
+      break;
+    }
+    nextRecords[prefixLen] = prevRec;
+    prefixLen += 1;
+  }
+
+  const maxSuffix = Math.min(prevCount - prefixLen, nextCount - prefixLen);
+  let suffixLen = 0;
+
+  while (suffixLen < maxSuffix) {
+    const prevIdx = prevCount - 1 - suffixLen;
+    const nextIdx = nextCount - 1 - suffixLen;
+    const prevRec = prevRecords[prevIdx];
+    const child = nextChildren[nextIdx];
+
+    if (
+      prevRec.node !== child ||
+      prevRec.isLast !== (nextIdx === nextCount - 1) ||
+      prevRec.isSingleChild !== nextIsSingleChild
+    ) {
+      break;
+    }
+    const childKey = explicitKeys
+      ? explicitKeys[nextIdx]
+      : snapshotIndex.keyAt(
+          isRootLevel ? ([nextIdx] as Path) : ([...parentPath, nextIdx] as Path)
+        );
+
+    if (
+      !childKey ||
+      prevRec.nodeKey !== childKey ||
+      forceKeys?.has(childKey) ||
+      (revisionMap ? (revisionMap.get(childKey) ?? 0) : 0) !==
+        prevRec.ownRenderRevision ||
+      lease?.keepsDrawn(childKey) ||
+      (checkHeldDetached && readPathByNodeKey(ctx.editor, childKey) === null)
+    ) {
+      break;
+    }
+    if (prevIdx !== nextIdx) {
+      NODE_TO_INDEX.set(child, nextIdx);
+      NODE_TO_PARENT.set(child, parentNode as ElementNode);
+      const childPath = isRootLevel
+        ? ([nextIdx] as Path)
+        : ([...parentPath, nextIdx] as Path);
+      const childPathAttr = isRootLevel
+        ? String(nextIdx)
+        : `${parentPathAttr},${nextIdx}`;
+      const childPathDotKey = isRootLevel
+        ? String(nextIdx)
+        : `${parentPathDotKey}.${nextIdx}`;
+
+      shiftBlockFlowSubtreePaths(
+        ctx,
+        prevRec,
+        childPath,
+        childPathAttr,
+        childPathDotKey,
+        true
+      );
+    }
+    nextRecords[nextIdx] = prevRec;
+    suffixLen += 1;
+  }
+
+  return { prefixLen, suffixLen };
+};
+
+export const alignBlockFlowChildNodes = (
+  contentHost: HTMLElement,
+  nextRecords: readonly NativeChildRecord[],
+  prefixLen: number,
+  suffixLen: number,
+  tailAnchor: ChildNode | null
+): void => {
+  const nextCount = nextRecords.length;
+  const nextMiddleEnd = nextCount - suffixLen;
+  const useSuffixCursor =
+    suffixLen > 0 && nextRecords[nextMiddleEnd].dom.parentNode === contentHost;
+  let cursor: ChildNode | null = useSuffixCursor
+    ? nextRecords[nextMiddleEnd].dom
+    : tailAnchor;
+  const startIndex = useSuffixCursor ? nextMiddleEnd - 1 : nextCount - 1;
+
+  for (let i = startIndex; i >= prefixLen; i -= 1) {
+    const el = nextRecords[i].dom;
+
+    if (el.parentNode !== contentHost || el.nextSibling !== cursor) {
+      markDOMSyncMutationTarget(contentHost, 'childList');
+      if (cursor) cursor.before(el);
+      else contentHost.append(el);
+    }
+    cursor = el;
   }
 };

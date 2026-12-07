@@ -2042,6 +2042,54 @@ export const syncTextFlowHostInputs = (
   }
 };
 
+export const shiftTextFlowPaths = (
+  host: EditableTextFlowHostState,
+  editor: EditorContextValue,
+  decorationManager: PliteDecorationStore | null,
+  editableRuntime: EditableDOMRuntime | null,
+  nextEntries: readonly EditableTextFlowEntry[]
+): boolean => {
+  const { root, state } = host;
+
+  if (!root || state.records.length !== nextEntries.length) {
+    return false;
+  }
+
+  for (let i = 0; i < nextEntries.length; i += 1) {
+    if (state.records[i].nodeKey !== nextEntries[i].nodeKey) {
+      return false;
+    }
+  }
+
+  host.editor = editor;
+  host.decorationManager = decorationManager;
+  host.editableRuntime = editableRuntime;
+  host.entries = nextEntries;
+
+  for (let i = 0; i < nextEntries.length; i += 1) {
+    state.records[i].path = nextEntries[i].path;
+  }
+
+  if (state.records.length === 1) {
+    const singlePath = state.records[0].path;
+
+    if (singlePath) {
+      const nextAttr =
+        singlePath.length === 2
+          ? `${singlePath[0]},${singlePath[1]}`
+          : singlePath.join(',');
+
+      setExpectedAttribute(root, 'data-editor-path', nextAttr);
+    } else {
+      removeExpectedAttribute(root, 'data-editor-path');
+    }
+  } else {
+    syncRecordAttributes(root, state.records);
+  }
+
+  return true;
+};
+
 export const scheduleImperativeTextFlowReconcile = (
   host: EditableTextFlowHostState,
   isDecorationChange: boolean,

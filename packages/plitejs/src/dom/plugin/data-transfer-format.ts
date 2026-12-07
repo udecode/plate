@@ -834,7 +834,37 @@ const VALIDATED_DATA_TRANSFER_CONTRIBUTIONS = new WeakMap<
   object,
   WeakSet<object>
 >();
+const VALIDATED_DATA_TRANSFER_SIGNATURES = new WeakMap<
+  object,
+  WeakMap<object, Set<string>>
+>();
 const NULL_SCHEMA_VALIDATION_KEY = Object.freeze({});
+
+const buildDataTransferValidationSignature = <V extends Value>(
+  contributions: ReadonlyArray<DataTransferFormatRegistration<V>>
+): string | null => {
+  let sig = '';
+
+  for (const { format, owner } of contributions) {
+    sig += `${owner}\u0001${format.key}\u0001${format.mimeType}\u0001${
+      format.decode ? '1' : '0'
+    }${format.encode ? '1' : '0'}`;
+    if (format.claims?.length) {
+      for (const target of format.claims) {
+        if ('kind' in target && target.kind === 'schema') {
+          sig += '\u0002S';
+        } else if ('kind' in target && target.kind === 'element') {
+          sig += `\u0002E:${target.type}`;
+        } else {
+          sig += `\u0002P:${getCompiledSchemaPropertyId(target)}`;
+        }
+      }
+    }
+    sig += '\u0000';
+  }
+
+  return sig;
+};
 
 /** Install one or more DataTransfer formats as a named editor plugin. */
 export const dataTransferFormats = <
@@ -865,6 +895,27 @@ export const dataTransferFormats = <
 
       if (validatedSchemas?.has(schemaKey)) return;
 
+      const elementsKey =
+        compiledSchema?.elements ?? NULL_SCHEMA_VALIDATION_KEY;
+      const propertiesKey =
+        compiledSchema?.properties ?? NULL_SCHEMA_VALIDATION_KEY;
+      const signature = buildDataTransferValidationSignature(contributions);
+      let validatedSigs =
+        VALIDATED_DATA_TRANSFER_SIGNATURES.get(elementsKey)?.get(propertiesKey);
+
+      if (signature !== null && validatedSigs?.has(signature)) {
+        if (!validatedSchemas) {
+          validatedSchemas = new WeakSet();
+          VALIDATED_DATA_TRANSFER_CONTRIBUTIONS.set(
+            contributions,
+            validatedSchemas
+          );
+        }
+        validatedSchemas.add(schemaKey);
+
+        return;
+      }
+
       compileDataTransferFormats(
         withDefaultDataTransferFormat(contributions),
         compiledSchema
@@ -877,6 +928,21 @@ export const dataTransferFormats = <
         );
       }
       validatedSchemas.add(schemaKey);
+      if (signature !== null) {
+        let byProperties = VALIDATED_DATA_TRANSFER_SIGNATURES.get(elementsKey);
+
+        if (!byProperties) {
+          byProperties = new WeakMap();
+          VALIDATED_DATA_TRANSFER_SIGNATURES.set(elementsKey, byProperties);
+        }
+        if (!validatedSigs) {
+          validatedSigs = new Set();
+          byProperties.set(propertiesKey, validatedSigs);
+        }
+        if (validatedSigs.size < 32) {
+          validatedSigs.add(signature);
+        }
+      }
     },
   });
 };

@@ -166,10 +166,14 @@ export const brandPluginDescriptor = <T extends object>(
         sourceMetadata && familySource
           ? {
               ...sourceMetadata,
-              sourceReferences: Object.freeze([
-                ...sourceMetadata.sourceReferences,
-                familySource as RuntimePluginReference,
-              ]),
+              sourceReferences: sourceMetadata.sourceReferences.includes(
+                familySource as RuntimePluginReference
+              )
+                ? sourceMetadata.sourceReferences
+                : Object.freeze([
+                    ...sourceMetadata.sourceReferences,
+                    familySource as RuntimePluginReference,
+                  ]),
             }
           : {
               configured: false,
@@ -428,10 +432,7 @@ export const freezePluginDescriptorValue = <T>(value: T): T => {
   ) {
     return value;
   }
-  if (
-    typeof Reflect.get(value, 'name') === 'string' &&
-    isDeepFrozenDataValue(value)
-  ) {
+  if (isDeepFrozenDataValue(value)) {
     frozenDescriptorValues.add(value);
 
     return value;
@@ -447,6 +448,8 @@ export const freezePluginDescriptorValue = <T>(value: T): T => {
 };
 
 function lockPluginSchema(value: object) {
+  if (!Object.hasOwn(value, 'schema')) return;
+
   const descriptor = Object.getOwnPropertyDescriptor(value, 'schema');
 
   if (!descriptor || !Object.hasOwn(descriptor, 'value')) return;

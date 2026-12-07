@@ -443,6 +443,12 @@ export const resolveDOMTextFlowEntry = (
       };
 };
 
+export const readDOMTextFlowRecordPath = (
+  host: HTMLElement,
+  nodeKey: string
+): readonly number[] | null =>
+  TEXT_HOST_TO_FLOW_INDEX.get(host)?.records.get(nodeKey)?.record.path ?? null;
+
 export const syncDOMTextFlowRecordPath = (
   host: HTMLElement,
   nodeKey: string,

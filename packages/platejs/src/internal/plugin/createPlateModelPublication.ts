@@ -273,28 +273,32 @@ const isGenericElementToggleEligible = (
 
 const PUBLISHED_SCHEMA_HANDLES_CACHE = new WeakMap<
   CompiledPlateModel['bindings'],
-  WeakMap<
-    NonNullable<ReturnType<typeof getCompiledEditorSchemaFromApi>>,
-    CompiledPlateModel
-  >
+  WeakMap<object, WeakMap<object, CompiledPlateModel>>
 >();
 
 const getOrPublishCompiledSchemaHandles = (
   model: CompiledPlateModel,
   compiledSchema: NonNullable<ReturnType<typeof getCompiledEditorSchemaFromApi>>
 ): CompiledPlateModel => {
-  let bySchema = PUBLISHED_SCHEMA_HANDLES_CACHE.get(model.bindings);
+  let byElements = PUBLISHED_SCHEMA_HANDLES_CACHE.get(model.bindings);
 
-  if (!bySchema) {
-    bySchema = new WeakMap();
-    PUBLISHED_SCHEMA_HANDLES_CACHE.set(model.bindings, bySchema);
+  if (!byElements) {
+    byElements = new WeakMap();
+    PUBLISHED_SCHEMA_HANDLES_CACHE.set(model.bindings, byElements);
   }
 
-  let published = bySchema.get(compiledSchema);
+  let byProperties = byElements.get(compiledSchema.elements);
+
+  if (!byProperties) {
+    byProperties = new WeakMap();
+    byElements.set(compiledSchema.elements, byProperties);
+  }
+
+  let published = byProperties.get(compiledSchema.properties);
 
   if (!published) {
     published = publishCompiledSchemaHandles(model, compiledSchema);
-    bySchema.set(compiledSchema, published);
+    byProperties.set(compiledSchema.properties, published);
   }
 
   return published.revision === model.revision
@@ -315,10 +319,7 @@ type CachedStaticPublicationCore = Readonly<{
 
 const STATIC_PUBLICATION_CORE_CACHE = new WeakMap<
   readonly AnyBasePlugin[],
-  WeakMap<
-    NonNullable<ReturnType<typeof getCompiledEditorSchemaFromApi>>,
-    WeakMap<object, CachedStaticPublicationCore>
-  >
+  WeakMap<object, WeakMap<object, WeakMap<object, CachedStaticPublicationCore>>>
 >();
 
 /** Compile the Plate runtime projection published by the schema plugin. */
@@ -351,7 +352,8 @@ export const createPlateModelPublication = (
     publishPlatePluginDescriptors(pluginList, publishedModel);
 
   let core = STATIC_PUBLICATION_CORE_CACHE.get(publishedPluginList)
-    ?.get(compiledSchema)
+    ?.get(compiledSchema.elements)
+    ?.get(compiledSchema.properties)
     ?.get(updateMethods);
 
   if (!core) {
@@ -640,17 +642,23 @@ export const createPlateModelPublication = (
       publishedUpdateMethods,
     });
 
-    let bySchema = STATIC_PUBLICATION_CORE_CACHE.get(publishedPluginList);
+    let byElements = STATIC_PUBLICATION_CORE_CACHE.get(publishedPluginList);
 
-    if (!bySchema) {
-      bySchema = new WeakMap();
-      STATIC_PUBLICATION_CORE_CACHE.set(publishedPluginList, bySchema);
+    if (!byElements) {
+      byElements = new WeakMap();
+      STATIC_PUBLICATION_CORE_CACHE.set(publishedPluginList, byElements);
     }
-    let byUpdate = bySchema.get(compiledSchema);
+    let byProperties = byElements.get(compiledSchema.elements);
+
+    if (!byProperties) {
+      byProperties = new WeakMap();
+      byElements.set(compiledSchema.elements, byProperties);
+    }
+    let byUpdate = byProperties.get(compiledSchema.properties);
 
     if (!byUpdate) {
       byUpdate = new WeakMap();
-      bySchema.set(compiledSchema, byUpdate);
+      byProperties.set(compiledSchema.properties, byUpdate);
     }
     byUpdate.set(updateMethods, core);
   }
