@@ -900,7 +900,7 @@ export const alignBlockFlowChildNodes = (
   prefixLen: number,
   suffixLen: number,
   tailAnchor: ChildNode | null
-): void => {
+): boolean => {
   const nextCount = nextRecords.length;
   const nextMiddleEnd = nextCount - suffixLen;
   const useSuffixCursor =
@@ -909,6 +909,7 @@ export const alignBlockFlowChildNodes = (
     ? nextRecords[nextMiddleEnd].dom
     : tailAnchor;
   const startIndex = useSuffixCursor ? nextMiddleEnd - 1 : nextCount - 1;
+  let moved = false;
 
   for (let i = startIndex; i >= prefixLen; i -= 1) {
     const el = nextRecords[i].dom;
@@ -917,7 +918,10 @@ export const alignBlockFlowChildNodes = (
       markDOMSyncMutationTarget(contentHost, 'childList');
       if (cursor) cursor.before(el);
       else contentHost.append(el);
+      moved = true;
     }
     cursor = el;
   }
+
+  return moved;
 };

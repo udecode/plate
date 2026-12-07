@@ -180,7 +180,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     return true;
   };
 
-  let boundAnyDuringReconcile = false;
+  let needsSelectionExport = false;
   const buildRecord = (
     node: Descendant,
     nodeKey: NodeKey,
@@ -203,7 +203,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
 
       span.setAttribute('data-editor-node', 'text');
       binder.bind(span, node, path, pathAttr, pathDotKey, nodeKey);
-      boundAnyDuringReconcile = true;
+      needsSelectionExport = true;
       editableRuntime?.renderContract.noteBind(nodeKey);
 
       const decorations =
@@ -256,7 +256,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     }
     applyElementSpec(el, spec);
     binder.bind(el, node, path, pathAttr, pathDotKey, nodeKey);
-    boundAnyDuringReconcile = true;
+    needsSelectionExport = true;
     editableRuntime?.renderContract.noteBind(nodeKey);
 
     let contentHost: HTMLElement = el;
@@ -431,6 +431,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
           }
         }
         rec.children = [];
+        needsSelectionExport = true;
       }
 
       const nextEntries: EditableTextFlowEntry[] = [];
@@ -508,6 +509,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
           markDOMSyncMutationTarget(rec.contentHost, 'childList');
           oldTf.dom.remove();
         }
+        needsSelectionExport = true;
       }
 
       markDOMSyncMutationTarget(rec.contentHost, 'childList');
@@ -530,6 +532,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
         markDOMSyncMutationTarget(rec.contentHost, 'childList');
         oldTf.dom.remove();
       }
+      needsSelectionExport = true;
     }
 
     const updatedKids = reconcileChildren(
@@ -645,6 +648,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
           markDOMSyncMutationTarget(contentHost, 'childList');
           rec.dom.remove();
         }
+        needsSelectionExport = true;
       }
     }
 
@@ -682,6 +686,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
             prevRec.pathDotKey,
             prevRec.nodeKey
           );
+          needsSelectionExport = true;
           nextRecords[i] = prevRec;
           continue;
         }
@@ -945,29 +950,33 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       nextRecords[i] = built;
     }
 
-    alignBlockFlowChildNodes(
-      contentHost,
-      nextRecords,
-      prefixLen,
-      suffixLen,
-      tailAnchor
-    );
+    if (
+      alignBlockFlowChildNodes(
+        contentHost,
+        nextRecords,
+        prefixLen,
+        suffixLen,
+        tailAnchor
+      )
+    ) {
+      needsSelectionExport = true;
+    }
 
     return nextRecords;
   };
 
   return {
     buildRecord,
-    consumeBoundAnyDuringReconcile: () => {
-      const value = boundAnyDuringReconcile;
+    consumeNeedsSelectionExport: () => {
+      const value = needsSelectionExport;
 
-      boundAnyDuringReconcile = false;
+      needsSelectionExport = false;
 
       return value;
     },
     reconcileChildren,
-    resetBoundAnyDuringReconcile: () => {
-      boundAnyDuringReconcile = false;
+    resetNeedsSelectionExport: () => {
+      needsSelectionExport = false;
     },
     resolveLeafSpec,
     setInBatchedInitialMount: (value: boolean) => {

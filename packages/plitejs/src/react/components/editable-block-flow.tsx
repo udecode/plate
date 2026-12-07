@@ -383,7 +383,7 @@ export const EditableBlockFlow = ({
             }
           }
         }
-        reconciler.resetBoundAnyDuringReconcile();
+        reconciler.resetNeedsSelectionExport();
         const nextRootKeys = readSnapshotRootNodeKeys(snapshot.index);
         const updated = runOwned(() =>
           reconciler.reconcileChildren(
@@ -412,7 +412,7 @@ export const EditableBlockFlow = ({
         runOwned(() => syncRootBlockWidgets(rootBlockWidgetsRef.current));
         IS_NODE_MAP_DIRTY.set(editor, false);
         editableRuntime?.claimReactCommit();
-        if (reconciler.consumeBoundAnyDuringReconcile()) {
+        if (reconciler.consumeNeedsSelectionExport()) {
           editableRuntime?.requestSelectionExportAfterDOMCommit();
         }
       };
