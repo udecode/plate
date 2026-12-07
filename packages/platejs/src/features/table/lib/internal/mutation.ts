@@ -1274,11 +1274,117 @@ export const applyTableMutationPlanToTable = (
   plan: TableMutationPlan
 ): Element | null => applyOperations(table, tablePath, plan.operations);
 
+const samePathPrefix = (
+  left: readonly number[],
+  right: readonly number[],
+  length: number
+): boolean => {
+  if (left.length < length || right.length < length) return false;
+  for (let i = 0; i < length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+
+  return true;
+};
+
+const tryBatchRowCellOperations = (
+  tx: TableMutationTransaction,
+  operations: readonly TableOperation[],
+  startIndex: number
+): number => {
+  const first = operations[startIndex];
+
+  if (
+    !first ||
+    ((first.kind !== 'insert-node' || first.options !== undefined) &&
+      first.kind !== 'remove-node') ||
+    first.path.length < 2
+  ) {
+    return 0;
+  }
+
+  const { kind } = first;
+  const tablePathLen = first.path.length - 2;
+  const tablePath = first.path.slice(0, tablePathLen);
+  let endIndex = startIndex + 1;
+
+  while (endIndex < operations.length) {
+    const op = operations[endIndex];
+
+    if (
+      op.kind !== kind ||
+      (op.kind === 'insert-node' && op.options !== undefined) ||
+      op.path.length !== first.path.length ||
+      !samePathPrefix(op.path, tablePath, tablePathLen)
+    ) {
+      break;
+    }
+    endIndex += 1;
+  }
+
+  const count = endIndex - startIndex;
+
+  if (count < 2) return 0;
+
+  const tableEntry = tx.nodes.get(tablePath, { match: ElementApi.isElement });
+  const table = tableEntry?.[0];
+
+  if (!table || !ElementApi.isElement(table)) return 0;
+
+  const nextRows = [...table.children];
+  const mutatedRowChildren = new Map<number, Descendant[]>();
+
+  for (let i = startIndex; i < endIndex; i += 1) {
+    const op = operations[i];
+    const rowIndex = op.path[tablePathLen];
+    const cellIndex = op.path[tablePathLen + 1];
+    const row = nextRows[rowIndex];
+
+    if (!row || !ElementApi.isElement(row)) return 0;
+
+    let cells = mutatedRowChildren.get(rowIndex);
+
+    if (!cells) {
+      cells = [...row.children];
+      mutatedRowChildren.set(rowIndex, cells);
+    }
+
+    if (op.kind === 'insert-node') {
+      if (cellIndex < 0 || cellIndex > cells.length) return 0;
+      cells.splice(cellIndex, 0, op.node);
+    } else if (op.kind === 'remove-node') {
+      if (cellIndex < 0 || cellIndex >= cells.length) return 0;
+      cells.splice(cellIndex, 1);
+    }
+  }
+
+  for (const [rowIndex, cells] of mutatedRowChildren) {
+    const row = nextRows[rowIndex] as Element;
+
+    nextRows[rowIndex] = { ...row, children: cells };
+  }
+
+  tx.nodes.replaceChildren(nextRows, { at: tablePath });
+
+  return count;
+};
+
 export const applyTableMutationPlan = (
   tx: TableMutationTransaction,
   plan: TableMutationPlan
 ) => {
-  for (const operation of plan.operations) {
+  const { operations } = plan;
+
+  for (let index = 0; index < operations.length; index += 1) {
+    const batched = tryBatchRowCellOperations(tx, operations, index);
+
+    if (batched > 0) {
+      index += batched - 1;
+      continue;
+    }
+
+    const operation = operations[index];
+
     switch (operation.kind) {
       case 'insert-node': {
         tx.nodes.insert(operation.node, {

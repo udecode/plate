@@ -377,45 +377,6 @@ type HeightMapState = Readonly<{
   map: HeightMap;
 }>;
 
-type HeightMapStore = Readonly<{
-  getSnapshot: () => HeightMapState;
-  set: (next: HeightMapState) => void;
-  setQuiet: (next: HeightMapState) => void;
-  subscribe: (listener: () => void) => () => void;
-  update: (updater: (prev: HeightMapState) => HeightMapState) => void;
-}>;
-
-const createHeightMapStore = (initial: HeightMapState): HeightMapStore => {
-  let snapshot = initial;
-  const listeners = new Set<() => void>();
-
-  return {
-    getSnapshot: () => snapshot,
-    set: (next) => {
-      if (next === snapshot) return;
-      snapshot = next;
-      listeners.forEach((listener) => listener());
-    },
-    setQuiet: (next) => {
-      snapshot = next;
-    },
-    subscribe: (listener) => {
-      listeners.add(listener);
-
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    update: (updater) => {
-      const next = updater(snapshot);
-
-      if (next === snapshot) return;
-      snapshot = next;
-      listeners.forEach((listener) => listener());
-    },
-  };
-};
-
 export const useHeightMapViewport = ({
   composingTopLevelIndex = null,
   editor,
@@ -487,11 +448,9 @@ export const useHeightMapViewport = ({
     [heightHint]
   );
 
-  // External store for HeightMap state so frame-0 DOM transform patches can
-  // commit without a redundant React render while staying consistent on the
-  // next React render via useSyncExternalStore.
-  const [heightMapStore] = React.useState<HeightMapStore>(() =>
-    createHeightMapStore({
+  // React-owned HeightMap state (derived purely without touching refs during render).
+  const [heightMapState, setHeightMapState] = React.useState<HeightMapState>(
+    () => ({
       keys: topLevelNodeKeys,
       map: heightHint
         ? createHeightMap(
@@ -502,11 +461,6 @@ export const useHeightMapViewport = ({
             defaultBlockHeight: estimatedBlockSize,
           }),
     })
-  );
-  const heightMapState = React.useSyncExternalStore(
-    heightMapStore.subscribe,
-    heightMapStore.getSnapshot,
-    heightMapStore.getSnapshot
   );
 
   const heightMap = React.useMemo(
@@ -535,7 +489,7 @@ export const useHeightMapViewport = ({
 
     queueMicrotask(() => {
       if (cancelled) return;
-      heightMapStore.update((prev) => {
+      setHeightMapState((prev) => {
         let nextMap = prev.map;
         let changed = false;
 
@@ -565,7 +519,7 @@ export const useHeightMapViewport = ({
     return () => {
       cancelled = true;
     };
-  }, [heightHint, heightMapStore, topLevelNodeKeys.length]);
+  }, [heightHint, topLevelNodeKeys.length]);
 
   const [nativeScrollbarDrag, setNativeScrollbarDrag] = React.useState(false);
   const [scrollMargin, setScrollMargin] = React.useState(0);
@@ -598,8 +552,6 @@ export const useHeightMapViewport = ({
   const scheduleRowMeasureRef = React.useRef<() => void>(() => {});
   const measureKeyRef = React.useRef<object>({});
   const cancelMeasureRef = React.useRef<(() => void) | null>(null);
-  const inSyncScrollFlushRef = React.useRef(false);
-  const viewportElementRef = React.useRef<HTMLElement | null>(null);
 
   const activeCaretIndex =
     selectedEndpointIndexes.at(-1) ?? composingTopLevelIndex ?? null;
@@ -607,14 +559,6 @@ export const useHeightMapViewport = ({
   useIsomorphicLayoutEffect(() => {
     heightMapRef.current = heightMap;
     keysRef.current = topLevelNodeKeys;
-    const currentSnapshot = heightMapStore.getSnapshot();
-
-    if (
-      currentSnapshot.map !== heightMap ||
-      currentSnapshot.keys !== topLevelNodeKeys
-    ) {
-      heightMapStore.setQuiet({ keys: topLevelNodeKeys, map: heightMap });
-    }
     scrollOffsetRef.current = scrollOffset;
     scrollMarginRef.current = scrollMargin;
     viewportHeightRef.current = viewportHeight;
@@ -622,7 +566,6 @@ export const useHeightMapViewport = ({
   }, [
     activeCaretIndex,
     heightMap,
-    heightMapStore,
     scrollMargin,
     scrollOffset,
     topLevelNodeKeys,
@@ -846,12 +789,9 @@ export const useHeightMapViewport = ({
         setScrollOffset((prev) => (prev === next ? prev : next));
       });
       if (pendingMeasurementsRef.current.size > 0) {
-        inSyncScrollFlushRef.current = true;
-        try {
+        flushSync(() => {
           flushMeasure(editor);
-        } finally {
-          inSyncScrollFlushRef.current = false;
-        }
+        });
       }
     };
 
@@ -1000,8 +940,6 @@ export const useHeightMapViewport = ({
 
         heightMapRef.current = nextMap;
 
-        let effectiveScroll = currentScroll;
-
         if (hasActiveScroll && pendingScrollTo) {
           const targetBlock = nextMap.blockAtIndex(pendingScrollTo.index);
 
@@ -1021,7 +959,6 @@ export const useHeightMapViewport = ({
               corrected !== null &&
               Math.abs(corrected - currentScroll) > 0.5
             ) {
-              effectiveScroll = Math.max(0, corrected);
               applyScrollOffset(corrected);
               pendingScrollTo.attemptsRemaining -= 1;
               if (pendingScrollTo.attemptsRemaining <= 0) {
@@ -1032,74 +969,12 @@ export const useHeightMapViewport = ({
             }
           }
         } else if (hasActiveScroll && Math.abs(anchorDelta) > 0.5) {
-          effectiveScroll = Math.max(0, currentScroll + anchorDelta);
-          applyScrollOffset(effectiveScroll);
+          applyScrollOffset(Math.max(0, currentScroll + anchorDelta));
         }
 
         const latestKeys = keysRef.current;
-        const lastRange = lastVisibleRangeRef.current;
 
-        if (
-          hasActiveScroll &&
-          lastRange !== null &&
-          pendingScrollToRef.current === null &&
-          pendingScrollTargetRef.current === null
-        ) {
-          let viewportEl = viewportElementRef.current;
-
-          if (!viewportEl || !viewportEl.isConnected) {
-            viewportEl =
-              rootElement?.querySelector<HTMLElement>(
-                '[data-editor-virtualized-viewport="true"]'
-              ) ?? null;
-            viewportElementRef.current = viewportEl;
-          }
-
-          if (viewportEl) {
-            const nextStartY = Math.max(
-              0,
-              effectiveScroll - scrollMarginRef.current
-            );
-            const nextEndY =
-              nextStartY +
-              Math.max(estimatedBlockSize, viewportHeightRef.current);
-            const firstMounted = nextMap.blockAtIndex(lastRange.startIndex);
-            const lastMounted = nextMap.blockAtIndex(lastRange.endIndex);
-            const coversViewport =
-              firstMounted !== null &&
-              lastMounted !== null &&
-              (lastRange.startIndex === 0 ||
-                firstMounted.naturalTop <= nextStartY + 1) &&
-              (lastRange.endIndex >= nextMap.count - 1 ||
-                lastMounted.naturalBottom >= nextEndY - 1);
-
-            if (coversViewport) {
-              heightMapStore.setQuiet({ keys: latestKeys, map: nextMap });
-              viewportEl.style.height = `${nextMap.totalHeight('flow')}px`;
-              for (const el of mountedRowsRef.current.keys()) {
-                if (!el.isConnected) continue;
-                const idx = Number(el.dataset.index);
-                const block = nextMap.blockAtIndex(idx);
-
-                if (block) {
-                  el.style.transform = `translateY(${block.naturalTop}px)`;
-                }
-              }
-              notifyAnchorListeners();
-              return;
-            }
-          }
-        }
-
-        const commitHeightMap = () => {
-          heightMapStore.set({ keys: latestKeys, map: nextMap });
-        };
-
-        if (inSyncScrollFlushRef.current) {
-          flushSync(commitHeightMap);
-        } else {
-          commitHeightMap();
-        }
+        setHeightMapState({ keys: latestKeys, map: nextMap });
         notifyAnchorListeners();
       },
     });
@@ -1107,9 +982,7 @@ export const useHeightMapViewport = ({
     applyScrollOffset,
     editor,
     enabled,
-    estimatedBlockSize,
     hasActiveScroll,
-    heightMapStore,
     notifyAnchorListeners,
     rootElement,
     scrollElement,

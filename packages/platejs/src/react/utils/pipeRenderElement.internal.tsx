@@ -2,10 +2,10 @@ import React from 'react';
 
 import {
   type Element,
+  type NodeKey,
   type Path,
   setElementFactoryRendererCapability,
 } from '../../facade';
-import { failInvariant } from '../../internal/failInvariant';
 import { mergePlateRenderedAttributes } from '../../internal/mergePlateRenderedAttributes';
 import {
   getCompiledPlateModelBinding,
@@ -48,6 +48,8 @@ import {
 import { getRenderNodeProps } from './getRenderNodeProps.internal';
 import {
   AfterNodeChildren,
+  getResolvedRenderSlots,
+  materializePluginContext,
   PluginElementContent,
 } from './pluginRenderElement.internal';
 
@@ -129,7 +131,9 @@ function FastElementWithPath({
   useRedrawWithBlock();
   const readOnly = useEditorReadOnly();
   const viewEditor = useEditorContext();
-  const pluginContext = createPluginContext(editor, plugin.name);
+  const pluginContext = materializePluginContext(
+    createPluginContext(editor, plugin.name)
+  );
   const isRenderEditOnly = isEditOnly(readOnly, plugin, 'render');
   const baseAttributes = withOptionalPluginClass(
     attributes,
@@ -143,8 +147,11 @@ function FastElementWithPath({
     path,
     readOnly,
   });
+  const attrNodeKey = attributes['data-editor-node-key'];
   const renderedAttributes = usePlateRenderedAttributes(
-    getElementNodeKey(viewEditor, element)
+    typeof attrNodeKey === 'string' && attrNodeKey.length > 0
+      ? (attrNodeKey as NodeKey)
+      : getElementNodeKey(viewEditor, element)
   );
   const mergedAttributes = mergePlateRenderedAttributes(
     injectedAttributes,
@@ -250,7 +257,6 @@ function FastIntrinsicElement({
   useRedrawWithBlock();
   const readOnly = useEditorReadOnly();
   const viewEditor = useEditorContext();
-  const elementContext = createPluginContext(editor, plugin.name);
   const isRenderEditOnly = isEditOnly(readOnly, plugin, 'render');
   const baseAttributes = withOptionalPluginClass(
     attributes,
@@ -264,8 +270,11 @@ function FastIntrinsicElement({
     path,
     readOnly,
   });
+  const attrNodeKey = attributes['data-editor-node-key'];
   const renderedAttributes = usePlateRenderedAttributes(
-    getElementNodeKey(viewEditor, element)
+    typeof attrNodeKey === 'string' && attrNodeKey.length > 0
+      ? (attrNodeKey as NodeKey)
+      : getElementNodeKey(viewEditor, element)
   );
   const mergedAttributes = mergePlateRenderedAttributes(
     injectedAttributes,
@@ -275,27 +284,27 @@ function FastIntrinsicElement({
   let elementChildren = children;
 
   if (renderBelowNodes) {
-    const nodeProps = {
-      ...elementContext,
-      attributes: mergedAttributes,
-      children,
-      element,
-      renderPath: path,
-      slots,
-    };
+    const resolvedSlots = getResolvedRenderSlots(editor);
 
-    getPlateRuntime(editor).pluginCache.slots.wrapNodeChildren.forEach(
-      (name) => {
-        const wrapperContext = createPluginContext(editor, name);
+    if (resolvedSlots.wrapNodeChildren.length > 0) {
+      const elementContext = materializePluginContext(
+        createPluginContext(editor, plugin.name)
+      );
+      const nodeProps = {
+        ...elementContext,
+        attributes: mergedAttributes,
+        children,
+        element,
+        renderPath: path,
+        slots,
+      };
 
-        if (isEditOnly(readOnly, wrapperContext.plugin, 'slots')) return;
+      for (const slot of resolvedSlots.wrapNodeChildren) {
+        if (isEditOnly(readOnly, slot.plugin, 'slots')) continue;
 
-        const wrap = (
-          wrapperContext.plugin.slots.wrapNodeChildren ??
-          failInvariant('Expected value to be defined')
-        )({
+        const wrap = slot.renderBelow({
           ...nodeProps,
-          ...wrapperContext,
+          ...slot.context,
         });
 
         if (wrap) {
@@ -305,7 +314,7 @@ function FastIntrinsicElement({
           });
         }
       }
-    );
+    }
   }
 
   const fallbackRoots = isRenderEditOnly
@@ -440,62 +449,133 @@ export const pipeRenderElement = (
   const injected = plateRuntime.pluginCache.inject.nodeProps;
   const hasInjected = injected.element.length > 0 || injected.text.length > 0;
 
-  const renderDirect = (props: RenderElementProps) => {
+  type CachedElementRenderEntry =
+    | Readonly<{
+        fastKind: 'intrinsic';
+        isVoidTag: boolean;
+        plugin: AnyResolvedPlugin;
+        tag: keyof HTMLElementTagNameMap | null;
+      }>
+    | Readonly<{
+        fastKind: 'path';
+        plugin: AnyResolvedPlugin;
+      }>
+    | Readonly<{
+        fastKind: 'plugin';
+        plugin: AnyResolvedPlugin;
+        pluginContext: Record<string, unknown>;
+      }>
+    | null;
+
+  const entryByType = new Map<string, CachedElementRenderEntry>();
+  const resolveElementEntry = (type: string): CachedElementRenderEntry => {
+    const cached = entryByType.get(type);
+
+    if (cached !== undefined) return cached;
+
     const plugin = getCompiledPlatePluginByType(
       modelEditor,
-      props.element.type
+      type
     ) as unknown as AnyResolvedPlugin | undefined;
     const binding = plugin
       ? getCompiledPlateModelBinding(modelEditor, plugin)
       : undefined;
 
-    if (plugin && binding?.kind === 'element') {
-      if (
-        !hasNodeWrappers &&
-        !hasAfterNodeChildren &&
-        (plugin.component === undefined ||
-          typeof plugin.component === 'string') &&
-        !plugin.render.attributes
-      ) {
-        const inset = plugin.rules.selection?.affinity === 'directional';
-        const Tag =
-          typeof plugin.component === 'string'
-            ? plugin.component
-            : getDefaultElementTag(props.attributes);
-        const isVoidTag = isHtmlVoidElementTag(Tag);
+    if (!plugin || binding?.kind !== 'element') {
+      entryByType.set(type, null);
 
-        if (!inset) {
-          return (
-            <FastIntrinsicElement
-              attributes={props.attributes}
-              editor={modelEditor}
-              element={props.element}
-              hasInjected={hasInjected}
-              isVoidTag={isVoidTag}
-              plugin={plugin}
-              renderBelowNodes={hasBelowNodeWrappers}
-              slots={props.slots}
-              tag={Tag}
-            >
-              {props.children}
-            </FastIntrinsicElement>
-          );
-        }
+      return null;
+    }
 
-        if (!hasBelowNodeWrappers) {
-          return (
-            <FastElementWithPath
-              attributes={props.attributes}
-              editor={modelEditor}
-              element={props.element}
-              hasInjected={hasInjected}
-              plugin={plugin}
-              slots={props.slots}
-            >
-              {props.children}
-            </FastElementWithPath>
-          );
-        }
+    if (
+      !hasNodeWrappers &&
+      !hasAfterNodeChildren &&
+      (plugin.component === undefined ||
+        typeof plugin.component === 'string') &&
+      !plugin.render.attributes
+    ) {
+      const inset = plugin.rules.selection?.affinity === 'directional';
+
+      if (!inset) {
+        const tag =
+          typeof plugin.component === 'string' ? plugin.component : null;
+        const entry: CachedElementRenderEntry = {
+          fastKind: 'intrinsic',
+          isVoidTag: tag ? isHtmlVoidElementTag(tag) : false,
+          plugin,
+          tag,
+        };
+
+        entryByType.set(type, entry);
+
+        return entry;
+      }
+
+      if (!hasBelowNodeWrappers) {
+        const entry: CachedElementRenderEntry = {
+          fastKind: 'path',
+          plugin,
+        };
+
+        entryByType.set(type, entry);
+
+        return entry;
+      }
+    }
+
+    const entry: CachedElementRenderEntry = {
+      fastKind: 'plugin',
+      plugin,
+      pluginContext: materializePluginContext(
+        createPluginContext(modelEditor, plugin.name)
+      ),
+    };
+
+    entryByType.set(type, entry);
+
+    return entry;
+  };
+
+  const renderDirect = (props: RenderElementProps) => {
+    const entry = resolveElementEntry(props.element.type);
+
+    if (entry) {
+      if (entry.fastKind === 'intrinsic') {
+        const Tag = entry.tag ?? getDefaultElementTag(props.attributes);
+        const isVoidTag = entry.tag
+          ? entry.isVoidTag
+          : isHtmlVoidElementTag(Tag);
+
+        return (
+          <FastIntrinsicElement
+            attributes={props.attributes}
+            editor={modelEditor}
+            element={props.element}
+            hasInjected={hasInjected}
+            isVoidTag={isVoidTag}
+            plugin={entry.plugin}
+            renderBelowNodes={hasBelowNodeWrappers}
+            slots={props.slots}
+            tag={Tag}
+          >
+            {props.children}
+          </FastIntrinsicElement>
+        );
+      }
+
+      if (entry.fastKind === 'path') {
+        return (
+          <FastElementWithPath
+            attributes={props.attributes}
+            editor={modelEditor}
+            element={props.element}
+            hasInjected={hasInjected}
+            plugin={entry.plugin}
+            slots={props.slots}
+          >
+            {props.children}
+          </FastElementWithPath>
+        );
       }
 
       return (
@@ -503,7 +583,8 @@ export const pipeRenderElement = (
           {...(props as any)}
           editor={modelEditor}
           hasInjected={hasInjected}
-          plugin={plugin}
+          plugin={entry.plugin}
+          pluginContext={entry.pluginContext}
           resolvePath={getRenderedElementPath}
         />
       );

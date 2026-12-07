@@ -1459,6 +1459,7 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
   containerBlockIndex,
   coverage,
   editor,
+  env,
   hasChildTextStructural,
   hasParentElementContext = false,
   lease,
@@ -1480,6 +1481,7 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
   containerBlockIndex: ReturnType<typeof indexContainerBlockDecorations>;
   coverage: DOMCoverageSession | undefined;
   editor: EditableBlockEnv['editor'];
+  env?: EditableBlockEnv;
   hasChildTextStructural: boolean;
   lease:
     | NonNullable<EditableBlockEnv['editableRuntime']>['compositionLease']
@@ -1627,6 +1629,20 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
       <EditableDirectTextNode key={childNodeKey}>
         {directText}
       </EditableDirectTextNode>
+    ) : env ? (
+      <MemoEditableDescendantNodeFast
+        env={env}
+        hasParentElementContext
+        key={childNodeKey}
+        placeholder={placeholder}
+        placeholderRef={placeholderRef}
+        renderElement={renderElement}
+        renderLeaf={renderLeaf}
+        renderPlaceholder={renderPlaceholder}
+        renderText={renderText}
+        renderVoid={renderVoid}
+        nodeKey={childNodeKey}
+      />
     ) : (
       <EditableDescendantNode
         hasParentElementContext
@@ -2024,11 +2040,11 @@ const createFastStructuralTracker = () => {
   };
 };
 
-const EditableDescendantNodeFast = <TElement extends ElementNode>(
-  props: EditableDescendantNodeProps<TElement> & { env: EditableBlockEnv }
+const useEditableDescendantNodeFast = <TElement extends ElementNode>(
+  props: EditableDescendantNodeProps<TElement>,
+  env: EditableBlockEnv
 ) => {
   const {
-    env,
     nodeKey,
     placeholder,
     placeholderRef,
@@ -2157,12 +2173,33 @@ const EditableDescendantNodeFast = <TElement extends ElementNode>(
     containerBlockIndex: structural.containerBlockIndex,
     coverage,
     editor,
+    env,
     hasChildTextStructural: structural.hasChildTextStructural,
     lease,
     nodeKeyDOMValue,
     usesElementFactory,
   });
 };
+
+const EditableDescendantNodeFast = <TElement extends ElementNode>(
+  props: EditableDescendantNodeProps<TElement> & { env: EditableBlockEnv }
+) => useEditableDescendantNodeFast(props, props.env);
+
+const MemoEditableDescendantNodeFast = React.memo(
+  EditableDescendantNodeFast
+) as typeof EditableDescendantNodeFast;
+
+const EditableDescendantNodeInEnvInner = <TElement extends ElementNode>(
+  props: EditableDescendantNodeProps<TElement>
+) => {
+  const env = React.useContext(EditableBlockEnvContext);
+
+  return useEditableDescendantNodeFast(props, env as EditableBlockEnv);
+};
+
+const EditableDescendantNodeInEnv = React.memo(
+  EditableDescendantNodeInEnvInner
+) as typeof EditableDescendantNodeInEnvInner;
 
 const EditableDescendantNodeStandalone = <TElement extends ElementNode>(
   props: EditableDescendantNodeProps<TElement>
@@ -2720,7 +2757,7 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
     [rootBlockDecorations]
   );
   const descendant = (nodeKey: NodeKey) => (
-    <EditableDescendantNode
+    <EditableDescendantNodeInEnv
       key={nodeKey}
       nodeKey={nodeKey}
       placeholder={placeholderValue}

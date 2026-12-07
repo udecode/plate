@@ -2,6 +2,7 @@ import {
   ElementApi,
   type EditorStateView,
   type Element,
+  type NodeKey,
   type Path,
 } from '../../../../core';
 import type { TableCellElement, TableRowElement } from '../BaseTablePlugin';
@@ -311,19 +312,92 @@ const compileCachedTableGrid = (table: Element): TableGrid => {
   return grid;
 };
 
+type TableGridStateView = Readonly<{
+  key: EditorStateView['key'];
+  nodes: EditorStateView['nodes'];
+}>;
+
+const createLazyKeyMap = (
+  base: TableGrid,
+  state: TableGridStateView,
+  tablePath: Path,
+  root?: string
+): ReadonlyMap<string, TableGridAnchor> => {
+  const resolved = new Map<string, TableGridAnchor>();
+  let materialized: Map<string, TableGridAnchor> | null = null;
+
+  const ensureMaterialized = () => {
+    if (materialized) return materialized;
+    materialized = new Map<string, TableGridAnchor>();
+    for (const anchor of base.anchors) {
+      const cellPath = tablePath.concat(anchor.path);
+      const key = state.key(
+        root ? { offset: 0, path: cellPath, root } : cellPath
+      );
+
+      if (!key) {
+        throw new Error(`No table cell key found at path ${cellPath}`);
+      }
+      materialized.set(key, anchor);
+    }
+
+    return materialized;
+  };
+
+  const lookup = (key: string): TableGridAnchor | undefined => {
+    if (materialized) return materialized.get(key);
+    if (root !== undefined) return ensureMaterialized().get(key);
+    const cached = resolved.get(key);
+
+    if (cached) return cached;
+    const entry = state.nodes.get(key as NodeKey);
+
+    if (!entry) return undefined;
+    const path = entry[1];
+
+    if (path.length !== tablePath.length + 2) return undefined;
+    for (let i = 0; i < tablePath.length; i++) {
+      if (path[i] !== tablePath[i]) return undefined;
+    }
+    const anchor = base.byPath.get(
+      `${path[tablePath.length]},${path[tablePath.length + 1]}`
+    );
+
+    if (anchor) resolved.set(key, anchor);
+
+    return anchor;
+  };
+
+  const lazyMap: ReadonlyMap<string, TableGridAnchor> = {
+    [Symbol.iterator]: () => ensureMaterialized()[Symbol.iterator](),
+    entries: () => ensureMaterialized().entries(),
+    forEach: (callbackfn, thisArg) =>
+      ensureMaterialized().forEach(callbackfn, thisArg),
+    get: lookup,
+    has: (key) => lookup(key) !== undefined,
+    keys: () => ensureMaterialized().keys(),
+    get size() {
+      return ensureMaterialized().size;
+    },
+    values: () => ensureMaterialized().values(),
+  };
+
+  return Object.freeze(lazyMap);
+};
+
 export function compileTableGrid(
-  state: Pick<EditorStateView, 'key' | 'nodes'>,
+  state: TableGridStateView,
   tablePath: Path,
   root?: string
 ): TableGrid;
 export function compileTableGrid(table: Element): TableGrid;
 export function compileTableGrid(
-  stateOrTable: Element | Pick<EditorStateView, 'key' | 'nodes'>,
+  stateOrTable: Element | TableGridStateView,
   tablePath?: Path,
   root?: string
 ): TableGrid {
   if (tablePath !== undefined) {
-    const state = stateOrTable as Pick<EditorStateView, 'key' | 'nodes'>;
+    const state = stateOrTable as TableGridStateView;
     const table = state.nodes.get(
       root ? { offset: 0, path: tablePath, root } : tablePath,
       { match: ElementApi.isElement }
@@ -333,17 +407,11 @@ export function compileTableGrid(
       throw new Error(`No table found at path ${tablePath}`);
     }
 
-    return buildTableGrid(table, (_cell, path) => {
-      const cellPath = tablePath.concat(path);
-      const key = state.key(
-        root ? { offset: 0, path: cellPath, root } : cellPath
-      );
+    const base = compileCachedTableGrid(table);
 
-      if (!key) {
-        throw new Error(`No table cell key found at path ${cellPath}`);
-      }
-
-      return key;
+    return Object.freeze({
+      ...base,
+      byKey: createLazyKeyMap(base, state, tablePath, root),
     });
   }
 

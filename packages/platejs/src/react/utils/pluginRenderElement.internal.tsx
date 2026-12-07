@@ -43,7 +43,7 @@ const PLAIN_PLUGIN_CONTEXT_CACHE = new WeakMap<
   Record<string, unknown>
 >();
 
-const materializePluginContext = (
+export const materializePluginContext = (
   pluginContext: Record<string, unknown>
 ): Record<string, unknown> => {
   const cached = PLAIN_PLUGIN_CONTEXT_CACHE.get(pluginContext);
@@ -53,8 +53,110 @@ const materializePluginContext = (
   const plain = { ...pluginContext };
 
   PLAIN_PLUGIN_CONTEXT_CACHE.set(pluginContext, plain);
+  PLAIN_PLUGIN_CONTEXT_CACHE.set(plain, plain);
 
   return plain;
+};
+
+type ResolvedWrapNodeChildrenSlot = Readonly<{
+  context: Record<string, unknown>;
+  plugin: AnyResolvedPlugin;
+  renderBelow: NonNullable<AnyResolvedPlugin['slots']['wrapNodeChildren']>;
+}>;
+
+type ResolvedWrapNodeSlot = Readonly<{
+  context: Record<string, unknown>;
+  plugin: AnyResolvedPlugin;
+  renderAbove: NonNullable<AnyResolvedPlugin['slots']['wrapNode']>;
+}>;
+
+type ResolvedAfterNodeChildrenSlot = Readonly<{
+  Component: NonNullable<AnyResolvedPlugin['slots']['afterNodeChildren']>;
+  context: Record<string, unknown>;
+  name: string;
+  plugin: AnyResolvedPlugin;
+}>;
+
+export type ResolvedRenderSlots = Readonly<{
+  afterNodeChildren: readonly ResolvedAfterNodeChildrenSlot[];
+  wrapNode: readonly ResolvedWrapNodeSlot[];
+  wrapNodeChildren: readonly ResolvedWrapNodeChildrenSlot[];
+}>;
+
+const RESOLVED_RENDER_SLOTS_CACHE = new WeakMap<
+  object,
+  WeakMap<object, ResolvedRenderSlots>
+>();
+
+export const getResolvedRenderSlots = (editor: Editor): ResolvedRenderSlots => {
+  const runtime = getPlateRuntime(editor);
+  let byRuntime = RESOLVED_RENDER_SLOTS_CACHE.get(editor);
+  const cached = byRuntime?.get(runtime);
+
+  if (cached) return cached;
+
+  const { slots } = runtime.pluginCache;
+  const wrapNodeChildren: ResolvedWrapNodeChildrenSlot[] = [];
+
+  for (const name of slots.wrapNodeChildren) {
+    const wrapperContext = createPluginContext(editor, name);
+    const { plugin } = wrapperContext;
+    const renderBelow =
+      plugin.slots.wrapNodeChildren ??
+      failInvariant('Expected value to be defined');
+
+    wrapNodeChildren.push({
+      context: materializePluginContext(wrapperContext),
+      plugin,
+      renderBelow,
+    });
+  }
+
+  const wrapNode: ResolvedWrapNodeSlot[] = [];
+
+  for (const name of slots.wrapNode) {
+    const wrapperContext = createPluginContext(editor, name);
+    const { plugin } = wrapperContext;
+    const renderAbove =
+      plugin.slots.wrapNode ?? failInvariant('Expected value to be defined');
+
+    wrapNode.push({
+      context: materializePluginContext(wrapperContext),
+      plugin,
+      renderAbove,
+    });
+  }
+
+  const afterNodeChildren: ResolvedAfterNodeChildrenSlot[] = [];
+
+  for (const name of slots.afterNodeChildren) {
+    const pluginContext = createPluginContext(editor, name);
+    const { plugin } = pluginContext;
+    const Component =
+      plugin.slots.afterNodeChildren ??
+      failInvariant('Expected value to be defined');
+
+    afterNodeChildren.push({
+      Component,
+      context: materializePluginContext(pluginContext),
+      name,
+      plugin,
+    });
+  }
+
+  const resolved: ResolvedRenderSlots = {
+    afterNodeChildren,
+    wrapNode,
+    wrapNodeChildren,
+  };
+
+  if (!byRuntime) {
+    byRuntime = new WeakMap();
+    RESOLVED_RENDER_SLOTS_CACHE.set(editor, byRuntime);
+  }
+  byRuntime.set(runtime, resolved);
+
+  return resolved;
 };
 
 export function PluginElementContent({
@@ -82,7 +184,9 @@ export function PluginElementContent({
     failInvariant('Expected element path');
   const blockRedrawVersion = useBlockRedraw(editor, path, hasInjected);
   const resolvedPluginContext = materializePluginContext(
-    pluginContext ?? createPluginContext(editor, plugin.name)
+    pluginContext && editor === initialEditor
+      ? pluginContext
+      : createPluginContext(editor, plugin.name)
   );
   const elementProvider = useElementProvider({
     element: initialProps.element,
@@ -134,26 +238,24 @@ export function PluginElementContent({
   const { path: _path, ...nodeProps } = props;
 
   let children = _children;
+  const resolvedSlots = getResolvedRenderSlots(editor);
 
-  getPlateRuntime(editor).pluginCache.slots.wrapNodeChildren.forEach((name) => {
-    const wrapperContext = createPluginContext(editor, name);
-    const { plugin: innerPlugin } = wrapperContext;
+  if (resolvedSlots.wrapNodeChildren.length > 0) {
+    for (const slot of resolvedSlots.wrapNodeChildren) {
+      if (isEditOnly(readOnly, slot.plugin, 'slots')) continue;
 
-    if (isEditOnly(readOnly, innerPlugin, 'slots')) return;
+      const wrap = slot.renderBelow({
+        ...nodeProps,
+        ...slot.context,
+        renderPath: _path,
+      });
 
-    const renderBelow =
-      innerPlugin.slots.wrapNodeChildren ??
-      failInvariant('Expected value to be defined');
-    const wrapperProps = { ...nodeProps, renderPath: _path };
-
-    const wrap = renderBelow({ ...wrapperProps, ...wrapperContext });
-
-    if (wrap) {
-      children = wrap({ ...wrapperProps, children });
+      if (wrap) {
+        children = wrap({ ...nodeProps, children, renderPath: _path });
+      }
     }
-  });
+  }
 
-  const runtimeSlots = getPlateRuntime(editor).pluginCache.slots;
   const tag = Component ?? getDefaultElementTag(nodeProps.attributes);
   const defaultProps = typeof tag === 'string' ? { as: tag } : {};
 
@@ -164,49 +266,60 @@ export function PluginElementContent({
         ? renderFallbackContentRoots(editor, nodeProps.element, nodeProps.slots)
         : null}
 
-      {runtimeSlots.afterNodeChildren.length > 0 ? (
+      {resolvedSlots.afterNodeChildren.length > 0 ? (
         <AfterNodeChildren {...defaultProps} {...nodeProps} />
       ) : null}
     </Element>
   );
 
-  getPlateRuntime(editor).pluginCache.slots.wrapNode.forEach((name) => {
-    const wrapperContext = createPluginContext(editor, name);
-    const { plugin: innerPlugin2 } = wrapperContext;
+  if (resolvedSlots.wrapNode.length > 0) {
+    for (const slot of resolvedSlots.wrapNode) {
+      if (isEditOnly(readOnly, slot.plugin, 'slots')) continue;
 
-    if (isEditOnly(readOnly, innerPlugin2, 'slots')) return;
+      const { renderAbove } = slot;
 
-    const renderAbove =
-      innerPlugin2.slots.wrapNode ??
-      failInvariant('Expected value to be defined');
-    const matchProps = {
-      editor,
-      element: nodeProps.element,
-      renderPath: _path,
-    };
+      if (typeof renderAbove !== 'function') {
+        if (
+          renderAbove.match &&
+          !renderAbove.match({
+            editor,
+            element: nodeProps.element,
+            renderPath: _path,
+          })
+        ) {
+          continue;
+        }
 
-    if (typeof renderAbove !== 'function') {
-      if (renderAbove.match && !renderAbove.match(matchProps)) return;
+        const InnerComponent = renderAbove.component;
 
-      const wrapperProps = { ...nodeProps, renderPath: _path };
-      const InnerComponent = renderAbove.component;
+        component = (
+          <InnerComponent
+            {...nodeProps}
+            {...(slot.context as any)}
+            renderPath={_path}
+          >
+            {component}
+          </InnerComponent>
+        );
 
-      component = (
-        <InnerComponent {...wrapperProps} {...(wrapperContext as any)}>
-          {component}
-        </InnerComponent>
-      );
+        continue;
+      }
 
-      return;
+      const wrap = renderAbove({
+        ...nodeProps,
+        ...slot.context,
+        renderPath: _path,
+      });
+
+      if (wrap) {
+        component = wrap({
+          ...nodeProps,
+          children: component,
+          renderPath: _path,
+        });
+      }
     }
-    const wrapperProps = { ...nodeProps, renderPath: _path };
-
-    const wrap = renderAbove({ ...wrapperProps, ...wrapperContext });
-
-    if (wrap) {
-      component = wrap({ ...wrapperProps, children: component });
-    }
-  });
+  }
 
   const rendered = wrapRenderContext(
     renderElementProvider(elementProvider, component)
@@ -224,23 +337,17 @@ export function PluginElementContent({
 export function AfterNodeChildren({ ...props }: any) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
+  const resolvedSlots = getResolvedRenderSlots(editor);
 
   return (
     <>
-      {getPlateRuntime(editor).pluginCache.slots.afterNodeChildren.map(
-        (name) => {
-          const pluginContext = createPluginContext(editor, name);
-          const { plugin } = pluginContext;
+      {resolvedSlots.afterNodeChildren.map((slot) => {
+        if (isEditOnly(readOnly, slot.plugin, 'slots')) return null;
 
-          if (isEditOnly(readOnly, plugin, 'slots')) return null;
+        const { Component } = slot;
 
-          const Component =
-            plugin.slots.afterNodeChildren ??
-            failInvariant('Expected value to be defined');
-
-          return <Component {...props} {...pluginContext} key={name} />;
-        }
-      )}
+        return <Component {...props} {...slot.context} key={slot.name} />;
+      })}
     </>
   );
 }

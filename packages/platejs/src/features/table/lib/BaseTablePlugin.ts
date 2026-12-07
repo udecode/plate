@@ -4210,6 +4210,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
     corrections: [
       {
         event: 'content',
+        query: { type: context.schema.type },
         correct({ entry, tx }) {
           const [node, path] = entry;
 
