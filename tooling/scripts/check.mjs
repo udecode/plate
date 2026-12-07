@@ -1122,6 +1122,10 @@ export const steps = [
       'packages/platejs/dist',
       'packages/cli/dist',
       'packages/test/dist',
+      'apps/www/.next',
+      'apps/www/.source',
+      'apps/www/.registry-build',
+      'apps/plite/.next',
     ],
     run: 'pnpm lint:type-aware',
     scopedRun:
