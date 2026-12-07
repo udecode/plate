@@ -145,8 +145,21 @@ const VirtualizedEditorContentInner = <TElement extends Element>({
       return undefined;
     }
 
+    let currentDetected: HTMLElement | null = null;
     const refresh = () => {
+      if (
+        currentDetected &&
+        currentDetected !== rootElement &&
+        currentDetected.isConnected &&
+        currentDetected.contains(rootElement) &&
+        rootElement.scrollHeight <= rootElement.clientHeight + 1 &&
+        currentDetected.scrollHeight > currentDetected.clientHeight
+      ) {
+        return;
+      }
       const next = findScrollableAncestor(rootElement);
+
+      currentDetected = next;
       setDetectedScrollElement((prev) => (prev === next ? prev : next));
     };
 

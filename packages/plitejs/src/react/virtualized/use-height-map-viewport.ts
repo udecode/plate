@@ -108,7 +108,9 @@ const observeScrollMarginElements = (
     ? rootElement.ownerDocument.body
     : scrollElement;
 
-  observer.observe(rootElement);
+  if (!scrollElement || scrollElement === rootElement) {
+    observer.observe(rootElement);
+  }
   if (scrollElement && scrollElement !== rootElement) {
     observer.observe(scrollElement);
   }

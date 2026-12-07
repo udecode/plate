@@ -303,15 +303,14 @@ export const decodeHtmlDataTransfer = (context: DataTransferDecodeContext) => {
 
 type CompiledHtmlPlan = Readonly<{
   matcherIndex: ReturnType<typeof compileMatcherIndex>;
-  plugins: readonly AnyBasePlugin[];
   prepareDocument: readonly CompiledHtmlRule[];
   rules: readonly CompiledHtmlRule[];
   serializerIndex: ReturnType<typeof compileSerializerIndex>;
 }>;
 
 const COMPILED_HTML_PLAN_CACHE = new WeakMap<
-  object,
-  Map<string, CompiledHtmlPlan[]>
+  readonly AnyBasePlugin[],
+  WeakMap<object, Map<string, CompiledHtmlPlan>>
 >();
 
 export const compilePlateHtmlFormat = (
@@ -328,13 +327,10 @@ export const compilePlateHtmlFormat = (
       ? rootContent.defaultPlan.type
       : null);
   const cacheKey = defaultBlockType ?? '';
-  const byBlockType = COMPILED_HTML_PLAN_CACHE.get(model.bindings);
-  const cachedPlans = byBlockType?.get(cacheKey);
-  let plan = cachedPlans?.find(
-    (entry) =>
-      entry.plugins.length === plugins.length &&
-      entry.plugins.every((plugin, index) => plugin === plugins[index])
-  );
+  const canCache = Object.isFrozen(plugins);
+  let plan = canCache
+    ? COMPILED_HTML_PLAN_CACHE.get(plugins)?.get(model.bindings)?.get(cacheKey)
+    : undefined;
 
   if (!plan) {
     const pluginsByName = new Map(
@@ -381,23 +377,24 @@ export const compilePlateHtmlFormat = (
     if (!htmlPlugin) throw new Error('Plate HTML plugin is not installed.');
     plan = Object.freeze({
       matcherIndex,
-      plugins,
       prepareDocument,
       rules,
       serializerIndex,
     });
-    let nextByBlockType = byBlockType;
+    if (canCache) {
+      let byBindings = COMPILED_HTML_PLAN_CACHE.get(plugins);
 
-    if (!nextByBlockType) {
-      nextByBlockType = new Map();
-      COMPILED_HTML_PLAN_CACHE.set(model.bindings, nextByBlockType);
-    }
-    const list = nextByBlockType.get(cacheKey);
+      if (!byBindings) {
+        byBindings = new WeakMap();
+        COMPILED_HTML_PLAN_CACHE.set(plugins, byBindings);
+      }
+      let byBlockType = byBindings.get(model.bindings);
 
-    if (list) {
-      if (list.length < 8) list.push(plan);
-    } else {
-      nextByBlockType.set(cacheKey, [plan]);
+      if (!byBlockType) {
+        byBlockType = new Map();
+        byBindings.set(model.bindings, byBlockType);
+      }
+      byBlockType.set(cacheKey, plan);
     }
   }
 

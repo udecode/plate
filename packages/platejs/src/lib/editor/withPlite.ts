@@ -487,17 +487,22 @@ const samePluginArray = (a: unknown, b: unknown): boolean => {
   return true;
 };
 
-const sameShallowState = (a: unknown, b: unknown): boolean => {
-  if (a === b) return true;
-  if (
-    !a ||
-    !b ||
-    typeof a !== 'object' ||
-    typeof b !== 'object' ||
-    Array.isArray(a) ||
-    Array.isArray(b)
-  ) {
+const sameBlueprintState = (a: unknown, b: unknown, depth = 0): boolean => {
+  if (Object.is(a, b)) return true;
+  if (depth > 6 || !a || !b || typeof a !== 'object' || typeof b !== 'object') {
     return false;
+  }
+
+  const aIsArray = Array.isArray(a);
+  const bIsArray = Array.isArray(b);
+
+  if (aIsArray || bIsArray) {
+    if (!aIsArray || !bIsArray || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!sameBlueprintState(a[i], b[i], depth + 1)) return false;
+    }
+
+    return true;
   }
 
   const keysA = Object.keys(a);
@@ -507,8 +512,11 @@ const sameShallowState = (a: unknown, b: unknown): boolean => {
   for (const key of keysA) {
     if (
       !Object.hasOwn(b, key) ||
-      (a as Record<string, unknown>)[key] !==
-        (b as Record<string, unknown>)[key]
+      !sameBlueprintState(
+        (a as Record<string, unknown>)[key],
+        (b as Record<string, unknown>)[key],
+        depth + 1
+      )
     ) {
       return false;
     }
@@ -532,7 +540,7 @@ const matchesBlueprintPluginList = (
       snap.schema !== plugin.schema ||
       !samePluginArray(snap.targetPlugins, plugin.targetPlugins) ||
       (typeof plugin.schema === 'function' &&
-        !sameShallowState(snap.initialState, plugin.initialState))
+        !sameBlueprintState(snap.initialState, plugin.initialState))
     ) {
       return false;
     }
@@ -740,13 +748,20 @@ const createPlateConfiguration = (
               }
             )
           : undefined;
+        // Keep a separate detached revision token on the cached blueprint so
+        // per-editor WeakMaps keyed on model.revision (such as COMPILED_PLATE_HTML)
+        // never retain the first editor instance through the blueprint cache.
+        const cachedModel = Object.freeze({
+          ...model,
+          revision: Object.freeze({}),
+        });
         const created: CompiledPlateBlueprintEntry = {
           applicationSchema,
           applicationSchemaPlugin,
           hasCompletePluginSchema,
           identityId,
           identityVersion,
-          model,
+          model: cachedModel,
           pluginSnapshots: pluginList.map((plugin) => ({
             initialState: plugin.initialState,
             name: plugin.name,
