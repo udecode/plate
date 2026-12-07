@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-comment-drafts-and-panel-boundaries",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-comment-drafts-and-panel-boundaries.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Preserve comment reply drafts across unmount and keep comment popovers clear of side panels",
+  "targets": [
+    {
+      "name": "comment",
+      "files": ["apps/www/src/registry/components/editor/comment.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion",
+      "files": ["apps/www/src/registry/components/editor/discussion.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-discussion",
+      "files": [
+        "apps/www/src/registry/components/editor/floating-discussion-layout.ts",
+        "apps/www/src/registry/components/editor/floating-discussion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "comment-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/comment-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-comment-preserve-reply-drafts-across-7a7108ea",
+      "kind": "fix",
+      "summary": "Preserve unsent reply and pending comment drafts across `CommentThreadCard` unmount and remount, clearing them on submit or cancel.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["comment"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-comment-drafts-and-panel-boundaries",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-07-discussion-popover-boundary-8b3d1e4f",
+      "kind": "fix",
+      "summary": "Keep non-margin discussion popovers inside the editable element's bounds and yield both floating margin cards and pending comment popovers when a host comments panel renders them (`data-comments-panel-composer=\"true\"`).",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["discussion", "floating-discussion"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-comment-drafts-and-panel-boundaries",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-07-comment-toolbar-dialog-focus-9d4e2a1b",
+      "kind": "fix",
+      "summary": "Remove the Radix-only `onCloseAutoFocus` prop from `AllCommentsDialog` and keep editor focus restoration in `RevealSelection` so Base UI and UI SDK installs type-check cleanly.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["comment-toolbar-button"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-comment-drafts-and-panel-boundaries",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -23,6 +23,7 @@ import {
 import {
   createEditor,
   type DecorationAttributes,
+  getEditorRuntimeOwner,
   NodeApi,
   TextApi,
   type Value,
@@ -79,6 +80,55 @@ const getCommentText = (body: Value) =>
   body.map((node) => NodeApi.string(node)).join('\n');
 const normalizeBody = (body: Value) =>
   getCommentText(body).trim() ? cloneCommentValue(body) : null;
+
+const replyDraftsByEditor = new WeakMap<object, Map<string, Value>>();
+const pendingCommentDrafts = new WeakMap<object, Value>();
+
+const getDraftOwner = (editor: ReturnType<typeof useEditor>): object => {
+  try {
+    return getEditorRuntimeOwner(editor);
+  } catch {
+    return editor;
+  }
+};
+
+const getReplyDraft = (
+  editor: ReturnType<typeof useEditor>,
+  threadId: string
+): Value | undefined => {
+  const draft = replyDraftsByEditor.get(getDraftOwner(editor))?.get(threadId);
+  return draft ? cloneCommentValue(draft) : undefined;
+};
+
+const setReplyDraft = (
+  editor: ReturnType<typeof useEditor>,
+  threadId: string,
+  body: Value | null
+) => {
+  const owner = getDraftOwner(editor);
+  if (!body) {
+    const drafts = replyDraftsByEditor.get(owner);
+    drafts?.delete(threadId);
+    if (drafts?.size === 0) replyDraftsByEditor.delete(owner);
+    return;
+  }
+  let drafts = replyDraftsByEditor.get(owner);
+  if (!drafts) {
+    drafts = new Map();
+    replyDraftsByEditor.set(owner, drafts);
+  }
+  drafts.set(threadId, cloneCommentValue(body));
+};
+
+export const getPendingCommentDraft = (pending: object): Value | undefined => {
+  const draft = pendingCommentDrafts.get(pending);
+  return draft ? cloneCommentValue(draft) : undefined;
+};
+
+export const setPendingCommentDraft = (pending: object, body: Value | null) => {
+  if (!body) pendingCommentDrafts.delete(pending);
+  else pendingCommentDrafts.set(pending, cloneCommentValue(body));
+};
 
 const COMMENT_INVALID_REASONS: Record<CommentInvalidReason, string> = {
   'ambiguous-quote': 'The quoted text appears more than once.',
@@ -141,6 +191,7 @@ export function CommentComposer(props: {
   initialBody?: Value;
   onAttach?: (files: File[]) => void;
   onCancel?: () => void;
+  onDraftChange?: (body: Value | null) => void;
   onInteractionChange?: (blocked: boolean) => void;
   /** `card` draws its own floating card; `inline` sits flush inside a host card. */
   variant?: 'card' | 'inline';
@@ -218,6 +269,7 @@ function CommentInput({
   initialBody,
   onAttach,
   onCancel,
+  onDraftChange,
   onInteractionChange,
   onSubmit,
   placeholder,
@@ -235,6 +287,7 @@ function CommentInput({
   initialBody?: Value;
   onAttach?: (files: File[]) => void;
   onCancel?: () => void;
+  onDraftChange?: (body: Value | null) => void;
   onInteractionChange?: (blocked: boolean) => void;
   skipUnchangedSubmit?: boolean;
   variant?: 'card' | 'inline';
@@ -263,9 +316,14 @@ function CommentInput({
   const resetting = React.useRef(false);
   const dirtyRef = React.useRef(false);
   const unmountedRef = React.useRef(false);
+  const draftChangeRef = React.useRef(onDraftChange);
   const interactionChangeRef = React.useRef(onInteractionChange);
   const formRef = React.useRef<HTMLFormElement>(null);
   const [focusRestoreTick, setFocusRestoreTick] = React.useState(0);
+
+  React.useEffect(() => {
+    draftChangeRef.current = onDraftChange;
+  }, [onDraftChange]);
 
   React.useEffect(() => {
     interactionChangeRef.current = onInteractionChange;
@@ -285,6 +343,7 @@ function CommentInput({
   }, []);
 
   const cancel = () => {
+    draftChangeRef.current?.(null);
     reportInteraction(false);
     onCancel?.();
   };
@@ -334,6 +393,7 @@ function CommentInput({
       }
       applied = true;
       dirtyRef.current = false;
+      draftChangeRef.current?.(null);
       setCanSubmit(false);
       if (!unmountedRef.current) {
         resetting.current = true;
@@ -441,8 +501,10 @@ function CommentInput({
           onValueChange={({ value }) => {
             if (resetting.current || unmountedRef.current) return;
             dirtyRef.current = true;
-            const nextCanSubmit = Boolean(normalizeBody(value.children));
+            const nextBody = normalizeBody(value.children);
+            const nextCanSubmit = Boolean(nextBody);
             setCanSubmit(nextCanSubmit);
+            draftChangeRef.current?.(nextBody);
             reportInteraction(nextCanSubmit || submitting.current);
           }}
         >
@@ -674,6 +736,9 @@ export function CommentThreadCard({
   const replyFocusRef = React.useRef<(() => void) | null>(null);
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [replyVersion, setReplyVersion] = React.useState(0);
+  const [hasReplyDraft, setHasReplyDraft] = React.useState(() =>
+    Boolean(getReplyDraft(editor, id))
+  );
   const interactionsRef = React.useRef<ReadonlySet<string>>(new Set());
   const unmountedRef = React.useRef(false);
   const [interactions, setInteractions] = React.useState<ReadonlySet<string>>(
@@ -798,17 +863,31 @@ export function CommentThreadCard({
             ariaLabel="Reply to thread"
             autoFocus={replyVersion > 0}
             focusRef={replyFocusRef}
-            key={replyVersion}
+            initialBody={getReplyDraft(editor, id)}
+            key={`${id}:${replyVersion}`}
             onCancel={
-              interactions.has('reply')
+              hasReplyDraft || interactions.has('reply')
                 ? () => {
+                    setReplyDraft(editor, id, null);
+                    setHasReplyDraft(false);
                     setReplyInteraction(false);
                     setReplyVersion((version) => version + 1);
                   }
                 : undefined
             }
+            onDraftChange={(draft) => {
+              setReplyDraft(editor, id, draft);
+              setHasReplyDraft(Boolean(draft));
+            }}
             onInteractionChange={setReplyInteraction}
-            onSubmit={(body) => comments.reply(id, body)}
+            onSubmit={async (body) => {
+              const result = await comments.reply(id, body);
+              if (result.status === 'applied') {
+                setReplyDraft(editor, id, null);
+                setHasReplyDraft(false);
+              }
+              return result;
+            }}
             placeholder="Write a reply..."
             variant="inline"
           />

@@ -26,6 +26,8 @@ import {
   CommentKit,
   type CommentThreadAction,
   CommentThreadCard,
+  getPendingCommentDraft,
+  setPendingCommentDraft,
 } from '@/registry/components/editor/comment';
 import {
   compareDiscussionOrder,
@@ -50,6 +52,7 @@ const PENDING_ID = FLOATING_DISCUSSION_PENDING_ID;
 type RuntimeEditor = ReturnType<typeof useEditor>;
 
 const COMMENTS_PANEL_OPEN = '[data-comments-panel-open="true"]';
+const COMMENTS_PANEL_COMPOSER = '[data-comments-panel-composer="true"]';
 
 /** Offers a one-click undo after a thread is resolved. */
 export const announceCommentThreadAction = (
@@ -69,15 +72,28 @@ export const announceCommentThreadAction = (
   });
 };
 
-/** Whether the app's Comments panel is mounted, which already lists threads. */
-const useCommentsPanelOpen = (
+/** Whether the app's Comments panel is mounted, and whether it composes new comments. */
+const useCommentsPanelState = (
   editableRef: EditableSiblingProps['editableRef']
 ) => {
-  const [open, setOpen] = React.useState(false);
+  const [state, setState] = React.useState({ composer: false, open: false });
 
   React.useEffect(() => {
     const doc = editableRef.current?.ownerDocument ?? document;
-    const read = () => setOpen(doc.querySelector(COMMENTS_PANEL_OPEN) !== null);
+    const read = () => {
+      const panel = doc.querySelector(COMMENTS_PANEL_OPEN);
+      const open = panel !== null;
+      const composer =
+        open &&
+        (panel.matches(COMMENTS_PANEL_COMPOSER) ||
+          doc.querySelector(COMMENTS_PANEL_COMPOSER) !== null);
+
+      setState((current) =>
+        current.open === open && current.composer === composer
+          ? current
+          : { composer, open }
+      );
+    };
     // Typing mutates only the editable, so those batches skip the query.
     const observer = new MutationObserver((records) => {
       const editable = editableRef.current;
@@ -93,7 +109,10 @@ const useCommentsPanelOpen = (
 
     read();
     observer.observe(doc.body, {
-      attributeFilter: ['data-comments-panel-open'],
+      attributeFilter: [
+        'data-comments-panel-open',
+        'data-comments-panel-composer',
+      ],
       childList: true,
       subtree: true,
     });
@@ -101,7 +120,7 @@ const useCommentsPanelOpen = (
     return () => observer.disconnect();
   }, [editableRef]);
 
-  return open;
+  return state;
 };
 
 type PendingComment = NonNullable<ReturnType<typeof usePendingComment>>;
@@ -698,19 +717,27 @@ function FloatingColumn({
             <CommentComposer
               ariaLabel="New comment"
               autoFocus={placed?.pending === pending}
+              initialBody={getPendingCommentDraft(item.pending)}
               key={placed?.generation}
               onCancel={() => {
+                setPendingCommentDraft(item.pending, null);
                 if (submittingPendingRef.current === item.pending) {
                   submittingPendingRef.current = null;
                 }
                 setFocusThreadId(null);
                 comments.cancel();
               }}
+              onDraftChange={(draft) =>
+                setPendingCommentDraft(item.pending, draft)
+              }
               onSubmit={async (body) => {
                 submittingPendingRef.current = item.pending;
                 try {
                   const result = await comments.create(body);
 
+                  if (result.status === 'applied') {
+                    setPendingCommentDraft(item.pending, null);
+                  }
                   if (
                     result.status === 'applied' &&
                     comments.activeIds().includes(result.value)
@@ -784,17 +811,22 @@ function FloatingDiscussion({ editableRef }: EditableSiblingProps) {
   );
   const openThreadIds = useOpenCommentThreadIds();
   const items = useFloatingItems(editor, openThreadIds, suggestions);
+  const commentsPanel = useCommentsPanelState(editableRef);
+  const canReserveMargin = useCanReserveMargin(editor, editableRef);
   const reserveMargin =
-    useCanReserveMargin(editor, editableRef) && items.length > 0;
+    !commentsPanel.open && canReserveMargin && items.length > 0;
   const column = useMarginColumn(editor, editableRef, reserveMargin);
-  const commentsPanelOpen = useCommentsPanelOpen(editableRef);
   const pending = usePendingComment();
   const activeCommentIds = useActiveCommentIds();
   const PopoverDiscussion = DiscussionSlots.afterEditable;
-  // The Comments panel already shows the active thread; only a new comment
-  // still needs the popover's composer.
-  const panelShowsActiveThread =
-    commentsPanelOpen && !pending && activeCommentIds.length > 0;
+  // The Comments panel already lists threads (and composes new comments when
+  // it sets `data-comments-panel-composer="true"`), so hide duplicate floating
+  // cards and popovers while it is open.
+  const suppressPopover =
+    commentsPanel.open &&
+    ((Boolean(pending) && commentsPanel.composer) ||
+      (!pending && activeCommentIds.length > 0));
+  const showColumn = !commentsPanel.open && column !== null;
 
   return (
     <>
@@ -806,10 +838,8 @@ function FloatingDiscussion({ editableRef }: EditableSiblingProps) {
           </style>
         </>
       )}
-      {column === null ? (
-        !panelShowsActiveThread && (
-          <PopoverDiscussion editableRef={editableRef} />
-        )
+      {!showColumn ? (
+        !suppressPopover && <PopoverDiscussion editableRef={editableRef} />
       ) : (
         <>
           <style href="floating-discussion" precedence="default">

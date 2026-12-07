@@ -225,14 +225,8 @@ function AllCommentsButtonImpl({ editor }: { editor: Editor }) {
   const [revealing, setRevealing] = React.useState<Readonly<{
     root: NamedRootKey | undefined;
   }> | null>(null);
-  const skipCloseAutoFocusRef = React.useRef(false);
   const handleRevealed = React.useCallback(() => {
     setRevealing(null);
-  }, []);
-  const handleCloseAutoFocus = React.useCallback((event: Event) => {
-    if (!skipCloseAutoFocusRef.current) return;
-    skipCloseAutoFocusRef.current = false;
-    event.preventDefault();
   }, []);
   const navigate = React.useCallback(
     (id: string) => {
@@ -242,7 +236,6 @@ function AllCommentsButtonImpl({ editor }: { editor: Editor }) {
         return;
       }
       setMessage(null);
-      skipCloseAutoFocusRef.current = true;
       setOpen(false);
       requestAnimationFrame(() => {
         const current = readCommentTarget(editor, id);
@@ -305,7 +298,6 @@ function AllCommentsButtonImpl({ editor }: { editor: Editor }) {
               editor={editor}
               message={message}
               onBlockedChange={setBlocked}
-              onCloseAutoFocus={handleCloseAutoFocus}
               onNavigate={navigate}
             />
           </EditorProvider>
@@ -337,7 +329,12 @@ function RevealSelection({
       editor.api.dom.focus();
       editor.api.dom.scrollIntoView(selection);
     }
-    onRevealed();
+    const timer = globalThis.setTimeout(() => {
+      const current = editor.read.selection();
+      if (current) editor.api.dom.focus();
+      onRevealed();
+    }, 0);
+    return () => globalThis.clearTimeout(timer);
   }, [editor, onRevealed]);
 
   return null;
@@ -347,13 +344,11 @@ function AllCommentsDialog({
   editor,
   message,
   onBlockedChange,
-  onCloseAutoFocus,
   onNavigate,
 }: {
   editor: Editor;
   message: string | null;
   onBlockedChange: (blocked: boolean) => void;
-  onCloseAutoFocus: (event: Event) => void;
   onNavigate: (id: string) => void;
 }) {
   const { api: comments } = editor.plugin(CommentsPlugin);
@@ -484,7 +479,6 @@ function AllCommentsDialog({
     <DialogContent
       className="max-h-[min(760px,calc(100dvh-2rem))] gap-0 overflow-hidden p-0 sm:max-w-xl"
       data-all-comments=""
-      onCloseAutoFocus={onCloseAutoFocus}
     >
       <DialogHeader className="border-b p-5 pe-12">
         <DialogTitle>All comments</DialogTitle>

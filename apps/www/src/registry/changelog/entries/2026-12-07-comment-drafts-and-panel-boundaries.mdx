@@ -1,0 +1,22 @@
+---
+id: 2026-12-07-comment-drafts-and-panel-boundaries
+date: 2026-12-07
+status: draft
+kind: fix
+summary: 'Preserve comment reply drafts across unmount and keep comment popovers clear of side panels'
+change: { 'type': 'source', 'date': '2026-12-07', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-07-comment-preserve-reply-drafts-across-7a7108ea","kind":"fix","migrationNotes":[]} -->
+
+- **`comment`**: Preserve unsent reply and pending comment drafts across `CommentThreadCard` unmount and remount, clearing them on submit or cancel.
+
+<!-- entry: {"id":"2026-12-07-discussion-popover-boundary-8b3d1e4f","kind":"fix","migrationNotes":[]} -->
+
+- **`discussion`**, **`floating-discussion`**: Keep non-margin discussion popovers inside the editable element's bounds and yield both floating margin cards and pending comment popovers when a host comments panel renders them (`data-comments-panel-composer="true"`).
+
+<!-- entry: {"id":"2026-12-07-comment-toolbar-dialog-focus-9d4e2a1b","kind":"fix","migrationNotes":[]} -->
+
+- **`comment-toolbar-button`**: Remove the Radix-only `onCloseAutoFocus` prop from `AllCommentsDialog` and keep editor focus restoration in `RevealSelection` so Base UI and UI SDK installs type-check cleanly.

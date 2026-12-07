@@ -69,7 +69,9 @@ import {
   type CommentThreadActionHandler,
   CommentThreadCard,
   formatCommentDate,
+  getPendingCommentDraft,
   isFocusLostOrOnAncestor,
+  setPendingCommentDraft,
 } from '@/registry/components/editor/comment';
 import {
   FloatingPopover,
@@ -1156,6 +1158,7 @@ function NewComment({
   onInteractionChange,
   onSubmitFailed,
   onSubmitStart,
+  pending,
   pendingRoot,
 }: {
   autoFocus: boolean;
@@ -1164,6 +1167,7 @@ function NewComment({
   onInteractionChange?: (blocked: boolean) => void;
   onSubmitFailed?: (token: number) => void;
   onSubmitStart?: () => number;
+  pending: object;
   pendingRoot: NamedRootKey | undefined;
 }) {
   const editor = useEditor();
@@ -1183,12 +1187,15 @@ function NewComment({
     <CommentComposer
       ariaLabel="New comment"
       autoFocus={autoFocus}
+      initialBody={getPendingCommentDraft(pending)}
       onCancel={() => {
+        setPendingCommentDraft(pending, null);
         onSubmitFailed?.(-1);
         comments.cancel();
         focusEditor();
       }}
       className="px-3 py-2"
+      onDraftChange={(draft) => setPendingCommentDraft(pending, draft)}
       onInteractionChange={onInteractionChange}
       onSubmit={async (body) => {
         const token = onSubmitStart?.() ?? 0;
@@ -1196,6 +1203,7 @@ function NewComment({
           const result = await comments.create(body);
 
           if (result.status === 'applied') {
+            setPendingCommentDraft(pending, null);
             onCreated?.(result.value, token);
           } else {
             onSubmitFailed?.(token);
@@ -1470,6 +1478,12 @@ function DiscussionPopover({
     [editor, viewRoot]
   );
   const rootElement = useEditorRootElement(editor);
+  const [editableElement, setEditableElement] =
+    React.useState<HTMLElement | null>(null);
+  useIsomorphicLayoutEffect(() => {
+    const { current } = editableRef;
+    if (current !== editableElement) setEditableElement(current);
+  });
   const store = useDiscussionStore();
   const threadIndex = useDiscussionThreadIndex();
   const popoverRef = React.useRef<HTMLDivElement>(null);
@@ -2115,6 +2129,7 @@ function DiscussionPopover({
           alignOffset={marginAnchor ? -12 : undefined}
           anchorHidden={hidden}
           aria-label={pending ? 'New comment' : 'Discussion items'}
+          boundary={marginAnchor ? undefined : editableElement}
           className={cn(
             'max-h-[min(50dvh,calc(-24px+var(--floating-popover-available-height)))] gap-0 overflow-y-auto overscroll-contain rounded-xl p-0 data-[state=closed]:opacity-0',
             marginAnchor
@@ -2221,6 +2236,7 @@ function DiscussionPopover({
                 });
                 return token;
               }}
+              pending={pending}
               pendingRoot={
                 pendingRange ? RangeApi.start(pendingRange).root : undefined
               }
