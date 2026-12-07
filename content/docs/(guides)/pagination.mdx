@@ -212,6 +212,17 @@ React-owned spacer `<tr>` before rows that begin on a new page. Plate UI's
 copied `TableRowElement` wires this automatically and restores the top border on
 the first row of each continued page.
 
+When a table enables `stickyHeader` (or **Repeat header on pages** in the leading
+header row menu), `TableElement` and `TableElementStatic` group safe leading
+header rows (without `rowSpan` cells crossing into the body) into `<thead>` and
+set `data-editor-repeat-header-rows` on `<table>`. `PaginationContent` measures
+the pinned header height, deducts it from continuation page slices (skipping
+headers taller than 50% of page content height), and renders non-editable,
+clipboard-isolated header mirrors at the top of each continued page. Edits to
+Page 1 header cells mirror live onto continuation pages without duplicating
+document rows or resize handles, clicking a continuation header focuses the real
+Page 1 cell, and `@media print` hands off to native `<thead>` repetition.
+
 ## Nested roots and SSR
 
 `PaginationContent` wraps only the primary document root. Nested roots (such as

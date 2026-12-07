@@ -128,6 +128,12 @@ export function ReleaseBriefEditor() {
 
 `createDemoAutomationFixtures` returns example skills, connectors, tasks, and an org policy. Replace them with your own records. Render `ScheduledTasksPanel` inside `EditorRoot`, because `Run now` writes into the editor in context.
 
+### Persist skills, tasks, and tool rules
+
+Pass `onSkillsChange`, `onTasksChange`, and `onToolOverridesChange` alongside `toolOverrides` to `useAgentAutomations` (or to `<WorkspaceAiDrawer>` in `@plate/workspace-ai-drawer`) to store each list in your own database instead of local component state. `SkillPluginStudio` and `ScheduledTasksPanel` resync automatically when skills hydrate asynchronously after mount.
+
+For docked workspace chat, `@/components/editor/workspace-ai-drawer` also exports `createDefaultWorkspaceAutomations` (the starter skill and policy bundle) and `buildWorkspaceAiSystemInstructions` (combines compiled workspace instructions, active skills, and prioritized pinned/recent memories inside `MAX_WORKSPACE_AI_SYSTEM_INSTRUCTIONS_CHARS`, default `20_000`, with XML escaping).
+
 ### Offer a skill in Prompt Editor
 
 `compileSkillToPromptSkill` turns a skill into the `PromptSkill` shape that `PromptEditor` lists under `$`:

@@ -113,6 +113,15 @@ const TableRow = ({ attributes, children, element }) => {
 split vertically merged cells, and Plite's clipboard sanitizer strips
 `[data-editor-page-gap-row="true"]` on copy.
 
+To repeat leading header rows on continuation pages, group those rows in `<thead>`
+and set `data-editor-repeat-header-rows="<count>"` on the `<table>` element.
+`PaginationSurface` deducts the measured header height from continuation page
+slices (skipping headers taller than 50% of page content height) and renders
+non-editable continuation mirrors (`aria-hidden="true"`, `contentEditable="false"`,
+`data-editor-root-chrome-ignore="true"`) that mirror live Page 1 header edits and
+route clicks back to the real Page 1 header cell. In `@media print`, native
+`<thead>` repetition takes over automatically.
+
 ## Page settings and persistence
 
 `page` accepts either a `PageSettings` object or an
