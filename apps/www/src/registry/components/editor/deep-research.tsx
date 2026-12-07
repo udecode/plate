@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { type Descendant, type Editor, createEditorView } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
+import { formatCitationCluster } from 'platejs/citations';
 import {
   type EditorElementProps,
   EditorElement,
@@ -34,7 +35,6 @@ import {
   useCitationWorkspace,
 } from '@/registry/components/editor/citation';
 import type { BaseCitationPlugin } from '@/registry/components/editor/citation-plugin';
-import { formatCitationCluster } from '@/registry/components/editor/citations-engine';
 import {
   FloatingPopover,
   FloatingPopoverAnchor,

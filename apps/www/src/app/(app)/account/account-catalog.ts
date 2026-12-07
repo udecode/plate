@@ -502,7 +502,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'BibTeX/CSL-JSON parser, cross-reference indexer, and multi-target Typst, CSP-locked Tufte HTML, and Word OOXML SEQ/REF citation compiler Worker.',
     docHref: '/docs/pro/slices/citations',
     files: [
-      '@lib/citations/citations-engine.ts',
       '@lib/citations/citation-compiler.ts',
       '@lib/citations/citations-worker.ts',
       '@lib/citations/README.md',
@@ -579,7 +578,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Turns Plate documents into slides with 4 themes, standalone HTML decks, 16:9 PDF handouts, and a presenter sync room.',
     docHref: '/docs/pro/slices/deck',
     files: [
-      '@lib/deck/deck-projection.ts',
       '@lib/deck/deck-compiler.ts',
       '@lib/deck/deck-room.ts',
       '@lib/deck/README.md',
@@ -722,7 +720,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Self-hosted zero-knowledge backup Worker for encrypted vault archives, QR device pairing, M-of-N trustee recovery, and an offline recovery CLI.',
     docHref: '/docs/pro/slices/e2ee-vault',
     files: [
-      '@lib/e2ee-vault/e2ee-vault-engine.ts',
       '@lib/e2ee-vault/e2ee-vault-store.ts',
       '@lib/e2ee-vault/e2ee-vault-worker.ts',
       '@lib/e2ee-vault/e2ee-vault-cli.ts',
@@ -731,7 +728,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     infra: 'Cloudflare Worker + D1 + R2 + offline Node/Bun CLI',
     name: 'e2ee-vault',
     registryDependencies: [
-      '@plate/e2ee-vault-engine',
       '@plate/e2ee-room-console',
       '@plate/recovery-kit-sheet',
       '@plate/local-sync-status',
@@ -746,7 +742,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Dual web and Outlook/Gmail/dark-mode email HTML compiler, Resend Batch/Broadcast adapter, subscriber gating, and RFC 8058 unsubscribe.',
     docHref: '/docs/pro/slices/emailpress',
     files: [
-      '@lib/emailpress/emailpress-compiler.ts',
       '@lib/emailpress/emailpress-worker.ts',
       '@lib/emailpress/README.md',
     ],
@@ -1064,11 +1059,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     description:
       'Freeze-time template compiler (if/else clauses, repeating rows, CSV mail-merge) plus D1 Workers for intake forms and sequential signing.',
     docHref: '/docs/pro/slices/templates',
-    files: [
-      '@lib/templates/template-compiler.ts',
-      '@lib/templates/template-worker.ts',
-      '@lib/templates/README.md',
-    ],
+    files: ['@lib/templates/template-worker.ts', '@lib/templates/README.md'],
     infra: 'Cloudflare Worker + D1',
     name: 'templates',
     registryDependencies: ['@plate/template'],

@@ -30,11 +30,11 @@ description: Present structured documents and board frames as bidirectional live
 
 ### Installation
 
-The `deck` registry item installs the pure slide projector, bidirectional slide lenses, full-screen presenter stage, and toolbar menu into your project.
+The `deck` registry item installs the bidirectional slide lenses, full-screen presenter stage, Slide Studio workbench, and toolbar menu into your project, powered by the edge-safe `platejs/deck` slide projector.
 
 <ComponentSource name="deck" />
 
-- `deck-projection.ts`: pure `projectDeck` function that splits documents and board frames into typed slides while stripping speaker notes and hidden sections.
+- `platejs/deck`: pure `projectDeck` function that splits documents and board frames into typed slides while stripping speaker notes and hidden sections.
 - `deck-lenses.ts`: `createDeckSlideLens`, `createDeckSlideExcerpt`, and `createDeckMultiBuffer` for bidirectional writable `EditorLens` slide views and multi-document `MultiBuffer` decks.
 - `deck-design.ts`: `DeckDesignPlugin` CRDT record set, `resolveDeckDesignTokens`, `applyDeckDesignUpdate`, `shuffleDeckDesign`, and `loadDeckGoogleFont`.
 - `deck-presenter.tsx`: `DeckPresenter`, `DeckEmbed`, `DeckSlidePreview`, `DeckProgressBar`, `DeckSlideCanvas`, `DeckLiveSlide`, `createDeckSlideView`, `useDeckSlideLens`, `projectEditorDeck`, `DEFAULT_DECK_PRESENTATION`, `createDeckSyncChannel`, and `printDeck`.

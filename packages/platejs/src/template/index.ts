@@ -1,0 +1,38 @@
+export {
+  DEFAULT_TEMPLATE_NODE_TYPES,
+  isSafeTemplatePath,
+  isSafeTemplateSegment,
+  isTemplateClauseRule,
+  isTemplateCondition,
+  type TemplateBatchMergeResult,
+  type TemplateClauseRule,
+  type TemplateCompileInput,
+  type TemplateCompileOptions,
+  type TemplateCompileProblem,
+  type TemplateCompileProblemCode,
+  type TemplateCompileResult,
+  type TemplateCompileStats,
+  type TemplateCondition,
+  type TemplateConditionOp,
+  type TemplateConditionTest,
+  type TemplateDocumentInput,
+  type TemplateFieldSubmission,
+  type TemplateFieldSummary,
+  type TemplateFieldValue,
+  type TemplateLimits,
+  type TemplateMergeOptions,
+  type TemplateMergePacketResult,
+  type TemplateMergeRow,
+  type TemplateMissingPolicy,
+  type TemplateNodeTypes,
+  type TemplateRepeatSummary,
+  type TemplateSchemaSummary,
+} from './template-01';
+export { extractTemplateSchema } from './template-03';
+export { compileTemplate } from './template-04';
+export {
+  exportMergeSummaryCsv,
+  extractBoilerplateSkeleton,
+  runBatchMailMerge,
+  sanitizeTemplateCsvCell,
+} from './template-05';

@@ -10,7 +10,6 @@ import {
   target,
   txLocate,
 } from 'platejs';
-
 import {
   type CitationForm,
   type CitationTarget,
@@ -18,7 +17,7 @@ import {
   isValidCitationKey,
   isValidCitationKeys,
   isValidCitationTextProp,
-} from './citations-engine';
+} from 'platejs/citations';
 
 export const CITATION_TARGET_KEY = 'citationTarget' as const;
 export const CITATION_TYPE = 'citation' as const;

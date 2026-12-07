@@ -1,6 +1,7 @@
 'use client';
 
 import { EditorRoot, useCreateEditor, useEditorSelector } from 'platejs/react';
+import type { TemplateDocumentInput } from 'platejs/template';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -16,7 +17,6 @@ import {
   TemplateMailMergePanel,
   TemplateToolbarButton,
 } from '@/registry/components/editor/template';
-import type { TemplateDocumentInput } from '@/registry/components/editor/template-compiler';
 import { Toolbar } from '@/registry/components/editor/toolbar';
 import {
   SectorPresetPicker,

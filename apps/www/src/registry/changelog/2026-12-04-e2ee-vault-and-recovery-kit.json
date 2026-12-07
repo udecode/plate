@@ -19,9 +19,15 @@
   "targets": [
     {
       "name": "e2ee-vault-engine",
-      "files": ["apps/www/src/registry/lib/e2ee-vault-engine.ts"],
-      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for e2ee-vault-engine."
+        }
+      ]
     },
     {
       "name": "e2ee-room-console",

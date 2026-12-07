@@ -1,5 +1,5 @@
 {
-  "generation": "ad6620caa13c00ce394fd19cddef17ff51328fce31c85a517850814387d3a713",
+  "generation": "a59e0912c8d5ac58194edc5a5d9396fbf6a0eb23acd668f869e23a2fda43e5bc",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -4822,11 +4822,6 @@
           "description": "Turn any structured Plate document or whiteboard frames into a Slide Studio workbench and live presentation deck with persisted design tokens, spatial comment pins, Ink markup, embeddable player, speaker console, BroadcastChannel sync, and 16:9 slide print.",
           "files": [
             {
-              "path": "components/editor/deck-projection.ts",
-              "type": "registry:component",
-              "target": "@components/editor/deck-projection.ts"
-            },
-            {
               "path": "components/editor/deck-lenses.ts",
               "type": "registry:component",
               "target": "@components/editor/deck-lenses.ts"
@@ -7568,11 +7563,6 @@
         {
           "files": [
             {
-              "path": "components/editor/template-compiler.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/template-compiler.ts"
-            },
-            {
               "path": "components/editor/template-plugin.ts",
               "type": "registry:lib",
               "target": "@components/editor/template-plugin.ts"
@@ -7682,11 +7672,6 @@
         {
           "files": [
             {
-              "path": "components/editor/emailpress-compiler.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/emailpress-compiler.ts"
-            },
-            {
               "path": "components/editor/emailpress-plugin.ts",
               "type": "registry:lib",
               "target": "@components/editor/emailpress-plugin.ts"
@@ -7776,11 +7761,6 @@
         {
           "files": [
             {
-              "path": "components/editor/citations-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/citations-engine.ts"
-            },
-            {
               "path": "components/editor/citation-plugin.ts",
               "type": "registry:lib",
               "target": "@components/editor/citation-plugin.ts"
@@ -7828,11 +7808,6 @@
         },
         {
           "files": [
-            {
-              "path": "components/editor/citations-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/citations-engine.ts"
-            },
             {
               "path": "components/editor/citation-plugin.ts",
               "type": "registry:lib",
@@ -9030,7 +9005,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/e2ee-vault-engine",
             "@plate/local-sync-status",
             "@plate/recovery-kit-sheet",
             "badge",
@@ -9065,10 +9039,10 @@
           "type": "registry:component",
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
-            "@plate/e2ee-vault-engine",
             "button",
             "dialog",
             "input"
@@ -9801,18 +9775,6 @@
             }
           ],
           "name": "meeting-docs-engine",
-          "type": "registry:lib"
-        },
-        {
-          "dependencies": [],
-          "description": "Zero-dependency E2EE vault engine: BIP-39 12-word recovery phrases, commit-then-reveal emoji SAS device pairing, SVG QR codes, Shamir M-of-N escrow shares, and public-key-sealed, signed .platevault.enc archives with an opacity checker.",
-          "files": [
-            {
-              "path": "lib/e2ee-vault-engine.ts",
-              "type": "registry:lib"
-            }
-          ],
-          "name": "e2ee-vault-engine",
           "type": "registry:lib"
         },
         {
@@ -20433,11 +20395,6 @@
           "description": "Turn any structured Plate document or whiteboard frames into a Slide Studio workbench and live presentation deck with persisted design tokens, spatial comment pins, Ink markup, embeddable player, speaker console, BroadcastChannel sync, and 16:9 slide print.",
           "files": [
             {
-              "path": "components/editor/deck-projection.ts",
-              "type": "registry:component",
-              "target": "@components/editor/deck-projection.ts"
-            },
-            {
               "path": "components/editor/deck-lenses.ts",
               "type": "registry:component",
               "target": "@components/editor/deck-lenses.ts"
@@ -23179,11 +23136,6 @@
         {
           "files": [
             {
-              "path": "components/editor/template-compiler.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/template-compiler.ts"
-            },
-            {
               "path": "components/editor/template-plugin.ts",
               "type": "registry:lib",
               "target": "@components/editor/template-plugin.ts"
@@ -23293,11 +23245,6 @@
         {
           "files": [
             {
-              "path": "components/editor/emailpress-compiler.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/emailpress-compiler.ts"
-            },
-            {
               "path": "components/editor/emailpress-plugin.ts",
               "type": "registry:lib",
               "target": "@components/editor/emailpress-plugin.ts"
@@ -23387,11 +23334,6 @@
         {
           "files": [
             {
-              "path": "components/editor/citations-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/citations-engine.ts"
-            },
-            {
               "path": "components/editor/citation-plugin.ts",
               "type": "registry:lib",
               "target": "@components/editor/citation-plugin.ts"
@@ -23439,11 +23381,6 @@
         },
         {
           "files": [
-            {
-              "path": "components/editor/citations-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/citations-engine.ts"
-            },
             {
               "path": "components/editor/citation-plugin.ts",
               "type": "registry:lib",
@@ -24641,7 +24578,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/e2ee-vault-engine",
             "@plate/local-sync-status",
             "@plate/recovery-kit-sheet",
             "badge",
@@ -24676,10 +24612,10 @@
           "type": "registry:component",
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
-            "@plate/e2ee-vault-engine",
             "button",
             "dialog",
             "input"
@@ -25412,18 +25348,6 @@
             }
           ],
           "name": "meeting-docs-engine",
-          "type": "registry:lib"
-        },
-        {
-          "dependencies": [],
-          "description": "Zero-dependency E2EE vault engine: BIP-39 12-word recovery phrases, commit-then-reveal emoji SAS device pairing, SVG QR codes, Shamir M-of-N escrow shares, and public-key-sealed, signed .platevault.enc archives with an opacity checker.",
-          "files": [
-            {
-              "path": "lib/e2ee-vault-engine.ts",
-              "type": "registry:lib"
-            }
-          ],
-          "name": "e2ee-vault-engine",
           "type": "registry:lib"
         },
         {
@@ -36042,11 +35966,6 @@
           "description": "Turn any structured Plate document or whiteboard frames into a Slide Studio workbench and live presentation deck with persisted design tokens, spatial comment pins, Ink markup, embeddable player, speaker console, BroadcastChannel sync, and 16:9 slide print.",
           "files": [
             {
-              "path": "components/editor/deck-projection.ts",
-              "type": "registry:component",
-              "target": "@components/editor/deck-projection.ts"
-            },
-            {
               "path": "components/editor/deck-lenses.ts",
               "type": "registry:component",
               "target": "@components/editor/deck-lenses.ts"
@@ -38788,11 +38707,6 @@
         {
           "files": [
             {
-              "path": "components/editor/template-compiler.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/template-compiler.ts"
-            },
-            {
               "path": "components/editor/template-plugin.ts",
               "type": "registry:lib",
               "target": "@components/editor/template-plugin.ts"
@@ -38902,11 +38816,6 @@
         {
           "files": [
             {
-              "path": "components/editor/emailpress-compiler.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/emailpress-compiler.ts"
-            },
-            {
               "path": "components/editor/emailpress-plugin.ts",
               "type": "registry:lib",
               "target": "@components/editor/emailpress-plugin.ts"
@@ -38996,11 +38905,6 @@
         {
           "files": [
             {
-              "path": "components/editor/citations-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/citations-engine.ts"
-            },
-            {
               "path": "components/editor/citation-plugin.ts",
               "type": "registry:lib",
               "target": "@components/editor/citation-plugin.ts"
@@ -39048,11 +38952,6 @@
         },
         {
           "files": [
-            {
-              "path": "components/editor/citations-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/citations-engine.ts"
-            },
             {
               "path": "components/editor/citation-plugin.ts",
               "type": "registry:lib",
@@ -40250,7 +40149,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/e2ee-vault-engine",
             "@plate/local-sync-status",
             "@plate/recovery-kit-sheet",
             "badge",
@@ -40285,10 +40183,10 @@
           "type": "registry:component",
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
-            "@plate/e2ee-vault-engine",
             "button",
             "dialog",
             "input"
@@ -41021,18 +40919,6 @@
             }
           ],
           "name": "meeting-docs-engine",
-          "type": "registry:lib"
-        },
-        {
-          "dependencies": [],
-          "description": "Zero-dependency E2EE vault engine: BIP-39 12-word recovery phrases, commit-then-reveal emoji SAS device pairing, SVG QR codes, Shamir M-of-N escrow shares, and public-key-sealed, signed .platevault.enc archives with an opacity checker.",
-          "files": [
-            {
-              "path": "lib/e2ee-vault-engine.ts",
-              "type": "registry:lib"
-            }
-          ],
-          "name": "e2ee-vault-engine",
           "type": "registry:lib"
         },
         {

@@ -5,14 +5,13 @@ import {
   defineRecordSet,
   property,
 } from 'platejs';
-
 import {
   DECK_THEMES,
   type DeckThemeName,
   type DeckThemeTokens,
   isDeckThemeName,
   resolveDeckTheme,
-} from '@/registry/components/editor/deck-projection';
+} from 'platejs/deck';
 
 export const DECK_DESIGN_RECORD_SET = 'deckDesign';
 export const DECK_DESIGN_RECORD_ID = 'deck';

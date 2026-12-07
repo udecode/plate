@@ -2,6 +2,7 @@
 
 import { BookOpenCheck, Check, Columns2 } from 'lucide-react';
 import { BaseBoldPlugin, BaseItalicPlugin, BaseLinkPlugin } from 'platejs';
+import type { GroundingFinding } from 'platejs/citations';
 import { EquationPlugin } from 'platejs/math/react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
@@ -15,7 +16,6 @@ import {
   DiligenceGroundingPanel,
   TufteSidenoteLayout,
 } from '@/registry/components/editor/citation';
-import type { GroundingFinding } from '@/registry/components/editor/citations-engine';
 import {
   Editor,
   EditorContainer,

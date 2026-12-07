@@ -1,0 +1,32 @@
+export {
+  DECK_THEME_NAMES,
+  DECK_THEMES,
+  type DeckDocumentInput,
+  type DeckFrameOrder,
+  type DeckHiddenSlideCandidate,
+  type DeckJsonNode,
+  type DeckNodeTypes,
+  type DeckProjection,
+  type DeckProjectionStats,
+  type DeckSlide,
+  type DeckSlideDocument,
+  type DeckSlideLensTarget,
+  type DeckSlideNoteSource,
+  type DeckSlideSource,
+  type DeckSpeakerNoteContext,
+  type DeckSplitMode,
+  type DeckStageSize,
+  type DeckThemeName,
+  type DeckThemeTokens,
+  deckThemeToCssVars,
+  DEFAULT_DECK_NODE_TYPES,
+  DEFAULT_DECK_STAGE_SIZE,
+  getNextDeckTheme,
+  isDeckThemeName,
+  type ProjectDeckOptions,
+  reconcileDeckProjection,
+  resolveDeckTheme,
+} from './deck-01';
+export { extractDeckNodeText, parseDeckDurationSeconds } from './deck-02';
+export { projectDeck } from './deck-04';
+export { getDeckSlideKey, selectDeckSlideRootIndices } from './deck-05';

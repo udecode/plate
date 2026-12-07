@@ -9,6 +9,22 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { defineIndex } from 'platejs';
+import {
+  type BibliographyEntry,
+  type CitationDocumentLike,
+  type CitationGroundingReport,
+  type CitationStyleId,
+  type DocumentCitationIndex,
+  type GroundingCorpus,
+  type GroundingFinding,
+  CITATION_STYLES,
+  evaluateCitationGrounding,
+  formatBibliography,
+  formatCitationCluster,
+  indexDocumentCitations,
+  isValidCitationKeys,
+  parseBibTeX,
+} from 'platejs/citations';
 import { FootnotePlugin } from 'platejs/footnote/react';
 import {
   type EditableSiblingProps,
@@ -45,22 +61,6 @@ import {
   BaseCitationPlugin,
   BaseCitationTargetPlugin,
 } from './citation-plugin';
-import {
-  type BibliographyEntry,
-  type CitationDocumentLike,
-  type CitationGroundingReport,
-  type CitationStyleId,
-  type DocumentCitationIndex,
-  type GroundingCorpus,
-  type GroundingFinding,
-  CITATION_STYLES,
-  evaluateCitationGrounding,
-  formatBibliography,
-  formatCitationCluster,
-  indexDocumentCitations,
-  isValidCitationKeys,
-  parseBibTeX,
-} from './citations-engine';
 
 const citationDocumentIndex = defineIndex('citation.document', {
   compute: (ctx) => ctx.value() as CitationDocumentLike,

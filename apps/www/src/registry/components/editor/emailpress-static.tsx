@@ -1,4 +1,10 @@
 import {
+  type BentoCardStyle,
+  isBentoCardStyle,
+  sanitizeCssColor,
+  sanitizeEmailUrl,
+} from 'platejs/emailpress';
+import {
   type EditorElementProps,
   EditorElement,
   type RenderStaticNodeWrapper,
@@ -7,12 +13,6 @@ import * as React from 'react';
 
 import { cn } from '@/lib/utils';
 
-import {
-  type BentoCardStyle,
-  isBentoCardStyle,
-  sanitizeCssColor,
-  sanitizeEmailUrl,
-} from './emailpress-compiler';
 import {
   BaseBentoCardPlugin,
   BaseCtaButtonPlugin,

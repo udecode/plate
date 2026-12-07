@@ -32,6 +32,7 @@
         "lint:partition:board-react",
         "lint:partition:callout",
         "lint:partition:callout-react",
+        "lint:partition:citations",
         "lint:partition:code-block-codemirror",
         "lint:partition:column",
         "lint:partition:column-react",
@@ -46,6 +47,7 @@
         "lint:partition:database-records",
         "lint:partition:date",
         "lint:partition:date-react",
+        "lint:partition:deck",
         "lint:partition:details",
         "lint:partition:details-react",
         "lint:partition:dnd",
@@ -55,7 +57,9 @@
         "lint:partition:docx-import",
         "lint:partition:docx-internal",
         "lint:partition:docx-paste",
+        "lint:partition:e2ee-vault",
         "lint:partition:edge-crypto",
+        "lint:partition:emailpress",
         "lint:partition:explainer",
         "lint:partition:field",
         "lint:partition:field-react",
@@ -111,6 +115,7 @@
         "lint:partition:tabbable-react",
         "lint:partition:table",
         "lint:partition:table-react",
+        "lint:partition:template",
         "lint:partition:testing",
         "lint:partition:toc",
         "lint:partition:toc-react",
@@ -241,6 +246,18 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "lint:partition:citations": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/citations/**",
+        "test/citations/**",
+        "test/citations.*",
+        "test/citations-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "lint:partition:code-block-codemirror": {
       "cache": true,
       "dependsOn": ["source-hash:lint-harness"],
@@ -345,8 +362,13 @@
         "!src/features/database/automations/**",
         "!src/features/database/records/**",
         "!src/docx/html/**",
+        "!src/citations/**",
+        "!src/deck/**",
+        "!src/e2ee-vault/**",
         "!src/internal/edge-crypto/**",
+        "!src/emailpress/**",
         "!src/explainer/**",
+        "!src/template/**",
         "!src/history/**",
         "!src/timeline/**",
         "!src/html/**",
@@ -483,12 +505,27 @@
         "!test/docx/html/**",
         "!test/docx/html.*",
         "!test/docx/html-*",
+        "!test/citations/**",
+        "!test/citations.*",
+        "!test/citations-*",
+        "!test/deck/**",
+        "!test/deck.*",
+        "!test/deck-*",
+        "!test/e2ee-vault/**",
+        "!test/e2ee-vault.*",
+        "!test/e2ee-vault-*",
         "!test/internal/edge-crypto/**",
         "!test/internal/edge-crypto.*",
         "!test/internal/edge-crypto-*",
+        "!test/emailpress/**",
+        "!test/emailpress.*",
+        "!test/emailpress-*",
         "!test/explainer/**",
         "!test/explainer.*",
         "!test/explainer-*",
+        "!test/template/**",
+        "!test/template.*",
+        "!test/template-*",
         "!test/history/**",
         "!test/history.*",
         "!test/history-*",
@@ -843,6 +880,13 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "lint:partition:deck": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": ["src/deck/**", "test/deck/**", "test/deck.*", "test/deck-*"],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "lint:partition:details": {
       "cache": true,
       "dependsOn": ["source-hash:lint-harness"],
@@ -951,6 +995,18 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "lint:partition:e2ee-vault": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/e2ee-vault/**",
+        "test/e2ee-vault/**",
+        "test/e2ee-vault.*",
+        "test/e2ee-vault-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "lint:partition:edge-crypto": {
       "cache": true,
       "dependsOn": ["source-hash:lint-harness"],
@@ -959,6 +1015,18 @@
         "test/internal/edge-crypto/**",
         "test/internal/edge-crypto.*",
         "test/internal/edge-crypto-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:emailpress": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/emailpress/**",
+        "test/emailpress/**",
+        "test/emailpress.*",
+        "test/emailpress-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -1547,12 +1615,27 @@
         "!test/docx/html/**",
         "!test/docx/html.*",
         "!test/docx/html-*",
+        "!test/citations/**",
+        "!test/citations.*",
+        "!test/citations-*",
+        "!test/deck/**",
+        "!test/deck.*",
+        "!test/deck-*",
+        "!test/e2ee-vault/**",
+        "!test/e2ee-vault.*",
+        "!test/e2ee-vault-*",
         "!test/internal/edge-crypto/**",
         "!test/internal/edge-crypto.*",
         "!test/internal/edge-crypto-*",
+        "!test/emailpress/**",
+        "!test/emailpress.*",
+        "!test/emailpress-*",
         "!test/explainer/**",
         "!test/explainer.*",
         "!test/explainer-*",
+        "!test/template/**",
+        "!test/template.*",
+        "!test/template-*",
         "!test/history/**",
         "!test/history.*",
         "!test/history-*",
@@ -2108,6 +2191,18 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "lint:partition:template": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/template/**",
+        "test/template/**",
+        "test/template.*",
+        "test/template-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "lint:partition:testing": {
       "cache": true,
       "dependsOn": ["source-hash:lint-harness"],
@@ -2493,6 +2588,19 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:citations": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/citations/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:code-block-codemirror": {
       "cache": true,
       "dependsOn": ["source-hash:partition:react-core", "source-hash:tsconfig"],
@@ -2612,8 +2720,13 @@
         "!src/features/database/automations/**",
         "!src/features/database/records/**",
         "!src/docx/html/**",
+        "!src/citations/**",
+        "!src/deck/**",
+        "!src/e2ee-vault/**",
         "!src/internal/edge-crypto/**",
+        "!src/emailpress/**",
         "!src/explainer/**",
+        "!src/template/**",
         "!src/history/**",
         "!src/timeline/**",
         "!src/html/**",
@@ -2806,6 +2919,19 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:deck": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/deck/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:details": {
       "cache": true,
       "dependsOn": [
@@ -2956,11 +3082,37 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:e2ee-vault": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/e2ee-vault/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:edge-crypto": {
       "cache": true,
       "dependsOn": ["source-hash:tsconfig"],
       "inputs": [
         "src/internal/edge-crypto/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:emailpress": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/emailpress/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -3875,6 +4027,19 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:template": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/template/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:testing": {
       "cache": true,
       "dependsOn": [
@@ -4205,6 +4370,7 @@
         "test:partition:docx-import",
         "test:partition:docx-internal",
         "test:partition:docx-paste",
+        "test:partition:e2ee-vault",
         "test:partition:edge-crypto",
         "test:partition:field",
         "test:partition:field-react",
@@ -4723,8 +4889,13 @@
         "!src/features/database/automations/**",
         "!src/features/database/records/**",
         "!src/docx/html/**",
+        "!src/citations/**",
+        "!src/deck/**",
+        "!src/e2ee-vault/**",
         "!src/internal/edge-crypto/**",
+        "!src/emailpress/**",
         "!src/explainer/**",
+        "!src/template/**",
         "!src/history/**",
         "!src/timeline/**",
         "!src/html/**",
@@ -4861,12 +5032,27 @@
         "!test/docx/html/**",
         "!test/docx/html.*",
         "!test/docx/html-*",
+        "!test/citations/**",
+        "!test/citations.*",
+        "!test/citations-*",
+        "!test/deck/**",
+        "!test/deck.*",
+        "!test/deck-*",
+        "!test/e2ee-vault/**",
+        "!test/e2ee-vault.*",
+        "!test/e2ee-vault-*",
         "!test/internal/edge-crypto/**",
         "!test/internal/edge-crypto.*",
         "!test/internal/edge-crypto-*",
+        "!test/emailpress/**",
+        "!test/emailpress.*",
+        "!test/emailpress-*",
         "!test/explainer/**",
         "!test/explainer.*",
         "!test/explainer-*",
+        "!test/template/**",
+        "!test/template.*",
+        "!test/template-*",
         "!test/history/**",
         "!test/history.*",
         "!test/history-*",
@@ -5558,6 +5744,32 @@
         "$TURBO_ROOT$/packages/platejs/src/docx/html/docx-cleaner/__tests__/input/*.html",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
         "src/react/__tests__/TestPlate.tsx"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:e2ee-vault": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:e2ee-vault",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/e2ee-vault/**",
+        "test/e2ee-vault/**",
+        "test/e2ee-vault.*",
+        "test/e2ee-vault-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -6570,12 +6782,27 @@
         "!test/docx/html/**",
         "!test/docx/html.*",
         "!test/docx/html-*",
+        "!test/citations/**",
+        "!test/citations.*",
+        "!test/citations-*",
+        "!test/deck/**",
+        "!test/deck.*",
+        "!test/deck-*",
+        "!test/e2ee-vault/**",
+        "!test/e2ee-vault.*",
+        "!test/e2ee-vault-*",
         "!test/internal/edge-crypto/**",
         "!test/internal/edge-crypto.*",
         "!test/internal/edge-crypto-*",
+        "!test/emailpress/**",
+        "!test/emailpress.*",
+        "!test/emailpress-*",
         "!test/explainer/**",
         "!test/explainer.*",
         "!test/explainer-*",
+        "!test/template/**",
+        "!test/template.*",
+        "!test/template-*",
         "!test/history/**",
         "!test/history.*",
         "!test/history-*",

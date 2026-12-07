@@ -1,9 +1,8 @@
 import { definePlugin, property, schema, target } from 'platejs';
-
 import {
   type TemplateClauseRule,
   isTemplateClauseRule,
-} from './template-compiler';
+} from 'platejs/template';
 
 export const TEMPLATE_RULE_KEY = 'templateRule' as const;
 

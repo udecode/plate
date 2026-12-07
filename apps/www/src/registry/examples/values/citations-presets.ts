@@ -1,10 +1,9 @@
 import type { EditorDocumentValue } from 'platejs';
-
 import {
   type BibliographyEntry,
   type GroundingCorpus,
   parseBibTeX,
-} from '@/registry/components/editor/citations-engine';
+} from 'platejs/citations';
 
 export type CitationSourceDocument = Readonly<{
   blocks: ReadonlyArray<Readonly<{ id: string; text: string }>>;

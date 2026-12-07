@@ -1,6 +1,5 @@
 import type { EditorDocumentValue } from 'platejs';
-
-import type { TemplateMergeRow } from '@/registry/components/editor/template-compiler';
+import type { TemplateMergeRow } from 'platejs/template';
 
 export type TemplateSectorPreset = Readonly<{
   id: 'clinical-soap' | 'real-estate-lease' | 'sales-proposal';

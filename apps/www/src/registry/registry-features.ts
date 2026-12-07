@@ -516,10 +516,6 @@ export const registryFeatures: Registry['items'] = [
       'Turn any structured Plate document or whiteboard frames into a Slide Studio workbench and live presentation deck with persisted design tokens, spatial comment pins, Ink markup, embeddable player, speaker console, BroadcastChannel sync, and 16:9 slide print.',
     files: [
       {
-        path: 'components/editor/deck-projection.ts',
-        type: 'registry:component',
-      },
-      {
         path: 'components/editor/deck-lenses.ts',
         type: 'registry:component',
       },
@@ -1968,10 +1964,6 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/template-compiler.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/template-plugin.ts',
         type: 'registry:lib',
       },
@@ -2025,10 +2017,6 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/emailpress-compiler.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/emailpress-plugin.ts',
         type: 'registry:lib',
       },
@@ -2079,10 +2067,6 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/citations-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/citation-plugin.ts',
         type: 'registry:lib',
       },
@@ -2108,10 +2092,6 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
-      {
-        path: 'components/editor/citations-engine.ts',
-        type: 'registry:lib',
-      },
       {
         path: 'components/editor/citation-plugin.ts',
         type: 'registry:lib',

@@ -6,7 +6,6 @@ import {
   target,
 } from 'platejs';
 import { projectAuthoredDocument } from 'platejs/authored';
-
 import {
   type BentoCardStyle,
   type CompileEmailPressIssueOptions,
@@ -19,7 +18,7 @@ import {
   isEmailPressAudience,
   sanitizeCssColor,
   sanitizeEmailUrl,
-} from './emailpress-compiler';
+} from 'platejs/emailpress';
 
 export const EMAILPRESS_AUDIENCE_KEY = 'emailPressAudience' as const;
 export const BENTO_CARD_KEY = 'bentoCard' as const;

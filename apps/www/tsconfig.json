@@ -43,6 +43,7 @@
       "platejs/callout/react": [
         "../../packages/platejs/src/react/features/callout/index.ts"
       ],
+      "platejs/citations": ["../../packages/platejs/src/citations/index.ts"],
       "platejs/code-block/codemirror": [
         "../../packages/platejs/src/code-block/codemirror/index.ts"
       ],
@@ -76,6 +77,7 @@
       "platejs/date/react": [
         "../../packages/platejs/src/react/features/date/index.ts"
       ],
+      "platejs/deck": ["../../packages/platejs/src/deck/index.ts"],
       "platejs/details": [
         "../../packages/platejs/src/features/details/index.ts"
       ],
@@ -95,6 +97,8 @@
       ],
       "platejs/docx/paste": ["../../packages/platejs/src/docx/paste/index.ts"],
       "platejs/dom": ["../../packages/platejs/src/dom/index.ts"],
+      "platejs/e2ee-vault": ["../../packages/platejs/src/e2ee-vault/index.ts"],
+      "platejs/emailpress": ["../../packages/platejs/src/emailpress/index.ts"],
       "platejs/explainer": ["../../packages/platejs/src/explainer/index.ts"],
       "platejs/field": ["../../packages/platejs/src/features/field/index.ts"],
       "platejs/field/react": [
@@ -181,6 +185,7 @@
       "platejs/table/react": [
         "../../packages/platejs/src/react/features/table/index.ts"
       ],
+      "platejs/template": ["../../packages/platejs/src/template/index.ts"],
       "platejs/testing": ["../../packages/platejs/src/testing/index.ts"],
       "platejs/timeline": ["../../packages/platejs/src/timeline/index.ts"],
       "platejs/toc": ["../../packages/platejs/src/features/toc/index.ts"],

@@ -18,6 +18,7 @@
       "platejs/callout/react": [
         "../platejs/src/react/features/callout/index.ts"
       ],
+      "platejs/citations": ["../platejs/src/citations/index.ts"],
       "platejs/code-block/codemirror": [
         "../platejs/src/code-block/codemirror/index.ts"
       ],
@@ -43,6 +44,7 @@
       ],
       "platejs/date": ["../platejs/src/features/date/index.ts"],
       "platejs/date/react": ["../platejs/src/react/features/date/index.ts"],
+      "platejs/deck": ["../platejs/src/deck/index.ts"],
       "platejs/details": ["../platejs/src/features/details/index.ts"],
       "platejs/details/react": [
         "../platejs/src/react/features/details/index.ts"
@@ -54,6 +56,8 @@
       "platejs/docx/import": ["../platejs/src/docx/import/index.ts"],
       "platejs/docx/paste": ["../platejs/src/docx/paste/index.ts"],
       "platejs/dom": ["../platejs/src/dom/index.ts"],
+      "platejs/e2ee-vault": ["../platejs/src/e2ee-vault/index.ts"],
+      "platejs/emailpress": ["../platejs/src/emailpress/index.ts"],
       "platejs/explainer": ["../platejs/src/explainer/index.ts"],
       "platejs/field": ["../platejs/src/features/field/index.ts"],
       "platejs/field/react": ["../platejs/src/react/features/field/index.ts"],
@@ -106,6 +110,7 @@
       "platejs/tabbable/react": ["../platejs/src/tabbable/react/index.ts"],
       "platejs/table": ["../platejs/src/features/table/index.ts"],
       "platejs/table/react": ["../platejs/src/react/features/table/index.ts"],
+      "platejs/template": ["../platejs/src/template/index.ts"],
       "platejs/testing": ["../platejs/src/testing/index.ts"],
       "platejs/timeline": ["../platejs/src/timeline/index.ts"],
       "platejs/toc": ["../platejs/src/features/toc/index.ts"],

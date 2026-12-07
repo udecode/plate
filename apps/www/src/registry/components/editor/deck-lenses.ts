@@ -5,6 +5,13 @@ import {
   defineLens,
 } from 'platejs';
 import {
+  type DeckSlide,
+  type DeckSlideLensTarget,
+  type ProjectDeckOptions,
+  getDeckSlideKey,
+  selectDeckSlideRootIndices,
+} from 'platejs/deck';
+import {
   type CreateMultiBufferOptions,
   type DocId,
   type DocUrl,
@@ -13,14 +20,6 @@ import {
   type Workspace,
   createMultiBuffer,
 } from 'platejs/workspace';
-
-import {
-  type DeckSlide,
-  type DeckSlideLensTarget,
-  type ProjectDeckOptions,
-  getDeckSlideKey,
-  selectDeckSlideRootIndices,
-} from '@/registry/components/editor/deck-projection';
 
 export { type DeckSlideLensTarget, getDeckSlideKey };
 

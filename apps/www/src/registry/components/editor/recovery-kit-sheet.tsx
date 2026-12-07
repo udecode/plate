@@ -7,6 +7,11 @@ import {
   PrinterIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
+import {
+  encodeQrMatrix,
+  normalizeRecoveryPhrase,
+  validateRecoveryPhrase,
+} from 'platejs/e2ee-vault';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -19,11 +24,6 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import {
-  encodeQrMatrix,
-  normalizeRecoveryPhrase,
-  validateRecoveryPhrase,
-} from '@/registry/lib/e2ee-vault-engine';
 
 const QR_MARGIN = 4;
 

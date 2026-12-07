@@ -66,19 +66,6 @@ export const registryLib: Registry['items'] = [
   {
     dependencies: [],
     description:
-      'Zero-dependency E2EE vault engine: BIP-39 12-word recovery phrases, commit-then-reveal emoji SAS device pairing, SVG QR codes, Shamir M-of-N escrow shares, and public-key-sealed, signed .platevault.enc archives with an opacity checker.',
-    files: [
-      {
-        path: 'lib/e2ee-vault-engine.ts',
-        type: 'registry:lib',
-      },
-    ],
-    name: 'e2ee-vault-engine',
-    type: 'registry:lib',
-  },
-  {
-    dependencies: [],
-    description:
       'Zero-dependency Workspace AI policy engine: effective approval-mode clamping, Share-modal agent access grants, sanitized Page-as-Instructions and Skills context compilation, Search-or-Ask ranking, and UTC cron scheduling for creator-ceiling AI tasks.',
     files: [
       {

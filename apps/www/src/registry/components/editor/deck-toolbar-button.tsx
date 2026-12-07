@@ -2,6 +2,12 @@
 
 import { FileText, Frame, Play } from 'lucide-react';
 import type { BasePluginInput } from 'platejs';
+import type {
+  DeckSplitMode,
+  DeckThemeName,
+  DeckThemeTokens,
+  ProjectDeckOptions,
+} from 'platejs/deck';
 import { useModelEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -19,12 +25,6 @@ import {
   type DeckStepRevealMode,
   printDeck,
 } from '@/registry/components/editor/deck-presenter';
-import type {
-  DeckSplitMode,
-  DeckThemeName,
-  DeckThemeTokens,
-  ProjectDeckOptions,
-} from '@/registry/components/editor/deck-projection';
 import {
   DropdownMenu,
   DropdownMenuContent,

@@ -68,6 +68,11 @@
       "import": "./dist/react/features/callout/index.js",
       "default": "./dist/react/features/callout/index.js"
     },
+    "./citations": {
+      "types": "./dist/citations/index.d.ts",
+      "import": "./dist/citations/index.js",
+      "default": "./dist/citations/index.js"
+    },
     "./code-block/codemirror": {
       "types": "./dist/code-block/codemirror/index.d.ts",
       "import": "./dist/code-block/codemirror/index.js",
@@ -123,6 +128,11 @@
       "import": "./dist/react/features/date/index.js",
       "default": "./dist/react/features/date/index.js"
     },
+    "./deck": {
+      "types": "./dist/deck/index.d.ts",
+      "import": "./dist/deck/index.js",
+      "default": "./dist/deck/index.js"
+    },
     "./details": {
       "types": "./dist/features/details/index.d.ts",
       "import": "./dist/features/details/index.js",
@@ -167,6 +177,16 @@
       "types": "./dist/dom/index.d.ts",
       "import": "./dist/dom/index.js",
       "default": "./dist/dom/index.js"
+    },
+    "./e2ee-vault": {
+      "types": "./dist/e2ee-vault/index.d.ts",
+      "import": "./dist/e2ee-vault/index.js",
+      "default": "./dist/e2ee-vault/index.js"
+    },
+    "./emailpress": {
+      "types": "./dist/emailpress/index.d.ts",
+      "import": "./dist/emailpress/index.js",
+      "default": "./dist/emailpress/index.js"
     },
     "./explainer": {
       "types": "./dist/explainer/index.d.ts",
@@ -409,6 +429,11 @@
       "import": "./dist/react/features/table/index.js",
       "default": "./dist/react/features/table/index.js"
     },
+    "./template": {
+      "types": "./dist/template/index.d.ts",
+      "import": "./dist/template/index.js",
+      "default": "./dist/template/index.js"
+    },
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "import": "./dist/testing/index.js",
@@ -503,6 +528,7 @@
     "lint:partition:board-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs board-react",
     "lint:partition:callout": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs callout",
     "lint:partition:callout-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs callout-react",
+    "lint:partition:citations": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs citations",
     "lint:partition:code-block-codemirror": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs code-block-codemirror",
     "lint:partition:column": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs column",
     "lint:partition:column-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs column-react",
@@ -517,6 +543,7 @@
     "lint:partition:database-records": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs database-records",
     "lint:partition:date": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs date",
     "lint:partition:date-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs date-react",
+    "lint:partition:deck": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs deck",
     "lint:partition:details": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs details",
     "lint:partition:details-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs details-react",
     "lint:partition:dnd": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs dnd",
@@ -526,7 +553,9 @@
     "lint:partition:docx-import": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs docx-import",
     "lint:partition:docx-internal": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs docx-internal",
     "lint:partition:docx-paste": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs docx-paste",
+    "lint:partition:e2ee-vault": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs e2ee-vault",
     "lint:partition:edge-crypto": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs edge-crypto",
+    "lint:partition:emailpress": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs emailpress",
     "lint:partition:explainer": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs explainer",
     "lint:partition:field": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs field",
     "lint:partition:field-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs field-react",
@@ -582,6 +611,7 @@
     "lint:partition:tabbable-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs tabbable-react",
     "lint:partition:table": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs table",
     "lint:partition:table-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs table-react",
+    "lint:partition:template": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs template",
     "lint:partition:testing": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs testing",
     "lint:partition:toc": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs toc",
     "lint:partition:toc-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs toc-react",
@@ -628,6 +658,7 @@
     "test:partition:docx-import": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-import",
     "test:partition:docx-internal": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-internal",
     "test:partition:docx-paste": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-paste",
+    "test:partition:e2ee-vault": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs e2ee-vault",
     "test:partition:edge-crypto": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs edge-crypto",
     "test:partition:field": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs field",
     "test:partition:field-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs field-react",

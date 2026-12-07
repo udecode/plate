@@ -1,10 +1,3 @@
-import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
-
-import {
-  BaseCitationPlugin,
-  BaseCitationTargetPlugin,
-} from './citation-plugin';
 import {
   type BibliographyEntry,
   type CitationDocumentLike,
@@ -13,7 +6,14 @@ import {
   formatCitationCluster,
   indexDocumentCitations,
   isValidCitationKeys,
-} from './citations-engine';
+} from 'platejs/citations';
+import { type EditorElementProps, EditorElement } from 'platejs/static';
+import * as React from 'react';
+
+import {
+  BaseCitationPlugin,
+  BaseCitationTargetPlugin,
+} from './citation-plugin';
 
 export type CitationStaticContextValue = Readonly<{
   bibliography: readonly BibliographyEntry[];

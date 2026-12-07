@@ -15,6 +15,26 @@ import {
 } from 'lucide-react';
 import { type Descendant, NodeApi } from 'platejs';
 import {
+  createEscrowKeyBundle,
+  createPairingCommitment,
+  createPairingOffer,
+  createPairingReveal,
+  deriveEphemeralSharedSecret,
+  derivePairingSas,
+  deriveRecoveryWrappingKeyPair,
+  type E2eePublicDeviceDescriptor,
+  type EscrowKeyBundle,
+  generateEphemeralPairingKeyPair,
+  generateRecoveryPhrase,
+  inspectVaultArchiveOpacity,
+  openVaultArchive,
+  type PairingOffer,
+  type PairingSasResult,
+  parseAndVerifyPairingOffer,
+  type PlateVaultArchive,
+  sealVaultArchive,
+} from 'platejs/e2ee-vault';
+import {
   type BlindRelay,
   type BlindRelayEnvelopePage,
   type BlindRelayTransport,
@@ -59,26 +79,6 @@ import {
 } from '@/components/ui/popover';
 import { LocalSyncStatusBar } from '@/registry/components/editor/local-sync-status';
 import { QrCode } from '@/registry/components/editor/recovery-kit-sheet';
-import {
-  createEscrowKeyBundle,
-  createPairingCommitment,
-  createPairingOffer,
-  createPairingReveal,
-  deriveEphemeralSharedSecret,
-  derivePairingSas,
-  deriveRecoveryWrappingKeyPair,
-  type E2eePublicDeviceDescriptor,
-  type EscrowKeyBundle,
-  generateEphemeralPairingKeyPair,
-  generateRecoveryPhrase,
-  inspectVaultArchiveOpacity,
-  openVaultArchive,
-  type PairingOffer,
-  type PairingSasResult,
-  parseAndVerifyPairingOffer,
-  type PlateVaultArchive,
-  sealVaultArchive,
-} from '@/registry/lib/e2ee-vault-engine';
 
 export type RoomRotationStatus = 'failed' | 'pending' | 'rotated';
 

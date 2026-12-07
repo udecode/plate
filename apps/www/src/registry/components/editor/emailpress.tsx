@@ -11,6 +11,17 @@ import {
 } from 'lucide-react';
 import type { EditorDocumentValue } from 'platejs';
 import {
+  type BentoCardStyle,
+  type BentoCardSurface,
+  type EmailPressAudience,
+  type EmailPressAudienceChannels,
+  GMAIL_CLIP_LIMIT_BYTES,
+  isBentoCardStyle,
+  isEmailPressAudience,
+  sanitizeCssColor,
+  sanitizeEmailUrl,
+} from 'platejs/emailpress';
+import {
   type EditorElementProps,
   EditorElement,
   toReactPlugin,
@@ -33,17 +44,6 @@ import {
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
-import {
-  type BentoCardStyle,
-  type BentoCardSurface,
-  type EmailPressAudience,
-  type EmailPressAudienceChannels,
-  GMAIL_CLIP_LIMIT_BYTES,
-  isBentoCardStyle,
-  isEmailPressAudience,
-  sanitizeCssColor,
-  sanitizeEmailUrl,
-} from './emailpress-compiler';
 import {
   BaseBentoCardPlugin,
   BaseCtaButtonPlugin,

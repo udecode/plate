@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 const declarationFilePattern = /\.d\.(?:c|m)?ts$/;
 const regionLinePattern = /^\s*\/\/#(end)?region\b ?(.*?)\s*$/u;
-export const privatePackageNamePattern = /plite/iu;
+export const privatePackageNamePattern =
+  /(?<![a-z])plite|Plite|(?<![A-Z])PLITE/u;
 
 // A bundled plitejs file keeps its own region, relative to plitejs, inside the
 // one platejs opens, and only the inner region is closed, so every earlier

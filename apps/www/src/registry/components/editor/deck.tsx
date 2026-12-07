@@ -3,6 +3,7 @@
 import { Check, Frame, Undo2, X } from 'lucide-react';
 import { createEditorView, type Editor, type Value } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
+import type { DeckJsonNode } from 'platejs/deck';
 import { useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -10,7 +11,6 @@ import { createPortal } from 'react-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import type { DeckJsonNode } from '@/registry/components/editor/deck-projection';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 export type DeckSlideLayoutKind =

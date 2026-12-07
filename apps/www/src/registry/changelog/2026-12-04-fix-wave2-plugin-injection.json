@@ -22,8 +22,7 @@
       "files": [
         "apps/www/src/registry/components/editor/citation-plugin.ts",
         "apps/www/src/registry/components/editor/citation-static.tsx",
-        "apps/www/src/registry/components/editor/citation.tsx",
-        "apps/www/src/registry/components/editor/citations-engine.ts"
+        "apps/www/src/registry/components/editor/citation.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
@@ -32,8 +31,7 @@
       "name": "citation-static",
       "files": [
         "apps/www/src/registry/components/editor/citation-plugin.ts",
-        "apps/www/src/registry/components/editor/citation-static.tsx",
-        "apps/www/src/registry/components/editor/citations-engine.ts"
+        "apps/www/src/registry/components/editor/citation-static.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
@@ -41,7 +39,6 @@
     {
       "name": "template",
       "files": [
-        "apps/www/src/registry/components/editor/template-compiler.ts",
         "apps/www/src/registry/components/editor/template-plugin.ts",
         "apps/www/src/registry/components/editor/template-static.tsx",
         "apps/www/src/registry/components/editor/template.tsx"
@@ -52,7 +49,6 @@
     {
       "name": "emailpress",
       "files": [
-        "apps/www/src/registry/components/editor/emailpress-compiler.ts",
         "apps/www/src/registry/components/editor/emailpress-plugin.ts",
         "apps/www/src/registry/components/editor/emailpress-static.tsx",
         "apps/www/src/registry/components/editor/emailpress.tsx"

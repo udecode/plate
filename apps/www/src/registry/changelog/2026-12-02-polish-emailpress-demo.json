@@ -20,7 +20,6 @@
     {
       "name": "emailpress",
       "files": [
-        "apps/www/src/registry/components/editor/emailpress-compiler.ts",
         "apps/www/src/registry/components/editor/emailpress-plugin.ts",
         "apps/www/src/registry/components/editor/emailpress-static.tsx",
         "apps/www/src/registry/components/editor/emailpress.tsx"

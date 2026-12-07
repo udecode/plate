@@ -36,6 +36,22 @@ import {
   createEditorView,
 } from 'platejs';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
+import {
+  DECK_THEMES,
+  type DeckJsonNode,
+  type DeckProjection,
+  type DeckSlide,
+  type DeckThemeName,
+  type DeckThemeTokens,
+  type ProjectDeckOptions,
+  deckThemeToCssVars,
+  extractDeckNodeText,
+  getNextDeckTheme,
+  isDeckThemeName,
+  projectDeck,
+  reconcileDeckProjection,
+  resolveDeckTheme,
+} from 'platejs/deck';
 import { InkPlugin } from 'platejs/ink/react';
 import {
   EditorContent,
@@ -70,22 +86,6 @@ import {
   createDeckSlideLens,
   getDeckSlideKey,
 } from '@/registry/components/editor/deck-lenses';
-import {
-  DECK_THEMES,
-  type DeckJsonNode,
-  type DeckProjection,
-  type DeckSlide,
-  type DeckThemeName,
-  type DeckThemeTokens,
-  type ProjectDeckOptions,
-  deckThemeToCssVars,
-  extractDeckNodeText,
-  getNextDeckTheme,
-  isDeckThemeName,
-  projectDeck,
-  reconcileDeckProjection,
-  resolveDeckTheme,
-} from '@/registry/components/editor/deck-projection';
 import {
   escapeHtml,
   printHtmlDocument,

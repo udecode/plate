@@ -3,6 +3,7 @@
 import { EyeIcon, PenLineIcon } from 'lucide-react';
 import type { EditorDocumentValue } from 'platejs';
 import { BaseCalloutPlugin } from 'platejs/callout';
+import { GMAIL_CLIP_LIMIT_BYTES } from 'platejs/emailpress';
 import { EditorRoot, useCreateEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
@@ -21,7 +22,6 @@ import {
   EmailPressPreviewPanel,
   EmailPressToolbar,
 } from '@/registry/components/editor/emailpress';
-import { GMAIL_CLIP_LIMIT_BYTES } from '@/registry/components/editor/emailpress-compiler';
 import {
   compileAcceptedEmailPressIssue,
   createCtaButtonNode,

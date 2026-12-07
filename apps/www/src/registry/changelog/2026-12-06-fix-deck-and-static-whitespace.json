@@ -23,7 +23,6 @@
         "apps/www/src/registry/components/editor/deck-design.ts",
         "apps/www/src/registry/components/editor/deck-lenses.ts",
         "apps/www/src/registry/components/editor/deck-presenter.tsx",
-        "apps/www/src/registry/components/editor/deck-projection.ts",
         "apps/www/src/registry/components/editor/deck-toolbar-button.tsx",
         "apps/www/src/registry/components/editor/deck-workbench.tsx",
         "apps/www/src/registry/components/editor/deck.tsx",
@@ -45,7 +44,6 @@
     {
       "name": "template",
       "files": [
-        "apps/www/src/registry/components/editor/template-compiler.ts",
         "apps/www/src/registry/components/editor/template-plugin.ts",
         "apps/www/src/registry/components/editor/template-static.tsx",
         "apps/www/src/registry/components/editor/template.tsx"

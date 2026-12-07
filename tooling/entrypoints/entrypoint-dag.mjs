@@ -365,10 +365,17 @@ export const entrypointDags = {
       'docx-html': client(
         privateDirectory('docx/html', ['core', 'docx-internal'])
       ),
+      citations: headless(directory('citations', [], [], { edgeSafe: true })),
+      deck: headless(directory('deck', [], [], { edgeSafe: true })),
+      'e2ee-vault': headless(
+        directory('e2ee-vault', [], [], { edgeSafe: true })
+      ),
       'edge-crypto': headless(
         privateDirectory('internal/edge-crypto', [], [], { edgeSafe: true })
       ),
+      emailpress: headless(directory('emailpress', [], [], { edgeSafe: true })),
       explainer: headless(directory('explainer', [], [], { edgeSafe: true })),
+      template: headless(directory('template', [], [], { edgeSafe: true })),
       history: headless(directory('history', [], ['plitejs/history'])),
       timeline: headless(directory('timeline', [], ['plitejs/timeline'])),
       html: client(
@@ -574,16 +581,20 @@ export const entrypointDags = {
         'authored/react',
         'board',
         'board/react',
+        'citations',
         'code-block/codemirror',
         'compiler',
         'database/automations',
         'database/records',
+        'deck',
         'docx/export',
         'docx/import',
         'docx/paste',
         'docx-html',
         'docx-internal',
+        'e2ee-vault',
         'edge-crypto',
+        'emailpress',
         'explainer',
         'html',
         'html/server',
@@ -597,6 +608,7 @@ export const entrypointDags = {
         'sync/react',
         'sync/server',
         'tabbable/react',
+        'template',
         'testing',
         'workspace',
         'workspace/blobs',

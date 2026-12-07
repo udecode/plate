@@ -27,6 +27,18 @@ import {
 } from 'lucide-react';
 import type { BasePluginInput, Descendant, Editor } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
+import {
+  DECK_THEME_NAMES,
+  DECK_THEMES,
+  type DeckJsonNode,
+  type DeckSlide,
+  type DeckThemeName,
+  type DeckThemeTokens,
+  type ProjectDeckOptions,
+  extractDeckNodeText,
+  projectDeck,
+  selectDeckSlideRootIndices,
+} from 'platejs/deck';
 import { InkPlugin } from 'platejs/ink/react';
 import { useEditorSelector, useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
@@ -67,18 +79,6 @@ import {
   useDeckDesignRecord,
   useProjectedDeck,
 } from '@/registry/components/editor/deck-presenter';
-import {
-  DECK_THEME_NAMES,
-  DECK_THEMES,
-  type DeckJsonNode,
-  type DeckSlide,
-  type DeckThemeName,
-  type DeckThemeTokens,
-  type ProjectDeckOptions,
-  extractDeckNodeText,
-  projectDeck,
-  selectDeckSlideRootIndices,
-} from '@/registry/components/editor/deck-projection';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 export type DeckWorkbenchView = 'document' | 'slides';

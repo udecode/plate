@@ -4763,11 +4763,6 @@
       ],
       "files": [
         {
-          "path": "src/registry/components/editor/deck-projection.ts",
-          "type": "registry:component",
-          "target": "@components/editor/deck-projection.ts"
-        },
-        {
           "path": "src/registry/components/editor/deck-lenses.ts",
           "type": "registry:component",
           "target": "@components/editor/deck-lenses.ts"
@@ -7473,11 +7468,6 @@
       ],
       "files": [
         {
-          "path": "src/registry/components/editor/template-compiler.ts",
-          "type": "registry:lib",
-          "target": "@components/editor/template-compiler.ts"
-        },
-        {
           "path": "src/registry/components/editor/template-plugin.ts",
           "type": "registry:lib",
           "target": "@components/editor/template-plugin.ts"
@@ -7574,11 +7564,6 @@
       ],
       "files": [
         {
-          "path": "src/registry/components/editor/emailpress-compiler.ts",
-          "type": "registry:lib",
-          "target": "@components/editor/emailpress-compiler.ts"
-        },
-        {
           "path": "src/registry/components/editor/emailpress-plugin.ts",
           "type": "registry:lib",
           "target": "@components/editor/emailpress-plugin.ts"
@@ -7668,11 +7653,6 @@
       ],
       "files": [
         {
-          "path": "src/registry/components/editor/citations-engine.ts",
-          "type": "registry:lib",
-          "target": "@components/editor/citations-engine.ts"
-        },
-        {
           "path": "src/registry/components/editor/citation-plugin.ts",
           "type": "registry:lib",
           "target": "@components/editor/citation-plugin.ts"
@@ -7710,11 +7690,6 @@
         "platejs"
       ],
       "files": [
-        {
-          "path": "src/registry/components/editor/citations-engine.ts",
-          "type": "registry:lib",
-          "target": "@components/editor/citations-engine.ts"
-        },
         {
           "path": "src/registry/components/editor/citation-plugin.ts",
           "type": "registry:lib",
@@ -8862,7 +8837,6 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/e2ee-vault-engine.json",
         "https://platejs.org/r/local-sync-status.json",
         "https://platejs.org/r/recovery-kit-sheet.json",
         "badge",
@@ -8896,10 +8870,10 @@
       "title": "Recovery Kit Sheet",
       "description": "Printable 12-word recovery kit with a numbered word grid, QR code, space ID, offline restore command, and a check that the words were written down correctly.",
       "dependencies": [
-        "cn"
+        "cn",
+        "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/e2ee-vault-engine.json",
         "button",
         "dialog",
         "input"
@@ -9642,18 +9616,6 @@
       "files": [
         {
           "path": "src/registry/lib/meeting-docs-engine.ts",
-          "type": "registry:lib"
-        }
-      ],
-      "type": "registry:lib"
-    },
-    {
-      "name": "e2ee-vault-engine",
-      "description": "Zero-dependency E2EE vault engine: BIP-39 12-word recovery phrases, commit-then-reveal emoji SAS device pairing, SVG QR codes, Shamir M-of-N escrow shares, and public-key-sealed, signed .platevault.enc archives with an opacity checker.",
-      "dependencies": [],
-      "files": [
-        {
-          "path": "src/registry/lib/e2ee-vault-engine.ts",
           "type": "registry:lib"
         }
       ],

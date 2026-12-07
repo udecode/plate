@@ -29,6 +29,16 @@ import { BaseLockPlugin } from 'platejs/lock';
 import { LockPlugin, useIsOwnLocked } from 'platejs/lock/react';
 import { toReactPlugin, useEditor, useModelEditor } from 'platejs/react';
 import { EditorStatic, renderStaticHtml } from 'platejs/static';
+import {
+  compileTemplate,
+  extractTemplateSchema,
+  isTemplateClauseRule,
+  runBatchMailMerge,
+  type TemplateClauseRule,
+  type TemplateCondition,
+  type TemplateDocumentInput,
+  type TemplateMergeRow,
+} from 'platejs/template';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -56,16 +66,6 @@ import { BaseFieldKit } from './field-static';
 import { LockKit } from './lock';
 import { TableKit } from './table';
 import { BaseTableKit } from './table-static';
-import {
-  compileTemplate,
-  extractTemplateSchema,
-  isTemplateClauseRule,
-  runBatchMailMerge,
-  type TemplateClauseRule,
-  type TemplateCondition,
-  type TemplateDocumentInput,
-  type TemplateMergeRow,
-} from './template-compiler';
 import { BaseTemplateRulePlugin, TEMPLATE_RULE_KEY } from './template-plugin';
 
 const DEFAULT_STATIC_PLUGINS: readonly PluginReference[] = [
