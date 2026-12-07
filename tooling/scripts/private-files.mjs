@@ -263,25 +263,57 @@ const findPairs = (root, shas) => {
     UPSTREAM,
   ]).stdout.trim();
   const landedRef = privateUpstream ? UPSTREAM : `refs/heads/${BRANCH}`;
-  const landed = new Map();
-  let latestLandedPublic = null;
-  for (const line of privateGit(root, [
-    'log',
-    landedRef,
-    '--format=%H %(trailers:key=Lands-With,valueonly,separator=%x20)',
-  ]).stdout.split('\n')) {
-    const [commit, publicSha] = line.split(' ');
-    if (publicSha) {
-      latestLandedPublic ??= publicSha;
-      if (!landed.has(publicSha)) landed.set(publicSha, commit);
-    }
-  }
   const publicUpstream = run(root, [
     'rev-parse',
     '--verify',
     '--quiet',
     UPSTREAM,
   ]).stdout.trim();
+  const publicRef =
+    publicUpstream ||
+    run(root, [
+      'rev-parse',
+      '--verify',
+      '--quiet',
+      `refs/heads/${BRANCH}`,
+    ]).stdout.trim() ||
+    run(root, ['rev-parse', '--verify', '--quiet', 'HEAD']).stdout.trim();
+  const publicHistory = publicRef
+    ? run(root, ['rev-list', '--first-parent', publicRef])
+        .stdout.split('\n')
+        .filter(Boolean)
+    : [];
+  const publicRank = new Map(
+    publicHistory.map((sha, index) => [sha, publicHistory.length - index])
+  );
+  // Walk landed history oldest-to-newest so an inverted Lands-With on a
+  // private-only retry cannot pair a descendant of a newer public half back
+  // onto an older public commit.
+  const landed = new Map();
+  const commitRequiresRank = new Map();
+  const logLines = privateGit(root, [
+    'log',
+    '--first-parent',
+    landedRef,
+    '--format=%H %(trailers:key=Lands-With,valueonly,separator=%x20)',
+  ])
+    .stdout.split('\n')
+    .filter(Boolean);
+  let highWater = null;
+  let highRank = -1;
+  for (let i = logLines.length - 1; i >= 0; i -= 1) {
+    const [commit, publicSha] = logLines[i].split(' ');
+    if (publicSha) {
+      const rank = publicRank.get(publicSha) ?? Number.POSITIVE_INFINITY;
+      if (rank >= highRank) {
+        highRank = rank;
+        highWater = publicSha;
+      }
+      landed.set(highWater, commit);
+    }
+    if (highRank >= 0) commitRequiresRank.set(commit, highRank);
+  }
+  const latestLandedPublic = highWater;
   // Private origin/next pairs with public origin/next unless private fetched a
   // commit that explicitly landed with a newer public commit not in public yet.
   const upstreamMatchesPublic =
@@ -320,6 +352,15 @@ const findPairs = (root, shas) => {
         ? privateUpstream
         : nearestLanded(sha);
     if (privateHalfLags(root, commit, expected)) continue;
+    const requiredRank = commitRequiresRank.get(commit);
+    const shaRank = publicRank.get(sha);
+    if (
+      requiredRank !== undefined &&
+      shaRank !== undefined &&
+      requiredRank > shaRank
+    ) {
+      continue;
+    }
     pending.delete(sha);
     found.set(sha, commit);
   }
