@@ -108,6 +108,32 @@ const DISCUSSION_FILES = new Set([
   'private-apps/potion/src/registry/components/editor/discussion.tsx',
 ]);
 
+const COMMENT_DRAFT_FILES = new Set([
+  'apps/www/src/registry/components/editor/comment.tsx',
+  'private-apps/paper/src/registry/components/editor/comment.tsx',
+  'private-apps/potion/src/registry/components/editor/comment.tsx',
+]);
+
+const FLOATING_DISCUSSION_FILES = new Set([
+  'apps/www/src/registry/components/editor/floating-discussion.tsx',
+  'private-apps/paper/src/registry/components/editor/floating-discussion.tsx',
+  'private-apps/potion/src/registry/components/editor/floating-discussion.tsx',
+]);
+
+const DISCUSSION_PANEL_FILES = new Set([
+  'private-apps/paper/src/components/context-panel/discussion-panel.tsx',
+  'private-apps/potion/src/components/context-panel/discussion-panel.tsx',
+]);
+
+const FLOATING_DISCUSSION_LAYOUT_MIT =
+  'apps/www/src/registry/components/editor/floating-discussion-layout.ts';
+const FLOATING_DISCUSSION_LAYOUT_TEMPLATE_MIRRORS = [
+  'private-apps/paper/src/registry/components/editor/floating-discussion-layout.ts',
+  'private-apps/potion/src/registry/components/editor/floating-discussion-layout.ts',
+];
+const FLOATING_DISCUSSION_LAYOUT_PRO =
+  'api/pro/registry/floating-discussion/floating-discussion-layout.ts';
+
 const TW_ANIMATE_STYLESHEET_FILES = new Set([
   'apps/www/src/app/globals.css',
   'private-apps/agent/src/app/globals.css',
@@ -245,6 +271,56 @@ export function checkUiOverlaySource(
         file: normalized,
         fix: "Remove platejs/table imports from discussion.tsx and consume neutral kind: 'grid' parts from AuthoredPlugin.read.groupDetails.",
         invariant: 'discussion-no-table-import',
+        line: lineOf(sourceFile, node),
+      });
+    }
+
+    if (
+      COMMENT_DRAFT_FILES.has(normalized) &&
+      ts.isIdentifier(node) &&
+      node.text === 'structuredClone'
+    ) {
+      violations.push({
+        file: normalized,
+        fix: 'Remove raw structuredClone from comment.tsx; Plate Value snapshots are immutable and fitCommentBody constructs fresh nodes.',
+        invariant: 'comment-no-structured-clone',
+        line: lineOf(sourceFile, node),
+      });
+    }
+
+    if (
+      (DISCUSSION_FILES.has(normalized) ||
+        DISCUSSION_PANEL_FILES.has(normalized)) &&
+      ts.isIdentifier(node) &&
+      (node.text === 'pendingMountIds' || node.text === 'getPendingMountId')
+    ) {
+      violations.push({
+        file: normalized,
+        fix: 'Use PendingComment.id directly instead of synthesizing pendingMountIds WeakMaps.',
+        invariant: 'discussion-no-pending-mount-weakmap',
+        line: lineOf(sourceFile, node),
+      });
+    }
+
+    if (
+      FLOATING_DISCUSSION_FILES.has(normalized) &&
+      (((ts.isStringLiteral(node) ||
+        ts.isNoSubstitutionTemplateLiteral(node) ||
+        ts.isTemplateHead(node) ||
+        ts.isTemplateMiddle(node) ||
+        ts.isTemplateTail(node)) &&
+        node.text.includes('data-comments-panel-')) ||
+        (ts.isCallExpression(node) &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === 'observe' &&
+          node.arguments.length > 0 &&
+          ts.isPropertyAccessExpression(node.arguments[0]) &&
+          node.arguments[0].name.text === 'body'))
+    ) {
+      violations.push({
+        file: normalized,
+        fix: 'Use runtime-owner-scoped useRegisterCommentsPanel instead of document.body MutationObserver or data-comments-panel-* DOM polling.',
+        invariant: 'floating-discussion-no-body-panel-observer',
         line: lineOf(sourceFile, node),
       });
     }
@@ -588,6 +664,12 @@ export function collectGuardedUiOverlayFiles(rootDir: string): string[] {
     }
   }
 
+  for (const rel of DISCUSSION_PANEL_FILES) {
+    if (fs.existsSync(path.join(rootDir, rel))) {
+      files.push(rel);
+    }
+  }
+
   for (const rel of UNIFIED_PORTAL_OVERLAY_FILES) {
     if (fs.existsSync(path.join(rootDir, rel))) {
       files.push(rel);
@@ -625,6 +707,77 @@ export function checkUiOverlayInvariants(
     const sourceText = fs.readFileSync(abs, 'utf-8');
 
     violations.push(...checkUiOverlaySource(rel, sourceText));
+  }
+
+  const mitLayoutAbs = path.join(rootDir, FLOATING_DISCUSSION_LAYOUT_MIT);
+  if (fs.existsSync(mitLayoutAbs)) {
+    const mitLayout = fs.readFileSync(mitLayoutAbs, 'utf-8');
+    for (const mirror of FLOATING_DISCUSSION_LAYOUT_TEMPLATE_MIRRORS) {
+      const mirrorAbs = path.join(rootDir, mirror);
+      if (!fs.existsSync(mirrorAbs)) continue;
+      if (fs.readFileSync(mirrorAbs, 'utf-8') !== mitLayout) {
+        violations.push({
+          file: mirror,
+          fix: `Sync ${mirror} with ${FLOATING_DISCUSSION_LAYOUT_MIT}.`,
+          invariant: 'floating-discussion-layout-parity',
+          line: 1,
+        });
+      }
+    }
+  }
+
+  const proLayoutAbs = path.join(rootDir, FLOATING_DISCUSSION_LAYOUT_PRO);
+  if (fs.existsSync(proLayoutAbs)) {
+    const proSource = fs.readFileSync(proLayoutAbs, 'utf-8');
+    const proSf = ts.createSourceFile(
+      FLOATING_DISCUSSION_LAYOUT_PRO,
+      proSource,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS
+    );
+    for (const stmt of proSf.statements) {
+      if (
+        !ts.isImportDeclaration(stmt) ||
+        !ts.isStringLiteral(stmt.moduleSpecifier)
+      ) {
+        continue;
+      }
+      const spec = stmt.moduleSpecifier.text;
+      const isReactModule =
+        spec === 'react' ||
+        spec === 'react-dom' ||
+        spec === 'platejs/react' ||
+        (spec.startsWith('platejs/') && spec.endsWith('/react'));
+      if (!isReactModule) continue;
+      const clause = stmt.importClause;
+      const isTypeOnlyClause =
+        clause?.phaseModifier === ts.SyntaxKind.TypeKeyword;
+      const namedBindings = clause?.namedBindings;
+      const allNamedTypeOnly =
+        Boolean(clause) &&
+        !clause?.name &&
+        Boolean(namedBindings) &&
+        namedBindings !== undefined &&
+        ts.isNamedImports(namedBindings) &&
+        namedBindings.elements.every((el) => el.isTypeOnly);
+      if (!isTypeOnlyClause && !allNamedTypeOnly) {
+        violations.push({
+          file: FLOATING_DISCUSSION_LAYOUT_PRO,
+          fix: `Keep api/pro/registry/floating-discussion/floating-discussion-layout.ts free of runtime React imports (found '${spec}').`,
+          invariant: 'floating-discussion-layout-pro-react-free',
+          line: lineOf(proSf, stmt),
+        });
+      }
+    }
+    if (!proSource.includes('preserveOrder')) {
+      violations.push({
+        file: FLOATING_DISCUSSION_LAYOUT_PRO,
+        fix: 'Sync pure positioning options (preserveOrder) from apps/www/src/registry/components/editor/floating-discussion-layout.ts.',
+        invariant: 'floating-discussion-layout-parity',
+        line: 1,
+      });
+    }
   }
 
   return violations;

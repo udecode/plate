@@ -15,7 +15,7 @@ diagnostics: []
 
 <!-- entry: {"id":"2026-12-07-discussion-popover-boundary-8b3d1e4f","kind":"fix","migrationNotes":[]} -->
 
-- **`discussion`**, **`floating-discussion`**: Keep non-margin discussion popovers inside the editable element's bounds and yield both floating margin cards and pending comment popovers when a host comments panel renders them (`data-comments-panel-composer="true"`).
+- **`discussion`**, **`floating-discussion`**: Keep non-margin discussion popovers inside the editable element's bounds, support paged layouts in `floating-discussion`, and replace global DOM panel polling with runtime-owner-scoped `useRegisterCommentsPanel({ composer })`.
 
 <!-- entry: {"id":"2026-12-07-comment-toolbar-dialog-focus-9d4e2a1b","kind":"fix","migrationNotes":[]} -->
 

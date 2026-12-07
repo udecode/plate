@@ -280,7 +280,7 @@ const commentCreationHistoryEffect =
     },
   });
 
-export type PendingComment = Readonly<{ excerpt: string }>;
+export type PendingComment = Readonly<{ excerpt: string; id: string }>;
 
 /**
  * Thread rows from the app's own tables and durable quote-verified anchors
@@ -1200,6 +1200,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       }
 
       const snapshotDetachedIds = new Set<string>();
+      const reverifiedLiveIds = new Set<string>();
       if (
         isSnapshotCommit ||
         replacedSliceIds.size > 0 ||
@@ -1457,6 +1458,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                   if (interiorPreserved) {
                     lastEncodedAnchors.set(id, postEncoded);
                     lastLiveRanges.set(id, mappedRange);
+                    if (!isOrphan && crdtThreadIds.has(id)) {
+                      reverifiedLiveIds.add(id);
+                    }
                     changedIds.add(id);
                     continue;
                   }
@@ -1499,6 +1503,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                 ) {
                   lastEncodedAnchors.set(id, encoded);
                   lastLiveRanges.set(id, matched.match.range);
+                  if (!isOrphan && crdtThreadIds.has(id)) {
+                    reverifiedLiveIds.add(id);
+                  }
                   continue;
                 }
                 const nextLive = anchorAt(matched.match.range);
@@ -1508,6 +1515,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                   map.set(id, nextLive);
                   trackLiveRange(id, nextLive);
                   releaseIfUnheld(id, live);
+                  if (crdtThreadIds.has(id)) {
+                    reverifiedLiveIds.add(id);
+                  }
                 }
                 lastEncodedAnchors.set(id, encoded);
                 changedIds.add(id);
@@ -2001,6 +2011,24 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       }
 
       const crdtAnchorRefreshIds = new Set<string>();
+      for (const id of reverifiedLiveIds) {
+        if (crdtThreadIds.has(id) && anchors.has(id)) {
+          crdtAnchorRefreshIds.add(id);
+        }
+      }
+      if (
+        isCrdtStorage &&
+        isReplaceCommit &&
+        !isOwnRecordWrite &&
+        !isSnapshotCommit &&
+        !commit.tags.includes('collaboration')
+      ) {
+        for (const id of crdtThreadIds) {
+          if (anchors.has(id)) {
+            crdtAnchorRefreshIds.add(id);
+          }
+        }
+      }
       if (anchors.size > 0 || orphans.size > 0) {
         let clearedParked = false;
         for (const changedAnchor of commit.changed.anchors()) {
@@ -2045,10 +2073,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         isCrdtStorage &&
         !isOwnRecordWrite &&
         !isSnapshotCommit &&
-        !isReplaceCommit &&
         !commit.tags.includes('collaboration') &&
         crdtThreadIds.size > 0 &&
-        commit.changed.hasAny('document')
+        (commit.changed.hasAny('document') || isReplaceCommit)
       ) {
         refreshCrdtAnchorsAfterLocalEdit(commit, crdtAnchorRefreshIds);
       }
@@ -4851,7 +4878,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           composer = { anchor, excerpt, id: nanoid() };
           snapshot = Object.freeze({
             ...snapshot,
-            pending: Object.freeze({ excerpt }),
+            pending: Object.freeze({ excerpt, id: composer.id }),
           });
           setActiveFor(commandEditor, EMPTY_IDS, viewStore);
           publish();

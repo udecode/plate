@@ -34,7 +34,7 @@ import {
   useActiveAuthored,
   useAuthoredGroups,
 } from 'platejs/authored/react';
-import type { CommentAttachment } from 'platejs/comments';
+import type { CommentAttachment, PendingComment } from 'platejs/comments';
 import {
   CommentsPlugin,
   type CommentThreadIndex,
@@ -122,18 +122,6 @@ type DiscussionSnapshot = Readonly<{
   lastTrigger: NodeKey | null;
   target: DiscussionTarget | null;
 }>;
-
-const pendingMountIds = new WeakMap<object, number>();
-let nextPendingMountId = 1;
-
-const getPendingMountId = (pending: object): number => {
-  const existing = pendingMountIds.get(pending);
-  if (existing !== undefined) return existing;
-  const id = nextPendingMountId;
-  nextPendingMountId += 1;
-  pendingMountIds.set(pending, id);
-  return id;
-};
 
 const EMPTY_BLOCK_SNAPSHOT: DiscussionBlockSnapshot = Object.freeze({
   active: false,
@@ -1182,7 +1170,7 @@ function NewComment({
   onInteractionChange?: (blocked: boolean) => void;
   onSubmitFailed?: (token: number) => void;
   onSubmitStart?: () => number;
-  pending: object;
+  pending: PendingComment;
   pendingRoot: NamedRootKey | undefined;
 }) {
   const editor = useEditor();
@@ -1202,15 +1190,17 @@ function NewComment({
     <CommentComposer
       ariaLabel="New comment"
       autoFocus={autoFocus}
-      initialBody={getPendingCommentDraft(pending)}
+      initialBody={getPendingCommentDraft(editor, pending.id)}
       onCancel={() => {
-        setPendingCommentDraft(pending, null);
+        setPendingCommentDraft(editor, pending.id, null);
         onSubmitFailed?.(-1);
         comments.cancel();
         focusEditor();
       }}
       className="px-3 py-2"
-      onDraftChange={(draft) => setPendingCommentDraft(pending, draft)}
+      onDraftChange={(draft) =>
+        setPendingCommentDraft(editor, pending.id, draft)
+      }
       onInteractionChange={onInteractionChange}
       onSubmit={async (body) => {
         const token = onSubmitStart?.() ?? 0;
@@ -1218,7 +1208,7 @@ function NewComment({
           const result = await comments.create(body);
 
           if (result.status === 'applied') {
-            setPendingCommentDraft(pending, null);
+            setPendingCommentDraft(editor, pending.id, null);
             onCreated?.(result.value, token);
           } else {
             onSubmitFailed?.(token);
@@ -1752,7 +1742,7 @@ function DiscussionPopover({
     }
   );
   const pending = pendingRange ? rawPending : null;
-  const pendingMountId = pending ? getPendingMountId(pending) : null;
+  const pendingId = pending?.id ?? null;
   const submitTokenRef = React.useRef(0);
   const [submitHandoff, setSubmitHandoff] = React.useState<{
     focusPending: boolean;
@@ -2057,15 +2047,15 @@ function DiscussionPopover({
     };
   }, [comments]);
 
-  const pendingMountIdRef = React.useRef(pendingMountId);
+  const pendingIdRef = React.useRef(pendingId);
   useIsomorphicLayoutEffect(() => {
-    pendingMountIdRef.current = pendingMountId;
+    pendingIdRef.current = pendingId;
     for (const key of [...blockedInteractionsRef.current]) {
-      if (key.startsWith('pending:') && key !== `pending:${pendingMountId}`) {
+      if (key.startsWith('pending:') && key !== `pending:${pendingId}`) {
         blockedInteractionsRef.current.delete(key);
       }
     }
-  }, [pendingMountId]);
+  }, [pendingId]);
 
   const setInteractionBlocked = React.useCallback(
     (key: string, blocked: boolean) => {
@@ -2201,11 +2191,11 @@ function DiscussionPopover({
           side={marginAnchor ? 'right' : 'bottom'}
           sideOffset={marginAnchor ? 0 : undefined}
         >
-          {pending && pendingMountId !== null ? (
+          {pending && pendingId !== null ? (
             <NewComment
               autoFocus={placedAnchor === anchorElement}
               focusEditor={focusEditor}
-              key={pendingMountId}
+              key={pendingId}
               onCreated={(threadId, token) => {
                 setSubmitHandoff((previous) => {
                   if (!previous || previous.token !== token) return previous;
@@ -2217,10 +2207,10 @@ function DiscussionPopover({
                 });
               }}
               onInteractionChange={(blocked) => {
-                const key = `pending:${pendingMountId}`;
+                const key = `pending:${pendingId}`;
                 setInteractionBlocked(
                   key,
-                  blocked && pendingMountIdRef.current === pendingMountId
+                  blocked && pendingIdRef.current === pendingId
                 );
               }}
               onSubmitFailed={(token) => {

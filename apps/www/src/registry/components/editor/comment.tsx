@@ -33,6 +33,7 @@ import {
   type CommentInvalidReason,
   type CommentMessage,
   type CommentMutationResult,
+  type CommentThread,
   fitCommentBody,
 } from 'platejs/comments';
 import { CommentsPlugin, useCommentThread } from 'platejs/comments/react';
@@ -75,14 +76,23 @@ export const createCommentValue = (text = ''): Value => [
   { children: [{ text }], type: 'paragraph' },
 ];
 
-const cloneCommentValue = (body: Value): Value => structuredClone(body);
 const getCommentText = (body: Value) =>
   body.map((node) => NodeApi.string(node)).join('\n');
-const normalizeBody = (body: Value) =>
-  getCommentText(body).trim() ? cloneCommentValue(body) : null;
+const normalizeBody = (body: Value): Value | null =>
+  getCommentText(body).trim() ? body : null;
 
-const replyDraftsByEditor = new WeakMap<object, Map<string, Value>>();
-const pendingCommentDrafts = new WeakMap<object, Value>();
+const pendingDraftKey = (pendingId: string) => `pending:${pendingId}`;
+const replyDraftKey = (threadId: string) => `reply:${threadId}`;
+
+type DraftStoreEntry = {
+  drafts: Map<string, Value>;
+  listeners: Set<() => void>;
+  pendingPruneEditor?: object;
+  unsubscribePending?: () => void;
+  unsubscribeThreads?: () => void;
+};
+
+const commentDraftsByOwner = new WeakMap<object, DraftStoreEntry>();
 
 const getDraftOwner = (editor: ReturnType<typeof useEditor>): object => {
   try {
@@ -92,13 +102,105 @@ const getDraftOwner = (editor: ReturnType<typeof useEditor>): object => {
   }
 };
 
+const getOrCreateDraftEntry = (owner: object): DraftStoreEntry => {
+  let entry = commentDraftsByOwner.get(owner);
+  if (!entry) {
+    entry = {
+      drafts: new Map(),
+      listeners: new Set(),
+    };
+    commentDraftsByOwner.set(owner, entry);
+  }
+  return entry;
+};
+
+const notifyDraftEntry = (entry: DraftStoreEntry) => {
+  for (const listener of [...entry.listeners]) {
+    listener();
+  }
+};
+
+const cleanupDraftEntryIfEmpty = (owner: object, entry: DraftStoreEntry) => {
+  if (entry.drafts.size > 0 || entry.listeners.size > 0) return;
+  entry.unsubscribeThreads?.();
+  entry.unsubscribePending?.();
+  entry.pendingPruneEditor = undefined;
+  entry.unsubscribeThreads = undefined;
+  entry.unsubscribePending = undefined;
+  commentDraftsByOwner.delete(owner);
+};
+
+const ensureThreadDraftPruning = (
+  editor: ReturnType<typeof useEditor>,
+  owner: object,
+  entry: DraftStoreEntry
+) => {
+  if (entry.unsubscribeThreads) return;
+  const portal = editor.plugin(CommentsPlugin);
+  if (!portal.installed) return;
+  const comments = portal.api;
+  entry.unsubscribeThreads = comments.subscribeSnapshot(() => {
+    const existingIds = new Set(comments.getSnapshot().threadIds);
+    let changed = false;
+    for (const key of [...entry.drafts.keys()]) {
+      if (!key.startsWith('reply:')) continue;
+      const threadId = key.slice('reply:'.length);
+      if (!existingIds.has(threadId)) {
+        entry.drafts.delete(key);
+        changed = true;
+      }
+    }
+    if (changed) {
+      notifyDraftEntry(entry);
+      cleanupDraftEntryIfEmpty(owner, entry);
+    }
+  });
+};
+
+const ensurePendingDraftPruning = (
+  editor: ReturnType<typeof useEditor>,
+  owner: object,
+  entry: DraftStoreEntry,
+  pendingId: string
+) => {
+  if (entry.unsubscribePending && entry.pendingPruneEditor === editor) return;
+  const portal = editor.plugin(CommentsPlugin);
+  if (!portal.installed) return;
+  const comments = portal.api;
+  // Only bind pending pruning to an unmasked view observing this pending ID.
+  if (comments.getSnapshot().pending?.id !== pendingId) return;
+  entry.unsubscribePending?.();
+  entry.pendingPruneEditor = editor;
+  entry.unsubscribePending = comments.subscribeSnapshot(() => {
+    const activePendingId = comments.getSnapshot().pending?.id ?? null;
+    let changed = false;
+    for (const key of [...entry.drafts.keys()]) {
+      if (!key.startsWith('pending:')) continue;
+      const id = key.slice('pending:'.length);
+      if (id !== activePendingId) {
+        entry.drafts.delete(key);
+        changed = true;
+      }
+    }
+    if (activePendingId === null) {
+      entry.unsubscribePending?.();
+      entry.unsubscribePending = undefined;
+      entry.pendingPruneEditor = undefined;
+    }
+    if (changed) {
+      notifyDraftEntry(entry);
+      cleanupDraftEntryIfEmpty(owner, entry);
+    }
+  });
+};
+
 const getReplyDraft = (
   editor: ReturnType<typeof useEditor>,
   threadId: string
-): Value | undefined => {
-  const draft = replyDraftsByEditor.get(getDraftOwner(editor))?.get(threadId);
-  return draft ? cloneCommentValue(draft) : undefined;
-};
+): Value | undefined =>
+  commentDraftsByOwner
+    .get(getDraftOwner(editor))
+    ?.drafts.get(replyDraftKey(threadId));
 
 const setReplyDraft = (
   editor: ReturnType<typeof useEditor>,
@@ -106,28 +208,134 @@ const setReplyDraft = (
   body: Value | null
 ) => {
   const owner = getDraftOwner(editor);
-  if (!body) {
-    const drafts = replyDraftsByEditor.get(owner);
-    drafts?.delete(threadId);
-    if (drafts?.size === 0) replyDraftsByEditor.delete(owner);
+  const key = replyDraftKey(threadId);
+  const portal = editor.plugin(CommentsPlugin);
+  if (body && portal.installed && !portal.api.getThread(threadId)) {
+    const existing = commentDraftsByOwner.get(owner);
+    if (existing?.drafts.delete(key)) {
+      notifyDraftEntry(existing);
+      cleanupDraftEntryIfEmpty(owner, existing);
+    }
     return;
   }
-  let drafts = replyDraftsByEditor.get(owner);
-  if (!drafts) {
-    drafts = new Map();
-    replyDraftsByEditor.set(owner, drafts);
+  if (!body) {
+    const entry = commentDraftsByOwner.get(owner);
+    if (!entry) return;
+    if (entry.drafts.delete(key)) {
+      notifyDraftEntry(entry);
+    }
+    cleanupDraftEntryIfEmpty(owner, entry);
+    return;
   }
-  drafts.set(threadId, cloneCommentValue(body));
+  const entry = getOrCreateDraftEntry(owner);
+  ensureThreadDraftPruning(editor, owner, entry);
+  const previous = entry.drafts.get(key);
+  entry.drafts.set(key, body);
+  if (previous !== body) {
+    notifyDraftEntry(entry);
+  }
 };
 
-export const getPendingCommentDraft = (pending: object): Value | undefined => {
-  const draft = pendingCommentDrafts.get(pending);
-  return draft ? cloneCommentValue(draft) : undefined;
+const useHasReplyDraft = (
+  editor: ReturnType<typeof useEditor>,
+  threadId: string
+): boolean => {
+  const owner = getDraftOwner(editor);
+  const key = replyDraftKey(threadId);
+  const subscribe = React.useCallback(
+    (listener: () => void) => {
+      const entry = getOrCreateDraftEntry(owner);
+      entry.listeners.add(listener);
+      return () => {
+        entry.listeners.delete(listener);
+        cleanupDraftEntryIfEmpty(owner, entry);
+      };
+    },
+    [owner]
+  );
+  const getSnapshot = React.useCallback(
+    () => Boolean(commentDraftsByOwner.get(owner)?.drafts.has(key)),
+    [key, owner]
+  );
+
+  return React.useSyncExternalStore(subscribe, getSnapshot, () => false);
 };
 
-export const setPendingCommentDraft = (pending: object, body: Value | null) => {
-  if (!body) pendingCommentDrafts.delete(pending);
-  else pendingCommentDrafts.set(pending, cloneCommentValue(body));
+export const getPendingCommentDraft = (
+  editor: ReturnType<typeof useEditor>,
+  pendingId: string
+): Value | undefined =>
+  commentDraftsByOwner
+    .get(getDraftOwner(editor))
+    ?.drafts.get(pendingDraftKey(pendingId));
+
+export const setPendingCommentDraft = (
+  editor: ReturnType<typeof useEditor>,
+  pendingId: string,
+  body: Value | null
+) => {
+  const owner = getDraftOwner(editor);
+  const key = pendingDraftKey(pendingId);
+  const portal = editor.plugin(CommentsPlugin);
+  if (
+    body &&
+    portal.installed &&
+    portal.api.getSnapshot().pending?.id !== pendingId
+  ) {
+    const existing = commentDraftsByOwner.get(owner);
+    if (existing?.drafts.delete(key)) {
+      notifyDraftEntry(existing);
+      cleanupDraftEntryIfEmpty(owner, existing);
+    }
+    return;
+  }
+  if (!body) {
+    const entry = commentDraftsByOwner.get(owner);
+    if (!entry) return;
+    if (entry.drafts.delete(key)) {
+      notifyDraftEntry(entry);
+    }
+    cleanupDraftEntryIfEmpty(owner, entry);
+    return;
+  }
+  const entry = getOrCreateDraftEntry(owner);
+  ensurePendingDraftPruning(editor, owner, entry, pendingId);
+  const previous = entry.drafts.get(key);
+  entry.drafts.set(key, body);
+  if (previous !== body) {
+    notifyDraftEntry(entry);
+  }
+};
+
+/** Whether the user authored, requested, or replied in a comment thread. */
+export const isOwnCommentThread = (
+  thread: CommentThread,
+  userId: string | undefined
+): boolean =>
+  Boolean(userId) &&
+  (thread.userId === userId ||
+    thread.data?.requestedBy === userId ||
+    thread.messages.some((entry) => entry.userId === userId));
+
+/** Whether a thread matches a normalized lowercase search query across excerpt, authors, and message text. */
+export const matchesCommentQuery = (
+  thread: CommentThread,
+  normalizedQuery: string,
+  getUserName: (userId: string) => string
+): boolean => {
+  if (normalizedQuery.length === 0) return true;
+  if (thread.excerpt.toLowerCase().includes(normalizedQuery)) return true;
+  if (getUserName(thread.userId).toLowerCase().includes(normalizedQuery)) {
+    return true;
+  }
+
+  return thread.messages.some((entry) => {
+    if (getUserName(entry.userId).toLowerCase().includes(normalizedQuery)) {
+      return true;
+    }
+
+    return getCommentText(entry.body).toLowerCase().includes(normalizedQuery);
+  });
 };
 
 const COMMENT_INVALID_REASONS: Record<CommentInvalidReason, string> = {
@@ -736,9 +944,7 @@ export function CommentThreadCard({
   const replyFocusRef = React.useRef<(() => void) | null>(null);
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [replyVersion, setReplyVersion] = React.useState(0);
-  const [hasReplyDraft, setHasReplyDraft] = React.useState(() =>
-    Boolean(getReplyDraft(editor, id))
-  );
+  const hasReplyDraft = useHasReplyDraft(editor, id);
   const interactionsRef = React.useRef<ReadonlySet<string>>(new Set());
   const unmountedRef = React.useRef(false);
   const [interactions, setInteractions] = React.useState<ReadonlySet<string>>(
@@ -869,7 +1075,6 @@ export function CommentThreadCard({
               hasReplyDraft || interactions.has('reply')
                 ? () => {
                     setReplyDraft(editor, id, null);
-                    setHasReplyDraft(false);
                     setReplyInteraction(false);
                     setReplyVersion((version) => version + 1);
                   }
@@ -877,14 +1082,12 @@ export function CommentThreadCard({
             }
             onDraftChange={(draft) => {
               setReplyDraft(editor, id, draft);
-              setHasReplyDraft(Boolean(draft));
             }}
             onInteractionChange={setReplyInteraction}
             onSubmit={async (body) => {
               const result = await comments.reply(id, body);
               if (result.status === 'applied') {
                 setReplyDraft(editor, id, null);
-                setHasReplyDraft(false);
               }
               return result;
             }}

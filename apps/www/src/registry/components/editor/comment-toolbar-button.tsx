@@ -11,7 +11,6 @@ import {
   createEditorView,
   getEditorRuntimeOwner,
   type NamedRootKey,
-  NodeApi,
   type NodeKey,
   type Range,
   RangeApi,
@@ -43,7 +42,11 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { CommentThreadCard } from '@/registry/components/editor/comment';
+import {
+  CommentThreadCard,
+  isOwnCommentThread,
+  matchesCommentQuery,
+} from '@/registry/components/editor/comment';
 import { useEditorActionGuard } from '@/registry/components/editor/editor';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useUserDirectory } from '@/registry/components/editor/user-directory';
@@ -393,35 +396,15 @@ function AllCommentsDialog({
     };
     const nextEligible: string[] = [];
 
+    const getUserName = (userId: string) =>
+      userDirectory.getUser(userId)?.name ?? userId;
+
     for (const thread of threads) {
-      const isMine =
-        Boolean(editor.userId) &&
-        (thread.userId === editor.userId ||
-          thread.data?.requestedBy === editor.userId ||
-          thread.messages.some((entry) => entry.userId === editor.userId));
+      const isMine = isOwnCommentThread(thread, editor.userId);
       const isOpen = thread.resolution === null;
 
-      if (normalizedQuery.length > 0) {
-        const matchesExcerpt = thread.excerpt
-          .toLowerCase()
-          .includes(normalizedQuery);
-        const matchesThreadAuthor = (
-          userDirectory.getUser(thread.userId)?.name ?? thread.userId
-        )
-          .toLowerCase()
-          .includes(normalizedQuery);
-        const matchesMessage = thread.messages.some((entry) => {
-          const authorName =
-            userDirectory.getUser(entry.userId)?.name ?? entry.userId;
-          if (authorName.toLowerCase().includes(normalizedQuery)) return true;
-          const bodyText = entry.body
-            .map((node) => NodeApi.string(node))
-            .join('\n');
-          return bodyText.toLowerCase().includes(normalizedQuery);
-        });
-        if (!matchesExcerpt && !matchesThreadAuthor && !matchesMessage) {
-          continue;
-        }
+      if (!matchesCommentQuery(thread, normalizedQuery, getUserName)) {
+        continue;
       }
 
       nextCounts.all += 1;

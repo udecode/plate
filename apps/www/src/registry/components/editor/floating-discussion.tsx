@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import { type Range, RangeApi } from 'platejs';
+import { getEditorRuntimeOwner, type Range, RangeApi } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { AuthoredReactPlugin, useActiveAuthored } from 'platejs/authored/react';
 import { BaseCommentsPlugin } from 'platejs/comments';
@@ -17,6 +17,7 @@ import {
   requestMeasure,
   useEditor,
   useEditorSelector,
+  useIsomorphicLayoutEffect,
 } from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
@@ -42,6 +43,8 @@ import {
   type FloatingDiscussionItem,
   measureFloatingDiscussionAnchorTops,
   readFloatingDiscussionItems,
+  resolveFloatingDiscussionColumn,
+  resolveFloatingDiscussionZoom,
 } from '@/registry/components/editor/floating-discussion-layout';
 
 const MARGIN_GAP = 32;
@@ -51,8 +54,110 @@ const PENDING_ID = FLOATING_DISCUSSION_PENDING_ID;
 
 type RuntimeEditor = ReturnType<typeof useEditor>;
 
-const COMMENTS_PANEL_OPEN = '[data-comments-panel-open="true"]';
-const COMMENTS_PANEL_COMPOSER = '[data-comments-panel-composer="true"]';
+type CommentsPanelState = Readonly<{ composer: boolean; open: boolean }>;
+type CommentsPanelClaim = { composer: boolean };
+type CommentsPanelRegistry = {
+  claims: Set<CommentsPanelClaim>;
+  listeners: Set<() => void>;
+  snapshot: CommentsPanelState;
+};
+
+const EMPTY_COMMENTS_PANEL_STATE: CommentsPanelState = Object.freeze({
+  composer: false,
+  open: false,
+});
+
+const commentsPanelByOwner = new WeakMap<object, CommentsPanelRegistry>();
+
+const getCommentsPanelOwner = (editor: RuntimeEditor): object => {
+  try {
+    return getEditorRuntimeOwner(editor);
+  } catch {
+    return editor;
+  }
+};
+
+const getOrCreateCommentsPanelRegistry = (
+  owner: object
+): CommentsPanelRegistry => {
+  let registry = commentsPanelByOwner.get(owner);
+  if (!registry) {
+    registry = {
+      claims: new Set(),
+      listeners: new Set(),
+      snapshot: EMPTY_COMMENTS_PANEL_STATE,
+    };
+    commentsPanelByOwner.set(owner, registry);
+  }
+  return registry;
+};
+
+const syncCommentsPanelSnapshot = (
+  owner: object,
+  registry: CommentsPanelRegistry
+) => {
+  const open = registry.claims.size > 0;
+  let composer = false;
+  for (const claim of registry.claims) {
+    if (claim.composer) {
+      composer = true;
+      break;
+    }
+  }
+  const changed =
+    registry.snapshot.open !== open || registry.snapshot.composer !== composer;
+  if (changed) {
+    registry.snapshot = open
+      ? Object.freeze({ composer, open })
+      : EMPTY_COMMENTS_PANEL_STATE;
+    for (const listener of [...registry.listeners]) {
+      listener();
+    }
+  }
+  if (registry.claims.size === 0 && registry.listeners.size === 0) {
+    commentsPanelByOwner.delete(owner);
+  }
+};
+
+/**
+ * Registers an application Comments sidebar panel for the current editor's
+ * runtime owner so `FloatingDiscussion` yields margin cards (and pending
+ * popovers when `composer` is true) strictly for that editor.
+ */
+export const useRegisterCommentsPanel = (
+  options?: Readonly<{ composer?: boolean }>
+) => {
+  const editor = useEditor();
+  const owner = getCommentsPanelOwner(editor);
+  const composer = Boolean(options?.composer);
+  const claimRef = React.useRef<CommentsPanelClaim | null>(null);
+
+  useIsomorphicLayoutEffect(() => {
+    const claim: CommentsPanelClaim = { composer };
+    claimRef.current = claim;
+    const registry = getOrCreateCommentsPanelRegistry(owner);
+    registry.claims.add(claim);
+    syncCommentsPanelSnapshot(owner, registry);
+
+    return () => {
+      if (claimRef.current === claim) {
+        claimRef.current = null;
+      }
+      registry.claims.delete(claim);
+      syncCommentsPanelSnapshot(owner, registry);
+    };
+  }, [owner]);
+
+  useIsomorphicLayoutEffect(() => {
+    const claim = claimRef.current;
+    if (!claim || claim.composer === composer) return;
+    claim.composer = composer;
+    const registry = commentsPanelByOwner.get(owner);
+    if (registry) {
+      syncCommentsPanelSnapshot(owner, registry);
+    }
+  }, [composer, owner]);
+};
 
 /** Offers a one-click undo after a thread is resolved. */
 export const announceCommentThreadAction = (
@@ -72,55 +177,33 @@ export const announceCommentThreadAction = (
   });
 };
 
-/** Whether the app's Comments panel is mounted, and whether it composes new comments. */
-const useCommentsPanelState = (
-  editableRef: EditableSiblingProps['editableRef']
-) => {
-  const [state, setState] = React.useState({ composer: false, open: false });
+/** Whether an application Comments panel is registered for this editor's runtime owner. */
+const useCommentsPanelState = (editor: RuntimeEditor): CommentsPanelState => {
+  const owner = getCommentsPanelOwner(editor);
+  const subscribe = React.useCallback(
+    (listener: () => void) => {
+      const registry = getOrCreateCommentsPanelRegistry(owner);
+      registry.listeners.add(listener);
+      return () => {
+        registry.listeners.delete(listener);
+        if (registry.claims.size === 0 && registry.listeners.size === 0) {
+          commentsPanelByOwner.delete(owner);
+        }
+      };
+    },
+    [owner]
+  );
+  const getSnapshot = React.useCallback(
+    () =>
+      commentsPanelByOwner.get(owner)?.snapshot ?? EMPTY_COMMENTS_PANEL_STATE,
+    [owner]
+  );
 
-  React.useEffect(() => {
-    const doc = editableRef.current?.ownerDocument ?? document;
-    const read = () => {
-      const panel = doc.querySelector(COMMENTS_PANEL_OPEN);
-      const open = panel !== null;
-      const composer =
-        open &&
-        (panel.matches(COMMENTS_PANEL_COMPOSER) ||
-          doc.querySelector(COMMENTS_PANEL_COMPOSER) !== null);
-
-      setState((current) =>
-        current.open === open && current.composer === composer
-          ? current
-          : { composer, open }
-      );
-    };
-    // Typing mutates only the editable, so those batches skip the query.
-    const observer = new MutationObserver((records) => {
-      const editable = editableRef.current;
-
-      if (
-        editable &&
-        records.every(({ target }) => editable.contains(target))
-      ) {
-        return;
-      }
-      read();
-    });
-
-    read();
-    observer.observe(doc.body, {
-      attributeFilter: [
-        'data-comments-panel-open',
-        'data-comments-panel-composer',
-      ],
-      childList: true,
-      subtree: true,
-    });
-
-    return () => observer.disconnect();
-  }, [editableRef]);
-
-  return state;
+  return React.useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    () => EMPTY_COMMENTS_PANEL_STATE
+  );
 };
 
 type PendingComment = NonNullable<ReturnType<typeof usePendingComment>>;
@@ -226,6 +309,11 @@ const useMarginColumn = (
     const editable = editableRef.current;
     if (!editable) return undefined;
 
+    const container =
+      editable.closest<HTMLElement>('[data-slot="editor-container"]') ??
+      (editable.offsetParent instanceof HTMLElement
+        ? editable.offsetParent
+        : null);
     const key = {};
     let cancel: (() => void) | null = null;
     const schedule = () => {
@@ -236,6 +324,31 @@ const useMarginColumn = (
           const paddingRight = Number.parseFloat(
             getComputedStyle(editable).paddingRight
           );
+
+          if (editable.hasAttribute('data-editor-paged')) {
+            const offsetParent =
+              editable.offsetParent instanceof HTMLElement
+                ? editable.offsetParent
+                : container;
+            const zoom = resolveFloatingDiscussionZoom(editable);
+            const sheetRightPx = offsetParent
+              ? (editable.getBoundingClientRect().right -
+                  offsetParent.getBoundingClientRect().left) /
+                zoom
+              : undefined;
+            const pagedLayout = resolveFloatingDiscussionColumn({
+              containerClientWidth: offsetParent?.clientWidth,
+              editableOffsetLeft: editable.offsetLeft,
+              editableOffsetWidth: editable.offsetWidth,
+              editablePaddingRight: paddingRight,
+              isPaged: true,
+              sheetRightPx,
+            });
+
+            return pagedLayout.visible
+              ? { left: pagedLayout.left, width: pagedLayout.width }
+              : null;
+          }
 
           if (paddingRight < MIN_MARGIN_WIDTH) return null;
 
@@ -267,13 +380,26 @@ const useMarginColumn = (
       });
     };
     const observer = new ResizeObserver(schedule);
+    const attrObserver = new MutationObserver(schedule);
 
     observer.observe(editable);
+    if (container && container !== editable) observer.observe(container);
+    attrObserver.observe(editable, {
+      attributeFilter: ['data-editor-paged', 'data-editor-paged-id'],
+      attributes: true,
+    });
+    if (container) {
+      attrObserver.observe(container, {
+        attributeFilter: ['data-editor-zoom'],
+        attributes: true,
+      });
+    }
     schedule();
 
     return () => {
       cancel?.();
       observer.disconnect();
+      attrObserver.disconnect();
     };
     // A reserved margin changes the padding before the observer hears it, so
     // the column is measured again in the same frame.
@@ -307,7 +433,8 @@ const useCanReserveMargin = (
         read: () =>
           view.innerWidth >= 1200 &&
           editable.clientWidth >= 900 &&
-          editable.dataset.variant !== 'fullWidth',
+          editable.dataset.variant !== 'fullWidth' &&
+          !editable.hasAttribute('data-editor-paged'),
         write: (next) => {
           cancel = null;
           setCanReserve(next);
@@ -315,14 +442,20 @@ const useCanReserveMargin = (
       });
     };
     const observer = new view.ResizeObserver(schedule);
+    const attrObserver = new view.MutationObserver(schedule);
 
     observer.observe(editable);
+    attrObserver.observe(editable, {
+      attributeFilter: ['data-editor-paged'],
+      attributes: true,
+    });
     view.addEventListener('resize', schedule);
     schedule();
 
     return () => {
       cancel?.();
       observer.disconnect();
+      attrObserver.disconnect();
       view.removeEventListener('resize', schedule);
     };
   }, [editor, editableRef]);
@@ -432,10 +565,8 @@ function FloatingColumn({
   const observerRef = React.useRef<ResizeObserver | null>(null);
   // The editor focuses only on its first autoFocus, so each new comment gets
   // a fresh composer, mounted with focus once its card sits at the selection.
-  const [placed, setPlaced] = React.useState<{
-    generation: number;
-    pending: PendingComment;
-  } | null>(null);
+  const [placedPending, setPlacedPending] =
+    React.useState<PendingComment | null>(null);
 
   const resolvedActiveSuggestionGroupId = useEditorSelector(
     (current) =>
@@ -511,15 +642,10 @@ function FloatingColumn({
 
           setTops((current) => (sameTops(current, next) ? current : next));
           if (pendingItem?.kind === 'pending' && next.has(PENDING_ID)) {
-            const { pending: placedPending } = pendingItem;
+            const { pending: nextPlacedPending } = pendingItem;
 
-            setPlaced((current) =>
-              current?.pending === placedPending
-                ? current
-                : {
-                    generation: (current?.generation ?? 0) + 1,
-                    pending: placedPending,
-                  }
+            setPlacedPending((current) =>
+              current === nextPlacedPending ? current : nextPlacedPending
             );
           }
         },
@@ -716,11 +842,11 @@ function FloatingColumn({
           {item.kind === 'pending' && (
             <CommentComposer
               ariaLabel="New comment"
-              autoFocus={placed?.pending === pending}
-              initialBody={getPendingCommentDraft(item.pending)}
-              key={placed?.generation}
+              autoFocus={placedPending === pending}
+              initialBody={getPendingCommentDraft(editor, item.pending.id)}
+              key={item.pending.id}
               onCancel={() => {
-                setPendingCommentDraft(item.pending, null);
+                setPendingCommentDraft(editor, item.pending.id, null);
                 if (submittingPendingRef.current === item.pending) {
                   submittingPendingRef.current = null;
                 }
@@ -728,7 +854,7 @@ function FloatingColumn({
                 comments.cancel();
               }}
               onDraftChange={(draft) =>
-                setPendingCommentDraft(item.pending, draft)
+                setPendingCommentDraft(editor, item.pending.id, draft)
               }
               onSubmit={async (body) => {
                 submittingPendingRef.current = item.pending;
@@ -736,7 +862,7 @@ function FloatingColumn({
                   const result = await comments.create(body);
 
                   if (result.status === 'applied') {
-                    setPendingCommentDraft(item.pending, null);
+                    setPendingCommentDraft(editor, item.pending.id, null);
                   }
                   if (
                     result.status === 'applied' &&
@@ -789,10 +915,10 @@ const HIDE_BLOCK_TRIGGERS =
 // Room for the text column beside a 284px card column, with the text column
 // centered when the page is wide enough. The page title follows the text.
 const RESERVE_MARGIN = `
-[data-document-surface]:has([data-floating-discussion-margin="true"]) > [data-node-selection-start],
-*:has(> [data-floating-discussion-margin="true"]) [data-editor="true"][data-variant="default"]:not([data-floating-discussion] *),
-*:has(> [data-floating-discussion-margin="true"]) [data-editor="true"][data-variant="demo"]:not([data-floating-discussion] *),
-*:has(> [data-floating-discussion-margin="true"]) > [contenteditable="true"]:not([data-variant="comment"]):not([data-variant="fullWidth"]) {
+[data-document-surface]:not([data-editor-paged]):has([data-floating-discussion-margin="true"]) > [data-node-selection-start],
+*:has(> [data-floating-discussion-margin="true"]) [data-editor="true"][data-variant="default"]:not([data-floating-discussion] *):not([data-editor-paged]):not([data-editor-paged] *),
+*:has(> [data-floating-discussion-margin="true"]) [data-editor="true"][data-variant="demo"]:not([data-floating-discussion] *):not([data-editor-paged]):not([data-editor-paged] *),
+*:has(> [data-floating-discussion-margin="true"]) > [contenteditable="true"]:not([data-variant="comment"]):not([data-variant="fullWidth"]):not([data-editor-paged]) {
   padding-inline-start: max(64px, calc(100% - 700px - max(284px, calc(50% - 350px)))) !important;
   padding-inline-end: max(284px, calc(50% - 350px)) !important;
 }`;
@@ -811,7 +937,7 @@ function FloatingDiscussion({ editableRef }: EditableSiblingProps) {
   );
   const openThreadIds = useOpenCommentThreadIds();
   const items = useFloatingItems(editor, openThreadIds, suggestions);
-  const commentsPanel = useCommentsPanelState(editableRef);
+  const commentsPanel = useCommentsPanelState(editor);
   const canReserveMargin = useCanReserveMargin(editor, editableRef);
   const reserveMargin =
     !commentsPanel.open && canReserveMargin && items.length > 0;
@@ -819,9 +945,9 @@ function FloatingDiscussion({ editableRef }: EditableSiblingProps) {
   const pending = usePendingComment();
   const activeCommentIds = useActiveCommentIds();
   const PopoverDiscussion = DiscussionSlots.afterEditable;
-  // The Comments panel already lists threads (and composes new comments when
-  // it sets `data-comments-panel-composer="true"`), so hide duplicate floating
-  // cards and popovers while it is open.
+  // A registered Comments panel already lists threads (and composes new
+  // comments when registered with `composer: true`), so hide duplicate
+  // floating cards and popovers while it is open.
   const suppressPopover =
     commentsPanel.open &&
     ((Boolean(pending) && commentsPanel.composer) ||

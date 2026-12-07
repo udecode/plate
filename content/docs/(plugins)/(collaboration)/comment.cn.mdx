@@ -629,7 +629,9 @@ if (result.status === "applied") {
 
 ### 复制的 UI
 
-复制的 `comment` 项提供的 `CommentKit` 配置高亮样式，`useActiveCommentIds()` 读取已挂载视图的 `activeIds()`。`DiscussionKit` 添加区块按钮和浮动线程视图。复制的 `user-directory` 项提供的 `UserDirectoryProvider`、`useUser` 和 `useUserDirectory` 在 `EditorRoot` 上方提供 `UserProfile` 记录。使用导出的 `CommentThreadCard` 和 `CommentComposer` 构建自定义线程布局。
+复制的 `comment` 项提供的 `CommentKit` 配置高亮样式。从 `platejs/comments/react` 导入 `useActiveCommentIds`、`usePendingComment`、`useCommentThread` 和 `useOpenCommentThreadIds`，分别读取当前视图的活跃线程、待提交输入（`{ excerpt, id }`）、单个线程以及未解决线程 ID。`DiscussionKit` 添加区块按钮和浮动线程视图。复制的 `user-directory` 项提供的 `UserDirectoryProvider`、`useUser` 和 `useUserDirectory` 在 `EditorRoot` 上方提供 `UserProfile` 记录。使用导出的 `CommentThreadCard` 和 `CommentComposer` 构建自定义线程布局。
+
+如需在宽屏右侧栏以无重叠方式堆叠评论与建议卡片（并在窄屏自动回退到气泡弹窗），请安装 MIT `floating-discussion` 项并使用 `FloatingDiscussionKit`；自定义侧边栏评论面板在 `EditorRoot` 内调用 `useRegisterCommentsPanel({ composer: true })`，即可仅针对当前编辑器运行时让出右侧栏卡片与新建气泡，不影响页面中的其他编辑器。
 
 ### `CommentComposer`
 
