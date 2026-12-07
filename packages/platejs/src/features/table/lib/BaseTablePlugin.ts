@@ -4658,67 +4658,36 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
 
           return next();
         }),
-        handle(editorCommands.delete, ({ input, state }) => {
-          const selection = state.selection();
+        handle(editorCommands.delete, ({ state }) => {
           const selectionValue = state.selection.value();
 
-          if (!selection && !selectionValue) return false;
-
           if (
-            state.selection.nodeMode() !== null ||
-            SelectionApi.isGrid(selectionValue)
+            !selectionValue ||
+            (state.selection.nodeMode() === null &&
+              !SelectionApi.isGrid(selectionValue))
           ) {
-            const view = readTableSelection(state, {
-              cellTypes: [
-                context.editor.plugin(BaseTableCellPlugin).schema.type,
-              ],
-              tableType: context.schema.type,
-            });
-
-            if (!isEditableTableCellOrRowSelection(state, view)) {
-              return false;
-            }
-
-            return state.transaction((tx) => {
-              clearTableCellEntries(
-                context.editor,
-                tx,
-                view.cellEntries,
-                false,
-                view.root
-              );
-              setTableCellNodeSelection(tx, view);
-            });
-          }
-
-          if (!selection || !state.selection.isCollapsed()) {
             return false;
           }
 
-          const reverse = input.direction === 'forward';
-          const cellEntry = state.nodes.block({
-            type: BaseTableCellPlugin,
+          const view = readTableSelection(state, {
+            cellTypes: [context.editor.plugin(BaseTableCellPlugin).schema.type],
+            tableType: context.schema.type,
           });
 
-          if (cellEntry) return false;
-
-          const nextPoint = reverse
-            ? state.points.after(selection, { unit: input.unit })
-            : state.points.before(selection, { unit: input.unit });
-
-          if (
-            nextPoint &&
-            state.nodes.block({
-              at: nextPoint,
-              type: BaseTableCellPlugin,
-            })
-          ) {
-            return state.transaction((tx) => {
-              tx.selection.move({ reverse: !reverse });
-            });
+          if (!isEditableTableCellOrRowSelection(state, view)) {
+            return false;
           }
 
-          return false;
+          return state.transaction((tx) => {
+            clearTableCellEntries(
+              context.editor,
+              tx,
+              view.cellEntries,
+              false,
+              view.root
+            );
+            setTableCellNodeSelection(tx, view);
+          });
         }),
         handle(editorCommands.deleteSlice, ({ input, state }) => {
           const view = readTableSelection(state, {
