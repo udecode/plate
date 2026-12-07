@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-deck-overflow-autofit-split-and-scroll",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-deck-overflow-autofit-split-and-scroll.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Default Deck Auto-fit on with 0.78-floor whole-slide scaling, 1-click Split slide, Present scroll safety net, and inline Markdown table parsing",
+  "targets": [
+    {
+      "name": "deck",
+      "files": [
+        "apps/www/src/registry/components/editor/deck-design.ts",
+        "apps/www/src/registry/components/editor/deck-lenses.ts",
+        "apps/www/src/registry/components/editor/deck-presenter.tsx",
+        "apps/www/src/registry/components/editor/deck-toolbar-button.tsx",
+        "apps/www/src/registry/components/editor/deck-workbench.tsx",
+        "apps/www/src/registry/components/editor/deck.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-deck-default-auto-fit-0-7a3c5819",
+      "kind": "fix",
+      "summary": "Default Deck Auto-fit on with 0.78-floor whole-slide scaling, 1-click Split slide, Present scroll safety net, and inline Markdown table parsing",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["deck"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-deck-overflow-autofit-split-and-scroll",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

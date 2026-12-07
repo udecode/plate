@@ -90,6 +90,7 @@ import {
   type DeckSlideTransition,
   type DeckStepRevealMode,
   printDeck,
+  splitDeckSlide,
   useDeckDesignRecord,
   useProjectedDeck,
 } from '@/registry/components/editor/deck-presenter';
@@ -555,7 +556,7 @@ function DeckDesignPanel({
   const activeAspectRatio = design.aspectRatio ?? '16:9';
   const activeAccentStyle = design.accentStyle ?? 'color';
   const activePhotoTextStyle = design.photoTextStyle ?? 'plain';
-  const autoFitEnabled = design.autoFit ?? false;
+  const autoFitEnabled = design.autoFit ?? true;
   const textContrast = getContrastRatio(tokens.foreground, tokens.background);
   const contrastIssues = checkDeckDesignContrast(tokens, activeAccentStyle);
   const contrastPoor = textContrast < 4.5;
@@ -1639,6 +1640,13 @@ function DeckWorkbenchInner({
       if (/kpi|metric|chart/i.test(promptText)) {
         return 'KPI conversion needs a connected AI model. Try "Tighten to 3 short bullets" or "Add speaker notes".';
       }
+      if (/overflow|split/i.test(promptText)) {
+        const didSplit = splitDeckSlide(editor, slide, options);
+
+        return didSplit
+          ? `Split slide ${slideNumber} into two slides. Press Cmd+Z to undo.`
+          : `Slide ${slideNumber} has no extra blocks to split.`;
+      }
       if (/note/i.test(promptText)) {
         if (slide.notesText.trim()) {
           return `Slide ${slideNumber} already has speaker notes. Edit them in Document view.`;
@@ -2423,8 +2431,32 @@ function DeckSlidesWorkspace({
               editor={editor}
               mode="live"
               onAutoFitScaleChange={setAutoFitScale}
+              onCondenseSlide={
+                hasAiHandler
+                  ? () => {
+                      void runSlideAgent('Fix vertical overflow');
+                    }
+                  : undefined
+              }
               onOverflowChange={setOverflowPx}
               onPhotoIssueChange={setPhotoIssue}
+              onSplitSlide={
+                activeSlide.kind === 'document'
+                  ? (splitBlockIndex) => {
+                      const didSplit = splitDeckSlide(editor, activeSlide, {
+                        ...options,
+                        splitBlockIndex,
+                      });
+
+                      if (didSplit) {
+                        setStatus({
+                          message: `Split slide ${activeIndex + 1} into two slides. Press Cmd+Z to undo.`,
+                          tone: 'info',
+                        });
+                      }
+                    }
+                  : undefined
+              }
               options={options}
               photoTextStyle={effectiveDesign.photoTextStyle}
               presentation={presentation}

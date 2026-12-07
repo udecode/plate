@@ -129,6 +129,7 @@ export const DECK_LAYOUT_CHANGE_ID = 'deck-outline-layout';
 
 export const DECK_SLIDE_MAX_BULLETS = 5;
 export const DECK_SLIDE_MAX_BULLET_CHARS = 120;
+export const DECK_SLIDE_MAX_VERTICAL_UNITS = 9.5;
 
 /**
  * Reusable prompt guidelines for `DeckOutlineAiGenerator` hosts enforcing
@@ -138,6 +139,7 @@ export const DECK_SLIDE_MAX_BULLET_CHARS = 120;
 export const DECK_AI_AUTHORING_GUIDELINES = [
   'Target a 16:9 slide stage with zero vertical overflow.',
   'Keep at most 5 short bullets per slide (<= 120 chars each); split into two slides instead of shrinking text.',
+  'Budget tables and callouts together: keep <= 4 data rows when pairing a table with a callout, <= 6 rows standalone, and <= 12 lines of code per slide.',
   'Prefer visual layouts (`metrics`, `chart`, `diagram`, `two-column`, `comparison`, `callout`) over consecutive bullet slides.',
   'Put spoken script and pacing cues in `notes` and optional `durationSeconds`, never on screen.',
 ].join('\n');
@@ -280,6 +282,87 @@ function parseChartFenceLines(
 }
 
 /**
+ * Estimate a slide's vertical consumption on a 16:9 stage in normalized units
+ * (1 unit ≈ 10% of usable stage height) across headings, tables, callouts,
+ * code blocks, columns, bullets, and visual blocks.
+ */
+export function estimateDeckSlideVerticalUnits(
+  slide: DeckOutlineSlideSpec
+): number {
+  let units = 1.4;
+
+  if (slide.subtitle) {
+    units += 0.8 + Math.floor(slide.subtitle.length / 90) * 0.4;
+  }
+
+  if (slide.table && slide.table.headers.length > 0) {
+    units += 1.3;
+
+    for (const row of slide.table.rows) {
+      const longestCell = row.reduce(
+        (max, cell) => Math.max(max, cell.trim().length),
+        0
+      );
+      const wrapExtra =
+        longestCell > 42 ? Math.ceil((longestCell - 42) / 42) * 0.45 : 0;
+
+      units += 1.05 + wrapExtra;
+    }
+  }
+
+  if (slide.code) {
+    const lineCount = slide.code.content.split('\n').length;
+
+    units += 1.2 + lineCount * 0.45;
+  }
+
+  if (slide.columns && slide.columns.length >= 2) {
+    const tallestCol = slide.columns.reduce(
+      (max, col) =>
+        Math.max(
+          max,
+          (col.heading ? 1 : 0) +
+            col.bullets.reduce(
+              (sum, bullet) => sum + 1 + (bullet.length > 70 ? 0.4 : 0),
+              0
+            )
+        ),
+      0
+    );
+
+    units += tallestCol;
+  }
+
+  if (slide.bullets && slide.bullets.length > 0) {
+    for (const bullet of slide.bullets) {
+      units += 0.95 + (bullet.length > 85 ? 0.45 : 0);
+    }
+  }
+
+  if (slide.callout) {
+    units += 1.6 + Math.floor(slide.callout.text.length / 95) * 0.45;
+  }
+
+  if (slide.metrics && slide.metrics.length > 0) {
+    units += Math.ceil(slide.metrics.length / 3) * 3.2;
+  }
+
+  if (slide.chart && slide.chart.data.length > 0) {
+    units += 5.2;
+  }
+
+  if (slide.diagram?.source) {
+    units += 5.4;
+  }
+
+  if (slide.math?.latex) {
+    units += 2;
+  }
+
+  return Math.round(units * 10) / 10;
+}
+
+/**
  * Audit a slide plan against 16:9 vertical-budget density rules and return
  * actionable split suggestions for dense slides.
  */
@@ -293,11 +376,13 @@ export function checkSlideDensityWarnings(
 
     if (!slide) continue;
     const label = `Slide ${idx + 1} ("${slide.title}")`;
+    let emittedSlideWarning = false;
 
     if (slide.bullets && slide.bullets.length > DECK_SLIDE_MAX_BULLETS) {
       warnings.push(
         `${label} has ${slide.bullets.length} bullets (recommended max ${DECK_SLIDE_MAX_BULLETS}); consider splitting into two slides.`
       );
+      emittedSlideWarning = true;
     }
 
     const longBullet = slide.bullets?.find(
@@ -307,6 +392,29 @@ export function checkSlideDensityWarnings(
     if (longBullet) {
       warnings.push(
         `${label} has a long bullet (${longBullet.length} chars); shorten copy to avoid 16:9 overflow.`
+      );
+      emittedSlideWarning = true;
+    }
+
+    const verticalUnits = estimateDeckSlideVerticalUnits(slide);
+
+    if (verticalUnits > DECK_SLIDE_MAX_VERTICAL_UNITS && !emittedSlideWarning) {
+      const reasons: string[] = [];
+
+      if (slide.table && slide.table.rows.length > 0) {
+        reasons.push(`${slide.table.rows.length}-row table`);
+      }
+      if (slide.callout) reasons.push('callout');
+      if (slide.code) {
+        reasons.push(`${slide.code.content.split('\n').length}-line code`);
+      }
+      if (slide.bullets && slide.bullets.length > 0) {
+        reasons.push(`${slide.bullets.length} bullets`);
+      }
+      const detail = reasons.length > 0 ? ` (${reasons.join(' + ')})` : '';
+
+      warnings.push(
+        `${label} exceeds the 16:9 vertical budget${detail}; split into two slides or trim rows to avoid overflow.`
       );
     }
   }
@@ -366,7 +474,7 @@ export function lintDeckSlideReadability(
   if (options.overflowPx && options.overflowPx > 0) {
     issues.push({
       code: 'text-overflow',
-      fix: 'Enable Auto-fit in Design, shorten copy, or split this slide.',
+      fix: 'Click Split slide to move overflowing blocks, shorten copy, or keep Auto-fit enabled.',
       level: 'error',
       message: `Content runs ${options.overflowPx}px past the ${aspectRatio} frame.`,
       slideIndex,
@@ -1144,6 +1252,46 @@ export async function generateDeckLayoutPlan(
   }
 }
 
+const INLINE_MD_TOKEN_RE =
+  /`([^`\n]+)`|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|\*([^*\n]+)\*/g;
+
+function parseDeckInlineMarkdown(raw: string): DeckJsonNode[] {
+  if (raw.length === 0) return [{ text: '' }];
+
+  const leaves: DeckJsonNode[] = [];
+  let lastIndex = 0;
+
+  INLINE_MD_TOKEN_RE.lastIndex = 0;
+
+  for (const match of raw.matchAll(INLINE_MD_TOKEN_RE)) {
+    const idx = match.index ?? 0;
+
+    if (idx > lastIndex) {
+      leaves.push({ text: raw.slice(lastIndex, idx) });
+    }
+
+    if (match[1] !== undefined) {
+      leaves.push({ code: true, text: match[1] });
+    } else if (match[2] !== undefined) {
+      leaves.push({ bold: true, text: match[2] });
+    } else if (match[3] !== undefined) {
+      leaves.push({ bold: true, text: match[3] });
+    } else if (match[4] !== undefined) {
+      leaves.push({ strikethrough: true, text: match[4] });
+    } else if (match[5] !== undefined) {
+      leaves.push({ italic: true, text: match[5] });
+    }
+
+    lastIndex = idx + match[0].length;
+  }
+
+  if (lastIndex < raw.length) {
+    leaves.push({ text: raw.slice(lastIndex) });
+  }
+
+  return leaves.length > 0 ? leaves : [{ text: raw }];
+}
+
 /**
  * Compile a typed `DeckLayoutPlan` into canonical Plate v2 AST blocks ready
  * for `projectDeck`, `<DeckPresenter>`, and `@plate-pro/deck` HTML/PDF/PPTX
@@ -1170,7 +1318,7 @@ export function compileSlidePlanToPlateBlocks(
 
     if (slide.subtitle) {
       blocks.push({
-        children: [{ text: slide.subtitle }],
+        children: parseDeckInlineMarkdown(slide.subtitle),
         type: 'paragraph',
       });
     }
@@ -1190,7 +1338,7 @@ export function compileSlidePlanToPlateBlocks(
 
           for (const bullet of col.bullets) {
             colChildren.push({
-              children: [{ text: bullet }],
+              children: parseDeckInlineMarkdown(bullet),
               indent: 1,
               listType: 'bulleted',
               type: 'paragraph',
@@ -1421,7 +1569,9 @@ export function compileSlidePlanToPlateBlocks(
     if (table && table.headers.length > 0) {
       const headerRow: DeckJsonNode = {
         children: table.headers.map((header) => ({
-          children: [{ children: [{ text: header }], type: 'paragraph' }],
+          children: [
+            { children: parseDeckInlineMarkdown(header), type: 'paragraph' },
+          ],
           header: true,
           type: 'tableCell',
         })),
@@ -1430,7 +1580,10 @@ export function compileSlidePlanToPlateBlocks(
       const bodyRows: DeckJsonNode[] = table.rows.map((row) => ({
         children: table.headers.map((_, colIdx) => ({
           children: [
-            { children: [{ text: row[colIdx] ?? '' }], type: 'paragraph' },
+            {
+              children: parseDeckInlineMarkdown(row[colIdx] ?? ''),
+              type: 'paragraph',
+            },
           ],
           type: 'tableCell',
         })),
@@ -1446,7 +1599,7 @@ export function compileSlidePlanToPlateBlocks(
     if (slide.bullets && slide.bullets.length > 0) {
       for (const bullet of slide.bullets) {
         blocks.push({
-          children: [{ text: bullet }],
+          children: parseDeckInlineMarkdown(bullet),
           indent: 1,
           listType: 'bulleted',
           type: 'paragraph',
@@ -1458,7 +1611,7 @@ export function compileSlidePlanToPlateBlocks(
       blocks.push({
         children: [
           {
-            children: [{ text: slide.callout.text }],
+            children: parseDeckInlineMarkdown(slide.callout.text),
             type: 'paragraph',
           },
         ],

@@ -3,6 +3,7 @@
 import { cn } from 'cn';
 import {
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClockIcon,
@@ -22,6 +23,7 @@ import {
   Play,
   RotateCcw,
   Scan,
+  Scissors,
   StickyNote,
   TriangleAlert,
   Undo2,
@@ -29,6 +31,7 @@ import {
 } from 'lucide-react';
 import {
   type BasePluginInput,
+  type Descendant,
   type Editor,
   type EditorDocumentValue,
   type EditorLens,
@@ -52,6 +55,7 @@ import {
   projectDeck,
   reconcileDeckProjection,
   resolveDeckTheme,
+  selectDeckSlideRootIndices,
 } from 'platejs/deck';
 import { InkPlugin } from 'platejs/ink/react';
 import {
@@ -242,10 +246,351 @@ export type DeckSlidePreviewProps = DeckSlideClassNames &
 const PRINT_STAGE_WIDTH = 1280;
 const PRINT_STAGE_HEIGHT = 720;
 
+export const DECK_AUTOFIT_MIN_SCALE = 0.78;
+export const DECK_AUTOFIT_STEPS = [1, 0.94, 0.88, 0.83, 0.78] as const;
+
 const DEFAULT_SLIDE_TYPOGRAPHY_CLASS_NAME =
-  'prose max-w-none [font-family:var(--deck-font-body,inherit)] text-[length:calc(var(--deck-body-size,1.5rem)*var(--deck-autofit-scale,1))] leading-relaxed [&_h1]:[font-family:var(--deck-font-heading,inherit)] [&_h1]:text-[length:calc(var(--deck-hero-size,3.25rem)*var(--deck-autofit-scale,1))] [&_h1]:font-bold [&_h1]:tracking-tight [&_h2]:[font-family:var(--deck-font-heading,inherit)] [&_h2]:text-[length:calc(2.25rem*var(--deck-autofit-scale,1))] [&_h2]:font-semibold [&_p]:text-[length:calc(var(--deck-body-size,1.5rem)*var(--deck-autofit-scale,1))] [&_li]:text-[length:calc(var(--deck-body-size,1.5rem)*var(--deck-autofit-scale,1))] [&_a]:text-[color:var(--deck-accent,inherit)] [[data-deck-accent-style=color]_&_mark]:bg-transparent [[data-deck-accent-style=color]_&_mark]:text-[color:var(--deck-accent,inherit)] [[data-deck-accent-style=pill]_&_mark]:rounded-[0.18em] [[data-deck-accent-style=pill]_&_mark]:bg-[color:var(--deck-accent,currentColor)] [[data-deck-accent-style=pill]_&_mark]:px-[0.18em] [[data-deck-accent-style=pill]_&_mark]:text-[color:var(--deck-accent-fg,#ffffff)] [[data-deck-accent-style=underline]_&_mark]:bg-transparent [[data-deck-accent-style=underline]_&_mark]:text-inherit [[data-deck-accent-style=underline]_&_mark]:underline [[data-deck-accent-style=underline]_&_mark]:decoration-[color:var(--deck-accent,currentColor)] [[data-deck-accent-style=underline]_&_mark]:decoration-[0.12em] [[data-deck-accent-style=underline]_&_mark]:underline-offset-[0.14em] [[data-deck-photo-text=outline]_&_h1]:[text-shadow:var(--deck-outline-shadow)] [[data-deck-photo-text=outline]_&_h2]:[text-shadow:var(--deck-outline-shadow)] [[data-deck-photo-text=outline]_&_p]:[text-shadow:var(--deck-outline-shadow)] [[data-deck-photo-text=shadow]_&_h1]:[text-shadow:0_2px_14px_rgba(0,0,0,0.65)] [[data-deck-photo-text=shadow]_&_h2]:[text-shadow:0_2px_12px_rgba(0,0,0,0.6)] [[data-deck-photo-text=shadow]_&_p]:[text-shadow:0_1px_10px_rgba(0,0,0,0.55)] [[data-deck-photo-text=box]_&_h1]:inline-block [[data-deck-photo-text=box]_&_h1]:rounded-lg [[data-deck-photo-text=box]_&_h1]:bg-[color:var(--deck-surface,rgba(0,0,0,0.72))] [[data-deck-photo-text=box]_&_h1]:px-3 [[data-deck-photo-text=box]_&_h1]:py-1 [[data-deck-photo-text=box]_&_p]:inline-block [[data-deck-photo-text=box]_&_p]:rounded-md [[data-deck-photo-text=box]_&_p]:bg-[color:var(--deck-surface,rgba(0,0,0,0.65))] [[data-deck-photo-text=box]_&_p]:px-2.5 [[data-deck-photo-text=box]_&_p]:py-0.5';
+  'prose max-w-none [font-family:var(--deck-font-body,inherit)] text-[length:var(--deck-body-size,1.5rem)] leading-relaxed [&_h1]:[font-family:var(--deck-font-heading,inherit)] [&_h1]:text-[length:var(--deck-hero-size,3.25rem)] [&_h1]:font-bold [&_h1]:tracking-tight [&_h2]:[font-family:var(--deck-font-heading,inherit)] [&_h2]:text-[2.25rem] [&_h2]:font-semibold [&_p]:text-[length:var(--deck-body-size,1.5rem)] [&_li]:text-[length:var(--deck-body-size,1.5rem)] [&_a]:text-[color:var(--deck-accent,inherit)] [[data-deck-accent-style=color]_&_mark]:bg-transparent [[data-deck-accent-style=color]_&_mark]:text-[color:var(--deck-accent,inherit)] [[data-deck-accent-style=pill]_&_mark]:rounded-[0.18em] [[data-deck-accent-style=pill]_&_mark]:bg-[color:var(--deck-accent,currentColor)] [[data-deck-accent-style=pill]_&_mark]:px-[0.18em] [[data-deck-accent-style=pill]_&_mark]:text-[color:var(--deck-accent-fg,#ffffff)] [[data-deck-accent-style=underline]_&_mark]:bg-transparent [[data-deck-accent-style=underline]_&_mark]:text-inherit [[data-deck-accent-style=underline]_&_mark]:underline [[data-deck-accent-style=underline]_&_mark]:decoration-[color:var(--deck-accent,currentColor)] [[data-deck-accent-style=underline]_&_mark]:decoration-[0.12em] [[data-deck-accent-style=underline]_&_mark]:underline-offset-[0.14em] [[data-deck-photo-text=outline]_&_h1]:[text-shadow:var(--deck-outline-shadow)] [[data-deck-photo-text=outline]_&_h2]:[text-shadow:var(--deck-outline-shadow)] [[data-deck-photo-text=outline]_&_p]:[text-shadow:var(--deck-outline-shadow)] [[data-deck-photo-text=shadow]_&_h1]:[text-shadow:0_2px_14px_rgba(0,0,0,0.65)] [[data-deck-photo-text=shadow]_&_h2]:[text-shadow:0_2px_12px_rgba(0,0,0,0.6)] [[data-deck-photo-text=shadow]_&_p]:[text-shadow:0_1px_10px_rgba(0,0,0,0.55)] [[data-deck-photo-text=box]_&_h1]:inline-block [[data-deck-photo-text=box]_&_h1]:rounded-lg [[data-deck-photo-text=box]_&_h1]:bg-[color:var(--deck-surface,rgba(0,0,0,0.72))] [[data-deck-photo-text=box]_&_h1]:px-3 [[data-deck-photo-text=box]_&_h1]:py-1 [[data-deck-photo-text=box]_&_p]:inline-block [[data-deck-photo-text=box]_&_p]:rounded-md [[data-deck-photo-text=box]_&_p]:bg-[color:var(--deck-surface,rgba(0,0,0,0.65))] [[data-deck-photo-text=box]_&_p]:px-2.5 [[data-deck-photo-text=box]_&_p]:py-0.5';
 const DEFAULT_LIVE_SLIDE_CARD_CLASS_NAME =
   '[&_table]:my-4 [&_table]:w-full [&_table]:overflow-hidden [&_table]:rounded-[var(--deck-radius,0.75rem)] [&_table]:border [&_table]:border-[color:var(--deck-border,var(--border))] [&_table]:bg-[color:var(--deck-surface,var(--card))] [&_table]:text-lg [&_pre]:my-4 [&_pre]:rounded-[var(--deck-radius,0.75rem)] [&_pre]:border [&_pre]:border-[color:var(--deck-border,var(--border))] [&_pre]:bg-[color:var(--deck-code-bg,var(--muted))] [&_pre]:text-base [&_.katex-display]:my-4 [&_.katex-display]:rounded-[var(--deck-radius,0.75rem)] [&_.katex-display]:border [&_.katex-display]:bg-[color:var(--deck-surface,var(--card))] [&_.katex-display]:p-4';
+const COMPACT_SLIDE_DENSITY_CLASS_NAME =
+  '[&_table]:my-2.5 [&_td]:py-2 [&_th]:py-2 [&_pre]:my-2.5 [&_blockquote]:my-2.5';
+
+function countTableRows(block: DeckJsonNode): number {
+  if (block.type !== 'table' || !Array.isArray(block.children)) return 0;
+
+  return block.children.length;
+}
+
+/**
+ * Determine whether a document slide benefits from tighter stage padding and
+ * cell spacing (for example a table or code block paired with additional
+ * blocks, or a dense table with 5+ rows).
+ */
+export function isCompactDeckSlide(slide: DeckSlide): boolean {
+  if (slide.kind !== 'document') return false;
+
+  const { children } = slide.document;
+  let hasTableOrCode = false;
+  let maxTableRows = 0;
+
+  for (const child of children) {
+    if (child.type === 'table') {
+      hasTableOrCode = true;
+      maxTableRows = Math.max(maxTableRows, countTableRows(child));
+    } else if (child.type === 'codeBlock' || child.type === 'code_block') {
+      hasTableOrCode = true;
+    }
+  }
+
+  return maxTableRows >= 5 || (hasTableOrCode && children.length >= 3);
+}
+
+/**
+ * Deterministic bounded fit scale (`1.0` down to `DECK_AUTOFIT_MIN_SCALE`) for
+ * script-free print/export surfaces based on canonical block structure.
+ */
+export function estimateDeckSlideFitScale(
+  slide: DeckSlide,
+  stageSize: DeckStageSize
+): number {
+  if (slide.kind !== 'document') return 1;
+
+  const compact = isCompactDeckSlide(slide);
+  const padY = compact ? 40 : 56;
+  const availH = Math.max(240, stageSize.height - padY * 2);
+  const availW = Math.max(360, stageSize.width - (compact ? 80 : 112));
+  const charsPerBodyLine = Math.max(32, Math.floor(availW / 13.5));
+
+  let estH = 0;
+
+  for (const block of slide.document.children) {
+    const type = typeof block.type === 'string' ? block.type : '';
+    const text = extractDeckNodeText(block).trim();
+
+    if (type === 'heading' || /^h[1-6]$/i.test(type)) {
+      const level =
+        typeof block.level === 'number'
+          ? block.level
+          : /^h([1-6])$/i.test(type)
+            ? Number(type.slice(1))
+            : 2;
+      const lineH = level === 1 ? 66 : level === 2 ? 48 : 38;
+      const wrapLines = Math.max(
+        1,
+        Math.ceil(
+          text.length /
+            Math.max(18, Math.floor(availW / (level === 1 ? 28 : 21)))
+        )
+      );
+
+      estH += wrapLines * lineH + 22;
+    } else if (type === 'table') {
+      const rows = Array.isArray(block.children) ? block.children : [];
+      const rowPad = compact ? 20 : 30;
+      let tableH = compact ? 20 : 32;
+
+      for (const row of rows) {
+        const cells = Array.isArray(row.children) ? row.children : [];
+        const colChars = Math.max(
+          14,
+          Math.floor(availW / Math.max(1, cells.length) / 11)
+        );
+        let maxLines = 1;
+
+        for (const cell of cells) {
+          const cellLen = extractDeckNodeText(cell).trim().length;
+
+          maxLines = Math.max(maxLines, Math.ceil(cellLen / colChars));
+        }
+        tableH += maxLines * 28 + rowPad;
+      }
+      estH += tableH;
+    } else if (type === 'callout' || type === 'blockquote') {
+      const lines = Math.max(
+        1,
+        Math.ceil(text.length / Math.max(24, charsPerBodyLine - 6))
+      );
+
+      estH += lines * 36 + 44;
+    } else if (type === 'codeBlock' || type === 'code_block') {
+      const lineCount = Math.max(1, text.split('\n').length);
+
+      estH += lineCount * 24 + 52;
+    } else if (type === 'columnGroup') {
+      const cols = Array.isArray(block.children) ? block.children : [];
+      const colChars = Math.max(
+        18,
+        Math.floor(availW / Math.max(2, cols.length) / 13.5)
+      );
+      let maxColH = 0;
+
+      for (const col of cols) {
+        const colBlocks = Array.isArray(col.children) ? col.children : [];
+        let colH = 0;
+
+        for (const colBlock of colBlocks) {
+          const colText = extractDeckNodeText(colBlock).trim();
+
+          colH += Math.max(1, Math.ceil(colText.length / colChars)) * 36 + 14;
+        }
+        maxColH = Math.max(maxColH, colH);
+      }
+      estH += maxColH + 16;
+    } else if (type === 'liveBlock') {
+      estH += 320;
+    } else if (type === 'equation') {
+      estH += 92;
+    } else if (type === 'image') {
+      estH += 300;
+    } else {
+      const lines = Math.max(1, Math.ceil(text.length / charsPerBodyLine));
+
+      estH += lines * 36 + 14;
+    }
+  }
+
+  if (estH <= availH + 4) return 1;
+
+  for (const candidate of DECK_AUTOFIT_STEPS) {
+    if (estH * candidate <= availH + 4) return candidate;
+  }
+
+  return DECK_AUTOFIT_MIN_SCALE;
+}
+
+function stripDeckNodeIds(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(stripDeckNodeIds);
+  if (typeof node !== 'object' || node === null) return node;
+
+  const out: Record<string, unknown> = {};
+
+  for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+    if (key === 'id') continue;
+    out[key] = stripDeckNodeIds(value);
+  }
+
+  return out;
+}
+
+function formatContinuationSlideTitle(rawTitle: string): string {
+  const trimmed = rawTitle.trim() || 'Slide';
+  const numbered = /^(.*)\s+\((\d+)\)$/.exec(trimmed);
+
+  if (numbered?.[1] && numbered[2]) {
+    return `${numbered[1].trim()} (${Number(numbered[2]) + 1})`;
+  }
+  if (/\s+\(cont\.\)$/i.test(trimmed)) {
+    return trimmed.replace(/\s+\(cont\.\)$/i, ' (3)');
+  }
+
+  return `${trimmed} (cont.)`;
+}
+
+function isHeadingBlock(
+  block: DeckJsonNode | undefined,
+  headingType: string
+): boolean {
+  if (!block || typeof block.type !== 'string') return false;
+
+  return block.type === headingType || /^h[1-6]$/i.test(block.type);
+}
+
+/**
+ * Deterministically split an overflowing document slide into two slides in one
+ * undoable transaction: splits before the first overflowing top-level block,
+ * splits oversized tables cleanly while repeating the header row, or splits
+ * tall code blocks at the midpoint line.
+ */
+export function splitDeckSlide(
+  editor: Editor,
+  slide: DeckSlide,
+  options?: ProjectDeckOptions & Readonly<{ splitBlockIndex?: number }>
+): boolean {
+  if (slide.kind !== 'document') return false;
+
+  const children = editor.read.value().children as unknown as DeckJsonNode[];
+  const indices = selectDeckSlideRootIndices(children, 'main', slide, {
+    ...options,
+    includeHidden: true,
+  });
+
+  if (indices.length === 0) return false;
+
+  const headingType = options?.types?.heading ?? 'heading';
+  const hrType = options?.types?.horizontalRule ?? 'horizontalRule';
+  const splitBy = options?.splitBy ?? 'auto';
+  const firstBlock = children[indices[0]];
+  const hasLeadingHeading = isHeadingBlock(firstBlock, headingType);
+  const continuationTitle = formatContinuationSlideTitle(slide.title);
+  const continuationHeading: Descendant = {
+    children: [{ text: continuationTitle }],
+    level: 2,
+    type: headingType,
+  };
+  const splitSeparator: Descendant[] =
+    splitBy === 'hr'
+      ? [{ children: [{ text: '' }], type: hrType }, continuationHeading]
+      : [continuationHeading];
+
+  // Case 1: Slide has multiple body blocks -> insert continuation slide break
+  // at the first overflowing block (avoiding leaving a heading-only slide 1).
+  const minSplitPos = hasLeadingHeading ? 2 : 1;
+
+  if (indices.length > minSplitPos) {
+    const requested = options?.splitBlockIndex;
+    const defaultPos = Math.max(minSplitPos, Math.ceil(indices.length / 2));
+    const chosenPos =
+      typeof requested === 'number' &&
+      Number.isInteger(requested) &&
+      requested >= minSplitPos &&
+      requested < indices.length
+        ? requested
+        : Math.min(indices.length - 1, defaultPos);
+    const insertAt = indices[chosenPos];
+
+    if (insertAt === undefined) return false;
+
+    editor.update((tx) => {
+      tx.history.newBatch();
+      tx.nodes.insert(splitSeparator, { at: [insertAt] });
+    });
+
+    return true;
+  }
+
+  // Case 2: Single oversized table -> split rows in half and repeat header row.
+  const bodyIndex = hasLeadingHeading ? indices[1] : indices[0];
+  const bodyBlock = bodyIndex !== undefined ? children[bodyIndex] : undefined;
+
+  if (
+    bodyIndex !== undefined &&
+    bodyBlock?.type === 'table' &&
+    Array.isArray(bodyBlock.children) &&
+    bodyBlock.children.length >= 4
+  ) {
+    const rows = bodyBlock.children;
+    const headerRow = rows[0];
+    const dataRows = rows.slice(1);
+    const keepCount = Math.ceil(dataRows.length / 2);
+    const tailRows = dataRows.slice(keepCount);
+
+    if (headerRow && tailRows.length > 0) {
+      const secondTable = stripDeckNodeIds(
+        structuredClone({
+          ...bodyBlock,
+          children: [headerRow, ...tailRows],
+        })
+      ) as Descendant;
+
+      editor.update((tx) => {
+        tx.history.newBatch();
+        for (let r = rows.length - 1; r >= keepCount + 1; r -= 1) {
+          tx.nodes.remove({ at: [bodyIndex, r] });
+        }
+        tx.nodes.insert([...splitSeparator, secondTable], {
+          at: [bodyIndex + 1],
+        });
+      });
+
+      return true;
+    }
+  }
+
+  // Case 3: Single oversized code block -> split lines cleanly at midpoint.
+  if (
+    bodyIndex !== undefined &&
+    (bodyBlock?.type === 'codeBlock' || bodyBlock?.type === 'code_block')
+  ) {
+    const lines = extractDeckNodeText(bodyBlock).split('\n');
+
+    if (lines.length >= 6) {
+      const mid = Math.ceil(lines.length / 2);
+      const firstHalf = lines.slice(0, mid).join('\n');
+      const secondHalf = lines.slice(mid).join('\n');
+      const baseCode = stripDeckNodeIds(structuredClone(bodyBlock)) as Record<
+        string,
+        unknown
+      >;
+      const firstCode: Descendant = {
+        ...baseCode,
+        children: [{ text: firstHalf }],
+        type: bodyBlock.type,
+      };
+      const secondCode: Descendant = {
+        ...baseCode,
+        children: [{ text: secondHalf }],
+        type: bodyBlock.type,
+      };
+
+      editor.update((tx) => {
+        tx.history.newBatch();
+        tx.nodes.remove({ at: [bodyIndex] });
+        tx.nodes.insert([firstCode, ...splitSeparator, secondCode], {
+          at: [bodyIndex],
+        });
+      });
+
+      return true;
+    }
+  }
+
+  // Fallback: insert a ready continuation slide right after this slide.
+  const insertAt = (indices.at(-1) ?? 0) + 1;
+
+  editor.update((tx) => {
+    tx.history.newBatch();
+    tx.nodes.insert(
+      [
+        ...splitSeparator,
+        { children: [{ text: '' }], type: 'paragraph' } as Descendant,
+      ],
+      { at: [insertAt] }
+    );
+  });
+
+  return true;
+}
 
 function isValidCurtain(value: unknown): value is DeckCurtainMode {
   return value === 'black' || value === 'none' || value === 'white';
@@ -865,6 +1210,7 @@ export async function printDeck(
 
   if (deck.slides.length === 0) return false;
 
+  const autoFitEnabled = storedDesign?.autoFit ?? true;
   const renderedSlides: string[] = [];
 
   for (const slide of deck.slides) {
@@ -881,7 +1227,19 @@ export async function printDeck(
         : '';
     const inner = (() => {
       if (slide.kind !== 'frame') {
-        return `<div class="deck-doc-stage">${html.data}</div>`;
+        const compact = isCompactDeckSlide(slide);
+        const fitScale = autoFitEnabled
+          ? estimateDeckSlideFitScale(slide, stageSize)
+          : 1;
+        const stageClass = compact
+          ? 'deck-doc-stage is-compact'
+          : 'deck-doc-stage';
+        const fitStyle =
+          fitScale < 1
+            ? ` style="width:${(100 / fitScale).toFixed(4)}%;transform:scale(${fitScale});transform-origin:top left;"`
+            : '';
+
+        return `<div class="${stageClass}" data-deck-autofit-scale="${fitScale}"><div class="deck-doc-fit"${fitStyle}>${html.data}</div></div>`;
       }
 
       const { boxStyle, stageStyle } = formatSlideFramePrintStyles(
@@ -938,6 +1296,10 @@ export async function printDeck(
     `.deck-print-slide { position: relative; width: ${stageSize.width}px; height: ${stageSize.height}px; box-sizing: border-box; overflow: hidden; break-after: page; page-break-after: always; display: flex; flex-direction: column; justify-content: center; background: ${pageBg}; color: ${pageFg}; font-family: ${resolvedTheme?.fontFamily ?? 'inherit'}; -webkit-print-color-adjust: exact; print-color-adjust: exact; }`,
     '.deck-print-slide:last-child { break-after: auto; page-break-after: auto; }',
     '.deck-doc-stage { padding: 56px 72px; width: 100%; height: 100%; box-sizing: border-box; overflow: hidden; }',
+    '.deck-doc-stage.is-compact { padding: 40px 56px; }',
+    '.deck-doc-stage.is-compact table { margin-top: 10px; margin-bottom: 10px; }',
+    '.deck-doc-stage.is-compact th, .deck-doc-stage.is-compact td { padding-top: 8px; padding-bottom: 8px; }',
+    '.deck-doc-fit { width: 100%; }',
     '.deck-doc-stage .editor-editor { white-space: break-spaces; overflow-wrap: break-word; }',
     '.deck-frame-viewport { position: relative; width: 100%; height: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center; }',
     '.deck-frame-stage { position: relative; overflow: hidden; flex: none; }',
@@ -1073,7 +1435,8 @@ export function DeckLiveSlide({
   }, [editor, effectiveAuthored, effectiveReadOnly, slideLens]);
 
   const liveClassName = cn(
-    'relative size-full whitespace-break-spaces break-words outline-none',
+    'relative whitespace-break-spaces break-words outline-none',
+    hasLiveBoardFrame ? 'size-full' : 'w-full',
     hasLiveBoardFrame &&
       '[&_.editor-gutterLeft]:hidden! [&_[data-board]]:my-0! [&_[data-board]]:h-[100cqh]! [&_[data-board]]:w-[100cqw]! [&_[data-board]]:rounded-none! [&_[data-board]]:border-0!',
     staticClassName === undefined &&
@@ -1123,7 +1486,7 @@ export function DeckLiveSlide({
 
     return (
       <div
-        className="relative size-full"
+        className={hasLiveBoardFrame ? 'relative size-full' : 'relative w-full'}
         ref={liveSlideRef}
         style={hasLiveBoardFrame ? { containerType: 'size' } : undefined}
       >
@@ -1322,12 +1685,10 @@ function DeckStaticLiveLensThumbnail({
  * from a persistent read-only lens view without per-keystroke `projectEditorView`
  * allocation.
  */
-const AUTOFIT_STEPS = [1, 0.92, 0.85, 0.78, 0.72, 0.66, 0.62] as const;
-
 export function DeckSlideCanvas({
   accentStyle = 'color',
   aspectRatio,
-  autoFit = false,
+  autoFit = true,
   className,
   contentClassName,
   editable = true,
@@ -1335,8 +1696,10 @@ export function DeckSlideCanvas({
   liveThumbnail = false,
   mode = 'live',
   onAutoFitScaleChange,
+  onCondenseSlide,
   onOverflowChange,
   onPhotoIssueChange,
+  onSplitSlide,
   options,
   photoTextStyle = 'plain',
   presentation,
@@ -1358,8 +1721,10 @@ export function DeckSlideCanvas({
     liveThumbnail?: boolean;
     mode?: DeckSlideRenderMode;
     onAutoFitScaleChange?: (scale: number) => void;
+    onCondenseSlide?: () => void;
     onOverflowChange?: (overflowPx: number) => void;
     onPhotoIssueChange?: (issue: DeckReadabilityIssue | null) => void;
+    onSplitSlide?: (splitBlockIndex?: number) => void;
     options?: ProjectDeckOptions;
     photoTextStyle?: DeckPhotoTextStyle;
     presentation: readonly BasePluginInput[];
@@ -1371,25 +1736,45 @@ export function DeckSlideCanvas({
   }>) {
   const viewportRef = React.useRef<HTMLDivElement>(null);
   const stageContentRef = React.useRef<HTMLDivElement>(null);
+  const fitInnerRef = React.useRef<HTMLDivElement>(null);
   const [scale, setScale] = React.useState(1);
   const [autoFitState, setAutoFitState] = React.useState<{
+    contentHeight: number;
     scale: number;
     slideId: string;
-  }>({ scale: 1, slideId: '' });
+  }>({ contentHeight: 0, scale: 1, slideId: '' });
   const [overflowState, setOverflowState] = React.useState<{
+    firstBlockIndex?: number;
     px: number;
     slideId: string;
   }>({ px: 0, slideId: '' });
+  const [scrollHintState, setScrollHintState] = React.useState<{
+    more: boolean;
+    slideId: string;
+  }>({ more: false, slideId: '' });
+  const compactSlide = React.useMemo(() => isCompactDeckSlide(slide), [slide]);
   const autoFitScale =
     autoFit && slide.kind === 'document' && autoFitState.slideId === slide.id
       ? autoFitState.scale
       : 1;
+  const fitContentHeight =
+    autoFit && slide.kind === 'document' && autoFitState.slideId === slide.id
+      ? autoFitState.contentHeight
+      : 0;
   const overflowPx =
-    mode === 'live' &&
-    slide.kind === 'document' &&
-    overflowState.slideId === slide.id
+    slide.kind === 'document' && overflowState.slideId === slide.id
       ? overflowState.px
       : 0;
+  const firstOverflowBlockIndex =
+    slide.kind === 'document' && overflowState.slideId === slide.id
+      ? overflowState.firstBlockIndex
+      : undefined;
+  const isScrollableStage =
+    mode === 'live' && slide.kind === 'document' && overflowPx > 0;
+  const hasMoreBelow =
+    isScrollableStage &&
+    scrollHintState.slideId === slide.id &&
+    scrollHintState.more;
 
   const themeVars = React.useMemo(
     () => (theme ? deckThemeToCssVars(theme) : undefined),
@@ -1456,9 +1841,16 @@ export function DeckSlideCanvas({
     return () => observer.disconnect();
   }, [slide.stageSize.height, slide.stageSize.width]);
 
-  // Measure vertical overflow and optionally step down typography scale to fit.
+  const autoFitScaleRef = React.useRef(autoFitScale);
+
+  React.useLayoutEffect(() => {
+    autoFitScaleRef.current = autoFitScale;
+  }, [autoFitScale]);
+
+  // Measure vertical overflow and derive bounded whole-content fit scaling
+  // (`1.0` down to `DECK_AUTOFIT_MIN_SCALE`) with zero interleaved DOM writes.
   React.useEffect(() => {
-    if (mode !== 'live' || slide.kind !== 'document') {
+    if (slide.kind !== 'document') {
       onOverflowChange?.(0);
       onAutoFitScaleChange?.(1);
 
@@ -1466,61 +1858,143 @@ export function DeckSlideCanvas({
     }
 
     const stageEl = stageContentRef.current;
+    const fitEl = fitInnerRef.current;
 
-    if (!stageEl) return undefined;
+    if (!stageEl || !fitEl) return undefined;
 
     const measure = () => {
       const clientH = stageEl.clientHeight;
-      let scrollH = stageEl.scrollHeight;
-      let chosenScale = 1;
+      const fallbackPad = compactSlide ? 80 : 112;
+      let padY = fallbackPad;
 
-      if (autoFit && clientH > 0) {
-        for (const candidate of AUTOFIT_STEPS) {
-          stageEl.style.setProperty('--deck-autofit-scale', String(candidate));
-          scrollH = stageEl.scrollHeight;
-          chosenScale = candidate;
-          if (scrollH - clientH <= 4) break;
-        }
-      } else {
-        stageEl.style.setProperty('--deck-autofit-scale', '1');
+      if (
+        typeof window !== 'undefined' &&
+        typeof window.getComputedStyle === 'function'
+      ) {
+        const cs = window.getComputedStyle(stageEl);
+        const parsed =
+          Number.parseFloat(cs.paddingTop || '0') +
+          Number.parseFloat(cs.paddingBottom || '0');
+
+        if (Number.isFinite(parsed) && parsed > 0) padY = parsed;
       }
 
-      setAutoFitState((prev) =>
-        prev.slideId === slide.id && prev.scale === chosenScale
-          ? prev
-          : { scale: chosenScale, slideId: slide.id }
-      );
-      onAutoFitScaleChange?.(chosenScale);
+      const availH = Math.max(0, clientH - padY);
+      const naturalH =
+        fitEl.offsetHeight > 0 ? fitEl.offsetHeight : fitEl.scrollHeight;
+      const currentScale = autoFitScaleRef.current;
+      let chosenScale = 1;
 
-      const next =
-        clientH > 0 && scrollH > 0
+      if (autoFit && availH > 0 && naturalH > 0) {
+        chosenScale = DECK_AUTOFIT_MIN_SCALE;
+
+        for (const candidate of DECK_AUTOFIT_STEPS) {
+          const margin = candidate > currentScale ? -24 : 4;
+          const projectedVisualH =
+            candidate > currentScale
+              ? naturalH * ((candidate * candidate) / currentScale)
+              : naturalH * candidate;
+
+          if (projectedVisualH <= availH + margin) {
+            chosenScale = candidate;
+            break;
+          }
+        }
+      }
+
+      const visualH = Math.ceil(naturalH * chosenScale);
+      const nextOverflow =
+        availH > 0 && naturalH > 0
           ? (() => {
-              const delta = Math.max(0, Math.round(scrollH - clientH));
+              const delta = Math.max(0, Math.round(visualH - availH));
 
               return delta > 4 ? delta : 0;
             })()
           : 0;
 
-      setOverflowState((prev) =>
-        prev.slideId === slide.id && prev.px === next
+      let firstBlockIndex: number | undefined;
+
+      if (mode === 'live' && nextOverflow > 0 && availH > 0) {
+        const liveRoot = fitEl.querySelector<HTMLElement>(
+          '[data-deck-live-slide]'
+        );
+
+        if (liveRoot) {
+          const blocks = Array.from(liveRoot.children).filter(
+            (child): child is HTMLElement => child instanceof HTMLElement
+          );
+
+          for (let idx = 0; idx < blocks.length; idx += 1) {
+            const el = blocks[idx];
+
+            if (!el) continue;
+            const bottom = (el.offsetTop + el.offsetHeight) * chosenScale;
+
+            if (bottom > availH + 4) {
+              firstBlockIndex = idx;
+              break;
+            }
+          }
+        }
+      }
+
+      setAutoFitState((prev) =>
+        prev.slideId === slide.id &&
+        prev.scale === chosenScale &&
+        prev.contentHeight === naturalH
           ? prev
-          : { px: next, slideId: slide.id }
+          : { contentHeight: naturalH, scale: chosenScale, slideId: slide.id }
       );
-      onOverflowChange?.(next);
+      onAutoFitScaleChange?.(chosenScale);
+
+      setOverflowState((prev) =>
+        prev.slideId === slide.id &&
+        prev.px === nextOverflow &&
+        prev.firstBlockIndex === firstBlockIndex
+          ? prev
+          : {
+              firstBlockIndex,
+              px: nextOverflow,
+              slideId: slide.id,
+            }
+      );
+      onOverflowChange?.(nextOverflow);
+
+      const more =
+        nextOverflow > 0 &&
+        stageEl.scrollTop + stageEl.clientHeight <
+          Math.max(stageEl.scrollHeight, visualH + padY) - 6;
+
+      setScrollHintState((prev) =>
+        prev.slideId === slide.id && prev.more === more
+          ? prev
+          : { more, slideId: slide.id }
+      );
     };
+
+    let active = true;
+    const runMeasure = () => {
+      if (!active) return;
+      measure();
+    };
+
+    if (typeof queueMicrotask === 'function') {
+      queueMicrotask(runMeasure);
+    }
 
     const raf =
       typeof requestAnimationFrame === 'function'
-        ? requestAnimationFrame(measure)
+        ? requestAnimationFrame(runMeasure)
         : null;
 
     const ro =
       typeof ResizeObserver !== 'undefined'
-        ? new ResizeObserver(measure)
+        ? new ResizeObserver(runMeasure)
         : null;
 
     ro?.observe(stageEl);
-    const liveEditorRoot = stageEl.querySelector<HTMLElement>(
+    ro?.observe(fitEl);
+    const liveEditorRoot = fitEl.querySelector<HTMLElement>(
       '[data-deck-live-slide]'
     );
 
@@ -1529,6 +2003,7 @@ export function DeckSlideCanvas({
     }
 
     return () => {
+      active = false;
       if (raf !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(raf);
       }
@@ -1536,9 +2011,11 @@ export function DeckSlideCanvas({
     };
   }, [
     autoFit,
+    compactSlide,
     mode,
     onAutoFitScaleChange,
     onOverflowChange,
+    slide.document,
     slide.id,
     slide.kind,
     slide.stageSize.height,
@@ -1710,7 +2187,12 @@ export function DeckSlideCanvas({
         data-deck-accent-style={accentStyle}
         data-deck-aspect-ratio={effectiveAspectRatio}
         data-deck-autofit={autoFit ? 'true' : undefined}
+        data-deck-autofit-scale={
+          autoFitScale < 1 ? String(autoFitScale) : undefined
+        }
+        data-deck-compact={compactSlide ? 'true' : undefined}
         data-deck-photo-text={photoTextStyle}
+        data-deck-scrollable={isScrollableStage ? 'true' : undefined}
         data-deck-slide-kind={slide.kind}
         data-deck-slide-mode={mode}
         data-deck-theme={themeName}
@@ -1739,10 +2221,32 @@ export function DeckSlideCanvas({
       >
         <div
           className={cn(
-            'relative overflow-hidden',
-            slide.kind === 'document' && 'box-border p-14',
+            'relative',
+            isScrollableStage
+              ? 'overflow-x-hidden overflow-y-auto overscroll-contain'
+              : 'overflow-hidden',
+            slide.kind === 'document' &&
+              (compactSlide
+                ? cn('box-border p-10', COMPACT_SLIDE_DENSITY_CLASS_NAME)
+                : 'box-border p-14'),
             contentClassName
           )}
+          onScroll={
+            isScrollableStage
+              ? (event) => {
+                  const target = event.currentTarget;
+                  const more =
+                    target.scrollTop + target.clientHeight <
+                    target.scrollHeight - 6;
+
+                  setScrollHintState((prev) =>
+                    prev.slideId === slide.id && prev.more === more
+                      ? prev
+                      : { more, slideId: slide.id }
+                  );
+                }
+              : undefined
+          }
           ref={stageContentRef}
           style={
             isLiveBoardFrame
@@ -1755,7 +2259,64 @@ export function DeckSlideCanvas({
                 }
           }
         >
-          {mode === 'live' ? (
+          {slide.kind === 'document' ? (
+            <div
+              className="relative w-full"
+              data-slot="deck-fit-wrapper"
+              style={
+                autoFitScale < 1 && fitContentHeight > 0
+                  ? { height: Math.ceil(fitContentHeight * autoFitScale) }
+                  : undefined
+              }
+            >
+              <div
+                className="relative"
+                data-slot="deck-fit-inner"
+                ref={fitInnerRef}
+                style={
+                  autoFitScale < 1
+                    ? {
+                        transform: `scale(${autoFitScale})`,
+                        transformOrigin: 'top left',
+                        width: `${(100 / autoFitScale).toFixed(4)}%`,
+                      }
+                    : { width: '100%' }
+                }
+              >
+                {mode === 'live' ? (
+                  <DeckLiveSlide
+                    editable={editable}
+                    editor={editor}
+                    options={options}
+                    presentation={presentation}
+                    projection={projection}
+                    slide={slide}
+                    staticClassName={staticClassName}
+                  />
+                ) : liveThumbnail && !slide.source.hasNestedRedactions ? (
+                  <DeckStaticLiveLensThumbnail
+                    editor={editor}
+                    options={options}
+                    presentation={presentation}
+                    slide={slide}
+                    staticClassName={staticClassName}
+                  />
+                ) : (
+                  <EditorStatic
+                    className={cn(
+                      'whitespace-break-spaces break-words',
+                      staticClassName === undefined &&
+                        DEFAULT_SLIDE_TYPOGRAPHY_CLASS_NAME,
+                      staticClassName
+                    )}
+                    document={slide.document as unknown as EditorDocumentValue}
+                    editor={editor}
+                    presentation={presentation}
+                  />
+                )}
+              </div>
+            </div>
+          ) : mode === 'live' ? (
             <DeckLiveSlide
               editable={editable}
               editor={editor}
@@ -1765,23 +2326,10 @@ export function DeckSlideCanvas({
               slide={slide}
               staticClassName={staticClassName}
             />
-          ) : liveThumbnail &&
-            slide.kind === 'document' &&
-            !slide.source.hasNestedRedactions ? (
-            <DeckStaticLiveLensThumbnail
-              editor={editor}
-              options={options}
-              presentation={presentation}
-              slide={slide}
-              staticClassName={staticClassName}
-            />
           ) : (
             <EditorStatic
               className={cn(
                 'whitespace-break-spaces break-words',
-                staticClassName === undefined &&
-                  slide.kind === 'document' &&
-                  DEFAULT_SLIDE_TYPOGRAPHY_CLASS_NAME,
                 staticClassName
               )}
               document={slide.document as unknown as EditorDocumentValue}
@@ -1817,14 +2365,58 @@ export function DeckSlideCanvas({
           </div>
         )}
 
+        {isScrollableStage && !editable && hasMoreBelow && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-15 flex h-12 items-end justify-center pb-2"
+            data-slot="deck-scroll-hint"
+            style={{
+              background: `linear-gradient(to top, ${resolvedTheme?.background ?? 'var(--background)'}, transparent)`,
+            }}
+          >
+            <span className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-background/85 px-2.5 py-0.5 text-[10px] font-medium text-muted-foreground shadow-xs backdrop-blur-xs">
+              <ChevronDown className="size-3" />
+              Scroll for more
+            </span>
+          </div>
+        )}
+
         {mode === 'live' && editable && overflowPx > 0 && (
           <div
-            className="pointer-events-none absolute right-3 bottom-3 z-20 flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-950/85 px-2.5 py-1 text-[11px] font-medium text-amber-200 shadow-sm backdrop-blur-sm"
+            className="pointer-events-auto absolute right-3 bottom-3 z-20 flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-950/90 px-2.5 py-1 text-[11px] font-medium text-amber-100 shadow-sm backdrop-blur-sm"
             data-slot="deck-overflow-badge"
             role="status"
           >
-            <TriangleAlert className="size-3" />
-            Overflow +{overflowPx}px
+            <TriangleAlert className="size-3 shrink-0 text-amber-300" />
+            <span>Overflow +{overflowPx}px</span>
+            {onSplitSlide && (
+              <button
+                className="ml-0.5 inline-flex items-center gap-1 rounded-full bg-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-950 transition-colors hover:bg-white"
+                data-slot="deck-split-slide"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onSplitSlide(firstOverflowBlockIndex);
+                }}
+                type="button"
+              >
+                <Scissors className="size-2.5" />
+                Split slide
+              </button>
+            )}
+            {onCondenseSlide && (
+              <button
+                className="inline-flex items-center gap-1 rounded-full border border-amber-300/40 px-2 py-0.5 text-[10px] font-medium text-amber-100 transition-colors hover:bg-amber-900"
+                data-slot="deck-condense-slide"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onCondenseSlide();
+                }}
+                type="button"
+              >
+                <PlateAiIcon className="size-2.5" />
+                Condense
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -3056,7 +3648,30 @@ function DeckPresenterModal({
                       editable={isStageEditable}
                       editor={editor}
                       mode={mode}
+                      onCondenseSlide={
+                        onRequestSlideAi
+                          ? () => {
+                              void onRequestSlideAi({
+                                overflowPx,
+                                slide: activeSlide,
+                                slideIndex: activeIndex,
+                                theme: activeTheme ?? DECK_THEMES.minimal,
+                                totalSlides: deck.slides.length,
+                              });
+                            }
+                          : undefined
+                      }
                       onOverflowChange={setOverflowPx}
+                      onSplitSlide={
+                        activeSlide.kind === 'document'
+                          ? (splitBlockIndex) => {
+                              splitDeckSlide(editor, activeSlide, {
+                                ...effectiveOptions,
+                                splitBlockIndex,
+                              });
+                            }
+                          : undefined
+                      }
                       options={effectiveOptions}
                       photoTextStyle={storedDesign?.photoTextStyle}
                       presentation={presentation}
