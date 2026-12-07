@@ -480,7 +480,7 @@ export type SyncConnectionSnapshot =
       lensCursor?: SyncProjectedConnectionCursor;
       peer: string;
       presence: SyncPresencePeerState | null;
-      protocol?: number;
+      protocol: number;
       refused: number;
       schema: string;
     }>;

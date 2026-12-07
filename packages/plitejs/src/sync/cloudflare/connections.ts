@@ -81,9 +81,7 @@ export const coreStateOf = (
           ? { lensCursor: snapshot.lensCursor }
           : {}),
         peer: snapshot.peer,
-        ...(snapshot.protocol !== undefined
-          ? { protocol: snapshot.protocol }
-          : {}),
+        protocol: snapshot.protocol,
         refused: snapshot.refused,
         schema: snapshot.schema,
       };
@@ -134,7 +132,7 @@ const snapshotFromRow = (
     ...(core.lensCursor !== undefined ? { lensCursor: core.lensCursor } : {}),
     peer: core.peer,
     presence,
-    ...(core.protocol !== undefined ? { protocol: core.protocol } : {}),
+    protocol: typeof core.protocol === 'number' ? core.protocol : 2,
     refused: core.refused,
     schema: core.schema,
   };

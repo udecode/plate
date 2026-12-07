@@ -572,13 +572,15 @@ const runLargeSyncAndBarrierInvariants = async (): Promise<void> => {
     },
     { room: 'big-room', token: 'alice' },
     {
+      epoch: 'e-restore',
       grant: { access: 'edit', actor: 'alice', decide: true },
       installing: true,
       kind: 'joined',
       peer: 'restored-installing',
+      presence: null,
       protocol: SYNC_PROTOCOL,
-      room: 'big-room',
-      sentThrough: 1,
+      refused: 0,
+      schema: 'schema-restore',
     }
   );
 
@@ -588,6 +590,33 @@ const runLargeSyncAndBarrierInvariants = async (): Promise<void> => {
   );
   restoredConn.close();
 
+  let preV3ClosedCode: number | undefined;
+  const preV3Conn = server.connect(
+    {
+      close: (code) => {
+        preV3ClosedCode = code;
+      },
+      send: () => {},
+    },
+    { room: 'big-room', token: 'alice' },
+    {
+      epoch: 'e-restore',
+      grant: { access: 'edit', actor: 'alice', decide: true },
+      kind: 'joined',
+      peer: 'restored-prev3',
+      presence: null,
+      protocol: 2,
+      refused: 0,
+      schema: 'schema-restore',
+    }
+  );
+
+  assert(
+    preV3ClosedCode !== undefined,
+    'restored peer with pre-v3 protocol must be torn down immediately'
+  );
+  preV3Conn.close();
+
   const wakeFrames: string[] = [];
   const wakeConn = server.connect(
     {
@@ -596,13 +625,14 @@ const runLargeSyncAndBarrierInvariants = async (): Promise<void> => {
     },
     { room: 'big-room', token: 'alice' },
     {
+      epoch: 'e-restore',
       grant: { access: 'edit', actor: 'alice', decide: true },
-      installing: false,
       kind: 'joined',
       peer: 'restored-awake',
+      presence: null,
       protocol: SYNC_PROTOCOL,
-      room: 'big-room',
-      sentThrough: 1,
+      refused: 0,
+      schema: 'schema-restore',
     }
   );
 

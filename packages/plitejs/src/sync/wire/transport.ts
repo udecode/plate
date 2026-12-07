@@ -513,7 +513,6 @@ export const socketTransport = (
 
     const rejoin = () => {
       helloTries = 0;
-      frameTries = 0;
       sendHello();
     };
 

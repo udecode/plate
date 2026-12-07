@@ -796,6 +796,7 @@ const checkConfinementAndHibernation = async () => {
         selection: null,
         version: 0,
       },
+      protocol: SYNC_PROTOCOL,
       refused: 0,
       schema: schemaHash,
     }
@@ -904,6 +905,7 @@ const checkConfinementAndHibernation = async () => {
       kind: 'joined',
       peer: 'cold-viewer',
       presence: null,
+      protocol: SYNC_PROTOCOL,
       refused: 0,
       schema: schemaHash,
     }
@@ -927,6 +929,7 @@ const checkConfinementAndHibernation = async () => {
       },
       peer: 'cold-lens',
       presence: null,
+      protocol: SYNC_PROTOCOL,
       refused: 0,
       schema: schemaHash,
     }
@@ -948,6 +951,7 @@ const checkConfinementAndHibernation = async () => {
         },
         version: 0,
       },
+      protocol: SYNC_PROTOCOL,
       refused: 0,
       schema: schemaHash,
     }
@@ -990,6 +994,7 @@ const checkConfinementAndHibernation = async () => {
         },
         version: 0,
       },
+      protocol: SYNC_PROTOCOL,
       refused: 0,
       schema: schemaHash,
     }

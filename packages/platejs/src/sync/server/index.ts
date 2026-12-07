@@ -59,6 +59,7 @@ export {
   type SyncDelegatedActor,
   type SyncDocumentSnapshot,
   type SyncGetDocumentOptions,
+  type SyncGetSkeletonOptions,
   type SyncGrant,
   type SyncJoinRefusal,
   type SyncLensContext,
