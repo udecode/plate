@@ -161,6 +161,7 @@ export function DropdownMenuRadioItem({
 export function DropdownMenuContent({
   children,
   className,
+  collisionPadding = 8,
   onFinalFocus,
   onFocusCapture,
   onMouseDown,
@@ -169,6 +170,7 @@ export function DropdownMenuContent({
 }: Omit<React.ComponentProps<'div'>, 'onAbort'> & {
   align?: 'center' | 'end' | 'start';
   alignOffset?: number;
+  collisionPadding?: number;
   onFinalFocus?: (event: Event) => void;
   side?: 'bottom' | 'left' | 'right' | 'top';
   sideOffset?: number;
@@ -197,6 +199,7 @@ export function DropdownMenuContent({
         ref={ref}
         // shadcn styles size the menu to its trigger and clip the rest; editor menus size to their items.
         className={cn('w-auto data-[state=closed]:animate-none!', className)}
+        collisionPadding={collisionPadding}
         onEscapeKeyDown={() => {
           finalFocusRef.current = undefined;
         }}
@@ -266,6 +269,7 @@ export function DropdownMenuContent({
 export function DropdownMenuSubContent({
   children,
   className,
+  collisionPadding = 8,
   onFocusCapture,
   onInteractOutside,
   onMouseDown,
@@ -277,7 +281,12 @@ export function DropdownMenuSubContent({
   return (
     <RadixDropdownMenuSubContent
       {...props}
-      className={cn('data-[state=closed]:animate-none!', className)}
+      // Upstream shadcn Radix SubContent uses overflow-hidden with no max-height; clamp tall submenus to available viewport height.
+      className={cn(
+        'max-h-(--radix-dropdown-menu-content-available-height) overflow-x-hidden overflow-y-auto data-[state=closed]:animate-none! data-[state=closed]:overflow-hidden',
+        className
+      )}
+      collisionPadding={collisionPadding}
       onFocusCapture={(event) => {
         handleMenuKeepEditorFocusCapture(root, event, onFocusCapture);
       }}

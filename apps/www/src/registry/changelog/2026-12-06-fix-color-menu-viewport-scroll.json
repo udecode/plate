@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-fix-color-menu-viewport-scroll",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-fix-color-menu-viewport-scroll.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix color menu height truncation and add submenu scroll affordance",
+  "targets": [
+    {
+      "name": "block-menu",
+      "files": ["apps/www/src/registry/components/editor/block-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "font-color-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/font-color-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "dnd",
+      "files": ["apps/www/src/registry/components/editor/dnd.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "dropdown-menu",
+      "files": [
+        "apps/www/src/registry/bases/base/dropdown-menu.tsx",
+        "apps/www/src/registry/bases/radix/dropdown-menu.tsx",
+        "apps/www/src/registry/bases/ui-sdk/dropdown-menu.tsx"
+      ],
+      "definitionFiles": [],
+      "diagnostics": []
+    },
+    {
+      "name": "context-menu",
+      "files": [
+        "apps/www/src/registry/bases/base/context-menu.tsx",
+        "apps/www/src/registry/bases/radix/context-menu.tsx",
+        "apps/www/src/registry/bases/ui-sdk/context-menu.tsx"
+      ],
+      "definitionFiles": [],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-block-menu-fix-color-height-truncation-02899214",
+      "kind": "fix",
+      "summary": "Remove the fixed 340px cap on color menus, clamp submenu primitives to available viewport height across all bases, add overflow fade scroll cues, and separate block menu background swatches with a divider.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "block-menu",
+        "font-color-toolbar-button",
+        "dnd",
+        "dropdown-menu",
+        "context-menu"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-fix-color-menu-viewport-scroll",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

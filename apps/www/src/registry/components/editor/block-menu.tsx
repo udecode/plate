@@ -92,6 +92,7 @@ import {
 import { useEditorActionGuard } from '@/registry/components/editor/editor';
 import {
   BACKGROUND_COLORS,
+  ScrollableMenuArea,
   TEXT_COLORS,
 } from '@/registry/components/editor/font-color-toolbar-button';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
@@ -111,7 +112,7 @@ import {
 } from '@/registry/lib/turn-into-block';
 
 const subContentClassName =
-  'animate-none! transition-none! data-closed:animate-none! data-open:animate-none! data-[state=closed]:animate-none! data-[state=open]:animate-none!';
+  'rounded-xl border border-border/80 p-1 shadow-md animate-none! transition-none! data-closed:animate-none! data-open:animate-none! data-[state=closed]:animate-none! data-[state=open]:animate-none! [&_[role^=menuitem]]:h-7 [&_[role^=menuitem]]:gap-2 [&_[role^=menuitem]]:py-0 [&_svg:not([class*=size-])]:size-4';
 
 const alignItems = [
   { label: 'Default', value: 'default' },
@@ -449,9 +450,11 @@ function MenuMatch({
 function ColorSwatch({
   background,
   color,
+  label,
 }: {
   background?: string;
   color?: string;
+  label?: string;
 }) {
   return (
     <span
@@ -459,7 +462,7 @@ function ColorSwatch({
       className="me-0.5 flex size-[22px] shrink-0 items-center justify-center rounded-md border border-border/80 text-[13px] leading-none font-medium"
       style={{ backgroundColor: background, color }}
     >
-      A
+      {label}
     </span>
   );
 }
@@ -511,44 +514,53 @@ function ColorItems({
       </SubTrigger>
       <SubContent
         className={cn(
-          'max-h-[340px] w-[228px] overflow-y-auto',
+          'flex w-[228px] flex-col overflow-hidden',
           subContentClassName
         )}
       >
-        {textInstalled && (
-          <>
-            <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground select-none">
-              Text color
-            </div>
-            <Item onSelect={() => setText()}>
-              <ColorSwatch />
-              Default
-            </Item>
-            {TEXT_COLORS.map(({ name, value }) => (
-              <Item key={name} onSelect={() => setText(value)}>
-                <ColorSwatch color={value} />
-                {name}
+        <ScrollableMenuArea>
+          {textInstalled && (
+            <>
+              <div className="px-2 py-1 text-xs font-medium text-muted-foreground select-none">
+                Text color
+              </div>
+              <Item onSelect={() => setText()}>
+                <ColorSwatch label="A" />
+                Default
               </Item>
-            ))}
-          </>
-        )}
-        {backgroundInstalled && (
-          <>
-            <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground select-none">
-              Background color
-            </div>
-            <Item onSelect={() => setBackground()}>
-              <ColorSwatch />
-              Default background
-            </Item>
-            {BACKGROUND_COLORS.map(({ name, value }) => (
-              <Item key={name} onSelect={() => setBackground(value)}>
-                <ColorSwatch background={value} />
-                {name}
+              {TEXT_COLORS.map(({ name, value }) => (
+                <Item key={name} onSelect={() => setText(value)}>
+                  <ColorSwatch color={value} label="A" />
+                  {name}
+                </Item>
+              ))}
+            </>
+          )}
+          {textInstalled && backgroundInstalled && (
+            <div
+              aria-hidden="true"
+              className="mx-1.5 my-1 h-px bg-border/80"
+              role="separator"
+            />
+          )}
+          {backgroundInstalled && (
+            <>
+              <div className="px-2 py-1 text-xs font-medium text-muted-foreground select-none">
+                Background color
+              </div>
+              <Item onSelect={() => setBackground()}>
+                <ColorSwatch />
+                Default background
               </Item>
-            ))}
-          </>
-        )}
+              {BACKGROUND_COLORS.map(({ name, value }) => (
+                <Item key={name} onSelect={() => setBackground(value)}>
+                  <ColorSwatch background={value} />
+                  {name}
+                </Item>
+              ))}
+            </>
+          )}
+        </ScrollableMenuArea>
       </SubContent>
     </Sub>
   );
@@ -617,6 +629,10 @@ function QuickActionItems({
   const guard = useEditorActionGuard();
   const comments = editor.plugin(CommentsPlugin);
   const ai = editor.plugin(AIPlugin);
+  const commentKeys = comments.installed
+    ? comments.shortcuts.comment?.keys
+    : undefined;
+  const aiKeys = ai.installed ? ai.shortcuts.show?.keys : undefined;
 
   return (
     <>
@@ -631,7 +647,7 @@ function QuickActionItems({
             editor.plugin(CommentsPlugin).api.begin();
           }}
           icon={<MessageSquareIcon />}
-          keys={comments.shortcuts.comment?.keys}
+          keys={commentKeys}
           label="Comment"
           parts={parts}
         />
@@ -655,7 +671,7 @@ function QuickActionItems({
             current.api.show();
           }}
           icon={<PlateAiIcon />}
-          keys={ai.shortcuts.show?.keys}
+          keys={aiKeys}
           label="Ask AI"
           parts={parts}
         />

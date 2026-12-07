@@ -259,7 +259,11 @@ export function ContextMenuSubContent({
   return (
     <ShadcnContextMenuSubContent
       {...props}
-      className={cn('data-closed:animate-none!', className)}
+      // Upstream shadcn Base UI ContextMenuSubContent spreads props after its default className, so preserve its base menu classes here.
+      className={cn(
+        'cn-context-menu-subcontent cn-menu-target cn-menu-translucent data-closed:animate-none!',
+        className
+      )}
     />
   );
 }

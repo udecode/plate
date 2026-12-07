@@ -1,0 +1,14 @@
+---
+id: 2026-12-06-fix-color-menu-viewport-scroll
+date: 2026-12-06
+status: draft
+kind: fix
+summary: 'Fix color menu height truncation and add submenu scroll affordance'
+change: { 'type': 'source', 'date': '2026-12-06', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-06-block-menu-fix-color-height-truncation-02899214","kind":"fix","migrationNotes":[]} -->
+
+- **`block-menu`**, **`font-color-toolbar-button`**, **`dnd`**, **`dropdown-menu`**, **`context-menu`**: Remove the fixed 340px cap on color menus, clamp submenu primitives to available viewport height across all bases, add overflow fade scroll cues, and separate block menu background swatches with a divider.

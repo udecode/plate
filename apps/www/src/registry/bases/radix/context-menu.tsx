@@ -170,6 +170,7 @@ export function ContextMenuRadioItem({
 export function ContextMenuContent({
   children,
   className,
+  collisionPadding = 8,
   onFinalFocus,
   onPointerDownCapture,
   onPointerUpCapture,
@@ -178,6 +179,7 @@ export function ContextMenuContent({
 }: Omit<React.ComponentPropsWithoutRef<'div'>, 'onAbort'> & {
   align?: 'center' | 'end' | 'start';
   alignOffset?: number;
+  collisionPadding?: number;
   onFinalFocus?: (event: Event) => void;
   ref?: React.Ref<HTMLDivElement>;
   side?: 'bottom' | 'left' | 'right' | 'top';
@@ -202,6 +204,7 @@ export function ContextMenuContent({
         {...props}
         ref={composedRef}
         className={cn('data-[state=closed]:animate-none!', className)}
+        collisionPadding={collisionPadding}
         onEscapeKeyDown={() => {
           finalFocusRef.current = undefined;
         }}
@@ -249,12 +252,18 @@ export function ContextMenuContent({
 
 export function ContextMenuSubContent({
   className,
+  collisionPadding = 8,
   ...props
 }: React.ComponentProps<typeof ShadcnContextMenuSubContent>) {
   return (
     <ShadcnContextMenuSubContent
       {...props}
-      className={cn('data-[state=closed]:animate-none!', className)}
+      // Upstream shadcn Radix SubContent uses overflow-hidden with no max-height; clamp tall submenus to available viewport height.
+      className={cn(
+        'max-h-(--radix-context-menu-content-available-height) overflow-x-hidden overflow-y-auto data-[state=closed]:animate-none! data-[state=closed]:overflow-hidden',
+        className
+      )}
+      collisionPadding={collisionPadding}
     />
   );
 }

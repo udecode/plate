@@ -767,7 +767,7 @@ export function BlockMenuLayout({
         <SlidersHorizontalIcon />
         Layout
       </SubTrigger>
-      <SubContent className="w-52 animate-none! transition-none! data-[state=closed]:animate-none! data-[state=open]:animate-none! data-open:animate-none! data-closed:animate-none!">
+      <SubContent className="w-52 animate-none! rounded-xl border border-border/80 p-1 shadow-md transition-none! data-[state=closed]:animate-none! data-[state=open]:animate-none! data-open:animate-none! data-closed:animate-none! [&_[role^=menuitem]]:h-7 [&_[role^=menuitem]]:gap-2 [&_[role^=menuitem]]:py-0 [&_svg:not([class*=size-])]:size-4">
         {children}
       </SubContent>
     </Sub>

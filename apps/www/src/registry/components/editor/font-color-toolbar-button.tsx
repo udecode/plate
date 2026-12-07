@@ -16,6 +16,8 @@ import {
 import { cn } from 'cn';
 import {
   CheckIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
   EraserIcon,
   PipetteIcon,
   SlidersHorizontalIcon,
@@ -412,7 +414,7 @@ export function TextColorToolbarButton({
         align="start"
         className={cn(
           variant === 'swatch' && 'animate-none! transition-none!',
-          'ignore-click-outside/toolbar max-h-[340px] w-[228px] overflow-y-auto rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)]'
+          'ignore-click-outside/toolbar flex w-[228px] flex-col overflow-hidden rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)]'
         )}
         data-editor-keep-selection-visible=""
         data-slot="text-color-menu"
@@ -421,50 +423,143 @@ export function TextColorToolbarButton({
           editor.api.dom.focus();
         }}
       >
-        {installed.text && (
-          <ToolbarMenuGroup className="my-0.5" label="Text color">
-            <ColorMenuItem
-              label="Default"
-              onSelect={() => apply(FontColorPlugin, null)}
-              selected={!current.text}
-            >
-              <span className="text-foreground">A</span>
-            </ColorMenuItem>
-            {TEXT_COLORS.map(({ name, value }) => (
+        <ScrollableMenuArea>
+          {installed.text && (
+            <ToolbarMenuGroup className="my-0" label="Text color">
               <ColorMenuItem
-                key={name}
-                label={name}
-                onSelect={() => apply(FontColorPlugin, value)}
-                selected={!!current.text && sameColor(current.text, value)}
+                label="Default"
+                onSelect={() => apply(FontColorPlugin, null)}
+                selected={!current.text}
               >
-                <span style={{ color: value }}>A</span>
+                <span className="text-foreground">A</span>
               </ColorMenuItem>
-            ))}
-          </ToolbarMenuGroup>
-        )}
+              {TEXT_COLORS.map(({ name, value }) => (
+                <ColorMenuItem
+                  key={name}
+                  label={name}
+                  onSelect={() => apply(FontColorPlugin, value)}
+                  selected={!!current.text && sameColor(current.text, value)}
+                >
+                  <span style={{ color: value }}>A</span>
+                </ColorMenuItem>
+              ))}
+            </ToolbarMenuGroup>
+          )}
 
-        {installed.background && (
-          <ToolbarMenuGroup className="my-0.5" label="Background color">
-            <ColorMenuItem
-              label="Default background"
-              onSelect={() => apply(FontBackgroundColorPlugin, null)}
-              selected={!current.background}
-            />
-            {BACKGROUND_COLORS.map(({ name, value }) => (
+          {installed.background && (
+            <ToolbarMenuGroup className="my-0 mt-1" label="Background color">
               <ColorMenuItem
-                key={name}
-                label={name}
-                onSelect={() => apply(FontBackgroundColorPlugin, value)}
-                selected={
-                  !!current.background && sameColor(current.background, value)
-                }
-                swatch={value}
+                label="Default background"
+                onSelect={() => apply(FontBackgroundColorPlugin, null)}
+                selected={!current.background}
               />
-            ))}
-          </ToolbarMenuGroup>
-        )}
+              {BACKGROUND_COLORS.map(({ name, value }) => (
+                <ColorMenuItem
+                  key={name}
+                  label={name}
+                  onSelect={() => apply(FontBackgroundColorPlugin, value)}
+                  selected={
+                    !!current.background && sameColor(current.background, value)
+                  }
+                  swatch={value}
+                />
+              ))}
+            </ToolbarMenuGroup>
+          )}
+        </ScrollableMenuArea>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/**
+ * Scrollable menu list that stays natural height when content fits and shows
+ * subtle top/bottom fade chevrons only when viewport clamping causes overflow.
+ */
+export function ScrollableMenuArea({
+  children,
+  className,
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const scrollRef = React.useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = React.useState({
+    bottom: false,
+    top: false,
+  });
+
+  const syncOverflow = React.useCallback(() => {
+    const element = scrollRef.current;
+
+    if (!element) return;
+
+    const top = element.scrollTop > 1;
+    const bottom =
+      element.scrollTop + element.clientHeight < element.scrollHeight - 1;
+
+    setOverflow((prev) =>
+      prev.top === top && prev.bottom === bottom ? prev : { bottom, top }
+    );
+  }, []);
+
+  React.useLayoutEffect(() => {
+    const element = scrollRef.current;
+
+    if (!element) return undefined;
+
+    syncOverflow();
+
+    const frame = requestAnimationFrame(syncOverflow);
+    const observer =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(syncOverflow);
+
+    observer?.observe(element);
+
+    if (element.firstElementChild) {
+      observer?.observe(element.firstElementChild);
+    }
+
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+    };
+  }, [syncOverflow]);
+
+  return (
+    <div className="relative flex min-h-0 flex-col overflow-hidden">
+      <div
+        ref={scrollRef}
+        className={cn(
+          'min-h-0 scroll-pt-5 scroll-pb-6 overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-width:thin]',
+          className
+        )}
+        data-slot="menu-scroll-viewport"
+        onScroll={syncOverflow}
+      >
+        <div>{children}</div>
+      </div>
+      {overflow.top && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 flex h-5 items-start justify-center bg-linear-to-b from-popover via-popover/90 to-transparent pt-0.5 text-muted-foreground"
+          data-slot="menu-scroll-fade-top"
+        >
+          <ChevronUpIcon className="size-3" />
+        </div>
+      )}
+      {overflow.bottom && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 flex h-6 items-end justify-center bg-linear-to-t from-popover via-popover/90 to-transparent pb-0.5 text-muted-foreground"
+          data-slot="menu-scroll-fade-bottom"
+        >
+          <ChevronDownIcon className="size-3" />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -484,7 +579,7 @@ function ColorMenuItem({
   return (
     <DropdownMenuItem
       aria-current={selected ? 'true' : undefined}
-      className="h-[30px] gap-2 rounded-md px-1.5 py-0 text-sm"
+      className="h-7 gap-2 rounded-md px-1.5 py-0 text-sm"
       onSelect={onSelect}
     >
       <span
