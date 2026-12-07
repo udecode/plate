@@ -105,7 +105,6 @@ vitest.config.*
 /apps/plite/scripts/build-app-if-stale.*
 /apps/plite/scripts/build-browser-if-stale.*
 /apps/plite/scripts/inspect-plite-browser.*
-/apps/plite/scripts/merge-plite-browser-summaries.*
 /apps/plite/scripts/plite-browser-lock.*
 /apps/plite/scripts/plite-browser-runner.*
 /apps/plite/scripts/plite-proof-inputs.*
@@ -178,7 +177,6 @@ vitest.config.*
 /tooling/scripts/test-suite.*
 /tooling/scripts/test-times.*
 /tooling/scripts/triage*
-/tooling/scripts/type-probe*
 /tooling/oxlint/plate-baseline.private.json
 
 # Public whatever the rules above say.
