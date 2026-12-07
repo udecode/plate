@@ -37,7 +37,7 @@ type SyncDOMSelectionToEditor = (options?: {
   forceModelExport?: boolean;
 }) => void;
 
-export const shouldExportModelSelectionToDOM = (
+const shouldExportModelSelectionToDOM = (
   inputController: EditableInputController,
   {
     commit,
@@ -64,7 +64,7 @@ export const shouldExportModelSelectionToDOM = (
   );
 };
 
-export const isTextInputSelectionHandledByCaretRepair = (
+const isTextInputSelectionHandledByCaretRepair = (
   inputController: EditableInputController,
   commit?: EditorCommit
 ) =>
@@ -100,7 +100,7 @@ const isSyncedTextOnlySelectionCommit = (
   return true;
 };
 
-export const shouldSyncModelSelectionAfterCommit = (
+const shouldSyncModelSelectionAfterCommit = (
   commit?: EditorCommit,
   inputController?: EditableInputController
 ) => {

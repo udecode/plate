@@ -39,7 +39,7 @@ type ChildListSnapshot = Readonly<{
 
 type TextSnapshot = Readonly<{ node: globalThis.Text; value: string }>;
 
-export type CompositionLeaseSnapshot = Readonly<{
+type CompositionLeaseSnapshot = Readonly<{
   host: Element;
   lists: readonly ChildListSnapshot[];
   nodes: ReadonlySet<globalThis.Node>;
@@ -175,9 +175,7 @@ const drawnByLine = ({ editor, key }: HeldLine) => {
   };
 };
 
-export const snapshotCompositionHost = (
-  host: Element
-): CompositionLeaseSnapshot => {
+const snapshotCompositionHost = (host: Element): CompositionLeaseSnapshot => {
   const lists: ChildListSnapshot[] = [];
   const nodes = new Set<globalThis.Node>();
   const texts: TextSnapshot[] = [];
@@ -232,7 +230,7 @@ const insertsOneRun = (before: string, after: string) => {
  * restores instead of keeping the browser's DOM, because React keeps a segment
  * whose props did not change.
  */
-export const judgeCompositionLease = (
+const judgeCompositionLease = (
   snapshot: CompositionLeaseSnapshot,
   leaf: Readonly<{ decorated: boolean; text: string }> | null
 ): CompositionLeaseVerdict => {

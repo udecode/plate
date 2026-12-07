@@ -8,7 +8,7 @@ export const parseCSSPixels = (value: string | null | undefined) => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
-export const canUseElementAsScrollRoot = (
+const canUseElementAsScrollRoot = (
   element: HTMLElement | null,
   { requireOverflow = false }: { requireOverflow?: boolean } = {}
 ) => {

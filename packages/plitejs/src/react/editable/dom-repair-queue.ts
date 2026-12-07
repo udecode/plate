@@ -112,7 +112,7 @@ export type DOMRepairQueue = {
   repairCaretAfterModelTextInsert: (options?: DOMCaretRepairOptions) => void;
 };
 
-export type DOMCaretRepairOptions = Readonly<{
+type DOMCaretRepairOptions = Readonly<{
   afterSeq?: number;
   ownedRepair?: Readonly<{ offset: number; pathKey: string }> | null;
   receipt?: number;
@@ -121,19 +121,16 @@ export type DOMCaretRepairOptions = Readonly<{
 const REPAIR_INDUCED_SELECTION_ORIGIN_GUARD_MS = 150;
 const TEXT_INPUT_REPAIR_ECHO_GUARD_MS = 120;
 
-export type DOMRepairFrameState = {
+type DOMRepairFrameState = {
   cancelledBeforeFrameId: number;
   currentFrameId: number | null;
 };
 
 const now = () => globalThis.performance?.now?.() ?? Date.now();
 
-export const getDOMRepairProfilerTime = () => now();
+const getDOMRepairProfilerTime = () => now();
 
-export const profileDOMRepairDuration = <T>(
-  kind: string,
-  callback: () => T
-): T => {
+const profileDOMRepairDuration = <T>(kind: string, callback: () => T): T => {
   if (!globalThis.__EDITOR_REACT_RENDER_PROFILER__) {
     return callback();
   }
@@ -151,15 +148,12 @@ export const profileDOMRepairDuration = <T>(
   }
 };
 
-export const createDOMRepairFrameState = (): DOMRepairFrameState => ({
+const createDOMRepairFrameState = (): DOMRepairFrameState => ({
   cancelledBeforeFrameId: 0,
   currentFrameId: null,
 });
 
-export const beginDOMRepairFrame = (
-  state: DOMRepairFrameState,
-  frameId: number
-) => {
+const beginDOMRepairFrame = (state: DOMRepairFrameState, frameId: number) => {
   if (frameId < state.cancelledBeforeFrameId) {
     return;
   }
@@ -167,20 +161,14 @@ export const beginDOMRepairFrame = (
   state.currentFrameId = frameId;
 };
 
-export const cancelDOMRepairBefore = (
-  state: DOMRepairFrameState,
-  frameId: number
-) => {
+const cancelDOMRepairBefore = (state: DOMRepairFrameState, frameId: number) => {
   state.cancelledBeforeFrameId = Math.max(
     state.cancelledBeforeFrameId,
     frameId
   );
 };
 
-export const isDOMRepairFrameCurrent = (
-  state: DOMRepairFrameState,
-  frameId: number
-) =>
+const isDOMRepairFrameCurrent = (state: DOMRepairFrameState, frameId: number) =>
   state.currentFrameId === frameId && frameId >= state.cancelledBeforeFrameId;
 
 export const createDOMRepairQueue = ({

@@ -20,10 +20,10 @@ import {
 import {
   bindGeometryDOMObservers,
   enqueueGeometryBatchTask,
-  flushGeometryBatch,
   readElementClipResult,
 } from '../src/react/geometry-frame.internal';
 import { cutRect, cutRects } from '../src/react/range-geometry';
+import { flushMeasure } from '../src/react/request-measure';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
 const args = process.argv.slice(2);
@@ -559,7 +559,7 @@ runCase('shared-geometry-frame-batch-and-cache', () => {
     },
   });
 
-  flushGeometryBatch(editor);
+  flushMeasure(editor);
 
   const assertReadBeforeWrite = (events: readonly string[]) => {
     let sawWrite = false;

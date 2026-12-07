@@ -1,14 +1,14 @@
 import type { NodeKey, Path } from '..';
 import type { MountedTopLevelRange } from './viewport-commands';
 
-export type EditableViewportItem = {
+type EditableViewportItem = {
   index: number;
   nodeKey: NodeKey;
   size: number;
   start: number;
 };
 
-export type EditableViewportMissingRange = {
+type EditableViewportMissingRange = {
   anchorNodeKey: NodeKey | null;
   boundaryId: string;
   endIndex: number;

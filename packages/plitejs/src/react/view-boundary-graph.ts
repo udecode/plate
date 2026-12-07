@@ -24,7 +24,6 @@ import {
 } from './view-boundary-graph-core';
 
 export {
-  clonePliteViewBoundaryOwner,
   createPliteViewBoundaryGraph,
   getPliteViewBoundaryOwnerKey,
   PliteViewBoundaryGraph,
@@ -53,10 +52,9 @@ export const createPliteViewBoundaryRootMap = (value: {
   ...value.roots,
 });
 
-export const clonePliteViewBoundaryPath = (path: Path): Path =>
-  [...path] as Path;
+const clonePliteViewBoundaryPath = (path: Path): Path => [...path] as Path;
 
-export const clonePliteViewBoundaryPoint = (point: Point): Point =>
+const clonePliteViewBoundaryPoint = (point: Point): Point =>
   Object.freeze({
     ...(point.root ? { root: point.root } : {}),
     offset: point.offset,
@@ -87,9 +85,8 @@ export const getPliteViewBoundaryPointRoot = (
   point: PliteViewBoundaryPoint
 ): RootKey => getPlitePointRoot(point.point, point.owner?.childRoot);
 
-export const toPliteRootedViewBoundaryPoint = (
-  point: PliteViewBoundaryPoint
-): Point => rootPlitePoint(point.point, getPliteViewBoundaryPointRoot(point));
+const toPliteRootedViewBoundaryPoint = (point: PliteViewBoundaryPoint): Point =>
+  rootPlitePoint(point.point, getPliteViewBoundaryPointRoot(point));
 
 export const samePliteRootPoint = (
   left: Point,

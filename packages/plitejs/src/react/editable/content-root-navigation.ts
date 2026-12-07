@@ -161,10 +161,7 @@ const ANSWERED_KEYS = new WeakSet<Event>();
 export const isContentRootKeyAnswered = (event: { nativeEvent: Event }) =>
   ANSWERED_KEYS.has(event.nativeEvent);
 
-export const isSetRootOfOtherView = (
-  editor: ReactRuntimeEditor,
-  root: RootKey
-) =>
+const isSetRootOfOtherView = (editor: ReactRuntimeEditor, root: RootKey) =>
   isSetRootOf(editor, root) &&
   root !== toInternalRoot(editor.read((state) => state.view.root()));
 

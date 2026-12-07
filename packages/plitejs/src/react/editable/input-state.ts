@@ -133,12 +133,12 @@ export type PendingCompositionEnd =
       phase: 'settled';
     }>;
 
-export type CompositionReceipt = Readonly<{
+type CompositionReceipt = Readonly<{
   editor: AnyEditor;
   status: 'cancelled' | 'committed' | 'pending';
 }>;
 
-export type SelectionAuthority =
+type SelectionAuthority =
   | Readonly<{
       kind: 'dom';
       origin: SelectionChangeOrigin | null;
@@ -159,15 +159,15 @@ export type ActiveSelectionExport = Readonly<{
   token: number;
 }>;
 
-export type UserGestureStamp = Readonly<{
+type UserGestureStamp = Readonly<{
   document: unknown;
   receipt: number;
   timestamp: number;
 }>;
 
-export type NativeMoveHold = Readonly<{ receipt: number }>;
+type NativeMoveHold = Readonly<{ receipt: number }>;
 
-export type PendingDOMSelectionImport = Readonly<{
+type PendingDOMSelectionImport = Readonly<{
   document?: unknown;
   fromUserGesture: boolean;
   receipt: number;
@@ -183,12 +183,12 @@ export type ParkedExport = Readonly<{
   points: DOMSelectionPoints | null;
 }>;
 
-export type HiddenAnchorPress = Readonly<{
+type HiddenAnchorPress = Readonly<{
   detach: () => void;
   receipt: number;
 }>;
 
-export type ClearedNodeSelectionState = Readonly<{
+type ClearedNodeSelectionState = Readonly<{
   lastUserGesture: UserGestureStamp | null;
   selectionChangeSeq: number;
 }>;
@@ -828,7 +828,7 @@ export const clearEditableUserGesture = (
   inputController.state.lastUserGesture = null;
 };
 
-export const isFreshEditableUserGesture = (
+const isFreshEditableUserGesture = (
   state: Partial<
     Pick<
       EditableInputControllerState,
@@ -1431,12 +1431,6 @@ export const beginEditableNativeSelectionImport = (
   inputController.state.activeSelectionExport = null;
   setEditableSelectionOrigin(inputController.state, 'native-user');
 };
-
-export type DOMSelectionCompositionGuardMode =
-  | 'before-input'
-  | 'native-composing'
-  | 'selection-change'
-  | 'strict';
 
 export type DOMSelectionCompositionGuardOptions =
   | Readonly<{

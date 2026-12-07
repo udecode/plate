@@ -42,7 +42,7 @@ export const findStrictlyContainingAtomicInterval = (
   return null;
 };
 
-export const findAtomicIntervalStartingAt = (
+const findAtomicIntervalStartingAt = (
   point: Point,
   intervals: readonly ResolvedAtomicInterval[]
 ): ResolvedAtomicInterval | null => {
@@ -55,7 +55,7 @@ export const findAtomicIntervalStartingAt = (
   return null;
 };
 
-export const findAtomicIntervalEndingAt = (
+const findAtomicIntervalEndingAt = (
   point: Point,
   intervals: readonly ResolvedAtomicInterval[]
 ): ResolvedAtomicInterval | null => {
@@ -85,7 +85,7 @@ const pickNearestAtomicEdge = (
   return interval.start;
 };
 
-export const snapPointOutOfAtomicRanges = (
+const snapPointOutOfAtomicRanges = (
   point: Point,
   intervals: readonly ResolvedAtomicInterval[],
   direction?: 'backward' | 'forward'

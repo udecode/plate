@@ -107,11 +107,6 @@ const getCommandRegistry = (editor: Editor) =>
     Readonly<{ entries: readonly RegisteredCommand[] }>
   >;
 
-export const hasCommandHandler = <Input>(
-  editor: Editor,
-  command: EditorCommand<Input>
-) => (getCommandRegistry(editor).get(command)?.entries.length ?? 0) > 0;
-
 /** Compile one pure command registration into a detached plugin registry. */
 export const registerCommandInRegistry = <TEditor extends BaseEditor<any, any>>(
   commands: CompiledCommandRegistry,

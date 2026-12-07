@@ -3,7 +3,6 @@ import { createContext } from 'react';
 import type { Editor, NodeKey, RootKey } from '..';
 import type { PliteViewBoundaryOwner } from './view-boundary-graph-core';
 
-export { ComposingContext } from './hooks/use-editor-composing';
 export { ElementContext } from './hooks/use-element';
 
 export type ContentRootInstanceHop = Readonly<{

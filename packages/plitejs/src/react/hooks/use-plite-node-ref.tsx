@@ -642,7 +642,7 @@ export const getDOMTextRenderRevision = (
   );
 };
 
-export const bumpDOMTextRenderRevision = (editor: Editor, nodeKey: NodeKey) => {
+const bumpDOMTextRenderRevision = (editor: Editor, nodeKey: NodeKey) => {
   const owner = getEditorRuntime(editor);
   const revisions =
     EDITOR_TO_TEXT_RENDER_REVISIONS.get(owner) ?? new Map<NodeKey, number>();

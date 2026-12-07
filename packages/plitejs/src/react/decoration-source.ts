@@ -61,17 +61,11 @@ import {
   subscribeEditorViewState,
 } from './editable/runtime-editor-api';
 
-export type {
-  Decoration,
-  DecorationAttributes,
-  DecorationRefresh,
-  DecorationSource,
-} from '..';
+export type { Decoration, DecorationAttributes, DecorationSource } from '..';
 export {
   EMPTY_CONTAINER_BLOCK_DECORATIONS,
   EMPTY_TEXT_STRUCTURAL_DECORATIONS,
   ROOT_CONTAINER_KEY,
-  type BlockWidgetPair,
   type CompiledBlockWidget,
   type CompiledInlineWidget,
   type CompiledNodeDecoration,
@@ -117,7 +111,7 @@ const createDecorationSlice = (sourceId: string, slice: DecorationSlice) => {
   return result;
 };
 
-export type PliteDecorationManagerMetrics = Readonly<{
+type PliteDecorationManagerMetrics = Readonly<{
   bucketReadCount: number;
   changedBucketCount: number;
   downstreamNodeSubscriptionCount: number;

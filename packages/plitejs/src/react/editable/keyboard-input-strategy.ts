@@ -442,9 +442,7 @@ const defersDefaultActionToBeforeInput = (
       host: { isIOS },
     })) === 'beforeinput';
 
-export const shouldDeferBackspaceToNativeInput = (
-  input: DefaultActionPhaseInput
-) =>
+const shouldDeferBackspaceToNativeInput = (input: DefaultActionPhaseInput) =>
   supportsDOMBeforeInput(input.nativeEvent) &&
   Hotkeys.isDeleteBackward(input.nativeEvent) &&
   defersDefaultActionToBeforeInput('delete-backward', input);

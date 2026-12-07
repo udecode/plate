@@ -15,9 +15,7 @@ export const isDataTransferInput = (value: unknown): value is DataTransfer =>
   (typeof DataTransfer === 'function' && value instanceof DataTransfer) ||
   getConstructorName(value) === 'DataTransfer';
 
-export const getInputEventDataTransfer = (
-  event: InputEvent
-): DataTransfer | null => {
+const getInputEventDataTransfer = (event: InputEvent): DataTransfer | null => {
   const { dataTransfer } = event as InputEventWithDataTransfer;
 
   return isDataTransferInput(dataTransfer) ? dataTransfer : null;

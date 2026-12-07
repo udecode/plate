@@ -333,7 +333,7 @@ const createDOMInputRepair =
 
 export type { DOMInputRepairTarget, RepairDOMInput } from './input-state';
 
-export const repairPendingNativeTextInputModelSelection = ({
+const repairPendingNativeTextInputModelSelection = ({
   editor,
   expectedTarget,
   inputController,

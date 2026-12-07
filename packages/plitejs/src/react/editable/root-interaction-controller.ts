@@ -150,8 +150,6 @@ import { canUseNativeViewSelection } from './selection-projected-dom';
 import { settleViewFocus } from './set-root-endpoints';
 import { activateViewCaret } from './view-caret-restore';
 
-export { shouldReplayMouseUpDOMSelection } from './root-interaction-dom-selection-replay';
-
 type PliteFocusableEditor = Parameters<typeof focusPliteEditable>[0];
 const NATIVE_EDITABLE_TEXT_TARGET =
   '[data-editor-string], [data-editor-zero-width], [data-editor-leaf], [data-editor-node="text"]';

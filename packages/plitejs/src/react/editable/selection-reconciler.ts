@@ -129,19 +129,12 @@ import {
   preferModelSelectionForVoidTarget,
   resolveEditableClickTarget,
   resolveEditableVoidClickTarget,
-  selectEditableSelectableOwnerPath,
   selectEditableSelectableOwnerTarget,
-  selectEditableVoidPath,
   selectEditableVoidTarget,
   selectThenFocusUnlessMoved,
 } from './selection-void-target';
 
-export {
-  selectEditableSelectableOwnerPath,
-  selectEditableSelectableOwnerTarget,
-  selectEditableVoidPath,
-  selectEditableVoidTarget,
-};
+export { selectEditableSelectableOwnerTarget, selectEditableVoidTarget };
 
 const isDecoratedTextHost = (textHost: Element | null | undefined) =>
   textHost?.getAttribute('data-editor-dom-sync-reason') === 'decoration';

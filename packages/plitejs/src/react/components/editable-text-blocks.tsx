@@ -198,8 +198,6 @@ import { EditorElement } from './plite-element';
 import { EditorSpacer } from './plite-spacer';
 import { InlineVoidShell, VoidShell } from './plite-void-shell';
 
-export { isPliteReactDevelopmentEnvironment } from './editable-rendered-element';
-
 const indexContainerBlockDecorations = (
   decorations: ContainerBlockDecorations<ReactNode>
 ) => {
@@ -292,7 +290,7 @@ type EditableContentRootViewport = {
   reveal: (path: Path, align?: 'auto' | 'center' | 'end' | 'start') => boolean;
 };
 
-export type EditableContentRootSlotOptions = {
+type EditableContentRootSlotOptions = {
   ariaLabel?: string;
   /** Focus the content root's editable surface when it mounts. */
   autoFocus?: boolean;
@@ -936,7 +934,7 @@ export type RenderVoidProps<TElement extends ElementNode = ElementNode> = {
   };
 };
 
-export type RenderVoidRenderer<TElement extends ElementNode = ElementNode> = (
+type RenderVoidRenderer<TElement extends ElementNode = ElementNode> = (
   props: RenderVoidProps<TElement>
 ) => ReactNode;
 
@@ -2348,7 +2346,7 @@ const EditableDirectTextNode = ({ children }: { children: ReactNode }) => {
   return children;
 };
 
-export const EditableDescendantNode = React.memo(
+const EditableDescendantNode = React.memo(
   EditableDescendantNodeInner
 ) as typeof EditableDescendantNodeInner;
 

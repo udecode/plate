@@ -52,7 +52,7 @@ export type { RuntimeSelectionChangeHandler } from './selection-timers';
 
 export const SELECTION_IMPORT_THROTTLE = 100;
 
-export const cancelRuntimeSelectionChangeFlush = ({
+const cancelRuntimeSelectionChangeFlush = ({
   inputController,
   onDOMSelectionChange,
   scheduleOnDOMSelectionChange,
@@ -66,7 +66,7 @@ export const cancelRuntimeSelectionChangeFlush = ({
   endSelectionImport(inputController);
 };
 
-export const shouldPreserveDOMRepairQueueDuringSelectionChange = ({
+const shouldPreserveDOMRepairQueueDuringSelectionChange = ({
   activeIntent,
   modelSelectionPreferred,
   pendingNativeTextInputRepairPathKey,
@@ -84,7 +84,7 @@ export const shouldPreserveDOMRepairQueueDuringSelectionChange = ({
     activeIntent === 'text-insert' &&
     (modelSelectionPreferred || !!pendingNativeTextInputRepairPathKey));
 
-export const shouldRepairPendingNativeTextInputDuringSelectionChange = ({
+const shouldRepairPendingNativeTextInputDuringSelectionChange = ({
   activeIntent,
   pendingNativeTextInputRepairPathKey,
 }: {
@@ -92,7 +92,7 @@ export const shouldRepairPendingNativeTextInputDuringSelectionChange = ({
   pendingNativeTextInputRepairPathKey?: string | null;
 }) => activeIntent === 'text-insert' && !!pendingNativeTextInputRepairPathKey;
 
-export const shouldSkipModelOwnedRepairSelectionChange = ({
+const shouldSkipModelOwnedRepairSelectionChange = ({
   activeIntent,
   domSelectionExpanded,
   modelSelectionPreferred,
@@ -351,7 +351,7 @@ export const createRuntimeSelectionChangeScheduler = (
 ): RuntimeSelectionChangeHandler =>
   createDebouncedAction(onDOMSelectionChange, 0);
 
-export const shouldFlushSelectionChangeAfterKeyDownPolicy = ({
+const shouldFlushSelectionChangeAfterKeyDownPolicy = ({
   decision,
   inputController,
 }: {

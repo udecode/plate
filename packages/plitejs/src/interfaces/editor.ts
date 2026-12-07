@@ -39,7 +39,6 @@ import {
 } from '../core/editor-runtime';
 import type { EditorRuntimeCarrier } from '../core/editor-runtime';
 import type { PluginCompartment } from '../core/plugin-compartment';
-import { getPluginRegistry as getInternalPluginRegistry } from '../core/plugin-registry';
 import {
   getCurrentSelection,
   getCurrentSelectionRoot,
@@ -4362,44 +4361,6 @@ export type RegisteredPlugin = {
   requiredBy: ReadonlySet<PluginReference>;
 };
 
-type PluginRegistry = {
-  commands: Readonly<{
-    byDescriptor: ReadonlyMap<
-      object,
-      Readonly<{
-        descriptor: object;
-        entries: readonly unknown[];
-        hasAround: boolean;
-        id: string;
-      }>
-    >;
-    byId: ReadonlyMap<string, object>;
-    revision: number;
-  }>;
-  commitListeners: Set<EditorCommitListener>;
-  contributions: Map<object, readonly unknown[]>;
-  dependencyOrder: readonly PluginReference[];
-  plugins: Map<string, RegisteredPlugin>;
-  pluginsByDescriptor: ReadonlyMap<PluginReference, RegisteredPlugin>;
-  nodeChangeListeners: Set<EditorNodeChangeHandler>;
-  reads: Readonly<{
-    byDescriptor: ReadonlyMap<
-      object,
-      Readonly<{
-        descriptor: object;
-        entries: readonly unknown[];
-        id: string;
-      }>
-    >;
-    byId: ReadonlyMap<string, object>;
-    revision: number;
-  }>;
-  corrections: Map<string, EditorCorrection>;
-  stateGroups: Map<string, unknown>;
-  textChangeListeners: Set<EditorTextChangeHandler>;
-  txGroups: Map<string, unknown>;
-};
-
 export type EditorCommitListener<V extends Value = Value> = BivariantMethod<
   [commit: EditorCommit<V>, snapshot: EditorSnapshot<V>],
   void
@@ -4941,11 +4902,6 @@ export interface EditorStaticApi {
   getLastCommit: <V extends Value>(
     editor: AnyEditor<V>
   ) => EditorCommit<V> | null;
-
-  /**
-   * Get the plugin registry for an editor.
-   */
-  getPluginRegistry: (editor: AnyEditor) => PluginRegistry;
 
   /**
    * Resolve the current-root live path for a node key without rebuilding a
@@ -5535,10 +5491,6 @@ const editorInternalApi: EditorInternalApiTable = {
     return getEditorRuntime<V>(editor).getLastCommit();
   },
 
-  getPluginRegistry(editor) {
-    return getInternalPluginRegistry(editor);
-  },
-
   getSnapshot(editor) {
     return getEditorRuntime(editor).getSnapshot();
   },
@@ -5898,7 +5850,6 @@ const {
   fragment,
   getChildren,
   getLastCommit,
-  getPluginRegistry,
   getSnapshot,
   getPathByNodeKey,
   getNodeKey,
@@ -5971,7 +5922,6 @@ export {
   first,
   fragment,
   getChildren,
-  getPluginRegistry,
   getLastCommit,
   getNodeKey,
   getPathByNodeKey,

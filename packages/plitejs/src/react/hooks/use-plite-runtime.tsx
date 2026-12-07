@@ -143,7 +143,7 @@ type PluginLike = {
 const getSlotRootKey = (slot: HistoryStepSlot, owner: PliteViewBoundaryOwner) =>
   `${slot.owner}\u0000${slot.slot}\u0000${owner.childRoot}`;
 
-export const unregisterContentRootOwnerViewEditor = <TEditor,>(
+const unregisterContentRootOwnerViewEditor = <TEditor,>(
   ownerViewEditors: Map<string, TEditor>,
   owner: PliteViewBoundaryOwner,
   editor: TEditor

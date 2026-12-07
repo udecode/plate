@@ -123,7 +123,7 @@ const showsDOMSelection = (
   return !!shown && samePliteRootRange(editor, shown, selection);
 };
 
-export const exportDOMCoverageSelection = ({
+const exportDOMCoverageSelection = ({
   coverage,
   editor,
   editorElement,

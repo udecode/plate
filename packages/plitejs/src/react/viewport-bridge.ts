@@ -52,7 +52,7 @@ export const PaginationViewportBridgeContext =
  * AST target resolution (keyed by exact mounted `HTMLElement` to prevent
  * split-pane collisions).
  */
-export type HeightMapAnchorBlockRect = Readonly<{
+type HeightMapAnchorBlockRect = Readonly<{
   estimated: boolean;
   height: number;
   left: number;

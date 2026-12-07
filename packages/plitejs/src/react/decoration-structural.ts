@@ -177,7 +177,7 @@ export type TextStructuralDecorations<TWidget = unknown> = Readonly<{
   widgets: ReadonlyArray<CompiledInlineWidget<TWidget>>;
 }>;
 
-export type BlockWidgetPair<TWidget = unknown> = Readonly<{
+type BlockWidgetPair<TWidget = unknown> = Readonly<{
   after: ReadonlyArray<CompiledBlockWidget<TWidget>>;
   before: ReadonlyArray<CompiledBlockWidget<TWidget>>;
 }>;
@@ -240,7 +240,7 @@ const areStylesEqual = (
   );
 };
 
-export const areOptionalDecorationAttributesEqual = (
+const areOptionalDecorationAttributesEqual = (
   left: DecorationAttributes | undefined,
   right: DecorationAttributes | undefined
 ): boolean => {
@@ -298,7 +298,7 @@ export const areNodeDecorationsEqual = (
       );
     }));
 
-export const areInlineWidgetsEqual = (
+const areInlineWidgetsEqual = (
   left: CompiledInlineWidget,
   right: CompiledInlineWidget
 ): boolean =>
@@ -310,7 +310,7 @@ export const areInlineWidgetsEqual = (
     areOptionalDecorationAttributesEqual(left.attributes, right.attributes) &&
     areRenderPayloadsEqual(left, right));
 
-export const areInlineReplaceSlicesEqual = (
+const areInlineReplaceSlicesEqual = (
   left: InlineReplaceSlice,
   right: InlineReplaceSlice
 ): boolean =>

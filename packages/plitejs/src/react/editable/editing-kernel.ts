@@ -121,7 +121,7 @@ export type EditableOwnership =
 
 export type { EditableCommand } from './editable-command-types';
 
-export type EditableCommandKind = EditableCommand['kind'];
+type EditableCommandKind = EditableCommand['kind'];
 
 export type EditableCommandDefinition<
   TKind extends EditableCommandKind = EditableCommandKind,
@@ -135,7 +135,7 @@ const defineEditableCommand = <TKind extends EditableCommandKind>(
   definition: EditableCommandDefinition<TKind>
 ) => Object.freeze(definition);
 
-export const EDITABLE_COMMAND_DEFINITIONS = {
+const EDITABLE_COMMAND_DEFINITIONS = {
   delete: defineEditableCommand({
     inputFamilies: ['beforeinput', 'keydown'],
     kind: 'delete',
@@ -195,14 +195,14 @@ export const EDITABLE_COMMAND_DEFINITIONS = {
   [K in EditableCommandKind]: EditableCommandDefinition<K>;
 };
 
-export function getEditableCommandDefinition<TCommand extends EditableCommand>(
+function getEditableCommandDefinition<TCommand extends EditableCommand>(
   command: TCommand
 ): EditableCommandDefinition<TCommand['kind']>;
-export function getEditableCommandDefinition(command: null): null;
-export function getEditableCommandDefinition(
+function getEditableCommandDefinition(command: null): null;
+function getEditableCommandDefinition(
   command: EditableCommand | null
 ): EditableCommandDefinition | null;
-export function getEditableCommandDefinition(command: EditableCommand | null) {
+function getEditableCommandDefinition(command: EditableCommand | null) {
   return command ? EDITABLE_COMMAND_DEFINITIONS[command.kind] : null;
 }
 
@@ -214,7 +214,7 @@ export const dropsNativeEdits = (
   isAuthoredPreview(editor) ||
   (getViewLensSession(editor)?.isBlocksReadOnly() ?? false);
 
-export type EditableMovementAxis =
+type EditableMovementAxis =
   | 'document'
   | 'horizontal'
   | 'line'
@@ -223,7 +223,7 @@ export type EditableMovementAxis =
   | 'vertical'
   | 'word';
 
-export type EditableMovementOwnershipReason =
+type EditableMovementOwnershipReason =
   | 'model-document-boundary'
   | 'model-horizontal-inline-void'
   | 'model-line-browser'
@@ -241,13 +241,7 @@ export type EditableMovementOwnershipTrace = {
   reverse: boolean | null;
 };
 
-export type EditableBrowserEvent = {
-  family: EditableBrowserEventFamily;
-  nativeEvent: Event;
-  target: EventTarget | null;
-};
-
-export type EditableReactLifecyclePhase =
+type EditableReactLifecyclePhase =
   | 'commit'
   | 'event'
   | 'external'
@@ -341,7 +335,7 @@ export type EditableRepairPolicy = {
     | 'sync-selection';
 };
 
-export type EditableKernelTransition = {
+type EditableKernelTransition = {
   allowed: boolean;
   reason: string | null;
 };
@@ -357,11 +351,6 @@ export type EditableKernelResult = {
   selectionPolicy: EditableSelectionPolicy;
   selectionSource: SelectionSource;
   trace: EditableKernelTraceEntry;
-};
-
-export type EditableKernelContext = {
-  editor: ReactRuntimeEditor;
-  inputController: EditableInputController;
 };
 
 export type EditableKeyDownKernelDecision = {
@@ -431,12 +420,6 @@ export type EditableInputKernelDecision = {
   selectionBefore: Selection;
   stateBefore: EditableKernelState;
   targetOwner: EditableEventTargetOwner;
-};
-
-export type EditableEditingKernel = {
-  dispatchBrowserEvent: (event: EditableBrowserEvent) => EditableKernelResult;
-  editor: AnyEditor;
-  state: EditableKernelState;
 };
 
 export type EditableKernelTraceInput = Omit<
@@ -559,7 +542,7 @@ export const recordEditableKernelTrace = ({
   return entry;
 };
 
-export const getEditableKernelTransition = ({
+const getEditableKernelTransition = ({
   command,
   eventFamily,
   frame,
@@ -633,7 +616,7 @@ const hasAuthoritativeModelSelection = ({
   );
 };
 
-export const getEditableSelectionPolicy = ({
+const getEditableSelectionPolicy = ({
   eventFamily,
   ownership,
   selectionSource,
@@ -864,7 +847,7 @@ export const getEditableCommandFromBeforeInputType = ({
   return null;
 };
 
-export const getEditableCommandFromBeforeInput = ({
+const getEditableCommandFromBeforeInput = ({
   event,
   selection,
 }: {
@@ -1062,7 +1045,7 @@ export const getEditableMovementOwnershipTrace = ({
   return null;
 };
 
-export type EditableKeyDownClassification = Readonly<{
+type EditableKeyDownClassification = Readonly<{
   command: EditableCommand | null;
   intent: InputIntent | null;
   internalTarget: boolean;

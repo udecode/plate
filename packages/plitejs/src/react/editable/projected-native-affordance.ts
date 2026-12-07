@@ -1,9 +1,6 @@
-export type ProjectedNativeAffordanceStatus =
-  | 'degraded'
-  | 'supported'
-  | 'unsupported';
+type ProjectedNativeAffordanceStatus = 'degraded' | 'supported' | 'unsupported';
 
-export type ProjectedNativeAffordanceEntry = Readonly<{
+type ProjectedNativeAffordanceEntry = Readonly<{
   proof: string;
   status: ProjectedNativeAffordanceStatus;
 }>;
@@ -17,7 +14,7 @@ export type ProjectedNativeAffordanceMatrix = Readonly<{
   spellcheck: ProjectedNativeAffordanceEntry;
 }>;
 
-export const PROJECTED_NATIVE_AFFORDANCE_MATRIX =
+const PROJECTED_NATIVE_AFFORDANCE_MATRIX =
   Object.freeze<ProjectedNativeAffordanceMatrix>({
     clipboard: {
       proof:

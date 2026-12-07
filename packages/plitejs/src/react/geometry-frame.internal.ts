@@ -12,10 +12,9 @@ import {
 } from '../dom/utils/container-frame';
 import { getFlatTreeParentElement } from '../dom/utils/dom';
 import type { AnyEditor as Editor } from '../interfaces/editor';
-import { flushMeasure, requestMeasure } from './request-measure';
+import { requestMeasure } from './request-measure';
 
-export type { ContainerFrame };
-export { projectViewportRectToContainer, readContainerFrame };
+export { projectViewportRectToContainer };
 
 const EVERYWHERE: ViewportRect = createViewportRect(-1e9, -1e9, 1e9, 1e9);
 
@@ -89,9 +88,8 @@ export const readElementClipResult = (
   };
 };
 
-export const readEditableClipResult = (
-  editable: HTMLElement
-): EditableClipResult => readElementClipResult(editable, { self: true });
+const readEditableClipResult = (editable: HTMLElement): EditableClipResult =>
+  readElementClipResult(editable, { self: true });
 
 export type BindGeometryDOMObserversOptions = Readonly<{
   doc: Document;
@@ -443,8 +441,4 @@ export const enqueueGeometryBatchTask = (
       batch.armed = false;
     }
   };
-};
-
-export const flushGeometryBatch = (view: Editor): void => {
-  flushMeasure(view);
 };

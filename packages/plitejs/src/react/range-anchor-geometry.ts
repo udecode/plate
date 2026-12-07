@@ -175,7 +175,7 @@ const areTextQuoteAnchorsEqual = (
   );
 };
 
-export const areRangeAnchorTargetsEqual = (
+const areRangeAnchorTargetsEqual = (
   left: RangeAnchorTarget | null,
   right: RangeAnchorTarget | null
 ): boolean => {

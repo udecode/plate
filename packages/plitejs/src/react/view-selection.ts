@@ -255,11 +255,11 @@ export const refreshPliteViewSelection = (editor: object) => {
   });
 };
 
-export type PliteViewSelectionWrite = Readonly<{
+type PliteViewSelectionWrite = Readonly<{
   notify?: boolean;
 }>;
 
-export type PliteViewSelectionShow = PliteViewSelectionWrite &
+type PliteViewSelectionShow = PliteViewSelectionWrite &
   (
     | Readonly<{
         /** Places the anchor caret, or the range when it stays in one root. */

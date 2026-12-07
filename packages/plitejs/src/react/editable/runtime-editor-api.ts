@@ -2,9 +2,7 @@ import type { Value } from '../..';
 import { getInternalDocumentChangeRootKeys } from '../../core/change/document-change';
 import {
   dispatchCommand,
-  evaluateCommand,
   evaluateCommandWithState,
-  hasCommandHandler,
   probeCommandNativeEquivalent,
 } from '../../core/command-registry';
 import { editorCommands } from '../../core/editor-commands';
@@ -14,33 +12,21 @@ import {
   hasEditorRuntime,
   setEditorRuntime,
 } from '../../core/editor-runtime';
-import { definePlugin } from '../../core/plugin';
-import {
-  getPluginContributions,
-  inheritPluginRegistry as inheritPluginRegistryCore,
-} from '../../core/plugin-registry';
+import { inheritPluginRegistry as inheritPluginRegistryCore } from '../../core/plugin-registry';
 import { toInternalRoot } from '../../core/public-root';
 import {
   applyTransactionSpec,
-  continueTransactionSpec,
-  createTransactionSpec,
+  continueTransactionSpecOrDiscardPrefix,
   flushSharedEditorFocusedState,
   getCurrentMarks as getEditorCurrentMarks,
   getCurrentSelectionRoot as getEditorSelectionRoot,
-  getEditorMaxLength,
   getEditorRuntimeElementEntries,
-  getRestorableMarks,
   getEditorRuntimeRootKeys,
-  hasEditorRuntimeRoot,
-  getEditorStateView,
   getLiveNode as getEditorLiveNode,
   getLiveText as getEditorLiveText,
+  getRestorableMarks,
   hasActiveTransactionDocumentChange,
-  hasEditorSurface,
-  readEditorViewStateFacts,
   registerEditorSurface,
-  runTrustedUpdate,
-  continueTransactionSpecOrDiscardPrefix,
   setCurrentMarks as setEditorMarks,
   setEditorComposing,
   setEditorFocused,
@@ -49,13 +35,9 @@ import {
   setTargetRuntime as setEditorTargetRuntime,
   subscribeEditorViewState,
   subscribeSharedEditorViewState,
-  viewStateFactsChanged,
   withEditorUpdateRootScope,
-  type EditorViewStateFacts,
-  type SharedViewStateSubscription,
 } from '../../core/public-state';
 import { getSelectionDOMRange } from '../../core/selection-protocol';
-import { areEditorJsonValuesEqual } from '../../core/value-codec';
 import {
   above,
   after,
@@ -64,15 +46,12 @@ import {
   getLastCommit,
   getNodeKey,
   getPathByNodeKey,
-  getPluginRegistry,
   getSelection,
   getSnapshot,
   hasPath,
   isBlock,
   isEditor,
-  isElementReadOnly,
   isInline,
-  isStart,
   isVoid,
   insertText,
   leaf,
@@ -90,47 +69,33 @@ import { projectRangeInSnapshot } from '../../range-projection';
 import { getNodeKeyDOMValue } from '../../utils/node-keys';
 
 export type { AnyEditor } from '../../interfaces/editor';
-export type { EditorViewStateFacts, SharedViewStateSubscription };
 
 export {
   applyTransactionSpec,
-  areEditorJsonValuesEqual,
   dispatchCommand,
-  evaluateCommand,
   evaluateCommandWithState,
   editorCommands,
   flushSharedEditorFocusedState,
   getEditorCurrentMarks,
   getRestorableMarks,
-  getPluginContributions,
-  getPluginRegistry,
   getEditorLiveNode,
   getEditorLiveText,
   hasActiveTransactionDocumentChange,
   getEditorRuntimeElementEntries,
   getEditorRuntimeRootKeys,
-  hasEditorRuntimeRoot,
-  getEditorStateView,
   getInternalDocumentChangeRootKeys,
-  getEditorMaxLength,
   getEditorRuntime,
   getEditorRuntimeOwner,
   getNodeKeyDOMValue,
   getEditorSelectionRoot,
   failInvariant,
-  hasCommandHandler,
   hasEditorRuntime,
   projectRangeInSnapshot,
   probeCommandNativeEquivalent,
-  readEditorViewStateFacts,
-  runTrustedUpdate,
-  continueTransactionSpec,
-  createTransactionSpec,
   continueTransactionSpecOrDiscardPrefix,
   setEditorMarks,
   setEditorComposing,
   setEditorFocused,
-  hasEditorSurface,
   registerEditorSurface,
   setEditorReadOnly,
   setEditorRuntime,
@@ -140,7 +105,6 @@ export {
   subscribeEditorViewState,
   subscribeSharedEditorViewState,
   toInternalRoot,
-  viewStateFactsChanged,
 };
 
 export const inheritPluginRegistry = (
@@ -155,7 +119,6 @@ export {
   after,
   before,
   deleteSlice,
-  definePlugin,
   getLastCommit,
   getPathByNodeKey,
   getNodeKey,
@@ -165,9 +128,7 @@ export {
   hasPath,
   isBlock,
   isEditor,
-  isElementReadOnly,
   isInline,
-  isStart,
   isVoid,
   insertText,
   leaf,

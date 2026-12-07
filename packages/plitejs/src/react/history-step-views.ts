@@ -52,7 +52,7 @@ export const projectedHistoryRange = defineUpdateAnnotation<PliteViewSelection>(
   { key: 'react.projected-history-range' }
 );
 
-export type HistoryStepHop = Readonly<{
+type HistoryStepHop = Readonly<{
   owner: string;
   root: RootKey;
   slot: string;
@@ -68,7 +68,7 @@ export type HistoryStepSite = Readonly<{
   root: RootKey;
 }>;
 
-export type HistoryStepSites = Readonly<{
+type HistoryStepSites = Readonly<{
   after: HistoryStepSite | null;
   afterSelection?: NonNullable<Selection> | null;
   before: HistoryStepSite | null;

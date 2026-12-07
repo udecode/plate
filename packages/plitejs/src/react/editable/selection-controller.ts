@@ -45,10 +45,6 @@ import {
   type TreeSelection,
 } from './selection-claim';
 
-export type EditableSelectionController = {
-  inputController: EditableInputController;
-};
-
 const MODEL_BACKED_FULL_DOCUMENT_CHILD_THRESHOLD = 1000;
 const MODEL_OWNED_TEXT_INPUT_GUARD_MS = 100;
 

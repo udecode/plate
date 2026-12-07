@@ -44,7 +44,7 @@ const allocateProjectedRoot = (root: string, reserved: Set<string>) => {
   return candidate;
 };
 
-export const remapProjectedSourceSlice = (
+const remapProjectedSourceSlice = (
   editor: RuntimeEditor,
   slice: ContentSliceValue,
   rootNames: Map<string, string>,

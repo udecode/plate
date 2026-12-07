@@ -36,7 +36,7 @@ const getVerticalKeyReverse = (event: VerticalPluginEvent) => {
   return null;
 };
 
-export const getPlainVerticalPluginReverse = (event: VerticalPluginEvent) =>
+const getPlainVerticalPluginReverse = (event: VerticalPluginEvent) =>
   event.shiftKey ? getVerticalKeyReverse(event) : null;
 
 type PlainVerticalDOMCoveragePlugin = {

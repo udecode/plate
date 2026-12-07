@@ -29,7 +29,7 @@ import {
   subscribePliteViewSelection,
 } from './view-selection';
 
-export const VIEW_SELECTION_DECORATION_SOURCE_ID = 'core:view-selection';
+const VIEW_SELECTION_DECORATION_SOURCE_ID = 'core:view-selection';
 
 const VIEW_SELECTION_ATTRIBUTES = Object.freeze({
   'data-editor-view-selection': 'true',

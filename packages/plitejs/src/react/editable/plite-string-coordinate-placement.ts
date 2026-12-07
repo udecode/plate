@@ -10,12 +10,7 @@ import { isDOMHTMLElement } from '../../dom/utils/dom';
 import { getPliteNodePathFromDOMElement } from '../hooks/use-plite-node-ref';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 
-export {
-  getPliteStringCoordinatePlacement,
-  getPliteStringDocumentOffset,
-  getPliteStringEdgeOffset,
-  type PliteStringCoordinatePlacement,
-} from '../../dom/internal';
+export type { PliteStringCoordinatePlacement } from '../../dom/internal';
 
 export type PliteStringPlacementDOMPoint = {
   node: globalThis.Node;

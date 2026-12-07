@@ -43,11 +43,7 @@ import { readRuntimeText } from './runtime-live-state';
 import { readRuntimeSelection } from './runtime-selection-state';
 import { withTypedTextIntent } from './typed-text';
 
-export {
-  applyModelOwnedHistoryIntent,
-  applyModelOwnedNativeHistoryEvent,
-  shouldForceRenderAfterModelOwnedHistory,
-} from './mutation-controller';
+export { applyModelOwnedNativeHistoryEvent } from './mutation-controller';
 
 type RefBox<T> = {
   current: T;

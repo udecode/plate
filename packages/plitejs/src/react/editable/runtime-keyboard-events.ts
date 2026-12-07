@@ -131,7 +131,7 @@ const isNestedViewReadOnly = (
   (findMountedEditableDOMRuntime(nested.element)?.readOnly ??
     nested.element.getAttribute('aria-readonly') === 'true');
 
-export const shouldFlushPendingNativeTextInputForKeyDown = (
+const shouldFlushPendingNativeTextInputForKeyDown = (
   decision: ReturnType<typeof prepareEditableKeyDownKernel>,
   event: KeyboardEvent<HTMLDivElement>
 ) => {
@@ -164,7 +164,7 @@ export const shouldFlushPendingNativeTextInputForKeyDown = (
   );
 };
 
-export const shouldFlushPendingNativeTextInputBeforeKeyDown = (
+const shouldFlushPendingNativeTextInputBeforeKeyDown = (
   inputController: EditableInputController,
   event: KeyboardEvent<HTMLDivElement>
 ) => {
@@ -185,7 +185,7 @@ export const shouldFlushPendingNativeTextInputBeforeKeyDown = (
   return !isPlainTextContinuation;
 };
 
-export const shouldApplyKeyDownSelectionPolicy = (
+const shouldApplyKeyDownSelectionPolicy = (
   decision: ReturnType<typeof prepareEditableKeyDownKernel>,
   event: KeyboardEvent<HTMLDivElement>,
   inputController: EditableInputController
@@ -219,7 +219,7 @@ export const shouldApplyKeyDownSelectionPolicy = (
   return hasCommandModifier || isTextShortcutBoundary || event.key.length !== 1;
 };
 
-export const isNativeVerticalKeyFastPathFullyMounted = ({
+const isNativeVerticalKeyFastPathFullyMounted = ({
   viewportRuntime,
   editor,
 }: {

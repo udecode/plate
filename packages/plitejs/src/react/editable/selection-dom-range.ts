@@ -140,7 +140,7 @@ const resolvePliteTextPointFromDOMPoint = (
   return null;
 };
 
-export const resolvePliteCollapsedRangeFromDOMSelection = (
+const resolvePliteCollapsedRangeFromDOMSelection = (
   editor: Editor,
   domSelection: globalThis.Selection,
   scope?: Document | Element | ShadowRoot | null

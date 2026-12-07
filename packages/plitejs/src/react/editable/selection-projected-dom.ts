@@ -198,7 +198,7 @@ const getRootEdgePoint = (
     return point ? { ...point, root } : null;
   });
 
-export const resolveProjectedDOMSelectionEndpoint = ({
+const resolveProjectedDOMSelectionEndpoint = ({
   node,
   offset,
   owners,

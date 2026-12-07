@@ -1,4 +1,4 @@
-export type ReactRenderKind =
+type ReactRenderKind =
   | 'core-time'
   | 'dom-text-sync'
   | 'editable'
@@ -19,14 +19,14 @@ export type ReactRenderProfilerEvent = {
   nodeKey?: string | null;
 };
 
-export type ReactRenderProfilerSnapshot = {
+type ReactRenderProfilerSnapshot = {
   byKey: Record<string, number>;
   byKind: Partial<Record<ReactRenderKind, number>>;
   events: ReactRenderProfilerEvent[];
   total: number;
 };
 
-export type PliteReactRenderProfiler = {
+type PliteReactRenderProfiler = {
   record: (event: ReactRenderProfilerEvent) => void;
 };
 

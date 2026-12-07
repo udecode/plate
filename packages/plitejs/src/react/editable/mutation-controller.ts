@@ -128,12 +128,11 @@ import { withTypedTextIntent } from './typed-text';
 import { claimPageSelection } from './unread-press';
 
 export {
-  applyModelOwnedHistoryIntent,
   applyModelOwnedNativeHistoryEvent,
   shouldForceRenderAfterModelOwnedHistory,
 } from './mutation-history';
 
-export const applyModelOwnedDeleteIntent = ({
+const applyModelOwnedDeleteIntent = ({
   direction,
   editor,
   unit,
@@ -183,7 +182,7 @@ const applyRenderedLineDeleteBackward = (
   });
 };
 
-export const applyModelOwnedLineBreak = ({
+const applyModelOwnedLineBreak = ({
   editor,
   kind,
 }: {
@@ -1169,7 +1168,7 @@ export type EditableRepairRequest =
     }
   | { kind: 'none' | 'skip-dom-sync' };
 
-export const executeEditableRepairPolicy = ({
+const executeEditableRepairPolicy = ({
   repair,
   repairPolicy,
 }: {

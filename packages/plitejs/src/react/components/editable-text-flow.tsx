@@ -86,7 +86,7 @@ type DecorationDOMRecord = {
   identity: string;
 };
 
-export const shouldDeferTextFlowReconcileForNativeInput = ({
+const shouldDeferTextFlowReconcileForNativeInput = ({
   activeIntent,
   pendingNativeTextInputRepairPathKey,
   receivedUserInput,

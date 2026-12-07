@@ -284,7 +284,7 @@ export const preferModelSelectionForSelectableOwnerTarget = ({
   return true;
 };
 
-export const selectEditableVoidPath = ({
+const selectEditableVoidPath = ({
   editor,
   inputController,
   path,
@@ -345,7 +345,7 @@ export const selectThenFocusUnlessMoved = (
   }
 };
 
-export const selectEditableSelectableOwnerPath = ({
+const selectEditableSelectableOwnerPath = ({
   editable,
   editor,
   inputController,

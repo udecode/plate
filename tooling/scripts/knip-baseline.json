@@ -299,164 +299,38 @@
       "resolvePageMetrics",
       "totalPagedHeight"
     ],
-    "packages/plitejs/src/react/anchor-geometry.ts": ["areAnchorTargetsEqual"],
     "packages/plitejs/src/react/components/editable-rendered-element.tsx": [
       "isPliteReactDevelopmentEnvironment"
-    ],
-    "packages/plitejs/src/react/components/editable-text-blocks.tsx": [
-      "EditableDescendantNode",
-      "isPliteReactDevelopmentEnvironment"
-    ],
-    "packages/plitejs/src/react/components/editable-text-flow.tsx": [
-      "shouldDeferTextFlowReconcileForNativeInput"
     ],
     "packages/plitejs/src/react/components/editable-text.tsx": ["EditableText"],
     "packages/plitejs/src/react/components/editable.tsx": [
       "defaultScrollSelectionIntoView"
     ],
-    "packages/plitejs/src/react/context.tsx": ["ComposingContext"],
     "packages/plitejs/src/react/decoration-source.ts": [
       "DECORATION_REFRESH_DEADLINE_MS"
-    ],
-    "packages/plitejs/src/react/decoration-structural.ts": [
-      "areInlineReplaceSlicesEqual",
-      "areInlineWidgetsEqual",
-      "areOptionalDecorationAttributesEqual"
-    ],
-    "packages/plitejs/src/react/editable/atomic-range-navigation.ts": [
-      "findAtomicIntervalEndingAt",
-      "findAtomicIntervalStartingAt",
-      "snapPointOutOfAtomicRanges"
-    ],
-    "packages/plitejs/src/react/editable/composition-lease.ts": [
-      "judgeCompositionLease",
-      "snapshotCompositionHost"
     ],
     "packages/plitejs/src/react/editable/composition-state.ts": [
       "commitChromeCompositionEndFallback"
     ],
-    "packages/plitejs/src/react/editable/content-root-navigation.ts": [
-      "isSetRootOfOtherView"
-    ],
-    "packages/plitejs/src/react/editable/dom-coverage-vertical-selection.ts": [
-      "getPlainVerticalPluginReverse"
-    ],
-    "packages/plitejs/src/react/editable/dom-input-event.ts": [
-      "getInputEventDataTransfer"
-    ],
-    "packages/plitejs/src/react/editable/dom-repair-queue.ts": [
-      "beginDOMRepairFrame",
-      "cancelDOMRepairBefore",
-      "createDOMRepairFrameState",
-      "getDOMRepairProfilerTime",
-      "isDOMRepairFrameCurrent",
-      "profileDOMRepairDuration"
-    ],
     "packages/plitejs/src/react/editable/editing-kernel.ts": [
       "createEditableKernelTraceEntry",
-      "EDITABLE_COMMAND_DEFINITIONS",
-      "getEditableCommandDefinition",
-      "getEditableCommandFromBeforeInput",
-      "getEditableKernelTransition",
-      "getEditableSelectionPolicy",
       "resolveEditableKeyDownClassification"
     ],
-    "packages/plitejs/src/react/editable/input-controller.ts": [
-      "applyEditableRepairRequest",
-      "applyModelOwnedDataTransferInput",
-      "applyModelOwnedDeleteIntent",
-      "applyModelOwnedHistoryIntent",
-      "applyModelOwnedLineBreak",
-      "applyModelOwnedNativeHistoryEvent",
-      "applyModelOwnedTextInput",
-      "completeEditableSelectionChangeImport",
-      "executeEditableSelectionImport",
-      "getModelOwnedTextInputGuard",
-      "getModelSelectionPreference",
-      "getSelectionChangeOrigin",
-      "getSelectionSource",
-      "isEditableSelectionExportActive",
-      "isModelSelectionPreferred",
-      "prepareEditableSelectionChangeImport"
-    ],
     "packages/plitejs/src/react/editable/input-router.ts": [
-      "isEditableEventInCurrentTarget",
-      "repairPendingNativeTextInputModelSelection"
-    ],
-    "packages/plitejs/src/react/editable/input-state.ts": [
-      "isFreshEditableUserGesture"
-    ],
-    "packages/plitejs/src/react/editable/keyboard-input-strategy.ts": [
-      "shouldDeferBackspaceToNativeInput"
-    ],
-    "packages/plitejs/src/react/editable/model-input-strategy.ts": [
-      "applyModelOwnedHistoryIntent",
-      "shouldForceRenderAfterModelOwnedHistory"
-    ],
-    "packages/plitejs/src/react/editable/mutation-controller.ts": [
-      "applyModelOwnedDeleteIntent",
-      "applyModelOwnedHistoryIntent",
-      "applyModelOwnedLineBreak",
-      "executeEditableRepairPolicy"
-    ],
-    "packages/plitejs/src/react/editable/mutation-history.ts": [
-      "getHistoryRuntime"
+      "isEditableEventInCurrentTarget"
     ],
     "packages/plitejs/src/react/editable/native-input-strategy.ts": [
       "getNativeSingleCharacterInputDecision"
     ],
-    "packages/plitejs/src/react/editable/plite-string-coordinate-placement.ts": [
-      "getPliteStringCoordinatePlacement",
-      "getPliteStringDocumentOffset",
-      "getPliteStringEdgeOffset"
-    ],
     "packages/plitejs/src/react/editable/projected-clipboard.ts": [
-      "getProjectedViewSelectionSlice",
-      "remapProjectedSourceSlice"
-    ],
-    "packages/plitejs/src/react/editable/projected-native-affordance.ts": [
-      "PROJECTED_NATIVE_AFFORDANCE_MATRIX"
+      "getProjectedViewSelectionSlice"
     ],
     "packages/plitejs/src/react/editable/root-interaction-controller.ts": [
-      "applyDragAutoScrollFrame",
-      "shouldReplayMouseUpDOMSelection"
+      "applyDragAutoScrollFrame"
     ],
     "packages/plitejs/src/react/editable/runtime-before-input-events.ts": [
-      "captureCompositionModelInput",
       "claimSettledCompositionInput",
-      "getDeferredNativeTextInputRepairPathKey",
-      "getPendingCompositionInputOwnership",
-      "probeBeforeInputInsertTextCommand",
-      "queuePendingCompositionModelInput",
-      "shouldAllowBeforeInputSelectionImport",
-      "shouldFlushPendingNativeTextInputBeforeDOMBeforeInput",
-      "shouldFlushSelectionChangeBeforeDOMBeforeInput",
-      "shouldIgnoreDOMBeforeInputWithoutSelection"
-    ],
-    "packages/plitejs/src/react/editable/runtime-editor-api.ts": [
-      "areEditorJsonValuesEqual",
-      "continueTransactionSpec",
-      "createTransactionSpec",
-      "definePlugin",
-      "evaluateCommand",
-      "getEditorMaxLength",
-      "getEditorStateView",
-      "getPluginContributions",
-      "getPluginRegistry",
-      "hasCommandHandler",
-      "hasEditorRuntimeRoot",
-      "hasEditorSurface",
-      "isElementReadOnly",
-      "isStart",
-      "readEditorViewStateFacts",
-      "runTrustedUpdate",
-      "viewStateFactsChanged"
-    ],
-    "packages/plitejs/src/react/editable/runtime-keyboard-events.ts": [
-      "isNativeVerticalKeyFastPathFullyMounted",
-      "shouldApplyKeyDownSelectionPolicy",
-      "shouldFlushPendingNativeTextInputBeforeKeyDown",
-      "shouldFlushPendingNativeTextInputForKeyDown"
+      "queuePendingCompositionModelInput"
     ],
     "packages/plitejs/src/react/editable/runtime-repair-engine.ts": [
       "shouldExportPendingModelSelection"
@@ -465,35 +339,7 @@
       "attachEditableOutsideFocusBoundaryListener"
     ],
     "packages/plitejs/src/react/editable/runtime-selection-engine.ts": [
-      "cancelRuntimeSelectionChangeFlush",
-      "SELECTION_IMPORT_THROTTLE",
-      "shouldFlushSelectionChangeAfterKeyDownPolicy",
-      "shouldPreserveDOMRepairQueueDuringSelectionChange",
-      "shouldRepairPendingNativeTextInputDuringSelectionChange",
-      "shouldSkipModelOwnedRepairSelectionChange"
-    ],
-    "packages/plitejs/src/react/editable/selection-dom-range.ts": [
-      "resolvePliteCollapsedRangeFromDOMSelection"
-    ],
-    "packages/plitejs/src/react/editable/selection-export.ts": [
-      "exportDOMCoverageSelection"
-    ],
-    "packages/plitejs/src/react/editable/selection-projected-dom.ts": [
-      "resolveProjectedDOMSelectionEndpoint"
-    ],
-    "packages/plitejs/src/react/editable/selection-reconciler.ts": [
-      "selectEditableSelectableOwnerPath",
-      "selectEditableVoidPath"
-    ],
-    "packages/plitejs/src/react/editable/selection-runtime.ts": [
-      "isTextInputSelectionHandledByCaretRepair",
-      "shouldExportModelSelectionToDOM",
-      "shouldSyncModelSelectionAfterCommit"
-    ],
-    "packages/plitejs/src/react/geometry-frame.internal.ts": [
-      "flushGeometryBatch",
-      "readContainerFrame",
-      "readEditableClipResult"
+      "SELECTION_IMPORT_THROTTLE"
     ],
     "packages/plitejs/src/react/hooks/android-input-manager/use-android-input-manager.ts": [
       "useAndroidInputManagerForEditor"
@@ -504,34 +350,8 @@
     "packages/plitejs/src/react/hooks/use-node-selector.tsx": [
       "useNodeSelector"
     ],
-    "packages/plitejs/src/react/hooks/use-plite-node-ref.tsx": [
-      "bumpDOMTextRenderRevision"
-    ],
-    "packages/plitejs/src/react/hooks/use-plite-runtime.tsx": [
-      "unregisterContentRootOwnerViewEditor"
-    ],
-    "packages/plitejs/src/react/hooks/use-selection-geometry.tsx": [
-      "createSelectionGeometryOwner"
-    ],
-    "packages/plitejs/src/react/inactive-selection.ts": [
-      "keepsPliteSelectionVisible",
-      "PLITE_KEEP_SELECTION_VISIBLE_ATTRIBUTE"
-    ],
-    "packages/plitejs/src/react/range-anchor-geometry.ts": [
-      "areRangeAnchorTargetsEqual"
-    ],
     "packages/plitejs/src/react/render-profiler.ts": [
       "createPliteReactRenderCounter"
-    ],
-    "packages/plitejs/src/react/scroll-root.ts": ["canUseElementAsScrollRoot"],
-    "packages/plitejs/src/react/view-boundary-graph.ts": [
-      "clonePliteViewBoundaryOwner",
-      "clonePliteViewBoundaryPath",
-      "clonePliteViewBoundaryPoint",
-      "toPliteRootedViewBoundaryPoint"
-    ],
-    "packages/plitejs/src/react/view-selection-decoration.ts": [
-      "VIEW_SELECTION_DECORATION_SOURCE_ID"
     ],
     "packages/plitejs/src/react/virtualized/use-height-map-viewport.ts": [
       "reconcileHeightMapKeys"
@@ -751,91 +571,14 @@
     "packages/plitejs/src/pagination/page-slicer.internal.ts": [
       "PageSliceWork"
     ],
-    "packages/plitejs/src/react/components/editable-text-blocks.tsx": [
-      "EditableContentRootSlotOptions",
-      "RenderVoidRenderer"
-    ],
-    "packages/plitejs/src/react/decoration-source.ts": [
-      "BlockWidgetPair",
-      "DecorationRefresh",
-      "PliteDecorationManagerMetrics"
-    ],
-    "packages/plitejs/src/react/decoration-structural.ts": ["BlockWidgetPair"],
     "packages/plitejs/src/react/editable/browser-handle.ts": [
       "PliteBrowserHandle"
     ],
-    "packages/plitejs/src/react/editable/composition-lease.ts": [
-      "CompositionLeaseSnapshot"
-    ],
-    "packages/plitejs/src/react/editable/dom-repair-queue.ts": [
-      "DOMCaretRepairOptions",
-      "DOMRepairFrameState"
-    ],
     "packages/plitejs/src/react/editable/editing-kernel.ts": [
-      "EditableBrowserEvent",
-      "EditableCommandDefinition",
-      "EditableCommandKind",
-      "EditableEditingKernel",
-      "EditableKernelContext",
-      "EditableKernelTransition",
-      "EditableKeyDownClassification",
-      "EditableMovementAxis",
-      "EditableMovementOwnershipReason",
-      "EditableReactLifecyclePhase"
-    ],
-    "packages/plitejs/src/react/editable/input-controller.ts": [
-      "ActiveSelectionExport",
-      "EditableSelectionController",
-      "SelectionAuthority",
-      "SelectionSource"
-    ],
-    "packages/plitejs/src/react/editable/input-state.ts": [
-      "ClearedNodeSelectionState",
-      "CompositionReceipt",
-      "DOMSelectionCompositionGuardMode",
-      "HiddenAnchorPress",
-      "NativeMoveHold",
-      "PendingDOMSelectionImport",
-      "SelectionAuthority",
-      "UserGestureStamp"
-    ],
-    "packages/plitejs/src/react/editable/projected-native-affordance.ts": [
-      "ProjectedNativeAffordanceEntry",
-      "ProjectedNativeAffordanceStatus"
+      "EditableCommandDefinition"
     ],
     "packages/plitejs/src/react/editable/root-interaction-controller.ts": [
       "RootInteractionEditor"
-    ],
-    "packages/plitejs/src/react/editable/runtime-before-input-events.ts": [
-      "CapturedCompositionModelInput"
-    ],
-    "packages/plitejs/src/react/editable/runtime-editor-api.ts": [
-      "EditorViewStateFacts",
-      "SharedViewStateSubscription"
-    ],
-    "packages/plitejs/src/react/editable/selection-controller.ts": [
-      "EditableSelectionController"
-    ],
-    "packages/plitejs/src/react/geometry-frame.internal.ts": ["ContainerFrame"],
-    "packages/plitejs/src/react/history-step-views.ts": [
-      "HistoryStepHop",
-      "HistoryStepSites"
-    ],
-    "packages/plitejs/src/react/render-profiler.ts": [
-      "PliteReactRenderProfiler",
-      "ReactRenderKind",
-      "ReactRenderProfilerSnapshot"
-    ],
-    "packages/plitejs/src/react/view-selection.ts": [
-      "PliteViewSelectionShow",
-      "PliteViewSelectionWrite"
-    ],
-    "packages/plitejs/src/react/viewport-bridge.ts": [
-      "HeightMapAnchorBlockRect"
-    ],
-    "packages/plitejs/src/react/viewport-plan.ts": [
-      "EditableViewportItem",
-      "EditableViewportMissingRange"
     ],
     "packages/plitejs/src/sync/client/client.ts": ["SyncClientDecisions"],
     "packages/plitejs/src/sync/client/landing.ts": ["LandingVerdict"],

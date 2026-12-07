@@ -7,7 +7,7 @@ import { getSnapshot as editorGetSnapshot } from './editable/runtime-editor-api'
 import { readRuntimeSelectionRange } from './editable/runtime-selection-state';
 import type { ReactRuntimeEditor } from './plugin/react-editor';
 
-export const PLITE_KEEP_SELECTION_VISIBLE_ATTRIBUTE =
+const PLITE_KEEP_SELECTION_VISIBLE_ATTRIBUTE =
   'data-editor-keep-selection-visible';
 
 export type PliteInactiveSelectionStore = Readonly<{
@@ -219,9 +219,7 @@ export const createPliteInactiveSelectionStore = (
   });
 };
 
-export const keepsPliteSelectionVisible = (
-  target: EventTarget | null | undefined
-) => {
+const keepsPliteSelectionVisible = (target: EventTarget | null | undefined) => {
   if (!isDOMNode(target)) return false;
 
   let element =

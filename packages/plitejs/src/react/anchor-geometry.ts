@@ -888,7 +888,7 @@ export const measureOffscreenHeightMapAnchorGeometry = (
   });
 };
 
-export const areAnchorTargetsEqual = (
+const areAnchorTargetsEqual = (
   left: NodeAnchorTarget | null,
   right: NodeAnchorTarget | null
 ): boolean => {

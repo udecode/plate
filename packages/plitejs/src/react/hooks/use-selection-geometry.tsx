@@ -24,7 +24,7 @@ export type UseSelectionGeometryOptions = Readonly<{
   editableRef: RefObject<HTMLElement | null>;
 }>;
 
-export const createSelectionGeometryOwner = (
+const createSelectionGeometryOwner = (
   editor: Editor,
   editableRef: RefObject<HTMLElement | null>
 ): RangeGeometryOwner =>

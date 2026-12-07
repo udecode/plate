@@ -29,46 +29,24 @@ import { setEditorComposing } from './runtime-editor-api';
 import { readRuntimeSelection } from './runtime-selection-state';
 
 export type {
-  ActiveSelectionExport,
   EditableInputController,
   EditableInputControllerState,
   InputIntent,
-  SelectionAuthority,
   SelectionChangeOrigin,
-  SelectionSource,
 } from './input-state';
 export {
   createEditableInputController,
   createEditableInputControllerState,
   getEditableInputTimestamp,
-  getModelOwnedTextInputGuard,
-  getModelSelectionPreference,
-  getSelectionChangeOrigin,
-  getSelectionSource,
   isEditableOutsideFocusBoundarySettling,
-  isEditableSelectionExportActive,
-  isModelSelectionPreferred,
 } from './input-state';
-export {
-  applyEditableRepairRequest,
-  applyModelOwnedDataTransferInput,
-  applyModelOwnedDeleteIntent,
-  applyModelOwnedHistoryIntent,
-  applyModelOwnedLineBreak,
-  applyModelOwnedNativeHistoryEvent,
-  applyModelOwnedTextInput,
-  type EditableRepairRequest,
-} from './mutation-controller';
+export type { EditableRepairRequest } from './mutation-controller';
 export {
   armModelOwnedTextInputGuard,
-  completeEditableSelectionChangeImport,
-  type EditableSelectionController,
   executeEditableSelectionExport,
-  executeEditableSelectionImport,
   isEditableModelSelectionPreferred,
   isEditableModelSelectionPreferredForInput,
   isSelectionInEditorView,
-  prepareEditableSelectionChangeImport,
   resolveEditableImplicitTarget,
   setEditableModelSelectionPreference,
   shouldForceModelOwnedTextInput,

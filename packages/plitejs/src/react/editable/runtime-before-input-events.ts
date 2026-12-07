@@ -138,7 +138,7 @@ const getRootInputEditor = (
     projectEditorView(editor, { root: toPublicRoot(root) })
   );
 
-export const probeBeforeInputInsertTextCommand = ({
+const probeBeforeInputInsertTextCommand = ({
   editor,
   selection,
   text,
@@ -166,13 +166,13 @@ const isCompositionFinalInputType = (
 ): inputType is CompositionFinalInputType =>
   inputType === 'insertFromComposition' || inputType === 'insertText';
 
-export type CapturedCompositionModelInput = Readonly<{
+type CapturedCompositionModelInput = Readonly<{
   command: Readonly<Extract<EditableCommand, { kind: 'insert-text' }>> | null;
   data: string;
   inputType: CompositionFinalInputType;
 }>;
 
-export const captureCompositionModelInput = ({
+const captureCompositionModelInput = ({
   command,
   data,
   inputType,
@@ -188,7 +188,7 @@ export const captureCompositionModelInput = ({
     inputType,
   });
 
-export const getPendingCompositionInputOwnership = ({
+const getPendingCompositionInputOwnership = ({
   editor,
   inputController,
   inputType,
@@ -361,7 +361,7 @@ export const queuePendingCompositionModelInput = ({
   );
 };
 
-export const getDeferredNativeTextInputRepairPathKey = ({
+const getDeferredNativeTextInputRepairPathKey = ({
   data,
   deferNativeTextInputRepair,
   inputType,
@@ -389,14 +389,14 @@ export const getDeferredNativeTextInputRepairPathKey = ({
   return selection.anchor.path.join(',');
 };
 
-export const shouldFlushPendingNativeTextInputBeforeDOMBeforeInput = ({
+const shouldFlushPendingNativeTextInputBeforeDOMBeforeInput = ({
   pendingNativeTextInputRepairPathKey,
 }: {
   inputType: string;
   pendingNativeTextInputRepairPathKey: string | null | undefined;
 }) => !!pendingNativeTextInputRepairPathKey;
 
-export const shouldFlushSelectionChangeBeforeDOMBeforeInput = ({
+const shouldFlushSelectionChangeBeforeDOMBeforeInput = ({
   inputController,
   inputType,
 }: {
@@ -408,7 +408,7 @@ export const shouldFlushSelectionChangeBeforeDOMBeforeInput = ({
     inputType,
   });
 
-export const shouldIgnoreDOMBeforeInputWithoutSelection = ({
+const shouldIgnoreDOMBeforeInputWithoutSelection = ({
   event,
   nativeRangeCount,
 }: {
@@ -420,7 +420,7 @@ export const shouldIgnoreDOMBeforeInputWithoutSelection = ({
     event.inputType.startsWith('insert')) &&
   getInputEventTargetRanges(event).length === 0;
 
-export const shouldAllowBeforeInputSelectionImport = ({
+const shouldAllowBeforeInputSelectionImport = ({
   event,
   selectionPolicyAllowsDOMImport,
 }: {
