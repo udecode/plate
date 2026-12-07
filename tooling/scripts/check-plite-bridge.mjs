@@ -275,7 +275,6 @@ function findDeadBridgeBindings(rootDir, names) {
     'packages/test',
     'apps/plite',
     'benchmarks',
-    'tooling',
   ];
   const skip = new Set(['dist', 'node_modules', '.next', '__registry__']);
   const stack = scanDirs

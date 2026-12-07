@@ -42,13 +42,14 @@ const importsOf = (file) =>
 
 const findUnreachableContracts = (roots) => {
   const files = roots.flatMap(walk);
+  const fileSet = new Set(files);
   const reached = new Set();
   const queue = files.filter((file) => RUNNER_RE.test(file));
   while (queue.length > 0) {
     const file = queue.pop();
     if (reached.has(file)) continue;
     reached.add(file);
-    queue.push(...importsOf(file));
+    queue.push(...importsOf(file).filter((imported) => fileSet.has(imported)));
   }
   return files
     .filter((file) => CONTRACT_RE.test(file) && !reached.has(file))

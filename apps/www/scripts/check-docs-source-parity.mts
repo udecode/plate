@@ -5,7 +5,6 @@ import ts from '@typescript/typescript6';
 import { getTableOfContents } from 'fumadocs-core/content/toc';
 import matter from 'gray-matter';
 
-import apiReferenceData from '@/generated/api-reference-manifest.json';
 import { apiItemAnchor, apiListAnchor } from '@/lib/docs-anchors';
 import {
   findRawJsxTags,
@@ -23,6 +22,7 @@ import { hrefWithLocale } from '@/lib/withLocale';
 import { registryExamples } from '@/registry/registry-examples';
 import type { SidebarNavItem } from '@/types/nav';
 
+import { collectWorkspacePlateExports } from '../../../tooling/scripts/plate-public-exports.mjs';
 import docsRedirects from '../docs-redirects.json';
 
 const DOCS_HREF_REGEX = /^\/docs(?:\/|$)/;
@@ -985,17 +985,9 @@ async function collectMarkdownFiles(dir: string, out: string[] = []) {
 }
 
 async function checkPlateDocCodeImports() {
-  const symbolsByEntrypoint = new Map<string, Set<string>>();
-  for (const symbol of Object.values(
-    apiReferenceData.packages.platejs.symbols
-  )) {
-    let set = symbolsByEntrypoint.get(symbol.entrypoint);
-    if (!set) {
-      set = new Set();
-      symbolsByEntrypoint.set(symbol.entrypoint, set);
-    }
-    set.add(symbol.name);
-  }
+  const repoRoot = path.resolve(process.cwd(), '../..');
+  const { exportsByEntrypoint: symbolsByEntrypoint } =
+    collectWorkspacePlateExports(repoRoot);
 
   const allDocFiles = await collectMarkdownFiles(CONTENT_DIR);
   const docFiles = allDocFiles.filter((fullPath) => {
@@ -1004,7 +996,6 @@ async function checkPlateDocCodeImports() {
   });
   const skillFiles = await collectMarkdownFiles(SKILLS_PLATE_DIR);
   const findings: string[] = [];
-  const repoRoot = path.resolve(process.cwd(), '../..');
 
   for (const fullPath of [...docFiles, ...skillFiles]) {
     const rel = path.relative(repoRoot, fullPath).replaceAll('\\', '/');
@@ -1126,7 +1117,7 @@ try {
     `Docs source parity check failed: ${error instanceof Error ? error.message : String(error)}`
   );
   console.error(
-    'Invariant: EN/CN docs routes, navigation meta, anchors, house style, and platejs/* code-fence imports must match live source and api-reference-manifest.json.'
+    'Invariant: EN/CN docs routes, navigation meta, anchors, house style, and platejs/* code-fence imports must match live workspace source.'
   );
   console.error(
     'Fix: repair the flagged docs file or manifest (run `pnpm --filter www api-reference` if exports changed) and rerun `pnpm --filter www typecheck`.'

@@ -3216,7 +3216,10 @@ export const steps = [
     invariant:
       'plitejs/internal bridges, custom >150 LOC template glue, >1000 LOC pure-TS registry engines, giant core/tooling files, and undisposed done substrate hacks only shrink.',
     affected: touches(
+      'business/src/registry/security-kernel/',
+      'packages/plitejs/package.json',
       'packages/plitejs/src/',
+      'packages/platejs/package.json',
       'packages/platejs/src/',
       'apps/www/src/registry/',
       'private-apps/',
@@ -3429,11 +3432,13 @@ export const steps = [
       canRetargetImports(files, retargeted) ||
       files.filter((file) => CODE.test(file)),
     key: [],
-    // Resolving an import probes these generated folders, and git ignores them,
-    // so no file in them can be private.
+    // Resolving an import probes these generated files and folders, and git
+    // ignores them, so no file in them can be private.
     ignoredReads: [
       'apps/www/.source/',
       'apps/www/src/__registry__/create-preview/',
+      'apps/www/src/generated/api-reference-manifest.json',
+      'apps/www/src/generated/component-props-manifest.json',
     ],
   },
   {
@@ -3563,44 +3568,42 @@ export const steps = [
     name: 'www-docs',
     land: true,
     cores: 2,
-    holds: [
-      'apps/www/.source',
-      'packages/plitejs/dist',
-      'packages/platejs/dist',
-    ],
+    holds: ['apps/www/.source'],
     run: 'pnpm --filter www typecheck:docs',
     fix: 'Fix docs parity, broken links, or doc color reads and rerun pnpm --filter www typecheck:docs',
     invariant:
       'www docs source parity, links, package specifiers, and doc color reads match tracked sources.',
-    affected: touches(
-      'apps/www/docs-redirects.json',
-      'apps/www/package.json',
-      'apps/www/scripts/check-docs-color-reads.mts',
-      'apps/www/scripts/check-docs-source-parity.mts',
-      'apps/www/scripts/css-reads.mts',
-      'apps/www/scripts/tsconfig.scripts.json',
-      'apps/www/source.config.ts',
-      'apps/www/src/__registry__/registry-metadata.json',
-      'apps/www/src/app/(app)/account/account-catalog.ts',
-      'apps/www/src/app/cn/docs/',
-      'apps/www/src/lib/',
-      'apps/www/src/registry/registry',
-      'content/',
-      'docs/plite/reference/',
-      'packages/platejs/package.json',
-      'packages/plitejs/package.json',
-      'skills/plate/',
-      'tooling/scripts/build-package-docs.mjs',
-      'tooling/scripts/docs-sources.mjs',
-      'tooling/scripts/finding-baseline.mjs',
-      'tooling/scripts/private-files.mjs'
-    ),
+    affected: (files) =>
+      touches(
+        'apps/www/docs-redirects.json',
+        'apps/www/package.json',
+        'apps/www/scripts/check-docs-color-reads.mts',
+        'apps/www/scripts/check-docs-source-parity.mts',
+        'apps/www/scripts/css-reads.mts',
+        'apps/www/scripts/tsconfig.scripts.json',
+        'apps/www/source.config.ts',
+        'apps/www/src/__registry__/registry-metadata.json',
+        'apps/www/src/app/(app)/account/account-catalog.ts',
+        'apps/www/src/app/cn/docs/',
+        'apps/www/src/lib/',
+        'apps/www/src/registry/registry',
+        'content/',
+        'docs/plite/reference/',
+        'skills/plate/',
+        'tooling/scripts/build-package-docs.mjs',
+        'tooling/scripts/docs-sources.mjs',
+        'tooling/scripts/finding-baseline.mjs',
+        'tooling/scripts/plate-public-exports.mjs',
+        'tooling/scripts/private-files.mjs'
+      )(files) ||
+      files.some(
+        (file) =>
+          /^packages\/[^/]+\/package\.json$/u.test(file) ||
+          (/^packages\/(?:platejs|plitejs)\/src\//u.test(file) &&
+            !TEST.test(file))
+      ),
     key: [],
-    ignoredReads: [
-      'apps/www/.source/',
-      'apps/www/src/generated/api-reference-manifest.json',
-      'apps/www/src/generated/component-props-manifest.json',
-    ],
+    ignoredReads: ['apps/www/.source/'],
   },
   {
     name: 'www-registry',
@@ -3707,6 +3710,7 @@ export const steps = [
         'tooling/ime/native-chrome.mjs',
         'tooling/scripts/docs-sources.mjs',
         'tooling/scripts/finding-baseline.mjs',
+        'tooling/scripts/plate-public-exports.mjs',
         'tooling/scripts/private-files.mjs',
         'tooling/scripts/serving-fingerprint.mjs'
       )(files) ||

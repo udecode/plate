@@ -216,6 +216,7 @@ export function collectPackagePublicExports({
   targetPackages = ['platejs'],
 }) {
   const targetSet = new Set(targetPackages);
+  const specTargets = new Map();
   const specToFile = new Map();
   const packages = new Set();
 
@@ -237,16 +238,24 @@ export function collectPackagePublicExports({
       const target = getExportTarget(value);
       if (typeof target !== 'string') continue;
       const specifier = key === '.' ? pkg.name : `${pkg.name}${key.slice(1)}`;
-      const sourceFile = resolveEntrypointSource(dir, target, read);
-      if (sourceFile) specToFile.set(specifier, sourceFile);
+      specTargets.set(specifier, { dir, target });
     }
   }
+
+  const resolveSpecifier = (specifier) => {
+    if (specToFile.has(specifier)) return specToFile.get(specifier);
+    const entry = specTargets.get(specifier);
+    if (!entry) return null;
+    const sourceFile = resolveEntrypointSource(entry.dir, entry.target, read);
+    specToFile.set(specifier, sourceFile);
+    return sourceFile;
+  };
 
   const fileExportsCache = new Map();
   const visiting = new Set();
 
   const resolveImport = (fromFile, specifier) => {
-    if (specToFile.has(specifier)) return specToFile.get(specifier);
+    if (specTargets.has(specifier)) return resolveSpecifier(specifier);
     if (!specifier.startsWith('.')) return null;
 
     const base = path.posix.normalize(
@@ -335,11 +344,14 @@ export function collectPackagePublicExports({
   const exportsByEntrypoint = new Map();
   const signaturesByEntrypoint = new Map();
 
-  for (const [specifier, sourceFile] of specToFile) {
+  for (const specifier of specTargets.keys()) {
     const pkgName = specifier.startsWith('@')
       ? specifier.split('/').slice(0, 2).join('/')
       : specifier.split('/')[0];
     if (!targetSet.has(pkgName)) continue;
+
+    const sourceFile = resolveSpecifier(specifier);
+    if (!sourceFile) continue;
 
     const fileExports = getFileExports(sourceFile);
     exportsByEntrypoint.set(specifier, new Set(fileExports.keys()));
