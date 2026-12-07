@@ -51,6 +51,7 @@ export function ImageElementStatic(
   const {
     alt,
     crop,
+    focus,
     naturalHeight,
     naturalWidth,
     url,
@@ -137,8 +138,12 @@ export function ImageElementStatic(
           'rounded-sm'
         )}
         alt={alt}
+        data-image-focus={focus ? `${focus.x},${focus.y}` : undefined}
         height={hasNaturalSize ? naturalHeight : undefined}
         src={url}
+        style={
+          focus ? { objectPosition: `${focus.x}% ${focus.y}%` } : undefined
+        }
         width={hasNaturalSize ? naturalWidth : undefined}
       />
     );

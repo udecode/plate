@@ -41,6 +41,7 @@ import {
   type DeckJsonNode,
   type DeckProjection,
   type DeckSlide,
+  type DeckStageSize,
   type DeckThemeName,
   type DeckThemeTokens,
   type ProjectDeckOptions,
@@ -71,13 +72,22 @@ import {
 import {
   DECK_DESIGN_RECORD_ID,
   DECK_DESIGN_RECORD_SET,
+  type DeckAccentStyle,
+  type DeckAspectRatio,
   DeckDesignPlugin,
   type DeckDesignRecord,
+  type DeckPhotoTextStyle,
+  type DeckReadabilityIssue,
+  analyzePhotoRegionReadability,
+  buildDeckOutlineTextShadow,
+  getDeckSafeZones,
+  getReadableForeground,
   loadDeckGoogleFont,
   readDeckDesignFromEditor,
   readDeckDesignRecord,
   resolveDeckDesignTokens,
   resolveDeckDesignTokensFromRecord,
+  resolveDeckStageSize,
   sameDeckDesignRecord,
 } from '@/registry/components/editor/deck-design';
 import {
@@ -233,7 +243,7 @@ const PRINT_STAGE_WIDTH = 1280;
 const PRINT_STAGE_HEIGHT = 720;
 
 const DEFAULT_SLIDE_TYPOGRAPHY_CLASS_NAME =
-  'prose max-w-none [font-family:var(--deck-font-body,inherit)] text-[length:var(--deck-body-size,1.5rem)] leading-relaxed [&_h1]:[font-family:var(--deck-font-heading,inherit)] [&_h1]:text-[length:var(--deck-hero-size,3.25rem)] [&_h1]:font-bold [&_h1]:tracking-tight [&_h2]:[font-family:var(--deck-font-heading,inherit)] [&_h2]:text-4xl [&_h2]:font-semibold [&_p]:text-[length:var(--deck-body-size,1.5rem)] [&_li]:text-[length:var(--deck-body-size,1.5rem)] [&_a]:text-[color:var(--deck-accent,inherit)]';
+  'prose max-w-none [font-family:var(--deck-font-body,inherit)] text-[length:calc(var(--deck-body-size,1.5rem)*var(--deck-autofit-scale,1))] leading-relaxed [&_h1]:[font-family:var(--deck-font-heading,inherit)] [&_h1]:text-[length:calc(var(--deck-hero-size,3.25rem)*var(--deck-autofit-scale,1))] [&_h1]:font-bold [&_h1]:tracking-tight [&_h2]:[font-family:var(--deck-font-heading,inherit)] [&_h2]:text-[length:calc(2.25rem*var(--deck-autofit-scale,1))] [&_h2]:font-semibold [&_p]:text-[length:calc(var(--deck-body-size,1.5rem)*var(--deck-autofit-scale,1))] [&_li]:text-[length:calc(var(--deck-body-size,1.5rem)*var(--deck-autofit-scale,1))] [&_a]:text-[color:var(--deck-accent,inherit)] [[data-deck-accent-style=color]_&_mark]:bg-transparent [[data-deck-accent-style=color]_&_mark]:text-[color:var(--deck-accent,inherit)] [[data-deck-accent-style=pill]_&_mark]:rounded-[0.18em] [[data-deck-accent-style=pill]_&_mark]:bg-[color:var(--deck-accent,currentColor)] [[data-deck-accent-style=pill]_&_mark]:px-[0.18em] [[data-deck-accent-style=pill]_&_mark]:text-[color:var(--deck-accent-fg,#ffffff)] [[data-deck-accent-style=underline]_&_mark]:bg-transparent [[data-deck-accent-style=underline]_&_mark]:text-inherit [[data-deck-accent-style=underline]_&_mark]:underline [[data-deck-accent-style=underline]_&_mark]:decoration-[color:var(--deck-accent,currentColor)] [[data-deck-accent-style=underline]_&_mark]:decoration-[0.12em] [[data-deck-accent-style=underline]_&_mark]:underline-offset-[0.14em] [[data-deck-photo-text=outline]_&_h1]:[text-shadow:var(--deck-outline-shadow)] [[data-deck-photo-text=outline]_&_h2]:[text-shadow:var(--deck-outline-shadow)] [[data-deck-photo-text=outline]_&_p]:[text-shadow:var(--deck-outline-shadow)] [[data-deck-photo-text=shadow]_&_h1]:[text-shadow:0_2px_14px_rgba(0,0,0,0.65)] [[data-deck-photo-text=shadow]_&_h2]:[text-shadow:0_2px_12px_rgba(0,0,0,0.6)] [[data-deck-photo-text=shadow]_&_p]:[text-shadow:0_1px_10px_rgba(0,0,0,0.55)] [[data-deck-photo-text=box]_&_h1]:inline-block [[data-deck-photo-text=box]_&_h1]:rounded-lg [[data-deck-photo-text=box]_&_h1]:bg-[color:var(--deck-surface,rgba(0,0,0,0.72))] [[data-deck-photo-text=box]_&_h1]:px-3 [[data-deck-photo-text=box]_&_h1]:py-1 [[data-deck-photo-text=box]_&_p]:inline-block [[data-deck-photo-text=box]_&_p]:rounded-md [[data-deck-photo-text=box]_&_p]:bg-[color:var(--deck-surface,rgba(0,0,0,0.65))] [[data-deck-photo-text=box]_&_p]:px-2.5 [[data-deck-photo-text=box]_&_p]:py-0.5';
 const DEFAULT_LIVE_SLIDE_CARD_CLASS_NAME =
   '[&_table]:my-4 [&_table]:w-full [&_table]:overflow-hidden [&_table]:rounded-[var(--deck-radius,0.75rem)] [&_table]:border [&_table]:border-[color:var(--deck-border,var(--border))] [&_table]:bg-[color:var(--deck-surface,var(--card))] [&_table]:text-lg [&_pre]:my-4 [&_pre]:rounded-[var(--deck-radius,0.75rem)] [&_pre]:border [&_pre]:border-[color:var(--deck-border,var(--border))] [&_pre]:bg-[color:var(--deck-code-bg,var(--muted))] [&_pre]:text-base [&_.katex-display]:my-4 [&_.katex-display]:rounded-[var(--deck-radius,0.75rem)] [&_.katex-display]:border [&_.katex-display]:bg-[color:var(--deck-surface,var(--card))] [&_.katex-display]:p-4';
 
@@ -806,13 +816,16 @@ export function useDeckSlideLens(
   ]);
 }
 
-function formatSlideFramePrintStyles(slide: DeckSlide): Readonly<{
+function formatSlideFramePrintStyles(
+  slide: DeckSlide,
+  stageSize: DeckStageSize
+): Readonly<{
   boxStyle: string;
   stageStyle: string;
 }> {
   const scale = Math.min(
-    PRINT_STAGE_WIDTH / slide.stageSize.width,
-    PRINT_STAGE_HEIGHT / slide.stageSize.height
+    stageSize.width / slide.stageSize.width,
+    stageSize.height / slide.stageSize.height
   );
   const scaledWidth = Math.round(slide.stageSize.width * scale);
   const scaledHeight = Math.round(slide.stageSize.height * scale);
@@ -827,7 +840,8 @@ function formatSlideFramePrintStyles(slide: DeckSlide): Readonly<{
 
 /**
  * Render each audience slide via `renderStaticHtml` into a hidden iframe using
- * `@page { size: 1280px 720px; margin: 0; }` and invoke the browser print dialog.
+ * `@page` matching the deck's stage dimensions (16:9 by default, or persisted
+ * `4:5` / `1:1` / `9:16`) and invoke the browser print dialog.
  */
 export async function printDeck(
   editor: Editor,
@@ -840,8 +854,14 @@ export async function printDeck(
   const projectionMode = options.projection ?? 'accepted';
   const presentation = options.presentation ?? DEFAULT_DECK_PRESENTATION;
   const includeNotes = options.includeNotes ?? false;
+  const storedDesign = readDeckDesignRecord(editor.read.value());
+  const stageSize =
+    options.defaultStageSize ??
+    (storedDesign?.aspectRatio
+      ? resolveDeckStageSize(storedDesign.aspectRatio)
+      : { height: PRINT_STAGE_HEIGHT, width: PRINT_STAGE_WIDTH });
   const doc = resolveProjectedEditorDocument(editor, projectionMode);
-  const deck = projectDeck(doc, options);
+  const deck = projectDeck(doc, { ...options, defaultStageSize: stageSize });
 
   if (deck.slides.length === 0) return false;
 
@@ -864,7 +884,10 @@ export async function printDeck(
         return `<div class="deck-doc-stage">${html.data}</div>`;
       }
 
-      const { boxStyle, stageStyle } = formatSlideFramePrintStyles(slide);
+      const { boxStyle, stageStyle } = formatSlideFramePrintStyles(
+        slide,
+        stageSize
+      );
 
       return `<div class="deck-frame-viewport"><div class="deck-frame-box" style="${boxStyle}"><div class="deck-frame-stage" style="${stageStyle}">${html.data}</div></div></div>`;
     })();
@@ -877,7 +900,6 @@ export async function printDeck(
   }
 
   const ownerDoc = editor.api.dom.resolveWindow()?.document ?? document;
-  const storedDesign = readDeckDesignRecord(editor.read.value());
   const resolvedTheme = options.theme
     ? resolveDeckTheme(options.theme)
     : storedDesign
@@ -895,7 +917,9 @@ export async function printDeck(
   const themeVarsCss = resolvedTheme
     ? `:root { ${Object.entries(deckThemeToCssVars(resolvedTheme))
         .map(([k, v]) => `${k}: ${v};`)
-        .join(' ')} }`
+        .join(
+          ' '
+        )} --deck-accent-fg: ${getReadableForeground(resolvedTheme.accent)}; }`
     : '';
   const pageBg = resolvedTheme?.background ?? '#ffffff';
   const pageFg = resolvedTheme?.foreground ?? '#111827';
@@ -908,10 +932,10 @@ export async function printDeck(
     styles,
     '<style>',
     themeVarsCss,
-    `@page { size: ${PRINT_STAGE_WIDTH}px ${PRINT_STAGE_HEIGHT}px; margin: 0; }`,
+    `@page { size: ${stageSize.width}px ${stageSize.height}px; margin: 0; }`,
     `html, body { margin: 0; padding: 0; background: ${pageBg}; color: ${pageFg}; color-scheme: ${isDarkTheme ? 'dark' : 'light'}; -webkit-print-color-adjust: exact; print-color-adjust: exact; }`,
     '*, *::before, *::after { animation-delay: -1s !important; animation-duration: 1ms !important; animation-iteration-count: 1 !important; animation-fill-mode: forwards !important; transition: none !important; }',
-    `.deck-print-slide { position: relative; width: ${PRINT_STAGE_WIDTH}px; height: ${PRINT_STAGE_HEIGHT}px; box-sizing: border-box; overflow: hidden; break-after: page; page-break-after: always; display: flex; flex-direction: column; justify-content: center; background: ${pageBg}; color: ${pageFg}; font-family: ${resolvedTheme?.fontFamily ?? 'inherit'}; -webkit-print-color-adjust: exact; print-color-adjust: exact; }`,
+    `.deck-print-slide { position: relative; width: ${stageSize.width}px; height: ${stageSize.height}px; box-sizing: border-box; overflow: hidden; break-after: page; page-break-after: always; display: flex; flex-direction: column; justify-content: center; background: ${pageBg}; color: ${pageFg}; font-family: ${resolvedTheme?.fontFamily ?? 'inherit'}; -webkit-print-color-adjust: exact; print-color-adjust: exact; }`,
     '.deck-print-slide:last-child { break-after: auto; page-break-after: auto; }',
     '.deck-doc-stage { padding: 56px 72px; width: 100%; height: 100%; box-sizing: border-box; overflow: hidden; }',
     '.deck-doc-stage .editor-editor { white-space: break-spaces; overflow-wrap: break-word; }',
@@ -1298,44 +1322,68 @@ function DeckStaticLiveLensThumbnail({
  * from a persistent read-only lens view without per-keystroke `projectEditorView`
  * allocation.
  */
+const AUTOFIT_STEPS = [1, 0.92, 0.85, 0.78, 0.72, 0.66, 0.62] as const;
+
 export function DeckSlideCanvas({
+  accentStyle = 'color',
+  aspectRatio,
+  autoFit = false,
   className,
   contentClassName,
   editable = true,
   editor,
   liveThumbnail = false,
   mode = 'live',
+  onAutoFitScaleChange,
   onOverflowChange,
+  onPhotoIssueChange,
   options,
+  photoTextStyle = 'plain',
   presentation,
   projection = 'accepted',
   revealedStep,
+  showSafeZones = false,
   slide,
   slideClassName,
   staticClassName,
   theme,
 }: DeckSlideClassNames &
   Readonly<{
+    accentStyle?: DeckAccentStyle;
+    aspectRatio?: DeckAspectRatio;
+    autoFit?: boolean;
     className?: string;
     editable?: boolean;
     editor: Editor;
     liveThumbnail?: boolean;
     mode?: DeckSlideRenderMode;
+    onAutoFitScaleChange?: (scale: number) => void;
     onOverflowChange?: (overflowPx: number) => void;
+    onPhotoIssueChange?: (issue: DeckReadabilityIssue | null) => void;
     options?: ProjectDeckOptions;
+    photoTextStyle?: DeckPhotoTextStyle;
     presentation: readonly BasePluginInput[];
     projection?: 'accepted' | 'proposed';
     revealedStep?: number;
+    showSafeZones?: boolean;
     slide: DeckSlide;
     theme?: DeckThemeName | DeckThemeTokens;
   }>) {
   const viewportRef = React.useRef<HTMLDivElement>(null);
   const stageContentRef = React.useRef<HTMLDivElement>(null);
   const [scale, setScale] = React.useState(1);
+  const [autoFitState, setAutoFitState] = React.useState<{
+    scale: number;
+    slideId: string;
+  }>({ scale: 1, slideId: '' });
   const [overflowState, setOverflowState] = React.useState<{
     px: number;
     slideId: string;
   }>({ px: 0, slideId: '' });
+  const autoFitScale =
+    autoFit && slide.kind === 'document' && autoFitState.slideId === slide.id
+      ? autoFitState.scale
+      : 1;
   const overflowPx =
     mode === 'live' &&
     slide.kind === 'document' &&
@@ -1352,6 +1400,33 @@ export function DeckSlideCanvas({
     [theme]
   );
   const themeName = isDeckThemeName(theme) ? theme : undefined;
+  const accentFg = React.useMemo(
+    () =>
+      resolvedTheme ? getReadableForeground(resolvedTheme.accent) : '#ffffff',
+    [resolvedTheme]
+  );
+  const outlineShadow = React.useMemo(
+    () =>
+      photoTextStyle === 'outline'
+        ? buildDeckOutlineTextShadow(
+            Math.round((resolvedTheme?.heroSizePx ?? 56) * autoFitScale)
+          )
+        : undefined,
+    [autoFitScale, photoTextStyle, resolvedTheme?.heroSizePx]
+  );
+  const effectiveAspectRatio: DeckAspectRatio =
+    aspectRatio ??
+    (slide.stageSize.width === 1080 && slide.stageSize.height === 1350
+      ? '4:5'
+      : slide.stageSize.width === 1080 && slide.stageSize.height === 1080
+        ? '1:1'
+        : slide.stageSize.width === 1080 && slide.stageSize.height === 1920
+          ? '9:16'
+          : '16:9');
+  const safeZones = React.useMemo(
+    () => (showSafeZones ? getDeckSafeZones(effectiveAspectRatio) : []),
+    [effectiveAspectRatio, showSafeZones]
+  );
 
   React.useLayoutEffect(() => {
     const el = viewportRef.current;
@@ -1381,10 +1456,11 @@ export function DeckSlideCanvas({
     return () => observer.disconnect();
   }, [slide.stageSize.height, slide.stageSize.width]);
 
-  // Measure vertical overflow of projected document slides on the 16:9 stage.
+  // Measure vertical overflow and optionally step down typography scale to fit.
   React.useEffect(() => {
     if (mode !== 'live' || slide.kind !== 'document') {
       onOverflowChange?.(0);
+      onAutoFitScaleChange?.(1);
 
       return undefined;
     }
@@ -1395,7 +1471,27 @@ export function DeckSlideCanvas({
 
     const measure = () => {
       const clientH = stageEl.clientHeight;
-      const scrollH = stageEl.scrollHeight;
+      let scrollH = stageEl.scrollHeight;
+      let chosenScale = 1;
+
+      if (autoFit && clientH > 0) {
+        for (const candidate of AUTOFIT_STEPS) {
+          stageEl.style.setProperty('--deck-autofit-scale', String(candidate));
+          scrollH = stageEl.scrollHeight;
+          chosenScale = candidate;
+          if (scrollH - clientH <= 4) break;
+        }
+      } else {
+        stageEl.style.setProperty('--deck-autofit-scale', '1');
+      }
+
+      setAutoFitState((prev) =>
+        prev.slideId === slide.id && prev.scale === chosenScale
+          ? prev
+          : { scale: chosenScale, slideId: slide.id }
+      );
+      onAutoFitScaleChange?.(chosenScale);
+
       const next =
         clientH > 0 && scrollH > 0
           ? (() => {
@@ -1438,7 +1534,96 @@ export function DeckSlideCanvas({
       }
       ro?.disconnect();
     };
-  }, [mode, onOverflowChange, slide.id, slide.kind]);
+  }, [
+    autoFit,
+    mode,
+    onAutoFitScaleChange,
+    onOverflowChange,
+    slide.id,
+    slide.kind,
+    slide.stageSize.height,
+    slide.stageSize.width,
+  ]);
+
+  // Sample photo luminance/busyness behind overlaid text when images overlap copy.
+  React.useEffect(() => {
+    if (mode !== 'live' || slide.kind !== 'document' || !onPhotoIssueChange) {
+      return undefined;
+    }
+
+    const stageEl = stageContentRef.current;
+
+    if (!stageEl) return undefined;
+
+    const inspectPhotos = () => {
+      const imgs = [...stageEl.querySelectorAll<HTMLImageElement>('img')];
+
+      if (imgs.length === 0) {
+        onPhotoIssueChange(null);
+
+        return;
+      }
+
+      const textEls = [
+        ...stageEl.querySelectorAll<HTMLElement>('h1, h2, h3, p'),
+      ].filter((el) => (el.textContent?.trim().length ?? 0) > 0);
+      let found: DeckReadabilityIssue | null = null;
+
+      for (const img of imgs) {
+        const imgRect = img.getBoundingClientRect();
+
+        if (imgRect.width <= 0 || imgRect.height <= 0) continue;
+
+        for (const textEl of textEls) {
+          const textRect = textEl.getBoundingClientRect();
+          const ix0 = Math.max(imgRect.left, textRect.left);
+          const iy0 = Math.max(imgRect.top, textRect.top);
+          const ix1 = Math.min(imgRect.right, textRect.right);
+          const iy1 = Math.min(imgRect.bottom, textRect.bottom);
+
+          if (ix1 - ix0 < 16 || iy1 - iy0 < 16) continue;
+
+          const scaleX = img.naturalWidth / imgRect.width;
+          const scaleY = img.naturalHeight / imgRect.height;
+
+          found = analyzePhotoRegionReadability(
+            img,
+            {
+              height: (iy1 - iy0) * scaleY,
+              width: (ix1 - ix0) * scaleX,
+              x: (ix0 - imgRect.left) * scaleX,
+              y: (iy0 - imgRect.top) * scaleY,
+            },
+            0,
+            photoTextStyle,
+            slide.index
+          );
+          if (found) break;
+        }
+        if (found) break;
+      }
+
+      onPhotoIssueChange(found);
+    };
+
+    const raf =
+      typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame(inspectPhotos)
+        : null;
+
+    return () => {
+      if (raf !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(raf);
+      }
+    };
+  }, [
+    mode,
+    onPhotoIssueChange,
+    photoTextStyle,
+    slide.id,
+    slide.index,
+    slide.kind,
+  ]);
 
   const stepCount =
     mode === 'live' &&
@@ -1522,12 +1707,23 @@ export function DeckSlideCanvas({
           themeName === 'dark' && 'dark',
           slideClassName
         )}
+        data-deck-accent-style={accentStyle}
+        data-deck-aspect-ratio={effectiveAspectRatio}
+        data-deck-autofit={autoFit ? 'true' : undefined}
+        data-deck-photo-text={photoTextStyle}
         data-deck-slide-kind={slide.kind}
         data-deck-slide-mode={mode}
         data-deck-theme={themeName}
         data-slide-id={slide.id}
         style={{
           ...(themeVars as React.CSSProperties | undefined),
+          ...({
+            '--deck-accent-fg': accentFg,
+            '--deck-autofit-scale': String(autoFitScale),
+            ...(outlineShadow
+              ? { '--deck-outline-shadow': outlineShadow }
+              : {}),
+          } as React.CSSProperties),
           ...(resolvedTheme
             ? {
                 backgroundColor: resolvedTheme.background,
@@ -1594,6 +1790,32 @@ export function DeckSlideCanvas({
             />
           )}
         </div>
+
+        {safeZones.length > 0 && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-15"
+            data-slot="deck-safe-zones"
+          >
+            {safeZones.map((zone) => (
+              <div
+                className="absolute flex items-center justify-center border border-rose-500/80 bg-rose-500/20 text-[10px] font-medium text-rose-100"
+                data-safe-zone={zone.id}
+                key={zone.id}
+                style={{
+                  height: `${zone.heightPct.toFixed(2)}%`,
+                  left: `${zone.leftPct.toFixed(2)}%`,
+                  top: `${zone.topPct.toFixed(2)}%`,
+                  width: `${zone.widthPct.toFixed(2)}%`,
+                }}
+              >
+                <span className="rounded bg-rose-950/75 px-1.5 py-0.5 text-[9px] tracking-wide uppercase">
+                  {zone.label}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
 
         {mode === 'live' && editable && overflowPx > 0 && (
           <div
@@ -1914,9 +2136,22 @@ function DeckPresenterModal({
   const [inkActive, setInkActive] = React.useState(false);
   const hasInkPlugin = editor.plugin(InkPlugin).installed;
 
+  const storedAspectRatio = storedDesign?.aspectRatio;
+  const effectiveOptions = React.useMemo<ProjectDeckOptions | undefined>(() => {
+    if (!storedAspectRatio || options?.defaultStageSize) return options;
+
+    return {
+      ...options,
+      defaultStageSize: resolveDeckStageSize(storedAspectRatio),
+    };
+  }, [options, storedAspectRatio]);
+  const presenterStageSize =
+    effectiveOptions?.defaultStageSize ??
+    resolveDeckStageSize(storedAspectRatio);
+
   const { deck, projectionError } = useProjectedDeck(
     editor,
-    options,
+    effectiveOptions,
     effectiveProjection
   );
 
@@ -2721,10 +2956,19 @@ function DeckPresenterModal({
                   }}
                   type="button"
                 >
-                  <div className="aspect-video w-full bg-zinc-900 p-2">
+                  <div
+                    className="w-full bg-zinc-900 p-2"
+                    style={{
+                      aspectRatio: `${presenterStageSize.width} / ${presenterStageSize.height}`,
+                    }}
+                  >
                     <DeckSlideCanvas
+                      accentStyle={storedDesign?.accentStyle}
+                      aspectRatio={storedDesign?.aspectRatio}
+                      autoFit={storedDesign?.autoFit}
                       editor={editor}
                       mode="static"
+                      photoTextStyle={storedDesign?.photoTextStyle}
                       presentation={presentation}
                       slide={slide}
                       theme={activeTheme}
@@ -2806,11 +3050,15 @@ function DeckPresenterModal({
                 <div className="size-full" ref={stageAnimRef}>
                   {activeSlide ? (
                     <DeckSlideCanvas
+                      accentStyle={storedDesign?.accentStyle}
+                      aspectRatio={storedDesign?.aspectRatio}
+                      autoFit={storedDesign?.autoFit}
                       editable={isStageEditable}
                       editor={editor}
                       mode={mode}
                       onOverflowChange={setOverflowPx}
-                      options={options}
+                      options={effectiveOptions}
+                      photoTextStyle={storedDesign?.photoTextStyle}
                       presentation={presentation}
                       projection={effectiveProjection}
                       revealedStep={
@@ -2975,10 +3223,19 @@ function DeckPresenterModal({
                           {nextSlide.slideNumber} / {deck.slides.length}
                         </span>
                       </div>
-                      <div className="aspect-video w-full overflow-hidden rounded border border-zinc-800 bg-zinc-950 p-1">
+                      <div
+                        className="w-full overflow-hidden rounded border border-zinc-800 bg-zinc-950 p-1"
+                        style={{
+                          aspectRatio: `${presenterStageSize.width} / ${presenterStageSize.height}`,
+                        }}
+                      >
                         <DeckSlideCanvas
+                          accentStyle={storedDesign?.accentStyle}
+                          aspectRatio={storedDesign?.aspectRatio}
+                          autoFit={storedDesign?.autoFit}
                           editor={editor}
                           mode="static"
+                          photoTextStyle={storedDesign?.photoTextStyle}
                           presentation={presentation}
                           slide={nextSlide}
                           theme={activeTheme}
@@ -3500,8 +3757,20 @@ function DeckEmbedInner({
   const [revealedStep, setRevealedStep] = React.useState(0);
   const [isFullscreen, setIsFullscreen] = React.useState(false);
 
-  const { deck } = useProjectedDeck(editor, options, projection);
   const storedDesign = useDeckDesignRecord(editor);
+  const storedAspectRatio = storedDesign?.aspectRatio;
+  const effectiveOptions = React.useMemo<ProjectDeckOptions | undefined>(() => {
+    if (!storedAspectRatio || options?.defaultStageSize) return options;
+
+    return {
+      ...options,
+      defaultStageSize: resolveDeckStageSize(storedAspectRatio),
+    };
+  }, [options, storedAspectRatio]);
+  const embedStageSize =
+    effectiveOptions?.defaultStageSize ??
+    resolveDeckStageSize(storedAspectRatio);
+  const { deck } = useProjectedDeck(editor, effectiveOptions, projection);
 
   const activeTheme = React.useMemo(() => {
     if (theme !== undefined) return theme;
@@ -3610,12 +3879,15 @@ function DeckEmbedInner({
     <div
       aria-label={deck.title}
       className={cn(
-        'relative flex aspect-video w-full flex-col overflow-hidden rounded-xl border bg-zinc-950 text-zinc-100 outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'relative flex w-full flex-col overflow-hidden rounded-xl border bg-zinc-950 text-zinc-100 outline-none focus-visible:ring-2 focus-visible:ring-ring',
         className
       )}
       data-slot="deck-embed"
       ref={rootRef}
       role="application"
+      style={{
+        aspectRatio: `${embedStageSize.width} / ${embedStageSize.height}`,
+      }}
       // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Embed deck player accepts keyboard navigation as an application region.
       tabIndex={0}
     >
@@ -3659,11 +3931,15 @@ function DeckEmbedInner({
       >
         {activeSlide ? (
           <DeckSlideCanvas
+            accentStyle={storedDesign?.accentStyle}
+            aspectRatio={storedDesign?.aspectRatio}
+            autoFit={storedDesign?.autoFit}
             contentClassName={contentClassName}
             editable={false}
             editor={editor}
             mode="static"
-            options={options}
+            options={effectiveOptions}
+            photoTextStyle={storedDesign?.photoTextStyle}
             presentation={presentation}
             projection={projection}
             revealedStep={stepReveal === 'auto' ? revealedStep : undefined}
@@ -3771,8 +4047,20 @@ function DeckSlidePreviewInner({
   const hostRef = React.useRef<HTMLDivElement>(null);
   const [settledKey, setSettledKey] = React.useState<string | null>(null);
 
-  const { deck } = useProjectedDeck(editor, options, projection);
   const storedDesign = useDeckDesignRecord(editor);
+  const storedAspectRatio = storedDesign?.aspectRatio;
+  const effectiveOptions = React.useMemo<ProjectDeckOptions | undefined>(() => {
+    if (!storedAspectRatio || options?.defaultStageSize) return options;
+
+    return {
+      ...options,
+      defaultStageSize: resolveDeckStageSize(storedAspectRatio),
+    };
+  }, [options, storedAspectRatio]);
+  const previewStageSize =
+    effectiveOptions?.defaultStageSize ??
+    resolveDeckStageSize(storedAspectRatio);
+  const { deck } = useProjectedDeck(editor, effectiveOptions, projection);
 
   const activeTheme = React.useMemo(() => {
     if (theme !== undefined) return theme;
@@ -3841,21 +4129,28 @@ function DeckSlidePreviewInner({
 
   return (
     <div
-      className={cn('relative aspect-video w-full overflow-hidden', className)}
+      className={cn('relative w-full overflow-hidden', className)}
       data-deck-preview={status}
       data-deck-preview-error={
         !slide ? `Slide ${slideNumber} is out of range.` : undefined
       }
       data-slot="deck-slide-preview"
       ref={hostRef}
+      style={{
+        aspectRatio: `${previewStageSize.width} / ${previewStageSize.height}`,
+      }}
     >
       {slide ? (
         <DeckSlideCanvas
+          accentStyle={storedDesign?.accentStyle}
+          aspectRatio={storedDesign?.aspectRatio}
+          autoFit={storedDesign?.autoFit}
           contentClassName={contentClassName}
           editable={false}
           editor={editor}
           mode="static"
-          options={options}
+          options={effectiveOptions}
+          photoTextStyle={storedDesign?.photoTextStyle}
           presentation={presentation}
           projection={projection}
           revealedStep={step}

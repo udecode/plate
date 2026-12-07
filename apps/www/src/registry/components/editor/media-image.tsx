@@ -7,10 +7,11 @@ import {
   CropIcon,
   MinusIcon,
   PlusIcon,
+  Scan,
   TextIcon,
 } from 'lucide-react';
 import { useIsLocked } from 'platejs/lock/react';
-import type { ImageCrop, ImageWrap } from 'platejs/media';
+import type { ImageCrop, ImageFocus, ImageWrap } from 'platejs/media';
 import { ImagePlugin } from 'platejs/media/react';
 import {
   EditorElement,
@@ -44,8 +45,13 @@ const DEFAULT_WRAP_MARGIN = 12;
 const MAX_WRAP_MARGIN = 64;
 const WRAP_MARGIN_STEP = 4;
 const EMPTY_CROP: ImageCrop = { bottom: 0, left: 0, right: 0, top: 0 };
+const DEFAULT_FOCUS: ImageFocus = { x: 50, y: 50 };
 const MIN_CROP_VISIBLE = 10;
 const MIN_IMAGE_WIDTH = 92;
+
+const hasCustomFocus = (focus: ImageFocus | undefined): focus is ImageFocus =>
+  focus !== undefined &&
+  (Math.round(focus.x) !== 50 || Math.round(focus.y) !== 50);
 
 const IMAGE_WRAP_CSS = `
 [data-editor="true"]:has([data-image-wrap])::after {
@@ -311,6 +317,8 @@ function ImageElementView({
   const editor = useEditor();
   const [cropping, setCropping] = React.useState(false);
   const [draftCrop, setDraftCrop] = React.useState<ImageCrop>(EMPTY_CROP);
+  const [draftFocus, setDraftFocus] = React.useState<ImageFocus>(DEFAULT_FOCUS);
+  const [placingFocus, setPlacingFocus] = React.useState(false);
   const [measuredSize, setMeasuredSize] = React.useState<{
     height: number;
     width: number;
@@ -331,7 +339,8 @@ function ImageElementView({
     props.attributes,
     editor.userId
   );
-  const { crop, naturalHeight, naturalWidth, wrap, wrapMargin } = props.element;
+  const { crop, focus, naturalHeight, naturalWidth, wrap, wrapMargin } =
+    props.element;
   const isWrapped = wrap === 'left' || wrap === 'right';
   const effectiveWrapMargin = wrapMargin ?? DEFAULT_WRAP_MARGIN;
   const editableWidth = useEditableWidth(editor, isWrapped);
@@ -372,37 +381,50 @@ function ImageElementView({
         };
   const committedHasCrop = hasActiveCrop(crop);
   const draftHasCrop = hasActiveCrop(draftCrop);
+  const committedHasFocus = hasCustomFocus(focus);
+  const draftHasFocus = hasCustomFocus(draftFocus);
 
   const startCrop = () => {
     if (inert || locked || readOnly) return;
     setDraftCrop(crop ?? EMPTY_CROP);
+    setDraftFocus(focus ?? DEFAULT_FOCUS);
+    setPlacingFocus(false);
     setCropping(true);
   };
 
   const commitCrop = React.useCallback(
-    (nextCrop: ImageCrop | undefined) => {
+    (nextCrop: ImageCrop | undefined, nextFocus: ImageFocus | undefined) => {
       editor.update((tx) => {
         tx.history.isolate();
-        tx.plugin(ImagePlugin).set({ crop: nextCrop }, { at: path });
+        tx.plugin(ImagePlugin).set(
+          { crop: nextCrop, focus: nextFocus },
+          { at: path }
+        );
       });
       setCropping(false);
+      setPlacingFocus(false);
       editor.api.dom.focus();
     },
     [editor, path]
   );
 
   const applyCrop = () => {
-    commitCrop(hasActiveCrop(draftCrop) ? draftCrop : undefined);
+    commitCrop(
+      hasActiveCrop(draftCrop) ? draftCrop : undefined,
+      hasCustomFocus(draftFocus) ? draftFocus : undefined
+    );
   };
 
   const cancelCrop = () => {
     setCropping(false);
+    setPlacingFocus(false);
     editor.api.dom.focus();
   };
 
   const resetCrop = () => {
     setDraftCrop(EMPTY_CROP);
-    commitCrop(undefined);
+    setDraftFocus(DEFAULT_FOCUS);
+    commitCrop(undefined, undefined);
   };
 
   const onCropKeyDown = React.useEffectEvent((event: KeyboardEvent) => {
@@ -437,7 +459,10 @@ function ImageElementView({
       // native-override: Commit active image crop on Enter without splitting the block.
       event.preventDefault();
       event.stopPropagation();
-      commitCrop(hasActiveCrop(draftCrop) ? draftCrop : undefined);
+      commitCrop(
+        hasActiveCrop(draftCrop) ? draftCrop : undefined,
+        hasCustomFocus(draftFocus) ? draftFocus : undefined
+      );
     } else if (event.key === 'Escape') {
       // native-override: Cancel active image crop on Escape and keep selection on the image.
       event.preventDefault();
@@ -574,12 +599,46 @@ function ImageElementView({
     };
 
     if (isCropping) {
+      const updateFocusFromPointer = (
+        event: React.PointerEvent<HTMLDivElement>
+      ) => {
+        if (!placingFocus) return;
+        const stage = cropStageRef.current;
+
+        if (!stage) return;
+        const rect = stage.getBoundingClientRect();
+
+        if (rect.width <= 0 || rect.height <= 0) return;
+
+        // native-override: Place focal point coordinates directly on the crop preview.
+        event.preventDefault();
+        event.stopPropagation();
+        const x = Math.round(
+          Math.max(
+            0,
+            Math.min(100, ((event.clientX - rect.left) / rect.width) * 100)
+          )
+        );
+        const y = Math.round(
+          Math.max(
+            0,
+            Math.min(100, ((event.clientY - rect.top) / rect.height) * 100)
+          )
+        );
+
+        setDraftFocus({ x, y });
+      };
+
       return (
         <div
           ref={cropStageRef}
-          className="relative overflow-hidden rounded-sm select-none focus:outline-none"
+          className={cn(
+            'relative overflow-hidden rounded-sm select-none focus:outline-none',
+            placingFocus && 'cursor-crosshair'
+          )}
           data-editor-prevent-deselect=""
           data-slot="image-crop-stage"
+          onPointerDown={updateFocusFromPointer}
           tabIndex={-1}
         >
           {/* oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] Crop preview renders the document-owned full source image underneath interactive crop handles. */}
@@ -632,6 +691,16 @@ function ImageElementView({
               />
             ))}
           </div>
+          {(placingFocus || draftHasFocus) && (
+            <div
+              aria-hidden
+              className="pointer-events-none absolute z-20 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white bg-black/45 shadow-md"
+              data-slot="image-focal-dot"
+              style={{ left: `${draftFocus.x}%`, top: `${draftFocus.y}%` }}
+            >
+              <span className="size-1.5 rounded-full bg-white" />
+            </div>
+          )}
         </div>
       );
     }
@@ -706,6 +775,10 @@ function ImageElementView({
       );
     }
 
+    const focusStyle = focus
+      ? { objectPosition: `${focus.x}% ${focus.y}%` }
+      : undefined;
+
     return (
       // oxlint-disable-next-line nextjs/no-img-element, jsx-a11y/no-noninteractive-element-interactions -- [P1 local-invariant] The editor node owns a user URL, native draggable image that starts its block drag, composed ref, and resizable width.
       <img
@@ -716,9 +789,11 @@ function ImageElementView({
           '[[data-editor-dragging]_&]:opacity-50'
         )}
         alt={props.element.alt}
+        data-image-focus={focus ? `${focus.x},${focus.y}` : undefined}
         draggable
         height={hasNaturalSize ? naturalHeight : undefined}
         src={props.element.url}
+        style={focusStyle}
         width={hasNaturalSize ? naturalWidth : undefined}
         onDoubleClickCapture={openPreview}
         onDragStart={handleDragStart}
@@ -728,11 +803,28 @@ function ImageElementView({
   };
 
   const hasCrop = isCropping
-    ? draftHasCrop || committedHasCrop
-    : committedHasCrop;
+    ? draftHasCrop || committedHasCrop || draftHasFocus || committedHasFocus
+    : committedHasCrop || committedHasFocus;
 
   const cropToolbar = isCropping ? (
     <div className="flex items-center gap-1" data-slot="image-crop-toolbar">
+      <Button
+        aria-pressed={placingFocus}
+        className={cn(placingFocus && 'bg-accent text-accent-foreground')}
+        data-slot="image-focal-toggle"
+        data-state={placingFocus ? 'on' : 'off'}
+        size="sm"
+        variant="ghost"
+        onClick={() => setPlacingFocus((prev) => !prev)}
+        onMouseDown={(event) => {
+          // native-override: Keep the image selected while toggling focal point placement.
+          event.preventDefault();
+        }}
+      >
+        <Scan className="size-3.5" />
+        Focus
+      </Button>
+
       <Button
         size="sm"
         variant="default"

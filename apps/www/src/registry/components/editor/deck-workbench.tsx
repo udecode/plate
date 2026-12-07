@@ -10,6 +10,7 @@ import {
   Columns2,
   Copy,
   FileTextIcon,
+  GlobeIcon,
   MapPinIcon,
   MessageSquare,
   PaletteIcon,
@@ -18,6 +19,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Scan,
   SendIcon,
   StickyNote,
   Trash2Icon,
@@ -28,8 +30,6 @@ import {
 import type { BasePluginInput, Descendant, Editor } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import {
-  DECK_THEME_NAMES,
-  DECK_THEMES,
   type DeckJsonNode,
   type DeckSlide,
   type DeckThemeName,
@@ -53,18 +53,32 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import {
-  checkSlideDensityWarnings,
   decideAllPendingDeckProposals,
+  lintDeckSlideReadability,
 } from '@/registry/components/editor/deck';
 import {
+  DECK_ACCENT_STYLES,
+  DECK_ASPECT_RATIOS,
+  DECK_ASPECT_RATIO_NAMES,
+  DECK_DESIGN_SHUFFLE_PRESETS,
   DECK_FONT_PRESETS,
-  type DeckDesignRecord,
+  DECK_PHOTO_TEXT_STYLES,
+  type DeckBrandKitProposal,
   DeckDesignPlugin,
+  type DeckDesignRecord,
+  type DeckDesignShufflePreset,
+  type DeckReadabilityIssue,
+  applyDeckBrandKit,
+  applyDeckDesignPreset,
   applyDeckDesignUpdate,
-  applyDeckThemePreset,
+  checkDeckDesignContrast,
+  extractDeckBrandKitFromCss,
+  getContrastRatio,
+  getReadableForeground,
   loadDeckGoogleFont,
   resetDeckDesign,
   resolveDeckDesignTokensFromRecord,
+  resolveDeckStageSize,
   shuffleDeckDesign,
 } from '@/registry/components/editor/deck-design';
 import {
@@ -117,6 +131,8 @@ export type DeckWorkbenchProps = DeckSlideClassNames &
     onApplySlideComments?: (
       batch: DeckSlideCommentsBatch
     ) => Promise<void> | void;
+    /** Optional URL brand-kit fetcher (for example `@plate-pro/deck` Worker). */
+    onImportBrandKit?: (url: string) => Promise<DeckBrandKitProposal>;
     onRequestSlideAi?: (
       context: DeckSlideAiContext &
         Readonly<{ prompt?: string; signal?: AbortSignal }>
@@ -507,22 +523,94 @@ function DeckFontSelect({
 
 function DeckDesignPanel({
   design,
+  onApplyBrandKit,
   onClose,
-  onPreset,
+  onImportBrandKit,
   onReset,
+  onSelectPreset,
   onShuffle,
+  onToggleSafeZones,
   onUpdate,
+  previewTitle,
+  showSafeZones,
   tokens,
 }: Readonly<{
   design: DeckDesignRecord;
+  onApplyBrandKit: (kit: DeckBrandKitProposal) => void;
   onClose: () => void;
-  onPreset: (theme: DeckThemeName) => void;
+  onImportBrandKit?: (url: string) => Promise<DeckBrandKitProposal>;
   onReset: () => void;
+  onSelectPreset: (preset: DeckDesignShufflePreset) => void;
   onShuffle: () => void;
+  onToggleSafeZones: () => void;
   onUpdate: (patch: DeckDesignRecord) => void;
+  previewTitle: string;
+  showSafeZones: boolean;
   tokens: DeckThemeTokens;
 }>) {
-  const hasColorOverrides = Boolean(design.bg || design.text || design.accent);
+  const [brandInput, setBrandInput] = React.useState('');
+  const [brandFeedback, setBrandFeedback] = React.useState<string | null>(null);
+  const [brandBusy, setBrandBusy] = React.useState(false);
+
+  const activeAspectRatio = design.aspectRatio ?? '16:9';
+  const activeAccentStyle = design.accentStyle ?? 'color';
+  const activePhotoTextStyle = design.photoTextStyle ?? 'plain';
+  const autoFitEnabled = design.autoFit ?? false;
+  const textContrast = getContrastRatio(tokens.foreground, tokens.background);
+  const contrastIssues = checkDeckDesignContrast(tokens, activeAccentStyle);
+  const contrastPoor = textContrast < 4.5;
+  const sampleTitle = previewTitle.trim() || 'Slide headline';
+
+  const handleImportBrand = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const raw = brandInput.trim();
+
+    if (!raw || brandBusy) return;
+    setBrandFeedback(null);
+
+    if (/^https?:\/\//i.test(raw)) {
+      if (!onImportBrandKit) {
+        setBrandFeedback(
+          'Live URL scraping needs a server brand-kit handler; paste CSS vars or hex colors instead.'
+        );
+
+        return;
+      }
+
+      setBrandBusy(true);
+      try {
+        const kit = await onImportBrandKit(raw);
+
+        onApplyBrandKit(kit);
+        setBrandFeedback(
+          kit.warnings?.[0] ?? 'Applied brand colors and typography.'
+        );
+        setBrandInput('');
+      } catch (error) {
+        setBrandFeedback(
+          `Brand import failed: ${error instanceof Error ? error.message : 'Unknown error'}`
+        );
+      } finally {
+        setBrandBusy(false);
+      }
+
+      return;
+    }
+
+    const parsed = extractDeckBrandKitFromCss(raw);
+
+    if (!parsed) {
+      setBrandFeedback(
+        'No hex or rgb colors found. Paste CSS tokens (e.g. --primary: #2563eb;) or hex colors.'
+      );
+
+      return;
+    }
+
+    onApplyBrandKit(parsed);
+    setBrandFeedback(parsed.warnings?.[0] ?? 'Applied brand palette from CSS.');
+    setBrandInput('');
+  };
 
   return (
     <div
@@ -561,39 +649,159 @@ function DeckDesignPanel({
       </div>
 
       <div className="space-y-1.5">
-        <span className="font-medium text-muted-foreground">Theme</span>
-        <div className="grid grid-cols-2 gap-1.5">
-          {DECK_THEME_NAMES.map((name) => {
-            const preset = DECK_THEMES[name];
-            const selected =
-              (design.theme ?? 'minimal') === name && !hasColorOverrides;
+        <div className="flex items-center justify-between">
+          <span className="font-medium text-muted-foreground">Format</span>
+          <span className="font-mono text-xs text-muted-foreground tabular-nums">
+            {DECK_ASPECT_RATIOS[activeAspectRatio].width}×
+            {DECK_ASPECT_RATIOS[activeAspectRatio].height}
+          </span>
+        </div>
+        <div
+          className="grid grid-cols-4 gap-1"
+          data-slot="deck-aspect-picker"
+          role="group"
+        >
+          {DECK_ASPECT_RATIO_NAMES.map((ratio) => {
+            const selected = activeAspectRatio === ratio;
 
             return (
               <button
                 aria-pressed={selected}
                 className={cn(
-                  'flex items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-left font-medium capitalize transition-colors',
+                  'rounded-md border px-1.5 py-1.5 font-mono text-[11px] font-medium transition-colors',
                   selected
                     ? 'border-foreground bg-muted text-foreground'
-                    : 'border-border text-foreground/80 hover:border-foreground/40 hover:text-foreground'
+                    : 'border-border text-foreground/75 hover:border-foreground/40 hover:text-foreground'
                 )}
+                data-aspect-ratio={ratio}
                 data-state={selected ? 'on' : 'off'}
-                key={name}
-                onClick={() => onPreset(name)}
+                key={ratio}
+                onClick={() => onUpdate({ aspectRatio: ratio })}
+                title={DECK_ASPECT_RATIOS[ratio].description}
                 type="button"
               >
-                {name}
-                <span aria-hidden className="flex -space-x-1">
-                  {[preset.background, preset.foreground, preset.accent].map(
-                    (color) => (
-                      <span
-                        className="size-3 rounded-full ring-1 ring-foreground/20"
-                        key={color}
-                        style={{ backgroundColor: color }}
-                      />
-                    )
-                  )}
-                </span>
+                {ratio}
+              </button>
+            );
+          })}
+        </div>
+        <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+          <button
+            aria-pressed={autoFitEnabled}
+            className={cn(
+              'flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors',
+              autoFitEnabled
+                ? 'border-foreground bg-muted text-foreground'
+                : 'border-border text-foreground/75 hover:border-foreground/40 hover:text-foreground'
+            )}
+            data-slot="deck-autofit-toggle"
+            data-state={autoFitEnabled ? 'on' : 'off'}
+            onClick={() => onUpdate({ autoFit: !autoFitEnabled })}
+            type="button"
+          >
+            Auto-fit text
+          </button>
+          <button
+            aria-pressed={showSafeZones}
+            className={cn(
+              'flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors',
+              showSafeZones
+                ? 'border-rose-500 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                : 'border-border text-foreground/75 hover:border-foreground/40 hover:text-foreground'
+            )}
+            data-slot="deck-safe-zones-toggle"
+            data-state={showSafeZones ? 'on' : 'off'}
+            onClick={onToggleSafeZones}
+            type="button"
+          >
+            <Scan className="size-3" />
+            Safe zones
+          </button>
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <span className="font-medium text-muted-foreground">
+          Theme contact sheet
+        </span>
+        <div
+          className="grid grid-cols-2 gap-1.5"
+          data-slot="deck-theme-contact-sheet"
+        >
+          {DECK_DESIGN_SHUFFLE_PRESETS.map((preset) => {
+            const selected =
+              tokens.background.toLowerCase() === preset.bg.toLowerCase() &&
+              tokens.accent.toLowerCase() === preset.accent.toLowerCase();
+            const pillFg = getReadableForeground(preset.accent);
+
+            return (
+              <button
+                aria-label={`Apply ${preset.label} theme`}
+                aria-pressed={selected}
+                className={cn(
+                  'group flex flex-col overflow-hidden rounded-md border text-left transition-all',
+                  selected
+                    ? 'border-foreground ring-2 ring-foreground/20'
+                    : 'border-border hover:border-foreground/40'
+                )}
+                data-preset-id={preset.id}
+                data-state={selected ? 'on' : 'off'}
+                key={preset.id}
+                onClick={() => onSelectPreset(preset)}
+                type="button"
+              >
+                <div
+                  className="flex h-16 w-full flex-col justify-between p-2"
+                  style={{
+                    backgroundColor: preset.bg,
+                    color: preset.text,
+                    fontFamily: preset.bodyFont,
+                  }}
+                >
+                  <div
+                    className="line-clamp-2 text-[11px] leading-tight font-bold"
+                    style={{ fontFamily: preset.displayFont }}
+                  >
+                    {sampleTitle}
+                  </div>
+                  <div className="flex items-center justify-between gap-1">
+                    <span
+                      className="truncate text-[9px] font-semibold"
+                      style={
+                        activeAccentStyle === 'pill'
+                          ? {
+                              backgroundColor: preset.accent,
+                              borderRadius: `${Math.min(6, Math.round(preset.radiusPx / 2))}px`,
+                              color: pillFg,
+                              padding: '1px 4px',
+                            }
+                          : activeAccentStyle === 'underline'
+                            ? {
+                                borderBottom: `2px solid ${preset.accent}`,
+                                color: preset.text,
+                              }
+                            : { color: preset.accent }
+                      }
+                    >
+                      Key metric
+                    </span>
+                    <span
+                      className="h-1.5 w-6 opacity-35"
+                      style={{
+                        backgroundColor: preset.text,
+                        borderRadius: `${Math.min(4, preset.radiusPx)}px`,
+                      }}
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center justify-between bg-background px-2 py-1 text-[10px] font-medium text-foreground">
+                  <span className="truncate">{preset.label}</span>
+                  <span
+                    aria-hidden
+                    className="size-2 shrink-0 rounded-full ring-1 ring-foreground/15"
+                    style={{ backgroundColor: preset.accent }}
+                  />
+                </div>
               </button>
             );
           })}
@@ -601,7 +809,21 @@ function DeckDesignPanel({
       </div>
 
       <div className="space-y-1.5">
-        <span className="font-medium text-muted-foreground">Colors</span>
+        <div className="flex items-center justify-between">
+          <span className="font-medium text-muted-foreground">Colors</span>
+          <span
+            className={cn(
+              'rounded-full px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums',
+              contrastPoor
+                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+            )}
+            data-slot="deck-contrast-badge"
+          >
+            {textContrast.toFixed(1)}:1{' '}
+            {textContrast >= 7 ? 'AAA' : textContrast >= 4.5 ? 'AA' : 'Low'}
+          </span>
+        </div>
         {(
           [
             ['Background', 'bg', tokens.background],
@@ -628,7 +850,114 @@ function DeckDesignPanel({
             </span>
           </label>
         ))}
+
+        {contrastIssues.length > 0 && (
+          <div
+            className="space-y-1.5 rounded-md border border-amber-500/40 bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950/60 dark:text-amber-200"
+            data-slot="deck-contrast-warning"
+            role="status"
+          >
+            <div>{contrastIssues[0]?.message}</div>
+            {contrastPoor && (
+              <Button
+                className="h-6 w-full text-xs"
+                data-slot="deck-fix-contrast"
+                onClick={() =>
+                  onUpdate({ text: getReadableForeground(tokens.background) })
+                }
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                Fix text contrast
+              </Button>
+            )}
+          </div>
+        )}
       </div>
+
+      <div className="space-y-1.5">
+        <span className="font-medium text-muted-foreground">
+          Emphasis & photo text
+        </span>
+        <div className="grid grid-cols-3 gap-1" role="group">
+          {DECK_ACCENT_STYLES.map((style) => (
+            <button
+              aria-pressed={activeAccentStyle === style}
+              className={cn(
+                'rounded-md border px-2 py-1 text-[11px] font-medium capitalize transition-colors',
+                activeAccentStyle === style
+                  ? 'border-foreground bg-muted text-foreground'
+                  : 'border-border text-foreground/75 hover:border-foreground/40'
+              )}
+              data-accent-style={style}
+              data-state={activeAccentStyle === style ? 'on' : 'off'}
+              key={style}
+              onClick={() => onUpdate({ accentStyle: style })}
+              type="button"
+            >
+              {style}
+            </button>
+          ))}
+        </div>
+        <div className="grid grid-cols-4 gap-1" role="group">
+          {DECK_PHOTO_TEXT_STYLES.map((style) => (
+            <button
+              aria-pressed={activePhotoTextStyle === style}
+              className={cn(
+                'rounded-md border px-1.5 py-1 text-[11px] font-medium capitalize transition-colors',
+                activePhotoTextStyle === style
+                  ? 'border-foreground bg-muted text-foreground'
+                  : 'border-border text-foreground/75 hover:border-foreground/40'
+              )}
+              data-photo-text-style={style}
+              data-state={activePhotoTextStyle === style ? 'on' : 'off'}
+              key={style}
+              onClick={() => onUpdate({ photoTextStyle: style })}
+              type="button"
+            >
+              {style}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <form className="space-y-1.5" onSubmit={handleImportBrand}>
+        <span className="flex items-center gap-1 font-medium text-muted-foreground">
+          <GlobeIcon className="size-3" />
+          Brand kit (CSS or URL)
+        </span>
+        <div className="flex gap-1">
+          <input
+            aria-label="Paste brand CSS or website URL"
+            className="min-w-0 flex-1 rounded-md border bg-background px-2 py-1 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            data-slot="deck-brand-kit-input"
+            onChange={(event) => setBrandInput(event.target.value)}
+            placeholder={
+              onImportBrandKit
+                ? 'https://brand.com or --primary: #2563eb'
+                : '--primary: #2563eb; --bg: #0f172a'
+            }
+            type="text"
+            value={brandInput}
+          />
+          <Button
+            className="h-7 shrink-0 px-2 text-xs"
+            data-slot="deck-brand-kit-apply"
+            disabled={!brandInput.trim() || brandBusy}
+            size="sm"
+            type="submit"
+            variant="outline"
+          >
+            {brandBusy ? '...' : 'Apply'}
+          </Button>
+        </div>
+        {brandFeedback && (
+          <p className="text-xs text-muted-foreground" role="status">
+            {brandFeedback}
+          </p>
+        )}
+      </form>
 
       <div className="space-y-3">
         <span className="font-medium text-muted-foreground">Typography</span>
@@ -929,6 +1258,7 @@ function DeckActiveThumbnailTitle({
 }
 
 function DeckThumbnailItem({
+  design,
   editor,
   index,
   isActive,
@@ -944,6 +1274,7 @@ function DeckThumbnailItem({
   theme,
   totalSlides,
 }: Readonly<{
+  design: DeckDesignRecord;
   editor: Editor;
   index: number;
   isActive: boolean;
@@ -959,6 +1290,9 @@ function DeckThumbnailItem({
   theme: DeckThemeTokens;
   totalSlides: number;
 }>) {
+  const thumbStage =
+    options?.defaultStageSize ?? resolveDeckStageSize(design.aspectRatio);
+
   return (
     <div
       className={cn(
@@ -976,12 +1310,19 @@ function DeckThumbnailItem({
         onClick={() => onSelect(slide.id)}
         type="button"
       >
-        <div className="aspect-video w-full overflow-hidden rounded border bg-muted/40">
+        <div
+          className="mx-auto max-h-36 w-full overflow-hidden rounded border bg-muted/40"
+          style={{ aspectRatio: `${thumbStage.width} / ${thumbStage.height}` }}
+        >
           <DeckSlideCanvas
+            accentStyle={design.accentStyle}
+            aspectRatio={design.aspectRatio}
+            autoFit={design.autoFit}
             editor={editor}
             liveThumbnail={isActive}
             mode="static"
             options={options}
+            photoTextStyle={design.photoTextStyle}
             presentation={presentation}
             slide={slide}
             theme={theme}
@@ -1098,19 +1439,6 @@ const DECK_TOGGLE_CLASS =
 const DECK_TOGGLE_ON_CLASS = 'bg-background text-foreground shadow-xs';
 const DECK_TOGGLE_OFF_CLASS = 'text-foreground/70 hover:text-foreground';
 
-function readSlideLines(slide: DeckSlide): string[] {
-  if (slide.kind !== 'document') return [];
-
-  return slide.document.children
-    .map((node) =>
-      (node.children ?? [])
-        .map((child) => (typeof child.text === 'string' ? child.text : ''))
-        .join('')
-        .trim()
-    )
-    .filter((line) => line.length > 0 && line !== slide.title);
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error && error.message
     ? error.message
@@ -1127,6 +1455,7 @@ function DeckWorkbenchInner({
   editor,
   leadingControls,
   onApplySlideComments,
+  onImportBrandKit,
   onRequestSlideAi,
   onViewChange,
   options,
@@ -1166,6 +1495,10 @@ function DeckWorkbenchInner({
   const [pins, setPins] = React.useState<readonly DeckSlidePin[]>([]);
   const [activePinId, setActivePinId] = React.useState<string | null>(null);
   const [overflowPx, setOverflowPx] = React.useState(0);
+  const [autoFitScale, setAutoFitScale] = React.useState(1);
+  const [photoIssue, setPhotoIssue] =
+    React.useState<DeckReadabilityIssue | null>(null);
+  const [showSafeZones, setShowSafeZones] = React.useState(false);
   const [agentPrompt, setAgentPrompt] = React.useState('');
   const [status, setStatus] = React.useState<DeckStageStatus | null>(null);
   const agentAbortRef = React.useRef<AbortController | null>(null);
@@ -1209,13 +1542,36 @@ function DeckWorkbenchInner({
     [editor]
   );
 
-  const handleDesignPreset = React.useCallback(
-    (name: DeckThemeName) => {
-      const next = applyDeckThemePreset(editor, name);
+  const effectiveOptions = React.useMemo<ProjectDeckOptions | undefined>(() => {
+    if (!effectiveDesign.aspectRatio || options?.defaultStageSize) {
+      return options;
+    }
 
-      setLocalDesign(hasDesignPlugin ? {} : next);
+    return {
+      ...options,
+      defaultStageSize: resolveDeckStageSize(effectiveDesign.aspectRatio),
+    };
+  }, [effectiveDesign.aspectRatio, options]);
+
+  const handleDesignSelectPreset = React.useCallback(
+    (preset: DeckDesignShufflePreset) => {
+      const next = applyDeckDesignPreset(editor, preset);
+
+      setLocalDesign(hasDesignPlugin ? {} : { ...effectiveDesign, ...next });
     },
-    [editor, hasDesignPlugin]
+    [editor, effectiveDesign, hasDesignPlugin]
+  );
+
+  const handleApplyBrandKit = React.useCallback(
+    (kit: DeckBrandKitProposal) => {
+      const next = applyDeckBrandKit(editor, kit, {
+        preservePhotoContrast:
+          (effectiveDesign.photoTextStyle ?? 'plain') !== 'plain',
+      });
+
+      setLocalDesign(hasDesignPlugin ? {} : { ...effectiveDesign, ...next });
+    },
+    [editor, effectiveDesign, hasDesignPlugin]
   );
 
   const handleDesignReset = React.useCallback(() => {
@@ -1335,7 +1691,7 @@ function DeckWorkbenchInner({
   const handlePrint = React.useCallback(async () => {
     try {
       const printed = await printDeck(editor, {
-        ...options,
+        ...effectiveOptions,
         presentation,
         projection,
         theme: resolvedTokens,
@@ -1353,7 +1709,7 @@ function DeckWorkbenchInner({
         tone: 'error',
       });
     }
-  }, [editor, options, presentation, projection, resolvedTokens]);
+  }, [editor, effectiveOptions, presentation, projection, resolvedTokens]);
 
   const slideClassNames = React.useMemo<DeckSlideClassNames>(
     () => ({
@@ -1554,21 +1910,26 @@ function DeckWorkbenchInner({
           agentAbortRef={agentAbortRef}
           agentBusy={agentBusy}
           agentPrompt={agentPrompt}
+          autoFitScale={autoFitScale}
           beginAgentRun={beginAgentRun}
           closePinDraft={closePinDraft}
           drawer={drawer}
           editor={editor}
           effectiveDesign={effectiveDesign}
           hasAiHandler={hasAiHandler}
+          onApplyBrandKit={handleApplyBrandKit}
           onApplySlideComments={onApplySlideComments}
-          onDesignPreset={handleDesignPreset}
           onDesignReset={handleDesignReset}
+          onDesignSelectPreset={handleDesignSelectPreset}
           onDesignShuffle={handleDesignShuffle}
           onDesignUpdate={handleDesignUpdate}
+          onImportBrandKit={onImportBrandKit}
           onPrint={handlePrint}
           onRequestSlideAi={onRequestSlideAi}
-          options={options}
+          onToggleSafeZones={() => setShowSafeZones((prev) => !prev)}
+          options={effectiveOptions}
           overflowPx={overflowPx}
+          photoIssue={photoIssue}
           pins={pins}
           presentation={presentation}
           projection={projection}
@@ -1577,11 +1938,14 @@ function DeckWorkbenchInner({
           selectedSlideId={selectedSlideId}
           setActivePinId={setActivePinId}
           setAgentPrompt={setAgentPrompt}
+          setAutoFitScale={setAutoFitScale}
           setDrawer={setDrawer}
           setOverflowPx={setOverflowPx}
+          setPhotoIssue={setPhotoIssue}
           setPins={setPins}
           setSelectedSlideId={setSelectedSlideId}
           setStatus={setStatus}
+          showSafeZones={showSafeZones}
           slideClassName={slideClassName}
           slideClassNames={slideClassNames}
           stageMode={stageMode}
@@ -1600,7 +1964,7 @@ function DeckWorkbenchInner({
         }
         onRequestSlideAi={onRequestSlideAi}
         open={presentState.open}
-        options={options}
+        options={effectiveOptions}
         presentation={presentation}
         presenterUrl={presenterUrl}
         projection={projection}
@@ -1618,21 +1982,26 @@ function DeckSlidesWorkspace({
   agentAbortRef,
   agentBusy,
   agentPrompt,
+  autoFitScale,
   beginAgentRun,
   closePinDraft,
   drawer,
   editor,
   effectiveDesign,
   hasAiHandler,
+  onApplyBrandKit,
   onApplySlideComments,
-  onDesignPreset,
   onDesignReset,
+  onDesignSelectPreset,
   onDesignShuffle,
   onDesignUpdate,
+  onImportBrandKit,
   onPrint,
   onRequestSlideAi,
+  onToggleSafeZones,
   options,
   overflowPx,
+  photoIssue,
   pins,
   presentation,
   projection,
@@ -1641,11 +2010,14 @@ function DeckSlidesWorkspace({
   selectedSlideId,
   setActivePinId,
   setAgentPrompt,
+  setAutoFitScale,
   setDrawer,
   setOverflowPx,
+  setPhotoIssue,
   setPins,
   setSelectedSlideId,
   setStatus,
+  showSafeZones,
   slideClassName,
   slideClassNames,
   stageMode,
@@ -1656,21 +2028,26 @@ function DeckSlidesWorkspace({
   agentAbortRef: React.RefObject<AbortController | null>;
   agentBusy: boolean;
   agentPrompt: string;
+  autoFitScale: number;
   beginAgentRun: (message: string) => AbortController;
   closePinDraft: () => void;
   drawer: DeckWorkbenchDrawer;
   editor: Editor;
   effectiveDesign: DeckDesignRecord;
   hasAiHandler: boolean;
+  onApplyBrandKit: (kit: DeckBrandKitProposal) => void;
   onApplySlideComments?: DeckWorkbenchProps['onApplySlideComments'];
-  onDesignPreset: (name: DeckThemeName) => void;
   onDesignReset: () => void;
+  onDesignSelectPreset: (preset: DeckDesignShufflePreset) => void;
   onDesignShuffle: () => void;
   onDesignUpdate: (patch: DeckDesignRecord) => void;
+  onImportBrandKit?: DeckWorkbenchProps['onImportBrandKit'];
   onPrint: () => Promise<void>;
   onRequestSlideAi?: DeckWorkbenchProps['onRequestSlideAi'];
+  onToggleSafeZones: () => void;
   options?: ProjectDeckOptions;
   overflowPx: number;
+  photoIssue: DeckReadabilityIssue | null;
   pins: readonly DeckSlidePin[];
   presentation: readonly BasePluginInput[];
   projection: 'accepted' | 'proposed';
@@ -1683,11 +2060,16 @@ function DeckSlidesWorkspace({
   selectedSlideId: string | null;
   setActivePinId: React.Dispatch<React.SetStateAction<string | null>>;
   setAgentPrompt: React.Dispatch<React.SetStateAction<string>>;
+  setAutoFitScale: React.Dispatch<React.SetStateAction<number>>;
   setDrawer: React.Dispatch<React.SetStateAction<DeckWorkbenchDrawer>>;
   setOverflowPx: React.Dispatch<React.SetStateAction<number>>;
+  setPhotoIssue: React.Dispatch<
+    React.SetStateAction<DeckReadabilityIssue | null>
+  >;
   setPins: React.Dispatch<React.SetStateAction<readonly DeckSlidePin[]>>;
   setSelectedSlideId: React.Dispatch<React.SetStateAction<string | null>>;
   setStatus: React.Dispatch<React.SetStateAction<DeckStageStatus | null>>;
+  showSafeZones: boolean;
   slideClassName?: string;
   slideClassNames: DeckSlideClassNames;
   stageMode: DeckWorkbenchStageMode;
@@ -1747,22 +2129,28 @@ function DeckSlidesWorkspace({
     [slideClassName]
   );
 
-  const densityWarnings = React.useMemo(() => {
-    if (drawer !== 'agent' || !activeSlide || activeSlide.kind !== 'document') {
+  const readabilityIssues = React.useMemo(() => {
+    if (drawer !== 'agent' || !activeSlide) {
       return [];
     }
 
-    // Lint the whole deck so each warning carries the real slide number.
-    const label = `Slide ${activeIndex + 1} (`;
-
-    return checkSlideDensityWarnings(
-      deck.slides.map((slide) => ({
-        bullets: readSlideLines(slide),
-        layout: 'bullets' as const,
-        title: slide.title,
-      }))
-    ).filter((warning) => warning.startsWith(label));
-  }, [activeIndex, activeSlide, deck.slides, drawer]);
+    return lintDeckSlideReadability(activeSlide, {
+      aspectRatio: effectiveDesign.aspectRatio,
+      autoFitScale,
+      design: effectiveDesign,
+      overflowPx,
+      photoIssue,
+      tokens: resolvedTokens,
+    });
+  }, [
+    activeSlide,
+    autoFitScale,
+    drawer,
+    effectiveDesign,
+    overflowPx,
+    photoIssue,
+    resolvedTokens,
+  ]);
 
   const handleMoveSlide = React.useCallback(
     (fromIndex: number, toIndex: number) => {
@@ -1915,6 +2303,7 @@ function DeckSlidesWorkspace({
         <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto overscroll-contain px-3 py-2 md:flex-col md:overflow-x-hidden md:overflow-y-auto md:p-2.5">
           {deck.slides.map((slide, idx) => (
             <DeckThumbnailItem
+              design={effectiveDesign}
               editor={editor}
               index={idx}
               isActive={idx === activeIndex}
@@ -2027,13 +2416,20 @@ function DeckSlidesWorkspace({
         >
           {activeSlide ? (
             <DeckSlideCanvas
+              accentStyle={effectiveDesign.accentStyle}
+              aspectRatio={effectiveDesign.aspectRatio}
+              autoFit={effectiveDesign.autoFit}
               editable={stageMode !== 'comment'}
               editor={editor}
               mode="live"
+              onAutoFitScaleChange={setAutoFitScale}
               onOverflowChange={setOverflowPx}
+              onPhotoIssueChange={setPhotoIssue}
               options={options}
+              photoTextStyle={effectiveDesign.photoTextStyle}
               presentation={presentation}
               projection={projection}
+              showSafeZones={showSafeZones}
               slide={activeSlide}
               theme={resolvedTokens}
               {...slideClassNames}
@@ -2156,11 +2552,16 @@ function DeckSlidesWorkspace({
             {drawer === 'design' && (
               <DeckDesignPanel
                 design={effectiveDesign}
+                onApplyBrandKit={onApplyBrandKit}
                 onClose={() => setDrawer(null)}
-                onPreset={onDesignPreset}
+                onImportBrandKit={onImportBrandKit}
                 onReset={onDesignReset}
+                onSelectPreset={onDesignSelectPreset}
                 onShuffle={onDesignShuffle}
+                onToggleSafeZones={onToggleSafeZones}
                 onUpdate={onDesignUpdate}
+                previewTitle={activeSlide?.title ?? 'Slide headline'}
+                showSafeZones={showSafeZones}
                 tokens={resolvedTokens}
               />
             )}
@@ -2275,21 +2676,29 @@ function DeckSlidesWorkspace({
                   </Button>
                 </div>
 
-                {overflowPx > 0 || densityWarnings.length > 0 ? (
-                  <div className="space-y-1 rounded-md border border-amber-500/40 bg-amber-50 p-2 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
-                    {overflowPx > 0 && (
-                      <div>
-                        Content runs {overflowPx}px past the 16:9 frame.
+                {readabilityIssues.length > 0 ? (
+                  <div
+                    className="space-y-1.5 rounded-md border border-amber-500/40 bg-amber-50 p-2 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200"
+                    data-slot="deck-readability-issues"
+                  >
+                    {readabilityIssues.map((issue) => (
+                      <div
+                        className="space-y-0.5"
+                        data-issue-code={issue.code}
+                        data-issue-level={issue.level}
+                        key={`${issue.code}-${issue.message}`}
+                      >
+                        <div className="font-medium">{issue.message}</div>
+                        {issue.fix && (
+                          <div className="text-xs opacity-80">{issue.fix}</div>
+                        )}
                       </div>
-                    )}
-                    {densityWarnings.map((warning) => (
-                      <div key={warning}>{warning}</div>
                     ))}
                   </div>
                 ) : (
                   <p className="text-muted-foreground">
-                    Slide {activeIndex + 1} fits the frame. Pick a quick action
-                    or describe the change you want.
+                    Slide {activeIndex + 1} passes layout and readability
+                    checks. Pick a quick action or describe the change you want.
                   </p>
                 )}
 

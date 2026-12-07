@@ -55,11 +55,20 @@ export type ImageCrop = {
   top: number;
 };
 
+/** Focal point coordinates in percentages (`0` to `100`) for responsive crops. */
+export type ImageFocus = {
+  x: number;
+  y: number;
+};
+
 const DEFAULT_HTML_WRAP_MARGIN = 12;
 const IMAGE_WRAPS = ['left', 'right'] as const;
 const HTML_CROP_ATTRIBUTE = 'data-editor-html-crop';
+const HTML_FOCUS_ATTRIBUTE = 'data-editor-html-focus';
 const HTML_WRAP_ATTRIBUTE = 'data-editor-html-wrap';
 const HTML_WRAP_MARGIN_ATTRIBUTE = 'data-editor-html-wrap-margin';
+const OBJECT_POSITION_PCT_RE =
+  /^([+-]?\d+(?:\.\d+)?)%\s+([+-]?\d+(?:\.\d+)?)%$/i;
 const CLIP_PATH_INSET_RE =
   /^inset\(\s*([+-]?\d+(?:\.\d+)?)%?\s+([+-]?\d+(?:\.\d+)?)%?\s+([+-]?\d+(?:\.\d+)?)%?\s+([+-]?\d+(?:\.\d+)?)%?\s*\)$/i;
 
@@ -95,6 +104,24 @@ const isImageCrop = (value: unknown): value is ImageCrop => {
   }
 
   return top + bottom < 100 && left + right < 100;
+};
+
+const isPercentCoord = (value: unknown): value is number =>
+  typeof value === 'number' &&
+  Number.isFinite(value) &&
+  value >= 0 &&
+  value <= 100;
+
+const isImageFocus = (value: unknown): value is ImageFocus => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  if (Object.keys(value).length !== 2) return false;
+
+  const { x, y } = value as Record<string, unknown>;
+
+  return isPercentCoord(x) && isPercentCoord(y);
 };
 
 const isPositiveSafeInteger = (value: unknown): value is number =>
@@ -155,6 +182,43 @@ const writeImageCropClipPath = (crop: ImageCrop | undefined) =>
   crop
     ? `inset(${crop.top}% ${crop.right}% ${crop.bottom}% ${crop.left}%)`
     : undefined;
+
+const parseImageFocusAttribute = (
+  value: null | string
+): ImageFocus | undefined => {
+  if (value === null) return undefined;
+
+  const parts = value.split(',').map((part) => part.trim());
+
+  if (parts.length !== 2 || parts.some((part) => part.length === 0)) {
+    return undefined;
+  }
+
+  const [x, y] = parts.map(Number);
+  const candidate = { x, y };
+
+  return isImageFocus(candidate) ? candidate : undefined;
+};
+
+const parseObjectPositionFocus = (
+  value: string | undefined
+): ImageFocus | undefined => {
+  if (!value) return undefined;
+
+  const match = OBJECT_POSITION_PCT_RE.exec(value.trim());
+
+  if (!match) return undefined;
+
+  const candidate = { x: Number(match[1]), y: Number(match[2]) };
+
+  return isImageFocus(candidate) ? candidate : undefined;
+};
+
+const writeImageFocusAttribute = (focus: ImageFocus | undefined) =>
+  focus ? `${focus.x},${focus.y}` : undefined;
+
+const writeImageFocusObjectPosition = (focus: ImageFocus | undefined) =>
+  focus ? `${focus.x}% ${focus.y}%` : undefined;
 
 const readPositiveNumber = (value: null | string) => {
   if (value === null) return undefined;
@@ -299,8 +363,23 @@ const readImageLayout = (
 
   const crop = cropFromAttr ?? parseClipPathCrop(image.style.clipPath);
 
+  const focusOwner = image.hasAttribute(HTML_FOCUS_ATTRIBUTE)
+    ? image
+    : container;
+  const focusFromAttr = parseImageFocusAttribute(
+    focusOwner.getAttribute(HTML_FOCUS_ATTRIBUTE)
+  );
+
+  if (focusFromAttr !== undefined) {
+    preserve(focusOwner, HTML_FOCUS_ATTRIBUTE);
+  }
+
+  const focus =
+    focusFromAttr ?? parseObjectPositionFocus(image.style.objectPosition);
+
   return {
     ...(crop === undefined ? {} : { crop }),
+    ...(focus === undefined ? {} : { focus }),
     ...(wrap === undefined ? {} : { wrap }),
     ...(wrapMargin === undefined ? {} : { wrapMargin }),
   };
@@ -384,6 +463,10 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
         alt: property.string(),
         crop: property.json({
           validate: isImageCrop,
+          validationVersion: 1,
+        }),
+        focus: property.json({
+          validate: isImageFocus,
           validationVersion: 1,
         }),
         naturalHeight: property.number({
@@ -491,6 +574,7 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
             preserve(
               'alt',
               'crop',
+              'focus',
               'naturalHeight',
               'naturalWidth',
               'title',
@@ -502,6 +586,7 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
 
             const figureStyle = writeHtmlImageWrapStyle(node);
             const clipPath = writeImageCropClipPath(node.crop);
+            const objectPosition = writeImageFocusObjectPosition(node.focus);
 
             return {
               attributes: {
@@ -514,6 +599,9 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
                   attributes: {
                     alt: node.alt,
                     [HTML_CROP_ATTRIBUTE]: writeImageCropAttribute(node.crop),
+                    [HTML_FOCUS_ATTRIBUTE]: writeImageFocusAttribute(
+                      node.focus
+                    ),
                     'data-editor-html-natural-height': node.naturalHeight,
                     'data-editor-html-natural-width': node.naturalWidth,
                     height: node.naturalHeight,
@@ -523,6 +611,7 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
                   },
                   style: {
                     ...(clipPath === undefined ? {} : { clipPath }),
+                    ...(objectPosition === undefined ? {} : { objectPosition }),
                     width: writeHtmlMediaWidth(node.width),
                   },
                   tag: 'img',

@@ -1088,6 +1088,7 @@
             "element:checked@27aba7d85c07a755",
             "element:crop@7de2160d5de7caa5",
             "element:firstLineIndent@72c7b9bd8dcb6acd",
+            "element:focus@653fe0b82ba3d3db",
             "element:indent@61aa182cc298c12d",
             "element:indentEnd@f93647a54d434fa0",
             "element:indentStart@08701bb318f61439",
@@ -1124,6 +1125,7 @@
           "element:checked@27aba7d85c07a755",
           "element:crop@7de2160d5de7caa5",
           "element:firstLineIndent@72c7b9bd8dcb6acd",
+          "element:focus@653fe0b82ba3d3db",
           "element:indent@61aa182cc298c12d",
           "element:indentEnd@f93647a54d434fa0",
           "element:indentStart@08701bb318f61439",
@@ -2110,10 +2112,10 @@
       ]
     ]
   },
-  "fingerprint": "fnv1a64:89b8b1f9c2c06bed",
+  "fingerprint": "fnv1a64:afb8d20f61366c56",
   "formatVersion": 2,
   "identity": {
-    "fingerprint": "fnv1a64:89b8b1f9c2c06bed",
+    "fingerprint": "fnv1a64:afb8d20f61366c56",
     "kind": "derived"
   },
   "primaryRoot": {
@@ -2521,6 +2523,31 @@
             "upload",
             "video"
           ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:focus@653fe0b82ba3d3db",
+        "key": "focus",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "split": "preserve",
+          "typeChange": "drop"
+        },
+        "merge": "replace",
+        "owner": "image",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "kind": "type",
+          "type": "image"
         }
       },
       {

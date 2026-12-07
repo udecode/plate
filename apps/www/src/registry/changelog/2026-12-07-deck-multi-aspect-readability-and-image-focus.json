@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-deck-multi-aspect-readability-and-image-focus",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-deck-multi-aspect-readability-and-image-focus.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add multi-aspect Deck formats, visual theme contact sheet, WCAG/photo readability lint, brand-kit import, Auto-fit, and image focal point",
+  "targets": [
+    {
+      "name": "deck",
+      "files": [
+        "apps/www/src/registry/components/editor/deck-design.ts",
+        "apps/www/src/registry/components/editor/deck-lenses.ts",
+        "apps/www/src/registry/components/editor/deck-presenter.tsx",
+        "apps/www/src/registry/components/editor/deck-toolbar-button.tsx",
+        "apps/www/src/registry/components/editor/deck-workbench.tsx",
+        "apps/www/src/registry/components/editor/deck.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-image",
+      "files": ["apps/www/src/registry/components/editor/media-image.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-image-static",
+      "files": [
+        "apps/www/src/registry/components/editor/media-image-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-deck-multi-aspect-formats-visual-79232373",
+      "kind": "new",
+      "summary": "Add multi-aspect Deck formats, visual theme contact sheet, WCAG/photo readability lint, brand-kit import, Auto-fit, and image focal point",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["deck", "media-image", "media-image-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-deck-multi-aspect-readability-and-image-focus",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

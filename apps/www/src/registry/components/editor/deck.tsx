@@ -3,7 +3,12 @@
 import { Check, Frame, Undo2, X } from 'lucide-react';
 import { createEditorView, type Editor, type Value } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
-import type { DeckJsonNode } from 'platejs/deck';
+import {
+  type DeckJsonNode,
+  type DeckSlide,
+  type DeckThemeTokens,
+  extractDeckNodeText,
+} from 'platejs/deck';
 import { useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -11,6 +16,12 @@ import { createPortal } from 'react-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import {
+  type DeckAspectRatio,
+  type DeckDesignRecord,
+  type DeckReadabilityIssue,
+  checkDeckDesignContrast,
+} from '@/registry/components/editor/deck-design';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 export type DeckSlideLayoutKind =
@@ -301,6 +312,157 @@ export function checkSlideDensityWarnings(
   }
 
   return warnings;
+}
+
+const DECK_PLACEHOLDER_RE =
+  /\b(?:lorem ipsum|todo|tbd|xxx)\b|\[(?:placeholder|tbd|todo|insert [^\]]{1,40})\]/i;
+
+const DECK_AI_SLOP_PHRASES = [
+  'game-changer',
+  'game changer',
+  'delve',
+  'tapestry',
+  'seamless',
+  'seamlessly',
+  'revolutionize',
+  'supercharge',
+  'let that sink in',
+  'secret sauce',
+  "in today's fast-paced world",
+  'harness the power',
+] as const;
+
+const DECK_AI_SLOP_RE = new RegExp(
+  `(?:^|[^\\p{L}\\p{N}])(${DECK_AI_SLOP_PHRASES.map((phrase) =>
+    phrase.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  ).join('|')})(?:$|[^\\p{L}\\p{N}])`,
+  'iu'
+);
+
+export type DeckSlideReadabilityAuditOptions = Readonly<{
+  aspectRatio?: DeckAspectRatio;
+  autoFitScale?: number;
+  design?: DeckDesignRecord;
+  overflowPx?: number;
+  photoIssue?: DeckReadabilityIssue | null;
+  tokens?: DeckThemeTokens;
+}>;
+
+/**
+ * Deterministic visual and editorial readability linter for one projected
+ * slide. Audits vertical overflow, WCAG palette contrast, photo legibility,
+ * readability font-size floor, bullet density, placeholder text, and telltale
+ * AI-slop filler phrases without calling any model.
+ */
+export function lintDeckSlideReadability(
+  slide: DeckSlide,
+  options: DeckSlideReadabilityAuditOptions = {}
+): readonly DeckReadabilityIssue[] {
+  const issues: DeckReadabilityIssue[] = [];
+  const slideIndex = slide.index;
+  const aspectRatio =
+    options.aspectRatio ?? options.design?.aspectRatio ?? '16:9';
+
+  if (options.overflowPx && options.overflowPx > 0) {
+    issues.push({
+      code: 'text-overflow',
+      fix: 'Enable Auto-fit in Design, shorten copy, or split this slide.',
+      level: 'error',
+      message: `Content runs ${options.overflowPx}px past the ${aspectRatio} frame.`,
+      slideIndex,
+    });
+  }
+
+  if (options.tokens) {
+    for (const contrastIssue of checkDeckDesignContrast(
+      options.tokens,
+      options.design?.accentStyle
+    )) {
+      issues.push({ ...contrastIssue, slideIndex });
+    }
+  }
+
+  if (options.photoIssue) {
+    issues.push({ ...options.photoIssue, slideIndex });
+  }
+
+  const baseBodySize =
+    options.design?.bodySizePx ?? options.tokens?.bodySizePx ?? 24;
+  const effectiveBodySize = Math.round(
+    baseBodySize * (options.autoFitScale ?? 1)
+  );
+  const minReadablePx = aspectRatio === '16:9' ? 18 : 26;
+
+  if (effectiveBodySize < minReadablePx) {
+    issues.push({
+      code: 'small-text',
+      fix: 'Cut words or split the slide so body text stays readable.',
+      level: 'warning',
+      message: `Body text is ${effectiveBodySize}px (below the ${minReadablePx}px readability floor for ${aspectRatio}).`,
+      slideIndex,
+    });
+  }
+
+  if (slide.kind !== 'document') {
+    return issues;
+  }
+
+  const lines = slide.document.children
+    .map((node) => extractDeckNodeText(node).trim())
+    .filter((line) => line.length > 0);
+  const fullText = lines.join('\n');
+
+  const placeholderMatch = DECK_PLACEHOLDER_RE.exec(fullText);
+
+  if (placeholderMatch) {
+    issues.push({
+      code: 'placeholder',
+      fix: 'Replace placeholder copy before presenting or exporting.',
+      level: 'error',
+      message: `Placeholder text found ("${placeholderMatch[0]}").`,
+      slideIndex,
+    });
+  }
+
+  const slopMatch = DECK_AI_SLOP_RE.exec(fullText);
+
+  if (slopMatch?.[1]) {
+    issues.push({
+      code: 'ai-slop',
+      fix: 'Rewrite with plain, concrete language.',
+      level: 'warning',
+      message: `Machine-sounding phrase found ("${slopMatch[1]}").`,
+      slideIndex,
+    });
+  }
+
+  const bodyLines = lines.filter((line) => line !== slide.title);
+
+  if (bodyLines.length > DECK_SLIDE_MAX_BULLETS) {
+    issues.push({
+      code: 'dense-bullets',
+      fix: `Keep to ${DECK_SLIDE_MAX_BULLETS} points or split across two slides.`,
+      level: 'warning',
+      message: `Slide has ${bodyLines.length} body points (recommended max ${DECK_SLIDE_MAX_BULLETS}).`,
+      slideIndex,
+    });
+  }
+
+  const longLine = bodyLines.find(
+    (line) => line.length > DECK_SLIDE_MAX_BULLET_CHARS
+  );
+
+  if (longLine) {
+    issues.push({
+      code: 'long-line',
+      fix: 'Shorten long bullets so viewers can scan in 3 seconds.',
+      level: 'warning',
+      message: `A line is ${longLine.length} chars (recommended <= ${DECK_SLIDE_MAX_BULLET_CHARS}).`,
+      slideIndex,
+    });
+  }
+
+  return issues;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

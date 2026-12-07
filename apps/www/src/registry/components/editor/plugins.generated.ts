@@ -265,6 +265,7 @@ export interface ImageElement extends Element {
   readonly checked?: boolean;
   readonly crop?: { readonly bottom: number; readonly left: number; readonly right: number; readonly top: number; };
   readonly firstLineIndent?: number;
+  readonly focus?: { readonly x: number; readonly y: number; };
   readonly indent?: number;
   readonly indentEnd?: number;
   readonly indentStart?: number;

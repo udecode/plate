@@ -10,7 +10,7 @@ description: Present structured documents and board frames as bidirectional live
 ## Features
 
 - Projects headings (`h1` and `h2`), horizontal rules (`horizontalRule`), and embedded `board` frames (`boardFrame`) directly into live bidirectional slides with no separate presentation format or document migration.
-- Provides a full Slide Studio workbench (`DeckWorkbench`) with a `Document | Slides` switcher, live 16:9 thumbnail rail (insert, duplicate, reorder, and delete canonical document slides in one undo step), persisted CRDT `DeckDesignPlugin` color/font/scale/radius inspector with Shuffle and Google Font loading, spatial review pins (`Comment` mode) with one-click batch apply, live `InkPlugin` slide markup (`Ink` mode and `I` shortcut), and a Slide Agent drawer with presence glow.
+- Provides a full Slide Studio workbench (`DeckWorkbench`) with a `Document | Slides` switcher, live multi-aspect thumbnail rail (`16:9`, `4:5`, `1:1`, `9:16`) with single-undo slide actions, persisted CRDT `DeckDesignPlugin` visual theme contact-sheet picker, WCAG contrast badge with one-click contrast fix, Auto-fit typography, accent and photo-text controls, safe-zone overlay toggle, CSS/URL brand-kit import, spatial review pins (`Comment` mode) with one-click batch apply, live `InkPlugin` slide markup (`Ink` mode and `I` shortcut), and a Slide Agent drawer with deterministic readability linting (`lintDeckSlideReadability`).
 - Renders live Plate plugins (tables, code blocks, ink marks, math equations, columns, callouts, `LiveBlock` KPI cards, charts, and diagrams, and interactive `boardFrame` whiteboard canvases) inside `DeckWorkbench`, `DeckPresenter`, and `DeckSlideCanvas` via writable `EditorLens` views (`mode="live"`, default) with a Live edit / Locked toggle, 16:9 vertical overflow warning, and optional `mode="static"` snapshot rendering.
 - Ships a chrome-less iframe-ready read-only player (`DeckEmbed`) and a single-slide visual self-check target (`DeckSlidePreview` with `data-deck-preview="ready"` once fonts and images settle).
 - Shares four zero-dependency theme token sets (`minimal`, `editorial`, `swiss`, `dark`) via `DECK_THEMES` and `deckThemeToCssVars` across live presentation, dark-safe 16:9 print, and Pro exports, with live theme cycling (`T`).
@@ -36,7 +36,7 @@ The `deck` registry item installs the bidirectional slide lenses, full-screen pr
 
 - `platejs/deck`: pure `projectDeck` function that splits documents and board frames into typed slides while stripping speaker notes and hidden sections.
 - `deck-lenses.ts`: `createDeckSlideLens`, `createDeckSlideExcerpt`, and `createDeckMultiBuffer` for bidirectional writable `EditorLens` slide views and multi-document `MultiBuffer` decks.
-- `deck-design.ts`: `DeckDesignPlugin` CRDT record set, `resolveDeckDesignTokens`, `applyDeckDesignUpdate`, `shuffleDeckDesign`, and `loadDeckGoogleFont`.
+- `deck-design.ts`: `DeckDesignPlugin` CRDT record set (`aspectRatio`, `autoFit`, `accentStyle`, `photoTextStyle`, palette, fonts, scale, radius), `resolveDeckDesignTokens`, `applyDeckDesignUpdate`, `applyDeckDesignPreset`, `shuffleDeckDesign`, `checkDeckDesignContrast`, `getDeckSafeZones`, `analyzePhotoRegionReadability`, `extractDeckBrandKitFromCss`, `applyDeckBrandKit`, and `loadDeckGoogleFont`.
 - `deck-presenter.tsx`: `DeckPresenter`, `DeckEmbed`, `DeckSlidePreview`, `DeckProgressBar`, `DeckSlideCanvas`, `DeckLiveSlide`, `createDeckSlideView`, `useDeckSlideLens`, `projectEditorDeck`, `DEFAULT_DECK_PRESENTATION`, `createDeckSyncChannel`, and `printDeck`.
 - `deck-workbench.tsx`: `DeckWorkbench` Slide Studio, spatial comment pins (`formatDeckSlideCommentsPrompt`), and canonical slide structure actions (`insertDeckSlideAfter`, `duplicateDeckSlide`, `moveDeckSlide`, `deleteDeckSlide`).
 - `deck-toolbar-button.tsx`: `DeckToolbarButton` dropdown menu for launching Present deck, Present board frames, and Print slides (PDF).
@@ -215,7 +215,7 @@ Full-screen modal portal stage that renders projected slides via live bidirectio
 
 ### `DeckWorkbench`, `DeckEmbed`, and `DeckSlidePreview`
 
-- `DeckWorkbench`: Slide Studio authoring shell combining a `Document | Slides` switcher, live 16:9 thumbnail rail (`insertDeckSlideAfter`, `duplicateDeckSlide`, `moveDeckSlide`, `deleteDeckSlide`), persisted `DeckDesignPlugin` token inspector with Shuffle, spatial comment pins with one-click batch apply, live Ink toggle, and Slide Agent panel.
+- `DeckWorkbench`: Slide Studio authoring shell combining a `Document | Slides` switcher, live multi-aspect thumbnail rail (`insertDeckSlideAfter`, `duplicateDeckSlide`, `moveDeckSlide`, `deleteDeckSlide`), persisted `DeckDesignPlugin` visual theme contact-sheet picker, format switcher (`16:9`, `4:5`, `1:1`, `9:16`), Auto-fit typography, safe-zone overlay, WCAG contrast guard, brand-kit import (`onImportBrandKit` or local CSS tokens), spatial comment pins with one-click batch apply, live Ink toggle, and Slide Agent panel with deterministic readability linting.
 - `DeckEmbed`: chrome-less iframe-ready read-only Deck player with keyboard, touch swipe, edge-click navigation, clickable `DeckProgressBar`, and fullscreen toggle.
 - `DeckSlidePreview`: single-slide 16:9 preview target that sets `data-deck-preview="ready"` once fonts and slide images settle (`data-deck-preview="error"` if out of range).
 
