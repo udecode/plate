@@ -1,4 +1,3 @@
-import { AuthoredPlugin } from '../../../../authored';
 import {
   type Editor,
   type EditorStateView,
@@ -9,6 +8,7 @@ import {
   SelectionApi,
 } from '../../../../core';
 import { isEditorDraftView, isProposeOnlyView } from '../../../../facade';
+import { getOptionalAuthoredRead } from '../../../../internal/authored/optionalAuthored.internal';
 import type {
   TableAxisMoveOptions,
   TableNodeTarget,
@@ -37,20 +37,20 @@ export type TableReadState = Pick<
 >;
 
 export const isAuthoredPreviewView = (editor: Editor): boolean => {
-  const authored = editor.plugin(AuthoredPlugin);
+  const authored = getOptionalAuthoredRead(editor);
 
-  if (!authored.installed) return false;
-  const authoredView = authored.read.view();
+  if (!authored) return false;
+  const authoredView = authored.view();
 
   return authoredView !== null && 'preview' in authoredView;
 };
 
 export const isAuthoredProposeActive = (editor: Editor): boolean => {
   if (isProposeOnlyView(editor) || isEditorDraftView(editor)) return true;
-  const authored = editor.plugin(AuthoredPlugin);
+  const authored = getOptionalAuthoredRead(editor);
 
-  if (!authored.installed) return false;
-  const authoredView = authored.read.view();
+  if (!authored) return false;
+  const authoredView = authored.view();
 
   return (
     authoredView !== null &&
@@ -72,9 +72,9 @@ export const canMutateTableStructure = (
     return false;
   }
   if (!table) return true;
-  const authored = editor.plugin(AuthoredPlugin);
+  const authored = getOptionalAuthoredRead(editor);
 
-  return !(authored.installed && authored.read.gridLocked(table));
+  return !(authored && authored.gridLocked(table));
 };
 
 export const resolveDirectTableTarget = (

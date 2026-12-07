@@ -123,20 +123,80 @@ export const registerSchemaContribution = (
   };
 };
 
-const INITIAL_SCHEMA_DELTA_CACHE = new WeakMap<
+type DeclarationKeyTrieNode = {
+  byNames?: Map<string, string>;
+  children: WeakMap<object, DeclarationKeyTrieNode>;
+};
+
+const DECLARATION_KEY_TRIE_ROOT: DeclarationKeyTrieNode = {
+  children: new WeakMap(),
+};
+
+const getCachedDeclarationKey = (
+  recordList: readonly EditorSchemaContributionRegistration[]
+): string => {
+  if (recordList.length === 0) return EMPTY_SCHEMA_DECLARATION_KEY;
+
+  let node = DECLARATION_KEY_TRIE_ROOT;
+  let namesKey = '';
+
+  for (let i = 0; i < recordList.length; i += 1) {
+    const { contribution, pluginName } = recordList[i];
+
+    if (
+      !contribution ||
+      typeof contribution !== 'object' ||
+      !Object.isFrozen(contribution)
+    ) {
+      return getEditorSchemaDeclarationKey(recordList);
+    }
+
+    let next = node.children.get(contribution);
+
+    if (!next) {
+      next = { children: new WeakMap() };
+      node.children.set(contribution, next);
+    }
+    node = next;
+    namesKey += i === 0 ? pluginName : `\u0000${pluginName}`;
+  }
+
+  let key = node.byNames?.get(namesKey);
+
+  if (key === undefined) {
+    key = getEditorSchemaDeclarationKey(recordList);
+    node.byNames ??= new Map();
+    if (node.byNames.size < 16) {
+      node.byNames.set(namesKey, key);
+    }
+  }
+
+  return key;
+};
+
+const NULL_PREVIOUS_SCHEMA_KEY = Object.freeze({});
+const SCHEMA_DELTA_CACHE = new WeakMap<
   object,
-  ReturnType<typeof createCompiledEditorSchemaDelta>
+  WeakMap<object, ReturnType<typeof createCompiledEditorSchemaDelta>>
 >();
 
-const getOrCreateInitialSchemaDelta = (
-  structuralKey: object,
+const getOrCreateCachedSchemaDelta = (
+  previousKey: object,
+  nextStructuralKey: object,
+  previousCompiled: CompiledEditorSchema | null,
   compiled: CompiledEditorSchema
 ) => {
-  let delta = INITIAL_SCHEMA_DELTA_CACHE.get(structuralKey);
+  let inner = SCHEMA_DELTA_CACHE.get(previousKey);
+
+  if (!inner) {
+    inner = new WeakMap();
+    SCHEMA_DELTA_CACHE.set(previousKey, inner);
+  }
+  let delta = inner.get(nextStructuralKey);
 
   if (!delta) {
-    delta = createCompiledEditorSchemaDelta(null, compiled);
-    INITIAL_SCHEMA_DELTA_CACHE.set(structuralKey, delta);
+    delta = createCompiledEditorSchemaDelta(previousCompiled, compiled);
+    inner.set(nextStructuralKey, delta);
   }
 
   return delta;
@@ -166,7 +226,7 @@ export const mergeSchemaContributionRegistries = (
   }
 
   const recordList = [...records.values()];
-  const declarationKey = getEditorSchemaDeclarationKey(recordList);
+  const declarationKey = getCachedDeclarationKey(recordList);
   const fromPrevious = previous?.declarationKey === declarationKey;
   const cachedStructural = fromPrevious
     ? null
@@ -200,10 +260,17 @@ export const mergeSchemaContributionRegistries = (
   if (!cachedStructural) {
     cacheSchema(declarationKey, compiled);
   }
-  const delta =
-    previous === null && cachedStructural
-      ? getOrCreateInitialSchemaDelta(cachedStructural, compiled)
-      : createCompiledEditorSchemaDelta(previous?.compiled ?? null, compiled);
+  const previousDeltaKey = previous
+    ? (getCachedSchema(previous.declarationKey ?? '') ?? previous.compiled)
+    : NULL_PREVIOUS_SCHEMA_KEY;
+  const delta = cachedStructural
+    ? getOrCreateCachedSchemaDelta(
+        previousDeltaKey,
+        cachedStructural,
+        previous?.compiled ?? null,
+        compiled
+      )
+    : createCompiledEditorSchemaDelta(previous?.compiled ?? null, compiled);
 
   return finalizeSchemaContributionRegistry({
     compiled,

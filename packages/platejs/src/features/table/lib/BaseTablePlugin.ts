@@ -1,4 +1,3 @@
-import { AuthoredPlugin } from '../../../authored';
 import {
   BaseParagraphPlugin,
   type BlockInsertOptions,
@@ -51,6 +50,7 @@ import {
   splitTopLevelEndMatter,
   withEditorUpdateRootScope,
 } from '../../../facade';
+import { getOptionalAuthoredRead } from '../../../internal/authored/optionalAuthored.internal';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
 import { partitionEndMatter } from '../../../internal/plugin/endMatterPartition';
 import { withPreservedMarkdownProperties } from '../../../internal/plugin/markdownPreservedProperties';
@@ -3046,9 +3046,9 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               const view = selectionView({ at });
 
               if (!view) return false;
-              const authored = activeEditor.plugin(AuthoredPlugin);
+              const authored = getOptionalAuthoredRead(activeEditor);
 
-              if (authored.installed && authored.read.gridLocked(view.table)) {
+              if (authored?.gridLocked(view.table)) {
                 return false;
               }
 
@@ -3143,9 +3143,9 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
 
               if (!resolved) return false;
               const [table, tablePath] = resolved.tableEntry;
-              const authored = activeEditor.plugin(AuthoredPlugin);
+              const authored = getOptionalAuthoredRead(activeEditor);
 
-              if (authored.installed && authored.read.gridLocked(table)) {
+              if (authored?.gridLocked(table)) {
                 return false;
               }
 
@@ -3894,12 +3894,9 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               );
 
               if (!resolved) return false;
-              const authored = activeEditor.plugin(AuthoredPlugin);
+              const authored = getOptionalAuthoredRead(activeEditor);
 
-              if (
-                authored.installed &&
-                authored.read.gridLocked(resolved.table)
-              ) {
+              if (authored?.gridLocked(resolved.table)) {
                 return false;
               }
               const allHeader = resolved.entries.every(
@@ -3954,9 +3951,9 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               const view = selectionView(options);
 
               if (!view || view.grid.problems.length > 0) return false;
-              const authored = activeEditor.plugin(AuthoredPlugin);
+              const authored = getOptionalAuthoredRead(activeEditor);
 
-              if (authored.installed && authored.read.gridLocked(view.table)) {
+              if (authored?.gridLocked(view.table)) {
                 return false;
               }
               if (
@@ -4029,9 +4026,9 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               const view = selectionView(options);
 
               if (!view || view.grid.problems.length > 0) return false;
-              const authored = activeEditor.plugin(AuthoredPlugin);
+              const authored = getOptionalAuthoredRead(activeEditor);
 
-              if (authored.installed && authored.read.gridLocked(view.table)) {
+              if (authored?.gridLocked(view.table)) {
                 return false;
               }
               if (
@@ -4163,9 +4160,9 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
 
               if (!resolved) return false;
               const [table, tablePath] = resolved.tableEntry;
-              const authored = activeEditor.plugin(AuthoredPlugin);
+              const authored = getOptionalAuthoredRead(activeEditor);
 
-              if (authored.installed && authored.read.gridLocked(table)) {
+              if (authored?.gridLocked(table)) {
                 return false;
               }
               const columnCount = compileTableGrid(table).width;
@@ -4576,11 +4573,8 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
         ('preview' in authoredView || authoredView.intent === 'propose')
       );
     };
-    const isGridLockedTable = (table: Element) => {
-      const authored = context.editor.plugin(AuthoredPlugin);
-
-      return authored.installed && authored.read.gridLocked(table);
-    };
+    const isGridLockedTable = (table: Element) =>
+      Boolean(getOptionalAuthoredRead(context.editor)?.gridLocked(table));
     const blocksImplicitCellPaste = (table: Element) =>
       isAuthoredProposeOrPreview() || isGridLockedTable(table);
 

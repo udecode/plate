@@ -1,6 +1,5 @@
 import { useState } from 'react';
 
-import { AuthoredPlugin } from '../../../authored';
 import {
   applyViewQuery,
   boardProperty,
@@ -19,6 +18,7 @@ import {
   type ViewConfig,
   type ViewConfigPatch,
 } from '../../../features/database';
+import { getOptionalAuthoredRead } from '../../../internal/authored/optionalAuthored.internal';
 import { useEditor, useEditorReadOnly, usePath } from '../../core';
 
 /** Create a default `FilterRule` with an appropriate starter operator for a database property. */
@@ -71,9 +71,10 @@ export function useDatabaseView({
   );
 
   const edit = data.status === 'ready' && !readOnly ? data.edit : null;
-  const authored = editor.plugin(AuthoredPlugin);
-  const isSuggesting =
-    authored.installed && authored.read.view().intent === 'propose';
+  const authored = getOptionalAuthoredRead(editor);
+  const isSuggesting = Boolean(
+    authored && authored.view().intent === 'propose'
+  );
   const canPersistViewId = Boolean(
     data.status === 'ready' &&
     edit &&

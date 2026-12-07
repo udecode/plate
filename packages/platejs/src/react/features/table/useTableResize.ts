@@ -1,11 +1,11 @@
 import * as React from 'react';
 
-import { AuthoredPlugin } from '../../../authored';
 import type {
   TableElement,
   TableResize,
   TableResizeTarget,
 } from '../../../features/table';
+import { getOptionalAuthoredRead } from '../../../internal/authored/optionalAuthored.internal';
 import { useEditor, useEditorReadOnly, useEditorSelector } from '../../core';
 import { bindPointerSession } from '../../utils/bindPointerSession.internal';
 import {
@@ -44,8 +44,7 @@ export const useTableResize = ({
   const authoredViewKey = useEditorSelector(
     editor,
     (current) => {
-      const authored = current.plugin(AuthoredPlugin);
-      const view = authored.installed ? authored.read.view() : null;
+      const view = getOptionalAuthoredRead(current)?.view() ?? null;
 
       if (!view) return null;
 
@@ -76,12 +75,12 @@ export const useTableResize = ({
       const currentElement = key
         ? editor.read.nodes.get(key, { type: TablePlugin })?.[0]
         : undefined;
-      const authored = editor.plugin(AuthoredPlugin);
-      const authoredView = authored.installed ? authored.read.view() : null;
+      const authored = getOptionalAuthoredRead(editor);
+      const authoredView = authored?.view() ?? null;
       const isBlockedByAuthored = Boolean(
-        authored.installed &&
+        authored &&
         ((authoredView !== null && 'preview' in authoredView) ||
-          (currentElement && authored.read.gridLocked(currentElement)))
+          (currentElement && authored.gridLocked(currentElement)))
       );
 
       if (
@@ -154,12 +153,12 @@ export const useTableResize = ({
         })?.[0];
 
         if (liveElement !== currentElement) return false;
-        if (!authored.installed) return true;
-        const liveView = authored.read.view();
+        if (!authored) return true;
+        const liveView = authored.view();
 
         return (
           !(liveView !== null && 'preview' in liveView) &&
-          !authored.read.gridLocked(liveElement)
+          !authored.gridLocked(liveElement)
         );
       };
 

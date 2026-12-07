@@ -10,10 +10,13 @@ import {
   type TreeAdapter,
 } from 'parse5';
 
+import { resolveTextParseLimits } from '../../../internal/plugin/conversionLaws';
 import {
-  DEFAULT_TEXT_PARSE_LIMITS,
-  resolveTextParseLimits,
-} from '../../../internal/plugin/conversionLaws';
+  createBrowserHtmlDocument,
+  fitsHtmlByteLimit,
+  getHtmlByteLength,
+  MATHML_FIRST_CHILD_DRAWN,
+} from './htmlLimits.internal';
 import {
   decideHtmlAttribute,
   decideHtmlElement,
@@ -29,17 +32,7 @@ import type {
   HtmlWarningDiagnostic,
 } from './htmlTypes';
 
-const getByteLength = (source: string) =>
-  new TextEncoder().encode(source).byteLength;
-
-export const fitsHtmlByteLimit = (source: string) =>
-  getByteLength(source) <= DEFAULT_TEXT_PARSE_LIMITS.maxBytes;
-
-/** MathML elements of which MathML Core draws only the first child. */
-export const MATHML_FIRST_CHILD_DRAWN: ReadonlySet<string> = new Set([
-  'maction',
-  'semantics',
-]);
+export { createBrowserHtmlDocument, fitsHtmlByteLimit };
 
 type HtmlAstNode = DefaultTreeAdapterTypes.Node;
 type HtmlAstChildNode = DefaultTreeAdapterTypes.ChildNode;
@@ -503,7 +496,7 @@ export const parseHtmlAst = (
   const limits = resolveTextParseLimits('HTML', limitOverrides);
 
   if (!skipMaxBytes) {
-    const bytes = getByteLength(source);
+    const bytes = getHtmlByteLength(source);
 
     if (bytes > limits.maxBytes) {
       return limitError('maxBytes', limits.maxBytes, bytes);
@@ -680,13 +673,4 @@ export const materializeHtmlAst = (
   });
 
   return root;
-};
-
-export const createBrowserHtmlDocument = (): Document => {
-  if (typeof document === 'undefined') {
-    throw new Error(
-      'platejs/html requires a browser DOM. Use platejs/html/server in Node.js.'
-    );
-  }
-  return document.implementation.createHTMLDocument('');
 };

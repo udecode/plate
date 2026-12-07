@@ -1,4 +1,3 @@
-import { AuthoredPlugin } from '../../authored';
 import {
   type Descendant,
   type EditorDocumentValue,
@@ -6,6 +5,7 @@ import {
   ElementApi,
   projectEditorView,
 } from '../../facade';
+import { getOptionalAuthoredRead } from '../../internal/authored/optionalAuthored.internal';
 import type { Editor } from '../../lib';
 import {
   getStaticViewState,
@@ -38,11 +38,11 @@ const getPendingMediaEntry = (
   editor: Editor,
   element: Element
 ): StaticPendingMediaEntry | null => {
-  const authored = editor.plugin(AuthoredPlugin);
+  const authored = getOptionalAuthoredRead(editor);
 
-  if (!authored.installed) return null;
+  if (!authored) return null;
 
-  const { marks } = authored.read.reviewOf(element);
+  const { marks } = authored.reviewOf(element);
 
   if (marks.length === 0) return null;
 
@@ -54,7 +54,11 @@ const getPendingMediaEntry = (
     if (mark.kind === 'insert') {
       hasInsert = true;
       authors.push(mark.author);
-    } else if (mark.kind === 'format' && URL_KEY_SET.has(mark.key)) {
+    } else if (
+      mark.kind === 'format' &&
+      mark.key !== undefined &&
+      URL_KEY_SET.has(mark.key)
+    ) {
       hasUrlFormat = true;
       authors.push(mark.author);
     }
@@ -107,7 +111,7 @@ export const recordStaticPendingMedia = (
   sourceDocument: EditorDocumentValue,
   renderEditor: Editor
 ): void => {
-  if (!editor.plugin(AuthoredPlugin).installed) return;
+  if (!getOptionalAuthoredRead(editor)) return;
 
   const sourceView =
     sourceDocument === editor.read.value()

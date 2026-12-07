@@ -69,20 +69,71 @@ const reportDecodeError = (
   );
 };
 
-const shallowElementState = (element: HTMLElement) => ({
-  attributes: JSON.stringify(
-    Array.from(element.attributes, ({ name, value }) => [name, value])
-  ),
-  children: Array.from(element.childNodes),
-});
+type ShallowElementSnapshot = Readonly<{
+  attributes: readonly string[] | null;
+  children: readonly Node[];
+}>;
+
+const shallowElementState = (element: HTMLElement): ShallowElementSnapshot => {
+  const attrs = element.attributes;
+  const attrLen = attrs.length;
+  let attributes: string[] | null = null;
+
+  if (attrLen > 0) {
+    attributes = new Array<string>(attrLen * 2);
+    for (let i = 0; i < attrLen; i++) {
+      const attr = attrs[i];
+
+      attributes[i * 2] = attr.name;
+      attributes[i * 2 + 1] = attr.value;
+    }
+  }
+
+  const { childNodes } = element;
+  const childLen = childNodes.length;
+  const children = new Array<Node>(childLen);
+
+  for (let i = 0; i < childLen; i++) {
+    children[i] = childNodes[i];
+  }
+
+  return { attributes, children };
+};
 
 const sameShallowElementState = (
-  a: ReturnType<typeof shallowElementState>,
-  b: ReturnType<typeof shallowElementState>
-) =>
-  a.attributes === b.attributes &&
-  a.children.length === b.children.length &&
-  a.children.every((child, index) => child === b.children[index]);
+  before: ShallowElementSnapshot,
+  element: HTMLElement
+): boolean => {
+  const attrs = element.attributes;
+  const attrLen = attrs.length;
+  const beforeAttrs = before.attributes;
+
+  if (beforeAttrs === null) {
+    if (attrLen !== 0) return false;
+  } else {
+    if (attrLen * 2 !== beforeAttrs.length) return false;
+    for (let i = 0; i < attrLen; i++) {
+      const attr = attrs[i];
+
+      if (
+        attr.name !== beforeAttrs[i * 2] ||
+        attr.value !== beforeAttrs[i * 2 + 1]
+      ) {
+        return false;
+      }
+    }
+  }
+
+  const { childNodes } = element;
+  const beforeChildren = before.children;
+
+  if (childNodes.length !== beforeChildren.length) return false;
+  for (let i = 0; i < beforeChildren.length; i++) {
+    if (childNodes[i] !== beforeChildren[i]) return false;
+  }
+
+  return true;
+};
 
 type StagedHtmlClaims = Map<Element, Set<string>>;
 
@@ -141,7 +192,7 @@ const runHtmlDecodeCallback = <T>(
 ): T | undefined => {
   try {
     const before = shallowElementState(element);
-    const preserved: StagedHtmlClaims = new Map();
+    let preserved: StagedHtmlClaims | null = null;
     const preserve = (...args: readonly unknown[]) => {
       if (args.length === 0) return;
       const [first, ...rest] = args;
@@ -166,6 +217,7 @@ const runHtmlDecodeCallback = <T>(
             `Plate HTML mapping "${rule.owner}" ${phase} preserve attribute name must be a string.`
           );
         }
+        preserved ??= new Map();
         addStagedClaim(preserved, target, normalizeAttributeName(attribute));
       }
     };
@@ -193,7 +245,7 @@ const runHtmlDecodeCallback = <T>(
       })
     );
 
-    if (!sameShallowElementState(before, shallowElementState(element))) {
+    if (!sameShallowElementState(before, element)) {
       throw new Error(
         `Plate HTML mapping "${rule.owner}" ${phase} must not mutate its element.`
       );
@@ -201,7 +253,9 @@ const runHtmlDecodeCallback = <T>(
     if (result === undefined) return undefined;
     const normalized = normalize(result);
 
-    mergeStagedClaims(claims, preserved);
+    if (preserved) {
+      mergeStagedClaims(claims, preserved);
+    }
 
     return normalized;
   } catch (error) {

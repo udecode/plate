@@ -29,7 +29,7 @@ const UNPLACED_WRITES = new WeakMap<
   DOMSelectionPoints
 >();
 
-const closestElement = (node: Node | null | undefined) =>
+const closestElement = (node: Node | null | undefined): Element | null =>
   !node ? null : node.nodeType === 1 ? (node as Element) : node.parentElement;
 
 const hasLayoutBox = ([node]: DOMPoint) => {
@@ -176,7 +176,14 @@ const collectVisibleCells = (
 };
 
 const collectIntersectingTableCells = (range: Range): HTMLElement[] => {
-  if (range.collapsed) return [];
+  if (
+    range.collapsed ||
+    !range.startContainer ||
+    !range.endContainer ||
+    !range.commonAncestorContainer
+  ) {
+    return [];
+  }
 
   const startCell =
     closestElement(range.startContainer)?.closest('td,th') ?? null;

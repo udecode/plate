@@ -1,9 +1,9 @@
-import { AuthoredPlugin } from '../../../../authored';
 import type { Editor, Element } from '../../../../core';
 import type {
   AuthoredDocumentReview,
   AuthoredDocumentReviewMark,
 } from '../../../../facade';
+import { getOptionalAuthoredRead } from '../../../../internal/authored/optionalAuthored.internal';
 import type {
   TableColumnResize,
   TableResize,
@@ -55,15 +55,16 @@ const getColumnWidthsWriteFromReader = (
 };
 
 export const getColumnWidthsWrite = (editor: Editor, table: Element) => {
-  const authored = editor.plugin(AuthoredPlugin);
+  if (!('authored' in table)) return null;
+  const authored = getOptionalAuthoredRead(editor);
 
-  if (!('authored' in table) || !authored.installed) return null;
-  const review = authored.read.reviewOf(table);
+  if (!authored) return null;
+  const review = authored.reviewOf(table);
   const write = review.marks.find(
     (mark) => mark.kind === 'format' && mark.key === 'columnWidths'
   );
 
-  return write ? { read: authored.read, review, write } : null;
+  return write ? { read: authored, review, write } : null;
 };
 
 const struckColumnsCache = new WeakMap<
@@ -121,11 +122,11 @@ export const getShownColumnSizes = (
   editor: Editor,
   table: Element
 ): ReadonlyArray<number | null> | undefined => {
-  const authored = editor.plugin(AuthoredPlugin);
+  const authored = getOptionalAuthoredRead(editor);
 
   return getShownColumnSizesForReview(
     table,
-    authored.installed ? (node) => authored.read.reviewOf(node) : undefined
+    authored ? (node) => authored.reviewOf(node) : undefined
   );
 };
 
@@ -153,11 +154,11 @@ export const getResolvedColumnWidths = (
   table: Element,
   state: TableWidthState
 ): readonly number[] => {
-  const authored = editor.plugin(AuthoredPlugin);
+  const authored = getOptionalAuthoredRead(editor);
 
   return getResolvedColumnWidthsForReview(
     table,
-    authored.installed ? (node) => authored.read.reviewOf(node) : undefined,
+    authored ? (node) => authored.reviewOf(node) : undefined,
     state
   );
 };
@@ -187,9 +188,9 @@ export const createTableResize = (
   target: TableResizeTarget,
   state: TableWidthState
 ) => {
-  const authored = editor.plugin(AuthoredPlugin);
+  const authored = getOptionalAuthoredRead(editor);
 
-  if (authored.installed && authored.read.gridLocked(table)) {
+  if (authored?.gridLocked(table)) {
     throw new RangeError(
       'Table resize cannot start while the table waits for review as a deletion or holds a row, column or format change.'
     );

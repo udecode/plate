@@ -6,7 +6,7 @@ import {
   resolveTextParseLimits,
 } from '../../../internal/plugin/conversionLaws';
 import { withPlateFormatCompilation } from '../../editor/withPlite';
-import { createBrowserHtmlDocument } from './htmlAst';
+import { createBrowserHtmlDocument } from './htmlLimits.internal';
 import {
   HtmlPlugin,
   parseHtmlWithEditor,

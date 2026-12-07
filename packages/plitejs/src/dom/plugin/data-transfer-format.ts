@@ -830,6 +830,12 @@ type DataTransferFormatsPluginDefinition<TName extends string> = {
   validate: true;
 };
 
+const VALIDATED_DATA_TRANSFER_CONTRIBUTIONS = new WeakMap<
+  object,
+  WeakSet<object>
+>();
+const NULL_SCHEMA_VALIDATION_KEY = Object.freeze({});
+
 /** Install one or more DataTransfer formats as a named editor plugin. */
 export const dataTransferFormats = <
   const TName extends string,
@@ -849,14 +855,28 @@ export const dataTransferFormats = <
       DATA_TRANSFER_FORMATS.of(registration)
     ),
     validate(context) {
+      const contributions = context.getContributions(
+        DATA_TRANSFER_FORMATS
+      ) as ReadonlyArray<DataTransferFormatRegistration<V>>;
+      const compiledSchema = getCompiledEditorSchemaFromApi(context.schema);
+      const schemaKey = compiledSchema ?? NULL_SCHEMA_VALIDATION_KEY;
+      let validatedSchemas =
+        VALIDATED_DATA_TRANSFER_CONTRIBUTIONS.get(contributions);
+
+      if (validatedSchemas?.has(schemaKey)) return;
+
       compileDataTransferFormats(
-        withDefaultDataTransferFormat(
-          context.getContributions(DATA_TRANSFER_FORMATS) as ReadonlyArray<
-            DataTransferFormatRegistration<V>
-          >
-        ),
-        getCompiledEditorSchemaFromApi(context.schema)
+        withDefaultDataTransferFormat(contributions),
+        compiledSchema
       );
+      if (!validatedSchemas) {
+        validatedSchemas = new WeakSet();
+        VALIDATED_DATA_TRANSFER_CONTRIBUTIONS.set(
+          contributions,
+          validatedSchemas
+        );
+      }
+      validatedSchemas.add(schemaKey);
     },
   });
 };

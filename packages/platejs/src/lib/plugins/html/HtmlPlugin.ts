@@ -17,6 +17,7 @@ import {
   type CompiledPlateModel,
 } from '../../../internal/plugin/compilePlateModel';
 import {
+  DEFAULT_TEXT_PARSE_LIMITS,
   assertOptionsObject,
   resolveFormatProjection,
   resolveLossPolicy,
@@ -86,20 +87,130 @@ const restoreAppleConvertedSpaces = (root: HTMLElement) => {
   });
 };
 
+const COMPLEX_TRANSFER_HTML_RE = /<(?:style|math|!doctype|html|head|body)\b/i;
+
+const withinDomParseLimits = (
+  root: Node,
+  maxNodes: number,
+  maxDepth: number
+): boolean => {
+  let nodes = 0;
+  const walk = (parent: Node, depth: number): boolean => {
+    if (depth > maxDepth) return false;
+    const children = parent.childNodes;
+
+    for (const child of children) {
+      nodes += 1;
+      if (nodes > maxNodes) return false;
+
+      if (child.nodeType === 1) {
+        if (!walk(child, depth + 1)) return false;
+        if (
+          (child as Element).tagName === 'TEMPLATE' &&
+          'content' in child &&
+          !walk((child as HTMLTemplateElement).content, depth + 1)
+        ) {
+          return false;
+        }
+      }
+    }
+
+    return true;
+  };
+
+  return walk(root, 0);
+};
+
+const getDomPlainText = (root: HTMLElement): string | null => {
+  let text = '';
+  const children = root.childNodes;
+
+  for (const child of children) {
+    if (child.nodeType !== 3) return null;
+    text += child.nodeValue ?? '';
+  }
+
+  return text;
+};
+
 const decodeHtmlTransferWithArtifact = (
   artifact: CompiledPlateHtmlArtifact,
   context: DataTransferDecodeContext,
   skipMaxBytes = false,
   rawTransferHtml = context.snapshot.getData(HTML_FORMAT)
 ): ContentSlice | null => {
+  const plainText = context.snapshot.getData('text/plain');
+  const isTransferHtml = context.data === rawTransferHtml;
+
+  if (
+    typeof document !== 'undefined' &&
+    !COMPLEX_TRANSFER_HTML_RE.test(context.data)
+  ) {
+    if (!skipMaxBytes && !fitsHtmlByteLimit(context.data)) return null;
+    const targetDocument = createBrowserHtmlDocument();
+    const template = targetDocument.createElement('template');
+
+    template.innerHTML = context.data;
+    if (
+      !withinDomParseLimits(
+        template.content,
+        DEFAULT_TEXT_PARSE_LIMITS.maxNodes,
+        DEFAULT_TEXT_PARSE_LIMITS.maxDepth
+      )
+    ) {
+      return null;
+    }
+    const root = targetDocument.body;
+
+    if (!root) return null;
+    root.replaceChildren(template.content);
+    const removals: HtmlWarningDiagnostic[] = [];
+
+    sanitizeHtmlDom(
+      root,
+      (element, removal) => {
+        removals.push(
+          unsafeContentDiagnostic(
+            removal,
+            { source: htmlTreeLocation(element, root) },
+            'allow'
+          ) as HtmlWarningDiagnostic
+        );
+      },
+      { admitsMathml: false }
+    );
+    if (plainText && isTransferHtml && getDomPlainText(root) === plainText) {
+      return null;
+    }
+    restoreAppleConvertedSpaces(root);
+    const result = decodeMaterializedHtmlWithEditor(
+      artifact.editor,
+      'slice',
+      root,
+      removals,
+      { lossPolicy: 'allow' },
+      (read) => read(context.state),
+      context.snapshot,
+      true
+    ) as HtmlSliceParseResult;
+
+    if (!result.ok) return null;
+    result.diagnostics.forEach((diagnostic) => {
+      context.report({
+        impact: 'impact' in diagnostic ? diagnostic.impact : 'lossy',
+        message: diagnostic.message,
+      });
+    });
+
+    return result.slice;
+  }
+
   const parsed = parseHtmlAst(context.data, 'slice', {
     admitsMathml: artifact.matcherIndex.tags.has('math'),
     skipMaxBytes,
   });
 
   if (!parsed.ok) return null;
-  const plainText = context.snapshot.getData('text/plain');
-  const isTransferHtml = context.data === rawTransferHtml;
 
   if (
     plainText &&
@@ -108,8 +219,8 @@ const decodeHtmlTransferWithArtifact = (
   ) {
     return null;
   }
-  const document = createBrowserHtmlDocument();
-  const root = materializeHtmlAst(parsed.ast, document);
+  const targetDocument = createBrowserHtmlDocument();
+  const root = materializeHtmlAst(parsed.ast, targetDocument);
   restoreAppleConvertedSpaces(root);
   const result = decodeMaterializedHtmlWithEditor(
     artifact.editor,

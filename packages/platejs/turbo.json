@@ -2372,6 +2372,7 @@
     "source-hash:partition:ai": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:authored",
         "source-hash:partition:comments",
         "source-hash:partition:ink",
         "source-hash:partition:markdown",
@@ -3281,6 +3282,7 @@
     "source-hash:partition:migrations": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:authored",
         "source-hash:partition:board",
         "source-hash:partition:callout",
         "source-hash:partition:column",
@@ -3845,7 +3847,7 @@
     },
     "source-hash:partition:table": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:authored", "source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
       "inputs": [
         "src/features/table/**",
         "!src/**/*.spec.*",
@@ -5977,6 +5979,7 @@
     "test:partition:markdown": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:authored",
         "source-hash:partition:callout",
         "source-hash:partition:column",
         "source-hash:partition:date",
@@ -6969,6 +6972,7 @@
     "test:partition:standard-code-block": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:authored",
         "source-hash:partition:details",
         "source-hash:partition:markdown",
         "source-hash:partition:math",

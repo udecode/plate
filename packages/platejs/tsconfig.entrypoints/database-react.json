@@ -21,9 +21,6 @@
   "include": ["../src/react/features/database/**/*"],
   "references": [
     {
-      "path": "./authored.json"
-    },
-    {
       "path": "./core.json"
     },
     {

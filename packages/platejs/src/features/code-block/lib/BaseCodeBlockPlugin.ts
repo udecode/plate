@@ -36,7 +36,7 @@ import {
   readBlockReleases,
 } from '../../../internal/plugin/blockRelease';
 import { readVSCodeLanguage } from '../../../internal/utils/vscodeClipboard';
-import { MATHML_FIRST_CHILD_DRAWN } from '../../../lib/plugins/html/htmlAst';
+import { MATHML_FIRST_CHILD_DRAWN } from '../../../lib/plugins/html/htmlLimits.internal';
 
 const CODE_LANGUAGE_CLASS_RE = /(?:^|\s)language-([^\s]+)/;
 const NON_WHITESPACE = /\S/;

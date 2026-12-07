@@ -1,6 +1,5 @@
 import * as React from 'react';
 
-import { AuthoredPlugin } from '../../../authored';
 import {
   BaseParagraphPlugin,
   ElementApi,
@@ -15,6 +14,7 @@ import type {
   TableResizeTarget,
 } from '../../../features/table';
 import { compileTableGrid } from '../../../features/table/lib/internal/grid';
+import { getOptionalAuthoredRead } from '../../../internal/authored/optionalAuthored.internal';
 import {
   useEditor,
   useEditorReadOnly,
@@ -231,15 +231,9 @@ export const useTableControls = ({
   const readOnly = useEditorReadOnly();
   const tableNodeKey = editor.key(element);
   const { api } = editor.plugin(TablePlugin);
-  const authored = editor.plugin(AuthoredPlugin).installed
-    ? editor.plugin(AuthoredPlugin).read
-    : null;
+  const authored = getOptionalAuthoredRead(editor);
   const authoredView = useEditorSelector(
-    (current) => {
-      const currentAuthored = current.plugin(AuthoredPlugin);
-
-      return currentAuthored.installed ? currentAuthored.read.view() : null;
-    },
+    (current) => getOptionalAuthoredRead(current)?.view() ?? null,
     { dependsOn: 'authored' }
   );
   const authoredPreview = authoredView !== null && 'preview' in authoredView;

@@ -7,7 +7,6 @@ import {
   HtmlPlugin,
   PLUGINS,
 } from '../../../core';
-import { fitsHtmlByteLimit } from '../../../lib/plugins/html/htmlAst';
 import {
   getHtmlComments,
   isHtmlComment,
@@ -15,6 +14,7 @@ import {
   traverseHtmlElements,
   traverseHtmlNode,
 } from '../../../lib/plugins/html/htmlDom';
+import { fitsHtmlByteLimit } from '../../../lib/plugins/html/htmlLimits.internal';
 import { decodeHtmlDataTransfer } from '../../../lib/plugins/html/HtmlPlugin';
 import { inlineHtmlDocumentStyleRules } from '../../../lib/plugins/html/htmlStyleInline.internal';
 import {

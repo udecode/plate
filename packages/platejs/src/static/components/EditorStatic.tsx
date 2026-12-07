@@ -1,7 +1,6 @@
 import { clsx } from 'clsx';
 import React from 'react';
 
-import { AuthoredPlugin } from '../../authored';
 import {
   type Descendant,
   type EditorDocumentValue,
@@ -22,6 +21,7 @@ import {
   getReaderRange,
   withDocumentViewRead,
 } from '../../facade';
+import { getOptionalAuthoredRead } from '../../internal/authored/optionalAuthored.internal';
 import { mergePlateRenderedAttributes } from '../../internal/mergePlateRenderedAttributes';
 import {
   getCompiledPlatePluginByType,
@@ -481,12 +481,12 @@ const readBlockInputs = (
   const decorations: StaticDecoration[] = [...own];
   const contentRoots: ContentRootInput[] = [];
   const documentKeys: string[] = [];
-  const authored = editor.plugin(AuthoredPlugin);
+  const authored = getOptionalAuthoredRead(editor);
   const authoredParts: string[] = [];
   let readsDocument = readsDocumentWithin(editor, block);
 
-  if (authored.installed) {
-    const groups = authored.read.groups({ at: path });
+  if (authored) {
+    const groups = authored.groups({ at: path });
     if (groups.length > 0) {
       authoredParts.push(
         groups.map((group) => `${group.id}:${group.revision}`).join(',')
@@ -528,10 +528,9 @@ const readBlockInputs = (
         ) {
           readsDocument = true;
         }
-        if (authored.installed) {
-          const groups = rootReader
-            .plugin(AuthoredPlugin)
-            .read.groups({ at: [index] });
+        if (authored) {
+          const groups =
+            getOptionalAuthoredRead(rootReader)?.groups({ at: [index] }) ?? [];
           if (groups.length > 0) {
             authoredParts.push(
               `${contentRoot}:${index}:${groups.map((group) => `${group.id}:${group.revision}`).join(',')}`

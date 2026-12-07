@@ -422,6 +422,37 @@ type CompiledPlateBlueprintEntry = Readonly<{
   schemaFoundation?: RuntimePluginReference;
 }>;
 
+type PluginTupleTrieNode = {
+  children: WeakMap<object, PluginTupleTrieNode>;
+  token?: object;
+};
+
+const PLUGIN_TUPLE_TRIE_ROOT: PluginTupleTrieNode = {
+  children: new WeakMap(),
+};
+
+const getPluginTupleKey = (plugins: readonly BasePluginInput[]): object => {
+  let node = PLUGIN_TUPLE_TRIE_ROOT;
+
+  for (const plugin of plugins) {
+    const key =
+      (isNominalPluginDescriptor(plugin)
+        ? getPluginSchemaFamily(plugin)
+        : undefined) ?? plugin;
+    let next = node.children.get(key);
+
+    if (!next) {
+      next = { children: new WeakMap() };
+      node.children.set(key, next);
+    }
+    node = next;
+  }
+
+  node.token ??= Object.freeze({});
+
+  return node.token;
+};
+
 const COMPILED_PLATE_BLUEPRINTS = new WeakMap<
   object,
   CompiledPlateBlueprintEntry[]
@@ -1190,7 +1221,7 @@ export const buildEditor = <TEditor extends Editor = Editor>(
       plugins: pluginInputs.plate,
       schema,
     });
-    const { identity, sourcePlugins, userPlugins } = prepared;
+    const { identity, userPlugins } = prepared;
 
     prepared.withSchemaCandidate(() => {
       installPlateRuntimePlugins(
@@ -1218,7 +1249,7 @@ export const buildEditor = <TEditor extends Editor = Editor>(
                 }),
             },
         schema,
-        sourcePlugins
+        getPluginTupleKey(pluginInputs.plate)
       );
     });
 

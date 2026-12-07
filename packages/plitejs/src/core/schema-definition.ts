@@ -121,41 +121,77 @@ const cloneFrozenDeclaration = <TValue>(
     throw new Error(`${owner} must use plain declaration objects.`);
   }
 
-  if (freezeState && freezeState.allFrozen && !Object.isFrozen(value)) {
+  const isFrozenSelf = Object.isFrozen(value);
+  const childFreeze = { allFrozen: isFrozenSelf };
+
+  if (freezeState && freezeState.allFrozen && !isFrozenSelf) {
     freezeState.allFrozen = false;
   }
 
   ancestors.add(value);
   try {
     if (Array.isArray(value)) {
-      const result = Object.freeze(
-        Array.from(value, (item) =>
-          cloneFrozenDeclaration(item, owner, ancestors, freezeState)
-        )
-      );
+      let sameChildren = isFrozenSelf;
+      const clonedItems = new Array<unknown>(value.length);
+
+      for (let i = 0; i < value.length; i += 1) {
+        const item = value[i];
+        const cloned = cloneFrozenDeclaration(
+          item,
+          owner,
+          ancestors,
+          childFreeze
+        );
+
+        clonedItems[i] = cloned;
+        if (cloned !== item) sameChildren = false;
+      }
+
+      if (freezeState && !childFreeze.allFrozen) {
+        freezeState.allFrozen = false;
+      }
+      if (sameChildren && childFreeze.allFrozen) {
+        CLONED_FROZEN_DECLARATIONS.add(value);
+        return value;
+      }
+
+      const result = Object.freeze(clonedItems);
 
       CLONED_FROZEN_DECLARATIONS.add(result);
       return result as TValue;
     }
 
+    const keys = Reflect.ownKeys(value);
     const clone: Record<PropertyKey, unknown> = {};
+    let sameChildren = isFrozenSelf;
 
-    for (const key of Reflect.ownKeys(value)) {
+    for (const key of keys) {
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
 
       if (!descriptor || !Object.hasOwn(descriptor, 'value')) {
         throw new Error(`${owner} cannot contain property accessors.`);
       }
 
+      const cloned = cloneFrozenDeclaration(
+        descriptor.value,
+        owner,
+        ancestors,
+        childFreeze
+      );
+
+      if (cloned !== descriptor.value) sameChildren = false;
       Object.defineProperty(clone, key, {
         enumerable: descriptor.enumerable,
-        value: cloneFrozenDeclaration(
-          descriptor.value,
-          owner,
-          ancestors,
-          freezeState
-        ),
+        value: cloned,
       });
+    }
+
+    if (freezeState && !childFreeze.allFrozen) {
+      freezeState.allFrozen = false;
+    }
+    if (sameChildren && childFreeze.allFrozen) {
+      CLONED_FROZEN_DECLARATIONS.add(value);
+      return value;
     }
 
     const result = Object.freeze(clone);
