@@ -104,6 +104,14 @@ type AccountResponse = {
   };
 };
 
+type AccountSessionResponse =
+  | ({ authenticated: true } & AccountResponse)
+  | {
+      authenticated: false;
+      providers?: AuthProviders;
+      user: null;
+    };
+
 type AccountState =
   | { data: AccountResponse; status: 'signed-in' }
   | { error: string; status: 'error' }
@@ -400,7 +408,7 @@ function CopyableCommand({
 
 async function fetchAccountState(locale: AccountLocale): Promise<AccountState> {
   try {
-    const response = await fetch(`${PLATE_API_URL}/account`, {
+    const response = await fetch(`${PLATE_API_URL}/session`, {
       credentials: 'include',
     });
     if (response.status === 401) {
@@ -421,8 +429,14 @@ async function fetchAccountState(locale: AccountLocale): Promise<AccountState> {
         status: 'error',
       };
     }
-    const data = (await response.json()) as AccountResponse;
-    return { data, status: 'signed-in' };
+    const payload = (await response.json()) as AccountSessionResponse;
+    if (!payload.authenticated || !payload.user) {
+      return {
+        providers: normalizeAuthProviders(payload.providers),
+        status: 'signed-out',
+      };
+    }
+    return { data: payload, status: 'signed-in' };
   } catch {
     return {
       error:
