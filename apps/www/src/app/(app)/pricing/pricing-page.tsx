@@ -98,7 +98,7 @@ const COPY = {
       },
       {
         answer:
-          '现有 €299 Personal 买家将保留 1 个开发者席位的终身 Pro 权限（含模板、@plate-pro/* 模块与 Pro 技能），升级至 Pro 组织版时首年可享 $299 抵扣（首年 $1,191）。现有 €799 Teams 买家将保留终身 Pro 权限并自动升级为不限组织开发者。两者均保留原有客户项目使用权，并享 Business 8 折（20% 折扣）。pro.platejs.org 会继续为 v53 买家稳定运行。',
+          '现有 €299 Personal 买家将保留 1 个开发者席位的终身 Pro 权限（含模板、@plate-pro/* 模块与 Pro 技能），升级至 Pro 组织版时首年可享 $299 抵扣（首年 $1,191）。现有 €799 Teams 买家将保留终身 Pro 权限并自动升级为不限组织开发者。两者均保留原有客户项目使用权，并享 Business 8 折（20% 折扣）。请在 platejs.org/account 管理您的终身访问与 API Key。',
         question: '我之前买过 Plate Plus 终身版，这次有什么变化？',
       },
       {
@@ -114,7 +114,7 @@ const COPY = {
       rules: [
         '现有 Plate Plus Personal 终身版买家（€299）将以 Founding Plus 身份保留 1 个开发者席位的终身 Pro 权限（含模板、@plate-pro/* 模块与 Pro 技能），升级至 Pro 组织版时首年可享 $299 抵扣（首年 $1,191，次年起 $1,490/年）。',
         '现有 Plate Plus Teams 终身版买家（€799）保留终身 Pro 权限，并自动从 5 席位升级为 1 个组织（不限开发者），与 Pro 权益一致。',
-        'pro.platejs.org 将继续为 Plate v53 Plus 买家稳定运行，现有应用无需依赖 Beta 测试基础设施。',
+        'Founding Plus 持有者可在 platejs.org/account 管理终身访问、组织 GitHub 席位与 API Key。',
         '所有 Founding Plus 持有者均保留 Plate Plus 模板与组件的原有客户项目使用权，升级至 Business（$4,990/年）时自动享 20% 忠实用户折扣。',
       ],
       title: 'Founding Plus（现有 Plate Plus 终身版买家）',
@@ -140,7 +140,6 @@ const COPY = {
     manageAccount: '登录 / 管理账户',
     metaLine: ['按年授权', 'Beta 锁定价', '1 组织不限开发者与自有应用'],
     monthlyBillingNote: (monthly: number) => `约 $${monthly}/月 · Beta 价`,
-    openLegacyPortal: '打开 v53 Plus 门户',
     priceYearUnit: '/年',
     seeDeliverables: {
       business: `查看安全与 ${BUSINESS_CANARY_COUNT} 项测试`,
@@ -276,7 +275,6 @@ const COPY = {
       '1 org, unlimited devs & own apps',
     ],
     monthlyBillingNote: (monthly: number) => `~$${monthly}/mo · Beta rate`,
-    openLegacyPortal: 'Open v53 Plus portal',
     priceYearUnit: '/yr',
     seeDeliverables: {
       business: `See security & ${BUSINESS_CANARY_COUNT} checks`,
@@ -995,21 +993,6 @@ export function PricingPageClient({
                   {t.manageAccount}
                   <ArrowRightIcon className="size-3.5" />
                 </Link>
-              </Button>
-              <Button
-                asChild
-                className="shadow-none"
-                size="sm"
-                variant="outline"
-              >
-                <a
-                  href={FOUNDING_PLUS_SUMMARY.legacyPortalUrl}
-                  rel="noreferrer"
-                  target="_blank"
-                >
-                  {t.openLegacyPortal}
-                  <ArrowUpRightIcon className="size-3.5" />
-                </a>
               </Button>
             </div>
           </div>

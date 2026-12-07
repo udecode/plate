@@ -605,12 +605,11 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
 
 export const FOUNDING_PLUS_SUMMARY = {
   businessLoyaltyDiscountPercent: 20,
-  legacyPortalUrl: 'https://pro.platejs.org',
   personalProUpgradeCreditUsd: 299,
   rules: [
     'Existing Plate Plus Personal lifetime buyers (€299) keep lifetime Pro access (templates, @plate-pro/* modules, and Pro skills) for 1 developer seat under a Founding Plus badge, plus a $299 Year-1 credit ($1,191 first year, then $1,490/yr) when upgrading to a Pro org.',
     'Existing Plate Plus Teams lifetime buyers (€799) keep lifetime Pro access and auto-upgrade from 5 seats to 1 org with unlimited developers, matching Pro.',
-    'pro.platejs.org stays live for Plate v53 Plus buyers so existing apps never depend on WIP beta infrastructure.',
+    'Founding Plus holders manage lifetime access, org GitHub seats, and API keys at platejs.org/account.',
     'All Founding Plus holders preserve legacy client-project rights for Plate Plus templates and components and receive a 20% loyalty discount when upgrading to Business ($4,990/yr).',
   ],
   title: 'Founding Plus (existing Plate Plus lifetime buyers)',
@@ -646,7 +645,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
   {
     answer:
-      'Existing €299 Personal buyers keep lifetime Pro access (templates, @plate-pro/* modules, and Pro skills) for 1 developer seat plus a $299 Year-1 credit ($1,191 first year) to upgrade to a Pro org. Existing €799 Teams buyers keep lifetime Pro access with unlimited org developers. Both preserve legacy client-project rights and get 20% off Business. pro.platejs.org stays live for v53 buyers.',
+      'Existing €299 Personal buyers keep lifetime Pro access (templates, @plate-pro/* modules, and Pro skills) for 1 developer seat plus a $299 Year-1 credit ($1,191 first year) to upgrade to a Pro org. Existing €799 Teams buyers keep lifetime Pro access with unlimited org developers. Both preserve legacy client-project rights and get 20% off Business. Manage lifetime access at platejs.org/account.',
     question:
       'I already bought a Plate Plus lifetime license. What changes for me?',
   },
@@ -797,7 +796,7 @@ export function renderPricingMarkdown(): string {
     `- Public pages on \`platejs.org\` stay static with zero auth or database overhead.`,
     `- Commercial docs & legal terms: \`${PLATE_SITE_URL}/docs/pro\`, \`${PLATE_SITE_URL}/docs/business\`, \`${PLATE_SITE_URL}/docs/license\`, \`${PLATE_SITE_URL}/terms\`, and \`${PLATE_SITE_URL}/privacy\`.`,
     `- Authenticated checkout, billing portal, scoped org API keys (\`skills:read\`, \`verify:run\`), \`GET /whoami\`, and GitHub \`plate-plus\` provisioning run on \`${PLATE_API_URL}\`.`,
-    `- Legacy Plate v53 Plus buyers continue using \`${FOUNDING_PLUS_SUMMARY.legacyPortalUrl}\` without interruption.`,
+    `- Founding Plus holders manage lifetime access and API keys at \`${PLATE_SITE_URL}/account\`.`,
     `- Enterprise, OEM, and early-access inquiries (async only, no sales calls): \`${PLATE_SALES_EMAIL}\`.`,
     ''
   );

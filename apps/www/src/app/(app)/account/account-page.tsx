@@ -30,7 +30,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
-import { FOUNDING_PLUS_SUMMARY, getTierCheckoutHref } from '@/lib/pricing';
+import { getTierCheckoutHref } from '@/lib/pricing';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {
@@ -184,7 +184,6 @@ const COPY = {
     keyScopeSkills: '仅技能与模块（skills:read）',
     keyScopeVerify: '仅 CI 验证（verify:run）',
     lastUsed: '最后使用',
-    legacyPortal: 'v53 Plus 门户',
     linkGitHub: '关联 GitHub（可选）',
     linkingGitHub: '正在跳转 GitHub...',
     manageBilling: '管理账单',
@@ -210,7 +209,7 @@ const COPY = {
       '团队负责人、创始人与财务人员可使用 Google 登录完成订阅、管理账单、签发 API 密钥并邀请开发者的 GitHub 用户名，无需个人 GitHub 账号。',
     signInHeading: '登录 Plate',
     signInLead:
-      '已有 Plate Plus 终身买家将自动保留 Founding Plus 终身 Pro 权限（Personal 为 1 个开发者席位，Teams 自动升级为不限组织开发者）。Plate v53 Plus 资源同时继续保留在',
+      '已有 Plate Plus 终身买家将自动保留 Founding Plus 终身 Pro 权限（Personal 为 1 个开发者席位，Teams 自动升级为不限组织开发者）。',
     signOut: '退出登录',
     signingOut: '正在退出...',
     soloDev: '1 个开发者席位',
@@ -274,7 +273,6 @@ const COPY = {
     keyScopeSkills: 'Skills & modules only (skills:read)',
     keyScopeVerify: 'CI verify only (verify:run)',
     lastUsed: 'Last used',
-    legacyPortal: 'v53 Plus portal',
     linkGitHub: 'Link GitHub (optional)',
     linkingGitHub: 'Redirecting to GitHub...',
     manageBilling: 'Manage billing',
@@ -300,7 +298,7 @@ const COPY = {
       'Managers, founders, and finance leads can sign in with Google to manage billing, create org API keys, and invite teammates\u2019 GitHub usernames without a GitHub account.',
     signInHeading: 'Sign in to Plate',
     signInLead:
-      'Existing Plate Plus buyers automatically retain lifetime Founding Plus Pro access (1 developer seat for Personal, unlimited org developers for Teams). Plate v53 Plus resources also remain live at',
+      'Existing Plate Plus buyers automatically retain lifetime Founding Plus Pro access (1 developer seat for Personal, unlimited org developers for Teams).',
     signOut: 'Sign out',
     signingOut: 'Signing out...',
     soloDev: '1 developer seat',
@@ -770,16 +768,7 @@ export function AccountPageClient({
                   {t.signInBuyerNote}
                 </p>
                 <p className="mt-3 text-sm text-muted-foreground">
-                  {t.signInLead}{' '}
-                  <a
-                    className="font-medium text-foreground underline underline-offset-4"
-                    href="https://pro.platejs.org"
-                    rel="noreferrer"
-                    target="_blank"
-                  >
-                    pro.platejs.org
-                  </a>
-                  .
+                  {t.signInLead}
                 </p>
               </div>
 
@@ -917,18 +906,6 @@ export function AccountPageClient({
                         </a>
                       </Button>
                     )}
-                  {state.data.entitlement.isFoundingPlus && (
-                    <Button asChild size="sm" variant="outline">
-                      <a
-                        href={FOUNDING_PLUS_SUMMARY.legacyPortalUrl}
-                        rel="noreferrer"
-                        target="_blank"
-                      >
-                        {t.legacyPortal}
-                        <ArrowUpRightIcon className="size-3.5" />
-                      </a>
-                    </Button>
-                  )}
                   {!state.data.user.githubUsername && (
                     <Button
                       data-slot="link-github-button"
