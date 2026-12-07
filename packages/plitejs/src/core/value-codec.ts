@@ -159,7 +159,7 @@ export const isEditorJsonValue = (
   value: unknown,
   seen?: WeakSet<object>,
   depth = 0
-): boolean => {
+): value is EditorJsonValue => {
   if (value === null) return true;
 
   switch (typeof value) {

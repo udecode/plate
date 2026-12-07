@@ -18,6 +18,11 @@ import {
   withEditorUpdateRootChildren,
   withHistoryTextInsertIntent,
 } from '../core/public-state';
+import {
+  expandsAtEnd,
+  expandsAtStart,
+  textPropertyExpandOf,
+} from '../core/schema-compiler';
 import { preservesSelectionForExplicitTarget } from '../core/update-root-selection';
 import {
   canApplyRawWholeBlockLanding,
@@ -334,24 +339,71 @@ const getMarksAtNonInclusiveEnd = (
 
   const root = at.root ?? getEditorUpdateRoot(editor);
   const next = getNextTextInBlock(editor, at.path);
+  const nextSiblingPath = PathApi.next(at.path);
+  const nextSibling = NodeApi.has(editor, nextSiblingPath)
+    ? NodeApi.get(editor, nextSiblingPath)
+    : null;
   const typingKeeps = (key: string) => {
     const property = editorSchema.getTextPropertyAt(key, at.path, root);
 
     return (
-      property?.lifecycle.inclusive !== false ||
+      !property ||
+      expandsAtEnd(textPropertyExpandOf(property.lifecycle)) ||
       property.role === 'metadata' ||
       property.descriptor.required ||
       (TextApi.isText(next) && jsonEqual(next[key], node[key]))
     );
   };
   const properties = NodeApi.extractProps(node);
-  const marks = Object.fromEntries(
+  const marks: Record<string, unknown> = Object.fromEntries(
     Object.entries(properties).filter(([key]) => typingKeeps(key))
   );
+  let changed = Object.keys(marks).length < Object.keys(properties).length;
 
-  return Object.keys(marks).length < Object.keys(properties).length
-    ? marks
-    : null;
+  if (TextApi.isText(nextSibling) && nextSibling.text !== '') {
+    const nextProps = NodeApi.extractProps(nextSibling);
+    const activeExclusiveGroups = new Set<string>();
+
+    for (const key of Object.keys(marks)) {
+      const prop = editorSchema.getTextPropertyAt(key, at.path, root);
+
+      if (prop) {
+        for (const groupId of prop.exclusiveGroupIds) {
+          activeExclusiveGroups.add(groupId);
+        }
+      }
+    }
+    for (const [key, value] of Object.entries(nextProps)) {
+      if (Object.hasOwn(marks, key)) continue;
+      const property = editorSchema.getTextPropertyAt(
+        key,
+        nextSiblingPath,
+        root
+      );
+
+      if (
+        !property ||
+        !expandsAtStart(textPropertyExpandOf(property.lifecycle)) ||
+        property.role === 'metadata'
+      ) {
+        continue;
+      }
+      if (
+        property.exclusiveGroupIds.some((groupId) =>
+          activeExclusiveGroups.has(groupId)
+        )
+      ) {
+        continue;
+      }
+      marks[key] = value;
+      for (const groupId of property.exclusiveGroupIds) {
+        activeExclusiveGroups.add(groupId);
+      }
+      changed = true;
+    }
+  }
+
+  return changed ? marks : null;
 };
 
 const readAt = <T>(editor: Editor, at: Point, read: (owner: Editor) => T) => {

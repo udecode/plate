@@ -36,6 +36,7 @@ import {
   type AuthoredMark,
   AuthoredMarkError,
   type MarkBase,
+  moveOf,
   readAuthoredMarks,
   readRestsOn,
 } from '../tree/marks';
@@ -1159,8 +1160,10 @@ export const outcomeOf = (
   const key = incarnationOf(mark);
 
   if (!facts.hasVerdict(key)) return 'pending';
+  const isMove = moveOf(mark) !== undefined;
+
   if (
-    REJECTION_OUTRANKS_ACCEPT.has(mark.kind) &&
+    (REJECTION_OUTRANKS_ACCEPT.has(mark.kind) || isMove) &&
     facts.hasVerdict(key, 'reject')
   ) {
     return 'reject';

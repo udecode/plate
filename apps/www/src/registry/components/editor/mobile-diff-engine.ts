@@ -49,6 +49,7 @@ export type MobileDiffCardKind =
   | 'format'
   | 'insert'
   | 'mixed'
+  | 'move'
   | 'replace'
   | 'structure';
 
@@ -283,11 +284,33 @@ const extractSegments = (
               ? 'table'
               : formatPropertyName(part.type).toLowerCase()
             : part.unit;
-        const verb = part.action === 'insert' ? 'Add' : 'Delete';
+        const verb =
+          part.action === 'insert'
+            ? 'Add'
+            : part.action === 'delete'
+              ? 'Delete'
+              : part.action === 'move'
+                ? 'Move'
+                : part.action === 'merge'
+                  ? 'Merge'
+                  : 'Split';
+        const label = `${verb} ${part.count === 1 ? noun : `${part.count} ${noun}s`}`;
+
+        if (part.action === 'insert' || part.action === 'delete') {
+          segments.push({ kind: part.action, text: label });
+        } else {
+          segments.push({ kind: 'enclosure', label });
+        }
+        break;
+      }
+      case 'move': {
+        const movedText = clipText(sliceText(part.content));
 
         segments.push({
-          kind: part.action,
-          text: `${verb} ${part.count === 1 ? noun : `${part.count} ${noun}s`}`,
+          kind: 'enclosure',
+          label: movedText
+            ? `Move ${part.unit}: ${movedText}`
+            : `Move ${part.unit}`,
         });
         break;
       }
@@ -355,6 +378,7 @@ const classifyCardKind = (
     format: 'Format',
     insert: 'Insert',
     mixed: 'Edit',
+    move: 'Move',
     structure: 'Structure',
   };
 

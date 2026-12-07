@@ -42,7 +42,7 @@ const comparison = await compare({
 Each returned `Comparison` contains:
 
 - `change`: the canonical `DocumentChange` from `before` to `after`.
-- `changes`: grouped `ComparedChange` entries with spans, correspondence, effects, and `requiredChangeIds`.
+- `changes`: grouped `ComparedChange` entries with spans, correspondence, effects (including discriminated `kind: "move"` effects for `unit: "block" | "inline" | "row"`, `unit: "column"`, and unambiguous 1:1 `unit: "text"`), and `requiredChangeIds`.
 - `diagnostics`: notices such as `ambiguous`, `coarse-replacement`, `unsupported-structure`, or `work-limit`.
 - `before` and `after`: `ComparisonSnapshot` values holding the validated document, schema identity, and non-content envelope fingerprint.
 
@@ -101,7 +101,7 @@ if (result.kind === "ready") {
 }
 ```
 
-Disjoint edits merge automatically; overlapping edits return structured conflicts with deterministic IDs so unrelated live edits keep existing conflict choices intact. Pass resolutions until `result.kind === "ready"`, then apply `result.diff`.
+Disjoint edits merge automatically (honoring schema-declared text-mark `expand` boundary policies and exclusive mark groups across concurrent inserts and formatting changes); overlapping edits return structured conflicts with deterministic IDs so unrelated live edits keep existing conflict choices intact. Pass resolutions until `result.kind === "ready"`, then apply `result.diff`.
 
 <ComponentPreview name="merge-demo" height="900px" caption="Resolve three-way merge conflicts between the live document and an incoming draft, then apply in one undoable step." />
 

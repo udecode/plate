@@ -14,6 +14,7 @@ import type {
   SchemaElementProperty,
   SchemaProperty,
   SchemaPropertyKey,
+  SchemaPropertyExpandPolicy,
   SchemaPropertyLandingPolicy,
   SchemaRecordFieldAcl,
   SchemaRecordScope,
@@ -220,6 +221,8 @@ export type CompiledSchemaProperty = Readonly<{
   key: SchemaPropertyKey;
   lifecycle: Readonly<{
     copy: 'drop' | 'preserve';
+    /** Present only when overriding the `inclusive`-derived default (`'after'` or `'none'`), keeping existing fingerprints stable. */
+    expand?: SchemaPropertyExpandPolicy;
     inclusive: boolean | null;
     landing?: Exclude<SchemaPropertyLandingPolicy, 'preserve'>;
     split: 'drop' | 'preserve';
@@ -307,6 +310,7 @@ export type StructuralCompiledSchemaProperty = Readonly<{
   key: SchemaPropertyKey;
   lifecycle: Readonly<{
     copy: 'drop' | 'preserve';
+    expand?: SchemaPropertyExpandPolicy;
     inclusive: boolean | null;
     landing?: Exclude<SchemaPropertyLandingPolicy, 'preserve'>;
     split: 'drop' | 'preserve';
@@ -586,6 +590,17 @@ export type SchemaSides = Readonly<{
   after: CompiledEditorSchema;
   before: CompiledEditorSchema;
 }>;
+
+export const textPropertyExpandOf = (
+  lifecycle: Pick<CompiledSchemaProperty['lifecycle'], 'expand' | 'inclusive'>
+): SchemaPropertyExpandPolicy =>
+  lifecycle.expand ?? (lifecycle.inclusive === false ? 'none' : 'after');
+
+export const expandsAtStart = (expand: SchemaPropertyExpandPolicy): boolean =>
+  expand === 'before' || expand === 'both';
+
+export const expandsAtEnd = (expand: SchemaPropertyExpandPolicy): boolean =>
+  expand === 'after' || expand === 'both';
 
 /** Classification for one schema-level difference between two editor contracts. */
 export type EditorSchemaContractChangeKind =

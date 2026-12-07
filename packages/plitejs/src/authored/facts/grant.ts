@@ -18,8 +18,14 @@ import {
   rebaseDocumentChange,
   withDocumentChangeRecords,
 } from '../../core/change/document-change';
+import { jsonEqual } from '../../core/change/json';
 import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
-import type { JsonEditorValue, JsonNode } from '../../core/change/tokens';
+import {
+  isElementNode,
+  type JsonEditorValue,
+  type JsonNode,
+  nodeProps,
+} from '../../core/change/tokens';
 import { extractV4Between } from '../../core/change/v4/extract';
 import { gridSchemaSpecOf } from '../../core/change/v4/grid';
 import { collectIntroducedIdsOfSteps } from '../../core/change/v4/ids';
@@ -179,6 +185,7 @@ const NO_SHIFTED_CUT_ENDS: ShiftedCutEnds = {
 };
 
 type Judge = Readonly<{
+  after: JsonEditorValue;
   allowEditExternalRecords?: boolean;
   completionFills: () => CompletionFills;
   spareEveryEditorBuilds: (write: WriteOf<'reserve'>) => boolean;
@@ -709,18 +716,83 @@ const RULES: { [K in OrdinaryKind]: Rule<K> } = {
     own: ({ claim }, judge) =>
       (isOwnPending(claim, judge) &&
         claim.kind !== 'joined' &&
-        (claim.kind !== 'split' ||
-          claim.cut === undefined ||
-          claim.side !== 'end' ||
+        ((claim.kind !== 'delete' && claim.kind !== 'insert') ||
+          claim.move === undefined ||
           judge.writes.writes.some(
             (other) =>
               other.kind === 'minted' &&
-              other.claim.kind === 'split' &&
-              other.claim.cut === claim.cut &&
-              other.claim.side === 'start' &&
+              other.claim.kind ===
+                (claim.kind === 'delete' ? 'insert' : 'delete') &&
+              other.claim.move === claim.move &&
               other.claim.author === claim.author &&
               incarnationOf(other.claim) === incarnationOf(claim)
-          ))) ||
+          )) &&
+        (claim.kind !== 'split' ||
+          claim.cut === undefined ||
+          (claim.side === 'end'
+            ? judge.writes.writes.some(
+                (other) =>
+                  other.kind === 'minted' &&
+                  other.claim.kind === 'split' &&
+                  other.claim.cut === claim.cut &&
+                  other.claim.side === 'start' &&
+                  other.claim.author === claim.author &&
+                  incarnationOf(other.claim) === incarnationOf(claim)
+              )
+            : claim.kept === undefined ||
+              (() => {
+                const findEndNode = (
+                  nodes: readonly JsonNode[]
+                ): JsonNode | null => {
+                  for (const node of nodes) {
+                    if (!isElementNode(node)) continue;
+                    if (
+                      readAuthoredMarks(node).some(
+                        (mark) =>
+                          mark.kind === 'split' &&
+                          mark.cut === claim.cut &&
+                          mark.side === 'end' &&
+                          mark.author === claim.author &&
+                          incarnationOf(mark) === incarnationOf(claim)
+                      )
+                    ) {
+                      return node;
+                    }
+                    const nested = findEndNode(node.children);
+
+                    if (nested) return nested;
+                  }
+
+                  return null;
+                };
+                let endNode = findEndNode(judge.after.children);
+
+                if (!endNode && judge.after.roots) {
+                  for (const nodes of Object.values(judge.after.roots)) {
+                    endNode = findEndNode(nodes);
+                    if (endNode) break;
+                  }
+                }
+                if (!endNode) return false;
+                const endProps = nodeProps(endNode);
+
+                return Object.entries(claim.kept).every(([key, keptVal]) => {
+                  let isUnique = false;
+
+                  for (const prop of judge.schema.properties.byId.values()) {
+                    if (
+                      prop.placement === 'element' &&
+                      prop.key === key &&
+                      prop.lifecycle.unique
+                    ) {
+                      isUnique = true;
+                      break;
+                    }
+                  }
+
+                  return isUnique && jsonEqual(endProps[key], keptVal);
+                });
+              })()))) ||
       (claim.kind === 'insert' &&
         judge.completionFills().inserts.has(claimKeyOf(claim))) ||
       judge.rekeyedJoinCopies().claims.has(claimKeyOf(claim)),
@@ -1042,7 +1114,8 @@ const mayBeCompoundWithdrawalChange = (change: DocumentChange): boolean => {
         }
         break;
       }
-      case 'join_nodes': {
+      case 'join_nodes':
+      case 'move_node': {
         hasRemoval = true;
         hasAuthoredWrite = true;
         break;
@@ -2181,6 +2254,7 @@ const createJudge = (
   let afterStore: RecordStore | undefined;
   const namedIdsBySet = new Map<string, ReadonlySet<string> | null>();
   const judge: Judge = {
+    after: step.after,
     allowEditExternalRecords,
     completionFills: () => {
       completionFills ??= completionFillsOf(step, judge, schema);

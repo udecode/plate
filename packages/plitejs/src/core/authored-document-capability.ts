@@ -89,6 +89,7 @@ export type AuthoredDocumentReviewMark = Readonly<{
     | 'split'
     | 'unwrap'
     | 'wrap';
+  move?: string;
 }>;
 
 /** Pending authored review state of one node inside a stored document. */

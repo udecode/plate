@@ -56,7 +56,9 @@ import { EditorRefusalError } from '../../core/refusal';
 import type { ResolvedTokenEntry } from '../../core/resolved-token-cursor';
 import type { CompiledEditorSchema } from '../../core/schema-compiler';
 import type { GridRoles } from '../../core/survival';
+import { isEditorJsonValue } from '../../core/value-codec';
 import { countCoreWork } from '../../core/work';
+import type { EditorJsonValue } from '../../interfaces/json';
 import { getDefined } from '../../internal/get-defined';
 import { readNamedRootChildren } from '../../internal/root-location';
 import type { Dependencies } from '../facts/dependencies';
@@ -3940,6 +3942,10 @@ class RootRecorder {
     const left = stores
       ? []
       : this.struckBlocksTheLandingRefuses(copyFrom, copyTo, landing.before);
+    const moveId =
+      stores || isEditingChange(this.options.changeId)
+        ? undefined
+        : this.options.createTagId();
     const inCopy = (position: number) =>
       left.reduce(
         (at, span) => (span.to <= position ? at - (span.to - span.from) : at),
@@ -3960,7 +3966,14 @@ class RootRecorder {
           this.noteFramedRemoval(copyFrom, copyTo, this.contextAt(copyFrom));
         } else {
           for (const part of spansAround(copyFrom, copyTo, left)) {
-            this.strike(part.from, part.to, this.contextAt(part.from), 'move');
+            this.strike(
+              part.from,
+              part.to,
+              this.contextAt(part.from),
+              'move',
+              undefined,
+              moveId
+            );
           }
         }
         this.pushRemoved(source.after, copyFrom, copyTo);
@@ -3971,7 +3984,14 @@ class RootRecorder {
           moved: true,
           tokens: stores
             ? this.storedMove(copyFrom, copyTo, landing.before, movedTokens)
-            : this.recordCopy(copyFrom, copyTo, landing.before, 0, left),
+            : this.recordCopy(
+                copyFrom,
+                copyTo,
+                landing.before,
+                0,
+                left,
+                moveId
+              ),
         });
         this.followJoin(landing, this.ops.length - 1);
         this.pieces.push({
@@ -4238,9 +4258,14 @@ class RootRecorder {
     to: number,
     at: number,
     offset = 0,
-    left: readonly Span[] = []
+    left: readonly Span[] = [],
+    moveId?: string
   ) {
-    const mark = this.options.markOf('insert');
+    const baseMark = this.options.markOf('insert');
+    const mark: AuthoredMark =
+      moveId !== undefined && baseMark.kind === 'insert'
+        ? { ...baseMark, move: moveId }
+        : baseMark;
     const parts = spansAround(from, to, left);
     const tokens = parts.flatMap(
       (part) => this.index.slice(part.from, part.to).tokens
@@ -4827,7 +4852,8 @@ class RootRecorder {
     to: number,
     startContext: readonly Context[],
     mode: StrikeMode,
-    reinserted: ReadonlySet<string> = new Set()
+    reinserted: ReadonlySet<string> = new Set(),
+    moveId?: string
   ) {
     const stack: Context[] = [...startContext];
     const opened = new Set<number>();
@@ -4891,10 +4917,17 @@ class RootRecorder {
 
       return true;
     };
+    const deleteMark = (): AuthoredMark => {
+      const base = markOf('delete');
+
+      return moveId !== undefined && base.kind === 'delete'
+        ? { ...base, move: moveId }
+        : base;
+    };
     const strikeMark = (leaf: Context, position: number) =>
       mode === 'move'
-        ? markOf('delete')
-        : (this.ownDeleteNear(leaf, position, to) ?? markOf('delete'));
+        ? deleteMark()
+        : (this.ownDeleteNear(leaf, position, to) ?? deleteMark());
     let openLeaf: Props | null = leafOf(startContext);
     let reopen: Props | null = null;
     let firstSplitLeaf: Context | null = null;
@@ -5076,7 +5109,7 @@ class RootRecorder {
             });
           }
           if (strikeOpIndex !== null) {
-            const mark = markOf('delete');
+            const mark = deleteMark();
 
             if (token.nodeKind === 'text') noteTextStrike(mark);
             this.ops.push({
@@ -5232,9 +5265,7 @@ class RootRecorder {
             ...this.marks(closed.props).filter(
               (mark) => mark.kind === 'insert' || mark.kind === 'delete'
             ),
-            ...(whole && whole.strikeOpIndex !== null
-              ? [markOf('delete')]
-              : []),
+            ...(whole && whole.strikeOpIndex !== null ? [deleteMark()] : []),
           ],
           site: [
             closed.props,
@@ -5916,6 +5947,23 @@ class RootRecorder {
 
     if (!suggested && moved.length === 0) return null;
 
+    const keptUnique: Record<string, EditorJsonValue> = {};
+
+    if (suggested && this.options.unique) {
+      for (const key of this.options.unique.keys()) {
+        if (
+          Object.hasOwn(continued.props, key) &&
+          !Object.hasOwn(rightProps, key)
+        ) {
+          const val = continued.props[key];
+
+          if (isEditorJsonValue(val)) {
+            keptUnique[key] = val;
+          }
+        }
+      }
+    }
+    const kept = Object.keys(keptUnique).length > 0 ? keptUnique : undefined;
     const { at, author, change, inc } = claim;
     const cut = suggested
       ? {
@@ -5936,7 +5984,12 @@ class RootRecorder {
       ]),
     });
 
-    return [...moved, ...(cut ? [{ ...cut, side: 'start' as const }] : [])];
+    return [
+      ...moved,
+      ...(cut
+        ? [{ ...cut, ...(kept ? { kept } : {}), side: 'start' as const }]
+        : []),
+    ];
   }
 
   private splitHistoryTags(
@@ -5946,12 +5999,14 @@ class RootRecorder {
     dropped: ReadonlySet<string> | null,
     claim: AuthoredMark
   ): readonly FormatTag[] {
-    const keys = new Set([
-      ...Object.keys(source.props).filter(
-        (key) => key !== AUTHORED_MARKS_KEY && !Object.hasOwn(output, key)
-      ),
-      ...(dropped ?? []),
-    ]);
+    const keys = new Set(
+      [
+        ...Object.keys(source.props).filter(
+          (key) => key !== AUTHORED_MARKS_KEY && !Object.hasOwn(output, key)
+        ),
+        ...(dropped ?? []),
+      ].filter((key) => !this.options.unique?.has(key))
+    );
 
     if (keys.size === 0) return [];
     const { source: origin, standing, commitWriteId } = this.options;

@@ -1485,6 +1485,22 @@ export const proposeAuthoredComparison = <V extends Value>(
   const wholeBlocks = () => renew(plan.select(ids, 'blocks'));
   const wholeGrids = () =>
     wholeGridChange(editor, comparison.before.document, target, renew(change));
+  const selectedMoves = selectedIds
+    .flatMap((id) => groups.get(id)?.effects ?? [])
+    .filter(
+      (
+        effect
+      ): effect is Extract<
+        ComparedChange['effects'][number],
+        { kind: 'move'; unit: 'block' | 'inline' | 'row' }
+      > =>
+        effect.kind === 'move' &&
+        (effect.unit === 'block' ||
+          effect.unit === 'inline' ||
+          effect.unit === 'row') &&
+        effect.sourceRoot === null &&
+        effect.targetRoot === null
+    );
   const forms = all
     ? [exact, wholeBase, wholeBlocks, wholeGrids]
     : [exact, wholeBlocks, wholeGrids];
@@ -1500,6 +1516,57 @@ export const proposeAuthoredComparison = <V extends Value>(
     }
   };
   let refusal: Readonly<{ value: unknown }> | null = null;
+
+  if (selectedMoves.length === 1) {
+    const [moveEffect] = selectedMoves;
+    const trial: SpeculativeUpdate = { committed: false };
+
+    try {
+      getEditorRuntime(editor).update(
+        (tx) => {
+          registerEditorDraftGuard(editor, guard, 'recorded', 'transaction');
+          tx.authored.propose(
+            input.data !== undefined
+              ? { changeId, data: input.data }
+              : { changeId }
+          );
+          tx.nodes.move({
+            at: [...moveEffect.sourcePath],
+            to: [...moveEffect.targetPath],
+          });
+          const afterMove = tx.value();
+          const afterMoveDoc = {
+            children: afterMove.children,
+            ...(afterMove.roots ? { roots: afterMove.roots } : {}),
+          };
+          const remainder = DocumentChange.between(afterMoveDoc, target);
+
+          if (!remainder.empty) {
+            tx.changes.apply(renewInsertedIds(editor, afterMoveDoc, remainder));
+          }
+        },
+        { skipCorrections: true, speculative: trial }
+      );
+    } catch (error) {
+      if (
+        trial.committed ||
+        editor.read.view.isReadOnly() ||
+        isAuthoredPreview(editor)
+      ) {
+        throw error;
+      }
+    }
+    if (trial.committed) {
+      return { ids: [changeId], mappings, status: 'applied' };
+    }
+    if ('refusal' in trial) {
+      if (isWritePolicyRefusal(trial.refusal)) {
+        throwWritePolicyRefusal(trial.refusal);
+      }
+      refusal = { value: trial.refusal };
+    }
+  }
+
   const tried: unknown[] = [];
 
   for (const form of forms) {

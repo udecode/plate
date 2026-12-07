@@ -216,6 +216,7 @@ const summarizeGroup = (editor: Editor, groupId: string): ReviewSummary => {
     format: 'Formatting',
     insert: 'Insertion',
     mixed: 'Edit',
+    move: 'Move',
     structure: 'Structure',
   }[kind ?? 'mixed'];
 

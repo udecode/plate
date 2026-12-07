@@ -683,9 +683,23 @@ const describeSuggestionPart = (part: AuthoredGroupPart): readonly string[] => {
             ? 'table'
             : formatPropertyName(part.type).toLowerCase()
           : part.unit;
-      const verb = part.action === 'insert' ? 'Add' : 'Delete';
+      const verb =
+        part.action === 'insert'
+          ? 'Add'
+          : part.action === 'move'
+            ? 'Move'
+            : part.action === 'merge'
+              ? 'Merge'
+              : part.action === 'split'
+                ? 'Split'
+                : 'Delete';
 
       return [`${verb} ${part.count === 1 ? noun : `${part.count} ${noun}s`}`];
+    }
+    case 'move': {
+      const preview = contentPreview(part.content);
+
+      return [preview ? `Move “${preview}”` : 'Move content'];
     }
     default: {
       const unsupportedKind: never = kind;
@@ -708,6 +722,7 @@ const describeSuggestion = (details: AuthoredGroupDetails | null) => {
       format: 'Change formatting',
       insert: 'Add content',
       mixed: 'Edit content',
+      move: 'Move content',
       structure: 'Change structure',
     }[details?.changes[0]?.kind ?? 'mixed'],
   ];

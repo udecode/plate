@@ -409,6 +409,17 @@ const settleNode = (node: Node, pass: Pass, site: Site): Node | null => {
     isEditingChange(changeOfLink(link)) &&
     !pass.liveLinkByRootWalk(node, site.root, link);
   const claims = claimsOf(node, facts);
+  if (
+    isText(node) &&
+    claims.some(
+      (mark) =>
+        mark.kind === 'insert' &&
+        mark.move !== undefined &&
+        outcomeOf(facts, mark) === 'reject'
+    )
+  ) {
+    return null;
+  }
   const hasAcceptedInsert = claims.some(
     (mark) => mark.kind === 'insert' && outcomeOf(facts, mark) === 'accept'
   );
@@ -470,6 +481,10 @@ const settleNode = (node: Node, pass: Pass, site: Site): Node | null => {
     if (claim.kind === 'delete') {
       if (outcome === 'accept' && isText(node)) return null;
       if (outcome === 'reject') {
+        if (claim.move !== undefined) {
+          changed = true;
+          continue;
+        }
         kept.push(member.kind === 'held' ? member : heldOf(claim));
         if (member.kind !== 'held') changed = true;
         continue;
@@ -519,7 +534,11 @@ const settleNode = (node: Node, pass: Pass, site: Site): Node | null => {
 
 const deletionAccepted = (node: Node, pass: Pass) =>
   readAuthoredMarks(node).some(
-    (mark) => mark.kind === 'delete' && outcomeOf(pass.facts, mark) === 'accept'
+    (mark) =>
+      (mark.kind === 'delete' && outcomeOf(pass.facts, mark) === 'accept') ||
+      (mark.kind === 'insert' &&
+        mark.move !== undefined &&
+        outcomeOf(pass.facts, mark) === 'reject')
   );
 
 const keptForPendingJoin = (

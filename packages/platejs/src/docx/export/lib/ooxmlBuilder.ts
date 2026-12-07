@@ -1619,10 +1619,40 @@ export const buildOoxmlPackage = (
     let outer = runXml;
 
     if (reviewRun.deletion) {
-      outer = el('w:del', revisionAttrs(reviewRun.deletion), [outer]);
+      if (reviewRun.deletion.move !== undefined) {
+        const rangeId = nextBookmarkId;
+
+        nextBookmarkId += 1;
+        outer = raw(
+          el('w:moveFromRangeStart', {
+            ...revisionAttrs(reviewRun.deletion),
+            'w:id': rangeId,
+            'w:name': reviewRun.deletion.move,
+          }).xml +
+            el('w:moveFrom', revisionAttrs(reviewRun.deletion), [outer]).xml +
+            el('w:moveFromRangeEnd', { 'w:id': rangeId }).xml
+        );
+      } else {
+        outer = el('w:del', revisionAttrs(reviewRun.deletion), [outer]);
+      }
     }
     for (const insertion of reviewRun.insertionsOuterFirst.toReversed()) {
-      outer = el('w:ins', revisionAttrs(insertion), [outer]);
+      if (insertion.move !== undefined) {
+        const rangeId = nextBookmarkId;
+
+        nextBookmarkId += 1;
+        outer = raw(
+          el('w:moveToRangeStart', {
+            ...revisionAttrs(insertion),
+            'w:id': rangeId,
+            'w:name': insertion.move,
+          }).xml +
+            el('w:moveTo', revisionAttrs(insertion), [outer]).xml +
+            el('w:moveToRangeEnd', { 'w:id': rangeId }).xml
+        );
+      } else {
+        outer = el('w:ins', revisionAttrs(insertion), [outer]);
+      }
     }
 
     return outer;

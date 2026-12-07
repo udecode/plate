@@ -1135,7 +1135,7 @@ const composeLogicalGroups = (
     if (indexes.length < 2) continue;
     const ownerIndex =
       indexes.find((index) =>
-        result[index].effects.some(({ kind }) => kind === 'placement')
+        result[index].effects.some(({ kind }) => kind === 'move')
       ) ?? -1;
     if (ownerIndex === -1) continue;
     result = mergeGroups(result, [{ members: indexes, owner: ownerIndex }]);
@@ -2907,6 +2907,183 @@ export const matchComparison = async (
   const changes: ComparedChange[] = [];
   let changeIndex = 0;
   let effectIndex = 0;
+  let moveIndex = 0;
+  const nextMoveId = () => {
+    const id = `${comparisonId}:move:${moveIndex}`;
+
+    moveIndex += 1;
+
+    return id;
+  };
+  const gridRowsOf = (
+    index: ComparisonDocumentIndex,
+    node: ComparisonIndexNode
+  ): ComparisonIndexNode[] => {
+    const rows: ComparisonIndexNode[] = [];
+
+    for (const childIdx of node.childIndexes) {
+      const child = index.nodes[childIdx];
+
+      if (child.structure?.kind === 'grid' && child.structure.role === 'row') {
+        rows.push(child);
+      } else if (child.structure === null && child.kind === 'element') {
+        rows.push(...gridRowsOf(index, child));
+      }
+    }
+
+    return rows;
+  };
+  const cellHasSpan = (cell: ComparisonIndexNode): boolean => {
+    if (cell.structure?.kind === 'grid' && cell.structure.role === 'cell') {
+      const colSpanKey = cell.structure.columnSpan?.key;
+      const rowSpanKey = cell.structure.rowSpan?.key;
+      const cs =
+        colSpanKey !== undefined ? Number(cell.properties[colSpanKey] ?? 1) : 1;
+      const rs =
+        rowSpanKey !== undefined ? Number(cell.properties[rowSpanKey] ?? 1) : 1;
+
+      return cs > 1 || rs > 1;
+    }
+
+    return false;
+  };
+  const suppressedColumnMoveCells = new Set<string>();
+  const detectedColumnMoves: Array<
+    Readonly<{
+      afterSpans: readonly ComparisonSpan[];
+      beforeSpans: readonly ComparisonSpan[];
+      fromIndex: number;
+      sourceRoot: string | null;
+      tablePath: readonly number[];
+      targetRoot: string | null;
+      toIndex: number;
+    }>
+  > = [];
+
+  for (const pair of pairs) {
+    const bGrid = before.nodes[pair.before];
+    const aGrid = after.nodes[pair.after];
+
+    if (
+      bGrid.structure?.kind !== 'grid' ||
+      bGrid.structure.role !== 'grid' ||
+      aGrid.structure?.kind !== 'grid' ||
+      aGrid.structure.role !== 'grid'
+    ) {
+      continue;
+    }
+    const bRows = gridRowsOf(before, bGrid);
+    const aRows = gridRowsOf(after, aGrid);
+    const aRowSet = new Set(aRows.map((row) => row.index));
+    const matchedRows: Array<
+      Readonly<{
+        aCells: readonly ComparisonIndexNode[];
+        bCells: readonly ComparisonIndexNode[];
+      }>
+    > = [];
+
+    for (const bRow of bRows) {
+      const rowPair = byBefore.get(bRow.index);
+
+      if (!rowPair || !aRowSet.has(rowPair.after)) continue;
+      const aRow = after.nodes[rowPair.after];
+      const bCells = bRow.childIndexes.map((idx) => before.nodes[idx]);
+      const aCells = aRow.childIndexes.map((idx) => after.nodes[idx]);
+
+      matchedRows.push({ aCells, bCells });
+    }
+    if (matchedRows.length === 0) continue;
+    const width = matchedRows[0].bCells.length;
+
+    if (width < 2) continue;
+    let uniformPerm: number[] | null = null;
+    let validColumnReorder = true;
+
+    for (const { aCells, bCells } of matchedRows) {
+      if (
+        bCells.length !== width ||
+        aCells.length !== width ||
+        bCells.some(cellHasSpan) ||
+        aCells.some(cellHasSpan)
+      ) {
+        validColumnReorder = false;
+        break;
+      }
+      const aIndexByNode = new Map(
+        aCells.map((cell, col) => [cell.index, col])
+      );
+      const perm: number[] = [];
+
+      for (let col = 0; col < width; col += 1) {
+        const cellPair = byBefore.get(bCells[col].index);
+        const targetCol = cellPair
+          ? aIndexByNode.get(cellPair.after)
+          : undefined;
+
+        if (targetCol === undefined) {
+          validColumnReorder = false;
+          break;
+        }
+        perm.push(targetCol);
+      }
+      if (!validColumnReorder) break;
+      if (uniformPerm === null) uniformPerm = perm;
+      else if (perm.some((val, col) => val !== uniformPerm?.[col])) {
+        validColumnReorder = false;
+        break;
+      }
+    }
+    if (
+      !validColumnReorder ||
+      !uniformPerm ||
+      uniformPerm.every((val, col) => val === col)
+    ) {
+      continue;
+    }
+
+    // Find LIS of `uniformPerm` so stationary columns stay unmoved.
+    const dp = new Array<number>(width).fill(1);
+    const prev = new Array<number>(width).fill(-1);
+    let bestEnd = 0;
+
+    for (let i = 0; i < width; i += 1) {
+      for (let j = 0; j < i; j += 1) {
+        if (uniformPerm[j] < uniformPerm[i] && dp[j] + 1 > dp[i]) {
+          dp[i] = dp[j] + 1;
+          prev[i] = j;
+        }
+      }
+      if (dp[i] > dp[bestEnd]) bestEnd = i;
+    }
+    const stationary = new Set<number>();
+
+    for (let cur = bestEnd; cur !== -1; cur = prev[cur]) stationary.add(cur);
+
+    for (let col = 0; col < width; col += 1) {
+      if (stationary.has(col)) continue;
+      const toIndex = uniformPerm[col];
+      const colBeforeSpans: ComparisonSpan[] = [];
+      const colAfterSpans: ComparisonSpan[] = [];
+
+      for (const { aCells, bCells } of matchedRows) {
+        const bCell = bCells[col];
+        const aCell = aCells[toIndex];
+
+        suppressedColumnMoveCells.add(pairKey(bCell.index, aCell.index));
+        colBeforeSpans.push(bCell.span);
+        colAfterSpans.push(aCell.span);
+      }
+      detectedColumnMoves.push({
+        afterSpans: Object.freeze(colAfterSpans),
+        beforeSpans: Object.freeze(colBeforeSpans),
+        fromIndex: col,
+        sourceRoot: bGrid.root,
+        tablePath: bGrid.path,
+        targetRoot: aGrid.root,
+        toIndex,
+      });
+    }
+  }
   const addChange = (
     beforeSpans: readonly ComparisonSpan[],
     afterSpans: readonly ComparisonSpan[],
@@ -3027,7 +3204,9 @@ export const matchComparison = async (
     if (!pair) continue;
     const source = before.nodes[pair.before];
     const target = after.nodes[pair.after];
-    const isMoved = moved.has(pairKey(pair.before, pair.after));
+    const isMoved =
+      moved.has(pairKey(pair.before, pair.after)) &&
+      !suppressedColumnMoveCells.has(pairKey(pair.before, pair.after));
     const ownPlacement =
       isMoved && !hasMovedMatchedAncestor(pair, moved, before, byBefore);
 
@@ -3080,14 +3259,25 @@ export const matchComparison = async (
 
     addChange(beforeSpans, afterSpans, (add) => {
       if (ownPlacement) {
+        const unit =
+          source.structure?.kind === 'grid' && source.structure.role === 'row'
+            ? ('row' as const)
+            : source.inline
+              ? ('inline' as const)
+              : ('block' as const);
+        const nodeId = storedElementIdOf(source.node) ?? undefined;
+
         add({
           after: afterSpans,
           before: beforeSpans,
-          kind: 'placement',
+          kind: 'move',
+          moveId: nextMoveId(),
+          ...(nodeId !== undefined ? { nodeId } : {}),
           sourcePath: source.path,
           sourceRoot: source.root,
           targetPath: target.path,
           targetRoot: target.root,
+          unit,
         });
       }
       if (propertiesChanged || textPropertiesChanged) {
@@ -3118,6 +3308,23 @@ export const matchComparison = async (
         add({ after: afterSpans, before: beforeSpans, kind: 'structure' });
       }
       differences.forEach((difference) => add({ ...difference, kind: 'text' }));
+    });
+  }
+
+  for (const colMove of detectedColumnMoves) {
+    addChange(colMove.beforeSpans, colMove.afterSpans, (add) => {
+      add({
+        after: colMove.afterSpans,
+        before: colMove.beforeSpans,
+        fromIndex: colMove.fromIndex,
+        kind: 'move',
+        moveId: nextMoveId(),
+        sourceRoot: colMove.sourceRoot,
+        tablePath: colMove.tablePath,
+        targetRoot: colMove.targetRoot,
+        toIndex: colMove.toIndex,
+        unit: 'column',
+      });
     });
   }
 

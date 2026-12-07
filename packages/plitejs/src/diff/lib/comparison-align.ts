@@ -241,7 +241,10 @@ const describedPair = (
 const places = (range: WholeRange, unit: Unit) =>
   range.footprints.some(
     ({ effect, from, to }) =>
-      effect.kind === 'placement' && from === unit.from && to === unit.to
+      effect.kind === 'move' &&
+      effect.unit !== 'text' &&
+      from === unit.from &&
+      to === unit.to
   );
 
 const longestIncreasingByAfter = (candidates: readonly Anchor[]) => {

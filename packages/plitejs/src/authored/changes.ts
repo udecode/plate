@@ -5,6 +5,7 @@ import type { GridSchemaSpec } from '../core/change/v4/grid';
 import { ownedRootsOf } from '../core/element-owned-root-index';
 import type { RecordStore } from '../core/record-store';
 import type { CompiledEditorSchema } from '../core/schema-compiler';
+import { storedElementIdOf } from '../core/stored-element-id';
 import type { GridRoles } from '../core/survival';
 import type { ContentSlice } from '../interfaces/editor';
 import type { Path } from '../interfaces/path';
@@ -19,6 +20,7 @@ import {
   type AuthoredMark,
   AUTHORED_MARKS_KEY,
   isSplitEnd,
+  moveOf,
   readMembers,
 } from './tree/marks';
 import type {
@@ -585,9 +587,30 @@ export const changeOf = (
   gridSpec?: GridSchemaSpec | null
 ): AuthoredChange => {
   const writes = list.filter(({ mark }) => !writesNothing(mark));
-  const kinds = new Set(
-    (writes.length > 0 ? writes : list).map(({ mark }) => KINDS[mark.kind])
+  const active = writes.length > 0 ? writes : list;
+  const moveFromIds = new Set<string>();
+  const moveToIds = new Set<string>();
+
+  for (const { mark } of active) {
+    const moveId = moveOf(mark);
+
+    if (moveId === undefined) continue;
+    if (mark.kind === 'delete') moveFromIds.add(moveId);
+    else if (mark.kind === 'insert') moveToIds.add(moveId);
+  }
+  const hasPairedMove = [...moveFromIds].some((moveId) =>
+    moveToIds.has(moveId)
   );
+  const allMoves =
+    hasPairedMove &&
+    active.every(({ mark }) => {
+      const moveId = moveOf(mark);
+
+      return (
+        moveId !== undefined && moveFromIds.has(moveId) && moveToIds.has(moveId)
+      );
+    });
+  const kinds = new Set(active.map(({ mark }) => KINDS[mark.kind]));
   const ranges = rangesOfOccurrences(list);
 
   const data = readMeta(records, incarnationOf(list[0].mark));
@@ -601,7 +624,7 @@ export const changeOf = (
     ...(data !== undefined ? { data } : {}),
     id,
     incarnations,
-    kind: kinds.size === 1 ? [...kinds][0] : 'mixed',
+    kind: allMoves ? 'move' : kinds.size === 1 ? [...kinds][0] : 'mixed',
     ranges,
     revision: revisionOf(list, readOwnedRoots, gridSpec),
   });
@@ -833,6 +856,35 @@ const isPureColumnSizesSplice = (
   );
 };
 
+const isPureColumnSizesMove = (
+  mark: Extract<AuthoredMark, { kind: 'format' }>,
+  fromIndex: number,
+  toIndex: number,
+  count: number
+): boolean => {
+  const before = Object.hasOwn(mark, 'before') ? mark.before : undefined;
+  const after = mark.write.kind === 'set' ? mark.write.value : undefined;
+
+  if (!Array.isArray(before) || !Array.isArray(after)) return false;
+  if (before.length !== after.length) return false;
+
+  const moved = before.slice(fromIndex, fromIndex + count);
+  const remaining = [
+    ...before.slice(0, fromIndex),
+    ...before.slice(fromIndex + count),
+  ];
+  const insertAt = toIndex > fromIndex ? toIndex - count : toIndex;
+
+  if (insertAt < 0 || insertAt > remaining.length) return false;
+  const expected = [
+    ...remaining.slice(0, insertAt),
+    ...moved,
+    ...remaining.slice(insertAt),
+  ];
+
+  return jsonEqual(expected, after);
+};
+
 type ClassifiedGridPart = Readonly<{
   memberPaths: readonly Path[];
   part: Extract<AuthoredChangePart, { kind: 'grid' }>;
@@ -903,26 +955,45 @@ const classifyGridChange = (
   const coversAll = (
     gridNode: JsonNode,
     gridPath: Path,
-    action: 'delete' | 'insert',
+    action: 'delete' | 'insert' | 'merge' | 'move' | 'split',
     memberPaths: readonly Path[],
-    columnPlaces: readonly number[] | null
+    columnInfo:
+      | Readonly<{ action: 'delete' | 'insert'; places: readonly number[] }>
+      | Readonly<{
+          action: 'move';
+          count: number;
+          fromIndex: number;
+          toIndex: number;
+        }>
+      | null
   ) => {
     const columnSizesKey =
-      columnPlaces === null ? null : gridRoles.columnSizesKeyOf(gridNode);
+      columnInfo === null ? null : gridRoles.columnSizesKeyOf(gridNode);
+    const allowsBothKinds =
+      action === 'move' || action === 'merge' || action === 'split';
 
     return active.every(({ mark, path }) => {
       if (
-        columnPlaces !== null &&
+        columnInfo !== null &&
         columnSizesKey !== null &&
         mark.kind === 'format' &&
         mark.key === columnSizesKey &&
         pathEquals(path, gridPath)
       ) {
-        return isPureColumnSizesSplice(mark, action, columnPlaces);
+        return columnInfo.action === 'move'
+          ? isPureColumnSizesMove(
+              mark,
+              columnInfo.fromIndex,
+              columnInfo.toIndex,
+              columnInfo.count
+            )
+          : isPureColumnSizesSplice(mark, columnInfo.action, columnInfo.places);
       }
 
       return (
-        mark.kind === action &&
+        (allowsBothKinds
+          ? mark.kind === 'delete' || mark.kind === 'insert'
+          : mark.kind === action) &&
         memberPaths.some((member) => isSameOrInside(member, path))
       );
     });
@@ -964,13 +1035,28 @@ const classifyGridChange = (
 
     if (!classified || 'kind' in classified) continue;
 
+    const columnInfo =
+      classified.unit !== 'column'
+        ? null
+        : classified.action === 'move'
+          ? {
+              action: 'move' as const,
+              count: classified.count,
+              fromIndex: classified.fromIndex,
+              toIndex: classified.toIndex,
+            }
+          : {
+              action: classified.action,
+              places: classified.places,
+            };
+
     if (
       coversAll(
         gridNode,
         gridPath,
         classified.action,
         classified.memberPaths,
-        classified.unit === 'column' ? classified.places : null
+        columnInfo
       )
     ) {
       return {
@@ -978,6 +1064,9 @@ const classifyGridChange = (
         part: {
           action: classified.action,
           count: classified.count,
+          ...(classified.action === 'move'
+            ? { fromIndex: classified.fromIndex, toIndex: classified.toIndex }
+            : {}),
           kind: 'grid',
           path: gridPath,
           type: gridType,
@@ -1057,24 +1146,129 @@ const foldParts = (index: AuthoredChangeLookup, ids: readonly string[]) => {
 
     if (gridPart) {
       flush();
-      const uncovered = gridPart.memberPaths.filter(
-        (memberPath) =>
-          !hasCoveredAncestor(gridPart.root, gridPart.part.action, memberPath)
+      const gridActions: ReadonlyArray<'delete' | 'insert'> =
+        gridPart.part.action === 'delete' || gridPart.part.action === 'insert'
+          ? [gridPart.part.action]
+          : ['delete', 'insert'];
+      const uncovered = gridPart.memberPaths.filter((memberPath) =>
+        gridActions.some(
+          (act) => !hasCoveredAncestor(gridPart.root, act, memberPath)
+        )
       );
 
       if (uncovered.length > 0) {
         for (const memberPath of uncovered) {
-          markSeen(gridPart.root, gridPart.part.action, memberPath);
+          for (const act of gridActions) {
+            markSeen(gridPart.root, act, memberPath);
+          }
         }
         parts.push(gridPart.part);
       }
       continue;
     }
 
+    const moveGroups = new Map<
+      string,
+      { from: Occurrence[]; to: Occurrence[] }
+    >();
+
+    for (const occurrence of list) {
+      if (writesNothing(occurrence.mark)) continue;
+      const moveId = moveOf(occurrence.mark);
+
+      if (moveId === undefined) continue;
+      if (
+        (occurrence.mark.kind === 'delete' ||
+          occurrence.mark.kind === 'insert') &&
+        hasCoveredAncestor(
+          occurrence.root,
+          occurrence.mark.kind,
+          occurrence.path
+        )
+      ) {
+        continue;
+      }
+      const bucket = moveGroups.get(moveId) ?? { from: [], to: [] };
+
+      if (occurrence.mark.kind === 'delete') bucket.from.push(occurrence);
+      else if (occurrence.mark.kind === 'insert') bucket.to.push(occurrence);
+      moveGroups.set(moveId, bucket);
+    }
+
+    const pairedMoveOccurrences = new Set<Occurrence>();
+    const emittedMoves = new Set<string>();
+
+    for (const [moveId, bucket] of moveGroups) {
+      if (bucket.from.length > 0 && bucket.to.length > 0) {
+        for (const occ of bucket.from) pairedMoveOccurrences.add(occ);
+        for (const occ of bucket.to) pairedMoveOccurrences.add(occ);
+      } else {
+        moveGroups.delete(moveId);
+      }
+    }
+
     for (const occurrence of list) {
       const { mark, node, path } = occurrence;
 
       if (isCovered(occurrence) || writesNothing(mark)) continue;
+      if (pairedMoveOccurrences.has(occurrence)) {
+        const moveId = moveOf(mark);
+
+        if (moveId !== undefined && !emittedMoves.has(moveId)) {
+          emittedMoves.add(moveId);
+          flush();
+          const bucket = moveGroups.get(moveId);
+
+          if (!bucket || bucket.from.length === 0 || bucket.to.length === 0) {
+            continue;
+          }
+          const firstFrom = bucket.from[0];
+          const lastFrom = bucket.from.at(-1) ?? firstFrom;
+          const firstTo = bucket.to[0];
+          const lastTo = bucket.to.at(-1) ?? firstTo;
+          const sourceId = isText(firstFrom.node)
+            ? undefined
+            : (storedElementIdOf(firstFrom.node as JsonNode) ?? undefined);
+          const parentPath = firstFrom.path.slice(0, -1);
+          const parentNode =
+            index.value && parentPath.length > 0
+              ? (() => {
+                  const children = rootChildrenOf(index.value, firstFrom.root);
+
+                  return children ? nodeAtRootPath(children, parentPath) : null;
+                })()
+              : null;
+          const unit = isText(firstFrom.node)
+            ? ('text' as const)
+            : parentNode &&
+                'children' in parentNode &&
+                Array.isArray(parentNode.children) &&
+                parentNode.children.some((child) => isText(child as Node))
+              ? ('inline' as const)
+              : ('block' as const);
+
+          parts.push({
+            content: sliceOf(bucket.from.map((occ) => occ.node)),
+            fromPath: firstFrom.path,
+            fromRange: {
+              anchor: rangeOf(firstFrom).anchor,
+              focus: rangeOf(lastFrom).focus,
+            },
+            fromRoot: firstFrom.root,
+            kind: 'move',
+            moveId,
+            ...(sourceId !== undefined ? { sourceId } : {}),
+            toPath: firstTo.path,
+            toRange: {
+              anchor: rangeOf(firstTo).anchor,
+              focus: rangeOf(lastTo).focus,
+            },
+            toRoot: firstTo.root,
+            unit,
+          });
+        }
+        continue;
+      }
       if (mark.kind === 'insert' || mark.kind === 'delete') {
         const range = rangeOf(occurrence);
 

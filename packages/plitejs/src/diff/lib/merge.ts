@@ -47,6 +47,8 @@ import {
   DEFAULT_MERGE_WORK_LIMIT,
   mergeTextChildren,
   MergeWorkLimitError,
+  type TextMarkPolicy,
+  type TextMarkPolicyEntry,
 } from './merge-text';
 import {
   buildElementNode,
@@ -438,6 +440,27 @@ export async function merge<V extends Value>(
       currentDoc,
       incomingDoc,
     ]);
+    const textMarkPolicies = new Map<string, TextMarkPolicyEntry>();
+    const defaultTextMarkPolicy: TextMarkPolicyEntry = Object.freeze({
+      exclusiveGroupIds: Object.freeze([] as string[]),
+      expand: 'after',
+    });
+    const markPolicy: TextMarkPolicy = (key) => {
+      const cached = textMarkPolicies.get(key);
+
+      if (cached) return cached;
+      const prop = schema.property({ key, placement: 'text' });
+      const entry: TextMarkPolicyEntry = prop
+        ? Object.freeze({
+            exclusiveGroupIds: prop.exclusive,
+            expand: prop.lifecycle.expand ?? 'after',
+          })
+        : defaultTextMarkPolicy;
+
+      textMarkPolicies.set(key, entry);
+
+      return entry;
+    };
 
     const baseElems = indexDocumentElements(baseDoc, budget);
     const curElems = indexDocumentElements(currentDoc, budget);
@@ -884,7 +907,8 @@ export async function merge<V extends Value>(
           curNode.children,
           incNode.children,
           budget,
-          mergeInlineNode
+          mergeInlineNode,
+          markPolicy
         );
 
         if (textResult.kind === 'conflict') {
@@ -1029,7 +1053,8 @@ export async function merge<V extends Value>(
               cur.node.children,
               inc.node.children,
               budget,
-              mergeInlineNode
+              mergeInlineNode,
+              markPolicy
             );
 
             if (textResult.kind === 'merged') {

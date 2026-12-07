@@ -62,7 +62,7 @@ import {
   type ResolvedGridSelection,
   SelectionApi,
 } from '../interfaces/selection';
-import type { Text } from '../interfaces/text';
+import { type Text, TextApi } from '../interfaces/text';
 import { getDefined } from '../internal/get-defined';
 import {
   readNamedRootChildren,
@@ -202,6 +202,11 @@ import {
   withValueRecords,
 } from './record-store';
 import { readRootEntries } from './root-entries';
+import {
+  expandsAtEnd,
+  expandsAtStart,
+  textPropertyExpandOf,
+} from './schema-compiler';
 import type { CompiledEditorSchema } from './schema-compiler';
 import {
   assertSelectionSupported,
@@ -2271,15 +2276,43 @@ export const getSelectionMarks = <V extends Value>(
     const rest: Record<string, unknown> = { ...nodeProperties };
 
     if (anchor.offset === node.text.length) {
+      const rootName = anchor.root ?? getCurrentSelectionRoot(editor);
+      const schemaApi = getEditorSchema(editor);
+
       for (const key of Object.keys(rest)) {
+        const property = schemaApi.getTextPropertyAt(key, path, rootName);
+
         if (
-          getEditorSchema(editor).getTextPropertyAt(
-            key,
-            path,
-            anchor.root ?? getCurrentSelectionRoot(editor)
-          )?.lifecycle.inclusive === false
+          property &&
+          !expandsAtEnd(textPropertyExpandOf(property.lifecycle))
         ) {
           delete rest[key];
+        }
+      }
+      const nextPath = PathApi.next(path);
+
+      if (getEditorRuntime(editor).hasPath(nextPath)) {
+        const nextNode = NodeApi.get(editor, nextPath);
+
+        if (TextApi.isText(nextNode) && nextNode.text !== '') {
+          const { text: _nextText, ...nextProps } = nextNode;
+
+          for (const [key, value] of Object.entries(nextProps)) {
+            if (Object.hasOwn(rest, key)) continue;
+            const property = schemaApi.getTextPropertyAt(
+              key,
+              nextPath,
+              rootName
+            );
+
+            if (
+              property &&
+              expandsAtStart(textPropertyExpandOf(property.lifecycle)) &&
+              property.role !== 'metadata'
+            ) {
+              rest[key] = value;
+            }
+          }
         }
       }
     }

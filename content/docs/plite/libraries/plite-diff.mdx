@@ -30,7 +30,7 @@ const comparison = await compare({
 Each returned `Comparison` contains:
 
 - `change`: the canonical `DocumentChange` from `before` to `after`.
-- `changes`: grouped `ComparedChange` entries with spans, correspondence, effects, and `requiredChangeIds`.
+- `changes`: grouped `ComparedChange` entries with spans, correspondence, effects (including discriminated `kind: "move"` effects for `unit: "block" | "inline" | "row"`, `unit: "column"`, and unambiguous 1:1 `unit: "text"`), and `requiredChangeIds`.
 - `diagnostics`: warnings or notices such as `ambiguous`, `coarse-replacement`, `unsupported-structure`, or `work-limit`.
 - `before` and `after`: `ComparisonSnapshot` values holding the validated document, schema identity, and non-content envelope fingerprint.
 
@@ -92,7 +92,7 @@ if (merged.kind === "ready") {
 ```
 
 - `merge` is pure and stateless: pass deterministic `resolutions` (`"current"`, `"incoming"`, `"both"`, or a closed `ContentSlice` for `"custom"`) back on subsequent calls until `merged.kind === "ready"`.
-- Disjoint edits on both branches (including separated text edits inside one paragraph and concurrent identical-text inserts) merge automatically.
+- Disjoint edits on both branches (including separated text edits inside one paragraph and concurrent identical-text inserts) merge automatically, honoring schema-declared text-property `expand` (`"after" | "before" | "both" | "none"`) boundary gravity and exclusive mark groups across concurrent inserts and formatting changes.
 - Overlapping edits return `{ kind: "conflicts", preview, conflicts }` where each `MergeConflict` carries a deterministic `id`, `reason` (`"text-overlap"`, `"property"`, `"delete-edit"`, `"placement"`, `"structure"`, `"root"`, or `"schema"`), conflicting `properties` when applicable, `choices`, and `previewSpans`.
 - Invalid inputs, schema violations, stale resolutions, or exceeded step budgets return `{ kind: "blocked", reason }`.
 

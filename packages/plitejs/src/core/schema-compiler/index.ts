@@ -53,6 +53,9 @@ export {
 } from './targets';
 export {
   defaultSplitOf,
+  expandsAtEnd,
+  expandsAtStart,
+  textPropertyExpandOf,
   type CompiledEditorSchema,
   type CompiledSchemaConstructionPlan,
   type CompiledSchemaContentProgram,

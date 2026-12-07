@@ -147,8 +147,8 @@ const effectLabels: Record<ComparisonEffect['kind'], string> = {
   delete: 'Deletion',
   insert: 'Insertion',
   join: 'Join',
+  move: 'Move',
   'node-type': 'Type change',
-  placement: 'Move',
   property: 'Properties',
   'root-create': 'Root created',
   'root-delete': 'Root deleted',
@@ -485,7 +485,28 @@ function EffectDetails({
   if (effect.kind === 'delete') {
     return <TextSide side="before" text={effect.beforeText} />;
   }
-  if (effect.kind === 'placement') {
+  if (effect.kind === 'move') {
+    if (effect.unit === 'text') {
+      return (
+        <div className="min-w-0 space-y-1">
+          <p
+            className="truncate text-sm text-foreground"
+            title={effect.afterText}
+          >
+            {effect.afterText}
+          </p>
+          <p className="font-mono text-xs text-muted-foreground">Moved text</p>
+        </div>
+      );
+    }
+    if (effect.unit === 'column') {
+      return (
+        <p className="font-mono text-xs text-muted-foreground">
+          {effect.sourceRoot ?? 'document'}:{effect.tablePath.join('.')} col{' '}
+          {effect.fromIndex + 1} → col {effect.toIndex + 1}
+        </p>
+      );
+    }
     const preview =
       movedNodePreview(
         comparison.after,

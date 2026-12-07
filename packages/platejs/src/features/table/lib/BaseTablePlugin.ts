@@ -2072,7 +2072,9 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
         canMerge: (options: TableTargetOptions = {}) => {
           if (
             !store.get().allowCellSpanEditing ||
-            !canMutateTableStructure(viewEditor, state)
+            !canMutateTableStructure(viewEditor, state, undefined, {
+              allowPropose: true,
+            })
           ) {
             return false;
           }
@@ -2080,17 +2082,22 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
 
           return (
             !!view &&
-            canMutateTableStructure(viewEditor, state, view.table) &&
+            canMutateTableStructure(viewEditor, state, view.table, {
+              allowPropose: true,
+            }) &&
             view.anchors.length > 1 &&
             toPublicTableSelection(view).rectangular
           );
         },
         canSplit: (options: TableSplitOptions = {}) => {
           const subdivision = resolveSplitSubdivision(options);
+          const allowPropose = subdivision === null;
 
           if (
             !store.get().allowCellSpanEditing ||
-            !canMutateTableStructure(viewEditor, state)
+            !canMutateTableStructure(viewEditor, state, undefined, {
+              allowPropose,
+            })
           ) {
             return false;
           }
@@ -2098,7 +2105,9 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
 
           if (
             !view ||
-            !canMutateTableStructure(viewEditor, state, view.table)
+            !canMutateTableStructure(viewEditor, state, view.table, {
+              allowPropose,
+            })
           ) {
             return false;
           }
@@ -2643,6 +2652,126 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               const [destination, ...sources] = view.anchors;
 
               if (!destination) return false;
+              if (isAuthoredProposeActive(activeEditor)) {
+                let bandStart = view.bounds.minRow;
+                let bandEnd = view.bounds.maxRow;
+                let expanded = true;
+
+                while (expanded) {
+                  expanded = false;
+                  for (const anchor of view.grid.anchors) {
+                    const anchorEnd = anchor.row + anchor.rowSpan - 1;
+
+                    if (anchorEnd < bandStart || anchor.row > bandEnd) continue;
+                    if (anchor.row < bandStart) {
+                      bandStart = anchor.row;
+                      expanded = true;
+                    }
+                    if (anchorEnd > bandEnd) {
+                      bandEnd = anchorEnd;
+                      expanded = true;
+                    }
+                  }
+                }
+
+                const absorbedKeys = new Set(
+                  sources.map((anchor) => anchor.path.join(','))
+                );
+                const nonDefaultSourceChildren = sources.flatMap((anchor) =>
+                  hasDefaultCellContent(editor, anchor.cell)
+                    ? []
+                    : anchor.cell.children
+                );
+                const destChildren =
+                  nonDefaultSourceChildren.length > 0 &&
+                  hasDefaultCellContent(editor, destination.cell)
+                    ? nonDefaultSourceChildren
+                    : [
+                        ...destination.cell.children,
+                        ...nonDefaultSourceChildren,
+                      ];
+                const newRows: TableRowElement[] = [];
+
+                for (
+                  let rowIndex = bandStart;
+                  rowIndex <= bandEnd;
+                  rowIndex++
+                ) {
+                  const rowNode = view.table.children[rowIndex] as
+                    | TableRowElement
+                    | undefined;
+
+                  if (!rowNode) return false;
+                  const nextCells = rowNode.children.flatMap(
+                    (cell, cellIndex) => {
+                      if (
+                        rowIndex === destination.row &&
+                        cellIndex === destination.cellIndex
+                      ) {
+                        return [
+                          {
+                            ...cell,
+                            children: destChildren,
+                            colSpan:
+                              view.bounds.maxCol - view.bounds.minCol + 1,
+                            rowSpan:
+                              view.bounds.maxRow - view.bounds.minRow + 1,
+                          },
+                        ];
+                      }
+                      if (absorbedKeys.has(`${rowIndex},${cellIndex}`)) {
+                        return [];
+                      }
+
+                      return [cell];
+                    }
+                  );
+
+                  newRows.push({
+                    ...rowNode,
+                    children: nextCells,
+                  });
+                }
+
+                const insertOpts =
+                  view.root === undefined
+                    ? { at: view.tablePath.concat(bandEnd + 1) }
+                    : {
+                        at: view.tablePath.concat(bandEnd + 1),
+                        root: view.root,
+                      };
+
+                tx.nodes.insert(newRows, insertOpts);
+                for (
+                  let rowIndex = bandEnd;
+                  rowIndex >= bandStart;
+                  rowIndex--
+                ) {
+                  const removeOpts =
+                    view.root === undefined
+                      ? { at: view.tablePath.concat(rowIndex) }
+                      : {
+                          at: view.tablePath.concat(rowIndex),
+                          root: view.root,
+                        };
+
+                  tx.nodes.remove(removeOpts);
+                }
+                const destPath = view.tablePath.concat(
+                  destination.row,
+                  destination.cellIndex
+                );
+
+                tx.selection.set(
+                  SelectionApi.grid({
+                    anchorCellPath: destPath,
+                    focusCellPath: destPath,
+                    ...(view.root === undefined ? {} : { root: view.root }),
+                  })
+                );
+
+                return true;
+              }
               const destinationKey =
                 view.cellKeys[view.anchors.indexOf(destination)];
 
@@ -2734,6 +2863,11 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               const view = selectionView(options);
 
               if (!view) return false;
+              const proposing = isAuthoredProposeActive(activeEditor);
+
+              if (subdivision !== null && proposing) {
+                return false;
+              }
               const atPath = (path: Path): Location =>
                 view.root === undefined
                   ? path
@@ -2898,6 +3032,152 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
                 );
 
               if (mergedEntries.length === 0) return false;
+
+              if (proposing) {
+                let bandStart = Math.min(
+                  ...mergedEntries.map(({ anchor }) => anchor.row)
+                );
+                let bandEnd = Math.max(
+                  ...mergedEntries.map(
+                    ({ anchor }) => anchor.row + anchor.rowSpan - 1
+                  )
+                );
+                let expanded = true;
+
+                while (expanded) {
+                  expanded = false;
+                  for (const anchor of view.grid.anchors) {
+                    const anchorEnd = anchor.row + anchor.rowSpan - 1;
+
+                    if (anchorEnd < bandStart || anchor.row > bandEnd) continue;
+                    if (anchor.row < bandStart) {
+                      bandStart = anchor.row;
+                      expanded = true;
+                    }
+                    if (anchorEnd > bandEnd) {
+                      bandEnd = anchorEnd;
+                      expanded = true;
+                    }
+                  }
+                }
+
+                const mergedPathKeys = new Set(
+                  mergedEntries.map(({ anchor }) => anchor.path.join(','))
+                );
+                const insertionsByRow = new Map<number, TableGridAnchor[]>();
+
+                for (const { anchor } of mergedEntries) {
+                  for (
+                    let { row } = anchor;
+                    row < anchor.row + anchor.rowSpan;
+                    row++
+                  ) {
+                    const rowList = insertionsByRow.get(row) ?? [];
+
+                    rowList.push(anchor);
+                    insertionsByRow.set(row, rowList);
+                  }
+                }
+
+                const newRows: TableRowElement[] = [];
+
+                for (
+                  let rowIndex = bandStart;
+                  rowIndex <= bandEnd;
+                  rowIndex++
+                ) {
+                  const rowNode = view.table.children[rowIndex] as
+                    | TableRowElement
+                    | undefined;
+
+                  if (!rowNode) return false;
+                  const rowHeader = isHeaderTableRow(rowNode);
+                  const existingAnchors =
+                    view.context.grid.anchorsByRow[rowIndex] ?? [];
+                  const nextCells = rowNode.children.map((cell, cellIndex) => {
+                    if (!mergedPathKeys.has(`${rowIndex},${cellIndex}`)) {
+                      return cell;
+                    }
+                    const {
+                      colSpan: _colSpan,
+                      rowSpan: _rowSpan,
+                      ...rest
+                    } = cell;
+
+                    return rest;
+                  });
+                  const rowMergedAnchors = insertionsByRow.get(rowIndex) ?? [];
+                  const descending = [...rowMergedAnchors].sort(
+                    (left, right) => right.col - left.col
+                  );
+
+                  for (const merged of descending) {
+                    const insertionIndex =
+                      rowIndex === merged.row
+                        ? merged.cellIndex + 1
+                        : (existingAnchors.find(
+                            (anchor) => anchor.col >= merged.col
+                          )?.cellIndex ?? nextCells.length);
+                    const count =
+                      rowIndex === merged.row
+                        ? merged.colSpan - 1
+                        : merged.colSpan;
+
+                    if (count > 0) {
+                      nextCells.splice(
+                        insertionIndex,
+                        0,
+                        ...Array.from({ length: count }, () =>
+                          createTableCell(editor, {
+                            header: rowHeader,
+                            row: rowNode,
+                          })
+                        )
+                      );
+                    }
+                  }
+
+                  newRows.push({
+                    ...rowNode,
+                    children: nextCells,
+                  });
+                }
+
+                tx.nodes.insert(
+                  newRows,
+                  insertOptions(view.tablePath.concat(bandEnd + 1))
+                );
+                for (
+                  let rowIndex = bandEnd;
+                  rowIndex >= bandStart;
+                  rowIndex--
+                ) {
+                  tx.nodes.remove(
+                    insertOptions(view.tablePath.concat(rowIndex))
+                  );
+                }
+
+                if (view.anchors.length === 1) {
+                  const first = mergedEntries[0]?.anchor;
+
+                  if (first) {
+                    const selPath = view.tablePath.concat(
+                      first.row,
+                      first.cellIndex
+                    );
+
+                    tx.selection.set(
+                      SelectionApi.grid({
+                        anchorCellPath: selPath,
+                        focusCellPath: selPath,
+                        ...(view.root === undefined ? {} : { root: view.root }),
+                      })
+                    );
+                  }
+                }
+
+                return true;
+              }
 
               for (const { key } of mergedEntries) {
                 tx.nodes.unset(['colSpan', 'rowSpan'], { at: key });
@@ -3956,14 +4236,6 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               if (authored?.gridLocked(view.table)) {
                 return false;
               }
-              if (
-                isAuthoredProposeActive(activeEditor) &&
-                view.grid.anchors.some(
-                  (anchor) => anchor.colSpan > 1 || anchor.rowSpan > 1
-                )
-              ) {
-                return false;
-              }
 
               const { maxRow, minRow } = view.bounds;
 
@@ -4029,14 +4301,6 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               const authored = getOptionalAuthoredRead(activeEditor);
 
               if (authored?.gridLocked(view.table)) {
-                return false;
-              }
-              if (
-                isAuthoredProposeActive(activeEditor) &&
-                view.grid.anchors.some(
-                  (anchor) => anchor.colSpan > 1 || anchor.rowSpan > 1
-                )
-              ) {
                 return false;
               }
 

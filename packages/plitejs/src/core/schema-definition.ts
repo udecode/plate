@@ -982,16 +982,54 @@ function textProperty(
   if (key) assertPropertyKey(key);
   assertOnlyKeys(
     options,
-    ['copy', 'exclusive', 'inclusive', 'role', 'split', 'target', 'typeChange'],
+    [
+      'copy',
+      'exclusive',
+      'expand',
+      'inclusive',
+      'role',
+      'split',
+      'target',
+      'typeChange',
+    ],
     'schema.textProperty options'
   );
   assertPropertyCopyPolicy(value, options.copy, 'schema.textProperty');
+
+  const { expand } = options;
+
+  if (
+    expand !== undefined &&
+    expand !== 'after' &&
+    expand !== 'before' &&
+    expand !== 'both' &&
+    expand !== 'none'
+  ) {
+    throw new Error(
+      `schema.textProperty expand must be 'after', 'before', 'both', or 'none'.`
+    );
+  }
+  const inclusiveFromExpand =
+    expand === undefined ? undefined : expand === 'after' || expand === 'both';
+
+  if (
+    options.inclusive !== undefined &&
+    inclusiveFromExpand !== undefined &&
+    options.inclusive !== inclusiveFromExpand
+  ) {
+    throw new Error(
+      `schema.textProperty inclusive (${String(options.inclusive)}) contradicts expand ('${expand}').`
+    );
+  }
+  const inclusive = options.inclusive ?? inclusiveFromExpand ?? true;
+  const defaultExpand = inclusive ? 'after' : 'none';
 
   return cloneFrozenDeclaration(
     {
       copy: options.copy ?? 'preserve',
       ...(options.exclusive ? { exclusive: options.exclusive } : {}),
-      inclusive: options.inclusive ?? true,
+      ...(expand !== undefined && expand !== defaultExpand ? { expand } : {}),
+      inclusive,
       ...(key ? { key } : {}),
       placement: 'text' as const,
       role: options.role ?? 'content',

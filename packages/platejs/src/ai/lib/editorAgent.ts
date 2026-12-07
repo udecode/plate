@@ -1802,7 +1802,7 @@ const isStoredGridPartVisible = (
   resolvedFilter: ReturnType<typeof resolveVisibilityFilter>,
   change: AuthoredChange,
   partPath: Path,
-  unit: 'column' | 'grid' | 'row',
+  unit: 'cell' | 'column' | 'grid' | 'row',
   root?: RootKey
 ): boolean => {
   if (resolvedFilter === 'allow-all') return true;
@@ -1917,6 +1917,15 @@ const summarizeAuthoredChange = (
       if (!isPathVisible(editor, filter, part.path, root)) continue;
 
       fragments.push(`${part.action} ${part.type}`);
+    } else if (part.kind === 'move') {
+      const movedText = (part.content?.content ?? [])
+        .map((n) => NodeApi.string(n))
+        .join(' ')
+        .trim();
+
+      fragments.push(
+        movedText ? `move ${part.unit} "${movedText}"` : `move ${part.unit}`
+      );
     } else if (part.kind === 'grid') {
       if (
         !isStoredGridPartVisible(
@@ -1999,6 +2008,16 @@ const isChangeVisible = (
               basePath,
               root
             ))
+        ) {
+          return false;
+        }
+      } else if (part.kind === 'move') {
+        const fromRoot = part.fromRoot === 'main' ? undefined : part.fromRoot;
+        const toRoot = part.toRoot === 'main' ? undefined : part.toRoot;
+
+        if (
+          !isRangeVisible(editor, resolvedFilter, part.fromRange, fromRoot) ||
+          !isRangeVisible(editor, resolvedFilter, part.toRange, toRoot)
         ) {
           return false;
         }

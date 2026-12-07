@@ -62,12 +62,13 @@ export const isAuthoredProposeActive = (editor: Editor): boolean => {
 export const canMutateTableStructure = (
   editor: Editor,
   state: Pick<TableReadState, 'view'>,
-  table?: Element
+  table?: Element,
+  options?: Readonly<{ allowPropose?: boolean }>
 ): boolean => {
   if (
     state.view.isReadOnly() ||
     isAuthoredPreviewView(editor) ||
-    isAuthoredProposeActive(editor)
+    (!options?.allowPropose && isAuthoredProposeActive(editor))
   ) {
     return false;
   }
@@ -176,14 +177,20 @@ export const planTableColumnMove = (
   options: TableAxisMoveOptions
 ) => {
   validateAxisMoveOptions('column', options);
-  if (!canMutateTableStructure(editor, state)) return null;
+  if (
+    !canMutateTableStructure(editor, state, undefined, { allowPropose: true })
+  ) {
+    return null;
+  }
 
   const resolved = resolveDirectTableTarget(state, types, options.at);
 
   if (!resolved) return null;
   const [table, tablePath] = resolved.tableEntry;
 
-  if (!canMutateTableStructure(editor, state, table)) return null;
+  if (!canMutateTableStructure(editor, state, table, { allowPropose: true })) {
+    return null;
+  }
 
   const tableContext = createDetachedTableContext(table, tablePath);
 
@@ -280,14 +287,20 @@ export const planTableRowMove = (
   options: TableAxisMoveOptions
 ) => {
   validateAxisMoveOptions('row', options);
-  if (!canMutateTableStructure(editor, state)) return null;
+  if (
+    !canMutateTableStructure(editor, state, undefined, { allowPropose: true })
+  ) {
+    return null;
+  }
 
   const resolved = resolveDirectTableTarget(state, types, options.at);
 
   if (!resolved) return null;
   const [table, tablePath] = resolved.tableEntry;
 
-  if (!canMutateTableStructure(editor, state, table)) return null;
+  if (!canMutateTableStructure(editor, state, table, { allowPropose: true })) {
+    return null;
+  }
 
   const tableContext = createDetachedTableContext(table, tablePath);
 

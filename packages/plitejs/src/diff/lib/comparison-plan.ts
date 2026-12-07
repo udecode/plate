@@ -36,6 +36,7 @@ import {
   type ComparisonIndexNode,
 } from './comparison-index';
 import {
+  COMPARISON_WORD,
   type ComparisonDocument,
   comparisonElementIdCoverage,
   disjointSets,
@@ -372,7 +373,9 @@ const contentWindow = (
       structural:
         addsOrRemoves ||
         input.effects.some(
-          ({ kind }) => kind === 'placement' || kind === 'wrapper'
+          (effect) =>
+            (effect.kind === 'move' && effect.unit !== 'text') ||
+            effect.kind === 'wrapper'
         ),
       text: reading.before.text !== reading.after.text,
     },
@@ -1172,6 +1175,146 @@ const mergeTied = (
   );
 };
 
+const WORD_LETTER = /\p{L}/u;
+const MIN_MOVED_TEXT_LENGTH = 3;
+
+const countDocWords = (index: ComparisonDocumentIndex): Map<string, number> => {
+  const counts = new Map<string, number>();
+
+  for (const node of index.nodes) {
+    if (node.kind !== 'text') continue;
+    for (const match of node.text.matchAll(COMPARISON_WORD)) {
+      const word = match[0];
+
+      if (word.length < MIN_MOVED_TEXT_LENGTH || !WORD_LETTER.test(word)) {
+        continue;
+      }
+      counts.set(word, (counts.get(word) ?? 0) + 1);
+    }
+  }
+
+  return counts;
+};
+
+const extractWordsFromText = (text: string): string[] => {
+  const words: string[] = [];
+
+  for (const match of text.matchAll(COMPARISON_WORD)) {
+    const word = match[0];
+
+    if (word.length >= MIN_MOVED_TEXT_LENGTH && WORD_LETTER.test(word)) {
+      words.push(word);
+    }
+  }
+
+  return words;
+};
+
+const annotateMovedText = (
+  groups: readonly ComparedChange[],
+  beforeIndex: ComparisonDocumentIndex,
+  afterIndex: ComparisonDocumentIndex
+): readonly ComparedChange[] => {
+  const candidateGroups = groups.some(
+    (group) =>
+      !group.effects.some((effect) => effect.kind === 'move') &&
+      group.effects.some(
+        (effect) =>
+          (effect.kind === 'delete' && effect.beforeText.length > 0) ||
+          (effect.kind === 'text' && effect.beforeText.length > 0)
+      ) &&
+      group.effects.some(
+        (effect) =>
+          (effect.kind === 'insert' && effect.afterText.length > 0) ||
+          (effect.kind === 'text' && effect.afterText.length > 0)
+      )
+  );
+
+  if (!candidateGroups) return groups;
+
+  const beforeDocCounts = countDocWords(beforeIndex);
+  const afterDocCounts = countDocWords(afterIndex);
+  let changed = false;
+
+  const updated = groups.map((group) => {
+    if (group.effects.some((effect) => effect.kind === 'move')) return group;
+
+    const removedByWord = new Map<
+      string,
+      Array<Readonly<{ effect: ComparisonEffect; text: string }>>
+    >();
+    const addedByWord = new Map<
+      string,
+      Array<Readonly<{ effect: ComparisonEffect; text: string }>>
+    >();
+
+    for (const effect of group.effects) {
+      if (effect.kind === 'delete' || effect.kind === 'text') {
+        for (const word of extractWordsFromText(effect.beforeText)) {
+          const list = removedByWord.get(word) ?? [];
+
+          list.push({ effect, text: effect.beforeText });
+          removedByWord.set(word, list);
+        }
+      }
+      if (effect.kind === 'insert' || effect.kind === 'text') {
+        for (const word of extractWordsFromText(effect.afterText)) {
+          const list = addedByWord.get(word) ?? [];
+
+          list.push({ effect, text: effect.afterText });
+          addedByWord.set(word, list);
+        }
+      }
+    }
+
+    const moveEffects: ComparisonEffect[] = [];
+    let moveOrdinal = 0;
+
+    for (const [word, remEntries] of removedByWord) {
+      const addEntries = addedByWord.get(word);
+
+      if (
+        !addEntries ||
+        remEntries.length !== 1 ||
+        addEntries.length !== 1 ||
+        beforeDocCounts.get(word) !== 1 ||
+        afterDocCounts.get(word) !== 1
+      ) {
+        continue;
+      }
+      const rem = remEntries[0].effect;
+      const add = addEntries[0].effect;
+
+      if (rem === add) continue;
+      const moveId = `${group.id}:move-text:${moveOrdinal}`;
+
+      moveOrdinal += 1;
+      moveEffects.push(
+        Object.freeze({
+          after: add.after,
+          afterText: word,
+          before: rem.before,
+          beforeText: word,
+          id: moveId,
+          kind: 'move' as const,
+          moveId,
+          unit: 'text' as const,
+        })
+      );
+    }
+
+    if (moveEffects.length === 0) return group;
+    changed = true;
+
+    return Object.freeze({
+      ...group,
+      effects: Object.freeze([...group.effects, ...moveEffects]),
+    });
+  });
+
+  return changed ? Object.freeze(updated) : groups;
+};
+
 export const planComparison = (input: PlanInput): ComparisonPlan => {
   let { groups } = input;
 
@@ -1186,9 +1329,15 @@ export const planComparison = (input: PlanInput): ComparisonPlan => {
 
     if (ties.length === 0) {
       const change = walked.select('all');
+      const annotatedChanges = annotateMovedText(
+        walked.changes,
+        input.beforeIndex,
+        input.afterIndex
+      );
       const plan: ComparisonPlan = Object.freeze({
         ...walked,
         change,
+        changes: annotatedChanges,
       });
 
       PLANS.set(plan.change, plan);

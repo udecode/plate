@@ -913,10 +913,17 @@ const compileDocxImportTarget = <V extends Value>(
               const rev = revisionsById.get(id);
 
               if (!rev) continue;
+              const isPairedMove = Boolean(
+                rev.moveName && pairedMoveNames.has(rev.moveName)
+              );
+
               marks.push({
                 at: rev.createdAt,
                 author: rev.authorId,
                 change: changeIdFor(rev),
+                ...(isPairedMove && rev.moveName
+                  ? { inc: `docx-move:${rev.moveName}`, move: rev.moveName }
+                  : {}),
                 kind: revMode,
               });
             }

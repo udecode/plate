@@ -188,6 +188,10 @@ export type SchemaPropertySplitPolicy = 'drop' | 'preserve';
 export type SchemaPropertyCopyPolicy = 'drop' | 'preserve';
 export type SchemaPropertyTypeChangePolicy = 'drop' | 'preserve-if-allowed';
 /**
+ * Peritext boundary expansion policy for a text property at mark edges.
+ */
+export type SchemaPropertyExpandPolicy = 'after' | 'before' | 'both' | 'none';
+/**
  * Whether where content lands decides an element property. `rebase`: a text
  * move may change it, such as a depth. `adopt`: a text move may change it,
  * and a block copy or move may take it from where it lands, such as a list.
@@ -204,6 +208,11 @@ export type SchemaPropertyExclusiveGroup<TId extends string = string> =
 export type SchemaTextPropertyOptions = Readonly<{
   copy?: SchemaPropertyCopyPolicy;
   exclusive?: readonly SchemaPropertyExclusiveGroup[];
+  /**
+   * Peritext boundary expansion policy for inserts at this mark's edges.
+   * Defaults to `'after'` when `inclusive !== false` and `'none'` when `inclusive === false`.
+   */
+  expand?: SchemaPropertyExpandPolicy;
   inclusive?: boolean;
   role?: SchemaPropertyRole;
   split?: SchemaPropertySplitPolicy;
@@ -286,6 +295,7 @@ export type SchemaTextProperty<
 > = Readonly<{
   copy: SchemaPropertyCopyPolicy;
   exclusive?: readonly SchemaPropertyExclusiveGroup[];
+  expand?: SchemaPropertyExpandPolicy;
   inclusive: boolean;
   key: TKey;
   placement: 'text';
@@ -1016,10 +1026,14 @@ export type EditorSchemaPropertyQuery = Readonly<{
 
 /** Immutable compiled property facts returned by `state.schema.property()`. */
 export type EditorSchemaProperty = Readonly<{
+  /** Exclusive group IDs declared for this text property (empty for element properties). */
+  exclusive: readonly string[];
   id: string;
   key: SchemaPropertyKey;
   lifecycle: Readonly<{
     copy: SchemaPropertyCopyPolicy;
+    /** Peritext boundary expansion policy (`null` for element properties). */
+    expand: SchemaPropertyExpandPolicy | null;
     inclusive: boolean | null;
     /** Always `preserve` for a text property. */
     landing: SchemaPropertyLandingPolicy;

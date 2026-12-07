@@ -73,11 +73,31 @@ export type ComparisonEffect = ComparisonEffectBase &
         kind: 'property';
       }>
     | Readonly<{
-        kind: 'placement';
+        kind: 'move';
+        moveId: string;
+        nodeId?: string;
         sourcePath: readonly number[];
         sourceRoot: string | null;
         targetPath: readonly number[];
         targetRoot: string | null;
+        unit: 'block' | 'inline' | 'row';
+      }>
+    | Readonly<{
+        fromIndex: number;
+        kind: 'move';
+        moveId: string;
+        sourceRoot: string | null;
+        tablePath: readonly number[];
+        targetRoot: string | null;
+        toIndex: number;
+        unit: 'column';
+      }>
+    | Readonly<{
+        afterText: string;
+        beforeText: string;
+        kind: 'move';
+        moveId: string;
+        unit: 'text';
       }>
     | Readonly<{
         kind: 'split';

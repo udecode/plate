@@ -16,6 +16,7 @@ export type AuthoredChangeKind =
   | 'format'
   | 'insert'
   | 'mixed'
+  | 'move'
   | 'structure';
 
 /** One pending change, read from the review marks it left in the document. */
@@ -69,14 +70,32 @@ export type AuthoredChangePart =
       type: string;
     }>
   | Readonly<{
-      action: 'delete' | 'insert';
+      action: 'delete' | 'insert' | 'merge' | 'move' | 'split';
       count: number;
+      /** Starting row or column index before a `move`. */
+      fromIndex?: number;
       kind: 'grid';
       /** Path to the owning grid element in the stored document (root comes from `change.ranges[0]`). */
       path: Path;
+      /** Ending row or column index after a `move`. */
+      toIndex?: number;
       /** Schema element type of the grid. */
       type: string;
-      unit: 'column' | 'grid' | 'row';
+      unit: 'cell' | 'column' | 'grid' | 'row';
+    }>
+  | Readonly<{
+      content: ContentSlice | null;
+      fromPath: Path;
+      fromRange: Range;
+      fromRoot: string;
+      kind: 'move';
+      moveId: string;
+      /** Original element id of the moved node when present. */
+      sourceId?: string;
+      toPath: Path;
+      toRange: Range;
+      toRoot: string;
+      unit: 'block' | 'inline' | 'text';
     }>
   | Readonly<{
       after: Readonly<Record<string, unknown>>;

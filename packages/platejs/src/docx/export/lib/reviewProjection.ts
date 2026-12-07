@@ -21,7 +21,12 @@ import { toDocxCellBorders } from '../../internal/tableBorders';
 import type { DocxDiagnostic } from '../../internal/types';
 
 /** A change as Word stores it; `id` numbers the change across the file. */
-export type DocxRevision = Readonly<{ at: number; author: string; id: number }>;
+export type DocxRevision = Readonly<{
+  at: number;
+  author: string;
+  id: number;
+  move?: string;
+}>;
 
 export type ReviewRun = Readonly<{
   deletion: DocxRevision | null;
@@ -468,15 +473,26 @@ export const createReviewProjection = (
     at,
     author,
     change,
+    kind,
+    move,
   }: AuthoredDocumentReviewMark): DocxRevision => {
-    let id = revisionIds.get(change);
+    const revKey =
+      move !== undefined && (kind === 'delete' || kind === 'insert')
+        ? `${change}\0${kind}\0${move}`
+        : change;
+    let id = revisionIds.get(revKey);
 
     if (id === undefined) {
       id = revisionIds.size + 1;
-      revisionIds.set(change, id);
+      revisionIds.set(revKey, id);
     }
 
-    return { at, author: resolveAuthor(author), id };
+    return {
+      at,
+      author: resolveAuthor(author),
+      id,
+      ...(move !== undefined ? { move } : {}),
+    };
   };
   const build = (
     nodes: readonly Descendant[],

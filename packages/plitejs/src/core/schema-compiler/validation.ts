@@ -640,6 +640,7 @@ export const collectSchemaKeyDiagnostics = (
               ? [
                   'copy',
                   'exclusive',
+                  'expand',
                   'inclusive',
                   'key',
                   'placement',

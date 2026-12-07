@@ -10,6 +10,7 @@ import { isEditingChange } from '../facts/editing';
 import type { FormatTag, FormatWrite } from './layers';
 
 export const AUTHORED_MARKS_KEY = 'authored';
+export const GRID_SPLIT_ACTION = 'split' as const;
 
 export const isAuthoredSetValued = (_node: unknown, key: string) =>
   key === AUTHORED_MARKS_KEY;
@@ -126,13 +127,34 @@ export type AuthoredMark =
         key?: undefined;
         kind: Exclude<
           AuthoredMarkKind,
-          'format' | 'insert' | 'join' | 'joined' | 'split'
+          'delete' | 'format' | 'insert' | 'join' | 'joined' | 'split'
         >;
+      }>)
+  | (MarkBase &
+      NoGave &
+      Readonly<{
+        cut?: undefined;
+        follows?: undefined;
+        key?: undefined;
+        kind: 'delete';
+        /**
+         * Move pair identifier linking this struck source to its matching
+         * `insert` destination within the same incarnation.
+         */
+        move?: string;
       }>)
   | (MarkBase &
       Follows &
       NoGave &
-      Readonly<{ key?: undefined; kind: 'insert' }>)
+      Readonly<{
+        key?: undefined;
+        kind: 'insert';
+        /**
+         * Move pair identifier linking this inserted destination to its
+         * matching `delete` source within the same incarnation.
+         */
+        move?: string;
+      }>)
   | (MarkBase &
       Follows &
       Readonly<{
@@ -207,6 +229,9 @@ export const dissolveClaimsOf = (marks: readonly AuthoredMark[]) =>
         ? [{ ...mark, kind: 'delete' as const }]
         : []
   );
+
+export const moveOf = (mark: AuthoredMark): string | undefined =>
+  mark.kind === 'delete' || mark.kind === 'insert' ? mark.move : undefined;
 
 export const followsOf = (mark: AuthoredMark) =>
   (mark.kind === 'split' && mark.cut === undefined) || mark.kind === 'insert'
@@ -457,12 +482,30 @@ const isReserveMember = (value: Readonly<Record<string, unknown>>) =>
   value.type.length > 0 &&
   Object.keys(value).every((field) => RESERVE_FIELDS.has(field));
 
+const FORBIDDEN_KEPT_KEYS: ReadonlySet<string> = new Set([
+  AUTHORED_MARKS_KEY,
+  'children',
+  'text',
+  'type',
+]);
+
+const isCutKept = (
+  value: unknown
+): value is Readonly<Record<string, EditorJsonValue>> =>
+  isRecord(value) &&
+  Object.entries(value).every(
+    ([key, entry]) =>
+      key.length > 0 &&
+      !FORBIDDEN_KEPT_KEYS.has(key) &&
+      isEditorJsonValue(entry)
+  );
+
 const isCutTag = (value: Readonly<Record<string, unknown>>) =>
   typeof value.cut === 'string' &&
   value.cut.length > 0 &&
   (value.side === 'end' || value.side === 'start') &&
   (value.kept === undefined ||
-    (isRecord(value.kept) && !Object.hasOwn(value.kept, AUTHORED_MARKS_KEY))) &&
+    (value.side === 'start' && isCutKept(value.kept))) &&
   Object.keys(value).every((field) => CUT_FIELDS.has(field));
 
 const LINK_FIELDS: ReadonlySet<string> = new Set(['id', 'write']);
@@ -598,12 +641,14 @@ export const parseMember = (value: unknown): AuthoredMember | null => {
     kind === 'join' || kind === 'joined' || kind === 'split'
       ? value.key
       : undefined;
+  const move = kind === 'delete' || kind === 'insert' ? value.move : undefined;
   const gave = kind === 'split' ? value.gave : undefined;
 
   if (
     (follows !== undefined &&
       (typeof follows !== 'string' || follows.length === 0)) ||
     (key !== undefined && (typeof key !== 'string' || key.length === 0)) ||
+    (move !== undefined && (typeof move !== 'string' || move.length === 0)) ||
     (gave !== undefined &&
       !(
         isRecord(gave) &&
@@ -625,7 +670,8 @@ export const parseMember = (value: unknown): AuthoredMember | null => {
       (seq === undefined ? 0 : 1) +
       (follows === undefined ? 0 : 1) +
       (gave === undefined ? 0 : 1) +
-      (key === undefined ? 0 : 1)
+      (key === undefined ? 0 : 1) +
+      (move === undefined ? 0 : 1)
     ? (value as AuthoredMark | HeldDeletion)
     : null;
 };

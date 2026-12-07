@@ -246,6 +246,7 @@ const DESCRIPTOR_KEYS = new Set([
 const PREFIX_KEY_KEYS = new Set(['kind', 'prefix']);
 const LIFECYCLE_KEYS = new Set([
   'copy',
+  'expand',
   'inclusive',
   'landing',
   'split',
@@ -601,6 +602,13 @@ const isContractDescriptor = (
   return true;
 };
 
+const isContractExpand = (value: unknown) =>
+  value === undefined ||
+  value === 'after' ||
+  value === 'before' ||
+  value === 'both' ||
+  value === 'none';
+
 const isContractLanding = (value: unknown) =>
   value === undefined || value === 'adopt' || value === 'rebase';
 
@@ -621,6 +629,7 @@ const isContractProperty = (value: unknown) =>
   isRecord(value.lifecycle) &&
   hasOnlyKeys(value.lifecycle, LIFECYCLE_KEYS) &&
   (value.lifecycle.copy === 'drop' || value.lifecycle.copy === 'preserve') &&
+  isContractExpand(value.lifecycle.expand) &&
   (value.lifecycle.inclusive === null ||
     typeof value.lifecycle.inclusive === 'boolean') &&
   isContractLanding(value.lifecycle.landing) &&

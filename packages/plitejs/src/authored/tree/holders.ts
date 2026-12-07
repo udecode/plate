@@ -24,10 +24,12 @@ import {
 } from '../facts/facts';
 import { EVENTS, META } from '../facts/records';
 import { rootOf } from '../ledger/roots';
+import { isCut } from './cuts';
 import { tagValues } from './holds';
 import type { FormatTag } from './layers';
 import {
   type AuthoredMark,
+  type CutTag,
   joinMarksOf,
   pinsHeldValues,
   readAuthoredMarks,
@@ -135,7 +137,7 @@ export type HolderKey = string;
  */
 export type Holder =
   | Readonly<{ holds: 'shows' | 'stores'; node: JsonNode; standing: Standing }>
-  | Readonly<{ holds: 'restores'; node: JsonNode; tag: FormatTag }>;
+  | Readonly<{ holds: 'restores'; node: JsonNode; tag: CutTag | FormatTag }>;
 
 const isText = (node: JsonNode) => typeof node.text === 'string';
 
@@ -326,6 +328,13 @@ export class ElementReads {
     const formats = marks.filter(
       (mark): mark is FormatTag => mark.kind === 'format' && decidable(mark)
     );
+    const startCuts = marks.filter(
+      (mark): mark is CutTag =>
+        isCut(mark) &&
+        mark.side === 'start' &&
+        mark.kept !== undefined &&
+        decidable(mark)
+    );
     const types = formats.filter((tag) => tag.key === 'type');
     const joins = joinMarksOf(marks);
     const values = shownOf(node);
@@ -363,6 +372,15 @@ export class ElementReads {
 
           if (at !== stored) {
             holders.push([at, { holds: 'restores', node, tag }]);
+          }
+        }
+      }
+      for (const cut of startCuts) {
+        if (cut.kept && Object.hasOwn(cut.kept, key)) {
+          const at = holderKey(key, cut.kept[key]);
+
+          if (at !== stored) {
+            holders.push([at, { holds: 'restores', node, tag: cut }]);
           }
         }
       }

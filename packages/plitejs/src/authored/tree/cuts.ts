@@ -101,12 +101,42 @@ export const joinedShell = (
 const apartFrom = (node: Node, dependencies: Dependencies): Node => {
   const marks = dependencies.marks(node);
   const history = splitHistoryOf(marks);
+  let strippedKept = false;
+  const kept = marks
+    .filter((mark) => !history.has(mark))
+    .map((mark) => {
+      if (isCut(mark) && mark.kept !== undefined) {
+        strippedKept = true;
+        const { kept: _kept, ...rest } = mark;
 
-  return withMarks(
-    node,
-    marks.filter((mark) => !history.has(mark)),
-    dependencies
-  );
+        return rest;
+      }
+
+      return mark;
+    });
+
+  if (!strippedKept && kept.length === marks.length) return node;
+
+  const { children, ...props } = node;
+
+  return {
+    ...dependencies.props(props, kept),
+    ...(children ? { children } : {}),
+  };
+};
+
+const handoverKept = (node: Node, cut: CutTag): Node => {
+  if (!cut.kept) return node;
+  const entries = Object.entries(cut.kept);
+
+  if (entries.length === 0) return node;
+  const next: JsonRecord = { ...node };
+
+  for (const [key, value] of entries) {
+    next[key] = value;
+  }
+
+  return next;
 };
 
 const withoutCopies = (
@@ -232,7 +262,9 @@ export const joinRejectedCuts = (
             ? decision.apartFromRemoved(halves(left))
             : decision.standsApart(start);
 
-        if (apart) current = apartFrom(current, decision.dependencies);
+        current = apart
+          ? apartFrom(current, decision.dependencies)
+          : handoverKept(current, start);
         continue;
       }
 
@@ -574,7 +606,16 @@ export const relinkCuts = (
     const byPath = moves.get(target.root) ?? new Map<string, CutTag[]>();
     const at = target.path.join(',');
 
-    byPath.set(at, [...(byPath.get(at) ?? []), cut]);
+    const relinked: CutTag =
+      cut.kept === undefined
+        ? cut
+        : (() => {
+            const { kept: _kept, ...rest } = cut;
+
+            return rest;
+          })();
+
+    byPath.set(at, [...(byPath.get(at) ?? []), relinked]);
     moves.set(target.root, byPath);
   }
   if (moves.size === 0) return null;

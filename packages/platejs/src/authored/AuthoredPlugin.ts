@@ -93,7 +93,11 @@ export const AuthoredPlugin = AuthoredRuntimePlugin.extend({
             marks.map((mark) => mark.change)
           ),
           'data-editor-authored-kind': joinUnique(
-            marks.map((mark) => mark.kind)
+            marks.flatMap((mark) =>
+              'move' in mark && mark.move !== undefined
+                ? [mark.kind, mark.kind === 'delete' ? 'moveFrom' : 'moveTo']
+                : [mark.kind]
+            )
           ),
           ...urlDiff,
         };

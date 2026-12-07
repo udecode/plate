@@ -1463,6 +1463,7 @@ const resolveIn = (
     stores &&
     !withdraws &&
     mark.kind === 'delete' &&
+    mark.move === undefined &&
     facts.insertedIncarnations().has(incarnationOf(mark));
   const keptMembers = (
     node: Node,
@@ -3297,7 +3298,12 @@ const resolveIn = (
                 pending(node).flatMap((mark) =>
                   mark.kind === 'format' && mark.split !== undefined
                     ? [mark.split]
-                    : []
+                    : mark.kind === 'split' &&
+                        mark.cut !== undefined &&
+                        mark.side === 'start' &&
+                        mark.kept !== undefined
+                      ? [mark.change]
+                      : []
                 )
               );
             const rightSplits = splitsOn(right);

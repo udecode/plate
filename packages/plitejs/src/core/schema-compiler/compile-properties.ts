@@ -79,6 +79,7 @@ export const compileSchemaPropertiesAndElements = (
       'copy' | 'landing' | 'unique'
     > & {
       copy?: unknown;
+      expand?: unknown;
       landing?: unknown;
       unique?: unknown;
     },
@@ -169,6 +170,51 @@ export const compileSchemaPropertiesAndElements = (
       );
     }
 
+    const rawExpand = lifecycle.expand;
+
+    if (
+      rawExpand !== undefined &&
+      rawExpand !== 'after' &&
+      rawExpand !== 'before' &&
+      rawExpand !== 'both' &&
+      rawExpand !== 'none'
+    ) {
+      compileFailure(
+        'invalid-property-expand',
+        `Schema property at ${source.path} has invalid expand policy.`,
+        [source],
+        source.path
+      );
+    }
+    if (placement === 'element' && rawExpand !== undefined) {
+      compileFailure(
+        'invalid-property-expand',
+        `Schema element property at ${source.path} cannot declare expand.`,
+        [source],
+        source.path
+      );
+    }
+    const defaultExpand =
+      placement === 'text'
+        ? lifecycle.inclusive === false
+          ? 'none'
+          : 'after'
+        : null;
+
+    if (
+      placement === 'text' &&
+      rawExpand !== undefined &&
+      lifecycle.inclusive !== null &&
+      lifecycle.inclusive !== (rawExpand === 'after' || rawExpand === 'both')
+    ) {
+      compileFailure(
+        'invalid-property-expand',
+        `Schema text property at ${source.path} inclusive contradicts expand.`,
+        [source],
+        source.path
+      );
+    }
+
     mutableProperties.push({
       descriptor,
       exclusiveGroupIds: Object.freeze(
@@ -179,6 +225,9 @@ export const compileSchemaPropertiesAndElements = (
       key: clonedKey,
       lifecycle: Object.freeze({
         copy,
+        ...(rawExpand !== undefined && rawExpand !== defaultExpand
+          ? { expand: rawExpand }
+          : {}),
         inclusive: lifecycle.inclusive,
         ...(rawLanding === 'adopt' || rawLanding === 'rebase'
           ? { landing: rawLanding }
@@ -272,6 +321,9 @@ export const compileSchemaPropertiesAndElements = (
           textProperty.target ?? null,
           Object.freeze({
             copy: property.copy,
+            ...(textProperty.expand === undefined
+              ? {}
+              : { expand: textProperty.expand }),
             inclusive: textProperty.inclusive,
             split: property.split,
             typeChange: property.typeChange,

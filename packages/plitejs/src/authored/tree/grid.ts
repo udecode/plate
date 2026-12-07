@@ -39,6 +39,7 @@ import { elementTouches, unrepresentable } from '../refusal';
 import {
   AUTHORED_MARKS_KEY,
   type AuthoredMark,
+  GRID_SPLIT_ACTION,
   isStructureChange,
   readMembers,
 } from './marks';
@@ -492,6 +493,64 @@ const hasGridChangeConflict = (
     }
   }
 
+  // A pending span-changing cell merge/split or column move locks the table
+  // against a second distinct structural suggestion so mixed decision orders
+  // cannot produce ragged grids.
+  const structuralChanges = new Set<string>();
+  let hasTableWideLockChange = false;
+
+  for (const row of partsOf(table, gridRoles)) {
+    let rowMarked = false;
+
+    for (const mark of marks(row)) {
+      if (
+        !own.has(mark.change) &&
+        (mark.kind === 'insert' || mark.kind === 'delete')
+      ) {
+        structuralChanges.add(mark.change);
+        rowMarked = true;
+      }
+    }
+    if (rowMarked) {
+      for (const cell of partsOf(row, gridRoles)) {
+        const [cs, rs] = gridRoles.spansOf(cell);
+
+        if (spanOf(cs) > 1 || spanOf(rs) > 1) {
+          hasTableWideLockChange = true;
+          break;
+        }
+      }
+    }
+  }
+  for (const change of columnStructuralChanges) structuralChanges.add(change);
+
+  if (structuralChanges.size > 1 && !hasTableWideLockChange) {
+    for (const change of structuralChanges) {
+      const classified = classifyGridParts(table, [], gridRoles, (node) => {
+        const found = marks(node).find(
+          (mark) =>
+            mark.change === change &&
+            (mark.kind === 'insert' || mark.kind === 'delete')
+        );
+
+        return found?.kind === 'insert' || found?.kind === 'delete'
+          ? found.kind
+          : undefined;
+      });
+
+      if (
+        classified &&
+        !('kind' in classified) &&
+        (classified.unit === 'cell' ||
+          (classified.unit === 'column' && classified.action === 'move'))
+      ) {
+        hasTableWideLockChange = true;
+        break;
+      }
+    }
+  }
+  if (hasTableWideLockChange && structuralChanges.size > 1) return true;
+
   return false;
 };
 
@@ -504,11 +563,107 @@ export type GridPartClassification =
       places: readonly number[];
       unit: 'column' | 'row';
     }>
+  | Readonly<{
+      action: 'move';
+      count: number;
+      fromIndex: number;
+      memberPaths: readonly Path[];
+      places: readonly number[];
+      toIndex: number;
+      unit: 'column' | 'row';
+    }>
+  | Readonly<{
+      action: 'merge' | 'split';
+      count: number;
+      memberPaths: readonly Path[];
+      places: readonly number[];
+      unit: 'cell';
+    }>
   | Readonly<{ kind: 'none' }>;
+
+const spanOf = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) && value > 1
+    ? Math.floor(value)
+    : 1;
+
+/**
+ * Verifies strict rectangularity: zero overlapping spans, zero clamped rowSpans,
+ * zero holes, and identical visual column width on every row.
+ */
+const isGridRectangular = (
+  rows: readonly JsonNode[],
+  gridRoles: GridRoles,
+  includeCell: (cell: JsonNode) => boolean = () => true
+): boolean => {
+  if (rows.length === 0) return true;
+  const occupied: Array<Set<number>> = Array.from(
+    { length: rows.length },
+    () => new Set<number>()
+  );
+  let expectedWidth: number | null = null;
+
+  for (let r = 0; r < rows.length; r += 1) {
+    const rowOccupied = occupied[r];
+    let col = 0;
+
+    for (const cell of partsOf(rows[r], gridRoles)) {
+      if (!includeCell(cell)) continue;
+      while (rowOccupied.has(col)) col += 1;
+      const [rawColSpan, rawRowSpan] = gridRoles.spansOf(cell);
+      const colSpan = spanOf(rawColSpan);
+      const rowSpan = spanOf(rawRowSpan);
+
+      if (r + rowSpan > rows.length) return false;
+      for (let dr = 0; dr < rowSpan; dr += 1) {
+        const targetRow = occupied[r + dr];
+
+        for (let dc = 0; dc < colSpan; dc += 1) {
+          if (targetRow.has(col + dc)) return false;
+          targetRow.add(col + dc);
+        }
+      }
+      col += colSpan;
+    }
+
+    let maxCol = -1;
+
+    for (const c of rowOccupied) {
+      if (c > maxCol) maxCol = c;
+    }
+    const width = maxCol + 1;
+
+    if (width === 0 || rowOccupied.size !== width) return false;
+    if (expectedWidth === null) expectedWidth = width;
+    else if (width !== expectedWidth) return false;
+  }
+
+  return true;
+};
+
+const isContiguous = (indices: readonly number[]): boolean =>
+  indices.length > 0 &&
+  indices.every((place, index) => place === indices[0] + index);
+
+const totalCellSpans = (rows: readonly JsonNode[], gridRoles: GridRoles) => {
+  let cells = 0;
+  let spanned = 0;
+
+  for (const row of rows) {
+    for (const cell of partsOf(row, gridRoles)) {
+      cells += 1;
+      const [cs, rs] = gridRoles.spansOf(cell);
+
+      if (spanOf(cs) > 1 || spanOf(rs) > 1) spanned += 1;
+    }
+  }
+
+  return { cells, spanned };
+};
 
 /**
  * Classifies whether a change's direct structural marks inside a grid cover
- * whole rows (`!crossesRowMerge`) or contiguous whole columns (`!anyMerged`).
+ * whole rows, contiguous whole columns, paired row/column moves, or
+ * stored-rectangular cell merge/split bands.
  * Shared by the recorder guard and `read.details` / `read.groupDetails`.
  *
  * @internal
@@ -519,101 +674,213 @@ export const classifyGridParts = (
   gridRoles: GridRoles,
   markKindOf: (node: JsonNode, path: Path) => 'delete' | 'insert' | undefined
 ): GridPartClassification | null => {
-  const kinds = new Set<'delete' | 'insert'>();
   const allRows = partsWithPathsOf(table, tablePath, gridRoles);
   const rowMarks = allRows.map(({ node, path }) => markKindOf(node, path));
-  const markedRowPaths: Path[] = [];
-  const markedCellPaths: Path[] = [];
-  let rows = 0;
-  let columns: string | null = null;
+  const deletedRowIndices: number[] = [];
+  const insertedRowIndices: number[] = [];
+  const deletedRowPaths: Path[] = [];
+  const insertedRowPaths: Path[] = [];
+  const deletedRowNodes: JsonNode[] = [];
+  const insertedRowNodes: JsonNode[] = [];
+  const deletedCellPaths: Path[] = [];
+  const insertedCellPaths: Path[] = [];
+  let deletedColsSig: string | null = null;
+  let insertedColsSig: string | null = null;
   let lone = false;
-  let anyMerged = false;
+  let markedCellSpanned = false;
   let crossesRowMerge = false;
+  const occupied: Array<Set<number>> = Array.from(
+    { length: allRows.length },
+    () => new Set<number>()
+  );
 
   for (let rowIndex = 0; rowIndex < allRows.length; rowIndex += 1) {
     const { node: row, path: rowPath } = allRows[rowIndex];
     const rowMark = rowMarks[rowIndex];
-    const places: number[] = [];
+    const rowDeletedCols: number[] = [];
+    const rowInsertedCols: number[] = [];
+    const rowOccupied = occupied[rowIndex];
+    let visualCol = 0;
 
-    if (rowMark) {
-      rows += 1;
-      kinds.add(rowMark);
-      markedRowPaths.push(rowPath);
+    if (rowMark === 'delete') {
+      deletedRowIndices.push(rowIndex);
+      deletedRowPaths.push(rowPath);
+      deletedRowNodes.push(row);
+    } else if (rowMark === 'insert') {
+      insertedRowIndices.push(rowIndex);
+      insertedRowPaths.push(rowPath);
+      insertedRowNodes.push(row);
     }
-    partsWithPathsOf(row, rowPath, gridRoles).forEach(
-      ({ node: cell, path: cellPath }, index) => {
-        const [colSpan, rowSpan] = gridRoles.spansOf(cell);
-        const cs =
-          typeof colSpan === 'number' && Number.isFinite(colSpan) && colSpan > 1
-            ? colSpan
-            : 1;
-        const rs =
-          typeof rowSpan === 'number' && Number.isFinite(rowSpan) && rowSpan > 1
-            ? rowSpan
-            : 1;
+    for (const { node: cell, path: cellPath } of partsWithPathsOf(
+      row,
+      rowPath,
+      gridRoles
+    )) {
+      while (rowOccupied.has(visualCol)) visualCol += 1;
+      const [colSpan, rowSpan] = gridRoles.spansOf(cell);
+      const cs = spanOf(colSpan);
+      const rs = spanOf(rowSpan);
 
-        anyMerged ||= cs > 1 || rs > 1;
-        if (rs > 1) {
-          const baseKind = rowMark ?? null;
+      for (let dr = 0; dr < rs && rowIndex + dr < allRows.length; dr += 1) {
+        const targetOccupied = occupied[rowIndex + dr];
 
-          for (let k = 1; k < rs; k += 1) {
-            const targetIdx = rowIndex + k;
+        for (let dc = 0; dc < cs; dc += 1) {
+          targetOccupied.add(visualCol + dc);
+        }
+      }
+      if (rs > 1) {
+        const baseKind = rowMark ?? null;
 
-            if (targetIdx >= allRows.length) {
-              if (baseKind !== null) crossesRowMerge = true;
-              break;
-            }
-            if ((rowMarks[targetIdx] ?? null) !== baseKind) {
-              crossesRowMerge = true;
-              break;
-            }
+        for (let k = 1; k < rs; k += 1) {
+          const targetIdx = rowIndex + k;
+
+          if (targetIdx >= allRows.length) {
+            if (baseKind !== null) crossesRowMerge = true;
+            break;
+          }
+          if ((rowMarks[targetIdx] ?? null) !== baseKind) {
+            crossesRowMerge = true;
+            break;
           }
         }
-        const cellMark = rowMark ? undefined : markKindOf(cell, cellPath);
-
-        if (cellMark) {
-          kinds.add(cellMark);
-          places.push(index);
-          markedCellPaths.push(cellPath);
-        }
       }
-    );
-    lone ||= columns !== null && columns !== places.join(',');
-    columns = places.join(',');
+      const cellMark = rowMark ? undefined : markKindOf(cell, cellPath);
+
+      if (cellMark === 'delete') {
+        if (cs > 1 || rs > 1) markedCellSpanned = true;
+        rowDeletedCols.push(visualCol);
+        deletedCellPaths.push(cellPath);
+      } else if (cellMark === 'insert') {
+        if (cs > 1 || rs > 1) markedCellSpanned = true;
+        rowInsertedCols.push(visualCol);
+        insertedCellPaths.push(cellPath);
+      }
+      visualCol += cs;
+    }
+    const delSig = rowDeletedCols.join(',');
+    const insSig = rowInsertedCols.join(',');
+
+    lone ||=
+      (deletedColsSig !== null && deletedColsSig !== delSig) ||
+      (insertedColsSig !== null && insertedColsSig !== insSig);
+    deletedColsSig = delSig;
+    insertedColsSig = insSig;
   }
 
-  const places = columns ? columns.split(',').map(Number) : [];
+  const deletedCols = deletedColsSig
+    ? deletedColsSig.split(',').map(Number)
+    : [];
+  const insertedCols = insertedColsSig
+    ? insertedColsSig.split(',').map(Number)
+    : [];
+  const totalRows = deletedRowIndices.length + insertedRowIndices.length;
+  const totalCols = deletedCols.length + insertedCols.length;
 
   if (lone) return null;
-  if (rows === 0 && places.length === 0) return { kind: 'none' };
-  if (kinds.size !== 1) return null;
+  if (totalRows === 0 && totalCols === 0) return { kind: 'none' };
 
-  const [action] = kinds;
+  if (totalRows > 0 && totalCols === 0) {
+    if (crossesRowMerge) return null;
+    if (insertedRowIndices.length === 0) {
+      return {
+        action: 'delete',
+        count: deletedRowIndices.length,
+        memberPaths: deletedRowPaths,
+        places: [],
+        unit: 'row',
+      };
+    }
+    if (deletedRowIndices.length === 0) {
+      return {
+        action: 'insert',
+        count: insertedRowIndices.length,
+        memberPaths: insertedRowPaths,
+        places: [],
+        unit: 'row',
+      };
+    }
+    if (deletedRowIndices.length !== insertedRowIndices.length) return null;
+    if (
+      !isGridRectangular(deletedRowNodes, gridRoles) ||
+      !isGridRectangular(insertedRowNodes, gridRoles)
+    ) {
+      return null;
+    }
 
-  if (rows > 0 && places.length === 0) {
-    return !crossesRowMerge
-      ? {
-          action,
-          count: rows,
-          memberPaths: markedRowPaths,
-          places: [],
-          unit: 'row',
-        }
-      : null;
+    const delStats = totalCellSpans(deletedRowNodes, gridRoles);
+    const insStats = totalCellSpans(insertedRowNodes, gridRoles);
+    const memberPaths = [...deletedRowPaths, ...insertedRowPaths];
+
+    if (
+      delStats.cells !== insStats.cells ||
+      delStats.spanned !== insStats.spanned
+    ) {
+      if (
+        !isContiguous(deletedRowIndices) ||
+        !isContiguous(insertedRowIndices)
+      ) {
+        return null;
+      }
+
+      return {
+        action: insStats.cells < delStats.cells ? 'merge' : GRID_SPLIT_ACTION,
+        count:
+          Math.abs(delStats.cells - insStats.cells) || deletedRowIndices.length,
+        memberPaths,
+        places: [],
+        unit: 'cell',
+      };
+    }
+
+    return {
+      action: 'move',
+      count: deletedRowIndices.length,
+      fromIndex: deletedRowIndices[0],
+      memberPaths,
+      places: [],
+      toIndex: insertedRowIndices[0],
+      unit: 'row',
+    };
   }
 
-  return !anyMerged &&
-    rows === 0 &&
-    places.length > 0 &&
-    places.every((place, index) => place === places[0] + index)
-    ? {
-        action,
-        count: places.length,
-        memberPaths: markedCellPaths,
-        places,
-        unit: 'column',
-      }
-    : null;
+  if (markedCellSpanned || totalRows > 0) return null;
+
+  if (insertedCols.length === 0 && isContiguous(deletedCols)) {
+    return {
+      action: 'delete',
+      count: deletedCols.length,
+      memberPaths: deletedCellPaths,
+      places: deletedCols,
+      unit: 'column',
+    };
+  }
+  if (deletedCols.length === 0 && isContiguous(insertedCols)) {
+    return {
+      action: 'insert',
+      count: insertedCols.length,
+      memberPaths: insertedCellPaths,
+      places: insertedCols,
+      unit: 'column',
+    };
+  }
+  if (
+    deletedCols.length > 0 &&
+    deletedCols.length === insertedCols.length &&
+    isContiguous(deletedCols) &&
+    isContiguous(insertedCols)
+  ) {
+    return {
+      action: 'move',
+      count: deletedCols.length,
+      fromIndex: deletedCols[0],
+      memberPaths: [...deletedCellPaths, ...insertedCellPaths],
+      places: [...deletedCols, ...insertedCols],
+      toIndex: insertedCols[0],
+      unit: 'column',
+    };
+  }
+
+  return null;
 };
 
 const wholePartKinds = (
@@ -973,6 +1240,55 @@ const judgeNonReplayGrid = (
         : unplacedUnsupportedGrid();
     }
     kindsByChange.set(change, kinds);
+  }
+
+  const hasMergedCells = (table: JsonNode): boolean => {
+    for (const row of partsOf(table, gridRoles)) {
+      for (const cell of partsOf(row, gridRoles)) {
+        const [cs, rs] = gridRoles.spansOf(cell);
+
+        if (spanOf(cs) > 1 || spanOf(rs) > 1) return true;
+      }
+    }
+
+    return false;
+  };
+  const isCellReshape = [...kindsByChange.values()].some(
+    (kinds) => kinds.has('merge') || kinds.has(GRID_SPLIT_ACTION)
+  );
+
+  // Verify strict rectangularity on stored, accepted, and proposed projections
+  // of `after` whenever merged cells or cell merge/split bands are present
+  // (prevents ragged rows or rowSpan crossings that core grid repair rejects).
+  if (
+    (rowCountChanged ||
+      net.cellsAdded.size > 0 ||
+      net.rowsLosingCells.size > 0 ||
+      net.reshaped) &&
+    (isCellReshape || hasMergedCells(after) || hasMergedCells(before))
+  ) {
+    const afterRows = partsOf(after, gridRoles);
+    const acceptedRows = afterRows.filter(
+      (row) => !sides.after(row).some((mark) => mark.kind === 'insert')
+    );
+    const proposedRows = afterRows.filter(
+      (row) => !sides.after(row).some((mark) => mark.kind === 'delete')
+    );
+    const storedRect = isGridRectangular(afterRows, gridRoles);
+    const acceptedRect = isGridRectangular(
+      acceptedRows,
+      gridRoles,
+      (cell) => !sides.after(cell).some((mark) => mark.kind === 'insert')
+    );
+    const proposedRect = isGridRectangular(
+      proposedRows,
+      gridRoles,
+      (cell) => !sides.after(cell).some((mark) => mark.kind === 'delete')
+    );
+
+    if (!storedRect || !acceptedRect || !proposedRect) {
+      throw was.size > 0 ? unplacedPendingGrid() : unplacedUnsupportedGrid();
+    }
   }
 
   const writesUnmarked =

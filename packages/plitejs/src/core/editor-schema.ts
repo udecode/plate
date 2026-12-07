@@ -142,13 +142,11 @@ import {
   orphanedRoots,
   schemaHasContentRoots,
 } from './root-ownership';
-import type {
-  CompiledEditorSchema,
-  CompiledSchemaContentProgram,
-  CompiledSchemaProperty,
-  CompiledSchemaTargetContext,
-} from './schema-compiler';
 import {
+  type CompiledEditorSchema,
+  type CompiledSchemaContentProgram,
+  type CompiledSchemaProperty,
+  type CompiledSchemaTargetContext,
   createSchemaMismatchError,
   getCompiledPropertyCandidates,
   hasIncompatiblePersistedRepair,
@@ -156,6 +154,7 @@ import {
   matchesCompiledSchemaTarget,
   resolveCompiledSchemaProperty,
   resolveCompiledSchemaRoot,
+  textPropertyExpandOf,
   toCompiledNodeContext,
   toCompiledTargetContext,
   unwrittenAs,
@@ -1754,10 +1753,15 @@ export const createEditorSchema = <V extends Value = Value>(
 
     if (known) return known;
     const value: EditorSchemaProperty = Object.freeze({
+      exclusive: property.exclusiveGroupIds,
       id: property.id,
       key: property.key,
       lifecycle: Object.freeze({
         ...property.lifecycle,
+        expand:
+          property.placement === 'text'
+            ? textPropertyExpandOf(property.lifecycle)
+            : null,
         landing: property.lifecycle.landing ?? 'preserve',
       }),
       merge: property.merge,

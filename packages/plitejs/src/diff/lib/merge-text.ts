@@ -4,11 +4,25 @@ import {
   isTextNode,
   type JsonElementNode,
   type JsonNode,
-  type JsonTextNode,
 } from '../../core/change/tokens';
+import { expandsAtEnd, expandsAtStart } from '../../core/schema-compiler';
 import { storedElementIdOf } from '../../core/stored-element-id';
 import { assertComparisonActive } from './comparison-internal';
 import type { MergeConflictReason } from './comparison-types';
+import {
+  DEFAULT_MARK_POLICY_ENTRY,
+  deltasEqual,
+  hasExclusiveMarkConflict,
+  type MarkDeltaOp,
+  type MarkRecord,
+  mergeMarks,
+  normalizeMarks,
+  type TextMarkPolicy,
+  type TextMarkPolicyEntry,
+  textMarksOf,
+} from './merge-marks';
+
+export type { TextMarkPolicy, TextMarkPolicyEntry } from './merge-marks';
 
 export class MergeWorkLimitError extends Error {
   constructor() {
@@ -43,8 +57,6 @@ export const createMergeBudget = (
   };
 };
 
-type MarkRecord = Readonly<Record<string, unknown>>;
-
 type CharToken = Readonly<{
   char: string;
   key: string;
@@ -76,16 +88,6 @@ type InlineMergeOutcome =
 export type MergeTextResult =
   | Readonly<{ children: readonly JsonNode[]; kind: 'merged' }>
   | Readonly<{ kind: 'conflict'; reason: MergeConflictReason }>;
-
-const textMarksOf = (node: JsonTextNode): MarkRecord => {
-  const entries = Object.entries(node)
-    .filter(([key, value]) => key !== 'text' && value !== undefined)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-
-  return entries.length === 0 ? EMPTY_MARKS : Object.fromEntries(entries);
-};
-
-const EMPTY_MARKS: MarkRecord = Object.freeze({});
 
 const tokenizeChildren = (
   children: readonly JsonNode[],
@@ -455,44 +457,6 @@ const editsConflict = (left: DiffEdit, right: DiffEdit): boolean => {
   return left.start < right.end && right.start < left.end;
 };
 
-const mergeMarks = (
-  base: MarkRecord,
-  current: MarkRecord,
-  incoming: MarkRecord
-): MarkRecord | null => {
-  if (jsonEqual(base, current)) return incoming;
-  if (jsonEqual(base, incoming)) return current;
-  if (jsonEqual(current, incoming)) return current;
-
-  const keys = new Set([
-    ...Object.keys(base),
-    ...Object.keys(current),
-    ...Object.keys(incoming),
-  ]);
-  const next: Record<string, unknown> = {};
-
-  for (const key of [...keys].sort()) {
-    const bVal = base[key];
-    const cVal = current[key];
-    const iVal = incoming[key];
-    const cChanged = !jsonEqual(bVal, cVal);
-    const iChanged = !jsonEqual(bVal, iVal);
-
-    if (cChanged && iChanged) {
-      if (!jsonEqual(cVal, iVal)) return null;
-      if (cVal !== undefined) next[key] = cVal;
-    } else if (cChanged) {
-      if (cVal !== undefined) next[key] = cVal;
-    } else if (iChanged) {
-      if (iVal !== undefined) next[key] = iVal;
-    } else if (bVal !== undefined) {
-      next[key] = bVal;
-    }
-  }
-
-  return Object.keys(next).length === 0 ? EMPTY_MARKS : next;
-};
-
 const retainedTokenMutated = (
   baseToken: InlineToken,
   branchToken: InlineToken
@@ -554,7 +518,8 @@ export const mergeTextChildren = (
     base: JsonElementNode,
     current: JsonElementNode,
     incoming: JsonElementNode
-  ) => InlineMergeOutcome
+  ) => InlineMergeOutcome,
+  markPolicy?: TextMarkPolicy
 ): MergeTextResult => {
   if (jsonEqual(baseChildren, currentChildren)) {
     return { children: incomingChildren, kind: 'merged' };
@@ -693,7 +658,8 @@ export const mergeTextChildren = (
         const mergedMarks = mergeMarks(
           baseToken.marks,
           cToken.marks,
-          iToken.marks
+          iToken.marks,
+          markPolicy
         );
 
         if (mergedMarks === null) return 'text-overlap';
@@ -731,11 +697,198 @@ export const mergeTextChildren = (
     return null;
   };
 
-  for (const { edit } of combinedEdits) {
+  const policyOf = (key: string): TextMarkPolicyEntry =>
+    markPolicy?.(key) ?? DEFAULT_MARK_POLICY_ENTRY;
+
+  const baseCharMarksAt = (bIdx: number): MarkRecord | null => {
+    if (bIdx < 0 || bIdx >= baseTokens.length) return null;
+    const token = baseTokens[bIdx];
+
+    return token.kind === 'char' ? token.marks : null;
+  };
+
+  const otherDeltaAt = (
+    bIdx: number,
+    otherRetained: ReadonlyMap<number, number>,
+    otherTokens: readonly InlineToken[]
+  ): Map<string, MarkDeltaOp> | null => {
+    if (bIdx < 0 || bIdx >= baseTokens.length) return null;
+    const baseToken = baseTokens[bIdx];
+
+    if (baseToken.kind !== 'char') return null;
+    const otherIdx = otherRetained.get(bIdx);
+
+    if (otherIdx === undefined) return null;
+    const otherToken = otherTokens[otherIdx];
+
+    if (otherToken.kind !== 'char') return null;
+    const delta = new Map<string, MarkDeltaOp>();
+    const keys = new Set([
+      ...Object.keys(baseToken.marks),
+      ...Object.keys(otherToken.marks),
+    ]);
+
+    for (const key of keys) {
+      const bVal = baseToken.marks[key];
+      const oVal = otherToken.marks[key];
+
+      if (!jsonEqual(bVal, oVal)) {
+        delta.set(
+          key,
+          Object.hasOwn(otherToken.marks, key)
+            ? { kind: 'set', value: oVal }
+            : { kind: 'remove' }
+        );
+      }
+    }
+
+    return delta;
+  };
+
+  const effectiveDeltaAt = (
+    leftIdx: number,
+    rightIdx: number,
+    otherRetained: ReadonlyMap<number, number>,
+    otherTokens: readonly InlineToken[]
+  ): Map<string, MarkDeltaOp> | 'conflict' => {
+    const leftDelta = otherDeltaAt(leftIdx, otherRetained, otherTokens);
+    const rightDelta = otherDeltaAt(rightIdx, otherRetained, otherTokens);
+    const out = new Map<string, MarkDeltaOp>();
+    const keys = new Set<string>([
+      ...(leftDelta?.keys() ?? []),
+      ...(rightDelta?.keys() ?? []),
+    ]);
+
+    for (const key of keys) {
+      const l = leftDelta?.get(key);
+      const r = rightDelta?.get(key);
+      const { expand } = policyOf(key);
+
+      if (l && r) {
+        if (!jsonEqual(l, r)) return 'conflict';
+        out.set(key, l);
+      } else if (l) {
+        if (expandsAtEnd(expand)) out.set(key, l);
+      } else if (r && expandsAtStart(expand)) {
+        out.set(key, r);
+      }
+    }
+
+    return out;
+  };
+
+  const resolveInsertedTokens = (
+    edit: DiffEdit,
+    source: 'both' | 'current' | 'incoming'
+  ): readonly InlineToken[] | null => {
+    if (source === 'both' || edit.inserted.length === 0) {
+      return edit.inserted;
+    }
+    const otherRetained = source === 'current' ? retainedI : retainedC;
+    const otherTokens = source === 'current' ? incomingTokens : currentTokens;
+    let effective: Map<string, MarkDeltaOp> | 'conflict';
+
+    if (edit.start === edit.end) {
+      effective = effectiveDeltaAt(
+        edit.ambStart - 1,
+        edit.ambStart,
+        otherRetained,
+        otherTokens
+      );
+      if (effective === 'conflict') return null;
+      for (let pos = edit.ambStart + 1; pos <= edit.ambEnd; pos += 1) {
+        budget.consume();
+        const candidate = effectiveDeltaAt(
+          pos - 1,
+          pos,
+          otherRetained,
+          otherTokens
+        );
+
+        if (candidate === 'conflict' || !deltasEqual(effective, candidate)) {
+          return null;
+        }
+      }
+    } else {
+      effective = effectiveDeltaAt(
+        edit.start - 1,
+        edit.end,
+        otherRetained,
+        otherTokens
+      );
+      if (effective === 'conflict') return null;
+      if (edit.ambStart < edit.start || edit.ambEnd > edit.end) {
+        const outer = effectiveDeltaAt(
+          edit.ambStart - 1,
+          edit.ambEnd,
+          otherRetained,
+          otherTokens
+        );
+
+        if (outer === 'conflict' || !deltasEqual(effective, outer)) {
+          return null;
+        }
+      }
+    }
+
+    if (effective.size === 0) return edit.inserted;
+
+    const baseLeftMarks = baseCharMarksAt(edit.start - 1);
+    const baseRightMarks = baseCharMarksAt(edit.end);
+    const adjusted: InlineToken[] = [];
+
+    for (const token of edit.inserted) {
+      if (token.kind !== 'char') {
+        adjusted.push(token);
+        continue;
+      }
+      const nextMarks: Record<string, unknown> = { ...token.marks };
+
+      for (const [key, op] of effective) {
+        const tokenHas = Object.hasOwn(token.marks, key);
+        const tokenVal = token.marks[key];
+        const matchesLeft =
+          baseLeftMarks !== null &&
+          Object.hasOwn(baseLeftMarks, key) === tokenHas &&
+          (!tokenHas || jsonEqual(baseLeftMarks[key], tokenVal));
+        const matchesRight =
+          baseRightMarks !== null &&
+          Object.hasOwn(baseRightMarks, key) === tokenHas &&
+          (!tokenHas || jsonEqual(baseRightMarks[key], tokenVal));
+
+        if (op.kind === 'set') {
+          if (tokenHas && jsonEqual(tokenVal, op.value)) continue;
+          if (tokenHas && !matchesLeft && !matchesRight) return null;
+          nextMarks[key] = op.value;
+        } else {
+          if (!tokenHas) continue;
+          if (!matchesLeft && !matchesRight) return null;
+          delete nextMarks[key];
+        }
+      }
+
+      if (hasExclusiveMarkConflict(nextMarks, markPolicy)) return null;
+      adjusted.push({
+        char: token.char,
+        key: token.key,
+        kind: 'char',
+        marks: normalizeMarks(nextMarks),
+      });
+    }
+
+    return adjusted;
+  };
+
+  for (const { edit, source } of combinedEdits) {
     const retainedError = emitRetained(edit.start);
 
     if (retainedError) return { kind: 'conflict', reason: retainedError };
-    for (const token of edit.inserted) {
+    const resolvedInserted = resolveInsertedTokens(edit, source);
+
+    if (resolvedInserted === null) {
+      return { kind: 'conflict', reason: 'text-overlap' };
+    }
+    for (const token of resolvedInserted) {
       mergedTokens.push(token);
     }
     cursor = edit.end;
