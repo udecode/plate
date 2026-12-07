@@ -2171,7 +2171,7 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
-      'Docked workspace AI drawer with streaming Markdown replies and Stop, editor read and edit-proposal cards, a model picker, live @ page mentions, a + menu for files, web search and skills, Always ask / Review for me / Auto approval modes clamped by page grants, memory, skills and scheduled-task views, conversation branches, a Search-or-Ask modal, and Share-modal agent access settings.',
+      'Docked workspace AI drawer with a rich prompt editor (@ pages and blocks, / commands, $ skills, queued and steered follow-ups), streaming Markdown replies with numbered inline citations that jump to the cited block, Research, Slides, Spreadsheets and Visualize modes with deck preview and diagram insert, an MCP Connections manager, editor read and edit-proposal cards, a model picker, a + menu for files, web search and skills, Always ask / Review for me / Auto approval modes clamped by page grants, memory, skills and scheduled-task views, conversation branches, a Search-or-Ask modal, and Share-modal agent access settings.',
     files: [
       {
         path: 'components/editor/workspace-ai-drawer.tsx',

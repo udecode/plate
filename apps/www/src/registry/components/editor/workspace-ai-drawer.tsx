@@ -9,6 +9,7 @@ import {
   ArrowUpIcon,
   ArrowUpRightIcon,
   AtSignIcon,
+  BookOpenCheckIcon,
   CalendarIcon,
   CheckIcon,
   ClockIcon,
@@ -20,11 +21,13 @@ import {
   EyeOffIcon,
   FilePlus2Icon,
   FileTextIcon,
+  GitBranchIcon,
   GitForkIcon,
   GlobeIcon,
   LanguagesIcon,
   LightbulbIcon,
   Link2Icon,
+  ListPlusIcon,
   ListTodoIcon,
   Loader2Icon,
   Maximize2Icon,
@@ -37,8 +40,12 @@ import {
   PictureInPicture2Icon,
   PinIcon,
   PinOffIcon,
+  PilcrowIcon,
   PlayIcon,
+  LayoutGridIcon,
   PlusIcon,
+  LayersIcon,
+  QuoteIcon,
   RotateCcwIcon,
   ScrollTextIcon,
   SearchIcon,
@@ -47,11 +54,19 @@ import {
   ShieldCheckIcon,
   SquareIcon,
   SquarePenIcon,
+  TableIcon,
   Trash2Icon,
   Undo2Icon,
   XIcon,
 } from 'lucide-react';
-import { type Value, ElementApi, NodeApi, TextApi } from 'platejs';
+import {
+  type Value,
+  BaseLinkPlugin,
+  ElementApi,
+  NodeApi,
+  RangeApi,
+  TextApi,
+} from 'platejs';
 import {
   type AIContextRecordProvider,
   type AIDiffSegment,
@@ -68,6 +83,7 @@ import {
 import {
   type AgentConnectorManifest,
   type AgentSkillSpec,
+  computeConnectorManifestDigestSha256,
   computeSkillInstructionDigestSha256,
   type OrgAutomationManagedPolicy,
   type ScheduledAgentTaskSpec,
@@ -101,11 +117,13 @@ import { AuthoredPlugin } from 'platejs/authored';
 import { type MarkdownStream, MarkdownPlugin } from 'platejs/markdown';
 import {
   type Editor,
+  createEditor,
   EditorProvider,
   useCreateEditor,
   useEditorHistory,
   useEditorSelector,
 } from 'platejs/react';
+import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -115,11 +133,20 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import {
@@ -135,7 +162,16 @@ import {
   type MemoryPanelAction,
   ThreadBranchTree,
 } from '@/registry/components/editor/agent-memory';
-import { AI_MODEL_CATALOG } from '@/registry/components/editor/ai-config';
+import {
+  AI_MODEL_CATALOG,
+  isAIVisiblePath,
+  pruneAIHidden,
+} from '@/registry/components/editor/ai-config';
+import {
+  type DeckLayoutPlan,
+  compileSlidePlanToPlateBlocks,
+  parseOutlineToSlidePlan,
+} from '@/registry/components/editor/deck';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -148,9 +184,40 @@ import {
 } from '@/registry/components/editor/dropdown-menu';
 import { EditorStatic } from '@/registry/components/editor/editor-static';
 import { InertRemoteMediaPlugin } from '@/registry/components/editor/inert-remote-media';
+import { LinkElementStatic } from '@/registry/components/editor/link-static';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
+import {
+  type PromptInlineCitation,
+  jumpToEditorBlockAnchor,
+  linkifyInlineCitations,
+  parseInlineCitationHref,
+  PromptCiteSelectionPopover,
+  PromptInlineCitationChip,
+  PromptMessageContent,
+  scrollAndHighlightCite,
+} from '@/registry/components/editor/prompt-cite';
+import {
+  type PromptCommand,
+  type PromptContextSource,
+  type PromptEditorHandle,
+  type PromptSkill,
+  PromptEditor,
+} from '@/registry/components/editor/prompt-editor';
+import {
+  type PromptCite,
+  type PromptEditorItem,
+  createPromptCiteSelector,
+  expandPromptCitations,
+  formatPromptCite,
+  parsePromptMessage,
+  stripPromptTokens,
+} from '@/registry/components/editor/prompt-message';
+import {
+  PromptQueueRail,
+  usePromptQueue,
+} from '@/registry/components/editor/prompt-queue';
 import {
   ACCESS_LABELS,
   APPROVAL_MODE_LABELS,
@@ -267,11 +334,33 @@ export type WorkspaceAiCompiledContext = Awaited<
   ReturnType<typeof compileWorkspaceAiContext>
 >;
 
+/**
+ * A composer action mode. `connections` opens the Connections manager; the
+ * other four shape the turn and ride along as `WorkspaceAiRequest.mode`.
+ */
+export type WorkspaceAiActionMode =
+  | 'connections'
+  | 'research'
+  | 'slides'
+  | 'spreadsheets'
+  | 'visualize';
+
+/** Result of `onTestConnector`, shown on the connector's card. */
+export type WorkspaceAiConnectorTestResult = Readonly<{
+  detail: string;
+  ok: boolean;
+  tools?: readonly string[];
+}>;
+
 export interface WorkspaceAiRequest {
+  /** Ids of the connectors switched on for this chat; see `connectors`. */
+  readonly activeConnectorIds?: readonly string[];
   readonly activeSkills?: readonly AgentSkillSpec[];
   readonly approvalMode?: WorkspaceAiApprovalMode;
   readonly attachments?: readonly WorkspaceAiAttachment[];
   readonly blocks?: readonly EditorReadBlock[];
+  /** The connectors switched on for this chat. */
+  readonly connectors?: readonly AgentConnectorManifest[];
   readonly context: WorkspaceAiCompiledContext;
   /** Set for Incognito turns: hosts must not save the chat or any memory. */
   readonly incognito?: boolean;
@@ -281,6 +370,8 @@ export interface WorkspaceAiRequest {
   readonly messages?: ReadonlyArray<
     Readonly<{ role: 'assistant' | 'user'; text: string }>
   >;
+  /** The composer mode the user picked for this turn. */
+  readonly mode?: Exclude<WorkspaceAiActionMode, 'connections'>;
   readonly model?: string;
   /** Streams text and tool progress into the reply while it is pending. */
   readonly onStream?: (event: WorkspaceAiStreamEvent) => void;
@@ -346,6 +437,8 @@ type AiMessage = {
   createdPage?: Readonly<{ pageId: string; title: string }>;
   effectiveApprovalMode?: WorkspaceAiApprovalMode;
   id: string;
+  /** The composer mode the turn ran in, which picks the reply previews. */
+  mode?: ComposeMode;
   outcome: Outcome;
   pendingTools?: readonly WorkspaceAiToolProposal[];
   proposedMemories?: readonly AgentMemoryEntry[];
@@ -390,15 +483,20 @@ export type WorkspaceAiLayoutMode = 'floating' | 'fullscreen' | 'sidebar';
 type Thread = WorkspaceAiThread;
 
 /** The drawer's views: the chat, or one of the workspace tools. */
-export type WorkspaceAiView = 'chat' | 'memory' | 'skills' | 'tasks';
+export type WorkspaceAiView =
+  | 'chat'
+  | 'connections'
+  | 'memory'
+  | 'skills'
+  | 'tasks';
 
-/** An `@query` being typed in the composer; `start` indexes the `@`. */
-type Mention = { query: string; start: number };
-
-type MentionOption = Readonly<{
-  kind: 'current' | 'document' | 'instructions' | 'skill';
-  page: WorkspaceContextPage;
+/** Where a citation jump should land on the opened page. */
+export type WorkspaceAiPageAnchor = Readonly<{
+  blockId?: string;
+  quote?: string;
 }>;
+
+type ComposeMode = Exclude<WorkspaceAiActionMode, 'connections'>;
 
 export type WorkspaceAiAutomations = Readonly<{
   connectors: readonly AgentConnectorManifest[];
@@ -460,6 +558,92 @@ const WORKSPACE_STARTER_PROMPTS: readonly StarterPrompt[] = [
   { icon: <ClockIcon />, label: 'Manage tasks', view: 'tasks' },
 ];
 
+const ACTION_MODES: ReadonlyArray<{
+  description: string;
+  icon: React.ReactNode;
+  label: string;
+  value: WorkspaceAiActionMode;
+}> = [
+  {
+    description: 'Search pages and the web, then write a cited report',
+    icon: <BookOpenCheckIcon />,
+    label: 'Research',
+    value: 'research',
+  },
+  {
+    description: 'Draft a deck you can present or insert',
+    icon: <LayersIcon />,
+    label: 'Slides',
+    value: 'slides',
+  },
+  {
+    description: 'Build a database with typed columns and rows',
+    icon: <TableIcon />,
+    label: 'Spreadsheets',
+    value: 'spreadsheets',
+  },
+  {
+    description: 'Turn ideas into a diagram or a chart',
+    icon: <GitBranchIcon />,
+    label: 'Visualize',
+    value: 'visualize',
+  },
+  {
+    description: 'Switch MCP connectors on or off for this chat',
+    icon: <LayoutGridIcon />,
+    label: 'Connections',
+    value: 'connections',
+  },
+];
+
+const MODE_COPY: Readonly<
+  Record<
+    ComposeMode,
+    Readonly<{
+      placeholder: string;
+      starters: readonly string[];
+      title: string;
+    }>
+  >
+> = {
+  research: {
+    placeholder: 'Research a topic across pages and the web…',
+    starters: [
+      'Compare our pricing with three competitors',
+      'Summarize what changed across projects this month',
+      'Find open risks in planning pages',
+    ],
+    title: 'What should I research?',
+  },
+  slides: {
+    placeholder: 'Describe the deck, its audience and length…',
+    starters: [
+      'Turn this page into a 5-slide brief',
+      'Pitch deck for the next release',
+      'Weekly status update for the team',
+    ],
+    title: 'What deck should I draft?',
+  },
+  spreadsheets: {
+    placeholder: 'Describe the table you need…',
+    starters: [
+      'Content calendar for next month',
+      'Bug tracker with owners, status and due dates',
+      'Hiring pipeline with stages and dates',
+    ],
+    title: 'What should I track?',
+  },
+  visualize: {
+    placeholder: 'Describe a flow, a structure or a dataset…',
+    starters: [
+      'Flowchart of the signup funnel',
+      'Sequence diagram of publishing a page',
+      'Chart of tasks by status',
+    ],
+    title: 'What should I visualize?',
+  },
+};
+
 const VIEWS: ReadonlyArray<{
   icon: React.ReactNode;
   label: string;
@@ -468,6 +652,7 @@ const VIEWS: ReadonlyArray<{
   { icon: <LightbulbIcon />, label: 'Personalize', value: 'memory' },
   { icon: <PlateAiIcon />, label: 'Skills', value: 'skills' },
   { icon: <ClockIcon />, label: 'Tasks', value: 'tasks' },
+  { icon: <LayoutGridIcon />, label: 'Connections', value: 'connections' },
 ];
 
 const LAYOUT_MODES: ReadonlyArray<{
@@ -549,14 +734,6 @@ const threadLink = (threadId: string) => {
   url.searchParams.set('chat', threadId);
 
   return url.toString();
-};
-
-const MENTION_KIND_LABELS: Readonly<
-  Record<Exclude<MentionOption['kind'], 'document'>, string>
-> = {
-  current: 'Current page',
-  instructions: 'Instructions',
-  skill: 'Skill',
 };
 
 const PATCH_MODE_LABELS = {
@@ -1619,19 +1796,84 @@ function ToolPill({
   );
 }
 
+type ReplyCitations = Readonly<{
+  citations: readonly PromptInlineCitation[];
+  onJump?: (citation: PromptInlineCitation) => void;
+}>;
+
+const ReplyCitationsContext = React.createContext<ReplyCitations | null>(null);
+
+/** Draws `prompt-cite-ref://<n>` links as citation chips, other links as usual. */
+function ReplyLinkStatic(props: EditorElementProps<typeof BaseLinkPlugin>) {
+  const replyCitations = React.useContext(ReplyCitationsContext);
+  const index = parseInlineCitationHref(String(props.element.url ?? ''));
+  const citation = index ? replyCitations?.citations[index - 1] : undefined;
+
+  if (!citation) return <LinkElementStatic {...props} />;
+
+  return (
+    <EditorElement {...props} as="span">
+      <PromptInlineCitationChip
+        citation={citation}
+        onJump={replyCitations?.onJump}
+      />
+    </EditorElement>
+  );
+}
+
+const REPLY_LINK_SCHEMES = [
+  'http',
+  'https',
+  'mailto',
+  'tel',
+  'prompt-cite-ref',
+];
+
+/** The static kit for replies, whose links also take inline citation chips. */
+const REPLY_MARKDOWN_PLUGINS = [
+  ...BaseEditorKit.map((plugin) =>
+    plugin.name === BaseLinkPlugin.name
+      ? BaseLinkPlugin.configure({
+          component: ReplyLinkStatic,
+          initialState: { allowedSchemes: REPLY_LINK_SCHEMES },
+        })
+      : plugin
+  ),
+  InertRemoteMediaPlugin,
+];
+
 /**
  * Renders reply Markdown through the static Plate editor. While `streaming`,
  * the parser keeps partial syntax and a dot marks the end of the live text.
+ * Bare `[1]` markers within `citations.length` render as citation chips.
  */
 function WorkspaceAiMarkdown({
+  citations,
   editor,
-  markdown,
+  markdown: rawMarkdown,
+  onCitationJump,
   streaming = false,
 }: {
+  citations?: readonly PromptInlineCitation[];
   editor: ReturnType<typeof useCreateEditor>;
   markdown: string;
+  onCitationJump?: (citation: PromptInlineCitation) => void;
   streaming?: boolean;
 }) {
+  const markdown = React.useMemo(
+    () =>
+      citations && citations.length > 0
+        ? linkifyInlineCitations(rawMarkdown, citations)
+        : rawMarkdown,
+    [citations, rawMarkdown]
+  );
+  const replyCitations = React.useMemo<ReplyCitations | null>(
+    () =>
+      citations && citations.length > 0
+        ? { citations, onJump: onCitationJump }
+        : null,
+    [citations, onCitationJump]
+  );
   const deferred = React.useDeferredValue(markdown);
   const markdownApi = React.useMemo(
     () => editor.plugin(MarkdownPlugin).api,
@@ -1704,39 +1946,41 @@ function WorkspaceAiMarkdown({
   const endWithoutText = streaming && lastPathKey === null;
 
   return (
-    <div
-      className="min-w-0 text-foreground"
-      data-slot="workspace-ai-markdown"
-      data-state={streaming ? 'streaming' : 'done'}
-      ref={wrapperRef}
-    >
-      {fragment ? (
-        <EditorStatic
-          className={cn(
-            'text-sm leading-relaxed break-words [&_[data-slot=editor-content]]:p-0',
-            '[&_:is(h1,h2,h3,h4)]:mt-3 [&_:is(h1,h2,h3,h4)]:mb-1 [&_:is(h1,h2,h3,h4)]:font-semibold [&_:is(h1,h2,h3,h4):first-child]:mt-0 [&_:is(h3,h4)]:text-sm [&_h1]:text-base [&_h2]:text-[0.9375rem]',
-            '[&_:is(ul,ol)]:my-1 [&_blockquote]:my-1.5 [&_blockquote]:py-0 [&_p]:my-0 [&_pre]:my-1.5 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:text-xs',
-            streaming &&
-              '[&_[data-editor-streaming-end]]:after:ms-1 [&_[data-editor-streaming-end]]:after:inline-block [&_[data-editor-streaming-end]]:after:size-1.5 [&_[data-editor-streaming-end]]:after:animate-pulse [&_[data-editor-streaming-end]]:after:rounded-full [&_[data-editor-streaming-end]]:after:bg-foreground/60 [&_[data-editor-streaming-end]]:after:align-middle [&_[data-editor-streaming-end]]:after:content-[""]'
-          )}
-          editor={editor}
-          fragment={fragment}
-          variant="none"
-        />
-      ) : (
-        <p className="leading-relaxed break-words whitespace-pre-wrap">
-          {markdown}
-        </p>
-      )}
-      {/* Stays mounted so the preview's `:last-child` styles never shift. */}
-      <span
-        className={cn(
-          'size-1.5 animate-pulse rounded-full bg-foreground/60 align-middle',
-          endWithoutText ? 'inline-block' : 'hidden'
+    <ReplyCitationsContext value={replyCitations}>
+      <div
+        className="min-w-0 text-foreground"
+        data-slot="workspace-ai-markdown"
+        data-state={streaming ? 'streaming' : 'done'}
+        ref={wrapperRef}
+      >
+        {fragment ? (
+          <EditorStatic
+            className={cn(
+              'text-sm leading-relaxed break-words [&_[data-slot=editor-content]]:p-0',
+              '[&_:is(h1,h2,h3,h4)]:mt-3 [&_:is(h1,h2,h3,h4)]:mb-1 [&_:is(h1,h2,h3,h4)]:font-semibold [&_:is(h1,h2,h3,h4):first-child]:mt-0 [&_:is(h3,h4)]:text-sm [&_h1]:text-base [&_h2]:text-[0.9375rem]',
+              '[&_:is(ul,ol)]:my-1 [&_blockquote]:my-1.5 [&_blockquote]:py-0 [&_p]:my-0 [&_pre]:my-1.5 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:text-xs',
+              streaming &&
+                '[&_[data-editor-streaming-end]]:after:ms-1 [&_[data-editor-streaming-end]]:after:inline-block [&_[data-editor-streaming-end]]:after:size-1.5 [&_[data-editor-streaming-end]]:after:animate-pulse [&_[data-editor-streaming-end]]:after:rounded-full [&_[data-editor-streaming-end]]:after:bg-foreground/60 [&_[data-editor-streaming-end]]:after:align-middle [&_[data-editor-streaming-end]]:after:content-[""]'
+            )}
+            editor={editor}
+            fragment={fragment}
+            variant="none"
+          />
+        ) : (
+          <p className="leading-relaxed break-words whitespace-pre-wrap">
+            {markdown}
+          </p>
         )}
-        data-editor-streaming-end={endWithoutText ? '' : undefined}
-      />
-    </div>
+        {/* Stays mounted so the preview's `:last-child` styles never shift. */}
+        <span
+          className={cn(
+            'size-1.5 animate-pulse rounded-full bg-foreground/60 align-middle',
+            endWithoutText ? 'inline-block' : 'hidden'
+          )}
+          data-editor-streaming-end={endWithoutText ? '' : undefined}
+        />
+      </div>
+    </ReplyCitationsContext>
   );
 }
 
@@ -2041,12 +2285,31 @@ const hostnameOf = (url: string) => {
 
 const MAX_SHOWN_CITATIONS = 3;
 
+/** Numbers reply citations 1..N, in the order the inline `[n]` markers use. */
+const toInlineCitations = (
+  citations: readonly WorkspaceAiCitation[]
+): readonly PromptInlineCitation[] =>
+  citations.map((citation, index) => {
+    const url = citationUrl(citation);
+    const web = citation.kind === 'web' || (!citation.kind && url !== null);
+
+    return {
+      ...(citation.blockId ? { blockId: citation.blockId } : {}),
+      index: index + 1,
+      kind: web ? 'web' : 'page',
+      ...(web ? {} : { pageId: citation.pageId }),
+      ...(citation.snippet ? { snippet: citation.snippet } : {}),
+      title: citation.title,
+      ...(web ? { url: url ?? citation.pageId } : {}),
+    };
+  });
+
 function CitationList({
   citations,
-  onOpenPage,
+  onJump,
 }: {
-  citations: readonly WorkspaceAiCitation[];
-  onOpenPage?: (pageId: string) => void;
+  citations: readonly PromptInlineCitation[];
+  onJump?: (citation: PromptInlineCitation) => void;
 }) {
   const [expanded, setExpanded] = React.useState(false);
   const shown = expanded ? citations : citations.slice(0, MAX_SHOWN_CITATIONS);
@@ -2058,22 +2321,28 @@ function CitationList({
       data-slot="workspace-ai-citations"
     >
       {shown.map((citation) => {
-        const url = citationUrl(citation);
-        const web = citation.kind === 'web' || (!citation.kind && url !== null);
-        const host = web && url ? hostnameOf(url) : null;
+        const web = citation.kind === 'web';
+        const host = web && citation.url ? hostnameOf(citation.url) : null;
 
         return (
           <button
             className="flex w-full min-w-0 flex-col gap-0.5 rounded-lg border border-border/80 bg-muted/30 px-2.5 py-1.5 text-start hover:bg-muted/60"
             data-kind={web ? 'web' : 'page'}
-            data-workspace-ai-citation={citation.pageId}
-            key={`${citation.pageId}:${citation.blockId ?? ''}`}
-            onClick={() =>
-              onOpenPage?.(web ? (url ?? citation.pageId) : citation.pageId)
+            data-workspace-ai-citation={
+              web ? citation.url : (citation.pageId ?? '')
             }
+            data-workspace-ai-citation-index={citation.index}
+            key={citation.index}
+            onClick={() => onJump?.(citation)}
             type="button"
           >
             <span className="flex w-full min-w-0 items-center gap-1.5 text-xs text-foreground">
+              <span
+                aria-hidden
+                className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-sm bg-muted px-1 text-xs leading-none font-medium text-muted-foreground tabular-nums"
+              >
+                {citation.index}
+              </span>
               {web ? (
                 <GlobeIcon className="size-3 shrink-0 text-muted-foreground" />
               ) : (
@@ -2114,6 +2383,183 @@ function CitationList({
         </button>
       )}
     </div>
+  );
+}
+
+const DeckPresenter = React.lazy(() =>
+  import('@/registry/components/editor/deck-presenter').then((module) => ({
+    default: module.DeckPresenter,
+  }))
+);
+
+const SLIDE_SEPARATOR_RE = /^\s{0,3}-{3,}\s*$/m;
+const SLIDE_HEADING_RE = /^#{1,2}\s+\S/gm;
+const MERMAID_FENCE_RE = /^```mermaid[^\n]*\n[\s\S]*?^```[ \t]*$/m;
+
+/** A deck plan for a Slides reply, or a reply shaped like `---` separated slides. */
+const replyDeckPlan = (
+  markdown: string,
+  mode: ComposeMode | undefined
+): DeckLayoutPlan | null => {
+  const sliced =
+    SLIDE_SEPARATOR_RE.test(markdown) &&
+    (markdown.match(SLIDE_HEADING_RE)?.length ?? 0) >= 2;
+
+  if (mode !== 'slides' && !sliced) return null;
+
+  const plan = parseOutlineToSlidePlan(markdown, { maxSlides: 30 });
+
+  return plan.slides.length >= 2 ? plan : null;
+};
+
+/** Slide stage preview for a Slides reply, with Present, Insert and Create page. */
+function DeckPreviewCard({
+  creatingPage,
+  onCreatePage,
+  onInsert,
+  plan,
+}: {
+  creatingPage: boolean;
+  onCreatePage?: () => void;
+  onInsert?: (blocks: Value) => boolean;
+  plan: DeckLayoutPlan;
+}) {
+  const [slideIndex, setSlideIndex] = React.useState(0);
+  const [insertFailed, setInsertFailed] = React.useState(false);
+  const [presenting, setPresenting] = React.useState<Editor | null>(null);
+  const count = plan.slides.length;
+  const index = Math.min(slideIndex, count - 1);
+  const slide = plan.slides[index];
+  const blocks = () =>
+    compileSlidePlanToPlateBlocks(plan, { allowLiveBlock: false }) as Value;
+
+  if (!slide) return null;
+
+  return (
+    <section
+      aria-label={`Slide deck: ${plan.title}`}
+      className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/80 bg-muted/30 p-2"
+      data-workspace-ai-deck-preview={count}
+    >
+      <div
+        className="flex aspect-video w-full min-w-0 flex-col gap-1.5 overflow-hidden rounded-lg border border-border/80 bg-background px-4 py-3 text-start shadow-xs"
+        data-slot="workspace-ai-deck-stage"
+      >
+        <p className="line-clamp-2 text-sm leading-snug font-semibold text-foreground">
+          {slide.title}
+        </p>
+        {slide.subtitle && (
+          <p className="line-clamp-1 text-xs text-muted-foreground">
+            {slide.subtitle}
+          </p>
+        )}
+        {slide.bullets && slide.bullets.length > 0 && (
+          <ul className="flex min-w-0 list-disc flex-col gap-0.5 ps-4 text-xs text-foreground/90">
+            {slide.bullets.slice(0, 5).map((bullet) => (
+              <li className="line-clamp-1" key={bullet}>
+                {bullet}
+              </li>
+            ))}
+          </ul>
+        )}
+        {slide.callout && (
+          <p className="line-clamp-2 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
+            {slide.callout.text}
+          </p>
+        )}
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-1">
+        <Button
+          aria-label="Previous slide"
+          className="extend-touch-target size-7 text-muted-foreground"
+          data-workspace-ai-deck-prev=""
+          disabled={index === 0}
+          onClick={() => setSlideIndex(index - 1)}
+          size="icon-sm"
+          variant="ghost"
+        >
+          <ChevronLeftIcon />
+        </Button>
+        <span
+          className="min-w-10 text-center text-xs text-muted-foreground tabular-nums"
+          data-workspace-ai-deck-position=""
+        >
+          {index + 1} / {count}
+        </span>
+        <Button
+          aria-label="Next slide"
+          className="extend-touch-target size-7 text-muted-foreground"
+          data-workspace-ai-deck-next=""
+          disabled={index >= count - 1}
+          onClick={() => setSlideIndex(index + 1)}
+          size="icon-sm"
+          variant="ghost"
+        >
+          <ChevronRightIcon />
+        </Button>
+        <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
+          <Button
+            data-workspace-ai-deck-present=""
+            onClick={() =>
+              setPresenting(
+                createEditor({
+                  initialValue: { children: blocks() },
+                  plugins: BaseEditorKit,
+                })
+              )
+            }
+            size="xs"
+            variant="secondary"
+          >
+            <LayersIcon />
+            Present
+          </Button>
+          {onInsert && (
+            <Button
+              className="text-muted-foreground"
+              data-workspace-ai-deck-insert=""
+              onClick={() => setInsertFailed(!onInsert(blocks()))}
+              size="xs"
+              variant="ghost"
+            >
+              <ArrowDownToLineIcon />
+              Insert slides
+            </Button>
+          )}
+          {onCreatePage && (
+            <Button
+              className="text-muted-foreground"
+              data-workspace-ai-deck-create=""
+              disabled={creatingPage}
+              onClick={onCreatePage}
+              size="xs"
+              variant="ghost"
+            >
+              <FilePlus2Icon />
+              Create deck page
+            </Button>
+          )}
+        </div>
+      </div>
+      {insertFailed && (
+        <p className="px-1 text-xs text-destructive" role="alert">
+          This page can't hold these slides. Create a deck page instead.
+        </p>
+      )}
+      {presenting && (
+        <React.Suspense fallback={null}>
+          <DeckPresenter
+            editable={false}
+            editor={presenting}
+            mode="static"
+            onOpenChange={(next) => {
+              if (!next) setPresenting(null);
+            }}
+            open
+          />
+        </React.Suspense>
+      )}
+    </section>
   );
 }
 
@@ -2190,9 +2636,11 @@ function AssistantMessage({
   markdownEditor,
   memories,
   message,
+  onCitationJump,
   onCopy,
   onCreatePage,
   onInsert,
+  onInsertBlocks,
   onManageMemory,
   onMemoryAction,
   onOpenPage,
@@ -2211,9 +2659,13 @@ function AssistantMessage({
   markdownEditor: ReturnType<typeof useCreateEditor>;
   memories: readonly AgentMemoryEntry[];
   message: AiMessage;
+  onCitationJump: (citation: PromptInlineCitation) => void;
   onCopy: () => void;
-  onCreatePage?: () => void;
+  /** Creates a page from the reply, titled `title` when given. */
+  onCreatePage?: (title?: string) => void;
   onInsert?: () => void;
+  /** Inserts blocks, such as a reply's slides or diagram, into the page. */
+  onInsertBlocks?: (blocks: Value) => boolean;
   onManageMemory: () => void;
   onMemoryAction: (memoryId: string, type: 'confirm' | 'reject') => void;
   onOpenPage?: (pageId: string) => void;
@@ -2238,6 +2690,18 @@ function AssistantMessage({
       tool.name !== 'editor_read' &&
       !(tool.name === 'editor_edit' && outcome.kind !== 'answer')
   );
+  const inlineCitations = React.useMemo(
+    () => toInlineCitations(message.citations),
+    [message.citations]
+  );
+  const deckPlan = React.useMemo(
+    () => (streaming ? null : replyDeckPlan(message.text, message.mode)),
+    [message.mode, message.text, streaming]
+  );
+  const mermaidFence = streaming
+    ? undefined
+    : MERMAID_FENCE_RE.exec(message.text)?.[0];
+  const [diagramFailed, setDiagramFailed] = React.useState(false);
 
   return (
     <div
@@ -2262,11 +2726,19 @@ function AssistantMessage({
         <ToolPill key={tool.id} stopped={stopped} tool={tool} />
       ))}
       {message.text ? (
-        <WorkspaceAiMarkdown
-          editor={markdownEditor}
-          markdown={message.text}
-          streaming={streaming}
-        />
+        <div
+          className="min-w-0"
+          data-cite-source={message.id}
+          data-cite-source-kind="assistant"
+        >
+          <WorkspaceAiMarkdown
+            citations={inlineCitations}
+            editor={markdownEditor}
+            markdown={message.text}
+            onCitationJump={onCitationJump}
+            streaming={streaming}
+          />
+        </div>
       ) : (
         streaming && (
           <div
@@ -2287,8 +2759,49 @@ function AssistantMessage({
           Stopped
         </span>
       )}
-      {message.citations.length > 0 && (
-        <CitationList citations={message.citations} onOpenPage={onOpenPage} />
+      {inlineCitations.length > 0 && (
+        <CitationList citations={inlineCitations} onJump={onCitationJump} />
+      )}
+      {deckPlan && (
+        <DeckPreviewCard
+          creatingPage={creatingPage}
+          onCreatePage={
+            onCreatePage ? () => onCreatePage(deckPlan.title) : undefined
+          }
+          onInsert={onInsertBlocks}
+          plan={deckPlan}
+        />
+      )}
+      {mermaidFence && onInsertBlocks && (
+        <div
+          className="flex min-w-0 items-center gap-2 rounded-lg border border-border/80 bg-muted/30 px-2.5 py-1.5 text-xs text-muted-foreground"
+          data-workspace-ai-diagram=""
+        >
+          <GitBranchIcon className="size-3.5 shrink-0" />
+          <span className="min-w-0 flex-1 truncate">Mermaid diagram</span>
+          <Button
+            data-workspace-ai-insert-diagram=""
+            onClick={() => {
+              const parsed = markdownEditor
+                .plugin(MarkdownPlugin)
+                .api.parseSlice(mermaidFence, { lossPolicy: 'allow' });
+
+              if (parsed.ok && ElementApi.isElementList(parsed.slice.content)) {
+                setDiagramFailed(!onInsertBlocks(parsed.slice.content));
+              }
+            }}
+            size="xs"
+            variant="secondary"
+          >
+            <ArrowDownToLineIcon />
+            Insert diagram
+          </Button>
+        </div>
+      )}
+      {diagramFailed && (
+        <p className="text-xs text-destructive" role="alert">
+          This page can't hold a diagram block.
+        </p>
       )}
       {message.pendingTools?.map((proposal) => (
         <ToolProposalCard
@@ -2387,7 +2900,7 @@ function AssistantMessage({
                     className="text-muted-foreground"
                     data-workspace-ai-create-page=""
                     disabled={creatingPage}
-                    onClick={onCreatePage}
+                    onClick={() => onCreatePage()}
                     size="xs"
                     variant="ghost"
                   >
@@ -2893,6 +3406,510 @@ export function AgentAccessSettingsPanel({
   );
 }
 
+const BLOCK_ITEM_LIMIT = 40;
+
+const blockKind = (node: { level?: unknown; type: string }) =>
+  node.type === 'heading' && typeof node.level === 'number'
+    ? `Heading ${node.level}`
+    : `${node.type.slice(0, 1).toUpperCase()}${node.type.slice(1).replaceAll(/[_-]/g, ' ')}`;
+
+/** The page's non-empty top-level blocks the agent may read, as `@` items. */
+const listPageBlocks = (editor: Editor, query: string): PromptEditorItem[] => {
+  const needle = query.trim().toLowerCase();
+  const root = editor.read.view.root();
+  const items: PromptEditorItem[] = [];
+
+  for (const [index, node] of editor.read.children().entries()) {
+    if (items.length >= BLOCK_ITEM_LIMIT) break;
+    if (
+      !ElementApi.isElement(node) ||
+      typeof node.id !== 'string' ||
+      !isAIVisiblePath(editor, [index])
+    ) {
+      continue;
+    }
+
+    const pruned = pruneAIHidden(node, [index], root, editor);
+    const text = pruned
+      ? NodeApi.string(pruned).replaceAll(/\s+/g, ' ').trim()
+      : '';
+
+    if (!text || (needle && !text.toLowerCase().includes(needle))) continue;
+    items.push({
+      description: blockKind(node),
+      label: clip(text, 60),
+      ref: `block:${node.id}`,
+    });
+  }
+
+  return items;
+};
+
+/** Prompt text for the model: `@label` for mentions, cites as structured blocks. */
+const promptForModel = (message: string) =>
+  expandPromptCitations(
+    parsePromptMessage(message)
+      .map((part) =>
+        part.type === 'text'
+          ? part.text
+          : part.type === 'mention'
+            ? `@${part.label}`
+            : formatPromptCite(part.cite)
+      )
+      .join('')
+  );
+
+const mentionRefs = (message: string, prefix: string) =>
+  parsePromptMessage(message).flatMap((part) =>
+    part.type === 'mention' && part.ref.startsWith(prefix)
+      ? [part.ref.slice(prefix.length)]
+      : []
+  );
+
+const pageItem = (page: WorkspaceContextPage, description: string) => ({
+  description,
+  label: page.title,
+  ref: `page:${page.pageId}`,
+});
+
+const CUSTOM_CONNECTOR_ACCOUNT = 'custom';
+
+const AUTH_KIND_LABELS: Readonly<
+  Record<AgentConnectorManifest['authKind'], string>
+> = {
+  'bearer-mcp': 'MCP Bearer',
+  oauth2: 'OAuth 2.0',
+};
+
+const slugify = (text: string) =>
+  text
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/g, '-')
+    .replaceAll(/^-+|-+$/g, '')
+    .slice(0, 48);
+
+const originOf = (url: string) => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+};
+
+type ConnectorDraft = {
+  authKind: AgentConnectorManifest['authKind'];
+  connectorId: string;
+  endpoint: string;
+  idEdited: boolean;
+  label: string;
+  scopes: string;
+};
+
+const EMPTY_CONNECTOR_DRAFT: ConnectorDraft = {
+  authKind: 'bearer-mcp',
+  connectorId: '',
+  endpoint: '',
+  idEdited: false,
+  label: '',
+  scopes: '',
+};
+
+/** Builds a custom MCP connector from the form, or explains what to fix. */
+const buildConnector = (
+  draft: ConnectorDraft,
+  existing: readonly AgentConnectorManifest[]
+): AgentConnectorManifest | string => {
+  const label = draft.label.trim();
+  const connectorId = slugify(draft.connectorId || label);
+  let url: URL;
+
+  if (!label) return 'Add a label.';
+  try {
+    url = new URL(draft.endpoint.trim());
+  } catch {
+    return 'Enter the endpoint URL, starting with https://.';
+  }
+  if (url.protocol !== 'https:') return 'The endpoint must use https://.';
+  if (!connectorId) return 'Add a connector ID.';
+  if (existing.some((connector) => connector.connectorId === connectorId)) {
+    return `A connector with ID ${connectorId} already exists.`;
+  }
+
+  const manifest = {
+    allowedHosts: [url.hostname],
+    authKind: draft.authKind,
+    connectorId,
+    credentialRevision: 1,
+    endpointOrigin: url.origin,
+    grantedScopes: dedupe(
+      draft.scopes
+        .split(/[\s,]+/)
+        .map((scope) => scope.trim())
+        .filter(Boolean)
+    ),
+    kind: 'mcp-http' as const,
+    providerAccountId: CUSTOM_CONNECTOR_ACCOUNT,
+    requiredScopes: [],
+    tools: [],
+  };
+
+  return {
+    ...manifest,
+    label,
+    manifestDigestSha256: computeConnectorManifestDigestSha256(manifest),
+    status: 'connected',
+  };
+};
+
+/**
+ * Lists connectors with their status, origin, auth, scopes and tools; each
+ * one switches on or off for this chat, runs Test, and custom ones Remove.
+ * The form adds a custom HTTPS MCP connector.
+ */
+function ConnectionsPanel({
+  activeIds,
+  connectors,
+  onChange,
+  onTest,
+  onToggle,
+}: {
+  activeIds: readonly string[];
+  connectors: readonly AgentConnectorManifest[];
+  onChange: (connectors: readonly AgentConnectorManifest[]) => void;
+  onTest?: (
+    connector: AgentConnectorManifest
+  ) => Promise<WorkspaceAiConnectorTestResult>;
+  onToggle: (connectorId: string, active: boolean) => void;
+}) {
+  const [form, setForm] = React.useState<ConnectorDraft>(EMPTY_CONNECTOR_DRAFT);
+  const [formError, setFormError] = React.useState<string | null>(null);
+  const [tests, setTests] = React.useState<
+    Readonly<
+      Record<
+        string,
+        WorkspaceAiConnectorTestResult | Readonly<{ running: true }>
+      >
+    >
+  >({});
+  const formId = React.useId();
+
+  const test = async (connector: AgentConnectorManifest) => {
+    if (!onTest) return;
+
+    const id = connector.connectorId;
+
+    setTests((current) => ({ ...current, [id]: { running: true } }));
+    try {
+      const result = await onTest(connector);
+
+      setTests((current) => ({ ...current, [id]: result }));
+    } catch {
+      setTests((current) => ({
+        ...current,
+        [id]: { detail: 'The test could not run. Try again.', ok: false },
+      }));
+    }
+  };
+
+  const add = () => {
+    const built = buildConnector(form, connectors);
+
+    if (typeof built === 'string') {
+      setFormError(built);
+      return;
+    }
+    onChange([...connectors, built]);
+    setForm(EMPTY_CONNECTOR_DRAFT);
+    setFormError(null);
+  };
+
+  return (
+    <div
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-3"
+      data-workspace-ai-view="connections"
+    >
+      <div className="flex flex-col gap-0.5">
+        <span className="text-sm font-semibold">Connections</span>
+        <span className="text-xs text-muted-foreground">
+          Connected tools the agent may call in this chat. Calls follow your
+          tool rules.
+        </span>
+      </div>
+      {connectors.length === 0 && (
+        <p
+          className="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground"
+          data-workspace-ai-connectors-empty=""
+        >
+          No connectors yet. Add an MCP server below.
+        </p>
+      )}
+      <ul className="flex min-w-0 flex-col gap-2">
+        {connectors.map((connector) => {
+          const id = connector.connectorId;
+          const connected = connector.status === 'connected';
+          const active = connected && activeIds.includes(id);
+          const result = tests[id];
+          const running = result !== undefined && 'running' in result;
+          const finished = result && !('running' in result) ? result : null;
+          const tools =
+            finished?.tools ?? connector.tools.map((tool) => tool.name);
+
+          return (
+            <li
+              className="flex min-w-0 flex-col gap-2 rounded-lg border border-border/80 bg-background p-3 text-sm"
+              data-state={active ? 'active' : 'inactive'}
+              data-workspace-ai-connector={id}
+              key={id}
+            >
+              <div className="flex min-w-0 items-start gap-2">
+                <LayoutGridIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="min-w-0 truncate font-medium">
+                      {connector.label}
+                    </span>
+                    <span
+                      className={cn(
+                        'shrink-0 rounded-sm px-1 text-xs font-medium',
+                        connected
+                          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                          : 'bg-muted text-muted-foreground'
+                      )}
+                      data-workspace-ai-connector-status={
+                        connected ? 'connected' : 'disconnected'
+                      }
+                    >
+                      {connected ? 'Connected' : 'Disconnected'}
+                    </span>
+                  </span>
+                  <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+                    <MiddleTruncate className="min-w-0">
+                      {originOf(connector.endpointOrigin)}
+                    </MiddleTruncate>
+                    <span aria-hidden>·</span>
+                    <span className="shrink-0">
+                      {AUTH_KIND_LABELS[connector.authKind]}
+                    </span>
+                  </span>
+                </div>
+                <Switch
+                  aria-label={`Use ${connector.label} in this chat`}
+                  checked={active}
+                  data-workspace-ai-connector-toggle={id}
+                  disabled={!connected}
+                  onCheckedChange={(next) => onToggle(id, next)}
+                  size="sm"
+                />
+              </div>
+              {connector.grantedScopes.length > 0 && (
+                <div className="flex min-w-0 flex-wrap gap-1">
+                  {connector.grantedScopes.map((scope) => (
+                    <code
+                      className="max-w-full truncate rounded-sm bg-muted px-1 font-mono text-xs text-muted-foreground"
+                      key={scope}
+                    >
+                      {scope}
+                    </code>
+                  ))}
+                </div>
+              )}
+              {tools.length > 0 && (
+                <div
+                  className="flex min-w-0 flex-wrap gap-1"
+                  data-workspace-ai-connector-tools=""
+                >
+                  {tools.map((name) => (
+                    <span
+                      className="max-w-full truncate rounded-md border border-border/80 px-1.5 py-0.5 text-xs text-foreground/80"
+                      key={name}
+                    >
+                      {name}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {finished && (
+                <p
+                  className={cn(
+                    'text-xs',
+                    finished.ok
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-destructive'
+                  )}
+                  data-workspace-ai-connector-test-result={
+                    finished.ok ? 'ok' : 'error'
+                  }
+                  role="status"
+                >
+                  {finished.detail}
+                </p>
+              )}
+              {(onTest ||
+                connector.providerAccountId === CUSTOM_CONNECTOR_ACCOUNT) && (
+                <div className="flex flex-wrap gap-1.5">
+                  {onTest && (
+                    <Button
+                      data-workspace-ai-connector-test={id}
+                      disabled={running}
+                      onClick={() => void test(connector)}
+                      size="xs"
+                      variant="outline"
+                    >
+                      {running ? (
+                        <Loader2Icon className="animate-spin" />
+                      ) : null}
+                      {running ? 'Testing…' : 'Test'}
+                    </Button>
+                  )}
+                  {connector.providerAccountId === CUSTOM_CONNECTOR_ACCOUNT && (
+                    <Button
+                      className="text-muted-foreground"
+                      data-workspace-ai-connector-remove={id}
+                      onClick={() =>
+                        onChange(
+                          connectors.filter((item) => item.connectorId !== id)
+                        )
+                      }
+                      size="xs"
+                      variant="ghost"
+                    >
+                      <Trash2Icon />
+                      Remove
+                    </Button>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <form
+        aria-label="Add MCP connector"
+        className="flex min-w-0 flex-col gap-2 rounded-lg border border-border/80 p-3"
+        data-workspace-ai-connector-form=""
+        onSubmit={(event) => {
+          event.preventDefault();
+          add();
+        }}
+      >
+        <span className="text-sm font-medium">Add MCP connector</span>
+        <div className="grid min-w-0 gap-1">
+          <Label htmlFor={`${formId}-label`}>Label</Label>
+          <Input
+            className="h-8 [@media(pointer:coarse)]:text-base"
+            id={`${formId}-label`}
+            onChange={(event) => {
+              const label = event.target.value;
+
+              setForm((current) => ({
+                ...current,
+                connectorId: current.idEdited
+                  ? current.connectorId
+                  : slugify(label),
+                label,
+              }));
+            }}
+            placeholder="Team wiki"
+            value={form.label}
+          />
+        </div>
+        <div className="grid min-w-0 gap-1">
+          <Label htmlFor={`${formId}-id`}>Connector ID</Label>
+          <Input
+            className="h-8 font-mono [@media(pointer:coarse)]:text-base"
+            id={`${formId}-id`}
+            onChange={(event) =>
+              setForm((current) => ({
+                ...current,
+                connectorId: event.target.value,
+                idEdited: true,
+              }))
+            }
+            placeholder="team-wiki"
+            value={form.connectorId}
+          />
+        </div>
+        <div className="grid min-w-0 gap-1">
+          <Label htmlFor={`${formId}-endpoint`}>Endpoint URL</Label>
+          <Input
+            className="h-8 [@media(pointer:coarse)]:text-base"
+            id={`${formId}-endpoint`}
+            inputMode="url"
+            onChange={(event) =>
+              setForm((current) => ({
+                ...current,
+                endpoint: event.target.value,
+              }))
+            }
+            placeholder="https://mcp.example.com"
+            type="url"
+            value={form.endpoint}
+          />
+        </div>
+        <div className="grid min-w-0 gap-1">
+          <Label htmlFor={`${formId}-auth`}>Auth</Label>
+          <Select
+            onValueChange={(next) => {
+              if (next === 'bearer-mcp' || next === 'oauth2') {
+                setForm((current) => ({ ...current, authKind: next }));
+              }
+            }}
+            value={form.authKind}
+          >
+            <SelectTrigger
+              className="h-8 w-full"
+              data-workspace-ai-connector-auth=""
+              id={`${formId}-auth`}
+            >
+              <SelectValue>{AUTH_KIND_LABELS[form.authKind]}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="bearer-mcp">
+                {AUTH_KIND_LABELS['bearer-mcp']}
+              </SelectItem>
+              <SelectItem value="oauth2">{AUTH_KIND_LABELS.oauth2}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="grid min-w-0 gap-1">
+          <Label htmlFor={`${formId}-scopes`}>Scopes</Label>
+          <Input
+            className="h-8 font-mono [@media(pointer:coarse)]:text-base"
+            id={`${formId}-scopes`}
+            onChange={(event) =>
+              setForm((current) => ({ ...current, scopes: event.target.value }))
+            }
+            placeholder="wiki:read, search:read"
+            value={form.scopes}
+          />
+        </div>
+        <p className="text-xs text-muted-foreground">
+          The workspace stores the bearer token on the server; it never goes
+          into this form.
+        </p>
+        {formError && (
+          <p
+            className="text-xs text-destructive"
+            data-workspace-ai-connector-error=""
+            role="alert"
+          >
+            {formError}
+          </p>
+        )}
+        <Button
+          className="self-start"
+          data-workspace-ai-connector-add=""
+          size="xs"
+          type="submit"
+        >
+          <PlusIcon />
+          Add connector
+        </Button>
+      </form>
+    </div>
+  );
+}
+
 const EDITS_DENIED =
   'Page edits are blocked by tool permissions (propose_edits: Deny).';
 
@@ -2943,6 +3960,7 @@ export function WorkspaceAiDrawer({
   models = DEFAULT_WORKSPACE_AI_MODELS,
   onActiveThreadIdChange,
   onApprovalModeChange,
+  onConnectorsChange,
   onCopyThreadLink,
   onCreatePage,
   onDeleteThread,
@@ -2960,6 +3978,7 @@ export function WorkspaceAiDrawer({
   onShareThread,
   onSkillsChange,
   onTasksChange,
+  onTestConnector,
   onThreadsChange,
   onToolOverridesChange,
   open: openProp,
@@ -3025,6 +4044,8 @@ export function WorkspaceAiDrawer({
   models?: readonly WorkspaceAiModelOption[];
   onActiveThreadIdChange?: (threadId: string | null) => void;
   onApprovalModeChange?: (mode: WorkspaceAiApprovalMode) => void;
+  /** Makes `automations.connectors` controlled, so the host can store connector edits. */
+  onConnectorsChange?: (connectors: readonly AgentConnectorManifest[]) => void;
   /** Replaces the default copy, which puts the page URL with `?chat=<id>` on the clipboard. */
   onCopyThreadLink?: (threadId: string) => void;
   /** Shows "Create page" on replies; resolves with the new page to open. */
@@ -3044,7 +4065,11 @@ export function WorkspaceAiDrawer({
   onMemoriesChange?: (memories: readonly AgentMemoryEntry[]) => void;
   onModelChange?: (modelId: string) => void;
   onOpenChange?: (open: boolean) => void;
-  onOpenPage?: (pageId: string) => void;
+  /**
+   * Opens a page or a web URL. Citation jumps to another page pass `anchor`,
+   * the block or quote to scroll to once the page shows.
+   */
+  onOpenPage?: (pageId: string, anchor?: WorkspaceAiPageAnchor) => void;
   /** Called once the drawer has taken `pendingAsk`, so the host can clear it. */
   onPendingAskHandled?: (id: number) => void;
   /** Called once the drawer shows `requestedView`, so the host can clear it. */
@@ -3065,6 +4090,10 @@ export function WorkspaceAiDrawer({
   onSkillsChange?: (skills: readonly AgentSkillSpec[]) => void;
   /** Makes `automations.tasks` controlled, so the host can store scheduled tasks. */
   onTasksChange?: (tasks: readonly ScheduledAgentTaskSpec[]) => void;
+  /** Shows Test on each connector; resolves with the probe result. */
+  onTestConnector?: (
+    connector: AgentConnectorManifest
+  ) => Promise<WorkspaceAiConnectorTestResult>;
   /** Fires on every thread change, including each streamed chunk. */
   onThreadsChange?: (threads: readonly WorkspaceAiThread[]) => void;
   /** Makes `automations.toolOverrides` controlled, so the host can store tool rules. */
@@ -3138,8 +4167,13 @@ export function WorkspaceAiDrawer({
     readonly WorkspaceAiAttachment[]
   >([]);
   const [draft, setDraft] = React.useState('');
-  const [mention, setMention] = React.useState<Mention | null>(null);
-  const [mentionIndex, setMentionIndex] = React.useState(0);
+  const [activeMode, setActiveMode] = React.useState<ComposeMode | null>(null);
+  const [localConnectors, setLocalConnectors] = React.useState<
+    readonly AgentConnectorManifest[] | null
+  >(null);
+  const [disabledConnectorIds, setDisabledConnectorIds] = React.useState<
+    readonly string[]
+  >([]);
   const [pendingThreadId, setPendingThreadId] = React.useState<string | null>(
     null
   );
@@ -3164,10 +4198,9 @@ export function WorkspaceAiDrawer({
     createDefaultWorkspaceAutomations
   );
   const [studioSkillId, setStudioSkillId] = React.useState<string | null>(null);
-  const composerRef = React.useRef<HTMLTextAreaElement>(null);
+  const promptEditorRef = React.useRef<PromptEditorHandle>(null);
+  const threadRef = React.useRef<HTMLDivElement>(null);
   const renameInputRef = React.useRef<HTMLInputElement>(null);
-  const focusComposerTimerRef = React.useRef<number | null>(null);
-  const suppressMentionBlurRef = React.useRef(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const objectUrlsRef = React.useRef(new Set<string>());
   const runRef = React.useRef<Readonly<{
@@ -3176,13 +4209,10 @@ export function WorkspaceAiDrawer({
     messageId: string;
     threadId: string;
   }> | null>(null);
-  const mentionListId = React.useId();
   const stagedSessionsRef = React.useRef(
     new Map<string, Readonly<{ editor: Editor; session: AIEditPatchSession }>>()
   );
-  const markdownEditor = useCreateEditor({
-    plugins: [...BaseEditorKit, InertRemoteMediaPlugin],
-  });
+  const markdownEditor = useCreateEditor({ plugins: REPLY_MARKDOWN_PLUGINS });
 
   // A staged session pins a speculative lane on its page's editor, so leaving
   // that page disposes it. The pending card stays, and approving it after
@@ -3213,9 +4243,6 @@ export function WorkspaceAiDrawer({
     const urls = objectUrlsRef.current;
 
     return () => {
-      if (focusComposerTimerRef.current !== null) {
-        window.clearTimeout(focusComposerTimerRef.current);
-      }
       runRef.current?.controller.abort();
       for (const url of urls) URL.revokeObjectURL(url);
       urls.clear();
@@ -3223,6 +4250,25 @@ export function WorkspaceAiDrawer({
   }, []);
 
   const automationConfig = automationsProp ?? defaultAutomations;
+  const connectors = localConnectors ?? automationConfig.connectors;
+  const setConnectors = (next: readonly AgentConnectorManifest[]) => {
+    if (!onConnectorsChange) setLocalConnectors(next);
+    onConnectorsChange?.(next);
+  };
+  const activeConnectors = connectors.filter(
+    (connector) =>
+      connector.status === 'connected' &&
+      !disabledConnectorIds.includes(connector.connectorId)
+  );
+  const activeConnectorIds = activeConnectors.map(
+    (connector) => connector.connectorId
+  );
+  const toggleConnector = (connectorId: string, active: boolean) =>
+    setDisabledConnectorIds((current) =>
+      active
+        ? current.filter((id) => id !== connectorId)
+        : dedupe([...current, connectorId])
+    );
   const contextPages = React.useMemo(
     () =>
       defaultPages.map((page) => {
@@ -3349,25 +4395,6 @@ export function WorkspaceAiDrawer({
     0
   );
   const editingPage = editingPageId ? pageById(editingPageId) : undefined;
-  const mentionQuery = mention?.query.toLowerCase() ?? '';
-  const mentionOptions: readonly MentionOption[] = mention
-    ? [
-        ...(activePage && agentVisible(activePage)
-          ? [{ kind: 'current' as const, page: activePage }]
-          : []),
-        ...documentPages.map((page) => ({ kind: 'document' as const, page })),
-        ...instructionPages.map((page) => ({
-          kind: 'instructions' as const,
-          page,
-        })),
-        ...skillPages.map((page) => ({ kind: 'skill' as const, page })),
-      ].filter(({ page }) =>
-        `${page.title} ${page.trigger ?? ''}`
-          .toLowerCase()
-          .includes(mentionQuery)
-      )
-    : [];
-  const activeMention = Math.min(mentionIndex, mentionOptions.length - 1);
   const contextGroups = [
     {
       ids: instructionIds,
@@ -3423,7 +4450,7 @@ export function WorkspaceAiDrawer({
   };
   const produce = automationConfig.produce ?? produceTaskRun;
   const automations = useAgentAutomations({
-    connectors: automationConfig.connectors,
+    connectors,
     // The drawer never calls `run`, so the preview editor stands in for no page.
     editor: editor ?? markdownEditor,
     onSkillsChange,
@@ -3447,6 +4474,101 @@ export function WorkspaceAiDrawer({
   const activeSkills = automations.skills.filter((skill) =>
     activeSkillIds.includes(skill.id)
   );
+
+  const activateMode = (next: WorkspaceAiActionMode, toggle = false) => {
+    if (next === 'connections') {
+      openView('connections');
+      return;
+    }
+    setActiveMode((current) => (toggle && current === next ? null : next));
+    if (next === 'research' && !webSearchDenied) setWebSearch(true);
+  };
+  const promptSources: PromptContextSource[] = [
+    {
+      icon: <FileTextIcon />,
+      id: 'pages',
+      items: [
+        ...(activePage && agentVisible(activePage)
+          ? [pageItem(activePage, 'Current page')]
+          : []),
+        ...documentPages.map((page) => pageItem(page, 'Page')),
+      ],
+      label: 'Pages',
+    },
+    ...(instructionPages.length > 0 || skillPages.length > 0
+      ? [
+          {
+            icon: <ScrollTextIcon />,
+            id: 'instructions',
+            items: [
+              ...instructionPages.map((page) => ({
+                description: 'Instructions',
+                label: page.title,
+                ref: `instructions:${page.pageId}`,
+              })),
+              ...skillPages.map((page) => ({
+                description: 'Skill page',
+                label: page.trigger ?? page.title,
+                ref: `skill-page:${page.pageId}`,
+              })),
+            ],
+            label: 'Instructions & skills',
+          },
+        ]
+      : []),
+    ...(editor && !hideActivePageChip
+      ? [
+          {
+            icon: <PilcrowIcon />,
+            id: 'blocks',
+            label: `Blocks in ${activePage?.title ?? 'this page'}`,
+            search: (query: string) => listPageBlocks(editor, query),
+          },
+        ]
+      : []),
+  ];
+  const modeNames = new Set<string>(ACTION_MODES.map((mode) => mode.value));
+  const promptCommands: PromptCommand[] = [
+    ...ACTION_MODES.map((mode) => ({
+      description: mode.description,
+      group: 'Modes',
+      icon: mode.icon,
+      label: mode.label,
+      name: mode.value,
+      onRun: () => activateMode(mode.value),
+    })),
+    {
+      description: 'Turn off the active mode and skills',
+      group: 'Modes',
+      icon: <XIcon />,
+      label: 'Clear mode',
+      name: 'clear',
+      onRun: () => {
+        setActiveMode(null);
+        setActiveSkillIds([]);
+      },
+    },
+    ...automations.skills
+      .filter((skill) => !modeNames.has(skill.name) && skill.name !== 'clear')
+      .map((skill) => ({
+        ...(skill.description ? { description: skill.description } : {}),
+        group: 'Skills',
+        icon: <PlateAiIcon />,
+        ...(skill.keywords ? { keywords: skill.keywords } : {}),
+        label: skill.label,
+        name: skill.name,
+        onRun: () =>
+          setActiveSkillIds((current) => toggleId(current, skill.id)),
+      })),
+  ];
+  const promptSkills: PromptSkill[] = automations.skills.map((skill) => ({
+    ...(skill.description ? { description: skill.description } : {}),
+    group: skill.group ?? 'Skills',
+    ...(skill.keywords ? { keywords: skill.keywords } : {}),
+    label: skill.label,
+    name: skill.name,
+    ...(skill.template ? { template: skill.template } : {}),
+  }));
 
   React.useEffect(() => {
     let cancelled = false;
@@ -3640,6 +4762,23 @@ export function WorkspaceAiDrawer({
       )
     );
 
+  const toAttachment = (file: File): WorkspaceAiAttachment => {
+    const image = file.type.startsWith('image/');
+    const previewUrl = image ? URL.createObjectURL(file) : undefined;
+
+    if (previewUrl) objectUrlsRef.current.add(previewUrl);
+
+    return {
+      file,
+      id: newId(),
+      kind: image ? 'image' : 'file',
+      name: file.name,
+      ...(previewUrl ? { previewUrl } : {}),
+      size: file.size,
+      type: file.type,
+    };
+  };
+
   const revokeAttachment = (attachment: WorkspaceAiAttachment) => {
     if (!attachment.previewUrl) return;
     URL.revokeObjectURL(attachment.previewUrl);
@@ -3648,19 +4787,23 @@ export function WorkspaceAiDrawer({
 
   /**
    * Sends one turn. `base` with `branchId` re-runs a prompt: that branch is
-   * reset to `base` before the turn, and the composer is left alone.
+   * reset to `base` before the turn. `raw` may hold composer mention and cite
+   * tokens: `@` pages attach, `@` blocks quote into the prompt, `$` skills
+   * join the turn, and the user message keeps the tokens as pills.
    */
   const send = async (
     raw: string,
     options: Readonly<{
       base?: readonly Message[];
       branchId?: string;
+      files?: readonly File[];
       pageIds?: readonly string[];
     }> = {}
   ) => {
-    const query = raw.trim();
+    const prompt = raw.trim();
 
-    if (!query || busy) return;
+    // `runRef` rather than `busy`, so a steer can send right after `stop()`.
+    if (!stripPromptTokens(prompt).trim() || runRef.current) return;
 
     const rerun = options.base !== undefined;
     const current = activeThread;
@@ -3696,18 +4839,58 @@ export function WorkspaceAiDrawer({
                 message.role === 'user'
                   ? ('user' as const)
                   : ('assistant' as const),
-              text: message.text,
+              text:
+                message.role === 'user'
+                  ? promptForModel(message.text)
+                  : message.text,
             },
           ]
         : []
     );
-    const pageId = activeAttached ? activePageId : null;
+    const mentionedPageIds = mentionRefs(prompt, 'page:');
+    const pageId =
+      activeAttached ||
+      (!hideActivePageChip && mentionedPageIds.includes(activePageId))
+        ? activePageId
+        : null;
     const attached = dedupe([
       ...attachedPageIds,
       ...(options.pageIds ?? []),
+      ...mentionedPageIds,
     ]).filter((id) => id !== pageId);
+    const turnInstructionIds = dedupe([
+      ...instructionIds,
+      ...mentionRefs(prompt, 'instructions:'),
+    ]);
+    const turnSkillPageIds = dedupe([
+      ...skillIds,
+      ...mentionRefs(prompt, 'skill-page:'),
+    ]);
+    const skillNames = mentionRefs(prompt, 'skill:');
+    const turnSkills = automations.skills.filter(
+      (skill) =>
+        activeSkillIds.includes(skill.id) || skillNames.includes(skill.name)
+    );
     const target = editor;
-    const sentAttachments = rerun ? [] : attachments;
+    const quotedBlocks = target
+      ? mentionRefs(prompt, 'block:').flatMap((blockId) => {
+          const entry = target.read.nodes.byId(blockId);
+          const text = entry ? NodeApi.string(entry.node).trim() : '';
+
+          return text ? [`- [${blockId}] ${clip(text, 600)}`] : [];
+        })
+      : [];
+    const query = [
+      promptForModel(prompt),
+      quotedBlocks.length > 0 &&
+        `Blocks referenced from ${activePage?.title ?? 'the active page'}:\n${quotedBlocks.join('\n')}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    const turnMode = activeMode ?? undefined;
+    const sentAttachments = rerun
+      ? []
+      : (options.files ?? []).map(toAttachment);
     const messageId = newId();
     const controller = new AbortController();
     const patch = (update: (message: AiMessage) => AiMessage) =>
@@ -3715,12 +4898,7 @@ export function WorkspaceAiDrawer({
     let streamed = '';
 
     runRef.current = { branchId, controller, messageId, threadId };
-    if (!rerun) {
-      setAttachedPageIds(attached);
-      setAttachments([]);
-      setDraft('');
-      setMention(null);
-    }
+    if (!rerun) setAttachedPageIds(attached);
     updateThread(threadId, (thread) => ({
       ...thread,
       messagesByBranch: {
@@ -3731,13 +4909,14 @@ export function WorkspaceAiDrawer({
             attachments: sentAttachments.map(({ id, name }) => ({ id, name })),
             id: newId(),
             role: 'user',
-            text: query,
+            text: prompt,
           },
           {
             blocks: {},
             citations: [],
             context: '',
             id: messageId,
+            ...(turnMode ? { mode: turnMode } : {}),
             outcome: { kind: 'answer' },
             role: 'ai',
             status: 'streaming',
@@ -3749,7 +4928,7 @@ export function WorkspaceAiDrawer({
           },
         ],
       },
-      title: thread.title ?? query,
+      title: thread.title ?? stripPromptTokens(prompt),
       updatedAtMs: Date.now(),
     }));
     setPendingThreadId(threadId);
@@ -3778,7 +4957,12 @@ export function WorkspaceAiDrawer({
               ...(recordProviders ? { recordProviders } : {}),
             })
           : null;
-      const context = await compile(pageId, attached, instructionIds, skillIds);
+      const context = await compile(
+        pageId,
+        attached,
+        turnInstructionIds,
+        turnSkillPageIds
+      );
       const readPageIds = dedupe([
         ...context.attachedPageIds,
         ...context.instructionPageIds,
@@ -3814,7 +4998,8 @@ export function WorkspaceAiDrawer({
 
       const reply = (await readReply(
         respond({
-          activeSkills,
+          activeConnectorIds,
+          activeSkills: turnSkills,
           approvalMode,
           attachments: sentAttachments,
           ...(workspaceSnapshot
@@ -3824,10 +5009,12 @@ export function WorkspaceAiDrawer({
                 revision: workspaceSnapshot.revision,
               }
             : {}),
+          connectors: activeConnectors,
           context,
           incognito: ephemeralTurn,
           memories: ephemeralTurn ? EMPTY_MEMORIES : scopedMemories,
           messages: history,
+          ...(turnMode ? { mode: turnMode } : {}),
           model,
           onStream,
           page: pageId ? (pageById(pageId) ?? null) : null,
@@ -3836,7 +5023,7 @@ export function WorkspaceAiDrawer({
           source: 'chat',
           threadId,
           toolOverrides: automations.toolOverrides,
-          webSearch: webSearch && !webSearchDenied,
+          webSearch: (webSearch || turnMode === 'research') && !webSearchDenied,
         }),
         onStream,
         controller.signal
@@ -3928,7 +5115,7 @@ export function WorkspaceAiDrawer({
       status: 'stopped',
     }));
     setPendingThreadId(null);
-    composerRef.current?.focus();
+    promptEditorRef.current?.focus();
   };
 
   const [shownAskId, setShownAskId] = React.useState<number | null>(null);
@@ -3945,7 +5132,7 @@ export function WorkspaceAiDrawer({
 
       if (ask.mode === 'draft') {
         setDraft(ask.query);
-        composerRef.current?.focus();
+        promptEditorRef.current?.focus();
 
         return;
       }
@@ -4391,6 +5578,124 @@ export function WorkspaceAiDrawer({
     }
   };
 
+  /** Inserts `blocks` below the selection; `false` when the page refuses them. */
+  const insertBlocks = (blocks: Value) => {
+    if (!editor || blocks.length === 0) return false;
+
+    const block = editor.read.nodes.block();
+    const at = [block ? (block[1][0] ?? 0) + 1 : editor.read.children().length];
+
+    try {
+      editor.update((tx) => {
+        tx.nodes.insert(blocks, { at });
+      });
+    } catch {
+      // The page's schema lacks a block type the reply uses.
+      return false;
+    }
+
+    return true;
+  };
+
+  const jumpToCitation = (citation: PromptInlineCitation) => {
+    if (citation.kind === 'web') {
+      if (!citation.url) return;
+      if (onOpenPage) onOpenPage(citation.url);
+      else window.open(citation.url, '_blank', 'noopener,noreferrer');
+
+      return;
+    }
+    if (!citation.pageId) return;
+
+    const anchor: WorkspaceAiPageAnchor = {
+      ...(citation.blockId ? { blockId: citation.blockId } : {}),
+      ...((citation.quote ?? citation.snippet)
+        ? { quote: citation.quote ?? citation.snippet }
+        : {}),
+    };
+
+    if (
+      citation.pageId === activePageId &&
+      editor &&
+      jumpToEditorBlockAnchor(editor, anchor)
+    ) {
+      return;
+    }
+    if (anchor.blockId || anchor.quote) onOpenPage?.(citation.pageId, anchor);
+    else onOpenPage?.(citation.pageId);
+  };
+
+  const jumpToCite = (cite: PromptCite) => {
+    if (cite.source === 'document' && editor) {
+      jumpToEditorBlockAnchor(editor, {
+        ...(cite.blockId ? { blockId: cite.blockId } : {}),
+        quote: cite.text,
+      });
+
+      return;
+    }
+    scrollAndHighlightCite(threadRef.current, cite);
+  };
+
+  /** Quotes the page editor's selection into the composer as a cite chip. */
+  const quotePageSelection = () => {
+    const selection = editor?.read.selection();
+
+    setToolsOpen(false);
+    if (!editor || !selection || RangeApi.isCollapsed(selection)) return;
+
+    const text = editor.read.text.string(selection).trim();
+    const selector = createPromptCiteSelector(text, 0, text.length);
+    const block =
+      editor.read.children()[RangeApi.edges(selection)[0].path[0] ?? -1];
+
+    if (!selector) return;
+    promptEditorRef.current?.cite({
+      ...selector,
+      ...(ElementApi.isElement(block) && typeof block.id === 'string'
+        ? { blockId: block.id }
+        : {}),
+      label: activePage?.title ?? 'Page',
+      source: 'document',
+      sourceId: activePageId,
+    });
+  };
+
+  /** Focuses the composer and types `@`, which opens its page menu. */
+  const startMention = () => {
+    setToolsOpen(false);
+    setToolsView('root');
+    promptEditorRef.current?.focus();
+    window.requestAnimationFrame(() => {
+      const field = document.activeElement;
+
+      if (!(field instanceof HTMLElement) || !field.isContentEditable) return;
+      field.dispatchEvent(
+        new InputEvent('beforeinput', {
+          bubbles: true,
+          cancelable: true,
+          data: draft && !/\s$/.test(draft) ? ' @' : '@',
+          inputType: 'insertText',
+        })
+      );
+    });
+  };
+
+  const promptQueue = usePromptQueue({
+    draft: { files: attachments.map((item) => item.file), text: draft },
+    onLoad: (next) => {
+      for (const item of attachments) revokeAttachment(item);
+      setAttachments(next?.files ? next.files.map(toAttachment) : []);
+      setDraft(next?.text ?? '');
+      promptEditorRef.current?.focus();
+    },
+    onSend: (item, steer) => {
+      if (steer) stop();
+      void send(item.text, { files: item.files });
+    },
+    status: busy ? 'streaming' : 'ready',
+  });
+
   const insertText = (text: string) => {
     if (onInsertText) {
       onInsertText(text);
@@ -4415,81 +5720,10 @@ export function WorkspaceAiDrawer({
     });
   };
 
-  const readMention = (value: string, caret: number) => {
-    const match = /(?:^|\s)@([^\s@]*)$/.exec(value.slice(0, caret));
-    const query = match?.[1];
-
-    setMention(
-      query === undefined ? null : { query, start: caret - query.length - 1 }
-    );
-    setMentionIndex(0);
-  };
-
-  const pickMention = (option: MentionOption) => {
-    if (!mention) return;
-
-    const id = option.page.pageId;
-
-    if (option.kind === 'current') setDetachedPageId(null);
-    else if (option.kind === 'document') {
-      setAttachedPageIds(dedupe([...attachedPageIds, id]));
-    } else if (option.kind === 'instructions') {
-      setInstructionIds(dedupe([...instructionIds, id]));
-    } else {
-      setSkillIds(dedupe([...skillIds, id]));
-    }
-
-    setDraft(
-      draft.slice(0, mention.start) +
-        draft.slice(mention.start + mention.query.length + 1)
-    );
-    setMention(null);
-    composerRef.current?.focus();
-  };
-
-  const startMention = () => {
-    const next = draft && !/\s$/.test(draft) ? `${draft} @` : `${draft}@`;
-
-    suppressMentionBlurRef.current = true;
-    setToolsOpen(false);
-    setToolsView('root');
-    setDraft(next);
-    setMention({ query: '', start: next.length - 1 });
-    setMentionIndex(0);
-    if (focusComposerTimerRef.current !== null) {
-      window.clearTimeout(focusComposerTimerRef.current);
-    }
-    focusComposerTimerRef.current = window.setTimeout(() => {
-      focusComposerTimerRef.current = null;
-      const composer = composerRef.current;
-
-      composer?.focus();
-      composer?.setSelectionRange(next.length, next.length);
-      suppressMentionBlurRef.current = false;
-    }, 40);
-  };
-
-  const addFiles = (files: FileList | null) => {
+  const addFiles = (files: FileList | readonly File[] | null) => {
     if (!files || files.length === 0) return;
 
-    const added = [...files].map((file): WorkspaceAiAttachment => {
-      const image = file.type.startsWith('image/');
-      const previewUrl = image ? URL.createObjectURL(file) : undefined;
-
-      if (previewUrl) objectUrlsRef.current.add(previewUrl);
-
-      return {
-        file,
-        id: newId(),
-        kind: image ? 'image' : 'file',
-        name: file.name,
-        ...(previewUrl ? { previewUrl } : {}),
-        size: file.size,
-        type: file.type,
-      };
-    });
-
-    setAttachments([...attachments, ...added]);
+    setAttachments([...attachments, ...[...files].map(toAttachment)]);
   };
 
   const removeAttachment = (attachment: WorkspaceAiAttachment) => {
@@ -4708,9 +5942,53 @@ export function WorkspaceAiDrawer({
 
   // Full screen with nothing said yet centers the composer under a headline.
   const hero = layoutMode === 'fullscreen' && messages.length === 0;
-  const starters = (
-    hideActivePageChip ? WORKSPACE_STARTER_PROMPTS : STARTER_PROMPTS
-  ).map((starter) => (
+  const activeModeOption = ACTION_MODES.find(
+    (mode) => mode.value === activeMode
+  );
+  const starterPrompts: readonly StarterPrompt[] =
+    activeMode && activeModeOption
+      ? MODE_COPY[activeMode].starters.map((label) => ({
+          icon: activeModeOption.icon,
+          label,
+        }))
+      : hideActivePageChip
+        ? WORKSPACE_STARTER_PROMPTS
+        : STARTER_PROMPTS;
+  const modeBar = (
+    <div
+      aria-label="Modes"
+      className={cn('flex min-w-0 flex-wrap gap-1.5', hero && 'justify-center')}
+      data-slot="workspace-ai-modes"
+      role="toolbar"
+    >
+      {ACTION_MODES.map((mode) => (
+        <button
+          aria-pressed={
+            mode.value === 'connections' ? undefined : mode.value === activeMode
+          }
+          className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-background px-2.5 text-xs font-medium text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:border-foreground/20 aria-pressed:bg-muted aria-pressed:text-foreground [&_svg]:size-3.5 [&_svg]:shrink-0"
+          data-workspace-ai-mode={mode.value}
+          key={mode.value}
+          onClick={() => activateMode(mode.value, true)}
+          title={mode.description}
+          type="button"
+        >
+          {mode.icon}
+          {mode.label}
+          {mode.value === 'connections' && activeConnectors.length > 0 && (
+            <span
+              className="rounded-full bg-muted px-1.5 text-xs leading-4 text-foreground tabular-nums"
+              data-workspace-ai-connections-count={activeConnectors.length}
+            >
+              {activeConnectors.length}
+            </span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+  const queueEditing = promptQueue.editingId !== null;
+  const starters = starterPrompts.map((starter) => (
     <button
       className={cn(
         'flex items-center gap-2 text-sm [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground',
@@ -5361,7 +6639,7 @@ export function WorkspaceAiDrawer({
           {studioSkill && (
             <SkillPluginStudio
               className="min-w-0"
-              connectors={automationConfig.connectors}
+              connectors={connectors}
               executionMode={studioTask?.executionMode ?? 'manual'}
               key={studioSkill.id}
               onPinDigest={(digest) =>
@@ -5384,6 +6662,16 @@ export function WorkspaceAiDrawer({
             </section>
           )}
         </div>
+      )}
+
+      {view === 'connections' && (
+        <ConnectionsPanel
+          activeIds={activeConnectorIds}
+          connectors={connectors}
+          onChange={setConnectors}
+          onTest={onTestConnector}
+          onToggle={toggleConnector}
+        />
       )}
 
       {view === 'tasks' && (
@@ -5577,6 +6865,7 @@ export function WorkspaceAiDrawer({
               layoutMode === 'fullscreen' && 'mx-auto w-full max-w-3xl'
             )}
             data-workspace-ai-thread=""
+            ref={threadRef}
           >
             {messages.length === 0 ? (
               <div
@@ -5607,18 +6896,23 @@ export function WorkspaceAiDrawer({
                       hero ? 'text-2xl tracking-tight' : 'text-base'
                     )}
                   >
-                    {hideActivePageChip
-                      ? 'Ask your workspace'
-                      : 'What would you like to work on?'}
+                    {activeMode
+                      ? MODE_COPY[activeMode].title
+                      : hideActivePageChip
+                        ? 'Ask your workspace'
+                        : 'What would you like to work on?'}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    Ask about{' '}
-                    {hideActivePageChip
-                      ? 'your workspace'
-                      : (activePage?.title ?? 'this page')}
-                    , or ask for an edit. Edits follow your approval mode.
+                    {activeModeOption
+                      ? `${activeModeOption.description}.`
+                      : `Ask about ${
+                          hideActivePageChip
+                            ? 'your workspace'
+                            : (activePage?.title ?? 'this page')
+                        }, or ask for an edit. Edits follow your approval mode.`}
                   </p>
                 </div>
+                {!hero && modeBar}
                 {!hero && <div className="-mx-2 flex flex-col">{starters}</div>}
               </div>
             ) : (
@@ -5634,13 +6928,16 @@ export function WorkspaceAiDrawer({
                   >
                     {editingMessageId === message.id ? (
                       <UserPromptEditor
-                        defaultValue={message.text}
+                        defaultValue={stripPromptTokens(message.text)}
                         onCancel={() => setEditingMessageId(null)}
                         onSubmit={(text) => rerun(index, text)}
                       />
                     ) : (
-                      <div className="max-w-full rounded-2xl bg-muted px-3.5 py-2 text-sm break-words whitespace-pre-wrap text-foreground">
-                        {message.text}
+                      <div className="max-w-full rounded-2xl bg-muted px-3.5 py-2 text-sm break-words text-foreground">
+                        <PromptMessageContent
+                          onJumpToCite={jumpToCite}
+                          text={message.text}
+                        />
                       </div>
                     )}
                     {message.attachments.length > 0 && (
@@ -5664,7 +6961,10 @@ export function WorkspaceAiDrawer({
                           className="text-muted-foreground"
                           data-workspace-ai-user-copy=""
                           onClick={() =>
-                            void copyText(message.id, message.text)
+                            void copyText(
+                              message.id,
+                              stripPromptTokens(message.text)
+                            )
                           }
                           size="xs"
                           variant="ghost"
@@ -5715,17 +7015,22 @@ export function WorkspaceAiDrawer({
                     markdownEditor={markdownEditor}
                     memories={memories}
                     message={message}
+                    onCitationJump={jumpToCitation}
                     onCopy={() => void copyText(message.id, message.text)}
                     onCreatePage={
                       onCreatePage
-                        ? () => {
+                        ? (title?: string) => {
                             const prompt = messages
                               .slice(0, index)
                               .findLast((item) => item.role === 'user')?.text;
 
                             void createPageFromReply(
                               message,
-                              replyTitle(message.text, prompt)
+                              title ??
+                                replyTitle(
+                                  message.text,
+                                  prompt && stripPromptTokens(prompt)
+                                )
                             );
                           }
                         : undefined
@@ -5734,6 +7039,9 @@ export function WorkspaceAiDrawer({
                       onInsertText || editor
                         ? () => insertText(message.text)
                         : undefined
+                    }
+                    onInsertBlocks={
+                      editor && !hideActivePageChip ? insertBlocks : undefined
                     }
                     onManageMemory={() => openView('memory')}
                     onMemoryAction={(memoryId, type) =>
@@ -5768,16 +7076,20 @@ export function WorkspaceAiDrawer({
             )}
           </div>
 
+          <PromptCiteSelectionPopover
+            containerRef={threadRef}
+            onCite={(cite, sourceAnchor) =>
+              promptEditorRef.current?.cite(cite, { sourceAnchor })
+            }
+          />
           <form
             className={cn(
               'flex min-w-0 shrink-0 flex-col gap-1.5 px-3 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))]',
               layoutMode === 'fullscreen' && 'mx-auto w-full max-w-3xl'
             )}
-            onSubmit={(event) => {
-              event.preventDefault();
-              void send(draft);
-            }}
+            onSubmit={promptQueue.onSubmit}
           >
+            <PromptQueueRail {...promptQueue.railProps} />
             {capability.reason && (
               <p
                 className="rounded-md bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-700 dark:text-amber-400"
@@ -5812,61 +7124,21 @@ export function WorkspaceAiDrawer({
               className="@container relative flex min-w-0 flex-col rounded-xl border border-border/80 bg-background p-2 shadow-xs transition-colors focus-within:border-ring/60"
               data-slot="workspace-ai-composer-card"
             >
-              {mention && (
-                <div
-                  aria-label="Mention a page"
-                  className="absolute inset-x-0 bottom-full z-10 mb-1.5 max-h-64 overflow-y-auto overscroll-contain rounded-lg border border-border/80 bg-popover p-1 text-popover-foreground shadow-lg"
-                  data-slot="workspace-ai-mention-menu"
-                  id={mentionListId}
-                  role="listbox"
-                >
-                  <p className="px-2 py-1 text-xs font-medium text-muted-foreground">
-                    Mention a page
-                  </p>
-                  {mentionOptions.length === 0 && (
-                    <p
-                      className="px-2 py-1.5 text-sm text-muted-foreground"
-                      data-slot="workspace-ai-mention-empty"
-                    >
-                      No matching pages
-                    </p>
-                  )}
-                  {mentionOptions.map((option, index) => (
-                    <button
-                      aria-selected={index === activeMention}
-                      className={cn(
-                        'flex w-full min-w-0 items-center gap-2 rounded-sm px-2 py-1.5 text-start text-sm',
-                        index === activeMention && 'bg-muted'
-                      )}
-                      data-workspace-ai-mention-option={option.page.pageId}
-                      id={`${mentionListId}-${index}`}
-                      key={`${option.kind}:${option.page.pageId}`}
-                      onClick={() => pickMention(option)}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onMouseEnter={() => setMentionIndex(index)}
-                      role="option"
-                      tabIndex={-1}
-                      type="button"
-                    >
-                      {option.kind === 'document' ||
-                      option.kind === 'current' ? (
-                        <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      ) : (
-                        <ScrollTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      )}
-                      <span className="flex-1 truncate">
-                        {option.page.title}
-                      </span>
-                      {option.kind !== 'document' && (
-                        <span className="shrink-0 text-xs text-muted-foreground">
-                          {MENTION_KIND_LABELS[option.kind]}
-                        </span>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              )}
               <div className="flex min-w-0 flex-wrap items-center gap-1">
+                {activeModeOption && (
+                  <PageChip
+                    data-workspace-ai-active-mode={activeModeOption.value}
+                    icon={
+                      <span className="flex shrink-0 text-muted-foreground [&_svg]:size-3">
+                        {activeModeOption.icon}
+                      </span>
+                    }
+                    onRemove={() => setActiveMode(null)}
+                    removeLabel={`Turn off ${activeModeOption.label}`}
+                  >
+                    {activeModeOption.label}
+                  </PageChip>
+                )}
                 {hideActivePageChip ? null : activeAttached && activePage ? (
                   <PageChip
                     data-workspace-ai-active-chip=""
@@ -5979,70 +7251,30 @@ export function WorkspaceAiDrawer({
                   </PageChip>
                 )}
               </div>
-              <Textarea
-                aria-activedescendant={
-                  mention && mentionOptions.length > 0
-                    ? `${mentionListId}-${activeMention}`
-                    : undefined
-                }
-                aria-controls={mention ? mentionListId : undefined}
-                aria-label={`Message ${agentName}`}
-                className="max-h-40 min-h-11 resize-none rounded-none border-0 bg-transparent px-1 py-2 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent [@media(pointer:coarse)]:text-base"
-                data-workspace-ai-composer=""
-                onBlur={() => {
-                  if (!suppressMentionBlurRef.current) setMention(null);
-                }}
-                onChange={(event) => {
-                  setDraft(event.target.value);
-                  readMention(
-                    event.target.value,
-                    event.target.selectionStart ?? event.target.value.length
-                  );
-                }}
-                onKeyDown={(event) => {
-                  if (event.nativeEvent.isComposing) return;
-
-                  const option = mentionOptions[activeMention];
-
-                  if (mention && option) {
-                    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                      event.preventDefault();
-                      const step = event.key === 'ArrowDown' ? 1 : -1;
-
-                      setMentionIndex(
-                        (activeMention + step + mentionOptions.length) %
-                          mentionOptions.length
-                      );
-
-                      return;
-                    }
-                    if (
-                      (event.key === 'Enter' && !event.shiftKey) ||
-                      event.key === 'Tab'
-                    ) {
-                      event.preventDefault();
-                      pickMention(option);
-
-                      return;
-                    }
+              <div className="min-w-0" data-workspace-ai-composer="">
+                <PromptEditor
+                  aria-label={`Message ${agentName}`}
+                  className="max-h-40 min-h-11 overflow-y-auto px-1 py-2 text-sm [@media(pointer:coarse)]:text-base"
+                  commands={promptCommands}
+                  markdownReveal
+                  menuPlacement="top"
+                  onChange={setDraft}
+                  onFiles={addFiles}
+                  onJumpToCite={jumpToCite}
+                  onKeyDown={promptQueue.onKeyDown}
+                  placeholder={
+                    busy
+                      ? 'Queue a follow-up, or ⌘↵ to steer…'
+                      : activeMode
+                        ? MODE_COPY[activeMode].placeholder
+                        : 'Ask, type @ for pages, / for skills…'
                   }
-                  if (mention && event.key === 'Escape') {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    setMention(null);
-
-                    return;
-                  }
-                  if (event.key === 'Enter' && !event.shiftKey) {
-                    event.preventDefault();
-                    void send(draft);
-                  }
-                }}
-                placeholder="Ask, request edits, or @ a page…"
-                ref={composerRef}
-                rows={1}
-                value={draft}
-              />
+                  ref={promptEditorRef}
+                  skills={promptSkills}
+                  sources={promptSources}
+                  value={draft}
+                />
+              </div>
               <div className="flex min-w-0 items-center gap-1">
                 <Popover
                   onOpenChange={(next) => {
@@ -6202,6 +7434,18 @@ export function WorkspaceAiDrawer({
                             size="sm"
                           />
                         </div>
+                        {editor && !hideActivePageChip && (
+                          <button
+                            className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-start hover:bg-muted"
+                            data-workspace-ai-quote-selection=""
+                            onClick={quotePageSelection}
+                            onPointerDown={(event) => event.preventDefault()}
+                            type="button"
+                          >
+                            <QuoteIcon className="size-4 text-muted-foreground" />
+                            Quote page selection
+                          </button>
+                        )}
                         <div className="flex items-center gap-2 rounded-sm px-2 py-1.5">
                           <EyeOffIcon className="size-4 shrink-0 text-muted-foreground" />
                           <span className="min-w-0 flex-1">Incognito chat</span>
@@ -6213,6 +7457,78 @@ export function WorkspaceAiDrawer({
                             size="sm"
                           />
                         </div>
+                        <div className="-mx-1 my-1 h-px bg-border" />
+                        <span className="px-2 pt-1 text-xs font-medium text-muted-foreground">
+                          Modes
+                        </span>
+                        {ACTION_MODES.filter(
+                          (mode) => mode.value !== 'connections'
+                        ).map((mode) => (
+                          <button
+                            aria-pressed={mode.value === activeMode}
+                            className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-start hover:bg-muted [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
+                            data-workspace-ai-mode-option={mode.value}
+                            key={mode.value}
+                            onClick={() => {
+                              activateMode(mode.value, true);
+                              setToolsOpen(false);
+                            }}
+                            type="button"
+                          >
+                            {mode.icon}
+                            <span className="min-w-0 flex-1 truncate">
+                              {mode.label}
+                            </span>
+                            {mode.value === activeMode && (
+                              <CheckIcon className="size-3.5 shrink-0" />
+                            )}
+                          </button>
+                        ))}
+                        <div className="-mx-1 my-1 h-px bg-border" />
+                        <div className="flex items-center gap-2 px-2 pt-1">
+                          <span className="flex-1 text-xs font-medium text-muted-foreground">
+                            Connections
+                          </span>
+                          <Button
+                            className="h-6 px-1.5 text-muted-foreground"
+                            data-workspace-ai-open-connections=""
+                            onClick={() => openView('connections')}
+                            size="xs"
+                            variant="ghost"
+                          >
+                            Manage
+                          </Button>
+                        </div>
+                        {connectors.length === 0 && (
+                          <p className="px-2 py-1 text-xs text-muted-foreground">
+                            No connectors yet.
+                          </p>
+                        )}
+                        {connectors.map((connector) => (
+                          <div
+                            className="flex min-w-0 items-center gap-2 rounded-sm px-2 py-1 hover:bg-muted"
+                            key={connector.connectorId}
+                          >
+                            <LayoutGridIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                            <span className="min-w-0 flex-1 truncate">
+                              {connector.label}
+                            </span>
+                            <Switch
+                              aria-label={`Use ${connector.label} in this chat`}
+                              checked={activeConnectorIds.includes(
+                                connector.connectorId
+                              )}
+                              data-workspace-ai-connector-menu-toggle={
+                                connector.connectorId
+                              }
+                              disabled={connector.status !== 'connected'}
+                              onCheckedChange={(next) =>
+                                toggleConnector(connector.connectorId, next)
+                              }
+                              size="sm"
+                            />
+                          </div>
+                        ))}
                         <div className="-mx-1 my-1 h-px bg-border" />
                         <div className="flex items-center gap-2 px-2 pt-1">
                           <span className="flex-1 text-xs font-medium text-muted-foreground">
@@ -6381,27 +7697,79 @@ export function WorkspaceAiDrawer({
                       </DropdownMenuRadioGroup>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                  {busy ? (
+                  {queueEditing && (
+                    <Button
+                      className="h-7 px-2 text-muted-foreground"
+                      data-workspace-ai-queue-cancel-edit=""
+                      onClick={promptQueue.cancelEdit}
+                      size="xs"
+                      title="Stop editing the queued message"
+                      type="button"
+                      variant="ghost"
+                    >
+                      Cancel
+                    </Button>
+                  )}
+                  {busy && !queueEditing && promptQueue.hasDraft && (
+                    <Button
+                      className="h-7 px-2 text-muted-foreground"
+                      data-workspace-ai-steer=""
+                      onClick={promptQueue.steerDraft}
+                      size="xs"
+                      title="Stop the reply and send this now (⌘↵)"
+                      type="button"
+                      variant="ghost"
+                    >
+                      Steer
+                    </Button>
+                  )}
+                  {busy && !queueEditing && (
                     <Button
                       aria-label="Stop"
                       className="size-7 rounded-full"
                       data-workspace-ai-stop=""
-                      onClick={stop}
+                      onClick={() => {
+                        promptQueue.pause();
+                        stop();
+                      }}
                       size="icon"
                       type="button"
+                      variant={promptQueue.hasDraft ? 'outline' : 'default'}
                     >
                       <SquareIcon className="size-3 fill-current" />
                     </Button>
-                  ) : (
+                  )}
+                  {(queueEditing || !busy || promptQueue.hasDraft) && (
                     <Button
-                      aria-label="Send"
+                      aria-label={
+                        queueEditing
+                          ? 'Save queued message'
+                          : busy
+                            ? 'Queue message'
+                            : 'Send'
+                      }
                       className="size-7 rounded-full"
-                      data-workspace-ai-send=""
-                      disabled={!draft.trim()}
+                      data-workspace-ai-send={
+                        queueEditing ? 'save' : busy ? 'queue' : 'send'
+                      }
+                      disabled={
+                        !queueEditing &&
+                        !busy &&
+                        (!promptQueue.hasDraft || promptQueue.sending)
+                      }
                       size="icon"
+                      title={
+                        busy && !queueEditing ? 'Queue message (↵)' : undefined
+                      }
                       type="submit"
                     >
-                      <ArrowUpIcon />
+                      {queueEditing ? (
+                        <CheckIcon />
+                      ) : busy ? (
+                        <ListPlusIcon />
+                      ) : (
+                        <ArrowUpIcon />
+                      )}
                     </Button>
                   )}
                 </div>
@@ -6417,11 +7785,14 @@ export function WorkspaceAiDrawer({
             )}
           </form>
           {hero && (
-            <div
-              className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-wrap content-start justify-center gap-2 overflow-y-auto px-3 pt-2 pb-4"
-              data-slot="workspace-ai-starters"
-            >
-              {starters}
+            <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-3 pt-2 pb-4">
+              {modeBar}
+              <div
+                className="flex min-w-0 flex-wrap content-start justify-center gap-2"
+                data-slot="workspace-ai-starters"
+              >
+                {starters}
+              </div>
             </div>
           )}
         </>
