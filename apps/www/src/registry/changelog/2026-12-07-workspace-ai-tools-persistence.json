@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-workspace-ai-tools-persistence",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-workspace-ai-tools-persistence.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Let hosts store Workspace AI skills, scheduled tasks, and tool rules",
+  "targets": [
+    {
+      "name": "agent-automations",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-automations.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
+        "apps/www/src/registry/lib/workspace-ai-engine.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-agent-automations-let-hosts-store-workspace-719ed40e",
+      "kind": "new",
+      "summary": "Add `onSkillsChange`, `onTasksChange`, `onToolOverridesChange`, and `toolOverrides` to `useAgentAutomations`, so a host can store each list. `SkillPluginStudio` shows a skill that loads after mount, and `ScheduledTasksPanel` keeps a valid skill selected when the skills change.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-automations"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-workspace-ai-tools-persistence",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-07-workspace-ai-tools-persistence-2",
+      "kind": "wiring",
+      "summary": "Add `onSkillsChange`, `onTasksChange`, and `onToolOverridesChange` to `WorkspaceAiDrawer`, `toolOverrides` to `automations`, and export `createDefaultWorkspaceAutomations`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["workspace-ai-drawer"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-workspace-ai-tools-persistence",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

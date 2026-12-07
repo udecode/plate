@@ -1,0 +1,15 @@
+---
+id: 2026-12-07-workspace-ai-tools-persistence
+date: 2026-12-07
+status: draft
+kind: new
+summary: 'Let hosts store Workspace AI skills, scheduled tasks, and tool rules'
+change: { 'type': 'source', 'date': '2026-12-07', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-07-agent-automations-let-hosts-store-workspace-719ed40e","kind":"new","migrationNotes":[]} -->
+
+- **`agent-automations`**: Add `onSkillsChange`, `onTasksChange`, `onToolOverridesChange`, and `toolOverrides` to `useAgentAutomations`, so a host can store each list. `SkillPluginStudio` shows a skill that loads after mount, and `ScheduledTasksPanel` keeps a valid skill selected when the skills change.
+- **`workspace-ai-drawer`**: Add `onSkillsChange`, `onTasksChange`, and `onToolOverridesChange` to `WorkspaceAiDrawer`, `toolOverrides` to `automations`, and export `createDefaultWorkspaceAutomations`.

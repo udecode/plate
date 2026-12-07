@@ -301,30 +301,73 @@ export function applyToolApprovalChoice(
 }
 
 /**
+ * Holds one list of the automations surface. With `onChange` the host owns the
+ * value. Updates build on the newest value, because a host can re-render after
+ * the next edit already fired.
+ */
+function useAutomationValue<T>(
+  valueProp: T,
+  onChange: ((value: T) => void) | undefined
+) {
+  const [uncontrolled, setUncontrolled] = React.useState(valueProp);
+  const value = onChange ? valueProp : uncontrolled;
+  const valueRef = React.useRef(value);
+
+  React.useLayoutEffect(() => {
+    valueRef.current = value;
+  }, [value]);
+
+  const update = (compute: (current: T) => T) => {
+    const next = compute(valueRef.current);
+
+    valueRef.current = next;
+    if (onChange) onChange(next);
+    else setUncontrolled(next);
+  };
+
+  return [value, update] as const;
+}
+
+const NO_TOOL_OVERRIDES: Readonly<Record<string, ToolGovernanceDecision>> = {};
+
+/**
  * State for one automations surface: skills, tasks, per-tool rules, and the
  * approval inbox. `run` fires a task against `editor`; `recordRun` takes
- * results from `ScheduledTasksPanel`.
+ * results from `ScheduledTasksPanel`. Pass `onSkillsChange`, `onTasksChange`
+ * or `onToolOverridesChange` to store that list yourself; the matching prop
+ * then controls it.
  */
 export function useAgentAutomations({
   connectors,
   editor,
+  onSkillsChange,
+  onTasksChange,
+  onToolOverridesChange,
   orgPolicy,
   produce,
-  skills: initialSkills,
-  tasks: initialTasks,
+  skills: skillsProp,
+  tasks: tasksProp,
+  toolOverrides: toolOverridesProp = NO_TOOL_OVERRIDES,
 }: Readonly<{
   connectors: readonly AgentConnectorManifest[];
   editor: Editor;
+  onSkillsChange?: (skills: readonly AgentSkillSpec[]) => void;
+  onTasksChange?: (tasks: readonly ScheduledAgentTaskSpec[]) => void;
+  onToolOverridesChange?: (
+    toolOverrides: Readonly<Record<string, ToolGovernanceDecision>>
+  ) => void;
   orgPolicy: OrgAutomationManagedPolicy;
   produce: AgentTaskRunProducer;
   skills: readonly AgentSkillSpec[];
   tasks: readonly ScheduledAgentTaskSpec[];
+  toolOverrides?: Readonly<Record<string, ToolGovernanceDecision>>;
 }>) {
-  const [skills, setSkills] = React.useState(initialSkills);
-  const [tasks, setTasks] = React.useState(initialTasks);
-  const [toolOverrides, setToolOverrides] = React.useState<
-    Readonly<Record<string, ToolGovernanceDecision>>
-  >({});
+  const [skills, updateSkills] = useAutomationValue(skillsProp, onSkillsChange);
+  const [tasks, updateTasks] = useAutomationValue(tasksProp, onTasksChange);
+  const [toolOverrides, updateToolOverrides] = useAutomationValue(
+    toolOverridesProp,
+    onToolOverridesChange
+  );
   const [approvals, setApprovals] = React.useState<
     readonly ToolApprovalRequest[]
   >([]);
@@ -343,9 +386,11 @@ export function useAgentAutomations({
     match: (task: ScheduledAgentTaskSpec) => boolean,
     patch: Partial<ScheduledAgentTaskSpec>
   ) =>
-    setTasks((current) =>
+    updateTasks((current) =>
       current.map((task) => (match(task) ? { ...task, ...patch } : task))
     );
+  const setToolOverride = (toolName: string, rule: ToolGovernanceDecision) =>
+    updateToolOverrides((current) => ({ ...current, [toolName]: rule }));
 
   return {
     approvals,
@@ -354,10 +399,7 @@ export function useAgentAutomations({
         applyToolApprovalChoice(current, request, choice)
       );
       if (choice === 'always-ask') {
-        setToolOverrides((current) => ({
-          ...current,
-          [request.toolName]: 'always-ask',
-        }));
+        setToolOverride(request.toolName, 'always-ask');
       }
       setStatus(
         choice === 'deny'
@@ -384,15 +426,20 @@ export function useAgentAutomations({
     },
     setTaskMode: (taskId: string, executionMode: AutomationExecutionMode) =>
       patchTasks((task) => task.id === taskId, { executionMode }),
-    setTasks,
-    setToolOverride: (toolName: string, rule: ToolGovernanceDecision) =>
-      setToolOverrides((current) => ({ ...current, [toolName]: rule })),
+    setTasks: (
+      next:
+        | readonly ScheduledAgentTaskSpec[]
+        | ((
+            current: readonly ScheduledAgentTaskSpec[]
+          ) => readonly ScheduledAgentTaskSpec[])
+    ) => updateTasks(typeof next === 'function' ? next : () => next),
+    setToolOverride,
     skills,
     status,
     tasks,
     toolOverrides,
     updateSkill: (next: AgentSkillSpec) =>
-      setSkills((current) =>
+      updateSkills((current) =>
         current.map((item) => (item.id === next.id ? next : item))
       ),
   };
@@ -791,6 +838,28 @@ export function SkillPluginStudio({
     template: skill.template ?? '',
   }));
   const [error, setError] = React.useState<string | null>(null);
+  const [prevSkill, setPrevSkill] = React.useState(skill);
+
+  // A stored skill can load after mount under the same id. The label compare
+  // trims because validation trims it, so typing a trailing space is no reset.
+  if (prevSkill !== skill) {
+    setPrevSkill(skill);
+    if (
+      draft.label.trim() !== skill.label ||
+      draft.name !== skill.name ||
+      draft.instructions !== skill.instructions ||
+      draft.template !== (skill.template ?? '')
+    ) {
+      setDraft({
+        instructions: skill.instructions,
+        label: skill.label,
+        name: skill.name,
+        template: skill.template ?? '',
+      });
+      setError(null);
+    }
+  }
+
   const compiled = compileSkillToPromptSkill(skill);
   const drift = pinnedDigestSha256
     ? detectSkillInstructionDrift(pinnedDigestSha256, skill)
@@ -1066,7 +1135,10 @@ export function ScheduledTasksPanel({
   const parsed = parseAutomationCron(cron, {
     minIntervalMinutes: orgPolicy.minCronIntervalMinutes,
   });
-  const skill = skills.find((item) => item.id === skillId);
+  const selectedSkillId = skills.some((item) => item.id === skillId)
+    ? skillId
+    : (skills[0]?.id ?? '');
+  const skill = skills.find((item) => item.id === selectedSkillId);
   const pending = approvals.filter((item) => item.status === 'pending');
 
   const updateTask = (id: string, patch: Partial<ScheduledAgentTaskSpec>) =>
@@ -1253,7 +1325,7 @@ export function ScheduledTasksPanel({
                 label: item.label,
                 value: item.id,
               }))}
-              value={skillId}
+              value={selectedSkillId}
             />
           </div>
         </div>
