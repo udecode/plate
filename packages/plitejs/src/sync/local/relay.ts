@@ -1,5 +1,10 @@
 import { isRecord } from '../../core/change/json';
-import { SYNC_MAX_MESSAGE_BYTES } from '../wire/protocol';
+import { createSha256Hasher, sha256HexSync } from '../../core/sha256';
+import {
+  normalizeChunkBytes,
+  SYNC_DEFAULT_CHUNK_BYTES,
+  SYNC_DEFAULT_MAX_DOCUMENT_BYTES,
+} from '../wire/chunking';
 import type { StorageAdapter } from '../wire/storage-adapter';
 import {
   canonicalJsonString,
@@ -23,6 +28,30 @@ const RELAY_NAMESPACE = 'blind-relay';
 // 1 MiB accommodates 500-device genesis.
 const DEFAULT_MAX_EPOCH_BYTES = 1024 * 1024;
 const DEFAULT_MAX_CONCURRENT_HEADS = 16;
+
+type ChunkedEnvelopeManifest = Readonly<{
+  __chunkedEnvelope: 1;
+  envId: string;
+  partCount: number;
+  sha256: string;
+  totalBytes: number;
+}>;
+
+const isChunkedEnvelopeManifest = (
+  value: unknown
+): value is ChunkedEnvelopeManifest =>
+  typeof value === 'object' &&
+  value !== null &&
+  !Array.isArray(value) &&
+  (value as { __chunkedEnvelope?: unknown }).__chunkedEnvelope === 1 &&
+  typeof (value as { envId?: unknown }).envId === 'string' &&
+  typeof (value as { partCount?: unknown }).partCount === 'number' &&
+  Number.isSafeInteger((value as { partCount: number }).partCount) &&
+  (value as { partCount: number }).partCount >= 1 &&
+  typeof (value as { sha256?: unknown }).sha256 === 'string' &&
+  typeof (value as { totalBytes?: unknown }).totalBytes === 'number' &&
+  Number.isSafeInteger((value as { totalBytes: number }).totalBytes) &&
+  (value as { totalBytes: number }).totalBytes >= 0;
 
 /** Result of publishing an encrypted envelope to a `BlindRelay`. */
 export type BlindRelayPublishResult =
@@ -150,7 +179,12 @@ export const createBlindRelay = (
   options: BlindRelayOptions = {}
 ): BlindRelay => {
   const storage = options.storage ?? memoryStorageAdapter();
-  const maxEnvelopeBytes = options.maxEnvelopeBytes ?? SYNC_MAX_MESSAGE_BYTES;
+  const maxEnvelopeBytes =
+    options.maxEnvelopeBytes ?? SYNC_DEFAULT_MAX_DOCUMENT_BYTES;
+  const partBytes = normalizeChunkBytes(
+    (options as { chunkBytes?: number }).chunkBytes,
+    SYNC_DEFAULT_CHUNK_BYTES
+  );
   const maxEpochBytes = options.maxEpochBytes ?? DEFAULT_MAX_EPOCH_BYTES;
   const maxConcurrentHeads =
     options.maxConcurrentHeads ?? DEFAULT_MAX_CONCURRENT_HEADS;
@@ -315,9 +349,12 @@ export const createBlindRelay = (
         docId,
         'envelopes',
       ]);
-      const items: Array<
-        Readonly<{ cursorKey: string; envelope: EncryptedEnvelope; id: string }>
-      > = [];
+      type RawPageItem = Readonly<{
+        cursorKey: string;
+        id: string;
+        parsed: Record<string, unknown>;
+      }>;
+      const items: RawPageItem[] = [];
 
       for (const chunk of chunks) {
         const parsed = decodeJsonBytes(chunk.data);
@@ -328,8 +365,8 @@ export const createBlindRelay = (
         items.push(
           Object.freeze({
             cursorKey: `${seqKey}:${envId}`,
-            envelope: parsed as unknown as EncryptedEnvelope,
             id: envId,
+            parsed,
           })
         );
       }
@@ -362,12 +399,76 @@ export const createBlindRelay = (
       const page = dedupedItems.slice(startIndex, startIndex + limit);
       const hasMore = startIndex + page.length < dedupedItems.length;
 
+      // Page manifests before loading chunked parts so skipped pages avoid loading multi-MiB bodies.
+      const resolvedPage: Array<
+        Readonly<{ envelope: EncryptedEnvelope; id: string }>
+      > = [];
+
+      for (const item of page) {
+        if (!isChunkedEnvelopeManifest(item.parsed)) {
+          resolvedPage.push(
+            Object.freeze({
+              envelope: item.parsed as unknown as EncryptedEnvelope,
+              id: item.id,
+            })
+          );
+          continue;
+        }
+        const manifest = item.parsed;
+        const partChunks = await storage.loadRange([
+          RELAY_NAMESPACE,
+          spaceId,
+          docId,
+          'envelope-parts',
+          manifest.envId,
+        ]);
+
+        if (partChunks.length !== manifest.partCount) continue;
+        const sortedParts = [...partChunks].sort((a, b) => {
+          const ai = Number.parseInt(a.key[5] ?? '', 10);
+          const bi = Number.parseInt(b.key[5] ?? '', 10);
+
+          return ai - bi;
+        });
+        const assembled = new Uint8Array(manifest.totalBytes);
+        const hasher = createSha256Hasher();
+        let offset = 0;
+        let corrupt = false;
+
+        for (let i = 0; i < sortedParts.length; i += 1) {
+          const partIdx = Number.parseInt(sortedParts[i].key[5] ?? '', 10);
+
+          if (
+            partIdx !== i ||
+            offset + sortedParts[i].data.byteLength > manifest.totalBytes
+          ) {
+            corrupt = true;
+            break;
+          }
+          assembled.set(sortedParts[i].data, offset);
+          hasher.update(sortedParts[i].data);
+          offset += sortedParts[i].data.byteLength;
+        }
+        if (
+          corrupt ||
+          offset !== manifest.totalBytes ||
+          hasher.digestHex() !== manifest.sha256
+        ) {
+          continue;
+        }
+        const reassembled = decodeJsonBytes(assembled);
+
+        if (!isRecord(reassembled)) continue;
+        resolvedPage.push(
+          Object.freeze({
+            envelope: reassembled as unknown as EncryptedEnvelope,
+            id: item.id,
+          })
+        );
+      }
+
       return Object.freeze({
-        envelopes: Object.freeze(
-          page.map((item) =>
-            Object.freeze({ envelope: item.envelope, id: item.id })
-          )
-        ),
+        envelopes: Object.freeze(resolvedPage),
         nextCursor: hasMore ? (page.at(-1)?.cursorKey ?? null) : null,
       });
     },
@@ -561,7 +662,43 @@ export const createBlindRelay = (
           ] as const;
 
           try {
-            await storage.save(envKey, bytes);
+            if (bytes.byteLength <= partBytes) {
+              await storage.save(envKey, bytes);
+            } else {
+              // Persist content-addressed parts AFTER signature + causal verification,
+              // then commit the small manifest last as the atomic visibility boundary.
+              const partCount = Math.ceil(bytes.byteLength / partBytes);
+
+              for (let i = 0; i < partCount; i += 1) {
+                const start = i * partBytes;
+                const slice = bytes.subarray(
+                  start,
+                  Math.min(bytes.byteLength, start + partBytes)
+                );
+                const partKey = [
+                  RELAY_NAMESPACE,
+                  canonicalEnvelope.spaceId,
+                  canonicalEnvelope.docId,
+                  'envelope-parts',
+                  envId,
+                  String(i).padStart(8, '0'),
+                ] as const;
+
+                await storage.save(partKey, slice);
+              }
+              const manifest: ChunkedEnvelopeManifest = {
+                __chunkedEnvelope: 1,
+                envId,
+                partCount,
+                sha256: sha256HexSync(bytes),
+                totalBytes: bytes.byteLength,
+              };
+
+              await storage.save(
+                envKey,
+                UTF8_ENCODER.encode(canonicalJsonString(manifest))
+              );
+            }
           } catch (error) {
             cached.maxEnvelopeSeq = null;
             cached.knownEnvelopeIds = null;

@@ -27,9 +27,14 @@ import {
   SYNC_RULES,
 } from '../../core/schema-wire-fingerprint';
 import type { AnyEditor } from '../../interfaces/editor';
+import type {
+  DocumentBlockBatch,
+  DocumentBlockQuery,
+  DocumentSkeleton,
+} from './skeleton';
 
 export { SYNC_RULES };
-export const SYNC_PROTOCOL = 2;
+export const SYNC_PROTOCOL = 3;
 
 /** Maximum length in UTF-16 units accepted for an auth token in `hello` or `reauth`. */
 export const SYNC_MAX_TOKEN_LENGTH = 4096;
@@ -77,8 +82,6 @@ const OPEN_BRACKET = 0x5b;
 const CLOSE_BRACE = 0x7d;
 const CLOSE_BRACKET = 0x5d;
 
-const encoder = new TextEncoder();
-
 const closingQuote = (text: string, open: number) => {
   let at = text.indexOf('"', open + 1);
 
@@ -109,16 +112,42 @@ const nestingFits = (text: string) => {
   return true;
 };
 
+const utf8LengthBounded = (text: string, maxBytes: number): number => {
+  let bytes = 0;
+  const len = text.length;
+
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7_ff) {
+      bytes += 2;
+    } else if (code >= 0xd8_00 && code <= 0xdb_ff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+
+      if (next >= 0xdc_00 && next <= 0xdf_ff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+
+    if (bytes > maxBytes) return -1;
+  }
+
+  return bytes;
+};
+
 export const measureMessage = (text: string, maxBytes: number) => {
   if (text.length > maxBytes) return null;
 
-  const { read, written } = encoder.encodeInto(
-    text,
-    // UTF-8 never takes more than 3 bytes per UTF-16 unit.
-    new Uint8Array(Math.min(maxBytes, text.length * 3))
-  );
+  const written = utf8LengthBounded(text, maxBytes);
 
-  return read === text.length && nestingFits(text) ? written : null;
+  return written >= 0 && nestingFits(text) ? written : null;
 };
 
 /** Reserved synthetic writer ID used for non-origin entries on lens-projected streams. */
@@ -166,7 +195,25 @@ export type SyncSubmit = Readonly<{
   writer: string;
 }>;
 
-export type SyncClientMessage = SyncHello | SyncReauth | SyncSubmit;
+export type SyncSkeletonRequest = Readonly<{
+  limit?: number;
+  requestId: string;
+  start?: number;
+  type: 'skeleton-request';
+}>;
+
+export type SyncBlocksRequest = Readonly<{
+  query: DocumentBlockQuery;
+  requestId: string;
+  type: 'blocks-request';
+}>;
+
+export type SyncClientMessage =
+  | SyncBlocksRequest
+  | SyncHello
+  | SyncReauth
+  | SyncSkeletonRequest
+  | SyncSubmit;
 
 /** Reason code returned when a sync server refuses a room join request. */
 export type SyncJoinRefusal =
@@ -249,11 +296,13 @@ export type SyncServerMessage =
   | Readonly<{ name: string; payload?: unknown; type: 'event' }>
   | Readonly<{
       access: SyncAccess;
+      chunkBytes: number;
       decide?: boolean;
       delegatedActors?: readonly SyncDelegatedActor[];
       epoch: string;
       expiresAt?: number;
       maxChangeBytes: number;
+      maxDocumentBytes: number;
       projected?: true;
       projectionToken?: string;
       schema: string;
@@ -263,6 +312,16 @@ export type SyncServerMessage =
   | Readonly<{ reason: SyncJoinRefusal; type: 'refused' }>
   | Readonly<{ epoch: string; reason: 'epoch'; type: 'refused' }>
   | Readonly<{ document: JsonEditorValue; type: 'snapshot'; version: number }>
+  | Readonly<{
+      requestId: string;
+      skeleton: DocumentSkeleton | null;
+      type: 'skeleton-response';
+    }>
+  | Readonly<{
+      batch: DocumentBlockBatch | null;
+      requestId: string;
+      type: 'blocks-response';
+    }>
   | SyncGrantMessage
   | SyncReceipt;
 

@@ -83,5 +83,15 @@ export {
   type SharedWorkerLike,
 } from './wire/multi-tab-types';
 export type { SyncDocumentSnapshot, SyncRoomEvent } from './wire/protocol';
+export {
+  type DocumentBlockBatch,
+  type DocumentBlockQuery,
+  type DocumentBlockRange,
+  type DocumentSkeleton,
+  type DocumentSkeletonBlock,
+  type ExtractDocumentSkeletonOptions,
+  extractDocumentSkeleton,
+  type HydratedDocumentBlock,
+} from './wire/skeleton';
 export type { StorageAdapter } from './wire/storage-adapter';
 export type { SyncTokenResult, SyncTransport } from './wire/transport';

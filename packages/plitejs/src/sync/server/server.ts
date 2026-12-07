@@ -92,6 +92,21 @@ import type {
 } from '../../interfaces/schema';
 import type { SchemaLens, SchemaLensGraph } from '../../interfaces/schema-lens';
 import { randomUuid } from '../../internal/random-uuid';
+import {
+  createWireChunkBudget,
+  createWireChunkReceiver,
+  createWireChunkSender,
+  encodeChunkAbort,
+  isChunkFrame,
+  normalizeChunkBytes,
+  normalizeMaxDocumentBytes,
+  parseChunkFrame,
+  SYNC_DEFAULT_MAX_AGGREGATE_TRANSFER_BYTES,
+  SYNC_DEFAULT_MAX_DOCUMENT_BYTES,
+  SYNC_MAX_CHUNKED_CHANGE_BYTES,
+  utf8ByteLength,
+  type WireCreditPool,
+} from '../wire/chunking';
 import { isPlainObject, readRoomEventFrame } from '../wire/json';
 import {
   cloneWireSelection,
@@ -108,6 +123,7 @@ import {
   type SyncWireSelection,
 } from '../wire/presence';
 import {
+  type SyncBlocksRequest,
   type SyncClientMessage,
   type SyncDocumentSnapshot,
   type SyncEntry,
@@ -116,6 +132,7 @@ import {
   type SyncReceipt,
   type SyncRoomEvent,
   type SyncServerMessage,
+  type SyncSkeletonRequest,
   type SyncSubmit,
   type SyncSubmitRefusal,
   SYNC_CLOSE,
@@ -139,6 +156,14 @@ import {
   setValuedIn,
   schemaFingerprintOf,
 } from '../wire/protocol';
+import {
+  buildIndexedDocumentBlocks,
+  type DocumentBlockBatch,
+  type DocumentBlockQuery,
+  type DocumentSkeleton,
+  pageIndexedSkeleton,
+  sliceIndexedDocumentBlocks,
+} from '../wire/skeleton';
 import { type MalformedSubmit, readClientMessage } from './client-message';
 import {
   type ChangeClaim,
@@ -196,7 +221,6 @@ import {
 const IDLE_MS = 60_000;
 const CHECKPOINT_EVERY = 256;
 const CHECKPOINT_BYTES = SYNC_MAX_MESSAGE_BYTES;
-const READ_BYTES = CHECKPOINT_BYTES + SYNC_MAX_MESSAGE_BYTES;
 const TAKE_BACK_SCAN = 256;
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_WAITING = 8;
@@ -451,10 +475,12 @@ export type SyncConnectionSnapshot =
   | Readonly<{
       epoch: string;
       grant: SyncGrant;
+      installing?: true;
       kind: 'joined';
       lensCursor?: SyncProjectedConnectionCursor;
       peer: string;
       presence: SyncPresencePeerState | null;
+      protocol?: number;
       refused: number;
       schema: string;
     }>;
@@ -510,12 +536,21 @@ export type SyncServerRunResult<T> =
 export type SyncConnect = (
   host: Readonly<{
     close: (code?: number, reason?: string) => void;
+    creditPool?: WireCreditPool;
     onSnapshot?: (snapshot: SyncConnectionSnapshot) => void;
     send: (data: string) => void;
   }>,
   request: SyncConnectRequest,
   restored?: SyncConnectionSnapshot
 ) => SyncConnection;
+
+/** Options for `SyncServer.getSkeleton`. */
+export type SyncGetSkeletonOptions = SyncGetDocumentOptions &
+  Readonly<{
+    heightHints?: Readonly<Record<string, number>>;
+    limit?: number;
+    start?: number;
+  }>;
 
 /** Options for `SyncServer.getDocument`. */
 export type SyncGetDocumentOptions =
@@ -586,10 +621,19 @@ export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
   ) => Promise<SyncProjectionCursorCommitResult>;
   connect: SyncConnect;
   disconnect: (name: string, match?: SyncBroadcastMatch) => Promise<void>;
+  getBlocks: (
+    name: string,
+    query: DocumentBlockQuery,
+    options?: SyncGetDocumentOptions
+  ) => Promise<DocumentBlockBatch | null>;
   getDocument: (
     name: string,
     options?: SyncGetDocumentOptions
   ) => Promise<SyncDocumentSnapshot | null>;
+  getSkeleton: (
+    name: string,
+    options?: SyncGetSkeletonOptions
+  ) => Promise<DocumentSkeleton | null>;
   /** Reads a durable projection cursor without creating a room. */
   getProjectionCursor: (
     name: string,
@@ -794,8 +838,14 @@ export type SyncServerOptions<
   onSettled?: (event: SyncSettledEvent) => Promise<void> | void;
   /** Internal host hooks for platform alarm coordination (omitted from public `SyncServerOptions`). */
   hostHooks?: SyncServerHostHooks;
+  /** Per-chunk UTF-8 byte ceiling for outbound framed messages (default 256 KiB). */
+  chunkBytes?: number;
   /** Maximum active durable headless actor leases per room (1..1024, default 256). */
   maxActorLeases?: number;
+  /** Aggregate in-progress inbound chunk memory ceiling across all peers (default 32 MiB). */
+  maxAggregateTransferBytes?: number;
+  /** Maximum logical document/message byte size for chunked snapshots and catch-up (default 16 MiB, max 64 MiB). */
+  maxDocumentBytes?: number;
   /**
    * Optional pure synchronous triggers evaluated on canonical candidate writes
    * after core admission and before `SyncStorage.settle`.
@@ -849,12 +899,15 @@ type CachedProjectionEntry = Readonly<{
 }>;
 
 type Peer = {
+  abortInFlight: (reason: string) => void;
   canonicalToProjected: Map<number, number>;
-  deliver: (message: SyncServerMessage) => void;
+  clearPending: (reason?: string) => void;
+  deliver: (message: SyncServerMessage, preSerialized?: string) => void;
   emitSnapshot: () => void;
   grant: SyncGrant | null;
   grantRevision: number;
   id: string;
+  installing: boolean;
   lastCanonicalProjected: JsonEditorValue | null;
   lastDeliveredPresence: Map<string, string>;
   lastProjected: JsonEditorValue | null;
@@ -880,6 +933,7 @@ type LoadedRoom = {
   checkpointed: number;
   editor: AnyEditor;
   epoch: string;
+  estimatedDocBytes: number | null;
   floor: number;
   gridSpec: GridSchemaSpec | null;
   hasAuthored: boolean;
@@ -1024,6 +1078,7 @@ type Admission =
       commit: DocumentChange;
       headValue: JsonEditorValue;
       kind: 'admitted';
+      nextEstimatedDocBytes: number;
       published: DocumentChangeJson;
       text: string;
     }>
@@ -1128,11 +1183,14 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   authorize,
   authored,
   checkpointEvery = CHECKPOINT_EVERY,
+  chunkBytes,
   editor: createEditor,
   hostHooks,
   lens: resolveLensOption,
   maxActorLeases = DEFAULT_MAX_ACTOR_LEASES,
+  maxAggregateTransferBytes,
   maxChangeBytes = SYNC_MAX_MESSAGE_BYTES,
+  maxDocumentBytes,
   migrate,
   onAdmit,
   onBeforeCompact,
@@ -1251,12 +1309,37 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   if (
     !Number.isSafeInteger(maxChangeBytes) ||
     maxChangeBytes <= 0 ||
-    maxChangeBytes > SYNC_MAX_MESSAGE_BYTES
+    maxChangeBytes > SYNC_MAX_CHUNKED_CHANGE_BYTES
   ) {
     throw new RangeError(
-      `maxChangeBytes must be a whole number from 1 to ${SYNC_MAX_MESSAGE_BYTES}.`
+      `maxChangeBytes must be a whole number from 1 to ${SYNC_MAX_CHUNKED_CHANGE_BYTES}.`
     );
   }
+  const resolvedChunkBytes = normalizeChunkBytes(chunkBytes);
+  const resolvedMaxDocumentBytes = normalizeMaxDocumentBytes(
+    maxDocumentBytes,
+    Math.max(SYNC_DEFAULT_MAX_DOCUMENT_BYTES, maxChangeBytes)
+  );
+  const resolvedAggregateBudgetBytes =
+    maxAggregateTransferBytes !== undefined &&
+    Number.isSafeInteger(maxAggregateTransferBytes) &&
+    maxAggregateTransferBytes >= resolvedMaxDocumentBytes
+      ? maxAggregateTransferBytes
+      : Math.max(
+          SYNC_DEFAULT_MAX_AGGREGATE_TRANSFER_BYTES,
+          resolvedMaxDocumentBytes * 2
+        );
+  const chunkBudget = createWireChunkBudget(resolvedAggregateBudgetBytes);
+  const effectiveCheckpointBytes = Math.max(CHECKPOINT_BYTES, maxChangeBytes);
+  const effectiveReadBytes = effectiveCheckpointBytes + maxChangeBytes;
+  const effectiveMaxWaitingBytes = Math.max(
+    MAX_WAITING_BYTES,
+    maxChangeBytes + SYNC_MAX_BEFORE_WELCOME_BYTES
+  );
+  const effectiveMaxInboundLogicalBytes = Math.max(
+    SYNC_MAX_MESSAGE_BYTES,
+    maxChangeBytes + SYNC_MAX_BEFORE_WELCOME_BYTES
+  );
 
   const createRoomEditor = () => {
     const editor = createEditor();
@@ -1319,6 +1402,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       checkpointed: stored.floor,
       editor,
       epoch: stored.epoch,
+      estimatedDocBytes: null,
       floor: stored.floor,
       gridSpec: gridSchemaSpecOf(getCompiledEditorSchema(editor)),
       hasAuthored,
@@ -1398,6 +1482,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         );
 
         room.value = baseValue;
+        room.estimatedDocBytes = null;
         room.checkpointed = snapshot.checkpoint.version;
         room.logged = snapshot.logged;
         serveFromHead(room);
@@ -1894,7 +1979,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   const storedHistory = async (room: LoadedRoom, base: number) => {
     if (
       base < room.floor ||
-      base < (await storage.reach(room.name, READ_BYTES))
+      base < (await storage.reach(room.name, effectiveReadBytes))
     ) {
       return null;
     }
@@ -2365,7 +2450,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       room.head - TAKE_BACK_SCAN
     );
     const [reach, checkpoints] = await Promise.all([
-      storage.reach(room.name, READ_BYTES),
+      storage.reach(room.name, effectiveReadBytes),
       storage.checkpoints(room.name, from),
     ]);
     const at = checkpoints.find((checkpoint) => checkpoint.version >= reach);
@@ -2563,12 +2648,65 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       return { kind: 'refused', reason: 'size' };
     }
 
+    const maxAdmittedDocBytes = Math.max(1024, resolvedMaxDocumentBytes - 256);
+
+    if (room.estimatedDocBytes === null) {
+      room.estimatedDocBytes = utf8ByteLength(
+        JSON.stringify(documentOf(room.value))
+      );
+    }
+    // Structural steps such as `split_node` or `format_text` can duplicate existing
+    // node properties/leaves by more than `bytes * 2`, so double the conservative bound
+    // whenever any non-plain-text step is present.
+    const hasAmplifyingStep =
+      Array.isArray(json.steps) &&
+      json.steps.some(
+        (step) =>
+          step.type !== 'insert_text' &&
+          step.type !== 'remove_text' &&
+          step.type !== 'remove_node'
+      );
+    const conservativeGrowth = hasAmplifyingStep
+      ? room.estimatedDocBytes + bytes * 2
+      : bytes * 2;
+    const upperBoundDocBytes =
+      room.estimatedDocBytes + Math.max(conservativeGrowth, 64 * 1024);
+    let nextEstimatedDocBytes = room.estimatedDocBytes + conservativeGrowth;
+
+    if (upperBoundDocBytes > maxAdmittedDocBytes) {
+      const exactDocBytes = utf8ByteLength(
+        JSON.stringify(documentOf(headValue)),
+        maxAdmittedDocBytes
+      );
+
+      if (exactDocBytes < 0) {
+        // If the room already exceeded the cap (e.g. cap lowered across reload), allow
+        // strictly shrinking edits so the document can recover step by step.
+        const beforeExactBytes = utf8ByteLength(
+          JSON.stringify(documentOf(room.value))
+        );
+        const afterExactBytes = utf8ByteLength(
+          JSON.stringify(documentOf(headValue))
+        );
+
+        if (afterExactBytes >= beforeExactBytes) {
+          renewEditor(room);
+
+          return { kind: 'refused', reason: 'size' };
+        }
+        nextEstimatedDocBytes = afterExactBytes;
+      } else {
+        nextEstimatedDocBytes = exactDocBytes;
+      }
+    }
+
     return {
       bytes,
       changed: commitChanged,
       commit,
       headValue,
       kind: 'admitted',
+      nextEstimatedDocBytes,
       published: json,
       text,
     };
@@ -3733,7 +3871,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
       const due =
         version - room.checkpointed >= checkpointEvery ||
-        room.logged + bytes >= CHECKPOINT_BYTES;
+        room.logged + bytes >= effectiveCheckpointBytes;
 
       let compactThrough: number | undefined;
 
@@ -3892,6 +4030,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       room.head = version;
       room.headEntry = { change: published, seq, version, writer };
       room.value = headValue;
+      room.estimatedDocBytes = admission.nextEstimatedDocBytes;
       room.checkpointed = due ? version : room.checkpointed;
       room.logged = due ? 0 : room.logged + bytes;
 
@@ -4132,189 +4271,206 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       version !== null &&
       version >= Math.max(room.floor, room.upgradeVersion) &&
       version < room.head &&
-      version >= (await storage.reach(room.name, READ_BYTES))
+      version >= (await storage.reach(room.name, effectiveReadBytes))
     ) {
       const entries = await storage.entries(room.name, version);
 
       if (!isForeignPeer && !hasBoundaries) {
-        return {
-          entries: entries.map(entryOf),
+        const mapped = entries.map(entryOf);
+        const candidate: SyncServerMessage = {
+          entries: mapped,
           from: version,
           type: 'entries',
         };
-      }
+        const candidateBytes = utf8ByteLength(JSON.stringify(candidate));
 
-      const startHist = await historyOf(room, version);
+        if (candidateBytes <= resolvedMaxDocumentBytes) {
+          return candidate;
+        }
+      } else {
+        const startHist = await historyOf(room, version);
 
-      if (startHist) {
-        let canonicalDoc = startHist.baseValue;
-        const initialPeer = translateDocForPeer(room, canonicalDoc, peerSchema);
-
-        if (!initialPeer.ok) return 'schema-refused';
-
-        let peerDoc = initialPeer.document;
-        const peerValidator =
-          isForeignPeer && schemaLenses
-            ? getSchemaLensGraphValidator(schemaLenses, peerSchema)
-            : null;
-        const translatedEntries: SyncEntry[] = [];
-        let ok = true;
-
-        for (const entry of entries) {
-          const eSchema = entrySchemaAt(
-            room.schemaBoundaries,
-            room.schema,
-            entry.version
-          );
-          const rawChange = attempt(() =>
-            DocumentChange.fromJSON(entry.change)
+        if (startHist) {
+          let canonicalDoc = startHist.baseValue;
+          const initialPeer = translateDocForPeer(
+            room,
+            canonicalDoc,
+            peerSchema
           );
 
-          if (!rawChange) {
-            ok = false;
-            break;
-          }
+          if (!initialPeer.ok) return 'schema-refused';
 
-          if (eSchema === peerSchema) {
-            const nextPeer = attempt(() =>
-              documentOf(rawChange.apply(peerDoc))
+          let peerDoc = initialPeer.document;
+          const peerValidator =
+            isForeignPeer && schemaLenses
+              ? getSchemaLensGraphValidator(schemaLenses, peerSchema)
+              : null;
+          const translatedEntries: SyncEntry[] = [];
+          let ok = true;
+
+          for (const entry of entries) {
+            const eSchema = entrySchemaAt(
+              room.schemaBoundaries,
+              room.schema,
+              entry.version
+            );
+            const rawChange = attempt(() =>
+              DocumentChange.fromJSON(entry.change)
             );
 
-            if (!nextPeer) {
+            if (!rawChange) {
               ok = false;
               break;
             }
+
+            if (eSchema === peerSchema) {
+              const nextPeer = attempt(() =>
+                documentOf(rawChange.apply(peerDoc))
+              );
+
+              if (!nextPeer) {
+                ok = false;
+                break;
+              }
+              if (eSchema !== room.schema) {
+                const toCanonical = resolveLensBetween(eSchema, room.schema);
+                const canonicalDelta =
+                  toCanonical &&
+                  attempt(() =>
+                    translateDocumentChangeWithSchemaLens({
+                      base: peerDoc,
+                      change: rawChange,
+                      lens: toCanonical,
+                      targetBase: canonicalDoc,
+                    })
+                  );
+
+                if (!canonicalDelta) {
+                  ok = false;
+                  break;
+                }
+                const nextCanonical = attempt(() =>
+                  documentOf(canonicalDelta.apply(canonicalDoc))
+                );
+
+                if (!nextCanonical) {
+                  ok = false;
+                  break;
+                }
+                canonicalDoc = nextCanonical;
+              } else {
+                canonicalDoc = nextPeer;
+              }
+              peerDoc = nextPeer;
+              translatedEntries.push(entryOf(entry));
+              continue;
+            }
+
+            const lensToPeer = resolveLensBetween(eSchema, peerSchema);
+
+            if (!lensToPeer) {
+              ok = false;
+              break;
+            }
+
+            let entryBaseDoc = canonicalDoc;
+
             if (eSchema !== room.schema) {
-              const toCanonical = resolveLensBetween(eSchema, room.schema);
-              const canonicalDelta =
-                toCanonical &&
+              const canonicalToEntry = resolveLensBetween(room.schema, eSchema);
+              const derived =
+                canonicalToEntry &&
+                attempt(() =>
+                  documentOf(
+                    translateDocumentWithSchemaLens(
+                      canonicalDoc,
+                      canonicalToEntry
+                    )
+                  )
+                );
+
+              if (!derived) {
+                ok = false;
+                break;
+              }
+              entryBaseDoc = derived;
+            }
+
+            const translatedChange = attempt(() =>
+              translateDocumentChangeWithSchemaLens({
+                base: entryBaseDoc,
+                change: rawChange,
+                lens: lensToPeer,
+                targetBase: peerDoc,
+              })
+            );
+
+            if (!translatedChange) {
+              ok = false;
+              break;
+            }
+            const nextPeer = attempt(() =>
+              documentOf(translatedChange.apply(peerDoc))
+            );
+
+            if (
+              !nextPeer ||
+              (peerValidator && !peerValidator.validateDocument(nextPeer))
+            ) {
+              ok = false;
+              break;
+            }
+
+            let canonicalStep: DocumentChange | null = rawChange;
+
+            if (eSchema !== room.schema) {
+              const entryToCanonical = resolveLensBetween(eSchema, room.schema);
+
+              canonicalStep =
+                entryToCanonical &&
                 attempt(() =>
                   translateDocumentChangeWithSchemaLens({
-                    base: peerDoc,
+                    base: entryBaseDoc,
                     change: rawChange,
-                    lens: toCanonical,
+                    lens: entryToCanonical,
                     targetBase: canonicalDoc,
                   })
                 );
-
-              if (!canonicalDelta) {
-                ok = false;
-                break;
-              }
-              const nextCanonical = attempt(() =>
-                documentOf(canonicalDelta.apply(canonicalDoc))
-              );
-
-              if (!nextCanonical) {
-                ok = false;
-                break;
-              }
-              canonicalDoc = nextCanonical;
-            } else {
-              canonicalDoc = nextPeer;
             }
-            peerDoc = nextPeer;
-            translatedEntries.push(entryOf(entry));
-            continue;
-          }
 
-          const lensToPeer = resolveLensBetween(eSchema, peerSchema);
+            const nextCanonical =
+              canonicalStep &&
+              attempt(() => documentOf(canonicalStep.apply(canonicalDoc)));
 
-          if (!lensToPeer) {
-            ok = false;
-            break;
-          }
-
-          let entryBaseDoc = canonicalDoc;
-
-          if (eSchema !== room.schema) {
-            const canonicalToEntry = resolveLensBetween(room.schema, eSchema);
-            const derived =
-              canonicalToEntry &&
-              attempt(() =>
-                documentOf(
-                  translateDocumentWithSchemaLens(
-                    canonicalDoc,
-                    canonicalToEntry
-                  )
-                )
-              );
-
-            if (!derived) {
+            if (!nextCanonical) {
               ok = false;
               break;
             }
-            entryBaseDoc = derived;
+            canonicalDoc = nextCanonical;
+            peerDoc = nextPeer;
+            translatedEntries.push({
+              change: translatedChange.toJSON(),
+              seq: entry.seq,
+              version: entry.version,
+              writer: entry.writer,
+            });
           }
 
-          const translatedChange = attempt(() =>
-            translateDocumentChangeWithSchemaLens({
-              base: entryBaseDoc,
-              change: rawChange,
-              lens: lensToPeer,
-              targetBase: peerDoc,
-            })
-          );
+          if (ok) {
+            const candidate: SyncServerMessage = {
+              entries: translatedEntries,
+              from: version,
+              type: 'entries',
+            };
 
-          if (!translatedChange) {
-            ok = false;
-            break;
+            if (
+              utf8ByteLength(JSON.stringify(candidate)) <=
+              resolvedMaxDocumentBytes
+            ) {
+              return candidate;
+            }
           }
-          const nextPeer = attempt(() =>
-            documentOf(translatedChange.apply(peerDoc))
-          );
-
-          if (
-            !nextPeer ||
-            (peerValidator && !peerValidator.validateDocument(nextPeer))
-          ) {
-            ok = false;
-            break;
-          }
-
-          let canonicalStep: DocumentChange | null = rawChange;
-
-          if (eSchema !== room.schema) {
-            const entryToCanonical = resolveLensBetween(eSchema, room.schema);
-
-            canonicalStep =
-              entryToCanonical &&
-              attempt(() =>
-                translateDocumentChangeWithSchemaLens({
-                  base: entryBaseDoc,
-                  change: rawChange,
-                  lens: entryToCanonical,
-                  targetBase: canonicalDoc,
-                })
-              );
-          }
-
-          const nextCanonical =
-            canonicalStep &&
-            attempt(() => documentOf(canonicalStep.apply(canonicalDoc)));
-
-          if (!nextCanonical) {
-            ok = false;
-            break;
-          }
-          canonicalDoc = nextCanonical;
-          peerDoc = nextPeer;
-          translatedEntries.push({
-            change: translatedChange.toJSON(),
-            seq: entry.seq,
-            version: entry.version,
-            writer: entry.writer,
-          });
+          if (!ok && isForeignPeer) return 'schema-refused';
         }
-
-        if (ok) {
-          return {
-            entries: translatedEntries,
-            from: version,
-            type: 'entries',
-          };
-        }
-        if (isForeignPeer) return 'schema-refused';
       }
     }
 
@@ -5301,6 +5457,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
         return;
       }
+      peer.clearPending('grant');
       peer.deliver({
         document: peerSnap.document,
         type: 'snapshot',
@@ -5383,6 +5540,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           broadcastPresenceState(slot, peer, peer.presence);
         }
       }
+      peer.clearPending('grant');
       peer.emitSnapshot();
       peer.deliver({
         ...grantWireFields(nextGrant),
@@ -5444,6 +5602,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       peer.presence = maskProjectedPresence(peer.presence);
       broadcastPresenceState(slot, peer, peer.presence);
     }
+    peer.clearPending('grant');
     peer.emitSnapshot();
     peer.deliver({
       ...grantWireFields(nextGrant),
@@ -5466,6 +5625,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     const now = Date.now();
     let prevMissed: SyncServerMessage | null | undefined;
+    let sharedHeadEntryPayload: string | null = null;
+    let sharedHeadEntryFrom: number | null = null;
 
     for (const peer of [...slot.peers]) {
       if (peer.rejoining || !live(peer, now)) continue;
@@ -5761,7 +5922,23 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       }
 
       peer.sentThrough = room.head;
-      if (missed) peer.deliver(missed);
+      if (missed) {
+        let preSerialized: string | undefined;
+
+        if (
+          !isForeignPeer &&
+          missed.type === 'entries' &&
+          missed.entries.length === 1 &&
+          missed.entries[0] === room.headEntry
+        ) {
+          if (sharedHeadEntryFrom !== sentThrough) {
+            sharedHeadEntryFrom = sentThrough;
+            sharedHeadEntryPayload = JSON.stringify(missed);
+          }
+          preSerialized = sharedHeadEntryPayload ?? undefined;
+        }
+        peer.deliver(missed, preSerialized);
+      }
     }
   };
 
@@ -5865,8 +6042,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       onJoined({ epoch: room.epoch, schema: peerSchema });
       peer.deliver({
         ...grantWireFields(peer.grant),
+        chunkBytes: resolvedChunkBytes,
         epoch: room.epoch,
         maxChangeBytes,
+        maxDocumentBytes: resolvedMaxDocumentBytes,
         projected: true,
         projectionToken: nextToken,
         schema: peerSchema,
@@ -5935,8 +6114,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       onJoined({ epoch: room.epoch, schema: peerSchema });
       peer.deliver({
         ...grantWireFields(peer.grant),
+        chunkBytes: resolvedChunkBytes,
         epoch: room.epoch,
         maxChangeBytes,
+        maxDocumentBytes: resolvedMaxDocumentBytes,
         projected: true,
         schema: peerSchema,
         type: 'welcome',
@@ -6065,8 +6246,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     onJoined({ epoch: room.epoch, schema: peerSchema });
     peer.deliver({
       ...grantWireFields(peer.grant),
+      chunkBytes: resolvedChunkBytes,
       epoch: room.epoch,
       maxChangeBytes,
+      maxDocumentBytes: resolvedMaxDocumentBytes,
       schema: peerSchema,
       type: 'welcome',
       version: room.head,
@@ -6114,10 +6297,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         return {
           epoch: joined.epoch,
           grant: peer.grant,
+          ...(peer.installing ? { installing: true as const } : {}),
           kind: 'joined',
           ...(lensCursor !== undefined ? { lensCursor } : {}),
           peer: peer.id,
           presence: peer.presence,
+          protocol: SYNC_PROTOCOL,
           refused,
           schema: joined.schema,
         };
@@ -6150,7 +6335,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       const wasOpen = peer.open;
 
       peer.open = false;
+      peer.installing = false;
       joined = null;
+      chunkSender.clear();
+      chunkReceiver.reset();
       const slot = slots.get(request.room);
 
       slot?.connections.delete(peer);
@@ -6178,15 +6366,17 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       keptJoined && restoredGrant
         ? resolveGrantLens(request.room, restoredGrant)
         : { lens: null, ok: true as const };
+    const restoreSnapshotInvalid =
+      keptJoined !== null &&
+      (keptJoined.installing === true || keptJoined.protocol !== SYNC_PROTOCOL);
     const restoreLensFailed =
       keptJoined !== null &&
       restoredGrant !== null &&
       (!restoredLensResult.ok ||
         (restoredCursor !== undefined) !== (restoredLensResult.lens !== null));
+    const restoreFailed = restoreSnapshotInvalid || restoreLensFailed;
     const restoredLens =
-      !restoreLensFailed && restoredLensResult.ok
-        ? restoredLensResult.lens
-        : null;
+      !restoreFailed && restoredLensResult.ok ? restoredLensResult.lens : null;
     const restoredProjectedToCanonical = new Map<number, number>();
     const restoredCanonicalToProjected = new Map<number, number>();
 
@@ -6197,20 +6387,147 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       }
     }
 
-    const peer: Peer = {
-      canonicalToProjected: restoredCanonicalToProjected,
-      deliver: (message) => {
+    type OutboundMeta = Readonly<{
+      kind: SyncServerMessage['type'];
+    }>;
+    let pendingSnapshotCount = 0;
+
+    const syncInstallingFlag = () => {
+      if (!peer.open) return;
+      const next = pendingSnapshotCount > 0 || chunkSender.hasInFlight();
+
+      if (peer.installing !== next) {
+        peer.installing = next;
+        emitSnapshot();
+      }
+    };
+
+    const chunkReceiver = createWireChunkReceiver({
+      budget: chunkBudget,
+      maxBytes: effectiveMaxInboundLogicalBytes,
+      maxChunkBytes: SYNC_MAX_MESSAGE_BYTES,
+    });
+
+    const chunkSender = createWireChunkSender<OutboundMeta>({
+      chunkBytes: resolvedChunkBytes,
+      creditPool: host.creditPool,
+      idPrefix: 's',
+      maxQueuedBytes: Math.max(resolvedMaxDocumentBytes * 2, 32 * 1024 * 1024),
+      onAbort: (meta) => {
+        if (meta?.kind === 'snapshot') {
+          pendingSnapshotCount = Math.max(0, pendingSnapshotCount - 1);
+        }
+        syncInstallingFlag();
+      },
+      onComplete: (meta) => {
+        if (meta?.kind === 'snapshot') {
+          pendingSnapshotCount = Math.max(0, pendingSnapshotCount - 1);
+        }
+        syncInstallingFlag();
+      },
+      onQueueOverflow: () => {
+        teardown(SYNC_CLOSE.slow, 'The peer fell too far behind.');
+      },
+      onTransferStart: () => {
+        syncInstallingFlag();
+      },
+      sendFrame: (wireFrame) => {
         if (!peer.open) return;
         try {
-          host.send(JSON.stringify(message));
+          host.send(wireFrame);
         } catch {
           close();
         }
       },
+    });
+
+    const peer: Peer = {
+      abortInFlight: (reason) => {
+        chunkSender.abortInFlight(reason);
+      },
+      canonicalToProjected: restoredCanonicalToProjected,
+      clearPending: (reason) => {
+        if (reason === 'grant') {
+          const droppedSnapshots = chunkSender.dropQueued(
+            (meta) => meta?.kind === 'snapshot'
+          );
+
+          if (droppedSnapshots > 0) {
+            pendingSnapshotCount = Math.max(
+              0,
+              pendingSnapshotCount - droppedSnapshots
+            );
+          }
+          chunkSender.dropQueued(
+            (meta) =>
+              meta?.kind === 'entries' ||
+              meta?.kind === 'grant' ||
+              meta?.kind === 'skeleton-response' ||
+              meta?.kind === 'blocks-response'
+          );
+          chunkSender.abortInFlight(
+            reason,
+            (meta) =>
+              meta?.kind === 'snapshot' ||
+              meta?.kind === 'entries' ||
+              meta?.kind === 'skeleton-response' ||
+              meta?.kind === 'blocks-response'
+          );
+        } else {
+          pendingSnapshotCount = 0;
+          chunkSender.reset(reason ?? 'reset');
+        }
+        syncInstallingFlag();
+      },
+      deliver: (message, preSerialized) => {
+        try {
+          if (!peer.open) return;
+          const payload = preSerialized ?? JSON.stringify(message);
+          const meta: OutboundMeta = { kind: message.type };
+
+          if (message.type === 'refused') {
+            if (message.reason !== 'size') {
+              pendingSnapshotCount = 0;
+              chunkSender.reset(message.reason);
+              syncInstallingFlag();
+            }
+            host.send(payload);
+
+            return;
+          }
+
+          if (message.type === 'welcome') {
+            chunkSender.enqueue({ meta, payload, unchunked: true });
+
+            return;
+          }
+
+          if (message.type === 'snapshot') {
+            pendingSnapshotCount += 1;
+            chunkSender.coalesceTail(
+              (m) => m?.kind === 'snapshot' || m?.kind === 'entries',
+              { meta, payload },
+              (droppedMeta) => {
+                if (droppedMeta?.kind === 'snapshot') {
+                  pendingSnapshotCount = Math.max(0, pendingSnapshotCount - 1);
+                }
+              }
+            );
+            syncInstallingFlag();
+
+            return;
+          }
+          chunkSender.enqueue({ meta, payload });
+          syncInstallingFlag();
+        } catch {
+          teardown();
+        }
+      },
       emitSnapshot,
-      grant: restoreLensFailed ? null : restoredGrant,
+      grant: restoreFailed ? null : restoredGrant,
       grantRevision: 0,
       id: peerId,
+      installing: false,
       lastCanonicalProjected: null,
       lastDeliveredPresence: new Map(),
       lastProjected: null,
@@ -6219,7 +6536,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       needsRestoredPresenceSeed: Boolean(
         keptJoined && restoredGrant && restoredLens !== null
       ),
-      open: restored?.kind !== 'closed' && !restoreLensFailed,
+      open: restored?.kind !== 'closed' && !restoreFailed,
       pendingColdLeaves: new Map(),
       presence: (() => {
         if (!keptJoined || !restoredGrant || keptJoined.presence === null) {
@@ -6257,10 +6574,15 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       welcomedEpoch: keptJoined && restoredGrant ? keptJoined.epoch : null,
     };
 
-    if (restoreLensFailed) {
+    if (restoreFailed) {
       if (!restoredLensResult.ok) reportError(restoredLensResult.error);
       try {
-        host.close(SYNC_CLOSE.error, 'Lens resolution failed.');
+        host.close(
+          SYNC_CLOSE.error,
+          restoreSnapshotInvalid
+            ? 'Session requires rejoin.'
+            : 'Lens resolution failed.'
+        );
       } catch {
         // Ignore teardown throws from already-closed sockets.
       }
@@ -6280,6 +6602,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       joined = null;
       peer.grant = null;
       peer.lastProjected = null;
+      peer.clearPending('drop');
+      chunkReceiver.reset();
       leaveBroadcast();
       if (wasJoined) emitSnapshot();
     };
@@ -6561,6 +6885,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
         return;
       }
+      if (pendingSnapshotCount > 0) {
+        // Drop submits received while a replacement snapshot is still streaming so
+        // the client finishes installing the snapshot and rebases/resends cleanly
+        // instead of stopping permanently on a spurious 'ahead' refusal.
+        return;
+      }
 
       await writeTurn(request.room, async (initialRoom, slot) => {
         let activeRoom = initialRoom;
@@ -6735,14 +7065,101 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       });
     };
 
+    const resolvePeerAuthorizedView = async () => {
+      if (!joined || peer.grant === null) return null;
+
+      return await getAuthorizedProjectedDocument(request.room, {
+        grant: peer.grant,
+        ...(peer.schema && schemaLenses ? { schema: peer.schema } : {}),
+      });
+    };
+
+    const handleSkeletonRequest = async (message: SyncSkeletonRequest) => {
+      if (!live(peer, Date.now()) || !joined || peer.grant === null) return;
+      const grantBefore = peer.grant;
+      const grantRevBefore = peer.grantRevision;
+      const view = await resolvePeerAuthorizedView();
+
+      if (
+        !live(peer, Date.now()) ||
+        peer.grant !== grantBefore ||
+        peer.grantRevision !== grantRevBefore ||
+        peer.grant === null
+      ) {
+        return;
+      }
+      if (!view) {
+        peer.deliver({
+          requestId: message.requestId,
+          skeleton: null,
+          type: 'skeleton-response',
+        });
+
+        return;
+      }
+      const indexed = buildIndexedDocumentBlocks(view.document, {
+        revisionContext: view.revisionContext,
+        schema: view.schema,
+      });
+
+      peer.deliver({
+        requestId: message.requestId,
+        skeleton: pageIndexedSkeleton(indexed, {
+          limit: message.limit,
+          start: message.start,
+        }),
+        type: 'skeleton-response',
+      });
+    };
+
+    const handleBlocksRequest = async (message: SyncBlocksRequest) => {
+      if (!live(peer, Date.now()) || !joined || peer.grant === null) return;
+      const grantBefore = peer.grant;
+      const grantRevBefore = peer.grantRevision;
+      const view = await resolvePeerAuthorizedView();
+
+      if (
+        !live(peer, Date.now()) ||
+        peer.grant !== grantBefore ||
+        peer.grantRevision !== grantRevBefore ||
+        peer.grant === null
+      ) {
+        return;
+      }
+      if (!view) {
+        peer.deliver({
+          batch: null,
+          requestId: message.requestId,
+          type: 'blocks-response',
+        });
+
+        return;
+      }
+      const indexed = buildIndexedDocumentBlocks(view.document, {
+        revisionContext: view.revisionContext,
+        schema: view.schema,
+      });
+
+      peer.deliver({
+        batch: sliceIndexedDocumentBlocks(indexed, message.query),
+        requestId: message.requestId,
+        type: 'blocks-response',
+      });
+    };
+
     const handle = async (message: MalformedSubmit | SyncClientMessage) => {
       if (!live(peer, Date.now())) return;
       if (message.type === 'hello') {
+        peer.clearPending('rejoin');
         await hello(message);
       } else if (message.type === 'reauth') {
         await reauth(message);
       } else if (message.type === 'submit') {
         await submit(message);
+      } else if (message.type === 'skeleton-request') {
+        await handleSkeletonRequest(message);
+      } else if (message.type === 'blocks-request') {
+        await handleBlocksRequest(message);
       } else {
         refused += 1;
         emitSnapshot();
@@ -6862,55 +7279,150 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           return Promise.resolve();
         }
 
-        const bytes = measureMessage(
+        const enqueueLogicalPayload = (
+          logicalData: string,
+          maxAllowedBytes: number
+        ): Promise<void> => {
+          const bytes = measureMessage(logicalData, maxAllowedBytes);
+
+          if (bytes === null) {
+            emitRefused({
+              ...(peer.grant ? { actor: peer.grant.actor } : {}),
+              kind: peer.welcomedEpoch === null ? 'join' : 'submit',
+              peer: peer.id,
+              reason: 'size',
+              room: request.room,
+            });
+            peer.deliver({ reason: 'size', type: 'refused' });
+
+            return Promise.resolve();
+          }
+          if (
+            waiting.length === MAX_WAITING ||
+            waitingBytes + bytes > effectiveMaxWaitingBytes ||
+            waiting.some((other) => other.data === logicalData)
+          ) {
+            return Promise.resolve();
+          }
+
+          waiting.push({ bytes, data: logicalData });
+          waitingBytes += bytes;
+
+          const run = queue.then(async () => {
+            waiting.shift();
+            waitingBytes -= bytes;
+
+            if (!live(peer, Date.now())) return;
+            const message = readClientMessage(logicalData);
+
+            if (!message) return;
+            try {
+              await handle(message);
+            } catch (error) {
+              reportError(error);
+              teardown(SYNC_CLOSE.error, 'The sync room failed a turn.');
+            }
+          });
+
+          queue = run.catch(() => {});
+
+          return run;
+        };
+
+        // Fast-path c: chunk framing runs outside waiting so MAX_WAITING never drops ACKs or chunks.
+        if (isChunkFrame(data)) {
+          if (peer.welcomedEpoch === null) {
+            emitRefused({
+              kind: 'join',
+              peer: peer.id,
+              reason: 'size',
+              room: request.room,
+            });
+            peer.deliver({ reason: 'size', type: 'refused' });
+
+            return Promise.resolve();
+          }
+          const parsedChunk = parseChunkFrame(data);
+
+          if (!parsedChunk) return Promise.resolve();
+          if (parsedChunk.kind === 'ack') {
+            if (
+              !chunkSender.onAck(parsedChunk.transferId, parsedChunk.ackedIndex)
+            ) {
+              peer.sendRaw(encodeChunkAbort(parsedChunk.transferId, 'wake'));
+            }
+
+            return Promise.resolve();
+          }
+          if (parsedChunk.kind === 'abort') {
+            if (
+              !chunkSender.onPeerAbort(
+                parsedChunk.transferId,
+                parsedChunk.reason
+              )
+            ) {
+              chunkReceiver.receive(data);
+            }
+
+            return Promise.resolve();
+          }
+          if (
+            parsedChunk.kind === 'start' &&
+            peer.grant?.access === 'read' &&
+            parsedChunk.totalBytes > 64 * 1024
+          ) {
+            peer.sendRaw(encodeChunkAbort(parsedChunk.transferId, 'size'));
+            emitRefused({
+              actor: peer.grant.actor,
+              kind: 'submit',
+              peer: peer.id,
+              reason: 'size',
+              room: request.room,
+            });
+            peer.deliver({ reason: 'size', type: 'refused' });
+
+            return Promise.resolve();
+          }
+          const received = chunkReceiver.receive(data);
+
+          if (received.kind === 'progress') {
+            if (received.ackFrame) peer.sendRaw(received.ackFrame);
+
+            return Promise.resolve();
+          }
+          if (received.kind === 'aborted') {
+            if (received.abortFrame) peer.sendRaw(received.abortFrame);
+            if (received.reason === 'size') {
+              emitRefused({
+                ...(peer.grant ? { actor: peer.grant.actor } : {}),
+                kind: 'submit',
+                peer: peer.id,
+                reason: 'size',
+                room: request.room,
+              });
+              peer.deliver({ reason: 'size', type: 'refused' });
+            }
+
+            return Promise.resolve();
+          }
+          if (received.kind === 'complete') {
+            peer.sendRaw(received.ackFrame);
+
+            return enqueueLogicalPayload(
+              received.payload,
+              effectiveMaxInboundLogicalBytes
+            );
+          }
+
+          return Promise.resolve();
+        }
+
+        return enqueueLogicalPayload(
           data,
           peer.welcomedEpoch === null
             ? SYNC_MAX_BEFORE_WELCOME_BYTES
             : SYNC_MAX_MESSAGE_BYTES
         );
-
-        if (bytes === null) {
-          emitRefused({
-            ...(peer.grant ? { actor: peer.grant.actor } : {}),
-            kind: peer.welcomedEpoch === null ? 'join' : 'submit',
-            peer: peer.id,
-            reason: 'size',
-            room: request.room,
-          });
-          peer.deliver({ reason: 'size', type: 'refused' });
-
-          return Promise.resolve();
-        }
-        if (
-          waiting.length === MAX_WAITING ||
-          waitingBytes + bytes > MAX_WAITING_BYTES ||
-          waiting.some((other) => other.data === data)
-        ) {
-          return Promise.resolve();
-        }
-
-        waiting.push({ bytes, data });
-        waitingBytes += bytes;
-
-        const run = queue.then(async () => {
-          waiting.shift();
-          waitingBytes -= bytes;
-
-          if (!live(peer, Date.now())) return;
-          const message = readClientMessage(data);
-
-          if (!message) return;
-          try {
-            await handle(message);
-          } catch (error) {
-            reportError(error);
-            teardown(SYNC_CLOSE.error, 'The sync room failed a turn.');
-          }
-        });
-
-        queue = run.catch(() => {});
-
-        return run;
       },
     };
   };
@@ -7736,6 +8248,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             checkpointed: stored.floor,
             editor,
             epoch: stored.epoch,
+            estimatedDocBytes: null,
             floor: stored.floor,
             gridSpec: gridSchemaSpecOf(getCompiledEditorSchema(editor)),
             hasAuthored,
@@ -8178,6 +8691,66 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       schema: returnedSchema,
       version: returnedVersion,
     });
+  };
+
+  const getAuthorizedProjectedDocument = async (
+    name: string,
+    options?: SyncGetDocumentOptions
+  ): Promise<Readonly<{
+    document: JsonEditorValue;
+    revisionContext: string;
+    schema: string;
+  }> | null> => {
+    const snap = await getDocument(name, options);
+
+    if (!snap) return null;
+    const grantKey =
+      options && 'grant' in options && options.grant !== undefined
+        ? projectionKey
+          ? projectionKey(options.grant, { room: name })
+          : options.grant.actor
+        : 'canonical';
+
+    return {
+      document: snap.document,
+      revisionContext: `${name}\0${snap.epoch}\0${snap.projected ? 'proj' : 'canon'}\0${grantKey}\0${snap.schema}`,
+      schema: snap.schema,
+    };
+  };
+
+  const getSkeleton: SyncServer<TEditor>['getSkeleton'] = async (
+    name,
+    options
+  ) => {
+    const view = await getAuthorizedProjectedDocument(name, options);
+
+    if (!view) return null;
+    const indexed = buildIndexedDocumentBlocks(view.document, {
+      heightHints: options?.heightHints,
+      revisionContext: view.revisionContext,
+      schema: view.schema,
+    });
+
+    return pageIndexedSkeleton(indexed, {
+      limit: options?.limit,
+      start: options?.start,
+    });
+  };
+
+  const getBlocks: SyncServer<TEditor>['getBlocks'] = async (
+    name,
+    query,
+    options
+  ) => {
+    const view = await getAuthorizedProjectedDocument(name, options);
+
+    if (!view) return null;
+    const indexed = buildIndexedDocumentBlocks(view.document, {
+      revisionContext: view.revisionContext,
+      schema: view.schema,
+    });
+
+    return sliceIndexedDocumentBlocks(indexed, query);
   };
 
   /**
@@ -8724,7 +9297,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     commitProjectionCursor,
     connect,
     disconnect,
+    getBlocks,
     getDocument,
+    getSkeleton,
     getProjectionCursor,
     listActorLeases,
     listOutbox,

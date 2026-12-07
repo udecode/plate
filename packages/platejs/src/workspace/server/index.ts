@@ -1,4 +1,5 @@
 export {
+  createWorkspaceSocketCodec,
   createWorkspaceSyncServer,
   type CreateWorkspaceSyncServerOptions,
   loopbackWorkspaceMuxDial,
@@ -13,5 +14,7 @@ export {
   type WorkspaceServerStorage,
   type WorkspaceServerStorageBatchOp,
   type WorkspaceServerStorageEntry,
+  type WorkspaceSocketCodec,
+  type WorkspaceSocketCodecOptions,
   type WorkspaceSyncServer,
 } from 'plitejs/workspace/server';

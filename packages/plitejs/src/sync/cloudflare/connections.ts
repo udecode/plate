@@ -31,12 +31,14 @@ type CoreStateJson =
   | Readonly<{
       epoch: string;
       grant: SyncGrant;
+      installing?: true;
       kind: 'joined';
       lensCursor?: Extract<
         SyncConnectionSnapshot,
         { kind: 'joined' }
       >['lensCursor'];
       peer: string;
+      protocol?: number;
       refused: number;
       schema: string;
     }>;
@@ -73,11 +75,15 @@ export const coreStateOf = (
     : {
         epoch: snapshot.epoch,
         grant: snapshot.grant,
+        ...(snapshot.installing ? { installing: true as const } : {}),
         kind: 'joined',
         ...(snapshot.lensCursor !== undefined
           ? { lensCursor: snapshot.lensCursor }
           : {}),
         peer: snapshot.peer,
+        ...(snapshot.protocol !== undefined
+          ? { protocol: snapshot.protocol }
+          : {}),
         refused: snapshot.refused,
         schema: snapshot.schema,
       };
@@ -123,10 +129,12 @@ const snapshotFromRow = (
   return {
     epoch: core.epoch,
     grant: core.grant,
+    ...(core.installing ? { installing: true as const } : {}),
     kind: 'joined',
     ...(core.lensCursor !== undefined ? { lensCursor: core.lensCursor } : {}),
     peer: core.peer,
     presence,
+    ...(core.protocol !== undefined ? { protocol: core.protocol } : {}),
     refused: core.refused,
     schema: core.schema,
   };

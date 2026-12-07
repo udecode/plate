@@ -1,3 +1,16 @@
+import {
+  createWireChunkReceiver,
+  createWireChunkSender,
+  isChunkFrame,
+  parseChunkFrame,
+  SYNC_DEFAULT_CHUNK_BYTES,
+  SYNC_DEFAULT_MAX_DOCUMENT_BYTES,
+  SYNC_MAX_CHUNK_BYTES,
+  SYNC_MAX_DOCUMENT_BYTES_CEILING,
+  SYNC_MIN_CHUNK_BYTES,
+  type WireChunkReceiver,
+  type WireChunkSender,
+} from './chunking';
 import { isOptionalDelegatedActorsWire } from './delegated';
 import { isValidEventName, readRoomEventPayload } from './json';
 import {
@@ -102,6 +115,8 @@ export type SyncTransport = Readonly<{
 export type SyncTokenResult = string | Readonly<{ stop: 'auth' | 'room' }>;
 
 export type SocketTransportOptions = Readonly<{
+  /** Optional local ceiling on reassembled inbound chunked messages (bytes). */
+  maxDocumentBytes?: number;
   token?: string | (() => Promise<SyncTokenResult> | SyncTokenResult);
 }>;
 
@@ -256,20 +271,69 @@ export const readServerMessage = (data: string): SyncServerMessage | null => {
       case 'snapshot': {
         return isRecord(message.document) && isCount(message.version);
       }
-      case 'welcome': {
+      case 'skeleton-response': {
         return (
-          isAccess(message.access) &&
-          isOptionalDecide(message.decide) &&
-          isOptionalDelegatedActors(message.delegatedActors) &&
-          typeof message.epoch === 'string' &&
-          isOptionalExpiresAt(message.expiresAt) &&
-          isOptionalProjected(message.projected) &&
-          isOptionalWireToken(message.projectionToken) &&
-          isCount(message.maxChangeBytes) &&
-          message.maxChangeBytes > 0 &&
-          typeof message.schema === 'string' &&
-          isCount(message.version)
+          typeof message.requestId === 'string' &&
+          message.requestId.length > 0 &&
+          (message.skeleton === null ||
+            (isRecord(message.skeleton) &&
+              isCount(message.skeleton.blockCount) &&
+              isCount(message.skeleton.start) &&
+              Array.isArray(message.skeleton.blocks) &&
+              typeof message.skeleton.viewRevision === 'string'))
         );
+      }
+      case 'blocks-response': {
+        return (
+          typeof message.requestId === 'string' &&
+          message.requestId.length > 0 &&
+          (message.batch === null ||
+            (isRecord(message.batch) &&
+              Array.isArray(message.batch.blocks) &&
+              Array.isArray(message.batch.missingIds) &&
+              Array.isArray(message.batch.unchangedIds) &&
+              typeof message.batch.viewRevision === 'string'))
+        );
+      }
+      case 'welcome': {
+        if (
+          !(
+            isAccess(message.access) &&
+            isOptionalDecide(message.decide) &&
+            isOptionalDelegatedActors(message.delegatedActors) &&
+            typeof message.epoch === 'string' &&
+            isOptionalExpiresAt(message.expiresAt) &&
+            isOptionalProjected(message.projected) &&
+            isOptionalWireToken(message.projectionToken) &&
+            (message.chunkBytes === undefined ||
+              (isCount(message.chunkBytes) &&
+                message.chunkBytes >= SYNC_MIN_CHUNK_BYTES &&
+                message.chunkBytes <= SYNC_MAX_CHUNK_BYTES)) &&
+            isCount(message.maxChangeBytes) &&
+            message.maxChangeBytes > 0 &&
+            (message.maxDocumentBytes === undefined ||
+              (isCount(message.maxDocumentBytes) &&
+                message.maxDocumentBytes >= SYNC_MIN_CHUNK_BYTES &&
+                message.maxDocumentBytes <= SYNC_MAX_DOCUMENT_BYTES_CEILING)) &&
+            typeof message.schema === 'string' &&
+            isCount(message.version)
+          )
+        ) {
+          return false;
+        }
+        if (
+          message.chunkBytes === undefined ||
+          message.maxDocumentBytes === undefined
+        ) {
+          message = {
+            ...message,
+            chunkBytes: message.chunkBytes ?? SYNC_DEFAULT_CHUNK_BYTES,
+            maxDocumentBytes:
+              message.maxDocumentBytes ?? SYNC_DEFAULT_MAX_DOCUMENT_BYTES,
+          };
+        }
+
+        return true;
       }
       default: {
         return false;
@@ -305,6 +369,7 @@ export const socketTransport = (
     let ended = false;
     let frame: string | null = null;
     let frameTries = 0;
+    let peerAbortRetries = 0;
     let helloTries = 0;
     let reconnectDelay = FIRST_RECONNECT;
     let rateLimited = false;
@@ -317,6 +382,83 @@ export const socketTransport = (
     let cancelReconnect = () => {};
     let cancelReauth = () => {};
     let cancelStable = () => {};
+    let negotiatedChunkBytes = SYNC_DEFAULT_CHUNK_BYTES;
+    let chunkReceiver: WireChunkReceiver | null = null;
+    let chunkSender: WireChunkSender<'held' | 'oneshot'> | null = null;
+
+    const resetChunkers = (abortReason?: string) => {
+      chunkReceiver?.reset();
+      chunkReceiver = null;
+      chunkSender?.clear(abortReason);
+      chunkSender = null;
+    };
+
+    const armFrameDeadline = () => {
+      cancelFrame();
+      cancelFrame = clock.wait(frameDeadline(frameTries), () => {
+        frameTries += 1;
+        if (frameTries <= LAST_TRY) {
+          sendFrame();
+
+          return;
+        }
+        peer.receive({ type: 'unanswered' });
+        // A live room answers the hello, so only a dead socket misses its waits and reconnects.
+        rejoin();
+      });
+    };
+
+    const initChunkers = (
+      chunkBytes: number,
+      serverMaxDocumentBytes: number
+    ) => {
+      resetChunkers();
+      negotiatedChunkBytes = chunkBytes;
+      const clientCap =
+        options?.maxDocumentBytes ?? SYNC_MAX_DOCUMENT_BYTES_CEILING + 256;
+      const maxInboundBytes = Math.min(
+        Math.max(serverMaxDocumentBytes, SYNC_DEFAULT_MAX_DOCUMENT_BYTES) + 256,
+        clientCap,
+        SYNC_MAX_DOCUMENT_BYTES_CEILING + 256
+      );
+
+      chunkReceiver = createWireChunkReceiver({
+        maxBytes: maxInboundBytes,
+        now: clock.now,
+      });
+      chunkSender = createWireChunkSender<'held' | 'oneshot'>({
+        chunkBytes: negotiatedChunkBytes,
+        idPrefix: 'c',
+        onAbort: (meta, reason, fromPeer) => {
+          // On server wake/unknown abort, immediately resend up to 3 times; on 'memory' backpressure,
+          // let the normal backoff deadline retry instead of hot-spinning.
+          if (
+            meta === 'held' &&
+            fromPeer &&
+            open &&
+            welcomed &&
+            frame !== null &&
+            peerAbortRetries < 3 &&
+            (reason === 'wake' || reason === 'unknown')
+          ) {
+            peerAbortRetries += 1;
+            sendFrame();
+          }
+        },
+        onProgress: (meta) => {
+          if (meta === 'held' && open && welcomed && frame !== null) {
+            // Chunk ACK proves forward transfer progress; reset deadline without settling outbox.
+            armFrameDeadline();
+          }
+        },
+        onQueueOverflow: () => {
+          closeAndRedial();
+        },
+        sendFrame: (wireFrame) => {
+          socket?.send(wireFrame);
+        },
+      });
+    };
 
     const closeAndRedial = () => {
       if (!open && socket === null) return;
@@ -339,23 +481,20 @@ export const socketTransport = (
       const sending = frame;
 
       peer.sending(sending);
-      socket.send(sending);
-      cancelFrame = clock.wait(frameDeadline(frameTries), () => {
-        frameTries += 1;
-        if (frameTries <= LAST_TRY) {
-          sendFrame();
-
-          return;
-        }
-        peer.receive({ type: 'unanswered' });
-        // A live room answers the hello, so only a dead socket misses its waits and reconnects.
-        rejoin();
-      });
+      if (chunkSender) {
+        chunkSender.abortInFlight('retry', (meta) => meta === 'held');
+        chunkSender.dropQueued((meta) => meta === 'held');
+        chunkSender.enqueue({ meta: 'held', payload: sending });
+      } else {
+        socket.send(sending);
+      }
+      armFrameDeadline();
     };
 
     const sendHello = () => {
       cancelHello();
       cancelFrame();
+      resetChunkers();
       if (!open) return;
       welcomed = false;
       const baseHello = peer.hello();
@@ -374,6 +513,7 @@ export const socketTransport = (
 
     const rejoin = () => {
       helloTries = 0;
+      frameTries = 0;
       sendHello();
     };
 
@@ -386,7 +526,7 @@ export const socketTransport = (
       cancelReconnect = clock.wait(delay, start);
     };
 
-    const stopWithRefusal = (reason: 'room' | 'unauthorized') => {
+    const stopWithRefusal = (reason: 'room' | 'size' | 'unauthorized') => {
       if (ended) return;
       ended = true;
       dialAttempt += 1;
@@ -399,6 +539,7 @@ export const socketTransport = (
       cancelReconnect();
       cancelReauth();
       cancelStable();
+      resetChunkers();
       const current = socket;
 
       socket = null;
@@ -496,6 +637,7 @@ export const socketTransport = (
       cancelPong();
       cancelReauth();
       cancelStable();
+      resetChunkers();
       if (code === SYNC_CLOSE.refused) {
         rateLimited = true;
       }
@@ -541,46 +683,113 @@ export const socketTransport = (
               return;
             }
 
-            const message = readServerMessage(data);
+            const deliverServerPayload = (payload: string) => {
+              const message = readServerMessage(payload);
 
-            if (!message) return;
-            if (message.type === 'welcome' || message.type === 'refused') {
-              cancelHello();
-              welcomed = message.type === 'welcome';
-              if (message.type === 'welcome') {
-                if (rateLimited) {
-                  cancelStable();
-                  cancelStable = clock.wait(LAST_RECONNECT, () => {
-                    rateLimited = false;
+              if (!message) return;
+              if (message.type === 'welcome' || message.type === 'refused') {
+                cancelHello();
+                welcomed = message.type === 'welcome';
+                if (message.type === 'welcome') {
+                  initChunkers(message.chunkBytes, message.maxDocumentBytes);
+                  if (rateLimited) {
+                    cancelStable();
+                    cancelStable = clock.wait(LAST_RECONNECT, () => {
+                      rateLimited = false;
+                      reconnectDelay = FIRST_RECONNECT;
+                    });
+                  } else {
                     reconnectDelay = FIRST_RECONNECT;
-                  });
-                } else {
-                  reconnectDelay = FIRST_RECONNECT;
+                  }
+                  scheduleReauth(message.expiresAt);
                 }
+              } else if (message.type === 'grant') {
                 scheduleReauth(message.expiresAt);
+              } else if (
+                message.type === 'receipt' &&
+                (message.status === 'accepted' ||
+                  message.status === 'satisfied' ||
+                  message.status === 'duplicate')
+              ) {
+                rateLimited = false;
+                reconnectDelay = FIRST_RECONNECT;
+                cancelStable();
               }
-            } else if (message.type === 'grant') {
-              scheduleReauth(message.expiresAt);
-            } else if (
-              message.type === 'receipt' &&
-              (message.status === 'accepted' ||
-                message.status === 'satisfied' ||
-                message.status === 'duplicate')
-            ) {
-              rateLimited = false;
-              reconnectDelay = FIRST_RECONNECT;
-              cancelStable();
-            }
-            const heldBefore = frame;
+              const heldBefore = frame;
 
-            peer.receive(message);
-            if (
-              message.type === 'welcome' &&
-              frame !== null &&
-              frame === heldBefore
-            ) {
-              sendFrame();
+              peer.receive(message);
+              if (
+                message.type === 'welcome' &&
+                frame !== null &&
+                frame === heldBefore
+              ) {
+                sendFrame();
+              }
+            };
+
+            if (isChunkFrame(data)) {
+              // Refuse chunk frames before welcome.
+              if (!welcomed || !chunkReceiver || !chunkSender) return;
+              const parsed = parseChunkFrame(data);
+
+              if (!parsed) return;
+              if (parsed.kind === 'ack') {
+                chunkSender.onAck(parsed.transferId, parsed.ackedIndex);
+
+                return;
+              }
+              if (parsed.kind === 'abort') {
+                if (
+                  !chunkSender.onPeerAbort(parsed.transferId, parsed.reason)
+                ) {
+                  const aborted = chunkReceiver.receive(data);
+
+                  if (
+                    aborted.kind === 'aborted' &&
+                    aborted.wasActive === true &&
+                    (aborted.reason === 'wake' ||
+                      aborted.reason === 'digest' ||
+                      aborted.reason === 'order' ||
+                      aborted.reason === 'length')
+                  ) {
+                    rejoin();
+                  }
+                }
+
+                return;
+              }
+              const received = chunkReceiver.receive(data);
+
+              if (received.kind === 'progress') {
+                if (received.ackFrame) socket?.send(received.ackFrame);
+                if (open && welcomed && frame !== null) {
+                  // Inbound chunk progress proves the server is actively streaming; keep
+                  // the held-frame deadline from triggering a rejoin mid-snapshot.
+                  armFrameDeadline();
+                }
+
+                return;
+              }
+              if (received.kind === 'aborted') {
+                if (received.abortFrame) socket?.send(received.abortFrame);
+                if (received.reason === 'size') {
+                  stopWithRefusal('size');
+
+                  return;
+                }
+                rejoin();
+
+                return;
+              }
+              if (received.kind === 'complete') {
+                socket?.send(received.ackFrame);
+                deliverServerPayload(received.payload);
+              }
+
+              return;
             }
+
+            deliverServerPayload(data);
           },
         });
 
@@ -691,20 +900,31 @@ export const socketTransport = (
         cancelReconnect();
         cancelReauth();
         cancelStable();
+        resetChunkers('close');
         socket?.close();
         socket = null;
       },
       hold: (next) => {
         frame = next;
         frameTries = 0;
-        if (next === null) cancelFrame();
-        else sendFrame();
+        peerAbortRetries = 0;
+        if (next === null) {
+          cancelFrame();
+          chunkSender?.abortInFlight('cancel', (meta) => meta === 'held');
+          chunkSender?.dropQueued((meta) => meta === 'held');
+        } else {
+          sendFrame();
+        }
       },
       ping,
       rejoin,
       sendOnce: (oneShotFrame) => {
         if (ended || !open || !welcomed || !socket) return false;
-        socket.send(oneShotFrame);
+        if (chunkSender) {
+          chunkSender.enqueue({ meta: 'oneshot', payload: oneShotFrame });
+        } else {
+          socket.send(oneShotFrame);
+        }
 
         return true;
       },

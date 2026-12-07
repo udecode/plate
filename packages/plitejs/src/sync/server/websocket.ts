@@ -1,3 +1,4 @@
+import { createWireCreditPool } from '../wire/chunking';
 import { SYNC_PRESENCE_PREFIX } from '../wire/presence';
 import { SYNC_CLOSE, SYNC_WEBSOCKET_PROTOCOL } from '../wire/protocol';
 import type { SyncConnect, SyncConnection, SyncConnectRequest } from './server';
@@ -124,12 +125,14 @@ export const webSocketHandler = (
       }
     };
     let closed = false;
+    const creditPool = createWireCreditPool();
     const connection = server.connect(
       {
         close: (code, reason) => {
           closed = true;
           closeSocket(code, reason);
         },
+        creditPool,
         send: (data) => {
           if (closed) return;
 

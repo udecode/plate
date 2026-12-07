@@ -674,6 +674,10 @@ export const createWriter = ({
   > = [];
   let heldEventsBytes = 0;
   let heldEventsOverflowed = false;
+  let heldSnapshot: Readonly<{
+    epoch: number;
+    event: Extract<SyncEvent, Readonly<{ type: 'snapshot' }>>;
+  }> | null = null;
 
   const clearHeldEvents = (preserveOverflowAppEvents = false) => {
     heldEvents.splice(0);
@@ -682,6 +686,7 @@ export const createWriter = ({
     }
     heldEventsBytes = 0;
     heldEventsOverflowed = false;
+    heldSnapshot = null;
   };
 
   const estimateEventBytes = (event: SyncEvent): number => {
@@ -704,6 +709,30 @@ export const createWriter = ({
 
   const pushHeldCompositionEvent = (epoch: number, event: SyncEvent) => {
     if (heldEventsOverflowed) return;
+    if (event.type === 'snapshot') {
+      // Hold latest deferred snapshot in a dedicated superseding slot outside the 4 MiB
+      // incremental delta budget. Drop only trailing superseded entries/snapshots after
+      // the last control barrier (welcome/grant/receipt/event) so an intervening receipt
+      // never loses the entries preceding it and never hits a version gap on drain.
+      while (heldEvents.length > 0) {
+        const tail = heldEvents.at(-1);
+
+        if (
+          !tail ||
+          (tail.event.type !== 'entries' && tail.event.type !== 'snapshot')
+        ) {
+          break;
+        }
+        heldEvents.pop();
+        heldEventsBytes = Math.max(0, heldEventsBytes - tail.bytes);
+      }
+      heldSnapshot = { epoch, event };
+      // Insert a zero-byte marker at the tail so control messages queued before this snapshot
+      // drain strictly before it, and any control message arriving later drains after it.
+      heldEvents.push({ bytes: 0, epoch, event });
+
+      return;
+    }
     const bytes = estimateEventBytes(event);
 
     if (
@@ -717,6 +746,7 @@ export const createWriter = ({
       }
       heldEvents.splice(0);
       heldEventsBytes = 0;
+      heldSnapshot = null;
       heldEventsOverflowed = true;
 
       return;
@@ -2705,6 +2735,10 @@ export const createWriter = ({
           );
           break;
         }
+        case 'blocks-response':
+        case 'skeleton-response': {
+          break;
+        }
         case 'snapshot': {
           installSnapshot(event.document, event.version);
           break;
@@ -2960,9 +2994,16 @@ export const createWriter = ({
 
       return;
     }
+    if (
+      event.type === 'skeleton-response' ||
+      event.type === 'blocks-response'
+    ) {
+      return;
+    }
     if (event.type === 'event') {
       if (
         isComposing?.() ||
+        heldSnapshot !== null ||
         heldEvents.length > 0 ||
         heldOverflowAppEvents.length > 0 ||
         heldEventsOverflowed
@@ -2977,7 +3018,11 @@ export const createWriter = ({
 
       return;
     }
-    if (heldEvents.length > 0 || heldEventsOverflowed) {
+    if (
+      heldSnapshot !== null ||
+      heldEvents.length > 0 ||
+      heldEventsOverflowed
+    ) {
       if (
         event.type === 'entries' ||
         event.type === 'receipt' ||
@@ -3045,8 +3090,25 @@ export const createWriter = ({
 
         if (!next) continue;
         heldEventsBytes = Math.max(0, heldEventsBytes - next.bytes);
+        if (next.event.type === 'snapshot') {
+          const snap = heldSnapshot;
+
+          heldSnapshot = null;
+          if (snap && snap.epoch === connectionEpoch) {
+            processEvent(snap.event, true);
+          }
+          continue;
+        }
         if (next.epoch !== connectionEpoch) continue;
         processEvent(next.event, true);
+      }
+      if (heldSnapshot !== null && !destroyed && !stopped && !isComposing?.()) {
+        const snap = heldSnapshot;
+
+        heldSnapshot = null;
+        if (snap.epoch === connectionEpoch) {
+          processEvent(snap.event, true);
+        }
       }
       drainHeldOverflowAppEvents(connectionEpoch);
     } finally {

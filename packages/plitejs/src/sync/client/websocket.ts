@@ -9,17 +9,20 @@ import {
 
 /** Options for `webSocketTransport`. */
 export type WebSocketTransportOptions = Readonly<{
+  /** Optional local ceiling on reassembled inbound chunked messages (bytes). */
+  maxDocumentBytes?: number;
   token: string | (() => Promise<SyncTokenResult> | SyncTokenResult);
   url: string;
 }>;
 
 /**
  * Connects a sync client over a browser or standard WebSocket using the
- * `editor-sync.1` subprotocol. Auth tokens are carried inside protocol v2
+ * `editor-sync.1` subprotocol. Auth tokens are carried inside protocol v3
  * `hello` and `reauth` frames rather than in the URL or upgrade headers.
  */
 export const webSocketTransport = ({
   clock = systemClock,
+  maxDocumentBytes,
   token,
   url,
 }: WebSocketTransportOptions & Readonly<{ clock?: Clock }>): SyncTransport =>
@@ -53,5 +56,5 @@ export const webSocketTransport = ({
       };
     },
     clock,
-    { token }
+    { ...(maxDocumentBytes === undefined ? {} : { maxDocumentBytes }), token }
   );

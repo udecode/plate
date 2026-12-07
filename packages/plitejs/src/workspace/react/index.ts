@@ -21,6 +21,8 @@ import type {
 import type {
   DocHandleSnapshot,
   DocId,
+  DocumentSkeletonView,
+  DocumentSkeletonViewSnapshot,
   DocUrl,
   ShapeFilter,
   ShapeSpec,
@@ -316,6 +318,29 @@ export const useWorkspaceTransclusion = (
     [controller]
   );
   const getSnapshot = useCallback(() => controller.snapshot(), [controller]);
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+};
+
+/**
+ * Read-only React subscription to a `DocumentSkeletonView` returned by
+ * `workspace.openSkeleton(idOrUrl, options?)`, backed by `useSyncExternalStore`.
+ */
+export const useDocumentSkeleton = (
+  view: DocumentSkeletonView | null
+): DocumentSkeletonViewSnapshot | null => {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!view) return () => {};
+
+      return view.subscribe(onStoreChange);
+    },
+    [view]
+  );
+  const getSnapshot = useCallback(
+    () => (view ? view.snapshot() : null),
+    [view]
+  );
 
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 };

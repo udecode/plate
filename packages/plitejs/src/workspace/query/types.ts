@@ -5,6 +5,11 @@ import type {
   MessagePortEventLike,
   MessagePortLike,
 } from '../../sync/wire/multi-tab-types';
+import type {
+  DocumentBlockBatch,
+  DocumentBlockQuery,
+  DocumentSkeleton,
+} from '../../sync/wire/skeleton';
 import type { DocId, DocSummary, ShapeFilter, Workspace } from '../types';
 
 /** Scalar value bound into or returned from `SqliteQueryDriver`. */
@@ -81,6 +86,8 @@ export type CreateWorkspaceQueryStoreOptions = Readonly<{
   fts?: boolean;
   /** Indexed JSON1 generated columns for hot `properties.*` / `data.*` predicates and sorts. */
   generatedColumns?: readonly GeneratedColumnSpec[];
+  /** Opt-in per-block SQLite cache (`doc_blocks` / `doc_skeletons` / `doc_block_heights`) for O(K) lazy hydration (default `false`). */
+  storeBlocks?: boolean;
   /** Safe SQLite table prefix (`[A-Za-z_][A-Za-z0-9_]{0,31}`, default `'wq_'`). */
   tablePrefix?: string;
   /** Allowlisted FTS5 tokenizer preset (default `'unicode61'`). */
@@ -444,6 +451,8 @@ export type WorkspaceQueryIngestRecordSync =
 export type WorkspaceQueryIngestDoc = Readonly<{
   /** Optional plain body text (omitted when `bodyChanged === false` on summary/record-only updates). */
   bodyText?: string;
+  /** Optional authorized document snapshot used to incrementally update per-block cache when `storeBlocks: true`. */
+  document?: EditorDocumentValue;
   /** Optional workspace grant generation associated with this document snapshot. */
   grantGeneration?: number;
   /** Explicit record sync directive (defaults to `{ kind: 'unchanged' }` on `ingest`, or full replace when `records` is provided). */
@@ -483,6 +492,7 @@ export type WorkspaceQueryCacheState = 'ready' | 'rebuilding' | 'uninitialized';
 
 /** Runtime health and metadata snapshot returned by `WorkspaceQueryStore.status()`. */
 export type WorkspaceQueryStoreStatus = Readonly<{
+  blocksEnabled: boolean;
   docCount: number;
   ftsEnabled: boolean;
   indexGeneration: number;
@@ -518,6 +528,23 @@ export type WorkspaceQueryStore = Readonly<{
   close: () => Promise<void>;
   /** Awaits completion of all queued ingestion and rebuild writes. */
   flush: () => Promise<void>;
+  /** Reads a paged `DocumentSkeleton` from the opt-in SQLite block cache (returns `null` when absent or `storeBlocks: false`). */
+  getDocumentSkeleton: (
+    docId: DocId,
+    options?: Readonly<{
+      expectedRevision?: string;
+      layoutKey?: string;
+      limit?: number;
+      signal?: AbortSignal;
+      start?: number;
+    }>
+  ) => Promise<DocumentSkeleton | null>;
+  /** Hydrates a requested range or set of block IDs O(K) from the opt-in SQLite block cache. */
+  hydrateBlocks: (
+    docId: DocId,
+    query: DocumentBlockQuery,
+    options?: Readonly<{ signal?: AbortSignal }>
+  ) => Promise<DocumentBlockBatch | null>;
   /** Applies an atomic batch of upserts, removals, and content invalidations directly. */
   ingest: (batch: WorkspaceQueryIngestBatch) => Promise<void>;
   queryDocs: (spec?: DocQuerySpec) => Promise<DocQueryPage>;
@@ -537,6 +564,12 @@ export type WorkspaceQueryStore = Readonly<{
   subscribe: (
     listener: (event: WorkspaceQueryChangeEvent) => void
   ) => () => void;
+  /** Persists layout-scoped measured height hints (`#17`) without bumping `indexGeneration` or notifying live queries. */
+  updateBlockHeightHints: (
+    docId: DocId,
+    layoutKey: string,
+    hints: Readonly<Record<string, number>>
+  ) => Promise<number>;
   /** Runs strict SQLite FTS5 `integrity-check` (`rank = 1`) and metadata validation. */
   verifyIntegrity: () => Promise<Readonly<{ ok: boolean; reason?: string }>>;
   /**
@@ -588,4 +621,6 @@ export type WorkspaceQueryWorkerClientOptions = Readonly<{
   rebuildTimeoutMs?: number;
   /** Timeout in milliseconds for individual query/status RPC calls (default `30_000`). */
   requestTimeoutMs?: number;
+  /** When `true`, forwards document snapshots for opt-in block caching across Worker RPC (default `false`). */
+  storeBlocks?: boolean;
 }>;

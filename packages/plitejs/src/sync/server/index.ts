@@ -16,6 +16,16 @@ import {
   type SyncSubmitRefusal,
 } from '../wire/protocol';
 import {
+  type DocumentBlockBatch,
+  type DocumentBlockQuery,
+  type DocumentBlockRange,
+  type DocumentSkeleton,
+  type DocumentSkeletonBlock,
+  type ExtractDocumentSkeletonOptions,
+  extractDocumentSkeleton,
+  type HydratedDocumentBlock,
+} from '../wire/skeleton';
+import {
   SYNC_MAX_DELEGATED_ACTORS,
   SYNC_MAX_ENTRY_META_BYTES,
   SYNC_MAX_GRANT_BYTES,
@@ -45,6 +55,7 @@ import {
   type SyncConnectRequest,
   type SyncDelegatedActor,
   type SyncGetDocumentOptions,
+  type SyncGetSkeletonOptions,
   type SyncGrant,
   type SyncLensContext,
   type SyncMigrateContext,
@@ -131,6 +142,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>(
 ): SyncServer<TEditor> => createInternalSyncServer(options);
 
 export {
+  extractDocumentSkeleton,
   loopbackMuxDial,
   loopbackTransport,
   memoryStorage,
@@ -155,7 +167,14 @@ export type {
   CheckpointMeta,
   ClaimedOutboxIntent,
   DeletedIdRecord,
+  DocumentBlockBatch,
+  DocumentBlockQuery,
+  DocumentBlockRange,
+  DocumentSkeleton,
+  DocumentSkeletonBlock,
   ExpectedActorLease,
+  ExtractDocumentSkeletonOptions,
+  HydratedDocumentBlock,
   MultiplexedSyncSocketConnection,
   OutboxIntent,
   OutboxIntentInput,
@@ -186,6 +205,7 @@ export type {
   SyncDelegatedActor,
   SyncDocumentSnapshot,
   SyncGetDocumentOptions,
+  SyncGetSkeletonOptions,
   SyncGrant,
   SyncJoinRefusal,
   SyncLensContext,

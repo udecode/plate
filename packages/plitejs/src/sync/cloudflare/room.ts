@@ -506,6 +506,8 @@ export class SyncRoomHost<
       snapshot.kind === 'joined' &&
       prevSnapshot.epoch === snapshot.epoch &&
       prevSnapshot.grant === snapshot.grant &&
+      prevSnapshot.installing === snapshot.installing &&
+      prevSnapshot.protocol === snapshot.protocol &&
       prevSnapshot.refused === snapshot.refused &&
       prevSnapshot.schema === snapshot.schema &&
       prevSnapshot.lensCursor === undefined &&

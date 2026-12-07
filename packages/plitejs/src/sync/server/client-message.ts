@@ -3,6 +3,7 @@ import {
   SYNC_MAX_TOKEN_LENGTH,
   type SyncClientMessage,
 } from '../wire/protocol';
+import type { DocumentBlockQuery } from '../wire/skeleton';
 
 export type MalformedSubmit = Readonly<{
   seq: number;
@@ -47,6 +48,68 @@ const isSafeIdentifier = (value: unknown): value is string =>
   value.length <= MAX_WRITER_LENGTH &&
   !value.includes('\0') &&
   !hasLoneSurrogate(value);
+
+const isOptionalStringMap = (
+  value: unknown
+): value is Readonly<Record<string, string>> | undefined => {
+  if (value === undefined) return true;
+  if (!isRecord(value)) return false;
+  for (const [k, v] of Object.entries(value)) {
+    if (!isSafeIdentifier(k) || typeof v !== 'string' || v.length > 128) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const readBlockQuery = (value: unknown): DocumentBlockQuery | null => {
+  if (!isRecord(value)) return null;
+  const { blockIds, expectedRevision, knownHashes, maxBytes, range } = value;
+
+  if (
+    expectedRevision !== undefined &&
+    (typeof expectedRevision !== 'string' || expectedRevision.length > 128)
+  ) {
+    return null;
+  }
+  if (!isOptionalStringMap(knownHashes)) return null;
+  if (maxBytes !== undefined && (!isInteger(maxBytes) || maxBytes <= 0)) {
+    return null;
+  }
+
+  const base = {
+    ...(expectedRevision === undefined ? {} : { expectedRevision }),
+    ...(knownHashes === undefined ? {} : { knownHashes }),
+    ...(maxBytes === undefined ? {} : { maxBytes }),
+  };
+
+  if (range !== undefined && blockIds === undefined) {
+    if (
+      !isRecord(range) ||
+      !isCount(range.start) ||
+      !isCount(range.end) ||
+      range.end < range.start
+    ) {
+      return null;
+    }
+
+    return { ...base, range: { end: range.end, start: range.start } };
+  }
+
+  if (Array.isArray(blockIds) && range === undefined) {
+    if (blockIds.length > 10_000) return null;
+    for (const id of blockIds) {
+      if (typeof id !== 'string' || id.length === 0 || id.length > 256) {
+        return null;
+      }
+    }
+
+    return { ...base, blockIds: blockIds as readonly string[] };
+  }
+
+  return null;
+};
 
 export const readClientMessage = (
   data: string
@@ -169,6 +232,35 @@ export const readClientMessage = (
           writer,
         }
       : { seq, type: 'malformed', writer };
+  }
+
+  if (type === 'skeleton-request') {
+    const { limit, requestId, start } = message;
+
+    if (!isSafeIdentifier(requestId)) return null;
+    if (start !== undefined && !isCount(start)) return null;
+    if (limit !== undefined && (!isInteger(limit) || limit <= 0)) return null;
+
+    return {
+      ...(limit === undefined ? {} : { limit }),
+      requestId,
+      ...(start === undefined ? {} : { start }),
+      type,
+    };
+  }
+  if (type === 'blocks-request') {
+    const { query, requestId } = message;
+
+    if (!isSafeIdentifier(requestId)) return null;
+    const parsedQuery = readBlockQuery(query);
+
+    if (!parsedQuery) return null;
+
+    return {
+      query: parsedQuery,
+      requestId,
+      type,
+    };
   }
 
   return null;

@@ -42,6 +42,8 @@ export type CoordinatedWorkspaceQueryStoreOptions = Readonly<{
   rebuildChunkSize?: number;
   /** Optional timeout in ms for `rebuild-commit` RPC (default `0` = no timeout). */
   rebuildTimeoutMs?: number;
+  /** Opt in to forwarding authorized document snapshots for local SQLite block caching (default `false`). */
+  storeBlocks?: boolean;
   /** Timeout in ms for individual query/status RPC calls (default `30_000`). */
   timeoutMs?: number;
 }>;
@@ -844,6 +846,7 @@ export const coordinatedWorkspaceQueryStore = (
     rebuildChunkSize: options.rebuildChunkSize,
     rebuildTimeoutMs: options.rebuildTimeoutMs,
     requestTimeoutMs: options.timeoutMs,
+    storeBlocks: options.storeBlocks,
   });
 
   const rebuildWithFailover: WorkspaceQueryStore['rebuild'] = async (

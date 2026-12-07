@@ -1,3 +1,8 @@
+import {
+  createWireChunkReceiver,
+  isChunkFrame,
+  SYNC_MAX_DOCUMENT_BYTES_CEILING,
+} from '../wire/chunking';
 import type { SyncClientMessage, SyncServerMessage } from '../wire/protocol';
 import {
   type Clock,
@@ -20,13 +25,32 @@ export const connectLoopback = (
   receive: (message: SyncServerMessage) => void,
   onClose?: (code?: number, reason?: string) => void
 ) => {
+  const chunkReceiver = createWireChunkReceiver({
+    maxBytes: SYNC_MAX_DOCUMENT_BYTES_CEILING,
+  });
+  let connRef: ReturnType<SyncConnect> | null = null;
   const connection = server.connect(
     {
       close: (code, reason) => {
+        chunkReceiver.reset();
         onClose?.(code, reason);
       },
       send: (data) => {
         if (data.startsWith('p:') || data === 'pong') return;
+        if (isChunkFrame(data)) {
+          const res = chunkReceiver.receive(data);
+
+          if (res.kind === 'progress' && res.ackFrame) {
+            void connRef?.receive(res.ackFrame);
+          } else if (res.kind === 'complete') {
+            void connRef?.receive(res.ackFrame);
+            receive(JSON.parse(res.payload) as SyncServerMessage);
+          } else if (res.kind === 'aborted' && res.abortFrame) {
+            void connRef?.receive(res.abortFrame);
+          }
+
+          return;
+        }
         const message: SyncServerMessage = JSON.parse(data);
 
         receive(message);
@@ -34,6 +58,8 @@ export const connectLoopback = (
     },
     request
   );
+
+  connRef = connection;
 
   return {
     close: connection.close,

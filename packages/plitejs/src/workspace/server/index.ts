@@ -20,6 +20,13 @@ import type { EditorIndex } from '../../interfaces/index-engine';
 import type { EditorJsonValue } from '../../interfaces/json';
 import { type EditorLens, EditorLensError } from '../../interfaces/lens';
 import { SYNC_REBASE } from '../../sync/wire/protocol';
+import {
+  buildIndexedDocumentBlocks,
+  type DocumentBlockQuery,
+  type IndexedDocumentBlocks,
+  pageIndexedSkeleton,
+  sliceIndexedDocumentBlocks,
+} from '../../sync/wire/skeleton';
 import { assertClosedWorkspaceOptions, WorkspaceError } from '../errors';
 import {
   createDocSummaryIndex,
@@ -279,6 +286,12 @@ type HandleLog = {
   offsetToSeq: Map<number, number>;
 };
 
+type PeerCachedSkeleton = Readonly<{
+  docVersion: number;
+  grantGeneration: number;
+  indexed: IndexedDocumentBlocks;
+}>;
+
 type ConnectedPeer = {
   closed: boolean;
   grant: WorkspaceGrant;
@@ -288,8 +301,10 @@ type ConnectedPeer = {
   onClose: (reason?: string) => void;
   onMessage: (message: WorkspaceWireServerMessage) => void;
   openDocs: Map<DocId, PeerDocProjectionState>;
+  projectedBlockCache: Map<DocId, PeerCachedSkeleton>;
   seenReceipts: Map<string, WorkspaceSubmitReceipt>;
   shapes: Map<string, PeerShapeState>;
+  skeletonDocs: Set<DocId>;
 };
 
 const linkIdentityKey = (link: WorkspaceLinkRef): string =>
@@ -698,7 +713,8 @@ export const createWorkspaceSyncServer = <
   const computePeerDocView = (
     peer: ConnectedPeer,
     doc: ServerDocRecord<TEditor>,
-    includeDocument: boolean
+    includeDocument: boolean,
+    cloneNonLens = true
   ): Readonly<{
     access: 'edit' | 'read' | 'suggest';
     document?: EditorDocumentValue;
@@ -728,7 +744,9 @@ export const createWorkspaceSyncServer = <
       );
     } else {
       if (includeDocument) {
-        peerDoc = cloneJson((doc.editor as unknown as Editor).read.value());
+        const rawValue = (doc.editor as unknown as Editor).read.value();
+
+        peerDoc = cloneNonLens ? cloneJson(rawValue) : rawValue;
       }
       peerSummary = doc.canonicalSummary;
     }
@@ -957,6 +975,79 @@ export const createWorkspaceSyncServer = <
           ops: Object.freeze(cohortOps),
           ...(peerTxid !== undefined ? { txid: peerTxid } : {}),
           type: 'doc-cohort',
+        });
+      }
+
+      // 3. Notify peers tracking unopened skeleton views of changed or revoked docs.
+      for (const delta of deltas) {
+        const { docId } = delta;
+        const prevCached = peer.projectedBlockCache.get(docId);
+
+        peer.projectedBlockCache.delete(docId);
+        if (!peer.skeletonDocs.has(docId)) continue;
+
+        const doc = docs.get(docId);
+
+        if (!doc) {
+          peer.skeletonDocs.delete(docId);
+          peer.knownDocs.delete(docId);
+          if (
+            !cohortOps.some((op) => op.docId === docId && op.op === 'revoked')
+          ) {
+            peer.onMessage({
+              docId,
+              grantGeneration: peer.grantGeneration,
+              type: 'doc-revoked',
+            });
+          }
+          continue;
+        }
+
+        const view = computePeerDocView(peer, doc, true, false);
+
+        if (!view || !view.document) {
+          peer.skeletonDocs.delete(docId);
+          peer.knownDocs.delete(docId);
+          if (
+            !cohortOps.some((op) => op.docId === docId && op.op === 'revoked')
+          ) {
+            peer.onMessage({
+              docId,
+              grantGeneration: peer.grantGeneration,
+              type: 'doc-revoked',
+            });
+          }
+          continue;
+        }
+
+        const revisionContext =
+          view.lens !== null
+            ? `ws:${peer.grant.projectionKey}:g${peer.grantGeneration}:${doc.id}`
+            : `ws:${peer.grant.projectionKey}:g${peer.grantGeneration}:${doc.id}:v${doc.version}`;
+        const nextIndexed = buildIndexedDocumentBlocks(view.document, {
+          revisionContext,
+        });
+
+        peer.projectedBlockCache.set(docId, {
+          docVersion: doc.version,
+          grantGeneration: peer.grantGeneration,
+          indexed: nextIndexed,
+        });
+
+        // Skip invalidating lens skeleton views when hidden-only edits leave the projected blocks identical.
+        if (
+          view.lens !== null &&
+          prevCached !== undefined &&
+          prevCached.indexed.viewRevision === nextIndexed.viewRevision
+        ) {
+          continue;
+        }
+
+        peer.onMessage({
+          docId,
+          grantGeneration: peer.grantGeneration,
+          type: 'doc-skeleton-invalidated',
+          viewRevision: nextIndexed.viewRevision,
         });
       }
     }
@@ -1921,14 +2012,92 @@ export const createWorkspaceSyncServer = <
     }
   };
 
+  const isValidBlockQuery = (value: unknown): value is DocumentBlockQuery => {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      return false;
+    }
+    const q = value as Record<string, unknown>;
+
+    if (
+      q.expectedRevision !== undefined &&
+      typeof q.expectedRevision !== 'string'
+    ) {
+      return false;
+    }
+    if (
+      q.maxBytes !== undefined &&
+      (typeof q.maxBytes !== 'number' ||
+        !Number.isFinite(q.maxBytes) ||
+        q.maxBytes <= 0)
+    ) {
+      return false;
+    }
+    if (q.knownHashes !== undefined) {
+      if (
+        typeof q.knownHashes !== 'object' ||
+        q.knownHashes === null ||
+        Array.isArray(q.knownHashes)
+      ) {
+        return false;
+      }
+      for (const val of Object.values(q.knownHashes)) {
+        if (typeof val !== 'string') return false;
+      }
+    }
+    if ('range' in q && q.range !== undefined) {
+      if (
+        typeof q.range !== 'object' ||
+        q.range === null ||
+        Array.isArray(q.range)
+      ) {
+        return false;
+      }
+      const r = q.range as Record<string, unknown>;
+
+      return (
+        typeof r.start === 'number' &&
+        Number.isSafeInteger(r.start) &&
+        r.start >= 0 &&
+        typeof r.end === 'number' &&
+        Number.isSafeInteger(r.end) &&
+        r.end >= r.start
+      );
+    }
+    if ('blockIds' in q && Array.isArray(q.blockIds)) {
+      return (
+        q.blockIds.length <= 5000 &&
+        q.blockIds.every((id) => typeof id === 'string')
+      );
+    }
+
+    return false;
+  };
+
   const handlePeerMessage = (
     peer: ConnectedPeer,
     message: WorkspaceWireClientMessage
   ): void => {
     if (destroyed || peer.closed) return;
+    if (
+      typeof message !== 'object' ||
+      message === null ||
+      Array.isArray(message) ||
+      typeof (message as { type?: unknown }).type !== 'string'
+    ) {
+      return;
+    }
 
     switch (message.type) {
       case 'shape-subscribe': {
+        if (
+          typeof message.subscriptionId !== 'string' ||
+          message.subscriptionId.length === 0 ||
+          typeof message.spec !== 'object' ||
+          message.spec === null ||
+          Array.isArray(message.spec)
+        ) {
+          return;
+        }
         try {
           if (message.spec.where) {
             assertValidShapeFilter(message.spec.where);
@@ -2146,7 +2315,176 @@ export const createWorkspaceSyncServer = <
         break;
       }
       case 'doc-close': {
+        if (typeof message.docId !== 'string') return;
         peer.openDocs.delete(message.docId);
+        break;
+      }
+      case 'doc-skeleton-close': {
+        if (typeof message.docId !== 'string') return;
+        peer.skeletonDocs.delete(message.docId);
+        peer.projectedBlockCache.delete(message.docId);
+        break;
+      }
+      case 'doc-skeleton': {
+        if (
+          typeof message.docId !== 'string' ||
+          typeof message.requestId !== 'string' ||
+          message.requestId.length === 0 ||
+          (message.start !== undefined &&
+            (typeof message.start !== 'number' ||
+              !Number.isSafeInteger(message.start) ||
+              message.start < 0)) ||
+          (message.limit !== undefined &&
+            (typeof message.limit !== 'number' ||
+              !Number.isSafeInteger(message.limit) ||
+              message.limit <= 0))
+        ) {
+          return;
+        }
+        const doc = docs.get(message.docId);
+
+        if (!doc) {
+          peer.onMessage({
+            docId: message.docId,
+            grantGeneration: peer.grantGeneration,
+            requestId: message.requestId,
+            skeleton: null,
+            type: 'doc-skeleton-data',
+          });
+
+          return;
+        }
+        const cached = peer.projectedBlockCache.get(message.docId);
+        let indexed: IndexedDocumentBlocks | null = null;
+
+        if (
+          cached &&
+          cached.docVersion === doc.version &&
+          cached.grantGeneration === peer.grantGeneration
+        ) {
+          ({ indexed } = cached);
+        } else {
+          const view = computePeerDocView(peer, doc, true, false);
+
+          if (!view || !view.document) {
+            peer.projectedBlockCache.delete(message.docId);
+            peer.skeletonDocs.delete(message.docId);
+            peer.onMessage({
+              docId: message.docId,
+              grantGeneration: peer.grantGeneration,
+              requestId: message.requestId,
+              skeleton: null,
+              type: 'doc-skeleton-data',
+            });
+
+            return;
+          }
+          const revisionContext =
+            view.lens !== null
+              ? `ws:${peer.grant.projectionKey}:g${peer.grantGeneration}:${doc.id}`
+              : `ws:${peer.grant.projectionKey}:g${peer.grantGeneration}:${doc.id}:v${doc.version}`;
+
+          indexed = buildIndexedDocumentBlocks(view.document, {
+            revisionContext,
+          });
+          peer.projectedBlockCache.set(message.docId, {
+            docVersion: doc.version,
+            grantGeneration: peer.grantGeneration,
+            indexed,
+          });
+        }
+
+        peer.knownDocs.add(message.docId);
+        peer.skeletonDocs.add(message.docId);
+
+        const skeleton = pageIndexedSkeleton(indexed, {
+          limit: message.limit,
+          start: message.start,
+        });
+
+        peer.onMessage({
+          docId: message.docId,
+          grantGeneration: peer.grantGeneration,
+          requestId: message.requestId,
+          skeleton,
+          type: 'doc-skeleton-data',
+        });
+        break;
+      }
+      case 'doc-blocks': {
+        if (
+          typeof message.docId !== 'string' ||
+          typeof message.requestId !== 'string' ||
+          message.requestId.length === 0 ||
+          !isValidBlockQuery(message.query)
+        ) {
+          return;
+        }
+        const doc = docs.get(message.docId);
+
+        if (!doc) {
+          peer.onMessage({
+            batch: null,
+            docId: message.docId,
+            grantGeneration: peer.grantGeneration,
+            requestId: message.requestId,
+            type: 'doc-blocks-data',
+          });
+
+          return;
+        }
+        const cached = peer.projectedBlockCache.get(message.docId);
+        let indexed: IndexedDocumentBlocks | null = null;
+
+        if (
+          cached &&
+          cached.docVersion === doc.version &&
+          cached.grantGeneration === peer.grantGeneration
+        ) {
+          ({ indexed } = cached);
+        } else {
+          const view = computePeerDocView(peer, doc, true, false);
+
+          if (!view || !view.document) {
+            peer.projectedBlockCache.delete(message.docId);
+            peer.skeletonDocs.delete(message.docId);
+            peer.onMessage({
+              batch: null,
+              docId: message.docId,
+              grantGeneration: peer.grantGeneration,
+              requestId: message.requestId,
+              type: 'doc-blocks-data',
+            });
+
+            return;
+          }
+          const revisionContext =
+            view.lens !== null
+              ? `ws:${peer.grant.projectionKey}:g${peer.grantGeneration}:${doc.id}`
+              : `ws:${peer.grant.projectionKey}:g${peer.grantGeneration}:${doc.id}:v${doc.version}`;
+
+          indexed = buildIndexedDocumentBlocks(view.document, {
+            revisionContext,
+          });
+          peer.projectedBlockCache.set(message.docId, {
+            docVersion: doc.version,
+            grantGeneration: peer.grantGeneration,
+            indexed,
+          });
+        }
+
+        peer.knownDocs.add(message.docId);
+        peer.skeletonDocs.add(message.docId);
+
+        const batch = sliceIndexedDocumentBlocks(indexed, message.query);
+
+        peer.onMessage({
+          batch,
+          docId: message.docId,
+          grantGeneration: peer.grantGeneration,
+          requestId: message.requestId,
+          type: 'doc-blocks-data',
+        });
         break;
       }
       case 'workspace-submit': {
@@ -2219,8 +2557,10 @@ export const createWorkspaceSyncServer = <
         onClose: handlers.onClose,
         onMessage: handlers.onMessage,
         openDocs: new Map(),
+        projectedBlockCache: new Map(),
         seenReceipts: new Map(),
         shapes: new Map(),
+        skeletonDocs: new Set(),
       };
 
       peers.set(peerId, peer);
@@ -2232,6 +2572,8 @@ export const createWorkspaceSyncServer = <
           peers.delete(peerId);
           peer.shapes.clear();
           peer.openDocs.clear();
+          peer.skeletonDocs.clear();
+          peer.projectedBlockCache.clear();
           peer.onClose('closed');
         },
         peerId,
@@ -2308,6 +2650,8 @@ export const createWorkspaceSyncServer = <
           peer.closed = true;
           peer.shapes.clear();
           peer.openDocs.clear();
+          peer.skeletonDocs.clear();
+          peer.projectedBlockCache.clear();
           peer.onClose('server-destroyed');
         }
       }
@@ -2400,10 +2744,12 @@ export const createWorkspaceSyncServer = <
       if (!peer || peer.closed) return;
 
       peer.grantGeneration += 1;
+      peer.projectedBlockCache.clear();
 
       const allKnownDocIds = new Set<DocId>([
         ...peer.knownDocs,
         ...peer.openDocs.keys(),
+        ...peer.skeletonDocs,
       ]);
 
       for (const sub of peer.shapes.values()) {
@@ -2422,6 +2768,8 @@ export const createWorkspaceSyncServer = <
         }
         peer.knownDocs.clear();
         peer.openDocs.clear();
+        peer.skeletonDocs.clear();
+        peer.projectedBlockCache.clear();
         peer.shapes.clear();
         peer.closed = true;
         peers.delete(peerId);
@@ -2432,28 +2780,54 @@ export const createWorkspaceSyncServer = <
 
       peer.grant = nextGrant;
 
-      // 1. Revoke all newly inaccessible open, evicted, or shape-cached docs, and
+      // 1. Revoke all newly inaccessible open, evicted, skeleton, or shape-cached docs, and
       // re-snapshot open docs ONLY when access, lens, or projected document actually changed.
       const cohortOps: WorkspaceDocCohortOp[] = [];
+      const skeletonInvalidations: Array<
+        Readonly<{ docId: DocId; viewRevision: string }>
+      > = [];
 
       for (const docId of allKnownDocIds) {
         const isOpen = peer.openDocs.has(docId);
+        const isSkeleton = peer.skeletonDocs.has(docId);
         const doc = docs.get(docId);
 
         if (!doc) {
           peer.openDocs.delete(docId);
+          peer.skeletonDocs.delete(docId);
           peer.knownDocs.delete(docId);
           cohortOps.push(Object.freeze({ docId, op: 'revoked' as const }));
           continue;
         }
 
-        const view = computePeerDocView(peer, doc, isOpen);
+        const view = computePeerDocView(peer, doc, isOpen || isSkeleton);
 
         if (!view) {
           peer.openDocs.delete(docId);
+          peer.skeletonDocs.delete(docId);
           peer.knownDocs.delete(docId);
           cohortOps.push(Object.freeze({ docId, op: 'revoked' as const }));
           continue;
+        }
+
+        if (isSkeleton && view.document) {
+          const revisionContext =
+            view.lens !== null
+              ? `ws:${peer.grant.projectionKey}:g${peer.grantGeneration}:${doc.id}`
+              : `ws:${peer.grant.projectionKey}:g${peer.grantGeneration}:${doc.id}:v${doc.version}`;
+          const nextIndexed = buildIndexedDocumentBlocks(view.document, {
+            revisionContext,
+          });
+
+          peer.projectedBlockCache.set(docId, {
+            docVersion: doc.version,
+            grantGeneration: peer.grantGeneration,
+            indexed: nextIndexed,
+          });
+          skeletonInvalidations.push({
+            docId,
+            viewRevision: nextIndexed.viewRevision,
+          });
         }
 
         if (isOpen && view.document) {
@@ -2513,6 +2887,15 @@ export const createWorkspaceSyncServer = <
         });
       }
 
+      for (const inv of skeletonInvalidations) {
+        peer.onMessage({
+          docId: inv.docId,
+          grantGeneration: peer.grantGeneration,
+          type: 'doc-skeleton-invalidated',
+          viewRevision: inv.viewRevision,
+        });
+      }
+
       // 2. Invalidate every active Shape subscription via must-refetch (acl-changed).
       for (const sub of peer.shapes.values()) {
         const nextHandle = makeShapeHandle(peer, sub.specKey);
@@ -2553,6 +2936,11 @@ export const loopbackWorkspaceTransport = <
     },
   });
 
+export {
+  createWorkspaceSocketCodec,
+  type WorkspaceSocketCodec,
+  type WorkspaceSocketCodecOptions,
+} from '../socket-codec';
 export {
   loopbackWorkspaceMuxDial,
   type MultiplexedWorkspaceSocketConnection,

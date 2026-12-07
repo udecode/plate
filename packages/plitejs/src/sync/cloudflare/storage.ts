@@ -48,10 +48,12 @@ import type { RoomStorage, SqlValue } from './platform';
 const TABLES = `
 CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY CHECK (id = 0), epoch TEXT NOT NULL, schema TEXT NOT NULL, floor INTEGER NOT NULL, schema_identity TEXT, schema_boundaries TEXT, rules INTEGER NOT NULL DEFAULT 0, upgrade_version INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS entries (version INTEGER PRIMARY KEY, at INTEGER NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, bytes INTEGER NOT NULL, change TEXT NOT NULL, principal TEXT, entry_meta TEXT, origin TEXT, hop_depth INTEGER);
+CREATE TABLE IF NOT EXISTS entry_parts (version INTEGER NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (version, part));
 CREATE TABLE IF NOT EXISTS checkpoints (version INTEGER PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS checkpoint_parts (version INTEGER NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (version, part));
 CREATE TABLE IF NOT EXISTS marks (writer TEXT PRIMARY KEY, actor TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS receipts (epoch TEXT NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, digest TEXT NOT NULL, status TEXT NOT NULL, version INTEGER NOT NULL, published TEXT, PRIMARY KEY (epoch, writer, seq)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS receipt_parts (epoch TEXT NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (epoch, writer, seq, part));
 CREATE TABLE IF NOT EXISTS owners (change TEXT PRIMARY KEY, author TEXT) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS scopes (scope TEXT PRIMARY KEY, writer TEXT, max_counter INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS deleted_ids (id TEXT PRIMARY KEY, kind TEXT NOT NULL, node_hash TEXT, target_id TEXT, deleted_by TEXT NOT NULL, version INTEGER NOT NULL, bytes INTEGER NOT NULL) WITHOUT ROWID;
@@ -68,6 +70,37 @@ CREATE TABLE IF NOT EXISTS turn_receipts (epoch TEXT NOT NULL, actor TEXT NOT NU
 
 /** A SQLite row holds at most 8 MB, so a document takes as many rows as it needs. */
 const PART_BYTES = 2 * 1024 * 1024;
+const CHUNKED_SENTINEL = '__chunked_parts__';
+const textEncoder = new TextEncoder();
+
+const encodeToParts = (text: string): ArrayBuffer[] => {
+  const bytes = textEncoder.encode(text);
+  const parts: ArrayBuffer[] = [];
+
+  for (let start = 0; start < bytes.length; start += PART_BYTES) {
+    parts.push(bytes.slice(start, start + PART_BYTES).buffer);
+  }
+
+  return parts;
+};
+
+const decodeParts = (partRows: readonly Row[]): string => {
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+
+  for (const part of partRows) {
+    chunks.push(
+      decoder.decode(new Uint8Array(part.bytes as ArrayBuffer), {
+        stream: true,
+      })
+    );
+  }
+  const tail = decoder.decode();
+
+  if (tail.length > 0) chunks.push(tail);
+
+  return chunks.join('');
+};
 
 type Row = Record<string, SqlValue>;
 
@@ -309,7 +342,7 @@ export const sqliteStorage = (
 
     return {
       outbox: readOutboxBySeqs(seqs),
-      receipt: receiptOf(receiptRow),
+      receipt: readReceiptRow(receiptRow),
       revision: turnRow.revision as number,
     };
   };
@@ -385,8 +418,36 @@ export const sqliteStorage = (
       sql.exec('DELETE FROM deleted_ids WHERE id = ?', id);
     }
   };
+  const readEntryRow = (row: Row): StoredEntry => {
+    const rawChange =
+      row.change === CHUNKED_SENTINEL
+        ? decodeParts(
+            rows(
+              'SELECT bytes FROM entry_parts WHERE version = ? ORDER BY part',
+              row.version
+            )
+          )
+        : (row.change as string);
+
+    return entryOf({ ...row, change: rawChange });
+  };
+  const readReceiptRow = (row: Row): StoredReceipt => {
+    const rawPublished =
+      row.published === CHUNKED_SENTINEL
+        ? decodeParts(
+            rows(
+              'SELECT bytes FROM receipt_parts WHERE epoch = ? AND writer = ? AND seq = ? ORDER BY part',
+              row.epoch,
+              row.writer,
+              row.seq
+            )
+          )
+        : row.published;
+
+    return receiptOf({ ...row, published: rawPublished });
+  };
   const writeCheckpoint = ({ at, document, version }: Checkpoint) => {
-    const bytes = new TextEncoder().encode(JSON.stringify(document));
+    const parts = encodeToParts(JSON.stringify(document));
 
     sql.exec(
       'INSERT OR REPLACE INTO checkpoints (version, at) VALUES (?, ?)',
@@ -394,12 +455,12 @@ export const sqliteStorage = (
       at
     );
     sql.exec('DELETE FROM checkpoint_parts WHERE version = ?', version);
-    for (let start = 0; start < bytes.length; start += PART_BYTES) {
+    for (let i = 0; i < parts.length; i += 1) {
       sql.exec(
         'INSERT INTO checkpoint_parts (version, part, bytes) VALUES (?, ?, ?)',
         version,
-        start / PART_BYTES,
-        bytes.slice(start, start + PART_BYTES).buffer
+        i,
+        parts[i]
       );
     }
   };
@@ -447,34 +508,34 @@ export const sqliteStorage = (
       );
     }
     sql.exec('DELETE FROM entries WHERE version <= ?', floor);
+    sql.exec('DELETE FROM entry_parts WHERE version <= ?', floor);
     sql.exec('DELETE FROM checkpoints WHERE version < ?', floor);
     sql.exec('DELETE FROM checkpoint_parts WHERE version < ?', floor);
     sql.exec('DELETE FROM deleted_ids WHERE version <= ?', floor);
+    sql.exec(
+      'DELETE FROM receipt_parts WHERE epoch = ? AND (writer, seq) IN (SELECT writer, seq FROM receipts WHERE epoch = ? AND version <= ?)',
+      epoch,
+      epoch,
+      floor
+    );
     sql.exec(
       'UPDATE receipts SET published = NULL WHERE epoch = ? AND version <= ?',
       epoch,
       floor
     );
   };
-  const checkpointOf = (row: Row): Checkpoint => {
-    const decoder = new TextDecoder();
-    let text = '';
-
-    for (const part of rows(
-      'SELECT bytes FROM checkpoint_parts WHERE version = ? ORDER BY part',
-      row.version
-    )) {
-      text += decoder.decode(new Uint8Array(part.bytes as ArrayBuffer), {
-        stream: true,
-      });
-    }
-
-    return {
-      at: row.at as number,
-      document: JSON.parse(text + decoder.decode()),
-      version: row.version as number,
-    };
-  };
+  const checkpointOf = (row: Row): Checkpoint => ({
+    at: row.at as number,
+    document: JSON.parse(
+      decodeParts(
+        rows(
+          'SELECT bytes FROM checkpoint_parts WHERE version = ? ORDER BY part',
+          row.version
+        )
+      )
+    ),
+    version: row.version as number,
+  });
   const stored = (): StoredRoom | null => {
     const [row] = rows(
       'SELECT epoch, schema, floor, schema_identity, schema_boundaries, rules, upgrade_version, revision FROM room'
@@ -748,7 +809,7 @@ export const sqliteStorage = (
                 version,
                 throughVersion
               )
-        ).map(entryOf);
+        ).map(readEntryRow);
       }),
     getProjectionCursor: (name, consumer) =>
       asStorageCall(() => {
@@ -1056,7 +1117,7 @@ export const sqliteStorage = (
               'SELECT version, at, writer, seq, change, principal, entry_meta, origin, hop_depth FROM entries WHERE version > ? AND version <= ? ORDER BY version',
               checkpoint.version,
               current.head
-            ).map(entryOf);
+            ).map(readEntryRow);
 
             return {
               checkpoint,
@@ -1090,7 +1151,7 @@ export const sqliteStorage = (
           );
           const hasMore = entryRows.length > limit;
           const page = (hasMore ? entryRows.slice(0, limit) : entryRows).map(
-            entryOf
+            readEntryRow
           );
           const toVersion = page.at(-1)?.version ?? cursor.version;
 
@@ -1146,7 +1207,7 @@ export const sqliteStorage = (
 
         return {
           checkpoint,
-          entries: entryRows.map(entryOf),
+          entries: entryRows.map(readEntryRow),
           logged,
           room: current,
         };
@@ -1162,7 +1223,7 @@ export const sqliteStorage = (
           seq
         );
 
-        return row ? receiptOf(row) : null;
+        return row ? readReceiptRow(row) : null;
       }),
     removeActorLease: (name, peer, expectedGeneration) =>
       asStorageCall((): SyncActorLeaseRemoveResult => {
@@ -1211,10 +1272,12 @@ export const sqliteStorage = (
 
           sql.exec('DELETE FROM room');
           sql.exec('DELETE FROM entries');
+          sql.exec('DELETE FROM entry_parts');
           sql.exec('DELETE FROM checkpoints');
           sql.exec('DELETE FROM checkpoint_parts');
           sql.exec('DELETE FROM marks');
           sql.exec('DELETE FROM receipts');
+          sql.exec('DELETE FROM receipt_parts');
           sql.exec('DELETE FROM owners');
           sql.exec('DELETE FROM scopes');
           sql.exec('DELETE FROM deleted_ids');
@@ -1361,6 +1424,11 @@ export const sqliteStorage = (
           }
 
           if (entry) {
+            const serializedChange = JSON.stringify(entry.change);
+            const chunkEntry =
+              serializedChange.length * 3 > PART_BYTES &&
+              textEncoder.encode(serializedChange).byteLength > PART_BYTES;
+
             sql.exec(
               'INSERT INTO entries (version, at, writer, seq, bytes, change, principal, entry_meta, origin, hop_depth) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
               entry.version,
@@ -1368,7 +1436,7 @@ export const sqliteStorage = (
               entry.writer,
               entry.seq,
               entry.bytes,
-              JSON.stringify(entry.change),
+              chunkEntry ? CHUNKED_SENTINEL : serializedChange,
               entry.principal ?? null,
               entry.entryMeta === undefined
                 ? null
@@ -1376,6 +1444,22 @@ export const sqliteStorage = (
               entry.origin ?? null,
               entry.hopDepth ?? null
             );
+            if (chunkEntry) {
+              const parts = encodeToParts(serializedChange);
+
+              sql.exec(
+                'DELETE FROM entry_parts WHERE version = ?',
+                entry.version
+              );
+              for (let i = 0; i < parts.length; i += 1) {
+                sql.exec(
+                  'INSERT INTO entry_parts (version, part, bytes) VALUES (?, ?, ?)',
+                  entry.version,
+                  i,
+                  parts[i]
+                );
+              }
+            }
           }
           bindOwners(owners ?? []);
           bindScopes(scopes ?? []);
@@ -1389,6 +1473,14 @@ export const sqliteStorage = (
               mark.actor
             );
           }
+          const serializedPublished = receipt.published
+            ? JSON.stringify(receipt.published)
+            : null;
+          const chunkReceipt =
+            serializedPublished !== null &&
+            serializedPublished.length * 3 > PART_BYTES &&
+            textEncoder.encode(serializedPublished).byteLength > PART_BYTES;
+
           sql.exec(
             'INSERT INTO receipts (epoch, writer, seq, digest, status, version, published) VALUES (?, ?, ?, ?, ?, ?, ?)',
             receipt.key.epoch,
@@ -1397,8 +1489,28 @@ export const sqliteStorage = (
             receipt.digest,
             receipt.status,
             receipt.version,
-            receipt.published ? JSON.stringify(receipt.published) : null
+            chunkReceipt ? CHUNKED_SENTINEL : serializedPublished
           );
+          if (chunkReceipt && serializedPublished !== null) {
+            const parts = encodeToParts(serializedPublished);
+
+            sql.exec(
+              'DELETE FROM receipt_parts WHERE epoch = ? AND writer = ? AND seq = ?',
+              receipt.key.epoch,
+              receipt.key.writer,
+              receipt.key.seq
+            );
+            for (let i = 0; i < parts.length; i += 1) {
+              sql.exec(
+                'INSERT INTO receipt_parts (epoch, writer, seq, part, bytes) VALUES (?, ?, ?, ?, ?)',
+                receipt.key.epoch,
+                receipt.key.writer,
+                receipt.key.seq,
+                i,
+                parts[i]
+              );
+            }
+          }
           if (entry && checkpoint) {
             writeCheckpoint({
               at: entry.at,

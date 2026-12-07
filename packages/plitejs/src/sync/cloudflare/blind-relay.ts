@@ -16,6 +16,19 @@ import {
   createBlindRelay,
 } from '../local/relay';
 import {
+  createWireChunkBudget,
+  createWireChunkReceiver,
+  createWireChunkSender,
+  encodeChunkAbort,
+  isChunkFrame,
+  parseChunkFrame,
+  SYNC_DEFAULT_CHUNK_BYTES,
+  SYNC_DEFAULT_MAX_DOCUMENT_BYTES,
+  utf8ByteLength,
+  type WireChunkReceiver,
+  type WireChunkSender,
+} from '../wire/chunking';
+import {
   decodeStorageKey,
   encodeStorageKey,
   type StorageAdapter,
@@ -34,7 +47,7 @@ declare const WebSocketPair:
 export const BLIND_RELAY_PROTOCOL = 'blind-relay.2';
 
 const AUTH_SUBPROTOCOL_PREFIX = 'relay-auth.';
-const DEFAULT_MAX_ENVELOPE_BYTES = 256 * 1024;
+const DEFAULT_MAX_ENVELOPE_BYTES = SYNC_DEFAULT_MAX_DOCUMENT_BYTES;
 const DEFAULT_MAX_EPOCH_BYTES = 1024 * 1024;
 const DEFAULT_MAX_CONCURRENT_HEADS = 16;
 const DEFAULT_MAX_PAGE_LIMIT = 500;
@@ -311,11 +324,25 @@ const validateTableName = (tableName: string): void => {
  * Uses a single `transactionSync` (`INSERT OR IGNORE` + `SELECT` byte-equality check) so
  * concurrent saves can never overwrite an existing key with different bytes, and deletions fail closed.
  */
+const APPEND_ONLY_PART_BYTES = 2 * 1024 * 1024;
+const APPEND_ONLY_CHUNKED_MAGIC = new Uint8Array([
+  0x50, 0x4c, 0x43, 0x48, 0x4b, 0x31, 0x00, 0xff,
+]);
+
+const isChunkedMarker = (data: Uint8Array): boolean =>
+  data.byteLength === APPEND_ONLY_CHUNKED_MAGIC.byteLength &&
+  bytesEqual(data, APPEND_ONLY_CHUNKED_MAGIC);
+
+/**
+ * Creates a Cloudflare Durable Object SQLite `StorageAdapter` for append-only
+ * blind-relay epochs and chunked multi-part encrypted envelopes.
+ */
 export const appendOnlySqliteStorage = (
   storage: RoomStorage,
   options: AppendOnlySqliteStorageOptions = {}
 ): StorageAdapter => {
   const tableName = options.tableName ?? DEFAULT_TABLE_NAME;
+  const partsTableName = `${tableName}_parts`;
 
   validateTableName(tableName);
 
@@ -325,7 +352,35 @@ export const appendOnlySqliteStorage = (
     storage.sql.exec(
       `CREATE TABLE IF NOT EXISTS "${tableName}" (storage_key TEXT PRIMARY KEY COLLATE BINARY, data BLOB NOT NULL)`
     );
+    storage.sql.exec(
+      `CREATE TABLE IF NOT EXISTS "${partsTableName}" (storage_key TEXT NOT NULL COLLATE BINARY, part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (storage_key, part))`
+    );
     initialized = true;
+  };
+
+  const readRowData = (encodedKey: string, raw: unknown): Uint8Array => {
+    const direct = toUint8Array(raw);
+
+    if (!isChunkedMarker(direct)) return direct;
+    const partRows = storage.sql
+      .exec(
+        `SELECT data FROM "${partsTableName}" WHERE storage_key = ? ORDER BY part ASC`,
+        encodedKey
+      )
+      .toArray();
+    const parts = partRows.map((r) => toUint8Array(r.data));
+    let total = 0;
+
+    for (const part of parts) total += part.byteLength;
+    const combined = new Uint8Array(total);
+    let offset = 0;
+
+    for (const part of parts) {
+      combined.set(part, offset);
+      offset += part.byteLength;
+    }
+
+    return combined;
   };
 
   return Object.freeze({
@@ -333,15 +388,16 @@ export const appendOnlySqliteStorage = (
       try {
         validateStorageKey(key, false);
         ensureTable();
+        const encodedKey = encodeStorageKey(key);
         const rows = storage.sql
           .exec(
             `SELECT data FROM "${tableName}" WHERE storage_key = ? LIMIT 1`,
-            encodeStorageKey(key)
+            encodedKey
           )
           .toArray();
         const row = rows[0];
 
-        return Promise.resolve(row ? toUint8Array(row.data) : null);
+        return Promise.resolve(row ? readRowData(encodedKey, row.data) : null);
       } catch (error) {
         return Promise.reject(
           error instanceof Error ? error : new Error(String(error))
@@ -378,7 +434,7 @@ export const appendOnlySqliteStorage = (
               }
 
               return Object.freeze({
-                data: toUint8Array(row.data),
+                data: readRowData(row.storage_key, row.data),
                 key: decodeStorageKey(row.storage_key),
               });
             })
@@ -402,33 +458,61 @@ export const appendOnlySqliteStorage = (
       try {
         validateStorageKey(key, false);
         const encodedKey = encodeStorageKey(key);
-        const payloadBuf = toArrayBuffer(data);
+        const needsParts = data.byteLength > APPEND_ONLY_PART_BYTES;
 
         ensureTable();
         storage.transactionSync(() => {
-          storage.sql.exec(
-            `INSERT OR IGNORE INTO "${tableName}" (storage_key, data) VALUES (?, ?)`,
-            encodedKey,
-            payloadBuf
-          );
-          const rows = storage.sql
+          const existingRows = storage.sql
             .exec(
               `SELECT data FROM "${tableName}" WHERE storage_key = ? LIMIT 1`,
               encodedKey
             )
             .toArray();
-          const row = rows[0];
 
-          if (!row) {
-            throw new Error(
-              'Append-only BlindRelay storage failed to persist key.'
+          if (existingRows[0]) {
+            const existingBytes = readRowData(encodedKey, existingRows[0].data);
+
+            if (!bytesEqual(existingBytes, data)) {
+              throw new Error(
+                'Append-only BlindRelay storage refuses overwriting an existing key.'
+              );
+            }
+
+            return;
+          }
+
+          if (!needsParts) {
+            storage.sql.exec(
+              `INSERT INTO "${tableName}" (storage_key, data) VALUES (?, ?)`,
+              encodedKey,
+              toArrayBuffer(data)
+            );
+
+            return;
+          }
+
+          for (
+            let start = 0, part = 0;
+            start < data.byteLength;
+            start += APPEND_ONLY_PART_BYTES, part += 1
+          ) {
+            const slice = data.subarray(
+              start,
+              Math.min(data.byteLength, start + APPEND_ONLY_PART_BYTES)
+            );
+
+            storage.sql.exec(
+              `INSERT INTO "${partsTableName}" (storage_key, part, data) VALUES (?, ?, ?)`,
+              encodedKey,
+              part,
+              toArrayBuffer(slice)
             );
           }
-          if (!bytesEqual(toUint8Array(row.data), data)) {
-            throw new Error(
-              'Append-only BlindRelay storage refuses overwriting an existing key.'
-            );
-          }
+          storage.sql.exec(
+            `INSERT INTO "${tableName}" (storage_key, data) VALUES (?, ?)`,
+            encodedKey,
+            toArrayBuffer(APPEND_ONLY_CHUNKED_MAGIC)
+          );
         });
 
         return Promise.resolve();
@@ -1162,11 +1246,16 @@ export class BlindRelayRoomHost {
   readonly #createUpgradeResponse: BlindRelayRoomHostOptions['createUpgradeResponse'];
   readonly #createWebSocketPair: BlindRelayRoomHostOptions['createWebSocketPair'];
   #fanoutChain: Promise<void> = Promise.resolve();
+  readonly #chunkBudget: ReturnType<typeof createWireChunkBudget>;
+  readonly #chunkBytes: number;
   readonly #isRevoked?: (jti: string) => boolean | Promise<boolean>;
+  readonly #maxInboundLogicalBytes: number;
   readonly #maxPageLimit: number;
   readonly #maxRequestBytes: number;
   #metaTableReady = false;
   readonly #metaTableName: string;
+  readonly #socketReceivers = new Map<RoomSocket, WireChunkReceiver>();
+  readonly #socketSenders = new Map<RoomSocket, WireChunkSender>();
   readonly #state: RoomState;
   readonly #trustedGenesisEpochId?: KeyEpochId;
   readonly #unsubscribeRelay: () => void;
@@ -1200,10 +1289,6 @@ export class BlindRelayRoomHost {
     this.#isRevoked = options.isRevoked;
     this.#trustedGenesisEpochId = options.trustedGenesisEpochId;
     this.#metaTableName = `${tableName}_meta`;
-    this.#maxRequestBytes = Math.max(
-      1024,
-      Math.floor(options.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES)
-    );
     this.#maxPageLimit = Math.max(
       1,
       Math.floor(options.maxPageLimit ?? DEFAULT_MAX_PAGE_LIMIT)
@@ -1211,12 +1296,31 @@ export class BlindRelayRoomHost {
     this.#createWebSocketPair = options.createWebSocketPair;
     this.#createUpgradeResponse = options.createUpgradeResponse;
 
+    const explicitMaxRequestBytes =
+      options.maxRequestBytes === undefined
+        ? undefined
+        : Math.max(1024, Math.floor(options.maxRequestBytes));
     const maxEnvelopeBytes = Math.max(
       1024,
       Math.floor(
         options.maxEnvelopeBytes ??
-          Math.min(this.#maxRequestBytes, DEFAULT_MAX_ENVELOPE_BYTES)
+          (explicitMaxRequestBytes !== undefined
+            ? Math.min(explicitMaxRequestBytes, DEFAULT_MAX_ENVELOPE_BYTES)
+            : DEFAULT_MAX_ENVELOPE_BYTES)
       )
+    );
+    this.#maxRequestBytes =
+      explicitMaxRequestBytes ??
+      Math.max(DEFAULT_MAX_REQUEST_BYTES, maxEnvelopeBytes + 64 * 1024);
+    this.#maxInboundLogicalBytes =
+      explicitMaxRequestBytes ??
+      Math.max(this.#maxRequestBytes, maxEnvelopeBytes + 64 * 1024);
+    this.#chunkBudget = createWireChunkBudget(
+      Math.max(SYNC_DEFAULT_MAX_DOCUMENT_BYTES * 2, maxEnvelopeBytes * 2)
+    );
+    this.#chunkBytes = Math.min(
+      SYNC_DEFAULT_CHUNK_BYTES,
+      Math.max(1024, this.#maxRequestBytes - 1024)
     );
     const maxEpochBytes = Math.max(
       1024,
@@ -1582,10 +1686,82 @@ export class BlindRelayRoomHost {
 
     const rawText =
       typeof message === 'string' ? message : textDecoder.decode(message);
+
+    let logicalText = rawText;
+
+    if (isChunkFrame(rawText)) {
+      const parsedChunk = parseChunkFrame(rawText);
+
+      if (!parsedChunk) {
+        this.#safeSend(ws, { error: 'Invalid chunk frame.', type: 'error' });
+
+        return;
+      }
+      const sender = this.#getOrCreateSender(ws);
+
+      if (parsedChunk.kind === 'ack') {
+        if (!sender.onAck(parsedChunk.transferId, parsedChunk.ackedIndex)) {
+          try {
+            ws.send(encodeChunkAbort(parsedChunk.transferId, 'wake'));
+          } catch {
+            this.#safeClose(ws);
+          }
+        }
+
+        return;
+      }
+      if (parsedChunk.kind === 'abort') {
+        if (!sender.onPeerAbort(parsedChunk.transferId, parsedChunk.reason)) {
+          this.#getOrCreateReceiver(ws).receive(rawText);
+        }
+
+        return;
+      }
+      const received = this.#getOrCreateReceiver(ws).receive(rawText);
+
+      if (received.kind === 'progress') {
+        if (received.ackFrame) {
+          try {
+            ws.send(received.ackFrame);
+          } catch {
+            this.#safeClose(ws);
+          }
+        }
+
+        return;
+      }
+      if (received.kind === 'aborted') {
+        if (received.abortFrame) {
+          try {
+            ws.send(received.abortFrame);
+          } catch {
+            this.#safeClose(ws);
+          }
+        }
+        if (received.reason === 'size') {
+          this.#safeSend(ws, {
+            error: 'Message exceeds maxEnvelopeBytes.',
+            type: 'error',
+          });
+        }
+
+        return;
+      }
+      if (received.kind !== 'complete') return;
+      try {
+        ws.send(received.ackFrame);
+      } catch {
+        this.#safeClose(ws);
+
+        return;
+      }
+      logicalText = received.payload;
+    }
+
     let parsed: unknown;
 
     try {
-      parsed = JSON.parse(rawText);
+      parsed = JSON.parse(logicalText);
     } catch {
       this.#safeSend(ws, { error: 'Invalid JSON frame.', type: 'error' });
 
@@ -1903,11 +2079,7 @@ export class BlindRelayRoomHost {
             return;
           }
         }
-        try {
-          socket.send(frame);
-        } catch {
-          this.#safeClose(socket);
-        }
+        this.#sendRawText(socket, frame);
       })
     );
   }
@@ -2059,15 +2231,82 @@ export class BlindRelayRoomHost {
     });
   }
 
-  #safeSend(ws: RoomSocket, payload: unknown): void {
+  #getOrCreateReceiver(ws: RoomSocket): WireChunkReceiver {
+    let receiver = this.#socketReceivers.get(ws);
+
+    if (!receiver) {
+      receiver = createWireChunkReceiver({
+        budget: this.#chunkBudget,
+        maxBytes: this.#maxInboundLogicalBytes,
+        maxChunkBytes: this.#maxRequestBytes,
+      });
+      this.#socketReceivers.set(ws, receiver);
+    }
+
+    return receiver;
+  }
+
+  #getOrCreateSender(ws: RoomSocket): WireChunkSender {
+    let sender = this.#socketSenders.get(ws);
+
+    if (!sender) {
+      sender = createWireChunkSender({
+        chunkBytes: this.#chunkBytes,
+        idPrefix: 'br',
+        onQueueOverflow: () => {
+          this.#socketSenders.delete(ws);
+          sender?.clear('slow');
+          this.#safeClose(ws, 1008, 'Slow consumer');
+        },
+        sendFrame: (frame) => {
+          try {
+            ws.send(frame);
+          } catch {
+            this.#safeClose(ws);
+          }
+        },
+      });
+      this.#socketSenders.set(ws, sender);
+    }
+
+    return sender;
+  }
+
+  #sendRawText(ws: RoomSocket, text: string): void {
     try {
-      ws.send(JSON.stringify(payload));
+      if (utf8ByteLength(text, this.#chunkBytes) < 0) {
+        this.#getOrCreateSender(ws).enqueue({ payload: text });
+      } else {
+        const sender = this.#socketSenders.get(ws);
+
+        if (sender && !sender.isIdle()) {
+          sender.enqueue({ payload: text });
+        } else {
+          ws.send(text);
+        }
+      }
     } catch {
       this.#safeClose(ws);
     }
   }
 
+  #safeSend(ws: RoomSocket, payload: unknown): void {
+    this.#sendRawText(ws, JSON.stringify(payload));
+  }
+
   #safeClose(ws: RoomSocket, code?: number, reason?: string): void {
+    const receiver = this.#socketReceivers.get(ws);
+
+    if (receiver) {
+      receiver.reset();
+      this.#socketReceivers.delete(ws);
+    }
+    const sender = this.#socketSenders.get(ws);
+
+    if (sender) {
+      sender.clear();
+      this.#socketSenders.delete(ws);
+    }
     try {
       ws.close(code, reason);
     } catch {

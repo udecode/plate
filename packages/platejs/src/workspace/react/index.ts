@@ -4,6 +4,7 @@ export {
   type MultiBufferDecorationOptions,
   resolveMultiBufferAnchorTarget,
   useDocHandle,
+  useDocumentSkeleton,
   useMultiBuffer,
   useMultiBufferAnchorGeometry,
   useWorkspace,

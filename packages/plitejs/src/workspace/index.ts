@@ -11,6 +11,16 @@ export type {
 } from '../interfaces/bridge';
 export type { Frontiers } from '../sync/wire/coordinates';
 export {
+  type DocumentBlockBatch,
+  type DocumentBlockQuery,
+  type DocumentBlockRange,
+  type DocumentSkeleton,
+  type DocumentSkeletonBlock,
+  type ExtractDocumentSkeletonOptions,
+  extractDocumentSkeleton,
+  type HydratedDocumentBlock,
+} from '../sync/wire/skeleton';
+export {
   acquireFolderAuthorityLock,
   CANONICAL_AUTHORITY_LOCK_PATH,
   type FolderAuthorityAcquireOptions,
@@ -115,7 +125,12 @@ export type {
   DocProjectionSpec,
   DocSummary,
   DocSummaryInput,
+  DocumentBlockSource,
+  DocumentSkeletonView,
+  DocumentSkeletonViewSnapshot,
+  DocumentSkeletonViewport,
   DocUrl,
+  OpenDocumentSkeletonOptions,
   OpenWorkspaceOptions,
   ParsedDocUrl,
   ShapeCursor,

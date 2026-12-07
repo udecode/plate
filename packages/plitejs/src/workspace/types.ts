@@ -12,10 +12,6 @@ import type {
   Editor,
   EditorDocumentValue,
   EditorView,
-  HistoryMissingParentPolicy,
-  HistoryReplayOptions,
-  HistoryRevertOptions,
-  HistoryScopeFilter,
   PersistedDocument,
   PluginsOf,
   ValueOf,
@@ -24,7 +20,16 @@ import type { IndexReadContext } from '../interfaces/index-engine';
 import type { EditorJsonValue } from '../interfaces/json';
 import type { EditorLens } from '../interfaces/lens';
 import type { MultiTabCoordinator } from '../sync/wire/multi-tab-types';
+import type {
+  DocumentBlockBatch,
+  DocumentBlockQuery,
+  DocumentSkeleton,
+} from '../sync/wire/skeleton';
 import type { StorageAdapter } from '../sync/wire/storage-adapter';
+import type {
+  DocumentSkeletonView,
+  OpenDocumentSkeletonOptions,
+} from './skeleton-types';
 
 declare const docIdBrand: unique symbol;
 declare const workspaceIndexBrand: unique symbol;
@@ -417,6 +422,21 @@ export type WorkspaceWireClientMessage =
   | Readonly<{ subscriptionId: string; type: 'shape-unsubscribe' }>
   | Readonly<{ docId: DocId; type: 'doc-open' }>
   | Readonly<{ docId: DocId; type: 'doc-close' }>
+  | Readonly<{ docId: DocId; type: 'doc-skeleton-close' }>
+  | Readonly<{
+      docId: DocId;
+      expectedRevision?: string;
+      limit?: number;
+      requestId: string;
+      start?: number;
+      type: 'doc-skeleton';
+    }>
+  | Readonly<{
+      docId: DocId;
+      query: DocumentBlockQuery;
+      requestId: string;
+      type: 'doc-blocks';
+    }>
   | Readonly<{
       creates?: readonly WorkspaceSubmitCreateEntry[];
       deletes?: readonly DocId[];
@@ -503,6 +523,26 @@ export type WorkspaceWireServerMessage =
       docId: DocId;
       grantGeneration: number;
       type: 'doc-revoked';
+    }>
+  | Readonly<{
+      docId: DocId;
+      grantGeneration: number;
+      requestId: string;
+      skeleton: DocumentSkeleton | null;
+      type: 'doc-skeleton-data';
+    }>
+  | Readonly<{
+      batch: DocumentBlockBatch | null;
+      docId: DocId;
+      grantGeneration: number;
+      requestId: string;
+      type: 'doc-blocks-data';
+    }>
+  | Readonly<{
+      docId: DocId;
+      grantGeneration: number;
+      type: 'doc-skeleton-invalidated';
+      viewRevision?: string;
     }>
   | Readonly<{
       receipt: WorkspaceSubmitReceipt;
@@ -868,6 +908,15 @@ export type Workspace<TEditor extends EditorRuntimeCarrier = Editor> =
       idOrUrl: DocId | DocUrl,
       options?: WorkspaceOpenOptions
     ) => Promise<DocHandle<TEditor>>;
+    /**
+     * Opens a lightweight, demand-driven read-only `DocumentSkeletonView` handle
+     * backed by private `#17` `HeightMap` viewport mapping, LRU block caching,
+     * optional local `#9` SQLite `localSource`, and remote `#6` block hydration.
+     */
+    openSkeleton: (
+      idOrUrl: DocId | DocUrl,
+      options?: OpenDocumentSkeletonOptions
+    ) => Promise<DocumentSkeletonView | null>;
     /** Reads the latest document snapshot whether hydrated (`'ready'`) or cold (`'idle'`). */
     readDocument: (
       idOrUrl: DocId | DocUrl
@@ -910,72 +959,17 @@ export type Workspace<TEditor extends EditorRuntimeCarrier = Editor> =
     ) => TResult;
   }>;
 
-/** Options configuring a cross-document `WorkspaceUndoManager`. */
-export type WorkspaceUndoManagerOptions = Readonly<{
-  ignoredOrigins?: readonly string[];
-  maxDepth?: number;
-  mergeWindowMs?: number;
-  onMissingParent?: HistoryMissingParentPolicy;
-  trackedAuthors?: readonly string[];
-  trackedDocs?: readonly DocId[];
-  trackedOrigins?: readonly string[];
-}>;
-
-/** Metadata summary for one cross-document cohort entry in `WorkspaceUndoManager`. */
-export type WorkspaceUndoEntrySummary = Readonly<{
-  author?: string;
-  createdDocs: readonly DocId[];
-  deletedDocs: readonly DocId[];
-  docIds: readonly DocId[];
-  id: string;
-  origin?: string;
-  timestamp: number;
-  txid?: string;
-}>;
-
-/** Target selector for `WorkspaceUndoManager.revert()`. */
-export type WorkspaceUndoRevertTarget =
-  | Readonly<{ author: string; kind: 'author' }>
-  | Readonly<{ entryIds: readonly string[]; kind: 'entryIds' }>
-  | Readonly<{ kind: 'origin'; origin: string }>
-  | Readonly<{ kind: 'txid'; txid: string }>;
-
-/** Outcome returned by `WorkspaceUndoManager` `undo`, `redo`, and `revert`. */
-export type WorkspaceUndoResult =
-  | Readonly<{
-      docIds: readonly DocId[];
-      entryId: string;
-      status: 'applied';
-      txid: string;
-    }>
-  | Readonly<{
-      blockedDocs: ReadonlyArray<
-        Readonly<{
-          docId: DocId;
-          missingParents?: readonly string[];
-          reason: string;
-        }>
-      >;
-      status: 'blocked';
-    }>
-  | Readonly<{ status: 'busy' | 'empty' }>
-  | Readonly<{ status: 'failed' }>;
-
-/** Atomic cross-document undo, redo, and selective revert manager over a `Workspace`. */
-export type WorkspaceUndoManager = Readonly<{
-  canRedo: (filter?: HistoryScopeFilter) => boolean;
-  canUndo: (filter?: HistoryScopeFilter) => boolean;
-  clear: () => void;
-  destroy: () => void;
-  entries: (
-    branch?: 'redo' | 'undo',
-    filter?: HistoryScopeFilter
-  ) => readonly WorkspaceUndoEntrySummary[];
-  redo: (options?: HistoryReplayOptions) => Promise<WorkspaceUndoResult>;
-  revert: (
-    target: WorkspaceUndoRevertTarget,
-    options?: HistoryRevertOptions
-  ) => Promise<WorkspaceUndoResult>;
-  subscribe: (listener: () => void) => () => void;
-  undo: (options?: HistoryReplayOptions) => Promise<WorkspaceUndoResult>;
-}>;
+export type {
+  DocumentBlockSource,
+  DocumentSkeletonView,
+  DocumentSkeletonViewport,
+  DocumentSkeletonViewSnapshot,
+  OpenDocumentSkeletonOptions,
+} from './skeleton-types';
+export type {
+  WorkspaceUndoEntrySummary,
+  WorkspaceUndoManager,
+  WorkspaceUndoManagerOptions,
+  WorkspaceUndoResult,
+  WorkspaceUndoRevertTarget,
+} from './undo-types';

@@ -1,3 +1,4 @@
+import { createWireCreditPool } from '../wire/chunking';
 import {
   encodeMuxClose,
   encodeMuxData,
@@ -78,6 +79,9 @@ export const multiplexWebSocketHandler = (
       suppressClose: boolean;
     };
     const channels = new Map<string, ChannelEntry>();
+    // Account chunk credit across all virtual channels on this physical socket
+    // so concurrent transfers never exceed MAX_DOCUMENT_BUFFERED_BYTES (8 MiB).
+    const creditPool = createWireCreditPool();
     let closed = false;
 
     const queuedBytes = () =>
@@ -161,6 +165,7 @@ export const multiplexWebSocketHandler = (
                   safeSend(encodeMuxClose(parsed.ch, code));
                 }
               },
+              creditPool,
               send: (data) => {
                 if (closed || channelClosed) return;
                 const queued = queuedBytes();

@@ -5,6 +5,10 @@ import type {
   MultiTabMuxDial,
 } from '../sync/wire/multi-tab-types';
 import { SYNC_CLOSE } from '../sync/wire/protocol';
+import {
+  createWorkspaceSocketCodec,
+  type WorkspaceSocketCodec,
+} from './socket-codec';
 import type {
   DocId,
   ShapeCursor,
@@ -64,6 +68,7 @@ export const coordinatedWorkspaceTransport = (
         close: () => void;
         send: (data: string) => void;
       }> | null = null;
+      let activeCodec: WorkspaceSocketCodec | null = null;
       let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
       let currentReconnectDelayMs = reconnectDelayMs;
       let grantGenOffset = 0;
@@ -74,9 +79,18 @@ export const coordinatedWorkspaceTransport = (
         { cursor?: ShapeCursor; spec: ShapeSpec }
       >();
       const activeDocs = new Set<DocId>();
+      const activeSkeletonDocs = new Set<DocId>();
       const projectedDocs = new Set<DocId>();
       const reopenedDocsOnReconnect = new Set<DocId>();
       const replayedProjectedTxids = new Set<string>();
+      const pendingSkeletonRpcs = new Map<
+        string,
+        Extract<WorkspaceWireClientMessage, { type: 'doc-skeleton' }>
+      >();
+      const pendingBlocksRpcs = new Map<
+        string,
+        Extract<WorkspaceWireClientMessage, { type: 'doc-blocks' }>
+      >();
       const unackedSubmits = new Map<
         string,
         Extract<WorkspaceWireClientMessage, { type: 'workspace-submit' }>
@@ -125,104 +139,74 @@ export const coordinatedWorkspaceTransport = (
 
       const sendRaw = (message: WorkspaceWireClientMessage): void => {
         if (closed) return;
-        if (!activeLink || !linkOpen) {
+        if (!activeLink || !activeCodec || !linkOpen) {
           queuedMessages.push(message);
 
           return;
         }
-        activeLink.send(JSON.stringify(message));
+        activeCodec.sendMessage(message);
       };
 
       const startChannel = (isReconnect: boolean): void => {
         if (closed || options.coordinator.status().role === 'closed') return;
         linkOpen = false;
+        activeCodec?.close('reconnect');
+        activeCodec = null;
         if (isReconnect && maxSeenGrantGen > grantGenOffset) {
           grantGenOffset = maxSeenGrantGen;
         }
-        activeLink = dial({
-          closed: (code) => {
+        let channelLink: Readonly<{
+          close: () => void;
+          send: (data: string) => void;
+        }> | null = null;
+        let channelDisconnected = false;
+
+        const handleChannelDisconnect = (
+          code: number | undefined,
+          closeLocalLink: boolean
+        ): void => {
+          if (channelDisconnected) return;
+          channelDisconnected = true;
+          if (activeCodec === channelCodec) {
+            activeCodec = null;
+          }
+          channelCodec.close(closeLocalLink ? 'protocol' : 'closed');
+          const linkToClose = closeLocalLink ? channelLink : null;
+
+          if (activeLink === channelLink) {
             activeLink = null;
-            linkOpen = false;
-            if (closed) return;
-            if (code === SYNC_CLOSE.unauthorized) {
-              closed = true;
-              handlers.onClose('unauthorized');
+          }
+          linkOpen = false;
+          linkToClose?.close();
+          if (closed) return;
+          if (code === SYNC_CLOSE.unauthorized) {
+            closed = true;
+            handlers.onClose('unauthorized');
 
-              return;
-            }
-            if (options.coordinator.status().role === 'closed') {
-              closed = true;
-              handlers.onClose('coordinator-closed');
+            return;
+          }
+          if (options.coordinator.status().role === 'closed') {
+            closed = true;
+            handlers.onClose('coordinator-closed');
 
-              return;
-            }
-            if (reconnectTimer !== null) clearTimeout(reconnectTimer);
-            const delayMs = currentReconnectDelayMs;
+            return;
+          }
+          if (reconnectTimer !== null) clearTimeout(reconnectTimer);
+          const delayMs = currentReconnectDelayMs;
 
-            currentReconnectDelayMs = Math.min(
-              2000,
-              currentReconnectDelayMs * 2
-            );
-            reconnectTimer = setTimeout(() => {
-              reconnectTimer = null;
-              startChannel(true);
-            }, delayMs);
-          },
-          open: () => {
-            if (closed || !activeLink) return;
-            linkOpen = true;
-            currentReconnectDelayMs = reconnectDelayMs;
-            // Replay active shapes, then unacked submits BEFORE doc-open so any fresh doc-snapshot
-            // includes our pending edits rather than overwriting optimistic local state.
-            for (const [subscriptionId, entry] of activeShapes) {
-              activeLink.send(
-                JSON.stringify({
-                  ...(entry.cursor ? { cursor: entry.cursor } : {}),
-                  spec: entry.spec,
-                  subscriptionId,
-                  type: 'shape-subscribe',
-                } satisfies WorkspaceWireClientMessage)
-              );
-            }
-            replayedProjectedTxids.clear();
-            for (const submit of unackedSubmits.values()) {
-              if (closed || !activeLink) break;
-              if (
-                isReconnect &&
-                submit.docs.some((item) => projectedDocs.has(item.docId))
-              ) {
-                replayedProjectedTxids.add(submit.txid);
-              }
-              activeLink.send(JSON.stringify(adjustOutboundSubmit(submit)));
-            }
-            for (const docId of activeDocs) {
-              if (closed || !activeLink) break;
-              if (isReconnect) {
-                reopenedDocsOnReconnect.add(docId);
-              }
-              activeLink.send(
-                JSON.stringify({
-                  docId,
-                  type: 'doc-open',
-                } satisfies WorkspaceWireClientMessage)
-              );
-            }
-            const pending = queuedMessages.splice(0);
+          currentReconnectDelayMs = Math.min(2000, currentReconnectDelayMs * 2);
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            startChannel(true);
+          }, delayMs);
+        };
 
-            for (const msg of pending) {
-              if (closed || !activeLink) break;
-              activeLink.send(JSON.stringify(msg));
-            }
-          },
-          text: (data) => {
-            if (closed) return;
-            let parsed: WorkspaceWireServerMessage;
+        const channelCodec = createWorkspaceSocketCodec({
+          idPrefix: 'wc',
+          onMessage: (raw) => {
+            if (closed || activeCodec !== channelCodec) return;
+            const parsed = raw as WorkspaceWireServerMessage;
 
-            try {
-              parsed = JSON.parse(data) as WorkspaceWireServerMessage;
-            } catch {
-              return;
-            }
             if (parsed.type === 'workspace-receipt') {
               const wasProjectedReplay = replayedProjectedTxids.delete(
                 parsed.receipt.txid
@@ -246,6 +230,35 @@ export const coordinatedWorkspaceTransport = (
               ) {
                 for (const createdId of Object.values(parsed.receipt.created)) {
                   activeDocs.add(createdId);
+                }
+              }
+            } else if (parsed.type === 'doc-skeleton-data') {
+              pendingSkeletonRpcs.delete(parsed.requestId);
+              if (parsed.requestId.startsWith('__resub_')) {
+                if (parsed.skeleton === null) {
+                  activeSkeletonDocs.delete(parsed.docId);
+                  handlers.onMessage(
+                    remapInboundGrantGen({
+                      docId: parsed.docId,
+                      grantGeneration: parsed.grantGeneration,
+                      type: 'doc-revoked',
+                    })
+                  );
+                }
+
+                return;
+              }
+            } else if (parsed.type === 'doc-blocks-data') {
+              pendingBlocksRpcs.delete(parsed.requestId);
+            } else if (
+              parsed.type === 'doc-revoked' ||
+              parsed.type === 'doc-unavailable'
+            ) {
+              activeSkeletonDocs.delete(parsed.docId);
+            } else if (parsed.type === 'doc-cohort') {
+              for (const op of parsed.ops) {
+                if (op.op === 'revoked') {
+                  activeSkeletonDocs.delete(op.docId);
                 }
               }
             } else if (parsed.type === 'doc-snapshot') {
@@ -288,7 +301,99 @@ export const coordinatedWorkspaceTransport = (
             }
             handlers.onMessage(outbound);
           },
+          onProtocolError: () => {
+            handleChannelDisconnect(undefined, true);
+          },
+          sendFrame: (frame) => {
+            if (closed || activeCodec !== channelCodec) return;
+            channelLink?.send(frame);
+          },
         });
+
+        activeCodec = channelCodec;
+        channelLink = dial({
+          closed: (code) => {
+            handleChannelDisconnect(code, false);
+          },
+          open: () => {
+            if (closed || !activeLink || activeCodec !== channelCodec) return;
+            linkOpen = true;
+            currentReconnectDelayMs = reconnectDelayMs;
+            // Replay active shapes, then unacked submits BEFORE doc-open so any fresh doc-snapshot
+            // includes our pending edits rather than overwriting optimistic local state.
+            for (const [subscriptionId, entry] of activeShapes) {
+              channelCodec.sendMessage({
+                ...(entry.cursor ? { cursor: entry.cursor } : {}),
+                spec: entry.spec,
+                subscriptionId,
+                type: 'shape-subscribe',
+              } satisfies WorkspaceWireClientMessage);
+            }
+            replayedProjectedTxids.clear();
+            for (const submit of unackedSubmits.values()) {
+              if (closed || !activeLink) break;
+              if (
+                isReconnect &&
+                submit.docs.some((item) => projectedDocs.has(item.docId))
+              ) {
+                replayedProjectedTxids.add(submit.txid);
+              }
+              channelCodec.sendMessage(adjustOutboundSubmit(submit));
+            }
+            for (const docId of activeDocs) {
+              if (closed || !activeLink) break;
+              if (isReconnect) {
+                reopenedDocsOnReconnect.add(docId);
+              }
+              channelCodec.sendMessage({
+                docId,
+                type: 'doc-open',
+              } satisfies WorkspaceWireClientMessage);
+            }
+            const pendingSkeletonDocIds = new Set<DocId>();
+
+            for (const req of pendingSkeletonRpcs.values()) {
+              if (closed || !activeLink) break;
+              pendingSkeletonDocIds.add(req.docId);
+              channelCodec.sendMessage(req);
+            }
+            for (const req of pendingBlocksRpcs.values()) {
+              if (closed || !activeLink) break;
+              channelCodec.sendMessage(req);
+            }
+            if (isReconnect) {
+              for (const docId of activeSkeletonDocs) {
+                if (closed || !activeLink) break;
+                if (!pendingSkeletonDocIds.has(docId)) {
+                  channelCodec.sendMessage({
+                    docId,
+                    limit: 1,
+                    requestId: `__resub_${docId}`,
+                    start: 0,
+                    type: 'doc-skeleton',
+                  } satisfies WorkspaceWireClientMessage);
+                }
+                handlers.onMessage({
+                  docId,
+                  grantGeneration: Math.max(1, maxSeenGrantGen),
+                  type: 'doc-skeleton-invalidated',
+                  viewRevision: '',
+                });
+              }
+            }
+            const pending = queuedMessages.splice(0);
+
+            for (const msg of pending) {
+              if (closed || !activeLink) break;
+              channelCodec.sendMessage(msg);
+            }
+          },
+          text: (data) => {
+            if (closed || activeCodec !== channelCodec) return;
+            channelCodec.receiveFrame(data);
+          },
+        });
+        activeLink = channelLink;
       };
 
       startChannel(false);
@@ -304,14 +409,20 @@ export const coordinatedWorkspaceTransport = (
           queuedMessages.length = 0;
           activeShapes.clear();
           activeDocs.clear();
+          activeSkeletonDocs.clear();
           projectedDocs.clear();
           reopenedDocsOnReconnect.clear();
           replayedProjectedTxids.clear();
+          pendingSkeletonRpcs.clear();
+          pendingBlocksRpcs.clear();
           unackedSubmits.clear();
           const current = activeLink;
+          const currentCodec = activeCodec;
 
           activeLink = null;
+          activeCodec = null;
           linkOpen = false;
+          currentCodec?.close('closed');
           current?.close();
         },
         send: (message) => {
@@ -321,24 +432,24 @@ export const coordinatedWorkspaceTransport = (
               cursor: message.cursor,
               spec: message.spec,
             });
-            if (activeLink && linkOpen) {
-              activeLink.send(JSON.stringify(message));
+            if (activeLink && activeCodec && linkOpen) {
+              activeCodec.sendMessage(message);
             }
 
             return;
           }
           if (message.type === 'shape-unsubscribe') {
             activeShapes.delete(message.subscriptionId);
-            if (activeLink && linkOpen) {
-              activeLink.send(JSON.stringify(message));
+            if (activeLink && activeCodec && linkOpen) {
+              activeCodec.sendMessage(message);
             }
 
             return;
           }
           if (message.type === 'doc-open') {
             activeDocs.add(message.docId);
-            if (activeLink && linkOpen) {
-              activeLink.send(JSON.stringify(message));
+            if (activeLink && activeCodec && linkOpen) {
+              activeCodec.sendMessage(message);
             }
 
             return;
@@ -346,8 +457,33 @@ export const coordinatedWorkspaceTransport = (
           if (message.type === 'doc-close') {
             activeDocs.delete(message.docId);
             projectedDocs.delete(message.docId);
-            if (activeLink && linkOpen) {
-              activeLink.send(JSON.stringify(message));
+            if (activeLink && activeCodec && linkOpen) {
+              activeCodec.sendMessage(message);
+            }
+
+            return;
+          }
+          if (message.type === 'doc-skeleton') {
+            activeSkeletonDocs.add(message.docId);
+            pendingSkeletonRpcs.set(message.requestId, message);
+            if (activeLink && activeCodec && linkOpen) {
+              activeCodec.sendMessage(message);
+            }
+
+            return;
+          }
+          if (message.type === 'doc-skeleton-close') {
+            activeSkeletonDocs.delete(message.docId);
+            if (activeLink && activeCodec && linkOpen) {
+              activeCodec.sendMessage(message);
+            }
+
+            return;
+          }
+          if (message.type === 'doc-blocks') {
+            pendingBlocksRpcs.set(message.requestId, message);
+            if (activeLink && activeCodec && linkOpen) {
+              activeCodec.sendMessage(message);
             }
 
             return;
@@ -357,8 +493,8 @@ export const coordinatedWorkspaceTransport = (
               activeDocs.delete(delId);
             }
             unackedSubmits.set(message.txid, message);
-            if (activeLink && linkOpen) {
-              activeLink.send(JSON.stringify(adjustOutboundSubmit(message)));
+            if (activeLink && activeCodec && linkOpen) {
+              activeCodec.sendMessage(adjustOutboundSubmit(message));
             }
 
             return;

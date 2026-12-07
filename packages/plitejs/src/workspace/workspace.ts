@@ -57,6 +57,13 @@ import type { EditorLens } from '../interfaces/lens';
 import type { EditorSchemaIdentity } from '../interfaces/schema';
 import { SYNC_REBASE } from '../sync/wire/protocol';
 import {
+  buildIndexedDocumentBlocks,
+  type DocumentBlockBatch,
+  type DocumentSkeleton,
+  pageIndexedSkeleton,
+  sliceIndexedDocumentBlocks,
+} from '../sync/wire/skeleton';
+import {
   attachWorkspaceCohortCoordinator,
   type CohortRebaseContext,
   type CrossTabCohortAuthoritativeOp,
@@ -80,6 +87,7 @@ import {
   summaryContentEqual,
 } from './projection';
 import { assertValidShapeFilter, evaluateShapeFilter } from './shape-filter';
+import { createDocumentSkeletonView } from './skeleton-view';
 import {
   createWorkspacePersistenceRuntime,
   loadCommittedWorkspaceCohort,
@@ -96,7 +104,10 @@ import type {
   DocId,
   DocSummary,
   DocSummaryInput,
+  DocumentBlockSource,
+  DocumentSkeletonView,
   DocUrl,
+  OpenDocumentSkeletonOptions,
   OpenWorkspaceOptions,
   ShapeCursor,
   ShapeSpec,
@@ -207,6 +218,15 @@ const OPEN_WORKSPACE_ALLOWED_KEYS = new Set([
 ]);
 const CREATE_DOC_ALLOWED_KEYS = new Set(['id', 'initialValue', 'summary']);
 const OPEN_DOC_ALLOWED_KEYS = new Set(['lens', 'resolve', 'signal']);
+const OPEN_SKELETON_ALLOWED_KEYS = new Set([
+  'defaultBlockHeight',
+  'layoutKey',
+  'limit',
+  'localSource',
+  'maxCachedBlocks',
+  'signal',
+  'start',
+]);
 const SHAPE_SPEC_ALLOWED_KEYS = new Set(['where']);
 const MERGE_ALLOWED_KEYS = new Set([
   'author',
@@ -631,6 +651,30 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
   const lruOrder = new Set<DocId>();
   const coveringShapes = new Map<DocId, Set<string>>();
   const shapeSubs = new Map<string, InternalShapeSub>();
+  type InternalSkeletonView = ReturnType<typeof createDocumentSkeletonView>;
+  const activeSkeletonViews = new Map<DocId, Set<InternalSkeletonView>>();
+  const pendingSkeletonOpens = new Map<DocId, number>();
+  const pendingSkeletonRequests = new Map<
+    string,
+    {
+      docId: DocId;
+      grantGeneration: number;
+      reject: (error: Error) => void;
+      resend: () => void;
+      resolve: (skeleton: DocumentSkeleton | null) => void;
+    }
+  >();
+  const pendingBlocksRequests = new Map<
+    string,
+    {
+      docId: DocId;
+      grantGeneration: number;
+      reject: (error: Error) => void;
+      resend: () => void;
+      resolve: (batch: DocumentBlockBatch | null) => void;
+    }
+  >();
+  let skeletonReqSeq = 0;
   const workspaceListeners = new Set<(commit: WorkspaceCommit) => void>();
   const workspaceDeltaListeners = new Set<(delta: WorkspaceDelta) => void>();
   const submitQueue: QueuedSubmit[] = [];
@@ -1927,6 +1971,37 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     }
   };
 
+  const revokeSkeletonViewsForDoc = (docId: DocId): void => {
+    const views = activeSkeletonViews.get(docId);
+
+    if (views) {
+      for (const view of [...views]) {
+        view.markRevoked();
+      }
+    }
+    for (const [reqId, pending] of [...pendingSkeletonRequests.entries()]) {
+      if (pending.docId === docId) {
+        pendingSkeletonRequests.delete(reqId);
+        pending.resolve(null);
+      }
+    }
+    for (const [reqId, pending] of [...pendingBlocksRequests.entries()]) {
+      if (pending.docId === docId) {
+        pendingBlocksRequests.delete(reqId);
+        pending.resolve(null);
+      }
+    }
+  };
+
+  const invalidateSkeletonViewsForDoc = (docId: DocId): void => {
+    const views = activeSkeletonViews.get(docId);
+
+    if (!views) return;
+    for (const view of [...views]) {
+      view.markInvalidated();
+    }
+  };
+
   const applySingleRevokedOp = (
     docId: DocId,
     grantGeneration: number,
@@ -1934,6 +2009,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     touchedHandles: Array<InternalHandle<TEditor>>,
     touchedShapes: Set<InternalShapeSub>
   ): void => {
+    revokeSkeletonViewsForDoc(docId);
     const entry = ensureHandleEntry(docId);
 
     entry.grantGeneration = Math.max(entry.grantGeneration, grantGeneration);
@@ -2317,6 +2393,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         );
         const entry = ensureHandleEntry(message.docId);
 
+        revokeSkeletonViewsForDoc(message.docId);
         if (entry.editor !== null) {
           evictHandleInternal(entry, true);
         }
@@ -2555,6 +2632,65 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         flushSubmitQueue();
         break;
       }
+      case 'doc-skeleton-data': {
+        if (message.grantGeneration < latestGrantGeneration) return;
+        latestGrantGeneration = Math.max(
+          latestGrantGeneration,
+          message.grantGeneration
+        );
+        const pending = pendingSkeletonRequests.get(message.requestId);
+
+        if (!pending) return;
+        pendingSkeletonRequests.delete(message.requestId);
+        pending.resolve(message.skeleton);
+        break;
+      }
+      case 'doc-blocks-data': {
+        if (message.grantGeneration < latestGrantGeneration) return;
+        latestGrantGeneration = Math.max(
+          latestGrantGeneration,
+          message.grantGeneration
+        );
+        const pending = pendingBlocksRequests.get(message.requestId);
+
+        if (!pending) return;
+        pendingBlocksRequests.delete(message.requestId);
+        pending.resolve(message.batch);
+        break;
+      }
+      case 'doc-skeleton-invalidated': {
+        if (message.grantGeneration < latestGrantGeneration) return;
+        const grantAdvanced = message.grantGeneration > latestGrantGeneration;
+
+        latestGrantGeneration = Math.max(
+          latestGrantGeneration,
+          message.grantGeneration
+        );
+        invalidateSkeletonViewsForDoc(message.docId);
+        if (grantAdvanced) {
+          // If an old-grant skeleton/blocks transfer for this doc was aborted mid-flight
+          // by the socket codec on grant bump, re-issue the pending RPC under the new grant.
+          for (const pending of pendingSkeletonRequests.values()) {
+            if (
+              pending.docId === message.docId &&
+              pending.grantGeneration < message.grantGeneration
+            ) {
+              pending.grantGeneration = message.grantGeneration;
+              pending.resend();
+            }
+          }
+          for (const pending of pendingBlocksRequests.values()) {
+            if (
+              pending.docId === message.docId &&
+              pending.grantGeneration < message.grantGeneration
+            ) {
+              pending.grantGeneration = message.grantGeneration;
+              pending.resend();
+            }
+          }
+        }
+        break;
+      }
     }
   };
 
@@ -2611,6 +2747,32 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
           if (isRevoked) {
             coveringShapes.clear();
+            for (const docId of [...activeSkeletonViews.keys()]) {
+              revokeSkeletonViewsForDoc(docId);
+            }
+          } else {
+            for (const views of activeSkeletonViews.values()) {
+              for (const view of [...views]) {
+                view.markInvalidated();
+              }
+            }
+            const transportClosedError = new WorkspaceError(
+              'transport-error',
+              'Workspace transport closed while skeleton request was in flight.'
+            );
+
+            for (const [reqId, pending] of [
+              ...pendingSkeletonRequests.entries(),
+            ]) {
+              pendingSkeletonRequests.delete(reqId);
+              pending.reject(transportClosedError);
+            }
+            for (const [reqId, pending] of [
+              ...pendingBlocksRequests.entries(),
+            ]) {
+              pendingBlocksRequests.delete(reqId);
+              pending.reject(transportClosedError);
+            }
           }
 
           const touchedShapes: InternalShapeSub[] = [];
@@ -4934,6 +5096,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       entry.status = 'unavailable';
       coveringShapes.delete(id);
       schemaContextByDoc.delete(id);
+      revokeSkeletonViewsForDoc(id);
       emitWorkspaceDelta([
         Object.freeze({
           docId: id,
@@ -4981,6 +5144,20 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         }
       }
       shapeSubs.clear();
+      for (const views of [...activeSkeletonViews.values()]) {
+        for (const view of [...views]) {
+          view.close();
+        }
+      }
+      activeSkeletonViews.clear();
+      for (const pending of pendingSkeletonRequests.values()) {
+        pending.reject(new WorkspaceError('destroyed', 'Workspace destroyed.'));
+      }
+      pendingSkeletonRequests.clear();
+      for (const pending of pendingBlocksRequests.values()) {
+        pending.reject(new WorkspaceError('destroyed', 'Workspace destroyed.'));
+      }
+      pendingBlocksRequests.clear();
       schemaContextByDoc.clear();
       cohortBridge?.destroy();
       cohortBridge = null;
@@ -5354,6 +5531,244 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       }
 
       return rootHandle;
+    },
+    openSkeleton: async (
+      idOrUrl,
+      openOpts?: OpenDocumentSkeletonOptions
+    ): Promise<DocumentSkeletonView | null> => {
+      assertAlive();
+      assertClosedWorkspaceOptions(
+        openOpts,
+        OPEN_SKELETON_ALLOWED_KEYS,
+        'Workspace.openSkeleton'
+      );
+      if (openOpts?.signal?.aborted) {
+        throw toAbortError(openOpts.signal, 'Workspace.openSkeleton aborted.');
+      }
+      const docId = resolveDocIdInput(idOrUrl);
+      const localSource = openOpts?.localSource;
+
+      const remoteSource: DocumentBlockSource = {
+        getDocumentSkeleton: (targetDocId, reqOpts) => {
+          if (destroyed) {
+            return Promise.reject(
+              new WorkspaceError('destroyed', 'Workspace has been destroyed.')
+            );
+          }
+          if (reqOpts?.signal?.aborted) {
+            return Promise.reject(
+              toAbortError(reqOpts.signal, 'Skeleton request aborted.')
+            );
+          }
+          if (!transportConn) return Promise.resolve(null);
+
+          return new Promise<DocumentSkeleton | null>((resolve, reject) => {
+            skeletonReqSeq += 1;
+            const requestId = `sk-${skeletonReqSeq}`;
+            const onAbort = () => {
+              pendingSkeletonRequests.delete(requestId);
+              reject(
+                toAbortError(
+                  reqOpts?.signal as AbortSignal,
+                  'Skeleton request aborted.'
+                )
+              );
+            };
+
+            const wireMessage: WorkspaceWireClientMessage = {
+              docId: targetDocId,
+              ...(reqOpts?.limit !== undefined ? { limit: reqOpts.limit } : {}),
+              requestId,
+              ...(reqOpts?.start !== undefined ? { start: reqOpts.start } : {}),
+              type: 'doc-skeleton',
+            };
+
+            reqOpts?.signal?.addEventListener('abort', onAbort, { once: true });
+            pendingSkeletonRequests.set(requestId, {
+              docId: targetDocId,
+              grantGeneration: latestGrantGeneration,
+              reject: (err) => {
+                reqOpts?.signal?.removeEventListener('abort', onAbort);
+                reject(err);
+              },
+              resend: () => {
+                sendWire(wireMessage);
+              },
+              resolve: (skeleton) => {
+                reqOpts?.signal?.removeEventListener('abort', onAbort);
+                resolve(skeleton);
+              },
+            });
+            sendWire(wireMessage);
+          });
+        },
+        hydrateBlocks: (targetDocId, query, reqOpts) => {
+          if (destroyed) {
+            return Promise.reject(
+              new WorkspaceError('destroyed', 'Workspace has been destroyed.')
+            );
+          }
+          if (reqOpts?.signal?.aborted) {
+            return Promise.reject(
+              toAbortError(reqOpts.signal, 'Block hydration aborted.')
+            );
+          }
+          if (!transportConn) return Promise.resolve(null);
+
+          return new Promise<DocumentBlockBatch | null>((resolve, reject) => {
+            skeletonReqSeq += 1;
+            const requestId = `bk-${skeletonReqSeq}`;
+            const onAbort = () => {
+              pendingBlocksRequests.delete(requestId);
+              reject(
+                toAbortError(
+                  reqOpts?.signal as AbortSignal,
+                  'Block hydration aborted.'
+                )
+              );
+            };
+
+            const wireMessage: WorkspaceWireClientMessage = {
+              docId: targetDocId,
+              query,
+              requestId,
+              type: 'doc-blocks',
+            };
+
+            reqOpts?.signal?.addEventListener('abort', onAbort, { once: true });
+            pendingBlocksRequests.set(requestId, {
+              docId: targetDocId,
+              grantGeneration: latestGrantGeneration,
+              reject: (err) => {
+                reqOpts?.signal?.removeEventListener('abort', onAbort);
+                reject(err);
+              },
+              resend: () => {
+                sendWire(wireMessage);
+              },
+              resolve: (batch) => {
+                reqOpts?.signal?.removeEventListener('abort', onAbort);
+                resolve(batch);
+              },
+            });
+            sendWire(wireMessage);
+          });
+        },
+      };
+
+      const localFallbackSource: DocumentBlockSource = {
+        getDocumentSkeleton: async (targetDocId, reqOpts) => {
+          if (destroyed) return null;
+          const doc = await workspaceObj.readDocument(targetDocId);
+
+          if (!doc || destroyed) return null;
+          const indexed = buildIndexedDocumentBlocks(doc, {
+            revisionContext: `local:${targetDocId}`,
+          });
+
+          return pageIndexedSkeleton(indexed, {
+            limit: reqOpts?.limit,
+            start: reqOpts?.start,
+          });
+        },
+        hydrateBlocks: async (targetDocId, query) => {
+          if (destroyed) return null;
+          const doc = await workspaceObj.readDocument(targetDocId);
+
+          if (!doc || destroyed) return null;
+          const indexed = buildIndexedDocumentBlocks(doc, {
+            revisionContext: `local:${targetDocId}`,
+          });
+
+          return sliceIndexedDocumentBlocks(indexed, query);
+        },
+      };
+
+      const primarySource = transportConn
+        ? remoteSource
+        : (localSource ?? localFallbackSource);
+
+      pendingSkeletonOpens.set(
+        docId,
+        (pendingSkeletonOpens.get(docId) ?? 0) + 1
+      );
+      try {
+        let initialSkeleton = await primarySource.getDocumentSkeleton(docId, {
+          layoutKey: openOpts?.layoutKey,
+          limit: openOpts?.limit,
+          signal: openOpts?.signal,
+          start: openOpts?.start,
+        });
+
+        let resolvedPrimary = primarySource;
+
+        if (!initialSkeleton && !transportConn && localSource) {
+          initialSkeleton = await localFallbackSource.getDocumentSkeleton(
+            docId,
+            {
+              layoutKey: openOpts?.layoutKey,
+              limit: openOpts?.limit,
+              signal: openOpts?.signal,
+              start: openOpts?.start,
+            }
+          );
+          resolvedPrimary = localFallbackSource;
+        }
+
+        if (!initialSkeleton || destroyed) return null;
+
+        let registered: InternalSkeletonView | null = null;
+        const view = createDocumentSkeletonView({
+          defaultBlockHeight: openOpts?.defaultBlockHeight,
+          docId,
+          initialSkeleton,
+          layoutKey: openOpts?.layoutKey,
+          localSource:
+            localSource && resolvedPrimary !== localSource
+              ? localSource
+              : undefined,
+          maxCachedBlocks: openOpts?.maxCachedBlocks,
+          onClose: () => {
+            if (!registered) return;
+            const set = activeSkeletonViews.get(docId);
+
+            if (set) {
+              set.delete(registered);
+              if (set.size === 0) {
+                activeSkeletonViews.delete(docId);
+                if (
+                  transportConn &&
+                  !destroyed &&
+                  (pendingSkeletonOpens.get(docId) ?? 0) === 0
+                ) {
+                  sendWire({ docId, type: 'doc-skeleton-close' });
+                }
+              }
+            }
+          },
+          pageLimit: openOpts?.limit,
+          primarySource: resolvedPrimary,
+        });
+
+        registered = view;
+        let set = activeSkeletonViews.get(docId);
+
+        if (!set) {
+          set = new Set();
+          activeSkeletonViews.set(docId, set);
+        }
+        set.add(view);
+
+        return view;
+      } finally {
+        const nextPending = (pendingSkeletonOpens.get(docId) ?? 1) - 1;
+
+        if (nextPending <= 0) {
+          pendingSkeletonOpens.delete(docId);
+        } else {
+          pendingSkeletonOpens.set(docId, nextPending);
+        }
+      }
     },
     readDocument: async (idOrUrl) => {
       assertAlive();
@@ -5785,6 +6200,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       entry.status = 'unavailable';
       coveringShapes.delete(id);
       schemaContextByDoc.delete(id);
+      revokeSkeletonViewsForDoc(id);
       emitWorkspaceDelta([
         Object.freeze({
           docId: id,

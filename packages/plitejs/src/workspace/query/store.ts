@@ -1,6 +1,18 @@
+import type { JsonEditorValue, JsonNode } from '../../core/change/tokens';
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
 import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
 import type { EditorJsonValue } from '../../interfaces/json';
+import {
+  buildIndexedDocumentBlocks,
+  DEFAULT_BLOCK_BATCH_MAX_BYTES,
+  DEFAULT_SKELETON_PAGE_LIMIT,
+  type DocumentBlockBatch,
+  type DocumentBlockQuery,
+  type DocumentSkeleton,
+  type DocumentSkeletonBlock,
+  type HydratedDocumentBlock,
+  MAX_SKELETON_PAGE_LIMIT,
+} from '../../sync/wire/skeleton';
 import { WorkspaceError } from '../errors';
 import type {
   DocId,
@@ -207,9 +219,11 @@ const isWorkspaceSource = <TEditor extends EditorRuntimeCarrier>(
 const readSyncWorkspaceDoc = <TEditor extends EditorRuntimeCarrier>(
   workspace: Workspace<TEditor>,
   docId: DocId,
-  bodyTextExtractor: BodyTextExtractor
+  bodyTextExtractor: BodyTextExtractor,
+  includeDocument = false
 ): Readonly<{
   bodyText: string;
+  document?: EditorDocumentValue;
   records: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }> | null => {
   const handle = workspace.doc(docId);
@@ -220,6 +234,7 @@ const readSyncWorkspaceDoc = <TEditor extends EditorRuntimeCarrier>(
 
   return {
     bodyText: bodyTextExtractor(value, docId),
+    ...(includeDocument ? { document: value } : {}),
     records: extractPublicDocumentRecords(value),
   };
 };
@@ -232,6 +247,7 @@ type StagedDeltaEntry =
       bodyChanged: boolean;
       bodyText?: string;
       docId: DocId;
+      document?: EditorDocumentValue;
       kind: 'upsert';
       needsColdRead: boolean;
       recordDelta: Extract<
@@ -252,7 +268,8 @@ type StagedDeltaPacket = Readonly<{
 const stageWorkspaceDelta = (
   workspace: Workspace<EditorRuntimeCarrier>,
   delta: WorkspaceDelta,
-  bodyTextExtractor: BodyTextExtractor
+  bodyTextExtractor: BodyTextExtractor,
+  storeBlocks = false
 ): StagedDeltaPacket => {
   const entries: StagedDeltaEntry[] = [];
 
@@ -282,6 +299,7 @@ const stageWorkspaceDelta = (
             ? bodyTextExtractor(value, entry.docId)
             : undefined,
           docId: entry.docId,
+          ...(storeBlocks && entry.bodyChanged ? { document: value } : {}),
           kind: 'upsert',
           needsColdRead: false,
           recordDelta: entry.recordDelta,
@@ -343,6 +361,17 @@ export const createWorkspaceQueryStore = async (
   const p = config.tablePrefix;
   const bodyTextExtractor: BodyTextExtractor =
     options.bodyTextExtractor ?? ((doc) => extractDocumentBodyText(doc));
+  let clearEpoch = 0;
+  const revocationEpochByDoc = new Map<DocId, number>();
+  const bumpDocRevocation = (docId: DocId): void => {
+    revocationEpochByDoc.set(docId, (revocationEpochByDoc.get(docId) ?? 0) + 1);
+  };
+  const docRevocationFence = (
+    docId: DocId
+  ): Readonly<{ clear: number; doc: number }> => ({
+    clear: clearEpoch,
+    doc: revocationEpochByDoc.get(docId) ?? 0,
+  });
 
   const runDriverExec = async (
     sql: string,
@@ -691,6 +720,102 @@ export const createWorkspaceQueryStore = async (
     return map;
   };
 
+  const buildIncrementalBlockUpsertStatements = async (
+    docId: DocId,
+    document: JsonEditorValue,
+    grantGen: number,
+    isBulk: boolean
+  ): Promise<readonly SqliteStatement[]> => {
+    const indexed = buildIndexedDocumentBlocks(document, {
+      revisionContext: `${docId}\0${grantGen}`,
+    });
+    const stmts: SqliteStatement[] = [];
+    const existingByIndex = new Map<
+      number,
+      Readonly<{ hash: string; id: string; type: string }>
+    >();
+    let existingCount = 0;
+
+    if (!isBulk) {
+      const existingRows = await runDriverQuery<{
+        block_hash: SqliteValue;
+        block_id: SqliteValue;
+        block_index: SqliteValue;
+        block_type: SqliteValue;
+      }>(
+        `SELECT block_index, block_id, block_type, block_hash FROM "${p}doc_blocks" WHERE doc_id = ? ORDER BY block_index ASC`,
+        [docId]
+      );
+
+      existingCount = existingRows.length;
+      for (const row of existingRows) {
+        const idx = Number(row.block_index);
+
+        existingByIndex.set(idx, {
+          hash: String(row.block_hash ?? ''),
+          id: String(row.block_id ?? ''),
+          type: String(row.block_type ?? ''),
+        });
+      }
+    }
+
+    if (!isBulk && existingCount > indexed.blockCount) {
+      stmts.push({
+        params: [docId, indexed.blockCount],
+        sql: `DELETE FROM "${p}doc_blocks" WHERE doc_id = ? AND block_index >= ?`,
+      });
+    }
+
+    const changedRows: Array<readonly SqliteValue[]> = [];
+
+    for (let i = 0; i < indexed.blockCount; i += 1) {
+      const meta = indexed.blocks[i];
+      const prev = existingByIndex.get(i);
+
+      if (
+        prev !== undefined &&
+        prev.id === meta.id &&
+        prev.hash === meta.hash &&
+        prev.type === meta.type
+      ) {
+        continue;
+      }
+      changedRows.push([
+        docId,
+        i,
+        meta.id,
+        meta.type,
+        meta.hash,
+        meta.byteLength,
+        JSON.stringify(indexed.nodes[i]),
+      ]);
+    }
+
+    if (changedRows.length > 0) {
+      appendChunkedInserts(
+        stmts,
+        `"${p}doc_blocks"`,
+        'doc_id, block_index, block_id, block_type, block_hash, byte_length, block_json',
+        7,
+        changedRows,
+        ' ON CONFLICT(doc_id, block_index) DO UPDATE SET block_id = excluded.block_id, block_type = excluded.block_type, block_hash = excluded.block_hash, byte_length = excluded.byte_length, block_json = excluded.block_json'
+      );
+    }
+
+    stmts.push({
+      params: [
+        docId,
+        indexed.viewRevision,
+        indexed.blockCount,
+        indexed.schema ?? null,
+        Date.now(),
+      ],
+      sql: `INSERT OR REPLACE INTO "${p}doc_skeletons" (doc_id, view_revision, block_count, schema, updated_at) VALUES (?, ?, ?, ?, ?)`,
+    });
+
+    return stmts;
+  };
+
   const buildDocUpsertStatements = (
     doc: WorkspaceQueryIngestDoc,
     isBulkInsert: boolean,
@@ -964,11 +1089,21 @@ export const createWorkspaceQueryStore = async (
         }
       }
 
+      if (clearAll) {
+        clearEpoch += 1;
+      }
       stmts.push(
         { sql: `DELETE FROM "${p}doc_tags"` },
         { sql: `DELETE FROM "${p}doc_aliases"` },
         { sql: `DELETE FROM "${p}doc_links"` },
         { sql: `DELETE FROM "${p}records"` },
+        ...(config.storeBlocks
+          ? [
+              { sql: `DELETE FROM "${p}doc_block_heights"` },
+              { sql: `DELETE FROM "${p}doc_blocks"` },
+              { sql: `DELETE FROM "${p}doc_skeletons"` },
+            ]
+          : []),
         { sql: `DELETE FROM "${p}docs"` }
       );
     }
@@ -1045,6 +1180,7 @@ export const createWorkspaceQueryStore = async (
     }
 
     for (const docId of removes) {
+      bumpDocRevocation(docId);
       changedDocIds.add(docId);
       stmts.push(
         { params: [docId], sql: `DELETE FROM "${p}doc_tags" WHERE doc_id = ?` },
@@ -1057,11 +1193,28 @@ export const createWorkspaceQueryStore = async (
           sql: `DELETE FROM "${p}doc_links" WHERE source_id = ?`,
         },
         { params: [docId], sql: `DELETE FROM "${p}records" WHERE doc_id = ?` },
+        ...(config.storeBlocks
+          ? [
+              {
+                params: [docId],
+                sql: `DELETE FROM "${p}doc_block_heights" WHERE doc_id = ?`,
+              },
+              {
+                params: [docId],
+                sql: `DELETE FROM "${p}doc_blocks" WHERE doc_id = ?`,
+              },
+              {
+                params: [docId],
+                sql: `DELETE FROM "${p}doc_skeletons" WHERE doc_id = ?`,
+              },
+            ]
+          : []),
         { params: [docId], sql: `DELETE FROM "${p}docs" WHERE doc_id = ?` }
       );
     }
 
     for (const summary of effectiveInvalidations) {
+      bumpDocRevocation(summary.id);
       changedDocIds.add(summary.id);
       const built = buildDocUpsertStatements(
         {
@@ -1075,6 +1228,22 @@ export const createWorkspaceQueryStore = async (
       );
 
       stmts.push(...built.statements);
+      if (config.storeBlocks) {
+        stmts.push(
+          {
+            params: [summary.id],
+            sql: `DELETE FROM "${p}doc_block_heights" WHERE doc_id = ?`,
+          },
+          {
+            params: [summary.id],
+            sql: `DELETE FROM "${p}doc_blocks" WHERE doc_id = ?`,
+          },
+          {
+            params: [summary.id],
+            sql: `DELETE FROM "${p}doc_skeletons" WHERE doc_id = ?`,
+          }
+        );
+      }
     }
 
     for (const doc of effectiveUpserts) {
@@ -1083,6 +1252,16 @@ export const createWorkspaceQueryStore = async (
 
       stmts.push(...built.statements);
       for (const s of built.recordSets) changedRecordSets.add(s);
+      if (config.storeBlocks && doc.document !== undefined) {
+        const blockStmts = await buildIncrementalBlockUpsertStatements(
+          doc.summary.id,
+          doc.document,
+          doc.grantGeneration ?? batchGrantGen,
+          clearAll
+        );
+
+        stmts.push(...blockStmts);
+      }
     }
 
     const nextGen = indexGeneration + 1;
@@ -1217,6 +1396,7 @@ export const createWorkspaceQueryStore = async (
       }
 
       let { bodyText } = item;
+      let docValue = item.document;
       let recordsReplace = item.recordsSync;
 
       if (item.needsColdRead) {
@@ -1232,6 +1412,9 @@ export const createWorkspaceQueryStore = async (
         }
         if (coldDoc !== null) {
           bodyText = bodyTextExtractor(coldDoc, item.docId);
+          if (config.storeBlocks && item.bodyChanged) {
+            docValue = coldDoc;
+          }
           if (item.recordDelta.kind === 'replace') {
             recordsReplace = extractPublicDocumentRecords(coldDoc);
           }
@@ -1254,6 +1437,7 @@ export const createWorkspaceQueryStore = async (
 
       upserts.push({
         ...(bodyText !== undefined ? { bodyText } : {}),
+        ...(docValue !== undefined ? { document: docValue } : {}),
         grantGeneration: packet.grantGeneration,
         recordSync,
         summary: item.summary,
@@ -1326,6 +1510,16 @@ export const createWorkspaceQueryStore = async (
 
         stmts.push(...built.statements);
         for (const s of built.recordSets) changedRecordSets.add(s);
+        if (config.storeBlocks && doc.document !== undefined) {
+          const blockStmts = await buildIncrementalBlockUpsertStatements(
+            doc.summary.id,
+            doc.document,
+            doc.grantGeneration ?? 0,
+            true
+          );
+
+          stmts.push(...blockStmts);
+        }
       }
 
       if (config.fts) {
@@ -1455,7 +1649,8 @@ export const createWorkspaceQueryStore = async (
         const packet = stageWorkspaceDelta(
           untypedWorkspace,
           delta,
-          bodyTextExtractor
+          bodyTextExtractor,
+          config.storeBlocks
         );
 
         enqueueStagedDelta(untypedWorkspace, packet, onError);
@@ -1480,6 +1675,7 @@ export const createWorkspaceQueryStore = async (
           DocId,
           Readonly<{
             bodyText: string;
+            document?: EditorDocumentValue;
             records: Readonly<Record<string, Readonly<Record<string, string>>>>;
           }>
         >();
@@ -1490,7 +1686,8 @@ export const createWorkspaceQueryStore = async (
             const syncRead = readSyncWorkspaceDoc(
               untypedWorkspace,
               summary.id,
-              bodyTextExtractor
+              bodyTextExtractor,
+              config.storeBlocks
             );
 
             if (syncRead !== null) {
@@ -1565,6 +1762,9 @@ export const createWorkspaceQueryStore = async (
                 ) {
                   upserts.push({
                     bodyText: hydrated.bodyText,
+                    ...(hydrated.document !== undefined
+                      ? { document: hydrated.document }
+                      : {}),
                     recordSync: { kind: 'replace', records: hydrated.records },
                     summary,
                   });
@@ -1598,6 +1798,7 @@ export const createWorkspaceQueryStore = async (
                 ) {
                   upserts.push({
                     bodyText,
+                    ...(config.storeBlocks ? { document: coldDoc } : {}),
                     recordSync: { kind: 'replace', records },
                     summary,
                   });
@@ -1668,6 +1869,293 @@ export const createWorkspaceQueryStore = async (
     flush: async (): Promise<void> => {
       assertOpen();
       await awaitWriteBarrier();
+    },
+
+    getDocumentSkeleton: async (
+      docId: DocId,
+      skeletonOptions?: Readonly<{
+        expectedRevision?: string;
+        layoutKey?: string;
+        limit?: number;
+        signal?: AbortSignal;
+        start?: number;
+      }>
+    ): Promise<DocumentSkeleton | null> => {
+      assertOpen();
+      if (!config.storeBlocks) return null;
+
+      return withReadGuard(skeletonOptions?.signal, async () => {
+        const fenceBefore = docRevocationFence(docId);
+        const [skelRow] = await runDriverQuery<{
+          block_count: SqliteValue;
+          schema: SqliteValue;
+          view_revision: SqliteValue;
+        }>(
+          `SELECT view_revision, block_count, schema FROM "${p}doc_skeletons" WHERE doc_id = ? LIMIT 1`,
+          [docId]
+        );
+
+        if (!skelRow) return null;
+        const blockCount = Number(skelRow.block_count ?? 0);
+        const viewRevision = String(skelRow.view_revision ?? '');
+        const schema =
+          typeof skelRow.schema === 'string' ? skelRow.schema : undefined;
+        const start =
+          skeletonOptions?.start !== undefined &&
+          Number.isSafeInteger(skeletonOptions.start) &&
+          skeletonOptions.start >= 0
+            ? Math.min(skeletonOptions.start, blockCount)
+            : 0;
+        const limit =
+          skeletonOptions?.limit !== undefined &&
+          Number.isSafeInteger(skeletonOptions.limit) &&
+          skeletonOptions.limit > 0
+            ? Math.min(skeletonOptions.limit, MAX_SKELETON_PAGE_LIMIT)
+            : DEFAULT_SKELETON_PAGE_LIMIT;
+        const layoutKey = skeletonOptions?.layoutKey;
+
+        const blockRows =
+          layoutKey !== undefined
+            ? await runDriverQuery<{
+                block_hash: SqliteValue;
+                block_id: SqliteValue;
+                block_index: SqliteValue;
+                block_type: SqliteValue;
+                byte_length: SqliteValue;
+                height_hint: SqliteValue;
+              }>(
+                `SELECT b.block_index, b.block_id, b.block_type, b.block_hash, b.byte_length, h.height_hint FROM "${p}doc_blocks" b LEFT JOIN "${p}doc_block_heights" h ON h.doc_id = b.doc_id AND h.layout_key = ? AND h.block_id = b.block_id AND h.block_hash = b.block_hash WHERE b.doc_id = ? AND b.block_index >= ? ORDER BY b.block_index ASC LIMIT ?`,
+                [layoutKey, docId, start, limit]
+              )
+            : await runDriverQuery<{
+                block_hash: SqliteValue;
+                block_id: SqliteValue;
+                block_index: SqliteValue;
+                block_type: SqliteValue;
+                byte_length: SqliteValue;
+                height_hint?: SqliteValue;
+              }>(
+                `SELECT block_index, block_id, block_type, block_hash, byte_length FROM "${p}doc_blocks" WHERE doc_id = ? AND block_index >= ? ORDER BY block_index ASC LIMIT ?`,
+                [docId, start, limit]
+              );
+
+        const fenceAfter = docRevocationFence(docId);
+
+        if (
+          fenceAfter.clear !== fenceBefore.clear ||
+          fenceAfter.doc !== fenceBefore.doc
+        ) {
+          return null;
+        }
+
+        const blocks: DocumentSkeletonBlock[] = blockRows.map((row) => {
+          const hint =
+            typeof row.height_hint === 'number' &&
+            Number.isFinite(row.height_hint) &&
+            row.height_hint > 0
+              ? row.height_hint
+              : undefined;
+
+          return Object.freeze({
+            byteLength: Number(row.byte_length ?? 0),
+            hash: String(row.block_hash ?? ''),
+            ...(hint === undefined ? {} : { heightHint: hint }),
+            id: String(row.block_id ?? ''),
+            type: String(row.block_type ?? 'paragraph'),
+          });
+        });
+        const nextStart =
+          start + blocks.length < blockCount
+            ? start + blocks.length
+            : undefined;
+
+        return Object.freeze({
+          blockCount,
+          blocks: Object.freeze(blocks),
+          ...(nextStart === undefined ? {} : { nextStart }),
+          ...(schema === undefined ? {} : { schema }),
+          start,
+          viewRevision,
+        });
+      });
+    },
+
+    hydrateBlocks: async (
+      docId: DocId,
+      query: DocumentBlockQuery,
+      hydrateOptions?: Readonly<{ signal?: AbortSignal }>
+    ): Promise<DocumentBlockBatch | null> => {
+      assertOpen();
+      if (!config.storeBlocks) return null;
+
+      return withReadGuard(hydrateOptions?.signal, async () => {
+        const fenceBefore = docRevocationFence(docId);
+        const [skelRow] = await runDriverQuery<{
+          block_count: SqliteValue;
+          view_revision: SqliteValue;
+        }>(
+          `SELECT view_revision, block_count FROM "${p}doc_skeletons" WHERE doc_id = ? LIMIT 1`,
+          [docId]
+        );
+
+        if (!skelRow) return null;
+        const viewRevision = String(skelRow.view_revision ?? '');
+        const blockCount = Number(skelRow.block_count ?? 0);
+
+        if (
+          query.expectedRevision !== undefined &&
+          query.expectedRevision !== viewRevision
+        ) {
+          return Object.freeze({
+            blocks: Object.freeze([]),
+            missingIds: Object.freeze([]),
+            revisionMismatch: true as const,
+            unchangedIds: Object.freeze([]),
+            viewRevision,
+          });
+        }
+
+        const maxBytes =
+          query.maxBytes !== undefined &&
+          Number.isSafeInteger(query.maxBytes) &&
+          query.maxBytes > 0
+            ? query.maxBytes
+            : DEFAULT_BLOCK_BATCH_MAX_BYTES;
+        const known = query.knownHashes;
+        const blocks: HydratedDocumentBlock[] = [];
+        const unchangedIds: string[] = [];
+        const missingIds: string[] = [];
+        let bytesUsed = 0;
+        let nextIndex: number | undefined;
+
+        if ('range' in query) {
+          const start = Math.max(
+            0,
+            Math.min(blockCount, Math.floor(query.range.start))
+          );
+          const end = Math.max(
+            start,
+            Math.min(blockCount, Math.floor(query.range.end))
+          );
+          const rows =
+            end > start
+              ? await runDriverQuery<{
+                  block_hash: SqliteValue;
+                  block_id: SqliteValue;
+                  block_index: SqliteValue;
+                  block_json: SqliteValue;
+                  byte_length: SqliteValue;
+                }>(
+                  `SELECT block_index, block_id, block_hash, byte_length, block_json FROM "${p}doc_blocks" WHERE doc_id = ? AND block_index >= ? AND block_index < ? ORDER BY block_index ASC`,
+                  [docId, start, end]
+                )
+              : [];
+
+          for (const row of rows) {
+            const id = String(row.block_id ?? '');
+            const hash = String(row.block_hash ?? '');
+            const index = Number(row.block_index ?? 0);
+            const byteLength = Number(row.byte_length ?? 0);
+
+            if (known && known[id] === hash) {
+              unchangedIds.push(id);
+              continue;
+            }
+            if (blocks.length > 0 && bytesUsed + byteLength > maxBytes) {
+              nextIndex = index;
+              break;
+            }
+            blocks.push(
+              Object.freeze({
+                hash,
+                id,
+                index,
+                node: JSON.parse(String(row.block_json)) as JsonNode,
+              })
+            );
+            bytesUsed += byteLength;
+          }
+        } else {
+          const uniqueIds = [...new Set(query.blockIds)];
+          const foundById = new Map<
+            string,
+            Readonly<{
+              byteLength: number;
+              hash: string;
+              index: number;
+              json: string;
+            }>
+          >();
+
+          for (let i = 0; i < uniqueIds.length; i += MAX_BATCH_PARAMS - 1) {
+            const slice = uniqueIds.slice(i, i + MAX_BATCH_PARAMS - 1);
+            const placeholders = slice.map(() => '?').join(', ');
+            const rows = await runDriverQuery<{
+              block_hash: SqliteValue;
+              block_id: SqliteValue;
+              block_index: SqliteValue;
+              block_json: SqliteValue;
+              byte_length: SqliteValue;
+            }>(
+              `SELECT block_index, block_id, block_hash, byte_length, block_json FROM "${p}doc_blocks" WHERE doc_id = ? AND block_id IN (${placeholders})`,
+              [docId, ...slice]
+            );
+
+            for (const row of rows) {
+              const id = String(row.block_id ?? '');
+
+              foundById.set(id, {
+                byteLength: Number(row.byte_length ?? 0),
+                hash: String(row.block_hash ?? ''),
+                index: Number(row.block_index ?? 0),
+                json: String(row.block_json ?? '{}'),
+              });
+            }
+          }
+
+          for (const id of uniqueIds) {
+            const entry = foundById.get(id);
+
+            if (!entry) {
+              missingIds.push(id);
+              continue;
+            }
+            if (known && known[id] === entry.hash) {
+              unchangedIds.push(id);
+              continue;
+            }
+            if (blocks.length > 0 && bytesUsed + entry.byteLength > maxBytes) {
+              break;
+            }
+            blocks.push(
+              Object.freeze({
+                hash: entry.hash,
+                id,
+                index: entry.index,
+                node: JSON.parse(entry.json) as JsonNode,
+              })
+            );
+            bytesUsed += entry.byteLength;
+          }
+        }
+
+        const fenceAfter = docRevocationFence(docId);
+
+        if (
+          fenceAfter.clear !== fenceBefore.clear ||
+          fenceAfter.doc !== fenceBefore.doc
+        ) {
+          return null;
+        }
+
+        return Object.freeze({
+          blocks: Object.freeze(blocks),
+          missingIds: Object.freeze(missingIds),
+          ...(nextIndex === undefined ? {} : { nextIndex }),
+          unchangedIds: Object.freeze(unchangedIds),
+          viewRevision,
+        });
+      });
     },
 
     ingest: async (batch: WorkspaceQueryIngestBatch): Promise<void> => {
@@ -1935,7 +2423,12 @@ export const createWorkspaceQueryStore = async (
         activeRebuildWorkspace = untypedWs;
         const stopRebuildDelta = untypedWs.subscribeDeltas((delta) => {
           bufferedPackets.push(
-            stageWorkspaceDelta(untypedWs, delta, bodyTextExtractor)
+            stageWorkspaceDelta(
+              untypedWs,
+              delta,
+              bodyTextExtractor,
+              config.storeBlocks
+            )
           );
         });
 
@@ -1945,6 +2438,7 @@ export const createWorkspaceQueryStore = async (
             DocId,
             Readonly<{
               bodyText: string;
+              document?: EditorDocumentValue;
               records: Readonly<
                 Record<string, Readonly<Record<string, string>>>
               >;
@@ -1955,7 +2449,8 @@ export const createWorkspaceQueryStore = async (
             const syncRead = readSyncWorkspaceDoc(
               untypedWs,
               summary.id,
-              bodyTextExtractor
+              bodyTextExtractor,
+              config.storeBlocks
             );
 
             if (syncRead !== null) {
@@ -1971,6 +2466,9 @@ export const createWorkspaceQueryStore = async (
             if (syncRead !== undefined) {
               docs.push({
                 bodyText: syncRead.bodyText,
+                ...(syncRead.document !== undefined
+                  ? { document: syncRead.document }
+                  : {}),
                 recordSync: { kind: 'replace', records: syncRead.records },
                 summary,
               });
@@ -1991,6 +2489,9 @@ export const createWorkspaceQueryStore = async (
             docs.push({
               bodyText:
                 coldDoc !== null ? bodyTextExtractor(coldDoc, summary.id) : '',
+              ...(config.storeBlocks && coldDoc !== null
+                ? { document: coldDoc }
+                : {}),
               recordSync: {
                 kind: 'replace',
                 records:
@@ -2364,6 +2865,7 @@ export const createWorkspaceQueryStore = async (
           ]);
 
           return Object.freeze({
+            blocksEnabled: config.storeBlocks,
             docCount: Number(docCountRows[0]?.c ?? 0),
             ftsEnabled: config.fts,
             indexGeneration: snapshotGen,
@@ -2386,6 +2888,91 @@ export const createWorkspaceQueryStore = async (
       };
     },
 
+    updateBlockHeightHints: async (
+      docId: DocId,
+      layoutKey: string,
+      hints: Readonly<Record<string, number>>
+    ): Promise<number> => {
+      assertOpen();
+      if (!config.storeBlocks) return 0;
+      if (typeof layoutKey !== 'string' || layoutKey.length === 0) {
+        throw new WorkspaceQueryError(
+          'invalid-query',
+          'layoutKey must be a non-empty string.'
+        );
+      }
+      const entries = Object.entries(hints).filter(
+        ([id, h]) =>
+          id.length > 0 && typeof h === 'number' && Number.isFinite(h) && h > 0
+      );
+
+      if (entries.length === 0) return 0;
+      const fenceBefore = docRevocationFence(docId);
+
+      return enqueueWrite(async () => {
+        if (closed || cacheState === 'rebuilding') return 0;
+        const fenceNow = docRevocationFence(docId);
+
+        if (
+          fenceNow.clear !== fenceBefore.clear ||
+          fenceNow.doc !== fenceBefore.doc
+        ) {
+          return 0;
+        }
+        const [skel] = await runDriverQuery<{ doc_id: SqliteValue }>(
+          `SELECT doc_id FROM "${p}doc_skeletons" WHERE doc_id = ? LIMIT 1`,
+          [docId]
+        );
+
+        if (!skel) return 0;
+
+        const hashById = new Map<string, string>();
+        const ids = entries.map(([id]) => id);
+
+        for (let i = 0; i < ids.length; i += MAX_BATCH_PARAMS - 1) {
+          const slice = ids.slice(i, i + MAX_BATCH_PARAMS - 1);
+          const placeholders = slice.map(() => '?').join(', ');
+          const rows = await runDriverQuery<{
+            block_hash: SqliteValue;
+            block_id: SqliteValue;
+          }>(
+            `SELECT block_id, block_hash FROM "${p}doc_blocks" WHERE doc_id = ? AND block_id IN (${placeholders})`,
+            [docId, ...slice]
+          );
+
+          for (const row of rows) {
+            hashById.set(String(row.block_id), String(row.block_hash));
+          }
+        }
+
+        const heightRows: Array<readonly SqliteValue[]> = [];
+
+        for (const [id, height] of entries) {
+          const hash = hashById.get(id);
+
+          if (hash !== undefined) {
+            heightRows.push([docId, layoutKey, id, hash, height]);
+          }
+        }
+        if (heightRows.length === 0) return 0;
+
+        const stmts: SqliteStatement[] = [];
+
+        appendChunkedInserts(
+          stmts,
+          `"${p}doc_block_heights"`,
+          'doc_id, layout_key, block_id, block_hash, height_hint',
+          5,
+          heightRows,
+          ' ON CONFLICT(doc_id, layout_key, block_id) DO UPDATE SET block_hash = excluded.block_hash, height_hint = excluded.height_hint'
+        );
+        // Never bump index_generation or notify live IVM views on viewport height writes.
+        await executeStatements(stmts, false);
+
+        return heightRows.length;
+      });
+    },
+
     verifyIntegrity: async (): Promise<
       Readonly<{ ok: boolean; reason?: string }>
     > =>
@@ -2403,6 +2990,30 @@ export const createWorkspaceQueryStore = async (
               await runDriverExec(
                 `INSERT INTO "${p}docs_fts"("${p}docs_fts", rank) VALUES ('integrity-check', 1)`
               );
+            }
+            if (config.storeBlocks) {
+              const mismatchRows = await runDriverQuery<{ c: SqliteValue }>(
+                `SELECT COUNT(*) AS c FROM "${p}doc_skeletons" s WHERE s.block_count != (SELECT COUNT(*) FROM "${p}doc_blocks" b WHERE b.doc_id = s.doc_id)`
+              );
+
+              if (Number(mismatchRows[0]?.c ?? 0) > 0) {
+                return Object.freeze({
+                  ok: false,
+                  reason:
+                    'doc_skeletons block_count does not match doc_blocks row count.',
+                });
+              }
+              const orphanRows = await runDriverQuery<{ c: SqliteValue }>(
+                `SELECT COUNT(*) AS c FROM "${p}doc_blocks" b WHERE NOT EXISTS (SELECT 1 FROM "${p}docs" d WHERE d.doc_id = b.doc_id)`
+              );
+
+              if (Number(orphanRows[0]?.c ?? 0) > 0) {
+                return Object.freeze({
+                  ok: false,
+                  reason:
+                    'Orphaned doc_blocks rows found without parent docs row.',
+                });
+              }
             }
 
             return Object.freeze({ ok: true });

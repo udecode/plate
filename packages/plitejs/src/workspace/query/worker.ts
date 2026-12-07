@@ -1,5 +1,10 @@
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
 import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
+import type {
+  DocumentBlockBatch,
+  DocumentBlockQuery,
+  DocumentSkeleton,
+} from '../../sync/wire/skeleton';
 import { WorkspaceError } from '../errors';
 import type {
   DocId,
@@ -61,6 +66,8 @@ type RpcRequestMessage = Readonly<{
     | 'aggregateRecords'
     | 'close'
     | 'flush'
+    | 'getDocumentSkeleton'
+    | 'hydrateBlocks'
     | 'ingest'
     | 'queryDocs'
     | 'queryHierarchy'
@@ -72,6 +79,7 @@ type RpcRequestMessage = Readonly<{
     | 'rebuild-finalize'
     | 'searchDocs'
     | 'status'
+    | 'updateBlockHeightHints'
     | 'verifyIntegrity';
   payload?: unknown;
 }>;
@@ -210,6 +218,7 @@ type StagedWorkerDeltaEntry =
       bodyChanged: boolean;
       bodyText?: string;
       docId: DocId;
+      document?: EditorDocumentValue;
       kind: 'upsert';
       needsColdRead: boolean;
       recordDelta: Extract<
@@ -230,7 +239,8 @@ type StagedWorkerDeltaPacket = Readonly<{
 const stageWorkerDelta = (
   workspace: Workspace<EditorRuntimeCarrier>,
   delta: WorkspaceDelta,
-  bodyTextExtractor: BodyTextExtractor
+  bodyTextExtractor: BodyTextExtractor,
+  storeBlocks: boolean
 ): StagedWorkerDeltaPacket => {
   const entries: StagedWorkerDeltaEntry[] = [];
 
@@ -260,6 +270,7 @@ const stageWorkerDelta = (
             ? bodyTextExtractor(value, entry.docId)
             : undefined,
           docId: entry.docId,
+          ...(storeBlocks && entry.bodyChanged ? { document: value } : {}),
           kind: 'upsert',
           needsColdRead: false,
           recordDelta: entry.recordDelta,
@@ -593,6 +604,40 @@ export const createWorkspaceQueryWorkerHost = (
 
           return null;
         }
+        case 'getDocumentSkeleton': {
+          const req = msg.payload as Readonly<{
+            docId: DocId;
+            options?: Readonly<{
+              expectedRevision?: string;
+              layoutKey?: string;
+              limit?: number;
+              start?: number;
+            }>;
+          }>;
+
+          return store.getDocumentSkeleton(req.docId, req.options);
+        }
+        case 'hydrateBlocks': {
+          const req = msg.payload as Readonly<{
+            docId: DocId;
+            query: DocumentBlockQuery;
+          }>;
+
+          return store.hydrateBlocks(req.docId, req.query);
+        }
+        case 'updateBlockHeightHints': {
+          const req = msg.payload as Readonly<{
+            docId: DocId;
+            hints: Readonly<Record<string, number>>;
+            layoutKey: string;
+          }>;
+
+          return store.updateBlockHeightHints(
+            req.docId,
+            req.layoutKey,
+            req.hints
+          );
+        }
         case 'status': {
           return store.status();
         }
@@ -752,7 +797,45 @@ export const createWorkspaceQueryWorkerClient = (
     rebuildChunkSize = DEFAULT_REBUILD_CHUNK_SIZE,
     rebuildTimeoutMs = DEFAULT_REBUILD_TIMEOUT_MS,
     requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+    storeBlocks = false,
   } = options;
+  let clientClearEpoch = 0;
+  const clientDocRevocationEpoch = new Map<DocId, number>();
+
+  const bumpDocRevocation = (docId: DocId): void => {
+    clientDocRevocationEpoch.set(
+      docId,
+      (clientDocRevocationEpoch.get(docId) ?? 0) + 1
+    );
+  };
+
+  const docRevocationFence = (
+    docId: DocId
+  ): Readonly<{ clear: number; doc: number }> => ({
+    clear: clientClearEpoch,
+    doc: clientDocRevocationEpoch.get(docId) ?? 0,
+  });
+
+  const isDocFenceChanged = (
+    docId: DocId,
+    before: Readonly<{ clear: number; doc: number }>
+  ): boolean => {
+    const after = docRevocationFence(docId);
+
+    return after.clear !== before.clear || after.doc !== before.doc;
+  };
+
+  const bumpPacketRevocations = (packet: StagedWorkerDeltaPacket): void => {
+    for (const entry of packet.entries) {
+      if (entry.kind === 'clear') {
+        clientClearEpoch += 1;
+      } else if (entry.kind === 'remove') {
+        bumpDocRevocation(entry.docId);
+      } else if (entry.kind === 'invalidate-content') {
+        bumpDocRevocation(entry.summary.id);
+      }
+    }
+  };
 
   if (!Number.isInteger(rebuildChunkSize) || rebuildChunkSize < 1) {
     throw new WorkspaceQueryError(
@@ -1222,6 +1305,15 @@ export const createWorkspaceQueryWorkerClient = (
       ) {
         return;
       }
+      if (clear) {
+        clientClearEpoch += 1;
+      }
+      for (const docId of removes) {
+        bumpDocRevocation(docId);
+      }
+      for (const summary of invalidateContent) {
+        bumpDocRevocation(summary.id);
+      }
       await callRpc('ingest', {
         clear,
         grantGeneration: packet.grantGeneration,
@@ -1263,6 +1355,7 @@ export const createWorkspaceQueryWorkerClient = (
       }
 
       let { bodyText } = item;
+      let docSnapshot = item.document;
       let recordsReplace = item.recordsSync;
 
       if (item.needsColdRead) {
@@ -1278,6 +1371,9 @@ export const createWorkspaceQueryWorkerClient = (
         }
         if (coldDoc !== null) {
           bodyText = bodyTextExtractor(coldDoc, item.docId);
+          if (storeBlocks && item.bodyChanged) {
+            docSnapshot = coldDoc;
+          }
           if (item.recordDelta.kind === 'replace') {
             recordsReplace = extractPublicDocumentRecords(coldDoc);
           }
@@ -1300,6 +1396,9 @@ export const createWorkspaceQueryWorkerClient = (
 
       upserts.push({
         ...(bodyText !== undefined ? { bodyText } : {}),
+        ...(storeBlocks && docSnapshot !== undefined
+          ? { document: docSnapshot }
+          : {}),
         grantGeneration: packet.grantGeneration,
         recordSync,
         summary: item.summary,
@@ -1434,6 +1533,10 @@ export const createWorkspaceQueryWorkerClient = (
     if (packet.extractionError === undefined && packet.entries.length === 0) {
       return;
     }
+    // Advance per-doc revocation fences synchronously before queuing async ingest work so
+    // any in-flight getDocumentSkeleton/hydrateBlocks RPC for that doc cannot return revoked
+    // data while leaving unrelated documents unaffected.
+    bumpPacketRevocations(packet);
 
     enqueueLocalPost(async () => {
       if (closed || clientNeedsRebuild) return;
@@ -1482,7 +1585,8 @@ export const createWorkspaceQueryWorkerClient = (
         const packet = stageWorkerDelta(
           untypedWorkspace,
           delta,
-          bodyTextExtractor
+          bodyTextExtractor,
+          storeBlocks
         );
 
         forwardStagedPacket(untypedWorkspace, packet, onError);
@@ -1507,6 +1611,7 @@ export const createWorkspaceQueryWorkerClient = (
           DocId,
           Readonly<{
             bodyText: string;
+            document?: EditorDocumentValue;
             records: Readonly<Record<string, Readonly<Record<string, string>>>>;
           }>
         >();
@@ -1521,6 +1626,7 @@ export const createWorkspaceQueryWorkerClient = (
 
               initialHydrated.set(summary.id, {
                 bodyText: bodyTextExtractor(value, summary.id),
+                ...(storeBlocks ? { document: value } : {}),
                 records: extractPublicDocumentRecords(value),
               });
             }
@@ -1574,6 +1680,9 @@ export const createWorkspaceQueryWorkerClient = (
             if (hydrated !== undefined) {
               upserts.push({
                 bodyText: hydrated.bodyText,
+                ...(storeBlocks && hydrated.document !== undefined
+                  ? { document: hydrated.document }
+                  : {}),
                 recordSync: { kind: 'replace', records: hydrated.records },
                 summary,
               });
@@ -1591,6 +1700,7 @@ export const createWorkspaceQueryWorkerClient = (
               if (coldDoc !== null) {
                 upserts.push({
                   bodyText: bodyTextExtractor(coldDoc, summary.id),
+                  ...(storeBlocks ? { document: coldDoc } : {}),
                   recordSync: {
                     kind: 'replace',
                     records: extractPublicDocumentRecords(coldDoc),
@@ -1618,6 +1728,12 @@ export const createWorkspaceQueryWorkerClient = (
             invalidateContent.length > 0 ||
             upserts.length > 0
           ) {
+            for (const docId of removes) {
+              bumpDocRevocation(docId);
+            }
+            for (const summary of invalidateContent) {
+              bumpDocRevocation(summary.id);
+            }
             await callRpc('ingest', { invalidateContent, removes, upserts });
           }
         }).catch((error: unknown) => {
@@ -1670,8 +1786,59 @@ export const createWorkspaceQueryWorkerClient = (
       await callRpc('flush', undefined, undefined, rebuildTimeoutMs);
     },
 
+    getDocumentSkeleton: async (docId, skeletonOptions) => {
+      assertOpen();
+      await awaitLocalPostBarrier(skeletonOptions?.signal);
+      assertOpen();
+      assertClientReadyForQuery();
+      const fenceBefore = docRevocationFence(docId);
+      const result = await callRpc<DocumentSkeleton | null>(
+        'getDocumentSkeleton',
+        {
+          docId,
+          ...(skeletonOptions ? { options: stripSignal(skeletonOptions) } : {}),
+        },
+        skeletonOptions?.signal
+      );
+
+      // Fence late worker replies against mid-flight revocations / clears for this doc.
+      if (isDocFenceChanged(docId, fenceBefore)) return null;
+
+      return result;
+    },
+
+    hydrateBlocks: async (docId, query, hydrateOptions) => {
+      assertOpen();
+      await awaitLocalPostBarrier(hydrateOptions?.signal);
+      assertOpen();
+      assertClientReadyForQuery();
+      const fenceBefore = docRevocationFence(docId);
+      const result = await callRpc<DocumentBlockBatch | null>(
+        'hydrateBlocks',
+        { docId, query },
+        hydrateOptions?.signal
+      );
+
+      if (isDocFenceChanged(docId, fenceBefore)) return null;
+
+      return result;
+    },
+
     ingest: async (batch: WorkspaceQueryIngestBatch) => {
       assertOpen();
+      if (batch.clear === true) {
+        clientClearEpoch += 1;
+      }
+      if (batch.removes !== undefined) {
+        for (const docId of batch.removes) {
+          bumpDocRevocation(docId);
+        }
+      }
+      if (batch.invalidateContent !== undefined) {
+        for (const summary of batch.invalidateContent) {
+          bumpDocRevocation(summary.id);
+        }
+      }
       const hasNonPurgeWrites =
         (batch.upserts !== undefined && batch.upserts.length > 0) ||
         (batch.invalidateContent !== undefined &&
@@ -1735,9 +1902,15 @@ export const createWorkspaceQueryWorkerClient = (
         if (untypedWs !== null) {
           activeRebuildWorkspace = untypedWs;
           stopRebuildDelta = untypedWs.subscribeDeltas((delta) => {
-            bufferedPackets.push(
-              stageWorkerDelta(untypedWs, delta, bodyTextExtractor)
+            const staged = stageWorkerDelta(
+              untypedWs,
+              delta,
+              bodyTextExtractor,
+              storeBlocks
             );
+
+            bumpPacketRevocations(staged);
+            bufferedPackets.push(staged);
           });
         }
 
@@ -1769,6 +1942,7 @@ export const createWorkspaceQueryWorkerClient = (
                 DocId,
                 Readonly<{
                   bodyText: string;
+                  document?: EditorDocumentValue;
                   records: Readonly<
                     Record<string, Readonly<Record<string, string>>>
                   >;
@@ -1783,6 +1957,7 @@ export const createWorkspaceQueryWorkerClient = (
 
                   hydratedByDocId.set(summary.id, {
                     bodyText: bodyTextExtractor(value, summary.id),
+                    ...(storeBlocks ? { document: value } : {}),
                     records: extractPublicDocumentRecords(value),
                   });
                 }
@@ -1796,6 +1971,9 @@ export const createWorkspaceQueryWorkerClient = (
                 if (hydrated !== undefined) {
                   chunk.push({
                     bodyText: hydrated.bodyText,
+                    ...(hydrated.document !== undefined
+                      ? { document: hydrated.document }
+                      : {}),
                     recordSync: {
                       kind: 'replace',
                       records: hydrated.records,
@@ -1818,6 +1996,9 @@ export const createWorkspaceQueryWorkerClient = (
                       coldDoc !== null
                         ? bodyTextExtractor(coldDoc, summary.id)
                         : '',
+                    ...(storeBlocks && coldDoc !== null
+                      ? { document: coldDoc }
+                      : {}),
                     recordSync: {
                       kind: 'replace',
                       records:
@@ -1949,6 +2130,21 @@ export const createWorkspaceQueryWorkerClient = (
       return () => {
         listeners.delete(listener);
       };
+    },
+
+    updateBlockHeightHints: async (docId, layoutKey, hints) => {
+      assertOpen();
+      const fenceBefore = docRevocationFence(docId);
+
+      return enqueueLocalPost(async () => {
+        if (isDocFenceChanged(docId, fenceBefore)) return 0;
+
+        return callRpc<number>('updateBlockHeightHints', {
+          docId,
+          hints,
+          layoutKey,
+        });
+      });
     },
 
     verifyIntegrity: async () => {
