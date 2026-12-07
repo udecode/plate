@@ -2874,6 +2874,9 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
     decorationStore ? getStructuralPresenceSnapshot : getNoStructural,
     decorationStore ? getStructuralPresenceSnapshot : getNoStructural
   );
+  // Keep SSR-hydrated block nodes mounted so hydration never detaches live
+  // element refs before switching to client-only imperative block flow.
+  const [mountedFromSSR] = React.useState(() => !hydrated);
   const nativeScope = React.useMemo(() => ({ editor }), [editor]);
   const [fallbackScope, setFallbackScope] = React.useState<object | null>(null);
   const handleNativeBlockFlowFallback = React.useCallback(() => {
@@ -2884,6 +2887,7 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
   );
   const useNativeBlockFlow =
     hydrated &&
+    !mountedFromSSR &&
     canRenderImperativeTextFlow &&
     !viewportPlan &&
     rootBlockIndex.foldByStartKey.size === 0 &&

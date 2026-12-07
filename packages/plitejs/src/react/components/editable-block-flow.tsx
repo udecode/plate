@@ -296,19 +296,26 @@ export const EditableBlockFlow = ({
       };
       syncWidgetsRef.current = syncRootBlockWidgets;
 
+      const runOwned = <T,>(fn: () => T): T =>
+        editableRuntime
+          ? editableRuntime.runOwnedDOMMutation('scheduler', fn)
+          : fn();
+
       const cleanupAll = () => {
-        clearWidgetContainers();
-        for (const rec of topRecords) {
-          reconciler.unbindSubtree(rec);
-          if (rec.dom.parentNode === rootEl) {
-            markDOMSyncMutationTarget(rootEl, 'childList');
-            rec.dom.remove();
+        runOwned(() => {
+          clearWidgetContainers();
+          for (const rec of topRecords) {
+            reconciler.unbindSubtree(rec);
+            if (rec.dom.parentNode === rootEl) {
+              markDOMSyncMutationTarget(rootEl, 'childList');
+              rec.dom.remove();
+            }
           }
-        }
-        topRecords = [];
-        elementRecordsByKey.clear();
-        textLeafRecordsByKey.clear();
-        textFlowByNodeKey.clear();
+          topRecords = [];
+          elementRecordsByKey.clear();
+          textLeafRecordsByKey.clear();
+          textFlowByNodeKey.clear();
+        });
       };
 
       const triggerFallback = () => {
@@ -378,20 +385,22 @@ export const EditableBlockFlow = ({
         }
         reconciler.resetBoundAnyDuringReconcile();
         const nextRootKeys = readSnapshotRootNodeKeys(snapshot.index);
-        const updated = reconciler.reconcileChildren(
-          editor,
-          rootEl,
-          topRecords,
-          snapshot.children,
-          [],
-          '',
-          '',
-          null,
-          snapshot.index,
-          nextRootKeys,
-          getTailAnchor(rootEl),
-          schemaChanged,
-          expandedForceKeys
+        const updated = runOwned(() =>
+          reconciler.reconcileChildren(
+            editor,
+            rootEl,
+            topRecords,
+            snapshot.children,
+            [],
+            '',
+            '',
+            null,
+            snapshot.index,
+            nextRootKeys,
+            getTailAnchor(rootEl),
+            schemaChanged,
+            expandedForceKeys
+          )
         );
 
         if (!updated) {
@@ -400,7 +409,7 @@ export const EditableBlockFlow = ({
           return;
         }
         topRecords = updated;
-        syncRootBlockWidgets(rootBlockWidgetsRef.current);
+        runOwned(() => syncRootBlockWidgets(rootBlockWidgetsRef.current));
         IS_NODE_MAP_DIRTY.set(editor, false);
         editableRuntime?.claimReactCommit();
         if (reconciler.consumeBoundAnyDuringReconcile()) {
@@ -457,11 +466,7 @@ export const EditableBlockFlow = ({
         }
       };
 
-      if (editableRuntime) {
-        editableRuntime.runOwnedDOMMutation('scheduler', runInitialBuild);
-      } else {
-        runInitialBuild();
-      }
+      runOwned(runInitialBuild);
 
       if (!mountOk) {
         for (const rec of initialBuilt) reconciler.unbindSubtree(rec);
@@ -471,12 +476,14 @@ export const EditableBlockFlow = ({
       }
 
       topRecords = initialBuilt;
-      markDOMSyncMutationTarget(rootEl, 'childList');
-      const initialTailAnchor = getTailAnchor(rootEl);
+      runOwned(() => {
+        markDOMSyncMutationTarget(rootEl, 'childList');
+        const initialTailAnchor = getTailAnchor(rootEl);
 
-      if (initialTailAnchor) initialTailAnchor.before(fragment);
-      else rootEl.append(fragment);
-      syncRootBlockWidgets(rootBlockWidgetsRef.current);
+        if (initialTailAnchor) initialTailAnchor.before(fragment);
+        else rootEl.append(fragment);
+        syncRootBlockWidgets(rootBlockWidgetsRef.current);
+      });
       IS_NODE_MAP_DIRTY.set(editor, false);
       editableRuntime?.claimReactCommit();
 
@@ -679,36 +686,40 @@ export const EditableBlockFlow = ({
       const unsubscribeNodeDecorations =
         decorationStore?.subscribeAllNodeDecorations?.((changedNodeKeys) => {
           if (disposed || fellBack) return;
-          for (const key of changedNodeKeys) {
-            const rec = elementRecordsByKey.get(key);
+          runOwned(() => {
+            for (const key of changedNodeKeys) {
+              const rec = elementRecordsByKey.get(key);
 
-            if (!rec) continue;
-            const nextDecs = decorationStore.getNodeDecorationsSnapshot(key);
+              if (!rec) continue;
+              const nextDecs = decorationStore.getNodeDecorationsSnapshot(key);
 
-            if (nextDecs.length > 0) {
-              applyNodeDecorationsToElement(rec.dom, nextDecs);
-              rec.hasNodeDecorations = true;
-            } else if (rec.hasNodeDecorations) {
-              clearNodeDecorationsFromElement(rec.dom);
-              rec.hasNodeDecorations = false;
+              if (nextDecs.length > 0) {
+                applyNodeDecorationsToElement(rec.dom, nextDecs);
+                rec.hasNodeDecorations = true;
+              } else if (rec.hasNodeDecorations) {
+                clearNodeDecorationsFromElement(rec.dom);
+                rec.hasNodeDecorations = false;
+              }
             }
-          }
+          });
         });
 
       const unsubscribeRenderedAttributes = subscribeNodeRenderedAttributes?.(
         (changedNodeKeys) => {
           if (disposed || fellBack || !getNodeRenderedAttributes) return;
-          for (const key of changedNodeKeys) {
-            const rec = elementRecordsByKey.get(key);
+          runOwned(() => {
+            for (const key of changedNodeKeys) {
+              const rec = elementRecordsByKey.get(key);
 
-            if (!rec) continue;
-            rec.appliedRenderedAttrs = syncElementRenderedAttributes(
-              rec.dom,
-              rec.spec,
-              rec.appliedRenderedAttrs,
-              getNodeRenderedAttributes(key)
-            );
-          }
+              if (!rec) continue;
+              rec.appliedRenderedAttrs = syncElementRenderedAttributes(
+                rec.dom,
+                rec.spec,
+                rec.appliedRenderedAttrs,
+                getNodeRenderedAttributes(key)
+              );
+            }
+          });
         }
       );
 
