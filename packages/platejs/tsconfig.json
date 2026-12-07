@@ -82,6 +82,7 @@
       "platejs/pagination": ["./src/pagination/index.ts"],
       "platejs/pagination/react": ["./src/pagination/react/index.ts"],
       "platejs/playbook": ["./src/playbook/index.ts"],
+      "platejs/prompt-editor": ["./src/features/prompt-editor/index.ts"],
       "platejs/react": ["./src/react/index.tsx"],
       "platejs/react/virtualized": ["./src/react/virtualized.tsx"],
       "platejs/reference": ["./src/features/reference/index.ts"],

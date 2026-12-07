@@ -11,9 +11,8 @@ import {
 } from 'lucide-react';
 import {
   type Anchor,
-  ContentSlice,
   type Descendant,
-  editorCommands,
+  type Editor as BaseEditor,
   ElementApi,
   NodeApi,
   PathApi,
@@ -22,11 +21,14 @@ import {
   type Range,
   RangeApi,
   TextApi,
-  txLocate,
 } from 'platejs';
 import { type CopilotCompleteOptions, CopilotPlugin } from 'platejs/ai/react';
 import type { ComboboxCompletion } from 'platejs/combobox/react';
 import { MentionPlugin } from 'platejs/mention/react';
+import {
+  PROMPT_EDITOR_RECEIVE_TAG,
+  PromptEditorPlugin,
+} from 'platejs/prompt-editor';
 import {
   definePlugin,
   type EditableSiblingProps,
@@ -103,6 +105,10 @@ export type PromptEditorHandle = {
     }
   ) => boolean;
   focus: () => void;
+  insertMention: (
+    item: { label?: string; ref: string },
+    options?: { focus?: boolean; trailingSpace?: boolean }
+  ) => boolean;
 };
 
 /** Context passed to a `PromptEditor` inline ghost-text completion provider. */
@@ -202,7 +208,6 @@ const EMPTY_COMMANDS: readonly PromptCommand[] = [];
 const EMPTY_SKILLS: readonly PromptSkill[] = [];
 const EMPTY_SLOTS: readonly PromptSlotSpec[] = [];
 const EMPTY_PINNED_SKILLS: readonly string[] = [];
-const RECEIVE = 'prompt-editor-receive';
 const DEFAULT_COMPLETION_DEBOUNCE_MS = 300;
 const DEFAULT_SEARCH_TIMEOUT_MS = 5000;
 const REF_QUERY_PATTERN = /[a-zA-Z0-9._:/-]/;
@@ -255,7 +260,7 @@ const getBlockFenceStates = (
   return states;
 };
 
-const isSelectionInCodeContext = (editor: Editor): boolean => {
+const isSelectionInCodeContext = (editor: BaseEditor): boolean => {
   const sel = editor.read.selection();
 
   if (!sel || !RangeApi.isCollapsed(sel)) return false;
@@ -437,21 +442,22 @@ const toValue = (message: string, mentionType: string) =>
     return { children, type: 'paragraph' };
   });
 
-const collectDocMentions = (
+const countDocMentions = (
   nodes: readonly Descendant[],
-  mentionType: string,
-  out = new Set<string>()
-) => {
+  mentionType: string
+): number => {
+  let count = 0;
+
   for (const node of nodes) {
     if (!ElementApi.isElement(node)) continue;
     if (isMention(node, mentionType)) {
-      out.add(`${node.ref}\0${node.label ?? node.ref}`);
+      count += 1;
     } else {
-      collectDocMentions(node.children, mentionType, out);
+      count += countDocMentions(node.children, mentionType);
     }
   }
 
-  return out;
+  return count;
 };
 
 const menuShowsMatch = (root: HTMLElement) => {
@@ -470,23 +476,31 @@ const menuShowsMatch = (root: HTMLElement) => {
 };
 
 /**
- * Presses the form's first enabled submit button. With `report`, the parent
+ * Presses the form's first submit button if enabled. With `report`, the parent
  * renders the just-typed text before the click.
  */
-const submitPromptForm = (editor: Editor, report?: () => void) => {
+const submitPromptForm = (editor: BaseEditor, report?: () => void): boolean => {
   const form = editor.api.dom.root()?.closest('form');
 
-  if (!form) return;
+  if (!form) return false;
   if (report) flushSync(report);
+
+  const view = form.ownerDocument.defaultView;
+  const ButtonCtor = view?.HTMLButtonElement ?? globalThis.HTMLButtonElement;
+  const InputCtor = view?.HTMLInputElement ?? globalThis.HTMLInputElement;
 
   const send = Array.from(form.elements).find(
     (control): control is HTMLButtonElement | HTMLInputElement =>
-      (control instanceof HTMLButtonElement ||
-        control instanceof HTMLInputElement) &&
+      ((typeof ButtonCtor === 'function' && control instanceof ButtonCtor) ||
+        (typeof InputCtor === 'function' && control instanceof InputCtor)) &&
       control.type === 'submit'
   );
 
-  if (send && !send.disabled) send.click();
+  if (!send || send.disabled) return false;
+
+  send.click();
+
+  return true;
 };
 
 type OpenCiteCommentState = {
@@ -508,6 +522,7 @@ type PromptEditorCallbacks = {
     element: MentionPreviewElement,
     signal: AbortSignal
   ) => Promise<React.ReactNode>;
+  menuPlacement: 'bottom' | 'top';
   openCiteComment: OpenCiteCommentState | null;
   pinnedSkills: readonly string[];
   recordResolvedItems: (items: readonly PromptEditorItem[]) => void;
@@ -526,33 +541,7 @@ type PromptEditorCallbacks = {
 const PromptEditorRuntimeContext =
   React.createContext<PromptEditorCallbacks | null>(null);
 
-const toPlainTextSlice = (data: string) =>
-  ContentSlice.fromJSON({
-    content: data
-      .replaceAll('\r\n', '\n')
-      .replaceAll('\r', '\n')
-      .split('\n')
-      .map((line) => ({ children: [{ text: line }], type: 'paragraph' })),
-    openEnd: 1,
-    openStart: 1,
-  });
-
-const PromptEditorPlugin = definePlugin('promptEditor', {
-  dataTransferFormats: [
-    {
-      accept: ({ snapshot }) => !snapshot.getData('text/html'),
-      decode: ({ data }) => toPlainTextSlice(data),
-      mimeType: 'text/plain',
-      priority: 10,
-      scope: 'document',
-    },
-    {
-      decode: ({ data }) => toPlainTextSlice(data),
-      mimeType: 'text/markdown',
-      priority: 10,
-      scope: 'document',
-    },
-  ],
+const PromptEditorUiPlugin = definePlugin('promptEditorUi', {
   initialState: (): {
     completionProvider: PromptCompletionProvider | null;
     hasCommands: boolean;
@@ -560,10 +549,7 @@ const PromptEditorPlugin = definePlugin('promptEditor', {
     hasItems: boolean;
     hasRefSources: boolean;
     hasSkills: boolean;
-    isKnownChip: (ref: string, label: string) => boolean;
-    isReceiving: boolean;
     markdownReveal: boolean;
-    report: () => void;
     slots: readonly PromptSlotSpec[];
   } => ({
     completionProvider: null,
@@ -572,10 +558,7 @@ const PromptEditorPlugin = definePlugin('promptEditor', {
     hasItems: false,
     hasRefSources: false,
     hasSkills: false,
-    isKnownChip: () => false,
-    isReceiving: false,
     markdownReveal: false,
-    report: () => {},
     slots: EMPTY_SLOTS,
   }),
 }).extend(({ editor, store }) => ({
@@ -677,101 +660,24 @@ const PromptEditorPlugin = definePlugin('promptEditor', {
     },
     static: false,
   },
-  commands: ({ around }) => [
-    // A chip pasted from another document keeps its id only when this field
-    // offers the same item or already holds it in this draft.
-    around(editorCommands.replaceSlice, ({ input, next }) => {
-      const { isKnownChip } = store.get();
-      const mentionType = editor.plugin(MentionPlugin).schema.type;
-      const existingChips = collectDocMentions(
-        editor.read.children(),
-        mentionType
-      );
-      const keepKnownChips = (nodes: readonly Descendant[]): Descendant[] =>
-        nodes.map((node) => {
-          if (!ElementApi.isElement(node)) return node;
-          if (isCiteNode(node)) return node;
-          if (!isMention(node, mentionType)) {
-            return { ...node, children: keepKnownChips(node.children) };
-          }
-
-          const label = node.label ?? node.ref;
-          const known =
-            existingChips.has(`${node.ref}\0${label}`) ||
-            isKnownChip(node.ref, label);
-
-          return known ? node : { text: label };
-        });
-
-      return next({
-        ...input,
-        slice: ContentSlice.withContent(
-          input.slice,
-          keepKnownChips(input.slice.content),
-          { open: 'preserve' }
-        ),
-      });
-    }),
-  ],
-  on: {
-    commit: () => {
-      if (!hasActiveComboboxQuery(editor)) return;
-
-      const copilot = editor.plugin(CopilotPlugin);
-
-      if (!copilot.installed) return;
-
-      const { abortController, suggestionNodes } = copilot.store.get();
-
-      if (suggestionNodes.length > 0 || abortController) {
-        copilot.api.stop();
-        copilot.update.reject();
-      }
-    },
-  },
-  shortcuts: {
-    send: {
-      keys: 'enter',
-      handler: () => {
-        const root = editor.api.dom.root();
-
-        if (!root || menuShowsMatch(root)) return;
-
-        submitPromptForm(editor, store.get().report);
-      },
-    },
-  },
-  update: ({ tx }) => ({
-    setMessage: txLocate(false, (message: string) => {
-      const hadSelection = tx.selection() !== null;
-
-      tx.value.replace({
-        children: toValue(message, editor.plugin(MentionPlugin).schema.type),
-      });
-
-      const end = tx.points.end([]);
-
-      if (hadSelection && end) tx.selection.set(end);
-    }),
-  }),
 }));
 
 const MENTION_PREVIOUS_CHAR_PATTERN = /^$|^[\s"']$/;
 
 const hasPromptItems = (editor: Editor) =>
-  editor.plugin(PromptEditorPlugin).store.get('hasItems') &&
+  editor.plugin(PromptEditorUiPlugin).store.get('hasItems') &&
   !isSelectionInCodeContext(editor);
 
 const hasPromptCommands = (editor: Editor) =>
-  editor.plugin(PromptEditorPlugin).store.get('hasCommands') &&
+  editor.plugin(PromptEditorUiPlugin).store.get('hasCommands') &&
   !isSelectionInCodeContext(editor);
 
 const hasPromptSkills = (editor: Editor) =>
-  editor.plugin(PromptEditorPlugin).store.get('hasSkills') &&
+  editor.plugin(PromptEditorUiPlugin).store.get('hasSkills') &&
   !isSelectionInCodeContext(editor);
 
 const hasPromptRefSources = (editor: Editor) =>
-  editor.plugin(PromptEditorPlugin).store.get('hasRefSources') &&
+  editor.plugin(PromptEditorUiPlugin).store.get('hasRefSources') &&
   !isSelectionInCodeContext(editor);
 
 const ACTIVE_AT_QUERY_RE = /(?:^|[\s"'])@[^\s]*$/;
@@ -779,7 +685,7 @@ const ACTIVE_SLASH_QUERY_RE = /(?:^|[\s"'])\/[^\s]*$/;
 const ACTIVE_SKILL_QUERY_RE = /(?:^|[\s"'])\$([^\s]*)$/;
 const ACTIVE_REF_QUERY_RE = /(?:^|[\s"'])#[a-zA-Z0-9._:/-]*$/;
 
-const hasActiveComboboxQuery = (editor: Editor) => {
+const hasActiveComboboxQuery = (editor: BaseEditor) => {
   const selection = editor.read.selection();
 
   if (!selection || !RangeApi.isCollapsed(selection)) return false;
@@ -789,7 +695,7 @@ const hasActiveComboboxQuery = (editor: Editor) => {
   if (!entry || !TextApi.isText(entry[0])) return false;
 
   const beforeCaret = entry[0].text.slice(0, selection.anchor.offset);
-  const state = editor.plugin(PromptEditorPlugin).store.get();
+  const state = editor.plugin(PromptEditorUiPlugin).store.get();
 
   if (state.hasItems && ACTIVE_AT_QUERY_RE.test(beforeCaret)) return true;
   if (state.hasCommands && ACTIVE_SLASH_QUERY_RE.test(beforeCaret)) return true;
@@ -805,11 +711,12 @@ const hasActiveComboboxQuery = (editor: Editor) => {
 };
 
 const canTriggerPromptCompletion = (editor: Editor) => {
-  const state = editor.plugin(PromptEditorPlugin).store.get();
+  const uiState = editor.plugin(PromptEditorUiPlugin).store.get();
+  const prompt = editor.plugin(PromptEditorPlugin);
 
-  if (!state.hasCompletion || state.isReceiving) return false;
+  if (!uiState.hasCompletion || prompt.store.get('isReceiving')) return false;
   if (editor.read.view.isReadOnly()) return false;
-  if (hasActiveComboboxQuery(editor) || isSelectionInCodeContext(editor)) {
+  if (prompt.read.isTriggerActive() || isSelectionInCodeContext(editor)) {
     return false;
   }
 
@@ -1180,6 +1087,8 @@ type PendingPromptCommand = {
 
 function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
   const editor = useEditor();
+  const runtime = React.useContext(PromptEditorRuntimeContext);
+  const menuPlacement = runtime?.menuPlacement ?? 'bottom';
   const [drillState, setDrillState] = React.useState<{
     anchorKey: string;
     sourceId: string;
@@ -1337,6 +1246,7 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
           description={pendingCommand.command.description}
           inlineArg={pendingCommand.inlineArg}
           open={true}
+          side={menuPlacement}
           title={pendingCommand.command.label}
           onCancel={cancelPendingCommand}
           onSubmit={(values) => {
@@ -1603,10 +1513,14 @@ function PromptEditorOptions({
     }));
   }, [activeSource, options, query]);
 
+  const comboboxPlacement =
+    runtime?.menuPlacement === 'top' ? 'top-start' : 'bottom-start';
+
   return (
     <InlineComboboxContent
       aria-busy={isSearching || undefined}
       className="my-1.5"
+      placement={comboboxPlacement}
     >
       {activeSource ? (
         <div
@@ -1732,8 +1646,11 @@ function PromptCommandOptions({
     return { inlineArg: '', matched: EMPTY_COMMANDS };
   }, [commands, query]);
 
+  const comboboxPlacement =
+    runtime?.menuPlacement === 'top' ? 'top-start' : 'bottom-start';
+
   return (
-    <InlineComboboxContent className="my-1.5">
+    <InlineComboboxContent className="my-1.5" placement={comboboxPlacement}>
       <InlineComboboxEmpty>No commands</InlineComboboxEmpty>
       <InlineComboboxGroup>
         {matched.map((command) => {
@@ -1907,8 +1824,11 @@ function PromptSkillOptions({
 
   if (isCurrency) return null;
 
+  const comboboxPlacement =
+    runtime?.menuPlacement === 'top' ? 'top-start' : 'bottom-start';
+
   return (
-    <InlineComboboxContent className="my-1.5">
+    <InlineComboboxContent className="my-1.5" placement={comboboxPlacement}>
       <InlineComboboxEmpty>No skills</InlineComboboxEmpty>
       <InlineComboboxGroup>
         <InlineComboboxGroupLabel>Skills &amp; Modes</InlineComboboxGroupLabel>
@@ -2141,12 +2061,16 @@ function PromptRefOptions() {
     [combinedItems, query]
   );
 
+  const comboboxPlacement =
+    runtime?.menuPlacement === 'top' ? 'top-start' : 'bottom-start';
+
   // Never set `aria-busy` while 0 options match so pressing Enter on a literal
   // `#heading` or unmatched ref query is never swallowed during async search.
   return (
     <InlineComboboxContent
       aria-busy={isSearching && options.length > 0 ? true : undefined}
       className="my-1.5"
+      placement={comboboxPlacement}
     >
       <InlineComboboxEmpty role={isSearching ? 'status' : undefined}>
         {isSearching ? 'Searching…' : 'No matching references'}
@@ -2203,6 +2127,7 @@ export function PromptEditor({
   items,
   loadChipPreview,
   markdownReveal,
+  menuPlacement = 'bottom',
   name,
   pinnedSkills,
   placeholder,
@@ -2258,6 +2183,8 @@ export function PromptEditor({
   ) => Promise<React.ReactNode>;
   /** Enables dimmed-delimiter live Markdown styling over text leaves. */
   markdownReveal?: boolean;
+  /** Preferred vertical placement for `@`, `/`, `$`, `#` menus and argument popovers. Defaults to `'bottom'`. */
+  menuPlacement?: 'bottom' | 'top';
   /** The key the message takes in the form's `FormData`. */
   name?: string;
   /** Currently pinned `$` skill names (Custom Modes). */
@@ -2392,7 +2319,19 @@ export function PromptEditor({
             reject: null,
           },
         }),
-        PromptEditorPlugin,
+        PromptEditorPlugin.configure({
+          initialState: {
+            isTriggerActive: hasActiveComboboxQuery,
+            parseValue: (message, currentEditor) =>
+              toValue(message, currentEditor.plugin(MentionPlugin).schema.type),
+            serializeValue: (children, currentEditor) =>
+              toMessage(
+                children,
+                currentEditor.plugin(MentionPlugin).schema.type
+              ),
+          },
+        }),
+        PromptEditorUiPlugin,
       ],
       initialValue: ({ editor: created }) =>
         toValue(value ?? '', created.plugin(MentionPlugin).schema.type),
@@ -2400,12 +2339,13 @@ export function PromptEditor({
     []
   );
   const prompt = editor.plugin(PromptEditorPlugin);
+  const promptUi = editor.plugin(PromptEditorUiPlugin);
   const copilot = editor.plugin(CopilotPlugin);
   const mentionType = editor.plugin(MentionPlugin).schema.type;
   const providerCompleteOptions = React.useMemo<CopilotCompleteOptions>(
     () => ({
       complete: ({ editor: currentEditor, signal }) => {
-        const provider = prompt.store.get('completionProvider');
+        const provider = promptUi.store.get('completionProvider');
 
         if (!provider) return null;
 
@@ -2422,15 +2362,16 @@ export function PromptEditor({
         return provider({ message, prefix, signal, suffix });
       },
     }),
-    [prompt]
+    [promptUi]
   );
   const [dragOver, setDragOver] = React.useState(false);
   const [openCiteComment, setOpenCiteComment] =
     React.useState<OpenCiteCommentState | null>(null);
-  const reported = React.useRef(value ?? '');
   const autoFocusOnMount = React.useRef(Boolean(autoFocus && !disabled));
   // Bounded ref cache of async search hits, cleared whenever `sources` changes.
   const resolvedItemsRef = React.useRef(new Map<string, PromptEditorItem>());
+  // Persistent allowlist for imperatively inserted chips so cut/paste keeps their refs.
+  const insertedChipsRef = React.useRef(new Set<string>());
   const rawPasteUntilRef = React.useRef(0);
   const historyStateRef = React.useRef<PromptHistoryState | null>(null);
   const [, renderAgain] = React.useReducer((count: number) => count + 1, 0);
@@ -2500,6 +2441,10 @@ export function PromptEditor({
       findChipItem: (chipRef) =>
         staticCatalogMap.get(chipRef) ?? resolvedItemsRef.current.get(chipRef),
       isKnownChip: (chipRef, chipLabel) => {
+        if (insertedChipsRef.current.has(`${chipRef}\0${chipLabel}`)) {
+          return true;
+        }
+
         const hit =
           staticCatalogMap.get(chipRef) ??
           resolvedItemsRef.current.get(chipRef);
@@ -2508,6 +2453,7 @@ export function PromptEditor({
       },
       items: items ?? EMPTY_ITEMS,
       loadChipPreview,
+      menuPlacement,
       onJumpToCite,
       onPinSkill,
       onSubmitCiteAndSend: () =>
@@ -2536,6 +2482,7 @@ export function PromptEditor({
       editor,
       items,
       loadChipPreview,
+      menuPlacement,
       onJumpToCite,
       onPinSkill,
       openCiteComment,
@@ -2549,9 +2496,8 @@ export function PromptEditor({
   );
 
   const report = () => {
-    const message = toMessage(editor.read.children(), mentionType);
+    const message = prompt.read.message();
 
-    reported.current = message;
     onChange?.(message);
     if (value !== undefined) renderAgain();
   };
@@ -2657,8 +2603,107 @@ export function PromptEditor({
         return true;
       },
       focus: () => editor.api.dom.focus(),
+      insertMention: (
+        item: { label?: string; ref: string },
+        options?: { focus?: boolean; trailingSpace?: boolean }
+      ) => {
+        if (
+          disabled ||
+          editor.read.view.isReadOnly() ||
+          typeof item.ref !== 'string' ||
+          item.ref.trim().length === 0
+        ) {
+          return false;
+        }
+
+        let inserted = false;
+        const addTrailingSpace = options?.trailingSpace !== false;
+
+        editor.update({ history: 'new-batch' }, (tx) => {
+          const selection = tx.selection();
+
+          if (!selection) {
+            const end = tx.points.end([]);
+
+            if (!end) return;
+            tx.selection.set({ anchor: end, focus: end });
+          } else if (!RangeApi.isCollapsed(selection)) {
+            tx.text.delete({ at: selection });
+          }
+
+          const target = tx.selection()?.anchor;
+
+          if (!target) return;
+
+          const leaf = tx.nodes.get(target.path)?.[0];
+          let needsLeadingSpace = false;
+
+          if (TextApi.isText(leaf) && target.offset > 0) {
+            needsLeadingSpace = !/\s/.test(leaf.text[target.offset - 1] ?? '');
+          } else if (target.offset === 0 && (target.path.at(-1) ?? 0) > 0) {
+            const prevSibling = tx.nodes.get(
+              PathApi.previous(target.path)
+            )?.[0];
+
+            if (ElementApi.isElement(prevSibling)) {
+              needsLeadingSpace = true;
+            } else if (
+              TextApi.isText(prevSibling) &&
+              prevSibling.text.length > 0
+            ) {
+              needsLeadingSpace = !/\s$/.test(prevSibling.text);
+            }
+          }
+
+          if (needsLeadingSpace) {
+            tx.text.insert(' ');
+          }
+
+          const mentionCountBefore = countDocMentions(
+            tx.children(),
+            mentionType
+          );
+
+          tx.plugin(MentionPlugin).insert(item, { trailingSpace: false });
+
+          if (
+            countDocMentions(tx.children(), mentionType) <= mentionCountBefore
+          ) {
+            return;
+          }
+
+          inserted = true;
+
+          if (!addTrailingSpace) return;
+
+          const afterCaret = tx.selection()?.anchor;
+
+          if (!afterCaret) return;
+
+          const afterLeaf = tx.nodes.get(afterCaret.path)?.[0];
+          const remainingText = TextApi.isText(afterLeaf)
+            ? afterLeaf.text.slice(afterCaret.offset)
+            : '';
+
+          if (!/^\s/.test(remainingText)) {
+            tx.text.insert(' ');
+          }
+        });
+
+        if (!inserted) return false;
+
+        const effectiveLabel = item.label?.trim() ? item.label : item.ref;
+
+        insertedChipsRef.current.add(`${item.ref}\0${effectiveLabel}`);
+
+        if (options?.focus !== false) {
+          editor.api.dom.focus();
+        }
+
+        return true;
+      },
     }),
-    [disabled, editor]
+    [disabled, editor, mentionType]
   );
 
   React.useLayoutEffect(() => {
@@ -2667,18 +2712,21 @@ export function PromptEditor({
   });
 
   React.useLayoutEffect(() => {
-    prompt.store.set({ report: () => reportRef.current() });
-  }, [prompt]);
+    prompt.store.set({
+      isKnownChip: runtimeCallbacks.isKnownChip,
+      onSubmit: ({ editor: currentEditor }) =>
+        submitPromptForm(currentEditor, () => reportRef.current()),
+    });
+  }, [prompt, runtimeCallbacks.isKnownChip]);
 
   React.useLayoutEffect(() => {
-    prompt.store.set({
+    promptUi.store.set({
       completionProvider: typeof complete === 'function' ? complete : null,
       hasCommands: Boolean(commands?.length),
       hasCompletion: Boolean(complete),
       hasItems: Boolean(items?.length || sources?.length),
       hasRefSources: Boolean(refSources?.length),
       hasSkills: Boolean(skills?.length),
-      isKnownChip: runtimeCallbacks.isKnownChip,
       markdownReveal: Boolean(markdownReveal),
       slots: slots ?? EMPTY_SLOTS,
     });
@@ -2687,9 +2735,8 @@ export function PromptEditor({
     complete,
     items,
     markdownReveal,
-    prompt,
+    promptUi,
     refSources,
-    runtimeCallbacks.isKnownChip,
     skills,
     slots,
     sources,
@@ -2711,15 +2758,8 @@ export function PromptEditor({
   }, [complete, completionDebounceMs, copilot, providerCompleteOptions]);
 
   React.useLayoutEffect(() => {
-    if (value === undefined || value === reported.current) return;
-
-    reported.current = value;
-    prompt.store.set({ isReceiving: true });
-    try {
-      prompt.update({ history: 'skip', tags: RECEIVE }).setMessage(value);
-    } finally {
-      prompt.store.set({ isReceiving: false });
-    }
+    if (value === undefined) return;
+    prompt.api.syncValue(value);
   });
 
   React.useEffect(() => {
@@ -2747,7 +2787,7 @@ export function PromptEditor({
     };
     const onSubmit = () => {
       editor.api.react.settleInput();
-      flushSync(prompt.store.get().report);
+      flushSync(() => reportRef.current());
     };
 
     form.addEventListener('formdata', onFormData);
@@ -2768,7 +2808,7 @@ export function PromptEditor({
       <EditorRoot
         editor={editor}
         onValueChange={({ commit }) => {
-          if (!commit.tags.includes(RECEIVE)) report();
+          if (!commit.tags.includes(PROMPT_EDITOR_RECEIVE_TAG)) report();
         }}
       >
         <EditorContent
@@ -3060,7 +3100,7 @@ export function PromptEditor({
             }
 
             editor.api.react.settleInput();
-            flushSync(prompt.store.get().report);
+            flushSync(() => reportRef.current());
             onKeyDownRef.current?.(event);
 
             if (

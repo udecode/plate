@@ -284,7 +284,37 @@ A `value` sets the same shape back: each tag becomes a chip, and each `\n` start
 - A `value` other than the last message the field reported replaces the text and puts the caret at the end. A change the app turns down, such as one past a length limit, puts the app's `value` back, as a controlled text area does.
 - `onKeyDown` runs after the @ and / menus and plain `Enter` send (`Enter` does not reach it; `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` reach it before the form-submit fallback). Call `event.preventDefault()` to handle keys such as `Cmd+Enter`, `Alt+Up`, `ArrowUp`, or `Backspace`, and skip events where `event.nativeEvent.isComposing || event.keyCode === 229`.
 
-Edit `PromptEditorPlugin` in the copied `prompt-editor.tsx` to change these rules.
+Edit `PromptEditorPlugin` configuration in the copied `prompt-editor.tsx` or import `PromptEditorPlugin` directly from `platejs/prompt-editor` for headless or custom composers.
+
+### Headless `PromptEditorPlugin`
+
+Import `PromptEditorPlugin` and `PROMPT_EDITOR_RECEIVE_TAG` from `platejs/prompt-editor` to reuse the prompt-editor core in headless editors or custom React UI without copying the full `<PromptEditor>` component:
+
+```ts
+import { createEditor } from 'platejs';
+import { BaseMentionPlugin } from 'platejs/mention';
+import { PromptEditorPlugin } from 'platejs/prompt-editor';
+
+const editor = createEditor({
+  plugins: [
+    BaseMentionPlugin,
+    PromptEditorPlugin.configure({
+      initialState: {
+        isKnownChip: (ref) => ref.startsWith('docs/'),
+        onSubmit: ({ message }) => {
+          console.log('submit:', message);
+        },
+      },
+    }),
+  ],
+});
+
+const prompt = editor.plugin(PromptEditorPlugin);
+prompt.api.syncValue('Review <mention ref="docs/spec.md">Spec</mention>');
+prompt.api.submit();
+```
+
+`PromptEditorPlugin` provides literal `text/plain` and `text/markdown` paste normalization preserving blank lines, `replaceSlice` unknown-chip stripping (retaining chips present in the draft or accepted by `isKnownChip`), active-trigger `CopilotPlugin` suppression (regardless of plugin order), IME-safe plain `Enter` submission (`shortcuts.send` and `api.submit()`), and controlled value sync (`read.message()`, `update.setMessage()`, and `api.syncValue()`).
 
 ## Limits
 
@@ -303,6 +333,7 @@ Edit `PromptEditorPlugin` in the copied `prompt-editor.tsx` to change these rule
 - `complete` (`PromptCompletionProvider | CopilotCompleteOptions` *(optional)*): Inline ghost-text completion provider (`({ message, prefix, signal, suffix }) => string | AsyncIterable<string> | null`) or `CopilotPlugin` completion options (`{ api, body?, fetch?, headers? }` or `{ complete }`).
 - `completionDebounceMs` (`number` *(optional)*): Debounce delay in milliseconds before requesting an inline ghost completion. Defaults to `300`.
 - `markdownReveal` (`boolean` *(optional)*): Enables linear-time dimmed-delimiter live Markdown styling over text leaves without hiding characters or shifting layout.
+- `menuPlacement` (`'bottom' | 'top'` *(optional)*): Preferred vertical placement for `@`, `/`, `$`, and `#` combobox menus and parameterized command popovers. Defaults to `'bottom'`.
 - `skills` (`readonly PromptSkill[]` *(optional)*): `$` skills and pinnable Custom Modes (`{ name, label, description?, group?, icon?, keywords?, template? }`). Currency queries such as `$100` auto-dismiss.
 - `pinnedSkills` (`readonly string[]` *(optional)*): Currently pinned `$` skill names rendered with a Pinned indicator.
 - `onPinSkill` (`(skill: PromptSkill) => void` *(optional)*): Called when the user pins a `$` skill via `Alt+Enter` or the row Pin button.
@@ -336,7 +367,7 @@ Edit `PromptEditorPlugin` in the copied `prompt-editor.tsx` to change these rule
 - `citeContainerRef` (`React.RefObject<HTMLElement | null>` *(optional)*): Scroll container queried to highlight and anchor the cited span when reopening a chip's comment popover.
 - `className` (`string` *(optional)*): Classes for the editable.
 - `onJumpToCite` (`(cite: PromptCite) => void` *(optional)*): Called when a user clicks an inline cite chip to jump back to its source passage.
-- `ref` (`React.Ref<PromptEditorHandle>` *(optional)*): Exposes `focus()` and `cite(cite, options?)`.
+- `ref` (`React.Ref<PromptEditorHandle>` *(optional)*): Exposes `focus()`, `cite(cite, options?)`, and `insertMention(item, options?)` (`{ focus?: boolean; trailingSpace?: boolean }`).
 
 ### parsePromptMessage
 

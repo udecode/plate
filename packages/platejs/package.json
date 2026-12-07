@@ -399,6 +399,11 @@
       "import": "./dist/playbook/index.js",
       "default": "./dist/playbook/index.js"
     },
+    "./prompt-editor": {
+      "types": "./dist/features/prompt-editor/index.d.ts",
+      "import": "./dist/features/prompt-editor/index.js",
+      "default": "./dist/features/prompt-editor/index.js"
+    },
     "./react": {
       "types": "./dist/react/index.d.ts",
       "import": "./dist/react/index.js",
@@ -635,6 +640,7 @@
     "lint:partition:pagination": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs pagination",
     "lint:partition:pagination-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs pagination-react",
     "lint:partition:playbook": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs playbook",
+    "lint:partition:prompt-editor": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs prompt-editor",
     "lint:partition:proxies": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs proxies",
     "lint:partition:react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs react",
     "lint:partition:react-core": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs react-core",
@@ -738,6 +744,7 @@
     "test:partition:non-printing": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs non-printing",
     "test:partition:non-printing-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs non-printing-react",
     "test:partition:pagination-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs pagination-react",
+    "test:partition:prompt-editor": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs prompt-editor",
     "test:partition:proxies": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs proxies",
     "test:partition:react-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs react-core",
     "test:partition:reference": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs reference",

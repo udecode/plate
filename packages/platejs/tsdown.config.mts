@@ -28,6 +28,7 @@ export const plateAdditionalEntries = [
   'src/features/media/index.ts',
   'src/features/mention/index.ts',
   'src/features/non-printing/index.ts',
+  'src/features/prompt-editor/index.ts',
   'src/features/reference/index.ts',
   'src/features/table/index.ts',
   'src/features/toc/index.ts',

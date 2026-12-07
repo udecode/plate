@@ -30,6 +30,10 @@ import {
   type SpeculativeLaneSnapshot,
   subscribeSharedEditorViewState,
 } from '../../facade';
+import {
+  PROMPT_EDITOR_RECEIVE_TAG,
+  PromptEditorPlugin,
+} from '../../features/prompt-editor';
 import { MarkdownPlugin, type MarkdownStream } from '../../markdown';
 import { type Editor, definePlugin } from '../../react/core';
 import type { EditorVisibilityFilter } from '../lib/editorAgent';
@@ -534,6 +538,17 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
       );
     };
 
+    const isPromptEditorSuppressed = () => {
+      const promptEditor = context.editor.plugin(PromptEditorPlugin);
+
+      if (!promptEditor.installed) return false;
+
+      return (
+        promptEditor.store.get('isReceiving') ||
+        promptEditor.read.isTriggerActive()
+      );
+    };
+
     const isWritable = () => {
       if (context.editor.read.view.isReadOnly()) return false;
 
@@ -668,7 +683,8 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
         context.store.get('abortController') === abortController &&
         !abortController.signal.aborted &&
         isWritable() &&
-        !isAIActive();
+        !isAIActive() &&
+        !isPromptEditorSuppressed();
       const abortActive = () => {
         void reader?.cancel().catch(() => {});
         void closeIterator();
@@ -895,6 +911,7 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
         !isWritable() ||
         isLoading ||
         isAIActive() ||
+        isPromptEditorSuppressed() ||
         commandEditor.read.view.isComposing() ||
         !triggerQuery?.({ editor: commandEditor })
       ) {
@@ -1035,7 +1052,7 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
           completeOptions.onError?.(error);
         },
         onFinish: (sourcePrompt: string, completion: string) => {
-          if (isAIActive()) return;
+          if (isAIActive() || isPromptEditorSuppressed()) return;
           if (blockKey && hasNonWritableAt(rootView, blockKey)) return;
 
           let finalNodes = session.lastGoodNodes;
@@ -1480,6 +1497,20 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
           const isHistoryRestore = commit.tags.includes('history-restore');
           const isHistoric = commit.tags.includes('historic');
           const live = readLiveLane();
+
+          if (
+            commit.tags.includes(PROMPT_EDITOR_RECEIVE_TAG) ||
+            isPromptEditorSuppressed()
+          ) {
+            if (live !== null || context.store.get().abortController) {
+              rejectOutsideTx();
+            }
+            stop();
+            syncStoreFromSnapshot(readCurrentLane()?.snap ?? null);
+            previousSelection = context.editor.read.selection();
+
+            return;
+          }
 
           if (
             !isHistoryRestore &&

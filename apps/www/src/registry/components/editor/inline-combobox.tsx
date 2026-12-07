@@ -2,6 +2,7 @@
 
 import {
   FloatingPortal,
+  type Placement,
   type VirtualElement,
   autoUpdate,
   flip,
@@ -784,12 +785,15 @@ const noAnchorRect = () => false;
 const InlineComboboxContent = ({
   className,
   footer,
+  placement = 'bottom-start',
   sideOffset = 4,
   onMouseDown,
   ...props
 }: React.HTMLAttributes<HTMLDivElement> & {
   /** Pinned below the scrolling list, so it never covers an option. */
   footer?: React.ReactNode;
+  /** Preferred Floating UI placement for the popover. Defaults to `'bottom-start'`. */
+  placement?: Placement;
   /** Gap in px between the trigger text and the popover. */
   sideOffset?: number;
 }) => {
@@ -889,29 +893,35 @@ const InlineComboboxContent = ({
     setClipped(clipped);
   }, [clipped, setClipped]);
 
-  const { context, floatingStyles, isPositioned, refs, update } =
-    useFloating<VirtualElement>({
-      middleware: [
-        offset(sideOffset),
-        flip(),
-        shift({ padding: 8 }),
-        size({
-          apply({ availableHeight, elements }) {
-            elements.floating.style.setProperty(
-              '--popover-available-height',
-              `${Math.max(0, availableHeight)}px`
-            );
-          },
-          padding: 8,
-        }),
-      ],
-      open,
-      placement: 'bottom-start',
-      whileElementsMounted: autoUpdate,
-      onOpenChange: (nextOpen) => {
-        if (!nextOpen) box.dismiss();
-      },
-    });
+  const {
+    context,
+    floatingStyles,
+    isPositioned,
+    placement: resolvedPlacement,
+    refs,
+    update,
+  } = useFloating<VirtualElement>({
+    middleware: [
+      offset(sideOffset),
+      flip(),
+      shift({ padding: 8 }),
+      size({
+        apply({ availableHeight, elements }) {
+          elements.floating.style.setProperty(
+            '--popover-available-height',
+            `${Math.max(0, availableHeight)}px`
+          );
+        },
+        padding: 8,
+      }),
+    ],
+    open,
+    placement,
+    whileElementsMounted: autoUpdate,
+    onOpenChange: (nextOpen) => {
+      if (!nextOpen) box.dismiss();
+    },
+  });
 
   useIsomorphicLayoutEffect(() => {
     updateRef.current = update;
@@ -1040,6 +1050,7 @@ const InlineComboboxContent = ({
 
   const isAnchored = open && isPositioned && hasAnchorRect;
   const dataLoading = loading || contentBusyProp ? 'true' : undefined;
+  const side = resolvedPlacement.split('-')[0];
 
   const portalRootOverride = React.useContext(InlineComboboxPortalRootContext);
   const [portalRoot, setPortalRoot] = React.useState<
@@ -1102,6 +1113,7 @@ const InlineComboboxContent = ({
             aria-busy={loading || props['aria-busy'] || undefined}
             className="no-scrollbar min-h-0 flex-1 scroll-py-2 scroll-pb-4 overflow-x-hidden overflow-y-auto mask-[linear-gradient(to_bottom,black_calc(100%-16px),transparent)] px-1 pt-1 pb-4 outline-none"
             data-loading={dataLoading}
+            data-side={side}
             role="listbox"
             tabIndex={-1}
           />
@@ -1118,6 +1130,7 @@ const InlineComboboxContent = ({
             className
           )}
           data-loading={dataLoading}
+          data-side={side}
           role="listbox"
           tabIndex={-1}
           // Keep the editor focused unless an IME is composing: the blur ends it.

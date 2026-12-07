@@ -108,6 +108,7 @@
     "../src/features/media/**/*",
     "../src/features/mention/**/*",
     "../src/features/non-printing/**/*",
+    "../src/features/prompt-editor/**/*",
     "../src/features/reference/**/*",
     "../src/features/table/**/*",
     "../src/features/toc/**/*",

@@ -260,6 +260,7 @@ export function CommandArgumentPopover({
   description,
   inlineArg,
   open,
+  side = 'bottom',
   submitLabel,
   title,
   onCancel,
@@ -270,6 +271,8 @@ export function CommandArgumentPopover({
   description?: string;
   inlineArg?: string;
   open: boolean;
+  /** Preferred vertical placement relative to the caret anchor. Defaults to `'bottom'`. */
+  side?: 'bottom' | 'top';
   submitLabel?: string;
   title: string;
   onCancel: () => void;
@@ -294,7 +297,7 @@ export function CommandArgumentPopover({
         align="start"
         className="w-72 p-3"
         data-slot="command-argument-popover"
-        side="bottom"
+        side={side}
         sideOffset={6}
       >
         <CommandArgumentForm

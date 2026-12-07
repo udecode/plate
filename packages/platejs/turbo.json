@@ -94,6 +94,7 @@
         "lint:partition:pagination",
         "lint:partition:pagination-react",
         "lint:partition:playbook",
+        "lint:partition:prompt-editor",
         "lint:partition:proxies",
         "lint:partition:react",
         "lint:partition:react-core",
@@ -464,6 +465,7 @@
         "!src/features/media/**",
         "!src/features/mention/**",
         "!src/features/non-printing/**",
+        "!src/features/prompt-editor/**",
         "!src/features/reference/**",
         "!src/features/table/**",
         "!src/features/toc/**",
@@ -778,6 +780,9 @@
         "!test/features/non-printing/**",
         "!test/features/non-printing.*",
         "!test/features/non-printing-*",
+        "!test/features/prompt-editor/**",
+        "!test/features/prompt-editor.*",
+        "!test/features/prompt-editor-*",
         "!test/features/reference/**",
         "!test/features/reference.*",
         "!test/features/reference-*",
@@ -1496,6 +1501,18 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "lint:partition:prompt-editor": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/features/prompt-editor/**",
+        "test/features/prompt-editor/**",
+        "test/features/prompt-editor.*",
+        "test/features/prompt-editor-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "lint:partition:proxies": {
       "cache": true,
       "dependsOn": ["source-hash:lint-harness"],
@@ -1993,6 +2010,9 @@
         "!test/features/non-printing/**",
         "!test/features/non-printing.*",
         "!test/features/non-printing-*",
+        "!test/features/prompt-editor/**",
+        "!test/features/prompt-editor.*",
+        "!test/features/prompt-editor-*",
         "!test/features/reference/**",
         "!test/features/reference.*",
         "!test/features/reference-*",
@@ -2670,6 +2690,7 @@
       "dependsOn": [
         "source-hash:partition:ai",
         "source-hash:partition:ink-react",
+        "source-hash:partition:prompt-editor",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -2994,6 +3015,7 @@
         "!src/features/media/**",
         "!src/features/mention/**",
         "!src/features/non-printing/**",
+        "!src/features/prompt-editor/**",
         "!src/features/reference/**",
         "!src/features/table/**",
         "!src/features/toc/**",
@@ -3814,6 +3836,19 @@
       "dependsOn": ["source-hash:tsconfig"],
       "inputs": [
         "src/playbook/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:prompt-editor": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:mention", "source-hash:tsconfig"],
+      "inputs": [
+        "src/features/prompt-editor/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -4705,6 +4740,7 @@
         "test:partition:non-printing",
         "test:partition:non-printing-react",
         "test:partition:pagination-react",
+        "test:partition:prompt-editor",
         "test:partition:proxies",
         "test:partition:react-core",
         "test:partition:reference",
@@ -4805,7 +4841,6 @@
         "source-hash:partition:date",
         "source-hash:partition:lock",
         "source-hash:partition:math",
-        "source-hash:partition:mention",
         "source-hash:partition:react",
         "source-hash:test-harness"
       ],
@@ -5282,6 +5317,7 @@
         "!src/features/media/**",
         "!src/features/mention/**",
         "!src/features/non-printing/**",
+        "!src/features/prompt-editor/**",
         "!src/features/reference/**",
         "!src/features/table/**",
         "!src/features/toc/**",
@@ -5596,6 +5632,9 @@
         "!test/features/non-printing/**",
         "!test/features/non-printing.*",
         "!test/features/non-printing-*",
+        "!test/features/prompt-editor/**",
+        "!test/features/prompt-editor.*",
+        "!test/features/prompt-editor-*",
         "!test/features/reference/**",
         "!test/features/reference.*",
         "!test/features/reference-*",
@@ -6887,6 +6926,31 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "test:partition:prompt-editor": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:prompt-editor",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/features/prompt-editor/**",
+        "test/features/prompt-editor/**",
+        "test/features/prompt-editor.*",
+        "test/features/prompt-editor-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "test:partition:proxies": {
       "cache": true,
       "dependsOn": ["source-hash:partition:root", "source-hash:test-harness"],
@@ -7445,6 +7509,9 @@
         "!test/features/non-printing/**",
         "!test/features/non-printing.*",
         "!test/features/non-printing-*",
+        "!test/features/prompt-editor/**",
+        "!test/features/prompt-editor.*",
+        "!test/features/prompt-editor-*",
         "!test/features/reference/**",
         "!test/features/reference.*",
         "!test/features/reference-*",

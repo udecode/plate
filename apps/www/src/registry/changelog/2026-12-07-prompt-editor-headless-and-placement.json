@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-prompt-editor-headless-and-placement",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-prompt-editor-headless-and-placement.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Adopt headless PromptEditorPlugin from platejs/prompt-editor, add menuPlacement, and expose insertMention on PromptEditorHandle",
+  "targets": [
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-cite.tsx",
+        "apps/www/src/registry/components/editor/prompt-composer-engine.ts",
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-markdown-reveal.ts",
+        "apps/www/src/registry/components/editor/prompt-message.ts",
+        "apps/www/src/registry/components/editor/prompt-queue.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "inline-combobox",
+      "files": [
+        "apps/www/src/registry/components/editor/inline-combobox.tsx",
+        "apps/www/src/registry/components/editor/rank-options.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "command-argument-popover",
+      "files": [
+        "apps/www/src/registry/components/editor/command-argument-popover.tsx",
+        "apps/www/src/registry/components/editor/command-arguments.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-prompt-editor-adopt-headless-prompteditorplugin-from-6102a7c2",
+      "kind": "new",
+      "summary": "Adopt headless PromptEditorPlugin from platejs/prompt-editor, add menuPlacement, and expose insertMention on PromptEditorHandle",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "prompt-editor",
+        "inline-combobox",
+        "command-argument-popover"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-prompt-editor-headless-and-placement",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

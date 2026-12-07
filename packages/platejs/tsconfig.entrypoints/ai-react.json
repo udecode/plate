@@ -36,6 +36,9 @@
       "path": "./markdown.json"
     },
     {
+      "path": "./prompt-editor.json"
+    },
+    {
       "path": "./react-core.json"
     },
     {

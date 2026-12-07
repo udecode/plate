@@ -52,6 +52,7 @@ export const PLUGINS = {
   paragraph: 'paragraph',
   paragraphBorder: 'paragraphBorder',
   paragraphShading: 'paragraphShading',
+  promptEditor: 'promptEditor',
   reference: 'reference',
   script: 'script',
   singleBlock: 'singleBlock',

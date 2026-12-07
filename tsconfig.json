@@ -121,6 +121,9 @@
         "./packages/platejs/src/pagination/react/index.ts"
       ],
       "platejs/playbook": ["./packages/platejs/src/playbook/index.ts"],
+      "platejs/prompt-editor": [
+        "./packages/platejs/src/features/prompt-editor/index.ts"
+      ],
       "platejs/react": ["./packages/platejs/src/react/index.tsx"],
       "platejs/react/virtualized": [
         "./packages/platejs/src/react/virtualized.tsx"
