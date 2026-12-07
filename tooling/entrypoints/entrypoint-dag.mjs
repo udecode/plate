@@ -435,9 +435,14 @@ export const entrypointDags = {
         directory('hyperscript', [], ['plitejs/hyperscript'])
       ),
       markdown: headless(
-        directory('markdown', ['authored', 'core', 'standard/list'], [], {
-          peerDependencies: ['remark-parse', 'remark-stringify', 'unified'],
-        })
+        directory(
+          'markdown',
+          ['authored', 'core', 'edge-crypto', 'standard/list'],
+          [],
+          {
+            peerDependencies: ['remark-parse', 'remark-stringify', 'unified'],
+          }
+        )
       ),
       math: headless(directory('math', ['core'])),
       'math/react': client(

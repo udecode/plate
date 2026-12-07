@@ -72,7 +72,7 @@ const decodeBase64Bytes = (base64: string): Uint8Array | null => {
   }
 };
 
-export const getImageDimensions = (
+const getImageDimensions = (
   bytes: Uint8Array
 ): Readonly<{ height: number; width: number }> => {
   if (

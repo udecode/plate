@@ -157,7 +157,7 @@ const relIdAttr = (el: XmlElement): string | undefined =>
   xmlGetAttribute(el, 'id', STRICT_REL_NS) ??
   xmlGetAttribute(el, 'id');
 
-export type DocxRevisionMode = 'delete' | 'insert';
+type DocxRevisionMode = 'delete' | 'insert';
 
 export type ActiveWordRevision = Readonly<{
   id: string;
@@ -252,19 +252,19 @@ export type WordInlineNode =
       widthPx?: number;
     }>;
 
-export type WordCellPropertyRevision = Readonly<{
+type WordCellPropertyRevision = Readonly<{
   id: string;
   previousBackgroundColor?: string;
   previousBorders?: DocxTableCell['borders'];
   previousVerticalAlign?: 'bottom' | 'center' | 'top';
 }>;
 
-export type WordRowPropertyRevision = Readonly<{
+type WordRowPropertyRevision = Readonly<{
   id: string;
   previousMinHeightPx?: number;
 }>;
 
-export type WordTablePropertyRevision = Readonly<{
+type WordTablePropertyRevision = Readonly<{
   hasColumnWidthsChange?: boolean;
   hasMarginLeftChange?: boolean;
   id: string;
@@ -272,7 +272,7 @@ export type WordTablePropertyRevision = Readonly<{
   previousMarginLeftPx?: number;
 }>;
 
-export type WordTableCell = Readonly<{
+type WordTableCell = Readonly<{
   backgroundColor?: string;
   borders?: DocxTableCell['borders'];
   children: readonly WordBlockNode[];
@@ -284,7 +284,7 @@ export type WordTableCell = Readonly<{
   verticalAlign?: 'bottom' | 'center' | 'top';
 }>;
 
-export type WordTableRow = Readonly<{
+type WordTableRow = Readonly<{
   cells: readonly WordTableCell[];
   header?: boolean;
   minHeightPx?: number;
@@ -292,7 +292,7 @@ export type WordTableRow = Readonly<{
   revision?: ActiveWordRevision;
 }>;
 
-export type WordBlockFormatRevision = Readonly<{
+type WordBlockFormatRevision = Readonly<{
   id: string;
   previousKind: 'heading' | 'paragraph';
   previousLevel?: 1 | 2 | 3 | 4 | 5 | 6;

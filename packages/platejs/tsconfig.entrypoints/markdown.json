@@ -24,6 +24,9 @@
       "path": "./core.json"
     },
     {
+      "path": "./edge-crypto.json"
+    },
+    {
       "path": "./standard-list.json"
     }
   ]

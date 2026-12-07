@@ -1,21 +1,39 @@
 import {
+  ContentSlice,
+  ElementApi,
   NodeApi,
+  PointApi,
+  TextApi,
   type Descendant,
   type Editor,
   type EditorCommit,
+  type EditorDocumentValue,
+  type NamedRootKey,
   type NodeEntry,
   type NodeKey,
+  type NodeTextRangeView,
+  type Path,
+  type Point,
   type Range,
   type RootKey,
 } from 'plitejs';
 import {
+  type CompiledEditorSchema,
   getEditorCommitSnapshot,
   getEditorCommitValue,
   isDocumentView,
+  isTextRun,
   readAuthoredView,
 } from 'plitejs/internal';
 
 export const MAIN_ROOT_KEY = 'main';
+
+export const EDITOR_DOCUMENT_FIELDS = Object.freeze({
+  children: 'required',
+  meta: 'optional',
+  records: 'optional',
+  roots: 'optional',
+} satisfies Record<keyof EditorDocumentValue, 'optional' | 'required'>);
 
 export const readNamedRootChildren = <TChildren extends readonly unknown[]>(
   roots: Readonly<Record<string, TChildren | undefined>> | undefined,
@@ -97,6 +115,146 @@ export const getEditorCommitNode = (
   }
 
   return current ? [current, path] : null;
+};
+
+type DocumentRangeSource =
+  | 'saved'
+  | Readonly<{ view: NamedRootKey | undefined }>;
+
+const isDocumentRangeIndex = (value: number) =>
+  Number.isSafeInteger(value) && value >= 0;
+
+const readDocumentRangePointRoot = (
+  point: Point,
+  source: DocumentRangeSource
+) => {
+  if (
+    !isDocumentRangeIndex(point.offset) ||
+    point.path.length === 0 ||
+    ![...point.path].every(isDocumentRangeIndex)
+  ) {
+    return null;
+  }
+  if (point.root === undefined) {
+    return source === 'saved' ? MAIN_ROOT_KEY : (source.view ?? MAIN_ROOT_KEY);
+  }
+  if (point.root === MAIN_ROOT_KEY) {
+    return source === 'saved' ? MAIN_ROOT_KEY : null;
+  }
+
+  return point.root;
+};
+
+const toDocumentRangePoint = (point: Point, root: string): Point =>
+  root === MAIN_ROOT_KEY
+    ? { offset: point.offset, path: [...point.path] }
+    : { offset: point.offset, path: [...point.path], root };
+
+const isDocumentRangeShape = (value: unknown): value is Range =>
+  typeof value === 'object' &&
+  value !== null &&
+  !Array.isArray(value) &&
+  'anchor' in value &&
+  'focus' in value &&
+  PointApi.isPoint(value.anchor) &&
+  PointApi.isPoint(value.focus);
+
+export const readDocumentRange = (
+  value: unknown,
+  source: DocumentRangeSource
+): Range | null => {
+  if (!isDocumentRangeShape(value)) return null;
+  const root = readDocumentRangePointRoot(value.anchor, source);
+
+  if (
+    root === null ||
+    readDocumentRangePointRoot(value.focus, source) !== root
+  ) {
+    return null;
+  }
+
+  return {
+    anchor: toDocumentRangePoint(value.anchor, root),
+    focus: toDocumentRangePoint(value.focus, root),
+  };
+};
+
+export const getTextSearchScope = (
+  schema: NodeTextRangeView['schema'] | undefined,
+  before: readonly Descendant[],
+  after: readonly Descendant[]
+): Path | null => {
+  const path: number[] = [];
+  let beforeChildren = before;
+  let afterChildren = after;
+
+  while (
+    beforeChildren.length === afterChildren.length &&
+    !isTextRun(schema, beforeChildren) &&
+    !isTextRun(schema, afterChildren)
+  ) {
+    let slot = -1;
+
+    for (let index = 0; index < afterChildren.length; index += 1) {
+      if (beforeChildren[index] === afterChildren[index]) continue;
+      if (slot !== -1) return path.length > 0 ? path : null;
+      slot = index;
+    }
+    if (slot === -1) break;
+
+    const beforeChild = beforeChildren[slot];
+    const afterChild = afterChildren[slot];
+
+    path.push(slot);
+    if (TextApi.isText(beforeChild) || TextApi.isText(afterChild)) return path;
+
+    beforeChildren = beforeChild.children;
+    afterChildren = afterChild.children;
+  }
+
+  return path.length > 0 ? path : null;
+};
+
+export const splitTopLevelEndMatter = (
+  slice: ContentSlice,
+  schema: CompiledEditorSchema | null
+): Readonly<{ endMatter: readonly Descendant[]; flow: ContentSlice }> => {
+  if (
+    slice.openStart !== 0 ||
+    slice.openEnd !== 0 ||
+    !schema ||
+    ![...schema.elements.byType.values()].some(
+      (element) => element.slice.endMatter
+    )
+  ) {
+    return { endMatter: [], flow: slice };
+  }
+
+  const endMatter: Descendant[] = [];
+  const flow: Descendant[] = [];
+
+  for (const node of slice.content) {
+    if (
+      ElementApi.isElement(node) &&
+      schema.elements.byType.get(node.type)?.slice.endMatter
+    ) {
+      endMatter.push(node);
+    } else {
+      flow.push(node);
+    }
+  }
+
+  return endMatter.length === 0
+    ? { endMatter, flow: slice }
+    : {
+        endMatter,
+        flow: ContentSlice.fromJSON({
+          content: flow,
+          openEnd: 0,
+          openStart: 0,
+          ...(slice.roots ? { roots: slice.roots } : {}),
+        }),
+      };
 };
 
 export {
@@ -304,11 +462,9 @@ export type {
 export type { AnyEditor as RuntimeAnyEditor } from 'plitejs/internal';
 export {
   getActiveCommandEditor,
-  getTextSearchScope,
   isTextRun,
   HISTORY_ABSORB_DELETED_TAG,
   joinKeepsPrefixOccupant,
-  normalizeSetValues,
   readEditorCommitHistoryEntry,
   recordEditorHistoryEffect,
 } from 'plitejs/internal';
@@ -375,7 +531,6 @@ export type {
   AuthoredDocumentReview,
   AuthoredDocumentReviewMark,
   NativeAuthoredDocumentCapability,
-  StructuralPlainTextDiagnostic,
 } from 'plitejs/internal';
 export type {
   AuthoredDocumentProjection,
@@ -455,10 +610,8 @@ export {
   completePersistedDocumentFields,
   getStateFieldEqualityFn,
   createDetachedEditorSchema,
-  EDITOR_DOCUMENT_FIELDS,
   type EditorDocumentShapeIssue,
   getEditorDocumentShapeIssueMessage,
-  readDocumentRange,
   readDocumentRecord,
   readPersistedEnvelope,
   readStoredEditorDocument,
@@ -466,7 +619,6 @@ export {
   fitSlicePlacements,
   findEndMatterLandingIndex,
   notePasteLoss,
-  splitTopLevelEndMatter,
   mapDetachedSelectionThroughChange,
   hasAuthoredPendingInsertion,
   isAuthoredFormatOnlyPropertyWrite,
@@ -524,7 +676,6 @@ export {
   readComposedSelectionRange,
   registerEditableKeyDownFallback,
   runEditableKeyDownFallback,
-  withPliteReactPreservedSelection,
   brandPluginDescriptor as brandRuntimePluginDescriptor,
   cloneEditorJsonValue,
   compilePluginInput,
@@ -545,11 +696,8 @@ export {
   registerEditorBranchFactory,
   resolveInstalledPlugin,
   resolvePluginMethod,
-  serializeStructuralPlainText,
   setPluginPortalFactory,
-  sha256HexSync,
   shareBranchDocumentStore,
-  type StructuralPlainTextResult,
   withCompiledEditorSchemaCapabilityEntries,
   withEditorDocumentProjection,
   withPluginPortalCandidates,

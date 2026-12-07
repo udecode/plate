@@ -1,1 +1,1 @@
-export { CSS_NAMED_COLORS, parseCssColorToHex } from '../../internal/colors';
+export { parseCssColorToHex } from '../../internal/colors';

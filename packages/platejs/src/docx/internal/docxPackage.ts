@@ -596,7 +596,7 @@ type DocxXmlDisposition = Readonly<{
   lossy: boolean;
 }>;
 
-export type DocxXmlInventoryEntry = DocxXmlDisposition &
+type DocxXmlInventoryEntry = DocxXmlDisposition &
   Readonly<{ location: DocxSourceLocation }>;
 
 const OFFICE_DOCUMENT_RELATIONSHIPS = new Set([

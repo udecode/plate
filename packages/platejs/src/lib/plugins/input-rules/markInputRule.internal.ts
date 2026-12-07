@@ -25,7 +25,7 @@ export type MarkSpanAcceptor = (span: {
   start: Point;
 }) => boolean;
 
-export const resolveMarkSpan = (
+const resolveMarkSpan = (
   context: InsertTextInputRuleReadContext,
   config: Pick<
     MarkInputRuleConfig,

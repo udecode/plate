@@ -12,7 +12,8 @@ import {
   type TextSourceSpan,
   type WorkspaceDocumentCodec,
 } from '../../../core';
-import { type RuntimePluginReference, sha256HexSync } from '../../../facade';
+import type { RuntimePluginReference } from '../../../facade';
+import { sha256HexSync } from '../../../internal/edge-crypto';
 import {
   assertDetachedPlugins,
   resolveFormatProjection,

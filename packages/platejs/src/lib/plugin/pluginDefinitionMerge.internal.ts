@@ -46,7 +46,7 @@ type PreservesPluginValue<TCurrent, TNext> =
           : false;
 
 /** Reject contribution members that cannot preserve an inherited capability. */
-export type CompatiblePluginContribution<TCurrent, TNext> = {
+type CompatiblePluginContribution<TCurrent, TNext> = {
   [TKey in keyof TNext]: TKey extends keyof TCurrent
     ? PreservesPluginValue<TCurrent[TKey], TNext[TKey]> extends true
       ? TNext[TKey]

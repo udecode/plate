@@ -32,18 +32,18 @@ export type ReviewRun = Readonly<{
   insertionsOuterFirst: readonly DocxRevision[];
 }>;
 
-export type ReviewHostTarget = Readonly<{
+type ReviewHostTarget = Readonly<{
   node: 'element' | 'text';
   path: Path;
   root: string;
 }>;
 
-export type ReviewRunEntry = ReviewHostTarget &
+type ReviewRunEntry = ReviewHostTarget &
   Readonly<{
     run: ReviewRun;
   }>;
 
-export type ReviewStructureEntry = ReviewHostTarget &
+type ReviewStructureEntry = ReviewHostTarget &
   Readonly<{
     revision: DocxRevision;
   }>;

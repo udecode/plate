@@ -5,14 +5,8 @@ import {
   findDocxSourceViolations,
   type DocxSourceViolation,
 } from './sourceEligibility';
-import type {
-  DocxSourceBodyUnit,
-  DocxSourceEnvelope,
-  DocxSourceMaxIds,
-} from './sourceEnvelope';
+import type { DocxSourceEnvelope } from './sourceEnvelope';
 import type { DocxComment, DocxImportLimits } from './types';
-
-export type { DocxSourceBodyUnit, DocxSourceEnvelope, DocxSourceMaxIds };
 
 type DocxSourceInput = Readonly<{
   blob: Blob;

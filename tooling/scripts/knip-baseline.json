@@ -19,35 +19,6 @@
       "getInlineNodePlainText",
       "sameTextMarks"
     ],
-    "packages/platejs/src/docx/export/lib/colors.ts": ["CSS_NAMED_COLORS"],
-    "packages/platejs/src/docx/export/lib/compileAst.ts": [
-      "collectDocxFormats"
-    ],
-    "packages/platejs/src/docx/export/lib/mathOmml.ts": ["mathmlToOmml"],
-    "packages/platejs/src/docx/export/lib/ooxmlBuilder.ts": ["DOCX_MIME"],
-    "packages/platejs/src/docx/export/lib/outputSafety.ts": [
-      "getImageDimensions"
-    ],
-    "packages/platejs/src/docx/export/lib/wordStyles.ts": ["STYLE_RUN_KEYS"],
-    "packages/platejs/src/docx/html/cleanWordHtml.internal.ts": [
-      "cleanWordHtml"
-    ],
-    "packages/platejs/src/docx/internal/colors.ts": ["CSS_NAMED_COLORS"],
-    "packages/platejs/src/docx/internal/reviewPart.ts": [
-      "AUTHORED_REVIEW_RECORD_SETS"
-    ],
-    "packages/platejs/src/docx/internal/xmlTree.ts": [
-      "RELATIONSHIPS_NAMESPACE",
-      "serializeXmlElement",
-      "STRICT_RELATIONSHIPS_NAMESPACE",
-      "STRICT_WORD_MAIN_NAMESPACE",
-      "XML_NAMESPACE"
-    ],
-    "packages/platejs/src/docx/internal/xmlWriter.ts": ["joinXml"],
-    "packages/platejs/src/dom/plite-dom.internal.ts": [
-      "projectViewportRectToContainer",
-      "readContainerFrame"
-    ],
     "packages/platejs/src/features/board/lib/boardCopy.internal.ts": [
       "BOARD_COPY_OFFSET",
       "withFreshShapeIds"
@@ -129,20 +100,11 @@
     "packages/platejs/src/internal/plugin/getPlateDecorationSources.ts": [
       "isMarkDecoration"
     ],
-    "packages/platejs/src/lib/plugins/html/htmlDom.ts": [
-      "MATHML_ELEMENT_NAMES"
-    ],
     "packages/platejs/src/lib/plugins/html/htmlSafety.ts": [
       "trimHtmlWhitespace"
     ],
-    "packages/platejs/src/lib/plugins/input-rules/markInputRule.internal.ts": [
-      "resolveMarkSpan"
-    ],
     "packages/platejs/src/markdown/lib/internal/markdownStream.ts": [
       "getMarkdownStreamMetrics"
-    ],
-    "packages/platejs/src/math/lib/mathmlTexSymbols.internal.ts": [
-      "MATHML_TEX_KATEX_VERSION"
     ],
     "packages/platejs/src/react/editor/getPlateCorePlugins.internal.ts": [
       "ReactDOMPlugin"
@@ -187,9 +149,6 @@
     ],
     "packages/platejs/src/react/utils/pluginRenderElement.internal.tsx": [
       "pluginRenderElement"
-    ],
-    "packages/platejs/src/static/internal/staticPresentation.ts": [
-      "hasStaticPresentation"
     ],
     "packages/platejs/src/tabbable/react/TabbableEffects.internal.tsx": [
       "createTabIndexRestorationQueue",
@@ -689,57 +648,6 @@
     "packages/platejs/src/ai/lib/editorAgentSync.internal.ts": [
       "EphemeralSyncRuntime"
     ],
-    "packages/platejs/src/docx/export/lib/compileAst.ts": [
-      "CompiledBlockCommon",
-      "CompiledBlockEquation",
-      "CompiledBlockImage",
-      "CompiledBlockquote",
-      "CompiledCommentMarker",
-      "CompiledHorizontalRule",
-      "CompiledLinkRevision",
-      "CompiledPageBreak",
-      "CompiledTableCell",
-      "CompiledToc"
-    ],
-    "packages/platejs/src/docx/export/lib/reviewProjection.ts": [
-      "ReviewHostTarget",
-      "ReviewRunEntry",
-      "ReviewStructureEntry"
-    ],
-    "packages/platejs/src/docx/export/lib/wordStyles.ts": ["StyleRunKey"],
-    "packages/platejs/src/docx/import/lib/readWordDocument.ts": [
-      "DocxRevisionMode",
-      "WordBlockFormatRevision",
-      "WordCellPropertyRevision",
-      "WordRowPropertyRevision",
-      "WordTableCell",
-      "WordTablePropertyRevision",
-      "WordTableRow"
-    ],
-    "packages/platejs/src/docx/import/lib/wordStyles.ts": [
-      "ResolvedRunStyle",
-      "WordStyleSemantic"
-    ],
-    "packages/platejs/src/docx/internal/docxPackage.ts": [
-      "DocxXmlInventoryEntry"
-    ],
-    "packages/platejs/src/docx/internal/readDocxNumbering.ts": [
-      "DocxListLevel"
-    ],
-    "packages/platejs/src/docx/internal/source.ts": [
-      "DocxSourceBodyUnit",
-      "DocxSourceEnvelope",
-      "DocxSourceMaxIds"
-    ],
-    "packages/platejs/src/docx/internal/types.ts": ["DocxModelLocation"],
-    "packages/platejs/src/docx/internal/xmlTree.ts": ["XmlTextNode"],
-    "packages/platejs/src/dom/plite-dom.internal.ts": [
-      "ContainerFrame",
-      "DataTransferDiagnostic",
-      "DOMRange",
-      "KeyboardEventLike",
-      "ScrollMargin"
-    ],
     "packages/platejs/src/features/board/lib/boardShape.internal.ts": [
       "BoardShapeInsertProps"
     ],
@@ -763,44 +671,6 @@
       "TableSelectionExpansion",
       "TableSelectionViewMetrics"
     ],
-    "packages/platejs/src/lib/editor/Editor.ts": [
-      "InferBaseEditorPlugins",
-      "InternalBaseEditorMutationProvider"
-    ],
-    "packages/platejs/src/lib/editor/pluginRuntimeTypes.ts": [
-      "InternalEditorDefinitionOwnedElementProperties",
-      "IsBroadPluginDefinition",
-      "OptionalCorePluginName"
-    ],
-    "packages/platejs/src/lib/plugin/BasePlugin.ts": [
-      "AnyInjectNodeProps",
-      "BasePluginContextEditor",
-      "MarkdownMappingDiagnosticInput",
-      "MarkdownOmittedPropertyInput",
-      "ResolvedPlugin"
-    ],
-    "packages/platejs/src/lib/plugin/basePluginCompiler.internal.ts": [
-      "BasePluginDependencyReferenceFor"
-    ],
-    "packages/platejs/src/lib/plugin/htmlNodeMapping.internal.ts": [
-      "HtmlPrepareDocument"
-    ],
-    "packages/platejs/src/lib/plugin/PluginDefinition.ts": [
-      "PluginConsumerSchemaView",
-      "PluginSchemaPropertyMap",
-      "PluginSchemaRecordMap",
-      "PluginSchemaRootMap",
-      "PluginViewStoreOf",
-      "PluginViewStoreReader",
-      "PluginViewStoreWriter"
-    ],
-    "packages/platejs/src/lib/plugin/pluginDefinitionMerge.internal.ts": [
-      "CompatiblePluginContribution"
-    ],
-    "packages/platejs/src/math/lib/mathmlTex.internal.ts": [
-      "MathmlTexChoice",
-      "MathmlTexLoss"
-    ],
     "packages/platejs/src/react/editor/Editor.ts": [
       "InternalReactEditorMutationProvider"
     ],
@@ -820,15 +690,6 @@
     ],
     "packages/platejs/src/react/utils/pluginRenderElement.internal.tsx": [
       "RenderElement"
-    ],
-    "packages/platejs/src/static/internal/plite-react.ts": [
-      "Decoration",
-      "DecorationSource",
-      "InlineReplaceDecoration"
-    ],
-    "packages/platejs/src/static/internal/staticViewState.internal.ts": [
-      "StaticPendingMediaMap",
-      "StaticPresentation"
     ],
     "packages/plitejs/src/authored/comparison.ts": [
       "AuthoredComparisonBatchUnit"
@@ -881,7 +742,6 @@
     "packages/plitejs/src/history/history-selective.ts": [
       "PeerTextRestoreDedupResult"
     ],
-    "packages/plitejs/src/internal/document-range.ts": ["DocumentRangeSource"],
     "packages/plitejs/src/internal/root-location.ts": ["RootVisibility"],
     "packages/plitejs/src/pagination/frame-cache.internal.ts": [
       "CachedTableRowMetrics",

@@ -142,7 +142,7 @@ type HasSchemaProperties<C extends AnyBasePluginDefinition> = [
   : true;
 
 /** Primary persisted identity exposed by one exact consumer portal. */
-export type PluginConsumerSchemaView<
+type PluginConsumerSchemaView<
   C extends AnyBasePluginDefinition = BasePluginDefinition,
 > = [InferPluginElementType<C>] extends [never]
   ? [InferPluginMarkKey<C>] extends [never]
@@ -438,15 +438,15 @@ export type PluginSchemaElement = SchemaElement &
     type?: string;
   }>;
 
-export type PluginSchemaPropertyMap = Readonly<
+type PluginSchemaPropertyMap = Readonly<
   Record<string, SchemaPropertyDefinition | SchemaProperty>
 >;
 
 /** Named secondary document roots contributed by a plugin schema (excluding reserved `main`). */
-export type PluginSchemaRootMap = Readonly<Record<string, SchemaContent>>;
+type PluginSchemaRootMap = Readonly<Record<string, SchemaContent>>;
 
 /** Named document or session record sets contributed by a plugin schema. */
-export type PluginSchemaRecordMap = Readonly<
+type PluginSchemaRecordMap = Readonly<
   Record<string, RecordSetHandle | SchemaRecordSet>
 >;
 
@@ -982,7 +982,7 @@ export type InferPluginViewState<P> = P extends {
   ? ViewState
   : {};
 
-export type PluginViewStoreReader<
+type PluginViewStoreReader<
   C extends AnyBasePluginDefinition = AnyBasePluginDefinition,
 > = {
   get(): Readonly<InferPluginViewState<C>>;
@@ -991,7 +991,7 @@ export type PluginViewStoreReader<
   ): InferPluginViewState<C>[K];
 };
 
-export type PluginViewStoreWriter<
+type PluginViewStoreWriter<
   C extends AnyBasePluginDefinition = AnyBasePluginDefinition,
 > = PluginViewStoreReader<C> & {
   set(
@@ -1017,7 +1017,7 @@ export type PluginViewStore<
   ) => () => void;
 };
 
-export type PluginViewStoreOf<
+type PluginViewStoreOf<
   C extends AnyBasePluginDefinition = AnyBasePluginDefinition,
 > = {
   (

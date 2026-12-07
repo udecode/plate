@@ -24,9 +24,9 @@ export type StyleRun = Readonly<{
   underline?: boolean;
 }>;
 
-export type StyleRunKey = keyof StyleRun;
+type StyleRunKey = keyof StyleRun;
 
-export const STYLE_RUN_KEYS: readonly StyleRunKey[] = [
+const STYLE_RUN_KEYS: readonly StyleRunKey[] = [
   'backgroundColor',
   'color',
   'font',

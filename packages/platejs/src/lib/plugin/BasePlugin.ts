@@ -118,7 +118,7 @@ import type {
   InferPluginSchemaContribution,
 } from './pluginSchemaModel.internal';
 
-export type AnyInjectNodeProps = BaseInjectProps & {
+type AnyInjectNodeProps = BaseInjectProps & {
   query?: unknown;
   transformNodeValue?: unknown;
   transformProps?: unknown;
@@ -317,9 +317,8 @@ type DecorateInput<C extends AnyBasePluginDefinition> = Omit<
 
 // -----------------------------------------------------------------------------
 
-export type ResolvedPlugin<
-  C extends AnyBasePluginDefinition = BasePluginDefinition,
-> = BasePluginDescriptor<C>;
+type ResolvedPlugin<C extends AnyBasePluginDefinition = BasePluginDefinition> =
+  BasePluginDescriptor<C>;
 
 export type InjectNodeProps<
   C extends AnyBasePluginDefinition = BasePluginDefinition,
@@ -378,8 +377,6 @@ export type {
 } from './HtmlNodeMapping';
 export type {
   HtmlMappingDiagnosticInput,
-  MarkdownMappingDiagnosticInput,
-  MarkdownOmittedPropertyInput,
   PluginFormatContext,
   PluginFormatModelView,
   PluginFormatRegistry,
@@ -735,7 +732,7 @@ export type RenderStaticNodeWrapperProps<
     : never;
 
 /** Cache the full invariant editor shape across author callback comparisons. */
-export interface BasePluginContextEditor<
+interface BasePluginContextEditor<
   in out C extends AnyBasePluginDefinition = BasePluginDefinition,
 > extends InternalBaseEditorWithPlugins<Value, C> {}
 

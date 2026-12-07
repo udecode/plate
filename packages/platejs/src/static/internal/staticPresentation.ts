@@ -80,7 +80,7 @@ export const bindStaticPresentation = (
 
 export const getStaticPresentationPeers = (editor: Editor) =>
   getStaticViewState(editor)?.presentation?.peers;
-export const hasStaticPresentation = (editor: Editor) =>
+const hasStaticPresentation = (editor: Editor) =>
   !!getStaticViewState(editor)?.presentation?.peers;
 
 type DrawnPlugin = AnyBasePluginPortal | AnyPluginBase;

@@ -4,7 +4,7 @@ export type StaticPresentationPeers = Readonly<Record<string, AnyBasePlugin>>;
 
 export type StaticDrawnFeature = 'render' | 'slots';
 
-export type StaticPresentation = Readonly<{
+type StaticPresentation = Readonly<{
   missing: Map<string, Set<StaticDrawnFeature>>;
   peers?: StaticPresentationPeers;
 }>;
@@ -15,7 +15,7 @@ export type StaticPendingMediaEntry = Readonly<{
   urlAfter?: string;
 }>;
 
-export type StaticPendingMediaMap = Readonly<{
+type StaticPendingMediaMap = Readonly<{
   byChildKey: Map<string, StaticPendingMediaEntry>;
   byId: Map<string, StaticPendingMediaEntry>;
   byTypeUrl: Map<string, StaticPendingMediaEntry>;

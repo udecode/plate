@@ -86,7 +86,7 @@ type NormalizeBasePluginInput<TPlugins> =
       ? readonly [TPlugins]
       : readonly [];
 
-export type InferBaseEditorPlugins<TPlugins> = MergeInstalledPluginDefinitions<
+type InferBaseEditorPlugins<TPlugins> = MergeInstalledPluginDefinitions<
   ExcludeInstalledNames<
     InferEditorRuntimePlugins<CorePlugins>,
     DisabledExplicitNames<NormalizeBasePluginInput<TPlugins>>
@@ -94,7 +94,7 @@ export type InferBaseEditorPlugins<TPlugins> = MergeInstalledPluginDefinitions<
   InferEditorRuntimePlugins<NormalizeBasePluginInput<TPlugins>>
 >;
 
-export type InternalBaseEditorMutationProvider<
+type InternalBaseEditorMutationProvider<
   _TPlugins,
   TRuntime,
   TSchema = undefined,

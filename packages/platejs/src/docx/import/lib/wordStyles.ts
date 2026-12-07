@@ -354,7 +354,7 @@ const NORMAL_NAMES = new Set([
   'normal (web)',
 ]);
 
-export type WordStyleSemantic =
+type WordStyleSemantic =
   | { kind: 'blockquote' }
   | { kind: 'code' }
   | { kind: 'code-kbd' }
@@ -695,7 +695,7 @@ export type ResolvedParagraphStyle = Readonly<{
   styleRunFormat: PartialRunFormat;
 }>;
 
-export type ResolvedRunStyle = Readonly<{
+type ResolvedRunStyle = Readonly<{
   dropped: readonly WordDroppedFeature[];
   hidden: boolean;
   marks: DocxRunMarks;

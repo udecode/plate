@@ -3,18 +3,17 @@ import { SaxesParser } from 'saxes';
 import { escapeXml, XML_DECLARATION } from './xmlWriter';
 
 export const XMLNS_NAMESPACE = 'http://www.w3.org/2000/xmlns/';
-export const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';
 export const WORD_MAIN_NAMESPACE =
   'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-export const STRICT_WORD_MAIN_NAMESPACE =
+const STRICT_WORD_MAIN_NAMESPACE =
   'http://purl.oclc.org/ooxml/wordprocessingml/main';
 export const WORD_MATH_NAMESPACE =
   'http://schemas.openxmlformats.org/officeDocument/2006/math';
 export const STRICT_WORD_MATH_NAMESPACE =
   'http://purl.oclc.org/ooxml/officeDocument/math';
-export const RELATIONSHIPS_NAMESPACE =
+const RELATIONSHIPS_NAMESPACE =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-export const STRICT_RELATIONSHIPS_NAMESPACE =
+const STRICT_RELATIONSHIPS_NAMESPACE =
   'http://purl.oclc.org/ooxml/officeDocument/relationships';
 
 /** Whether `uri` is a Transitional or Strict WordprocessingML namespace. */
@@ -61,7 +60,7 @@ export type XmlAttribute = {
   value: string;
 };
 
-export type XmlTextNode = {
+type XmlTextNode = {
   kind: 'text';
   parent: XmlElement | null;
   value: string;
@@ -176,7 +175,7 @@ export const parseXmlTree = (
 };
 
 /** Serialize an XML element and its descendants back to XML. */
-export const serializeXmlElement = (element: XmlElement): string => {
+const serializeXmlElement = (element: XmlElement): string => {
   let attrs = '';
 
   for (const attribute of element.attributes) {

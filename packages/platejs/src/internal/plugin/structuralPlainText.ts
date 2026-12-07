@@ -1,14 +1,14 @@
-import type {
-  ContentSlice,
-  EditorCoreStateView,
-  EditorDocumentValue,
-  Value,
-} from '../interfaces/editor';
-import { ElementApi } from '../interfaces/element';
-import type { Descendant } from '../interfaces/node';
-import type { Path } from '../interfaces/path';
-import { TextApi } from '../interfaces/text';
-import { readNamedRootChildren } from '../internal/root-location';
+import {
+  type ContentSlice,
+  type Descendant,
+  type EditorCoreStateView,
+  type EditorDocumentValue,
+  ElementApi,
+  type Path,
+  readNamedRootChildren,
+  TextApi,
+  type Value,
+} from '../../facade';
 
 export type StructuralPlainTextDiagnostic = Readonly<{
   code:
@@ -39,7 +39,7 @@ export type StructuralPlainTextResult = Readonly<{
   diagnostics: readonly StructuralPlainTextDiagnostic[];
 }>;
 
-type StructuralPlainTextInput = Readonly<{
+export type StructuralPlainTextInput = Readonly<{
   content: readonly Descendant[];
   meta?: EditorDocumentValue['meta'];
   roots?: Readonly<Record<string, readonly Descendant[]>>;

@@ -65,7 +65,7 @@ const INLINE_TAG_NAMES = new Set([
   'WBR',
 ]);
 
-export const MATHML_ELEMENT_NAMES = [
+const MATHML_ELEMENT_NAMES = [
   'annotation',
   'annotation-xml',
   'maction',

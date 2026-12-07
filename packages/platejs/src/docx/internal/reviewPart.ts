@@ -19,7 +19,7 @@ import {
 export const REVIEW_PART_NAMESPACE = 'urn:platejs:docx:review:1';
 
 /** Document record sets owned by authored review that a DOCX review part may carry. */
-export const AUTHORED_REVIEW_RECORD_SETS: ReadonlySet<string> = new Set([
+const AUTHORED_REVIEW_RECORD_SETS: ReadonlySet<string> = new Set([
   'authored-contexts',
   'authored-events',
   'authored-landed',

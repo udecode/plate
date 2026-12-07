@@ -1,7 +1,6 @@
 import type {
   AuthoredProjectionDiagnostic,
   EditorDocumentValue,
-  StructuralPlainTextDiagnostic,
 } from './facade';
 import { serializePlatePlainText } from './internal/plugin/compilePlainTextMappings';
 import {
@@ -9,6 +8,7 @@ import {
   isLiveEditor,
   resolveFormatProjection,
 } from './internal/plugin/conversionLaws';
+import type { StructuralPlainTextDiagnostic } from './internal/plugin/structuralPlainText';
 import type { Editor } from './lib/editor';
 import type { EditorApplicationSchema } from './lib/editor/editorApplicationSchema';
 import type { BasePluginInput } from './lib/editor/pluginRuntimeTypes';

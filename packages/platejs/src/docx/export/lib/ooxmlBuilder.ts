@@ -65,8 +65,6 @@ import {
   WordStyles,
 } from './wordStyles';
 
-export const DOCX_MIME =
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 export const FOOTER_FILE_NAME = 'footerGenerated';
 
 const NS = {

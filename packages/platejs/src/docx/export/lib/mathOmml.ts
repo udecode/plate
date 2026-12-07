@@ -330,20 +330,6 @@ const convertMathmlToOmml = (
   };
 };
 
-/**
- * Convert a MathML string (bare `<math>` or KaTeX `<span class="katex">...</span>`)
- * into an OOXML `<m:oMath>` or `<m:oMathPara>` XML string.
- * Anything Word math cannot express becomes a normal-text run holding the TeX
- * so import can read it back cleanly.
- */
-export const mathmlToOmml = (
-  mathml: string,
-  options?: Readonly<{
-    display?: 'block' | 'inline';
-    fallbackLatex?: string;
-  }>
-): string => convertMathmlToOmml(mathml, options).omml;
-
 type KatexModule = Readonly<{
   default?: Readonly<{
     renderToString: (

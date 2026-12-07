@@ -23,7 +23,6 @@ import {
   EditorSchemaValidationError,
   type InternalEditorSchemaApi,
   mapDetachedSelectionThroughChange,
-  normalizeSetValues,
   type RuntimePluginReference,
 } from '../../../facade';
 import { getPlateNodeMappingContributions } from '../../../internal/plugin/collectPlateNodeMappings';
@@ -152,6 +151,44 @@ import {
   wordAttr,
   xmlPartHoldsNotes,
 } from './wordStyles';
+
+const canonicalAuthoredMarkKey = (value: unknown): string => {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalAuthoredMarkKey(item)).join(',')}]`;
+  }
+  if (typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+
+    return `{${Object.keys(record)
+      .sort()
+      .map(
+        (key) =>
+          `${JSON.stringify(key)}:${canonicalAuthoredMarkKey(record[key])}`
+      )
+      .join(',')}}`;
+  }
+
+  return `${typeof value}:${JSON.stringify(value)}`;
+};
+
+const normalizeAuthoredMarks = (
+  marks: readonly AuthoredMark[]
+): readonly AuthoredMark[] => {
+  const byKey = new Map<string, AuthoredMark>();
+
+  for (const mark of marks) {
+    const key = canonicalAuthoredMarkKey(mark);
+
+    if (!byKey.has(key)) byKey.set(key, Object.freeze({ ...mark }));
+  }
+
+  return Object.freeze(
+    [...byKey.entries()]
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+      .map(([, mark]) => mark)
+  );
+};
 
 export { DocxSource } from '../../internal/source';
 export {
@@ -884,7 +921,7 @@ const compileDocxImportTarget = <V extends Value>(
               });
             }
 
-            return marks.length > 0 ? normalizeSetValues(marks) : [];
+            return marks.length > 0 ? normalizeAuthoredMarks(marks) : [];
           };
 
           const mergeAuthoredMarks = <T extends Descendant>(
@@ -900,7 +937,7 @@ const compileDocxImportTarget = <V extends Value>(
 
             return {
               ...node,
-              authored: normalizeSetValues([...existing, ...extra]),
+              authored: normalizeAuthoredMarks([...existing, ...extra]),
             };
           };
 

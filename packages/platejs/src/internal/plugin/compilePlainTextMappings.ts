@@ -2,8 +2,6 @@ import {
   type ContentSlice,
   type EditorCoreStateView,
   ElementApi,
-  serializeStructuralPlainText,
-  type StructuralPlainTextResult,
 } from '../../facade';
 import type { Editor } from '../../lib/editor';
 import type { AnyBasePlugin } from '../../lib/plugin';
@@ -20,6 +18,11 @@ import {
   createPluginFormatModelView,
   createPluginFormatOperationContext,
 } from './pluginFormatOperation';
+import {
+  serializeStructuralPlainText,
+  type StructuralPlainTextInput,
+  type StructuralPlainTextResult,
+} from './structuralPlainText';
 
 type ErasedPlainTextNodeMapping = Readonly<{
   encode: (context: PlainTextEncodeContext<any, any>) => string | undefined;
@@ -177,7 +180,7 @@ const compile = (editor: Editor) => {
 
 export const serializePlatePlainText = (
   editor: Editor,
-  input: Parameters<typeof serializeStructuralPlainText>[0],
+  input: StructuralPlainTextInput | ContentSlice,
   state: EditorCoreStateView
 ): StructuralPlainTextResult => {
   const { elementFormats, getContext, propertyFormatGroups } = compile(editor);

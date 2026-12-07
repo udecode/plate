@@ -98,7 +98,7 @@ export type DocxListItem = Readonly<{
     | Readonly<{ kind: 'task'; checked: boolean }>;
 }>;
 
-export type CompiledLinkRevision =
+type CompiledLinkRevision =
   | Readonly<{
       kind: 'unwrap' | 'wrap';
       revision: DocxRevision;
@@ -181,7 +181,7 @@ export type CompiledInline =
       name: string;
     }>;
 
-export type CompiledTableCell = Readonly<{
+type CompiledTableCell = Readonly<{
   backgroundColor?: string;
   borders?: Readonly<{
     bottom?: DocxBorder;
@@ -209,12 +209,12 @@ export type CompiledTableRow = Readonly<{
   rowRevision?: RowRevision;
 }>;
 
-export type CompiledCommentMarker = Extract<
+type CompiledCommentMarker = Extract<
   CompiledInline,
   { kind: 'commentRangeEnd' | 'commentRangeStart' }
 >;
 
-export type CompiledBlockCommon = Readonly<{
+type CompiledBlockCommon = Readonly<{
   commentMarkers?: readonly CompiledCommentMarker[];
   isCheckedTaskContinuation?: boolean;
   listItem?: DocxListItem;
@@ -288,7 +288,7 @@ export type CompiledTable = CompiledBlockCommon &
     rows: readonly CompiledTableRow[];
   }>;
 
-export type CompiledBlockImage = CompiledBlockCommon &
+type CompiledBlockImage = CompiledBlockCommon &
   Readonly<{
     alt?: string;
     caption?: readonly CompiledInline[];
@@ -303,7 +303,7 @@ export type CompiledBlockImage = CompiledBlockCommon &
     widthPx?: number;
   }>;
 
-export type CompiledBlockEquation = CompiledBlockCommon &
+type CompiledBlockEquation = CompiledBlockCommon &
   Readonly<{
     kind: 'blockEquation';
     latex: string;
@@ -313,25 +313,25 @@ export type CompiledBlockEquation = CompiledBlockCommon &
     structureRevision?: DocxRevision;
   }>;
 
-export type CompiledHorizontalRule = CompiledBlockCommon &
+type CompiledHorizontalRule = CompiledBlockCommon &
   Readonly<{
     kind: 'horizontalRule';
     reviewRun?: ReviewRun;
   }>;
 
-export type CompiledPageBreak = CompiledBlockCommon &
+type CompiledPageBreak = CompiledBlockCommon &
   Readonly<{
     kind: 'pageBreak';
     reviewRun?: ReviewRun;
   }>;
 
-export type CompiledBlockquote = CompiledBlockCommon &
+type CompiledBlockquote = CompiledBlockCommon &
   Readonly<{
     children: readonly CompiledBlock[];
     kind: 'blockquote';
   }>;
 
-export type CompiledToc = CompiledBlockCommon &
+type CompiledToc = CompiledBlockCommon &
   Readonly<{
     captionCategory?: string;
     children: readonly CompiledBlock[];
@@ -711,7 +711,7 @@ const assertAllowedFields = (
 
 const DOCX_FORMATS_CACHE = new WeakMap<object, CollectedDocxFormats>();
 
-export const collectDocxFormats = (editor: Editor): CollectedDocxFormats => {
+const collectDocxFormats = (editor: Editor): CollectedDocxFormats => {
   const runtimeOwner = getPlateRuntimeOwner(editor);
   const model = getCompiledPlateModel(runtimeOwner);
   const cached = DOCX_FORMATS_CACHE.get(model.revision);

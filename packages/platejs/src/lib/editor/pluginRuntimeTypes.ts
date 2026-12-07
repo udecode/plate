@@ -364,11 +364,7 @@ export type DisabledExplicitNames<T extends readonly unknown[]> = [
     ? DisabledExplicitNamesFromElement<T[number]>
     : TupleDisabledExplicitNames<T>;
 
-export type OptionalCorePluginName =
-  | 'affinity'
-  | 'dom'
-  | 'history'
-  | 'transfer';
+type OptionalCorePluginName = 'affinity' | 'dom' | 'history' | 'transfer';
 
 export type ReactOptionalCorePluginName = 'affinity' | 'history';
 
@@ -693,7 +689,7 @@ type IsUnknown<T> =
         : false
       : false;
 
-export type IsBroadPluginDefinition<P> =
+type IsBroadPluginDefinition<P> =
   IsAny<P> extends true
     ? true
     : P extends { name: infer N }
@@ -1507,7 +1503,7 @@ type ExplicitEditorDefinitionPlugin<
     : never
   : never;
 
-export type InternalEditorDefinitionOwnedElementProperties<
+type InternalEditorDefinitionOwnedElementProperties<
   TPlugins extends readonly unknown[],
   TName extends string,
   TDefinitions = MergeInstalledPluginDefinitions<

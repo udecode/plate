@@ -1,5 +1,5 @@
 /** Standard CSS Color Level 4 named colors mapped to 6-digit uppercase hex. */
-export const CSS_NAMED_COLORS: Readonly<Record<string, string>> = {
+const CSS_NAMED_COLORS: Readonly<Record<string, string>> = {
   aliceblue: 'F0F8FF',
   antiquewhite: 'FAEBD7',
   aqua: '00FFFF',

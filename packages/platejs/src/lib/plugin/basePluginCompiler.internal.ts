@@ -184,7 +184,7 @@ type CompactBasePluginDependencyDefinition<C extends AnyBasePluginDefinition> =
         }>
       : Readonly<Record<never, never>>);
 
-export type BasePluginDependencyReferenceFor<TDependency> = ([
+type BasePluginDependencyReferenceFor<TDependency> = ([
   InternalPluginDefinitionOf<TDependency>,
 ] extends [never]
   ? RuntimePluginDependencyReferenceFor<TDependency>

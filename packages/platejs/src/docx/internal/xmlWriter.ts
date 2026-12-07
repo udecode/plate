@@ -57,7 +57,7 @@ const serializeChild = (child: XmlChild): string => {
 };
 
 /** Join XML children into a single raw fragment. */
-export const joinXml = (children: readonly XmlChild[]): XmlRaw => {
+const joinXml = (children: readonly XmlChild[]): XmlRaw => {
   let result = '';
 
   for (const child of children) {

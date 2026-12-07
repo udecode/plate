@@ -55,7 +55,7 @@ export type DocxComment = Readonly<{
 }>;
 
 /** Canonical model location affected by one DOCX schema repair. */
-export type DocxModelLocation = Readonly<{
+type DocxModelLocation = Readonly<{
   path: readonly number[];
   property?: string;
   root: RootKey;

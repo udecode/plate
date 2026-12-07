@@ -17,7 +17,6 @@ export type {
   EditorUpdateTransactionProvider,
 } from '../interfaces/editor';
 export { readEditorOptions } from './editor-options';
-export { sha256HexSync } from '../core/sha256';
 export {
   claimsHistoryReplay,
   getEditorCommitSnapshot,
@@ -61,7 +60,7 @@ export {
   subscribeShownViewUse,
 } from '../core/root-target';
 export { sameResult } from '../core/same-result';
-export { getTextSearchScope, isTextRun } from './text-run';
+export { isTextRun } from './text-run';
 export {
   dispatchCommand,
   evaluateCommand,
@@ -71,10 +70,7 @@ export {
 export { txStored } from '../core/tx-only';
 export { createDetachedContentSlice } from '../core/content-slice';
 export { notePasteLoss } from '../core/slice-landing';
-export {
-  findEndMatterLandingIndex,
-  splitTopLevelEndMatter,
-} from '../core/slice-end-matter';
+export { findEndMatterLandingIndex } from '../core/slice-end-matter';
 export {
   assertDetachedSelectionSupported,
   mapDetachedSelectionThroughChange,
@@ -180,11 +176,6 @@ export {
 export { exportContentSlice } from '../core/editor-read-execution';
 export { joinKeepsPrefixOccupant } from '../core/prefix-occupant-join';
 export {
-  serializeStructuralPlainText,
-  type StructuralPlainTextDiagnostic,
-  type StructuralPlainTextResult,
-} from '../core/plain-text';
-export {
   attachTransactionSpecAfterCommit,
   didCommitChangePersistedValue,
   getActiveEditorUpdateId,
@@ -242,7 +233,6 @@ export { mapSemanticUpdateMethodArguments } from '../core/semantic-update-method
 export { getSelectionDOMRange } from '../core/selection-protocol';
 export {
   assertEditorDocumentContainers,
-  EDITOR_DOCUMENT_FIELDS,
   type EditorDocumentShapeIssue,
   type EditorRecordIssue,
   getEditorDocumentShapeIssueMessage,
@@ -276,12 +266,10 @@ export {
   isProposeOnlyView,
   projectEditorViewCommit,
 } from '../editor-runtime-view';
-export { normalizeSetValues } from '../core/change/transform';
 export {
   isDocumentView,
   withDocumentViewRead,
 } from '../core/document-view-read';
-export { readDocumentRange } from './document-range';
 export { vetoesWrite } from '../core/node-write-veto';
 export { buildDefaultChild } from '../editor/insert-default-child';
 export {
@@ -306,4 +294,3 @@ export {
   getActiveElement,
   readComposedSelectionRange,
 } from './shadow-dom';
-export { withPliteReactPreservedSelection } from './update-policy';

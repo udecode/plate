@@ -420,7 +420,7 @@ export type HtmlForeignRule<C extends AnyBasePluginDefinition> =
         ? HtmlElementRule<C>
         : never;
 
-export type HtmlPrepareDocument<C extends AnyBasePluginDefinition> = Readonly<{
+type HtmlPrepareDocument<C extends AnyBasePluginDefinition> = Readonly<{
   prepareDocument?: (
     context: PluginFormatContext<C> &
       Readonly<{

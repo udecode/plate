@@ -4023,6 +4023,7 @@
     "source-hash:partition:markdown": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:edge-crypto",
         "source-hash:partition:standard-list",
         "source-hash:tsconfig"
       ],

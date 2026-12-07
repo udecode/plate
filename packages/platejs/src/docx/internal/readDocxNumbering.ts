@@ -8,7 +8,7 @@ import {
 } from './xmlTree';
 
 /** The list plugin's `ListLevel`, restated because `docx/import` cannot depend on the list feature. */
-export type DocxListLevel = Readonly<{
+type DocxListLevel = Readonly<{
   label?: string;
   restartAfter?: number;
   start?: number;

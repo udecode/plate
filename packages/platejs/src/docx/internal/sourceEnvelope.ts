@@ -48,7 +48,7 @@ export type DocxSourceBodyUnit = Readonly<{
 }>;
 
 /** Maximum numeric IDs observed across retained source package parts. */
-export type DocxSourceMaxIds = Readonly<{
+type DocxSourceMaxIds = Readonly<{
   abstractNumId: number;
   bookmarkId: number;
   commentId: number;

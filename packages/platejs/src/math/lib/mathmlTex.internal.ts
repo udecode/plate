@@ -24,7 +24,7 @@ import {
   type MathmlTexPick,
 } from './mathmlTexSymbols.internal';
 
-export type MathmlTexLoss =
+type MathmlTexLoss =
   | 'color'
   | 'enclosure'
   | 'label'
@@ -34,7 +34,7 @@ export type MathmlTexLoss =
   | `maction <${string}>`
   | `symbol U+${string}`;
 
-export type MathmlTexChoice = {
+type MathmlTexChoice = {
   readonly name: MathmlTexName;
   readonly others: readonly MathmlTexName[];
 };

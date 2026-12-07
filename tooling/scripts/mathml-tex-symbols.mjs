@@ -999,8 +999,6 @@ export type MathmlTexEnvironment = {
 export const ${TABLE_HELPER} = <T extends object>(entries: T): T =>
   Object.assign(Object.create(null) as object, entries);
 
-export const MATHML_TEX_KATEX_VERSION = ${quote(katex.version)};
-
 ${constants}
 
 /**

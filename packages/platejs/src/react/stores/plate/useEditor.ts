@@ -16,7 +16,6 @@ import {
   type RootKey,
   type SpeculativeLaneSnapshot,
   subscribeSpeculativeLanes,
-  withPliteReactPreservedSelection,
 } from '../../../facade';
 import type { Editor } from '../../editor';
 import {
@@ -263,7 +262,17 @@ export function useSetStateField<TValue>(
     (value, policy) => {
       editor.update(
         policy
-          ? withPliteReactPreservedSelection(policy)
+          ? {
+              ...policy,
+              tags: [
+                ...(policy.tags === undefined
+                  ? []
+                  : typeof policy.tags === 'string'
+                    ? [policy.tags]
+                    : policy.tags),
+                ...ReactUpdatePolicy.preserveSelection.tags,
+              ],
+            }
           : ReactUpdatePolicy.preserveSelection,
         (tx) => {
           tx.setField(field, value);

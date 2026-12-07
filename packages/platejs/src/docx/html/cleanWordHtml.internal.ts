@@ -13,7 +13,6 @@ import {
   traverseHtmlElements,
   traverseHtmlNode,
 } from '../../lib/plugins/html/htmlDom';
-import { parseDocxHtml } from './domParser.internal';
 
 type RtfImage = {
   hex: string;
@@ -1083,15 +1082,4 @@ export const cleanWordHtmlDocument = (
   preformattedWrapper.innerHTML = body.innerHTML;
 
   return postCleanHtml(preformattedWrapper.outerHTML);
-};
-
-export const cleanWordHtml = (
-  html: string,
-  rtf: string,
-  parseHtml: (source: string) => Document = parseDocxHtml
-): string => {
-  const normalizedHtml = normalizeWordClipboardHtml(html);
-  const document = parseHtml(normalizedHtml);
-
-  return cleanWordHtmlDocument(document, rtf, { originalHtml: html });
 };
