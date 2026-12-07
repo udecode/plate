@@ -9,9 +9,10 @@ import {
   readRootViewContentUse,
 } from '../../core/root-target';
 import { getSelection, isDOMElement, isDOMNode } from '../../dom';
-import { findDOMRootRuntime } from '../../dom/internal';
 import {
+  findDOMRootRuntime,
   getEventTargetInRoot,
+  isNodeSelectionFocusTarget,
   readEditableDOMSelectionPoints,
 } from '../../dom/plugin/dom-root-runtime';
 import {
@@ -230,7 +231,7 @@ export type EditableTarget =
   | Readonly<{ element: Element; kind: 'control' }>
   | Readonly<{ element: Element; kind: 'chrome-ignore' }>
   | Readonly<{ element: Element; kind: 'chrome'; selectable?: boolean }>
-  | Readonly<{ element: Element; kind: 'editor' }>;
+  | Readonly<{ element: Element; kind: 'editor'; selectable?: boolean }>;
 
 export type ClassifyEditableTargetOptions = Readonly<{
   surface?: 'chrome' | 'editable';
@@ -259,14 +260,7 @@ const findNonNodeFocusChromeControl = (
     if (!withinElement(controlChrome)) return null;
   }
 
-  const nodeFocus = isDOMHTMLElement(root)
-    ? findDOMRootRuntime(root)?.nodeSelectionFocus()
-    : null;
-
-  if (
-    control === nodeFocus ||
-    (nodeFocus && containsShadowAware(nodeFocus, control))
-  ) {
+  if (isNodeSelectionFocusTarget(root, control)) {
     return null;
   }
 
@@ -343,7 +337,15 @@ export const classifyEditableTarget = (
     FOREIGN_CONTENTEDITABLE_SELECTOR
   );
   if (withinElement(foreignEditable)) {
-    return { element: foreignEditable, kind: 'control' };
+    const enclosingChrome = closestShadowAware(
+      foreignEditable,
+      '[contenteditable="false" i]'
+    );
+    if (isNonEditableSurface || within(enclosingChrome)) {
+      return { element: foreignEditable, kind: 'control' };
+    }
+
+    return { element: foreignEditable, kind: 'editor', selectable: false };
   }
 
   const chromeIgnore = closestShadowAware(

@@ -346,6 +346,37 @@ export const findDOMRootRuntime = (node: Node): DOMRootRuntime | null => {
   return null;
 };
 
+export const isNodeSelectionFocusTarget = (
+  root: Element,
+  target: Element
+): boolean => {
+  const ownerRuntime = findDOMRootRuntime(root);
+
+  if (!ownerRuntime) return false;
+
+  const matches = (nodeFocus: HTMLElement | null) =>
+    !!nodeFocus &&
+    (target === nodeFocus || containsShadowAware(nodeFocus, target));
+
+  if (matches(ownerRuntime.nodeSelectionFocus())) return true;
+
+  const mounted = MOUNTED_VIEWS_BY_DOCUMENT.get(
+    documentOf(ownerRuntime.editor)
+  );
+
+  if (!mounted) return false;
+
+  for (const runtimes of mounted.topDocuments.values()) {
+    for (const runtime of runtimes) {
+      if (runtime !== ownerRuntime && matches(runtime.nodeSelectionFocus())) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+};
+
 const hasDirectOwnedEditorNode = (container: Element) => {
   if (container.hasAttribute('data-editor-node')) return true;
 

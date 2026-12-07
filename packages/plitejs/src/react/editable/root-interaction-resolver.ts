@@ -161,7 +161,8 @@ export const resolveRootInteractionTarget = ({
     classified.kind === 'external-text' ||
     classified.kind === 'control' ||
     classified.kind === 'chrome-ignore' ||
-    (classified.kind === 'chrome' && classified.selectable === false)
+    ((classified.kind === 'chrome' || classified.kind === 'editor') &&
+      classified.selectable === false)
   ) {
     return { kind: 'interactive-descendant', target: element };
   }

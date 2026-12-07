@@ -107,7 +107,8 @@ export const isNonSelectableControlOrChrome = (
     classified.kind === 'nested-editor' ||
     classified.kind === 'control' ||
     classified.kind === 'chrome-ignore' ||
-    (classified.kind === 'chrome' && classified.selectable === false)
+    ((classified.kind === 'chrome' || classified.kind === 'editor') &&
+      classified.selectable === false)
   );
 };
 
