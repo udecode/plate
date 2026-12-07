@@ -408,8 +408,20 @@ function TextFloatingToolbar({
   React.useEffect(() => {
     const editable = editableElement ?? editableRef.current;
     const doc = editable?.ownerDocument;
+    const view = doc?.defaultView;
 
     if (!editable || !doc) return undefined;
+
+    const NodeCtor = view?.Node ?? Node;
+    const ElementCtor = view?.Element ?? Element;
+    let releaseFrame = 0;
+
+    const cancelPendingRelease = () => {
+      if (releaseFrame) {
+        view?.cancelAnimationFrame(releaseFrame);
+        releaseFrame = 0;
+      }
+    };
 
     const readSelection = () => {
       const root = editable.getRootNode() as Document | ShadowRoot;
@@ -453,27 +465,87 @@ function TextFloatingToolbar({
         }
       }
     };
-    const onMouseUp = () => {
+
+    const isInsideEditor = (target: EventTarget | null) => {
+      if (!(target instanceof NodeCtor)) return false;
+      if (editable.contains(target)) return true;
+
+      const container = editable.closest('[data-slot="editor-container"]');
+
+      return !!container?.contains(target);
+    };
+
+    const isInsideToolbar = (target: EventTarget | null) =>
+      target instanceof NodeCtor && !!barRef.current?.contains(target);
+
+    const isIgnoredExternal = (target: EventTarget | null) =>
+      target instanceof ElementCtor &&
+      !isInsideEditor(target) &&
+      !!target.closest('[class~="ignore-click-outside/toolbar"]');
+
+    const finishPointerPress = () => {
+      cancelPendingRelease();
       readSelection();
       setMouseDownOpen(null);
     };
-    const onMouseDown = () => {
-      setMouseDownOpen(openStateRef.current);
+
+    const onPointerDown = (event: MouseEvent | PointerEvent) => {
+      if (event.button !== 0 || event.ctrlKey) return;
+
+      cancelPendingRelease();
+
+      if (isInsideToolbar(event.target) || isIgnoredExternal(event.target)) {
+        setMouseDownOpen(openStateRef.current);
+
+        return;
+      }
+
+      setMouseDownOpen(
+        isInsideEditor(event.target) ? false : openStateRef.current
+      );
+
       if (!latestSelectionRef.current && !suppressDismissResetRef.current) {
         dismissedRangeRef.current = null;
         setDismissed(false);
       }
     };
 
-    doc.addEventListener('mouseup', onMouseUp);
-    doc.addEventListener('mousedown', onMouseDown);
+    const onPointerUp = () => {
+      // Clicking inside an existing selection collapses it in the browser's
+      // default mouseup action after listeners run, so defer revealing until
+      // the next animation frame when a selection was active at release.
+      if (latestSelectionRef.current && view?.requestAnimationFrame) {
+        cancelPendingRelease();
+        releaseFrame = view.requestAnimationFrame(() => {
+          releaseFrame = 0;
+          readSelection();
+          setMouseDownOpen(null);
+        });
+
+        return;
+      }
+
+      finishPointerPress();
+    };
+
+    doc.addEventListener('pointerdown', onPointerDown, true);
+    doc.addEventListener('mousedown', onPointerDown);
+    doc.addEventListener('pointerup', onPointerUp);
+    doc.addEventListener('mouseup', onPointerUp);
+    doc.addEventListener('pointercancel', finishPointerPress);
     doc.addEventListener('selectionchange', readSelection);
+    view?.addEventListener('blur', finishPointerPress);
     readSelection();
 
     return () => {
-      doc.removeEventListener('mouseup', onMouseUp);
-      doc.removeEventListener('mousedown', onMouseDown);
+      cancelPendingRelease();
+      doc.removeEventListener('pointerdown', onPointerDown, true);
+      doc.removeEventListener('mousedown', onPointerDown);
+      doc.removeEventListener('pointerup', onPointerUp);
+      doc.removeEventListener('mouseup', onPointerUp);
+      doc.removeEventListener('pointercancel', finishPointerPress);
       doc.removeEventListener('selectionchange', readSelection);
+      view?.removeEventListener('blur', finishPointerPress);
     };
   }, [editableElement, editableRef]);
 
@@ -554,6 +626,8 @@ function PositionedFloatingToolbar({
   const editableRef = useEditableRef();
   const [floatingEl, setFloatingEl] = React.useState<HTMLElement | null>(null);
   const geometry = useSelectionGeometry({ editableRef });
+  const expandedGeometry =
+    geometry && geometry.rects.length > 0 ? geometry : null;
   const lastGeometryRef = React.useRef<RangeGeometry | null>(null);
   const [heldGeometry, setHeldGeometry] = React.useState<RangeGeometry | null>(
     null
@@ -561,19 +635,20 @@ function PositionedFloatingToolbar({
   const holdPosition = ownedOverlayOpen || barFocused;
 
   useIsomorphicLayoutEffect(() => {
-    if (geometry) {
-      lastGeometryRef.current = geometry;
+    if (expandedGeometry) {
+      lastGeometryRef.current = expandedGeometry;
     }
     if (holdPosition) {
-      const next = geometry ?? lastGeometryRef.current;
+      const next = expandedGeometry ?? lastGeometryRef.current;
 
       setHeldGeometry((prev) => (prev === next ? prev : next));
     } else {
       setHeldGeometry((prev) => (prev === null ? prev : null));
     }
-  }, [geometry, holdPosition]);
+  }, [expandedGeometry, holdPosition]);
 
-  const activeGeometry = geometry ?? (holdPosition ? heldGeometry : null);
+  const activeGeometry =
+    expandedGeometry ?? (holdPosition ? heldGeometry : null);
   const floating = useFloatingRect(activeGeometry, {
     anchor: editableElement,
     boundary: 'canvas',

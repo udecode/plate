@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-fix-floating-toolbar-mouse-press-flash",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-fix-floating-toolbar-mouse-press-flash.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Prevent FloatingToolbar from flash-rendering on mouse press collapse and clear stale useFloatingRect coordinates",
+  "targets": [
+    {
+      "name": "floating-toolbar",
+      "files": ["apps/www/src/registry/components/editor/floating-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "use-floating-rect",
+      "files": ["apps/www/src/registry/hooks/use-floating-rect.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-hooks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-floating-toolbar-prevent-floatingtoolbar-from-flash-754f3742",
+      "kind": "fix",
+      "summary": "Hide `FloatingToolbar` immediately on primary pointer press inside the editor and ignore collapsed caret geometry so it never flashes at the press location, and keep `useFloatingRect` hidden after geometry clears until fresh coordinates resolve.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["floating-toolbar", "use-floating-rect"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-fix-floating-toolbar-mouse-press-flash",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

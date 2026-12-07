@@ -201,6 +201,11 @@ export function useFloatingRect(
   }, [boundary, canvasEl]);
 
   const rect = geometry?.boundingRect ?? null;
+  const open = options.open !== false;
+  const positioned = open && rect !== null;
+  const [anchorEpoch, setAnchorEpoch] = React.useState(0);
+  const anchorEpochRef = React.useRef(anchorEpoch);
+  const wasPositionedRef = React.useRef(positioned);
   const rectRef = React.useRef(rect ?? HIDDEN_RECT);
   const anchorRef = React.useRef<Element | null>(resolvedAnchor);
 
@@ -264,11 +269,14 @@ export function useFloatingRect(
       );
     }
 
-    return [...beforeHide, ...extras, ...trailingHide];
+    const anchorTokenMiddleware: Middleware = {
+      fn: () => ({ data: { epoch: anchorEpochRef.current } }),
+      name: 'floatingRectAnchor',
+    };
+
+    return [...beforeHide, ...extras, ...trailingHide, anchorTokenMiddleware];
   }, [avoidKeyboard, boundary, canvasEl, middleware, shiftCrossAxis]);
 
-  const open = options.open !== false;
-  const positioned = open && rect !== null;
   const { floatingStyles, isPositioned, ...floating } =
     useFloating<VirtualElement>({
       ...options,
@@ -279,11 +287,24 @@ export function useFloatingRect(
   const { elements, middlewareData, refs, update } = floating;
 
   useIsomorphicLayoutEffect(() => {
+    const wasPositioned = wasPositionedRef.current;
+
+    wasPositionedRef.current = positioned;
     rectRef.current = rect ?? HIDDEN_RECT;
     refs.setReference(rect ? virtualRef.current : null);
 
+    if (wasPositioned && !positioned) {
+      const nextEpoch = anchorEpochRef.current + 1;
+
+      anchorEpochRef.current = nextEpoch;
+      setAnchorEpoch(nextEpoch);
+
+      return;
+    }
+
+    anchorEpochRef.current = anchorEpoch;
     if (positioned) update();
-  }, [positioned, rect, refs, update]);
+  }, [anchorEpoch, positioned, rect, refs, update]);
 
   React.useEffect(() => {
     if (!avoidKeyboard) return undefined;
@@ -314,10 +335,14 @@ export function useFloatingRect(
     [resolvedAnchor]
   );
 
+  const measuredEpoch =
+    (middlewareData.floatingRectAnchor as { epoch?: number } | undefined)
+      ?.epoch ?? -1;
   const textHidden =
     (hideWhenClipped && !geometry?.visible) ||
     middlewareData.hide?.referenceHidden === true;
-  const shown = positioned && isPositioned && !textHidden;
+  const shown =
+    positioned && isPositioned && measuredEpoch === anchorEpoch && !textHidden;
 
   return {
     ...floating,

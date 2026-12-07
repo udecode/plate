@@ -1,0 +1,14 @@
+---
+id: 2026-12-06-fix-floating-toolbar-mouse-press-flash
+date: 2026-12-06
+status: draft
+kind: fix
+summary: 'Prevent FloatingToolbar from flash-rendering on mouse press collapse and clear stale useFloatingRect coordinates'
+change: { 'type': 'source', 'date': '2026-12-06', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-06-floating-toolbar-prevent-floatingtoolbar-from-flash-754f3742","kind":"fix","migrationNotes":[]} -->
+
+- **`floating-toolbar`**, **`use-floating-rect`**: Hide `FloatingToolbar` immediately on primary pointer press inside the editor and ignore collapsed caret geometry so it never flashes at the press location, and keep `useFloatingRect` hidden after geometry clears until fresh coordinates resolve.
