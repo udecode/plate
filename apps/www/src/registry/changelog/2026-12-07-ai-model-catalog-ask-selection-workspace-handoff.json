@@ -1,0 +1,203 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-ai-model-catalog-ask-selection-workspace-handoff",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-ai-model-catalog-ask-selection-workspace-handoff.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add a shared AI model catalog, Ask about selection, and a Workspace AI handoff",
+  "targets": [
+    {
+      "name": "ai-config",
+      "files": ["apps/www/src/registry/components/editor/ai-config.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "use-chat",
+      "files": ["apps/www/src/registry/components/editor/use-chat.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "copilot",
+      "files": ["apps/www/src/registry/components/editor/copilot.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-api",
+      "files": ["apps/www/src/registry/app/api/ai/command/route.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-menu",
+      "files": ["apps/www/src/registry/components/editor/ai-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-toolbar-buttons",
+      "files": [
+        "apps/www/src/registry/components/editor/floating-toolbar-buttons.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-menu",
+      "files": ["apps/www/src/registry/components/editor/block-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-block",
+      "files": ["apps/www/src/registry/components/editor/ai-block.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-ai-config-shared-model-catalog-ask-ee71384e",
+      "kind": "new",
+      "summary": "Export `AI_MODEL_CATALOG`, `DEFAULT_AI_MODEL_ID`, `DEFAULT_GATEWAY_MODEL`, `FALLBACK_GATEWAY_MODEL` and `resolveAiGatewayModelId`. The default `model` is now `auto`, which resolves to `google/gemini-4-hydrogen`. Add `copilotEnabled` to the config, plus `WorkspaceAiHandoffProvider` and `useWorkspaceAiHandoff` so a host can continue a selection in its workspace chat.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ai-config"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-ai-model-catalog-ask-selection-workspace-handoff",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-07-ai-model-catalog-ask-selection-workspace-handoff-2",
+      "kind": "behavior",
+      "summary": "Send the resolved gateway model with every inline and Copilot request. `/api/ai/command` and `/api/ai/copilot` default to `google/gemini-4-hydrogen` and read `auto` as the default. `/api/ai/command` accepts the `ask` intent.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["use-chat", "copilot", "ai-api"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-ai-model-catalog-ask-selection-workspace-handoff",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-07-ai-model-catalog-ask-selection-workspace-handoff-3",
+      "kind": "behavior",
+      "summary": "Send no completion request while `copilotEnabled` is `false`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["copilot"],
+      "source": {
+        "line": 16,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-ai-model-catalog-ask-selection-workspace-handoff",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-07-ai-model-catalog-ask-selection-workspace-handoff-4",
+      "kind": "behavior",
+      "summary": "Add Find action items, Brainstorm ideas and Ask about selection. A question streams into an answer card that leaves the document unchanged until Insert below.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ai-menu", "floating-toolbar-buttons"],
+      "source": {
+        "line": 17,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-ai-model-catalog-ask-selection-workspace-handoff",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-07-ai-model-catalog-ask-selection-workspace-handoff-5",
+      "kind": "behavior",
+      "summary": "Add Ask in Workspace AI, shown only below a `WorkspaceAiHandoffProvider`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ai-menu", "floating-toolbar-buttons", "block-menu"],
+      "source": {
+        "line": 18,
+        "row": 5,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-ai-model-catalog-ask-selection-workspace-handoff",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-07-ai-model-catalog-ask-selection-workspace-handoff-6",
+      "kind": "wiring",
+      "summary": "Show a Source changed badge and highlight Refresh when the text a block read has changed since its last refresh. Export `computeAiBlockSourceHash`; a proposed refresh carries `sourceHash`.",
+      "details": [],
+      "migrationNotes": [
+        "Export `computeAiBlockSourceHash`; a proposed refresh carries `sourceHash`."
+      ],
+      "targets": ["ai-block"],
+      "source": {
+        "line": 19,
+        "row": 6,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-ai-model-catalog-ask-selection-workspace-handoff",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-07-ai-model-catalog-ask-selection-workspace-handoff-7",
+      "kind": "wiring",
+      "summary": "List the `AI_MODEL_CATALOG` models by default. Add `requestedView` and `onRequestedViewHandled`, a `mode: 'draft'` for `pendingAsk`, and a centered empty state with starter chips in the full-screen layout. Export `WorkspaceAiView`.",
+      "details": [],
+      "migrationNotes": ["Export `WorkspaceAiView`."],
+      "targets": ["workspace-ai-drawer"],
+      "source": {
+        "line": 20,
+        "row": 7,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-ai-model-catalog-ask-selection-workspace-handoff",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -1,0 +1,20 @@
+---
+id: 2026-12-07-ai-model-catalog-ask-selection-workspace-handoff
+date: 2026-12-07
+status: draft
+kind: new
+summary: 'Add a shared AI model catalog, Ask about selection, and a Workspace AI handoff'
+change: { 'type': 'source', 'date': '2026-12-07', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-07-ai-config-shared-model-catalog-ask-ee71384e","kind":"new","migrationNotes":[]} -->
+
+- **`ai-config`**: Export `AI_MODEL_CATALOG`, `DEFAULT_AI_MODEL_ID`, `DEFAULT_GATEWAY_MODEL`, `FALLBACK_GATEWAY_MODEL` and `resolveAiGatewayModelId`. The default `model` is now `auto`, which resolves to `google/gemini-4-hydrogen`. Add `copilotEnabled` to the config, plus `WorkspaceAiHandoffProvider` and `useWorkspaceAiHandoff` so a host can continue a selection in its workspace chat.
+- **`use-chat`**, **`copilot`**, **`ai-api`**: Send the resolved gateway model with every inline and Copilot request. `/api/ai/command` and `/api/ai/copilot` default to `google/gemini-4-hydrogen` and read `auto` as the default. `/api/ai/command` accepts the `ask` intent.
+- **`copilot`**: Send no completion request while `copilotEnabled` is `false`.
+- **`ai-menu`**, **`floating-toolbar-buttons`**: Add **Find action items**, **Brainstorm ideas** and **Ask about selection**. A question streams into an answer card that leaves the document unchanged until **Insert below**.
+- **`ai-menu`**, **`floating-toolbar-buttons`**, **`block-menu`**: Add **Ask in Workspace AI**, shown only below a `WorkspaceAiHandoffProvider`.
+- **`ai-block`**: Show a **Source changed** badge and highlight **Refresh** when the text a block read has changed since its last refresh. Export `computeAiBlockSourceHash`; a proposed refresh carries `sourceHash`.
+- **`workspace-ai-drawer`**: List the `AI_MODEL_CATALOG` models by default. Add `requestedView` and `onRequestedViewHandled`, a `mode: 'draft'` for `pendingAsk`, and a centered empty state with starter chips in the full-screen layout. Export `WorkspaceAiView`.

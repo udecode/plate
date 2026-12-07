@@ -38,7 +38,12 @@ import {
 } from '@/registry/components/editor/command';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
-import { getAIConfig, setAIConfig } from './ai-config';
+import {
+  DEFAULT_GATEWAY_MODEL,
+  getAIConfig,
+  resolveAiGatewayModelId,
+  setAIConfig,
+} from './ai-config';
 
 type Model = {
   label: string;
@@ -218,7 +223,7 @@ export const models: Model[] = [
 ];
 
 const DEFAULT_MODEL =
-  models.find((m) => m.value === 'google/gemini-2.5-flash') ?? models[0];
+  models.find((m) => m.value === DEFAULT_GATEWAY_MODEL) ?? models[0];
 
 export const AI_SETTINGS_OPEN_EVENT = 'editor-ai-settings-open';
 
@@ -228,7 +233,10 @@ export function SettingsDialog({
   trigger?: React.ReactElement;
 } = {}) {
   const [tempModel, setTempModel] = React.useState(
-    () => models.find((m) => m.value === getAIConfig().model) ?? DEFAULT_MODEL
+    () =>
+      models.find(
+        (m) => m.value === resolveAiGatewayModelId(getAIConfig().model)
+      ) ?? DEFAULT_MODEL
   );
   const [tempKeys, setTempKeys] = React.useState<Record<string, string>>(
     () => ({ aiGatewayApiKey: getAIConfig().apiKey })

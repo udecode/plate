@@ -45,18 +45,26 @@ import {
   aiVisibilityFilter,
   getAIConfig,
   isAIVisiblePath,
+  readAISelectionExcerpt,
+  resolveAiGatewayModelId,
   serializeAIVisibleMarkdown,
 } from '@/registry/components/editor/ai-config';
 import { createCommentValue } from '@/registry/components/editor/comment';
 import type { UserProfile } from '@/registry/components/editor/user-directory';
 
 import {
+  type InlineAIAsk,
   type InlineAIChat,
   InlineAIChatContext,
   type InlineAIIntent,
 } from './ai-toolbar-button';
 
-export { type InlineAIChat, InlineAIChatContext, type InlineAIIntent };
+export {
+  type InlineAIAsk,
+  type InlineAIChat,
+  InlineAIChatContext,
+  type InlineAIIntent,
+};
 
 export const aiUser: UserProfile = {
   id: 'ai',
@@ -121,6 +129,8 @@ type InlineAIRun = {
   editor: Editor;
   finished: boolean;
   intent: InlineAIIntent;
+  /** Receives the answer so far; an `ask` run shows it instead of a draft. */
+  onAnswer: ((answer: string) => void) | null;
   previewStarted: boolean;
   previewTimer: ReturnType<typeof setTimeout> | null;
   /** The draft a follow-up refines; `reload` refines the same one again. */
@@ -226,7 +236,13 @@ const resolveIntent = (
   editor: Editor,
   requested: InlineAIIntent | undefined
 ): InlineAIIntent => {
-  if (requested === 'comment' || requested === 'generate') return requested;
+  if (
+    requested === 'ask' ||
+    requested === 'comment' ||
+    requested === 'generate'
+  ) {
+    return requested;
+  }
   if (
     editor.plugin(AuthoredPlugin).installed &&
     selectedTableCells(editor).length > 1
@@ -462,6 +478,11 @@ const flushRunPreview = (run: InlineAIRun) => {
   clearPreviewTimer(run);
 
   if (run.finished || run.comments.signal.aborted) return;
+  if (run.onAnswer) {
+    run.onAnswer(run.text);
+
+    return;
+  }
 
   const ai = run.editor.plugin(AIPlugin);
 
@@ -562,6 +583,8 @@ export function useInlineAIChat(): InlineAIChat {
   const customTransport = React.use(InlineAITransportContext);
   const customTransportRef = React.useRef(customTransport);
   const [intent, setIntent] = React.useState<InlineAIIntent | null>(null);
+  const [ask, setAsk] = React.useState<InlineAIAsk | null>(null);
+  const menuOpen = usePluginStore(AIPlugin, 'open');
   const aiStatus = usePluginStore(AIPlugin, 'status');
   const sessionError = usePluginStore(AIPlugin, 'error');
 
@@ -575,7 +598,10 @@ export function useInlineAIChat(): InlineAIChat {
       body: () => {
         const { apiKey, model } = getAIConfig();
 
-        return { apiKey: apiKey || undefined, model: model || undefined };
+        return {
+          apiKey: apiKey || undefined,
+          model: resolveAiGatewayModelId(model),
+        };
       },
       prepareSendMessagesRequest: ({
         body,
@@ -604,14 +630,19 @@ export function useInlineAIChat(): InlineAIChat {
                 chunk.type !== 'text-delta' ||
                 !owner ||
                 runRef.current !== owner ||
-                (owner.intent !== 'edit' && owner.intent !== 'generate')
+                (owner.intent !== 'ask' &&
+                  owner.intent !== 'edit' &&
+                  owner.intent !== 'generate')
               ) {
                 return;
               }
-
-              const ai = owner.editor.plugin(AIPlugin);
-
-              if (ai.store.get('status') !== 'streaming') return;
+              if (
+                owner.intent !== 'ask' &&
+                owner.editor.plugin(AIPlugin).store.get('status') !==
+                  'streaming'
+              ) {
+                return;
+              }
 
               owner.text += chunk.delta;
               scheduleRunPreview(owner);
@@ -652,6 +683,11 @@ export function useInlineAIChat(): InlineAIChat {
       if (!run || run.comments.signal.aborted || run.finished) return;
 
       run.editor.plugin(AIPlugin).api.setError(describeError(caught));
+      if (run.intent === 'ask') {
+        clearPreviewTimer(run);
+        run.finished = true;
+        setAsk((current) => current && { ...current, status: 'prompt' });
+      }
     },
     onFinish: ({ isAbort, isError }) => {
       const run = runRef.current;
@@ -663,6 +699,22 @@ export function useInlineAIChat(): InlineAIChat {
 
       const ai = run.editor.plugin(AIPlugin);
 
+      if (run.intent === 'ask') {
+        const answer = run.text.trim();
+
+        if (!answer) ai.api.setError('The AI returned no answer.');
+
+        setAsk(
+          (current) =>
+            current && {
+              ...current,
+              answer,
+              status: answer ? 'done' : 'prompt',
+            }
+        );
+
+        return;
+      }
       if (run.intent === 'comment') {
         // Comment threads land as they stream; the menu has nothing to review.
         ai.api.reset();
@@ -701,12 +753,30 @@ export function useInlineAIChat(): InlineAIChat {
     if (!isBusy(chat.status) || aiStatus === 'streaming' || run?.finished) {
       return;
     }
+    // An ask run holds no draft session; closing the menu ends it below.
+    if (run?.intent === 'ask') return;
     if (run?.intent === 'table' && aiStatus === 'reviewing') return;
 
     run?.comments.abort();
     clearPreviewTimer(run);
     void chat.stop();
   }, [aiStatus, chat]);
+
+  // Ask mode lives in the menu: closing it drops the question and its answer.
+  if (!menuOpen && ask) setAsk(null);
+
+  React.useEffect(() => {
+    if (menuOpen) return;
+
+    const run = runRef.current;
+
+    if (run?.intent !== 'ask') return;
+
+    clearPreviewTimer(run);
+    run.comments.abort();
+    runRef.current = null;
+    void chatRef.current.stop();
+  }, [menuOpen]);
 
   // Transitioning the view to read-only retires any active stream and fences
   // pending comment writes.
@@ -818,25 +888,47 @@ export function useInlineAIChat(): InlineAIChat {
       return false;
     }
 
+    const asking = request.ctx.intent === 'ask';
+
     runRef.current = {
       comments: new AbortController(),
       editor: targetEditor,
       finished: false,
       intent: request.ctx.intent,
+      onAnswer: asking
+        ? (answer) =>
+            setAsk(
+              (current) =>
+                current && { ...current, answer, status: 'streaming' }
+            )
+        : null,
       previewStarted: false,
       previewTimer: null,
       previousDraft,
       prompt: text,
       text: '',
     };
-    ai.api.start({
-      authorId: aiUser.id,
-      filter: aiVisibilityFilter,
-      mode: request.mode,
-      preserveShowChanges: options.preserveShowChanges ?? isFollowUp,
-      ...(request.lockedBlocks ? { lockedBlocks: request.lockedBlocks } : {}),
-      ...(request.tableCells ? { tableCells: request.tableCells } : {}),
-    });
+    if (asking) {
+      // The answer streams into the menu. No draft session starts, so nothing
+      // reaches the document or the sync outbox.
+      ai.api.setError(null);
+      setAsk({
+        answer: '',
+        question: text,
+        selectionMarkdown: readAISelectionExcerpt(targetEditor).markdown,
+        status: 'streaming',
+      });
+    } else {
+      setAsk(null);
+      ai.api.start({
+        authorId: aiUser.id,
+        filter: aiVisibilityFilter,
+        mode: request.mode,
+        preserveShowChanges: options.preserveShowChanges ?? isFollowUp,
+        ...(request.lockedBlocks ? { lockedBlocks: request.lockedBlocks } : {}),
+        ...(request.tableCells ? { tableCells: request.tableCells } : {}),
+      });
+    }
     setIntent(request.ctx.intent);
     chat.clearError();
     chat.setMessages([]);
@@ -858,6 +950,18 @@ export function useInlineAIChat(): InlineAIChat {
     run?.comments.abort();
     void chat.stop();
 
+    if (run?.intent === 'ask') {
+      const answer = run.text.trim();
+
+      run.finished = true;
+      setAsk(
+        (current) =>
+          current && { ...current, answer, status: answer ? 'done' : 'prompt' }
+      );
+
+      return;
+    }
+
     const ai = (run?.editor ?? editor).plugin(AIPlugin);
 
     if (!ai.installed || ai.store.get('status') !== 'streaming') return;
@@ -876,8 +980,66 @@ export function useInlineAIChat(): InlineAIChat {
   };
 
   return {
+    ask,
+    beginAsk: () => {
+      setAsk({
+        answer: '',
+        question: '',
+        selectionMarkdown: readAISelectionExcerpt(editor).markdown,
+        status: 'prompt',
+      });
+    },
     demoMode: customTransport?.demoMode ?? false,
+    endAsk: () => {
+      const run = runRef.current;
+
+      if (run?.intent === 'ask') {
+        stop();
+        runRef.current = null;
+      }
+
+      setAsk(null);
+    },
     error: sessionError,
+    insertAsk: (options) => {
+      const run = runRef.current;
+      const answer = ask?.status === 'done' ? ask.answer : '';
+
+      if (!answer || run?.intent !== 'ask') return false;
+
+      const ai = run.editor.plugin(AIPlugin);
+
+      if (!ai.installed) return false;
+
+      // A draft session lands the answer the way a generated draft lands: it
+      // drops what model output may not carry and anchors below the selection.
+      ai.api.start({
+        authorId: aiUser.id,
+        filter: aiVisibilityFilter,
+        mode: 'detached',
+      });
+      ai.api.set(answer);
+      ai.api.finish();
+
+      const result = options?.suggest
+        ? ai.api.suggest({ mode: 'insert-below' })
+        : ai.api.apply({ mode: 'insert-below' });
+
+      if (result.status !== 'applied') {
+        ai.api.discard();
+        ai.api.setError(
+          describeResult(result) ?? 'The answer could not be inserted.'
+        );
+
+        return false;
+      }
+
+      runRef.current = null;
+      setAsk(null);
+      run.editor.api.dom.focus();
+
+      return true;
+    },
     intent,
     reload: () => {
       const run = runRef.current;
@@ -901,6 +1063,7 @@ export function useInlineAIChat(): InlineAIChat {
       stop();
       runRef.current = null;
       setIntent(null);
+      setAsk(null);
       chat.setMessages([]);
       editor.plugin(AIPlugin).api.reset();
     },

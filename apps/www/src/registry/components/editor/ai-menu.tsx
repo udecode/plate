@@ -8,14 +8,18 @@ import {
   BadgeHelp,
   Check,
   ChevronRightIcon,
+  CopyIcon,
   CornerUpLeft,
   FeatherIcon,
   FileTextIcon,
   LanguagesIcon,
+  LightbulbIcon,
   ListEnd,
   ListMinus,
   ListPlus,
+  ListTodoIcon,
   MegaphoneIcon,
+  MessagesSquareIcon,
   PenLine,
   PencilLine,
   SmileIcon,
@@ -36,6 +40,7 @@ import { type AIDraftActionResult, AIPlugin } from 'platejs/ai/react';
 import { AuthoredPlugin } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { isHotkey } from 'platejs/dom';
+import { MarkdownPlugin } from 'platejs/markdown';
 import {
   type Editor,
   useEditor,
@@ -50,6 +55,13 @@ import * as React from 'react';
 import { createPortal } from 'react-dom';
 
 import { Button } from '@/components/ui/button';
+import {
+  AI_MODEL_CATALOG,
+  readAISelectionExcerpt,
+  resolveAiGatewayModelId,
+  useAIConfig,
+  useWorkspaceAiHandoff,
+} from '@/registry/components/editor/ai-config';
 import {
   Command,
   CommandGroup,
@@ -66,6 +78,7 @@ import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import {
+  type InlineAIAsk,
   type InlineAIChat,
   type InlineAIIntent,
   InlineAIChatContext,
@@ -463,6 +476,8 @@ export function AIMenu() {
   const [input, setInput] = React.useState('');
   const [value, setValue] = React.useState<string | null>(null);
   const [subMenu, setSubMenu] = React.useState<AISubMenu | null>(null);
+  const handoff = useWorkspaceAiHandoff();
+  const ask = chat?.ask ?? null;
   const busy = status === 'streaming' || isChatBusy(chat);
   const hasSuggestion = mode === 'suggestion' && changeId !== null;
   const isSelecting = useEditorSelector((current) => {
@@ -623,18 +638,50 @@ export function AIMenu() {
   }, [inlineHost, inlineOpen]);
 
   const submit = (prompt: string, intent?: InlineAIIntent) => {
-    if (chat?.submit(prompt, { editor, ...(intent ? { intent } : {}) })) {
+    const requested = intent ?? (ask ? 'ask' : undefined);
+
+    if (
+      chat?.submit(prompt, {
+        editor,
+        ...(requested ? { intent: requested } : {}),
+      })
+    ) {
       allowPresetHighlightRef.current = true;
       lastMatchedValueRef.current = null;
       setInput('');
       setSubMenu(null);
     }
   };
+  const runAction = (action: AIMenuAction) => {
+    if (action === 'askSelection') {
+      setInput('');
+      chat?.beginAsk();
+
+      return;
+    }
+    if (!handoff) return;
+
+    const excerpt = readAISelectionExcerpt(editor);
+    const draft = editor.plugin(AIPlugin).store.get('draftNodes');
+
+    handoff({
+      ...(draft.length > 0
+        ? { answer: draft.map((node) => NodeApi.string(node)).join('\n\n') }
+        : {}),
+      blockIds: excerpt.blockIds,
+      ...(input.trim() ? { prompt: input.trim() } : {}),
+      selectionText: excerpt.markdown,
+    });
+    // A draft in review stays open, so the handoff never discards it.
+    if (draft.length === 0 && !hasSuggestion) close();
+  };
 
   // A detached draft streams in place with the loading bar, and comments
-  // stream into threads, so the menu waits for them.
+  // stream into threads, so the menu waits for them. An answer streams here.
   if (!chat || (!anchorElement && !inlineHost)) return null;
-  if (busy && (mode === 'detached' || chat.intent === 'comment')) return null;
+  if (busy && !ask && (mode === 'detached' || chat.intent === 'comment')) {
+    return null;
+  }
 
   const reviewing = hasDraft || hasSuggestion;
   const canSubmit = input.trim().length > 0;
@@ -703,6 +750,31 @@ export function AIMenu() {
         </div>
       )}
 
+      {ask && ask.status !== 'prompt' && (
+        <AIAskAnswer
+          key={ask.question}
+          ask={ask}
+          onContinue={
+            handoff
+              ? () => {
+                  handoff({
+                    answer: ask.answer,
+                    blockIds: readAISelectionExcerpt(editor).blockIds,
+                    prompt: ask.question,
+                    selectionText: ask.selectionMarkdown,
+                  });
+                  close();
+                }
+              : undefined
+          }
+          onDismiss={() => {
+            close();
+            editor.api.dom.focus();
+          }}
+          onInsert={(suggest) => chat.insertAsk({ suggest })}
+        />
+      )}
+
       {busy ? (
         <div
           className="flex h-11 items-center gap-2 px-3 text-sm text-muted-foreground select-none"
@@ -712,9 +784,11 @@ export function AIMenu() {
           <span className="grow">
             {chat.status === 'submitted'
               ? 'Thinking...'
-              : chat.intent === 'generate'
-                ? 'Writing...'
-                : 'Editing...'}
+              : chat.intent === 'ask'
+                ? 'Answering...'
+                : chat.intent === 'generate'
+                  ? 'Writing...'
+                  : 'Editing...'}
           </span>
           <Button
             className="gap-1.5 text-xs"
@@ -772,6 +846,8 @@ export function AIMenu() {
 
                 if (subMenu) {
                   setSubMenu(null);
+                } else if (ask) {
+                  chat.endAsk();
                 } else {
                   close();
                   editor.api.dom.focus();
@@ -784,11 +860,15 @@ export function AIMenu() {
               }
             }}
             placeholder={
-              reviewing
-                ? 'Ask AI to refine this draft...'
-                : isSelecting
-                  ? 'Edit with AI...'
-                  : 'Ask AI anything...'
+              ask
+                ? ask.answer
+                  ? 'Ask another question...'
+                  : 'Ask a question about this selection...'
+                : reviewing
+                  ? 'Ask AI to refine this draft...'
+                  : isSelecting
+                    ? 'Edit with AI...'
+                    : 'Ask AI anything...'
             }
             data-editor-keep-selection-visible
             autoFocus
@@ -818,11 +898,14 @@ export function AIMenu() {
       {!busy && (
         <CommandList className="max-h-[min(360px,50vh)]">
           <AIMenuItems
+            ask={ask}
+            canHandoff={handoff !== null}
             chat={chat}
             hasDraft={hasDraft}
             hasSuggestion={hasSuggestion}
             inputEmpty={!canSubmit}
             isSelecting={isSelecting}
+            onAction={runAction}
             onSubmit={submit}
             setSubMenu={setSubMenu}
             setValue={setValue}
@@ -870,6 +953,143 @@ export function AIMenu() {
   );
 }
 
+/**
+ * The answer to a question about the selection. It renders through the static
+ * editor, so model Markdown never becomes raw HTML, and nothing reaches the
+ * document until Insert below.
+ */
+function AIAskAnswer({
+  ask,
+  onContinue,
+  onDismiss,
+  onInsert,
+}: {
+  ask: InlineAIAsk;
+  onDismiss: () => void;
+  onInsert: (suggest: boolean) => void;
+  /** Continues the exchange in the host's workspace chat, when it has one. */
+  onContinue?: () => void;
+}) {
+  const editor = useEditor();
+  const { model } = useAIConfig();
+  const syncApi = useSyncApi(editor);
+  const suggestOnly =
+    useSyncStatus(syncApi ? editor : null).access === 'suggest';
+  const [copied, setCopied] = React.useState(false);
+  const answer = React.useDeferredValue(ask.answer);
+  const streaming = ask.status === 'streaming';
+  const fragment = useEditorSelector((currentEditor) => {
+    const markdown = currentEditor.plugin(MarkdownPlugin);
+
+    if (!markdown.installed || !answer) return null;
+
+    const parsed = markdown.api.parseSlice(answer, { lossPolicy: 'allow' });
+
+    return parsed.ok && ElementApi.isElementList(parsed.slice.content)
+      ? parsed.slice.content
+      : null;
+  });
+
+  return (
+    <section
+      aria-label="Answer"
+      className="border-b"
+      data-slot="ai-ask-answer"
+      data-state={ask.status}
+    >
+      <header className="flex items-center gap-1.5 px-3 pt-2 text-xs font-medium text-muted-foreground">
+        <PlateAiIcon className="size-3.5 text-editor-primary" />
+        <span className="text-foreground">Answer</span>
+        <span
+          className="truncate rounded-full border border-border/80 px-1.5 py-px font-normal"
+          data-slot="ai-ask-model"
+        >
+          {AI_MODEL_CATALOG.find((option) => option.id === model)?.label ??
+            resolveAiGatewayModelId(model)}
+        </span>
+        <Button
+          aria-label={copied ? 'Copied' : 'Copy answer'}
+          className="ms-auto size-6 text-muted-foreground"
+          disabled={!ask.answer}
+          onClick={() => {
+            void navigator.clipboard.writeText(ask.answer).then(
+              () => setCopied(true),
+              () => setCopied(false)
+            );
+          }}
+          onMouseDown={(event) => event.preventDefault()}
+          size="icon-sm"
+          variant="ghost"
+        >
+          {copied ? <Check /> : <CopyIcon />}
+        </Button>
+      </header>
+      <p
+        className="truncate px-3 pt-0.5 text-xs text-muted-foreground"
+        data-slot="ai-ask-question"
+      >
+        {ask.question}
+      </p>
+      <div
+        aria-busy={streaming}
+        aria-live="polite"
+        className="max-h-[min(280px,40vh)] overflow-y-auto overscroll-contain px-3 py-2"
+        data-slot="ai-ask-body"
+      >
+        {fragment ? (
+          <EditorStatic
+            className="text-sm leading-relaxed break-words [&_:is(h1,h2,h3,h4)]:mt-3 [&_:is(h1,h2,h3,h4)]:mb-1 [&_:is(h1,h2,h3,h4)]:text-sm [&_:is(h1,h2,h3,h4)]:font-semibold [&_:is(h1,h2,h3,h4):first-child]:mt-0 [&_:is(ul,ol)]:my-1 [&_[data-slot=editor-content]]:p-0 [&_p]:my-0 [&_pre]:my-1.5 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:text-xs"
+            editor={editor}
+            fragment={fragment}
+            inertRemoteMedia
+            presentation={BaseEditorKit}
+            variant="none"
+          />
+        ) : (
+          <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">
+            {answer}
+          </p>
+        )}
+      </div>
+      <footer className="flex flex-wrap items-center gap-1.5 px-3 pb-2">
+        <Button
+          data-ai-ask-action="insert"
+          disabled={streaming || !ask.answer}
+          onClick={() => onInsert(suggestOnly)}
+          onMouseDown={(event) => event.preventDefault()}
+          size="sm"
+        >
+          <ListEnd />
+          {suggestOnly ? 'Suggest below' : 'Insert below'}
+        </Button>
+        {onContinue && (
+          <Button
+            data-ai-ask-action="continue"
+            disabled={streaming || !ask.answer}
+            onClick={onContinue}
+            onMouseDown={(event) => event.preventDefault()}
+            size="sm"
+            variant="outline"
+          >
+            <MessagesSquareIcon />
+            Continue in chat
+          </Button>
+        )}
+        <Button
+          className="ms-auto"
+          data-ai-ask-action="dismiss"
+          onClick={onDismiss}
+          onMouseDown={(event) => event.preventDefault()}
+          size="sm"
+          variant="ghost"
+        >
+          Dismiss
+        </Button>
+      </footer>
+    </section>
+  );
+}
+
 const AICommentIcon = () => (
   <svg
     fill="none"
@@ -890,12 +1110,16 @@ const AICommentIcon = () => (
   </svg>
 );
 
+/** `askSelection` opens ask mode; `workspace` hands off to the workspace chat. */
+type AIMenuAction = 'askSelection' | 'workspace';
+
 type AIMenuItem = Readonly<{
   icon: React.ReactNode;
   label: string;
   value: string;
 }> &
   (
+    | Readonly<{ action: AIMenuAction }>
     | Readonly<{ intent: InlineAIIntent; prompt: string }>
     | Readonly<{
         run: (ctx: Readonly<{ chat: InlineAIChat; editor: Editor }>) => void;
@@ -938,6 +1162,35 @@ const explainItem: AIMenuItem = {
   value: 'explain',
 };
 
+const askSelectionItem: AIMenuItem = {
+  action: 'askSelection',
+  icon: <BadgeHelp />,
+  label: 'Ask about selection',
+  value: 'askSelection',
+};
+
+const workspaceItem: AIMenuItem = {
+  action: 'workspace',
+  icon: <MessagesSquareIcon />,
+  label: 'Ask in Workspace AI',
+  value: 'askWorkspace',
+};
+
+const ASK_GROUP: AIMenuGroup = {
+  heading: 'Ask about selection',
+  items: [
+    'What are the key points?',
+    'What is unclear or missing?',
+    'Explain this in plain words.',
+  ].map((question) => ({
+    icon: <BadgeHelp />,
+    intent: 'ask',
+    label: question,
+    prompt: question,
+    value: `ask:${question}`,
+  })),
+};
+
 const CURSOR_GROUPS: readonly AIMenuGroup[] = [
   {
     heading: 'Draft with AI',
@@ -965,10 +1218,26 @@ const CURSOR_GROUPS: readonly AIMenuGroup[] = [
         prompt: 'Summarize the document in a short paragraph.',
         value: 'summarize',
       },
+      {
+        icon: <ListTodoIcon />,
+        intent: 'generate',
+        label: 'Find action items',
+        prompt:
+          'Find the action items in the document. Return a Markdown task list, naming the owner and the due date when the text gives one.',
+        value: 'findActionItems',
+      },
+      {
+        icon: <LightbulbIcon />,
+        intent: 'generate',
+        label: 'Brainstorm ideas',
+        prompt:
+          'Brainstorm ideas that build on the document. Return a short Markdown bullet list of ideas it does not already cover.',
+        value: 'brainstormIdeas',
+      },
       explainItem,
     ],
   },
-  { heading: 'Review', items: [commentItem] },
+  { heading: 'Review', items: [commentItem, workspaceItem] },
 ];
 
 const editItem = (
@@ -1037,6 +1306,22 @@ const SELECTION_GROUPS: readonly AIMenuGroup[] = [
         value: 'summarizeSelection',
       },
       {
+        icon: <ListTodoIcon />,
+        intent: 'generate',
+        label: 'Find action items',
+        prompt:
+          'Find the action items in the <selection>. Return a Markdown task list, naming the owner and the due date when the text gives one.',
+        value: 'findActionItems',
+      },
+      {
+        icon: <LightbulbIcon />,
+        intent: 'generate',
+        label: 'Brainstorm ideas',
+        prompt:
+          'Brainstorm ideas that build on the <selection>. Return a short Markdown bullet list of ideas it does not already cover.',
+        value: 'brainstormIdeas',
+      },
+      {
         icon: <LanguagesIcon />,
         label: 'Translate',
         subMenu: 'translate',
@@ -1046,6 +1331,7 @@ const SELECTION_GROUPS: readonly AIMenuGroup[] = [
       commentItem,
     ],
   },
+  { heading: 'Ask', items: [askSelectionItem, workspaceItem] },
 ];
 
 const SUB_MENUS: Record<AISubMenu, AIMenuGroup> = {
@@ -1168,26 +1454,34 @@ const draftReviewItems = ({
     ...(canSuggest ? [suggest] : []),
     ...(replaces && !suggestOnly ? [insertBelowItem] : []),
     tryAgainItem,
+    workspaceItem,
     discardDraftItem,
   ];
 };
 
 function AIMenuItems({
+  ask,
+  canHandoff,
   chat,
   hasDraft,
   hasSuggestion,
   inputEmpty,
   isSelecting,
+  onAction,
   onSubmit,
   setSubMenu,
   setValue,
   subMenu,
 }: {
+  ask: InlineAIAsk | null;
+  /** Whether the host continues a selection in its workspace chat. */
+  canHandoff: boolean;
   chat: InlineAIChat;
   hasDraft: boolean;
   hasSuggestion: boolean;
   inputEmpty: boolean;
   isSelecting: boolean;
+  onAction: (action: AIMenuAction) => void;
   onSubmit: (prompt: string, intent: InlineAIIntent) => void;
   setSubMenu: (subMenu: AISubMenu | null) => void;
   setValue: (value: string | null) => void;
@@ -1202,28 +1496,38 @@ function AIMenuItems({
   const reviewing = hasSuggestion || hasDraft;
   const activeSubMenu = reviewing ? null : subMenu;
 
-  const groups: readonly AIMenuGroup[] = hasSuggestion
-    ? [{ heading: 'Review', items: SUGGESTION_REVIEW }]
-    : hasDraft
-      ? [
-          {
-            heading: 'Review',
-            items: draftReviewItems({
-              canSuggest,
-              replaces: chat.intent === 'edit',
-              suggestOnly,
-            }),
-          },
-        ]
-      : activeSubMenu
-        ? [SUB_MENUS[activeSubMenu]]
-        : (isSelecting ? SELECTION_GROUPS : CURSOR_GROUPS).flatMap((group) => {
-            const items = group.items.filter(
-              (item) => commentsInstalled || item !== commentItem
-            );
+  // An answer card carries its own actions, so it shows no menu groups.
+  const baseGroups: readonly AIMenuGroup[] = ask
+    ? ask.status === 'prompt'
+      ? [ASK_GROUP]
+      : []
+    : hasSuggestion
+      ? [{ heading: 'Review', items: [...SUGGESTION_REVIEW, workspaceItem] }]
+      : hasDraft
+        ? [
+            {
+              heading: 'Review',
+              items: draftReviewItems({
+                canSuggest,
+                replaces: chat.intent === 'edit',
+                suggestOnly,
+              }),
+            },
+          ]
+        : activeSubMenu
+          ? [SUB_MENUS[activeSubMenu]]
+          : isSelecting
+            ? SELECTION_GROUPS
+            : CURSOR_GROUPS;
+  const groups = baseGroups.flatMap((group) => {
+    const items = group.items.filter(
+      (item) =>
+        (commentsInstalled || item !== commentItem) &&
+        (canHandoff || item !== workspaceItem)
+    );
 
-            return items.length > 0 ? [{ ...group, items }] : [];
-          });
+    return items.length > 0 ? [{ ...group, items }] : [];
+  });
   const firstItemValue = groups[0]?.items[0]?.value;
 
   React.useEffect(() => {
@@ -1257,6 +1561,7 @@ function AIMenuItems({
               value={item.value}
               onSelect={() => {
                 if ('run' in item) item.run({ chat, editor });
+                else if ('action' in item) onAction(item.action);
                 else if ('subMenu' in item) setSubMenu(item.subMenu);
                 else onSubmit(item.prompt, item.intent);
               }}

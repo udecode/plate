@@ -25,6 +25,7 @@ import {
   LanguagesIcon,
   LightbulbIcon,
   Link2Icon,
+  ListTodoIcon,
   Loader2Icon,
   Maximize2Icon,
   MessageSquareIcon,
@@ -134,6 +135,7 @@ import {
   type MemoryPanelAction,
   ThreadBranchTree,
 } from '@/registry/components/editor/agent-memory';
+import { AI_MODEL_CATALOG } from '@/registry/components/editor/ai-config';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -258,24 +260,8 @@ export type WorkspaceAiModelOption = Readonly<{
   label: string;
 }>;
 
-export const DEFAULT_WORKSPACE_AI_MODELS: readonly WorkspaceAiModelOption[] = [
-  {
-    description: 'Balances speed, quality, and cost',
-    id: 'auto',
-    label: 'Auto',
-  },
-  {
-    description: 'Balanced writing and editing',
-    id: 'claude-sonnet',
-    label: 'Claude Sonnet',
-  },
-  { description: 'Deep reasoning and synthesis', id: 'gpt-5', label: 'GPT-5' },
-  {
-    description: 'Fast workspace answers',
-    id: 'gemini-2.5-flash',
-    label: 'Gemini 2.5 Flash',
-  },
-];
+export const DEFAULT_WORKSPACE_AI_MODELS: readonly WorkspaceAiModelOption[] =
+  AI_MODEL_CATALOG;
 
 export type WorkspaceAiCompiledContext = Awaited<
   ReturnType<typeof compileWorkspaceAiContext>
@@ -403,7 +389,8 @@ export type WorkspaceAiLayoutMode = 'floating' | 'fullscreen' | 'sidebar';
 
 type Thread = WorkspaceAiThread;
 
-type DrawerView = 'chat' | 'memory' | 'skills' | 'tasks';
+/** The drawer's views: the chat, or one of the workspace tools. */
+export type WorkspaceAiView = 'chat' | 'memory' | 'skills' | 'tasks';
 
 /** An `@query` being typed in the composer; `start` indexes the `@`. */
 type Mention = { query: string; start: number };
@@ -451,20 +438,32 @@ const KIND_FILTERS: ReadonlyArray<{
   { label: 'Skills', value: 'skill' },
 ];
 
-const STARTER_PROMPTS: ReadonlyArray<{
+type StarterPrompt = Readonly<{
   icon: React.ReactNode;
   label: string;
-}> = [
+  /** Opens a tools view instead of sending `label`. */
+  view?: Exclude<WorkspaceAiView, 'chat'>;
+}>;
+
+const STARTER_PROMPTS: readonly StarterPrompt[] = [
   { icon: <FileTextIcon />, label: 'Summarize this page' },
   { icon: <PlateAiIcon />, label: 'Improve writing' },
   { icon: <PenLineIcon />, label: 'Draft with page context' },
   { icon: <LanguagesIcon />, label: 'Translate this page' },
 ];
 
+/** Starters for a chat that has no active page. */
+const WORKSPACE_STARTER_PROMPTS: readonly StarterPrompt[] = [
+  { icon: <FileTextIcon />, label: 'Summarize recent pages' },
+  { icon: <PenLineIcon />, label: 'Draft a brief' },
+  { icon: <ListTodoIcon />, label: 'Find action items' },
+  { icon: <ClockIcon />, label: 'Manage tasks', view: 'tasks' },
+];
+
 const VIEWS: ReadonlyArray<{
   icon: React.ReactNode;
   label: string;
-  value: Exclude<DrawerView, 'chat'>;
+  value: Exclude<WorkspaceAiView, 'chat'>;
 }> = [
   { icon: <LightbulbIcon />, label: 'Personalize', value: 'memory' },
   { icon: <PlateAiIcon />, label: 'Skills', value: 'skills' },
@@ -2934,6 +2933,7 @@ export function WorkspaceAiDrawer({
   editFilter = 'allow-all',
   editor,
   embedded = false,
+  headerLeading,
   hideActivePageChip = false,
   incognito: incognitoProp,
   layoutMode = 'sidebar',
@@ -2954,6 +2954,7 @@ export function WorkspaceAiDrawer({
   onOpenChange,
   onOpenPage,
   onPendingAskHandled,
+  onRequestedViewHandled,
   onResolveToolProposal,
   onSearchOpenChange,
   onShareThread,
@@ -2965,6 +2966,7 @@ export function WorkspaceAiDrawer({
   pendingAsk,
   policy,
   recordProviders,
+  requestedView,
   respond,
   searchOpen,
   searchShortcut,
@@ -3004,6 +3006,8 @@ export function WorkspaceAiDrawer({
   editor: Editor | null;
   /** Fills its container and drops the floating launcher. */
   embedded?: boolean;
+  /** Optional leading control in the drawer header, such as a sidebar toggle on full-page chat. */
+  headerLeading?: React.ReactNode;
   /** Hides the active page chip, such as when `activePageId` is not a real page. */
   hideActivePageChip?: boolean;
   /**
@@ -3043,6 +3047,8 @@ export function WorkspaceAiDrawer({
   onOpenPage?: (pageId: string) => void;
   /** Called once the drawer has taken `pendingAsk`, so the host can clear it. */
   onPendingAskHandled?: (id: number) => void;
+  /** Called once the drawer shows `requestedView`, so the host can clear it. */
+  onRequestedViewHandled?: () => void;
   /** Runs an approved `pendingTools` call, or records a skipped one. */
   onResolveToolProposal?: (
     proposal: WorkspaceAiToolProposal,
@@ -3067,15 +3073,21 @@ export function WorkspaceAiDrawer({
   ) => void;
   /** Controls whether the drawer is open; pair with `onOpenChange`. */
   open?: boolean;
-  /** A question asked from outside the drawer; each new `id` sends once. */
+  /**
+   * A question asked from outside the drawer; each new `id` sends once. With
+   * `mode: 'draft'` it fills the composer for the user to finish instead.
+   */
   pendingAsk?: Readonly<{
     id: number;
+    mode?: 'draft' | 'send';
     pageIds?: readonly string[];
     query: string;
   }> | null;
   policy?: WorkspaceAiPolicy;
   /** Pluggable structured-record / database extractors for workspace context. */
   recordProviders?: readonly AIContextRecordProvider[];
+  /** A view the host opens from outside, such as Personalize from settings. */
+  requestedView?: WorkspaceAiView | null;
   respond: WorkspaceAiRespond;
   searchOpen: boolean;
   searchShortcut?: string;
@@ -3087,7 +3099,7 @@ export function WorkspaceAiDrawer({
   const ownerId = userId ?? Object.keys(members)[0] ?? 'me';
   const tenantId = access.spaceId;
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen);
-  const [view, setView] = React.useState<DrawerView>('chat');
+  const [view, setView] = React.useState<WorkspaceAiView>('chat');
   const [uncontrolledApprovalMode, setUncontrolledApprovalMode] =
     React.useState(defaultApprovalMode);
   const [uncontrolledModel, setUncontrolledModel] = React.useState(
@@ -3930,6 +3942,14 @@ export function WorkspaceAiDrawer({
   const sendPendingAsk = React.useEffectEvent(
     (ask: NonNullable<typeof pendingAsk>) => {
       onPendingAskHandled?.(ask.id);
+
+      if (ask.mode === 'draft') {
+        setDraft(ask.query);
+        composerRef.current?.focus();
+
+        return;
+      }
+
       void send(ask.query, { pageIds: ask.pageIds });
     }
   );
@@ -4480,12 +4500,28 @@ export function WorkspaceAiDrawer({
   const editInstructions = (pageId: string, markdown: string) =>
     setEditedMarkdown((current) => ({ ...current, [pageId]: markdown }));
 
-  const openView = (next: DrawerView) => {
+  const openView = (next: WorkspaceAiView) => {
     setView(next);
     setToolsOpen(false);
     setToolsView('root');
     setThreadsOpen(false);
   };
+
+  const [shownRequestedView, setShownRequestedView] =
+    React.useState<WorkspaceAiView | null>(null);
+
+  if ((requestedView ?? null) !== shownRequestedView) {
+    setShownRequestedView(requestedView ?? null);
+    if (requestedView) openView(requestedView);
+  }
+
+  const reportRequestedViewHandled = React.useEffectEvent(() =>
+    onRequestedViewHandled?.()
+  );
+
+  React.useEffect(() => {
+    if (requestedView) reportRequestedViewHandled();
+  }, [requestedView]);
 
   const pinLinkedPages = async (task: ScheduledAiTask) => {
     const linked = [...task.instructionPageIds, ...task.skillPageIds].flatMap(
@@ -4670,6 +4706,32 @@ export function WorkspaceAiDrawer({
       ).length,
     })) ?? [];
 
+  // Full screen with nothing said yet centers the composer under a headline.
+  const hero = layoutMode === 'fullscreen' && messages.length === 0;
+  const starters = (
+    hideActivePageChip ? WORKSPACE_STARTER_PROMPTS : STARTER_PROMPTS
+  ).map((starter) => (
+    <button
+      className={cn(
+        'flex items-center gap-2 text-sm [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground',
+        hero
+          ? 'rounded-full border border-border/80 bg-background px-3 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground'
+          : 'rounded-md px-2 py-1.5 text-start text-foreground/90 hover:bg-muted'
+      )}
+      data-workspace-ai-starter={starter.label}
+      disabled={busy}
+      key={starter.label}
+      onClick={() => {
+        if (starter.view) openView(starter.view);
+        else void send(starter.label);
+      }}
+      type="button"
+    >
+      {starter.icon}
+      {starter.label}
+    </button>
+  ));
+
   return (
     <aside
       aria-label={agentName}
@@ -4687,6 +4749,7 @@ export function WorkspaceAiDrawer({
       {search}
       <header className="flex h-11 min-w-0 shrink-0 items-center gap-1 overflow-hidden border-b border-border/60 px-2">
         <div className="flex min-w-0 flex-1 items-center gap-1">
+          {headerLeading}
           <Button
             aria-label={view === 'chat' ? 'Workspace tools' : 'Back to chat'}
             aria-pressed={view !== 'chat'}
@@ -5517,15 +5580,36 @@ export function WorkspaceAiDrawer({
           >
             {messages.length === 0 ? (
               <div
-                className="mt-auto flex flex-col gap-3"
+                className={cn(
+                  'mt-auto flex flex-col gap-3',
+                  hero && 'items-center gap-4 pb-2 text-center'
+                )}
                 data-slot="workspace-ai-empty"
+                data-state={hero ? 'hero' : 'docked'}
               >
-                <span className="flex size-9 items-center justify-center rounded-full border border-border/80 bg-background shadow-xs">
-                  <PlateAiIcon className="size-5 text-foreground" />
+                <span
+                  className={cn(
+                    'flex items-center justify-center rounded-full border border-border/80 bg-background shadow-xs',
+                    hero ? 'size-12' : 'size-9'
+                  )}
+                >
+                  <PlateAiIcon
+                    className={cn(
+                      'text-foreground',
+                      hero ? 'size-6' : 'size-5'
+                    )}
+                  />
                 </span>
                 <div className="flex flex-col gap-1">
-                  <p className="text-base font-semibold">
-                    What would you like to work on?
+                  <p
+                    className={cn(
+                      'font-semibold',
+                      hero ? 'text-2xl tracking-tight' : 'text-base'
+                    )}
+                  >
+                    {hideActivePageChip
+                      ? 'Ask your workspace'
+                      : 'What would you like to work on?'}
                   </p>
                   <p className="text-xs text-muted-foreground">
                     Ask about{' '}
@@ -5535,21 +5619,7 @@ export function WorkspaceAiDrawer({
                     , or ask for an edit. Edits follow your approval mode.
                   </p>
                 </div>
-                <div className="-mx-2 flex flex-col">
-                  {STARTER_PROMPTS.map((starter) => (
-                    <button
-                      className="flex items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm text-foreground/90 hover:bg-muted [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
-                      data-workspace-ai-starter={starter.label}
-                      disabled={busy}
-                      key={starter.label}
-                      onClick={() => void send(starter.label)}
-                      type="button"
-                    >
-                      {starter.icon}
-                      {starter.label}
-                    </button>
-                  ))}
-                </div>
+                {!hero && <div className="-mx-2 flex flex-col">{starters}</div>}
               </div>
             ) : (
               messages.map((message, index) =>
@@ -6261,7 +6331,7 @@ export function WorkspaceAiDrawer({
                     </DropdownMenuRadioGroup>
                   </DropdownMenuContent>
                 </DropdownMenu>
-                <CapabilityBadge {...capability} />
+                {!hideActivePageChip && <CapabilityBadge {...capability} />}
                 <div className="ms-auto flex shrink-0 items-center gap-1">
                   <DropdownMenu modal={false}>
                     <DropdownMenuTrigger>
@@ -6346,6 +6416,14 @@ export function WorkspaceAiDrawer({
               </p>
             )}
           </form>
+          {hero && (
+            <div
+              className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-wrap content-start justify-center gap-2 overflow-y-auto px-3 pt-2 pb-4"
+              data-slot="workspace-ai-starters"
+            >
+              {starters}
+            </div>
+          )}
         </>
       )}
     </aside>

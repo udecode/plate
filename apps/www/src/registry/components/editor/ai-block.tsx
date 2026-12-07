@@ -101,7 +101,13 @@ export type AiBlockRefreshOptions = Readonly<{
 }>;
 
 export type AiBlockRefreshOutcome =
-  | Readonly<{ changeId: string; refreshedAt: number; status: 'proposed' }>
+  | Readonly<{
+      changeId: string;
+      refreshedAt: number;
+      /** `computeAiBlockSourceHash` of the sections this refresh read. */
+      sourceHash: string;
+      status: 'proposed';
+    }>
   | Readonly<{ reason: string; status: 'refused' }>;
 
 const isAiBlock = (node: unknown): node is Element =>
@@ -250,6 +256,99 @@ export const collectAiBlockSections = (
     .map(({ hasBlock: _hasBlock, ...section }) => ({ ...section, scope }));
 };
 
+/**
+ * Fingerprints the sections a refresh reads: FNV-1a 32-bit over each section's
+ * id, title and whitespace-normalized text, as 8 hex digits. A block whose
+ * current fingerprint differs from its last refresh has a stale body.
+ */
+export const computeAiBlockSourceHash = (
+  sections: readonly AiBlockContextSection[]
+): string => {
+  let hash = 0x81_1c_9d_c5;
+  const feed = (text: string) => {
+    for (let index = 0; index < text.length; index += 1) {
+      hash = Math.imul(hash ^ text.charCodeAt(index), 0x01_00_01_93);
+    }
+    // Keeps `ab` + `c` apart from `a` + `bc`.
+    hash = Math.imul(hash ^ 0xff, 0x01_00_01_93);
+  };
+
+  for (const section of sections) {
+    feed(section.sectionId);
+    feed(section.title ?? '');
+    feed(section.markdown.replace(/\s+/g, ' ').trim());
+  }
+
+  return (hash >>> 0).toString(16).padStart(8, '0');
+};
+
+type AiBlockSourceRecord = Readonly<{
+  refreshedAt: number;
+  sourceHash: string;
+}>;
+
+// The `ai_block` schema is closed, so the last refreshed fingerprint lives
+// beside the document: in memory, and in `localStorage` across reloads.
+const sourceRecords = new Map<string, AiBlockSourceRecord | null>();
+const sourceListeners = new Set<() => void>();
+
+const sourceRecordKey = (pageId: string | undefined, blockId: string) =>
+  `ai-block-source:${pageId ?? 'local'}:${blockId}`;
+
+const readSourceRecord = (key: string): AiBlockSourceRecord | null => {
+  const cached = sourceRecords.get(key);
+
+  if (cached !== undefined) return cached;
+
+  let record: AiBlockSourceRecord | null = null;
+
+  try {
+    const parsed: unknown = JSON.parse(
+      globalThis.localStorage?.getItem(key) ?? 'null'
+    );
+
+    if (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      'refreshedAt' in parsed &&
+      typeof parsed.refreshedAt === 'number' &&
+      'sourceHash' in parsed &&
+      typeof parsed.sourceHash === 'string'
+    ) {
+      record = {
+        refreshedAt: parsed.refreshedAt,
+        sourceHash: parsed.sourceHash,
+      };
+    }
+  } catch {
+    // Blocked or corrupt storage reads as never refreshed.
+  }
+
+  sourceRecords.set(key, record);
+
+  return record;
+};
+
+const writeSourceRecord = (key: string, record: AiBlockSourceRecord) => {
+  sourceRecords.set(key, record);
+
+  try {
+    globalThis.localStorage?.setItem(key, JSON.stringify(record));
+  } catch {
+    // Private mode can reject writes; the in-memory record still applies.
+  }
+
+  for (const listener of [...sourceListeners]) listener();
+};
+
+const subscribeSourceRecords = (listener: () => void) => {
+  sourceListeners.add(listener);
+
+  return () => {
+    sourceListeners.delete(listener);
+  };
+};
+
 const toParagraphs = (output: string | readonly string[]): Descendant[] => {
   const lines = (typeof output === 'string' ? output.split(/\n{2,}/) : output)
     .map((line) => line.replace(/^\s*[-*]\s+/, '').trim())
@@ -321,7 +420,8 @@ export const applyAiBlockRefresh = (
   editor: Editor,
   blockId: string,
   body: readonly Descendant[],
-  refreshedAt: number = Date.now()
+  refreshedAt: number = Date.now(),
+  sourceHash?: string
 ): string | null => {
   if (!editor.plugin(AuthoredPlugin).installed) return null;
 
@@ -347,7 +447,12 @@ export const applyAiBlockRefresh = (
       if (prior.length > 0) authored.withdraw(prior);
       authored.propose({
         changeId,
-        data: { blockId, kind: 'ai-block-refresh', refreshedAt },
+        data: {
+          blockId,
+          kind: 'ai-block-refresh',
+          refreshedAt,
+          ...(sourceHash ? { sourceHash } : {}),
+        },
       });
 
       const current = tx.nodes.get(entry[1]);
@@ -429,16 +534,25 @@ export const refreshAiBlock = async (
   if (options.signal?.aborted) return { reason: 'aborted', status: 'refused' };
 
   const refreshedAt = options.now?.() ?? Date.now();
+  // Fingerprints what the model read, so an edit made while it wrote already
+  // marks the new body stale.
+  const sourceHash = computeAiBlockSourceHash(sections);
   const changeId = applyAiBlockRefresh(
     editor,
     blockId,
     toRefreshBody(editor, output),
-    refreshedAt
+    refreshedAt,
+    sourceHash
   );
 
-  return changeId
-    ? { changeId, refreshedAt, status: 'proposed' }
-    : { reason: 'proposal-refused', status: 'refused' };
+  if (!changeId) return { reason: 'proposal-refused', status: 'refused' };
+
+  writeSourceRecord(sourceRecordKey(options.pageId, blockId), {
+    refreshedAt,
+    sourceHash,
+  });
+
+  return { changeId, refreshedAt, sourceHash, status: 'proposed' };
 };
 
 type AiBlockRefreshContextValue = Omit<
@@ -536,6 +650,24 @@ export function AiBlockElement(
     },
     { dependsOn: 'authored' }
   );
+  const pendingSourceHash = useEditorSelector(
+    (current) => {
+      const change = getAiBlockRefreshChanges(current, blockId).at(-1);
+      const hash = change?.data?.sourceHash;
+
+      return typeof hash === 'string' ? hash : null;
+    },
+    { dependsOn: 'authored' }
+  );
+  const sourceKey = sourceRecordKey(refreshContext.pageId, blockId);
+  const storedSource = React.useSyncExternalStore(
+    subscribeSourceRecords,
+    () => readSourceRecord(sourceKey),
+    () => null
+  );
+  const revision = useEditorSelector((current) => current.read.revision(), {
+    dependsOn: 'document',
+  });
   const authoredView = useEditorSelector(
     (current) => {
       const authored = current.plugin(AuthoredPlugin);
@@ -551,6 +683,7 @@ export function AiBlockElement(
   const [lastRefresh, setLastRefresh] = React.useState<{
     changeId: string;
     refreshedAt: number;
+    sourceHash: string;
   } | null>(null);
   const lastOutcome = useEditorSelector(
     (current) =>
@@ -572,6 +705,29 @@ export function AiBlockElement(
   });
   const hasPrompt = prompt.trim().length > 0;
   const showForm = !readOnly && (editing || !hasPrompt);
+  const lastSourceHash =
+    lastRefresh?.sourceHash ?? pendingSourceHash ?? storedSource?.sourceHash;
+  const [currentSourceHash, setCurrentSourceHash] = React.useState<
+    string | null
+  >(null);
+  const isStale =
+    !busy && currentSourceHash !== null && currentSourceHash !== lastSourceHash;
+
+  // Hashing reads the whole scope, so it waits for a pause in the edits and
+  // never runs for a block that was not refreshed yet.
+  React.useEffect(() => {
+    const timer = setTimeout(() => {
+      if (!lastSourceHash) return;
+
+      setCurrentSourceHash(
+        computeAiBlockSourceHash(
+          collectAiBlockSections(editor, blockId, scope, targetId)
+        )
+      );
+    }, 250);
+
+    return () => clearTimeout(timer);
+  }, [blockId, editor, lastSourceHash, revision, scope, targetId]);
 
   React.useEffect(() => {
     let live = true;
@@ -728,6 +884,18 @@ export function AiBlockElement(
               </span>
             </div>
             <div className="flex items-center gap-1 sm:shrink-0">
+              {isStale && (
+                <span
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-500/25 bg-amber-500/12 px-2 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-300"
+                  data-slot="ai-block-stale"
+                  data-testid="ai-block-stale-badge"
+                  role="status"
+                  title="The content this block reads changed since its last refresh"
+                >
+                  <span className="size-1.5 rounded-full bg-amber-500" />
+                  Source changed
+                </span>
+              )}
               <span
                 className="max-w-56 truncate rounded-md border border-border/80 bg-background px-1.5 py-0.5 text-xs text-muted-foreground"
                 data-slot="ai-block-scope"
@@ -763,8 +931,14 @@ export function AiBlockElement(
                     </Button>
                   ) : (
                     <Button
-                      className="extend-touch-target h-7 gap-1.5 px-2 text-xs"
+                      className={cn(
+                        'extend-touch-target h-7 gap-1.5 px-2 text-xs',
+                        isStale &&
+                          cloudSafe.allowed &&
+                          'bg-amber-500/12 text-amber-800 hover:bg-amber-500/20 hover:text-amber-900 dark:text-amber-300 dark:hover:text-amber-200'
+                      )}
                       data-ai-block-action="refresh"
+                      data-stale={isStale || undefined}
                       disabled={!cloudSafe.allowed}
                       size="sm"
                       title={

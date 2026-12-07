@@ -53,7 +53,8 @@ export async function POST(req: NextRequest) {
   }
 
   const rawModel = typeof body.model === 'string' ? body.model.trim() : '';
-  const model = rawModel || 'openai/gpt-4o-mini';
+  const model =
+    rawModel && rawModel !== 'auto' ? rawModel : 'google/gemini-4-hydrogen';
   const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
   const prompt = typeof body.prompt === 'string' ? body.prompt : '';
   const system = typeof body.system === 'string' ? body.system : undefined;

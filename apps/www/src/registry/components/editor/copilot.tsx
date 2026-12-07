@@ -5,7 +5,11 @@ import { CopilotPlugin } from 'platejs/ai/react';
 import { usePluginStore } from 'platejs/react';
 import * as React from 'react';
 
-import { aiVisibilityFilter, getAIConfig } from './ai-config';
+import {
+  aiVisibilityFilter,
+  getAIConfig,
+  resolveAiGatewayModelId,
+} from './ai-config';
 
 export function GhostText() {
   return <GhostTextContent />;
@@ -316,7 +320,9 @@ export function createCopilotRateLimitController({
     wrapFetch:
       (baseFetch?: typeof fetch) =>
       async (input: RequestInfo | URL, init?: RequestInit) => {
-        if (isCoolingDown()) return createSilentCompletionResponse();
+        if (getAIConfig().copilotEnabled === false || isCoolingDown()) {
+          return createSilentCompletionResponse();
+        }
 
         const response = await (baseFetch ?? globalThis.fetch)(input, init);
 
@@ -345,7 +351,7 @@ export const CopilotKit = [
 
           return {
             ...(apiKey ? { apiKey } : {}),
-            ...(model ? { model } : {}),
+            model: resolveAiGatewayModelId(model),
             system: COPILOT_SYSTEM_PROMPT,
           };
         },

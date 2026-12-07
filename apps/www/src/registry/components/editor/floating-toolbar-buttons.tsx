@@ -11,7 +11,9 @@ import {
   Code2Icon,
   ItalicIcon,
   KeyboardIcon,
+  BadgeHelp,
   MessageSquareTextIcon,
+  MessagesSquareIcon,
   MoreHorizontalIcon,
   RemoveFormattingIcon,
   StrikethroughIcon,
@@ -41,6 +43,10 @@ import {
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
+import {
+  readAISelectionExcerpt,
+  useWorkspaceAiHandoff,
+} from '@/registry/components/editor/ai-config';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -125,6 +131,18 @@ const QUICK_ACTIONS: ReadonlyArray<{
     intent: 'generate',
     label: 'Explain',
     prompt: 'Explain the <selection> in plain words.',
+  },
+  {
+    intent: 'generate',
+    label: 'Find action items',
+    prompt:
+      'Find the action items in the <selection>. Return a Markdown task list, naming the owner and the due date when the text gives one.',
+  },
+  {
+    intent: 'generate',
+    label: 'Brainstorm ideas',
+    prompt:
+      'Brainstorm ideas that build on the <selection>. Return a short Markdown bullet list of ideas it does not already cover.',
   },
 ];
 
@@ -224,6 +242,7 @@ function AskAIMenu({ chat }: { chat: InlineAIChat }) {
   const editor = useEditor();
   const guard = useEditorActionGuard();
   const [open, setOpen] = React.useState(false);
+  const handoff = useWorkspaceAiHandoff();
   const ai = editor.plugin(AIPlugin);
   const shortcutProps = useShortcutProps(
     { tooltip: 'Ask AI' },
@@ -265,6 +284,15 @@ function AskAIMenu({ chat }: { chat: InlineAIChat }) {
           <PlateAiIcon className="text-muted-foreground" />
           Ask AI…
         </DropdownMenuItem>
+        <DropdownMenuItem
+          finalFocus={false}
+          onSelect={() => {
+            if (showAI()) chat.beginAsk();
+          }}
+        >
+          <BadgeHelp className="text-muted-foreground" />
+          Ask about selection
+        </DropdownMenuItem>
 
         <DropdownMenuSeparator />
 
@@ -287,6 +315,25 @@ function AskAIMenu({ chat }: { chat: InlineAIChat }) {
             </DropdownMenuItem>
           ))}
         </DropdownMenuGroup>
+
+        {handoff && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={() => {
+                const excerpt = readAISelectionExcerpt(editor);
+
+                handoff({
+                  blockIds: excerpt.blockIds,
+                  selectionText: excerpt.markdown,
+                });
+              }}
+            >
+              <MessagesSquareIcon className="text-muted-foreground" />
+              Ask in Workspace AI
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

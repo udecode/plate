@@ -10,15 +10,40 @@ import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 
-/** What one inline Ask AI request does with the document. */
-export type InlineAIIntent = 'comment' | 'edit' | 'generate' | 'table';
+/**
+ * What one inline Ask AI request does with the document. `ask` answers a
+ * question about the selection and never writes to the document.
+ */
+export type InlineAIIntent = 'ask' | 'comment' | 'edit' | 'generate' | 'table';
+
+/** A question about the selection and its answer, shown in the menu only. */
+export type InlineAIAsk = Readonly<{
+  /** The Markdown answered so far; complete once `status` is `done`. */
+  answer: string;
+  /** Empty while the menu still waits for the question. */
+  question: string;
+  /** The selection the question is about, as Markdown. */
+  selectionMarkdown: string;
+  status: 'done' | 'prompt' | 'streaming';
+}>;
 
 export type InlineAIChatStatus = 'error' | 'ready' | 'streaming' | 'submitted';
 
 /** The inline Ask AI controller that `AIKit` provides to its menu. */
 export type InlineAIChat = Readonly<{
+  /** The open question about the selection, or `null` outside ask mode. */
+  ask: InlineAIAsk | null;
+  /** Puts the menu in ask mode; the next `ask` submit answers in the menu. */
+  beginAsk: () => void;
   /** `true` when an `InlineAITransportProvider` marks the transport as a demo. */
   demoMode: boolean;
+  /** Stops any answer and leaves ask mode. The document is untouched. */
+  endAsk: () => void;
+  /**
+   * Inserts the answer below the selection, as a tracked suggestion with
+   * `suggest`. `false` when refused; the menu then shows why.
+   */
+  insertAsk: (options?: Readonly<{ suggest?: boolean }>) => boolean;
   /** The intent of the latest request, or `null` before the first one. */
   intent: InlineAIIntent | null;
   /** `submitted` until the first chunk arrives, then `streaming`. */

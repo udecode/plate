@@ -11,6 +11,7 @@ import {
   LockIcon,
   LockOpenIcon,
   MessageSquareIcon,
+  MessagesSquareIcon,
   OutdentIcon,
   PaletteIcon,
   PencilLineIcon,
@@ -45,6 +46,10 @@ import {
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
+import {
+  serializeAIVisibleMarkdown,
+  useWorkspaceAiHandoff,
+} from '@/registry/components/editor/ai-config';
 import {
   ContextMenu,
   ContextMenuCheckboxItem,
@@ -627,6 +632,7 @@ function QuickActionItems({
 }) {
   const editor = useEditor();
   const guard = useEditorActionGuard();
+  const handoff = useWorkspaceAiHandoff();
   const comments = editor.plugin(CommentsPlugin);
   const ai = editor.plugin(AIPlugin);
   const commentKeys = comments.installed
@@ -673,6 +679,26 @@ function QuickActionItems({
           icon={<PlateAiIcon />}
           keys={aiKeys}
           label="Ask AI"
+          parts={parts}
+        />
+      )}
+      {ai.installed && handoff && (
+        <BlockMenuQuickAction
+          disabled={!state.hasSelection}
+          finalFocus={() => {
+            if (guard && !guard('ai')) return;
+
+            const blocks = readBlocks(editor);
+
+            handoff({
+              blockIds: blocks.flatMap(([node]) =>
+                typeof node.id === 'string' ? [node.id] : []
+              ),
+              selectionText: serializeAIVisibleMarkdown(editor, blocks),
+            });
+          }}
+          icon={<MessagesSquareIcon />}
+          label="Ask in Workspace AI"
           parts={parts}
         />
       )}

@@ -4,6 +4,8 @@ import {
   type Element,
   ElementApi,
   type Path,
+  PathApi,
+  RangeApi,
   type RootKey,
 } from 'platejs';
 import type {
@@ -14,16 +16,99 @@ import { AuthoredPlugin } from 'platejs/authored';
 import { MarkdownPlugin } from 'platejs/markdown';
 import * as React from 'react';
 
+export type AIModelOption = Readonly<{
+  badge?: string;
+  description: string;
+  /** The AI Gateway slug requests send for this option. */
+  gatewayModelId: string;
+  id: string;
+  label: string;
+}>;
+
+export const DEFAULT_AI_MODEL_ID = 'auto';
+export const DEFAULT_GATEWAY_MODEL = 'google/gemini-4-hydrogen';
+/** The model a server retries on when the selected one is unavailable. */
+export const FALLBACK_GATEWAY_MODEL = 'google/gemini-2.5-flash';
+
+/** The models every AI surface offers. `auto` follows `DEFAULT_GATEWAY_MODEL`. */
+export const AI_MODEL_CATALOG: readonly AIModelOption[] = [
+  {
+    description: 'Balances speed, quality, and cost',
+    gatewayModelId: DEFAULT_GATEWAY_MODEL,
+    id: DEFAULT_AI_MODEL_ID,
+    label: 'Auto',
+  },
+  {
+    badge: 'Frontier',
+    description: 'Balanced writing and reasoning',
+    gatewayModelId: 'anthropic/claude-sonnet-5.5',
+    id: 'anthropic/claude-sonnet-5.5',
+    label: 'Claude Sonnet 5.5',
+  },
+  {
+    badge: 'Reasoning',
+    description: 'Deep analysis and long-form edits',
+    gatewayModelId: 'anthropic/claude-opus-5.5',
+    id: 'anthropic/claude-opus-5.5',
+    label: 'Claude Opus 5.5',
+  },
+  {
+    description: 'Fast structured drafts and edits',
+    gatewayModelId: 'openai/gpt-6.2-sol',
+    id: 'openai/gpt-6.2-sol',
+    label: 'GPT-6.2 Sol',
+  },
+  {
+    description: 'Strong multimodal and page reasoning',
+    gatewayModelId: 'google/gemini-4-neon',
+    id: 'google/gemini-4-neon',
+    label: 'Gemini 4 Neon',
+  },
+  {
+    description: 'Ultra-fast everyday writing and autocomplete',
+    gatewayModelId: 'google/gemini-4-hydrogen',
+    id: 'google/gemini-4-hydrogen',
+    label: 'Gemini 4 Hydrogen',
+  },
+];
+
+/** Model ids earlier versions stored, mapped to their current gateway slug. */
+const LEGACY_GATEWAY_MODEL_IDS: Readonly<Record<string, string>> = {
+  'claude-sonnet': 'anthropic/claude-sonnet-5.5',
+  'gemini-2.5-flash': DEFAULT_GATEWAY_MODEL,
+  'gpt-5': 'openai/gpt-6.2-sol',
+};
+
+const GATEWAY_MODEL_SLUG_RE = /^[a-z0-9._-]+\/[a-z0-9._:-]+$/i;
+
+/**
+ * The AI Gateway slug for a stored model id. `auto`, an empty id and anything
+ * that is not a `provider/model` slug resolve to `DEFAULT_GATEWAY_MODEL`.
+ */
+export const resolveAiGatewayModelId = (modelId?: string): string => {
+  const id = modelId?.trim();
+
+  if (!id || id === DEFAULT_AI_MODEL_ID) return DEFAULT_GATEWAY_MODEL;
+
+  return (
+    LEGACY_GATEWAY_MODEL_IDS[id] ??
+    (GATEWAY_MODEL_SLUG_RE.test(id) ? id : DEFAULT_GATEWAY_MODEL)
+  );
+};
+
 export type AIConfig = Readonly<{
   api: string;
   apiKey: string;
+  /** `false` stops ghost-text completions before any request is sent. */
+  copilotEnabled?: boolean;
   model: string;
 }>;
 
 const DEFAULT_AI_CONFIG: AIConfig = Object.freeze({
   api: '/api/ai/command',
   apiKey: '',
-  model: 'google/gemini-2.5-flash',
+  copilotEnabled: true,
+  model: DEFAULT_AI_MODEL_ID,
 });
 
 let currentConfig = DEFAULT_AI_CONFIG;
@@ -50,6 +135,45 @@ export const setAIConfig = (patch: Partial<AIConfig>) => {
 /** Subscribes a component to the shared AI config. */
 export const useAIConfig = (): AIConfig =>
   React.useSyncExternalStore(subscribe, getAIConfig, () => DEFAULT_AI_CONFIG);
+
+/** What an inline AI surface hands to the workspace chat. */
+export type WorkspaceAiHandoffPayload = Readonly<{
+  /** The answer the inline question already got. */
+  answer?: string;
+  blockIds?: readonly string[];
+  prompt?: string;
+  selectionText?: string;
+}>;
+
+export type WorkspaceAiHandoffHandler = (
+  payload: WorkspaceAiHandoffPayload
+) => void;
+
+const WorkspaceAiHandoffContext =
+  React.createContext<WorkspaceAiHandoffHandler | null>(null);
+
+/**
+ * Lets the inline AI menu, the floating toolbar and the block menu below it
+ * continue a selection in the host's workspace chat. Without it, those
+ * actions stay hidden.
+ */
+export function WorkspaceAiHandoffProvider({
+  children,
+  onHandoff,
+}: {
+  children: React.ReactNode;
+  onHandoff: WorkspaceAiHandoffHandler | null;
+}) {
+  return React.createElement(
+    WorkspaceAiHandoffContext,
+    { value: onHandoff },
+    children
+  );
+}
+
+/** The host's workspace chat handoff, or `null` when none is provided. */
+export const useWorkspaceAiHandoff = (): WorkspaceAiHandoffHandler | null =>
+  React.use(WorkspaceAiHandoffContext);
 
 /**
  * Which blocks AI may read. Every request serializes document content through
@@ -270,4 +394,48 @@ export const serializeAIVisibleMarkdown = (
   });
 
   return result.ok ? result.data.trim() : '';
+};
+
+/**
+ * What the selection covers, for a question about it: the selected text when
+ * it sits inside one block, otherwise the visible Markdown of each block the
+ * selection touches, or of the block at the cursor.
+ */
+export const readAISelectionExcerpt = (
+  editor: Editor
+): Readonly<{ blockIds: readonly string[]; markdown: string }> => {
+  const selection = editor.read.selection();
+  const selected = editor.read.selection
+    .nodes()
+    .flatMap(([node, path]) =>
+      ElementApi.isElement(node) ? [[node, path] as const] : []
+    );
+  const touched =
+    selected.length > 0
+      ? selected
+      : selection
+        ? [...editor.read.nodes.blocks({ at: selection, mode: 'highest' })]
+        : [];
+  // A container and its own child blocks would serialize the same text twice.
+  const entries = touched.filter(
+    ([, path]) =>
+      !touched.some(([, other]) => PathApi.isAncestor(other, path)) &&
+      isAIVisiblePath(editor, path)
+  );
+  const blockIds = entries.flatMap(([node]) =>
+    typeof node.id === 'string' ? [node.id] : []
+  );
+
+  if (
+    selected.length === 0 &&
+    entries.length === 1 &&
+    selection &&
+    RangeApi.isExpanded(selection)
+  ) {
+    const text = editor.read.text.string(selection).trim();
+
+    if (text) return { blockIds, markdown: text };
+  }
+
+  return { blockIds, markdown: serializeAIVisibleMarkdown(editor, entries) };
 };
