@@ -26,6 +26,10 @@ const SERVER_STOP_GRACE_MS = 5000;
 const MAX_BUFFERED_LINES = 200;
 const LOCAL_URL_PATTERN = /^\s*-\s*Local:\s*(https?:\/\/\S+)\s*$/;
 const SHARED_DIST_DIR_NAME = '.next-plite-browser';
+const REQUIRED_GENERATED_MANIFESTS = [
+  'src/generated/api-reference-manifest.json',
+  'src/generated/component-props-manifest.json',
+];
 const SPEC_ROUTE_PATTERN =
   /['"`](\/(?:(?:blocks|docs|cn\/docs|create)(?:\/[a-zA-Z0-9_-]+)*|(?:view|examples\/plite)(?:\/[a-zA-Z0-9_-]+)+))(?=['"`?#])/gu;
 const WARMUP_FAMILIES = [
@@ -340,9 +344,17 @@ const prewarmRoutes = async (baseURL, routes, timeoutMs, signal) => {
   const warmFamily = async (familyRoutes) => {
     for (const route of familyRoutes) {
       if (signal.aborted) return;
-      await requestReady(new URL(route, baseURL), timeoutMs, signal).catch(
-        () => null
-      );
+      const response = await requestReady(
+        new URL(route, baseURL),
+        timeoutMs,
+        signal
+      ).catch(() => null);
+
+      if (response && response.statusCode >= 500) {
+        throw new Error(
+          `Managed www server at ${baseURL} returned ${response.statusCode} while prewarming ${route}`
+        );
+      }
     }
   };
 
@@ -361,6 +373,23 @@ const startManagedServer = async (distDirName, prewarmTargetRoutes) => {
     if (registryResult.code !== 0) {
       throw new Error(
         `pnpm run build:registry failed with exit code ${registryResult.code ?? 1}`
+      );
+    }
+  }
+
+  const missingManifests = REQUIRED_GENERATED_MANIFESTS.some(
+    (manifestPath) => !existsSync(path.join(appRoot, manifestPath))
+  );
+
+  if (missingManifests) {
+    const manifestsResult = await runChild('pnpm', ['run', 'build:manifests'], {
+      ...process.env,
+    });
+
+    if (terminatingSignal) return null;
+    if (manifestsResult.code !== 0) {
+      throw new Error(
+        `pnpm run build:manifests failed with exit code ${manifestsResult.code ?? 1}`
       );
     }
   }
@@ -522,6 +551,7 @@ const startManagedServer = async (distDirName, prewarmTargetRoutes) => {
 
   const baseURL = firstEvent.url;
   const readyURL = new URL('/api/plite/ready', baseURL);
+  let serverReady = false;
 
   while (Date.now() < deadline) {
     if (terminatingSignal || serverExited) break;
@@ -548,14 +578,8 @@ const startManagedServer = async (distDirName, prewarmTargetRoutes) => {
           );
         }
 
-        await prewarmRoutes(
-          baseURL,
-          prewarmTargetRoutes,
-          Math.max(1000, deadline - Date.now()),
-          serverSignal
-        );
-
-        return baseURL;
+        serverReady = true;
+        break;
       }
     } catch (error) {
       if (
@@ -568,6 +592,33 @@ const startManagedServer = async (distDirName, prewarmTargetRoutes) => {
 
     if (terminatingSignal || serverExited) break;
     await waitForAbortableDelay(READY_POLL_INTERVAL_MS, serverSignal);
+  }
+
+  if (serverReady) {
+    try {
+      await prewarmRoutes(
+        baseURL,
+        prewarmTargetRoutes,
+        Math.max(1000, deadline - Date.now()),
+        serverSignal
+      );
+    } catch (error) {
+      if (!terminatingSignal) {
+        throw formatStartupError(
+          error instanceof Error ? error.message : String(error)
+        );
+      }
+      return null;
+    }
+
+    if (terminatingSignal) return null;
+    if (serverExited) {
+      throw formatStartupError(
+        serverExitReason ?? 'Next dev server exited during route prewarm'
+      );
+    }
+
+    return baseURL;
   }
 
   if (terminatingSignal) return null;

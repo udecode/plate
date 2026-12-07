@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 
 const appRoot = process.cwd();
+const manifestsOnly = process.argv.includes('--manifests-only');
 
 function runPnpm(args) {
   const result = spawnSync('pnpm', args, {
@@ -14,13 +15,15 @@ function runPnpm(args) {
 }
 
 if (
-  !existsSync(path.join(appRoot, '.source/browser.ts')) ||
-  !existsSync(path.join(appRoot, '.source/server.ts'))
+  !manifestsOnly &&
+  (!existsSync(path.join(appRoot, '.source/browser.ts')) ||
+    !existsSync(path.join(appRoot, '.source/server.ts')))
 ) {
   runPnpm(['run', 'build:source']);
 }
 
 if (
+  !manifestsOnly &&
   !existsSync(path.join(appRoot, 'src/__registry__/create-preview/index.js'))
 ) {
   runPnpm(['run', 'build:registry', '--create-preview-only']);
