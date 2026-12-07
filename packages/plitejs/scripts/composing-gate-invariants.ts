@@ -825,7 +825,10 @@ const checkSyncClientAdmissionAndConvergence = async (): Promise<void> => {
     ],
   };
 
-  const makeRoom = (room: string) => {
+  const makeRoom = (
+    room: string,
+    options?: Readonly<{ onBobRejoin?: () => void }>
+  ) => {
     const server = createSyncServer({
       authorize: ({ token }) => ({
         access: 'edit',
@@ -839,6 +842,25 @@ const checkSyncClientAdmissionAndConvergence = async (): Promise<void> => {
         }),
       storage: memoryStorage(),
     });
+    const bobLoopback = loopbackTransport(server, {
+      room,
+      token: 'bob',
+    });
+    const bobTransport = options?.onBobRejoin
+      ? {
+          connect: (peer: Parameters<typeof bobLoopback.connect>[0]) => {
+            const link = bobLoopback.connect(peer);
+
+            return {
+              ...link,
+              rejoin: () => {
+                options.onBobRejoin?.();
+                link.rejoin();
+              },
+            };
+          },
+        }
+      : bobLoopback;
     const edA = createEditor({
       initialValue: initial as never,
       plugins: [
@@ -860,10 +882,7 @@ const checkSyncClientAdmissionAndConvergence = async (): Promise<void> => {
         sync({
           persistence: 'memory',
           room,
-          transport: loopbackTransport(server, {
-            room,
-            token: 'bob',
-          }),
+          transport: bobTransport,
         }),
       ],
     });
@@ -877,14 +896,7 @@ const checkSyncClientAdmissionAndConvergence = async (): Promise<void> => {
     const { edA, edB } = makeRoom('gate-room-converge');
 
     try {
-      await waitFor(
-        () =>
-          edA.api.sync.status().connection === 'connected' &&
-          edB.api.sync.status().connection === 'connected',
-        1500,
-        () =>
-          `sync connected (${JSON.stringify({ a: edA.api.sync.status(), b: edB.api.sync.status() })})`
-      );
+      await Promise.all([edA.api.sync.whenSynced(), edB.api.sync.whenSynced()]);
 
       // Bob puts selection in p1 and starts IME composition.
       edB.update((tx) => {
@@ -900,6 +912,7 @@ const checkSyncClientAdmissionAndConvergence = async (): Promise<void> => {
       edA.update((tx) => {
         tx.text.insert('!', { at: { offset: 5, path: [1, 0] } });
       });
+      await edA.api.sync.whenSynced();
       await waitFor(
         () => paragraphText(edB.read.value(), 'p2') === 'other!',
         5000,
@@ -912,11 +925,7 @@ const checkSyncClientAdmissionAndConvergence = async (): Promise<void> => {
       edA.update((tx) => {
         tx.text.insert('X', { at: { offset: 0, path: [0, 0] } });
       });
-      await waitFor(
-        () => edA.api.sync.status().unsent === 0,
-        5000,
-        'alice intersecting commit confirmed on server'
-      );
+      await edA.api.sync.whenSynced();
       await new Promise((resolve) => {
         setTimeout(resolve, 40);
       });
@@ -933,6 +942,7 @@ const checkSyncClientAdmissionAndConvergence = async (): Promise<void> => {
         tx.text.insert('I', { at: { offset: 1, path: [0, 0] } });
       });
       setEditorComposing(edB, false);
+      await edB.api.sync.whenSynced();
 
       await waitFor(
         () =>
@@ -961,13 +971,7 @@ const checkSyncClientAdmissionAndConvergence = async (): Promise<void> => {
     const { edA, edB } = makeRoom('gate-room-delete');
 
     try {
-      await waitFor(
-        () =>
-          edA.api.sync.status().connection === 'connected' &&
-          edB.api.sync.status().connection === 'connected',
-        5000,
-        'sync delete room connected'
-      );
+      await Promise.all([edA.api.sync.whenSynced(), edB.api.sync.whenSynced()]);
 
       edB.update((tx) => {
         tx.selection.set({
@@ -980,11 +984,7 @@ const checkSyncClientAdmissionAndConvergence = async (): Promise<void> => {
       edA.update((tx) => {
         tx.nodes.remove({ at: [0] });
       });
-      await waitFor(
-        () => edA.api.sync.status().unsent === 0,
-        5000,
-        'alice block delete confirmed'
-      );
+      await edA.api.sync.whenSynced();
       await new Promise((resolve) => {
         setTimeout(resolve, 40);
       });
@@ -998,6 +998,7 @@ const checkSyncClientAdmissionAndConvergence = async (): Promise<void> => {
         tx.text.insert('Z', { at: { offset: 1, path: [0, 0] } });
       });
       setEditorComposing(edB, false);
+      await edB.api.sync.whenSynced();
 
       await waitFor(
         () =>
@@ -1019,16 +1020,15 @@ const checkSyncClientAdmissionAndConvergence = async (): Promise<void> => {
   // Case 2c: Bounded heldEvents overflow (>256 intersecting remote entries) recovers
   // via clean post-composition rejoin without mutating composing block mid-composition.
   {
-    const { edA, edB } = makeRoom('gate-room-overflow');
+    let bobRejoinCount = 0;
+    const { edA, edB } = makeRoom('gate-room-overflow', {
+      onBobRejoin: () => {
+        bobRejoinCount += 1;
+      },
+    });
 
     try {
-      await waitFor(
-        () =>
-          edA.api.sync.status().connection === 'connected' &&
-          edB.api.sync.status().connection === 'connected',
-        5000,
-        'sync overflow room connected'
-      );
+      await Promise.all([edA.api.sync.whenSynced(), edB.api.sync.whenSynced()]);
 
       edB.update((tx) => {
         tx.selection.set({
@@ -1043,15 +1043,16 @@ const checkSyncClientAdmissionAndConvergence = async (): Promise<void> => {
         edA.update((tx) => {
           tx.text.insert('a', { at: { offset: 0, path: [0, 0] } });
         });
-        await waitFor(
-          () => edA.api.sync.status().unsent === 0,
-          5000,
-          `alice overflow edit ${i}`
-        );
+        await edA.api.sync.whenSynced();
       }
 
       // Bob's composing block MUST still be untouched during composition!
       assert.equal(paragraphText(edB.read.value(), 'p1'), 'ab');
+      assert.equal(
+        bobRejoinCount,
+        0,
+        'overflow must not trigger mid-composition rejoin'
+      );
 
       // Ending composition triggers clean rejoin catch-up!
       setEditorComposing(edB, false);
@@ -1063,6 +1064,11 @@ const checkSyncClientAdmissionAndConvergence = async (): Promise<void> => {
         'overflow post-composition rejoin convergence'
       );
       assert.equal(paragraphText(edB.read.value(), 'p1')?.length, 267);
+      assert.equal(
+        bobRejoinCount >= 1,
+        true,
+        'overflow must trigger post-composition rejoin'
+      );
       markReached('sync-overflow-rejoin');
     } finally {
       edA.destroy();
