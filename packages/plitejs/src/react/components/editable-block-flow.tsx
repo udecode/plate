@@ -622,6 +622,7 @@ export const EditableBlockFlow = ({
             return;
           }
           const touchedFlows = new Set<NativeTextFlowRecord>();
+          const immediateApplies: Array<() => void> = [];
 
           for (const key of changedNodeKeys) {
             const tf = textFlowByNodeKey.get(key);
@@ -668,13 +669,20 @@ export const EditableBlockFlow = ({
             };
 
             if (
-              !editableRuntime?.deferCompositionDOMWrite(
-                rec.dom,
-                applyDecoration
-              )
+              !editableRuntime?.deferCompositionDOMWrite(rec.dom, () => {
+                runOwned(applyDecoration);
+              })
             ) {
-              applyDecoration();
+              immediateApplies.push(applyDecoration);
             }
+          }
+
+          if (immediateApplies.length > 0) {
+            runOwned(() => {
+              for (const apply of immediateApplies) {
+                apply();
+              }
+            });
           }
 
           for (const tf of touchedFlows) {

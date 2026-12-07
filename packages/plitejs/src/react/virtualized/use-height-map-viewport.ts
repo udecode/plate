@@ -1062,6 +1062,7 @@ export const useHeightMapViewport = ({
       cancelMeasureRef.current = null;
       observer.disconnect();
       observedRows.clear();
+      mountedRowsRef.current.clear();
       pendingMeasurements.clear();
       pendingScrollToRef.current = null;
       pendingScrollTargetRef.current = null;
