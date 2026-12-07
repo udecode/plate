@@ -56,6 +56,34 @@ const getClientBody = () =>
   globalThis.document === undefined ? null : globalThis.document.body;
 const getServerBody = () => null;
 
+function resolveTooltipPortalContainer(
+  anchor: Element | null | undefined
+): Element | DocumentFragment | null {
+  if (!anchor) return null;
+
+  const doc = anchor.ownerDocument;
+  const view = doc?.defaultView;
+  const modalDialog = anchor.closest(
+    'dialog[open], [role="dialog"][aria-modal="true"], [data-slot="dialog-content"]'
+  );
+
+  if (modalDialog) return modalDialog;
+
+  const root = anchor.getRootNode();
+
+  if (view && root instanceof view.ShadowRoot) {
+    let top: Element | null = anchor;
+
+    while (top?.parentElement && top.parentNode !== root) {
+      top = top.parentElement;
+    }
+
+    return top && top.parentNode === root && top !== anchor ? top : root;
+  }
+
+  return doc?.body ?? null;
+}
+
 export function TooltipContent({
   container,
   ...props
@@ -67,7 +95,7 @@ export function TooltipContent({
     getServerBody
   );
   const resolvedContainer =
-    container ?? anchor?.triggerEl?.ownerDocument?.body ?? clientBody;
+    container ?? resolveTooltipPortalContainer(anchor?.triggerEl) ?? clientBody;
 
   return <ShadcnTooltipContent container={resolvedContainer} {...props} />;
 }

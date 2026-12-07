@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-unify-ui-overlay-portals-visibility-and-disabled-menus",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-unify-ui-overlay-portals-visibility-and-disabled-menus.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Unify menu/tooltip dialog and Shadow DOM portals, shared floating-toolbar visibility gating, and disabled dropdown auto-close",
+  "targets": [
+    {
+      "name": "toolbar-overlay",
+      "files": ["apps/www/src/registry/components/editor/toolbar-overlay.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "menu-close-focus",
+      "files": ["apps/www/src/registry/components/editor/menu-close-focus.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-dropdown-menu",
+      "files": [
+        "apps/www/src/registry/bases/base/dropdown-menu.tsx",
+        "apps/www/src/registry/bases/radix/dropdown-menu.tsx",
+        "apps/www/src/registry/bases/ui-sdk/dropdown-menu.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-context-menu",
+      "files": [
+        "apps/www/src/registry/bases/base/context-menu.tsx",
+        "apps/www/src/registry/bases/radix/context-menu.tsx",
+        "apps/www/src/registry/bases/ui-sdk/context-menu.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "toolbar",
+      "files": [
+        "apps/www/src/registry/bases/base/toolbar.tsx",
+        "apps/www/src/registry/bases/radix/toolbar.tsx",
+        "apps/www/src/registry/bases/ui-sdk/toolbar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-tooltip",
+      "files": [
+        "apps/www/src/registry/bases/base/tooltip.tsx",
+        "apps/www/src/registry/bases/radix/tooltip.tsx",
+        "apps/www/src/registry/bases/ui-sdk/tooltip.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-toolbar",
+      "files": ["apps/www/src/registry/components/editor/media-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "column",
+      "files": ["apps/www/src/registry/components/editor/column.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "field-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/field-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "font-color-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/font-color-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-toolbar-overlay-unify-menu-tooltip-dialog-45d62fad",
+      "kind": "fix",
+      "summary": "Unify menu/tooltip dialog and Shadow DOM portals, shared floating-toolbar visibility gating, and disabled dropdown auto-close",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "toolbar-overlay",
+        "menu-close-focus",
+        "editor-dropdown-menu",
+        "editor-context-menu",
+        "toolbar",
+        "editor-tooltip",
+        "table",
+        "media-toolbar",
+        "column",
+        "field-toolbar-button",
+        "font-color-toolbar-button"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-unify-ui-overlay-portals-visibility-and-disabled-menus",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

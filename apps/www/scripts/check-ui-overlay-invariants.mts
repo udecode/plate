@@ -12,9 +12,52 @@ export type UiOverlayViolation = {
 };
 
 const FLOATING_TOOLBAR_YIELD_FILES = new Set([
+  'apps/www/src/registry/components/editor/column.tsx',
   'apps/www/src/registry/components/editor/floating-toolbar.tsx',
   'apps/www/src/registry/components/editor/media-toolbar.tsx',
   'apps/www/src/registry/components/editor/table.tsx',
+  'private-apps/agent/src/registry/components/editor/table.tsx',
+  'private-apps/paper/src/registry/components/editor/column.tsx',
+  'private-apps/paper/src/registry/components/editor/floating-toolbar.tsx',
+  'private-apps/paper/src/registry/components/editor/media-toolbar.tsx',
+  'private-apps/paper/src/registry/components/editor/table.tsx',
+  'private-apps/potion/src/registry/components/editor/column.tsx',
+  'private-apps/potion/src/registry/components/editor/floating-toolbar.tsx',
+  'private-apps/potion/src/registry/components/editor/media-toolbar.tsx',
+  'private-apps/potion/src/registry/components/editor/table.tsx',
+]);
+
+const UI_SDK_MENU_PORTAL_FILES = new Set([
+  'apps/www/src/registry/bases/ui-sdk/context-menu.tsx',
+  'apps/www/src/registry/bases/ui-sdk/dropdown-menu.tsx',
+  'private-apps/agent/src/registry/components/editor/dropdown-menu.tsx',
+  'private-apps/paper/src/registry/components/editor/context-menu.tsx',
+  'private-apps/paper/src/registry/components/editor/dropdown-menu.tsx',
+  'private-apps/potion/src/registry/components/editor/context-menu.tsx',
+  'private-apps/potion/src/registry/components/editor/dropdown-menu.tsx',
+]);
+
+const UI_SDK_TOOLTIP_PORTAL_FILES = new Set([
+  'apps/www/src/registry/bases/ui-sdk/tooltip.tsx',
+  'private-apps/agent/src/registry/components/editor/tooltip.tsx',
+  'private-apps/paper/src/registry/components/editor/tooltip.tsx',
+  'private-apps/potion/src/registry/components/editor/tooltip.tsx',
+]);
+
+const DROPDOWN_DISABLED_CLOSE_FILES = new Set([
+  'apps/www/src/registry/bases/base/dropdown-menu.tsx',
+  'apps/www/src/registry/bases/radix/dropdown-menu.tsx',
+  'apps/www/src/registry/bases/ui-sdk/dropdown-menu.tsx',
+  'private-apps/agent/src/registry/components/editor/dropdown-menu.tsx',
+  'private-apps/paper/src/registry/components/editor/dropdown-menu.tsx',
+  'private-apps/potion/src/registry/components/editor/dropdown-menu.tsx',
+]);
+
+const UI_SDK_PORTALED_MENU_TAGS = new Set([
+  'ShadcnContextMenuContent',
+  'ShadcnContextMenuSubContent',
+  'ShadcnDropdownMenuContent',
+  'ShadcnDropdownMenuSubContent',
 ]);
 
 const UNIFIED_PORTAL_OVERLAY_FILES = new Set([
@@ -73,15 +116,19 @@ function isDocumentBodyAccess(node: ts.Node): boolean {
 
 function isRegistryBaseAdapter(normalizedPath: string): boolean {
   return (
-    /^apps\/www\/src\/registry\/bases\/[^/]+\/[^/]+\.tsx$/u.test(
+    (/^apps\/www\/src\/registry\/bases\/[^/]+\/[^/]+\.tsx$/u.test(
       normalizedPath
-    ) && !normalizedPath.includes('/ui/')
+    ) &&
+      !normalizedPath.includes('/ui/')) ||
+    /^private-apps\/(?:agent|paper|potion)\/src\/registry\/components\/editor\/(?:context-menu|dropdown-menu|toolbar|tooltip)\.tsx$/u.test(
+      normalizedPath
+    )
   );
 }
 
 function isRegistryEditorComponent(normalizedPath: string): boolean {
   return (
-    /^apps\/www\/src\/registry\/components\/editor\/[^/]+\.tsx$/u.test(
+    /^(?:apps\/www|private-apps\/(?:agent|paper|potion))\/src\/registry\/components\/editor\/[^/]+\.tsx$/u.test(
       normalizedPath
     ) &&
     !normalizedPath.endsWith('.spec.tsx') &&
@@ -114,6 +161,8 @@ export function checkUiOverlaySource(
   let usesPortal = false;
   let callsUseFloatingToolbarYielded = false;
   let callsResolveOverlayPortalContainer = false;
+  let callsUseMenuTriggerDisabled = false;
+  let resolvesDialogPortalInTooltip = false;
 
   const visit = (node: ts.Node) => {
     if (
@@ -129,6 +178,23 @@ export function checkUiOverlaySource(
         invariant: 'discussion-no-table-import',
         line: lineOf(sourceFile, node),
       });
+    }
+
+    if (ts.isIdentifier(node) && node.text === 'useOwnerBodyContainer') {
+      violations.push({
+        file: normalized,
+        fix: 'Use useOverlayPortalContainer (backed by resolveOverlayPortalContainer) instead of the removed body-only useOwnerBodyContainer helper.',
+        invariant: 'no-split-owner-body-container',
+        line: lineOf(sourceFile, node),
+      });
+    }
+
+    if (
+      UI_SDK_TOOLTIP_PORTAL_FILES.has(normalized) &&
+      ts.isStringLiteral(node) &&
+      node.text.includes('dialog[open]')
+    ) {
+      resolvesDialogPortalInTooltip = true;
     }
 
     if (ts.isCallExpression(node)) {
@@ -169,9 +235,17 @@ export function checkUiOverlaySource(
 
       if (
         ts.isIdentifier(node.expression) &&
-        node.expression.text === 'useFloatingToolbarYielded'
+        (node.expression.text === 'useFloatingToolbarYielded' ||
+          node.expression.text === 'useFloatingToolbarVisibility')
       ) {
         callsUseFloatingToolbarYielded = true;
+      }
+
+      if (
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === 'useMenuTriggerDisabled'
+      ) {
+        callsUseMenuTriggerDisabled = true;
       }
 
       if (
@@ -235,10 +309,32 @@ export function checkUiOverlaySource(
 
     if (
       (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
-      ts.isIdentifier(node.tagName) &&
-      node.tagName.text === 'FloatingPortal'
+      ts.isIdentifier(node.tagName)
     ) {
-      usesPortal = true;
+      if (node.tagName.text === 'FloatingPortal') {
+        usesPortal = true;
+      }
+
+      if (
+        UI_SDK_MENU_PORTAL_FILES.has(normalized) &&
+        UI_SDK_PORTALED_MENU_TAGS.has(node.tagName.text)
+      ) {
+        const hasContainerProp = node.attributes.properties.some(
+          (attr) =>
+            ts.isJsxAttribute(attr) &&
+            ts.isIdentifier(attr.name) &&
+            attr.name.text === 'container'
+        );
+
+        if (!hasContainerProp) {
+          violations.push({
+            file: normalized,
+            fix: `Pass container={resolvedContainer} from useMenuPortalContainer on <${node.tagName.text}> so menus and submenus portal into open <dialog> modals and ShadowRoot hosts.`,
+            invariant: 'unified-menu-portal-container',
+            line: lineOf(sourceFile, node),
+          });
+        }
+      }
     }
 
     if (
@@ -248,7 +344,7 @@ export function checkUiOverlaySource(
     ) {
       violations.push({
         file: normalized,
-        fix: 'Resolve ownerDocument.body via useOwnerBodyContainer or a trigger-anchored ref instead of bare () => document.body.',
+        fix: 'Resolve modal dialog, ShadowRoot, or ownerDocument.body via useOverlayPortalContainer or a trigger-anchored ref instead of bare () => document.body.',
         invariant: 'cross-realm-base-portal-container',
         line: lineOf(sourceFile, node),
       });
@@ -297,19 +393,47 @@ export function checkUiOverlaySource(
     });
   }
 
+  if (
+    UI_SDK_TOOLTIP_PORTAL_FILES.has(normalized) &&
+    !resolvesDialogPortalInTooltip
+  ) {
+    violations.push({
+      file: normalized,
+      fix: 'Resolve dialog[open] and ShadowRoot portal containers in ui-sdk tooltip.tsx instead of falling back directly to ownerDocument.body.',
+      invariant: 'unified-menu-portal-container',
+      line: 1,
+    });
+  }
+
+  if (
+    DROPDOWN_DISABLED_CLOSE_FILES.has(normalized) &&
+    !callsUseMenuTriggerDisabled
+  ) {
+    violations.push({
+      file: normalized,
+      fix: 'Call useMenuTriggerDisabled(root, resolvedDisabled) inside DropdownMenuTrigger so open toolbar menus auto-close when read-only or disabled state activates.',
+      invariant: 'dropdown-trigger-disabled-close',
+      line: 1,
+    });
+  }
+
   return violations;
 }
 
 export function collectGuardedUiOverlayFiles(rootDir: string): string[] {
   const files: string[] = [];
 
-  const editorDir = path.join(
-    rootDir,
-    'apps/www/src/registry/components/editor'
-  );
-  if (fs.existsSync(editorDir)) {
+  for (const relDir of [
+    'apps/www/src/registry/components/editor',
+    'private-apps/agent/src/registry/components/editor',
+    'private-apps/paper/src/registry/components/editor',
+    'private-apps/potion/src/registry/components/editor',
+  ]) {
+    const editorDir = path.join(rootDir, relDir);
+    if (!fs.existsSync(editorDir)) continue;
+
     for (const entry of fs.readdirSync(editorDir)) {
-      const rel = `apps/www/src/registry/components/editor/${entry}`;
+      const rel = `${relDir}/${entry}`;
 
       if (isRegistryEditorComponent(rel)) files.push(rel);
     }

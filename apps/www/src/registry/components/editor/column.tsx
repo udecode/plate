@@ -23,7 +23,6 @@ import {
   useEditorSelector,
   useElement,
   useElementSelected,
-  useFocusedLast,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -38,7 +37,10 @@ import {
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
-import { getOwnerWindow } from '@/registry/components/editor/toolbar-overlay';
+import {
+  getOwnerWindow,
+  useFloatingToolbarVisibility,
+} from '@/registry/components/editor/toolbar-overlay';
 import {
   Tooltip,
   TooltipContent,
@@ -560,20 +562,22 @@ const readActivePreset = (editor: Editor, at: Path) => {
 };
 
 function ColumnFloatingToolbar({ children }: { children: React.ReactElement }) {
-  const readOnly = useEditorReadOnly();
   const element = useElement(ColumnGroupPlugin);
   const selected = useElementSelected();
   const isCollapsed = useEditorSelector((innerEditor) =>
     innerEditor.read.selection.isCollapsed()
   );
-  const isFocusedLast = useFocusedLast();
-  const open = isFocusedLast && !readOnly && selected && isCollapsed;
+  const { barRef, open } = useFloatingToolbarVisibility({
+    active: selected && isCollapsed,
+    focusMode: 'focusedLast',
+  });
 
   return (
     <FloatingPopover open={open} modal={false}>
       <FloatingPopoverAnchor element={children} />
       <FloatingPopoverContent
-        className="w-auto p-1"
+        ref={barRef}
+        className="w-auto p-1 print:hidden"
         onInitialFocus={(e) => {
           e.preventDefault();
         }}

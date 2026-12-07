@@ -53,7 +53,6 @@ import {
   TextAlignPlugin,
   UnderlinePlugin,
   useEditor,
-  useEditorFocused,
   useEditorReadOnly,
   useEditorSelector,
   useElement,
@@ -106,10 +105,7 @@ import {
   ToolbarGroup,
   ToolbarMenuGroup,
 } from '@/registry/components/editor/toolbar';
-import {
-  useFloatingToolbarYielded,
-  useFocusWithin,
-} from '@/registry/components/editor/toolbar-overlay';
+import { useFloatingToolbarVisibility } from '@/registry/components/editor/toolbar-overlay';
 
 import {
   ColorDropdownMenuItems,
@@ -1901,7 +1897,6 @@ function TableFloatingToolbar({
 }: React.ComponentProps<typeof FloatingPopoverContent> & {
   tableNodeKey: NodeKey;
 }) {
-  const editor = useEditor();
   const selectedCellCount = useEditorSelector((innerEditor) => {
     const view = innerEditor.plugin(TablePlugin).read.selection();
 
@@ -1917,25 +1912,19 @@ function TableFloatingToolbar({
     { dependsOn: 'authored' }
   );
   const selected = useElementSelected();
-  const editorFocused = useEditorFocused();
-  const { yielded } = useFloatingToolbarYielded('desktop');
-  const [ownedOverlayOpen, setOwnedOverlayOpen] = React.useState(false);
-  const barRef = React.useRef<HTMLDivElement>(null);
-  const watchFocus = selected || selectedCellCount > 0;
-  const barFocused = useFocusWithin(barRef, {
-    doc: editor.api.dom.editable()?.ownerDocument ?? null,
-    enabled: watchFocus,
+  const {
+    barRef,
+    onOverlayOpenChange,
+    open: hasToolbarAccess,
+  } = useFloatingToolbarVisibility({
+    active: !authoredPreview && (selected || selectedCellCount > 0),
+    allowReadOnly: true,
+    focusMode: 'focused',
   });
 
-  const hasFocus = editorFocused || barFocused || ownedOverlayOpen;
   const isSingleCellToolbarOpen =
-    !authoredPreview &&
-    !yielded &&
-    hasFocus &&
-    selected &&
-    selectedCellCount === 1;
-  const isExpandedSelectionPending =
-    !authoredPreview && !yielded && hasFocus && selectedCellCount > 1;
+    hasToolbarAccess && selected && selectedCellCount === 1;
+  const isExpandedSelectionPending = hasToolbarAccess && selectedCellCount > 1;
   const isToolbarOpen = isSingleCellToolbarOpen || isExpandedSelectionPending;
 
   return (
@@ -1945,7 +1934,7 @@ function TableFloatingToolbar({
         <TableFloatingToolbarContent
           {...props}
           barRef={barRef}
-          onOverlayOpenChange={setOwnedOverlayOpen}
+          onOverlayOpenChange={onOverlayOpenChange}
           singleCell
         />
       )}
@@ -1953,7 +1942,7 @@ function TableFloatingToolbar({
         <DelayedExpandedSelectionTableFloatingToolbarContent
           {...props}
           barRef={barRef}
-          onOverlayOpenChange={setOwnedOverlayOpen}
+          onOverlayOpenChange={onOverlayOpenChange}
         />
       )}
     </FloatingPopover>

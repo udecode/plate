@@ -6,7 +6,7 @@ import * as React from 'react';
 import {
   getOwnerWindow,
   softKeyboardUp,
-  useOwnerBodyContainer,
+  useOverlayPortalContainer,
   useToolbarOverlayHold,
   useToolbarOverlayHoldPastUnmount,
   useToolbarScrollDismiss,
@@ -83,6 +83,7 @@ export type BaseMenuClickEvent = React.MouseEvent<HTMLElement> & {
   preventBaseUIHandler?: () => void;
 };
 export type MenuRoot = {
+  closeWithoutFocus: () => void;
   decideKeepEditorFocus: () => void;
   finalFocusRef: FinalFocusRef;
   focusTriggerRef: React.RefObject<HTMLElement | null>;
@@ -133,7 +134,7 @@ export function useMenuPortalContainer(
   const portalContainer = React.useContext(PortalContainerContext);
   const anchorEl = React.useContext(MenuAnchorElementContext);
 
-  return useOwnerBodyContainer(
+  return useOverlayPortalContainer(
     anchorEl,
     container ?? portalContainer,
     fallbackNode
@@ -678,11 +679,21 @@ export function useMenuRoot(
     );
   }
 
-  useToolbarOverlayHold(open);
-  const toolbar = useToolbarScrollDismiss(open, triggerRef, () => {
-    close();
-    finalFocusRef.current = false;
+  const closeRef = React.useRef(close);
+
+  React.useInsertionEffect(() => {
+    closeRef.current = close;
   });
+
+  const closeWithoutFocus = React.useCallback(() => {
+    finalFocusRef.current = false;
+    closeRef.current();
+    // Base UI and ui-sdk reset finalFocusRef inside synchronous onOpenChange for imperative closes, so re-arm false after close().
+    finalFocusRef.current = false;
+  }, []);
+
+  useToolbarOverlayHold(open);
+  const toolbar = useToolbarScrollDismiss(open, triggerRef, closeWithoutFocus);
 
   React.useEffect(() => {
     if (open) finalFocusRef.current = undefined;
@@ -692,6 +703,7 @@ export function useMenuRoot(
 
   return React.useMemo<MenuRoot>(
     () => ({
+      closeWithoutFocus,
       decideKeepEditorFocus: () => {
         setFocusRule({
           keepEditorFocus:
@@ -717,8 +729,27 @@ export function useMenuRoot(
       toolbar,
       triggerRef,
     }),
-    [editor, focusTriggerRef, keepEditorFocus, modal, open, toolbar]
+    [
+      closeWithoutFocus,
+      editor,
+      focusTriggerRef,
+      keepEditorFocus,
+      modal,
+      open,
+      toolbar,
+    ]
   );
+}
+
+export function useMenuTriggerDisabled(
+  root: MenuRoot | null,
+  disabled: boolean | undefined
+) {
+  React.useEffect(() => {
+    if (disabled && root?.open) {
+      root.closeWithoutFocus();
+    }
+  }, [disabled, root]);
 }
 
 export function MenuPopupHold({ root }: { root: MenuRoot }) {

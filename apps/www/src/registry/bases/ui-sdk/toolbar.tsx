@@ -19,7 +19,7 @@ import {
 } from '@/registry/bases/ui-sdk/ui/tooltip';
 import {
   ToolbarOverlayProvider,
-  useOwnerBodyContainer,
+  useOverlayPortalContainer,
   useToolbarOverlayButtonProps,
 } from '@/registry/components/editor/toolbar-overlay';
 
@@ -102,7 +102,10 @@ export function ToolbarButton({
     null
   );
   const buttonRef = useComposedRef(ref, setButtonEl);
-  const body = useOwnerBodyContainer(buttonEl, tooltipContentProps?.container);
+  const body = useOverlayPortalContainer(
+    buttonEl,
+    tooltipContentProps?.container
+  );
 
   const overlayButtonProps = useToolbarOverlayButtonProps({
     'aria-expanded': props['aria-expanded'],

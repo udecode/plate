@@ -510,11 +510,13 @@ export function ScrollableMenuArea({
 
     syncOverflow();
 
-    const frame = requestAnimationFrame(syncOverflow);
+    const view = element.ownerDocument.defaultView ?? globalThis;
+    const frame = view.requestAnimationFrame(syncOverflow);
+    const ResizeObserverCtor = view.ResizeObserver;
     const observer =
-      typeof ResizeObserver === 'undefined'
+      ResizeObserverCtor === undefined
         ? null
-        : new ResizeObserver(syncOverflow);
+        : new ResizeObserverCtor(syncOverflow);
 
     observer?.observe(element);
 
@@ -523,7 +525,7 @@ export function ScrollableMenuArea({
     }
 
     return () => {
-      cancelAnimationFrame(frame);
+      view.cancelAnimationFrame(frame);
       observer?.disconnect();
     };
   }, [syncOverflow]);

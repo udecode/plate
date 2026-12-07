@@ -4,13 +4,7 @@ import { Link, Trash2Icon } from 'lucide-react';
 import { PLUGINS } from 'platejs';
 import { useIsLocked } from 'platejs/lock/react';
 import type { MediaPlugin } from 'platejs/media/react';
-import {
-  useEditor,
-  useEditorReadOnly,
-  useElement,
-  useFocusedLast,
-  usePath,
-} from 'platejs/react';
+import { useEditor, useElement, usePath } from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
 
@@ -22,10 +16,7 @@ import {
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
-import {
-  useFloatingToolbarYielded,
-  useFocusWithin,
-} from '@/registry/components/editor/toolbar-overlay';
+import { useFloatingToolbarVisibility } from '@/registry/components/editor/toolbar-overlay';
 
 import { CaptionButton } from './caption';
 
@@ -232,25 +223,16 @@ export function MediaToolbar({
   placement?: 'bottom' | 'top';
   selected: boolean;
 }) {
-  const editor = useEditor();
-  const isFocusedLast = useFocusedLast();
-  const readOnly = useEditorReadOnly();
   const path = usePath();
   const locked = useIsLocked(path);
-  const { yielded } = useFloatingToolbarYielded('desktop');
-  const contentRef = React.useRef<HTMLDivElement>(null);
-  const barFocused = useFocusWithin(contentRef, {
-    doc: editor.api.dom.editable()?.ownerDocument ?? null,
-    enabled: selected && !readOnly && !disabled && !locked,
-  });
   // Hold the media bar open while focus sits inside its inline inputs or while
   // an active edit overlay (such as crop handles) keeps it pinned.
-  const open =
-    !readOnly &&
-    selected &&
-    !disabled &&
-    !locked &&
-    (keepOpen || barFocused || (isFocusedLast && !yielded));
+  const { barRef: contentRef, open } = useFloatingToolbarVisibility({
+    active: selected && !disabled && !locked,
+    focusMode: 'focusedLast',
+    holdOnBarFocusWhenYielded: true,
+    holdOpen: keepOpen,
+  });
 
   return (
     <FloatingPopover open={open} modal={false}>

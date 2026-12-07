@@ -27,6 +27,7 @@ import {
   outsideFinalFocus,
   takeFinalFocus,
   useMenuRoot,
+  useMenuTriggerDisabled,
 } from '@/registry/components/editor/menu-close-focus';
 import { useToolbarTouchDismiss } from '@/registry/components/editor/toolbar-overlay';
 
@@ -329,6 +330,8 @@ export function DropdownMenuTrigger({
   const triggerRef = useComposedRef(ref, root?.triggerRef);
   const pendingTapOpenRef = React.useRef<boolean | null>(null);
   const resolvedDisabled = disabled ?? getChildDisabled(children);
+
+  useMenuTriggerDisabled(root, resolvedDisabled);
 
   return (
     <ShadcnDropdownMenuTrigger

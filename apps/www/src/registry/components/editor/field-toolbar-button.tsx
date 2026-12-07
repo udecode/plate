@@ -32,31 +32,24 @@ export function FieldToolbarButton() {
 }
 
 function FieldToolbarButtonInner() {
+  const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const filling = usePluginStore(
     BaseFieldPlugin,
     (state) => state.fillRole != null
   );
-
-  if (readOnly || filling) {
-    return (
-      <ToolbarButton disabled tooltip="Insert field" isDropdown>
-        <BracesIcon />
-      </ToolbarButton>
-    );
-  }
-
-  return <FieldToolbarButtonMenu />;
-}
-
-function FieldToolbarButtonMenu() {
-  const editor = useEditor();
   const [open, setOpen] = React.useState(false);
+  const disabled = readOnly || filling;
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
       <DropdownMenuTrigger>
-        <ToolbarButton pressed={open} tooltip="Insert field" isDropdown>
+        <ToolbarButton
+          disabled={disabled}
+          pressed={open}
+          tooltip="Insert field"
+          isDropdown
+        >
           <BracesIcon />
         </ToolbarButton>
       </DropdownMenuTrigger>

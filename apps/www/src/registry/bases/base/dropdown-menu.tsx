@@ -28,6 +28,7 @@ import {
   resolveBaseMenuFinalFocus,
   secondaryPress,
   useMenuRoot,
+  useMenuTriggerDisabled,
 } from '@/registry/components/editor/menu-close-focus';
 import { isToolbarSwipe } from '@/registry/components/editor/toolbar-overlay';
 
@@ -328,6 +329,8 @@ export function DropdownMenuTrigger({
   const root = React.useContext(MenuRootContext);
   const triggerRef = useComposedRef(ref, root?.triggerRef);
   const resolvedDisabled = disabled ?? getChildDisabled(children);
+
+  useMenuTriggerDisabled(root, resolvedDisabled);
 
   return (
     <BaseDropdownMenuTrigger

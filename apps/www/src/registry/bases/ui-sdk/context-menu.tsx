@@ -335,12 +335,16 @@ export function ContextMenuContent({
 
 export function ContextMenuSubContent({
   className,
+  container,
   ...props
 }: React.ComponentProps<typeof ShadcnContextMenuSubContent>) {
+  const resolvedContainer = useMenuPortalContainer(container);
+
   return (
     <ShadcnContextMenuSubContent
       {...props}
       className={cn('data-closed:animate-none!', className)}
+      container={resolvedContainer}
     />
   );
 }

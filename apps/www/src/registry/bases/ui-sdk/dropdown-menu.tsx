@@ -45,6 +45,7 @@ import {
   useMenuRadioGroupBridge,
   useMenuRadioItemBridge,
   useMenuRoot,
+  useMenuTriggerDisabled,
 } from '@/registry/components/editor/menu-close-focus';
 import { isToolbarSwipe } from '@/registry/components/editor/toolbar-overlay';
 
@@ -395,6 +396,7 @@ export function DropdownMenuContent({
 export function DropdownMenuSubContent({
   children,
   className,
+  container,
   onFocusCapture,
   onMouseDown,
   ...props
@@ -405,11 +407,16 @@ export function DropdownMenuSubContent({
   children?: React.ReactNode;
 }) {
   const root = React.useContext(MenuRootContext);
+  const resolvedContainer = useMenuPortalContainer(
+    container,
+    root?.focusTriggerRef.current ?? root?.toolbar
+  );
 
   return (
     <ShadcnDropdownMenuSubContent
       {...props}
       className={cn('data-closed:animate-none!', className)}
+      container={resolvedContainer}
       onFocusCapture={(event) => {
         handleMenuKeepEditorFocusCapture(root, event, onFocusCapture);
       }}
@@ -437,6 +444,8 @@ export function DropdownMenuTrigger({
   const setAnchorEl = React.useContext(MenuAnchorContext);
   const triggerRef = useComposedRef(ref, root?.triggerRef, setAnchorEl);
   const resolvedDisabled = disabled ?? getChildDisabled(children);
+
+  useMenuTriggerDisabled(root, resolvedDisabled);
 
   return (
     <ShadcnDropdownMenuTrigger

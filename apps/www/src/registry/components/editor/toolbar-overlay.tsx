@@ -4,6 +4,9 @@ import { getEditorRuntimeOwner } from 'platejs';
 import {
   type Editor,
   EditorProvider,
+  useEditorFocused,
+  useEditorReadOnly,
+  useFocusedLast,
   useIsomorphicLayoutEffect,
   useOptionalEditor,
 } from 'platejs/react';
@@ -54,15 +57,21 @@ const getClientBody = () =>
   typeof document === 'undefined' ? null : document.body;
 const getServerBody = () => null;
 
-function resolveNodeBody(node: Node | null | undefined): HTMLElement | null {
+function resolveNodeOverlayContainer(
+  node: Node | null | undefined
+): Element | DocumentFragment | null {
   if (!node) return null;
 
-  const doc = node.nodeType === 9 ? (node as Document) : node.ownerDocument;
+  if (node.nodeType === 9) return (node as Document).body ?? null;
 
-  return doc?.body ?? null;
+  const element = node.nodeType === 1 ? (node as Element) : node.parentElement;
+
+  return (
+    resolveOverlayPortalContainer(element) ?? node.ownerDocument?.body ?? null
+  );
 }
 
-export function useOwnerBodyContainer(
+export function useOverlayPortalContainer(
   node: Node | null | undefined,
   container?: Element | DocumentFragment | null,
   fallbackNode?: Node | null
@@ -76,8 +85,9 @@ export function useOwnerBodyContainer(
 
   return (
     container ??
-    resolveNodeBody(node) ??
-    resolveNodeBody(fallbackNode) ??
+    resolveNodeOverlayContainer(node) ??
+    resolveNodeOverlayContainer(fallbackNode) ??
+    resolveNodeOverlayContainer(editor?.api.dom.editable()) ??
     editor?.api.dom.resolveWindow()?.document.body ??
     clientBody
   );
@@ -330,6 +340,57 @@ export function useFloatingToolbarYielded(
         : EMPTY_YIELD_SNAPSHOT,
     () => EMPTY_YIELD_SNAPSHOT
   );
+}
+
+export function useFloatingToolbarVisibility<
+  T extends HTMLElement = HTMLDivElement,
+>({
+  active = true,
+  allowReadOnly = false,
+  focusMode = 'focused',
+  holdOnBarFocusWhenYielded = false,
+  holdOpen = false,
+  surface = 'desktop',
+}: {
+  active?: boolean;
+  allowReadOnly?: boolean;
+  focusMode?: 'focused' | 'focusedLast';
+  holdOnBarFocusWhenYielded?: boolean;
+  holdOpen?: boolean;
+  surface?: FloatingToolbarSurface;
+} = {}) {
+  const editor = useOptionalEditor();
+  const readOnly = useEditorReadOnly();
+  const isEditorFocused = useEditorFocused();
+  const isFocusedLast = useFocusedLast();
+  const { yielded } = useFloatingToolbarYielded(surface);
+  const [ownedOverlayOpen, setOwnedOverlayOpen] = React.useState(false);
+  const barRef = React.useRef<T | null>(null);
+  const eligible = active && (allowReadOnly || !readOnly);
+  const barFocused = useFocusWithin(barRef, {
+    doc: editor?.api.dom.editable()?.ownerDocument ?? null,
+    enabled: eligible,
+  });
+  const editorFocused =
+    focusMode === 'focusedLast' ? isFocusedLast : isEditorFocused;
+  const hasFocus = editorFocused || barFocused || ownedOverlayOpen;
+  const open =
+    eligible &&
+    (holdOpen ||
+      (holdOnBarFocusWhenYielded && (barFocused || ownedOverlayOpen)) ||
+      (!yielded && hasFocus));
+
+  return {
+    barFocused,
+    barRef,
+    editorFocused,
+    hasFocus,
+    onOverlayOpenChange: setOwnedOverlayOpen,
+    open,
+    ownedOverlayOpen,
+    readOnly,
+    yielded,
+  };
 }
 
 const ToolbarOverlayContext = React.createContext<
