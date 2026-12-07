@@ -4,15 +4,12 @@ on:
   pull_request:
     branches: [next]
     types: [opened, edited, synchronize, reopened]
-  pull_request_target:
-    branches: [next]
-    types: [opened, edited, synchronize, reopened]
 
 permissions:
   pull-requests: write
 
 concurrency:
-  group: pr-body-check-${{ github.event_name }}-${{ github.event.pull_request.number }}
+  group: pr-body-check-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
@@ -21,12 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: >-
-      github.repository == 'udecode/plate' && github.event.pull_request.draft != true && github.event.pull_request.user.login != 'zbeyens' && github.event.pull_request.user.type != 'Bot' && (
-        (github.event_name == 'pull_request' &&
-          github.event.pull_request.head.repo.full_name == github.repository) ||
-        (github.event_name == 'pull_request_target' &&
-          github.event.pull_request.head.repo.full_name != github.repository)
-      )
+      github.repository == 'udecode/plate' && github.event.pull_request.draft != true && github.event.pull_request.user.login != 'zbeyens' && github.event.pull_request.user.type != 'Bot'
 
     steps:
       - name: Check the PR body
