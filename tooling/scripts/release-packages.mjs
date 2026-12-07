@@ -219,7 +219,13 @@ function readNpmDistTags(pkgName, env = process.env) {
   const result = spawnSync('npm', ['view', pkgName, 'dist-tags', '--json'], {
     cwd: repoRoot,
     encoding: 'utf-8',
-    env,
+    env: {
+      ...env,
+      NO_UPDATE_NOTIFIER: '1',
+      npm_config_fund: 'false',
+      npm_config_loglevel: 'error',
+      npm_config_prefer_online: 'true',
+    },
   });
 
   if (result.error) {
@@ -269,10 +275,10 @@ export function syncAndVerifyDistTags({
   readDistTags = (pkg) => readNpmDistTags(pkg, env),
   runDistTagAdd = (pkg, version, tag) =>
     runCommand('npm', ['dist-tag', 'add', `${pkg}@${version}`, tag], env),
-  verifyAttempts = 12,
-  verifyDelayMs = 5000,
+  verifyAttempts = 40,
+  verifyDelayMs = 15_000,
 } = {}) {
-  // npm view can serve stale dist-tags from CDN edges right after publish.
+  // npm staging and CDN propagation after publish can lag for several minutes.
   const initialAttempts =
     expectedVersion && !dryRun ? Math.max(1, verifyAttempts) : 1;
   let before;
@@ -280,9 +286,21 @@ export function syncAndVerifyDistTags({
   let plan;
 
   for (let attempt = 1; attempt <= initialAttempts; attempt += 1) {
-    before = Object.fromEntries(
-      packages.map((pkg) => [pkg, readDistTags(pkg)])
-    );
+    try {
+      before = Object.fromEntries(
+        packages.map((pkg) => [pkg, readDistTags(pkg)])
+      );
+    } catch (error) {
+      if (attempt < initialAttempts) {
+        console.info(
+          `Attempt ${attempt}/${initialAttempts}: npm dist-tag read failed (${error.message}); retrying...`
+        );
+        sleepSync(verifyDelayMs);
+        continue;
+      }
+      throw error;
+    }
+
     targetVersion =
       expectedVersion ||
       (channel === 'beta' ? before.platejs?.beta : before.platejs?.latest);
@@ -340,9 +358,22 @@ export function syncAndVerifyDistTags({
   let remaining = [];
   const attempts = Math.max(1, verifyAttempts);
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    const after = Object.fromEntries(
-      packages.map((pkg) => [pkg, readDistTags(pkg)])
-    );
+    let after;
+    try {
+      after = Object.fromEntries(
+        packages.map((pkg) => [pkg, readDistTags(pkg)])
+      );
+    } catch (error) {
+      if (attempt < attempts) {
+        console.info(
+          `Attempt ${attempt}/${attempts}: post-sync npm dist-tag read failed (${error.message}); retrying...`
+        );
+        sleepSync(verifyDelayMs);
+        continue;
+      }
+      throw error;
+    }
+
     const postPlan = planDistTagSync({
       channel,
       distTagsByPackage: after,
@@ -374,7 +405,7 @@ export function syncAndVerifyDistTags({
   );
 }
 
-function runBetaRelease() {
+function runBetaRelease(verifyOptions = {}) {
   validateBetaPreState(readBetaPreState());
 
   runCommand('pnpm', ['build']);
@@ -389,6 +420,7 @@ function runBetaRelease() {
   syncAndVerifyDistTags({
     channel: 'beta',
     expectedVersion: readPackageVersion('platejs'),
+    ...verifyOptions,
   });
 }
 
@@ -436,11 +468,47 @@ function isMainModule() {
   );
 }
 
+function parseFlagValue(argv, flag) {
+  const index = argv.indexOf(flag);
+  if (index !== -1) return argv[index + 1] ?? '';
+  const prefix = `${flag}=`;
+  const inline = argv.find((arg) => arg.startsWith(prefix));
+  return inline ? inline.slice(prefix.length) : '';
+}
+
+function parseIntOption(raw, name, { min = 0 } = {}) {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min) {
+    throw new Error(
+      `Invalid ${name}: "${raw}". Expected an integer >= ${min}.`
+    );
+  }
+  return value;
+}
+
 if (isMainModule()) {
   try {
     const argv = process.argv.slice(2);
     const dryRun = argv.includes('--dry-run');
     const syncOnly = argv.includes('--sync-dist-tags');
+    const expectedVersion = parseFlagValue(argv, '--expected-version');
+    const verifyAttempts = parseIntOption(
+      parseFlagValue(argv, '--verify-attempts') ||
+        process.env.NPM_DIST_TAG_VERIFY_ATTEMPTS,
+      '--verify-attempts',
+      { min: 1 }
+    );
+    const verifyDelayMs = parseIntOption(
+      parseFlagValue(argv, '--verify-delay-ms') ||
+        process.env.NPM_DIST_TAG_VERIFY_DELAY_MS,
+      '--verify-delay-ms',
+      { min: 0 }
+    );
+    const verifyOptions = {
+      ...(verifyAttempts === undefined ? {} : { verifyAttempts }),
+      ...(verifyDelayMs === undefined ? {} : { verifyDelayMs }),
+    };
 
     if (isPublishDisabled() && !dryRun) {
       console.log(
@@ -453,19 +521,25 @@ if (isMainModule()) {
 
     if (syncOnly) {
       if (!dryRun) ensureNpmAuth();
-      syncAndVerifyDistTags({ channel, dryRun });
+      syncAndVerifyDistTags({
+        channel,
+        dryRun,
+        expectedVersion: expectedVersion || undefined,
+        ...verifyOptions,
+      });
       process.exit(0);
     }
 
     getReleasePlan(channel);
 
     if (channel === 'beta') {
-      runBetaRelease();
+      runBetaRelease(verifyOptions);
     } else {
       runCommand('pnpm', ['release']);
       syncAndVerifyDistTags({
         channel: 'latest',
         expectedVersion: readPackageVersion('platejs'),
+        ...verifyOptions,
       });
     }
   } catch (error) {

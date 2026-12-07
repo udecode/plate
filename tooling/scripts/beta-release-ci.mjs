@@ -13,6 +13,7 @@ import { pathToFileURL } from 'node:url';
 
 import {
   BETA,
+  checkNpmPackagePublished,
   checkNpmPublished,
   fetchGreenRef,
   fetchNext,
@@ -258,6 +259,32 @@ export function planBetaRelease({
 
   const publishedVersion = nextVersion;
   fetchNext(runner);
+  if (!fetchTag(runner, publishedVersion)) {
+    let publishedAt = null;
+    try {
+      const facts = publishedFacts(runner);
+      publishedAt = facts.time?.[publishedVersion] ?? null;
+    } catch {
+      publishedAt = null;
+    }
+    const missing = missingTagStatus(
+      { at: publishedAt, version: publishedVersion },
+      now
+    );
+    const reason = missing.stuck
+      ? `${missing.why}; auto-finalizing tags`
+      : `${tagOf(publishedVersion)} is published on npm${missing.ageMinutes === null ? '' : ` (${missing.ageMinutes}m ago)`} without a git tag; auto-finalizing tags`;
+    return {
+      action: 'finalize-tags',
+      auto_merge: 'false',
+      published_version: publishedVersion,
+      reason,
+      release_mode: 'manual',
+      stuck: missing.stuck ? 'true' : 'false',
+      target_sha: '',
+    };
+  }
+
   const green = fetchGreenRef(runner);
   if (!green) {
     return {
@@ -287,28 +314,6 @@ export function planBetaRelease({
       published_version: publishedVersion,
       reason: `green commit ${green.slice(0, 10)} is at ${tagOf(greenVersion)}, not ${tagOf(publishedVersion)}`,
       release_mode: 'manual',
-      target_sha: '',
-    };
-  }
-  if (!fetchTag(runner, publishedVersion)) {
-    let publishedAt = null;
-    try {
-      const facts = publishedFacts(runner);
-      publishedAt = facts.time?.[publishedVersion] ?? null;
-    } catch {
-      publishedAt = null;
-    }
-    const missing = missingTagStatus(
-      { at: publishedAt, version: publishedVersion },
-      now
-    );
-    return {
-      action: 'noop',
-      auto_merge: 'false',
-      published_version: publishedVersion,
-      reason: missing.why,
-      release_mode: 'manual',
-      stuck: missing.stuck ? 'true' : 'false',
       target_sha: '',
     };
   }
@@ -841,6 +846,14 @@ export function finalizeBetaTags({
     version,
   });
   const fixedPackages = readFixedPackagesAt(runner, targetSha);
+  const missingNpmPackages = fixedPackages.filter(
+    (pkg) => !checkNpmPackagePublished(runner, pkg, version).published
+  );
+  if (missingNpmPackages.length > 0) {
+    throw new Error(
+      `Refusing to finalize ${tagOf(version)} tags because npm is missing: ${missingNpmPackages.map((pkg) => `${pkg}@${version}`).join(', ')}.`
+    );
+  }
   const expectedTags = [
     ...fixedPackages.map((pkg) => `${pkg}@${version}`),
     `v${version}`,

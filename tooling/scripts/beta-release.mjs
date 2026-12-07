@@ -40,6 +40,16 @@ export function makeRunner(cwd = resolveRoot()) {
     spawnSync(command, args, {
       cwd,
       encoding: 'utf-8',
+      env:
+        command === 'npm'
+          ? {
+              ...process.env,
+              NO_UPDATE_NOTIFIER: '1',
+              npm_config_fund: 'false',
+              npm_config_loglevel: 'error',
+              npm_config_prefer_online: 'true',
+            }
+          : process.env,
       maxBuffer: 64 << 20,
     });
   const out = (command, args) => {
@@ -102,13 +112,9 @@ export const onNpm = (runner, version) =>
   runner.sh('npm', ['view', tagOf(version), 'version']).stdout.trim() ===
   version;
 
-export const checkNpmPublished = (runner, version) => {
-  const result = runner.sh('npm', [
-    'view',
-    tagOf(version),
-    'version',
-    '--json',
-  ]);
+export const checkNpmPackagePublished = (runner, pkgName, version) => {
+  const spec = `${pkgName}@${version}`;
+  const result = runner.sh('npm', ['view', spec, 'version', '--json']);
   if (result.status === 0) return { published: true };
   let errorCode = '';
   try {
@@ -118,9 +124,12 @@ export const checkNpmPublished = (runner, version) => {
   }
   if (errorCode === 'E404') return { published: false };
   throw new Error(
-    `npm could not say whether ${tagOf(version)} is published: ${(result.stderr || result.stdout).trim().split('\n')[0]}`
+    `npm could not say whether ${spec} is published: ${(result.stderr || result.stdout).trim().split('\n')[0]}`
   );
 };
+
+export const checkNpmPublished = (runner, version) =>
+  checkNpmPackagePublished(runner, PACKAGE, version);
 
 export const publishedFacts = (runner) =>
   JSON.parse(
