@@ -75,7 +75,7 @@ export type SinkSurface = {
   popover: string;
 };
 
-export type SinkKit = {
+export type SinkCardKit = {
   AIToolbarButton: React.ComponentType<{
     children?: React.ReactNode;
     tooltip?: React.ReactNode;
@@ -94,7 +94,6 @@ export type SinkKit = {
     children?: React.ReactNode;
     className?: string;
   }>;
-  boardPlugins: readonly PluginReference[];
   BulletedListToolbarButton: React.ComponentType;
   Button: React.ComponentType<{
     'aria-label'?: string;
@@ -120,7 +119,6 @@ export type SinkKit = {
       | 'outline'
       | 'secondary';
   }>;
-  calloutDetailsPlugins: readonly PluginReference[];
   Command: React.ComponentType<{
     children?: React.ReactNode;
     className?: string;
@@ -176,7 +174,6 @@ export type SinkKit = {
     className?: string;
     name: SinkIconName;
   }>;
-  inkPlugins: readonly PluginReference[];
   Input: React.ComponentType<{
     'aria-label'?: string;
     className?: string;
@@ -189,7 +186,6 @@ export type SinkKit = {
   }>;
   InsertToolbarButton: React.ComponentType;
   LinkToolbarButton: React.ComponentType;
-  lintPlugins: readonly PluginReference[];
   MarkToolbarButton: React.ComponentType<{
     children?: React.ReactNode;
     plugin: BooleanMarkPlugin;
@@ -222,4 +218,11 @@ export type SinkKit = {
   TooltipProvider: React.ComponentType<{ children: React.ReactNode }>;
   TurnIntoToolbarButton: React.ComponentType;
   UndoToolbarButton: React.ComponentType;
+};
+
+export type SinkKit = SinkCardKit & {
+  boardPlugins: readonly PluginReference[];
+  calloutDetailsPlugins: readonly PluginReference[];
+  inkPlugins: readonly PluginReference[];
+  lintPlugins: readonly PluginReference[];
 };

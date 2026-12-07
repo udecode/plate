@@ -6,6 +6,7 @@ import * as React from 'react';
 import {
   createPreviewPages,
   createSinkPages,
+  preloadCreatePreviewPage,
 } from '@/__registry__/create-preview';
 import { isEditableEventTarget } from '@/lib/is-editable-target';
 import {
@@ -14,12 +15,96 @@ import {
   type PlateCreateConfig,
   readPlateCreateConfig,
 } from '@/lib/plate-create';
-import type { PlateCreateTheme } from '@/lib/plate-create-theme';
+import {
+  DEFAULT_PLATE_CREATE_THEME,
+  ensureExternalFontStylesheets,
+  getPlateCreateThemeKey,
+  isDefaultPlateCreateThemeConfig,
+  LOCAL_FONT_DEPENDENCIES,
+  type PlateCreateTheme,
+  type PlateCreateThemeFont,
+} from '@/lib/plate-create-theme-shared';
+import type { PlateRegistryStyleName } from '@/lib/plate-registry-styles';
 
 import { CreatePreviewConfigContext } from './create-preview-context';
 import { IconLibraryContext } from './icon-placeholder';
 
-type PreviewTheme = PlateCreateTheme & { preset: string };
+type PreviewTheme = PlateCreateTheme & { preset: string; themeKey: string };
+
+const STYLE_LOADERS: Partial<
+  Record<PlateRegistryStyleName, () => Promise<unknown>>
+> = {
+  luma: () => import('./styles/luma.css'),
+  lyra: () => import('./styles/lyra.css'),
+  maia: () => import('./styles/maia.css'),
+  mira: () => import('./styles/mira.css'),
+  rhea: () => import('./styles/rhea.css'),
+  sera: () => import('./styles/sera.css'),
+  vega: () => import('./styles/vega.css'),
+};
+
+const loadedStyles = new Set<PlateRegistryStyleName>(['nova']);
+const themeCache = new Map<string, PlateCreateTheme>();
+const themeRequests = new Map<string, Promise<PlateCreateTheme>>();
+
+function loadPreviewTheme(
+  base: PlateCreateConfig['base'],
+  preset: string,
+  themeKey: string
+) {
+  const inFlight = themeRequests.get(themeKey);
+
+  if (inFlight) return inFlight;
+
+  const request = fetch(
+    `/api/create/theme?${new URLSearchParams({ base, preset })}`
+  )
+    .then(async (response) => {
+      if (!response.ok) throw new Error(`theme ${response.status}`);
+
+      const loaded = (await response.json()) as PlateCreateTheme;
+      themeCache.set(themeKey, loaded);
+
+      return loaded;
+    })
+    .finally(() => {
+      themeRequests.delete(themeKey);
+    });
+
+  themeRequests.set(themeKey, request);
+
+  return request;
+}
+
+function ensureStyleLoaded(style: PlateRegistryStyleName) {
+  if (loadedStyles.has(style)) return;
+  loadedStyles.add(style);
+  void STYLE_LOADERS[style]?.();
+}
+
+const isLocalDefaultFont = (font: PlateCreateThemeFont) =>
+  (font.dependency === '@fontsource-variable/inter' &&
+    font.variable === '--font-sans') ||
+  (font.dependency === '@fontsource-variable/geist-mono' &&
+    font.variable === '--font-mono');
+
+const getExternalFontDependencies = ({
+  fonts,
+  monoFont,
+}: PlateCreateTheme): string[] => {
+  const deps = new Set<string>();
+
+  for (const font of [...fonts, ...(monoFont ? [monoFont] : [])]) {
+    if (
+      !LOCAL_FONT_DEPENDENCIES.has(font.dependency) ||
+      !isLocalDefaultFont(font)
+    ) {
+      deps.add(font.dependency);
+    }
+  }
+
+  return [...deps];
+};
 
 const toDeclarations = (vars: Record<string, string>) =>
   Object.entries(vars)
@@ -29,33 +114,119 @@ const toDeclarations = (vars: Record<string, string>) =>
     )
     .join(' ');
 
-const getThemeCss = ({ cssVars, fonts, monoFont }: PreviewTheme) =>
+const getThemeCss = ({ cssVars, fonts, monoFont }: PlateCreateTheme) =>
   [
-    ...[...fonts, ...(monoFont ? [monoFont] : [])].map(
-      (font) =>
-        `@import url('https://cdn.jsdelivr.net/npm/${font.dependency}/index.css');`
-    ),
     `:root { ${toDeclarations({
       ...cssVars.light,
       ...cssVars.theme,
-      ...(monoFont && { [monoFont.variable]: monoFont.family }),
+      ...(monoFont && !isLocalDefaultFont(monoFont)
+        ? { [monoFont.variable]: monoFont.family }
+        : null),
       ...Object.fromEntries(
-        fonts.flatMap(({ family, variable }) =>
+        fonts.flatMap((font) => {
+          if (isLocalDefaultFont(font)) return [];
           // shadcn's install puts a mono or serif body font's utility class on
           // <html>, so the preview's font-sans text takes that font too.
-          variable === '--font-heading'
-            ? [[variable, family]]
+          return font.variable === '--font-heading'
+            ? [[font.variable, font.family]]
             : [
-                [variable, family],
-                ['--font-sans', family],
-              ]
-        )
+                [font.variable, font.family],
+                ['--font-sans', font.family],
+              ];
+        })
       ),
     })} }`,
     `.dark { ${toDeclarations(cssVars.dark)} }`,
   ].join('\n');
 
+function applyMenuTargetStyle(
+  element: Element,
+  inverted: boolean,
+  translucent: boolean
+) {
+  element.classList.toggle('dark', inverted);
+
+  if (translucent && element.hasAttribute('data-menu-translucent')) {
+    element.classList.add('cn-menu-translucent');
+    element.removeAttribute('data-menu-translucent');
+  } else if (
+    !translucent &&
+    element.classList.contains('cn-menu-translucent')
+  ) {
+    element.classList.remove('cn-menu-translucent');
+    element.setAttribute('data-menu-translucent', '');
+  }
+}
+
+function PreviewContentFallback() {
+  return (
+    <div
+      aria-busy="true"
+      className="min-h-screen bg-muted/40 p-4 sm:p-5 dark:bg-background"
+    >
+      <div className="mx-auto flex max-w-[1520px] flex-col gap-4">
+        <div className="h-11 rounded-xl border bg-card/80" />
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <div className="h-72 rounded-xl border bg-card/80" />
+          <div className="h-72 rounded-xl border bg-card/80" />
+          <div className="h-72 rounded-xl border bg-card/80" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const emptySubscribe = () => () => {};
+const getWindowSearch = () => window.location.search;
+const getServerSearch = () => null;
+
+function readSearchConfig(search: string) {
+  return readPlateCreateConfig(Object.fromEntries(new URLSearchParams(search)));
+}
+
+if (typeof window !== 'undefined') {
+  const boot = readSearchConfig(window.location.search);
+  ensureStyleLoaded(boot.style);
+  void preloadCreatePreviewPage(boot.base, boot.editor, boot.view);
+}
+
 export function CreatePreview({
+  initialConfig,
+  initialTheme = null,
+}: {
+  initialConfig?: PlateCreateConfig;
+  initialTheme?: PreviewTheme | null;
+}) {
+  const windowSearch = React.useSyncExternalStore(
+    emptySubscribe,
+    getWindowSearch,
+    getServerSearch
+  );
+  const resolvedConfig = React.useMemo(
+    () =>
+      initialConfig ??
+      (windowSearch === null ? null : readSearchConfig(windowSearch)),
+    [initialConfig, windowSearch]
+  );
+
+  if (!resolvedConfig) {
+    return (
+      <>
+        <style>{getThemeCss(DEFAULT_PLATE_CREATE_THEME)}</style>
+        <PreviewContentFallback />
+      </>
+    );
+  }
+
+  return (
+    <CreatePreviewBody
+      initialConfig={resolvedConfig}
+      initialTheme={initialTheme}
+    />
+  );
+}
+
+function CreatePreviewBody({
   initialConfig,
   initialTheme,
 }: {
@@ -63,11 +234,31 @@ export function CreatePreview({
   initialTheme: PreviewTheme | null;
 }) {
   const [config, setConfig] = React.useState(initialConfig);
-  const [theme, setTheme] = React.useState(initialTheme);
-  const [failedPreset, setFailedPreset] = React.useState<string | null>(null);
+  const [theme, setTheme] = React.useState<PreviewTheme | null>(() => {
+    if (initialTheme) {
+      themeCache.set(initialTheme.themeKey, initialTheme);
+      return initialTheme;
+    }
+
+    if (isDefaultPlateCreateThemeConfig(initialConfig)) {
+      const themeKey = getPlateCreateThemeKey(initialConfig);
+      themeCache.set(themeKey, DEFAULT_PLATE_CREATE_THEME);
+      return {
+        ...DEFAULT_PLATE_CREATE_THEME,
+        preset: getPlateCreatePreset(initialConfig),
+        themeKey,
+      };
+    }
+
+    return null;
+  });
+  const [failedThemeKey, setFailedThemeKey] = React.useState<string | null>(
+    null
+  );
   const { base, editor } = initialConfig;
   const { menuColor, rtl, style, view } = config;
   const preset = getPlateCreatePreset(config);
+  const themeKey = getPlateCreateThemeKey(config);
   const Page =
     view === 'sink'
       ? createSinkPages[base]
@@ -94,6 +285,7 @@ export function CreatePreview({
         return;
       }
 
+      ensureStyleLoaded(next.style);
       window.history.replaceState(null, '', path);
       setConfig(next);
     };
@@ -109,6 +301,29 @@ export function CreatePreview({
 
     return () => window.removeEventListener('message', onMessage);
   }, [base, editor]);
+
+  const isDefaultTheme = isDefaultPlateCreateThemeConfig(config);
+  const cachedTheme = isDefaultTheme
+    ? DEFAULT_PLATE_CREATE_THEME
+    : themeCache.get(themeKey);
+  const activeTheme: PreviewTheme | null = React.useMemo(
+    () => (cachedTheme ? { ...cachedTheme, preset, themeKey } : theme),
+    [cachedTheme, preset, theme, themeKey]
+  );
+  const themeFailed = !cachedTheme && failedThemeKey === themeKey;
+
+  React.useEffect(() => {
+    if (window.parent === window || !activeTheme) return;
+
+    window.parent.postMessage(
+      {
+        preset: activeTheme.preset,
+        theme: activeTheme,
+        type: 'plate-create-theme',
+      },
+      window.location.origin
+    );
+  }, [activeTheme]);
 
   React.useEffect(() => {
     if (window.parent === window) return undefined;
@@ -153,30 +368,28 @@ export function CreatePreview({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const themeFailed = failedPreset === preset;
-
   React.useEffect(() => {
-    const controller = new AbortController();
-
-    if (theme?.preset !== preset && !themeFailed) {
-      fetch(`/api/create/theme?${new URLSearchParams({ base, preset })}`, {
-        signal: controller.signal,
-      })
-        .then(async (response) => {
-          if (!response.ok) throw new Error(`theme ${response.status}`);
-
-          setTheme({
-            ...((await response.json()) as PlateCreateTheme),
-            preset,
-          });
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setFailedPreset(preset);
-        });
+    if (cachedTheme || theme?.themeKey === themeKey || themeFailed) {
+      return undefined;
     }
 
-    return () => controller.abort();
-  }, [base, preset, theme?.preset, themeFailed]);
+    let active = true;
+
+    void loadPreviewTheme(base, preset, themeKey)
+      .then((loaded) => {
+        if (!active) return;
+
+        setFailedThemeKey(null);
+        setTheme({ ...loaded, preset, themeKey });
+      })
+      .catch(() => {
+        if (active) setFailedThemeKey(themeKey);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [base, cachedTheme, preset, theme?.themeKey, themeFailed, themeKey]);
 
   React.useEffect(() => {
     const previousDir = document.documentElement.getAttribute('dir');
@@ -192,6 +405,7 @@ export function CreatePreview({
   }, [rtl]);
 
   React.useEffect(() => {
+    ensureStyleLoaded(style);
     const { classList } = document.body;
     const previous = [...classList].filter((name) => name.startsWith('style-'));
 
@@ -209,33 +423,45 @@ export function CreatePreview({
   React.useLayoutEffect(() => {
     const inverted = menuColor.startsWith('inverted');
     const translucent = menuColor.endsWith('-translucent');
-    const paint = () => {
-      for (const menu of document.querySelectorAll('.cn-menu-target')) {
-        menu.classList.toggle('dark', inverted);
 
-        if (translucent && menu.hasAttribute('data-menu-translucent')) {
-          menu.classList.add('cn-menu-translucent');
-          menu.removeAttribute('data-menu-translucent');
-        } else if (
-          !translucent &&
-          menu.classList.contains('cn-menu-translucent')
-        ) {
-          menu.classList.remove('cn-menu-translucent');
-          menu.setAttribute('data-menu-translucent', '');
+    for (const menu of document.querySelectorAll('.cn-menu-target')) {
+      applyMenuTargetStyle(menu, inverted, translucent);
+    }
+
+    const observer = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        for (const node of mutation.addedNodes) {
+          if (!(node instanceof Element)) continue;
+          if (node.matches('.cn-menu-target')) {
+            applyMenuTargetStyle(node, inverted, translucent);
+          }
+          for (const nested of node.querySelectorAll('.cn-menu-target')) {
+            applyMenuTargetStyle(nested, inverted, translucent);
+          }
         }
       }
-    };
-    const observer = new MutationObserver(paint);
+    });
 
-    paint();
     observer.observe(document.body, { childList: true, subtree: true });
 
     return () => observer.disconnect();
   }, [menuColor]);
 
+  const externalFonts = React.useMemo(
+    () =>
+      activeTheme && !themeFailed
+        ? getExternalFontDependencies(activeTheme)
+        : [],
+    [activeTheme, themeFailed]
+  );
+
+  React.useEffect(() => {
+    ensureExternalFontStylesheets(externalFonts);
+  }, [externalFonts]);
+
   return (
     <>
-      {theme && !themeFailed && <style>{getThemeCss(theme)}</style>}
+      {activeTheme && !themeFailed && <style>{getThemeCss(activeTheme)}</style>}
       <div
         className={`style-${style} relative bg-background`}
         data-preview-base={base}
@@ -257,7 +483,7 @@ export function CreatePreview({
         )}
         <CreatePreviewConfigContext value={config}>
           <IconLibraryContext value={config.iconLibrary}>
-            <React.Suspense fallback={null}>
+            <React.Suspense fallback={<PreviewContentFallback />}>
               <Page />
             </React.Suspense>
           </IconLibraryContext>

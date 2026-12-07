@@ -34,6 +34,7 @@ export function MainNav({
   const normalizedPathname =
     pathname.replace(CN_PREFIX_REGEX, '').replace(/(.)\/$/, '$1') || '/';
   const isPliteRoute = isUnder(normalizedPathname, '/docs/plite');
+  const isCreateRoute = isUnder(normalizedPathname, '/create');
 
   return (
     <nav className={cn('items-center gap-0', className)} {...props}>
@@ -62,6 +63,7 @@ export function MainNav({
               )}
               data-active={isActive}
               href={href}
+              prefetch={isCreateRoute ? false : undefined}
               rel={item.external ? 'noreferrer' : undefined}
               target={item.external ? '_blank' : undefined}
             >

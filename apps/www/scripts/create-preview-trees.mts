@@ -313,20 +313,27 @@ const SINK_EXTRA_ITEMS = ['board', 'ink', 'lint'] as const;
 function createSinkPageSource(base: PlateRegistryBase) {
   return `'use client';
 
+import { TrailingBlockPlugin } from 'platejs';
+import { AIPlugin } from 'platejs/ai/react';
 import { CommentsPlugin } from 'platejs/comments/react';
 
 import { AIToolbarButton } from './editor-ai/components/editor/ai-toolbar-button';
+import { AlignKit } from './editor-ai/components/editor/align';
 import { AlignToolbarButton } from './editor-ai/components/editor/align-toolbar-button';
+import { AutoformatKit } from './editor-ai/components/editor/autoformat';
 import { BasicBlocksKit } from './editor-ai/components/editor/basic-blocks';
 import { BasicMarksKit } from './editor-ai/components/editor/basic-marks';
+import { BlockMenuKit } from './editor-ai/components/editor/block-menu';
+import { BlockPlaceholderKit } from './editor-ai/components/editor/block-placeholder';
 import { CalloutKit } from './editor-ai/components/editor/callout';
-import { CodeBlockKit } from './editor-ai/components/editor/code-block';
-import { ColumnKit } from './editor-ai/components/editor/column';
 import { CommentToolbarButton } from './editor-ai/components/editor/comment-toolbar-button';
-import { DetailsKit } from './editor-ai/components/editor/details';
+import { DateKit } from './editor-ai/components/editor/date';
 import { DiscussionKit } from './editor-ai/components/editor/discussion';
+import { DndKit } from './editor-ai/components/editor/dnd';
 import { Editor } from './editor-ai/components/editor/editor';
+import { ExitBreakKit } from './editor-ai/components/editor/exit-break';
 import { FixedToolbar } from './editor-ai/components/editor/fixed-toolbar';
+import { FontKit } from './editor-ai/components/editor/font';
 import {
   DEFAULT_BACKGROUND_COLORS,
   DEFAULT_COLORS,
@@ -334,25 +341,29 @@ import {
 } from './editor-ai/components/editor/font-color-toolbar-button';
 import { FontSizeToolbarButton } from './editor-ai/components/editor/font-size-toolbar-button';
 import { FootnoteKit } from './editor-ai/components/editor/footnote';
+import { FormatPainterKit } from './editor-ai/components/editor/format-painter';
+import { FormattingKit } from './editor-ai/components/editor/formatting';
 import {
   RedoToolbarButton,
   UndoToolbarButton,
 } from './editor-ai/components/editor/history-toolbar-button';
 import { InsertToolbarButton } from './editor-ai/components/editor/insert-toolbar-button';
+import { LineHeightKit } from './editor-ai/components/editor/line-height';
+import { LinkKit } from './editor-ai/components/editor/link';
 import { LinkToolbarButton } from './editor-ai/components/editor/link-toolbar-button';
+import { ListKit } from './editor-ai/components/editor/list';
 import {
   BulletedListToolbarButton,
   TodoListToolbarButton,
 } from './editor-ai/components/editor/list-toolbar-button';
 import { MarkToolbarButton } from './editor-ai/components/editor/mark-toolbar-button';
-import { MathKit } from './editor-ai/components/editor/math';
-import { MediaKit } from './editor-ai/components/editor/media';
+import { MarkdownKit } from './editor-ai/components/editor/markdown';
+import { MentionKit } from './editor-ai/components/editor/mention';
 import { ModeToolbarButton } from './editor-ai/components/editor/mode-toolbar-button';
-import { EditorKit } from './editor-ai/components/editor/plugins';
+import { SlashKit } from './editor-ai/components/editor/slash';
 import { SuggestionKit } from './editor-ai/components/editor/suggestion';
 import { TableKit } from './editor-ai/components/editor/table';
 import { TableToolbarButton } from './editor-ai/components/editor/table-toolbar-button';
-import { TocKit } from './editor-ai/components/editor/toc';
 import {
   Toolbar,
   ToolbarGroup,
@@ -377,14 +388,6 @@ import { Input } from './editor-ai/components/ui/input';
 import { Separator } from './editor-ai/components/ui/separator';
 import { Toggle } from './editor-ai/components/ui/toggle';
 import { TooltipProvider } from './editor-ai/components/editor/tooltip';
-import {
-  resolveEmojiData,
-  useEmojiSearch,
-} from './editor-ai/lib/emoji-data';
-import { SelectEditor } from './editor-select/components/editor/select-editor';
-import { BoardKit } from './sink/components/editor/board';
-import { InkKit } from './sink/components/editor/ink';
-import { LintKit } from './sink/components/editor/lint';
 import { CreateSink, type CreateSinkKit } from '@/app/(view)/create-preview/create-sink';
 import { CREATE_SINK_SURFACE, CreateSinkIcon } from '@/app/(view)/create-preview/create-sink-icon';
 
@@ -394,17 +397,8 @@ const SINK_KIT: CreateSinkKit = {
   Avatar,
   AvatarFallback,
   AvatarGroup,
-  boardPlugins: [...BasicBlocksKit, ...BasicMarksKit, ...BoardKit],
   BulletedListToolbarButton,
   Button,
-  calloutDetailsPlugins: [...BasicMarksKit, ...CalloutKit, ...DetailsKit],
-  codePlugins: [...CodeBlockKit],
-  columnTocPlugins: [
-    ...BasicBlocksKit,
-    ...BasicMarksKit,
-    ...ColumnKit,
-    ...TocKit,
-  ],
   Command,
   CommandEmpty,
   CommandGroup,
@@ -416,10 +410,30 @@ const SINK_KIT: CreateSinkKit = {
   defaultBackgroundColors: DEFAULT_BACKGROUND_COLORS,
   defaultColors: DEFAULT_COLORS,
   docPlugins: [
-    ...EditorKit.filter(
-      (plugin) =>
-        plugin.name !== 'fixedToolbar' && plugin.name !== 'floatingToolbar'
-    ),
+    AIPlugin,
+    ...BlockMenuKit,
+    ...BasicBlocksKit,
+    ...TableKit,
+    ...CalloutKit,
+    ...DateKit,
+    ...LinkKit,
+    ...MentionKit,
+    ...FootnoteKit,
+    ...BasicMarksKit,
+    ...FontKit,
+    ...ListKit,
+    ...AlignKit,
+    ...LineHeightKit,
+    ...FormattingKit,
+    ...FormatPainterKit,
+    ...SuggestionKit,
+    ...SlashKit,
+    ...AutoformatKit,
+    ...DndKit,
+    ...ExitBreakKit,
+    TrailingBlockPlugin,
+    ...MarkdownKit,
+    ...BlockPlaceholderKit,
     ...DiscussionKit,
     CommentsPlugin,
   ],
@@ -429,18 +443,69 @@ const SINK_KIT: CreateSinkKit = {
   FontSizeToolbarButton,
   footnotePlugins: [...BasicMarksKit, ...FootnoteKit],
   Icon: CreateSinkIcon,
-  inkPlugins: [...BasicMarksKit, ...InkKit],
   Input,
   InsertToolbarButton,
-  lintPlugins: [...BasicMarksKit, ...LintKit],
   LinkToolbarButton,
+  loadBoardPlugins: () =>
+    import('./sink/components/editor/board').then(({ BoardKit }) => [
+      ...BasicBlocksKit,
+      ...BasicMarksKit,
+      ...BoardKit,
+    ]),
+  loadCalloutDetailsPlugins: () =>
+    import('./editor-ai/components/editor/details').then(({ DetailsKit }) => [
+      ...BasicMarksKit,
+      ...CalloutKit,
+      ...DetailsKit,
+    ]),
+  loadCodePlugins: () =>
+    import('./editor-ai/components/editor/code-block').then(
+      ({ CodeBlockKit }) => [...CodeBlockKit]
+    ),
+  loadColumnTocPlugins: () =>
+    Promise.all([
+      import('./editor-ai/components/editor/column'),
+      import('./editor-ai/components/editor/toc'),
+    ]).then(([{ ColumnKit }, { TocKit }]) => [
+      ...BasicBlocksKit,
+      ...BasicMarksKit,
+      ...ColumnKit,
+      ...TocKit,
+    ]),
+  loadEmojiData: () =>
+    import('./editor-ai/lib/emoji-data').then(
+      ({ resolveEmojiData, useEmojiSearch }) => ({
+        resolveEmojiData,
+        useEmojiSearch,
+      })
+    ),
+  loadInkPlugins: () =>
+    import('./sink/components/editor/ink').then(({ InkKit }) => [
+      ...BasicMarksKit,
+      ...InkKit,
+    ]),
+  loadLintPlugins: () =>
+    import('./sink/components/editor/lint').then(({ LintKit }) => [
+      ...BasicMarksKit,
+      ...LintKit,
+    ]),
+  loadMathPlugins: () =>
+    import('./editor-ai/components/editor/math').then(({ MathKit }) => [
+      ...BasicMarksKit,
+      ...MathKit,
+    ]),
+  loadMediaPlugins: () =>
+    import('./editor-ai/components/editor/media').then(({ MediaKit }) => [
+      ...BasicMarksKit,
+      ...MediaKit,
+    ]),
+  loadSelectEditor: () =>
+    import('./editor-select/components/editor/select-editor').then(
+      ({ SelectEditor }) => SelectEditor
+    ),
   MarkToolbarButton,
-  mathPlugins: [...BasicMarksKit, ...MathKit],
-  mediaPlugins: [...BasicMarksKit, ...MediaKit],
   ModeToolbarButton,
   RedoToolbarButton,
-  resolveEmojiData,
-  SelectEditor,
   Separator,
   suggestionPlugins: [...SuggestionKit],
   surface: CREATE_SINK_SURFACE,
@@ -453,7 +518,6 @@ const SINK_KIT: CreateSinkKit = {
   TooltipProvider,
   TurnIntoToolbarButton,
   UndoToolbarButton,
-  useEmojiSearch,
 };
 
 export default function CreateSinkPage_${base.replaceAll('-', '_')}() {
@@ -531,11 +595,11 @@ export async function writeCreatePreviewTrees({
   // following the index into them. The install check owns the trees' types.
   files.set(
     join(outDir, 'index.js'),
-    `${header}import { lazy } from 'react';\n\nexport const createPreviewPages = {\n${keys.map((key) => `  '${key}': lazy(() => import('./${key}/app/editor/page')),`).join('\n')}\n};\n\nexport const createSinkPages = {\n${bases.map((base) => `  '${base}': lazy(() => import('./${base}/sink-page')),`).join('\n')}\n};\n`
+    `${header}import { lazy } from 'react';\n\nconst previewPageLoaders = {\n${keys.map((key) => `  '${key}': () => import('./${key}/app/editor/page'),`).join('\n')}\n};\n\nconst sinkPageLoaders = {\n${bases.map((base) => `  '${base}': () => import('./${base}/sink-page'),`).join('\n')}\n};\n\nexport const createPreviewPages = {\n${keys.map((key) => `  '${key}': lazy(previewPageLoaders['${key}']),`).join('\n')}\n};\n\nexport const createSinkPages = {\n${bases.map((base) => `  '${base}': lazy(sinkPageLoaders['${base}']),`).join('\n')}\n};\n\nexport function preloadCreatePreviewPage(base, editor, view) {\n  return (view === 'sink' ? sinkPageLoaders[base] : previewPageLoaders[\`\${base}/\${editor}\`])?.();\n}\n`
   );
   files.set(
     join(outDir, 'index.d.ts'),
-    `${header}import type { ComponentType, LazyExoticComponent } from 'react';\n\nexport declare const createPreviewPages: Record<\n${keys.map((key) => `  | '${key}'`).join('\n')},\n  LazyExoticComponent<ComponentType>\n>;\n\nexport declare const createSinkPages: Record<\n${bases.map((base) => `  | '${base}'`).join('\n')},\n  LazyExoticComponent<ComponentType>\n>;\n`
+    `${header}import type { ComponentType, LazyExoticComponent } from 'react';\n\nexport declare const createPreviewPages: Record<\n${keys.map((key) => `  | '${key}'`).join('\n')},\n  LazyExoticComponent<ComponentType>\n>;\n\nexport declare const createSinkPages: Record<\n${bases.map((base) => `  | '${base}'`).join('\n')},\n  LazyExoticComponent<ComponentType>\n>;\n\nexport declare function preloadCreatePreviewPage(\n  base: ${bases.map((base) => `'${base}'`).join(' | ')},\n  editor: string,\n  view: 'editor' | 'sink'\n): Promise<unknown> | undefined;\n`
   );
   for (const library of ICON_PLACEHOLDER_LIBRARIES) {
     const names = [

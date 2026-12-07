@@ -99,6 +99,8 @@ const nextConfig = (_phase: string) => {
     distDir: process.env.PLATE_WWW_DIST_DIR ?? devDistDir,
     allowedDevOrigins: ['127.0.0.1', 'udecodes-mac-studio.tail49dee1.ts.net'],
     env: {
+      NEXT_PUBLIC_PLATE_BROWSER_HANDLE:
+        process.env.NEXT_PUBLIC_PLATE_BROWSER_HANDLE ?? '',
       PLATE_WWW_DRIVE: isDev && process.env.PLATE_WWW_DRIVE_DIR ? '1' : '',
     },
     typescript: {

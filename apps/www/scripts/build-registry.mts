@@ -629,12 +629,16 @@ try {
   // fresh or persistent worktrees never compile stale preview modules.
   const previewOutDir = path.join(root, CREATE_PREVIEW_DIR);
   const previewStampPath = path.join(buildRoot, 'create-preview.sha256');
+  const previewGeneratorSha256 = sha256(
+    await readFile(path.join(root, 'scripts/create-preview-trees.mts'))
+  );
+  const previewInputSha256 = sha256(`${inputSha256}:${previewGeneratorSha256}`);
   const previewStamp = await readFile(previewStampPath, 'utf-8').catch(
     () => null
   );
 
   if (
-    previewStamp?.trim() !== inputSha256 ||
+    previewStamp?.trim() !== previewInputSha256 ||
     !(await exists(path.join(previewOutDir, 'index.js')))
   ) {
     console.info('Writing the /create preview trees...');
@@ -644,7 +648,7 @@ try {
       registries: sourceRegistries,
       sourceRoot,
     });
-    await writeFile(previewStampPath, `${inputSha256}\n`);
+    await writeFile(previewStampPath, `${previewInputSha256}\n`);
   }
 
   if (previewOnly) {

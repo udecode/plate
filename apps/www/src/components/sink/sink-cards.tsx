@@ -27,7 +27,7 @@ import { cn } from '@/lib/utils';
 import { getInkBrushPrefs } from '@/registry/components/editor/draw-toolbar-button';
 import { useLintFindings } from '@/registry/components/editor/lint';
 
-import type { SinkKit } from './sink-types';
+import type { SinkCardKit } from './sink-types';
 import {
   AI_QUICK_PROMPTS,
   INITIAL_AI_DRAFT,
@@ -44,7 +44,7 @@ const HIGHLIGHTER_BRUSH = {
 } as const;
 const UNDERLINE_BRUSH = { color: '#2563eb', opacity: 1, size: 2.5 } as const;
 
-export function SinkFixedToolbarButtons({ kit }: { kit: SinkKit }) {
+export function SinkFixedToolbarButtons({ kit }: { kit: SinkCardKit }) {
   const {
     AIToolbarButton,
     AlignToolbarButton,
@@ -145,7 +145,7 @@ export function SinkFixedToolbarButtons({ kit }: { kit: SinkKit }) {
   );
 }
 
-export function SinkFloatingToolbarButtons({ kit }: { kit: SinkKit }) {
+export function SinkFloatingToolbarButtons({ kit }: { kit: SinkCardKit }) {
   const {
     AIToolbarButton,
     CommentToolbarButton,
@@ -432,7 +432,7 @@ function seedDemoInkMarks(editor: Editor) {
   });
 }
 
-function InkMarkupInner({ kit }: { kit: SinkKit }) {
+function InkMarkupInner({ kit }: { kit: SinkCardKit }) {
   const { Button, Editor, surface } = kit;
   const editor = useEditor();
   const tool = useViewStore(InkPlugin, (state) => state.tool);
@@ -502,7 +502,7 @@ export function InkMarkupCard({
   kit,
 }: {
   inkEditor: EditorReference;
-  kit: SinkKit;
+  kit: SinkCardKit;
 }) {
   return (
     <EditorRoot editor={inkEditor}>
@@ -511,7 +511,7 @@ export function InkMarkupCard({
   );
 }
 
-function LintCardInner({ kit }: { kit: SinkKit }) {
+function LintCardInner({ kit }: { kit: SinkCardKit }) {
   const { Button, Editor, surface } = kit;
   const editor = useEditor();
   const findings = useLintFindings();
@@ -558,7 +558,7 @@ export function LintCard({
   kit,
   lintEditor,
 }: {
-  kit: SinkKit;
+  kit: SinkCardKit;
   lintEditor: EditorReference;
 }) {
   return (
@@ -573,7 +573,7 @@ export function BoardCard({
   kit,
 }: {
   boardEditor: EditorReference;
-  kit: SinkKit;
+  kit: SinkCardKit;
 }) {
   const { Editor, surface } = kit;
 
@@ -606,7 +606,7 @@ export function SlashCommandCard({
   kit,
   onPickCommand,
 }: {
-  kit: SinkKit;
+  kit: SinkCardKit;
   onPickCommand: (label: string) => void;
 }) {
   const {
@@ -664,7 +664,7 @@ export function AIAssistantCard({
   kit,
   onInsert,
 }: {
-  kit: SinkKit;
+  kit: SinkCardKit;
   onInsert: (text: string) => void;
 }) {
   const { Button, Icon, Input, surface } = kit;
@@ -792,7 +792,7 @@ export function AIAssistantCard({
   );
 }
 
-export function FindReplaceCard({ kit }: { kit: SinkKit }) {
+export function FindReplaceCard({ kit }: { kit: SinkCardKit }) {
   const { Button, Input, surface, Toggle } = kit;
   const [query, setQuery] = React.useState('Plate');
   const [replaceText, setReplaceText] = React.useState('Plate');
@@ -866,7 +866,7 @@ export function FindReplaceCard({ kit }: { kit: SinkKit }) {
   );
 }
 
-export function BlockMenuCard({ kit }: { kit: SinkKit }) {
+export function BlockMenuCard({ kit }: { kit: SinkCardKit }) {
   const { Icon, surface } = kit;
   const [selectedBlock, setSelectedBlock] = React.useState('Heading 1');
 
@@ -945,7 +945,7 @@ export function ReviewCard({
   kit,
   suggestionEditor,
 }: {
-  kit: SinkKit;
+  kit: SinkCardKit;
   suggestionEditor: EditorReference;
 }) {
   const {
@@ -1086,7 +1086,7 @@ export function ReviewCard({
   );
 }
 
-export function MarkdownOutputCard({ kit }: { kit: SinkKit }) {
+export function MarkdownOutputCard({ kit }: { kit: SinkCardKit }) {
   const { Button, Icon, surface } = kit;
   const [copied, setCopied] = React.useState(false);
   const { blockCount, markdown } = useEditorSelector(

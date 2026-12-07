@@ -26,7 +26,11 @@ import {
   type PlateCreatePackageManager,
   type PlateCreateTemplate,
 } from '@/lib/plate-create';
-import type { PlateCreateTheme } from '@/lib/plate-create-theme';
+import {
+  ensureExternalFontStylesheets,
+  LOCAL_FONT_DEPENDENCIES,
+  type PlateCreateTheme,
+} from '@/lib/plate-create-theme-shared';
 import { PLATE_REGISTRY_BASES } from '@/lib/plate-registry-styles';
 import { cn } from '@/lib/utils';
 import { useIsMobile } from '@/registry/hooks/use-mobile';
@@ -154,8 +158,19 @@ function getPickerRows({
         style={{ backgroundColor: color }}
       />
     );
-  const fontSample = (family: string | undefined) => (
-    <span style={{ fontFamily: family }}>Aa</span>
+  const fontSample = (
+    font: { dependency: string; family: string } | undefined
+  ) => (
+    <span
+      style={{
+        fontFamily:
+          font && !LOCAL_FONT_DEPENDENCIES.has(font.dependency)
+            ? font.family
+            : undefined,
+      }}
+    >
+      Aa
+    </span>
   );
   const option = (
     name: OptionName,
@@ -237,8 +252,8 @@ function getPickerRows({
       ),
     ],
     [
-      option('fontHeading', 'Heading', fontSample(headingFont?.family)),
-      option('font', 'Font', fontSample(bodyFont?.family)),
+      option('fontHeading', 'Heading', fontSample(headingFont)),
+      option('font', 'Font', fontSample(bodyFont)),
     ],
     [
       option(
@@ -326,6 +341,7 @@ export function Customizer({
   onRedo,
   onUndo,
   shortcutRef,
+  theme,
 }: {
   canRedo: boolean;
   canUndo: boolean;
@@ -336,11 +352,11 @@ export function Customizer({
   onRedo: () => void;
   onUndo: () => void;
   shortcutRef: React.RefObject<((action: CreateShortcutAction) => void) | null>;
+  theme: PlateCreateTheme | null;
 }) {
   const isMobile = useIsMobile();
   const { resolvedTheme } = useTheme();
   const siteDark = useMounted() && resolvedTheme === 'dark';
-  const theme = useSampleTheme(config);
   const sections = getPickerRows({ config, siteDark, theme });
   const lastRow = sections.at(-1)?.at(-1);
   const actions = useCreateActions({
@@ -350,6 +366,19 @@ export function Customizer({
     onUndo,
     shortcutRef,
   });
+  const externalFontDependencies = React.useMemo(
+    () =>
+      theme
+        ? theme.fonts
+            .filter((font) => !LOCAL_FONT_DEPENDENCIES.has(font.dependency))
+            .map((font) => font.dependency)
+        : [],
+    [theme]
+  );
+
+  React.useEffect(() => {
+    ensureExternalFontStylesheets(externalFontDependencies);
+  }, [externalFontDependencies]);
 
   return (
     <div
@@ -357,16 +386,6 @@ export function Customizer({
       data-size="sm"
       data-slot="card"
     >
-      {theme && theme.fonts.length > 0 && (
-        <style>
-          {theme.fonts
-            .map(
-              (font) =>
-                `@import url('https://cdn.jsdelivr.net/npm/${font.dependency}/index.css');`
-            )
-            .join('\n')}
-        </style>
-      )}
       <div
         className="mb-3 hidden items-center justify-between gap-2 rounded-t-xl border-b px-3 pb-3 md:flex"
         data-slot="card-header"
@@ -544,30 +563,6 @@ export function Customizer({
       </div>
     </div>
   );
-}
-
-function useSampleTheme(config: PlateCreateConfig) {
-  const { base } = config;
-  const preset = getPlateCreatePreset(config);
-  const [theme, setTheme] = React.useState<PlateCreateTheme | null>(null);
-
-  React.useEffect(() => {
-    const controller = new AbortController();
-
-    fetch(`/api/create/theme?${new URLSearchParams({ base, preset })}`, {
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (response.ok) {
-          setTheme((await response.json()) as PlateCreateTheme);
-        }
-      })
-      .catch(() => {});
-
-    return () => controller.abort();
-  }, [base, preset]);
-
-  return theme;
 }
 
 type CopyState = 'copied' | 'failed' | 'idle';

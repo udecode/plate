@@ -11,7 +11,12 @@ import {
   getPlateCreatePreviewPath,
   PLATE_CREATE_EDITORS,
   type PlateCreateConfig,
+  readPlateCreateConfig,
 } from '@/lib/plate-create';
+import {
+  DEFAULT_PLATE_CREATE_THEME,
+  type PlateCreateTheme,
+} from '@/lib/plate-create-theme-shared';
 import { cn } from '@/lib/utils';
 
 import type { CreateShortcutAction } from './create-actions';
@@ -19,6 +24,15 @@ import { type CreatePatch, Customizer } from './customizer';
 
 const HOVER_SETTLE_MS = 50;
 const MAX_HISTORY = 50;
+const emptySubscribe = () => () => {};
+const getServerSearch = () => '';
+let initialCreateSearch: string | null = null;
+
+function getInitialCreateSearch() {
+  initialCreateSearch ??= window.location.search;
+
+  return initialCreateSearch;
+}
 
 const PREVIEW_SWITCHER_ITEMS = [
   { label: 'Sink', value: 'sink' as const },
@@ -50,6 +64,39 @@ export function CreateClient({
 }: {
   initialConfig: PlateCreateConfig;
 }) {
+  const initialSearch = React.useSyncExternalStore(
+    emptySubscribe,
+    getInitialCreateSearch,
+    getServerSearch
+  );
+
+  React.useEffect(
+    () => () => {
+      initialCreateSearch = null;
+    },
+    []
+  );
+
+  const resolvedConfig = React.useMemo(
+    () =>
+      initialSearch
+        ? readPlateCreateConfig(
+            Object.fromEntries(new URLSearchParams(initialSearch))
+          )
+        : initialConfig,
+    [initialConfig, initialSearch]
+  );
+
+  return (
+    <CreateClientInner key={initialSearch} initialConfig={resolvedConfig} />
+  );
+}
+
+function CreateClientInner({
+  initialConfig,
+}: {
+  initialConfig: PlateCreateConfig;
+}) {
   const [history, setHistory] = React.useState<{
     entries: PlateCreateConfig[];
     index: number;
@@ -61,9 +108,14 @@ export function CreateClient({
   const [pickedMenuAccent, setPickedMenuAccent] = React.useState(
     initialConfig.menuAccent
   );
-  const [previewUrl] = React.useState(() =>
-    getPlateCreatePreviewPath(initialConfig)
+  const previewUrl = React.useMemo(
+    () => getPlateCreatePreviewPath(initialConfig),
+    [initialConfig]
   );
+  const [sampleTheme, setSampleTheme] = React.useState<PlateCreateTheme>(
+    DEFAULT_PLATE_CREATE_THEME
+  );
+  const [previewReady, setPreviewReady] = React.useState(false);
   const frameRef = React.useRef<HTMLIFrameElement>(null);
   const shortcutRef = React.useRef<
     ((action: CreateShortcutAction) => void) | null
@@ -88,7 +140,13 @@ export function CreateClient({
       if (event.source !== frameRef.current?.contentWindow) return;
 
       if (event.data?.type === 'plate-create-ready') {
+        setPreviewReady(true);
         postConfig(frameRef.current, shown);
+      } else if (
+        event.data?.type === 'plate-create-theme' &&
+        event.data.theme
+      ) {
+        setSampleTheme(event.data.theme as PlateCreateTheme);
       } else if (
         event.data?.type === 'plate-create-shortcut' &&
         typeof event.data.action === 'string'
@@ -176,9 +234,25 @@ export function CreateClient({
         <div className="relative flex flex-1 flex-col justify-center overflow-hidden rounded-[calc(var(--radius)*1.8)] ring-1 ring-border dark:ring-white/12">
           <div className="relative z-0 mx-auto flex w-full flex-1 flex-col overflow-hidden">
             <div className="absolute inset-0 bg-muted dark:bg-muted/30" />
+            {!previewReady && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-10 flex flex-col gap-4 bg-muted/40 p-4 sm:p-5 dark:bg-background"
+              >
+                <div className="mx-auto flex w-full max-w-[1520px] flex-col gap-4">
+                  <div className="h-11 rounded-xl border bg-card/80" />
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                    <div className="h-72 rounded-xl border bg-card/80" />
+                    <div className="h-72 rounded-xl border bg-card/80" />
+                    <div className="h-72 rounded-xl border bg-card/80" />
+                  </div>
+                </div>
+              </div>
+            )}
             <iframe
               ref={frameRef}
               className="z-10 size-full flex-1 [body:has([data-slot=dropdown-menu-content])_&]:pointer-events-none"
+              onLoad={() => setPreviewReady(true)}
               src={previewUrl}
               title="Plate create preview"
             />
@@ -226,6 +300,7 @@ export function CreateClient({
           onRedo={redo}
           onUndo={undo}
           shortcutRef={shortcutRef}
+          theme={sampleTheme}
         />
       </div>
     </div>

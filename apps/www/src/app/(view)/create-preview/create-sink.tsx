@@ -1,5 +1,6 @@
 'use client';
 
+import type { PluginReference } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import { TablePlugin } from 'platejs/table/react';
 import * as React from 'react';
@@ -34,35 +35,413 @@ import {
 } from '@/components/sink/sink-values';
 
 import {
-  EmojiPickerCard,
   LinkFloatingCard,
   SelectEditorCard,
   TablePickerCard,
 } from './create-sink-cards';
-import type { CreateSinkKit, SinkEmojiPick } from './create-sink-types';
+import type {
+  CreateSinkKit,
+  SinkEmojiPick,
+  SinkSelectEditorComponent,
+} from './create-sink-types';
 
 export type { CreateSinkKit } from './create-sink-types';
+
+const LazyEmojiPickerCard = React.lazy(
+  () => import('./create-sink-emoji-card')
+);
+
+function useAsyncResource<T>(load: () => Promise<T>): T | null {
+  const [value, setValue] = React.useState<T | null>(null);
+
+  React.useEffect(() => {
+    let active = true;
+
+    void load().then((loaded) => {
+      if (active) setValue(() => loaded);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [load]);
+
+  return value;
+}
+
+function CardPlaceholder({
+  minHeight,
+  title,
+}: {
+  minHeight: number;
+  title?: string;
+}) {
+  return (
+    <div
+      className="cn-card flex flex-col gap-2 overflow-hidden bg-card p-4 text-card-foreground"
+      data-slot="card"
+      style={{ minHeight }}
+    >
+      {title && <div className="text-xs font-medium">{title}</div>}
+    </div>
+  );
+}
+
+function DeferredSinkCard({
+  children,
+  minHeight,
+  title,
+}: {
+  children: React.ReactNode;
+  minHeight: number;
+  title?: string;
+}) {
+  const [visible, setVisible] = React.useState(false);
+  const ref = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    const node = ref.current;
+
+    if (!node || visible) return undefined;
+
+    let observer: IntersectionObserver | null = null;
+    // Defer observation by one frame so the hero editor paints first without
+    // secondary card mounts competing on the initial commit.
+    const frame = window.requestAnimationFrame(() => {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            setVisible(true);
+            observer?.disconnect();
+          }
+        },
+        { rootMargin: '40px' }
+      );
+      observer.observe(node);
+    });
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer?.disconnect();
+    };
+  }, [visible]);
+
+  if (visible) {
+    return <>{children}</>;
+  }
+
+  return (
+    <div
+      ref={ref}
+      className="cn-card flex flex-col gap-2 overflow-hidden bg-card p-4 text-card-foreground"
+      data-slot="card"
+      style={{ minHeight }}
+    >
+      {title && <div className="text-xs font-medium">{title}</div>}
+    </div>
+  );
+}
+
+function CodeEditorCardLoaded({
+  kit,
+  plugins,
+}: {
+  kit: CreateSinkKit;
+  plugins: readonly PluginReference[];
+}) {
+  const { Editor } = kit;
+  const codeEditor = useCreateEditor({
+    initialValue: CODE_VALUE,
+    plugins: [...plugins],
+  });
+
+  return (
+    <section
+      className="cn-card gap-0 overflow-hidden bg-card p-2 text-card-foreground"
+      data-slot="card"
+    >
+      <EditorRoot editor={codeEditor} readOnly>
+        <Editor
+          className="min-h-0 px-0 py-0 text-xs [&_pre]:my-0"
+          variant="none"
+        />
+      </EditorRoot>
+    </section>
+  );
+}
+
+function CodeEditorCard({ kit }: { kit: CreateSinkKit }) {
+  const plugins = useAsyncResource(kit.loadCodePlugins);
+
+  if (!plugins) return <CardPlaceholder minHeight={200} />;
+
+  return <CodeEditorCardLoaded kit={kit} plugins={plugins} />;
+}
+
+function MathEditorCardLoaded({
+  kit,
+  plugins,
+}: {
+  kit: CreateSinkKit;
+  plugins: readonly PluginReference[];
+}) {
+  const { Editor } = kit;
+  const mathEditor = useCreateEditor({
+    initialValue: MATH_VALUE,
+    plugins: [...plugins],
+  });
+
+  return (
+    <section
+      className="cn-card flex flex-col gap-2 overflow-hidden bg-card p-4 text-card-foreground"
+      data-slot="card"
+    >
+      <div className="flex items-center justify-between text-xs">
+        <span className="font-medium">Math &amp; LaTeX</span>
+        <span className="text-muted-foreground">Click to edit</span>
+      </div>
+      <EditorRoot editor={mathEditor}>
+        <Editor className="min-h-0 px-0 py-0 text-sm" variant="none" />
+      </EditorRoot>
+    </section>
+  );
+}
+
+function MathEditorCard({ kit }: { kit: CreateSinkKit }) {
+  const plugins = useAsyncResource(kit.loadMathPlugins);
+
+  if (!plugins) return <CardPlaceholder minHeight={140} title="Math & LaTeX" />;
+
+  return <MathEditorCardLoaded kit={kit} plugins={plugins} />;
+}
+
+function CalloutDetailsCardLoaded({
+  kit,
+  plugins,
+}: {
+  kit: CreateSinkKit;
+  plugins: readonly PluginReference[];
+}) {
+  const { Editor } = kit;
+  const calloutDetailsEditor = useCreateEditor({
+    initialValue: CALLOUT_DETAILS_VALUE,
+    plugins: [...plugins],
+  });
+
+  return (
+    <section
+      className="cn-card flex flex-col gap-2 overflow-hidden bg-card p-4 text-card-foreground"
+      data-slot="card"
+    >
+      <div className="text-xs font-medium">Callouts &amp; details</div>
+      <EditorRoot editor={calloutDetailsEditor}>
+        <ExpandFirstDetails />
+        <Editor className="min-h-0 px-0 py-0 text-sm" variant="none" />
+      </EditorRoot>
+    </section>
+  );
+}
+
+function CalloutDetailsCard({ kit }: { kit: CreateSinkKit }) {
+  const plugins = useAsyncResource(kit.loadCalloutDetailsPlugins);
+
+  if (!plugins) {
+    return <CardPlaceholder minHeight={200} title="Callouts & details" />;
+  }
+
+  return <CalloutDetailsCardLoaded kit={kit} plugins={plugins} />;
+}
+
+function MediaEditorCardLoaded({
+  kit,
+  plugins,
+}: {
+  kit: CreateSinkKit;
+  plugins: readonly PluginReference[];
+}) {
+  const { Editor } = kit;
+  const mediaEditor = useCreateEditor({
+    initialValue: MEDIA_VALUE,
+    plugins: [...plugins],
+  });
+
+  return (
+    <section
+      className="cn-card flex flex-col gap-2 overflow-hidden bg-card p-4 text-card-foreground"
+      data-slot="card"
+    >
+      <div className="flex items-center justify-between text-xs">
+        <span className="font-medium">Media &amp; caption</span>
+        <span className="text-muted-foreground">MediaKit</span>
+      </div>
+      <EditorRoot editor={mediaEditor}>
+        <Editor className="min-h-0 px-0 py-0 text-sm" variant="none" />
+      </EditorRoot>
+    </section>
+  );
+}
+
+function MediaEditorCard({ kit }: { kit: CreateSinkKit }) {
+  const plugins = useAsyncResource(kit.loadMediaPlugins);
+
+  if (!plugins) {
+    return <CardPlaceholder minHeight={220} title="Media & caption" />;
+  }
+
+  return <MediaEditorCardLoaded kit={kit} plugins={plugins} />;
+}
+
+function DeferredLintCardLoaded({
+  kit,
+  plugins,
+}: {
+  kit: CreateSinkKit;
+  plugins: readonly PluginReference[];
+}) {
+  const lintEditor = useCreateEditor({
+    initialValue: LINT_VALUE,
+    plugins: [...plugins],
+  });
+
+  return <LintCard kit={kit} lintEditor={lintEditor} />;
+}
+
+function DeferredLintCard({ kit }: { kit: CreateSinkKit }) {
+  const plugins = useAsyncResource(kit.loadLintPlugins);
+
+  if (!plugins) return <CardPlaceholder minHeight={180} title="Prose linter" />;
+
+  return <DeferredLintCardLoaded kit={kit} plugins={plugins} />;
+}
+
+function DeferredInkCardLoaded({
+  kit,
+  plugins,
+}: {
+  kit: CreateSinkKit;
+  plugins: readonly PluginReference[];
+}) {
+  const inkEditor = useCreateEditor({
+    initialValue: INK_VALUE,
+    plugins: [...plugins],
+    userId: 'alice',
+  });
+
+  return <InkMarkupCard inkEditor={inkEditor} kit={kit} />;
+}
+
+function DeferredInkCard({ kit }: { kit: CreateSinkKit }) {
+  const plugins = useAsyncResource(kit.loadInkPlugins);
+
+  if (!plugins) return <CardPlaceholder minHeight={280} title="Pen markup" />;
+
+  return <DeferredInkCardLoaded kit={kit} plugins={plugins} />;
+}
+
+function DeferredBoardCardLoaded({
+  kit,
+  plugins,
+}: {
+  kit: CreateSinkKit;
+  plugins: readonly PluginReference[];
+}) {
+  const boardEditor = useCreateEditor({
+    initialValue: BOARD_VALUE,
+    plugins: [...plugins],
+  });
+
+  return <BoardCard boardEditor={boardEditor} kit={kit} />;
+}
+
+function DeferredBoardCard({ kit }: { kit: CreateSinkKit }) {
+  const plugins = useAsyncResource(kit.loadBoardPlugins);
+
+  if (!plugins) return <CardPlaceholder minHeight={340} title="Whiteboard" />;
+
+  return <DeferredBoardCardLoaded kit={kit} plugins={plugins} />;
+}
+
+function TableEditorCard({ kit }: { kit: CreateSinkKit }) {
+  const { Editor, tablePlugins } = kit;
+  const tableEditor = useCreateEditor({
+    initialValue: TABLE_VALUE,
+    plugins: [...tablePlugins],
+  });
+
+  return (
+    <section
+      className="cn-card gap-0 overflow-hidden bg-card px-3 py-2 text-card-foreground"
+      data-slot="card"
+    >
+      <EditorRoot editor={tableEditor} readOnly>
+        <Editor className="min-h-0 px-0 py-0 text-xs" variant="none" />
+      </EditorRoot>
+    </section>
+  );
+}
+
+function ColumnTocCardLoaded({
+  kit,
+  plugins,
+}: {
+  kit: CreateSinkKit;
+  plugins: readonly PluginReference[];
+}) {
+  const { Editor } = kit;
+  const columnTocEditor = useCreateEditor({
+    initialValue: COLUMN_TOC_VALUE,
+    plugins: [...plugins],
+  });
+
+  return (
+    <section
+      className="cn-card flex flex-col gap-2 overflow-hidden bg-card p-4 text-card-foreground"
+      data-slot="card"
+    >
+      <div className="text-xs font-medium">Outline &amp; columns</div>
+      <EditorRoot editor={columnTocEditor} readOnly>
+        <Editor
+          className="min-h-0 px-0 py-0 text-sm [&_h2]:mt-0 [&_h2]:text-base [&_h3]:mt-0 [&_h3]:text-sm"
+          variant="none"
+        />
+      </EditorRoot>
+    </section>
+  );
+}
+
+function ColumnTocCard({ kit }: { kit: CreateSinkKit }) {
+  const plugins = useAsyncResource(kit.loadColumnTocPlugins);
+
+  if (!plugins) {
+    return <CardPlaceholder minHeight={200} title="Outline & columns" />;
+  }
+
+  return <ColumnTocCardLoaded kit={kit} plugins={plugins} />;
+}
+
+function DeferredSelectEditorCard({ kit }: { kit: CreateSinkKit }) {
+  const SelectEditor = useAsyncResource<SinkSelectEditorComponent>(
+    kit.loadSelectEditor
+  );
+
+  if (!SelectEditor) {
+    return <CardPlaceholder minHeight={140} title="Document tags" />;
+  }
+
+  return <SelectEditorCard SelectEditor={SelectEditor} />;
+}
 
 export function CreateSink({ kit }: { kit: CreateSinkKit }) {
   const {
     Avatar,
     AvatarFallback,
     AvatarGroup,
-    boardPlugins,
     Button,
-    calloutDetailsPlugins,
-    codePlugins,
-    columnTocPlugins,
     docPlugins,
     Editor,
     FixedToolbar,
     footnotePlugins,
-    inkPlugins,
-    lintPlugins,
-    mathPlugins,
-    mediaPlugins,
     suggestionPlugins,
-    tablePlugins,
     Toolbar,
     TooltipProvider,
   } = kit;
@@ -74,51 +453,14 @@ export function CreateSink({ kit }: { kit: CreateSinkKit }) {
     plugins: [...docPlugins],
     userId: 'alice',
   });
-  const codeEditor = useCreateEditor({
-    initialValue: CODE_VALUE,
-    plugins: [...codePlugins],
-  });
-  const mathEditor = useCreateEditor({
-    initialValue: MATH_VALUE,
-    plugins: [...mathPlugins],
-  });
-  const calloutDetailsEditor = useCreateEditor({
-    initialValue: CALLOUT_DETAILS_VALUE,
-    plugins: [...calloutDetailsPlugins],
-  });
   const footnoteEditor = useCreateEditor({
     initialValue: FOOTNOTE_VALUE,
     plugins: [...footnotePlugins],
-  });
-  const inkEditor = useCreateEditor({
-    initialValue: INK_VALUE,
-    plugins: [...inkPlugins],
-    userId: 'alice',
-  });
-  const lintEditor = useCreateEditor({
-    initialValue: LINT_VALUE,
-    plugins: [...lintPlugins],
-  });
-  const boardEditor = useCreateEditor({
-    initialValue: BOARD_VALUE,
-    plugins: [...boardPlugins],
   });
   const suggestionEditor = useCreateEditor({
     initialValue: SUGGESTION_VALUE,
     plugins: [...suggestionPlugins],
     userId: 'alice',
-  });
-  const tableEditor = useCreateEditor({
-    initialValue: TABLE_VALUE,
-    plugins: [...tablePlugins],
-  });
-  const columnTocEditor = useCreateEditor({
-    initialValue: COLUMN_TOC_VALUE,
-    plugins: [...columnTocPlugins],
-  });
-  const mediaEditor = useCreateEditor({
-    initialValue: MEDIA_VALUE,
-    plugins: [...mediaPlugins],
   });
 
   const appendParagraph = React.useCallback(
@@ -269,67 +611,25 @@ export function CreateSink({ kit }: { kit: CreateSinkKit }) {
                   </div>
                 </section>
 
-                <section
-                  className="cn-card gap-0 overflow-hidden bg-card p-2 text-card-foreground"
-                  data-slot="card"
-                >
-                  <EditorRoot editor={codeEditor} readOnly>
-                    <Editor
-                      className="min-h-0 px-0 py-0 text-xs [&_pre]:my-0"
-                      variant="none"
-                    />
-                  </EditorRoot>
-                </section>
+                <DeferredSinkCard minHeight={200}>
+                  <CodeEditorCard kit={kit} />
+                </DeferredSinkCard>
 
-                <section
-                  className="cn-card flex flex-col gap-2 overflow-hidden bg-card p-4 text-card-foreground"
-                  data-slot="card"
-                >
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium">Math &amp; LaTeX</span>
-                    <span className="text-muted-foreground">Click to edit</span>
-                  </div>
-                  <EditorRoot editor={mathEditor}>
-                    <Editor
-                      className="min-h-0 px-0 py-0 text-sm"
-                      variant="none"
-                    />
-                  </EditorRoot>
-                </section>
+                <DeferredSinkCard minHeight={140} title="Math & LaTeX">
+                  <MathEditorCard kit={kit} />
+                </DeferredSinkCard>
 
-                <section
-                  className="cn-card flex flex-col gap-2 overflow-hidden bg-card p-4 text-card-foreground"
-                  data-slot="card"
-                >
-                  <div className="text-xs font-medium">
-                    Callouts &amp; details
-                  </div>
-                  <EditorRoot editor={calloutDetailsEditor}>
-                    <ExpandFirstDetails />
-                    <Editor
-                      className="min-h-0 px-0 py-0 text-sm"
-                      variant="none"
-                    />
-                  </EditorRoot>
-                </section>
+                <DeferredSinkCard minHeight={200} title="Callouts & details">
+                  <CalloutDetailsCard kit={kit} />
+                </DeferredSinkCard>
 
-                <section
-                  className="cn-card flex flex-col gap-2 overflow-hidden bg-card p-4 text-card-foreground"
-                  data-slot="card"
-                >
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium">Media &amp; caption</span>
-                    <span className="text-muted-foreground">MediaKit</span>
-                  </div>
-                  <EditorRoot editor={mediaEditor}>
-                    <Editor
-                      className="min-h-0 px-0 py-0 text-sm"
-                      variant="none"
-                    />
-                  </EditorRoot>
-                </section>
+                <DeferredSinkCard minHeight={220} title="Media & caption">
+                  <MediaEditorCard kit={kit} />
+                </DeferredSinkCard>
 
-                <LintCard kit={kit} lintEditor={lintEditor} />
+                <DeferredSinkCard minHeight={180} title="Prose linter">
+                  <DeferredLintCard kit={kit} />
+                </DeferredSinkCard>
               </div>
 
               <div className="flex flex-col gap-4">
@@ -352,58 +652,69 @@ export function CreateSink({ kit }: { kit: CreateSinkKit }) {
                   </EditorRoot>
                 </section>
 
-                <InkMarkupCard inkEditor={inkEditor} kit={kit} />
+                <DeferredSinkCard minHeight={280} title="Pen markup">
+                  <DeferredInkCard kit={kit} />
+                </DeferredSinkCard>
 
                 <AIAssistantCard kit={kit} onInsert={appendParagraph} />
 
-                <SlashCommandCard kit={kit} onPickCommand={handlePickCommand} />
+                <DeferredSinkCard minHeight={380}>
+                  <SlashCommandCard
+                    kit={kit}
+                    onPickCommand={handlePickCommand}
+                  />
+                </DeferredSinkCard>
 
-                <EmojiPickerCard kit={kit} onPickEmoji={handlePickEmoji} />
+                <DeferredSinkCard minHeight={320}>
+                  <React.Suspense
+                    fallback={
+                      <div className="cn-card h-80 bg-card" data-slot="card" />
+                    }
+                  >
+                    <LazyEmojiPickerCard
+                      kit={kit}
+                      onPickEmoji={handlePickEmoji}
+                    />
+                  </React.Suspense>
+                </DeferredSinkCard>
 
-                <FindReplaceCard kit={kit} />
+                <DeferredSinkCard minHeight={160} title="Find & replace">
+                  <FindReplaceCard kit={kit} />
+                </DeferredSinkCard>
 
-                <TablePickerCard onInsertTable={handleInsertTable} />
+                <DeferredSinkCard minHeight={170} title="Insert table">
+                  <TablePickerCard onInsertTable={handleInsertTable} />
+                </DeferredSinkCard>
               </div>
 
               <div className="flex flex-col gap-4 md:col-span-2 lg:col-span-1">
                 <ReviewCard kit={kit} suggestionEditor={suggestionEditor} />
 
-                <BoardCard boardEditor={boardEditor} kit={kit} />
+                <DeferredSinkCard minHeight={340} title="Whiteboard">
+                  <DeferredBoardCard kit={kit} />
+                </DeferredSinkCard>
 
                 <BlockMenuCard kit={kit} />
 
-                <LinkFloatingCard kit={kit} onInsertLink={handleInsertLink} />
+                <DeferredSinkCard minHeight={140}>
+                  <LinkFloatingCard kit={kit} onInsertLink={handleInsertLink} />
+                </DeferredSinkCard>
 
-                <section
-                  className="cn-card gap-0 overflow-hidden bg-card px-3 py-2 text-card-foreground"
-                  data-slot="card"
-                >
-                  <EditorRoot editor={tableEditor} readOnly>
-                    <Editor
-                      className="min-h-0 px-0 py-0 text-xs"
-                      variant="none"
-                    />
-                  </EditorRoot>
-                </section>
+                <DeferredSinkCard minHeight={180}>
+                  <TableEditorCard kit={kit} />
+                </DeferredSinkCard>
 
-                <section
-                  className="cn-card flex flex-col gap-2 overflow-hidden bg-card p-4 text-card-foreground"
-                  data-slot="card"
-                >
-                  <div className="text-xs font-medium">
-                    Outline &amp; columns
-                  </div>
-                  <EditorRoot editor={columnTocEditor} readOnly>
-                    <Editor
-                      className="min-h-0 px-0 py-0 text-sm [&_h2]:mt-0 [&_h2]:text-base [&_h3]:mt-0 [&_h3]:text-sm"
-                      variant="none"
-                    />
-                  </EditorRoot>
-                </section>
+                <DeferredSinkCard minHeight={200} title="Outline & columns">
+                  <ColumnTocCard kit={kit} />
+                </DeferredSinkCard>
 
-                <MarkdownOutputCard kit={kit} />
+                <DeferredSinkCard minHeight={200} title="Live Markdown">
+                  <MarkdownOutputCard kit={kit} />
+                </DeferredSinkCard>
 
-                <SelectEditorCard kit={kit} />
+                <DeferredSinkCard minHeight={140} title="Document tags">
+                  <DeferredSelectEditorCard kit={kit} />
+                </DeferredSinkCard>
               </div>
             </div>
           </div>

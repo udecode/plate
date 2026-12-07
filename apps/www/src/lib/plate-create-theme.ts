@@ -6,6 +6,11 @@ import {
   type PlateCreateConfig,
   readPlateCreateConfig,
 } from '@/lib/plate-create';
+import {
+  DEFAULT_PLATE_CREATE_THEME,
+  isDefaultPlateCreateThemeConfig,
+  type PlateCreateTheme,
+} from '@/lib/plate-create-theme-shared';
 
 const SHADCN_URL = 'https://ui.shadcn.com';
 
@@ -51,16 +56,20 @@ export class ShadcnAnswerError extends Error {
   }
 }
 
-export type PlateCreateTheme = Awaited<
-  ReturnType<typeof fetchPlateCreateTheme>
->;
+export type { PlateCreateTheme } from '@/lib/plate-create-theme-shared';
 
 export async function getCachedPlateCreateTheme(
   base: PlateCreateConfig['base'],
   preset: string
-) {
+): Promise<PlateCreateTheme> {
   'use cache';
   cacheLife('days');
+
+  const config = readPlateCreateConfig({ base, preset });
+
+  if (isDefaultPlateCreateThemeConfig(config)) {
+    return DEFAULT_PLATE_CREATE_THEME;
+  }
 
   return fetchPlateCreateTheme(base, preset);
 }
@@ -68,7 +77,7 @@ export async function getCachedPlateCreateTheme(
 export async function fetchPlateCreateTheme(
   base: PlateCreateConfig['base'],
   preset: string
-) {
+): Promise<PlateCreateTheme> {
   const config = readPlateCreateConfig({ base, preset });
   const normalizedPreset = getPlateCreatePreset(config);
   const init = InitSchema.parse(
@@ -82,16 +91,21 @@ export async function fetchPlateCreateTheme(
         `${SHADCN_URL}/r/styles/${config.base}-${config.style}/${name}.json`
       )
     ).font;
-  const fonts = await Promise.all(
-    init.registryDependencies
-      .filter((name) => /^font-[a-z0-9-]+$/.test(name))
-      .map(fetchFont)
+  const fontDeps = init.registryDependencies.filter((name) =>
+    /^font-[a-z0-9-]+$/.test(name)
   );
+  const needsMonoFetch = !fontDeps.includes('font-geist-mono');
+  const fetchedFonts = await Promise.all(
+    (needsMonoFetch ? [...fontDeps, 'font-geist-mono'] : fontDeps).map(
+      fetchFont
+    )
+  );
+  const fonts = fetchedFonts.slice(0, fontDeps.length);
   // shadcn's Next template loads Geist Mono as --font-mono, and only a mono
   // body font replaces it.
   const monoFont = fonts.some(({ variable }) => variable === '--font-mono')
     ? null
-    : await fetchFont('font-geist-mono');
+    : (fetchedFonts[fontDeps.length] ?? null);
 
   return { cssVars: init.cssVars, fonts, monoFont };
 }

@@ -3,8 +3,8 @@ import type { PluginReference } from 'platejs';
 import type * as React from 'react';
 
 import type {
+  SinkCardKit,
   SinkEmojiPick,
-  SinkKit,
   SinkSelectItem,
 } from '@/components/sink/sink-types';
 
@@ -13,22 +13,32 @@ export type {
   SinkSelectItem,
 } from '@/components/sink/sink-types';
 
-export type CreateSinkKit = SinkKit & {
-  codePlugins: readonly PluginReference[];
-  columnTocPlugins: readonly PluginReference[];
-  footnotePlugins: readonly PluginReference[];
-  mathPlugins: readonly PluginReference[];
-  mediaPlugins: readonly PluginReference[];
+export type SinkEmojiDataModule = {
   resolveEmojiData: EmojiDataResolver;
-  SelectEditor: React.ComponentType<{
-    className?: string;
-    defaultValue?: readonly SinkSelectItem[];
-    items?: readonly SinkSelectItem[];
-    placeholder?: string;
-  }>;
-  tablePlugins: readonly PluginReference[];
   useEmojiSearch: (query: string) => {
     results: readonly SinkEmojiPick[];
     status: 'failed' | 'loading' | 'ready';
   };
+};
+
+export type SinkSelectEditorComponent = React.ComponentType<{
+  className?: string;
+  defaultValue?: readonly SinkSelectItem[];
+  items?: readonly SinkSelectItem[];
+  placeholder?: string;
+}>;
+
+export type CreateSinkKit = SinkCardKit & {
+  footnotePlugins: readonly PluginReference[];
+  loadBoardPlugins: () => Promise<readonly PluginReference[]>;
+  loadCalloutDetailsPlugins: () => Promise<readonly PluginReference[]>;
+  loadCodePlugins: () => Promise<readonly PluginReference[]>;
+  loadColumnTocPlugins: () => Promise<readonly PluginReference[]>;
+  loadEmojiData: () => Promise<SinkEmojiDataModule>;
+  loadInkPlugins: () => Promise<readonly PluginReference[]>;
+  loadLintPlugins: () => Promise<readonly PluginReference[]>;
+  loadMathPlugins: () => Promise<readonly PluginReference[]>;
+  loadMediaPlugins: () => Promise<readonly PluginReference[]>;
+  loadSelectEditor: () => Promise<SinkSelectEditorComponent>;
+  tablePlugins: readonly PluginReference[];
 };
