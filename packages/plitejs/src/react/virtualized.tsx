@@ -286,6 +286,14 @@ const VirtualizedEditorContentInner = <TElement extends Element>({
   const ref = React.useCallback(
     (element: HTMLDivElement | null) => {
       setRootElement(element);
+      setDetectedScrollElement((prev) => {
+        if (hostScrollElement || !element) {
+          return prev === null ? prev : null;
+        }
+        const next = findScrollableAncestor(element);
+
+        return prev === next ? prev : next;
+      });
 
       if (typeof forwardedRef === 'function') {
         forwardedRef(element);
@@ -293,7 +301,7 @@ const VirtualizedEditorContentInner = <TElement extends Element>({
         forwardedRef.current = element;
       }
     },
-    [forwardedRef]
+    [forwardedRef, hostScrollElement]
   );
 
   return (

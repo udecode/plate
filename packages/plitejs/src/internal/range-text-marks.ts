@@ -3,10 +3,11 @@ import { getEditorSchema } from '../core/editor-runtime';
 import { getCompiledEditorSchemaFromApi } from '../core/editor-schema';
 import { toCompiledNodeContext } from '../core/schema-compiler';
 import {
-  type Descendant,
   NodeApi,
   type Path,
+  PathApi,
   type Range,
+  RangeApi,
   type Text,
 } from '../interfaces';
 import type { AnyEditor as EditorType } from '../interfaces/editor';
@@ -46,37 +47,57 @@ const getStableMarksKey = (marks: TextMarks) =>
       .map((key) => [key, marks[key]])
   );
 
-const collectNonEmptyTextMarks = (
-  nodes: readonly Descendant[],
-  marks: TextMarks[]
-) => {
-  for (const node of nodes) {
-    if (NodeApi.isText(node)) {
-      if (node.text.length > 0) {
-        marks.push(getTextMarks(node));
-      }
-      continue;
+const hasAnyTextMark = (node: Text): boolean => {
+  for (const key in node) {
+    if (key !== 'text' && Object.hasOwn(node, key)) {
+      return true;
     }
-
-    collectNonEmptyTextMarks(node.children, marks);
   }
+
+  return false;
 };
 
 export const getConsistentRangeTextMarks = (
   editor: EditorType,
   range: Range
 ): TextMarks | null => {
-  const textMarks: TextMarks[] = [];
-  collectNonEmptyTextMarks(NodeApi.fragment(editor, range), textMarks);
-
-  const [first] = textMarks;
-  if (!first || Object.keys(first).length === 0) {
+  if (RangeApi.isCollapsed(range)) {
     return null;
   }
 
-  const firstKey = getStableMarksKey(first);
+  const [start, end] = RangeApi.edges(range);
+  let first: TextMarks | null = null;
+  let firstKey: string | null = null;
 
-  return textMarks.every((marks) => getStableMarksKey(marks) === firstKey)
-    ? first
-    : null;
+  for (const [node, path] of NodeApi.texts(editor, {
+    from: start.path,
+    to: end.path,
+  })) {
+    const sliceStart = PathApi.equals(path, start.path) ? start.offset : 0;
+    const sliceEnd = PathApi.equals(path, end.path)
+      ? end.offset
+      : node.text.length;
+
+    if (sliceEnd <= sliceStart) {
+      continue;
+    }
+
+    if (!hasAnyTextMark(node)) {
+      return null;
+    }
+
+    const marks = getTextMarks(node);
+
+    if (first === null) {
+      first = marks;
+      firstKey = getStableMarksKey(marks);
+      continue;
+    }
+
+    if (getStableMarksKey(marks) !== firstKey) {
+      return null;
+    }
+  }
+
+  return first;
 };

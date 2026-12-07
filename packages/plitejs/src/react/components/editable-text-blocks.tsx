@@ -2899,6 +2899,24 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
     topLevelNodeKeys.map(descendant)
   );
 
+  const viewportRuntime = React.useMemo(
+    () =>
+      viewportPlan
+        ? {
+            mountedTopLevelNodeKeys: viewportPlan.mountedTopLevelNodeKeys,
+            mountedTopLevelRanges: viewportPlan.mountedTopLevelRanges,
+            scrollToPath: scrollViewportPathIntoView,
+            type: 'virtualized' as const,
+          }
+        : null,
+    [scrollViewportPathIntoView, viewportPlan]
+  );
+  const editableRootStyle = React.useMemo<React.CSSProperties | undefined>(
+    () =>
+      viewportPlan ? { overflowAnchor: 'none' as const, ...style } : style,
+    [style, viewportPlan]
+  );
+
   return (
     <OwnerHandlersContext value={ownerHandlers}>
       <PliteEditingAreaContext value={true}>
@@ -2909,17 +2927,7 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
             className={className}
             deferNativeTextInputRepair={viewportPlan != null}
             disableDefaultStyles={disableDefaultStyles}
-            viewportRuntime={
-              viewportPlan
-                ? {
-                    mountedTopLevelNodeKeys:
-                      viewportPlan.mountedTopLevelNodeKeys,
-                    mountedTopLevelRanges: viewportPlan.mountedTopLevelRanges,
-                    scrollToPath: scrollViewportPathIntoView,
-                    type: 'virtualized',
-                  }
-                : null
-            }
+            viewportRuntime={viewportRuntime}
             id={id}
             ignoreBlankEditableRootClicks={ignoreBlankEditableRootClicks}
             nodeSelectionFocus={nodeSelectionFocus}
@@ -2941,7 +2949,7 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
             ref={editableRootRef}
             scrollSelectionIntoView={scrollSelectionIntoView}
             spellCheck={spellCheck}
-            style={viewportPlan ? { overflowAnchor: 'none', ...style } : style}
+            style={editableRootStyle}
           >
             {viewportPlan && (
               <EditableCoverageMaterializer

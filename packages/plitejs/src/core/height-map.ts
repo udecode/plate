@@ -1076,7 +1076,22 @@ const createHeightMapInstance = (
   return heightMap;
 };
 
-const SPARSE_OVERRIDE_LIMIT = 512;
+const SPARSE_OVERRIDE_LIMIT = 4096;
+
+type SparseHeightMapState = Readonly<{
+  defaultBlockHeight: number;
+  fromOverrides: (
+    nextKeys: readonly NodeKey[],
+    nextDefault: number,
+    nextIndices: number[],
+    nextEntries: HeightMapEntry[]
+  ) => HeightMap;
+  keys: readonly NodeKey[];
+  overrideEntries: readonly HeightMapEntry[];
+  overrideIndices: readonly number[];
+}>;
+
+const SPARSE_HEIGHT_MAP_STATE = new WeakMap<HeightMap, SparseHeightMapState>();
 
 const lowerBoundNumber = (arr: readonly number[], target: number): number => {
   let lo = 0;
@@ -1652,7 +1667,162 @@ const createSparseUniformHeightMap = (
     visibleRange,
   });
 
+  SPARSE_HEIGHT_MAP_STATE.set(heightMap, {
+    defaultBlockHeight,
+    fromOverrides,
+    keys,
+    overrideEntries,
+    overrideIndices,
+  });
+
   return heightMap;
+};
+
+export const batchSetHeightMapMeasured = (
+  map: HeightMap,
+  updates: ReadonlyArray<{ height: number; index: number; key: NodeKey }>
+): HeightMap => {
+  const uLen = updates.length;
+
+  if (uLen === 0) return map;
+
+  const sparse = SPARSE_HEIGHT_MAP_STATE.get(map);
+
+  if (!sparse || uLen === 1) {
+    let nextMap = map;
+
+    for (const u of updates) {
+      nextMap = nextMap.setMeasured(u.index, u.key, { height: u.height });
+    }
+
+    return nextMap;
+  }
+
+  const {
+    defaultBlockHeight,
+    fromOverrides,
+    keys,
+    overrideEntries,
+    overrideIndices,
+  } = sparse;
+  const count = keys.length;
+  const kCount = overrideIndices.length;
+
+  // Deduplicate and sort valid updates by index (last write wins for duplicate indexes).
+  const byIndex = new Map<number, number>();
+
+  for (const u of updates) {
+    const idx = u.index;
+
+    if (!Number.isInteger(idx) || idx < 0 || idx >= count) continue;
+    if (keys[idx] !== u.key) continue;
+    byIndex.set(idx, normalizeNonNegative(u.height, 0));
+  }
+
+  if (byIndex.size === 0) return map;
+
+  const sortedIndexes = Array.from(byIndex.keys()).sort((a, b) => a - b);
+  const sLen = sortedIndexes.length;
+
+  // Fast check: if every target override already has measured === true and identical height, bail out.
+  let anyChanged = false;
+
+  for (const idx of sortedIndexes) {
+    const nextHeight = byIndex.get(idx) ?? 0;
+    const pos = kCount === 0 ? 0 : lowerBoundNumber(overrideIndices, idx);
+
+    if (pos < kCount && overrideIndices[pos] === idx) {
+      const existing = overrideEntries[pos];
+
+      if (!existing.measured || existing.height !== nextHeight) {
+        anyChanged = true;
+        break;
+      }
+    } else {
+      anyChanged = true;
+      break;
+    }
+  }
+
+  if (!anyChanged) return map;
+
+  const nextIndices: number[] = [];
+  const nextEntries: HeightMapEntry[] = [];
+  let oi = 0;
+  let si = 0;
+
+  while (oi < kCount && si < sLen) {
+    const oIdx = overrideIndices[oi];
+    const sIdx = sortedIndexes[si];
+
+    if (oIdx < sIdx) {
+      nextIndices.push(oIdx);
+      nextEntries.push(overrideEntries[oi]);
+      oi += 1;
+    } else if (oIdx === sIdx) {
+      const existing = overrideEntries[oi];
+      const nextHeight = byIndex.get(sIdx) ?? 0;
+
+      nextIndices.push(oIdx);
+      nextEntries.push(
+        existing.measured && existing.height === nextHeight
+          ? existing
+          : Object.freeze({
+              ...existing,
+              estimatedHeight: null,
+              height: nextHeight,
+              measured: true,
+            })
+      );
+      oi += 1;
+      si += 1;
+    } else {
+      const nextHeight = byIndex.get(sIdx) ?? 0;
+
+      nextIndices.push(sIdx);
+      nextEntries.push(
+        Object.freeze({
+          blockHash: '',
+          collapsedMarginTop: 0,
+          estimatedHeight: null,
+          flowFlags: 0,
+          height: nextHeight,
+          key: keys[sIdx],
+          measured: true,
+          pageBreakPush: 0,
+        })
+      );
+      si += 1;
+    }
+  }
+
+  while (oi < kCount) {
+    nextIndices.push(overrideIndices[oi]);
+    nextEntries.push(overrideEntries[oi]);
+    oi += 1;
+  }
+
+  while (si < sLen) {
+    const sIdx = sortedIndexes[si];
+    const nextHeight = byIndex.get(sIdx) ?? 0;
+
+    nextIndices.push(sIdx);
+    nextEntries.push(
+      Object.freeze({
+        blockHash: '',
+        collapsedMarginTop: 0,
+        estimatedHeight: null,
+        flowFlags: 0,
+        height: nextHeight,
+        key: keys[sIdx],
+        measured: true,
+        pageBreakPush: 0,
+      })
+    );
+    si += 1;
+  }
+
+  return fromOverrides(keys, defaultBlockHeight, nextIndices, nextEntries);
 };
 
 const EMPTY_OVERRIDE_INDICES: readonly number[] = Object.freeze([]);

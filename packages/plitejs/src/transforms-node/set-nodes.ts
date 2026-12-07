@@ -151,6 +151,8 @@ export const setNodes = ((
       getActiveUpdateRoot(editor) ??
       'main';
 
+    const schema = getEditorSchema(editor);
+
     if (marks) {
       if (PathApi.isPath(at)) {
         at = editorRange(editor, at);
@@ -177,14 +179,17 @@ export const setNodes = ((
         if (!NodeApi.isElement(parentNode)) {
           return false;
         }
+        if (schema.isVoid(parentNode) && !schema.isMarkableVoid(parentNode)) {
+          return false;
+        }
 
-        return (
-          markKeys.every((key) =>
-            getEditorSchema(editor).isTextPropertyAllowedAt(key, path, root)
-          ) &&
-          (!getEditorSchema(editor).isVoid(parentNode) ||
-            getEditorSchema(editor).isMarkableVoid(parentNode))
-        );
+        for (const key of markKeys) {
+          if (!schema.isTextPropertyAllowedAt(key, path, root)) {
+            return false;
+          }
+        }
+
+        return true;
       };
       const isExpandedRange = RangeApi.isExpanded(at);
       let markAcceptingVoidSelected = false;
@@ -195,8 +200,7 @@ export const setNodes = ((
         if (marksMatch(selectedNode, selectedPath)) {
           const [parentNode] = getParentEntry(editor, selectedPath);
           markAcceptingVoidSelected =
-            NodeApi.isElement(parentNode) &&
-            getEditorSchema(editor).isMarkableVoid(parentNode);
+            NodeApi.isElement(parentNode) && schema.isMarkableVoid(parentNode);
         }
       }
 
@@ -346,13 +350,7 @@ export const setNodes = ((
             if (newValue != null) newProperties[k] = merge(value, newValue);
           } else if (newValue != null) {
             newProperties[k] = marks
-              ? getEditorSchema(editor).mergeTextPropertyAt(
-                  k,
-                  value,
-                  newValue,
-                  path,
-                  root
-                )
+              ? schema.mergeTextPropertyAt(k, value, newValue, path, root)
               : newValue;
           }
         }
