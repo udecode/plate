@@ -258,6 +258,56 @@
       "type": "registry:component"
     },
     {
+      "name": "bookmark-toolbar-button",
+      "title": "Bookmark Toolbar Button",
+      "description": "A dropdown toolbar control to add, rename, copy, remove, and jump to named document bookmarks.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/editor-dropdown-menu.json",
+        "https://platejs.org/r/toolbar.json",
+        "button",
+        "input"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/bookmark-toolbar-button.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/bookmark-toolbar-button.tsx"
+        }
+      ],
+      "meta": {
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "capitalization-toolbar-button",
+      "title": "Capitalization Toolbar Button",
+      "description": "A dropdown menu that transforms selected text to lowercase, UPPERCASE, or Title Case.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/editor-dropdown-menu.json",
+        "https://platejs.org/r/toolbar.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/capitalization-toolbar-button.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/capitalization-toolbar-button.tsx"
+        }
+      ],
+      "meta": {
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "clear-formatting-toolbar-button",
       "title": "Clear Formatting Toolbar Button",
       "description": "A toolbar button that clears text and block formatting.",

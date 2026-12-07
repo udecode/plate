@@ -22,7 +22,7 @@
       "files": [
         "apps/www/src/registry/components/editor/bookmark-toolbar-button.tsx"
       ],
-      "definitionFiles": [],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
     },
     {
@@ -30,7 +30,7 @@
       "files": [
         "apps/www/src/registry/components/editor/capitalization-toolbar-button.tsx"
       ],
-      "definitionFiles": [],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
     }
   ],

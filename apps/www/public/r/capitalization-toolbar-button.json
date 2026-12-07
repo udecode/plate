@@ -1,0 +1,26 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "capitalization-toolbar-button",
+  "title": "Capitalization Toolbar Button",
+  "description": "A dropdown menu that transforms selected text to lowercase, UPPERCASE, or Title Case.",
+  "dependencies": [
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
+  ],
+  "registryDependencies": [
+    "https://platejs.org/r/editor-dropdown-menu.json",
+    "https://platejs.org/r/toolbar.json"
+  ],
+  "files": [
+    {
+      "path": "src/registry/components/editor/capitalization-toolbar-button.tsx",
+      "content": "'use client';\n\nimport { IconPlaceholder } from '@/components/icon-placeholder';\nimport { RangeApi, type TextCapitalization } from 'platejs';\nimport {\n  FormattingPlugin,\n  useEditor,\n  useEditorReadOnly,\n  useEditorSelector,\n  useOptionalEditor,\n} from 'platejs/react';\nimport * as React from 'react';\n\nimport {\n  DropdownMenu,\n  DropdownMenuContent,\n  DropdownMenuItem,\n  DropdownMenuTrigger,\n} from '@/registry/components/editor/dropdown-menu';\nimport { ToolbarButton } from '@/registry/components/editor/toolbar';\n\nconst CAPITALIZATION_ITEMS: ReadonlyArray<\n  Readonly<{\n    badge: string;\n    label: string;\n    value: TextCapitalization;\n  }>\n> = [\n  { badge: 'aa', label: 'lowercase', value: 'lowercase' },\n  { badge: 'AA', label: 'UPPERCASE', value: 'uppercase' },\n  { badge: 'Aa', label: 'Title Case', value: 'title' },\n];\n\nexport function CapitalizationToolbarButton(\n  props: React.ComponentProps<typeof ToolbarButton>\n) {\n  const editor = useOptionalEditor();\n\n  if (!editor) {\n    return (\n      <ToolbarButton tooltip=\"Capitalization\" {...props} disabled isDropdown>\n        <IconPlaceholder lucide=\"TypeIcon\" tabler=\"IconTypography\" hugeicons=\"TextIcon\" phosphor=\"TextTIcon\" remixicon=\"RiText\" />\n      </ToolbarButton>\n    );\n  }\n\n  return <MountedCapitalizationToolbarButton {...props} />;\n}\n\nfunction MountedCapitalizationToolbarButton(\n  props: React.ComponentProps<typeof ToolbarButton>\n) {\n  const editor = useEditor();\n  const readOnly = useEditorReadOnly();\n  const formatting = editor.plugin(FormattingPlugin);\n  const hasSelection = useEditorSelector(\n    (current) => {\n      if (current.read.selection.nodeMode() !== null) return true;\n\n      const selection = current.read.selection();\n\n      return !!selection && !RangeApi.isCollapsed(selection);\n    },\n    { dependsOn: ['selection'] }\n  );\n  const [open, setOpen] = React.useState(false);\n\n  if (!formatting.installed) return null;\n\n  const disabled = props.disabled || readOnly;\n\n  return (\n    <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>\n      <DropdownMenuTrigger disabled={disabled}>\n        <ToolbarButton\n          tooltip=\"Capitalization\"\n          {...props}\n          data-slot=\"capitalization-toolbar-button\"\n          disabled={disabled}\n          pressed={open}\n          isDropdown\n        >\n          <IconPlaceholder lucide=\"TypeIcon\" tabler=\"IconTypography\" hugeicons=\"TextIcon\" phosphor=\"TextTIcon\" remixicon=\"RiText\" />\n        </ToolbarButton>\n      </DropdownMenuTrigger>\n\n      <DropdownMenuContent\n        align=\"start\"\n        className=\"min-w-44\"\n        onFinalFocus={(event) => {\n          event.preventDefault();\n          editor.api.dom.focus();\n        }}\n      >\n        {CAPITALIZATION_ITEMS.map((item) => (\n          <DropdownMenuItem\n            key={item.value}\n            className=\"flex items-center justify-between gap-3\"\n            disabled={disabled || !hasSelection}\n            onSelect={() => {\n              if (editor.read.view.isReadOnly()) return;\n\n              editor.plugin(FormattingPlugin).update.capitalize(item.value);\n              setOpen(false);\n              editor.api.dom.focus();\n            }}\n          >\n            <span>{item.label}</span>\n            <span className=\"font-mono text-xs text-muted-foreground\">\n              {item.badge}\n            </span>\n          </DropdownMenuItem>\n        ))}\n      </DropdownMenuContent>\n    </DropdownMenu>\n  );\n}\n",
+      "type": "registry:component",
+      "target": "@components/editor/capitalization-toolbar-button.tsx"
+    }
+  ],
+  "meta": {
+    "label": "New"
+  },
+  "type": "registry:component"
+}

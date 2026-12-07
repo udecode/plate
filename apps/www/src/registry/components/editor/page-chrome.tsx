@@ -24,6 +24,7 @@ import {
   usePageLayout,
 } from 'platejs/pagination/react';
 import {
+  BookmarkPlugin as PlateBookmarkPlugin,
   type Editor,
   type EditorElementProps,
   type WrapContentProps,
@@ -80,12 +81,12 @@ import {
 } from '@/registry/lib/page-chrome-engine';
 
 import {
-  BaseBookmarkPlugin,
   BaseCrossRefPlugin,
   BaseInlineCaptionPlugin,
   BasePageFlowPlugin,
   BaseSectionBreakPlugin,
   BaseTableOfCaptionsPlugin,
+  PAGE_CHROME_BOOKMARK_TARGET_PLUGINS,
   PAGE_CHROME_PRINT_CSS,
   getCaptionBookmark,
   getCaptionNumber,
@@ -93,6 +94,7 @@ import {
   readPageChromeIndex,
   readSectionBreakProps,
   refreshPageChrome,
+  transformPageChromeBookmarkProps,
   updateSectionBreak,
 } from './page-chrome-plugin';
 import {
@@ -103,7 +105,17 @@ import {
 
 export const SectionBreakPlugin = toReactPlugin(BaseSectionBreakPlugin);
 export const PageFlowPlugin = toReactPlugin(BasePageFlowPlugin);
-export const BookmarkPlugin = toReactPlugin(BaseBookmarkPlugin);
+export const BookmarkPlugin = PlateBookmarkPlugin.extend({
+  inject: {
+    isBlock: true,
+    nodeProps: {
+      nodeKey: 'bookmark',
+      transformProps: transformPageChromeBookmarkProps,
+    },
+  },
+  render: { readsDocument: true },
+  targetPlugins: [...PAGE_CHROME_BOOKMARK_TARGET_PLUGINS],
+});
 export const InlineCaptionPlugin = toReactPlugin(BaseInlineCaptionPlugin);
 export const CrossRefPlugin = toReactPlugin(BaseCrossRefPlugin);
 export const TableOfCaptionsPlugin = toReactPlugin(BaseTableOfCaptionsPlugin);

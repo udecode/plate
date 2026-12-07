@@ -1,5 +1,5 @@
 {
-  "generation": "b5e222417203750688357bc0a63dbe4e0f07abd0101b989edc5f48b7f801f5b5",
+  "generation": "996713b36a1abdb419867b12538c28b4aed5b9cf0136e3db3bccf75d160058a9",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -259,6 +259,58 @@
             "@plate/editor-dropdown-menu",
             "@plate/toolbar",
             "@plate/toolbar-overlay"
+          ]
+        },
+        {
+          "description": "A dropdown toolbar control to add, rename, copy, remove, and jump to named document bookmarks.",
+          "files": [
+            {
+              "path": "components/editor/bookmark-toolbar-button.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/bookmark-toolbar-button.tsx"
+            }
+          ],
+          "meta": {
+            "label": "New"
+          },
+          "name": "bookmark-toolbar-button",
+          "title": "Bookmark Toolbar Button",
+          "type": "registry:component",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor-dropdown-menu",
+            "@plate/toolbar",
+            "button",
+            "input"
+          ]
+        },
+        {
+          "description": "A dropdown menu that transforms selected text to lowercase, UPPERCASE, or Title Case.",
+          "files": [
+            {
+              "path": "components/editor/capitalization-toolbar-button.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/capitalization-toolbar-button.tsx"
+            }
+          ],
+          "meta": {
+            "label": "New"
+          },
+          "name": "capitalization-toolbar-button",
+          "title": "Capitalization Toolbar Button",
+          "type": "registry:component",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor-dropdown-menu",
+            "@plate/toolbar"
           ]
         },
         {
@@ -15821,6 +15873,58 @@
           ]
         },
         {
+          "description": "A dropdown toolbar control to add, rename, copy, remove, and jump to named document bookmarks.",
+          "files": [
+            {
+              "path": "components/editor/bookmark-toolbar-button.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/bookmark-toolbar-button.tsx"
+            }
+          ],
+          "meta": {
+            "label": "New"
+          },
+          "name": "bookmark-toolbar-button",
+          "title": "Bookmark Toolbar Button",
+          "type": "registry:component",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor-dropdown-menu",
+            "@plate/toolbar",
+            "button",
+            "input"
+          ]
+        },
+        {
+          "description": "A dropdown menu that transforms selected text to lowercase, UPPERCASE, or Title Case.",
+          "files": [
+            {
+              "path": "components/editor/capitalization-toolbar-button.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/capitalization-toolbar-button.tsx"
+            }
+          ],
+          "meta": {
+            "label": "New"
+          },
+          "name": "capitalization-toolbar-button",
+          "title": "Capitalization Toolbar Button",
+          "type": "registry:component",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor-dropdown-menu",
+            "@plate/toolbar"
+          ]
+        },
+        {
           "description": "A toolbar button that clears text and block formatting.",
           "files": [
             {
@@ -31374,6 +31478,58 @@
             "@plate/editor-dropdown-menu",
             "@plate/toolbar",
             "@plate/toolbar-overlay"
+          ]
+        },
+        {
+          "description": "A dropdown toolbar control to add, rename, copy, remove, and jump to named document bookmarks.",
+          "files": [
+            {
+              "path": "components/editor/bookmark-toolbar-button.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/bookmark-toolbar-button.tsx"
+            }
+          ],
+          "meta": {
+            "label": "New"
+          },
+          "name": "bookmark-toolbar-button",
+          "title": "Bookmark Toolbar Button",
+          "type": "registry:component",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor-dropdown-menu",
+            "@plate/toolbar",
+            "button",
+            "input"
+          ]
+        },
+        {
+          "description": "A dropdown menu that transforms selected text to lowercase, UPPERCASE, or Title Case.",
+          "files": [
+            {
+              "path": "components/editor/capitalization-toolbar-button.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/capitalization-toolbar-button.tsx"
+            }
+          ],
+          "meta": {
+            "label": "New"
+          },
+          "name": "capitalization-toolbar-button",
+          "title": "Capitalization Toolbar Button",
+          "type": "registry:component",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor-dropdown-menu",
+            "@plate/toolbar"
           ]
         },
         {

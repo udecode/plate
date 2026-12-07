@@ -110,6 +110,38 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'A dropdown toolbar control to add, rename, copy, remove, and jump to named document bookmarks.',
+    files: [
+      {
+        path: 'components/editor/bookmark-toolbar-button.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      label: 'New',
+    },
+    name: 'bookmark-toolbar-button',
+    title: 'Bookmark Toolbar Button',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'A dropdown menu that transforms selected text to lowercase, UPPERCASE, or Title Case.',
+    files: [
+      {
+        path: 'components/editor/capitalization-toolbar-button.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      label: 'New',
+    },
+    name: 'capitalization-toolbar-button',
+    title: 'Capitalization Toolbar Button',
+    type: 'registry:component',
+  },
+  {
     description: 'A toolbar button that clears text and block formatting.',
     files: [
       {

@@ -1,4 +1,7 @@
 import {
+  BaseBookmarkPlugin as PlateBaseBookmarkPlugin,
+  BaseParagraphPlugin,
+  PLUGINS,
   type DocxBlock,
   type DocxImportInline,
   type DocxInline,
@@ -62,7 +65,6 @@ const HTML_CAPTION_ATTR = 'data-editor-html-inline-caption';
 const HTML_CROSS_REF_ATTR = 'data-editor-html-cross-ref';
 const HTML_CROSS_REF_FORMAT_ATTR = 'data-editor-html-cross-ref-format';
 const HTML_TABLE_OF_CAPTIONS_ATTR = 'data-editor-html-table-of-captions';
-const HTML_BOOKMARK_ATTR = 'data-editor-html-bookmark';
 const KEEP_WITH_NEXT_ATTR = 'data-editor-keep-with-next';
 const KEEP_LINES_TOGETHER_ATTR = 'data-editor-keep-lines-together';
 const PAGE_BREAK_BEFORE_ATTR = 'data-editor-page-break-before';
@@ -452,62 +454,43 @@ export const BasePageFlowPlugin = definePlugin('pageFlow', {
     }),
 });
 
+export const PAGE_CHROME_BOOKMARK_TARGET_PLUGINS = [
+  BaseParagraphPlugin,
+  PLUGINS.heading,
+  PAGE_CHROME_INLINE_CAPTION_TYPE,
+] as const;
+
+export const transformPageChromeBookmarkProps = ({
+  element,
+  nodeValue,
+  props,
+}: {
+  element?: { type?: string };
+  nodeValue?: unknown;
+  props?: Record<string, unknown>;
+}) =>
+  element &&
+  typeof element.type === 'string' &&
+  !STRUCTURAL_TYPES.has(element.type) &&
+  isValidBookmarkSlug(nodeValue)
+    ? { ...props, 'data-bookmark': nodeValue, id: nodeValue }
+    : (props ?? {});
+
 /**
- * Named bookmark (Word `CT_Bookmark`) on any block. Dropped on copy and split
- * so a duplicated block never claims an existing cross-reference target.
+ * Named bookmark (Word `CT_Bookmark`) on paragraphs, headings, and captions.
+ * Extends Plate's first-party `BaseBookmarkPlugin` so page-chrome keeps `id`
+ * anchors while preserving `read`/`update` bookmark commands and HTML/DOCX codecs.
  */
-export const BaseBookmarkPlugin = definePlugin('bookmark', {
+export const BaseBookmarkPlugin = PlateBaseBookmarkPlugin.extend({
   inject: {
     isBlock: true,
     nodeProps: {
       nodeKey: 'bookmark',
-      transformProps: ({ element, nodeValue }) =>
-        element &&
-        !STRUCTURAL_TYPES.has(element.type) &&
-        isValidBookmarkSlug(nodeValue)
-          ? { 'data-bookmark': nodeValue, id: nodeValue }
-          : {},
+      transformProps: transformPageChromeBookmarkProps,
     },
   },
   render: { readsDocument: true },
-  schema: {
-    properties: {
-      bookmark: schema.elementProperty(
-        property.string({
-          validate: isValidBookmarkSlug,
-          validationVersion: 1,
-        }),
-        {
-          copy: 'drop',
-          split: 'drop',
-          target: target.group('core:block-content'),
-          typeChange: 'preserve-if-allowed',
-        }
-      ),
-    },
-  },
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      docx: {
-        decode: ({ props }) =>
-          isValidBookmarkSlug(props.bookmark) ? props.bookmark : undefined,
-        encode: ({ value }) =>
-          isValidBookmarkSlug(value) ? { bookmark: value } : null,
-      },
-      html: {
-        decode: ({ element, preserve }) => {
-          const value = element.getAttribute(HTML_BOOKMARK_ATTR);
-          if (!isValidBookmarkSlug(value)) return undefined;
-          preserve(HTML_BOOKMARK_ATTR);
-          return value;
-        },
-        encode: ({ value }) =>
-          isValidBookmarkSlug(value)
-            ? { attributes: { [HTML_BOOKMARK_ATTR]: value, id: value } }
-            : null,
-        match: [{ attributes: { [HTML_BOOKMARK_ATTR]: true } }],
-      },
-    }),
+  targetPlugins: [...PAGE_CHROME_BOOKMARK_TARGET_PLUGINS],
 });
 
 /**
