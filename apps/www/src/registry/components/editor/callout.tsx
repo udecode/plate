@@ -121,7 +121,7 @@ const CALLOUT_VARIANTS: readonly CalloutVariant[] = [
     icon: (
       <StickyNoteIcon
         aria-hidden
-        className="size-4.5 text-blue-600 dark:text-blue-400"
+        className="size-[1em] text-blue-600 dark:text-blue-400"
       />
     ),
     label: 'Note',
@@ -133,7 +133,7 @@ const CALLOUT_VARIANTS: readonly CalloutVariant[] = [
     icon: (
       <LightbulbIcon
         aria-hidden
-        className="size-4.5 text-green-600 dark:text-green-400"
+        className="size-[1em] text-green-600 dark:text-green-400"
       />
     ),
     label: 'Tip',
@@ -145,7 +145,7 @@ const CALLOUT_VARIANTS: readonly CalloutVariant[] = [
     icon: (
       <MessageSquareTextIcon
         aria-hidden
-        className="size-4.5 text-violet-600 dark:text-violet-400"
+        className="size-[1em] text-violet-600 dark:text-violet-400"
       />
     ),
     label: 'Important',
@@ -159,7 +159,7 @@ const CALLOUT_VARIANTS: readonly CalloutVariant[] = [
     icon: (
       <TriangleAlertIcon
         aria-hidden
-        className="size-4.5 text-amber-600 dark:text-amber-400"
+        className="size-[1em] text-amber-600 dark:text-amber-400"
       />
     ),
     label: 'Warning',
@@ -173,7 +173,7 @@ const CALLOUT_VARIANTS: readonly CalloutVariant[] = [
     icon: (
       <BanIcon
         aria-hidden
-        className="size-4.5 text-red-600 dark:text-red-400"
+        className="size-[1em] text-red-600 dark:text-red-400"
       />
     ),
     label: 'Caution',
@@ -324,31 +324,38 @@ export function CalloutElement(
         'data-editor-open-context-menu': true,
       }}
     >
-      <div className="flex w-full items-start gap-2.5">
-        <EmojiPicker
-          onEmojiSelect={(icon) => {
-            if (hideAuthorChrome) return;
-            editor.update.nodes.set({ icon }, { at: element });
-          }}
-        >
-          <Button
-            aria-label="Choose callout icon"
-            disabled={hideAuthorChrome}
-            size="icon-sm"
-            variant="ghost"
-            className="size-7 shrink-0 p-0 text-[18px] leading-none select-none hover:bg-muted-foreground/15 disabled:opacity-100"
-            style={{ fontFamily: EMOJI_FONT_FAMILY }}
-            contentEditable={false}
+      <div className="flex w-full items-start gap-[0.625em]">
+        <div className="mt-1 flex h-[1lh] shrink-0 items-center justify-center">
+          <EmojiPicker
+            onEmojiSelect={(icon) => {
+              if (hideAuthorChrome) return;
+              editor.update.nodes.set({ icon }, { at: element });
+            }}
           >
-            <span
-              aria-hidden="true"
-              className="inline-flex items-center justify-center leading-none"
+            <Button
+              aria-label="Choose callout icon"
+              disabled={hideAuthorChrome}
+              size="icon-sm"
+              variant="ghost"
+              className="size-[1.5em] shrink-0 p-0 text-[1.125em] leading-none select-none hover:bg-muted-foreground/15 disabled:opacity-100"
+              style={{ fontFamily: EMOJI_FONT_FAMILY }}
+              contentEditable={false}
             >
-              {element.icon || (variant ? variant.icon : '💡')}
-            </span>
-          </Button>
-        </EmojiPicker>
-        <div className={cn('min-w-0 flex-1', !hideAuthorChrome && 'pe-6')}>
+              <span
+                aria-hidden="true"
+                className="inline-flex items-center justify-center leading-none"
+              >
+                {element.icon || (variant ? variant.icon : '💡')}
+              </span>
+            </Button>
+          </EmojiPicker>
+        </div>
+        <div
+          className={cn(
+            'not-prose min-w-0 flex-1',
+            !hideAuthorChrome && 'pe-6'
+          )}
+        >
           {props.children}
 
           {(actions.length > 0 || addingAction) && (

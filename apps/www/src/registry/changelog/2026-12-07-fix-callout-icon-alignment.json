@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-fix-callout-icon-alignment",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-fix-callout-icon-alignment.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Align callout icons and emojis with the first text line across document and deck font sizes",
+  "targets": [
+    {
+      "name": "callout",
+      "files": ["apps/www/src/registry/components/editor/callout.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "callout-static",
+      "files": ["apps/www/src/registry/components/editor/callout-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-callout-align-icons-emojis-first-8ce53866",
+      "kind": "fix",
+      "summary": "Align callout icons and emojis with the first text line across document and deck font sizes",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["callout", "callout-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-fix-callout-icon-alignment",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

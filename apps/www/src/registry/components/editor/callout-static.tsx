@@ -20,7 +20,7 @@ const note: CalloutStaticVariant = {
   icon: (
     <StickyNoteIcon
       aria-hidden
-      className="size-4.5 text-blue-600 dark:text-blue-400"
+      className="size-[1em] text-blue-600 dark:text-blue-400"
     />
   ),
 };
@@ -30,7 +30,7 @@ const tip: CalloutStaticVariant = {
   icon: (
     <LightbulbIcon
       aria-hidden
-      className="size-4.5 text-green-600 dark:text-green-400"
+      className="size-[1em] text-green-600 dark:text-green-400"
     />
   ),
 };
@@ -38,7 +38,10 @@ const tip: CalloutStaticVariant = {
 const caution: CalloutStaticVariant = {
   className: 'border border-red-500/20 bg-red-500/10',
   icon: (
-    <BanIcon aria-hidden className="size-4.5 text-red-600 dark:text-red-400" />
+    <BanIcon
+      aria-hidden
+      className="size-[1em] text-red-600 dark:text-red-400"
+    />
   ),
 };
 
@@ -55,7 +58,7 @@ const VARIANT_BY_NAME = new Map<string, CalloutStaticVariant>([
       icon: (
         <MessageSquareTextIcon
           aria-hidden
-          className="size-4.5 text-violet-600 dark:text-violet-400"
+          className="size-[1em] text-violet-600 dark:text-violet-400"
         />
       ),
     },
@@ -67,7 +70,7 @@ const VARIANT_BY_NAME = new Map<string, CalloutStaticVariant>([
       icon: (
         <TriangleAlertIcon
           aria-hidden
-          className="size-4.5 text-amber-600 dark:text-amber-400"
+          className="size-[1em] text-amber-600 dark:text-amber-400"
         />
       ),
     },
@@ -96,24 +99,22 @@ export function CalloutElementStatic({
         backgroundColor: element.backgroundColor,
       }}
     >
-      <div className="flex w-full items-start gap-2.5">
+      <div className="flex w-full items-start gap-[0.625em]">
         <div
-          className="flex size-6 shrink-0 items-center justify-center text-[18px] leading-none select-none"
-          style={{
-            fontFamily:
-              '"Apple Color Emoji", "Segoe UI Emoji", NotoColorEmoji, "Noto Color Emoji", "Segoe UI Symbol", "Android Emoji", EmojiSymbols',
-          }}
+          className="mt-1 flex h-[1lh] w-[1.5em] shrink-0 items-center justify-center select-none"
           data-editor-prevent-deserialization
         >
-          {element.icon ? (
-            <span>{element.icon}</span>
-          ) : variant ? (
-            variant.icon
-          ) : (
-            <span>💡</span>
-          )}
+          <span
+            className="inline-flex items-center justify-center text-[1.125em] leading-none"
+            style={{
+              fontFamily:
+                '"Apple Color Emoji", "Segoe UI Emoji", NotoColorEmoji, "Noto Color Emoji", "Segoe UI Symbol", "Android Emoji", EmojiSymbols',
+            }}
+          >
+            {element.icon || (variant ? variant.icon : '💡')}
+          </span>
         </div>
-        <div className="min-w-0 flex-1">
+        <div className="not-prose min-w-0 flex-1">
           {children}
           {element.actions && element.actions.length > 0 && (
             <div
