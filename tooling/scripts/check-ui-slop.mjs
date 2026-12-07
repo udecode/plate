@@ -2,6 +2,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { findVoidChildrenInFlexGapContainers } from './check-ui-slop-void-flex.mjs';
+
 const SCAN_ROOTS = [
   'apps/www/src',
   'apps/plite/src',
@@ -718,6 +720,12 @@ export function checkSourceContent(relativePath, content, filePath) {
           }
         }
       }
+    }
+    for (const finding of findVoidChildrenInFlexGapContainers(
+      relativePath,
+      content
+    )) {
+      findings.push(finding);
     }
   }
 

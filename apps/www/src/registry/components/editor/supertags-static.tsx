@@ -25,11 +25,15 @@ export function SupertagElementStatic(
     <EditorElement
       {...props}
       as="span"
-      className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-border bg-muted/70 px-1.5 py-0.5 align-baseline font-mono text-xs font-medium text-foreground"
-      data-slot="supertag-pill"
+      className="mx-0.5 inline-block align-baseline"
     >
-      <span className="text-muted-foreground">#</span>
-      <span>{tag}</span>
+      <span
+        className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/70 px-1.5 py-0.5 align-baseline font-mono text-xs font-medium text-foreground"
+        data-slot="supertag-pill"
+      >
+        <span className="text-muted-foreground">#</span>
+        <span>{tag}</span>
+      </span>
       {props.children}
     </EditorElement>
   );
@@ -46,11 +50,15 @@ export function InlineFormulaElementStatic(
     <EditorElement
       {...props}
       as="span"
-      className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-border bg-secondary/60 px-1.5 py-0.5 align-baseline font-mono text-xs text-foreground"
-      data-slot="inline-formula-chip"
+      className="mx-0.5 inline-block align-baseline"
     >
-      <span className="text-muted-foreground">=</span>
-      <span>{expression}</span>
+      <span
+        className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/60 px-1.5 py-0.5 align-baseline font-mono text-xs text-foreground"
+        data-slot="inline-formula-chip"
+      >
+        <span className="text-muted-foreground">=</span>
+        <span>{expression}</span>
+      </span>
       {props.children}
     </EditorElement>
   );
@@ -65,10 +73,14 @@ export function ActionButtonElementStatic(
     <EditorElement
       {...props}
       as="span"
-      className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-border bg-primary/10 px-2 py-0.5 align-baseline text-xs font-medium text-foreground"
-      data-slot="action-button-chip"
+      className="mx-0.5 inline-block align-baseline"
     >
-      <span>{label}</span>
+      <span
+        className="inline-flex items-center gap-1 rounded-md border border-border bg-primary/10 px-2 py-0.5 align-baseline text-xs font-medium text-foreground"
+        data-slot="action-button-chip"
+      >
+        <span>{label}</span>
+      </span>
       {props.children}
     </EditorElement>
   );

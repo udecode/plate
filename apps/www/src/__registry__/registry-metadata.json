@@ -1,5 +1,5 @@
 {
-  "generation": "278268da48f9bafded636639ff7aa84b68b6867e038e66865fc839bd4b746202",
+  "generation": "a059c5f59f8d3ef977b9ae6abc92ea8ead791ebc70e264d3d3ed3b0d58a32afb",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -8421,7 +8421,6 @@
           "title": "Document Audio Static",
           "type": "registry:component",
           "dependencies": [
-            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],
@@ -24115,7 +24114,6 @@
           "title": "Document Audio Static",
           "type": "registry:component",
           "dependencies": [
-            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],
@@ -39807,7 +39805,6 @@
           "title": "Document Audio Static",
           "type": "registry:component",
           "dependencies": [
-            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],

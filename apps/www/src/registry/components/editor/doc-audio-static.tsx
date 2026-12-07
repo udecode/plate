@@ -1,4 +1,3 @@
-import { cn } from 'cn';
 import { EditorElement, type EditorElementProps } from 'platejs/static';
 import * as React from 'react';
 
@@ -14,6 +13,9 @@ export interface AudioButtonElementStaticProps extends EditorElementProps<
     readonly targetTabId?: string;
   }) => string | undefined;
 }
+
+const AUDIO_BUTTON_PILL_CLASS =
+  'inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-0.5 align-baseline text-xs font-medium text-foreground shadow-2xs';
 
 /**
  * Zero-JS RSC static renderer for inline `audioButton` nodes.
@@ -66,19 +68,14 @@ export function AudioButtonElementStatic(props: AudioButtonElementStaticProps) {
           ? { 'data-target-tab-id': sanitized.targetTabId }
           : {}),
       }}
-      className={cn(
-        'mx-0.5 inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-0.5 align-baseline text-xs font-medium text-foreground shadow-2xs'
-      )}
+      className="mx-0.5 inline-block align-baseline"
     >
       {href ? (
-        <a
-          className="inline-flex items-center gap-1.5 no-underline"
-          href={href}
-        >
+        <a className={`${AUDIO_BUTTON_PILL_CLASS} no-underline`} href={href}>
           {content}
         </a>
       ) : (
-        content
+        <span className={AUDIO_BUTTON_PILL_CLASS}>{content}</span>
       )}
       {props.children}
     </EditorElement>

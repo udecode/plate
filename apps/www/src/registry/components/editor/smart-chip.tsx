@@ -1344,6 +1344,7 @@ export function SmartChipElement(
           appearance === 'embed' ? 'flex w-full' : 'inline-flex max-w-full'
         )}
       >
+        {mounted && IS_APPLE ? props.children : null}
         <span
           className={cn(
             'flex min-w-0 flex-col gap-2.5 rounded-lg border bg-card p-3 text-xs text-card-foreground shadow-xs',
@@ -1354,12 +1355,11 @@ export function SmartChipElement(
           data-slot="smart-chip-card"
           data-state={resolution.status}
         >
-          {mounted && IS_APPLE ? props.children : null}
           {header}
           {details}
           {footer}
-          {mounted && IS_APPLE ? null : props.children}
         </span>
+        {mounted && IS_APPLE ? null : props.children}
       </EditorElement>
     );
   }
@@ -1398,7 +1398,6 @@ export function SmartChipElement(
       onPointerLeave={handlePointerLeave}
       type="button"
     >
-      {mounted && IS_APPLE ? props.children : null}
       {resolution.status === 'resolved' &&
       resolvedData?.status?.tone === 'merged' &&
       parsed?.kind === 'github-pr' ? (
@@ -1461,7 +1460,6 @@ export function SmartChipElement(
           Restricted
         </span>
       )}
-      {mounted && IS_APPLE ? null : props.children}
     </button>
   );
 
@@ -1472,6 +1470,7 @@ export function SmartChipElement(
       attributes={{ ...attributes, draggable: !readOnly && !open }}
       className="inline-block align-baseline select-none"
     >
+      {mounted && IS_APPLE ? props.children : null}
       <FloatingPopover
         insideElement={anchor}
         onOpenChange={setOpen}
@@ -1493,6 +1492,7 @@ export function SmartChipElement(
           {footer}
         </FloatingPopoverContent>
       </FloatingPopover>
+      {mounted && IS_APPLE ? null : props.children}
     </EditorElement>
   );
 }

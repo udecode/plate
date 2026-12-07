@@ -811,6 +811,7 @@ export function ReferenceElement(
         draggable: !readOnly,
       }}
     >
+      {mounted && IS_APPLE ? props.children : null}
       <FloatingPopover
         insideElement={anchor}
         open={open}
@@ -868,17 +869,7 @@ export function ReferenceElement(
               onMouseEnter={scheduleOpen}
               onMouseLeave={scheduleClose}
             >
-              {mounted && IS_APPLE ? (
-                <>
-                  {props.children}
-                  <span>{displayLabel}</span>
-                </>
-              ) : (
-                <>
-                  <span>{displayLabel}</span>
-                  {props.children}
-                </>
-              )}
+              <span>{displayLabel}</span>
               {isDrifted && (
                 <span
                   className="rounded bg-amber-500/20 px-1 text-[10px] font-semibold tracking-wide uppercase"
@@ -1001,6 +992,7 @@ export function ReferenceElement(
           )}
         </FloatingPopoverContent>
       </FloatingPopover>
+      {mounted && IS_APPLE ? null : props.children}
     </EditorElement>
   );
 }

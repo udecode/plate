@@ -3005,9 +3005,9 @@ export const steps = [
     name: 'ui-slop',
     land: true,
     run: 'node tooling/scripts/check-ui-slop.mjs',
-    fix: "Replace sparkle/wand icons with <PlateAiIcon /> from '@/registry/components/editor/plate-ai-icon', square curved single-side borders (e.g. rounded-r-md rounded-l-none border-l-2), add whitespace-break-spaces break-words on <EditorContent disableDefaultStyles> or direct platejs/static <EditorStatic> mounts, and gate leading-separator truncate spans with a container query or shrink-0",
+    fix: "Replace sparkle/wand icons with <PlateAiIcon /> from '@/registry/components/editor/plate-ai-icon', square curved single-side borders (e.g. rounded-r-md rounded-l-none border-l-2), add whitespace-break-spaces break-words on <EditorContent disableDefaultStyles> or direct platejs/static <EditorStatic> mounts, gate leading-separator truncate spans with a container query or shrink-0, and move {props.children} outside flex/grid gap-* or space-* pill/card containers in inline/void EditorElements",
     invariant:
-      'Plate and template UI avoid curved single-side border hooks, generic sparkle/wand AI icon slop, <EditorContent disableDefaultStyles> / direct platejs/static <EditorStatic> mounts that drop preserved whitespace, and unguarded leading-separator truncate spans that collapse to orphan `·…` stubs.',
+      'Plate and template UI avoid curved single-side border hooks, generic sparkle/wand AI icon slop, <EditorContent disableDefaultStyles> / direct platejs/static <EditorStatic> mounts that drop preserved whitespace, unguarded leading-separator truncate spans that collapse to orphan `·…` stubs, and void EditorElement children placed directly inside flex/grid gap-* or space-* containers.',
     affected: touches(
       'apps/www/src/',
       'apps/plite/src/',
@@ -3015,6 +3015,7 @@ export const steps = [
       'private-apps/paper/src/',
       'private-apps/agent/src/',
       'tooling/scripts/check-ui-slop.mjs',
+      'tooling/scripts/check-ui-slop-void-flex.mjs',
       'tooling/scripts/check-ui-slop.test.mjs'
     ),
     key: [],

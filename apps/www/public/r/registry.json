@@ -8265,7 +8265,6 @@
       "title": "Document Audio Static",
       "description": "Server plugins and zero-JS static renderer for intent-only inline AudioButton elements and view-local DocAudioPlugin decoration wiring.",
       "dependencies": [
-        "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs"
       ],

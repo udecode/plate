@@ -926,12 +926,7 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
     <EditorElement
       {...props}
       as="span"
-      className={cn(
-        'mx-0.5 inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 align-baseline text-xs select-none',
-        skipped
-          ? 'border-dashed opacity-50'
-          : 'border-primary/40 bg-primary/5 text-foreground'
-      )}
+      className="mx-0.5 inline-block align-baseline select-none"
       attributes={{
         ...props.attributes,
         'data-procedure-field-id': element.fieldId,
@@ -939,122 +934,132 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
       }}
     >
       <span
-        className="font-medium text-muted-foreground"
-        contentEditable={false}
-      >
-        {element.label}
-        {element.required && !skipped ? '*' : ''}:
-      </span>
-      <span contentEditable={false}>
-        {element.kind === 'choice' ? (
-          <Select
-            disabled={disabled}
-            value={typeof value === 'string' ? value : EMPTY_OPTION}
-            onValueChange={(next) => {
-              if (next == null) return;
-
-              ctx?.onFieldChange(
-                element.fieldId,
-                next === EMPTY_OPTION ? undefined : next
-              );
-            }}
-          >
-            <SelectTrigger
-              aria-label={element.label}
-              className="h-6 gap-1 bg-background px-2 text-xs data-[size=sm]:h-6 [&_svg]:size-3.5"
-              size="sm"
-            >
-              <SelectValue>
-                {(element.options ?? []).find(
-                  (option) => option.value === value
-                )?.label ?? 'Select…'}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={EMPTY_OPTION}>Select…</SelectItem>
-              {(element.options ?? []).map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        ) : element.kind === 'multiple' ? (
-          <span
-            aria-label={element.label}
-            className="inline-flex flex-wrap items-center gap-1.5"
-            role="group"
-          >
-            {(element.options ?? []).map((option) => {
-              const selected = Array.isArray(value)
-                ? value.includes(option.value)
-                : false;
-
-              return (
-                <label
-                  key={option.value}
-                  className="inline-flex items-center gap-1 text-xs"
-                >
-                  <input
-                    checked={selected}
-                    disabled={disabled}
-                    type="checkbox"
-                    onChange={(event) => {
-                      const current = Array.isArray(value) ? value : [];
-                      const next = event.target.checked
-                        ? [...new Set([...current, option.value])]
-                        : current.filter((item) => item !== option.value);
-                      ctx?.onFieldChange(
-                        element.fieldId,
-                        next.length > 0 ? next : undefined
-                      );
-                    }}
-                  />
-                  <span>{option.label}</span>
-                </label>
-              );
-            })}
-          </span>
-        ) : element.kind === 'checkbox' ? (
-          <input
-            aria-label={element.label}
-            checked={value === true}
-            disabled={disabled}
-            type="checkbox"
-            onChange={(event) => {
-              ctx?.onFieldChange(element.fieldId, event.target.checked);
-            }}
-          />
-        ) : (
-          <input
-            aria-label={element.label}
-            className="h-5 w-32 rounded border bg-background px-1.5 text-xs"
-            disabled={disabled}
-            placeholder={skipped ? 'Not applicable' : element.label}
-            type={
-              element.kind === 'number'
-                ? 'number'
-                : element.kind === 'date'
-                  ? 'date'
-                  : 'text'
-            }
-            value={draft}
-            onBlur={() => commitDraft(draft)}
-            onChange={(event) => {
-              setDraftState({
-                base: serializedValue,
-                runKey,
-                text: event.target.value,
-              });
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                commitDraft(draft);
-              }
-            }}
-          />
+        className={cn(
+          'inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 align-baseline text-xs',
+          skipped
+            ? 'border-dashed opacity-50'
+            : 'border-primary/40 bg-primary/5 text-foreground'
         )}
+        data-slot="procedure-field-pill"
+      >
+        <span
+          className="font-medium text-muted-foreground"
+          contentEditable={false}
+        >
+          {element.label}
+          {element.required && !skipped ? '*' : ''}:
+        </span>
+        <span contentEditable={false}>
+          {element.kind === 'choice' ? (
+            <Select
+              disabled={disabled}
+              value={typeof value === 'string' ? value : EMPTY_OPTION}
+              onValueChange={(next) => {
+                if (next == null) return;
+
+                ctx?.onFieldChange(
+                  element.fieldId,
+                  next === EMPTY_OPTION ? undefined : next
+                );
+              }}
+            >
+              <SelectTrigger
+                aria-label={element.label}
+                className="h-6 gap-1 bg-background px-2 text-xs data-[size=sm]:h-6 [&_svg]:size-3.5"
+                size="sm"
+              >
+                <SelectValue>
+                  {(element.options ?? []).find(
+                    (option) => option.value === value
+                  )?.label ?? 'Select…'}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={EMPTY_OPTION}>Select…</SelectItem>
+                {(element.options ?? []).map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : element.kind === 'multiple' ? (
+            <span
+              aria-label={element.label}
+              className="inline-flex flex-wrap items-center gap-1.5"
+              role="group"
+            >
+              {(element.options ?? []).map((option) => {
+                const selected = Array.isArray(value)
+                  ? value.includes(option.value)
+                  : false;
+
+                return (
+                  <label
+                    key={option.value}
+                    className="inline-flex items-center gap-1 text-xs"
+                  >
+                    <input
+                      checked={selected}
+                      disabled={disabled}
+                      type="checkbox"
+                      onChange={(event) => {
+                        const current = Array.isArray(value) ? value : [];
+                        const next = event.target.checked
+                          ? [...new Set([...current, option.value])]
+                          : current.filter((item) => item !== option.value);
+                        ctx?.onFieldChange(
+                          element.fieldId,
+                          next.length > 0 ? next : undefined
+                        );
+                      }}
+                    />
+                    <span>{option.label}</span>
+                  </label>
+                );
+              })}
+            </span>
+          ) : element.kind === 'checkbox' ? (
+            <input
+              aria-label={element.label}
+              checked={value === true}
+              disabled={disabled}
+              type="checkbox"
+              onChange={(event) => {
+                ctx?.onFieldChange(element.fieldId, event.target.checked);
+              }}
+            />
+          ) : (
+            <input
+              aria-label={element.label}
+              className="h-5 w-32 rounded border bg-background px-1.5 text-xs"
+              disabled={disabled}
+              placeholder={skipped ? 'Not applicable' : element.label}
+              type={
+                element.kind === 'number'
+                  ? 'number'
+                  : element.kind === 'date'
+                    ? 'date'
+                    : 'text'
+              }
+              value={draft}
+              onBlur={() => commitDraft(draft)}
+              onChange={(event) => {
+                setDraftState({
+                  base: serializedValue,
+                  runKey,
+                  text: event.target.value,
+                });
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  commitDraft(draft);
+                }
+              }}
+            />
+          )}
+        </span>
       </span>
       {props.children}
     </EditorElement>
