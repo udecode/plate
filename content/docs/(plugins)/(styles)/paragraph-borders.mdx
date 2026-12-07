@@ -1,0 +1,134 @@
+---
+title: Paragraph Borders & Shading
+description: Style blocks with per-side paragraph borders, adjacent-paragraph border collapsing, and full-width block shading.
+---
+
+`ParagraphBorderPlugin` and `ParagraphShadingPlugin` add block-level borders (`paragraphBorder`) and full-width background shading (`paragraphShading`) to targeted blocks, separate from inline text `HighlightPlugin` marks. Both plugins render identically in live editors, `EditorStatic`, HTML, and Markdown.
+
+<PackageInfo>
+
+## Features
+
+- Block-level `paragraphBorder` configuration with per-side flags (`top`, `bottom`, `left`, `right`, `between`), stroke `width` (`> 0` to `24` px, default `1`), dash `style` (`'solid' | 'dashed' | 'dotted'`), safe CSS `color` (default `'currentColor'`), and inner `padding` (`0` to `96` px).
+- Automatic adjacent-paragraph grouping that collapses interior borders and vertical margins when consecutive blocks share the same border or shading, drawing an interior divider when `between: true`.
+- Full-width `paragraphShading` background colors validated for CSS safety, rejecting `transparent`, `none`, and unsafe values.
+- Symmetric HTML (`data-editor-html-paragraph-border`, `data-editor-html-paragraph-border-between`, inline border and `background-color` styles) and Markdown (`<p style="...">`) round-trip.
+- [Clear formatting](/docs/clear-formatting) clears both `paragraphBorder` and `paragraphShading` on fully covered blocks.
+- Copied MIT `ParagraphBorderToolbarButton` popover (`@plate/paragraph-border-toolbar-button`) for toggling border sides, presets, stroke width, dash style, padding, and shading swatches.
+
+</PackageInfo>
+
+## Kit and toolbar usage
+
+<Steps>
+
+### Register the plugins
+
+Add `ParagraphBorderPlugin` and `ParagraphShadingPlugin` (or `BaseParagraphBorderPlugin` and `BaseParagraphShadingPlugin` for headless/static setups) and configure `targetPlugins` for the blocks that can receive borders or shading:
+
+```tsx
+import { PLUGINS } from 'platejs';
+import {
+  ParagraphBorderPlugin,
+  ParagraphShadingPlugin,
+  useCreateEditor,
+} from 'platejs/react';
+
+const targets = [PLUGINS.paragraph, PLUGINS.heading, PLUGINS.blockquote];
+
+const editor = useCreateEditor({
+  plugins: [
+    ParagraphBorderPlugin.configure({ targetPlugins: targets }),
+    ParagraphShadingPlugin.configure({ targetPlugins: targets }),
+  ],
+});
+```
+
+### Add the toolbar control
+
+Install `ParagraphBorderToolbarButton` from the Plate registry:
+
+```bash
+npx shadcn@latest add @plate/paragraph-border-toolbar-button
+```
+
+Render `<ParagraphBorderToolbarButton />` inside your fixed or floating toolbar. The button hides itself when neither plugin is installed and disables itself when the editor is read-only:
+
+```tsx
+import { ParagraphBorderToolbarButton } from '@/components/editor/paragraph-border-toolbar-button';
+
+export function ParagraphStyleControls() {
+  return <ParagraphBorderToolbarButton />;
+}
+```
+
+</Steps>
+
+## Programmatic updates
+
+Use the plugin update methods to apply or clear borders and shading on the current selection or a targeted range:
+
+```tsx
+import {
+  ParagraphBorderPlugin,
+  ParagraphShadingPlugin,
+} from 'platejs/react';
+
+editor.plugin(ParagraphBorderPlugin).update.set({
+  top: true,
+  bottom: true,
+  left: true,
+  right: true,
+  between: true,
+  width: 1.5,
+  style: 'solid',
+  color: '#2563eb',
+  padding: 12,
+});
+
+editor.plugin(ParagraphShadingPlugin).update.set('rgba(59, 130, 246, 0.14)');
+
+editor.plugin(ParagraphBorderPlugin).update.clear();
+editor.plugin(ParagraphShadingPlugin).update.clear();
+```
+
+Passing a border object with no enabled side (or invalid values) unsets `paragraphBorder`. Passing an empty, `transparent`, or invalid color string unsets `paragraphShading`.
+
+## Grouping and serialization
+
+- **Adjacent paragraph grouping:** Consecutive sibling blocks whose `paragraphBorder` and `paragraphShading` match form one visual box. Interior top/bottom borders and vertical margins collapse so consecutive styled paragraphs merge cleanly, and `between: true` draws a horizontal divider between siblings inside the group.
+- **HTML round-trip:** `BaseParagraphBorderPlugin` encodes active sides as CSS `border-top` / `border-bottom` / `border-left` / `border-right` plus `padding`, and emits `data-editor-html-paragraph-border-between="true"` (and `data-editor-html-paragraph-border` when `between` is used without outer sides). `BaseParagraphShadingPlugin` encodes and decodes inline `background-color` styles.
+- **Markdown round-trip:** Paragraphs with `paragraphBorder` or `paragraphShading` serialize as `<p style="...">` with `data-border-between` / `data-paragraph-border` attributes when needed and parse back into the same block properties.
+- **Static rendering:** Both plugins inject styles through `nodeProps.transformProps`, so `EditorStatic` and `renderStaticHtml` match the live editor with no extra client component.
+
+## API Reference
+
+| API | Package | Use |
+| --- | --- | --- |
+| `BaseParagraphBorderPlugin` | `platejs` | Headless paragraph border plugin (`PLUGINS.paragraphBorder`, `paragraphBorder` property). |
+| `ParagraphBorderPlugin` | `platejs/react` | React wrapper around `BaseParagraphBorderPlugin`. |
+| `BaseParagraphShadingPlugin` | `platejs` | Headless full-width block shading plugin (`PLUGINS.paragraphShading`, `paragraphShading` property). |
+| `ParagraphShadingPlugin` | `platejs/react` | React wrapper around `BaseParagraphShadingPlugin`. |
+| `editor.plugin(ParagraphBorderPlugin).update.set(border, options?)` | `platejs` | Normalizes and sets `paragraphBorder` on matching writable blocks (unsets if empty). |
+| `editor.plugin(ParagraphBorderPlugin).update.clear(options?)` | `platejs` | Unsets `paragraphBorder` on matching writable blocks. |
+| `editor.plugin(ParagraphShadingPlugin).update.set(color, options?)` | `platejs` | Validates and sets `paragraphShading` on matching writable blocks (unsets if empty or transparent). |
+| `editor.plugin(ParagraphShadingPlugin).update.clear(options?)` | `platejs` | Unsets `paragraphShading` on matching writable blocks. |
+| `isParagraphBorder`, `normalizeParagraphBorder`, `areParagraphBordersEqual` | `platejs` | Validation, normalization, and equality helpers for `ParagraphBorder`. |
+| `isParagraphShading`, `normalizeParagraphShading` | `platejs` | Validation and normalization helpers for `paragraphShading` colors. |
+| `PARAGRAPH_BORDER_STYLES` | `platejs` | Supported border dash styles (`['solid', 'dashed', 'dotted']`). |
+
+## Types
+
+### `ParagraphBorder`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `top` | `boolean` *(optional)* | `false` | Draw a top border (or outer top of a grouped run). |
+| `bottom` | `boolean` *(optional)* | `false` | Draw a bottom border (or outer bottom of a grouped run). |
+| `left` | `boolean` *(optional)* | `false` | Draw a left border. |
+| `right` | `boolean` *(optional)* | `false` | Draw a right border. |
+| `between` | `boolean` *(optional)* | `false` | Draw a divider between adjacent paragraphs sharing the same border. |
+| `width` | `number` *(optional)* | `1` | Stroke width in pixels (`> 0` to `24`). |
+| `style` | `'solid' \| 'dashed' \| 'dotted'` *(optional)* | `'solid'` | CSS border dash style (`ParagraphBorderStyle`). |
+| `color` | `string` *(optional)* | `'currentColor'` | Safe CSS color string for the border stroke. |
+| `padding` | `number` *(optional)* | `undefined` | Inner paragraph padding in pixels (`0` to `96`). |

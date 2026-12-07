@@ -129,6 +129,7 @@
     "[Superscript](/docs/superscript)",
     "[Font](/docs/font)",
     "[Line Height](/docs/line-height)",
+    "[Paragraph Borders & Shading](/docs/paragraph-borders)",
     "[Text Align](/docs/text-align)",
     "[Indent](/docs/indent)",
     "[List](/docs/list)",
@@ -788,7 +789,10 @@
         "description": "Set font styles to your content."
       },
       "/docs/line-height": {
-        "description": "Adjust the height between lines of text."
+        "description": "Set block line height, paragraph spacing, and pagination flow controls."
+      },
+      "/docs/paragraph-borders": {
+        "description": "Style blocks with paragraph borders and full-width block shading."
       },
       "/docs/text-align": {
         "description": "Align your content to different positions."

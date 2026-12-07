@@ -756,7 +756,7 @@ export function renderPricingMarkdown(): string {
     '',
     '## How Plate compares to other rich-text editors',
     '',
-    `Full cited breakdown (checked 2026-12-02): ${PLATE_SITE_URL}/docs/comparison (.md: ${PLATE_SITE_URL}/docs/comparison.md).`,
+    `Full cited breakdown (checked 2026-12-06): ${PLATE_SITE_URL}/docs/comparison (.md: ${PLATE_SITE_URL}/docs/comparison.md).`,
     'Note: Plate runs on its own immutable-JSON editor engine (not upstream Slate 0.x), ships built-in MIT real-time sync (`platejs/sync`), authored tracked changes (`platejs/authored`), and comments (`platejs/comments`), and decouples headless plugins from copy-owned shadcn UI.',
     '',
     '| Editor | Engine & OSS license | Commercial model & limits | Where that editor wins |',

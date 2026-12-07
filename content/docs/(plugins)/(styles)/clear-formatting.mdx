@@ -17,7 +17,7 @@ docs:
 ## Features
 
 - Removes every text style inside the selection, such as bold, color and highlight, in one undo step.
-- Resets alignment, line height, and indent on blocks the selection fully covers.
+- Resets alignment, line height, paragraph spacing, indents, pagination flow flags, and paragraph borders and shading on blocks the selection fully covers.
 - Keeps list depth, heading levels, links, comments and suggestions.
 - At a caret, clears the styles the next typed text would get.
 - `Mod+\` shortcut and a bound `editor.update.formatting.clear` method.
@@ -106,7 +106,7 @@ editor.update.formatting.clear({
 | Selection | Result |
 | --- | --- |
 | Part of a block | Removes text styles from the selected text. Block styles stay. |
-| Whole blocks | Also removes `textAlign`, `lineHeight` and `indent` from each fully covered block. A block the selection covers only in part keeps its block styles. |
+| Whole blocks | Also removes `textAlign`, `lineHeight`, `spaceBefore`, `spaceAfter`, `indent`, `indentStart`, `indentEnd`, `firstLineIndent`, `keepWithNext`, `keepLinesTogether`, `widowControl`, `paragraphBorder`, and `paragraphShading` from each fully covered block (`pageBreakBefore` is preserved). A block the selection covers only in part keeps its block styles. |
 | A list item | Keeps `indent`, because it is the list depth. A paragraph that continues a list item keeps it too. |
 | Headings, quotes, code blocks | Keep their type. A heading stays a heading at its level. |
 | A link | Keeps the link and its `url`. Text styles inside it go. |

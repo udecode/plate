@@ -200,11 +200,7 @@ top-level blocks (`=== "true"` on the block element or
   block's lines on one page instead of splitting them across pages when the
   block fits on a single page.
 
-`PageChromeKit` includes `PageFlowPlugin` (`BasePageFlowPlugin` in
-`@/components/editor/page-chrome-plugin`), which stores `pageBreakBefore`,
-`keepWithNext`, `keepLinesTogether`, and `widowControl` as block properties,
-emits these DOM attributes for `PaginationContent`, and round-trips them
-through HTML and DOCX.
+Both `LineHeightKit` and `PageChromeKit` include first-party `PageFlowPlugin` (`BasePageFlowPlugin` from `platejs`, `PageFlowPlugin` from `platejs/react`), which stores `pageBreakBefore`, `keepWithNext`, `keepLinesTogether`, and `widowControl` as block properties, emits these DOM attributes and `@media print` break hints (`break-after: avoid`, `break-inside: avoid`, `break-before: page`), and round-trips them through HTML and DOCX. `PaginationContent` also re-measures incremental paragraph margin changes across active page-break gaps so `spaceBefore` and `spaceAfter` updates reflow pages accurately.
 
 Tables split row by row across page breaks. Inside a custom table row component,
 call `useTableRowPageBreak(element)` from `platejs/pagination/react` to render a

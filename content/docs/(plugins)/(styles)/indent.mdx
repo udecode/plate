@@ -1,23 +1,23 @@
 ---
 title: Indent
-description: Customize block indentation depth, offset, and keyboard shortcuts.
+description: Configure discrete block indent steps, continuous paragraph indents, and first-line or hanging indents.
 docs:
   - route: /docs/components/indent-toolbar-button
     title: Indent Toolbar Buttons
 ---
 
-<ComponentPreview name="indent-demo" caption="Press Tab or Shift+Tab (or click indent controls) to adjust block indentation levels." />
+<ComponentPreview name="indent-demo" caption="Press Tab or Shift+Tab, or use the indent split button to adjust block indent steps and continuous paragraph indents." />
 
 <PackageInfo>
 
 ## Features
 
-- Add indentation to block elements using Tab/Shift+Tab keyboard shortcuts.
-- Remove one indent level with Backspace at the start of an indented paragraph. A paragraph with no indent joins the one before it.
-- Apply consistent indentation with customizable offset and units.
-- Injects an `indent` prop into targeted block elements.
-- Support for maximum indentation depth control.
-- [Clear formatting](/docs/clear-formatting) removes `indent` from fully covered blocks, except list items, where it is the list depth.
+- Add discrete block indentation using `Tab` and `Shift+Tab` keyboard shortcuts (`indent`).
+- Set continuous paragraph indents in CSS pixels (`indentStart`, `indentEnd`, and signed `firstLineIndent` for first-line or hanging indents) through `setParagraphIndent`.
+- Protect list items and nested continuation blocks from `indentStart`, `firstLineIndent`, and discrete `indent.set`/`clear` mutations while allowing `indentEnd`.
+- Remove one indent level with `Backspace` at the start of an indented paragraph. A paragraph with no indent joins the one before it.
+- Round-trip discrete and continuous indents through HTML (`margin-inline-start`, `margin-inline-end`, `text-indent`) and Word DOCX (`w:left`, `w:right`, `w:firstLine`, `w:hanging`).
+- [Clear formatting](/docs/clear-formatting) removes `indent`, `indentStart`, `indentEnd`, and `firstLineIndent` from fully covered blocks, keeping `indent` on list items where it stores list depth.
 
 </PackageInfo>
 
@@ -165,13 +165,45 @@ Sets a positive integer `indent` level on matching non-list blocks, clamped to `
 | `level` | `number` | Target indent level. |
 | `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
 
+### `editor.plugin(IndentPlugin).update.setParagraphIndent`
+
+Sets or clears continuous paragraph indents in CSS pixels on matching blocks and returns `true` when at least one writable block changed. Setting a positive `indentStart` replaces discrete `indent` on non-list blocks and clamps to `indentMax * offset` when `indentMax` is configured. List items and continuation blocks inside a list family ignore `indentStart` and `firstLineIndent` writes while still accepting `indentEnd`.
+
+```tsx
+editor.plugin(IndentPlugin).update.setParagraphIndent({
+  indentStart: 36,
+  indentEnd: 24,
+  firstLineIndent: 18,
+});
+
+editor.plugin(IndentPlugin).update.setParagraphIndent({
+  indentStart: 36,
+  firstLineIndent: -18,
+});
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `values` | `ParagraphIndentInput` | Continuous pixel values (`indentStart`, `indentEnd`, `firstLineIndent`). Pass `0` or `null` to clear a property; omit keys to leave them unchanged. |
+| `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
+
 ### `editor.plugin(IndentPlugin).update.clear`
 
-Removes `indent` from matching non-list blocks while leaving list items and their nested continuation blocks intact.
-
-
+Removes `indentStart`, `indentEnd`, and `firstLineIndent` from matching blocks, and removes `indent` from matching non-list blocks while leaving list depth intact.
 
 ## Types
+
+### `ParagraphIndentInput`
+
+Continuous paragraph indent fields in CSS pixels (`px`).
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `indentStart` | `number \| null` *(optional)* | Positive inline-start/left indent in pixels (replaces discrete `indent` on non-list blocks); `0` or `null` clears both `indentStart` and `indent`. |
+| `indentEnd` | `number \| null` *(optional)* | Positive inline-end/right indent in pixels; `0` or `null` clears `indentEnd`. |
+| `firstLineIndent` | `number \| null` *(optional)* | Positive value for a first-line indent or negative value for a hanging indent in pixels (text blocks outside lists); `0` or `null` clears `firstLineIndent`. |
 
 ### `IndentChangeOptions`
 
@@ -187,7 +219,7 @@ Flat options for targeting blocks to indent, outdent, set, or clear.
 
 ## Toolbar buttons
 
-Toolbar components call the descriptor-scoped updates directly:
+`IndentToolbarButton` renders a split button whose primary action calls `update.increase()` and whose popover edits Left (`indentStart`), Right (`indentEnd`), and Special (`None`, `First line`, or `Hanging` via `firstLineIndent`) indents in points. `OutdentToolbarButton` calls `update.decrease()`. Custom toolbar controls can call the plugin updates directly:
 
 ```tsx
 import { IndentPlugin, useEditor } from 'platejs/react';
