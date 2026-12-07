@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -1076,6 +1077,30 @@ const wwwBuildAffected = (files) =>
     }
     return false;
   });
+
+const PRIVATE_TEMPLATE_TYPECHECK_PREFIXES = [
+  'packages/plitejs/src/authored/',
+  'packages/plitejs/src/diff/',
+  'packages/platejs/src/authored/',
+  'packages/platejs/src/react/authored/',
+  'packages/platejs/src/diff/',
+  'packages/platejs/src/features/comments/',
+  'packages/platejs/src/react/features/comments/',
+  'packages/platejs/src/suggestion/',
+  'packages/platejs/src/comment/',
+];
+const PRIVATE_TEMPLATE_MIRRORED_REGISTRY =
+  /^apps\/www\/src\/registry\/(?:components\/editor\/(?:comment|diff|discussion|floating-discussion|mobile-diff|suggestion|voice-suggestions)|lib\/inline-suggestion)/u;
+const privateTemplatesTypecheckAffected = (files) =>
+  files.some(
+    (file) =>
+      !TEST.test(file) &&
+      !file.includes('/__tests__/') &&
+      (PRIVATE_TEMPLATE_TYPECHECK_PREFIXES.some((prefix) =>
+        file.startsWith(prefix)
+      ) ||
+        PRIVATE_TEMPLATE_MIRRORED_REGISTRY.test(file))
+  );
 
 export const steps = [
   {
@@ -3520,6 +3545,21 @@ export const steps = [
     filesOnly: true,
   },
   {
+    name: 'private-templates-typecheck',
+    land: true,
+    quick: true,
+    cores: 2,
+    holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
+    private: true,
+    run: `sh -c 'cd private-apps/paper && node tooling/sync-plate.mjs --local --packages-only && cd ../agent && node tooling/sync-plate.mjs --local --no-build --packages-only && { (cd ../paper && bun run typecheck) & p1=$!; (bun run typecheck) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ]; }'`,
+    fix: 'Sync private-apps/paper and private-apps/agent against changed authored/diff types or mirrored registry components and rerun pnpm check private-templates-typecheck',
+    invariant:
+      'private-apps/paper and private-apps/agent typecheck against local Plate authored, diff, comment, and suggestion types.',
+    affected: privateTemplatesTypecheckAffected,
+    key: [],
+    filesOnly: true,
+  },
+  {
     name: 'private-api',
     land: true,
     quick: true,
@@ -4166,7 +4206,25 @@ const fastTestSuiteFiles = () => {
     .sort((a, b) => a.localeCompare(b));
 };
 
-const toRepoRelativeTestPath = (candidate, repoRoot, sectionDir = '') => {
+const workspaceTestDirs = (repoRoot) => {
+  const dirs = [];
+  for (const parent of ['apps', 'packages', 'private-apps']) {
+    const base = join(repoRoot, parent);
+    if (!existsSync(base)) continue;
+    for (const entry of readdirSync(base, { withFileTypes: true })) {
+      if (entry.isDirectory()) dirs.push(`${parent}/${entry.name}`);
+    }
+  }
+  if (existsSync(join(repoRoot, 'api'))) dirs.push('api');
+  return dirs;
+};
+
+const toRepoRelativeTestPath = (
+  candidate,
+  repoRoot,
+  sectionDir = '',
+  workspaces = null
+) => {
   if (!candidate) return null;
   let cleaned = candidate.trim().replace(/^file:\/\//u, '');
   if (!cleaned) return null;
@@ -4187,12 +4245,31 @@ const toRepoRelativeTestPath = (candidate, repoRoot, sectionDir = '') => {
     }
   } else {
     cleaned = cleaned.replaceAll('\\', '/').replace(/^\.\//u, '');
-    if (sectionDir && !cleaned.startsWith(`${sectionDir}/`)) {
-      const scoped = `${sectionDir}/${cleaned}`;
-      if (
-        existsSync(join(repoRoot, scoped)) ||
-        !existsSync(join(repoRoot, cleaned))
-      ) {
+    const resolveInDir = (dir) => {
+      const rel = relative(
+        roots[0],
+        resolve(roots[0], dir, cleaned)
+      ).replaceAll('\\', '/');
+      return !rel.startsWith('..') && !isAbsolute(rel) ? rel : null;
+    };
+    const scoped =
+      sectionDir && !cleaned.startsWith(`${sectionDir}/`)
+        ? resolveInDir(sectionDir)
+        : null;
+    if (scoped && existsSync(join(repoRoot, scoped))) {
+      cleaned = scoped;
+    } else if (!existsSync(join(repoRoot, cleaned))) {
+      const dirs = workspaces ?? workspaceTestDirs(repoRoot);
+      const matched = dirs
+        .map((dir) =>
+          !cleaned.startsWith(`${dir}/`) ? resolveInDir(dir) : null
+        )
+        .filter((rel) => rel && existsSync(join(repoRoot, rel)));
+      if (matched.length === 1) {
+        cleaned = matched[0];
+      } else if (matched.length > 1) {
+        return null;
+      } else if (scoped) {
         cleaned = scoped;
       }
     }
@@ -4205,9 +4282,10 @@ const toRepoRelativeTestPath = (candidate, repoRoot, sectionDir = '') => {
  */
 export const extractFailingTestFiles = (output, repoRoot = root) => {
   const failing = new Set();
+  const workspaces = workspaceTestDirs(repoRoot);
   for (const key of failuresOf(output, repoRoot, 'test').keys()) {
     const file = failureFile(key);
-    const normalized = toRepoRelativeTestPath(file, repoRoot);
+    const normalized = toRepoRelativeTestPath(file, repoRoot, '', workspaces);
     if (normalized) failing.add(normalized);
   }
   let sectionDir = '';
@@ -4221,13 +4299,15 @@ export const extractFailingTestFiles = (output, repoRoot = root) => {
       currentBunFile = null;
       inBunSummary = false;
       const target = banner[1].trim();
-      const batch = /^(\S+) \(\d+ files?\)$/u.exec(target);
+      const batch = /^(\S+) \(\d+ files?\)(?:\s+\[\d+\/\d+\])?$/u.exec(target);
       if (batch) {
         sectionDir = batch[1] === '.' ? '' : batch[1];
         isolatedFile = null;
       } else {
-        sectionDir = '';
-        isolatedFile = toRepoRelativeTestPath(target, repoRoot);
+        isolatedFile = toRepoRelativeTestPath(target, repoRoot, '', workspaces);
+        sectionDir = isolatedFile?.startsWith('apps/')
+          ? isolatedFile.split('/').slice(0, 2).join('/')
+          : '';
       }
       continue;
     }
@@ -4248,7 +4328,12 @@ export const extractFailingTestFiles = (output, repoRoot = root) => {
     }
     const header = /^(\S+):$/u.exec(line);
     if (header && TEST.test(header[1])) {
-      currentBunFile = toRepoRelativeTestPath(header[1], repoRoot, sectionDir);
+      currentBunFile = toRepoRelativeTestPath(
+        header[1],
+        repoRoot,
+        sectionDir,
+        workspaces
+      );
       continue;
     }
     if (line.startsWith('(fail) ')) {
@@ -4258,7 +4343,12 @@ export const extractFailingTestFiles = (output, repoRoot = root) => {
     }
     const nodeAt = /^test at (\S+?):\d+:\d+$/u.exec(line);
     if (nodeAt) {
-      const resolved = toRepoRelativeTestPath(nodeAt[1], repoRoot, sectionDir);
+      const resolved = toRepoRelativeTestPath(
+        nodeAt[1],
+        repoRoot,
+        sectionDir,
+        workspaces
+      );
       if (resolved) failing.add(resolved);
       continue;
     }
@@ -4267,7 +4357,8 @@ export const extractFailingTestFiles = (output, repoRoot = root) => {
       const resolved = toRepoRelativeTestPath(
         nodePropFile[1],
         repoRoot,
-        sectionDir
+        sectionDir,
+        workspaces
       );
       if (resolved) failing.add(resolved);
       continue;
@@ -4280,14 +4371,15 @@ export const extractFailingTestFiles = (output, repoRoot = root) => {
       continue;
     }
     const stackPath =
-      /(?:at\s+(?:\S+\s+\()?|from\s+['"]?)((?:file:\/\/)?[^\s)'":]+\.(?:spec|test)\.[cm]?[jt]sx?):\d+/u.exec(
+      /(?:at\s+(?:[^()\n]+\()?|from\s+['"]?)((?:file:\/\/)?[^\s)'":]+\.(?:spec|test)\.[cm]?[jt]sx?):\d+/u.exec(
         line
       );
     if (stackPath && !line.trimStart().startsWith('(')) {
       const resolved = toRepoRelativeTestPath(
         stackPath[1],
         repoRoot,
-        sectionDir
+        sectionDir,
+        workspaces
       );
       if (resolved) failing.add(resolved);
     }
@@ -4374,20 +4466,30 @@ export const computeTestShadowSelection = (
 };
 
 /**
- * Returns failing test files from `output` not covered by `shadow`, or
- * `['<unattributed>']` when a non-zero exit yields no parseable test path.
+ * Classifies failing test files from `output` against `shadow`.
+ * Confirmed unreached test files go in `shadowMissed`; non-zero exits with no
+ * parseable test path set `shadowUnattributed: true` with an empty miss list.
  */
 export const detectShadowMissedFailures = (
   output,
   shadow,
   { exit = 0, root: repoRoot = root } = {}
 ) => {
-  if (exit === 0 || exit === INTERRUPTED) return [];
-  if (!shadow || shadow.shadowFallback !== null) return [];
+  if (exit === 0 || exit === INTERRUPTED) {
+    return { shadowMissed: [], shadowUnattributed: false };
+  }
+  if (!shadow || shadow.shadowFallback !== null) {
+    return { shadowMissed: [], shadowUnattributed: false };
+  }
   const failing = extractFailingTestFiles(output, repoRoot);
-  if (failing.length === 0) return ['<unattributed>'];
+  if (failing.length === 0) {
+    return { shadowMissed: [], shadowUnattributed: true };
+  }
   const selected = new Set(shadow.selectedFiles);
-  return failing.filter((file) => !selected.has(file));
+  return {
+    shadowMissed: failing.filter((file) => !selected.has(file)),
+    shadowUnattributed: false,
+  };
 };
 
 /** The base that covers `step`, or else the narrowest need its bases leave. */
@@ -4844,7 +4946,7 @@ const main = async () => {
       shadow && step.name === 'test'
         ? {
             shadowFallback: shadow.shadowFallback,
-            shadowMissed: detectShadowMissedFailures(logOutput, shadow, {
+            ...detectShadowMissedFailures(logOutput, shadow, {
               exit,
               root,
             }),
