@@ -971,6 +971,287 @@ const findBlockElement = (
   return match;
 };
 
+let markerMeasureContext: CanvasRenderingContext2D | null | undefined;
+
+const measureMarkerTextWidth = (
+  doc: Document,
+  text: string,
+  font: string
+): number => {
+  if (markerMeasureContext === undefined) {
+    markerMeasureContext = doc.createElement('canvas').getContext('2d');
+  }
+  if (!markerMeasureContext) return 0;
+
+  markerMeasureContext.font = font;
+
+  return markerMeasureContext.measureText(text).width;
+};
+
+const toAlphabeticMarker = (ordinal: number, upper: boolean): string => {
+  if (ordinal <= 0) return String(ordinal);
+
+  let n = Math.trunc(ordinal);
+  let out = '';
+
+  while (n > 0) {
+    n -= 1;
+    out = String.fromCharCode((upper ? 65 : 97) + (n % 26)) + out;
+    n = Math.floor(n / 26);
+  }
+
+  return out;
+};
+
+const toRomanMarker = (ordinal: number, upper: boolean): string => {
+  if (ordinal <= 0 || ordinal >= 4000) return String(ordinal);
+
+  const numerals: ReadonlyArray<readonly [number, string]> = [
+    [1000, 'm'],
+    [900, 'cm'],
+    [500, 'd'],
+    [400, 'cd'],
+    [100, 'c'],
+    [90, 'xc'],
+    [50, 'l'],
+    [40, 'xl'],
+    [10, 'x'],
+    [9, 'ix'],
+    [5, 'v'],
+    [4, 'iv'],
+    [1, 'i'],
+  ];
+  let n = Math.trunc(ordinal);
+  let out = '';
+
+  for (const [value, glyph] of numerals) {
+    while (n >= value) {
+      out += glyph;
+      n -= value;
+    }
+  }
+
+  return upper ? out.toUpperCase() : out;
+};
+
+const parseQuotedCssString = (value: string): string | null => {
+  const trimmed = value.trim();
+
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).replace(/\\(.)/g, '$1');
+  }
+
+  return null;
+};
+
+const readListMarkerOverhang = (
+  blockEl: HTMLElement,
+  blockRect: DOMRect,
+  blockStyle: CSSStyleDeclaration,
+  isRtl: boolean,
+  scaleX: number
+): number => {
+  const win = blockEl.ownerDocument.defaultView;
+
+  if (!win) return 0;
+
+  let markerHost: HTMLElement | null = null;
+  let markerStyle: CSSStyleDeclaration | null = null;
+  let listContainer: HTMLElement | null = null;
+
+  if (blockStyle.display === 'list-item') {
+    markerHost = blockEl;
+    markerStyle = blockStyle;
+    listContainer = blockEl;
+  } else {
+    const directList = blockEl.querySelector<HTMLElement>(
+      ':scope > ol, :scope > ul'
+    );
+    const directItem = directList?.querySelector<HTMLElement>(':scope > li');
+
+    if (directList && directItem) {
+      markerHost = directItem;
+      markerStyle = win.getComputedStyle(directItem);
+      listContainer = directList;
+    }
+  }
+
+  if (
+    !markerHost ||
+    !markerStyle ||
+    !listContainer ||
+    markerStyle.display !== 'list-item' ||
+    markerStyle.listStylePosition === 'inside' ||
+    markerStyle.listStyleType === 'none'
+  ) {
+    return 0;
+  }
+
+  const fontSize = Number.parseFloat(markerStyle.fontSize) || 16;
+  const { listStyleType } = markerStyle;
+  const customLabel =
+    listContainer.getAttribute('data-list-marker') ??
+    parseQuotedCssString(listStyleType);
+
+  let markerWidthCss: number;
+
+  if (customLabel !== null) {
+    const text = customLabel.endsWith(' ') ? customLabel : `${customLabel} `;
+
+    markerWidthCss =
+      measureMarkerTextWidth(blockEl.ownerDocument, text, markerStyle.font) +
+      Math.ceil(fontSize * 0.45);
+  } else if (
+    listStyleType === 'disc' ||
+    listStyleType === 'circle' ||
+    listStyleType === 'square' ||
+    listStyleType === 'disclosure-open' ||
+    listStyleType === 'disclosure-closed'
+  ) {
+    markerWidthCss = Math.ceil(fontSize * 1.25);
+  } else {
+    const startAttr = listContainer.getAttribute('start');
+    const ordinal = startAttr ? Number.parseInt(startAttr, 10) : 1;
+    const safeOrdinal = Number.isFinite(ordinal) ? ordinal : 1;
+    let formatted: string;
+
+    switch (listStyleType) {
+      case 'decimal-leading-zero': {
+        formatted = `${String(safeOrdinal).padStart(2, '0')}.`;
+        break;
+      }
+      case 'lower-alpha':
+      case 'lower-latin': {
+        formatted = `${toAlphabeticMarker(safeOrdinal, false)}.`;
+        break;
+      }
+      case 'upper-alpha':
+      case 'upper-latin': {
+        formatted = `${toAlphabeticMarker(safeOrdinal, true)}.`;
+        break;
+      }
+      case 'lower-roman': {
+        formatted = `${toRomanMarker(safeOrdinal, false)}.`;
+        break;
+      }
+      case 'upper-roman': {
+        formatted = `${toRomanMarker(safeOrdinal, true)}.`;
+        break;
+      }
+      default: {
+        formatted = `${safeOrdinal}.`;
+        break;
+      }
+    }
+
+    markerWidthCss =
+      measureMarkerTextWidth(
+        blockEl.ownerDocument,
+        formatted,
+        markerStyle.font
+      ) + Math.ceil(fontSize * 0.55);
+  }
+
+  if (markerHost === blockEl) return markerWidthCss;
+
+  const hostRect = markerHost.getBoundingClientRect();
+  const hostInsetCss = isRtl
+    ? (blockRect.right - hostRect.right) / (scaleX || 1)
+    : (hostRect.left - blockRect.left) / (scaleX || 1);
+
+  return Math.max(0, markerWidthCss - hostInsetCss);
+};
+
+const readLeadingChromeOverhang = (
+  blockEl: HTMLElement,
+  blockRect: DOMRect,
+  isRtl: boolean,
+  scaleX: number
+): number => {
+  let overhang = 0;
+
+  for (const chrome of blockEl.querySelectorAll<HTMLElement>(
+    '[contenteditable="false"]'
+  )) {
+    if (
+      chrome.hasAttribute('data-editor-root-chrome-ignore') ||
+      chrome.hasAttribute('data-table-overlay') ||
+      chrome.closest('[data-editor-node="element"]') !== blockEl
+    ) {
+      continue;
+    }
+
+    const rect = chrome.getBoundingClientRect();
+
+    if (rect.width === 0 || rect.height === 0) continue;
+
+    const delta = isRtl
+      ? (rect.right - blockRect.right) / (scaleX || 1)
+      : (blockRect.left - rect.left) / (scaleX || 1);
+
+    if (delta > overhang) overhang = delta;
+  }
+
+  return overhang;
+};
+
+// Anchors the delegated gutter outside the block's positive inline-start
+// margin, hanging first-line indent, outside CSS ::marker, and leading
+// non-editable chrome (todo checkboxes, toggle chevrons) so the handle aligns
+// with the document rail without overlapping markers.
+const readBlockLeadingOffsetCss = (
+  blockEl: HTMLElement,
+  blockRect: DOMRect,
+  blockStyle: CSSStyleDeclaration | undefined,
+  isRtl: boolean,
+  isTable: boolean,
+  scaleX: number
+): number => {
+  if (!blockStyle) return 0;
+
+  const marginStart = Math.max(
+    0,
+    Number.parseFloat(isRtl ? blockStyle.marginRight : blockStyle.marginLeft) ||
+      0
+  );
+  const textIndent = Number.parseFloat(blockStyle.textIndent) || 0;
+  const borderStart =
+    Number.parseFloat(
+      isRtl ? blockStyle.borderRightWidth : blockStyle.borderLeftWidth
+    ) || 0;
+  const paddingStart =
+    Number.parseFloat(
+      isRtl ? blockStyle.paddingRight : blockStyle.paddingLeft
+    ) || 0;
+  const hangingOverhang =
+    textIndent < 0 ? Math.max(0, -textIndent - borderStart - paddingStart) : 0;
+
+  if (isTable) {
+    // Table blocks with controls already shift their border-box via `-ms-4`.
+    return Math.max(marginStart, hangingOverhang);
+  }
+
+  const markerOverhang = readListMarkerOverhang(
+    blockEl,
+    blockRect,
+    blockStyle,
+    isRtl,
+    scaleX
+  );
+  const chromeOverhang = readLeadingChromeOverhang(
+    blockEl,
+    blockRect,
+    isRtl,
+    scaleX
+  );
+
+  return Math.max(marginStart, hangingOverhang, markerOverhang, chromeOverhang);
+};
+
 const resolveDraggableFromTarget = (
   editor: Editor,
   editable: HTMLElement,
@@ -1369,9 +1650,13 @@ function DndBlockGutterOverlay({
       const offsetParent = gutterEl.offsetParent as HTMLElement | null;
       const blockRect = blockEl.getBoundingClientRect();
       const win = blockEl.ownerDocument.defaultView;
-      const isRtl =
-        (win?.getComputedStyle(blockEl).direction ?? 'ltr') === 'rtl';
-      const tableExtra = isTable ? 16 : 0;
+      const blockStyle = win?.getComputedStyle(blockEl);
+      const isRtl = (blockStyle?.direction ?? 'ltr') === 'rtl';
+      const nextDir = isRtl ? 'rtl' : 'ltr';
+
+      if (gutterEl.dir !== nextDir) {
+        gutterEl.dir = nextDir;
+      }
 
       if (offsetParent) {
         const parentRect = offsetParent.getBoundingClientRect();
@@ -1383,16 +1668,24 @@ function DndBlockGutterOverlay({
           offsetParent.offsetHeight > 0
             ? parentRect.height / offsetParent.offsetHeight
             : 1;
+        const leadingOffset = readBlockLeadingOffsetCss(
+          blockEl,
+          blockRect,
+          blockStyle,
+          isRtl,
+          isTable,
+          scaleX || 1
+        );
         const left = isRtl
           ? (blockRect.right - parentRect.left) / (scaleX || 1) +
             offsetParent.scrollLeft -
             offsetParent.clientLeft +
-            tableExtra
+            leadingOffset
           : (blockRect.left - parentRect.left) / (scaleX || 1) +
             offsetParent.scrollLeft -
             offsetParent.clientLeft -
             gutterWidth -
-            tableExtra;
+            leadingOffset;
         const top =
           (blockRect.top - parentRect.top) / (scaleY || 1) +
           offsetParent.scrollTop -
@@ -1403,7 +1696,18 @@ function DndBlockGutterOverlay({
         gutterEl.style.top = `${top}px`;
         gutterEl.style.height = `${height}px`;
       } else {
-        gutterEl.style.left = `${blockRect.left - gutterWidth - tableExtra}px`;
+        const leadingOffset = readBlockLeadingOffsetCss(
+          blockEl,
+          blockRect,
+          blockStyle,
+          isRtl,
+          isTable,
+          1
+        );
+
+        gutterEl.style.left = isRtl
+          ? `${blockRect.right + leadingOffset}px`
+          : `${blockRect.left - gutterWidth - leadingOffset}px`;
         gutterEl.style.top = `${blockRect.top}px`;
         gutterEl.style.height = `${blockRect.height}px`;
       }
@@ -1434,11 +1738,29 @@ function DndBlockGutterOverlay({
       if (blockEl) resizeObserver.observe(blockEl);
     }
 
+    const mutationObserver =
+      typeof MutationObserver === 'function' && blockEl
+        ? new MutationObserver(syncPosition)
+        : null;
+
+    if (mutationObserver && blockEl) {
+      mutationObserver.observe(blockEl, {
+        attributeFilter: ['data-list-marker', 'dir', 'start', 'style'],
+        attributes: true,
+        subtree: true,
+      });
+      mutationObserver.observe(editable, {
+        attributeFilter: ['dir'],
+        attributes: true,
+      });
+    }
+
     win?.addEventListener('resize', syncPosition);
     editable.addEventListener('scroll', syncPosition, true);
 
     return () => {
       resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
       win?.removeEventListener('resize', syncPosition);
       editable.removeEventListener('scroll', syncPosition, true);
     };
@@ -1842,6 +2164,54 @@ function DndOverlayProvider({
       onEditableCleanup();
     };
   }, [editableRef]);
+
+  React.useEffect(() => {
+    if (!hoveredKey) return undefined;
+
+    const doc = editableRef.current?.ownerDocument;
+
+    if (!doc) return undefined;
+
+    // Keep hover alive while the pointer crosses the indent/marker corridor
+    // between an indented block and its rail-aligned gutter controls.
+    const handlePointerMove = (event: PointerEvent) => {
+      if (closeTimerRef.current === null) return;
+
+      const key = hoveredKeyRef.current;
+      const blockEl = hoveredElRef.current;
+
+      if (!key || !blockEl) return;
+
+      const gutterEl = doc.querySelector<HTMLElement>(
+        `[data-dnd-gutter-for="${CSS.escape(key)}"]`
+      );
+
+      if (!gutterEl) return;
+
+      const blockRect = blockEl.getBoundingClientRect();
+      const gutterRect = gutterEl.getBoundingClientRect();
+      const addButtonWing = 20;
+      const minX = Math.min(gutterRect.left - addButtonWing, blockRect.left);
+      const maxX = Math.max(gutterRect.right + addButtonWing, blockRect.right);
+      const minY = Math.min(gutterRect.top, blockRect.top) - 2;
+      const maxY = Math.max(gutterRect.bottom, blockRect.bottom) + 2;
+
+      if (
+        event.clientX >= minX &&
+        event.clientX <= maxX &&
+        event.clientY >= minY &&
+        event.clientY <= maxY
+      ) {
+        scheduleHoverClose(key, blockEl);
+      }
+    };
+
+    doc.addEventListener('pointermove', handlePointerMove, { passive: true });
+
+    return () => {
+      doc.removeEventListener('pointermove', handlePointerMove);
+    };
+  }, [editableRef, hoveredKey, scheduleHoverClose]);
 
   const handleMenuOpenChange = React.useCallback((open: boolean) => {
     if (!open) {

@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-fix-dnd-gutter-marker-overlap",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-fix-dnd-gutter-marker-overlap.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Align delegated block drag handles outside list markers, checkboxes, and toggles",
+  "targets": [
+    {
+      "name": "dnd-kit",
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for dnd-kit."
+        }
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-dnd-align-delegated-block-drag-6d798fba",
+      "kind": "fix",
+      "summary": "Align delegated block drag handles outside list markers, checkboxes, and toggles",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["dnd-kit"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-fix-dnd-gutter-marker-overlap",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
