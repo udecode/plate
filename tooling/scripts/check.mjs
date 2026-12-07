@@ -4020,6 +4020,16 @@ export const steps = [
       'Every keyed check step affected rule covers all tracked files it reads and declares any ignored reads.',
     optIn: '--reads',
   },
+  {
+    name: 'cross-editor-perf-gate',
+    cores: 4,
+    alone: 'runs sequential single-Chromium cross-editor benchmarks',
+    run: 'node benchmarks/cross-editor/gate.mjs --run --rounds=3 --warmups=1',
+    fix: 'Fix the regressed cross-editor lane or DOM leak against benchmarks/cross-editor/policy.json and rerun pnpm check cross-editor-perf-gate',
+    invariant:
+      'Plate and Plite hold every ratcheted #1 React ceiling and zero-leak DOM budget in benchmarks/cross-editor/policy.json.',
+    optIn: '--perf',
+  },
 ];
 
 export const deepSteps = steps.filter((step) =>
@@ -4708,6 +4718,7 @@ const main = async () => {
     '--deep',
     '--light',
     '--list',
+    '--perf',
     '--reads',
     '--write',
   ];

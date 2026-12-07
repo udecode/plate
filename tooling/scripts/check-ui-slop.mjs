@@ -111,6 +111,19 @@ const EDITOR_STATIC_WHITESPACE_FIX_HINT =
 const LEADING_SEPARATOR_TRUNCATE_FIX_HINT =
   'Gate leading-separator `truncate` text with a container query (e.g. `@[5.5rem]/reason:block` inside a `@container/reason block min-w-0 flex-1` wrapper), make it `shrink-0` with a readable `max-w-*`, or place it on its own row so tight widths never render an orphan `·…` stub.';
 
+const PASSIVE_NATIVE_BLOCK_FILES = new Set([
+  'apps/www/src/registry/components/editor/basic-marks.tsx',
+  'apps/www/src/registry/components/editor/blockquote.tsx',
+  'apps/www/src/registry/components/editor/heading.tsx',
+  'apps/www/src/registry/components/editor/paragraph.tsx',
+]);
+
+const PASSIVE_BLOCK_HOOK_RE =
+  /\b(?:useSelected|useElementSelected|useEditorFocused|useEditorReadOnly|useEditorSelector|useState|useEffect|useLayoutEffect|useContext)\s*\(/g;
+
+const PASSIVE_BLOCK_HOOK_FIX_HINT =
+  'Idle passive block/mark templates must stay zero-hook so EditableBlockFlow keeps them in native DOM; move selection, hover, or readOnly chrome into a single active/hovered overlay or CSS selector.';
+
 const CONTAINER_DISPLAY_RE =
   /(?:^|[\s'"`])@(?:\[[^\]]+\]|3xs|2xs|xs|sm|md|lg|xl|2xl)(?:\/[A-Za-z0-9_-]+)?:(?:block|inline|inline-block|flex|inline-flex)(?=[\s'"`]|$)/;
 const LEADING_SEPARATOR_TEXT_RE = /^\s*(?:·|•|—)\s+\S/;
@@ -726,6 +739,20 @@ export function checkSourceContent(relativePath, content, filePath) {
       content
     )) {
       findings.push(finding);
+    }
+
+    if (PASSIVE_NATIVE_BLOCK_FILES.has(relativePath)) {
+      for (const m of code.matchAll(PASSIVE_BLOCK_HOOK_RE)) {
+        const line = lineNumberAt(content, m.index ?? 0);
+        const hookName = m[0].replace(/\s*\($/, '');
+        const key = `passive-hook:${line}:${hookName}`;
+        if (!seenLines.has(key)) {
+          seenLines.add(key);
+          findings.push(
+            `${relativePath}:${line}: passive native block component calls \`${hookName}()\`, which ejects idle blocks from native block flow. ${PASSIVE_BLOCK_HOOK_FIX_HINT}`
+          );
+        }
+      }
     }
   }
 
