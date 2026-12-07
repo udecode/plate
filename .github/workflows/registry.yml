@@ -172,15 +172,15 @@ jobs:
           bun install --no-frozen-lockfile
           bun run build
 
-      - name: ⬆️ Push registry updates
+      - name: ⬆️ Push template updates
         if: ${{ steps.changesets.outputs.present != 'true' }}
         run: |
-          git add .
+          git add -- templates apps/www/public/tailwind.css
 
           if git diff --cached --quiet; then
-            echo "No registry changes to publish."
+            echo "No template changes to publish."
             exit 0
           fi
 
-          git commit -m "chore: sync registry and templates [skip release]"
+          git commit -m "chore: sync templates [skip release]"
           git push origin HEAD:main

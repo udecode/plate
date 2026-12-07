@@ -11,6 +11,7 @@ import {
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { ensureRegistry } from '../../apps/www/scripts/registry-cache.mjs';
 import { listDocPages, readRegistryItems } from './docs-sources.mjs';
 
 const { replaceComponentTags, replaceMdxPrimitives, replaceReferenceTags } =
@@ -156,10 +157,7 @@ function ensureReferenceManifests() {
 
   if (!existsSync(path.join(ROOT, COMPONENT_PROPS_MANIFEST))) {
     if (!existsSync(path.join(ROOT, REGISTRY_METADATA))) {
-      execFileSync('pnpm', ['--filter', 'www', 'build:registry'], {
-        cwd: ROOT,
-        stdio: 'inherit',
-      });
+      ensureRegistry(path.join(ROOT, 'apps/www'), { quiet: true });
     }
     execFileSync('pnpm', ['--filter', 'www', 'component-props'], {
       cwd: ROOT,
@@ -294,6 +292,7 @@ export function writePackageDocs(targetName = 'platejs') {
     readFileSync(path.join(packageDir, 'package.json'), 'utf-8')
   );
   const outDir = path.join(packageDir, DOCS_DIR);
+  ensureRegistry(path.join(ROOT, 'apps/www'), { quiet: true });
   const registryItems = readRegistryItems(ROOT);
   const registryFiles = new Map(
     registryItems.map((item) => [

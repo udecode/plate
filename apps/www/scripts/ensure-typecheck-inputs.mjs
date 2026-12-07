@@ -2,6 +2,8 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
+import { ensureRegistry } from './registry-cache.mjs';
+
 const appRoot = process.cwd();
 const manifestsOnly = process.argv.includes('--manifests-only');
 
@@ -14,19 +16,14 @@ function runPnpm(args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
+ensureRegistry(appRoot, { onlyIfMissing: manifestsOnly, quiet: true });
+
 if (
   !manifestsOnly &&
   (!existsSync(path.join(appRoot, '.source/browser.ts')) ||
     !existsSync(path.join(appRoot, '.source/server.ts')))
 ) {
   runPnpm(['run', 'build:source']);
-}
-
-if (
-  !manifestsOnly &&
-  !existsSync(path.join(appRoot, 'src/__registry__/create-preview/index.js'))
-) {
-  runPnpm(['run', 'build:registry', '--create-preview-only']);
 }
 
 if (

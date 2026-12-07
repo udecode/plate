@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 
 import ts from '@typescript/typescript6';
 
+import { ensureRegistry } from './registry-cache.mjs';
+
 export type ExtractedProp = {
   default?: string;
   deprecated?: boolean;
@@ -632,6 +634,9 @@ function extractFileExports(filePath: string): ExtractedComponentExport[] {
 }
 
 function buildManifest(): ComponentPropsManifest {
+  if (!existsSync(metadataPath)) {
+    ensureRegistry(appRoot, { onlyIfMissing: true, quiet: true });
+  }
   const metadata = JSON.parse(
     readFileSync(metadataPath, 'utf-8')
   ) as RegistryMetadataFile;

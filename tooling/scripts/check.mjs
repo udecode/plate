@@ -940,12 +940,14 @@ const WWW_BUILD_SCRIPTS = new Set([
   'apps/www/scripts/build-registry.mts',
   'apps/www/scripts/check-page-load.mts',
   'apps/www/scripts/create-preview-trees.mts',
+  'apps/www/scripts/ensure-registry.mjs',
   'apps/www/scripts/icon-names.mts',
   'apps/www/scripts/icon-placeholders.mts',
   'apps/www/scripts/lucide-icons.mts',
   'apps/www/scripts/page-load.ts',
   'apps/www/scripts/registry-build-publication.mts',
   'apps/www/scripts/registry-build-targets.mts',
+  'apps/www/scripts/registry-cache.mjs',
   'apps/www/scripts/registry-imports.mts',
   'apps/www/scripts/registry-index.mts',
   'apps/www/scripts/registry-package-dependencies.mts',
@@ -3450,7 +3452,8 @@ export const steps = [
     // ignores them, so no file in them can be private.
     ignoredReads: [
       'apps/www/.source/',
-      'apps/www/src/__registry__/create-preview/',
+      'apps/www/public/r/',
+      'apps/www/src/__registry__/',
       'apps/www/src/generated/api-reference-manifest.json',
       'apps/www/src/generated/component-props-manifest.json',
     ],
@@ -3542,7 +3545,8 @@ export const steps = [
   {
     name: 'component-props',
     land: true,
-    after: ['www'],
+    holds: ['apps/www/.registry-build'],
+    after: ['www', 'www-registry'],
     run: 'pnpm --filter www component-props:check',
     write: 'pnpm --filter www component-props',
     invariant:
@@ -3550,13 +3554,17 @@ export const steps = [
     affected: (files) =>
       touches(
         'apps/www/scripts/build-component-props.mts',
-        'apps/www/src/__registry__/registry-metadata.json'
+        'apps/www/scripts/registry-cache.mjs',
+        'apps/www/src/registry/registry'
       )(files) ||
       files.some(
         (file) =>
           file.startsWith('apps/www/src/registry/') && file.endsWith('.tsx')
       ),
-    ignoredReads: ['apps/www/src/generated/component-props-manifest.json'],
+    ignoredReads: [
+      'apps/www/src/__registry__/registry-metadata.json',
+      'apps/www/src/generated/component-props-manifest.json',
+    ],
     key: [],
   },
   {
@@ -3582,7 +3590,8 @@ export const steps = [
     name: 'www-docs',
     land: true,
     cores: 2,
-    holds: ['apps/www/.source'],
+    after: ['www-registry'],
+    holds: ['apps/www/.source', 'apps/www/.registry-build'],
     run: 'pnpm --filter www typecheck:docs',
     fix: 'Fix docs parity, broken links, or doc color reads and rerun pnpm --filter www typecheck:docs',
     invariant:
@@ -3594,9 +3603,10 @@ export const steps = [
         'apps/www/scripts/check-docs-color-reads.mts',
         'apps/www/scripts/check-docs-source-parity.mts',
         'apps/www/scripts/css-reads.mts',
+        'apps/www/scripts/ensure-registry.mjs',
+        'apps/www/scripts/registry-cache.mjs',
         'apps/www/scripts/tsconfig.scripts.json',
         'apps/www/source.config.ts',
-        'apps/www/src/__registry__/registry-metadata.json',
         'apps/www/src/app/(app)/account/account-catalog.ts',
         'apps/www/src/app/cn/docs/',
         'apps/www/src/lib/',
@@ -3617,7 +3627,11 @@ export const steps = [
             !TEST.test(file))
       ),
     key: [],
-    ignoredReads: ['apps/www/.source/'],
+    ignoredReads: [
+      'apps/www/.source/',
+      'apps/www/public/r/',
+      'apps/www/src/__registry__/',
+    ],
   },
   {
     name: 'www-registry',
@@ -3628,11 +3642,10 @@ export const steps = [
     invariant:
       'www registry metadata, public payloads, changelog aggregates, and source color/dependency rules are fresh and valid.',
     affected: touches(
+      'apps/www/components.json',
       'apps/www/package.json',
-      'apps/www/public/r/',
       'apps/www/registry-shadcn.json',
       'apps/www/scripts/',
-      'apps/www/src/__registry__/',
       'apps/www/src/app/(app)/account/account-catalog.ts',
       'apps/www/src/app/(app)/examples/plite/plite-example-styles.css',
       'apps/www/src/app/globals.css',
@@ -3646,14 +3659,12 @@ export const steps = [
       'tooling/scripts/private-files.mjs'
     ),
     key: [],
-    // Its own commands build these from tracked sources before its scripts
-    // read them; build-registry reads its old preview trees, style overlays,
-    // and input-hash stamp only to drop stale files and skip rewriting
-    // unchanged outputs, so they never change what it writes or validates.
+    // Its own commands materialize these generated outputs from tracked sources
+    // (or the source-hashed shared cache) before reading them, so they never
+    // make a pass stale.
     ignoredReads: [
-      'apps/www/.registry-build/create-preview.sha256',
-      'apps/www/src/__registry__/create-preview/',
-      'apps/www/src/__registry__/overlays/',
+      'apps/www/public/r/',
+      'apps/www/src/__registry__/',
       'apps/www/src/registry/changelog/components.json',
       'apps/www/src/registry/changelog/index.json',
     ],
@@ -3741,10 +3752,7 @@ export const steps = [
         if (!file.startsWith('apps/www/')) return false;
         if (file === 'apps/www/tsconfig.dev.json') return false;
         if (file.startsWith('apps/www/src/registry/changelog/')) return false;
-        if (
-          file.startsWith('apps/www/public/') &&
-          file !== 'apps/www/public/r/registry.json'
-        ) {
+        if (file.startsWith('apps/www/public/')) {
           return false;
         }
         if (
@@ -3761,7 +3769,8 @@ export const steps = [
     ignoredReads: [
       'apps/www/.next/',
       'apps/www/.source/',
-      'apps/www/src/__registry__/create-preview/',
+      'apps/www/public/r/',
+      'apps/www/src/__registry__/',
       'apps/www/src/generated/api-reference-manifest.json',
       'apps/www/src/generated/component-props-manifest.json',
     ],
@@ -3805,7 +3814,7 @@ export const steps = [
       'apps/www/.next',
     ],
     after: ['www', 'public-types'],
-    run: 'PLATE_WWW_REGISTRY_CHECK=1 pnpm build:www:ci && pnpm --filter www check:page-load',
+    run: 'pnpm build:www:ci && pnpm --filter www check:page-load',
     fix: 'Fix www production build or page-load bundle leak and rerun pnpm check www-build',
     invariant:
       'www builds cleanly for production and keeps create-preview chunks isolated from marketing/docs pages.',

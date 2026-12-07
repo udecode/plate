@@ -102,6 +102,9 @@ BASE=$(pwd)
 TEMPLATE_DIR="$BASE/templates/$TEMPLATE_NAME"
 
 if [[ "$USE_LOCAL_FILES" == true ]]; then
+  if [[ -z "${TEMPLATE_LOCAL_REGISTRY_SOURCE:-}" && -f "$BASE/apps/www/scripts/ensure-registry.mjs" ]]; then
+    node "$BASE/apps/www/scripts/ensure-registry.mjs"
+  fi
   LOCAL_REGISTRY_SOURCE="${TEMPLATE_LOCAL_REGISTRY_SOURCE:-$BASE/apps/www/public/r}"
   LOCAL_REGISTRY_DIR=$(mktemp -d)
   trap 'rm -rf "$LOCAL_REGISTRY_DIR"' EXIT

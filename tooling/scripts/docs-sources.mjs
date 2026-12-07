@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { ensureRegistry } from '../../apps/www/scripts/registry-cache.mjs';
+
 const warningListeners = process.listeners('warning');
 process.removeAllListeners('warning');
 process.on('warning', (warning) => {
@@ -55,12 +57,17 @@ export function listDocPages(root) {
 }
 
 export function readRegistryItems(root) {
-  return JSON.parse(
-    readFileSync(
-      path.join(root, 'apps/www/src/__registry__/registry-metadata.json'),
-      'utf-8'
-    )
-  ).registries.base.items;
+  const metadataPath = path.join(
+    root,
+    'apps/www/src/__registry__/registry-metadata.json'
+  );
+  if (!existsSync(metadataPath)) {
+    ensureRegistry(path.join(root, 'apps/www'), {
+      onlyIfMissing: true,
+      quiet: true,
+    });
+  }
+  return JSON.parse(readFileSync(metadataPath, 'utf-8')).registries.base.items;
 }
 
 export function readSources(root) {
