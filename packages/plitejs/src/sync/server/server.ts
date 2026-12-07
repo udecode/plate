@@ -140,6 +140,7 @@ import {
   SYNC_MAX_BEFORE_WELCOME_BYTES,
   SYNC_MAX_EVENT_BYTES,
   SYNC_MAX_MESSAGE_BYTES,
+  SYNC_MAX_RETRY_AFTER_MS,
   SYNC_MAX_TOKEN_LENGTH,
   SYNC_PING,
   SYNC_PONG,
@@ -733,6 +734,7 @@ export type SyncAdmitDecision =
       allow: false;
       code?: string;
       reason: 'grant' | 'policy';
+      retryAfterMs?: number;
     }>;
 
 /** Context passed to `SyncServerOptions.onBeforeCompact` before pruning history through `throughVersion`. */
@@ -1105,10 +1107,12 @@ const refusal = (
   }: Readonly<{ seq: number; txId?: string; writer: string }>,
   reason: SyncSubmitRefusal,
   version: number,
-  code?: string
+  code?: string,
+  retryAfterMs?: number
 ): SyncReceipt => ({
   ...(code === undefined ? {} : { code }),
   reason,
+  ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
   seq,
   status: 'refused',
   ...(txId === undefined ? {} : { txId }),
@@ -3749,11 +3753,17 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             decision.reason === 'policy' || decision.reason === 'grant';
           const codeValid =
             decision.code === undefined || isValidPolicyCode(decision.code);
+          const retryAfterValid =
+            decision.retryAfterMs === undefined ||
+            (typeof decision.retryAfterMs === 'number' &&
+              Number.isSafeInteger(decision.retryAfterMs) &&
+              decision.retryAfterMs > 0 &&
+              decision.retryAfterMs <= SYNC_MAX_RETRY_AFTER_MS);
 
-          if (!reasonValid || !codeValid) {
+          if (!reasonValid || !codeValid || !retryAfterValid) {
             reportError(
               new TypeError(
-                'SyncServerOptions.onAdmit returned an invalid refusal reason or code.'
+                'SyncServerOptions.onAdmit returned an invalid refusal reason, code, or retryAfterMs.'
               )
             );
 
@@ -3771,7 +3781,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
               submit,
               decision.reason,
               receiptHeadVersion(),
-              decision.code
+              decision.code,
+              decision.retryAfterMs
             ),
           };
         }
@@ -7018,6 +7029,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         if (receipt.status === 'refused') {
           if (
             receipt.reason !== 'epoch' &&
+            receipt.retryAfterMs === undefined &&
             TERMINAL_PEER_REFUSALS.has(receipt.reason)
           ) {
             const refusalKey = `${activeRoom.epoch}\0${message.writer}\0${message.seq}\0${message.digest}`;

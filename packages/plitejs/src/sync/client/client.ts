@@ -289,6 +289,7 @@ export class SyncOpenCancelledError extends Error {
 export type ClientOptions = Readonly<{
   actor: string;
   clock?: Clock;
+  coalesceMs?: number;
   decisions?: SyncClientDecisions;
   delegatedActors?: readonly SyncDelegatedActorMatcher[];
   editor: AnyEditor;
@@ -440,6 +441,7 @@ const startClient = (
   {
     actor,
     clock = systemClock,
+    coalesceMs,
     decisions,
     delegatedActors,
     editor,
@@ -793,6 +795,7 @@ const startClient = (
     asOpened,
     changed: writerChanged,
     clock,
+    ...(coalesceMs === undefined ? {} : { coalesceMs }),
     compiledSchema,
     decide,
     deferInitialShow: Boolean(opened && !opened.head.offline),
@@ -1289,6 +1292,9 @@ const startClient = (
     },
     onOnline: () => {
       writer.wake();
+    },
+    onPageHide: () => {
+      writer.flushCoalesced();
     },
     shouldWarnBeforeUnload: () => {
       if (destroyed) return false;
@@ -2051,6 +2057,11 @@ const startClient = (
       }
       if (s.joined && s.caughtUp && s.unsent === 0) {
         return Promise.resolve();
+      }
+
+      writer.flushCoalesced();
+      for (const other of draining.keys()) {
+        other.flushCoalesced();
       }
 
       return new Promise<void>((resolve, reject) => {

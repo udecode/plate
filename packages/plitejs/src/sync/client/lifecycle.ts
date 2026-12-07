@@ -88,6 +88,8 @@ export const attachBrowserLifecycle = ({
     if (disposed) return;
     if (doc?.visibilityState === 'visible') {
       onForeground();
+    } else if (doc?.visibilityState === 'hidden') {
+      onPageHide?.();
     }
   };
 

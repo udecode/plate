@@ -22,6 +22,7 @@ import {
   measureMessage,
   SYNC_CLOSE,
   SYNC_MAX_EVENT_BYTES,
+  SYNC_MAX_RETRY_AFTER_MS,
   SYNC_PING,
   SYNC_PONG,
   type SyncHello,
@@ -156,10 +157,19 @@ const isOptionalPolicyCode = (value: unknown) =>
   value === undefined ||
   (typeof value === 'string' && POLICY_CODE_PATTERN.test(value));
 
+const isOptionalRetryAfterMs = (value: unknown) =>
+  value === undefined ||
+  (typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value > 0 &&
+    value <= SYNC_MAX_RETRY_AFTER_MS);
+
 const isRefusal = (message: Record<string, unknown>) =>
   message.reason === 'epoch'
     ? typeof message.epoch === 'string'
-    : typeof message.reason === 'string' && isOptionalPolicyCode(message.code);
+    : typeof message.reason === 'string' &&
+      isOptionalPolicyCode(message.code) &&
+      isOptionalRetryAfterMs(message.retryAfterMs);
 
 const isAccess = (value: unknown) =>
   value === 'read' || value === 'suggest' || value === 'edit';

@@ -73,6 +73,9 @@ export const SYNC_MAX_BEFORE_WELCOME_BYTES = 16 * 1024;
 /** Largest UTF-8 byte size allowed for one serialized server room event frame. */
 export const SYNC_MAX_EVENT_BYTES = 16 * 1024;
 
+/** Upper bound (ms) for server-provided transient refusal retry hints. */
+export const SYNC_MAX_RETRY_AFTER_MS = 300_000;
+
 const MAX_NESTING = 256;
 
 const QUOTE = 0x22;
@@ -259,7 +262,12 @@ export type SyncReceipt = Readonly<{
         published?: DocumentChangeJson;
         status: SyncSettled;
       }>
-    | Readonly<{ code?: string; reason: SyncSubmitRefusal; status: 'refused' }>
+    | Readonly<{
+        code?: string;
+        reason: SyncSubmitRefusal;
+        retryAfterMs?: number;
+        status: 'refused';
+      }>
     | Readonly<{ epoch: string; reason: 'epoch'; status: 'refused' }>
   );
 

@@ -124,6 +124,13 @@ type UnsettledBatch = Exclude<SavedBatch, { state: 'kept' }>;
 
 const MAX_COALESCE_BATCHES = 256;
 const MAX_COALESCE_BYTES = 64 * 1024;
+const LIVE_TYPING_COALESCE_MS = 180;
+const LIVE_TYPING_BURST_THRESHOLD = 6;
+const LIVE_TYPING_BURST_WINDOW_MS = 500;
+const MIN_RETRY_AFTER_MS = 100;
+const MAX_RETRY_AFTER_STEP_MS = 10_000;
+const MAX_RETRY_AFTER_ATTEMPTS = 8;
+const MAX_RETRY_AFTER_TOTAL_MS = 65_000;
 const DIGEST_PLACEHOLDER = '0'.repeat(64);
 
 const isPlainTextBlockChange = (
@@ -162,7 +169,7 @@ const isPlainCoalescableBatch = (batch: UnsentBatch): boolean =>
   batch.submitWriter === undefined &&
   batch.submitSeq === undefined;
 
-const coalescePlainOfflineRun = ({
+const coalescePlainRun = ({
   base,
   front,
   maxChangeBytes,
@@ -181,8 +188,9 @@ const coalescePlainOfflineRun = ({
   change: DocumentChangeJson;
   drop: readonly number[];
 }> | null => {
-  if (savedLive.has(front.seq) || !isPlainCoalescableBatch(front)) return null;
+  if (!isPlainCoalescableBatch(front)) return null;
 
+  const frontLive = savedLive.has(front.seq);
   const targetBlock = isPlainTextBlockChange(front.change);
 
   if (!targetBlock) return null;
@@ -232,7 +240,7 @@ const coalescePlainOfflineRun = ({
     if (
       !candidate ||
       candidate.state !== 'saved' ||
-      savedLive.has(candidate.seq) ||
+      savedLive.has(candidate.seq) !== frontLive ||
       !isPlainCoalescableBatch(candidate) ||
       referencedTakesBack.has(candidate.seq)
     ) {
@@ -521,6 +529,7 @@ export const createWriter = ({
   asOpened,
   changed,
   clock = systemClock,
+  coalesceMs,
   compiledSchema,
   decide,
   deferInitialShow = false,
@@ -556,6 +565,7 @@ export const createWriter = ({
   asOpened: (document: JsonEditorValue) => JsonEditorValue;
   changed: () => void;
   clock?: Clock;
+  coalesceMs?: number;
   compiledSchema?: CompiledEditorSchema;
   decide: SyncDecide;
   deferInitialShow?: boolean;
@@ -627,8 +637,31 @@ export const createWriter = ({
   let destroyed = false;
   let deferredShow = deferInitialShow;
   let awaitingProjectedSnapshot = false;
+  const effectiveCoalesceMs =
+    coalesceMs ?? (clock === systemClock ? LIVE_TYPING_COALESCE_MS : 0);
   let drifted = false;
   let handedOnConnection = false;
+  let lastPlainLiveSentAt = Number.NEGATIVE_INFINITY;
+  let plainLiveBurstCount = 0;
+  let coalesceTimer: (() => void) | null = null;
+  let flushCoalesceImmediate = false;
+  let retryAfterTimer: (() => void) | null = null;
+  let retryAfterAttempts = 0;
+  let retryAfterTotalMs = 0;
+
+  const clearCoalesceTimer = () => {
+    coalesceTimer?.();
+    coalesceTimer = null;
+  };
+
+  const clearRetryAfter = (resetBudget = false) => {
+    retryAfterTimer?.();
+    retryAfterTimer = null;
+    if (resetBudget) {
+      retryAfterAttempts = 0;
+      retryAfterTotalMs = 0;
+    }
+  };
   const CONDITIONAL_DEADLINE_MS = 15_000;
   type PendingConditional = Readonly<{
     cancelTimer: () => void;
@@ -1101,6 +1134,8 @@ export const createWriter = ({
 
   const stop = (reason: SyncStop) => {
     settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
+    clearCoalesceTimer();
+    clearRetryAfter(true);
     stopped = reason;
     deferredShow = false;
     awaitingProjectedSnapshot = false;
@@ -1769,6 +1804,7 @@ export const createWriter = ({
     showExactly();
     if (entry && !destroyed) rebuild?.(entry);
     stalled = false;
+    clearRetryAfter(true);
     holdOnLink(null);
   };
 
@@ -2348,7 +2384,34 @@ export const createWriter = ({
         !resequenced.has(batch.seq)
       ) {
         resequenceForRetry(batch);
+      } else if (
+        batch.state === 'sent' &&
+        'retryAfterMs' in receipt &&
+        typeof receipt.retryAfterMs === 'number' &&
+        retryAfterAttempts < MAX_RETRY_AFTER_ATTEMPTS &&
+        retryAfterTotalMs < MAX_RETRY_AFTER_TOTAL_MS
+      ) {
+        const delayMs = Math.min(
+          Math.max(MIN_RETRY_AFTER_MS, receipt.retryAfterMs),
+          MAX_RETRY_AFTER_STEP_MS
+        );
+
+        retryAfterAttempts += 1;
+        retryAfterTotalMs += delayMs;
+        clearCoalesceTimer();
+        clearRetryAfter(false);
+        stalled = false;
+        savedFrame = null;
+        handedFrame = null;
+        handedOnConnection = false;
+        holdOnLink(null);
+        putBack(batch);
+        retryAfterTimer = clock.wait(delayMs, () => {
+          retryAfterTimer = null;
+          void freeze();
+        });
       } else {
+        clearRetryAfter(true);
         keep(batch, {
           ...('code' in receipt && receipt.code !== undefined
             ? { code: receipt.code }
@@ -2392,6 +2455,7 @@ export const createWriter = ({
     return destroyed ||
       stopped ||
       pendingConditional !== null ||
+      retryAfterTimer !== null ||
       access === 'read' ||
       awaitingProjectedSnapshot ||
       !link ||
@@ -2442,6 +2506,66 @@ export const createWriter = ({
         }
 
         const live = savedLive.has(seq);
+        const plainTarget = isPlainCoalescableBatch(front)
+          ? isPlainTextBlockChange(change)
+          : null;
+
+        if (
+          effectiveCoalesceMs > 0 &&
+          live &&
+          plainTarget !== null &&
+          !flushCoalesceImmediate
+        ) {
+          const frontIndex = record.batches.indexOf(front);
+          let hasNonCoalescableSuccessor = false;
+          let sameBlockCount = 1;
+
+          if (frontIndex !== -1) {
+            for (let i = frontIndex + 1; i < record.batches.length; i += 1) {
+              const candidate = record.batches[i];
+
+              if (!candidate || candidate.state === 'kept') continue;
+              if (
+                candidate.state !== 'saved' ||
+                savedLive.has(candidate.seq) !== live ||
+                !isPlainCoalescableBatch(candidate) ||
+                isPlainTextBlockChange(candidate.change, plainTarget) === null
+              ) {
+                hasNonCoalescableSuccessor = true;
+                break;
+              }
+              sameBlockCount += 1;
+              if (sameBlockCount >= MAX_COALESCE_BATCHES) {
+                hasNonCoalescableSuccessor = true;
+                break;
+              }
+            }
+          }
+
+          const elapsed = clock.now() - lastPlainLiveSentAt;
+
+          if (elapsed < 0 || elapsed >= LIVE_TYPING_BURST_WINDOW_MS) {
+            plainLiveBurstCount = 0;
+          }
+
+          if (
+            !hasNonCoalescableSuccessor &&
+            plainLiveBurstCount >= LIVE_TYPING_BURST_THRESHOLD &&
+            elapsed >= 0 &&
+            elapsed < effectiveCoalesceMs
+          ) {
+            if (coalesceTimer === null) {
+              coalesceTimer = clock.wait(effectiveCoalesceMs - elapsed, () => {
+                coalesceTimer = null;
+                void freeze();
+              });
+            }
+            break;
+          }
+        }
+
+        clearCoalesceTimer();
+
         const verdict =
           front.decision && origin?.since.length
             ? verdictOf(origin, change)
@@ -2460,7 +2584,7 @@ export const createWriter = ({
 
         const coalesced = saveFailed
           ? null
-          : coalescePlainOfflineRun({
+          : coalescePlainRun({
               base,
               front,
               maxChangeBytes,
@@ -2566,11 +2690,27 @@ export const createWriter = ({
           }
           continue;
         }
+        if (coalesced !== null) {
+          for (const droppedSeq of coalesced.drop) savedLive.delete(droppedSeq);
+        }
+        if (live && plainTarget !== null) {
+          const sentAt = clock.now();
+          const gap = sentAt - lastPlainLiveSentAt;
+
+          plainLiveBurstCount =
+            gap >= 0 && gap < LIVE_TYPING_BURST_WINDOW_MS
+              ? plainLiveBurstCount + 1
+              : 1;
+          lastPlainLiveSentAt = sentAt;
+        }
         savedFrame = sent.frame;
         release();
         changed();
       }
     } finally {
+      if (!record.batches.some((batch) => batch.state === 'saved')) {
+        flushCoalesceImmediate = false;
+      }
       freezing = false;
     }
   };
@@ -2581,6 +2721,7 @@ export const createWriter = ({
       switch (event.type) {
         case 'closed': {
           settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
+          clearCoalesceTimer();
           connectionEpoch += 1;
           clearHeldEvents();
           joined = false;
@@ -3181,6 +3322,8 @@ export const createWriter = ({
         }
       } finally {
         destroyed = true;
+        clearCoalesceTimer();
+        clearRetryAfter(true);
         connectionEpoch += 1;
         clearHeldEvents();
         stopComposing?.();
@@ -3206,6 +3349,12 @@ export const createWriter = ({
     dropLocal: (seq: number) => {
       if (destroyed) return;
       record = applyWrite(record, { drop: [seq] });
+    },
+    flushCoalesced: () => {
+      if (destroyed) return;
+      flushCoalesceImmediate = true;
+      clearCoalesceTimer();
+      void freeze();
     },
     halt: () => stop({ kind: 'invalid' }),
     isDurable: () => writes.isDurable(),
@@ -3403,6 +3552,8 @@ export const createWriter = ({
       if (destroyed) return;
 
       settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
+      clearCoalesceTimer();
+      clearRetryAfter(true);
       connectionEpoch += 1;
       clearHeldEvents();
       joined = false;
@@ -3458,6 +3609,8 @@ export const createWriter = ({
       }
 
       settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
+      clearCoalesceTimer();
+      clearRetryAfter(true);
       connectionEpoch += 1;
       clearHeldEvents();
       stopped = null;
@@ -3566,6 +3719,8 @@ export const createWriter = ({
       save({ head: { ...record.head, offline } });
       if (offline) {
         settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
+        clearCoalesceTimer();
+        clearRetryAfter(true);
         awaitingProjectedSnapshot = false;
         connectionEpoch += 1;
         clearHeldEvents();
