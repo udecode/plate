@@ -861,18 +861,40 @@ type ChildWindow = {
   to: number;
 };
 
+type PendingPropertyUpdate = Readonly<{
+  newProperties: JsonRecord;
+  path: readonly number[];
+  properties: JsonRecord;
+}>;
+
 type CanonicalRootDraft = {
   /** The change from the pass's input to the document before `pending`. */
   composed: RootChange;
   document: DocumentIndex;
   /** The window steps since `composed`, in order. */
   pending: RootChange[];
+  /** Batched property-only updates across disjoint sibling windows at one depth. */
+  pendingNodeUpdates: Array<{ path: readonly number[]; props: JsonRecord }>;
+  pendingPropertyUpdates: PendingPropertyUpdate[];
+};
+
+const flushDraftPropertyUpdates = (draft: CanonicalRootDraft) => {
+  if (draft.pendingPropertyUpdates.length === 0) return;
+
+  const updates = draft.pendingPropertyUpdates;
+  const nodeUpdates = draft.pendingNodeUpdates;
+
+  draft.pendingPropertyUpdates = [];
+  draft.pendingNodeUpdates = [];
+  draft.pending.push(setNodesChange(draft.document, updates));
+  draft.document = draft.document.withNodeUpdates(nodeUpdates);
 };
 
 const addDraftStep = (
   draft: CanonicalRootDraft,
   step: Readonly<{ after: DocumentIndex; change: RootChange }>
 ) => {
+  flushDraftPropertyUpdates(draft);
   draft.pending.push(step.change);
   draft.document = step.after;
 };
@@ -880,6 +902,7 @@ const addDraftStep = (
 // Composing each window's step onto the whole change so far would cost the
 // change's size per window, so the steps compose pairwise once, when read.
 const draftChange = (draft: CanonicalRootDraft) => {
+  flushDraftPropertyUpdates(draft);
   let level = draft.pending;
 
   while (level.length > 1) {
@@ -1231,23 +1254,23 @@ const positionsAfterJoins = (
   };
 };
 
-const tryPropertyOnlyStep = (
-  document: DocumentIndex,
+const collectPropertyOnlyUpdates = (
   path: readonly number[],
   from: number,
   current: readonly Descendant[],
   propertyCanonical: readonly Descendant[]
-) => {
+): {
+  nodeUpdates: Array<{ path: readonly number[]; props: JsonRecord }>;
+  touchesText: boolean;
+  updates: PendingPropertyUpdate[];
+} | null => {
   if (current.length === 0 || current.length !== propertyCanonical.length) {
     return null;
   }
 
-  const updates: Array<{
-    newProperties: JsonRecord;
-    path: readonly number[];
-    properties: JsonRecord;
-  }> = [];
+  const updates: PendingPropertyUpdate[] = [];
   const nodeUpdates: Array<{ path: readonly number[]; props: JsonRecord }> = [];
+  let touchesText = false;
 
   const visit = (
     beforeNode: Descendant,
@@ -1267,6 +1290,7 @@ const tryPropertyOnlyStep = (
       const afterProps = nodeProps(afterNode);
 
       if (!jsonEqual(beforeProps, afterProps)) {
+        touchesText = true;
         updates.push({
           newProperties: afterProps,
           path: nodePath,
@@ -1319,17 +1343,7 @@ const tryPropertyOnlyStep = (
     }
   }
 
-  if (updates.length === 0) {
-    return Object.freeze({
-      after: document,
-      change: RootChange.empty(document.length),
-    });
-  }
-
-  return Object.freeze({
-    after: document.withNodeUpdates(nodeUpdates),
-    change: setNodesChange(document, updates),
-  });
+  return { nodeUpdates, touchesText, updates };
 };
 
 const writePropertiesFirst = (
@@ -1337,26 +1351,31 @@ const writePropertiesFirst = (
   path: readonly number[],
   from: number,
   current: readonly Descendant[],
-  propertyCanonical: readonly Descendant[]
+  propertyCanonical: readonly Descendant[],
+  deferElementOnly = false
 ) => {
   if (sameChildren(propertyCanonical, current)) return current;
 
-  const fastStep = tryPropertyOnlyStep(
-    draft.document,
+  const collected = collectPropertyOnlyUpdates(
     path,
     from,
     current,
     propertyCanonical
   );
 
-  if (fastStep) {
-    if (!fastStep.change.empty) {
-      addDraftStep(draft, fastStep);
+  if (collected) {
+    if (collected.updates.length > 0) {
+      for (const u of collected.updates) draft.pendingPropertyUpdates.push(u);
+      for (const n of collected.nodeUpdates) draft.pendingNodeUpdates.push(n);
+      if (!deferElementOnly || collected.touchesText) {
+        flushDraftPropertyUpdates(draft);
+      }
     }
 
     return propertyCanonical;
   }
 
+  flushDraftPropertyUpdates(draft);
   let index = 0;
 
   while (index < current.length) {
@@ -1503,7 +1522,8 @@ const replaceCanonicalChildWindow = (
   window: ChildWindow,
   beforeDocument: DocumentIndex | null,
   rootChange: RootChange | undefined,
-  options: CanonicalizeOptions = {}
+  options: CanonicalizeOptions = {},
+  skipChildrenNodes?: ReadonlySet<object>
 ) => {
   const rootChildren = draft.document.nodes as NodeList<Descendant>;
   const { document } = draft;
@@ -1557,7 +1577,9 @@ const replaceCanonicalChildWindow = (
         root,
         ancestors,
         false,
-        baselineAt(0)
+        baselineAt(0),
+        undefined,
+        skipChildrenNodes
       );
 
       if (
@@ -1699,7 +1721,8 @@ const replaceCanonicalChildWindow = (
     ancestors,
     false,
     baselineAt(from),
-    carriedFrom(from)
+    carriedFrom(from),
+    skipChildrenNodes
   );
 
   if (droppedBelow && droppedBelow.size > 0) {
@@ -1742,7 +1765,8 @@ const replaceCanonicalChildWindow = (
     path,
     from,
     selected,
-    propertyCanonical
+    propertyCanonical,
+    !inlineContent && !carried
   );
 
   const preserveInlineSpacersAdjacentTo = carryProtectedInlineNodes(
@@ -2121,6 +2145,8 @@ export const constructCanonicalDocumentChange = (
       composed: RootChange.empty(document.length),
       document,
       pending: [],
+      pendingNodeUpdates: [],
+      pendingPropertyUpdates: [],
     };
     const rootChange = getInternalDocumentRootChange(change, root);
     const beforeDocument = options.before
@@ -2280,12 +2306,46 @@ export const constructCanonicalDocumentChange = (
     }
 
     profileCoreDuration('representation-window-apply', () => {
-      for (const { path, window } of [
+      const sortedWindows = [
         ...(localBlockMove ?? []),
         ...windows.values(),
-      ].sort((left, right) =>
-        comparePathsDeepestFirst(left.path, right.path)
-      )) {
+      ].sort((left, right) => comparePathsDeepestFirst(left.path, right.path));
+      const canonicalizedChildren = new Set<object>();
+      const rootCarried = carriedFor(root);
+      const windowOptions = {
+        carried: rootCarried,
+        displacement: options.displacement,
+        displacedFrom,
+        document: after as EditorDocumentValue,
+        orderedPrefixEvents: options.orderedPrefixEvents?.get(root),
+        preserveInlineSpacersAdjacentTo: protectedInlineSpacersFor(root),
+      };
+      let currentDepth = -1;
+      let depthPaths: Array<readonly number[]> = [];
+
+      const finishDepth = () => {
+        flushDraftPropertyUpdates(draft);
+        if (!rootCarried && depthPaths.length > 0) {
+          for (const donePath of depthPaths) {
+            if (donePath.length === 0) continue;
+            const doneNode = getDescendant(
+              draft.document.nodes as NodeList<Descendant>,
+              donePath
+            );
+
+            if (doneNode && ElementApi.isElement(doneNode)) {
+              canonicalizedChildren.add(doneNode);
+            }
+          }
+          depthPaths = [];
+        }
+      };
+
+      for (const { path, window } of sortedWindows) {
+        if (currentDepth !== -1 && path.length !== currentDepth) {
+          finishDepth();
+        }
+        currentDepth = path.length;
         replaceCanonicalChildWindow(
           draft,
           editor,
@@ -2296,16 +2356,14 @@ export const constructCanonicalDocumentChange = (
           window,
           beforeDocument,
           rootChange,
-          {
-            carried: carriedFor(root),
-            displacement: options.displacement,
-            document: after as EditorDocumentValue,
-            orderedPrefixEvents: options.orderedPrefixEvents?.get(root),
-            preserveInlineSpacersAdjacentTo: protectedInlineSpacersFor(root),
-            displacedFrom,
-          }
+          windowOptions,
+          canonicalizedChildren.size > 0 ? canonicalizedChildren : undefined
         );
+        if (!rootCarried && path.length > 0) {
+          depthPaths.push(path);
+        }
       }
+      finishDepth();
     });
 
     const canonical = draftChange(draft);

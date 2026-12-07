@@ -99,7 +99,10 @@ export const isTableColumnSizes = (
 export const getTableColumnSizes = (node: Element) =>
   isTableColumnSizes(node.columnWidths) ? node.columnWidths : undefined;
 
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+
 const freezeMap = <K, V>(map: Map<K, V>): ReadonlyMap<K, V> => {
+  if (IS_PRODUCTION) return map;
   const view: ReadonlyMap<K, V> = {
     [Symbol.iterator]: () => map[Symbol.iterator](),
     entries: () => map.entries(),
@@ -155,7 +158,9 @@ const buildTableGrid = (
 
       while (rowSlots[col]) col += 1;
 
-      const cellPath: Path = Object.freeze([row, cellIndex]);
+      const cellPath: Path = IS_PRODUCTION
+        ? [row, cellIndex]
+        : Object.freeze([row, cellIndex]);
       const rawColSpan = cell.colSpan;
       const rawRowSpan = cell.rowSpan;
       const requestedRowSpan = rawRowSpan === undefined ? 1 : getRowSpan(cell);
@@ -281,17 +286,31 @@ const buildTableGrid = (
     }
   }
 
-  const grid = Object.freeze({
-    anchors: Object.freeze(anchors),
-    anchorsByRow: Object.freeze(anchorsByRow.map((row) => Object.freeze(row))),
-    byCell: freezeMap(byCell),
-    byKey: freezeMap(byKey),
-    byPath: freezeMap(byPath),
-    height,
-    problems: Object.freeze(problems),
-    slots: Object.freeze(slots.map((row) => Object.freeze(row))),
-    width,
-  }) satisfies TableGrid;
+  const grid: TableGrid = IS_PRODUCTION
+    ? {
+        anchors,
+        anchorsByRow,
+        byCell,
+        byKey,
+        byPath,
+        height,
+        problems,
+        slots,
+        width,
+      }
+    : Object.freeze({
+        anchors: Object.freeze(anchors),
+        anchorsByRow: Object.freeze(
+          anchorsByRow.map((row) => Object.freeze(row))
+        ),
+        byCell: freezeMap(byCell),
+        byKey: freezeMap(byKey),
+        byPath: freezeMap(byPath),
+        height,
+        problems: Object.freeze(problems),
+        slots: Object.freeze(slots.map((row) => Object.freeze(row))),
+        width,
+      });
 
   return grid;
 };

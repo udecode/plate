@@ -401,42 +401,44 @@ export const createHistoryBatchGroup = (
     });
   }
 
-  const textTarget = getTarget(
-    commit,
-    root,
-    afterPoint?.path ?? beforePoint?.path ?? null
-  );
   const opensLeafInsert =
     textInsertIntent && !replacedSelection && structureChanged;
 
   if (
     range &&
-    textTarget &&
     (opensLeafInsert || (textChanged && !structureChanged)) &&
     !propertiesChanged
   ) {
-    const beforeLength = range[1] - range[0];
-    const afterLength = range[3] - range[2];
-    const mode =
-      opensLeafInsert || (beforeLength === 0 && afterLength > 0)
-        ? 'insert'
-        : beforeLength > 0 && afterLength === 0
-          ? 'delete'
-          : 'replace';
-
-    return Object.freeze({
-      afterPoint,
-      beforePoint,
-      fromAfter: range[2],
-      fromBefore: range[0],
-      kind: 'text',
-      mode,
-      replacedSelection,
+    const textTarget = getTarget(
+      commit,
       root,
-      target: textTarget,
-      toAfter: range[3],
-      toBefore: range[1],
-    });
+      afterPoint?.path ?? beforePoint?.path ?? null
+    );
+
+    if (textTarget) {
+      const beforeLength = range[1] - range[0];
+      const afterLength = range[3] - range[2];
+      const mode =
+        opensLeafInsert || (beforeLength === 0 && afterLength > 0)
+          ? 'insert'
+          : beforeLength > 0 && afterLength === 0
+            ? 'delete'
+            : 'replace';
+
+      return Object.freeze({
+        afterPoint,
+        beforePoint,
+        fromAfter: range[2],
+        fromBefore: range[0],
+        kind: 'text',
+        mode,
+        replacedSelection,
+        root,
+        target: textTarget,
+        toAfter: range[3],
+        toBefore: range[1],
+      });
+    }
   }
 
   const deletion = getEditorCommitCompletedTextDeletion(commit);

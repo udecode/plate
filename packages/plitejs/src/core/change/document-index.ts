@@ -3,6 +3,7 @@ import {
   isOwnedArray,
   isOwnedJsonValue,
   isStructurallyImmutable,
+  ownJsonValue,
   rememberDocumentNode,
   rememberOwnedArray,
 } from '../clone';
@@ -323,9 +324,10 @@ export const nodeAtPath = (
 // JavaScriptCore takes O(length) to freeze or check Object.isFrozen on large
 // arrays; above a small threshold, track ownership in OWNED_ARRAYS.
 const LARGE_CHILDREN_FREEZE_THRESHOLD = 64;
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
 const freezeChildrenArray = (children: readonly JsonNode[]) => {
-  if (children.length > LARGE_CHILDREN_FREEZE_THRESHOLD) {
+  if (IS_PRODUCTION || children.length > LARGE_CHILDREN_FREEZE_THRESHOLD) {
     rememberOwnedArray(children);
 
     return children;
@@ -337,13 +339,20 @@ const freezeChildrenArray = (children: readonly JsonNode[]) => {
 const freezeElementWithChildren = (
   node: JsonNode,
   children: readonly JsonNode[]
-) =>
-  rememberDocumentNode(
-    Object.freeze({
-      ...node,
-      children: freezeChildrenArray(children),
-    }) as JsonNode
-  );
+) => {
+  const next = {
+    ...node,
+    children: freezeChildrenArray(children),
+  } as JsonNode;
+
+  if (IS_PRODUCTION) {
+    ownJsonValue(next);
+
+    return rememberDocumentNode(next);
+  }
+
+  return rememberDocumentNode(Object.freeze(next));
+};
 
 const elementWithChildren = (
   element: JsonNode,

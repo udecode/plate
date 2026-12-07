@@ -9,7 +9,7 @@ const HOOK_CALL_PATTERN =
 const COMPILER_CACHE_DECL_PATTERN =
   /(?:^|[;,{(\s])([$\w]+)\s*=\s*(?:\(\s*0\s*,\s*[\w$.]+\s*\)|[\w$.]+)\s*\(\s*\d+\s*\)/g;
 const SIDE_EFFECT_SOURCE_PATTERN =
-  /\+\+|--|\+=|-=|\*=|\/=|\]\s*=|\.push\s*\(|\.set\s*\(|\.add\s*\(|\.delete\s*\(|\bdata-testid\b|\[native code\]|\bmock\b|\bref\s*:/;
+  /\+\+|(?<!['"`(])--|\+=|-=|\*=|\/=|\]\s*=|\.push\s*\(|\.set\s*\(|\.add\s*\(|\.delete\s*\(|\bdata-testid\b|\[native code\]|\bmock\b|\bref\s*:/;
 const WRAP_EXTRA_PATTERN = /\brenderPath\b|\battributes\b/;
 const EVENT_PROP_PATTERN = /^on[A-Z]/;
 const PROBE_CHILDREN = Symbol('native-template-children');
@@ -449,25 +449,44 @@ export const probePlateElementComponent = (
   }
 
   if (isReactHostElement(child)) {
-    const wrapperProps = extractPlainHostProps(
-      child.props,
-      RESERVED_ELEMENT_ATTRS,
-      false
-    );
+    const wrapperTags: string[] = [];
+    const wrapperClassNames: Array<string | undefined> = [];
+    const wrapperAttrs: Array<Readonly<Record<string, string>> | undefined> =
+      [];
+    const wrapperStyles: Array<
+      Readonly<Record<string, string | number | undefined>> | undefined
+    > = [];
+    let current: unknown = child;
+    let depth = 0;
 
-    if (!wrapperProps) return null;
-    if (child.props.children === PROBE_CHILDREN) {
+    while (isReactHostElement(current) && depth < 6) {
+      const wrapperProps = extractPlainHostProps(
+        current.props,
+        RESERVED_ELEMENT_ATTRS,
+        false
+      );
+
+      if (!wrapperProps) return null;
+      wrapperTags.push(current.type);
+      wrapperClassNames.push(wrapperProps.className);
+      wrapperAttrs.push(wrapperProps.attrs);
+      wrapperStyles.push(wrapperProps.style);
+      current = current.props.children;
+      depth += 1;
+    }
+
+    if (current === PROBE_CHILDREN) {
       return {
         attrs: outerProps.attrs,
         className,
         style: outerProps.style,
         tag: hostVdom.type,
-        wrapperAttrs: wrapperProps.attrs ? [wrapperProps.attrs] : undefined,
-        wrapperClassNames: wrapperProps.className
-          ? [wrapperProps.className]
+        wrapperAttrs: wrapperAttrs.some(Boolean) ? wrapperAttrs : undefined,
+        wrapperClassNames: wrapperClassNames.some(Boolean)
+          ? wrapperClassNames
           : undefined,
-        wrapperStyles: wrapperProps.style ? [wrapperProps.style] : undefined,
-        wrapperTags: [child.type],
+        wrapperStyles: wrapperStyles.some(Boolean) ? wrapperStyles : undefined,
+        wrapperTags,
       };
     }
   }

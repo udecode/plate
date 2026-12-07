@@ -1,12 +1,14 @@
 import type { ChildRun } from '../core/change/root-change';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { keepElementIds } from '../core/element-id';
+import { getCompiledEditorSchema } from '../core/plugin-registry';
 import {
   applyBuiltDocumentChange,
   getChildren,
   getCurrentSelectionRoot,
   getEditorUpdateRoot,
   getLiveSelection,
+  getReadProjectionLane,
 } from '../core/public-state';
 import { withoutPlacement } from '../core/view-carets';
 import {
@@ -25,7 +27,67 @@ import {
   type Value,
 } from '../interfaces';
 import type { NodeReplaceChildrenOptions } from '../interfaces/transforms/node';
-import { getNodeKeyForNode } from '../utils/node-keys';
+import { getNodeKeyForNode, setNodeKey } from '../utils/node-keys';
+
+const mintMissingElementIds = (
+  editor: AnyEditor,
+  owner: AnyEditor,
+  nodes: readonly Descendant[]
+): readonly Descendant[] => {
+  const compiled = getCompiledEditorSchema(editor);
+  const reservedIdKey =
+    typeof compiled.reservedElementId?.key === 'string'
+      ? compiled.reservedElementId.key
+      : undefined;
+
+  if (reservedIdKey === undefined) return nodes;
+
+  const lane = getReadProjectionLane(owner);
+  const fill = (node: Descendant): Descendant => {
+    if (!NodeApi.isElement(node)) return node;
+
+    const needsId = !Object.hasOwn(node, reservedIdKey);
+    let nextChildren: Descendant[] | null = null;
+
+    for (let i = 0; i < node.children.length; i += 1) {
+      const child = node.children[i];
+      const nextChild = fill(child);
+
+      if (nextChild !== child) {
+        if (!nextChildren) nextChildren = node.children.slice();
+        nextChildren[i] = nextChild;
+      }
+    }
+
+    if (!needsId && !nextChildren) return node;
+
+    const nextNode: Descendant = {
+      ...node,
+      ...(needsId ? { [reservedIdKey]: compiled.elementIdMint.next() } : {}),
+      ...(nextChildren ? { children: nextChildren } : {}),
+    };
+    const existingKey = getNodeKeyForNode(node, owner, lane);
+
+    if (existingKey) {
+      setNodeKey(nextNode, owner, existingKey, lane);
+    }
+
+    return nextNode;
+  };
+
+  let changed: Descendant[] | null = null;
+
+  for (let i = 0; i < nodes.length; i += 1) {
+    const next = fill(nodes[i]);
+
+    if (next !== nodes[i]) {
+      if (!changed) changed = nodes.slice();
+      changed[i] = next;
+    }
+  }
+
+  return changed ?? nodes;
+};
 
 const getParentChildren = <V extends Value>(
   editor: AnyEditor<V>,
@@ -237,7 +299,7 @@ export const replaceChildren = <
 
     for (let i = 0; i < extractedRuns.length; i += 1) {
       const run = extractedRuns[i];
-      const nextSlice = keptSlices[i];
+      const nextSlice = mintMissingElementIds(editor, owner, keptSlices[i]);
 
       finalRuns.push({
         children: nextSlice,
@@ -294,7 +356,10 @@ export const replaceChildren = <
     return;
   }
 
-  const [children] = keepElementIds(owner, [[replacedChildren, replacements]]);
+  const [keptChildren] = keepElementIds(owner, [
+    [replacedChildren, replacements],
+  ]);
+  const children = mintMissingElementIds(editor, owner, keptChildren);
   const updateRoot = getEditorUpdateRoot(editor);
   const liveSelection = getLiveSelection(editor);
   const selection =

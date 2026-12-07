@@ -82,7 +82,11 @@ export const applyStyleObject = (
         ? `${value}px`
         : String(value);
 
-    (element.style as unknown as Record<string, string>)[key] = cssValue;
+    if (key.startsWith('--')) {
+      element.style.setProperty(key, cssValue);
+    } else {
+      (element.style as unknown as Record<string, string>)[key] = cssValue;
+    }
   }
 };
 
@@ -163,8 +167,14 @@ export const syncElementRenderedAttributes = (
             ? `${baseStyleVal}px`
             : String(baseStyleVal);
 
-        (element.style as unknown as Record<string, string>)[styleKey] =
-          cssValue;
+        if (styleKey.startsWith('--')) {
+          element.style.setProperty(styleKey, cssValue);
+        } else {
+          (element.style as unknown as Record<string, string>)[styleKey] =
+            cssValue;
+        }
+      } else if (styleKey.startsWith('--')) {
+        element.style.removeProperty(styleKey);
       } else {
         (element.style as unknown as Record<string, string>)[styleKey] = '';
       }
@@ -208,8 +218,12 @@ export const syncElementRenderedAttributes = (
             ? `${styleVal}px`
             : String(styleVal);
 
-        (element.style as unknown as Record<string, string>)[styleKey] =
-          cssValue;
+        if (styleKey.startsWith('--')) {
+          element.style.setProperty(styleKey, cssValue);
+        } else {
+          (element.style as unknown as Record<string, string>)[styleKey] =
+            cssValue;
+        }
         applied.styleKeys.push(styleKey);
       }
       continue;

@@ -489,7 +489,8 @@ export type InternalEditorSchemaApi<V extends Value = Value> =
         from: number;
         afterLength: number;
       }>,
-      carried?: CarriedPropertyHook
+      carried?: CarriedPropertyHook,
+      skipChildrenNodes?: ReadonlySet<object>
     ) => readonly Descendant[];
     copyChildren: (
       children: readonly Descendant[],
@@ -4094,7 +4095,8 @@ export const createEditorSchema = <V extends Value = Value>(
       shift: number;
     }>,
     carried?: CarriedPropertyHook,
-    prefix: readonly number[] = []
+    prefix: readonly number[] = [],
+    skipChildrenNodes?: ReadonlySet<object>
   ): readonly Descendant[] => {
     let canonical: Descendant[] | null = null;
 
@@ -4172,22 +4174,26 @@ export const createEditorSchema = <V extends Value = Value>(
             }
           }
 
-          const nested = canonicalizeDeclarativeChildren(
-            node.children,
-            schema,
-            root,
-            ancestors.length === 0
-              ? [updatedNode]
-              : [updatedNode, ...ancestors],
-            dropMisplaced,
-            previousChildren && {
-              children: previousChildren,
-              from: 0,
-              shift: previousChildren.length - node.children.length,
-            },
-            carried,
-            path
-          );
+          const nested =
+            updatedNode === node && !carried && skipChildrenNodes?.has(node)
+              ? node.children
+              : canonicalizeDeclarativeChildren(
+                  node.children,
+                  schema,
+                  root,
+                  ancestors.length === 0
+                    ? [updatedNode]
+                    : [updatedNode, ...ancestors],
+                  dropMisplaced,
+                  previousChildren && {
+                    children: previousChildren,
+                    from: 0,
+                    shift: previousChildren.length - node.children.length,
+                  },
+                  carried,
+                  path,
+                  skipChildrenNodes
+                );
 
           nextNode =
             updatedNode === node && nested === node.children
@@ -4208,20 +4214,26 @@ export const createEditorSchema = <V extends Value = Value>(
             carriedKey
           );
           const candidate = properties as unknown as Element;
-          const nested = canonicalizeDeclarativeChildren(
-            node.children,
-            schema,
-            root,
-            ancestors.length === 0 ? [candidate] : [candidate, ...ancestors],
-            dropMisplaced,
-            previousChildren && {
-              children: previousChildren,
-              from: 0,
-              shift: previousChildren.length - node.children.length,
-            },
-            carried,
-            path
-          );
+          const nested =
+            candidate === node && !carried && skipChildrenNodes?.has(node)
+              ? node.children
+              : canonicalizeDeclarativeChildren(
+                  node.children,
+                  schema,
+                  root,
+                  ancestors.length === 0
+                    ? [candidate]
+                    : [candidate, ...ancestors],
+                  dropMisplaced,
+                  previousChildren && {
+                    children: previousChildren,
+                    from: 0,
+                    shift: previousChildren.length - node.children.length,
+                  },
+                  carried,
+                  path,
+                  skipChildrenNodes
+                );
 
           nextNode =
             candidate === node && nested === node.children
@@ -4242,7 +4254,15 @@ export const createEditorSchema = <V extends Value = Value>(
   };
 
   const canonicalizeChildren: InternalEditorSchemaApi['canonicalizeChildren'] =
-    (children, root, ancestors, dropMisplaced, baseline, carried) => {
+    (
+      children,
+      root,
+      ancestors,
+      dropMisplaced,
+      baseline,
+      carried,
+      skipChildrenNodes
+    ) => {
       const schema = getDeclarativeSchema();
       // Only the validated immutable before-root can prove unchanged properties.
       let previous: NodeList<Descendant> | undefined =
@@ -4282,7 +4302,9 @@ export const createEditorSchema = <V extends Value = Value>(
                   shift: previous.length - baseline.afterLength,
                 }
               : undefined,
-            carried
+            carried,
+            undefined,
+            skipChildrenNodes
           )
         : children;
 

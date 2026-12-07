@@ -512,6 +512,7 @@ const getElementCacheKey = (
 ): string | null => {
   const type = typeof element.type === 'string' ? element.type : '';
   let levelStr = '';
+  let headerStr = '';
 
   for (const key in element) {
     if (
@@ -532,11 +533,15 @@ const getElementCacheKey = (
       levelStr = String(val);
       continue;
     }
+    if (key === 'header' && typeof val === 'boolean') {
+      headerStr = val ? '1' : '0';
+      continue;
+    }
 
     return null;
   }
 
-  return `${type}|${levelStr}|${isInline ? '1' : '0'}`;
+  return `${type}|${levelStr}|${headerStr}|${isInline ? '1' : '0'}`;
 };
 
 export const createBlockFlowSpecResolver = ({

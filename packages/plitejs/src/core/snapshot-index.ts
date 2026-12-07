@@ -1734,8 +1734,10 @@ const mapChangedNodeKeys = (
 
         paths.set(pathKey(candidate), candidate);
       }
+
+      return;
     }
-    for (const position of [from, to]) {
+    for (const position of from === to ? [from] : [from, to]) {
       for (const { path } of document.nodeRangesTouching(position)) {
         const candidate = [...path] as Path;
 
