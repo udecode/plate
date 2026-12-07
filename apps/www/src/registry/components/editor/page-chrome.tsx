@@ -44,6 +44,7 @@ import {
 } from 'platejs/pagination/react';
 import {
   BookmarkPlugin as PlateBookmarkPlugin,
+  PageFlowPlugin as PlatePageFlowPlugin,
   type Editor,
   type EditorElementProps,
   type WrapContentProps,
@@ -83,7 +84,6 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import {
   BaseCrossRefPlugin,
   BaseInlineCaptionPlugin,
-  BasePageFlowPlugin,
   BaseSectionBreakPlugin,
   BaseTableOfCaptionsPlugin,
   PAGE_CHROME_BOOKMARK_TARGET_PLUGINS,
@@ -104,7 +104,7 @@ import {
 } from './page-chrome-static';
 
 export const SectionBreakPlugin = toReactPlugin(BaseSectionBreakPlugin);
-export const PageFlowPlugin = toReactPlugin(BasePageFlowPlugin);
+export const PageFlowPlugin = PlatePageFlowPlugin;
 export const BookmarkPlugin = PlateBookmarkPlugin.extend({
   inject: {
     isBlock: true,
