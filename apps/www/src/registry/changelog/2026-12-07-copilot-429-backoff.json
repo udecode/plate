@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-copilot-429-backoff",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-copilot-429-backoff.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Add client-side HTTP 429 cooldown and Retry-After backoff for copilot completions",
+  "targets": [
+    {
+      "name": "copilot",
+      "files": ["apps/www/src/registry/components/editor/copilot.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-copilot-client-side-http-429-be0b52b7",
+      "kind": "fix",
+      "summary": "Add client-side HTTP 429 cooldown and Retry-After backoff for copilot completions",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["copilot"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-copilot-429-backoff",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

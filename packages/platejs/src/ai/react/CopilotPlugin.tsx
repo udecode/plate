@@ -1350,11 +1350,14 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
             !isHistoryRestore &&
             (!commit.changes.empty || commit.selectionChanged) &&
             context.store.get().shouldAbort &&
-            !commit.tags.includes(COPILOT_SKIP_ABORT_TAG) &&
-            (live !== null || context.store.get().abortController)
+            !commit.tags.includes(COPILOT_SKIP_ABORT_TAG)
           ) {
-            rejectOutsideTx();
-            stop();
+            if (live !== null || context.store.get().abortController) {
+              rejectOutsideTx();
+              stop();
+            } else {
+              debouncedTrigger?.cancel();
+            }
           } else if (isHistoric && context.store.get().abortController) {
             stop();
           }

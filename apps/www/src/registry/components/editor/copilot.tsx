@@ -207,6 +207,134 @@ Rules:
 - CRITICAL: Stay in the same block on a single line. Never output newlines or block syntax (>, #, -, 1., \`\`\`).
 - If no context is provided or no continuation makes sense, return an empty response without explanation.`;
 
+export function parseCopilotRetryAfterMs(
+  headerValue: string | null,
+  now = Date.now()
+) {
+  const value = headerValue?.trim();
+
+  if (!value) return null;
+
+  const ms = /^\d+$/.test(value)
+    ? Number(value) * 1000
+    : Date.parse(value) - now;
+
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
+
+type CopilotCooldownStorage = Pick<
+  Storage,
+  'getItem' | 'removeItem' | 'setItem'
+>;
+
+const getSessionStorage = () => {
+  try {
+    return globalThis.sessionStorage ?? null;
+  } catch {
+    return null;
+  }
+};
+
+const createSilentCompletionResponse = () => Response.json({ text: '' });
+
+export function createCopilotRateLimitController({
+  baseBackoffMs = 30_000,
+  maxBackoffMs = 300_000,
+  minRetryAfterMs = 5000,
+  now = () => Date.now(),
+  storage,
+  storageKey = 'copilot:cooldown',
+}: {
+  baseBackoffMs?: number;
+  maxBackoffMs?: number;
+  minRetryAfterMs?: number;
+  now?: () => number;
+  storage?: CopilotCooldownStorage | null;
+  storageKey?: string;
+} = {}) {
+  let blockedUntil = 0;
+  let consecutive429s = 0;
+
+  const resolveStorage = () =>
+    storage === undefined ? getSessionStorage() : storage;
+
+  const readBlockedUntil = () => {
+    try {
+      const stored = Number(resolveStorage()?.getItem(storageKey) ?? 0);
+
+      return Number.isFinite(stored)
+        ? Math.max(blockedUntil, stored)
+        : blockedUntil;
+    } catch {
+      return blockedUntil;
+    }
+  };
+
+  const writeBlockedUntil = (value: number) => {
+    blockedUntil = value;
+
+    try {
+      if (value > 0) {
+        resolveStorage()?.setItem(storageKey, String(value));
+      } else {
+        resolveStorage()?.removeItem(storageKey);
+      }
+    } catch {
+      // Restricted storage still keeps the in-memory cooldown.
+    }
+  };
+
+  const isCoolingDown = () => now() < readBlockedUntil();
+
+  const recordRateLimit = (response: Pick<Response, 'headers'>) => {
+    consecutive429s += 1;
+
+    const retryAfterMs = parseCopilotRetryAfterMs(
+      response.headers.get('Retry-After'),
+      now()
+    );
+    const delayMs =
+      retryAfterMs === null
+        ? Math.min(maxBackoffMs, baseBackoffMs * 2 ** (consecutive429s - 1))
+        : Math.min(maxBackoffMs, Math.max(minRetryAfterMs, retryAfterMs));
+
+    writeBlockedUntil(now() + delayMs);
+
+    return delayMs;
+  };
+
+  const recordSuccess = () => {
+    consecutive429s = 0;
+    writeBlockedUntil(0);
+  };
+
+  return {
+    isCoolingDown,
+    recordRateLimit,
+    recordSuccess,
+    reset: recordSuccess,
+    wrapFetch:
+      (baseFetch?: typeof fetch) =>
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (isCoolingDown()) return createSilentCompletionResponse();
+
+        const response = await (baseFetch ?? globalThis.fetch)(input, init);
+
+        if (response.status === 429) {
+          recordRateLimit(response);
+          void response.body?.cancel().catch(() => {});
+
+          return createSilentCompletionResponse();
+        }
+        if (response.ok) recordSuccess();
+
+        return response;
+      },
+  };
+}
+
+const copilotRateLimit = createCopilotRateLimitController();
+
 export const CopilotKit = [
   CopilotPlugin.configure({
     initialState: {
@@ -221,6 +349,7 @@ export const CopilotKit = [
             system: COPILOT_SYSTEM_PROMPT,
           };
         },
+        fetch: copilotRateLimit.wrapFetch(),
       },
       debounceDelay: 500,
       filter: aiVisibilityFilter,
