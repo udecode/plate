@@ -1,5 +1,25 @@
 # platejs
 
+## 54.0.0-beta.32
+
+### Patch Changes
+
+- [`59d2bf7`](https://github.com/udecode/plate/commit/59d2bf72a61730cd90df8ac15d36e4408541a0a3) by [@zbeyens](https://github.com/zbeyens) – Add in-process `completeOptions.complete` callback support to `CopilotPlugin` (`platejs/ai/react`) for sync, async, and `AsyncIterable<string>` completions alongside HTTP `api` transport.
+
+- [`c32c004`](https://github.com/udecode/plate/commit/c32c004524234e2882daf47e26135672a120bbda) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `BaseParagraphBorderPlugin` / `ParagraphBorderPlugin` and `BaseParagraphShadingPlugin` / `ParagraphShadingPlugin` with typed block-level paragraph borders (`top`, `bottom`, `left`, `right`, `between`, width, dash style, color, padding), full-width block shading distinct from inline highlight, adjacent-paragraph border and margin collapsing, and HTML/Markdown/static rendering parity
+
+- [`56c7bec`](https://github.com/udecode/plate/commit/56c7bec90d95c5138651ce6dcf1657e829a68d75) by [@zbeyens](https://github.com/zbeyens) – Add 9 edge-safe headless subpaths (`platejs/approvals`, `platejs/doc-audio`, `platejs/doc-share`, `platejs/format-blocks`, `platejs/guardrails`, `platejs/meeting-docs`, `platejs/page-chrome`, `platejs/playbook`, `platejs/smart-chip`) for pure ES2023+DOM governance, audio, sharing, format-transfer, guardrails, meeting notes, page chrome, legal playbook, and smart-chip engines.
+
+- [`be849c4`](https://github.com/udecode/plate/commit/be849c435680677752f8d528e7c8b9098787b16d) by [@zbeyens](https://github.com/zbeyens) – Promote the final 11 edge-safe headless AI and MCP Apps engines (`platejs/ai/{artifacts,automations,blocks,canvas,memory,policy,prompt,research,starter,workspace}` and `platejs/mcp-apps`) into single-source `platejs` subpaths with shared internal `edge-crypto` SHA-256/HMAC-SHA-256 primitives, zero Node/React dependencies, and strict ES2023+DOM isolation.
+
+- [`257e8dc`](https://github.com/udecode/plate/commit/257e8dc8444b806676844cf0a4f15277bc44c43a) by [@zbeyens](https://github.com/zbeyens) – Re-export `isComposingKeyEvent`, `ComposingKeyEventLike`, and `ComposingEditorLike` from `platejs/react`, accept React keyboard events in `shouldHandleShortcut` and `matchShortcut`, and apply the unified IME composition guard across shortcut, combobox, table, ink, board, resizable, and CodeMirror handlers.
+
+- [`69c1054`](https://github.com/udecode/plate/commit/69c1054db6f18ead8e898945adca3d6c212f3c09) by [@zbeyens](https://github.com/zbeyens) – Add continuous start/end and first-line/hanging paragraph indents (`indentStart`, `indentEnd`, `firstLineIndent`, `setParagraphIndent`), paragraph before/after spacing (`spaceBefore`, `spaceAfter`, `setSpacing`, `clearSpacing`), and first-party `BasePageFlowPlugin` / `PageFlowPlugin` (`keepWithNext` and pagination flow hints) with HTML and DOCX import/export round-trip.
+
+- [`9482f79`](https://github.com/udecode/plate/commit/9482f794155d573a562353eda9fe7d367b66dbe5) by [@zbeyens](https://github.com/zbeyens) – Export headless `PromptEditorPlugin` (`PROMPT_EDITOR_RECEIVE_TAG`, `PromptEditorPluginState`, `PromptEditorDefinition`) from `platejs/prompt-editor` with plain/Markdown paste normalization, unknown mention chip stripping, active-trigger Copilot suppression, IME-safe plain Enter submission, and controlled value sync.
+
 ## 54.0.0-beta.31
 
 ### Patch Changes

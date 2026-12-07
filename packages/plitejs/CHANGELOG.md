@@ -1,5 +1,19 @@
 # plite
 
+## 54.0.0-beta.32
+
+### Patch Changes
+
+- [`95e5a46`](https://github.com/udecode/plate/commit/95e5a469ff01f4aac7e939f0bab573d8cf6a5990) by [@zbeyens](https://github.com/zbeyens) – Skip no-op outbox tail rebasing when settling verbatim accepted sync commits
+
+- [`257e8dc`](https://github.com/udecode/plate/commit/257e8dc8444b806676844cf0a4f15277bc44c43a) by [@zbeyens](https://github.com/zbeyens) – Accept React `nativeEvent` composition signals and an optional editor in `isComposingKeyEvent`, re-export `isComposingKeyEvent`, `ComposingKeyEventLike`, and `ComposingEditorLike` from `plitejs/react`, and guard stale-composition teardown and history shortcuts with it.
+
+- [`bc020fd`](https://github.com/udecode/plate/commit/bc020fd309fc827b3b9391ad13e747c0a2326bf4) by [@zbeyens](https://github.com/zbeyens) – Skip unchanged page-break margin re-measurement and batch changed break-boundary checks under a single measuring toggle in `PaginationSurface` so multi-page documents avoid per-break synchronous layout thrashing.
+
+- [`69c1054`](https://github.com/udecode/plate/commit/69c1054db6f18ead8e898945adca3d6c212f3c09) by [@zbeyens](https://github.com/zbeyens) – Add `@media print` break rules for `data-editor-keep-with-next`, `data-editor-keep-lines-together`, `data-editor-page-break-before`, and `data-editor-widow-control`, and re-measure authored block margins across active page-break gaps during incremental pagination reflow.
+
+- [`7de8ec2`](https://github.com/udecode/plate/commit/7de8ec2d70003c6adafbb428c0790c44218e9103) by [@zbeyens](https://github.com/zbeyens) – Preserve focus and avoid void selection when interacting with void toolbars, application widgets, non-inline chrome links, and read-only controls
+
 ## 54.0.0-beta.31
 
 ### Patch Changes
