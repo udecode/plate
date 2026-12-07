@@ -906,7 +906,19 @@ const createEncodeContext = (
     node,
     preserve: (...keys: readonly string[]) => {
       for (const key of keys) {
-        if (!compiled.ownedPropertyKeys.has(key)) {
+        const canClaimForeignTargetProperty =
+          compiled.owner !== compiled.targetPlugin &&
+          compiled.targetType !== null &&
+          options.state.schema.property({
+            key,
+            placement: 'element',
+            type: compiled.targetType,
+          }) !== null;
+
+        if (
+          !compiled.ownedPropertyKeys.has(key) &&
+          !canClaimForeignTargetProperty
+        ) {
           throw new Error(
             `Markdown node mapping "${compiled.owner}" cannot preserve "${key}": it is not a property of "${compiled.targetPlugin}".`
           );

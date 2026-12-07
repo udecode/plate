@@ -21,6 +21,9 @@
   "include": ["../src/react/features/basic-styles/**/*"],
   "references": [
     {
+      "path": "./core.json"
+    },
+    {
       "path": "./react-core.json"
     },
     {

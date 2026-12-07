@@ -49,6 +49,8 @@ export const PLUGINS = {
   mention: 'mention',
   override: 'override',
   paragraph: 'paragraph',
+  paragraphBorder: 'paragraphBorder',
+  paragraphShading: 'paragraphShading',
   reference: 'reference',
   script: 'script',
   singleBlock: 'singleBlock',

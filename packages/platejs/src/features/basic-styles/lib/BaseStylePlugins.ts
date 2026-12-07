@@ -22,6 +22,7 @@ import {
 import { hasNonWritableAt } from '../../../facade';
 import type { AnyBasePlugin } from '../../../lib/plugin/BasePlugin';
 import { isSafeStyleValue } from '../../../lib/plugins/html/cssSafety.internal';
+import { isHtmlBlockElement } from '../../../lib/plugins/html/htmlDom';
 import { formatting } from './BaseFormattingPlugin';
 
 const lineHeightRegex =
@@ -208,6 +209,13 @@ const decodeTextStyle = (
   const value = element.style[key];
 
   if (!value) return undefined;
+  if (
+    key === 'backgroundColor' &&
+    registry.has(PLUGINS.paragraphShading) &&
+    isHtmlBlockElement(element)
+  ) {
+    return undefined;
+  }
   if (!isSafeStyleValue(value)) {
     report({
       action: 'dropped',

@@ -85,6 +85,10 @@ const collect = (editor: object) => {
         if (!target) return;
 
         const binding = getCompiledPlateModelBinding(editor, target);
+        const ownerBinding =
+          target === owner
+            ? binding
+            : getCompiledPlateModelBinding(editor, owner);
         const targetKey =
           binding?.propertyKey ??
           (!binding?.elementType && binding?.elementPropertyKeys.length === 1
@@ -101,6 +105,17 @@ const collect = (editor: object) => {
             `Plate node mapping target "${target.name}" must own an element type or property key.`
           );
         }
+        const ownedPropertyKeys =
+          ownerBinding &&
+          ownerBinding !== binding &&
+          ownerBinding.elementPropertyKeys.length > 0
+            ? Object.freeze([
+                ...new Set([
+                  ...binding.elementPropertyKeys,
+                  ...ownerBinding.elementPropertyKeys,
+                ]),
+              ])
+            : binding.elementPropertyKeys;
         const { target: _target, ...publicDeclaration } = declaration;
         const formatContributions = byFormat.get(format) ?? [];
 
@@ -110,7 +125,7 @@ const collect = (editor: object) => {
             format,
             owner: owner.name,
             ownerPlugin: owner,
-            ownedPropertyKeys: binding.elementPropertyKeys,
+            ownedPropertyKeys,
             schema: binding.schema,
             targetKind: binding.kind,
             targetKey,

@@ -1,4 +1,10 @@
 import {
+  ElementApi,
+  type Descendant,
+  type EditorCommit,
+  type NodeKey,
+} from '../../../core';
+import {
   BaseBookmarkPlugin,
   BaseFontBackgroundColorPlugin,
   BaseFontColorPlugin,
@@ -6,9 +12,66 @@ import {
   BaseFontSizePlugin,
   BaseFormattingPlugin,
   BaseLineHeightPlugin,
+  BaseParagraphBorderPlugin,
+  BaseParagraphShadingPlugin,
   BaseTextAlignPlugin,
+  isParagraphBorder,
+  isParagraphShading,
 } from '../../../features/basic-styles/lib';
 import { NavigationFeedbackPlugin, toReactPlugin } from '../../core';
+import type { Editor } from '../../editor/Editor';
+import { redrawBlocks } from '../../internal/block-redraws';
+
+const hasParagraphStyle = (node: Descendant | undefined) =>
+  Boolean(
+    node &&
+    ElementApi.isElement(node) &&
+    (isParagraphBorder(node.paragraphBorder) ||
+      isParagraphShading(node.paragraphShading))
+  );
+
+const redrawAdjacentParagraphStyles = (
+  editor: Editor,
+  commit: EditorCommit
+) => {
+  if (
+    !commit.changed.has('structure') &&
+    !commit.changed.has('properties') &&
+    !commit.changed.has('replace')
+  ) {
+    return;
+  }
+
+  const before = commit.before.children;
+  const after = commit.after.children;
+  const maxLength = Math.max(before.length, after.length);
+  const indices = new Set<number>();
+
+  for (let i = 0; i < maxLength; i += 1) {
+    if (before[i] === after[i]) continue;
+    if (
+      hasParagraphStyle(before[i]) ||
+      hasParagraphStyle(after[i]) ||
+      hasParagraphStyle(after[i - 1]) ||
+      hasParagraphStyle(after[i + 1])
+    ) {
+      if (i > 0 && i - 1 < after.length) indices.add(i - 1);
+      if (i + 1 < after.length) indices.add(i + 1);
+    }
+  }
+
+  if (indices.size === 0) return;
+
+  const keys: NodeKey[] = [];
+
+  for (const index of indices) {
+    const key = editor.key([index]);
+
+    if (key) keys.push(key);
+  }
+
+  if (keys.length > 0) redrawBlocks(editor, keys);
+};
 
 export const FontBackgroundColorPlugin = toReactPlugin(
   BaseFontBackgroundColorPlugin
@@ -18,6 +81,28 @@ export const FontFamilyPlugin = toReactPlugin(BaseFontFamilyPlugin);
 export const FontSizePlugin = toReactPlugin(BaseFontSizePlugin);
 export const LineHeightPlugin = toReactPlugin(BaseLineHeightPlugin);
 export const TextAlignPlugin = toReactPlugin(BaseTextAlignPlugin);
+
+/** Block-level paragraph borders with live adjacent-paragraph border collapse updates. */
+export const ParagraphBorderPlugin = toReactPlugin(
+  BaseParagraphBorderPlugin
+).extend({
+  on: {
+    commit({ commit, editor }) {
+      redrawAdjacentParagraphStyles(editor, commit);
+    },
+  },
+});
+
+/** Full-width paragraph background shading with live adjacent-paragraph margin collapse updates. */
+export const ParagraphShadingPlugin = toReactPlugin(
+  BaseParagraphShadingPlugin
+).extend({
+  on: {
+    commit({ commit, editor }) {
+      redrawAdjacentParagraphStyles(editor, commit);
+    },
+  },
+});
 
 /** Clear formatting and transform text capitalization in React editors, with `clear` bound to `Mod+\`. */
 export const FormattingPlugin = toReactPlugin(BaseFormattingPlugin, {

@@ -1,6 +1,10 @@
 import React from 'react';
 
-import type { NodeKey, Path } from '../../facade';
+import {
+  getInternalEditorRuntimeOwner,
+  type NodeKey,
+  type Path,
+} from '../../facade';
 import type { Editor } from '../editor/Editor';
 
 type Redraws = Readonly<{
@@ -9,13 +13,14 @@ type Redraws = Readonly<{
 }>;
 
 const REDRAWS = new WeakMap<Editor, Redraws>();
+const VIEWS_BY_OWNER = new WeakMap<object, Set<Editor>>();
 
 export const BlockRedrawContext = React.createContext(0);
 
 const subscribeNothing = () => () => {};
 const noVersion = () => 0;
 
-export const redrawBlocks = (view: Editor, keys: readonly NodeKey[]) => {
+const redrawViewBlocks = (view: Editor, keys: readonly NodeKey[]) => {
   const redraws = REDRAWS.get(view);
 
   if (!redraws) return;
@@ -28,6 +33,21 @@ export const redrawBlocks = (view: Editor, keys: readonly NodeKey[]) => {
   }
 };
 
+export const redrawBlocks = (view: Editor, keys: readonly NodeKey[]) => {
+  if (REDRAWS.has(view)) {
+    redrawViewBlocks(view, keys);
+
+    return;
+  }
+
+  const views = VIEWS_BY_OWNER.get(getInternalEditorRuntimeOwner(view));
+
+  if (!views) return;
+  for (const mountedView of views) {
+    redrawViewBlocks(mountedView, keys);
+  }
+};
+
 const subscribe = (view: Editor, key: NodeKey, listener: () => void) => {
   let redraws = REDRAWS.get(view);
 
@@ -35,6 +55,15 @@ const subscribe = (view: Editor, key: NodeKey, listener: () => void) => {
     redraws = { listeners: new Map(), versions: new Map() };
     REDRAWS.set(view, redraws);
   }
+
+  const owner = getInternalEditorRuntimeOwner(view);
+  let views = VIEWS_BY_OWNER.get(owner);
+
+  if (!views) {
+    views = new Set();
+    VIEWS_BY_OWNER.set(owner, views);
+  }
+  views.add(view);
 
   const listeners = redraws.listeners.get(key) ?? new Set<() => void>();
 
@@ -46,6 +75,10 @@ const subscribe = (view: Editor, key: NodeKey, listener: () => void) => {
     if (listeners.size === 0 && redraws.listeners.get(key) === listeners) {
       redraws.listeners.delete(key);
       redraws.versions.delete(key);
+    }
+    if (redraws.listeners.size === 0 && REDRAWS.get(view) === redraws) {
+      REDRAWS.delete(view);
+      views?.delete(view);
     }
   };
 };

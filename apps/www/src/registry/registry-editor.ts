@@ -544,6 +544,22 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'A popover toolbar control for paragraph borders (top, bottom, left, right, between, width, dash style, color, padding) and full-width paragraph shading.',
+    files: [
+      {
+        path: 'components/editor/paragraph-border-toolbar-button.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      label: 'New',
+    },
+    name: 'paragraph-border-toolbar-button',
+    title: 'Paragraph Border Toolbar Button',
+    type: 'registry:component',
+  },
+  {
     description: 'A toolbar control for link management.',
     files: [
       {

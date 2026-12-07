@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-paragraph-border-toolbar-button",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-paragraph-border-toolbar-button.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add paragraph border and shading toolbar button",
+  "targets": [
+    {
+      "name": "paragraph-border-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/paragraph-border-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-paragraph-border-toolbar-shading-button-897c919f",
+      "kind": "new",
+      "summary": "Add paragraph border and shading toolbar button",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["paragraph-border-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-paragraph-border-toolbar-button",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
