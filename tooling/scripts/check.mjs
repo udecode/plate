@@ -3604,8 +3604,22 @@ export const steps = [
       'www Next route types and public TypeScript targets compile cleanly.',
     affected: (files) =>
       touches(
+        '.agents/pstack/proof.mjs',
+        'config/main-checkout.d.mts',
         'config/main-checkout.mjs',
-        'config/workspace-source-entries.mjs'
+        'config/workspace-source-entries.d.mts',
+        'config/workspace-source-entries.mjs',
+        'content/docs/meta.json',
+        'packages/plitejs/scripts/check-harness.ts',
+        'packages/plitejs/scripts/oracle-assertions.ts',
+        'packages/plitejs/test/support/plugin-dispatch-census.ts',
+        'tooling/entrypoints/entrypoint-dag.mjs',
+        'tooling/ime/macos-ime.mjs',
+        'tooling/ime/native-chrome.mjs',
+        'tooling/scripts/docs-sources.mjs',
+        'tooling/scripts/finding-baseline.mjs',
+        'tooling/scripts/private-files.mjs',
+        'tooling/scripts/serving-fingerprint.mjs'
       )(files) ||
       files.some((file) => {
         if (/^packages\/(?:platejs|plitejs|test)\/package\.json$/u.test(file)) {
