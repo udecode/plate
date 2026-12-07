@@ -1,5 +1,48 @@
 # plite
 
+## 54.0.0-beta.31
+
+### Patch Changes
+
+- [`ad7af03`](https://github.com/udecode/plate/commit/ad7af0315c1c310f906e1dec84d34cf6bc8af541) by [@zbeyens](https://github.com/zbeyens) – Bail out of the fast plain-object clone path for null-prototype objects so native structuredClone prototype semantics match the Hermes fallback.
+
+- [`f0f617b`](https://github.com/udecode/plate/commit/f0f617b691401a34f78bcdc1bf0a0057c6999df6) by [@zbeyens](https://github.com/zbeyens) – Reset paged editable padding and height in `@media print` and exclude trailing splittable table wrapper padding when trimming empty trailing pages.
+
+- [`ac397d5`](https://github.com/udecode/plate/commit/ac397d5ba29dc925ad5f70c984635361653c962c) by [@zbeyens](https://github.com/zbeyens) – Coalesce sustained live plain-text typing commits and support bounded client retry on `onAdmit` refusals with `retryAfterMs`
+
+- [`8ade6e1`](https://github.com/udecode/plate/commit/8ade6e19370cf363df0a635efe62cc28fd6b67d2) by [@zbeyens](https://github.com/zbeyens) – Speed up large-document mounts, table edits, and typing by eliminating per-node hydration hooks, forced viewport layouts, and unnecessary DOM path scans
+
+- [`1268f0f`](https://github.com/udecode/plate/commit/1268f0f44ce34f1472ed87d1889103e00c9498ec) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add streaming chunked framing and document skeleton/block hydration (`extractDocumentSkeleton`, `workspace.openSkeleton`, `useDocumentSkeleton`, `createWorkspaceSocketCodec`, and opt-in `WorkspaceQueryStore` `storeBlocks`) lifting the 4 MiB sync, storage, and E2EE relay ceiling
+  - Add crash-safe chunked offline `storage-outbox` persistence, bounded `BlindRelay.listEnvelopes({ maxResponseBytes })` pagination, client-side chunked E2EE snapshot envelopes (`sealChunkedEncryptedSnapshot`, `openChunkedEncryptedSnapshot`, `createChunkedSnapshotAssembler`, `maxSnapshotPlaintextChunkBytes`), and sparse virtualized viewport primitives (`createSparseHeightMapViewport`, `useSparseHeightMapViewport`, and `VirtualizedEditorContent` `heightHint`/`onViewportRangeChange`)
+
+- [`0c75c85`](https://github.com/udecode/plate/commit/0c75c857b35d8cbfd3385c7252156b31d19e6296) by [@zbeyens](https://github.com/zbeyens) – Unify anchor geometry observers, clip calculation, and single-frame `requestMeasure` batching across node, range, and line-box anchors, fixing cross-realm iframe observers, Shadow DOM scroll updates, and mixed-height visual-row line-edge placement.
+
+- [`9f839db`](https://github.com/udecode/plate/commit/9f839dbff20980c65d0942d6edd77d9667d8771f) by [@zbeyens](https://github.com/zbeyens) – Repeat pinned table header rows across continuation pages in `PaginationSurface`, deducting repeated header height from continuation slices with tall-header guards and rendering non-editable, clipboard-isolated continuation header mirrors that mirror live first-page header edits and hand off to native `<thead>` in `@media print`.
+
+- [`7f862d9`](https://github.com/udecode/plate/commit/7f862d971ac4de70f0a9f25b6e8ec57f1f98fe03) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Eliminate full `<EditorRoot>` re-renders on focus/blur and collapse its internal React context stack to five providers
+  - Unify focus-request retry cancellation under one owner so `blur()`, peer focus claims, and unmount teardown cancel pending retries cleanly
+
+- [`da23cf7`](https://github.com/udecode/plate/commit/da23cf7918918e51a2caa05018feca8aa3475d1d) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix DOM lookup, scroll, and fragment selection mapping on writable lens views whose first visible block starts past index 0 or uses a named root.
+  - Rebind Editable drag lifecycle listeners when a mounted root moves across documents or iframes, and unify mobile visual-viewport shrink detection without extra document selection listeners.
+
+- [`cbdeeb7`](https://github.com/udecode/plate/commit/cbdeeb7b7de22f2a069ed86fcf9b8e2d892ddb71) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Replace `writeDOMSelection` in `plitejs/dom` with editable-scoped `writeEditableDOMSelection`, `clearEditableDOMSelection`, `captureDOMSelection`, `isElementFocused`, and `isNestedEditableOrInput`.
+  - Fix lens and authored-preview selection projection, named-root lens lifting, parked bookmark restoration, and history focus without double-lifting.
+  - Fix span-closed and anti-diagonal grid selection representative ranges, multi-range primary preservation, and cross-root `move_node` / backward node / frozen marks handling in `SelectionBookmark`.
+
+- [`f624bb3`](https://github.com/udecode/plate/commit/f624bb3741050c67b714b0d4b083c9921cc34e85) by [@zbeyens](https://github.com/zbeyens) – Fix `isAtBlockStart` and `isAtBlockEnd` throwing a cross-root error when selection is inside a secondary content root
+
+- [`5aeec76`](https://github.com/udecode/plate/commit/5aeec765d25c103f50bc0538c17a3a6833c8f50b) by [@zbeyens](https://github.com/zbeyens) – Add `ftsFilterFields` inverted-index scope pre-filtering, `"phrase"` and `-exclusion` query syntax, and automatic CJK/Thai `Intl.Segmenter` word segmentation to `plitejs/workspace/query`
+
+- [`04f3d8b`](https://github.com/udecode/plate/commit/04f3d8b28500b130851b347b97fd5800f3261456) by [@zbeyens](https://github.com/zbeyens) – Cache compiled plugin blueprints, schema declarations, and runtime validation bindings across editor instances, replace Proxy-wrapped frozen collections with native Map/Set subclasses, lazy-initialize plugin stores, and slim table row drag handle rendering.
+
 ## 54.0.0-beta.30
 
 ### Patch Changes
