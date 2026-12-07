@@ -66,13 +66,14 @@ const WARMUP_FAMILIES = [
 ];
 
 const routeFamily = (route) => {
-  // Dedicated static routes compile independently from /docs/[[...slug]].
+  // Dedicated routes compile independently from /docs/[[...slug]].
   if (
     route === '/docs/examples/html-export' ||
     route === '/cn/docs/examples/html-export'
   ) {
     return route;
   }
+  if (route.startsWith('/docs/releases/')) return '/docs/releases';
   if (route.startsWith('/docs')) return '/docs';
   if (route.startsWith('/cn/docs')) return '/cn/docs';
   if (route.startsWith('/examples/plite')) return '/examples/plite';
@@ -327,38 +328,43 @@ const resolvePrewarmRoutes = (args) => {
   return [...routes];
 };
 
-const prewarmRoutes = async (baseURL, routes, timeoutMs, signal) => {
-  if (routes.length === 0) return;
+const orderPrewarmRoutes = (routes) => {
+  const firstByFamily = new Map();
+  const followups = [];
 
-  // Group routes by Next.js route handler so distinct handlers compile first,
-  // while sibling dynamic routes run sequentially per family to avoid racing
-  // Turbopack's dev manifest writes.
-  const byFamily = new Map();
   for (const route of routes) {
     const family = routeFamily(route);
-    const list = byFamily.get(family);
-    if (list) list.push(route);
-    else byFamily.set(family, [route]);
+    if (firstByFamily.has(family)) {
+      followups.push(route);
+    } else {
+      firstByFamily.set(family, route);
+    }
   }
 
-  const warmFamily = async (familyRoutes) => {
-    for (const route of familyRoutes) {
-      if (signal.aborted) return;
-      const response = await requestReady(
-        new URL(route, baseURL),
-        timeoutMs,
-        signal
-      ).catch(() => null);
+  return [...firstByFamily.values(), ...followups];
+};
 
-      if (response && response.statusCode >= 500) {
-        throw new Error(
-          `Managed www server at ${baseURL} returned ${response.statusCode} while prewarming ${route}`
-        );
-      }
+const prewarmRoutes = async (baseURL, routes, deadline, signal) => {
+  if (routes.length === 0) return;
+
+  // Next.js dev updates prerender-manifest.json with non-atomic readFile +
+  // writeFile inside getStaticPaths. Warm one route per handler sequentially
+  // first so every dynamic route entry is written before sibling routes or
+  // Playwright workers trigger background static-paths refreshes.
+  for (const route of orderPrewarmRoutes(routes)) {
+    if (signal.aborted) return;
+    const response = await requestReady(
+      new URL(route, baseURL),
+      Math.max(1000, deadline - Date.now()),
+      signal
+    );
+
+    if (response.statusCode >= 500) {
+      throw new Error(
+        `Managed www server at ${baseURL} returned ${response.statusCode} while prewarming ${route}`
+      );
     }
-  };
-
-  await Promise.all([...byFamily.values()].map(warmFamily));
+  }
 };
 
 const startManagedServer = async (distDirName, prewarmTargetRoutes) => {
@@ -596,19 +602,17 @@ const startManagedServer = async (distDirName, prewarmTargetRoutes) => {
 
   if (serverReady) {
     try {
-      await prewarmRoutes(
-        baseURL,
-        prewarmTargetRoutes,
-        Math.max(1000, deadline - Date.now()),
-        serverSignal
-      );
+      await prewarmRoutes(baseURL, prewarmTargetRoutes, deadline, serverSignal);
     } catch (error) {
-      if (!terminatingSignal) {
+      if (terminatingSignal) return null;
+      if (serverExited) {
         throw formatStartupError(
-          error instanceof Error ? error.message : String(error)
+          serverExitReason ?? 'Next dev server exited during route prewarm'
         );
       }
-      return null;
+      throw formatStartupError(
+        error instanceof Error ? error.message : String(error)
+      );
     }
 
     if (terminatingSignal) return null;
