@@ -20,8 +20,8 @@ import {
   useEditableDOMRuntime,
 } from '../hooks/use-claim-editable-dom-commit';
 import { useEditorContext } from '../hooks/use-editor-context';
+import { PliteHydrationContext, useRootHydrated } from '../hooks/use-hydrated';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
-import { ImperativeTextFlowContext } from './editable-text-flow';
 
 export type DOMCoverageBoundaryMaterializePayload = {
   boundary: DOMCoverageBoundary;
@@ -126,11 +126,17 @@ export const DOMCoverageBoundaryRange = ({
     );
   }, [boundary, coverage, hidden, onMaterialize]);
 
+  const hydrated = useRootHydrated();
+  const disabledFlow = React.useMemo(
+    () => ({ hydrated, imperativeTextFlow: false }),
+    [hydrated]
+  );
+
   if (!hidden) {
     return (
-      <ImperativeTextFlowContext.Provider value={false}>
+      <PliteHydrationContext value={disabledFlow}>
         {content}
-      </ImperativeTextFlowContext.Provider>
+      </PliteHydrationContext>
     );
   }
 
@@ -220,11 +226,17 @@ export const DOMCoverageSelfBoundary = ({
     );
   }, [boundary, coverage, hidden, onMaterialize]);
 
+  const hydrated = useRootHydrated();
+  const disabledFlow = React.useMemo(
+    () => ({ hydrated, imperativeTextFlow: false }),
+    [hydrated]
+  );
+
   if (!hidden) {
     return (
-      <ImperativeTextFlowContext.Provider value={false}>
+      <PliteHydrationContext value={disabledFlow}>
         {content}
-      </ImperativeTextFlowContext.Provider>
+      </PliteHydrationContext>
     );
   }
 

@@ -9,6 +9,7 @@ import { getMutationVersion } from '../../core/public-state';
 import { markRootViewUsed } from '../../core/root-target';
 import { isValidEditorSelection } from '../../core/selection-protocol';
 import { setSelectionAsView } from '../../core/view-carets';
+import { claimFocusRequest } from '../../dom/plugin/dom-editor';
 import { focusedElementOnPage } from '../../dom/plugin/dom-root-runtime';
 import {
   type HistoryStepPlace,
@@ -202,6 +203,7 @@ const walkHistoryFocus = (
   const before = focusedElementOnPage(root);
   const version = getMutationVersion(owner);
 
+  claimFocusRequest(pane.editor, root);
   if (before !== root) root.focus({ preventScroll: true });
 
   const focused = focusedElementOnPage(root);
@@ -327,7 +329,10 @@ const focusInvokingView = (
     ? replay.focusedView
     : invoker?.page;
 
-  if (view?.connected) view.rootElement?.focus({ preventScroll: true });
+  if (view?.connected && view.rootElement) {
+    claimFocusRequest(view.editor, view.rootElement);
+    view.rootElement.focus({ preventScroll: true });
+  }
 };
 
 const waitForRebindingSlot = (

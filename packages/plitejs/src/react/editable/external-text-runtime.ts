@@ -1190,7 +1190,6 @@ export class ExternalTextRuntime {
     setEditorFocused(this.runtime.editor, this.focused !== null);
     if (previous && previous !== this.focused) this.refresh(previous);
     this.refresh(entry);
-    this.runtime.publishFocusState();
   }
 
   private endComposition(entry: Entry) {

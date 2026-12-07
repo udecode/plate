@@ -110,7 +110,6 @@ export const useRuntimeFocusMouseEvents = ({
   onFocus,
   onMouseDown,
   onMouseUp,
-  publishFocusState,
   readOnly,
   selection,
   state,
@@ -128,7 +127,6 @@ export const useRuntimeFocusMouseEvents = ({
   onFocus?: FocusHandler;
   onMouseDown?: MouseHandler;
   onMouseUp?: MouseHandler;
-  publishFocusState: () => void;
   readOnly: boolean;
   selection: EditableEventRuntime['selection'];
   state: EditableSelectionReconcilerState;
@@ -269,7 +267,6 @@ export const useRuntimeFocusMouseEvents = ({
         readOnly,
         state,
       });
-      publishFocusState();
 
       const { target: blurTarget } = resolveEditableEventTarget(event);
 
@@ -296,7 +293,6 @@ export const useRuntimeFocusMouseEvents = ({
       inputController,
       isPointerFocus,
       onBlur,
-      publishFocusState,
       readOnly,
       state,
       syncDOMSelectionToEditor,
@@ -335,12 +331,10 @@ export const useRuntimeFocusMouseEvents = ({
           preferModelSelection: true,
           selectionSource: 'internal-control',
         });
-        publishFocusState();
         return;
       }
 
       if (focusTarget.kind === 'nested-editor') {
-        publishFocusState();
         return;
       }
 
@@ -367,7 +361,6 @@ export const useRuntimeFocusMouseEvents = ({
         if (isElementFocused(editorElement)) {
           scheduleControlFallbackBlur(editorElement);
         }
-        publishFocusState();
         return;
       }
 
@@ -381,7 +374,6 @@ export const useRuntimeFocusMouseEvents = ({
         if (holdsCaret(editor) && !readPliteViewSelection(editor)) {
           syncDOMSelectionToEditor();
         }
-        publishFocusState();
         return;
       }
 
@@ -409,7 +401,6 @@ export const useRuntimeFocusMouseEvents = ({
       ) {
         if (findMountedEditableDOMRuntime(editorElement)?.longPressSelected) {
           preferNativePressSelection(inputController);
-          publishFocusState();
           return;
         }
         const syncProgrammaticFocusSelection = () => {
@@ -477,7 +468,6 @@ export const useRuntimeFocusMouseEvents = ({
           { timing: 'timeout' }
         );
       }
-      publishFocusState();
     },
     [
       clearControlFallbackBlur,
@@ -485,7 +475,6 @@ export const useRuntimeFocusMouseEvents = ({
       domPhaseScheduler,
       inputController,
       onFocus,
-      publishFocusState,
       readOnly,
       scheduleControlFallbackBlur,
       state,

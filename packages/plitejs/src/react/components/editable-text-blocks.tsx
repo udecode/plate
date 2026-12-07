@@ -38,13 +38,12 @@ import {
 import { isElementFactoryRenderer } from '../../internal/dom-text-sync';
 import {
   ElementContext,
-  PliteContentRootInstanceContext,
-  PliteContentRootOwnerContext,
+  PliteContentRootContext,
   PliteEditableRootContext,
   PliteEditingAreaContext,
 } from '../context';
 import {
-  DecorationSourcesContext,
+  useOwnerDecorationSources,
   usePliteContainerBlockDecorations,
   usePliteHasAnyChildTextStructural,
   useRegisterPliteDecorationSource,
@@ -98,6 +97,7 @@ import { useInheritedReadOnly } from '../hooks/use-editor-read-only';
 import { useEditorSelector } from '../hooks/use-editor-selector';
 import { useOptionalEditorViewState } from '../hooks/use-editor-view-state';
 import { usePath } from '../hooks/use-element-path';
+import { useImperativeTextFlow } from '../hooks/use-hydrated';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import { useMountedNodeRenderSelector } from '../hooks/use-node-selector';
 import { useDeclaredContentRoot } from '../hooks/use-plite-content-root';
@@ -171,7 +171,6 @@ import {
 import {
   EditableTextFlow,
   type EditableTextFlowEntry,
-  ImperativeTextFlowContext,
 } from './editable-text-flow';
 import { SurfaceRoot } from './plite';
 import { EditorElement } from './plite-element';
@@ -531,9 +530,9 @@ function EditableContentRootSlot({
     ownerEditor.read((state) => state.view.root())
   );
   const root = useDeclaredContentRoot(element, slot);
-  const ownerSources = React.useContext(DecorationSourcesContext);
-  const rawParentOwner = React.useContext(PliteContentRootOwnerContext);
-  const rawParentInstance = React.useContext(PliteContentRootInstanceContext);
+  const ownerSources = useOwnerDecorationSources();
+  const { instance: rawParentInstance, owner: rawParentOwner } =
+    React.useContext(PliteContentRootContext);
   const parentInstance =
     rawParentInstance &&
     rawParentInstance.runtimeOwner === runtimeOwner &&
@@ -585,30 +584,36 @@ function EditableContentRootSlot({
     slotMountId,
   ]);
 
+  const contentRootContextValue = React.useMemo(
+    () => ({
+      instance: contentRootInstance,
+      owner: contentRootOwner,
+    }),
+    [contentRootInstance, contentRootOwner]
+  );
+
   return (
-    <PliteContentRootOwnerContext value={contentRootOwner}>
-      <PliteContentRootInstanceContext value={contentRootInstance}>
-        <SurfaceRoot
-          decorations={ownerSources}
-          editor={ownerEditor}
-          nested
-          readOnly={Boolean(options.readOnly)}
+    <PliteContentRootContext value={contentRootContextValue}>
+      <SurfaceRoot
+        decorations={ownerSources}
+        editor={ownerEditor}
+        nested
+        readOnly={Boolean(options.readOnly)}
+        root={root}
+      >
+        <EditableContentRootView
+          options={options}
+          ownerEditor={ownerEditor}
+          ownerKey={ownerKey}
+          ownerPath={ownerPath}
+          ownerReadOnly={ownerReadOnly}
+          ownerRoot={ownerRoot}
+          renderers={renderers}
           root={root}
-        >
-          <EditableContentRootView
-            options={options}
-            ownerEditor={ownerEditor}
-            ownerKey={ownerKey}
-            ownerPath={ownerPath}
-            ownerReadOnly={ownerReadOnly}
-            ownerRoot={ownerRoot}
-            renderers={renderers}
-            root={root}
-            slot={slot}
-          />
-        </SurfaceRoot>
-      </PliteContentRootInstanceContext>
-    </PliteContentRootOwnerContext>
+          slot={slot}
+        />
+      </SurfaceRoot>
+    </PliteContentRootContext>
   );
 }
 
@@ -689,7 +694,7 @@ function EditableContentRootView({
   React.useInsertionEffect(() => {
     registerHistoryStepSlot(editor, stepSlot);
   }, [editor, registerHistoryStepSlot, stepSlot]);
-  const contentRootOwner = React.useContext(PliteContentRootOwnerContext);
+  const { owner: contentRootOwner } = React.useContext(PliteContentRootContext);
   const registeredOwner = React.useMemo(
     () =>
       contentRootOwner && contentRootOwner.childRoot === root
@@ -1187,7 +1192,7 @@ const EditableDescendantNodeInner = <TElement extends ElementNode>({
     rawHasChildTextStructural,
   ]);
   const canRenderImperativeTextFlow =
-    React.useContext(ImperativeTextFlowContext) && !renderChildrenOverride;
+    useImperativeTextFlow() && !renderChildrenOverride;
   const bindNodeRef = usePliteNodeRef(nodeKey, { editorNode: node });
 
   if (!node || !path) {

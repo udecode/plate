@@ -180,7 +180,7 @@ export const useEditableRootRuntime = ({
   );
 
   // React updates useSyncExternalStore's snapshot cache in passive effects,
-  // after EditorRuntimeView's layout flush delivers the lock notice for the
+  // after EditorRoot's layout flush delivers the lock notice for the
   // same render. Tracking the committed prop/result skips a redundant render.
   useInsertionEffect(() => {
     readOnlyPropRef.current = readOnlyProp;

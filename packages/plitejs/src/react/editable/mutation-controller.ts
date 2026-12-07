@@ -35,6 +35,7 @@ import {
 } from '../../core/view-carets';
 import type { DOMPhaseScheduler } from '../../dom/internal';
 import { domCommands } from '../../dom/internal';
+import { claimFocusRequest } from '../../dom/plugin/dom-editor';
 import { readClipboardCut } from '../../dom/utils/dom';
 import { getViewPresentation } from '../../editor-runtime-view';
 import { getDefined } from '../../internal/get-defined';
@@ -1187,8 +1188,11 @@ export const focusEditableRepairTarget = (editor: ReactRuntimeEditor) => {
   try {
     const editorElement = ReactEditor.editable(editor);
 
-    if (editorElement && focusSelectionTarget(editor, editorElement)) {
-      return true;
+    if (editorElement) {
+      claimFocusRequest(editor, editorElement);
+      if (focusSelectionTarget(editor, editorElement)) {
+        return true;
+      }
     }
 
     const viewSelection = readPliteViewSelection(editor);

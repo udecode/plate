@@ -20,7 +20,7 @@ import {
 } from '../../core/selector-dependencies';
 import { createEditorSelectorStore } from '../../core/selector-store';
 import type { AnyEditor } from '../../interfaces/editor';
-import { ElementContext, PliteContentRootOwnerContext } from '../context';
+import { ElementContext, PliteContentRootContext } from '../context';
 import {
   getPathByNodeKey as editorGetPathByNodeKey,
   hasPath as editorHasPath,
@@ -83,7 +83,7 @@ export const useElementSelected = ({
   mode = 'intersects',
 }: UseElementSelectedOptions = {}): boolean => {
   const editor = useEditorContext();
-  const owner = useContext(PliteContentRootOwnerContext);
+  const { owner } = useContext(PliteContentRootContext);
   const context = useContext(ElementContext);
   const element = context?.element ?? null;
   const contextNodeKey = context?.nodeKey ?? null;

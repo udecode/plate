@@ -30,8 +30,6 @@ import {
   EDITOR_TO_RUNTIME_ID_TO_ELEMENTS,
   ELEMENT_TO_EDITOR,
 } from '../../dom/utils/weak-maps';
-import { EditorContext } from '../context';
-import { DecorationContext } from '../decoration-context';
 import {
   EditableDOMRuntime,
   findMountedEditableDOMRuntime,
@@ -53,6 +51,7 @@ import {
   reapplyNodeDecorationsAfterRender,
 } from '../node-decoration-host';
 import { recordPliteReactRender } from '../render-profiler';
+import { useOptionalPliteViewContext } from '../view-context';
 import { EditableDOMRuntimeContext } from './use-claim-editable-dom-commit';
 import { useRequiredEditorSelectorContext } from './use-editor-selector';
 import { useRootHydrated } from './use-hydrated';
@@ -983,7 +982,8 @@ const usePliteNodeRefBinding = (
   } = {}
 ) => {
   const editableRuntime = useContext(EditableDOMRuntimeContext);
-  const decorationStore = useContext(DecorationContext);
+  const decorationStore =
+    useOptionalPliteViewContext()?.decorationManager ?? null;
   const nodeRef = useRef<Node | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const providedEditorNode = options.editorNode ?? null;
@@ -1123,7 +1123,7 @@ export const usePliteNodeRef = (
     skipNativeClaim?: boolean;
   } = {}
 ) => {
-  const editor = useContext(EditorContext);
+  const editor = useOptionalPliteViewContext()?.editor ?? null;
 
   return usePliteNodeRefBinding(editor, nodeKey, {
     editorNode: options.editorNode,

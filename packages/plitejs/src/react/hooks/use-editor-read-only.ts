@@ -12,15 +12,15 @@ import { PliteEditingAreaContext } from '../context';
 import { useOptionalEditorViewState } from './use-editor-view-state';
 import { useOptionalEditor } from './use-plite-runtime';
 
-export const ReadOnlyContext = createContext<boolean | undefined>(undefined);
-
 export type ReadOnlyScope = Readonly<{
   explicitOverride: boolean | undefined;
+  readOnly: boolean | undefined;
   viewLockScope: ViewLockScope | undefined;
 }>;
 
 const DEFAULT_READ_ONLY_SCOPE: ReadOnlyScope = {
   explicitOverride: undefined,
+  readOnly: undefined,
   viewLockScope: undefined,
 };
 
@@ -37,7 +37,7 @@ export const useExplicitReadOnlyOverride = () =>
 const readViewReadOnly = (view: EditorStateView['view']) => view.isReadOnly();
 
 export const useInheritedReadOnly = (): boolean =>
-  useContext(ReadOnlyContext) ?? false;
+  useContext(ReadOnlyScopeContext).readOnly ?? false;
 
 /**
  * Props for `EditorReadOnlyProvider`.
@@ -59,6 +59,7 @@ export const EditorReadOnlyProvider = ({
   const nextScope = useMemo<ReadOnlyScope>(
     () => ({
       explicitOverride: readOnly,
+      readOnly,
       viewLockScope:
         readOnly === undefined ? inheritedScope.viewLockScope : undefined,
     }),
@@ -68,7 +69,7 @@ export const EditorReadOnlyProvider = ({
   return createElement(
     ReadOnlyScopeContext.Provider,
     { value: nextScope },
-    createElement(ReadOnlyContext.Provider, { value: readOnly }, children)
+    children
   );
 };
 
@@ -76,9 +77,9 @@ export const EditorReadOnlyProvider = ({
  * Get the current `readOnly` state of the active editor.
  */
 export const useEditorReadOnly = (): boolean => {
-  const { explicitOverride } = useContext(ReadOnlyScopeContext);
+  const { explicitOverride, readOnly: inheritedReadOnly } =
+    useContext(ReadOnlyScopeContext);
   const insideEditingArea = useContext(PliteEditingAreaContext);
-  const inheritedReadOnly = useContext(ReadOnlyContext);
   const target = useOptionalEditor();
   const viewReadOnly = useOptionalEditorViewState(
     explicitOverride === undefined && !insideEditingArea ? target : null,

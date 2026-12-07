@@ -15,7 +15,7 @@ import {
   setDOMTextFlowRecordIndexes,
 } from '../../dom/internal';
 import { readDOMTextFlowPaint } from '../../dom/plugin/dom-text-flow-index';
-import { DecorationContext } from '../decoration-context';
+import { useDecorationManager } from '../decoration-context';
 import {
   getDecorationSliceIdentity,
   getDecorationPaintChange,
@@ -44,8 +44,6 @@ export type EditableTextFlowEntry = Readonly<{
   nodeKey: NodeKey;
   path: Path;
 }>;
-
-export const ImperativeTextFlowContext = React.createContext(true);
 
 type TextFlowSegment = Readonly<{
   decorations: readonly DecorationSlice[];
@@ -1784,7 +1782,7 @@ export const EditableTextFlow = ({
   entries: readonly EditableTextFlowEntry[];
 }) => {
   const editor = useEditorContext();
-  const decorationManager = useContext(DecorationContext);
+  const decorationManager = useDecorationManager();
   const editableRuntime = useContext(EditableDOMRuntimeContext);
   const { addEventListener } = useRequiredEditorSelectorContext();
   const rootRef = useRef<HTMLSpanElement | null>(null);

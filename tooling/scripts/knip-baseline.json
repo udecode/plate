@@ -710,15 +710,7 @@
     "packages/plitejs/src/react/components/editable.tsx": [
       "defaultScrollSelectionIntoView"
     ],
-    "packages/plitejs/src/react/components/plite.tsx": ["EditorRuntimeView"],
-    "packages/plitejs/src/react/context.tsx": [
-      "ComposingContext",
-      "FocusedContext",
-      "ReadOnlyContext"
-    ],
-    "packages/plitejs/src/react/decoration-context.tsx": [
-      "DecorationRegistrationContext"
-    ],
+    "packages/plitejs/src/react/context.tsx": ["ComposingContext"],
     "packages/plitejs/src/react/decoration-source.ts": [
       "DECORATION_REFRESH_DEADLINE_MS"
     ],
@@ -915,9 +907,6 @@
       "bumpDOMTextRenderRevision"
     ],
     "packages/plitejs/src/react/hooks/use-plite-runtime.tsx": [
-      "EditingAreaRootEditors",
-      "EditorRuntimeProvider",
-      "SurfaceRuntimeScope",
       "unregisterContentRootOwnerViewEditor"
     ],
     "packages/plitejs/src/react/hooks/use-selection-geometry.tsx": [
@@ -1464,9 +1453,6 @@
     "packages/plitejs/src/react/components/editable-text-blocks.tsx": [
       "EditableContentRootSlotOptions",
       "RenderVoidRenderer"
-    ],
-    "packages/plitejs/src/react/decoration-context.tsx": [
-      "PliteDecorationRegistrar"
     ],
     "packages/plitejs/src/react/decoration-source.ts": [
       "BlockWidgetPair",

@@ -2,7 +2,6 @@ import React, {
   Component,
   type ReactNode,
   useCallback,
-  useContext,
   useMemo,
   useSyncExternalStore,
 } from 'react';
@@ -13,7 +12,7 @@ import {
   getEditorRuntimeOwner,
 } from '../../core/editor-runtime';
 import { getLastDeliveredCommitVersion } from '../../core/public-state';
-import { DecorationContext } from '../decoration-context';
+import { useDecorationManager } from '../decoration-context';
 import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
 import { subscribeEditorViewState } from '../editable/runtime-editor-api';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
@@ -69,7 +68,7 @@ export const EditableDOMCommitFence = ({
   children?: ReactNode;
   runtime: EditableDOMRuntime;
 }) => {
-  const decorationStore = useContext(DecorationContext);
+  const decorationStore = useDecorationManager();
   useIsomorphicLayoutEffect(() => {
     runtime.externalText.setDecorationStore(decorationStore);
   }, [decorationStore, runtime]);

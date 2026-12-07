@@ -1,6 +1,8 @@
 import React, {
   useCallback,
+  useContext,
   useInsertionEffect,
+  useMemo,
   useSyncExternalStore,
 } from 'react';
 
@@ -65,7 +67,10 @@ import {
 } from '../hooks/use-claim-editable-dom-commit';
 import { ComposingContext } from '../hooks/use-editor-composing';
 import { useEditorContext } from '../hooks/use-editor-context';
-import { ReadOnlyContext } from '../hooks/use-editor-read-only';
+import {
+  ReadOnlyScopeContext,
+  type ReadOnlyScope,
+} from '../hooks/use-editor-read-only';
 import { useHydrated } from '../hooks/use-hydrated';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import {
@@ -747,9 +752,22 @@ export const EditableDOMRoot = (
         : undefined;
 
   const editingAreaRuntime = useEditingAreaRuntimeContextValue();
+  const inheritedReadOnlyScope = useContext(ReadOnlyScopeContext);
+  const editableReadOnlyScope = useMemo<ReadOnlyScope>(
+    () => ({
+      explicitOverride: inheritedReadOnlyScope.explicitOverride,
+      readOnly,
+      viewLockScope: inheritedReadOnlyScope.viewLockScope,
+    }),
+    [
+      inheritedReadOnlyScope.explicitOverride,
+      inheritedReadOnlyScope.viewLockScope,
+      readOnly,
+    ]
+  );
 
   return (
-    <ReadOnlyContext value={readOnly}>
+    <ReadOnlyScopeContext value={editableReadOnlyScope}>
       <ComposingContext value={isComposing}>
         <EditableDOMRuntimeContext value={runtime}>
           <HistoryStepPane runtime={runtime} />
@@ -810,7 +828,7 @@ export const EditableDOMRoot = (
           </EditableDOMCommitFence>
         </EditableDOMRuntimeContext>
       </ComposingContext>
-    </ReadOnlyContext>
+    </ReadOnlyScopeContext>
   );
 };
 

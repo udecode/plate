@@ -32,7 +32,6 @@ import { attachEditableVisualViewportResizeListener } from './visual-viewport-sc
 export const attachEditableOutsideFocusBoundaryListener = ({
   domPhaseScheduler,
   editor,
-  publishFocusState,
   readOnly,
   rootRef,
   state,
@@ -41,7 +40,6 @@ export const attachEditableOutsideFocusBoundaryListener = ({
 }: {
   domPhaseScheduler: DOMPhaseScheduler;
   editor: ReactRuntimeEditor;
-  publishFocusState: () => void;
   readOnly: boolean;
   rootRef: RefObject<HTMLElement | null>;
   state: EditableInputControllerState;
@@ -79,7 +77,6 @@ export const attachEditableOutsideFocusBoundaryListener = ({
       // Keep the sibling's native selection, but release this view's focus.
       if (ReactEditor.isFocused(editor)) {
         setEditorFocused(editor, false);
-        publishFocusState();
       }
       return undefined;
     }
@@ -116,7 +113,6 @@ export const attachEditableOutsideFocusBoundaryListener = ({
     }
 
     setEditorFocused(editor, false);
-    publishFocusState();
 
     if (holdsReadOnlyCaret) {
       clearCaretUnlessHeldElsewhere(editor);
@@ -299,7 +295,6 @@ export const useEditableRootGlobalLifecycle = ({
         attachEditableOutsideFocusBoundaryListener({
           domPhaseScheduler,
           editor,
-          publishFocusState: runtime.publishFocusState,
           readOnly,
           rootRef,
           state,

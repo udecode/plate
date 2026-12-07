@@ -64,19 +64,16 @@ import {
 import type { AnyEditor } from '../../interfaces/editor';
 import {
   ElementContext,
-  PliteContentRootInstanceContext,
-  PliteContentRootOwnerContext,
+  PliteContentRootContext,
   PliteEditingAreaContext,
 } from '../context';
-import {
-  DecorationContext,
-  DecorationSourcesContext,
-} from '../decoration-context';
+import type { PliteDecorationStore } from '../decoration-context';
 import {
   createPliteDecorationManager,
   type DecorationSource,
 } from '../decoration-source';
 import {
+  failInvariant,
   getEditorRuntime,
   getEditorRuntimeOwner,
   getSnapshot as editorGetSnapshot,
@@ -85,23 +82,15 @@ import {
   toInternalRoot,
 } from '../editable/runtime-editor-api';
 import { getSchemaInvalidatedNodeKeys } from '../editable/schema-runtime-invalidation';
+import { useOptionalEditorContext } from '../hooks/use-editor-context';
 import {
-  EditorContext,
-  useOptionalEditorContext,
-} from '../hooks/use-editor-context';
-import { FocusedContext } from '../hooks/use-editor-focused';
-import {
-  ReadOnlyContext,
   ReadOnlyScopeContext,
   useExplicitReadOnlyOverride,
   useViewLockScope,
   type ReadOnlyScope,
 } from '../hooks/use-editor-read-only';
-import {
-  EditorSelectorContext,
-  useEditorSelectorContext,
-} from '../hooks/use-editor-selector';
-import { HydratedContext, useHydrated } from '../hooks/use-hydrated';
+import { useEditorSelectorContext } from '../hooks/use-editor-selector';
+import { PliteHydrationContext, useHydrated } from '../hooks/use-hydrated';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import {
   syncChangedTextToDOM,
@@ -112,14 +101,11 @@ import {
   PliteRuntimeContext,
   type PliteRuntimeContextValue,
   type PliteRuntimeProviderValue,
-  ProviderContext,
   RuntimeModelCommitSubscriber,
   useEditorRuntimeProviderState,
   useOptionalPliteRuntimeContext,
-  useRequiredPliteRuntimeContext,
   useSurfaceRuntimeScopeValue,
 } from '../hooks/use-plite-runtime';
-import { useRuntimeFocusState } from '../hooks/use-runtime-focus-state';
 import type {
   EditorContextValue,
   Editor as ReactEditorType,
@@ -127,12 +113,16 @@ import type {
 import { profilePliteReactDuration } from '../render-profiler';
 import { toPublicRootOption } from '../root-key';
 import { createContentRootPaneKey } from '../slot-arrival';
+import {
+  PliteViewContext,
+  useOptionalPliteViewContext,
+  type PliteViewContextValue,
+} from '../view-context';
 import { mountPliteViewSelection } from '../view-selection';
 import {
   createPliteViewSelectionDecorationSource,
   usePliteViewSelectionPresence,
 } from '../view-selection-decoration';
-import { ImperativeTextFlowContext } from './editable-text-flow';
 import { EditorAnnouncementLiveRegion } from './editor-announcement-live-region';
 
 type PliteChangeCallbacks<E extends ReactEditorType<any, any>> = {
@@ -356,9 +346,9 @@ const usePreparedEditorRootViewProps = <
   const uncontrolledReadOnlySource =
     !carried &&
     props.readOnly === undefined &&
+    defaults.readOnly &&
     !isDocumentView(editor) &&
-    editor !== owner &&
-    defaults.readOnly
+    editor !== owner
       ? editor
       : undefined;
   const subscribeUncontrolledReadOnly = useCallback(
@@ -445,29 +435,15 @@ const OwnedEditorRootContent = <
   );
 
   return (
-    <ProviderContext value={provider}>
-      <PliteContentRootInstanceContext value={null}>
-        <PliteRuntimeContext value={defaultScope}>
-          <RuntimeModelCommitSubscriber
-            editor={owner}
-            onChange={handleSelectorChange}
-          />
-          <EditorAnnouncementLiveRegion editor={owner} />
-        </PliteRuntimeContext>
-      </PliteContentRootInstanceContext>
+    <>
+      <RuntimeModelCommitSubscriber
+        editor={owner}
+        onChange={handleSelectorChange}
+      />
+      <EditorAnnouncementLiveRegion editor={owner} />
       {viewTree}
-    </ProviderContext>
+    </>
   );
-};
-
-export const EditorRuntimeView = <
-  E extends ReactEditorType<any, any> = ReactEditorType<any, any>,
->(
-  props: EditorRuntimeViewProps<E>
-) => {
-  const runtimeContext = useRequiredPliteRuntimeContext();
-
-  return useEditorRuntimeViewRender(props, runtimeContext);
 };
 
 const useEditorRuntimeViewRender = <
@@ -501,20 +477,20 @@ const useEditorRuntimeViewRender = <
     registerViewEditor,
     updateViewInstance,
   } = runtimeContext;
+  const parentViewContext = useOptionalPliteViewContext();
   const parentEditor = useOptionalEditorContext();
   const inheritedElement = useContext(ElementContext);
   const inheritedEditingArea = useContext(PliteEditingAreaContext);
   const inheritedExplicitReadOnly = useExplicitReadOnlyOverride();
-  const inheritedTextFlow = useContext(ImperativeTextFlowContext);
+  const inheritedHydration = useContext(PliteHydrationContext);
   const hasClientDOM = useHydrated();
   const [resetsElementContext] = useState(() => inheritedElement !== null);
   const [resetsEditingArea] = useState(() => inheritedEditingArea);
-  const [forcesImperativeTextFlow] = useState(() => Boolean(parentEditor));
-  const contentRootOwner = useContext(PliteContentRootOwnerContext);
-  const inheritedContentRootInstance = useContext(
-    PliteContentRootInstanceContext
-  );
-  const contentRootInstance = isOwnedRoot ? null : inheritedContentRootInstance;
+  const inheritedContentRoot = useContext(PliteContentRootContext);
+  const contentRootOwner = isOwnedRoot ? null : inheritedContentRoot.owner;
+  const contentRootInstance = isOwnedRoot
+    ? null
+    : inheritedContentRoot.instance;
   const [paneKey] = useState(createContentRootPaneKey);
   const { selectorContext, onChange } = useEditorSelectorContext();
   const [lockScope] = useState(() => createViewLockScope(readOnly));
@@ -625,7 +601,6 @@ const useEditorRuntimeViewRender = <
   useInsertionEffect(() => {
     viewInstanceRef.current = descendantInstanceContext;
   }, [descendantInstanceContext]);
-  const { focused: isFocused } = useRuntimeFocusState(reactEditor);
   useInsertionEffect(
     () => registerHistoryStepView(reactEditor, viewRoot),
     [reactEditor, registerHistoryStepView, viewRoot]
@@ -673,15 +648,17 @@ const useEditorRuntimeViewRender = <
   );
   const decorationManager = usePliteDecorationManager(
     reactEditor,
-    allDecorations
+    allDecorations,
+    decorations
   );
+  const activeProvider =
+    providerOverride ??
+    parentViewContext?.provider ??
+    failInvariant('A mounted surface requires an editor runtime provider.');
   const surfaceRuntimeScope = useSurfaceRuntimeScopeValue(
     reactEditor,
     viewPresentation,
-    providerOverride
-  );
-  const [providesContentRootOwner] = useState(
-    () => ownContentRootOwner !== null || contentRootOwner !== null
+    activeProvider
   );
   const nextExplicitReadOnly = preserveReadOnlyOverride
     ? inheritedExplicitReadOnly
@@ -689,52 +666,39 @@ const useEditorRuntimeViewRender = <
   const readOnlyScope = useMemo<ReadOnlyScope>(
     () => ({
       explicitOverride: nextExplicitReadOnly,
+      readOnly,
       viewLockScope: lockScope,
     }),
-    [lockScope, nextExplicitReadOnly]
+    [lockScope, nextExplicitReadOnly, readOnly]
   );
-
-  let scopedChildren: React.ReactNode = (
-    <PliteContentRootInstanceContext value={descendantInstanceContext}>
-      <ReadOnlyScopeContext value={readOnlyScope}>
-        {children}
-      </ReadOnlyScopeContext>
-    </PliteContentRootInstanceContext>
+  const contentRootContextValue = useMemo(
+    () => ({
+      instance: descendantInstanceContext,
+      owner: ownContentRootOwner,
+    }),
+    [descendantInstanceContext, ownContentRootOwner]
   );
-
-  if (providesContentRootOwner) {
-    scopedChildren = (
-      <PliteContentRootOwnerContext value={ownContentRootOwner}>
-        {scopedChildren}
-      </PliteContentRootOwnerContext>
-    );
-  }
-
-  scopedChildren = (
-    <PliteRuntimeContext value={surfaceRuntimeScope}>
-      {scopedChildren}
-    </PliteRuntimeContext>
-  );
-
   const effectiveImperativeTextFlow =
     hasClientDOM &&
-    (forcesImperativeTextFlow
-      ? Boolean(parentEditor) || inheritedTextFlow
-      : inheritedTextFlow);
-
-  scopedChildren = (
-    <HydratedContext value={hasClientDOM}>
-      <ImperativeTextFlowContext value={effectiveImperativeTextFlow}>
-        {scopedChildren}
-      </ImperativeTextFlowContext>
-    </HydratedContext>
+    (Boolean(parentEditor) || inheritedHydration.imperativeTextFlow);
+  const hydrationContextValue = useMemo(
+    () => ({
+      hydrated: hasClientDOM,
+      imperativeTextFlow: effectiveImperativeTextFlow,
+    }),
+    [effectiveImperativeTextFlow, hasClientDOM]
+  );
+  const viewContextValue = useMemo<PliteViewContextValue>(
+    () => ({
+      decorationManager: decorationManager as unknown as PliteDecorationStore,
+      editor: reactEditor as unknown as EditorContextValue,
+      provider: activeProvider,
+      selectorContext,
+    }),
+    [activeProvider, decorationManager, reactEditor, selectorContext]
   );
 
-  scopedChildren = (
-    <ReadOnlyContext value={readOnly}>
-      <FocusedContext value={isFocused}>{scopedChildren}</FocusedContext>
-    </ReadOnlyContext>
-  );
+  let scopedChildren: React.ReactNode = children;
 
   if (resetsEditingArea) {
     scopedChildren = (
@@ -751,7 +715,7 @@ const useEditorRuntimeViewRender = <
   }
 
   return (
-    <EditorSelectorContext value={selectorContext}>
+    <PliteViewContext value={viewContextValue}>
       <ViewReadOnlyLock
         editor={reactEditor}
         link={lockLink}
@@ -766,20 +730,16 @@ const useEditorRuntimeViewRender = <
         onValueChange={onValueChange}
         root={viewRoot}
       />
-      <DecorationContext value={decorationManager}>
-        <DecorationSourcesContext
-          value={
-            decorations as ReadonlyArray<
-              DecorationSource<unknown, React.ReactNode>
-            > | null
-          }
-        >
-          <EditorContext value={reactEditor as unknown as EditorContextValue}>
-            {scopedChildren}
-          </EditorContext>
-        </DecorationSourcesContext>
-      </DecorationContext>
-    </EditorSelectorContext>
+      <PliteRuntimeContext value={surfaceRuntimeScope}>
+        <PliteContentRootContext value={contentRootContextValue}>
+          <ReadOnlyScopeContext value={readOnlyScope}>
+            <PliteHydrationContext value={hydrationContextValue}>
+              {scopedChildren}
+            </PliteHydrationContext>
+          </ReadOnlyScopeContext>
+        </PliteContentRootContext>
+      </PliteRuntimeContext>
+    </PliteViewContext>
   );
 };
 
@@ -1016,19 +976,29 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
 
 const usePliteDecorationManager = <E,>(
   editor: E,
-  sources: ReadonlyArray<DecorationSource<E, React.ReactNode>> | null
+  sources: ReadonlyArray<DecorationSource<E, React.ReactNode>> | null,
+  ownerSources: ReadonlyArray<DecorationSource<E, React.ReactNode>> | null
 ) => {
   const manager = useMemo(
     () => createPliteDecorationManager(editor, sources ?? []),
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- Sources reconcile through setSources; manager lifetime follows only the editor runtime.
     [editor]
   );
+  // Keep ownerSources readable synchronously during render for nested content roots.
+  manager.setOwnerSources(ownerSources);
+  const lastOwnerSourcesRef = useRef(ownerSources);
   const lifecycleVersionRef = useRef(0);
   const currentManagerRef = useRef(manager);
 
   useIsomorphicLayoutEffect(() => {
     manager.setSources(sources ?? []);
   }, [manager, sources]);
+  useIsomorphicLayoutEffect(() => {
+    if (lastOwnerSourcesRef.current !== ownerSources) {
+      lastOwnerSourcesRef.current = ownerSources;
+      manager.notifyOwnerSources();
+    }
+  }, [manager, ownerSources]);
   useInsertionEffect(() => {
     currentManagerRef.current = manager;
     lifecycleVersionRef.current += 1;

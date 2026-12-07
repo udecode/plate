@@ -213,13 +213,58 @@ const PAGE_TO_FOCUS_REQUEST_OWNER = new WeakMap<
 
 export const FOCUS_SETTLE_TIMEOUT = 50;
 
+export const registerFocusRetryCancel = (
+  editor: EditorType,
+  cancel: () => void
+) => {
+  const prior = EDITOR_TO_CANCEL_FOCUS_RETRY.get(editor);
+
+  if (prior) {
+    EDITOR_TO_CANCEL_FOCUS_RETRY.delete(editor);
+    prior();
+  }
+
+  let active = true;
+  const wrapped = () => {
+    if (!active) return;
+    active = false;
+    if (EDITOR_TO_CANCEL_FOCUS_RETRY.get(editor) === wrapped) {
+      EDITOR_TO_CANCEL_FOCUS_RETRY.delete(editor);
+    }
+    cancel();
+  };
+
+  EDITOR_TO_CANCEL_FOCUS_RETRY.set(editor, wrapped);
+
+  return wrapped;
+};
+
 export const supersedeFocusRequest = (editor: EditorType) => {
   EDITOR_TO_FOCUS_REQUEST_GENERATION.set(
     editor,
     (EDITOR_TO_FOCUS_REQUEST_GENERATION.get(editor) ?? 0) + 1
   );
-  EDITOR_TO_CANCEL_FOCUS_RETRY.get(editor)?.();
-  EDITOR_TO_CANCEL_FOCUS_RETRY.delete(editor);
+  const cancel = EDITOR_TO_CANCEL_FOCUS_RETRY.get(editor);
+
+  if (cancel) {
+    EDITOR_TO_CANCEL_FOCUS_RETRY.delete(editor);
+    cancel();
+  }
+};
+
+const clearPageFocusRequestOwner = (
+  editor: EditorType,
+  node?: DOMNode | null
+) => {
+  const pageNode = node ?? resolveLastEditorWindow(editor)?.document;
+
+  if (!pageNode) return;
+  const page = pageOf(pageNode.ownerDocument ?? (pageNode as Document));
+  const holder = PAGE_TO_FOCUS_REQUEST_OWNER.get(page)?.editor.deref();
+
+  if (holder === editor || holder === reachView(editor)) {
+    PAGE_TO_FOCUS_REQUEST_OWNER.delete(page);
+  }
 };
 
 const readFocusRequest = (node: DOMNode | undefined) =>
@@ -1705,6 +1750,7 @@ const DOMEditorImpl: DOMEditorInterface = {
     setEditorFocused(editor, false);
 
     const el = DOMEditor.editable(editor);
+    clearPageFocusRequestOwner(editor, el);
     const root = DOMEditor.resolveDocumentOrShadowRoot(editor);
 
     if (!el || !root) return;
@@ -1861,23 +1907,18 @@ const DOMEditorImpl: DOMEditorInterface = {
       return;
     }
 
-    PAGE_TO_FOCUS_REQUEST_OWNER.set(pageOf(el.ownerDocument), {
-      editor: new WeakRef(editor),
-    });
+    claimFocusRequest(editor, el);
     const superseded = watchFocusSuperseded(editor, el);
 
     if (IS_NODE_MAP_DIRTY.get(editor)) {
-      let cancel = () => {};
       const generation = getPlacementGeneration(editor);
-
-      cancel = scheduleEditorDOMPhase(
+      let cancelRetry = () => {};
+      const cancelSchedule = scheduleEditorDOMPhase(
         editor,
         'dom-write',
         'dom-editor-focus-retry',
         () => {
-          if (EDITOR_TO_CANCEL_FOCUS_RETRY.get(editor) === cancel) {
-            EDITOR_TO_CANCEL_FOCUS_RETRY.delete(editor);
-          }
+          cancelRetry();
           if (superseded() || placedSince(editor, generation)) return;
           DOMEditor.focus(editor, { retries: retries - 1 });
         },
@@ -1887,7 +1928,8 @@ const DOMEditorImpl: DOMEditorInterface = {
           timing: 'timeout',
         }
       );
-      EDITOR_TO_CANCEL_FOCUS_RETRY.set(editor, cancel);
+
+      cancelRetry = registerFocusRetryCancel(editor, cancelSchedule);
       return;
     }
 

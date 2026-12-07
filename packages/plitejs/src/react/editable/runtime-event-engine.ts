@@ -302,7 +302,6 @@ export const useEditableEventRuntime = ({
     onFocus: callbacks.onFocus,
     onMouseDown: callbacks.onMouseDown,
     onMouseUp: callbacks.onMouseUp,
-    publishFocusState: runtime.publishFocusState,
     readOnly,
     selection: eventCore.selection,
     state,

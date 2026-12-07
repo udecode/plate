@@ -1,5 +1,4 @@
 import React, {
-  type ReactNode,
   createContext,
   useCallback,
   useContext,
@@ -75,12 +74,7 @@ import {
   registerOptionalRuntimeRootEditorLookup,
 } from '../../editor-runtime-view';
 import type { Editor } from '../../interfaces/editor';
-import { EditorAnnouncementLiveRegion } from '../components/editor-announcement-live-region';
-import {
-  PliteContentRootInstanceContext,
-  PliteEditableRootContext,
-  PliteEditingAreaContext,
-} from '../context';
+import { PliteEditableRootContext, PliteEditingAreaContext } from '../context';
 import {
   deleteViewEditorContentRootOwner,
   getRegisteredViewEditorContentRootOwner,
@@ -127,6 +121,7 @@ import {
   getPliteViewBoundaryOwnerKey,
   type PliteViewBoundaryOwner,
 } from '../view-boundary-graph-core';
+import { useOptionalPliteViewContext } from '../view-context';
 import { focusPliteEditable } from './focus-plite-editable';
 import { useOptionalEditorContext } from './use-editor-context';
 import {
@@ -420,10 +415,6 @@ const presentationMap = <K, T>(
   return map;
 };
 
-export const ProviderContext = createContext<PliteRuntimeProviderValue | null>(
-  null
-);
-
 // In StrictMode, React calls a memo's function a second time and keeps the
 // first result. Without this cache, that second call would carry a context
 // that React dropped.
@@ -462,7 +453,7 @@ export const useSurfaceRuntimeScopeValue = (
   presentation: ViewPresentation | null,
   providerOverride?: PliteRuntimeProviderValue
 ) => {
-  const inheritedProvider = useContext(ProviderContext);
+  const inheritedProvider = useOptionalPliteViewContext()?.provider ?? null;
   const provider =
     providerOverride ??
     inheritedProvider ??
@@ -477,34 +468,10 @@ export const useSurfaceRuntimeScopeValue = (
   );
 };
 
-export const SurfaceRuntimeScope = ({
-  children,
-  mountedEditor,
-  presentation,
-}: {
-  children: ReactNode;
-  mountedEditor: MountedViewEditor | null;
-  presentation: ViewPresentation | null;
-}) => {
-  const value = useSurfaceRuntimeScopeValue(mountedEditor, presentation);
-
-  return <PliteRuntimeContext value={value}>{children}</PliteRuntimeContext>;
-};
-
 export const useEditingAreaRuntimeContextValue = () => {
   const around = useRequiredPliteRuntimeContext();
 
   return useMemo(() => withRootEditors(around), [around]);
-};
-
-export const EditingAreaRootEditors = ({
-  children,
-}: {
-  children: ReactNode;
-}) => {
-  const value = useEditingAreaRuntimeContextValue();
-
-  return <PliteRuntimeContext value={value}>{children}</PliteRuntimeContext>;
 };
 
 export const PliteRuntimeContext =
@@ -966,32 +933,6 @@ export function useEditorRuntimeProviderState(runtime: ReactEditorType) {
   const defaultScope = useSurfaceRuntimeScopeValue(null, null, provider);
 
   return { defaultScope, handleSelectorChange, provider };
-}
-
-export function EditorRuntimeProvider({
-  children,
-  editor: runtime,
-}: {
-  children: ReactNode;
-  editor: ReactEditorType;
-}) {
-  const { defaultScope, handleSelectorChange, provider } =
-    useEditorRuntimeProviderState(runtime);
-
-  return (
-    <PliteContentRootInstanceContext value={null}>
-      <ProviderContext value={provider}>
-        <PliteRuntimeContext value={defaultScope}>
-          <RuntimeModelCommitSubscriber
-            editor={runtime}
-            onChange={handleSelectorChange}
-          />
-          <EditorAnnouncementLiveRegion editor={runtime} />
-          {children}
-        </PliteRuntimeContext>
-      </ProviderContext>
-    </PliteContentRootInstanceContext>
-  );
 }
 
 type ReactEditorState = EditorStateView<

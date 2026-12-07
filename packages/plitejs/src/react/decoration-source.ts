@@ -141,6 +141,7 @@ export type PliteDecorationManager<
     nodeKey: NodeKey
   ) => readonly CompiledNodeDecoration[];
   getNodeSnapshot: (nodeKey: NodeKey) => readonly DecorationSlice[];
+  getOwnerSources: () => ReadonlyArray<DecorationSource<E, TWidget>> | null;
   getTextStructuralSnapshot: (
     nodeKey: NodeKey
   ) => TextStructuralDecorations<TWidget>;
@@ -150,11 +151,16 @@ export type PliteDecorationManager<
   hasStructuralDecorations: () => boolean;
   hasTextStructuralDecoration: (nodeKey: NodeKey) => boolean;
   mount: () => () => void;
+  notifyOwnerSources: () => void;
   registerSource: (source: DecorationSource<E, TWidget>) => () => void;
+  setOwnerSources: (
+    sources: ReadonlyArray<DecorationSource<E, TWidget>> | null
+  ) => void;
   setSources: (sources: ReadonlyArray<DecorationSource<E, TWidget>>) => void;
   subscribe: (
     listener: (changedNodeKeys: readonly NodeKey[]) => void
   ) => () => void;
+  subscribeOwnerSources: (listener: () => void) => () => void;
   subscribeBlockContainer: (
     containerKey: DecorationContainerKey,
     listener: () => void
@@ -896,6 +902,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
   >();
   const structuralListeners = new Set<() => void>();
   const structuralPresenceListeners = new Set<() => void>();
+  const ownerSourcesListeners = new Set<() => void>();
   const listeners = new Set<(changedNodeKeys: readonly NodeKey[]) => void>();
   const mergedByNodeKey = new Map<NodeKey, readonly DecorationSlice[]>();
   const mergedNodeDecorationsByNodeKey = new Map<
@@ -909,6 +916,8 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
   let unsubscribeEditor: (() => void) | null = null;
   let unsubscribeView: (() => void) | null = null;
   let version = 0;
+  let ownerSources: readonly ExactSource[] | null =
+    initialSources.length > 0 ? initialSources : null;
   let providerSources = initialSources;
   const registeredSources = new Map<symbol, ExactSource>();
   let sourceStates: Array<DecorationSourceState<E, TWidget>> = [];
@@ -3526,6 +3535,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       blockListenersByContainerKey.clear();
       structuralListeners.clear();
       structuralPresenceListeners.clear();
+      ownerSourcesListeners.clear();
       mergedByNodeKey.clear();
       mergedNodeDecorationsByNodeKey.clear();
       arbitratedStructural = EMPTY_ARBITRATED_STRUCTURAL;
@@ -3553,6 +3563,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
 
       return mergedByNodeKey.get(nodeKey) ?? EMPTY_DECORATION_SLICES;
     },
+    getOwnerSources: () => ownerSources,
     getTextStructuralSnapshot(nodeKey) {
       return (
         arbitratedStructural.textByNodeKey.get(nodeKey) ??
@@ -3785,6 +3796,13 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
         sourceStates.forEach(stopObservation);
       };
     },
+    notifyOwnerSources() {
+      if (destroyed || ownerSourcesListeners.size === 0) return;
+
+      for (const listener of [...ownerSourcesListeners]) {
+        listener();
+      }
+    },
     registerSource(source) {
       if (destroyed) return () => {};
 
@@ -3808,6 +3826,10 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
         reconcileAllSources();
       };
     },
+    setOwnerSources(nextSources) {
+      if (destroyed) return;
+      ownerSources = nextSources;
+    },
     setSources(nextSources) {
       if (destroyed) return;
       providerSources = nextSources;
@@ -3819,6 +3841,13 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       listeners.add(listener);
 
       return () => listeners.delete(listener);
+    },
+    subscribeOwnerSources(listener) {
+      if (destroyed) return () => {};
+
+      ownerSourcesListeners.add(listener);
+
+      return () => ownerSourcesListeners.delete(listener);
     },
     subscribeBlockContainer(containerKey, listener) {
       if (destroyed) return () => {};

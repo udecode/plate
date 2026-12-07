@@ -1,17 +1,9 @@
-import { createContext, useContext } from 'react';
-
 import type { EditorContextValue } from '../plugin/with-react';
-
-/**
- * A React context for sharing the editor object.
- */
-
-export const EditorContext = createContext<EditorContextValue | null>(null);
+import { useOptionalPliteViewContext } from '../view-context';
 
 /**
  * Get the current editor object from the React context.
  */
-
 export const useEditorContext = (): EditorContextValue => {
   const editor = useOptionalEditorContext();
 
@@ -26,4 +18,4 @@ export const useEditorContext = (): EditorContextValue => {
 
 /** Get the current editor object when a provider is mounted. */
 export const useOptionalEditorContext = (): EditorContextValue | null =>
-  useContext(EditorContext);
+  useOptionalPliteViewContext()?.editor ?? null;

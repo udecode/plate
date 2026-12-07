@@ -9,6 +9,7 @@ import {
   claimFocusRequest,
   focusEditableElement,
   isFocusRequestedElsewhere,
+  registerFocusRetryCancel,
   resolveWrittenDOMRange,
   supersedeFocusRequest,
   watchFocusSuperseded,
@@ -41,13 +42,7 @@ import {
   readPliteViewSelection,
 } from '../view-selection';
 
-type EditableFocusRequest = Readonly<{
-  root: globalThis.Node;
-  token: object;
-}>;
-
-const ROOT_TO_EDITABLE_FOCUS_REQUEST = new WeakMap<globalThis.Node, object>();
-const EDITOR_TO_CANCEL_FOCUS_RETRIES = new WeakMap<object, () => void>();
+type EditableFocusRequest = () => boolean;
 
 const createEditableFocusRequest = <
   V extends Value = Value,
@@ -58,18 +53,14 @@ const createEditableFocusRequest = <
   const element = editor.api.dom.editable();
 
   if (!element) return null;
-  const root = element.getRootNode();
-  const token = {};
 
   claimFocusRequest(editor as unknown as Editor, element);
-  ROOT_TO_EDITABLE_FOCUS_REQUEST.set(root, token);
 
-  return { root, token };
+  return watchFocusSuperseded(editor as unknown as Editor, element);
 };
 
-const ownsEditableFocusRequest = (request: EditableFocusRequest | null) =>
-  !request ||
-  ROOT_TO_EDITABLE_FOCUS_REQUEST.get(request.root) === request.token;
+const ownsEditableFocusRequest = (superseded: EditableFocusRequest | null) =>
+  !superseded || !superseded();
 
 const syncPreferredModelSelectionToDOM = <
   V extends Value = Value,
@@ -341,10 +332,16 @@ export const focusPliteEditableAfterEventFrame = <
   let superseded = element
     ? watchFocusSuperseded(editor as unknown as Editor, element)
     : () => false;
+  let remaining = 2;
+  let cancelRetry = () => {};
   const retryFocus = () => {
+    remaining -= 1;
+    if (remaining <= 0) {
+      cancelRetry();
+    }
     // Native field focus supersedes retries without another editor request.
     if (movedOff() || superseded() || placed()) return;
-    focusPliteEditableForRequest(editor, request);
+    focusPliteEditableForRequest(editor, superseded);
     if (element) {
       superseded = watchFocusSuperseded(editor as unknown as Editor, element);
     }
@@ -361,20 +358,15 @@ export const focusPliteEditableAfterEventFrame = <
     retryFocus,
     { timing: 'timeout' }
   );
-  const cancel = () => {
+
+  cancelRetry = registerFocusRetryCancel(editor as unknown as Editor, () => {
     cancelFrame();
     cancelSettle();
-    if (EDITOR_TO_CANCEL_FOCUS_RETRIES.get(editor) === cancel) {
-      EDITOR_TO_CANCEL_FOCUS_RETRIES.delete(editor);
-    }
-  };
+  });
 
-  EDITOR_TO_CANCEL_FOCUS_RETRIES.set(editor, cancel);
-
-  return cancel;
+  return cancelRetry;
 };
 
 export const supersedeEditableFocusRequests = (editor: ReactRuntimeEditor) => {
   supersedeFocusRequest(editor);
-  EDITOR_TO_CANCEL_FOCUS_RETRIES.get(editor)?.();
 };

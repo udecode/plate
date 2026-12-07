@@ -1,10 +1,4 @@
-import {
-  type ReactNode,
-  createContext,
-  useCallback,
-  useContext,
-  useSyncExternalStore,
-} from 'react';
+import { type ReactNode, useCallback, useSyncExternalStore } from 'react';
 
 import type { NodeKey, Range } from '..';
 import {
@@ -20,6 +14,9 @@ import {
   type TextStructuralDecorations,
 } from './decoration-source';
 import { useIsomorphicLayoutEffect } from './hooks/use-isomorphic-layout-effect';
+import { PliteViewContext, useOptionalPliteViewContext } from './view-context';
+
+export { PliteViewContext as DecorationContext };
 
 export type PliteDecorationStore = Readonly<{
   getAtomicIntervals: () => readonly ResolvedAtomicInterval[];
@@ -31,6 +28,9 @@ export type PliteDecorationStore = Readonly<{
     nodeKey: NodeKey
   ) => readonly CompiledNodeDecoration[];
   getNodeSnapshot: (nodeKey: NodeKey) => readonly DecorationSlice[];
+  getOwnerSources: () => ReadonlyArray<
+    DecorationSource<unknown, ReactNode>
+  > | null;
   getTextStructuralSnapshot: (
     nodeKey: NodeKey
   ) => TextStructuralDecorations<ReactNode>;
@@ -52,6 +52,7 @@ export type PliteDecorationStore = Readonly<{
     listener: () => void
   ) => () => void;
   subscribeNodeKey: (nodeKey: NodeKey, listener: () => void) => () => void;
+  subscribeOwnerSources: (listener: () => void) => () => void;
   subscribeStructural: (listener: () => void) => () => void;
   subscribeStructuralPresence: (listener: () => void) => () => void;
   subscribeTextStructural: (
@@ -60,21 +61,8 @@ export type PliteDecorationStore = Readonly<{
   ) => () => void;
 }>;
 
-export const DecorationContext = createContext<PliteDecorationStore | null>(
-  null
-);
-
-export type PliteDecorationRegistrar = (
-  source: DecorationSource<unknown, ReactNode>
-) => () => void;
-
-export const DecorationRegistrationContext =
-  createContext<PliteDecorationRegistrar | null>(null);
-
-/** Source definitions of the nearest mounted view, for the content roots it mounts. */
-export const DecorationSourcesContext = createContext<ReadonlyArray<
-  DecorationSource<unknown, ReactNode>
-> | null>(null);
+export const useDecorationManager = (): PliteDecorationStore | null =>
+  useOptionalPliteViewContext()?.decorationManager ?? null;
 
 const EMPTY_DECORATIONS = Object.freeze([]) as readonly DecorationSlice[];
 const subscribeEmpty = () => () => {};
@@ -84,9 +72,31 @@ const getEmptyTextStructural = () =>
 const getEmptyBlockDecorations = () =>
   EMPTY_CONTAINER_BLOCK_DECORATIONS as ContainerBlockDecorations<ReactNode>;
 const getFalse = () => false;
+const getNull = () => null;
+
+export const useOwnerDecorationSources = (): ReadonlyArray<
+  DecorationSource<unknown, ReactNode>
+> | null => {
+  const manager = useDecorationManager();
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      manager ? manager.subscribeOwnerSources(listener) : subscribeEmpty(),
+    [manager]
+  );
+  const getSnapshot = useCallback(
+    () => (manager ? manager.getOwnerSources() : null),
+    [manager]
+  );
+
+  return useSyncExternalStore(
+    manager ? subscribe : subscribeEmpty,
+    manager ? getSnapshot : getNull,
+    manager ? getSnapshot : getNull
+  );
+};
 
 export const usePliteDecorationEntries = (nodeKey: NodeKey | null) => {
-  const manager = useContext(DecorationContext);
+  const manager = useDecorationManager();
   const subscribe = useCallback(
     (listener: () => void) =>
       nodeKey && manager
@@ -108,7 +118,7 @@ export const usePliteDecorationEntries = (nodeKey: NodeKey | null) => {
 };
 
 export const usePliteTextStructuralDecorations = (nodeKey: NodeKey | null) => {
-  const manager = useContext(DecorationContext);
+  const manager = useDecorationManager();
   const subscribe = useCallback(
     (listener: () => void) =>
       nodeKey && manager
@@ -134,7 +144,7 @@ export const usePliteTextStructuralDecorations = (nodeKey: NodeKey | null) => {
 export const usePliteContainerBlockDecorations = (
   containerKey: DecorationContainerKey | null
 ) => {
-  const manager = useContext(DecorationContext);
+  const manager = useDecorationManager();
   const subscribe = useCallback(
     (listener: () => void) =>
       containerKey && manager
@@ -160,7 +170,7 @@ export const usePliteContainerBlockDecorations = (
 export const usePliteHasAnyChildTextStructural = (
   childNodeKeys: readonly NodeKey[]
 ) => {
-  const manager = useContext(DecorationContext);
+  const manager = useDecorationManager();
   const subscribe = useCallback(
     (listener: () => void) =>
       manager
@@ -188,16 +198,10 @@ export const usePliteHasAnyChildTextStructural = (
 export const useRegisterPliteDecorationSource = (
   source: DecorationSource<unknown, ReactNode> | null
 ) => {
-  const manager = useContext(DecorationContext);
-  const explicitRegister = useContext(DecorationRegistrationContext);
+  const manager = useDecorationManager();
 
   useIsomorphicLayoutEffect(
-    () =>
-      source
-        ? explicitRegister
-          ? explicitRegister(source)
-          : manager?.registerSource(source)
-        : undefined,
-    [explicitRegister, manager, source]
+    () => (source ? manager?.registerSource(source) : undefined),
+    [manager, source]
   );
 };

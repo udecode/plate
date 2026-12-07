@@ -1,6 +1,6 @@
-import { type CompositionEvent, useCallback, useContext, useMemo } from 'react';
+import { type CompositionEvent, useCallback, useMemo } from 'react';
 
-import { DecorationContext } from '../decoration-context';
+import { useDecorationManager } from '../decoration-context';
 import { useRequiredEditorSelectorContext } from '../hooks/use-editor-selector';
 import { useRebuildLine } from '../hooks/use-plite-node-ref';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
@@ -37,7 +37,7 @@ export const useEditableCompositionLease = ({
   editor: ReactRuntimeEditor;
   runtime: EditableDOMRuntime;
 }) => {
-  const decorations = useContext(DecorationContext);
+  const decorations = useDecorationManager();
   const rebuildLine = useRebuildLine(editor);
   const { invalidate } = useRequiredEditorSelectorContext();
 

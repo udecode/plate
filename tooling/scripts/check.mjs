@@ -1642,6 +1642,32 @@ export const steps = [
     key: [],
   },
   {
+    name: 'react-invariants',
+    cores: 1,
+    land: true,
+    private: true,
+    run: 'pnpm check:react-invariants',
+    light: 'pnpm check:react-invariants --light',
+    invariant:
+      'EditorRoot stays within <=5 context providers with deep SSR nesting, focus/blur causes 0 EditorRoot re-renders, InlineVoidShell omits draggable, uncontrolled EditorRoot readOnly preserves initial lock sync and writable independence, and focus retries share one cancelable owner.',
+    fix: "Fix packages/plitejs/src/{dom/plugin/dom-editor.ts,react/components/plite.tsx,react/components/plite-void-shell.tsx,react/hooks/focus-plite-editable.ts,react/hooks/use-editor-focused.ts,react/hooks/use-editor-read-only.ts}; debug with pnpm check:react-invariants --case='<id>'",
+    affected: runsScript(
+      'packages/plitejs/scripts/react-invariants.ts',
+      'packages/plitejs/src/dom/plugin/dom-editor.ts',
+      'packages/plitejs/src/react/view-context.ts',
+      'packages/plitejs/src/react/context.tsx',
+      'packages/plitejs/src/react/decoration-context.tsx',
+      'packages/plitejs/src/react/components/plite.tsx',
+      'packages/plitejs/src/react/components/plite-void-shell.tsx',
+      'packages/plitejs/src/react/hooks/focus-plite-editable.ts',
+      'packages/plitejs/src/react/hooks/use-editor-focused.ts',
+      'packages/plitejs/src/react/hooks/use-editor-read-only.ts',
+      'packages/plitejs/src/react/hooks/use-hydrated.ts',
+      'packages/plitejs/src/react/hooks/use-plite-runtime.tsx'
+    ),
+    key: [],
+  },
+  {
     name: 'decoration-invariants',
     cores: 1,
     private: true,

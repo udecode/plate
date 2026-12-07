@@ -3,7 +3,20 @@ import { createContext, useContext, useSyncExternalStore } from 'react';
 const subscribeToNothing = () => () => {};
 
 /** @internal */
-export const HydratedContext = createContext<boolean | null>(null);
+export type PliteHydrationState = Readonly<{
+  hydrated: boolean;
+  imperativeTextFlow: boolean;
+}>;
+
+const DEFAULT_HYDRATION_STATE: PliteHydrationState = {
+  hydrated: false,
+  imperativeTextFlow: true,
+};
+
+/** @internal */
+export const PliteHydrationContext = createContext<PliteHydrationState>(
+  DEFAULT_HYDRATION_STATE
+);
 
 /**
  * False on the server and during hydration, then true on the client, so a
@@ -19,8 +32,8 @@ export const useHydrated = () =>
   );
 
 /** @internal */
-export const useRootHydrated = () => {
-  const fromContext = useContext(HydratedContext);
+export const useRootHydrated = () => useContext(PliteHydrationContext).hydrated;
 
-  return fromContext ?? false;
-};
+/** @internal */
+export const useImperativeTextFlow = () =>
+  useContext(PliteHydrationContext).imperativeTextFlow;

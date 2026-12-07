@@ -1,5 +1,4 @@
 import {
-  createContext,
   useCallback,
   useContext,
   useMemo,
@@ -29,10 +28,8 @@ import type { AnyEditor, BaseEditor } from '../../interfaces/editor';
 import { PliteEditingAreaContext } from '../context';
 import type { EditorContextValue } from '../plugin/with-react';
 import { recordPliteReactRender } from '../render-profiler';
-import {
-  useEditorContext,
-  useOptionalEditorContext,
-} from './use-editor-context';
+import { useOptionalPliteViewContext } from '../view-context';
+import { useEditorContext } from './use-editor-context';
 import { useGenericSelector } from './use-generic-selector';
 import { useIsomorphicLayoutEffect } from './use-isomorphic-layout-effect';
 import { useOptionalPliteRuntimeContext } from './use-plite-runtime';
@@ -85,9 +82,6 @@ export type UseEditorSelectorOptions<T = unknown> = {
   equalityFn?: (a: T, b: T) => boolean;
 };
 
-export const EditorSelectorContext =
-  createContext<EditorSelectorContextValue | null>(null);
-
 const getSelectorProfileId = (
   profileId: string | undefined,
   nodeKey: NodeKey | null | undefined,
@@ -114,7 +108,7 @@ const queueDeferredCallback = (
 };
 
 export function useRequiredEditorSelectorContext() {
-  const context = useContext(EditorSelectorContext);
+  const context = useOptionalPliteViewContext()?.selectorContext ?? null;
   if (!context) {
     throw new Error(
       `The \`useEditorSelector\` hook must be used inside <EditorRoot>.`
@@ -232,8 +226,9 @@ export function useEditorSelector<T>(
     : arg1) ?? {}) as UseEditorSelectorOptions<T>;
   const normalizedDeps = normalizeSelectorDependencies(dependsOn);
   const subscriptionKey = selectorDependenciesSubscriptionKey(normalizedDeps);
-  const selectorContext = useContext(EditorSelectorContext);
-  const contextEditor = useOptionalEditorContext();
+  const viewContext = useOptionalPliteViewContext();
+  const selectorContext = viewContext?.selectorContext ?? null;
+  const contextEditor = viewContext?.editor ?? null;
   const insideEditingArea = useContext(PliteEditingAreaContext);
   const runtimeContext = useOptionalPliteRuntimeContext();
 

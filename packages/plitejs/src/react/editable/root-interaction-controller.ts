@@ -65,7 +65,7 @@ import {
   usesAppleDOMHotkeys,
 } from '../../dom/utils/environment';
 import { sameDOMSelectionPoints } from '../../dom/utils/selection-writes';
-import { PliteContentRootOwnerContext } from '../context';
+import { PliteContentRootContext } from '../context';
 import {
   type focusPliteEditable,
   focusPliteEditableAfterEventFrame,
@@ -1670,7 +1670,7 @@ export const useRootInteractionController = ({
   selection,
   selectionBridge,
 }: RootInteractionControllerOptions): RootInteractionController => {
-  const slotOwner = useContext(PliteContentRootOwnerContext);
+  const { owner: slotOwner } = useContext(PliteContentRootContext);
   const viewOwner = slotOwner?.childRoot === root ? slotOwner : null;
   const [pendingInteractionRef] = useState(() => ({
     current: ignoreInteraction(),

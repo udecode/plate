@@ -14,7 +14,8 @@ export const useDecorationDOMRepairBridge = ({
   runtime: EditableDOMRuntime;
   requestEditableRepair: (request: EditableRepairRequest) => void;
 }) => {
-  const decorationStore = useContext(DecorationContext);
+  const decorationStore =
+    useContext(DecorationContext)?.decorationManager ?? null;
 
   useIsomorphicLayoutEffect(() => {
     runtime.setDecorationStore(decorationStore);

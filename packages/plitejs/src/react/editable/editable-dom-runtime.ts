@@ -300,10 +300,6 @@ const EDITABLE_RUNTIMES_BY_EDITOR_OWNER = new WeakMap<
   object,
   Set<EditableDOMRuntime>
 >();
-const EDITABLE_FOCUS_SUBSCRIBERS_BY_RUNTIME = new WeakMap<
-  object,
-  Set<() => void>
->();
 const ACTIVE_HISTORY_REPLAYS = new WeakMap<object, number>();
 
 export const isHistoryReplayInFlight = (editor: ReactRuntimeEditor) =>
@@ -494,29 +490,6 @@ export const hasMountedEditableCompositionOwner = (
       runtime.inputController !== excludedInputController &&
       runtime.inputController.state.isComposing
   );
-
-/** Subscribe to focus changes published by any mounted root of one runtime. */
-export const subscribeEditableRuntimeFocus = <
-  V extends Value,
-  TPlugins extends readonly unknown[],
->(
-  editor: ReactRuntimeEditor<V, TPlugins>,
-  listener: () => void
-) => {
-  const owner = getEditorRuntimeOwner(editor);
-  const listeners =
-    EDITABLE_FOCUS_SUBSCRIBERS_BY_RUNTIME.get(owner) ?? new Set<() => void>();
-
-  listeners.add(listener);
-  EDITABLE_FOCUS_SUBSCRIBERS_BY_RUNTIME.set(owner, listeners);
-
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) {
-      EDITABLE_FOCUS_SUBSCRIBERS_BY_RUNTIME.delete(owner);
-    }
-  };
-};
 
 const isRuntimeShown = (element: HTMLElement) =>
   !element.closest('[hidden], [inert]') &&
@@ -1118,15 +1091,6 @@ export class EditableDOMRuntime {
     );
   };
 
-  readonly publishFocusState = () => {
-    const owner = getEditorRuntimeOwner(this.editorValue);
-
-    for (const listener of EDITABLE_FOCUS_SUBSCRIBERS_BY_RUNTIME.get(owner) ??
-      []) {
-      listener();
-    }
-  };
-
   clearModelSelectionDOMPreference() {
     const preference = this.modelSelectionDOMPreference;
 
@@ -1363,6 +1327,7 @@ export class EditableDOMRuntime {
   }
 
   destroy() {
+    supersedeEditableFocusRequests(this.editorValue);
     this.rootRuntime.destroy();
   }
 

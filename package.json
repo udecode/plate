@@ -68,6 +68,7 @@
     "check:runtime-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/runtime-invariants.ts",
     "check:model-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/model-invariants.ts",
     "check:selection-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/selection-invariants.ts",
+    "check:react-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/react-invariants.ts",
     "check:composing-gate-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/composing-gate-invariants.ts",
     "check:structured-selection-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/structured-selection-invariants.ts",
     "check:editing-ranges-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/editing-ranges-invariants.ts",
