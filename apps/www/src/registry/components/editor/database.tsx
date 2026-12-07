@@ -582,6 +582,7 @@ export function DatabaseElement(
                 default: {
                   return (
                     <DatabaseTable
+                      autoUpdating={data.autoUpdating}
                       database={data.database}
                       edit={edit}
                       groupBy={activeGroup}

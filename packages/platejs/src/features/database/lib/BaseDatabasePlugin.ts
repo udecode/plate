@@ -21,10 +21,11 @@ import {
   type SchemaChange,
 } from './databaseModel';
 
-/** Optional new rows and schema options appended alongside a database cell write. */
+/** Optional new rows, schema options, and write source metadata attached to a database cell write. */
 export type DatabaseAdditions = {
   added?: DatabaseRowValues[];
   options?: AddOption[];
+  source?: 'autofill' | 'user';
 };
 
 /** Mutation callbacks exposed to database views by a persistence adapter. */
@@ -122,6 +123,7 @@ export type DatabaseData =
       openPage: (pageId: string) => void;
       saving: boolean;
       status: 'ready';
+      autoUpdating?: Readonly<Record<string, readonly string[]>>;
       isLinked?: boolean;
       isPage?: boolean;
       onSelectRouteView?: (viewId: string) => void;

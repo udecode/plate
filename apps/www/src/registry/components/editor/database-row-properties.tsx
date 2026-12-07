@@ -48,7 +48,8 @@ export function DatabaseRowProperties({
   const [editing, setEditing] = useState<string | null>(null);
   const autofill = useDatabaseAutofill(
     data.status === 'ready' ? data.database : null,
-    data.status === 'ready' && !readOnly ? data.edit : null
+    data.status === 'ready' && !readOnly ? data.edit : null,
+    data.status === 'ready' ? data.autoUpdating : undefined
   );
 
   if (data.status !== 'ready') return null;
@@ -132,6 +133,15 @@ export function DatabaseRowProperties({
           <div className="flex w-32 shrink-0 items-center gap-1.5 text-muted-foreground sm:w-40 [&_svg]:size-3.5 [&_svg]:shrink-0">
             {PROPERTY_TYPES[property.type].icon}
             <span className="truncate">{property.name}</span>
+            {property.ai?.autoUpdate && (
+              <span
+                className="shrink-0 rounded-sm border border-primary/30 px-1 text-xs leading-4 font-medium text-primary"
+                data-autofill-auto-update="on"
+                title="AI fills this property again when the page changes"
+              >
+                Auto
+              </span>
+            )}
           </div>
           <div className="group/value flex min-w-0 flex-1 items-center gap-1 px-1.5 py-1">
             <div className="min-w-0 flex-1">

@@ -1,6 +1,12 @@
 'use client';
 
-import { AlignLeftIcon, LanguagesIcon, Loader2Icon } from 'lucide-react';
+import {
+  AlignLeftIcon,
+  LanguagesIcon,
+  ListChecksIcon,
+  Loader2Icon,
+  TagsIcon,
+} from 'lucide-react';
 import {
   applyDatabaseAutofillResult,
   type DatabaseAutofillAction,
@@ -9,9 +15,12 @@ import {
   type DatabasePropertyAI,
   type DatabaseRow,
   type DatabaseSnapshot,
+  DEFAULT_AUTOFILL_LANGUAGE,
+  formatDatabaseAutofillPrompt,
   MAX_NAME_LENGTH,
   MAX_TEXT_LENGTH,
   type ValueProperty,
+  type ValueType,
 } from 'platejs/database';
 import { DatabasePlugin } from 'platejs/database/react';
 import { usePluginStore } from 'platejs/react';
@@ -35,6 +44,7 @@ export const AI_ACTIONS: ReadonlyArray<{
   icon: ReactNode;
   label: string;
   propertyName: string;
+  propertyType: ValueType;
 }> = [
   {
     action: 'summarize',
@@ -42,6 +52,23 @@ export const AI_ACTIONS: ReadonlyArray<{
     icon: <AlignLeftIcon />,
     label: 'Summarize',
     propertyName: 'Summary',
+    propertyType: 'text',
+  },
+  {
+    action: 'key-info',
+    description: 'Pull out key takeaways and action items',
+    icon: <ListChecksIcon />,
+    label: 'Key info',
+    propertyName: 'Key info',
+    propertyType: 'text',
+  },
+  {
+    action: 'keywords',
+    description: 'Extract concise keywords and tags',
+    icon: <TagsIcon />,
+    label: 'Keywords',
+    propertyName: 'Keywords',
+    propertyType: 'multi-select',
   },
   {
     action: 'translate',
@@ -49,6 +76,7 @@ export const AI_ACTIONS: ReadonlyArray<{
     icon: <LanguagesIcon />,
     label: 'Translate',
     propertyName: 'Translation',
+    propertyType: 'text',
   },
   {
     action: 'custom',
@@ -56,10 +84,9 @@ export const AI_ACTIONS: ReadonlyArray<{
     icon: <PlateAiIcon />,
     label: 'Custom prompt',
     propertyName: 'AI prompt',
+    propertyType: 'text',
   },
 ];
-
-export const DEFAULT_TARGET_LANGUAGE = 'Spanish';
 
 /** Whether AI autofill can target this property type. */
 export function canAutofill(property: ValueProperty) {
@@ -69,16 +96,6 @@ export function canAutofill(property: ValueProperty) {
     property.type === 'multi-select' ||
     property.type === 'status'
   );
-}
-
-function autofillPrompt(ai: DatabasePropertyAI) {
-  if (ai.action !== 'translate') return ai.prompt;
-
-  const language = ai.targetLanguage ?? DEFAULT_TARGET_LANGUAGE;
-
-  return ai.prompt
-    ? `Translate into ${language}. ${ai.prompt}`
-    : `Translate into ${language}.`;
 }
 
 export type DatabaseAutofill = {
@@ -93,11 +110,13 @@ export type DatabaseAutofill = {
 
 /**
  * Run AI autofill for one property at a time, committing only cells that
- * nobody edited while the request was in flight.
+ * nobody edited while the request was in flight. `autoUpdating` marks cells an
+ * auto-update run is refreshing so they show the same busy state.
  */
 export function useDatabaseAutofill(
   database: DatabaseSnapshot | null,
-  edit: DatabaseEdit | null
+  edit: DatabaseEdit | null,
+  autoUpdating?: Readonly<Record<string, readonly string[]>>
 ): DatabaseAutofill {
   const adapter = usePluginStore(DatabasePlugin, 'aiAutofill');
   const [running, setRunning] = useState<
@@ -147,7 +166,7 @@ export function useDatabaseAutofill(
     }
 
     const controller = new AbortController();
-    const prompt = autofillPrompt(ai);
+    const prompt = formatDatabaseAutofillPrompt(ai);
     const input: DatabaseAutofillInput = {
       action: ai.action,
       database,
@@ -155,6 +174,7 @@ export function useDatabaseAutofill(
       rowIds: targets.map((row) => row.id),
       signal: controller.signal,
       ...(prompt ? { prompt } : {}),
+      ...(ai.targetLanguage ? { targetLanguage: ai.targetLanguage } : {}),
     };
 
     controllers.current.set(property.id, controller);
@@ -180,7 +200,12 @@ export function useDatabaseAutofill(
 
           return;
         }
-        if (!current.edit.write(applied.rows, { options: applied.options })) {
+        if (
+          !current.edit.write(applied.rows, {
+            options: applied.options,
+            source: 'autofill',
+          })
+        ) {
           toast.error('Could not save the AI results.');
 
           return;
@@ -215,13 +240,12 @@ export function useDatabaseAutofill(
 
   return {
     available: adapter !== null,
-    isRunning: (propertyId, rowId) => {
-      const rowIds = running[propertyId];
-
-      if (!rowIds) return false;
-
-      return rowId === undefined || rowIds.includes(rowId);
-    },
+    isRunning: (propertyId, rowId) =>
+      [running[propertyId], autoUpdating?.[propertyId]].some(
+        (rowIds) =>
+          !!rowIds &&
+          (rowId === undefined ? rowIds.length > 0 : rowIds.includes(rowId))
+      ),
     run,
   };
 }
@@ -231,15 +255,29 @@ export function defaultPropertyAI(
   action: DatabaseAutofillAction
 ): DatabasePropertyAI {
   return action === 'translate'
-    ? { action, targetLanguage: DEFAULT_TARGET_LANGUAGE }
+    ? { action, targetLanguage: DEFAULT_AUTOFILL_LANGUAGE }
     : { action };
 }
 
+/** Compare the parts of a rule that change what autofill writes. */
+function sameRule(
+  draft: DatabasePropertyAI,
+  saved: DatabasePropertyAI | undefined
+) {
+  return (
+    !!saved &&
+    draft.action === saved.action &&
+    draft.prompt === saved.prompt &&
+    draft.targetLanguage ===
+      (saved.action === 'translate' ? saved.targetLanguage : undefined)
+  );
+}
+
 const fieldClassName =
-  'w-full min-w-0 rounded border border-input bg-background px-2 py-1 text-xs outline-none select-text placeholder:text-muted-foreground focus:ring-2 focus:ring-ring pointer-coarse:text-base';
+  'w-full min-w-0 rounded-md border border-input bg-background px-2 py-1 text-xs outline-none select-text placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:text-base';
 
 const actionButtonClassName =
-  'inline-flex h-7 items-center justify-center gap-1.5 rounded border border-border px-2 text-xs transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-3.5';
+  'inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-border px-2 text-xs whitespace-nowrap transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-3.5 [&_svg]:shrink-0';
 
 /** Column-menu section that edits a property's AI rule and runs it. */
 export function AutofillRuleEditor({
@@ -257,25 +295,38 @@ export function AutofillRuleEditor({
     property.ai?.action ?? 'summarize'
   );
   const [language, setLanguage] = useState(
-    property.ai?.targetLanguage ?? DEFAULT_TARGET_LANGUAGE
+    property.ai?.targetLanguage ?? DEFAULT_AUTOFILL_LANGUAGE
   );
   const [prompt, setPrompt] = useState(property.ai?.prompt ?? '');
+  const [autoUpdate, setAutoUpdate] = useState(
+    property.ai?.autoUpdate === true
+  );
   const busy = autofill.isRunning(property.id);
   const configured = Boolean(property.ai);
-  const draft: DatabasePropertyAI = {
+  const buildRule = (nextAutoUpdate: boolean): DatabasePropertyAI => ({
     action,
+    ...(nextAutoUpdate ? { autoUpdate: true } : {}),
     ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
     ...(action === 'translate' && language.trim()
       ? { targetLanguage: language.trim() }
       : {}),
-  };
-  const dirty = JSON.stringify(draft) !== JSON.stringify(property.ai ?? null);
-  const save = () =>
+  });
+  const draft = buildRule(autoUpdate);
+  const ruleDirty = !sameRule(draft, property.ai);
+  const dirty = ruleDirty || autoUpdate !== (property.ai?.autoUpdate === true);
+  const saveRule = (ai: DatabasePropertyAI | null) =>
     edit.changeSchema({
-      ai: draft,
+      ai,
       propertyId: property.id,
       type: 'setPropertyAI',
     });
+  const toggleAutoUpdate = () => {
+    const next = !autoUpdate;
+
+    setAutoUpdate(next);
+    // A saved, unchanged rule commits the toggle now so closing the menu keeps it.
+    if (configured && !ruleDirty) saveRule(buildRule(next));
+  };
 
   return (
     <div className="space-y-2 px-2 py-1.5" data-autofill-editor="">
@@ -283,15 +334,22 @@ export function AutofillRuleEditor({
         <PlateAiIcon />
         AI autofill
       </p>
-      <div className="grid grid-cols-3 gap-1" role="radiogroup">
-        {AI_ACTIONS.map((item) => (
+      <div
+        aria-label="AI autofill action"
+        className="grid grid-cols-2 gap-1"
+        role="radiogroup"
+      >
+        {AI_ACTIONS.map((item, index) => (
           <button
             aria-checked={action === item.action}
             className={cn(
-              'flex flex-col items-center gap-1 rounded border px-1 py-1.5 text-xs leading-tight transition-colors hover:bg-accent [&_svg]:size-3.5',
+              'flex min-w-0 items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&_svg]:size-3.5 [&_svg]:shrink-0',
+              index === AI_ACTIONS.length - 1 &&
+                AI_ACTIONS.length % 2 === 1 &&
+                'col-span-2',
               action === item.action
-                ? 'border-ring bg-accent text-foreground'
-                : 'border-border text-muted-foreground'
+                ? 'border-primary/50 bg-accent font-medium text-foreground'
+                : 'border-border text-muted-foreground hover:text-foreground'
             )}
             key={item.action}
             onClick={() => setAction(item.action)}
@@ -300,7 +358,7 @@ export function AutofillRuleEditor({
             type="button"
           >
             {item.icon}
-            {item.label}
+            <span className="truncate">{item.label}</span>
           </button>
         ))}
       </div>
@@ -329,6 +387,34 @@ export function AutofillRuleEditor({
         rows={2}
         value={prompt}
       />
+      <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/30 px-2.5 py-1.5">
+        <span
+          className="text-xs font-medium text-foreground"
+          id={`${property.id}-auto-update`}
+        >
+          Auto-update on page edits
+        </span>
+        <button
+          aria-checked={autoUpdate}
+          aria-labelledby={`${property.id}-auto-update`}
+          className={cn(
+            'relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background focus-visible:outline-none',
+            autoUpdate ? 'bg-primary' : 'bg-input'
+          )}
+          data-autofill-auto-update={autoUpdate ? 'on' : 'off'}
+          onClick={toggleAutoUpdate}
+          role="switch"
+          type="button"
+        >
+          <span
+            aria-hidden="true"
+            className={cn(
+              'pointer-events-none block size-3.5 rounded-full bg-background shadow-sm transition-transform duration-150 ease-out motion-reduce:transition-none',
+              autoUpdate ? 'translate-x-3.5' : 'translate-x-0.5'
+            )}
+          />
+        </button>
+      </div>
       <div className="flex flex-wrap gap-1">
         {(dirty || !configured) && (
           <button
@@ -337,7 +423,7 @@ export function AutofillRuleEditor({
               'border-transparent bg-primary text-primary-foreground hover:bg-primary/90'
             )}
             disabled={action === 'custom' && !prompt.trim()}
-            onClick={save}
+            onClick={() => saveRule(draft)}
             type="button"
           >
             {configured ? 'Update rule' : 'Save rule'}
@@ -371,13 +457,7 @@ export function AutofillRuleEditor({
         {configured && (
           <button
             className={cn(actionButtonClassName, 'text-muted-foreground')}
-            onClick={() =>
-              edit.changeSchema({
-                ai: null,
-                propertyId: property.id,
-                type: 'setPropertyAI',
-              })
-            }
+            onClick={() => saveRule(null)}
             type="button"
           >
             Clear AI rule
@@ -393,7 +473,7 @@ export function AutofillRuleEditor({
   );
 }
 
-/** Small sparkle trigger that runs autofill for one column or one cell. */
+/** Small AI trigger that runs autofill for one column or one cell. */
 export function AutofillButton({
   busy,
   className,

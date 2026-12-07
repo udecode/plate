@@ -570,19 +570,34 @@ function PropertyHeader({
 
   if (!aiRule) return menu;
 
+  const autoUpdate = aiRule.autoUpdate === true;
+
   return (
-    <div className="flex min-w-0 items-center gap-0.5">
+    <div
+      className="flex min-w-0 items-center gap-0.5"
+      data-autofill-auto-update={autoUpdate ? 'on' : undefined}
+    >
       <div className="min-w-0 flex-1">{menu}</div>
       {edit && onRunAutofill ? (
         <AutofillButton
           busy={autofill.isRunning(property.id)}
-          label={`Run AI autofill for ${property.name}`}
+          className={autoUpdate ? 'text-primary' : undefined}
+          label={`${
+            autoUpdate ? 'Auto-updates on page edits · ' : ''
+          }Run AI autofill for ${property.name}`}
           onRun={() => onRunAutofill('all')}
         />
       ) : (
         <PlateAiIcon
-          aria-label="AI autofill column"
-          className="size-3.5 shrink-0 text-muted-foreground"
+          aria-label={
+            autoUpdate
+              ? 'AI autofill column, auto-updates on page edits'
+              : 'AI autofill column'
+          }
+          className={cn(
+            'size-3.5 shrink-0',
+            autoUpdate ? 'text-primary' : 'text-muted-foreground'
+          )}
         />
       )}
     </div>
@@ -880,7 +895,7 @@ export function AddPropertyMenu({
       <FloatingPopoverTrigger>{children}</FloatingPopoverTrigger>
       <FloatingPopoverContent
         align="end"
-        className="w-80 p-1.5"
+        className="max-h-[min(70vh,28rem)] w-80 overflow-y-auto overscroll-contain p-1.5"
         data-add-property=""
         onKeyDownCapture={moveFocusByArrow}
       >
@@ -893,7 +908,7 @@ export function AddPropertyMenu({
             <button
               className={tileClassName}
               key={item.action}
-              onClick={() => create('text', item.action)}
+              onClick={() => create(item.propertyType, item.action)}
               type="button"
             >
               {item.icon}
@@ -1635,6 +1650,7 @@ const END_KEYS = {
 };
 
 export function DatabaseTable({
+  autoUpdating,
   database,
   edit,
   groupBy = null,
@@ -1664,6 +1680,7 @@ export function DatabaseTable({
   pendingNewRowId?: string | null;
   rows: readonly DatabaseRow[];
   view: DatabaseView;
+  autoUpdating?: Readonly<Record<string, readonly string[]>>;
 }) {
   const [limit, setLimit] = useState(TABLE_PAGE_SIZE);
   const [newRowId, setNewRowId] = useState<string | null>(null);
@@ -1684,7 +1701,7 @@ export function DatabaseTable({
   );
   const selectionAnchorIdRef = useRef<string | null>(null);
   const shiftSelectRef = useRef(false);
-  const autofill = useDatabaseAutofill(database, edit);
+  const autofill = useDatabaseAutofill(database, edit, autoUpdating);
   const { isCollapsed, toggle: toggleGroup } = useCollapsedGroups();
   const groups = groupBy ? groupRowsByProperty(viewRows, groupBy) : null;
   const rows = groups

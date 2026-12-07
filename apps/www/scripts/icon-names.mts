@@ -717,6 +717,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiListUnordered',
     tabler: 'IconListDetails',
   },
+  ListChecks: {
+    hugeicons: 'CheckListIcon',
+    lucide: 'ListChecksIcon',
+    phosphor: 'ListChecksIcon',
+    remixicon: 'RiListCheck3',
+    tabler: 'IconListCheck',
+  },
   ListCollapse: {
     hugeicons: 'MenuCollapseIcon',
     lucide: 'ListCollapse',

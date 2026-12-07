@@ -3,6 +3,7 @@
  */
 
 export * from './BaseDatabasePlugin';
+export * from './databaseAutoUpdate';
 export * from './databaseClipboard';
 export * from './databaseGrid';
 export * from './databaseHistory';

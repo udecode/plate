@@ -195,11 +195,22 @@ const FILTER_MODE_SET = new Set<string>(FILTER_MODES);
 const SORT_DIRECTION_SET = new Set<string>(SORT_DIRECTIONS);
 const FILTER_OPERATOR_SET = new Set<string>(FILTER_OPERATORS);
 const CALCULATION_OPERATOR_SET = new Set<string>(CALCULATION_OPERATORS);
-const AUTOFILL_ACTION_SET = new Set<string>([
-  'custom',
+/** Supported AI autofill preset actions for database properties. */
+export const DATABASE_AUTOFILL_ACTIONS = [
   'summarize',
+  'key-info',
+  'keywords',
   'translate',
-]);
+  'custom',
+] as const;
+
+/** Requested AI autofill mode for a target property. */
+export type DatabaseAutofillAction = (typeof DATABASE_AUTOFILL_ACTIONS)[number];
+
+/** Default target language used when a `translate` rule omits one. */
+export const DEFAULT_AUTOFILL_LANGUAGE = 'Spanish';
+
+const AUTOFILL_ACTION_SET = new Set<string>(DATABASE_AUTOFILL_ACTIONS);
 
 /** Check whether a raw value is a supported `DatabaseLayout`. */
 export const isDatabaseLayout = (value: unknown): value is DatabaseLayout =>
@@ -253,6 +264,7 @@ export type TitleProperty = {
 /** Optional AI autofill configuration stored on a database property. */
 export type DatabasePropertyAI = {
   action: DatabaseAutofillAction;
+  autoUpdate?: boolean;
   prompt?: string;
   targetLanguage?: string;
 };
@@ -594,8 +606,17 @@ function parsePropertyAI(
     if (trimmed.length > 0) targetLanguage = trimmed;
   }
 
+  let autoUpdate: true | undefined;
+  if (raw.autoUpdate !== undefined) {
+    if (typeof raw.autoUpdate !== 'boolean') {
+      return fail('Invalid AI auto-update flag.');
+    }
+    if (raw.autoUpdate) autoUpdate = true;
+  }
+
   return ok({
     action: raw.action as DatabaseAutofillAction,
+    ...(autoUpdate ? { autoUpdate } : {}),
     ...(prompt !== undefined ? { prompt } : {}),
     ...(targetLanguage !== undefined ? { targetLanguage } : {}),
   });
@@ -3269,8 +3290,18 @@ export function archiveDatabaseSnapshotRows(
   };
 }
 
-/** Requested AI autofill mode for a target property (`summarize`, `translate`, or `custom`). */
-export type DatabaseAutofillAction = 'custom' | 'summarize' | 'translate';
+/** Format the effective instruction prompt sent to a `DatabaseAutofillAdapter`. */
+export function formatDatabaseAutofillPrompt(
+  ai: DatabasePropertyAI
+): string | undefined {
+  if (ai.action !== 'translate') return ai.prompt;
+
+  const language = ai.targetLanguage ?? DEFAULT_AUTOFILL_LANGUAGE;
+
+  return ai.prompt
+    ? `Translate into ${language}. ${ai.prompt}`
+    : `Translate into ${language}.`;
+}
 
 /** Scoped input passed to a `DatabaseAutofillAdapter` for one target property and row subset. */
 export type DatabaseAutofillInput = {
@@ -3278,8 +3309,10 @@ export type DatabaseAutofillInput = {
   database: DatabaseSnapshot;
   propertyId: string;
   rowIds: readonly string[];
+  model?: string;
   prompt?: string;
   signal?: AbortSignal;
+  targetLanguage?: string;
 };
 
 /** Single proposed cell value returned by a `DatabaseAutofillAdapter` for a row. */
