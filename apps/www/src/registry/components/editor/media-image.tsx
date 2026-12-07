@@ -156,7 +156,9 @@ const resolveWrappedPixelWidth = (
   maxWidth: number | undefined
 ): number | undefined => {
   if (typeof width === 'number' && Number.isFinite(width) && width > 0) {
-    return width;
+    return maxWidth
+      ? Math.min(maxWidth, Math.max(MIN_IMAGE_WIDTH, width))
+      : Math.max(MIN_IMAGE_WIDTH, width);
   }
   if (!editableWidth || editableWidth <= 0) return undefined;
 
@@ -241,12 +243,26 @@ const readEditableContentWidth = (
   return width > 0 ? width : undefined;
 };
 
-function useEditableWidth(
+const createEditableWidthStore = (
   editor: ReturnType<typeof useEditor>,
   enabled: boolean
-) {
-  const subscribe = React.useCallback(
-    (onStoreChange: () => void) => {
+) => {
+  let current: number | undefined;
+
+  return {
+    getSnapshot: () => current,
+    subscribe: (onStoreChange: () => void) => {
+      const update = () => {
+        const next = enabled ? readEditableContentWidth(editor) : undefined;
+
+        if (next !== current) {
+          current = next;
+          onStoreChange();
+        }
+      };
+
+      update();
+
       if (!enabled || typeof ResizeObserver === 'undefined') {
         return () => {};
       }
@@ -255,7 +271,7 @@ function useEditableWidth(
 
       if (!editable) return () => {};
 
-      const observer = new ResizeObserver(onStoreChange);
+      const observer = new ResizeObserver(update);
 
       observer.observe(editable);
 
@@ -263,12 +279,21 @@ function useEditableWidth(
         observer.disconnect();
       };
     },
+  };
+};
+
+function useEditableWidth(
+  editor: ReturnType<typeof useEditor>,
+  enabled: boolean
+) {
+  const store = React.useMemo(
+    () => createEditableWidthStore(editor, enabled),
     [editor, enabled]
   );
 
   return React.useSyncExternalStore(
-    subscribe,
-    () => (enabled ? readEditableContentWidth(editor) : undefined),
+    store.subscribe,
+    store.getSnapshot,
     () => undefined
   );
 }
@@ -526,6 +551,17 @@ function ImageElementView({
       );
     }
 
+    const handleDragStart = (event: React.DragEvent<HTMLImageElement>) => {
+      if (
+        !editor.api.dom.drag.start(event.nativeEvent, {
+          node: props.element,
+        })
+      ) {
+        // native-override: Cancel browser drag when Plate declines dragging this image node.
+        event.preventDefault();
+      }
+    };
+
     const handleImageLoad = (event: React.SyntheticEvent<HTMLImageElement>) => {
       if (hasNaturalSize) return;
 
@@ -634,16 +670,7 @@ function ImageElementView({
               }}
               width={hasNaturalSize ? naturalWidth : undefined}
               onDoubleClickCapture={openPreview}
-              onDragStart={(event) => {
-                if (
-                  !editor.api.dom.drag.start(event.nativeEvent, {
-                    node: props.element,
-                  })
-                ) {
-                  // native-override: Cancel browser drag when Plate declines dragging this image node.
-                  event.preventDefault();
-                }
-              }}
+              onDragStart={handleDragStart}
               onLoad={handleImageLoad}
             />
           </div>
@@ -672,16 +699,7 @@ function ImageElementView({
             }}
             width={hasNaturalSize ? naturalWidth : undefined}
             onDoubleClickCapture={openPreview}
-            onDragStart={(event) => {
-              if (
-                !editor.api.dom.drag.start(event.nativeEvent, {
-                  node: props.element,
-                })
-              ) {
-                // native-override: Cancel browser drag when Plate declines dragging this image node.
-                event.preventDefault();
-              }
-            }}
+            onDragStart={handleDragStart}
             onLoad={handleImageLoad}
           />
         </div>
@@ -703,16 +721,7 @@ function ImageElementView({
         src={props.element.url}
         width={hasNaturalSize ? naturalWidth : undefined}
         onDoubleClickCapture={openPreview}
-        onDragStart={(event) => {
-          if (
-            !editor.api.dom.drag.start(event.nativeEvent, {
-              node: props.element,
-            })
-          ) {
-            // native-override: Cancel browser drag when Plate declines dragging this image node.
-            event.preventDefault();
-          }
-        }}
+        onDragStart={handleDragStart}
         onLoad={handleImageLoad}
       />
     );
@@ -944,7 +953,10 @@ function ImageElementView({
                   : props.element.width
               }
               onResizeEnd={(width) =>
-                editor.plugin(ImagePlugin).update.set({ width }, { at: path })
+                editor.update((tx) => {
+                  tx.history.isolate();
+                  tx.plugin(ImagePlugin).set({ width }, { at: path });
+                })
               }
             >
               <ResizeHandle

@@ -84,9 +84,10 @@ export function MediaEmbedElement(
               maxWidth={isTweet ? 550 : '100%'}
               minWidth={isTweet ? 300 : 100}
               onResizeEnd={(width) =>
-                editor
-                  .plugin(MediaEmbedPlugin)
-                  .update.set({ width }, { at: path })
+                editor.update((tx) => {
+                  tx.history.isolate();
+                  tx.plugin(MediaEmbedPlugin).set({ width }, { at: path });
+                })
               }
               width={props.element.width}
             >

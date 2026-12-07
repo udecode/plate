@@ -288,8 +288,15 @@ function MediaPreviewDialogContent() {
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (isHotkey('escape', event)) {
+        event.preventDefault();
         event.stopPropagation();
-        api.close();
+
+        if (isEditingScale) {
+          api.setEditingScale(false);
+        } else {
+          api.close();
+        }
+
         return;
       }
 

@@ -90,7 +90,10 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
               maxWidth="100%"
               minWidth={100}
               onResizeEnd={(width) =>
-                editor.plugin(VideoPlugin).update.set({ width }, { at: path })
+                editor.update((tx) => {
+                  tx.history.isolate();
+                  tx.plugin(VideoPlugin).set({ width }, { at: path });
+                })
               }
               width={props.element.width}
             >
