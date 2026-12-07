@@ -6,6 +6,7 @@ import {
   createHeightMap,
   type HeightMap,
   type HeightMapEntryInput,
+  type HeightMapViewportRange,
 } from '../../core/height-map';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import { flushMeasure, requestMeasure } from '../request-measure';
@@ -22,6 +23,8 @@ import {
 
 export type VirtualizedEditableOptions = {
   estimatedBlockSize: number;
+  heightHint?: (index: number, key: NodeKey) => number | undefined;
+  onViewportRangeChange?: (range: HeightMapViewportRange) => void;
   overscan: number;
 };
 
@@ -395,7 +398,8 @@ export const useHeightMapViewport = ({
   selectionPaths: readonly Path[] | null;
   topLevelNodeKeys: readonly NodeKey[];
 }): EditableViewportPlan => {
-  const { estimatedBlockSize, overscan } = options;
+  const { estimatedBlockSize, heightHint, onViewportRangeChange, overscan } =
+    options;
   const count = topLevelNodeKeys.length;
   const useElementScroll = enabled && scrollElement != null;
   const useWindowScroll =
@@ -431,12 +435,23 @@ export const useHeightMapViewport = ({
     ]
   );
 
+  const seedEntry = React.useCallback(
+    (key: NodeKey, index: number): HeightMapEntryInput => {
+      const hint = heightHint?.(index, key);
+
+      return hint !== undefined && Number.isFinite(hint) && hint > 0
+        ? { estimatedHeight: hint, key }
+        : { key };
+    },
+    [heightHint]
+  );
+
   // React-owned HeightMap state (derived purely without touching refs during render).
   const [heightMapState, setHeightMapState] = React.useState<HeightMapState>(
     () => ({
       keys: topLevelNodeKeys,
       map: createHeightMap(
-        topLevelNodeKeys.map((key) => ({ key })),
+        topLevelNodeKeys.map((key, index) => seedEntry(key, index)),
         { defaultBlockHeight: estimatedBlockSize }
       ),
     })
@@ -448,15 +463,57 @@ export const useHeightMapViewport = ({
         heightMapState.map,
         heightMapState.keys,
         topLevelNodeKeys,
-        estimatedBlockSize
+        estimatedBlockSize,
+        heightHint ? seedEntry : undefined
       ),
     [
       estimatedBlockSize,
+      heightHint,
       heightMapState.keys,
       heightMapState.map,
+      seedEntry,
       topLevelNodeKeys,
     ]
   );
+
+  // Refresh unmeasured HeightMap entries when async skeleton height hints arrive after mount.
+  React.useEffect(() => {
+    if (!heightHint || topLevelNodeKeys.length === 0) return undefined;
+    let cancelled = false;
+
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setHeightMapState((prev) => {
+        let nextMap = prev.map;
+        let changed = false;
+
+        for (let i = 0; i < prev.keys.length && i < nextMap.count; i += 1) {
+          const block = nextMap.blockAtIndex(i);
+
+          if (!block || block.measured) continue;
+          const hint = heightHint(i, block.key);
+
+          if (
+            hint !== undefined &&
+            Number.isFinite(hint) &&
+            hint > 0 &&
+            block.estimatedHeight !== hint
+          ) {
+            nextMap = nextMap.updateMeta(i, block.key, {
+              estimatedHeight: hint,
+            });
+            changed = true;
+          }
+        }
+
+        return changed ? { ...prev, map: nextMap } : prev;
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [heightHint, topLevelNodeKeys.length]);
 
   const [nativeScrollbarDrag, setNativeScrollbarDrag] = React.useState(false);
   const [scrollMargin, setScrollMargin] = React.useState(0);
@@ -1105,6 +1162,50 @@ export const useHeightMapViewport = ({
     },
     [applyScrollOffset, hasActiveScroll]
   );
+
+  const onRangeRef = React.useRef(onViewportRangeChange);
+
+  React.useLayoutEffect(() => {
+    onRangeRef.current = onViewportRangeChange;
+  }, [onViewportRangeChange]);
+  const lastReportedRangeRef = React.useRef<Readonly<{
+    endIndex: number;
+    startIndex: number;
+  }> | null>(null);
+
+  React.useEffect(() => {
+    const startIndex = visibleIndexes[0];
+    const endIndex = visibleIndexes.at(-1);
+
+    if (
+      !onRangeRef.current ||
+      startIndex === undefined ||
+      endIndex === undefined
+    ) {
+      return;
+    }
+    const prev = lastReportedRangeRef.current;
+
+    if (prev && prev.startIndex === startIndex && prev.endIndex === endIndex) {
+      return;
+    }
+    lastReportedRangeRef.current = { endIndex, startIndex };
+    const startBlock = heightMap.blockAtIndex(startIndex);
+    const endBlock = heightMap.blockAtIndex(endIndex);
+    const totalHeight = heightMap.totalHeight('flow');
+
+    onRangeRef.current(
+      Object.freeze({
+        bottomSpacerHeight: Math.max(
+          0,
+          totalHeight - (endBlock?.naturalBottom ?? totalHeight)
+        ),
+        endIndex,
+        startIndex,
+        topSpacerHeight: startBlock?.naturalTop ?? 0,
+      })
+    );
+  }, [heightMap, visibleIndexes]);
 
   const basePlan = React.useMemo(
     () =>

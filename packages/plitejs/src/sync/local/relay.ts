@@ -137,7 +137,11 @@ export type BlindRelay = Readonly<{
   listEnvelopes: (
     spaceId: string,
     docId: string,
-    options?: Readonly<{ cursor?: string; limit?: number }>
+    options?: Readonly<{
+      cursor?: string;
+      limit?: number;
+      maxResponseBytes?: number;
+    }>
   ) => Promise<BlindRelayEnvelopePage>;
   listEpochs: (
     spaceId: string,
@@ -157,7 +161,11 @@ export type BlindRelay = Readonly<{
 /** Scoped transport binding a `LocalOplog` / `localSync` client to one `(spaceId, docId)` on a `BlindRelay`. */
 export type BlindRelayTransport = Readonly<{
   listEnvelopes: (
-    options?: Readonly<{ cursor?: string; limit?: number }>
+    options?: Readonly<{
+      cursor?: string;
+      limit?: number;
+      maxResponseBytes?: number;
+    }>
   ) => Promise<BlindRelayEnvelopePage>;
   listEpochs: () => Promise<readonly KeyEpochRecord[]>;
   publishEnvelope: (
@@ -353,6 +361,7 @@ export const createBlindRelay = (
         cursorKey: string;
         id: string;
         parsed: Record<string, unknown>;
+        rawBytes: number;
       }>;
       const items: RawPageItem[] = [];
 
@@ -367,6 +376,7 @@ export const createBlindRelay = (
             cursorKey: `${seqKey}:${envId}`,
             id: envId,
             parsed,
+            rawBytes: chunk.data.byteLength,
           })
         );
       }
@@ -396,7 +406,36 @@ export const createBlindRelay = (
         listOptions.limit !== undefined && listOptions.limit > 0
           ? Math.floor(listOptions.limit)
           : dedupedItems.length;
-      const page = dedupedItems.slice(startIndex, startIndex + limit);
+      const maxResponseBytes =
+        listOptions.maxResponseBytes !== undefined &&
+        Number.isFinite(listOptions.maxResponseBytes) &&
+        listOptions.maxResponseBytes > 0
+          ? Math.floor(listOptions.maxResponseBytes)
+          : null;
+      const page: RawPageItem[] = [];
+      let pageBytes = 64;
+
+      for (
+        let i = startIndex;
+        i < dedupedItems.length && page.length < limit;
+        i += 1
+      ) {
+        const item = dedupedItems[i];
+
+        if (!item) break;
+        if (maxResponseBytes !== null) {
+          const envelopeBytes = isChunkedEnvelopeManifest(item.parsed)
+            ? item.parsed.totalBytes
+            : item.rawBytes;
+          const itemBytes = envelopeBytes + item.id.length + 32;
+
+          if (page.length > 0 && pageBytes + itemBytes > maxResponseBytes) {
+            break;
+          }
+          pageBytes += itemBytes;
+        }
+        page.push(item);
+      }
       const hasMore = startIndex + page.length < dedupedItems.length;
 
       // Page manifests before loading chunked parts so skipped pages avoid loading multi-MiB bodies.
@@ -491,6 +530,8 @@ export const createBlindRelay = (
         (envelope.kind !== 'inc' &&
           envelope.kind !== 'snap' &&
           envelope.kind !== 'shallow' &&
+          envelope.kind !== 'snap-chunk' &&
+          envelope.kind !== 'snap-manifest' &&
           envelope.kind !== 'blob') ||
         typeof envelope.salt !== 'string' ||
         typeof envelope.iv !== 'string' ||

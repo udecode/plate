@@ -1,5 +1,6 @@
 import { isRecord } from '../../core/change/json';
 import { cloneValue } from '../../core/clone';
+import { SYNC_DEFAULT_CHUNK_BYTES } from '../wire/chunking';
 import { isPlainObject } from '../wire/json';
 import { createWebLocks } from '../wire/locks';
 import { sha256HexSync } from '../wire/sha256';
@@ -49,9 +50,13 @@ const decodeJson = (bytes: Uint8Array): unknown => {
   }
 };
 
+const CONFIRMED_DOC_INLINE_THRESHOLD_BYTES = SYNC_DEFAULT_CHUNK_BYTES;
+
 type StoredOutboxMeta = Readonly<{
   activeBatches: Readonly<Record<string, string>>;
   confirmed: OutboxRecord['confirmed'];
+  confirmedDocChunkCount?: number;
+  confirmedDocHash?: string;
   head: OutboxRecord['head'];
   rebuilds: OutboxRecord['rebuilds'];
 }>;
@@ -101,6 +106,61 @@ export const createStorageOutboxStore = (
     'chunk',
     hash,
   ];
+  const confirmedPartKey = (
+    room: string,
+    writer: string,
+    hash: string,
+    part: number
+  ): StorageKey => [namespace, room, writer, 'confirmed', hash, String(part)];
+
+  const decodeConfirmedDocument = async (
+    meta: StoredOutboxMeta,
+    confirmedParts: ReadonlyMap<string, Map<number, Uint8Array>>
+  ): Promise<OutboxRecord['confirmed'] | null> => {
+    if (
+      !meta.confirmedDocHash ||
+      typeof meta.confirmedDocChunkCount !== 'number' ||
+      meta.confirmedDocChunkCount < 1
+    ) {
+      return meta.confirmed;
+    }
+    const parts = confirmedParts.get(meta.confirmedDocHash);
+
+    if (!parts || parts.size !== meta.confirmedDocChunkCount) {
+      return null;
+    }
+    let totalBytes = 0;
+
+    for (let i = 0; i < meta.confirmedDocChunkCount; i += 1) {
+      const part = parts.get(i);
+
+      if (!part) return null;
+      totalBytes += part.byteLength;
+    }
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+
+    for (let i = 0; i < meta.confirmedDocChunkCount; i += 1) {
+      const part = parts.get(i);
+
+      if (!part) return null;
+      merged.set(part, offset);
+      offset += part.byteLength;
+    }
+    const actualHash = await hashBytesHex(merged);
+
+    if (actualHash !== meta.confirmedDocHash) {
+      return null;
+    }
+    const decoded = decodeJson(merged);
+
+    return isRecord(decoded)
+      ? {
+          document: decoded as OutboxRecord['confirmed']['document'],
+          version: meta.confirmed.version,
+        }
+      : null;
+  };
 
   const isStoredMeta = (value: unknown): value is StoredOutboxMeta =>
     isPlainObject(value) &&
@@ -108,10 +168,14 @@ export const createStorageOutboxStore = (
     isRecord(value.confirmed) &&
     isPlainObject(value.activeBatches);
 
-  const assembleRecord = (
+  const assembleRecord = async (
     meta: StoredOutboxMeta,
-    chunksByHash: ReadonlyMap<string, SavedBatch>
-  ): OutboxRecord => {
+    chunksByHash: ReadonlyMap<string, SavedBatch>,
+    confirmedParts: ReadonlyMap<string, Map<number, Uint8Array>> = new Map()
+  ): Promise<OutboxRecord | null> => {
+    const confirmed = await decodeConfirmedDocument(meta, confirmedParts);
+
+    if (!confirmed) return null;
     const batches: SavedBatch[] = [];
 
     for (const hash of Object.values(meta.activeBatches)) {
@@ -122,7 +186,7 @@ export const createStorageOutboxStore = (
 
     return {
       batches: batches.sort((a, b) => a.seq - b.seq),
-      confirmed: meta.confirmed,
+      confirmed,
       head: meta.head,
       rebuilds: meta.rebuilds,
     };
@@ -133,6 +197,7 @@ export const createStorageOutboxStore = (
     writer: string
   ): Promise<Readonly<{
     chunkHashesOnDisk: Set<string>;
+    confirmedHashesOnDisk: Set<string>;
     meta: StoredOutboxMeta;
     record: OutboxRecord;
   }> | null> => {
@@ -140,6 +205,8 @@ export const createStorageOutboxStore = (
     let meta: StoredOutboxMeta | null = null;
     const chunksByHash = new Map<string, SavedBatch>();
     const chunkHashesOnDisk = new Set<string>();
+    const confirmedParts = new Map<string, Map<number, Uint8Array>>();
+    const confirmedHashesOnDisk = new Set<string>();
 
     for (const chunk of chunks) {
       const kind = chunk.key[3];
@@ -160,16 +227,33 @@ export const createStorageOutboxStore = (
         if (isPlainObject(parsed) && typeof parsed.seq === 'number') {
           chunksByHash.set(hash, parsed as unknown as SavedBatch);
         }
+      } else if (kind === 'confirmed') {
+        const hash = chunk.key[4];
+        const partIdx = Number(chunk.key[5]);
+
+        if (!hash || !Number.isSafeInteger(partIdx) || partIdx < 0) continue;
+        confirmedHashesOnDisk.add(hash);
+        let map = confirmedParts.get(hash);
+
+        if (!map) {
+          map = new Map();
+          confirmedParts.set(hash, map);
+        }
+        map.set(partIdx, chunk.data);
       }
     }
 
     if (!meta) return null;
+    const record = await assembleRecord(meta, chunksByHash, confirmedParts);
+
+    if (!record) return null;
     writerRooms.set(writer, room);
 
     return {
       chunkHashesOnDisk,
+      confirmedHashesOnDisk,
       meta,
-      record: assembleRecord(meta, chunksByHash),
+      record,
     };
   };
 
@@ -206,6 +290,10 @@ export const createStorageOutboxStore = (
       const chunks = await storage.loadRange([namespace, room]);
       const metas = new Map<string, StoredOutboxMeta>();
       const chunksByWriter = new Map<string, Map<string, SavedBatch>>();
+      const confirmedByWriter = new Map<
+        string,
+        Map<string, Map<number, Uint8Array>>
+      >();
 
       for (const chunk of chunks) {
         const writer = chunk.key[2];
@@ -234,17 +322,39 @@ export const createStorageOutboxStore = (
             }
             map.set(hash, parsed as unknown as SavedBatch);
           }
+        } else if (kind === 'confirmed') {
+          const hash = chunk.key[4];
+          const partIdx = Number(chunk.key[5]);
+
+          if (!hash || !Number.isSafeInteger(partIdx) || partIdx < 0) continue;
+          let byHash = confirmedByWriter.get(writer);
+
+          if (!byHash) {
+            byHash = new Map();
+            confirmedByWriter.set(writer, byHash);
+          }
+          let parts = byHash.get(hash);
+
+          if (!parts) {
+            parts = new Map();
+            byHash.set(hash, parts);
+          }
+          parts.set(partIdx, chunk.data);
         }
       }
 
       const records: OutboxRecord[] = [];
 
       for (const [writer, meta] of metas) {
-        records.push(
-          cloneValue(
-            assembleRecord(meta, chunksByWriter.get(writer) ?? new Map())
-          )
+        const assembled = await assembleRecord(
+          meta,
+          chunksByWriter.get(writer) ?? new Map(),
+          confirmedByWriter.get(writer) ?? new Map()
         );
+
+        if (assembled) {
+          records.push(cloneValue(assembled));
+        }
       }
 
       return records;
@@ -303,15 +413,70 @@ export const createStorageOutboxStore = (
           nextActiveBatches[String(batch.seq)] = hash;
         }
 
-        // 2. Commit (confirmed, head, rebuilds, activeBatches) atomically in ONE meta write.
+        // 2. Persist oversized confirmed.document in bounded content-addressed parts before meta commit.
+        const confirmedBytes = encodeJson(next.confirmed.document);
+        let metaConfirmed: OutboxRecord['confirmed'] = next.confirmed;
+        let confirmedDocHash: string | undefined;
+        let confirmedDocChunkCount: number | undefined;
+
+        if (confirmedBytes.byteLength > CONFIRMED_DOC_INLINE_THRESHOLD_BYTES) {
+          confirmedDocHash = await hashBytesHex(confirmedBytes);
+          confirmedDocChunkCount = Math.ceil(
+            confirmedBytes.byteLength / CONFIRMED_DOC_INLINE_THRESHOLD_BYTES
+          );
+          const alreadyVerified =
+            currentState?.meta.confirmedDocHash === confirmedDocHash &&
+            currentState.meta.confirmedDocChunkCount === confirmedDocChunkCount;
+
+          if (!alreadyVerified) {
+            for (let part = 0; part < confirmedDocChunkCount; part += 1) {
+              const start = part * CONFIRMED_DOC_INLINE_THRESHOLD_BYTES;
+              const slice = confirmedBytes.slice(
+                start,
+                start + CONFIRMED_DOC_INLINE_THRESHOLD_BYTES
+              );
+
+              await storage.save(
+                confirmedPartKey(room, writer, confirmedDocHash, part),
+                slice
+              );
+            }
+          }
+          metaConfirmed = {
+            document: { children: [] },
+            version: next.confirmed.version,
+          };
+        }
+
+        // 3. Commit (confirmed, head, rebuilds, activeBatches) atomically in ONE meta write.
         const meta: StoredOutboxMeta = {
           activeBatches: nextActiveBatches,
-          confirmed: next.confirmed,
+          confirmed: metaConfirmed,
+          ...(confirmedDocHash === undefined
+            ? {}
+            : { confirmedDocChunkCount, confirmedDocHash }),
           head: next.head,
           rebuilds: next.rebuilds,
         };
 
         await storage.save(metaKey(room, writer), encodeJson(meta));
+
+        for (const oldConfirmedHash of currentState?.confirmedHashesOnDisk ??
+          []) {
+          if (oldConfirmedHash !== confirmedDocHash) {
+            try {
+              await storage.removeRange([
+                namespace,
+                room,
+                writer,
+                'confirmed',
+                oldConfirmedHash,
+              ]);
+            } catch {
+              // Best-effort GC of superseded confirmed document parts.
+            }
+          }
+        }
 
         // 3. Best-effort cleanup of superseded chunk keys no longer referenced by committed meta.
         const liveHashes = new Set(Object.values(nextActiveBatches));

@@ -34,6 +34,11 @@ import {
   type MultiTabCoordinator,
 } from '../wire/multi-tab-types';
 import type { StorageAdapter, StorageKey } from '../wire/storage-adapter';
+import {
+  createChunkedSnapshotAssembler,
+  maxSnapshotPlaintextChunkBytes,
+  sealChunkedEncryptedSnapshot,
+} from './chunked-envelope';
 import { getCoordinatedStorageIdentity } from './coordinated-storage';
 import {
   type Frontiers,
@@ -500,13 +505,16 @@ export const localSync = (options: LocalSyncPluginOptions) => {
       const seenEpochIds = new Set<KeyEpochId>(
         options.e2ee ? options.e2ee.initialEpochs.map((e) => e.epochId) : []
       );
-      const pendingRelayQueue: Array<
-        Readonly<{
-          kind: 'inc' | 'snap';
-          plaintext: Uint8Array;
-          vv?: VersionVector;
-        }>
-      > = [];
+      const pendingRelayQueue: Array<{
+        kind: 'inc' | 'snap';
+        plaintext: Uint8Array;
+        sealed?: {
+          envelopes: readonly EncryptedEnvelope[];
+          epochId: KeyEpochId;
+          publishedIndex: number;
+        };
+        vv?: VersionVector;
+      }> = [];
       let relayPublishChain = Promise.resolve();
       let relayKnownVv: VersionVector = Object.freeze({});
       let relayInitialSyncDone = false;
@@ -872,6 +880,13 @@ export const localSync = (options: LocalSyncPluginOptions) => {
         );
       };
 
+      const chunkedSnapshotAssembler = createChunkedSnapshotAssembler();
+      const relayMaxEnvelopeBytes =
+        options.e2ee?.maxEnvelopeBytes ?? 256 * 1024;
+      const relayMaxPlaintextBytes = maxSnapshotPlaintextChunkBytes(
+        relayMaxEnvelopeBytes
+      );
+
       const drainRelayPublishQueue = (): Promise<void> => {
         const next = relayPublishChain
           .catch(() => {})
@@ -903,54 +918,104 @@ export const localSync = (options: LocalSyncPluginOptions) => {
                 continue;
               }
 
-              const envelope = await encryptEnvelope({
-                docId: options.docId,
-                epochKey: unwrapped.epochKey,
-                epochRecord: targetHead,
-                identity: e2eeConfig.identity,
-                kind: item.kind,
-                plaintext: item.plaintext,
-                spaceId: e2eeConfig.spaceId,
-              });
-              const id = await envelopeIdOf(envelope);
-              let result: Readonly<{ ok: boolean; reason?: string }>;
+              // Reuse already-sealed envelopes on retry within the same epoch so partial
+              // failures resume from the next unpublished chunk instead of re-sealing.
+              if (!item.sealed || item.sealed.epochId !== targetHead.epochId) {
+                let envelopes: readonly EncryptedEnvelope[];
 
-              try {
-                result = await relay.publishEnvelope(envelope);
-              } catch {
-                // Keep item queued so a later retry or flush delivers it once relay recovers.
-                return;
-              }
-
-              if (!result.ok) {
-                if (
-                  result.reason === 'size' ||
-                  result.reason === 'invalid-signature' ||
-                  result.reason === 'invalid-epoch-chain' ||
-                  result.reason === 'unsupported-version' ||
-                  result.reason === 'unauthorized'
-                ) {
-                  // Drop permanently rejected envelopes so subsequent valid publishes proceed.
+                try {
+                  envelopes =
+                    item.plaintext.byteLength > relayMaxPlaintextBytes
+                      ? await sealChunkedEncryptedSnapshot({
+                          docId: options.docId,
+                          epochKey: unwrapped.epochKey,
+                          epochRecord: targetHead,
+                          identity: e2eeConfig.identity,
+                          maxEnvelopeBytes: relayMaxEnvelopeBytes,
+                          mode: 'snapshot',
+                          payload: item.plaintext,
+                          spaceId: e2eeConfig.spaceId,
+                        })
+                      : [
+                          await encryptEnvelope({
+                            docId: options.docId,
+                            epochKey: unwrapped.epochKey,
+                            epochRecord: targetHead,
+                            identity: e2eeConfig.identity,
+                            kind: item.kind,
+                            plaintext: item.plaintext,
+                            spaceId: e2eeConfig.spaceId,
+                          }),
+                        ];
+                } catch {
                   pendingRelayQueue.shift();
-                  recordUnreadable(
-                    Object.freeze({
-                      docId: options.docId,
-                      envelopeId: id,
-                      epochId: envelope.epochId,
-                      reason:
-                        result.reason === 'unauthorized'
-                          ? 'unauthorized'
-                          : 'invalid-ciphertext',
-                      writerDeviceId: envelope.writerDeviceId,
-                    })
-                  );
-                  refreshStatus();
                   continue;
                 }
-
-                return;
+                item.sealed = {
+                  envelopes,
+                  epochId: targetHead.epochId,
+                  publishedIndex: 0,
+                };
               }
-              seenRelayEnvelopeIds.add(id);
+
+              const envelopesToPublish = item.sealed.envelopes;
+              let publishFailed = false;
+              let permanentFailure = false;
+
+              for (
+                let idx = item.sealed.publishedIndex;
+                idx < envelopesToPublish.length;
+                idx += 1
+              ) {
+                const envelope = envelopesToPublish[idx];
+
+                if (!envelope) continue;
+                const id = await envelopeIdOf(envelope);
+                let result: Readonly<{ ok: boolean; reason?: string }>;
+
+                try {
+                  result = await relay.publishEnvelope(envelope);
+                } catch {
+                  publishFailed = true;
+                  break;
+                }
+
+                if (!result.ok) {
+                  if (
+                    result.reason === 'size' ||
+                    result.reason === 'invalid-signature' ||
+                    result.reason === 'invalid-epoch-chain' ||
+                    result.reason === 'unsupported-version' ||
+                    result.reason === 'unauthorized'
+                  ) {
+                    permanentFailure = true;
+                    recordUnreadable(
+                      Object.freeze({
+                        docId: options.docId,
+                        envelopeId: id,
+                        epochId: envelope.epochId,
+                        reason:
+                          result.reason === 'unauthorized'
+                            ? 'unauthorized'
+                            : 'invalid-ciphertext',
+                        writerDeviceId: envelope.writerDeviceId,
+                      })
+                    );
+                    refreshStatus();
+                    break;
+                  }
+                  publishFailed = true;
+                  break;
+                }
+                seenRelayEnvelopeIds.add(id);
+                item.sealed.publishedIndex = idx + 1;
+              }
+
+              if (permanentFailure) {
+                pendingRelayQueue.shift();
+                continue;
+              }
+              if (publishFailed) return;
               if (item.vv) {
                 relayKnownVv = versionVectorMerge(relayKnownVv, item.vv);
               }
@@ -1051,7 +1116,37 @@ export const localSync = (options: LocalSyncPluginOptions) => {
         pendingEnvelopes.delete(id);
         clearUnreadable(id);
 
-        const decoded = await decodeOplogPayload(decrypted.plaintext);
+        let payloadBytes = decrypted.plaintext;
+
+        if (
+          envelope.kind === 'snap-chunk' ||
+          envelope.kind === 'snap-manifest'
+        ) {
+          if (decrypted.revokedCutoff) {
+            recordLaggingWriter(id, decrypted.audit, 'rejected', 'stale-epoch');
+            recordUnreadable(
+              Object.freeze({
+                docId: options.docId,
+                envelopeId: id,
+                epochId: envelope.epochId,
+                reason: 'stale-epoch',
+                writerDeviceId: envelope.writerDeviceId,
+              })
+            );
+            refreshStatus();
+
+            return;
+          }
+          const assembled = chunkedSnapshotAssembler.ingestDecrypted(
+            envelope,
+            decrypted.plaintext
+          );
+
+          if (!assembled) return;
+          payloadBytes = assembled.payload;
+        }
+
+        const decoded = await decodeOplogPayload(payloadBytes);
 
         if (!decoded.ok) {
           recordUnreadable(
@@ -1124,7 +1219,7 @@ export const localSync = (options: LocalSyncPluginOptions) => {
 
         recordLaggingWriter(id, decrypted.audit, 'accepted');
 
-        const imported = await oplog.importBatch([decrypted.plaintext], {
+        const imported = await oplog.importBatch([payloadBytes], {
           strategy: options.mergeStrategy ?? 'auto',
         });
 
@@ -1155,7 +1250,7 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             Object.freeze({
               envelope,
               payload: decoded.payload,
-              plaintext: decrypted.plaintext,
+              plaintext: payloadBytes,
             })
           );
           relayKnownVv = versionVectorMerge(
@@ -1478,9 +1573,10 @@ export const localSync = (options: LocalSyncPluginOptions) => {
           let cursor: string | undefined;
 
           for (;;) {
-            const page = await relay.listEnvelopes(
-              cursor ? { cursor } : undefined
-            );
+            const page = await relay.listEnvelopes({
+              ...(cursor ? { cursor } : {}),
+              maxResponseBytes: 1024 * 1024,
+            });
 
             for (const item of page.envelopes) {
               await ingestRelayEnvelope(item.id, item.envelope);

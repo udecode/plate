@@ -267,6 +267,8 @@ export type OplogCompactResult = Readonly<{
 export type LocalE2eeConfig = Readonly<{
   identity: DeviceIdentity;
   initialEpochs: readonly [KeyEpochRecord, ...KeyEpochRecord[]];
+  /** Optional per-envelope byte budget for chunking large encrypted snapshots on relay publication (defaults to 256 KiB). */
+  maxEnvelopeBytes?: number;
   relay?: BlindRelayTransport;
   spaceId: string;
   trustedGenesisEpochId: KeyEpochId;

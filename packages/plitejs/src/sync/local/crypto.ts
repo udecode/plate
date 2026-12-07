@@ -2092,7 +2092,13 @@ export const deriveEpochBits = async (
 };
 
 /** Storage chunk kind carried by an `EncryptedEnvelope`. */
-export type EnvelopeKind = 'blob' | 'inc' | 'shallow' | 'snap';
+export type EnvelopeKind =
+  | 'blob'
+  | 'inc'
+  | 'shallow'
+  | 'snap'
+  | 'snap-chunk'
+  | 'snap-manifest';
 
 /**
  * Pure-TS WebCrypto authenticated envelope (`HKDF-SHA-256` per-envelope key +
@@ -2372,6 +2378,8 @@ export const verifyEnvelopeSignature = async (
     (envelope.kind !== 'inc' &&
       envelope.kind !== 'snap' &&
       envelope.kind !== 'shallow' &&
+      envelope.kind !== 'snap-chunk' &&
+      envelope.kind !== 'snap-manifest' &&
       envelope.kind !== 'blob')
   ) {
     return Object.freeze({ ok: false, reason: 'invalid-signature' });

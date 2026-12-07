@@ -3,6 +3,7 @@
 import React from 'react';
 
 import type { Element, NodeKey, RootKey } from '..';
+import type { HeightMapViewportRange } from '../core/height-map';
 import {
   EditableInner,
   type EditorContentProps,
@@ -27,6 +28,10 @@ export type VirtualizedEditorContentProps<
 > = EditorContentProps<TElement, TRoot> & {
   /** Estimated height in CSS pixels for an unmeasured top-level block. */
   estimatedBlockSize?: number;
+  /** Optional per-block pixel height hint oracle (e.g. from a document skeleton). */
+  heightHint?: (index: number, key: NodeKey) => number | undefined;
+  /** Optional callback fired whenever the visible `[startIndex..endIndex]` range changes. */
+  onViewportRangeChange?: (range: HeightMapViewportRange) => void;
   /** Extra top-level blocks rendered before and after the visible range. */
   overscan?: number;
 };
@@ -99,6 +104,8 @@ const useIsPrinting = (rootElement: HTMLElement | null) => {
 
 const VirtualizedEditorContentInner = <TElement extends Element>({
   estimatedBlockSize = 32,
+  heightHint,
+  onViewportRangeChange,
   overscan = 2,
   ref: forwardedRef,
   ...props
@@ -228,8 +235,8 @@ const VirtualizedEditorContentInner = <TElement extends Element>({
       : null;
 
   const options = React.useMemo(
-    () => ({ estimatedBlockSize, overscan }),
-    [estimatedBlockSize, overscan]
+    () => ({ estimatedBlockSize, heightHint, onViewportRangeChange, overscan }),
+    [estimatedBlockSize, heightHint, onViewportRangeChange, overscan]
   );
   const flowPlan = useHeightMapViewport({
     composingTopLevelIndex:
@@ -323,3 +330,13 @@ export const VirtualizedEditorContent = <
     </SurfaceRoot>
   );
 };
+
+export {
+  createSparseHeightMapViewport,
+  type SparseHeightMapViewportController,
+  type SparseHeightMapViewportOptions,
+  type SparseHeightMapViewportState,
+  type SparseViewportSource,
+  useSparseHeightMapViewport,
+  type UseSparseHeightMapViewportResult,
+} from './virtualized/sparse-viewport';

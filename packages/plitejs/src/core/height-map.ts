@@ -5,9 +5,6 @@ import type { NodeKey } from '../interfaces/editor';
  * document blocks in document order with O(log N) index/Y queries, O(log N + K)
  * splices, O(K log N) page-break push updates, and O(1) default-height oracle
  * updates.
- *
- * Internal Plite engine substrate shared by `plitejs/react`,
- * `plitejs/react/virtualized`, `plitejs/pagination`, and `plitejs/pagination/react`.
  */
 
 export type HeightMapCoordinateMode = 'flow' | 'paged';

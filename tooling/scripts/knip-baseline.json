@@ -1316,8 +1316,7 @@
       "HeightMapEntry",
       "HeightMapMeasurementUpdate",
       "HeightMapMetaPatch",
-      "HeightMapPageBreakPushUpdate",
-      "HeightMapViewportRange"
+      "HeightMapPageBreakPushUpdate"
     ],
     "packages/plitejs/src/core/lens-change-project.ts": ["LensPresencePoint"],
     "packages/plitejs/src/core/lens-text-mask.ts": ["CompiledTextMaskSpan"],

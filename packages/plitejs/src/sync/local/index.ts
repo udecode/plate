@@ -9,6 +9,14 @@ export {
   validateStorageKey,
 } from '../wire/storage-adapter';
 export {
+  type ChunkedSnapshotAssembler,
+  type ChunkedSnapshotManifest,
+  createChunkedSnapshotAssembler,
+  maxSnapshotPlaintextChunkBytes,
+  openChunkedEncryptedSnapshot,
+  sealChunkedEncryptedSnapshot,
+} from './chunked-envelope';
+export {
   type CloseableStorageAdapter,
   coordinatedStorageAdapter,
   type CoordinatedStorageAdapterOptions,

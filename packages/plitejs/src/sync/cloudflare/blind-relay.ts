@@ -251,6 +251,7 @@ type BlindRelayWsClientMessage =
   | Readonly<{
       cursor?: string;
       limit?: number;
+      maxResponseBytes?: number;
       requestId?: string;
       type: 'list-envelopes';
     }>
@@ -904,6 +905,8 @@ const validateEnvelopeInput = (
     (raw.kind !== 'inc' &&
       raw.kind !== 'snap' &&
       raw.kind !== 'shallow' &&
+      raw.kind !== 'snap-chunk' &&
+      raw.kind !== 'snap-manifest' &&
       raw.kind !== 'blob') ||
     typeof raw.salt !== 'string' ||
     raw.salt.length === 0 ||
@@ -1363,7 +1366,11 @@ export class BlindRelayRoomHost {
   }
 
   listEnvelopes(
-    options: Readonly<{ cursor?: string; limit?: number }> = {}
+    options: Readonly<{
+      cursor?: string;
+      limit?: number;
+      maxResponseBytes?: number;
+    }> = {}
   ): Promise<BlindRelayEnvelopePage> {
     const requestedLimit =
       options.limit !== undefined && Number.isFinite(options.limit)
@@ -1373,6 +1380,11 @@ export class BlindRelayRoomHost {
     return this.relay.listEnvelopes(this.spaceId, this.docId, {
       ...(options.cursor !== undefined ? { cursor: options.cursor } : {}),
       limit: requestedLimit,
+      ...(options.maxResponseBytes !== undefined &&
+      Number.isFinite(options.maxResponseBytes) &&
+      options.maxResponseBytes > 0
+        ? { maxResponseBytes: Math.floor(options.maxResponseBytes) }
+        : {}),
     });
   }
 
@@ -1587,7 +1599,9 @@ export class BlindRelayRoomHost {
       if (request.method === 'GET') {
         const cursor = url.searchParams.get('cursor') ?? undefined;
         const rawLimit = url.searchParams.get('limit');
+        const rawMaxResponseBytes = url.searchParams.get('maxResponseBytes');
         let limit: number | undefined;
+        let maxResponseBytes: number | undefined;
 
         if (rawLimit !== null) {
           const parsed = Number.parseInt(rawLimit, 10);
@@ -1601,7 +1615,23 @@ export class BlindRelayRoomHost {
           }
           limit = parsed;
         }
-        const page = await this.listEnvelopes({ cursor, limit });
+        if (rawMaxResponseBytes !== null) {
+          const parsed = Number.parseInt(rawMaxResponseBytes, 10);
+
+          if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+            return jsonResponse(
+              { error: 'Invalid maxResponseBytes parameter.' },
+              400,
+              allowedOrigin
+            );
+          }
+          maxResponseBytes = parsed;
+        }
+        const page = await this.listEnvelopes({
+          cursor,
+          limit,
+          ...(maxResponseBytes !== undefined ? { maxResponseBytes } : {}),
+        });
 
         return jsonResponse(page, 200, allowedOrigin);
       }
@@ -1801,6 +1831,10 @@ export class BlindRelayRoomHost {
         const page = await this.listEnvelopes({
           cursor: typeof msg.cursor === 'string' ? msg.cursor : undefined,
           limit: typeof msg.limit === 'number' ? msg.limit : undefined,
+          maxResponseBytes:
+            typeof msg.maxResponseBytes === 'number'
+              ? msg.maxResponseBytes
+              : undefined,
         });
 
         this.#safeSend(ws, {
