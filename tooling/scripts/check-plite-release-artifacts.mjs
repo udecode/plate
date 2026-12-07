@@ -79,28 +79,39 @@ const builtins = new Set([
 const isFile = (filePath) =>
   existsSync(filePath) && statSync(filePath).isFile();
 
+export const MIN_PACKED_README_BYTES = 500;
+const readmeHeadingPattern = /^#\s+\S/m;
+const readmeUsageSectionPattern = /^##\s+(?!license\b)\S/im;
+const readmeCodeFencePattern = /```[\w-]*\r?\n[\s\S]*?\S[\s\S]*?\r?\n```/;
+const readmeInstallCommandPattern =
+  /\b(?:npm\s+i(?:nstall)?|pnpm\s+(?:add|dlx)|npx|bun(?:x|\s+add)|yarn\s+(?:add|dlx))\b/i;
+
 export const PLITE_RELEASE_PACKAGES = [
   {
     allowedPlateRuntime: [],
     directory: 'packages/plitejs',
     docs: DOCS_DIR,
     name: 'plitejs',
+    readme: { minBytes: MIN_PACKED_README_BYTES },
   },
   {
     allowedPlateRuntime: ['platejs'],
     directory: 'packages/test',
     name: '@platejs/test',
+    readme: { minBytes: MIN_PACKED_README_BYTES, requireInstall: true },
   },
   {
     allowedPlateRuntime: ['platejs'],
     directory: 'packages/cli',
     name: '@platejs/cli',
+    readme: { minBytes: MIN_PACKED_README_BYTES, requireInstall: true },
   },
   {
     allowedPlateRuntime: ['plitejs'],
     directory: 'packages/platejs',
     docs: DOCS_DIR,
     name: 'platejs',
+    readme: { minBytes: MIN_PACKED_README_BYTES, requireInstall: true },
     skills: listPlateSkillFiles().map((rel) => `${PLATE_SKILL_DIR}/${rel}`),
   },
 ];
@@ -676,6 +687,56 @@ function auditPackedDocs({ docs, files, packageJson }) {
   return errors;
 }
 
+export function auditPackedReadme({
+  files,
+  minBytes = MIN_PACKED_README_BYTES,
+  requireInstall = false,
+}) {
+  const readme = files.find(
+    (file) => normalizePackedPath(file).toLowerCase() === 'readme.md'
+  );
+
+  if (!readme) {
+    return ['README.md is missing from the packed release'];
+  }
+
+  const source = readme.source ?? '';
+  const bytes = Buffer.byteLength(source.trim(), 'utf-8');
+  const errors = [];
+
+  if (bytes < minBytes) {
+    errors.push(
+      `README.md is ${bytes} bytes (minimum ${minBytes} bytes); replace the stub with real package documentation`
+    );
+  }
+
+  if (!readmeHeadingPattern.test(source)) {
+    errors.push('README.md must include a top-level "# <Title>" heading');
+  }
+
+  if (!readmeCodeFencePattern.test(source)) {
+    errors.push(
+      'README.md must include at least one fenced code block with usage or install commands'
+    );
+  }
+
+  if (requireInstall) {
+    if (!readmeUsageSectionPattern.test(source)) {
+      errors.push(
+        'README.md must include at least one non-License "## <Section>" heading for install or usage'
+      );
+    }
+
+    if (!readmeInstallCommandPattern.test(source)) {
+      errors.push(
+        'README.md must include an install or CLI command snippet (npm, pnpm, npx, bun, or yarn)'
+      );
+    }
+  }
+
+  return errors;
+}
+
 export function auditEdgeSafeExports({ edgeSafeSubpaths, files, packageJson }) {
   const resolvedSubpaths = new Set(
     edgeSafeSubpaths ??
@@ -759,6 +820,7 @@ export function auditPackedPackage({
   edgeSafeSubpaths,
   files,
   packageJson,
+  readme,
   skills = [],
 }) {
   const errors = [];
@@ -905,6 +967,15 @@ export function auditPackedPackage({
   );
 
   if (docs) errors.push(...auditPackedDocs({ docs, files, packageJson }));
+
+  if (readme) {
+    errors.push(
+      ...auditPackedReadme({
+        files,
+        ...(typeof readme === 'object' ? readme : {}),
+      })
+    );
+  }
 
   for (const skillPath of skills) {
     if (!packedFiles.has(skillPath)) {
@@ -2396,6 +2467,7 @@ export function auditInstalledPackage({
     docs: packageContract.docs,
     files,
     packageJson,
+    readme: packageContract.readme,
     skills: packageContract.skills,
   });
 }

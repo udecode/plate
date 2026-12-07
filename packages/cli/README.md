@@ -1,12 +1,98 @@
-# Plate CLI
+# Plate CLI (`@platejs/cli`)
 
-The Plate CLI manages Plate dependencies and generates typed editor schema contracts and migrations.
+Command-line toolkit for Plate v54: generate exact TypeScript editor schema contracts, scaffold and run document migrations, run v53-to-v54 codemods, three-way sync copied shadcn Plate UI components, sync coding-agent skill bundles, and synchronize package dependencies.
 
-```sh
-pnpm dlx @platejs/cli deps
+- [Documentation](https://platejs.org/docs)
+- [Upgrade to v54](https://platejs.org/docs/migration-v54)
+- [GitHub](https://github.com/udecode/plate)
+- [Discord](https://discord.gg/mAZRuBzGM3)
+
+## Install
+
+Run on demand without installing:
+
+```bash
+npx @platejs/cli --help
 ```
 
-Run `plate --help` for the available commands.
+Or add as a dev dependency to run `plate` locally:
+
+```bash
+npm install -D @platejs/cli
+```
+
+## Commands
+
+### `plate generate [entries...]`
+
+Generate exact TypeScript types and schema contracts for one or more editor modules (defaults to `src/editor.ts`).
+
+```bash
+npx @platejs/cli generate src/editor.ts
+npx @platejs/cli generate --check
+```
+
+### `plate migrate`
+
+Scaffold a new typed schema migration or migrate stored JSON documents to the current schema.
+
+```bash
+npx @platejs/cli migrate new rename-callout --entry src/editor.ts
+npx @platejs/cli migrate run data/*.json --entry src/editor.ts --check
+npx @platejs/cli migrate run data/*.json --entry src/editor.ts --write
+```
+
+Flags on `migrate run`: `--entry <path>`, `--export <name>` (default `EditorMigrations`), `--from <version|current>`, `--stdin`, `--check`, `--write`.
+
+### `plate codemod [transform] [path]`
+
+Run automated Plate migration codemods (`v53-to-v54` or `plite-to-plate`).
+
+```bash
+npx @platejs/cli codemod v53-to-v54 --dry
+npx @platejs/cli codemod v53-to-v54 src/
+```
+
+Flags: `--dry`, `--print`, `--force`, `-y, --yes`, `--no-install`, `--no-package-json`, `--cwd <path>`.
+
+### `plate sync [items...]`
+
+Three-way sync copied shadcn Plate UI registry files while keeping local edits, writing review patches when upstream and local changes overlap.
+
+```bash
+npx @platejs/cli sync @plate/callout
+npx @platejs/cli sync --diff --check
+```
+
+Flags: `--registry <url>`, `--registry-dir <path>`, `--style <name>`, `--token-env <name>`, `--dir <path>`, `--state-file <path>`, `--review-dir <path>`, `--diff`, `--accept`, `--check`, `--dry-run`, `--cwd <path>`.
+
+### `plate skills sync`
+
+Download and SHA-256 verify signed `SkillBundleV1` coding-agent skill bundles into `.agents/skills`.
+
+```bash
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY
+```
+
+Flags: `--registry <url>` (required), `--token-env <name>`, `--dir <path>`, `--skills <names>`, `--check`, `--dry-run`, `--cwd <path>`.
+
+### `plate deps [package-specifier] [target-version]`
+
+Synchronize matching package dependencies in `package.json` to their latest or specified version.
+
+```bash
+npx @platejs/cli deps platejs --latest --install
+```
+
+Flags: `-i, --install`, `-y, --yes`, `-L, --latest`, `-c, --cwd <path>`, `-s, --silent`.
+
+### `plate verify [args...]`
+
+Forward all arguments verbatim to `plate-verify` from `node_modules/.bin` or `PATH`.
+
+```bash
+npx @platejs/cli verify --help
+```
 
 ## License
 
