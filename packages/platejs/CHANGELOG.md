@@ -1,5 +1,164 @@
 # platejs
 
+## 54.0.0-beta.30
+
+### Patch Changes
+
+- [`6fc7971`](https://github.com/udecode/plate/commit/6fc7971c739b9e991e57f424997a90573bf03925) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `computeAIDraftDiff`, `extractAIPlainText`, `AIDraftSnapshot.sourceText`, and `AIPlugin` `showChanges` / `turnCount` state (`setShowChanges`, `toggleShowChanges`, `preserveShowChanges`) for live inline AI diff toggling without mutating `SpeculativeLane` or canonical document state.
+
+- [`ce7aaa0`](https://github.com/udecode/plate/commit/ce7aaa02acd1c0b7ace25e985715c1a36cb52d03) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `FormattingPlugin.update.capitalize` (`lowercase`, `uppercase`, `title`) preserving inline marks across split text leaves and multi-block selections in one undo step
+  - Add `BaseBookmarkPlugin` and `BookmarkPlugin` with Word `CT_Bookmark` slug validation, set/rename/remove/jump commands, and HTML/DOCX round-trip preservation
+
+- [`e850a4c`](https://github.com/udecode/plate/commit/e850a4ceb9412dd5b9346d1d42ed314b87d3ce40) by [@zbeyens](https://github.com/zbeyens) – Add `storage: 'crdt'` option (`CommentStorageMode`) to `BaseCommentsPlugin` and `CommentsPlugin` to persist and sync comment threads, replies, resolve state, app data, and quote-verified anchors natively over `platejs/sync` while keeping `storage: 'external'` as the default.
+
+- [`f4e2288`](https://github.com/udecode/plate/commit/f4e228886db0797149188c3006521ff611ab6992) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix typing slowdown in large documents with CRDT comments: refreshing a comment anchor after an edit now reads only the blocks around the comment.
+  - Fix unresolved comments re-checking their block on every keystroke while their quoted text is still missing.
+  - Fix every keystroke next to a CRDT comment syncing a rewritten comment record to all peers when the comment's anchor still resolves to the same text.
+
+- [`104ec8e`](https://github.com/udecode/plate/commit/104ec8e75f56101f32f1179fb4baae895fa9b94c) by [@zbeyens](https://github.com/zbeyens) – Export `useActiveCommentIds`, `usePendingComment`, `useCommentThread`, and `useOpenCommentThreadIds` from `platejs/comments/react`, retain unchanged `useCommentThreadIndex` map references across range edits, and activate newly created comment threads atomically on `api.create()` composer handoff.
+
+- [`03dbbb4`](https://github.com/udecode/plate/commit/03dbbb410139c6170f5f0a7f72179a53503c7682) by [@zbeyens](https://github.com/zbeyens) – Fix `useMemoryDatabase` crashing when a database block renders in a lens view, such as a live deck slide
+
+- [`267b908`](https://github.com/udecode/plate/commit/267b908a203baa180207c4675367890eccc68f14) by [@zbeyens](https://github.com/zbeyens) – Add optional `wrap` (`'left' | 'right'`), `wrapMargin`, and non-destructive `crop` inset properties (`ImageWrap`, `ImageCrop`) to `BaseImagePlugin` with HTML and Markdown codec round-trip support.
+
+- [`5a63c2b`](https://github.com/udecode/plate/commit/5a63c2b95c2a73eaf6a17e11dea0037ebf8d9cd1) by [@zbeyens](https://github.com/zbeyens) – Focus the editable after mouse and pen ink draw, erase, and lasso gestures when unfocused so `Cmd+Z` undo and typing keep working in Draw mode.
+
+- [`f2c2634`](https://github.com/udecode/plate/commit/f2c2634fd4371e5d6187a90f97943adb31be25af) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix iOS Safari hardware-keyboard paste, copy, and cut when a board shape is selected
+  - Fix iOS Safari hardware-keyboard copy and cut for multi-cell table selections
+
+- [`fafe850`](https://github.com/udecode/plate/commit/fafe85004de7f668d9abe4268e6cd78abdc5be80) by [@zbeyens](https://github.com/zbeyens) – Add `platejs/non-printing` and `platejs/non-printing/react` (`BaseNonPrintingPlugin`, `NonPrintingPlugin`, `useNonPrinting`) for a view-only non-printing characters toggle (`Mod+Shift+P`).
+
+- [`467e933`](https://github.com/udecode/plate/commit/467e933798a8700975c03a76df5fb3469212b11a) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Forward the `anchored` query option in `useAuthoredGroups`.
+
+- [`9e54a8d`](https://github.com/udecode/plate/commit/9e54a8dd16647ffd9e151970a8576bce6d7ac7ac) by [@zbeyens](https://github.com/zbeyens) – Re-export causal BeeKEM group E2EE (`verifyKeyEpochGraph`, `mergeEpochs`, `laggingWriters`) from `platejs/sync/local` and Cloudflare blind-relay Durable Object hosting (`blindRelayRoom`, `BlindRelayRoomHost`, `appendOnlySqliteStorage`, `BLIND_RELAY_PROTOCOL`) from `platejs/sync/cloudflare`.
+
+  **Migration:**
+
+  - Replace `verifyKeyEpochChain` with `verifyKeyEpochGraph`, pass `previousEpochs` to `rotateKeyEpoch`, and pass `epochs` or `verifiedGraph` to `unwrapEpochKey` and `decryptEnvelope`.
+  - Replace `status.epochForked` with `status.needsEpochMerge`, `status.headEpochIds`, and `status.laggingWriterCount`.
+  - Replace `rejectStaleEpochWrites` with `maxStaleEpochLag` on `createBlindRelay` and update relay subprotocols to `'blind-relay.2'`.
+
+- [`1d0f65a`](https://github.com/udecode/plate/commit/1d0f65a502adbc2a601f0f015247e429f98c95ca) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Re-export `canonicalJsonString` and `canonicalDocumentDigest` from `platejs`
+  - Re-export `LocalOplog` causal replay types (`checkout`, `diff`, `blame`, `revert`, `entries`) from `platejs/sync/local`
+  - Re-export `createWorkspaceUndoManager` and workspace undo types from `platejs/workspace`
+
+- [`34e3830`](https://github.com/udecode/plate/commit/34e38307fa331e276066914e8cc83c26045c51db) by [@zbeyens](https://github.com/zbeyens) – Clamp table column-resize, row-resize, and row-insert handles at pagination page-break boundaries so split-table controls do not overhang into page headers or footers.
+
+- [`df209a1`](https://github.com/udecode/plate/commit/df209a130ab84fec4abc7c94d3677e8d5a52da33) by [@zbeyens](https://github.com/zbeyens) – Drop the `@tanstack/react-virtual` peer dependency from `platejs/react/virtualized`, export `requestMeasure` from `platejs/react`, expose `AnchorGeometry.estimated` and `PageLayoutSnapshot.settled`, and support windowed pagination composition with `VirtualizedEditorContent`
+
+- [`0c110ba`](https://github.com/udecode/plate/commit/0c110ba9eac87de2097eb7173705950c5058ebe0) by [@zbeyens](https://github.com/zbeyens) – Add `InkPlugin.api.measureAnchor` and `InkPlugin.api.addAnchoredMark` on top of Plite's `AnchorGeometry` so ink marks and stroke-backed text stay locked to measured block, `[data-ink-box]` void, and text geometry across container widths, font sizes, CSS transform scale, and scroll offsets.
+
+- [`b61bb90`](https://github.com/udecode/plate/commit/b61bb907bedd0654dd66b06b0495d13544177002) by [@zbeyens](https://github.com/zbeyens) – Support line-box geometry, `TextQuoteSelector` fuzzy relocation, and `RelativeAnchorOffset` targets in `InkPlugin` (`measureAnchor`, `addAnchoredMark`, and `renderInkPassageSvg`), and batch `InkContent` layout frames with `requestMeasure`
+
+- [`75ad381`](https://github.com/udecode/plate/commit/75ad381ebc941c8f352c882b698c22d001bb9727) by [@zbeyens](https://github.com/zbeyens) – Add stroke-backed editable text bindings to `platejs/ink/react` so `InkPlugin` can render content-addressed, timeline-driven stroke playback directly over editable text blocks while keeping them selectable, editable, undoable, and exportable.
+
+- [`6058697`](https://github.com/udecode/plate/commit/6058697db5b6980a9a902061dafd5975607fba19) by [@zbeyens](https://github.com/zbeyens) – Re-export multi-tab sync coordination APIs across `platejs/sync`, `platejs/sync/local`, `platejs/sync/server`, `platejs/workspace`, `platejs/workspace/server`, and `platejs/workspace/query`.
+
+- [`b0e35bb`](https://github.com/udecode/plate/commit/b0e35bbc83fe708a2385d2dde47911436c89d281) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Auto-attribute Plate editor and view commits from `createEditor({ userId })` and `createEditorView(editor, { authorId })` so `editor.api.history.undo({ authors })`, `redo({ authors })`, and `revert` work across text, suggestions, and ink marks without manual `author` options.
+  - Add `ignoredOrigins` and `trackedOrigins` to `HistoryPlugin` state, forward `filter` and `onMissingParent` in `useEditorHistory`, and re-export causal history types from `platejs/history` and `AuthoredRewindTarget` from `platejs/authored`.
+
+- [`0d0f121`](https://github.com/udecode/plate/commit/0d0f1218721e07f9dc179a3bf4130db2e4ca8771) by [@zbeyens](https://github.com/zbeyens) – Re-export resilient range and line-box anchor primitives (`captureTextQuoteAnchor`, `relocateTextQuoteAnchor`, `isTextQuoteAnchor`, `isRelativeAnchorOffset`, `editor.read.authored.viewBlocks`) and rebound React hooks (`useRangeAnchorGeometry`, `useRangeAnchorGeometryFrame`, `useLineBoxAnchors`, `useLineBoxAnchorsFrame`)
+
+- [`42466df`](https://github.com/udecode/plate/commit/42466df87634936cb46d2dfc561fb3bbbb0baee6) by [@zbeyens](https://github.com/zbeyens) – Export shared comment command helpers from `platejs/comments`, app shortcut guards and label formatting from `platejs/react`, and workspace search text helpers from `platejs/workspace/query`
+
+- [`396aa63`](https://github.com/udecode/plate/commit/396aa63a30ad026b0d7c473d8610eecbe404bdbb) by [@zbeyens](https://github.com/zbeyens) – Cache projected static editor views across structurally identical `{ children, roots, records, meta }` document wrappers in `platejs/static`.
+
+- [`e17e345`](https://github.com/udecode/plate/commit/e17e3451a658682d774230d3eacdbcf00cebeb6e) by [@zbeyens](https://github.com/zbeyens) – Re-export structured selection and bookmark APIs and migrate `TablePlugin` cell selection to `GridCellSelection`
+
+  - Re-export `MultiRangeSelection`, `GridCellSelection`, `SelectionBookmark`, `NodeDecoration`, and `createSelectionBookmark` / `mapSelectionBookmark` / `resolveSelectionBookmark` / `isSelectionBookmark` from `platejs`.
+  - Migrate `BaseTablePlugin` and `TablePlugin` rectangular table cell selection onto `GridCellSelection` and zero-re-render `NodeDecoration` painting.
+  - Remove `MultiBufferSelection` from `platejs/workspace` in favor of `MultiRangeSelection | TextSelection | null`.
+
+  **Migration:** Code inspecting `editor.read.selection.value()` for table cell selections should handle `SelectionApi.isGrid(selection)` alongside `SelectionApi.isNode(selection)` (or read `editor.read.selection.nodes()` / `editor.read.selection.grid()`). Replace `MultiBufferSelection` imports from `platejs/workspace` with `MultiRangeSelection | TextSelection | null` from `platejs`.
+
+- [`411486a`](https://github.com/udecode/plate/commit/411486a417b45bf696f25b38827b1e41d4024626) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `platejs/timeline` deterministic scrubbable 60-fps timeline clock, keyframe track evaluator, and session/document record-set keyframe binding APIs.
+  - Add `platejs/react` zero-re-render timeline hooks (`useTimeline`, `useTimelineFrame`, `useTimelineSelector`, `useTimelineTrack`) and layout-stable node/toolbar anchor geometry hooks (`useAnchorGeometry`, `useAnchorGeometryFrame`, `useRegisterAnchor`).
+
+- [`b2270c8`](https://github.com/udecode/plate/commit/b2270c8907bb6511f0e6ac32a89d86375cf16ace) by [@zbeyens](https://github.com/zbeyens) – Skip `TrailingBlockPlugin` corrections during remote collaboration and history replay updates so synced editors stay aligned with the confirmed room document and can apply kept offline edits without stale refusals.
+
+- [`859a329`](https://github.com/udecode/plate/commit/859a329fe50684926b3a632dffc7e6380f9ce032) by [@zbeyens](https://github.com/zbeyens) – Mirror `defineTrigger`, `commitOrigin`, transactional sync outbox, durable projection cursors, durable TTL-leased actor presence, and fenced idempotent server turns from `plitejs` across `platejs`, `platejs/sync/server`, `platejs/sync/cloudflare`, and `platejs/ai`.
+
+- [`d517524`](https://github.com/udecode/plate/commit/d517524327726a9d13c26c41050dc047b770b15d) by [@zbeyens](https://github.com/zbeyens) – Add opt-in `cascade: true` to `AuthoredDecision` (`at`, `changes`, and `groups`) on `AuthoredPlugin.update.decide` to decide requested cards or changes together with required same-author dependencies atomically in one commit and undo step while failing closed as `blocked` on foreign-author or opposite-verdict dependencies.
+
+- [`4a10252`](https://github.com/udecode/plate/commit/4a10252ba8a75a3037cce0b21d37db4b8476a267) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Re-export `kind: 'grid'` on `AuthoredChangePart` and `AuthoredGroupPart` from `platejs/authored` and handle `kind: 'grid'` in `editorAgent` stored-document visibility checks and suggestion summaries.
+  - Guard `TablePlugin`'s iOS Safari clipboard bridge cleanup timer so it clears the DOM selection only if the selection still matches the bridged cell range.
+
+- [`576e484`](https://github.com/udecode/plate/commit/576e4844fd0a0c383a7858ec9d7a4d5ee34f1110) by [@zbeyens](https://github.com/zbeyens) – Scope combobox store notifications to the active popup and skip selection reads while closed
+
+- [`e9b33d9`](https://github.com/udecode/plate/commit/e9b33d9f8c68a2dba7cb5f145483cbb4f1e7671b) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix a comment thread stretching over replacement content when its text is replaced as part of a larger edit, such as `tx.value.replace` or a remote peer's replace. The thread now re-attaches to its quoted text when the new content still has it, and otherwise reads `status: 'unavailable'` until its text comes back, so typing in the new content no longer rewrites and syncs its comment record on every keystroke.
+
+- [`fa93647`](https://github.com/udecode/plate/commit/fa93647a04ee4cf461fd4e866044eef46ab703ec) by [@zbeyens](https://github.com/zbeyens) – Export `isComposingKeyEvent` from `platejs/dom` and unify Plate IME shortcut guards onto it.
+
+- [`396e7df`](https://github.com/udecode/plate/commit/396e7dff3d5f611d66a90386a910baadb6a1999e) by [@zbeyens](https://github.com/zbeyens) – Add `platejs/database` and `platejs/database/react` entrypoints with database schema, query, calculation, clipboard, history, in-memory store, and React view controller primitives.
+
+- [`4c1053b`](https://github.com/udecode/plate/commit/4c1053b18ff25d6dda30b6ad56c459f5fbce4f2c) by [@zbeyens](https://github.com/zbeyens) – Add `gallery`, `list`, `calendar`, `timeline`, and `chart` database layouts, `status`, `person`, `files`, `created-time`, and `edited-time` property types, `groupRowsByProperty` grouping, row template helpers, `useDatabaseList`, and property AI autofill configuration on `platejs/database` and `platejs/database/react`.
+
+- [`a5e4905`](https://github.com/udecode/plate/commit/a5e49055170a42507e4aaa86f7589870107882f0) by [@zbeyens](https://github.com/zbeyens) – Add `platejs/dnd` (`BaseDndPlugin`) and `platejs/dnd/react` (`DndPlugin`, `DndExternalDropProvider`, `useDndDropIndicator`, `useDndGutterPosition`, `useDndBlockHover`, `startNativeBlockDrag`, `setExternalDragGhost`, `copyBlockLink`) for shared block drag-and-drop and external drop routing
+
+- [`3d3de0d`](https://github.com/udecode/plate/commit/3d3de0d7c29446bfe0bf2970ce9a130f20f37905) by [@zbeyens](https://github.com/zbeyens) – Add DOCX round-trip support for user-named bookmarks, paragraph pagination flow (`keepNext`, `keepLines`, `widowControl`, `pageBreakBefore`), `TOC \c` caption tables, and ordered fallback DOCX element decoders.
+
+- [`e54338e`](https://github.com/udecode/plate/commit/e54338e24259d4b87e4701dc6182254147657b26) by [@zbeyens](https://github.com/zbeyens) – Reduce React wrapper nesting in element, text, leaf, and content renderers to prevent deep-tree SSR stack overflows and hydration mismatches in React 19
+
+- [`2d7de0f`](https://github.com/udecode/plate/commit/2d7de0f3d630f8d13e9150910268d8c9925abed3) by [@zbeyens](https://github.com/zbeyens) – Route internal deep clones across comments, footnotes, AI context, and DOCX through Plite's Hermes-safe clone helper.
+
+- [`4fee183`](https://github.com/udecode/plate/commit/4fee183455c0b47330198f30fc9afcd66f43c34a) by [@zbeyens](https://github.com/zbeyens) – Skip redundant `InkContent` layout re-measurement on text keystrokes in unmarked blocks when no ink marks changed or moved.
+
+- [`76dbc62`](https://github.com/udecode/plate/commit/76dbc62607a4167699a382000fe2eaf146b71631) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Re-export `plitejs` schema-lens combinators, `defineSchemaLensGraph`, translation helpers, and `SyncSchemaBoundary` types from `platejs` and `platejs/sync/server`
+  - Accept `SchemaLens` values directly as steps in `defineDocumentMigrations` while preserving detached selections and comment anchors
+
+- [`56d08cf`](https://github.com/udecode/plate/commit/56d08cf2649ffede11a2864310a7c93c5a556cfe) by [@zbeyens](https://github.com/zbeyens) – Prefer `sourceUrl` in `BaseVideoPlugin` plain-text serialization, omit empty URL parentheses across media plain-text encoders, and guard zero or non-integer pixel dimensions in `BaseImagePlugin` DOCX import and export.
+
+- [`c5f16e9`](https://github.com/udecode/plate/commit/c5f16e9db052799a69fd2cf70bdbcf6b89675d79) by [@zbeyens](https://github.com/zbeyens) – Add configurable multi-level list style schemes (`defaultLevelStyles`, `ListLevel.style`, `LIST_STYLE_SCHEMES`, `LIST_PRESETS`, `createListLevels`), live compound outline label resolution (`read.marker`, `formatListOrdinal`), and DOCX multi-level style/glyph round-trip support to `BaseListPlugin` and `ListPlugin`
+
+- [`3ce314e`](https://github.com/udecode/plate/commit/3ce314e9d3b2183a215e0b6d7bdf6d1f1b0065ef) by [@zbeyens](https://github.com/zbeyens) – Dispatch persisted named envelopes in `migrateDocument` by lineage `id` and `version`, running the ordered step chain for older versions without fingerprint matching and admitting lossless same-version additive schema changes while failing closed with a schema mismatch error on lossy repairs, set canonicalization takeovers, unique-value rewrites, lost authored members, dropped records, or validation errors. Remove `sourceFingerprints` from `defineDocumentMigrations`.
+
+  **Migration:** Delete `sourceFingerprints` from every `defineDocumentMigrations({ ... })` call and remove any `import { fingerprint } from './migrations/.../from'` imports used only for it.
+
+- [`08e1dce`](https://github.com/udecode/plate/commit/08e1dce59d03d9a8d8379be4a49d41876c100107) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Mirror `projectDocumentChange`, `liftLensChange`, sub-block `text.mask` lens types, and `SyncServerOptions.lens` from `plitejs`
+
+- [`00623db`](https://github.com/udecode/plate/commit/00623dbf43d121e919fe6b805e15120c7dd511ed) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Re-export `plitejs` spatial pointer presence types, hooks (`useSyncRemotePointerIds`, `useSyncRemotePointer`), and lifted sync-grant delegation constants and `{ prefix, access? }` matchers from `platejs/sync`, `platejs/sync/server`, and `platejs/sync/react`. Note: grants with more than 32 entries or `{ prefix }` entries require upgraded v2 clients, and `SyncPlugin.create({ delegatedActors })` throws `TypeError` on invalid entries.
+
+- [`52dfcb0`](https://github.com/udecode/plate/commit/52dfcb0129e0c71046c0bb0d1fdf9069f481f143) by [@zbeyens](https://github.com/zbeyens) – Re-export reactive workspace IVM queries (`WorkspaceQueryStore.watch`, `queryHierarchy`, `evaluateRecordFilter`, FTS5 `fields`/`orderBy`/`offset`, `countDistinct`) from `platejs/workspace/query` and `useWorkspaceQuery` from `platejs/workspace/react`.
+
+- [`bd2e1be`](https://github.com/udecode/plate/commit/bd2e1befadc9af6b814314cef82f08fec93b1fd0) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Extend `BaseTablePlugin` `read.canSplit` and `update.split` (`TableSplitOptions`) to batch-unmerge all merged cells in multi-cell selections and subdivide an unmerged 1x1 cell into `rows` and `columns` while updating sibling spans and column widths.
+  - Keep body rows as `<td>` cells when unmerging a merged cell that spanned a header row and body rows.
+
+- [`825dc84`](https://github.com/udecode/plate/commit/825dc8458acb2bff80a7ac37d1e573d5fe2ca485) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Land the caret in an editable block after inserting or upserting a table of contents with `{ select: true }`, keeping the TOC selected when no writable block can follow.
+
+- [`50cc3c9`](https://github.com/udecode/plate/commit/50cc3c98d63db930c1aac835586bec25cd0a19fc) by [@zbeyens](https://github.com/zbeyens) – Re-export live multi-document `MultiBuffer` excerpt primitives (`createMultiBuffer`, `WORKSPACE_MULTIBUFFER_ORIGIN`, `useMultiBuffer`, `createMultiBufferDecorationSource`, `resolveMultiBufferAnchorTarget`, `useMultiBufferAnchorGeometry`) and `WorkspaceUndoManagerOptions.mergeWindowMs` from `platejs/workspace` and `platejs/workspace/react`.
+
+- [`0beffb5`](https://github.com/udecode/plate/commit/0beffb51fad8edda5f933d21d0764383104ad584) by [@zbeyens](https://github.com/zbeyens) – Re-export shared-subtree workspace transclusion primitives (`createWorkspaceTransclusion`, `useWorkspaceTransclusion`, `attachTransclusionPortal`, `detachTransclusionPortal`, `flattenTransclusions`, `validateTransclusionGraph`, and document/slice codecs) from `platejs/workspace` and `platejs/workspace/react`.
+
 ## 54.0.0-beta.29
 
 ### Patch Changes

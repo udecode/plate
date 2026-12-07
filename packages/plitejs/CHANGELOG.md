@@ -1,5 +1,196 @@
 # plite
 
+## 54.0.0-beta.30
+
+### Patch Changes
+
+- [`65c04dd`](https://github.com/udecode/plate/commit/65c04dd5507f833c0a594a98fc3c356fa412f947) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix typing slowdown in lens views such as live deck slides: views over the same lens now project each edit once instead of once per view.
+
+- [`e9b33d9`](https://github.com/udecode/plate/commit/e9b33d9f8c68a2dba7cb5f145483cbb4f1e7671b) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix a comment thread stretching over replacement content when its text is replaced as part of a larger edit, such as `tx.value.replace` or a remote peer's replace. The thread now re-attaches to its quoted text when the new content still has it, and otherwise reads `status: 'unavailable'` until its text comes back, so typing in the new content no longer rewrites and syncs its comment record on every keystroke.
+
+- [`bbfd676`](https://github.com/udecode/plate/commit/bbfd676226801772002bbb3053599241a992d274) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix Android Chrome crash when undoing a newly typed formatted character inside a paragraph
+  - Fix Gboard autocorrect leaving partial characters from the original misspelled word in the editor
+
+- [`2b98682`](https://github.com/udecode/plate/commit/2b986822f673e1ed1151cdacb00b92f7ec0c8bce) by [@zbeyens](https://github.com/zbeyens) – Keep all typed characters and DOM sync intact when replacing a cross-paragraph selection on Android keyboards, and scroll the active caret above the soft keyboard when the visual viewport shrinks.
+
+- [`9e54a8d`](https://github.com/udecode/plate/commit/9e54a8dd16647ffd9e151970a8576bce6d7ac7ac) by [@zbeyens](https://github.com/zbeyens) – Upgrade `plitejs/sync/local` to BeeKEM causal `O(log N)` group E2EE (`KeyEpochRecord` v2) and add `blindRelayRoom`, `BlindRelayRoomHost`, and `appendOnlySqliteStorage` to `plitejs/sync/cloudflare` (`BLIND_RELAY_PROTOCOL = 'blind-relay.2'`).
+
+  **Migration:**
+
+  - Replace `verifyKeyEpochChain(epochs, opts)` with `verifyKeyEpochGraph(epochs, { docId, spaceId, trustedGenesisEpochId })`.
+  - Pass `previousEpochs` (array of prior epochs) to `rotateKeyEpoch` instead of `previousEpoch`, and pass `{ epochs }` or `{ verifiedGraph }` to `unwrapEpochKey` and `decryptEnvelope`.
+  - Replace `status.epochForked` with `status.needsEpochMerge`, `status.headEpochIds`, and `status.laggingWriterCount`; call `mergeEpochs()` to converge concurrent offline admin heads.
+  - Replace `rejectStaleEpochWrites` on `createBlindRelay` with `maxStaleEpochLag` (default `0`) and `maxConcurrentHeads` (default `16`), and upgrade relay WebSocket clients to subprotocol `'blind-relay.2'`.
+
+- [`1d0f65a`](https://github.com/udecode/plate/commit/1d0f65a502adbc2a601f0f015247e429f98c95ca) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Export `canonicalJsonString` and `canonicalDocumentDigest` from `plitejs`
+  - Add `author` and `origin` attribution on `EditorUpdatePolicy` and `EditorCommit`
+  - Add causal replay (`checkout`, `diff`, `blame`, `revert`, filtered `entries`), PLOP v2 attribution hashing, descendant ID remint propagation, and shallow record CRDT convergence to `LocalOplog`
+  - Add origin/author-scoped `undo`, `redo`, `revert`, `entries`, `trackedOrigins`/`ignoredOrigins`, parent-liveness `"block" | "skip"` refusals, and overlapping peer delete deduplication to `HistoryPlugin`
+  - Add `createWorkspaceUndoManager` and cohort attribution (`author`, `origin`, `txid`) with atomic live-merge rollback and incarnation fencing to `plitejs/workspace`
+  - Fix cross-root `NodeKey` uniqueness on shared-object restores and align ordered join/removal review-tree prefix completion with editing
+
+- [`f0f457f`](https://github.com/udecode/plate/commit/f0f457feab5af855ce3f318770439f039c897703) by [@zbeyens](https://github.com/zbeyens) – Speed up initial large-document cold open across schema validation, element ID filling, and document indexing.
+
+- [`602231a`](https://github.com/udecode/plate/commit/602231aeceb11680317b752170bfd571d54ce894) by [@zbeyens](https://github.com/zbeyens) – Keep keyboard `Tab` focus on the enclosing editor root when selection is inside an external text view instead of jumping straight into the external input.
+
+- [`ace719a`](https://github.com/udecode/plate/commit/ace719ae3215184338d1e059d8cf1699ee027148) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix Safari spelling and text replacement (`insertReplacementText`) appending the replacement word instead of replacing the target range when the caret is collapsed.
+
+- [`df209a1`](https://github.com/udecode/plate/commit/df209a130ab84fec4abc7c94d3677e8d5a52da33) by [@zbeyens](https://github.com/zbeyens) – Replace `@tanstack/react-virtual` in `plitejs/react/virtualized` with a pure-TypeScript B-tree height map, add `requestMeasure` single-frame DOM read/write batching to `plitejs/react`, add `AnchorGeometry.estimated` for off-screen virtualized targets, add `PageLayoutSnapshot.settled`, window `PaginationSurface` page overlays with viewport-scoped resize observation, and support composing `PaginationSurface` around `VirtualizedEditorContent`
+
+- [`3847901`](https://github.com/udecode/plate/commit/3847901898428e488feadef9ab215338770925f9) by [@zbeyens](https://github.com/zbeyens) – Add pure-JS fallbacks for `structuredClone` and `crypto.subtle.digest('SHA-256', ...)` in headless `plitejs`, `plitejs/sync`, and `plitejs/sync/local` so non-E2EE document editing, sync outboxes, and local oplogs run on React Native Hermes and restricted runtimes without WebCrypto.
+
+- [`396aa63`](https://github.com/udecode/plate/commit/396aa63a30ad026b0d7c473d8610eecbe404bdbb) by [@zbeyens](https://github.com/zbeyens) – Lazily construct plugin read and update namespaces on `createEditorView` reads and transactions so lens views only touch plugins accessed on each keystroke.
+
+- [`203195d`](https://github.com/udecode/plate/commit/203195d5f14c367d7fa597f37e5a68a889118486) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Register the lens runtime host from `defineLens` and `composeLenses` so `<EditorRoot lens>` and `createEditorView(editor, { lens })` work under `"sideEffects": false` bundlers
+  - Fix `<EditorRoot lens>` dropping the first visible commits when mounted after earlier commits on the host editor
+
+- [`6058697`](https://github.com/udecode/plate/commit/6058697db5b6980a9a902061dafd5975607fba19) by [@zbeyens](https://github.com/zbeyens) – Add browser multi-tab sync coordination (`createMultiTabCoordinator`, `createMultiTabWorkerHost`, `mountMultiTabSocket`, `coordinatedSyncTransport`, `coordinatedStorageAdapter`, `coordinatedWorkspaceTransport`, `coordinatedWorkspaceQueryStore`, and `m:` virtual-channel socket multiplexing for `SyncServer` and `WorkspaceSyncServer`).
+
+- [`b0e35bb`](https://github.com/udecode/plate/commit/b0e35bbc83fe708a2385d2dde47911436c89d281) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Auto-attribute editor view commits (`createEditorView(editor, { authorId })`) to `commit.author` and preserve record-only immutable steps and surviving mutable record fields across selective undo, redo, and `revert`.
+  - Add `authored.read.canRewind(target?)` and `authored.api.rewind(target?)` to selectively roll back authored review decisions across intervening edits and live sync rooms.
+  - Add `{ records: 'replace' }` to `tx.value.replace` and `editor.update.value.replace` for local snapshot restore without stale non-retained records.
+  - Add `filter`, `onMissingParent`, and `revert` to `useEditorHistory` and re-export causal selective history types from `plitejs/history`.
+
+- [`0d0f121`](https://github.com/udecode/plate/commit/0d0f1218721e07f9dc179a3bf4130db2e4ca8771) by [@zbeyens](https://github.com/zbeyens) – Add resilient range anchors (`captureTextQuoteAnchor`, `relocateTextQuoteAnchor`, `isTextQuoteAnchor`, `isRelativeAnchorOffset`, `RelativeAnchorOffset`), authored-preview view-block mapping (`editor.read.authored.viewBlocks`), and single-frame batched `RangeAnchorGeometry` and `LineBoxAnchors` hooks (`useRangeAnchorGeometry`, `useRangeAnchorGeometryFrame`, `useLineBoxAnchors`, `useLineBoxAnchorsFrame`, `measureRangeAnchors`, `measureLineBoxAnchors`)
+
+- [`e17e345`](https://github.com/udecode/plate/commit/e17e3451a658682d774230d3eacdbcf00cebeb6e) by [@zbeyens](https://github.com/zbeyens) – Add `MultiRangeSelection`, `GridCellSelection`, `SelectionBookmark`, and element-level `NodeDecoration`
+
+  - Add canonical `MultiRangeSelection` (`SelectionApi.multiRange`, `SelectionApi.isMultiRange`) with reverse-order editing algebra and built-in secondary range/caret decorations.
+  - Add schema-driven 2D `GridCellSelection` (`SelectionApi.grid`, `SelectionApi.isGrid`, `state.selection.grid()`) with span closure and zero-re-render `NodeDecoration` (`kind: 'node'`) element host painting.
+  - Add snapshot-free pure-JSON `SelectionBookmark` (`createSelectionBookmark`, `mapSelectionBookmark`, `resolveSelectionBookmark`, `isSelectionBookmark`) mapping across CRDT, branch, and history transactions.
+  - Unify `plitejs/workspace` `MultiBuffer` selection onto `MultiRangeSelection | TextSelection | null` and remove `MultiBufferSelection`.
+
+  **Migration:** Replace `MultiBufferSelection` imports from `plitejs/workspace` with `MultiRangeSelection | TextSelection | null` from `plitejs`.
+
+- [`467e933`](https://github.com/udecode/plate/commit/467e933798a8700975c03a76df5fb3469212b11a) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix Android Suggesting-mode word replacements dropping the shared prefix from the recorded deletion and leaving stale DOM text beside the inserted suggestion.
+  - Add `anchored` query support to `read.groups` and emit anchor-shift block updates in `AuthoredChangesDelta.blocks` so multi-block suggestion cards anchor to their first shown block across editing and preview views.
+
+- [`411486a`](https://github.com/udecode/plate/commit/411486a417b45bf696f25b38827b1e41d4024626) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `plitejs/timeline` deterministic scrubbable 60-fps timeline clock, keyframe track evaluator, and `#1` session/document record-set keyframe binding APIs.
+  - Add `plitejs/react` zero-re-render timeline hooks (`useTimeline`, `useTimelineFrame`, `useTimelineSelector`, `useTimelineTrack`) and layout-stable node/toolbar anchor geometry APIs (`useAnchorGeometry`, `useAnchorGeometryFrame`, `useRegisterAnchor`, `createAnchorGeometryOwner`, `measureElementAnchorGeometry`).
+
+- [`859a329`](https://github.com/udecode/plate/commit/859a329fe50684926b3a632dffc7e6380f9ce032) by [@zbeyens](https://github.com/zbeyens) – Add pure synchronous `defineTrigger` and `commitOrigin`, transactional `SyncStorage` outbox (`claimOutbox`, `ackOutbox`, `listOutbox`, `listOutboxRooms`), incremental projection cursors (`getProjectionCursor`, `readProjectionDelta`, `commitProjectionCursor`), durable TTL-leased actor presence (`setPresence`, `listActorLeases`), and fenced idempotent server turns (`ifHead.revision`, `lease`, `idempotencyKey`, `cause`).
+
+  **Migration:**
+
+  - `server.setPresence(...)` returns `Promise<SyncActorLeaseResult>` (`{ ok: true, lease } | { ok: false, reason, actualGeneration }`); check `result.ok` and read `result.lease.generation` for lease-fenced turns.
+  - `server.run(...)` narrows durable retries via `result.duplicate === true` (without `result.value`).
+  - Custom `SyncStorage` implementations must implement the outbox, projection cursor, actor lease, and `turnReceipt` methods and return `{ ok: true, floor, revision, outbox }` or a discriminated refusal from `settle`.
+
+- [`638ade5`](https://github.com/udecode/plate/commit/638ade5517d1b9462814499867409b5fca0176a5) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix touch drag-and-drop on Android Chrome <= 148 dropping plain text instead of moving blocks or inline chips when the browser strips custom drag MIME types
+
+- [`d517524`](https://github.com/udecode/plate/commit/d517524327726a9d13c26c41050dc047b770b15d) by [@zbeyens](https://github.com/zbeyens) – Add opt-in `cascade: true` to `AuthoredDecision` (`at`, `changes`, and `groups`) on `editor.update.authored.decide` to decide requested changes together with required same-author dependencies atomically in one commit and undo step while failing closed as `blocked` on foreign-author or opposite-verdict dependencies.
+
+- [`4a10252`](https://github.com/udecode/plate/commit/4a10252ba8a75a3037cce0b21d37db4b8476a267) by [@zbeyens](https://github.com/zbeyens) – Emit neutral `kind: 'grid'` parts (`action`, `count`, `path`, `type`, `unit: 'grid' | 'row' | 'column'`) from `authored.read.details` and `authored.read.groupDetails` for whole-grid, whole-row, and whole-column changes on schemas declaring `structure: { kind: 'grid' }`, folding matching column-size splices and suppressing ancestor-covered inner grid parts. Exhaustive switches on `AuthoredChangePart` and `AuthoredGroupPart` should handle `case 'grid'`.
+
+- [`6e84aac`](https://github.com/udecode/plate/commit/6e84aac5212c45b60c43cc999ca7e44af3bd0613) by [@zbeyens](https://github.com/zbeyens) – Preserve the leading block type and properties when pasting a multi-block selection into an empty default block
+
+- [`fa93647`](https://github.com/udecode/plate/commit/fa93647a04ee4cf461fd4e866044eef46ab703ec) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `isComposingKeyEvent` to `plitejs/dom` for unified IME composition key-event checks.
+  - Allow disjoint remote CRDT edits to apply during active IME composition in `SyncClient` and `localSync` while holding and rebasing composition-intersecting edits until composition settles.
+  - Reveal occluded carets on mobile soft-keyboard `visualViewport` resize, scroll, and user `selectionchange` events via `requestMeasure`.
+  - Support `selection.direction` import authority, cancelable `selectstart.preventDefault()` keyboard vetoes, vertical `writing-mode` caret movement, mixed-bidi visual line-boundary extension, and uncontrolled mounted `EditorRoot` read-only unlocking.
+
+- [`a5e4905`](https://github.com/udecode/plate/commit/a5e49055170a42507e4aaa86f7589870107882f0) by [@zbeyens](https://github.com/zbeyens) – Add `insert` block admission option to `editor.api.dom.drag.resolveTarget`
+
+- [`0915845`](https://github.com/udecode/plate/commit/0915845a7ab812be1e2b70ddcfeb11048c645e0d) by [@zbeyens](https://github.com/zbeyens) – Fix authored resolution bugs where uncollected context references caused missing-context errors and nested cut probes dropped enclosing block merges
+
+- [`e54338e`](https://github.com/udecode/plate/commit/e54338e24259d4b87e4701dc6182254147657b26) by [@zbeyens](https://github.com/zbeyens) – Reduce React component and context nesting during SSR and client rendering to prevent deep-tree stack overflows and hydration mismatches in React 19
+
+- [`0d173ae`](https://github.com/udecode/plate/commit/0d173aedd1c4b9bdc154fcf5e215c2e29486b6c7) by [@zbeyens](https://github.com/zbeyens) – Fix virtualized scroll anchoring, fractional row height measurement, scroll-to-path alignment over unmeasured blocks, and large-reorder height retention in `plitejs/react/virtualized`
+
+- [`3ea0de8`](https://github.com/udecode/plate/commit/3ea0de8d59530b46831f022e01cebfc7a8c85448) by [@zbeyens](https://github.com/zbeyens) – Fix clicking past a trailing inline void so coordinate placement lands in the adjacent editable text node instead of the void's hidden zero-width anchor
+
+- [`c8dc66f`](https://github.com/udecode/plate/commit/c8dc66f72c56b71e3b8414a8b366cfa2d0b3aed9) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Place a visible collapsed caret at the end of a non-void block dropped into another editor so subsequent typing appends instead of replacing the dropped block.
+  - Preserve selected text drags across editors in iOS and iPad Safari when touch drag start falls near selection edges, WebKit strips custom drag MIME types, or WebKit emits touch pointerup or zeroed drop coordinates during drag-and-drop.
+
+- [`03fc0e9`](https://github.com/udecode/plate/commit/03fc0e921e0b11db554a30fd74b57fc6d76325a4) by [@zbeyens](https://github.com/zbeyens) – Defer `SyncServer` room editor rollback during `onAdmit` and `onBeforeCompact` until a re-entrant read/write or non-settled exit needs it, avoiding redundant rollback and reapply transactions on accepted commits
+
+- [`1c5e50e`](https://github.com/udecode/plate/commit/1c5e50e4a7cc7f355b7083ef475d2feee5f4a228) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix clicking, typing, Backspace and Enter in a lens view whose blocks start after the document's first block, such as a later deck slide. The caret now lands in the view's own blocks instead of throwing `Cannot set selection to a target outside this lens.` or `Invalid text offset`.
+  - Fix commands that a lens view runs at an explicit target, such as typing over a selection, while the editor has pending authored changes.
+
+- [`3813744`](https://github.com/udecode/plate/commit/381374475476c8973a56a5f455d66d7007910ca8) by [@zbeyens](https://github.com/zbeyens) – Remote collaborator carets inside a lens view (such as a live deck slide) now land on the block they belong to: `useSyncRemoteCursorGeometry` maps canonical sync presence into the view's coordinates and hides carets the lens does not show.
+
+- [`162dec3`](https://github.com/udecode/plate/commit/162dec3a7cfefc5891f6d297117575fd8eac0517) by [@zbeyens](https://github.com/zbeyens) – Remote collaborator selection highlights inside a lens view (such as a live deck slide) now paint on the text they cover: `remoteCursorDecoration` maps canonical sync selections into the view's coordinates and drops selections whose blocks the lens hides.
+
+- [`76dbc62`](https://github.com/udecode/plate/commit/76dbc62607a4167699a382000fe2eaf146b71631) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add composable reversible schema-lens combinators (`renameField`, `defaultField`, `wrapNode`, `convertValue`, `renameElement`, `renameRecordSet`, `composeSchemaLenses`, `invertSchemaLens`), `defineSchemaLensGraph`, `translateDocumentWithSchemaLens`, and `translateDocumentChangeWithSchemaLens`
+  - Add live multi-version schema evolution via `SyncServerOptions.schemaLenses` without resetting room history, composing with grant `EditorLens`, `getDocument({ schema })`, projection cursor fencing, and Cloudflare Durable Object hibernation
+  - Add cross-version replay and `mergeCold` schema translation via `schemaLenses` on `createLocalOplog` and `localSync`
+
+- [`2d7de0f`](https://github.com/udecode/plate/commit/2d7de0f3d630f8d13e9150910268d8c9925abed3) by [@zbeyens](https://github.com/zbeyens) – Route all deep cloning through Hermes-safe `cloneValue`, harden fallback parity for built-in types and `ArrayBufferView` offsets, fix `SelectionApi.text` mark isolation and `SelectionApi.equals` built-in/cycle comparisons, prevent cyclic stack overflow during duplicate-node admission, and freeze fitted ranges on the canonical reuse fast path.
+
+- [`3ce314e`](https://github.com/udecode/plate/commit/3ce314e9d3b2183a215e0b6d7bdf6d1f1b0065ef) by [@zbeyens](https://github.com/zbeyens) – Admit same-lineage, same-version persisted named envelopes across additive schema fingerprint changes in `createEditor` and `tx.value.replace` while failing closed with a schema mismatch error on any lossy fit repair, set canonicalization takeover, unique-value rewrite, lost authored member, dropped record, or validation failure. Keep derived schemas and `History.fromJSON` exact, skip fingerprint-only write-back churn in `openWorkspace` when document content is unchanged, and classify non-wildcard required named roots and preserve-mode property additions as `migration-required` in `diffEditorSchemaContracts`.
+
+- [`1097ec1`](https://github.com/udecode/plate/commit/1097ec16a5cee53ad6937e40c4e6774d0ed1dc61) by [@zbeyens](https://github.com/zbeyens) – Fix Shadow DOM selection writes, writing-mode detection, touch selection hit-testing, and touch press teardown
+
+- [`3d3de0d`](https://github.com/udecode/plate/commit/3d3de0d7c29446bfe0bf2970ce9a130f20f37905) by [@zbeyens](https://github.com/zbeyens) – Add per-section page geometry, paragraph flow break attributes, and `sectionIndex`/`sectionPageIndex`/`section` metadata to `plitejs/pagination` and `PaginationSurface`
+
+- [`121cc48`](https://github.com/udecode/plate/commit/121cc48cbf42b9a8cbf6c8acccf21ffb4de0e60a) by [@zbeyens](https://github.com/zbeyens) – Rejoin the sync room when an unmatched accepted receipt arrives ahead of the client's confirmed version so clients never stall after discarding or resolving a transiently refused batch.
+
+- [`08e1dce`](https://github.com/udecode/plate/commit/08e1dce59d03d9a8d8379be4a49d41876c100107) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add sub-block `text.mask` support to `defineLens`, pure `projectDocumentChange` and `liftLensChange` (with `authored.intent: 'propose'`), and grant-bound bidirectional `SyncServerOptions.lens` sync with ID-anchored deltas, `txId` echo reconciliation, `projectionToken` fencing, Durable Object cursor restore, and presence coordinate remapping
+
+- [`00623db`](https://github.com/udecode/plate/commit/00623dbf43d121e919fe6b805e15120c7dd511ed) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add first-class spatial pointer presence (`SyncPresencePointer`, `SyncRemotePointer`, `setPresencePointer`, `remotePointer`, `remotePointers`, `subscribeRemotePointers`, `useSyncRemotePointerIds`, `useSyncRemotePointer`, and optional `pointer` on `server.setPresence`) with O(1) per-peer subscription isolation and `#13` lens / `projectRead` masking; lift sync-grant delegation scale (`SYNC_MAX_DELEGATED_ACTORS = 256`, `SYNC_MAX_GRANT_BYTES = 16384`, `SYNC_MAX_GRANT_META_BYTES = 1024`), add delimiter-terminated `{ prefix, access? }` delegation, lazy per-actor writer/mint allocation, revocation-safe queued draft conversion, and bounded LRU `OutboxHead.delegated` pruning. Note: grants with more than 32 entries or `{ prefix }` entries require upgraded v2 clients, and `sync({ delegatedActors })` throws `TypeError` on invalid entries.
+
+- [`247819c`](https://github.com/udecode/plate/commit/247819c56b7e7c16d5424ba8d216656291b84471) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Remote caret and selection geometry (`useSyncRemoteCursorGeometry` and other range geometry owners) skip ranges in blocks a virtualized editable has not mounted, instead of resolving them against the DOM on every commit. Typing with many collaborators parked outside the window no longer pays per caret.
+  - A `tx.value.replace` that puts a block container, such as a table, where the old document had a paragraph now syncs in one commit. The sync server used to refuse it as invalid and roll the writer back.
+
+- [`978a13b`](https://github.com/udecode/plate/commit/978a13bc8c2d15aa7752018b9731c57441a8075c) by [@zbeyens](https://github.com/zbeyens) – Fix clicking interactive controls inside an unfocused editor in Safari focusing the editing host and placing the caret at the document start
+
+- [`9dcd7e0`](https://github.com/udecode/plate/commit/9dcd7e098bbd3031491366e45f8a0a1e99fa9989) by [@zbeyens](https://github.com/zbeyens) – Fix stale Safari selection highlights remaining on cleared table cells after Backspace or Delete
+
+- [`52dfcb0`](https://github.com/udecode/plate/commit/52dfcb0129e0c71046c0bb0d1fdf9069f481f143) by [@zbeyens](https://github.com/zbeyens) – Add pure-TS Z-set incremental view maintenance (`WorkspaceQueryStore.watch` with `filter`, `project`, inner/left/`leftMulti` `hashJoin`, exact `aggregate` with `countDistinct`, and `sortTopK`), native FTS5 `fields`/`orderBy`/`offset` on `searchDocs`, recursive CTE `queryHierarchy` (`ancestors` and `descendants`), Worker `watch` RPC (`workspace-query-v2`), `evaluateRecordFilter` on `plitejs/workspace/query`, and `useWorkspaceQuery` on `plitejs/workspace/react`.
+
+- [`1e7c19d`](https://github.com/udecode/plate/commit/1e7c19dbd67ce6c1a16c3ff514c0139f272cd975) by [@zbeyens](https://github.com/zbeyens) – Speed up typing in a room with many remote carets:
+
+  - Measure a moved caret once per change, instead of again in the render its new position causes and once more after it, so a line wrap that moves 50 carets costs 50 measures instead of 150.
+  - Reuse a caret's DOM position while its text is unchanged, so typing elsewhere in the document no longer maps every remote caret back to the DOM on each keystroke.
+
+- [`34a0b8a`](https://github.com/udecode/plate/commit/34a0b8ab37e8bd9cce477b693b0c4bb934ca6555) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix typing slowdown in synced rooms that hold a kept edit: each keystroke no longer rewrites every kept edit to the outbox, and a kept edit no longer stores every later change in the room.
+
+- [`49e7bb6`](https://github.com/udecode/plate/commit/49e7bb6b6082b62188b603d790389639e00390ab) by [@zbeyens](https://github.com/zbeyens) – Speed up typing in a synced room with many collaborators:
+
+  - Map each remote caret through a confirmed change once, instead of again on every local keystroke, so leased carets in a large document no longer re-index it per key.
+  - Skip resolving the top undo step when a keystroke cannot merge with it, so the first keystroke after a click no longer replays an old undo step through every remote change since.
+  - Resolve a collapsed remote caret's DOM position once per measure.
+
+- [`50cc3c9`](https://github.com/udecode/plate/commit/50cc3c98d63db930c1aac835586bec25cd0a19fc) by [@zbeyens](https://github.com/zbeyens) – Add live multi-document `MultiBuffer` excerpt primitives (`createMultiBuffer`, `WORKSPACE_MULTIBUFFER_ORIGIN`, `useMultiBuffer`, `createMultiBufferDecorationSource`, `resolveMultiBufferAnchorTarget`, `useMultiBufferAnchorGeometry`) and optional `mergeWindowMs` coalescing on `createWorkspaceUndoManager` to `plitejs/workspace` and `plitejs/workspace/react`.
+
+- [`0beffb5`](https://github.com/udecode/plate/commit/0beffb51fad8edda5f933d21d0764383104ad584) by [@zbeyens](https://github.com/zbeyens) – Add shared-subtree workspace transclusion primitives (`createWorkspaceTransclusion`, `useWorkspaceTransclusion`, `attachTransclusionPortal`, `detachTransclusionPortal`, `flattenTransclusions`, `validateTransclusionGraph`, and document/slice codecs) to `plitejs/workspace` and `plitejs/workspace/react`.
+
 ## 54.0.0-beta.29
 
 ### Patch Changes
