@@ -237,11 +237,11 @@ export function useFloatingRect(
 
     if (boundary === 'canvas') {
       extras.push(
-        shift({
+        shift(() => ({
           boundary: canvasEl ? readCanvasBoundary(canvasEl) : undefined,
           crossAxis: shiftCrossAxis,
           padding: 8,
-        })
+        }))
       );
     }
 

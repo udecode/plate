@@ -26,13 +26,8 @@ import { readMountedRootViewEditors } from '../core/root-target';
 import {
   createViewportRect,
   EDITOR_TO_ELEMENT,
-  scheduleEditorDOMPhase,
   type ViewportRect,
 } from '../dom/internal';
-import {
-  intersectClipChain,
-  walkClipChain,
-} from '../dom/plugin/dom-drag-scroll';
 import { subscribeEditorDOMScope } from '../dom/plugin/dom-editor';
 import { findDOMRootRuntime } from '../dom/plugin/dom-root-runtime';
 import {
@@ -44,9 +39,18 @@ import { getFlatTreeParentElement } from '../dom/utils/dom';
 import { getViewPresentation } from '../editor-runtime-view';
 import { getPathByNodeKey } from './editable/runtime-editor-api';
 import {
+  bindGeometryDOMObservers,
+  createGeometryFrameReadCache,
+  type EditableClipResult,
+  enqueueGeometryBatchTask,
+  type GeometryFrameReadCache,
+  readElementClipResult,
+} from './geometry-frame.internal';
+import {
   getPliteNodeElementByKey,
   getPliteNodeElementByPath,
 } from './hooks/use-plite-node-ref';
+import { cutRect, toViewportRect } from './range-geometry';
 import {
   getHeightMapAnchorHost,
   subscribeHeightMapAnchorHost,
@@ -245,54 +249,6 @@ export const resolveAnchorPoint = (
     y: rect.top + rect.height * ay,
   });
 
-const EVERYWHERE = Object.freeze({
-  bottom: Infinity,
-  height: Infinity,
-  left: -Infinity,
-  right: Infinity,
-  top: -Infinity,
-  width: Infinity,
-});
-
-const toViewportRect = (rect: DOMRect | DOMRectReadOnly): ViewportRect =>
-  Object.freeze({
-    bottom: rect.bottom,
-    height: rect.height,
-    left: rect.left,
-    right: rect.right,
-    top: rect.top,
-    width: rect.width,
-    x: rect.x,
-    y: rect.y,
-  });
-
-const cutRect = (
-  rect: Pick<ViewportRect, 'bottom' | 'left' | 'right' | 'top'>,
-  clip: ViewportRect
-): ViewportRect | null => {
-  if (clip.right <= clip.left || clip.bottom <= clip.top) return null;
-  const left = Math.max(rect.left, clip.left);
-  const top = Math.max(rect.top, clip.top);
-  const right = Math.min(rect.right, clip.right);
-  const bottom = Math.min(rect.bottom, clip.bottom);
-
-  if (right < left || bottom < top) return null;
-  if (
-    rect.right > rect.left &&
-    (rect.right <= clip.left || rect.left >= clip.right)
-  ) {
-    return null;
-  }
-  if (
-    rect.bottom > rect.top &&
-    (rect.bottom <= clip.top || rect.top >= clip.bottom)
-  ) {
-    return null;
-  }
-
-  return createViewportRect(left, top, right, bottom);
-};
-
 const isFixedPositioned = (element: HTMLElement): boolean => {
   const view = element.ownerDocument.defaultView;
 
@@ -441,61 +397,6 @@ export const readCumulativeScroll = (
   return { scrollLeft, scrollTop };
 };
 
-type TargetClipResult =
-  | Readonly<{ clipRect: ViewportRect | null; kind: 'bounded' }>
-  | Readonly<{ kind: 'unbounded' }>;
-
-const readTargetClipRect = (element: HTMLElement): TargetClipResult => {
-  const chain = walkClipChain(element, { self: false });
-
-  if (!chain) return { kind: 'unbounded' };
-
-  const docEl = element.ownerDocument.documentElement;
-
-  if (docEl.clientWidth > 0 || docEl.clientHeight > 0) {
-    return {
-      clipRect: intersectClipChain(chain, EVERYWHERE),
-      kind: 'bounded',
-    };
-  }
-  if (chain.boxes.length === 0) return { kind: 'unbounded' };
-
-  let left = -Infinity;
-  let top = -Infinity;
-  let right = Infinity;
-  let bottom = Infinity;
-
-  for (const box of chain.boxes) {
-    const clip = box.element.getBoundingClientRect();
-
-    if (box.x) {
-      left = Math.max(left, clip.left + box.clientLeft);
-      right = Math.min(right, clip.left + box.clientLeft + box.clientWidth);
-    }
-    if (box.y) {
-      top = Math.max(top, clip.top + box.clientTop);
-      bottom = Math.min(bottom, clip.top + box.clientTop + box.clientHeight);
-    }
-  }
-
-  if (
-    !Number.isFinite(left) ||
-    !Number.isFinite(top) ||
-    !Number.isFinite(right) ||
-    !Number.isFinite(bottom)
-  ) {
-    return { kind: 'unbounded' };
-  }
-
-  return {
-    clipRect:
-      right >= left && bottom >= top
-        ? createViewportRect(left, top, right, bottom)
-        : null,
-    kind: 'bounded',
-  };
-};
-
 /**
  * Shared element measurement reusing an already-read ContainerFrame and clip result.
  *
@@ -504,9 +405,7 @@ const readTargetClipRect = (element: HTMLElement): TargetClipResult => {
 export const measureElementAnchorGeometryWithFrame = (
   element: HTMLElement,
   options?: Readonly<{
-    clipResult?:
-      | Readonly<{ clipRect: ViewportRect | null; kind: 'bounded' }>
-      | Readonly<{ kind: 'unbounded' }>;
+    clipResult?: EditableClipResult;
     clipRect?: ViewportRect | null;
     container?: HTMLElement | null;
     containerFrame?: ContainerFrame | null;
@@ -545,7 +444,8 @@ export const measureElementAnchorGeometryWithFrame = (
     ({ clipRect } = options);
     visibleRect = clipRect ? cutRect(viewportRect, clipRect) : null;
   } else {
-    const targetClip = options?.clipResult ?? readTargetClipRect(element);
+    const targetClip =
+      options?.clipResult ?? readElementClipResult(element, { self: false });
 
     if (targetClip.kind === 'unbounded') {
       clipRect = null;
@@ -886,6 +786,7 @@ export const measureOffscreenHeightMapAnchorGeometry = (
   requestedRoot: NamedRootKey | undefined,
   container: HTMLElement | null,
   cachedFrames?: Readonly<{
+    clipResult?: EditableClipResult;
     containerFrame?: ContainerFrame | null;
     editableFrame?: ContainerFrame | null;
   }>
@@ -967,7 +868,9 @@ export const measureOffscreenHeightMapAnchorGeometry = (
   }
 
   const { scrollLeft, scrollTop } = readCumulativeScroll(editable, container);
-  const targetClip = readTargetClipRect(editable);
+  const targetClip =
+    cachedFrames?.clipResult ??
+    readElementClipResult(editable, { self: false });
   const clipRect = targetClip.kind === 'unbounded' ? null : targetClip.clipRect;
 
   return Object.freeze({
@@ -1058,6 +961,7 @@ export function createAnchorGeometryOwner(
   let activeLeases = 0;
 
   const listeners = new Set<(geometry: AnchorGeometry | null) => void>();
+  const batchKey = {};
 
   let cancelScheduled: (() => void) | null = null;
   let observedTarget: HTMLElement | null = null;
@@ -1065,18 +969,14 @@ export function createAnchorGeometryOwner(
   let observedEditable: HTMLElement | null = null;
   let observedRuntime: ReturnType<typeof findDOMRootRuntime> | null = null;
   let observedDoc: Document | null = null;
-  const observedShadowRoots = new Set<ShadowRoot>();
 
-  let resizeObserver: ResizeObserver | null = null;
-  let mutationObserver: MutationObserver | null = null;
+  let stopDOMObservers: (() => void) | null = null;
   let stopCommit: (() => void) | null = null;
   let stopViewState: (() => void) | null = null;
   let stopDomScope: (() => void) | null = null;
   let stopLayout: (() => void) | null = null;
   let stopHeightMapHost: (() => void) | null = null;
   let stopNamedAnchors: (() => void) | null = null;
-  let stopFontsListener: (() => void) | null = null;
-  let stopLoadListener: (() => void) | null = null;
 
   const resolveCurrentBinding = () => {
     if (!target) {
@@ -1138,21 +1038,44 @@ export function createAnchorGeometryOwner(
     }
   };
 
-  const publishMeasurement = (): AnchorGeometry | null => {
+  const computeMeasurement = (
+    cache: GeometryFrameReadCache
+  ): AnchorGeometry | null => {
     const { container, editable, element, requestedRoot, view } =
       resolveCurrentBinding();
-    const next = element?.isConnected
-      ? measureElementAnchorGeometry(element, { container })
-      : target && view && editable?.isConnected
-        ? measureOffscreenHeightMapAnchorGeometry(
-            view,
-            editable,
-            target,
-            requestedRoot,
-            container
-          )
-        : null;
 
+    if (element?.isConnected) {
+      return measureElementAnchorGeometryWithFrame(element, {
+        clipResult: cache.getTargetClipResult(element),
+        container,
+        containerFrame: container
+          ? cache.getContainerFrame(container)
+          : undefined,
+      });
+    }
+    if (target && view && editable?.isConnected) {
+      return measureOffscreenHeightMapAnchorGeometry(
+        view,
+        editable,
+        target,
+        requestedRoot,
+        container,
+        {
+          clipResult: cache.getTargetClipResult(editable),
+          containerFrame: container
+            ? cache.getContainerFrame(container)
+            : undefined,
+          editableFrame: cache.getContainerFrame(editable),
+        }
+      );
+    }
+
+    return null;
+  };
+
+  const publishSnapshot = (
+    next: AnchorGeometry | null
+  ): AnchorGeometry | null => {
     if (isAnchorGeometryEqual(snapshot, next, epsilon)) {
       return snapshot;
     }
@@ -1162,6 +1085,9 @@ export function createAnchorGeometryOwner(
 
     return next;
   };
+
+  const publishMeasurement = (): AnchorGeometry | null =>
+    publishSnapshot(computeMeasurement(createGeometryFrameReadCache()));
 
   const scheduleMeasure = () => {
     if (activeLeases === 0 || cancelScheduled) return;
@@ -1175,18 +1101,15 @@ export function createAnchorGeometryOwner(
       runtime?.connected &&
       EDITOR_TO_ELEMENT.get(view) === editable
     ) {
-      cancelScheduled = scheduleEditorDOMPhase(
-        view,
-        'dom-read',
-        'Anchor geometry',
-        () => {
+      cancelScheduled = enqueueGeometryBatchTask(view, batchKey, {
+        read: (cache) => computeMeasurement(cache),
+        write: (next) => {
           cancelScheduled = null;
           if (activeLeases === 0) return;
           syncObservers();
-          publishMeasurement();
+          publishSnapshot(next as AnchorGeometry | null);
         },
-        { timing: 'animation-frame' }
-      );
+      });
       return;
     }
 
@@ -1220,38 +1143,10 @@ export function createAnchorGeometryOwner(
     };
   };
 
-  const onWindowOrScrollEvent = () => {
-    scheduleMeasure();
-  };
-
-  const teardownDocumentListeners = () => {
-    if (observedDoc) {
-      const win = observedDoc.defaultView;
-
-      observedDoc.removeEventListener('scroll', onWindowOrScrollEvent, true);
-      win?.removeEventListener('resize', onWindowOrScrollEvent);
-      win?.visualViewport?.removeEventListener('resize', onWindowOrScrollEvent);
-      win?.visualViewport?.removeEventListener('scroll', onWindowOrScrollEvent);
-      observedDoc = null;
-    }
-
-    for (const root of observedShadowRoots) {
-      root.removeEventListener('scroll', onWindowOrScrollEvent, true);
-    }
-    observedShadowRoots.clear();
-
-    stopFontsListener?.();
-    stopFontsListener = null;
-    stopLoadListener?.();
-    stopLoadListener = null;
-  };
-
   const teardownAllObservers = () => {
     cancelPendingSchedule();
-    resizeObserver?.disconnect();
-    resizeObserver = null;
-    mutationObserver?.disconnect();
-    mutationObserver = null;
+    stopDOMObservers?.();
+    stopDOMObservers = null;
     stopCommit?.();
     stopCommit = null;
     stopViewState?.();
@@ -1264,7 +1159,7 @@ export function createAnchorGeometryOwner(
     stopHeightMapHost = null;
     stopNamedAnchors?.();
     stopNamedAnchors = null;
-    teardownDocumentListeners();
+    observedDoc = null;
     observedTarget = null;
     observedContainer = null;
     observedEditable = null;
@@ -1280,52 +1175,10 @@ export function createAnchorGeometryOwner(
       container?.ownerDocument ??
       editable?.ownerDocument ??
       (typeof document !== 'undefined' ? document : null);
-    const win = doc?.defaultView ?? null;
-
-    if (doc && doc !== observedDoc) {
-      teardownDocumentListeners();
-      observedDoc = doc;
-      doc.addEventListener('scroll', onWindowOrScrollEvent, {
-        capture: true,
-        passive: true,
-      });
-      win?.addEventListener('resize', onWindowOrScrollEvent, { passive: true });
-      win?.visualViewport?.addEventListener('resize', onWindowOrScrollEvent, {
-        passive: true,
-      });
-      win?.visualViewport?.addEventListener('scroll', onWindowOrScrollEvent, {
-        passive: true,
-      });
-
-      const { fonts } = doc;
-
-      if (fonts) {
-        let fontsCancelled = false;
-        const onFontsDone = () => {
-          if (!fontsCancelled) scheduleMeasure();
-        };
-
-        void fonts.ready.then(onFontsDone);
-        fonts.addEventListener?.('loadingdone', onFontsDone);
-        stopFontsListener = () => {
-          fontsCancelled = true;
-          fonts.removeEventListener?.('loadingdone', onFontsDone);
-        };
-      }
-
-      const onCaptureLoad = () => {
-        scheduleMeasure();
-      };
-
-      doc.addEventListener('load', onCaptureLoad, true);
-      stopLoadListener = () => {
-        doc.removeEventListener('load', onCaptureLoad, true);
-      };
-    }
-
     const nextRuntime = editable ? findDOMRootRuntime(editable) : null;
 
     if (
+      doc !== observedDoc ||
       element !== observedTarget ||
       container !== observedContainer ||
       editable !== observedEditable ||
@@ -1334,65 +1187,31 @@ export function createAnchorGeometryOwner(
       if (editable !== observedEditable || nextRuntime !== observedRuntime) {
         cancelPendingSchedule();
       }
-      resizeObserver?.disconnect();
-      mutationObserver?.disconnect();
+      stopDOMObservers?.();
+      stopDOMObservers = null;
 
-      if (win?.ResizeObserver) {
-        resizeObserver ??= new win.ResizeObserver(scheduleMeasure);
-        const toObserve = new Set<HTMLElement>();
-
-        if (element) toObserve.add(element);
-        if (container) toObserve.add(container);
-        if (editable) toObserve.add(editable);
-        for (const node of toObserve) {
-          resizeObserver.observe(node);
-        }
-      }
-
-      if (win?.MutationObserver && (element || container)) {
-        mutationObserver ??= new win.MutationObserver(scheduleMeasure);
+      if (doc) {
         const mutationTarget = container ?? element;
 
-        if (mutationTarget) {
-          mutationObserver.observe(mutationTarget, {
-            attributeFilter: ['class', 'style'],
-            attributes: true,
-            childList: mutationTarget !== editable,
-          });
-        }
-      }
-
-      const nextShadowRoots = new Set<ShadowRoot>();
-
-      if (win?.ShadowRoot) {
-        for (const seed of [element, container, editable]) {
-          let cur: Element | null = seed;
-
-          while (cur) {
-            const rootNode = cur.getRootNode();
-
-            if (rootNode instanceof win.ShadowRoot) {
-              nextShadowRoots.add(rootNode);
-            }
-            cur = getFlatTreeParentElement(cur);
-          }
-        }
-      }
-
-      for (const prevRoot of observedShadowRoots) {
-        if (!nextShadowRoots.has(prevRoot)) {
-          prevRoot.removeEventListener('scroll', onWindowOrScrollEvent, true);
-          observedShadowRoots.delete(prevRoot);
-        }
-      }
-      for (const nextRoot of nextShadowRoots) {
-        if (!observedShadowRoots.has(nextRoot)) {
-          nextRoot.addEventListener('scroll', onWindowOrScrollEvent, {
-            capture: true,
-            passive: true,
-          });
-          observedShadowRoots.add(nextRoot);
-        }
+        stopDOMObservers = bindGeometryDOMObservers({
+          doc,
+          includeFontsReady: true,
+          mutationTargets: mutationTarget
+            ? [
+                {
+                  element: mutationTarget,
+                  options: {
+                    attributeFilter: ['class', 'style'],
+                    attributes: true,
+                    childList: mutationTarget !== editable,
+                  },
+                },
+              ]
+            : [],
+          onLayoutChange: scheduleMeasure,
+          resizeTargets: [element, container, editable],
+          shadowSeeds: [element, container, editable],
+        });
       }
 
       stopLayout?.();
@@ -1410,6 +1229,7 @@ export function createAnchorGeometryOwner(
         );
       }
 
+      observedDoc = doc;
       observedTarget = element;
       observedContainer = container;
       observedEditable = editable;

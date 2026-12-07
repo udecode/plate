@@ -17,6 +17,27 @@ const FLOATING_TOOLBAR_YIELD_FILES = new Set([
   'apps/www/src/registry/components/editor/table.tsx',
 ]);
 
+const UNIFIED_PORTAL_OVERLAY_FILES = new Set([
+  'apps/www/src/registry/components/editor/floating-popover.tsx',
+  'apps/www/src/registry/components/editor/floating-toolbar.tsx',
+  'apps/www/src/registry/components/editor/inline-combobox.tsx',
+  'private-apps/agent/src/registry/components/editor/floating-popover.tsx',
+  'private-apps/agent/src/registry/components/editor/inline-combobox.tsx',
+  'private-apps/paper/src/registry/components/editor/floating-popover.tsx',
+  'private-apps/paper/src/registry/components/editor/floating-toolbar.tsx',
+  'private-apps/paper/src/registry/components/editor/inline-combobox.tsx',
+  'private-apps/potion/src/registry/components/editor/floating-popover.tsx',
+  'private-apps/potion/src/registry/components/editor/floating-toolbar.tsx',
+  'private-apps/potion/src/registry/components/editor/inline-combobox.tsx',
+]);
+
+const FLOATING_RECT_HOOK_FILES = new Set([
+  'apps/www/src/registry/hooks/use-floating-rect.ts',
+  'private-apps/agent/src/registry/hooks/use-floating-rect.ts',
+  'private-apps/paper/src/registry/hooks/use-floating-rect.ts',
+  'private-apps/potion/src/registry/hooks/use-floating-rect.ts',
+]);
+
 const HTML_EXPORT_CALLER_FILES = new Set([
   'apps/www/src/registry/blocks/html-export/page.tsx',
   'apps/www/src/registry/components/editor/export-toolbar-button.tsx',
@@ -92,6 +113,7 @@ export function checkUiOverlaySource(
   let firstUseFloatingRectNode: ts.Node | null = null;
   let usesPortal = false;
   let callsUseFloatingToolbarYielded = false;
+  let callsResolveOverlayPortalContainer = false;
 
   const visit = (node: ts.Node) => {
     if (
@@ -150,6 +172,37 @@ export function checkUiOverlaySource(
         node.expression.text === 'useFloatingToolbarYielded'
       ) {
         callsUseFloatingToolbarYielded = true;
+      }
+
+      if (
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === 'resolveOverlayPortalContainer'
+      ) {
+        callsResolveOverlayPortalContainer = true;
+      }
+
+      if (
+        FLOATING_RECT_HOOK_FILES.has(normalized) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === 'shift' &&
+        node.arguments[0] &&
+        ts.isObjectLiteralExpression(node.arguments[0])
+      ) {
+        const hasStaticCanvasBoundary = node.arguments[0].properties.some(
+          (prop) =>
+            ts.isPropertyAssignment(prop) &&
+            getPropertyName(prop.name) === 'boundary' &&
+            prop.initializer.getText(sourceFile).includes('readCanvasBoundary')
+        );
+
+        if (hasStaticCanvasBoundary) {
+          violations.push({
+            file: normalized,
+            fix: 'Pass a dynamic deriver function shift(() => ({ boundary: readCanvasBoundary(...) })) so sidebar toggles and window resizes recompute the canvas clamp.',
+            invariant: 'dynamic-canvas-shift-boundary',
+            line: lineOf(sourceFile, node),
+          });
+        }
       }
 
       if (
@@ -232,6 +285,18 @@ export function checkUiOverlaySource(
     });
   }
 
+  if (
+    UNIFIED_PORTAL_OVERLAY_FILES.has(normalized) &&
+    !callsResolveOverlayPortalContainer
+  ) {
+    violations.push({
+      file: normalized,
+      fix: 'Resolve overlay portal targets via resolveOverlayPortalContainer from toolbar-overlay.tsx so overlays render inside open <dialog> modals and ShadowRoot hosts.',
+      invariant: 'unified-overlay-portal-container',
+      line: 1,
+    });
+  }
+
   return violations;
 }
 
@@ -272,6 +337,18 @@ export function collectGuardedUiOverlayFiles(rootDir: string): string[] {
   }
 
   for (const rel of DISCUSSION_FILES) {
+    if (fs.existsSync(path.join(rootDir, rel))) {
+      files.push(rel);
+    }
+  }
+
+  for (const rel of UNIFIED_PORTAL_OVERLAY_FILES) {
+    if (fs.existsSync(path.join(rootDir, rel))) {
+      files.push(rel);
+    }
+  }
+
+  for (const rel of FLOATING_RECT_HOOK_FILES) {
     if (fs.existsSync(path.join(rootDir, rel))) {
       files.push(rel);
     }

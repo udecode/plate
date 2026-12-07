@@ -60,6 +60,7 @@
     "check:decoration-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/decoration-invariants.ts",
     "check:speculative-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/speculative-invariants.ts",
     "check:timeline-anchor-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/timeline-anchor-invariants.ts",
+    "check:geometry-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/geometry-invariants.ts",
     "check:resilient-range-anchors-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/resilient-range-anchors-invariants.ts",
     "check:heightmap-pagination-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/heightmap-pagination-invariants.ts",
     "check:diff-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/diff-invariants.ts",

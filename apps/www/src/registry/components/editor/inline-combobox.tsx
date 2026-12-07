@@ -28,7 +28,9 @@ import {
   useIsomorphicLayoutEffect,
 } from 'platejs/react';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 
+import { resolveOverlayPortalContainer } from '@/registry/components/editor/toolbar-overlay';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 
 import { type RankedOption, rankOptions } from './rank-options';
@@ -1040,86 +1042,101 @@ const InlineComboboxContent = ({
   const dataLoading = loading || contentBusyProp ? 'true' : undefined;
 
   const portalRootOverride = React.useContext(InlineComboboxPortalRootContext);
-  const [portalRoot, setPortalRoot] = React.useState<HTMLElement | undefined>(
-    undefined
-  );
+  const [portalRoot, setPortalRoot] = React.useState<
+    Element | DocumentFragment | null
+  >(null);
 
   React.useLayoutEffect(() => {
-    const nextRoot = editableRef.current?.ownerDocument.body ?? undefined;
+    const nextRoot = resolveOverlayPortalContainer(editableRef.current);
 
     setPortalRoot((prev) => (prev === nextRoot ? prev : nextRoot));
   }, [editableRef, open]);
 
-  return (
-    <FloatingPortal
-      preserveTabOrder={false}
-      root={portalRootOverride === undefined ? portalRoot : portalRootOverride}
+  const effectivePortalRoot =
+    portalRootOverride === undefined ? portalRoot : portalRootOverride;
+  const portalView = effectivePortalRoot?.ownerDocument?.defaultView;
+  const htmlPortalRoot =
+    effectivePortalRoot &&
+    portalView &&
+    effectivePortalRoot instanceof portalView.HTMLElement
+      ? effectivePortalRoot
+      : undefined;
+
+  const menuNode = (
+    <div
+      ref={floatingRef}
+      className={cn(
+        'z-500 print:hidden',
+        clipped && 'transition-none **:transition-none!'
+      )}
+      hidden={!open}
+      style={{
+        ...floatingStyles,
+        minWidth: 'max-content',
+        pointerEvents: clipped ? 'none' : undefined,
+        transform: isAnchored
+          ? floatingStyles.transform
+          : 'translate(0, -200%)',
+        visibility: clipped ? 'hidden' : undefined,
+      }}
+      {...getFloatingProps()}
     >
-      <div
-        ref={floatingRef}
-        className={cn(
-          'z-500 print:hidden',
-          clipped && 'transition-none **:transition-none!'
-        )}
-        hidden={!open}
-        style={{
-          ...floatingStyles,
-          minWidth: 'max-content',
-          pointerEvents: clipped ? 'none' : undefined,
-          transform: isAnchored
-            ? floatingStyles.transform
-            : 'translate(0, -200%)',
-          visibility: clipped ? 'hidden' : undefined,
-        }}
-        {...getFloatingProps()}
-      >
-        {hasFooter ? (
-          <div
-            ref={setCardRef}
-            className={cn(
-              'cn-menu-target cn-menu-translucent flex max-h-[min(25rem,var(--popover-available-height,25rem))] w-[300px] flex-col overflow-hidden rounded-xl bg-popover p-0 text-popover-foreground shadow-md ring-1 ring-foreground/10',
-              className
-            )}
-            role="presentation"
-            // Keep the editor focused unless an IME is composing: the blur ends it.
-            onMouseDown={(event) => {
-              if (!match?.composing) event.preventDefault();
-              onMouseDown?.(event);
-            }}
-          >
-            <div
-              {...props}
-              id={box.listboxId}
-              ref={setListboxRef}
-              aria-busy={loading || props['aria-busy'] || undefined}
-              className="no-scrollbar min-h-0 flex-1 scroll-py-2 scroll-pb-4 overflow-x-hidden overflow-y-auto mask-[linear-gradient(to_bottom,black_calc(100%-16px),transparent)] px-1 pt-1 pb-4 outline-none"
-              data-loading={dataLoading}
-              role="listbox"
-              tabIndex={-1}
-            />
-            {footer}
-          </div>
-        ) : (
+      {hasFooter ? (
+        <div
+          ref={setCardRef}
+          className={cn(
+            'cn-menu-target cn-menu-translucent flex max-h-[min(25rem,var(--popover-available-height,25rem))] w-[300px] flex-col overflow-hidden rounded-xl bg-popover p-0 text-popover-foreground shadow-md ring-1 ring-foreground/10',
+            className
+          )}
+          role="presentation"
+          // Keep the editor focused unless an IME is composing: the blur ends it.
+          onMouseDown={(event) => {
+            if (!match?.composing) event.preventDefault();
+            onMouseDown?.(event);
+          }}
+        >
           <div
             {...props}
             id={box.listboxId}
             ref={setListboxRef}
             aria-busy={loading || props['aria-busy'] || undefined}
-            className={cn(
-              'cn-menu-target cn-menu-translucent no-scrollbar max-h-[min(--spacing(72),var(--popover-available-height,--spacing(72)))] w-[300px] scroll-py-1 overflow-x-hidden overflow-y-auto rounded-xl bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none',
-              className
-            )}
+            className="no-scrollbar min-h-0 flex-1 scroll-py-2 scroll-pb-4 overflow-x-hidden overflow-y-auto mask-[linear-gradient(to_bottom,black_calc(100%-16px),transparent)] px-1 pt-1 pb-4 outline-none"
             data-loading={dataLoading}
             role="listbox"
             tabIndex={-1}
-            // Keep the editor focused unless an IME is composing: the blur ends it.
-            onMouseDown={(event) => {
-              if (!match?.composing) event.preventDefault();
-              onMouseDown?.(event);
-            }}
           />
-        )}
-      </div>
+          {footer}
+        </div>
+      ) : (
+        <div
+          {...props}
+          id={box.listboxId}
+          ref={setListboxRef}
+          aria-busy={loading || props['aria-busy'] || undefined}
+          className={cn(
+            'cn-menu-target cn-menu-translucent no-scrollbar max-h-[min(--spacing(72),var(--popover-available-height,--spacing(72)))] w-[300px] scroll-py-1 overflow-x-hidden overflow-y-auto rounded-xl bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none',
+            className
+          )}
+          data-loading={dataLoading}
+          role="listbox"
+          tabIndex={-1}
+          // Keep the editor focused unless an IME is composing: the blur ends it.
+          onMouseDown={(event) => {
+            if (!match?.composing) event.preventDefault();
+            onMouseDown?.(event);
+          }}
+        />
+      )}
+    </div>
+  );
+
+  if (effectivePortalRoot && !htmlPortalRoot) {
+    return createPortal(menuNode, effectivePortalRoot);
+  }
+
+  return (
+    <FloatingPortal preserveTabOrder={false} root={htmlPortalRoot}>
+      {menuNode}
     </FloatingPortal>
   );
 };

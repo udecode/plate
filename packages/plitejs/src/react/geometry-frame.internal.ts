@@ -10,6 +10,7 @@ import {
   projectViewportRectToContainer,
   readContainerFrame,
 } from '../dom/utils/container-frame';
+import { getFlatTreeParentElement } from '../dom/utils/dom';
 import type { AnyEditor as Editor } from '../interfaces/editor';
 import { flushMeasure, requestMeasure } from './request-measure';
 
@@ -31,16 +32,18 @@ export type EditableClipResult =
 export type GeometryFrameReadCache = Readonly<{
   getClipResult: (editable: HTMLElement) => EditableClipResult;
   getContainerFrame: (container: HTMLElement) => ContainerFrame | null;
+  getTargetClipResult: (element: HTMLElement) => EditableClipResult;
 }>;
 
-export const readEditableClipResult = (
-  editable: HTMLElement
+export const readElementClipResult = (
+  element: HTMLElement,
+  options?: Readonly<{ self?: boolean }>
 ): EditableClipResult => {
-  const chain = walkClipChain(editable, { self: true });
+  const chain = walkClipChain(element, { self: options?.self ?? true });
 
   if (!chain) return { kind: 'unbounded' };
 
-  const docEl = editable.ownerDocument.documentElement;
+  const docEl = element.ownerDocument.documentElement;
 
   if (docEl.clientWidth > 0 || docEl.clientHeight > 0) {
     return {
@@ -86,9 +89,127 @@ export const readEditableClipResult = (
   };
 };
 
+export const readEditableClipResult = (
+  editable: HTMLElement
+): EditableClipResult => readElementClipResult(editable, { self: true });
+
+export type BindGeometryDOMObserversOptions = Readonly<{
+  doc: Document;
+  includeFontsReady?: boolean;
+  mutationTargets?: ReadonlyArray<
+    Readonly<{
+      element: HTMLElement;
+      options: MutationObserverInit;
+    }>
+  >;
+  onLayoutChange: () => void;
+  onMutation?: () => void;
+  resizeTargets?: ReadonlyArray<HTMLElement | null | undefined>;
+  shadowSeeds?: ReadonlyArray<Element | null | undefined>;
+}>;
+
+/**
+ * Attach cross-realm (`ownerDocument.defaultView`) layout, scroll, Shadow DOM,
+ * `visualViewport`, font, resize, and mutation observers for one geometry owner.
+ */
+export const bindGeometryDOMObservers = ({
+  doc,
+  includeFontsReady = false,
+  mutationTargets = [],
+  onLayoutChange,
+  onMutation = onLayoutChange,
+  resizeTargets = [],
+  shadowSeeds = [],
+}: BindGeometryDOMObserversOptions): (() => void) => {
+  const win = doc.defaultView;
+  let disposed = false;
+
+  const onLayout = () => {
+    if (!disposed) onLayoutChange();
+  };
+  const onDomMutation = () => {
+    if (!disposed) onMutation();
+  };
+
+  let resizeObserver: ResizeObserver | null = null;
+  if (win?.ResizeObserver) {
+    const uniqueResizeTargets = new Set<HTMLElement>();
+
+    for (const target of resizeTargets) {
+      if (target) uniqueResizeTargets.add(target);
+    }
+    if (uniqueResizeTargets.size > 0) {
+      resizeObserver = new win.ResizeObserver(onLayout);
+      for (const target of uniqueResizeTargets) {
+        resizeObserver.observe(target);
+      }
+    }
+  }
+
+  let mutationObserver: MutationObserver | null = null;
+  if (win?.MutationObserver && mutationTargets.length > 0) {
+    mutationObserver = new win.MutationObserver(onDomMutation);
+    for (const { element, options } of mutationTargets) {
+      mutationObserver.observe(element, options);
+    }
+  }
+
+  doc.addEventListener('scroll', onLayout, { capture: true, passive: true });
+  doc.addEventListener('load', onLayout, true);
+  win?.addEventListener('resize', onLayout, { passive: true });
+  win?.visualViewport?.addEventListener('resize', onLayout, { passive: true });
+  win?.visualViewport?.addEventListener('scroll', onLayout, { passive: true });
+
+  const shadowRoots = new Set<ShadowRoot>();
+  if (win?.ShadowRoot) {
+    for (const seed of shadowSeeds) {
+      let current: Element | null = seed ?? null;
+
+      while (current) {
+        const rootNode = current.getRootNode();
+
+        if (rootNode instanceof win.ShadowRoot) {
+          shadowRoots.add(rootNode);
+        }
+        current = getFlatTreeParentElement(current);
+      }
+    }
+  }
+
+  for (const root of shadowRoots) {
+    root.addEventListener('scroll', onLayout, { capture: true, passive: true });
+  }
+
+  const { fonts } = doc;
+  if (fonts) {
+    if (includeFontsReady) {
+      void fonts.ready.then(onLayout);
+    }
+    fonts.addEventListener?.('loadingdone', onLayout);
+  }
+
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    resizeObserver?.disconnect();
+    mutationObserver?.disconnect();
+    doc.removeEventListener('scroll', onLayout, true);
+    doc.removeEventListener('load', onLayout, true);
+    win?.removeEventListener('resize', onLayout);
+    win?.visualViewport?.removeEventListener('resize', onLayout);
+    win?.visualViewport?.removeEventListener('scroll', onLayout);
+    for (const root of shadowRoots) {
+      root.removeEventListener('scroll', onLayout, true);
+    }
+    shadowRoots.clear();
+    fonts?.removeEventListener?.('loadingdone', onLayout);
+  };
+};
+
 export const createGeometryFrameReadCache = (): GeometryFrameReadCache => {
   const containerFrames = new Map<HTMLElement, ContainerFrame | null>();
   const clipResults = new Map<HTMLElement, EditableClipResult>();
+  const targetClipResults = new Map<HTMLElement, EditableClipResult>();
 
   return {
     getClipResult(editable) {
@@ -110,6 +231,16 @@ export const createGeometryFrameReadCache = (): GeometryFrameReadCache => {
       containerFrames.set(container, frame);
 
       return frame;
+    },
+    getTargetClipResult(element) {
+      const existing = targetClipResults.get(element);
+
+      if (existing) return existing;
+      const result = readElementClipResult(element, { self: false });
+
+      targetClipResults.set(element, result);
+
+      return result;
     },
   };
 };

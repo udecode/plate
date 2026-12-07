@@ -705,6 +705,35 @@ function* getTextNodeGraphemeRects(textNode: globalThis.Node) {
   }
 }
 
+type VisualRowGraphemeCandidate = Readonly<{
+  horizontalDistance: number;
+  offset: number;
+  onTargetLine: boolean;
+  verticalCenterDistance: number;
+  verticalDistance: number;
+}>;
+
+const isBetterVisualRowGraphemeCandidate = (
+  candidate: VisualRowGraphemeCandidate,
+  best: VisualRowGraphemeCandidate | null
+): boolean =>
+  !best ||
+  (candidate.onTargetLine !== best.onTargetLine
+    ? candidate.onTargetLine
+    : candidate.onTargetLine
+      ? candidate.horizontalDistance < best.horizontalDistance ||
+        (candidate.horizontalDistance === best.horizontalDistance &&
+          candidate.verticalDistance < best.verticalDistance) ||
+        (candidate.horizontalDistance === best.horizontalDistance &&
+          candidate.verticalDistance === best.verticalDistance &&
+          candidate.verticalCenterDistance < best.verticalCenterDistance)
+      : candidate.verticalDistance < best.verticalDistance ||
+        (candidate.verticalDistance === best.verticalDistance &&
+          candidate.horizontalDistance < best.horizontalDistance) ||
+        (candidate.verticalDistance === best.verticalDistance &&
+          candidate.horizontalDistance === best.horizontalDistance &&
+          candidate.verticalCenterDistance < best.verticalCenterDistance));
+
 const getPliteStringLineEdgeTextOffset = ({
   edge,
   rect,
@@ -730,12 +759,7 @@ const getPliteStringLineEdgeTextOffset = ({
 
   const physicalEdge = getPhysicalEdgeFromLogicalEdge(string, edge);
   const y = rect.top + rect.height / 2;
-  let best: {
-    horizontalDistance: number;
-    offset: number;
-    verticalCenterDistance: number;
-    verticalDistance: number;
-  } | null = null;
+  let best: VisualRowGraphemeCandidate | null = null;
 
   for (const {
     end,
@@ -746,7 +770,7 @@ const getPliteStringLineEdgeTextOffset = ({
     segment,
     start,
   } of getTextNodeGraphemeRects(textNode)) {
-    const candidate = {
+    const candidate: VisualRowGraphemeCandidate = {
       horizontalDistance:
         physicalEdge === 'left'
           ? Math.abs(characterRect.left - rect.left)
@@ -766,19 +790,12 @@ const getPliteStringLineEdgeTextOffset = ({
               string,
               textNode,
             }),
+      onTargetLine: isOnVisualRow(characterRect, rect),
       verticalCenterDistance: getRectVerticalCenterDistance(characterRect, y),
       verticalDistance: getRectVerticalDistance(characterRect, y),
     };
 
-    if (
-      !best ||
-      candidate.verticalDistance < best.verticalDistance ||
-      (candidate.verticalDistance === best.verticalDistance &&
-        candidate.horizontalDistance < best.horizontalDistance) ||
-      (candidate.verticalDistance === best.verticalDistance &&
-        candidate.horizontalDistance === best.horizontalDistance &&
-        candidate.verticalCenterDistance < best.verticalCenterDistance)
-    ) {
+    if (isBetterVisualRowGraphemeCandidate(candidate, best)) {
       best = candidate;
     }
   }
@@ -812,13 +829,7 @@ const getPliteStringLineHitAtX = ({
   }
 
   const direction = getPliteStringDirection(string);
-  let best: {
-    horizontalDistance: number;
-    offset: number;
-    onTargetLine: boolean;
-    verticalCenterDistance: number;
-    verticalDistance: number;
-  } | null = null;
+  let best: VisualRowGraphemeCandidate | null = null;
 
   for (const {
     end,
@@ -841,7 +852,7 @@ const getPliteStringLineHitAtX = ({
       string,
       textNode,
     });
-    const candidate = {
+    const candidate: VisualRowGraphemeCandidate = {
       horizontalDistance: getRectHorizontalDistance(
         characterRect,
         event.clientX
@@ -861,25 +872,7 @@ const getPliteStringLineHitAtX = ({
       verticalDistance: getRectVerticalDistance(characterRect, event.clientY),
     };
 
-    const isBetter =
-      !best ||
-      (candidate.onTargetLine !== best.onTargetLine
-        ? candidate.onTargetLine
-        : candidate.onTargetLine
-          ? candidate.horizontalDistance < best.horizontalDistance ||
-            (candidate.horizontalDistance === best.horizontalDistance &&
-              candidate.verticalDistance < best.verticalDistance) ||
-            (candidate.horizontalDistance === best.horizontalDistance &&
-              candidate.verticalDistance === best.verticalDistance &&
-              candidate.verticalCenterDistance < best.verticalCenterDistance)
-          : candidate.verticalDistance < best.verticalDistance ||
-            (candidate.verticalDistance === best.verticalDistance &&
-              candidate.horizontalDistance < best.horizontalDistance) ||
-            (candidate.verticalDistance === best.verticalDistance &&
-              candidate.horizontalDistance === best.horizontalDistance &&
-              candidate.verticalCenterDistance < best.verticalCenterDistance));
-
-    if (isBetter) {
+    if (isBetterVisualRowGraphemeCandidate(candidate, best)) {
       best = candidate;
     }
   }

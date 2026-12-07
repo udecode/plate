@@ -2014,6 +2014,29 @@ export const steps = [
     key: [],
   },
   {
+    name: 'geometry-invariants',
+    cores: 2,
+    land: true,
+    private: true,
+    run: 'pnpm check:geometry-invariants',
+    light: 'pnpm check:geometry-invariants --light',
+    invariant:
+      'cutRect matches an independent edge-rule oracle across zero-width carets, edge-touching spans, and degenerate clips; bindGeometryDOMObservers uses ownerDocument.defaultView observers and nested ShadowRoot scroll listeners with leak-free teardown; enqueueGeometryBatchTask runs all anchor reads before writes with O(1) per-frame GeometryFrameReadCache reuse; dom-geometry line-edge placement prioritizes visual-row graphemes on mixed-height rows; and geometry owners keep a single rect/clip/observer/batch owner.',
+    fix: 'Fix packages/plitejs/src/react/{geometry-frame.internal,anchor-geometry,range-anchor-geometry,line-box-anchors,range-geometry}.ts or packages/plitejs/src/dom/plugin/dom-geometry.ts; debug with pnpm check:geometry-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/geometry-invariants.ts',
+      'packages/plitejs/src/dom/plugin/dom-geometry.ts',
+      'packages/plitejs/src/dom/plugin/dom-drag-scroll.ts',
+      'packages/plitejs/src/dom/utils/container-frame.ts',
+      'packages/plitejs/src/react/geometry-frame.internal.ts',
+      'packages/plitejs/src/react/range-geometry.ts',
+      'packages/plitejs/src/react/anchor-geometry.ts',
+      'packages/plitejs/src/react/range-anchor-geometry.ts',
+      'packages/plitejs/src/react/line-box-anchors.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'resilient-range-anchors-invariants',
     cores: 2,
     private: true,

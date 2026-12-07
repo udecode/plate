@@ -32,6 +32,7 @@ import {
   resolveViewAndEditable,
 } from './anchor-geometry';
 import {
+  bindGeometryDOMObservers,
   createGeometryFrameReadCache,
   enqueueGeometryBatchTask,
   type GeometryFrameReadCache,
@@ -912,14 +913,12 @@ export const createLineBoxAnchorsOwner = (
   let boundEditable: HTMLElement | null = null;
   let boundView: Editor | null = null;
   let observedContainer: HTMLElement | null = null;
-  let resizeObserver: ResizeObserver | null = null;
-  let mutationObserver: MutationObserver | null = null;
+  let stopDOMObservers: (() => void) | null = null;
   let unsubscribeCommit: (() => void) | null = null;
   let unsubscribeViewState: (() => void) | null = null;
   let unsubscribeDOMScope: (() => void) | null = null;
   let unsubscribeViewUse: (() => void) | null = null;
   let unsubscribeHeightMap: (() => void) | null = null;
-  let detachWindowListeners: (() => void) | null = null;
 
   const computeNow = (cache: GeometryFrameReadCache): LineBoxAnchors | null => {
     if (!currentTarget) return null;
@@ -962,18 +961,14 @@ export const createLineBoxAnchorsOwner = (
   const cleanupBindings = () => {
     cancelBatch?.();
     cancelBatch = null;
-    resizeObserver?.disconnect();
-    resizeObserver = null;
-    mutationObserver?.disconnect();
-    mutationObserver = null;
+    stopDOMObservers?.();
+    stopDOMObservers = null;
     unsubscribeCommit?.();
     unsubscribeCommit = null;
     unsubscribeViewState?.();
     unsubscribeViewState = null;
     unsubscribeHeightMap?.();
     unsubscribeHeightMap = null;
-    detachWindowListeners?.();
-    detachWindowListeners = null;
     boundEditable = null;
     boundView = null;
     observedContainer = null;
@@ -1016,51 +1011,34 @@ export const createLineBoxAnchorsOwner = (
       scheduleMeasure()
     );
 
-    if (typeof ResizeObserver === 'function') {
-      resizeObserver = new ResizeObserver(() => scheduleMeasure());
-      resizeObserver.observe(nextEditable);
-      if (nextContainer && nextContainer !== nextEditable) {
-        resizeObserver.observe(nextContainer);
-      }
-    }
-
-    if (typeof MutationObserver === 'function') {
-      mutationObserver = new MutationObserver(() => scheduleMeasure());
-      mutationObserver.observe(nextEditable, {
-        attributes: true,
-        characterData: true,
-        childList: true,
-        subtree: true,
-      });
-      if (nextContainer && nextContainer !== nextEditable) {
-        mutationObserver.observe(nextContainer, {
-          attributeFilter: ['class', 'style'],
-          attributes: true,
-        });
-      }
-    }
-
-    const doc = nextEditable.ownerDocument;
-    const win = doc.defaultView;
-    const onLayoutChange = () => scheduleMeasure();
-
-    doc.addEventListener('scroll', onLayoutChange, true);
-    doc.addEventListener('load', onLayoutChange, true);
-    win?.addEventListener('resize', onLayoutChange);
-    win?.visualViewport?.addEventListener('resize', onLayoutChange);
-    win?.visualViewport?.addEventListener('scroll', onLayoutChange);
-    const { fonts } = doc;
-
-    fonts?.addEventListener?.('loadingdone', onLayoutChange);
-
-    detachWindowListeners = () => {
-      doc.removeEventListener('scroll', onLayoutChange, true);
-      doc.removeEventListener('load', onLayoutChange, true);
-      win?.removeEventListener('resize', onLayoutChange);
-      win?.visualViewport?.removeEventListener('resize', onLayoutChange);
-      win?.visualViewport?.removeEventListener('scroll', onLayoutChange);
-      fonts?.removeEventListener?.('loadingdone', onLayoutChange);
-    };
+    stopDOMObservers = bindGeometryDOMObservers({
+      doc: nextEditable.ownerDocument,
+      mutationTargets: [
+        {
+          element: nextEditable,
+          options: {
+            attributes: true,
+            characterData: true,
+            childList: true,
+            subtree: true,
+          },
+        },
+        ...(nextContainer && nextContainer !== nextEditable
+          ? [
+              {
+                element: nextContainer,
+                options: {
+                  attributeFilter: ['class', 'style'],
+                  attributes: true,
+                },
+              },
+            ]
+          : []),
+      ],
+      onLayoutChange: () => scheduleMeasure(),
+      resizeTargets: [nextEditable, nextContainer],
+      shadowSeeds: [nextEditable, nextContainer],
+    });
   };
 
   const ownerApi: LineBoxAnchorsOwnerInternal = {

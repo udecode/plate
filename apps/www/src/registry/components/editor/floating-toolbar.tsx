@@ -17,6 +17,7 @@ import { createPortal } from 'react-dom';
 
 import { Toolbar } from '@/registry/components/editor/toolbar';
 import {
+  resolveOverlayPortalContainer,
   useCoarsePointer,
   useFloatingToolbarYielded,
   useFocusWithin,
@@ -298,7 +299,10 @@ function KeyboardToolbar({
     };
   }, [editableRef, editor, open]);
 
-  if (!open || !ownerDoc?.body) return null;
+  const portalRoot =
+    resolveOverlayPortalContainer(editableElement) ?? ownerDoc?.body ?? null;
+
+  if (!open || !portalRoot) return null;
 
   return createPortal(
     <Toolbar
@@ -312,7 +316,7 @@ function KeyboardToolbar({
     >
       {children}
     </Toolbar>,
-    ownerDoc.body
+    portalRoot
   );
 }
 

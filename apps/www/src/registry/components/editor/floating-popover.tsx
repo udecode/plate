@@ -13,9 +13,11 @@ import {
 import { cn } from 'cn';
 import { useComposedRef } from 'platejs/react';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 
 import {
   isToolbarSwipe,
+  resolveOverlayPortalContainer,
   softKeyboardUp,
   TOUCH_SWIPE_SLOP_PX,
   useToolbarScrollDismiss,
@@ -177,19 +179,8 @@ function getDeepActiveElement(doc: Document): Element | null {
 function resolvePortalRoot(
   anchor: FloatingAnchorTarget,
   host: Element | null
-): HTMLElement | undefined {
-  if (anchor && 'ownerDocument' in anchor && anchor.ownerDocument?.body) {
-    return anchor.ownerDocument.body;
-  }
-
-  const contextBody =
-    anchor &&
-    'contextElement' in anchor &&
-    anchor.contextElement?.ownerDocument?.body;
-
-  if (contextBody) return contextBody;
-
-  return host?.ownerDocument?.body ?? undefined;
+): Element | DocumentFragment | null {
+  return resolveOverlayPortalContainer(resolveAnchorElement(anchor, host));
 }
 
 function focusFirstInside(container: HTMLElement) {
@@ -1048,60 +1039,69 @@ export function FloatingPopoverContent({
     };
   }, [anchor, anchorHidden, hostRef, isPositioned, open, pinned, update]);
 
-  const [hostRoot, setHostRoot] = React.useState<HTMLElement | undefined>(
-    undefined
-  );
+  const [hostRoot, setHostRoot] = React.useState<
+    Element | DocumentFragment | null
+  >(null);
 
   React.useLayoutEffect(() => {
-    setHostRoot(hostRef.current?.ownerDocument?.body ?? undefined);
+    setHostRoot(resolveOverlayPortalContainer(hostRef.current));
   }, [anchor, hostRef, open]);
 
   if (!open || !anchor) return null;
 
   const portalRoot = resolvePortalRoot(anchor, null) ?? hostRoot;
+  const portalView = portalRoot?.ownerDocument?.defaultView;
+  const htmlPortalRoot =
+    portalRoot && portalView && portalRoot instanceof portalView.HTMLElement
+      ? portalRoot
+      : undefined;
 
-  return (
-    <FloatingPortal root={portalRoot}>
+  const popoverNode = (
+    <div
+      ref={floatingRef}
+      className="isolate z-50 print:hidden"
+      data-slot="floating-popover"
+      {...reactTreeHandlers}
+      style={{
+        ...floatingStyles,
+        minWidth: 'max-content',
+        transform: isPositioned
+          ? floatingStyles.transform
+          : 'translate(0, -200%)',
+        // A modal dialog or drawer below turns off pointer events on the body.
+        ...(anchorHidden
+          ? { pointerEvents: 'none', visibility: 'hidden' }
+          : { pointerEvents: 'auto' }),
+      }}
+    >
       <div
-        ref={floatingRef}
-        className="isolate z-50 print:hidden"
-        data-slot="floating-popover"
-        {...reactTreeHandlers}
+        data-align={placedAlign}
+        data-open=""
+        data-side={placedSide}
+        data-state="open"
+        role={pinned ? undefined : 'dialog'}
+        tabIndex={pinned ? undefined : -1}
+        {...props}
+        ref={contentRef}
+        className={cn(
+          'cn-popover-content z-50 w-72 outline-hidden',
+          className,
+          // Visibility is transitionable, so each element inside waits out its
+          // own transition duration before the inherited hide stops its paint.
+          anchorHidden && 'transition-none **:transition-none!'
+        )}
         style={{
-          ...floatingStyles,
-          minWidth: 'max-content',
-          transform: isPositioned
-            ? floatingStyles.transform
-            : 'translate(0, -200%)',
-          // A modal dialog or drawer below turns off pointer events on the body.
-          ...(anchorHidden
-            ? { pointerEvents: 'none', visibility: 'hidden' }
-            : { pointerEvents: 'auto' }),
+          transformOrigin: getTransformOrigin(placedSide, placedAlign),
+          ...style,
+          animation: isPositioned ? undefined : 'none',
         }}
-      >
-        <div
-          data-align={placedAlign}
-          data-open=""
-          data-side={placedSide}
-          data-state="open"
-          role={pinned ? undefined : 'dialog'}
-          tabIndex={pinned ? undefined : -1}
-          {...props}
-          ref={contentRef}
-          className={cn(
-            'cn-popover-content z-50 w-72 outline-hidden',
-            className,
-            // Visibility is transitionable, so each element inside waits out its
-            // own transition duration before the inherited hide stops its paint.
-            anchorHidden && 'transition-none **:transition-none!'
-          )}
-          style={{
-            transformOrigin: getTransformOrigin(placedSide, placedAlign),
-            ...style,
-            animation: isPositioned ? undefined : 'none',
-          }}
-        />
-      </div>
-    </FloatingPortal>
+      />
+    </div>
   );
+
+  if (portalRoot && !htmlPortalRoot) {
+    return createPortal(popoverNode, portalRoot);
+  }
+
+  return <FloatingPortal root={htmlPortalRoot}>{popoverNode}</FloatingPortal>;
 }

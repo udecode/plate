@@ -1,5 +1,5 @@
 {
-  "generation": "ba60c0bcabeeb9d198a58af403b4cc999803d58e4ff2db5654ffaf47df2bfb17",
+  "generation": "f60691b98d6dfef8d8f7ca7753b02eac649825200ebfc955c02110ef1e5a767a",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -786,6 +786,7 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/toolbar-overlay",
             "@plate/use-visible-anchor"
           ]
         },
@@ -16344,6 +16345,7 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/toolbar-overlay",
             "@plate/use-visible-anchor"
           ]
         },
@@ -31899,6 +31901,7 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/toolbar-overlay",
             "@plate/use-visible-anchor"
           ]
         },

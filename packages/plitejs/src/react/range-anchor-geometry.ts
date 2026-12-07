@@ -31,6 +31,7 @@ import {
   resolveViewAndEditable,
 } from './anchor-geometry';
 import {
+  bindGeometryDOMObservers,
   createGeometryFrameReadCache,
   enqueueGeometryBatchTask,
   type GeometryFrameReadCache,
@@ -698,14 +699,12 @@ export const createRangeAnchorGeometryOwner = (
   let boundEditable: HTMLElement | null = null;
   let boundView: Editor | null = null;
   let observedContainer: HTMLElement | null = null;
-  let resizeObserver: ResizeObserver | null = null;
-  let mutationObserver: MutationObserver | null = null;
+  let stopDOMObservers: (() => void) | null = null;
   let unsubscribeCommit: (() => void) | null = null;
   let unsubscribeViewState: (() => void) | null = null;
   let unsubscribeDOMScope: (() => void) | null = null;
   let unsubscribeViewUse: (() => void) | null = null;
   let unsubscribeHeightMap: (() => void) | null = null;
-  let detachWindowListeners: (() => void) | null = null;
 
   const releaseQuoteAnchor = () => {
     cachedQuoteAnchor?.release();
@@ -871,18 +870,14 @@ export const createRangeAnchorGeometryOwner = (
   const cleanupBindings = () => {
     cancelBatch?.();
     cancelBatch = null;
-    resizeObserver?.disconnect();
-    resizeObserver = null;
-    mutationObserver?.disconnect();
-    mutationObserver = null;
+    stopDOMObservers?.();
+    stopDOMObservers = null;
     unsubscribeCommit?.();
     unsubscribeCommit = null;
     unsubscribeViewState?.();
     unsubscribeViewState = null;
     unsubscribeHeightMap?.();
     unsubscribeHeightMap = null;
-    detachWindowListeners?.();
-    detachWindowListeners = null;
     boundEditable = null;
     boundView = null;
     observedContainer = null;
@@ -929,56 +924,38 @@ export const createRangeAnchorGeometryOwner = (
       scheduleMeasure();
     });
 
-    if (typeof ResizeObserver === 'function') {
-      resizeObserver = new ResizeObserver(() => {
-        scheduleMeasure();
-      });
-      resizeObserver.observe(nextEditable);
-      if (nextContainer && nextContainer !== nextEditable) {
-        resizeObserver.observe(nextContainer);
-      }
-    }
-
-    if (typeof MutationObserver === 'function') {
-      mutationObserver = new MutationObserver(() => {
+    stopDOMObservers = bindGeometryDOMObservers({
+      doc: nextEditable.ownerDocument,
+      mutationTargets: [
+        {
+          element: nextEditable,
+          options: {
+            attributes: true,
+            characterData: true,
+            childList: true,
+            subtree: true,
+          },
+        },
+        ...(nextContainer && nextContainer !== nextEditable
+          ? [
+              {
+                element: nextContainer,
+                options: {
+                  attributeFilter: ['class', 'style'],
+                  attributes: true,
+                },
+              },
+            ]
+          : []),
+      ],
+      onLayoutChange: () => scheduleMeasure(),
+      onMutation: () => {
         keptDom = null;
         scheduleMeasure();
-      });
-      mutationObserver.observe(nextEditable, {
-        attributes: true,
-        characterData: true,
-        childList: true,
-        subtree: true,
-      });
-      if (nextContainer && nextContainer !== nextEditable) {
-        mutationObserver.observe(nextContainer, {
-          attributeFilter: ['class', 'style'],
-          attributes: true,
-        });
-      }
-    }
-
-    const doc = nextEditable.ownerDocument;
-    const win = doc.defaultView;
-    const onScrollOrResize = () => scheduleMeasure();
-
-    doc.addEventListener('scroll', onScrollOrResize, true);
-    doc.addEventListener('load', onScrollOrResize, true);
-    win?.addEventListener('resize', onScrollOrResize);
-    win?.visualViewport?.addEventListener('resize', onScrollOrResize);
-    win?.visualViewport?.addEventListener('scroll', onScrollOrResize);
-    const { fonts } = doc;
-
-    fonts?.addEventListener?.('loadingdone', onScrollOrResize);
-
-    detachWindowListeners = () => {
-      doc.removeEventListener('scroll', onScrollOrResize, true);
-      doc.removeEventListener('load', onScrollOrResize, true);
-      win?.removeEventListener('resize', onScrollOrResize);
-      win?.visualViewport?.removeEventListener('resize', onScrollOrResize);
-      win?.visualViewport?.removeEventListener('scroll', onScrollOrResize);
-      fonts?.removeEventListener?.('loadingdone', onScrollOrResize);
-    };
+      },
+      resizeTargets: [nextEditable, nextContainer],
+      shadowSeeds: [nextEditable, nextContainer],
+    });
   };
 
   const ownerApi: RangeAnchorGeometryOwnerInternal = {

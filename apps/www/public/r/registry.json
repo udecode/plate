@@ -745,6 +745,7 @@
         "platejs"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/toolbar-overlay.json",
         "https://platejs.org/r/use-visible-anchor.json"
       ],
       "files": [

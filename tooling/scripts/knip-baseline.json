@@ -1538,10 +1538,7 @@
     "packages/plitejs/src/react/editable/selection-controller.ts": [
       "EditableSelectionController"
     ],
-    "packages/plitejs/src/react/geometry-frame.internal.ts": [
-      "ContainerFrame",
-      "EditableClipResult"
-    ],
+    "packages/plitejs/src/react/geometry-frame.internal.ts": ["ContainerFrame"],
     "packages/plitejs/src/react/history-step-views.ts": [
       "HistoryStepHop",
       "HistoryStepSites"
