@@ -75,7 +75,7 @@ export function CommandEmpty({
 }: React.ComponentProps<typeof CommandPrimitive.CommandEmpty>) {
   return (
     <CommandPrimitive.CommandEmpty
-      className={cn('py-6 text-center text-sm', className)}
+      className={cn('py-6 text-center text-sm empty:hidden', className)}
       data-slot="command-empty"
       {...props}
     />

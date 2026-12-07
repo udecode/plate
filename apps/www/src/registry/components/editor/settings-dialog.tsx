@@ -409,15 +409,10 @@ export function SettingsDialog({
                                 setOpenModel(false);
                               }}
                             >
-                              <Check
-                                className={cn(
-                                  'me-2 size-4',
-                                  tempModel.value === m.value
-                                    ? 'opacity-100'
-                                    : 'opacity-0'
-                                )}
-                              />
-                              <code>{m.label}</code>
+                              <code className="truncate">{m.label}</code>
+                              {tempModel.value === m.value && (
+                                <Check className="ms-auto size-4 shrink-0" />
+                              )}
                             </CommandItem>
                           ))}
                         </CommandGroup>

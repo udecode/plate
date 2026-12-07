@@ -34,7 +34,16 @@ if (!base || !styleName || !PLATE_REGISTRY_STYLE_NAMES.includes(styleName)) {
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const uiDir = path.resolve(scriptDir, `../src/registry/bases/${base}/ui`);
 const styleMaps = await loadRegistryStyleMaps();
-const styleMap = styleMaps[styleName];
+const baseStyleMap = styleMaps[styleName];
+// `@ui-sdk/react/command` keeps `CommandEmpty` mounted as an empty live region
+// while items match; hide it while empty so `py-6` does not reserve a blank gap.
+const styleMap =
+  base === 'ui-sdk' && baseStyleMap['cn-command-empty']
+    ? {
+        ...baseStyleMap,
+        'cn-command-empty': `${baseStyleMap['cn-command-empty']} empty:hidden`,
+      }
+    : baseStyleMap;
 
 // Strip unmapped/install-only `cn-*` markers (like empty Nova hooks or
 // `cn-font-heading`) from string literals after `transformStyle` expands all

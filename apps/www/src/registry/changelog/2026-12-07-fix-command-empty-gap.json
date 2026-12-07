@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-fix-command-empty-gap",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-fix-command-empty-gap.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Hide CommandEmpty while items match and move active picker checkmarks to the trailing edge",
+  "targets": [
+    {
+      "name": "editor-command",
+      "files": ["apps/www/src/registry/components/editor/command.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "code-block-container",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-container.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "command-bar",
+      "files": ["apps/www/src/registry/components/editor/command-bar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "settings-dialog",
+      "files": ["apps/www/src/registry/components/editor/settings-dialog.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-editor-command-commandempty-while-items-match-9901a873",
+      "kind": "fix",
+      "summary": "Hide CommandEmpty while items match and move active picker checkmarks to the trailing edge",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "editor-command",
+        "code-block-container",
+        "command-bar",
+        "settings-dialog"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-fix-command-empty-gap",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

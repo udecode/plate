@@ -412,7 +412,7 @@ function CodeBlockCombobox({
           />
           <CommandEmpty>No language found.</CommandEmpty>
 
-          <CommandList className="h-[344px] overflow-y-auto">
+          <CommandList className="max-h-[344px] overflow-y-auto">
             <CommandGroup>
               {items.map((language) => (
                 <CommandItem
@@ -432,14 +432,10 @@ function CodeBlockCombobox({
                     setOpen(false);
                   }}
                 >
-                  <Check
-                    className={cn(
-                      activeValue === language.value
-                        ? 'opacity-100'
-                        : 'opacity-0'
-                    )}
-                  />
-                  {language.label}
+                  <span className="truncate">{language.label}</span>
+                  {activeValue === language.value && (
+                    <Check className="ms-auto size-4 shrink-0" />
+                  )}
                 </CommandItem>
               ))}
             </CommandGroup>

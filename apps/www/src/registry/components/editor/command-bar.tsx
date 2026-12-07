@@ -243,9 +243,8 @@ export function CommandBar({
           ) : (
             <Command>
               <CommandInput placeholder={placeholder} />
+              <CommandEmpty>No results found.</CommandEmpty>
               <CommandList>
-                <CommandEmpty>No results found.</CommandEmpty>
-
                 {groupedCommands.map(([group, groupCommands]) => (
                   <CommandGroup key={group} heading={group}>
                     {groupCommands.map((command) => (
@@ -539,9 +538,8 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
           ) : (
             <Command>
               <CommandInput placeholder="Run an editor command…" />
+              <CommandEmpty>No commands available.</CommandEmpty>
               <CommandList>
-                <CommandEmpty>No commands available.</CommandEmpty>
-
                 {slashGroups.map(({ group, items }) => (
                   <CommandGroup key={group} heading={group}>
                     {items.map((item) => (

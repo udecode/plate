@@ -683,4 +683,9 @@
     font-family: var(--font-mono);
     font-size: 0.8rem;
   }
+
+  /* `@ui-sdk/react/command` keeps `CommandEmpty` mounted while items match. */
+  :where([data-slot='command-empty']):empty {
+    display: none;
+  }
 }
