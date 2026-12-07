@@ -563,7 +563,14 @@ export const TableRowPlugin = toReactPlugin(BaseTableRowPlugin, {
 const EMPTY_TABLE_DECORATIONS: readonly NodeDecoration[] = Object.freeze([]);
 
 const readActiveTableSelectionKey = (editor: Editor): NodeKey | null => {
-  if (editor.read.selection.value() === null) return null;
+  const selection = editor.read.selection();
+
+  if (
+    !selection ||
+    (RangeApi.isRange(selection) && RangeApi.isCollapsed(selection))
+  ) {
+    return null;
+  }
   const view = readInternalSelection(editor);
 
   return view?.selectsCells ? view.tableKey : null;
@@ -614,7 +621,12 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
       if (!ElementApi.isElement(node) || node.type !== tableType) {
         return EMPTY_TABLE_DECORATIONS;
       }
-      if (editor.read.selection.value() === null) {
+      const selection = editor.read.selection();
+
+      if (
+        !selection ||
+        (RangeApi.isRange(selection) && RangeApi.isCollapsed(selection))
+      ) {
         return EMPTY_TABLE_DECORATIONS;
       }
 
@@ -713,6 +725,27 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
     },
     keyDown: ({ editor, event, read }) => {
       if (event.defaultPrevented) return undefined;
+
+      const eventKey = event.key;
+      const isPotentialTableKey =
+        !eventKey ||
+        // oxlint-disable-next-line typescript/no-deprecated -- [P1 local-invariant] Safari IME exposes composition code 229 through which when cell selection is active.
+        event.which === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        eventKey === 'Escape' ||
+        eventKey === 'Esc' ||
+        eventKey === 'Enter' ||
+        eventKey === 'ArrowUp' ||
+        eventKey === 'ArrowDown' ||
+        eventKey === 'ArrowLeft' ||
+        eventKey === 'ArrowRight' ||
+        eventKey === 'Up' ||
+        eventKey === 'Down' ||
+        eventKey === 'Left' ||
+        eventKey === 'Right';
+
+      if (!isPotentialTableKey) return undefined;
 
       const selection = editor.read.selection();
 
@@ -829,21 +862,29 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
             'rtl'
         );
       };
-      const tableNodeForSelection = () => {
-        const currentView = read.selection();
+      const tableNodeForSelection = () =>
+        editor.read.nodes.above({ type: BaseTablePlugin })?.[0] ??
+        read.selection()?.table[0];
+      let cachedTableRtl: boolean | undefined;
+      const getTableRtl = () => {
+        if (cachedTableRtl === undefined) {
+          cachedTableRtl = isNodeRtl(tableNodeForSelection());
+        }
 
-        if (currentView) return currentView.table[0];
-
-        return editor.read.nodes.above({ type: BaseTablePlugin })?.[0];
+        return cachedTableRtl;
       };
-      const tableRtl = isNodeRtl(tableNodeForSelection());
-      const edges = {
-        'shift+down': 'bottom',
-        'shift+left': tableRtl ? 'right' : 'left',
-        'shift+right': tableRtl ? 'left' : 'right',
-        'shift+up': 'top',
-      } as const;
-      const shouldMoveSingleCell = (key: keyof typeof edges) => {
+      const getShiftEdge = (
+        key: 'shift+down' | 'shift+left' | 'shift+right' | 'shift+up'
+      ): 'bottom' | 'left' | 'right' | 'top' => {
+        if (key === 'shift+down') return 'bottom';
+        if (key === 'shift+left') return getTableRtl() ? 'right' : 'left';
+        if (key === 'shift+right') return getTableRtl() ? 'left' : 'right';
+
+        return 'top';
+      };
+      const shouldMoveSingleCell = (
+        key: 'shift+down' | 'shift+left' | 'shift+right' | 'shift+up'
+      ) => {
         const context = getMoveContext(selection?.focus);
 
         if (!context) return false;
@@ -1014,7 +1055,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
       const isMoveRight = isHotkey('right', event);
 
       if (hasSelectedCells && (isMoveLeft || isMoveRight)) {
-        const toStart = tableRtl ? isMoveRight : isMoveLeft;
+        const toStart = getTableRtl() ? isMoveRight : isMoveLeft;
         const cellPath = (
           toStart ? selectedNodes[0] : selectedNodes.at(-1)
         )?.[1];
@@ -1045,12 +1086,13 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
         if (!extended[key]) continue;
 
         const reverse = key === 'shift+up';
+        const edge = getShiftEdge(key);
         const handled =
-          moveTableSelection(editor, { edge: edges[key], reverse }) ||
+          moveTableSelection(editor, { edge, reverse }) ||
           (shouldMoveSingleCell(key) &&
             moveTableSelection(editor, {
               at: selection ?? failInvariant('Expected value to be defined'),
-              edge: edges[key],
+              edge,
               fromOneCell: true,
               reverse,
             }));

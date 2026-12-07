@@ -27,6 +27,7 @@ import {
   PathApi,
   PLUGINS,
   type Point,
+  PointApi,
   property,
   RangeApi,
   schema,
@@ -1750,6 +1751,25 @@ const hasReadOnlyTableTarget = (
   }
 
   return false;
+};
+
+const isCollapsedTextTableTarget = (
+  state: EditorStateView,
+  at?: unknown
+): boolean => {
+  if (at !== undefined) {
+    return (
+      PointApi.isPoint(at) || (RangeApi.isRange(at) && RangeApi.isCollapsed(at))
+    );
+  }
+
+  const selection = state.selection();
+
+  return (
+    selection !== null &&
+    RangeApi.isRange(selection) &&
+    RangeApi.isCollapsed(selection)
+  );
 };
 
 const isEditableTableCellOrRowSelection = (
@@ -5000,6 +5020,10 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
           });
         }),
         handle(editorCommands.deleteSlice, ({ input, state }) => {
+          if (isCollapsedTextTableTarget(state, input.at)) {
+            return false;
+          }
+
           const view = readTableSelection(state, {
             at: input.at,
             cellTypes: [context.editor.plugin(BaseTableCellPlugin).schema.type],
@@ -5278,6 +5302,9 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
         }),
         around(editorCommands.insertText, ({ input, state, next }) => {
           const explicitAt = input.options?.at;
+
+          if (isCollapsedTextTableTarget(state, explicitAt)) return next();
+
           const view = readTableSelection(state, {
             at: explicitAt,
             cellTypes: [context.editor.plugin(BaseTableCellPlugin).schema.type],

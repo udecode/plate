@@ -21,7 +21,11 @@ import type {
 import { NodeApi, PathApi, PointApi, RangeApi } from '..';
 import { valueRootIndex } from '../core/change/document-change';
 import { childAtPathIndex, rootNodesOf } from '../core/change/document-index';
-import { getEditorCommitSnapshot, getEditorCommitValue } from '../core/commit';
+import {
+  getCommitDecorationContentKeys,
+  getEditorCommitSnapshot,
+  getEditorCommitValue,
+} from '../core/commit';
 import { getEditorRuntime, getEditorRuntimeRoot } from '../core/editor-runtime';
 import { toPublicRoot } from '../core/public-root';
 import { getReaderRange } from '../internal/root-location';
@@ -337,6 +341,51 @@ const createEmptyCompiledSourceSnapshot = <TWidget = unknown>(
   keyOwners: new Map(),
   version,
 });
+
+const sameOwnElementProps = (left: Descendant, right: Descendant): boolean => {
+  if (!NodeApi.isElement(left) || !NodeApi.isElement(right)) return false;
+  if (left === right) return true;
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    if (key === 'children') continue;
+    if (
+      !Object.hasOwn(right, key) ||
+      !Object.is(
+        (left as Record<string, unknown>)[key],
+        (right as Record<string, unknown>)[key]
+      )
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const stateHasActiveDecorations = <TWidget>(
+  snap: CompiledDecorationSourceSnapshot<TWidget>
+): boolean =>
+  snap.bucketsByOutputKey.size > 0 ||
+  snap.nodeDecorationBucketsByOutputKey.size > 0 ||
+  snap.hasStructural ||
+  snap.outputKeysByInputKey.size > 0 ||
+  snap.nodeDecorationOutputKeysByInputKey.size > 0;
+
+const stateTracksInputKey = <TWidget>(
+  snap: CompiledDecorationSourceSnapshot<TWidget>,
+  key: NodeKey
+): boolean =>
+  snap.outputKeysByInputKey.has(key) ||
+  snap.nodeDecorationOutputKeysByInputKey.has(key) ||
+  snap.inlineWidgetsByInputKey.has(key) ||
+  snap.inlineReplacesByInputKey.has(key) ||
+  snap.blockWidgetsByInputKey.has(key) ||
+  snap.blockReplacesByInputKey.has(key) ||
+  snap.atomicRangesByInputKey.has(key) ||
+  snap.containerDepsByInputKey.has(key);
 
 const getDescendantAtPath = (
   snapshot: Readonly<{ children: readonly Descendant[] }>,
@@ -3681,25 +3730,61 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
               return;
             }
 
-            let inputKeys = change.changed.nodeKeys(
-              'decoration',
+            let contentInputKeys = getCommitDecorationContentKeys(
+              change,
               readerPublicRoot
             );
 
             if (
-              inputKeys &&
+              contentInputKeys &&
               (change.changed.hasAny('structure') ||
                 change.changed.hasAny('properties'))
             ) {
-              const expanded = new Set(inputKeys);
+              const beforeSnapshot = getEditorCommitSnapshot(
+                change,
+                readerRoot,
+                'before'
+              );
+              const expanded = new Set(contentInputKeys);
               const visit = (node: Descendant, path: Path) => {
                 const key = snapshot.index.keyAt(path);
 
                 if (key) expanded.add(key);
-                if (NodeApi.isElement(node)) {
-                  node.children.forEach((child, index) =>
-                    visit(child, [...path, index])
+                if (!NodeApi.isElement(node)) return;
+
+                const beforePath = key
+                  ? beforeSnapshot.index.pathOf(key)
+                  : null;
+                const beforeNode = beforePath
+                  ? getDescendantAtPath(beforeSnapshot, beforePath)
+                  : null;
+
+                if (
+                  beforeNode &&
+                  NodeApi.isElement(beforeNode) &&
+                  sameOwnElementProps(beforeNode, node)
+                ) {
+                  const beforeChildrenSet = new Set<Descendant>(
+                    beforeNode.children
                   );
+
+                  for (
+                    let index = 0;
+                    index < node.children.length;
+                    index += 1
+                  ) {
+                    const child = node.children[index];
+
+                    if (!beforeChildrenSet.has(child)) {
+                      visit(child, [...path, index]);
+                    }
+                  }
+
+                  return;
+                }
+
+                for (let index = 0; index < node.children.length; index += 1) {
+                  visit(node.children[index], [...path, index]);
                 }
               };
 
@@ -3712,16 +3797,60 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
 
                 if (node && path) visit(node, path);
               }
-              inputKeys = [...expanded];
+              contentInputKeys = [...expanded];
             }
+
+            let cachedPathKeys: readonly NodeKey[] | undefined;
+            const getPathKeys = () =>
+              (cachedPathKeys ??= change.changed.nodeKeys(
+                'path',
+                readerPublicRoot
+              ));
+            let cachedFullInputKeys: readonly NodeKey[] | undefined;
+            const getFullInputKeys = () => {
+              if (cachedFullInputKeys !== undefined) return cachedFullInputKeys;
+              const pathKeys = getPathKeys();
+
+              if (pathKeys.length === 0) {
+                cachedFullInputKeys = contentInputKeys;
+              } else {
+                const merged = new Set(contentInputKeys);
+
+                for (const key of pathKeys) merged.add(key);
+                cachedFullInputKeys = [...merged];
+              }
+
+              return cachedFullInputKeys;
+            };
+
             for (const state of sourceStates) {
+              let baseInputKeys = contentInputKeys;
+
+              if (!state.definition.observe) {
+                baseInputKeys = getFullInputKeys();
+              } else if (stateHasActiveDecorations(state.snapshot)) {
+                const pathKeys = getPathKeys();
+
+                if (pathKeys.length > 0) {
+                  let merged: Set<NodeKey> | null = null;
+
+                  for (const key of pathKeys) {
+                    if (stateTracksInputKey(state.snapshot, key)) {
+                      merged ??= new Set(contentInputKeys);
+                      merged.add(key);
+                    }
+                  }
+                  if (merged) baseInputKeys = [...merged];
+                }
+              }
+
               const stateKeys =
-                inputKeys !== undefined
+                baseInputKeys !== undefined
                   ? expandReverseDependentInputs(
                       state,
                       change,
                       snapshot,
-                      inputKeys
+                      baseInputKeys
                     )
                   : undefined;
 

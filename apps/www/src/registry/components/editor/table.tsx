@@ -41,7 +41,7 @@ import {
   UngroupIcon,
   XIcon,
 } from 'lucide-react';
-import { ElementApi, type NodeKey, SelectionApi } from 'platejs';
+import { ElementApi, type NodeKey, RangeApi, SelectionApi } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { BaseLockPlugin } from 'platejs/lock';
 import { useTableRowPageBreak } from 'platejs/pagination/react';
@@ -132,10 +132,59 @@ const TablePresentationContext = React.createContext({
   compact: false,
   hasControls: false,
   leadingHeaderRows: 0,
+  needsCellSelector: true,
   stickyColumn: false,
   stickyHeader: false,
   striped: false,
 });
+
+const ROW_HAS_CUSTOM_CELL_CACHE = new WeakMap<object, boolean>();
+
+const rowHasCustomCell = (row: unknown): boolean => {
+  if (!ElementApi.isElement(row)) return true;
+
+  const cached = ROW_HAS_CUSTOM_CELL_CACHE.get(row);
+
+  if (cached !== undefined) return cached;
+
+  let hasCustom = false;
+
+  for (const child of row.children) {
+    if (!ElementApi.isElement(child)) {
+      hasCustom = true;
+      break;
+    }
+
+    const cell = child as {
+      borders?: unknown;
+      colSpan?: number;
+      rowSpan?: number;
+    };
+
+    if (
+      (cell.colSpan !== undefined && cell.colSpan !== 1) ||
+      (cell.rowSpan !== undefined && cell.rowSpan !== 1) ||
+      cell.borders !== undefined
+    ) {
+      hasCustom = true;
+      break;
+    }
+  }
+
+  ROW_HAS_CUSTOM_CELL_CACHE.set(row, hasCustom);
+
+  return hasCustom;
+};
+
+const tableHasCustomCells = (
+  table: EditorElementProps<typeof TablePlugin>['element']
+): boolean => {
+  for (const row of table.children) {
+    if (rowHasCustomCell(row)) return true;
+  }
+
+  return false;
+};
 
 /**
  * Turns off the generic column sort and CSV copy for tables whose host owns
@@ -684,11 +733,23 @@ export function TableElement({
     TABLE_DEFERRED_COLUMN_RESIZE_CELL_COUNT;
   const tableNodeKey = props.editor.key(props.element);
   const hasExpandedCellSelection = useEditorSelector((innerEditor) => {
+    const sel = innerEditor.read.selection();
+
+    if (!sel || (RangeApi.isRange(sel) && RangeApi.isCollapsed(sel))) {
+      return false;
+    }
+
     const view = innerEditor.plugin(TablePlugin).read.selection();
 
     return Boolean(view?.tableKey === tableNodeKey && view.cells.length > 1);
   });
   const hasMultiRowSelection = useEditorSelector((innerEditor) => {
+    const sel = innerEditor.read.selection();
+
+    if (!sel || (RangeApi.isRange(sel) && RangeApi.isCollapsed(sel))) {
+      return false;
+    }
+
     const view = innerEditor.plugin(TablePlugin).read.selection();
 
     return Boolean(
@@ -781,12 +842,19 @@ export function TableElement({
   const splitChildren = splitTableChildren(children, repeatHeaderRows);
   const pinnedHeaderChildren = splitChildren?.header ?? null;
   const bodyChildren = splitChildren?.body ?? null;
+  const needsCellSelector =
+    (borderStyle !== undefined && borderStyle !== 'grid') ||
+    stickyColumn === true ||
+    stickyHeader === true ||
+    striped === true ||
+    tableHasCustomCells(props.element);
   const tablePresentation = React.useMemo(
     () => ({
       borderless: borderStyle === 'none',
       compact: density === 'compact',
       hasControls,
       leadingHeaderRows,
+      needsCellSelector,
       stickyColumn: stickyColumn === true,
       stickyHeader: stickyHeader === true,
       striped: striped === true,
@@ -796,6 +864,7 @@ export function TableElement({
       density,
       hasControls,
       leadingHeaderRows,
+      needsCellSelector,
       stickyColumn,
       stickyHeader,
       striped,
@@ -2992,6 +3061,14 @@ const CELL_BASE_CLASS =
   "h-full overflow-visible border-none p-0 before:size-full data-[table-cell-selected=true]:before:z-10 data-[table-cell-selected=true]:before:bg-editor-primary/5 before:absolute before:box-border before:select-none before:content-[''] group-data-[editor-page-break-start=true]/row:before:border-t group-data-[editor-page-break-start=true]/row:before:border-t-border";
 const CELL_DEFAULT_NORMAL_CLASS = `relative ${CELL_BASE_CLASS} bg-background before:border-b before:border-b-border before:border-e before:border-e-border`;
 const CELL_DEFAULT_HEADER_CLASS = `relative ${CELL_BASE_CLASS} bg-muted/50 text-start font-medium *:m-0 before:border-b before:border-b-border before:border-e before:border-e-border`;
+const CELL_STANDARD_EDGE_WITH_CONTROLS =
+  'group-first/row:before:border-t group-first/row:before:border-t-border [[data-table-control-col]+&]:before:border-s [[data-table-control-col]+&]:before:border-s-border';
+const CELL_STANDARD_EDGE_NO_CONTROLS =
+  'group-first/row:before:border-t group-first/row:before:border-t-border first:before:border-s first:before:border-s-border';
+const CELL_STANDARD_NORMAL_CONTROLS_CLASS = `${CELL_DEFAULT_NORMAL_CLASS} ${CELL_STANDARD_EDGE_WITH_CONTROLS}`;
+const CELL_STANDARD_HEADER_CONTROLS_CLASS = `${CELL_DEFAULT_HEADER_CLASS} ${CELL_STANDARD_EDGE_WITH_CONTROLS}`;
+const CELL_STANDARD_NORMAL_PLAIN_CLASS = `${CELL_DEFAULT_NORMAL_CLASS} ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
+const CELL_STANDARD_HEADER_PLAIN_CLASS = `${CELL_DEFAULT_HEADER_CLASS} ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
 
 export function TableRowElement({
   children,
@@ -3362,9 +3439,118 @@ function RowDragHandle({
   );
 }
 
-export function TableCellElement(
-  props: EditorElementProps<typeof TableCellPlugin>
-) {
+const getCellInnerClassName = (
+  compact: boolean,
+  verticalAlign: string | undefined
+) =>
+  compact
+    ? verticalAlign === 'middle'
+      ? 'relative z-20 box-border h-full px-2.5 py-1 text-[13px] flex flex-col justify-center'
+      : verticalAlign === 'bottom'
+        ? 'relative z-20 box-border h-full px-2.5 py-1 text-[13px] flex flex-col justify-end'
+        : 'relative z-20 box-border h-full px-2.5 py-1 text-[13px]'
+    : verticalAlign === 'middle'
+      ? 'relative z-20 box-border h-full px-3 py-2 flex flex-col justify-center'
+      : verticalAlign === 'bottom'
+        ? 'relative z-20 box-border h-full px-3 py-2 flex flex-col justify-end'
+        : 'relative z-20 box-border h-full px-3 py-2';
+
+const STANDARD_CELL_INNER_CLASS = 'relative z-20 box-border h-full px-3 py-2';
+const STANDARD_CELL_INNER_STYLE = {
+  minHeight: 'var(--tableRowMinHeight, 0px)',
+};
+
+function StandardTableCellElement({
+  compact,
+  hasControls,
+  props,
+}: {
+  compact: boolean;
+  hasControls: boolean;
+  props: EditorElementProps<typeof TableCellPlugin>;
+}) {
+  const { element } = props;
+  const isHeader = element.header === true;
+  const { backgroundColor, verticalAlign } = element;
+  let cellClassName: string;
+
+  if (!backgroundColor && !verticalAlign) {
+    cellClassName = hasControls
+      ? isHeader
+        ? CELL_STANDARD_HEADER_CONTROLS_CLASS
+        : CELL_STANDARD_NORMAL_CONTROLS_CLASS
+      : isHeader
+        ? CELL_STANDARD_HEADER_PLAIN_CLASS
+        : CELL_STANDARD_NORMAL_PLAIN_CLASS;
+  } else {
+    const parts: string[] = [
+      'relative',
+      CELL_BASE_CLASS,
+      backgroundColor
+        ? 'bg-(--cellBackground)'
+        : isHeader
+          ? 'bg-muted/50'
+          : 'bg-background',
+      'before:border-b before:border-b-border before:border-e before:border-e-border',
+      hasControls
+        ? CELL_STANDARD_EDGE_WITH_CONTROLS
+        : CELL_STANDARD_EDGE_NO_CONTROLS,
+    ];
+
+    if (isHeader) parts.push('text-start font-medium *:m-0');
+    if (verticalAlign === 'top') parts.push('align-top');
+    else if (verticalAlign === 'middle') parts.push('align-middle');
+    else if (verticalAlign === 'bottom') parts.push('align-bottom');
+    cellClassName = parts.join(' ');
+  }
+
+  return (
+    <EditorElement
+      {...props}
+      as={isHeader ? 'th' : 'td'}
+      className={cellClassName}
+      style={
+        backgroundColor
+          ? ({
+              '--cellBackground': backgroundColor,
+            } as React.CSSProperties)
+          : undefined
+      }
+      attributes={{
+        ...props.attributes,
+        colSpan: 1,
+        rowSpan: 1,
+      }}
+    >
+      <div
+        className={
+          !compact && !verticalAlign
+            ? STANDARD_CELL_INNER_CLASS
+            : getCellInnerClassName(compact, verticalAlign)
+        }
+        style={STANDARD_CELL_INNER_STYLE}
+      >
+        {props.children}
+      </div>
+    </EditorElement>
+  );
+}
+
+function DynamicTableCellElement({
+  presentation,
+  props,
+}: {
+  presentation: {
+    borderless: boolean;
+    compact: boolean;
+    hasControls: boolean;
+    leadingHeaderRows: number;
+    stickyColumn: boolean;
+    stickyHeader: boolean;
+    striped: boolean;
+  };
+  props: EditorElementProps<typeof TableCellPlugin>;
+}) {
   const editor = useEditor();
   const { element } = props;
   const isHeader = element.header === true;
@@ -3376,7 +3562,7 @@ export function TableCellElement(
     stickyColumn,
     stickyHeader,
     striped,
-  } = React.useContext(TablePresentationContext);
+  } = presentation;
   // Borderless tables keep a faint dashed guide on hover so cells stay
   // findable while editing; explicit cell borders still draw solid.
   const showGuides = borderless && hasControls;
@@ -3526,17 +3712,7 @@ export function TableCellElement(
     cellClassName = parts.join(' ');
   }
 
-  const innerCellClassName = compact
-    ? verticalAlign === 'middle'
-      ? 'relative z-20 box-border h-full px-2.5 py-1 text-[13px] flex flex-col justify-center'
-      : verticalAlign === 'bottom'
-        ? 'relative z-20 box-border h-full px-2.5 py-1 text-[13px] flex flex-col justify-end'
-        : 'relative z-20 box-border h-full px-2.5 py-1 text-[13px]'
-    : verticalAlign === 'middle'
-      ? 'relative z-20 box-border h-full px-3 py-2 flex flex-col justify-center'
-      : verticalAlign === 'bottom'
-        ? 'relative z-20 box-border h-full px-3 py-2 flex flex-col justify-end'
-        : 'relative z-20 box-border h-full px-3 py-2';
+  const innerCellClassName = getCellInnerClassName(compact, verticalAlign);
 
   return (
     <EditorElement
@@ -3559,16 +3735,30 @@ export function TableCellElement(
     >
       <div
         className={innerCellClassName}
-        style={
-          rowSpan === 1
-            ? { minHeight: 'var(--tableRowMinHeight, 0px)' }
-            : undefined
-        }
+        style={rowSpan === 1 ? STANDARD_CELL_INNER_STYLE : undefined}
       >
         {props.children}
       </div>
     </EditorElement>
   );
+}
+
+export function TableCellElement(
+  props: EditorElementProps<typeof TableCellPlugin>
+) {
+  const presentation = React.useContext(TablePresentationContext);
+
+  if (!presentation.needsCellSelector) {
+    return (
+      <StandardTableCellElement
+        compact={presentation.compact}
+        hasControls={presentation.hasControls}
+        props={props}
+      />
+    );
+  }
+
+  return <DynamicTableCellElement presentation={presentation} props={props} />;
 }
 
 export const TableKit = [

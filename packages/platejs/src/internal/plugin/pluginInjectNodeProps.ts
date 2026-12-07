@@ -102,6 +102,46 @@ export const createTextInjectionMatcher = (editor: Editor) => {
     reaches.some((reach) => reach === 'all' || isDefined(marks[reach.key]));
 };
 
+type PlainInjectPluginContextEntry = Readonly<{
+  context: Record<string, unknown>;
+  runtime: object;
+}>;
+
+const PLAIN_INJECT_PLUGIN_CONTEXT_CACHE = new WeakMap<
+  Editor,
+  Map<string, PlainInjectPluginContextEntry>
+>();
+
+const getPlainInjectPluginContext = (
+  editor: Editor,
+  pluginName: string
+): Record<string, unknown> => {
+  const runtime = getPlateRuntime(editor);
+  let byPlugin = PLAIN_INJECT_PLUGIN_CONTEXT_CACHE.get(editor);
+
+  if (!byPlugin) {
+    byPlugin = new Map();
+    PLAIN_INJECT_PLUGIN_CONTEXT_CACHE.set(editor, byPlugin);
+  }
+
+  const cached = byPlugin.get(pluginName);
+
+  if (cached && cached.runtime === runtime) {
+    return cached.context;
+  }
+
+  const context = {
+    ...(createPluginContext(editor, pluginName) as unknown as Record<
+      string,
+      unknown
+    >),
+  };
+
+  byPlugin.set(pluginName, { context, runtime });
+
+  return context;
+};
+
 export const pluginInjectNodeProps = (
   editor: Editor,
   plugin: Pick<AnyBasePlugin, 'inject' | 'name' | 'targetPlugins'>,
@@ -125,12 +165,24 @@ export const pluginInjectNodeProps = (
   if (!matchesPluginInject(editor, plugin, node)) return undefined;
 
   const nodeValue = getNodeProp(node, nodeKey);
-  const editorPluginContext = createPluginContext(editor, plugin.name);
+  const hasQuery = typeof query === 'function';
+  const hasTransformProps = typeof transformProps === 'function';
 
-  if (typeof query === 'function') {
+  if (!hasQuery && !hasTransformProps && !isDefined(nodeValue)) {
+    return undefined;
+  }
+
+  let plainPluginContext: Record<string, unknown> | undefined;
+  const getPluginContext = () => {
+    plainPluginContext ??= getPlainInjectPluginContext(editor, plugin.name);
+
+    return plainPluginContext;
+  };
+
+  if (hasQuery) {
     const queryResult = Reflect.apply(query, undefined, [
       {
-        ...editorPluginContext,
+        ...getPluginContext(),
         nodeKey,
         nodeProps,
         styleKey,
@@ -140,24 +192,21 @@ export const pluginInjectNodeProps = (
     if (!queryResult) return undefined;
   }
 
-  if (typeof transformProps !== 'function' && !isDefined(nodeValue)) {
+  if (!hasTransformProps && !isDefined(nodeValue)) {
     return undefined;
   }
 
-  const getTransformOptions = (value?: unknown) => ({
-    ...nodeProps,
-    ...editorPluginContext,
-    nodeValue,
-    value,
-  });
-
-  const value =
-    typeof transformNodeValue === 'function'
-      ? (Reflect.apply(transformNodeValue, undefined, [
-          getTransformOptions(),
-        ]) ?? nodeValue)
-      : nodeValue;
-  const transformOptions = getTransformOptions(value);
+  const hasTransformNodeValue = typeof transformNodeValue === 'function';
+  const value = hasTransformNodeValue
+    ? (Reflect.apply(transformNodeValue, undefined, [
+        {
+          ...nodeProps,
+          ...getPluginContext(),
+          nodeValue,
+          value: undefined,
+        },
+      ]) ?? nodeValue)
+    : nodeValue;
 
   let newProps: GetInjectNodePropsReturnType = {};
   const nodeValueKey = getNodePropClassValue(nodeValue);
@@ -168,10 +217,16 @@ export const pluginInjectNodeProps = (
   if (styleKey && isSafeInlineStyleValue(value)) {
     newProps.style = { [styleKey]: value };
   }
-  if (typeof transformProps === 'function') {
+  if (hasTransformProps) {
     newProps =
       Reflect.apply(transformProps, undefined, [
-        { ...transformOptions, props: newProps },
+        {
+          ...nodeProps,
+          ...getPluginContext(),
+          nodeValue,
+          props: newProps,
+          value,
+        },
       ]) ?? newProps;
     if ('style' in newProps && newProps.style !== undefined) {
       if (

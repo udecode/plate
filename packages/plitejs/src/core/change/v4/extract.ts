@@ -1610,6 +1610,124 @@ const extractV4BetweenSparse = (
   const singleRangeAll = changedRoots.every((r) => r.beforeSlices.length === 1);
 
   if (singleRangeAll) {
+    if (
+      createdRoots.length === 0 &&
+      deletedRoots.length === 0 &&
+      changedRoots.length === 1
+    ) {
+      const only = getDefined(changedRoots[0]);
+      const onlyBefore = getDefined(only.beforeSlices[0]);
+      const onlyAfter = getDefined(only.afterSlices[0]);
+
+      if (onlyBefore.length === 1 && onlyAfter.length === 1) {
+        let beforeCur: JsonNode = getDefined(onlyBefore[0]);
+        let afterCur: JsonNode = getDefined(onlyAfter[0]);
+        const descendedPath: number[] = [getDefined(only.offsets[0])];
+        const ancestors: string[] = [];
+
+        while (
+          isElementNode(beforeCur) &&
+          isElementNode(afterCur) &&
+          !isTextBearingElement(beforeCur) &&
+          !isTextBearingElement(afterCur) &&
+          beforeCur.children.length === afterCur.children.length
+        ) {
+          const bId = elementIdOf(beforeCur);
+
+          if (bId === null || bId !== elementIdOf(afterCur)) break;
+          if (!jsonEqual(nodeProps(beforeCur), nodeProps(afterCur))) break;
+
+          let diffIndex = -1;
+          let diffCount = 0;
+
+          for (let i = 0; i < beforeCur.children.length; i += 1) {
+            if (beforeCur.children[i] !== afterCur.children[i]) {
+              diffIndex = i;
+              diffCount += 1;
+              if (diffCount > 1) break;
+            }
+          }
+
+          if (diffCount !== 1 || diffIndex === -1) break;
+
+          ancestors.unshift(
+            typeof beforeCur.type === 'string' ? beforeCur.type : 'element'
+          );
+          descendedPath.push(diffIndex);
+          beforeCur = getDefined(beforeCur.children[diffIndex]);
+          afterCur = getDefined(afterCur.children[diffIndex]);
+        }
+
+        if (
+          descendedPath.length > 1 &&
+          isElementNode(beforeCur) &&
+          isElementNode(afterCur) &&
+          isTextBearingElement(beforeCur) &&
+          isTextBearingElement(afterCur) &&
+          beforeCur.children.every(isTextNode) &&
+          afterCur.children.every(isTextNode)
+        ) {
+          const targetId = elementIdOf(beforeCur);
+
+          if (targetId !== null && targetId === elementIdOf(afterCur)) {
+            const { isSetValued } = options;
+            const rootVal = only.root === 'main' ? null : only.root;
+            const elemType =
+              typeof beforeCur.type === 'string' ? beforeCur.type : 'element';
+            const leafSteps: V4Step[] = [];
+            const elemCtx = isSetValued
+              ? Object.freeze({
+                  ancestors,
+                  parent: ancestors[0] ?? null,
+                  path: descendedPath,
+                  placement: 'element' as const,
+                  root: rootVal,
+                  type: elemType,
+                })
+              : null;
+            const propDelta = propDeltaBetween(
+              nodeProps(beforeCur),
+              nodeProps(afterCur),
+              isSetValued && elemCtx
+                ? (key) => isSetValued(beforeCur, key, elemCtx)
+                : undefined
+            );
+
+            if (!isEmptyPropDelta(propDelta)) {
+              leafSteps.push({ ...propDelta, id: targetId, op: 'set_props' });
+            }
+
+            if (!jsonEqual(beforeCur.children, afterCur.children)) {
+              const sampleText = beforeCur.children.find(isTextNode);
+              const textCtx =
+                isSetValued && sampleText
+                  ? Object.freeze({
+                      ancestors,
+                      parent: elemType,
+                      path: [...descendedPath, 0],
+                      placement: 'text' as const,
+                      root: rootVal,
+                      type: elemType,
+                    })
+                  : null;
+
+              extractTextElementDiff(
+                targetId,
+                beforeCur,
+                afterCur,
+                leafSteps,
+                isSetValued && sampleText && textCtx
+                  ? (key) => isSetValued(sampleText, key, textCtx)
+                  : undefined
+              );
+            }
+
+            return [...leafSteps, ...extractRegisterSteps(before, after)];
+          }
+        }
+      }
+    }
+
     const offsets = new Map<string, number>();
     let beforeMain: readonly JsonNode[] = [];
     let afterMain: readonly JsonNode[] = [];

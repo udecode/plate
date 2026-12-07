@@ -1675,7 +1675,28 @@ const createCommitChanged = ({
     topLevelRanges: (root) => getChangedTopLevelRanges(toInternalRoot(root)),
   });
 
+  const getDecorationContentKeys = (root: RootKey): readonly NodeKey[] => {
+    const cacheKey = `${root}\u0000decoration-content`;
+    const cached = nodeKeys.get(cacheKey);
+
+    if (cached) return cached;
+
+    const details = getRootDetails(root);
+    const result = Object.freeze([
+      ...new Set([
+        ...details.changedNodeKeys,
+        ...details.touchedNodeKeys,
+        ...getSelectionIds(root),
+      ]),
+    ]);
+
+    nodeKeys.set(cacheKey, result);
+
+    return result;
+  };
+
   COMMIT_CHANGED_HAS_NODE_KEY_ANY.set(changed, hasNodeKeyAny);
+  COMMIT_CHANGED_DECORATION_CONTENT_KEYS.set(changed, getDecorationContentKeys);
 
   return changed;
 };
@@ -1684,6 +1705,22 @@ const COMMIT_CHANGED_HAS_NODE_KEY_ANY = new WeakMap<
   EditorCommitChanged,
   (nodeKey: NodeKey, kind: EditorCommitRuntimeChangeKind) => boolean
 >();
+
+const COMMIT_CHANGED_DECORATION_CONTENT_KEYS = new WeakMap<
+  EditorCommitChanged,
+  (root: RootKey) => readonly NodeKey[]
+>();
+
+export const getCommitDecorationContentKeys = (
+  commit: EditorCommit<any>,
+  root?: RootKey
+): readonly NodeKey[] => {
+  const lookup = COMMIT_CHANGED_DECORATION_CONTENT_KEYS.get(commit.changed);
+
+  return lookup
+    ? lookup(toInternalRoot(root))
+    : commit.changed.nodeKeys('decoration', root);
+};
 
 export const hasCommitNodeKeyAny = (
   commit: EditorCommit<any>,

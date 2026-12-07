@@ -38,16 +38,24 @@ export function PlateRoot({
   const { editor } = usePlateModel();
   const modelReadOnly = React.use(PlateReadOnlyContext);
   const rootView = useEditorContext();
+  const canReuseOuterRoot =
+    root === undefined &&
+    rootView.read.view.root() === undefined &&
+    (readOnly === undefined || readOnly === modelReadOnly) &&
+    getPlateEditorInstanceKey(rootView) === getPlateEditorInstanceKey(editor);
   const surfaceEditor = React.useMemo(
-    () => withMountedPresentation(editor, rootView),
-    [editor, rootView]
+    () =>
+      canReuseOuterRoot ? rootView : withMountedPresentation(editor, rootView),
+    [canReuseOuterRoot, editor, rootView]
   );
   const modelRevision = usePlateModelRevision(editor);
   const decorations = React.useMemo(() => {
     void modelRevision;
 
-    return getPlateDecorationSources<React.ReactNode>(editor);
-  }, [editor, modelRevision]);
+    return canReuseOuterRoot
+      ? undefined
+      : getPlateDecorationSources<React.ReactNode>(editor);
+  }, [canReuseOuterRoot, editor, modelRevision]);
 
   let rootContent = children;
 
@@ -60,6 +68,14 @@ export function PlateRoot({
 
     rootContent = <WrapRoot editableRef={editableRef}>{rootContent}</WrapRoot>;
   });
+
+  if (canReuseOuterRoot) {
+    return (
+      <PlateMountedView editableRef={editableRef}>
+        {rootContent}
+      </PlateMountedView>
+    );
+  }
 
   return (
     <EditorRoot
