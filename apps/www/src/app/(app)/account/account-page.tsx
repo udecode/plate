@@ -241,7 +241,7 @@ const COPY = {
     billingCardLabel: 'Billing & checkout',
     billingDisabled: 'Paid checkout not enabled yet',
     billingEnabled: 'Stripe billing enabled',
-    businessCardLabel: 'Business security & verify CI',
+    businessCardLabel: 'Business security & CI',
     businessModulesIntro: `Add @plate-business to components.json (https://api.platejs.org/r/business/{name}.json with ${BEARER_HEADER_EXAMPLE}) and sync Business hardening skills:`,
     businessSetupTitle: 'Business security modules & plate verify CI',
     businessVerifyIntro:
@@ -384,13 +384,13 @@ function CopyableCommand({
   const { copyToClipboard, isCopied } = useCopyToClipboard();
 
   return (
-    <div className="mt-2 flex items-center gap-2 rounded bg-background px-2.5 py-1.5">
-      <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[11px] whitespace-nowrap text-foreground">
+    <div className="mt-2 flex items-center gap-1 rounded bg-background py-1 pr-1 pl-2.5">
+      <code className="min-w-0 flex-1 overflow-x-auto pr-2 font-mono text-[11px] whitespace-nowrap text-foreground">
         {command}
       </code>
       <Button
         aria-label={isCopied ? copiedLabel : copyLabel}
-        className="size-6 shrink-0"
+        className="extend-touch-target size-7 shrink-0"
         onClick={() => copyToClipboard(command)}
         size="icon"
         type="button"
@@ -724,7 +724,7 @@ export function AccountPageClient({
     <div className="container-wrapper">
       <div className="container max-w-4xl py-10 md:py-16">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div>
+          <div className="min-w-0">
             <Badge className="mb-3" variant="outline">
               {t.badge}
             </Badge>
@@ -735,7 +735,12 @@ export function AccountPageClient({
               {t.subtitle}
             </p>
           </div>
-          <Button asChild size="sm" variant="outline">
+          <Button
+            asChild
+            className="shrink-0 self-start sm:self-auto"
+            size="sm"
+            variant="outline"
+          >
             <Link href={pricingPath}>
               {t.viewPricing}
               <ArrowRightIcon className="size-3.5" />
@@ -873,9 +878,9 @@ export function AccountPageClient({
           <div className="mt-8 flex flex-col gap-6">
             <section className="rounded-xl border bg-card p-6">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                <div>
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-lg font-semibold tracking-tight">
+                    <h2 className="min-w-0 text-lg font-semibold tracking-tight break-words">
                       {state.data.user.name || state.data.user.email}
                     </h2>
                     <Badge variant="secondary">
@@ -891,7 +896,7 @@ export function AccountPageClient({
                       </Badge>
                     )}
                   </div>
-                  <p className="mt-1 text-sm text-muted-foreground">
+                  <p className="mt-1 text-sm break-words text-muted-foreground">
                     {state.data.user.githubUsername
                       ? `@${state.data.user.githubUsername} · `
                       : ''}
@@ -899,7 +904,7 @@ export function AccountPageClient({
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex shrink-0 flex-wrap items-center gap-2 sm:max-w-[60%] sm:justify-end">
                   {state.data.entitlement.isFoundingPlus &&
                     !state.data.entitlement.unlimitedOrgDevs && (
                       <Button asChild size="sm" variant="secondary">
@@ -965,33 +970,33 @@ export function AccountPageClient({
                 </p>
               )}
 
-              <div className="mt-5 grid grid-cols-1 gap-3 border-t pt-5 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="rounded-lg border bg-muted/30 p-3.5">
+              <div className="mt-5 grid grid-cols-2 gap-2.5 border-t pt-5 sm:gap-3 lg:grid-cols-4">
+                <div className="flex min-w-0 flex-col justify-between gap-1 rounded-lg border bg-muted/30 p-3 sm:p-3.5">
                   <div className="text-xs text-muted-foreground">
                     {t.proCardLabel}
                   </div>
-                  <div className="mt-1 text-sm font-medium">
+                  <div className="text-sm font-medium">
                     {state.data.entitlement.hasProBlueprints
                       ? t.active
                       : t.notActive}
                   </div>
                 </div>
-                <div className="rounded-lg border bg-muted/30 p-3.5">
+                <div className="flex min-w-0 flex-col justify-between gap-1 rounded-lg border bg-muted/30 p-3 sm:p-3.5">
                   <div className="text-xs text-muted-foreground">
                     {t.businessCardLabel}
                   </div>
-                  <div className="mt-1 text-sm font-medium">
+                  <div className="text-sm font-medium">
                     {state.data.entitlement.hasBusinessModules ||
                     state.data.entitlement.hasPlateVerifyCi
                       ? t.active
                       : t.notActive}
                   </div>
                 </div>
-                <div className="rounded-lg border bg-muted/30 p-3.5">
+                <div className="flex min-w-0 flex-col justify-between gap-1 rounded-lg border bg-muted/30 p-3 sm:p-3.5">
                   <div className="text-xs text-muted-foreground">
                     {t.orgSeatsCardLabel}
                   </div>
-                  <div className="mt-1 text-sm font-medium">
+                  <div className="text-sm font-medium">
                     {state.data.entitlement.unlimitedOrgDevs
                       ? t.unlimitedDevs
                       : state.data.entitlement.hasProBlueprints
@@ -999,11 +1004,11 @@ export function AccountPageClient({
                         : t.freeTier}
                   </div>
                 </div>
-                <div className="rounded-lg border bg-muted/30 p-3.5">
+                <div className="flex min-w-0 flex-col justify-between gap-1 rounded-lg border bg-muted/30 p-3 sm:p-3.5">
                   <div className="text-xs text-muted-foreground">
                     {t.billingCardLabel}
                   </div>
-                  <div className="mt-1 text-sm font-medium">
+                  <div className="text-sm font-medium">
                     {state.data.stripeEnabled
                       ? t.billingEnabled
                       : t.billingDisabled}
@@ -1185,7 +1190,7 @@ export function AccountPageClient({
                               <span className="text-sm font-medium">
                                 {key.name}
                               </span>
-                              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground/85">
                                 {key.keyPrefix}...
                               </code>
                             </div>

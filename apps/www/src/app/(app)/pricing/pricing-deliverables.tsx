@@ -6,7 +6,6 @@ import {
   BotIcon,
   CheckIcon,
   ChevronDownIcon,
-  CopyIcon,
   ServerIcon,
   ShieldCheckIcon,
   SmartphoneIcon,
@@ -26,17 +25,14 @@ import {
   type ProSliceCategory,
 } from '@/app/(app)/account/account-catalog';
 import { LabelPill } from '@/components/label-pill';
-import { Button } from '@/components/ui/button';
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
-import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import {
   BUSINESS_CANARY_COUNT,
   BUSINESS_CANARY_GROUPS,
-  ENTERPRISE_AGENT_INTAKE_PROMPT,
   PRICING_TIERS,
   PRO_SLICE_COUNT,
 } from '@/lib/pricing';
@@ -446,8 +442,6 @@ const COPY = {
       checksDescription: `每项测试都会攻击一条信任边界，且必须被拦截。全部 ${BUSINESS_CANARY_COUNT} 项随 @plate-business/security-proof 交付，由 plate verify 运行。`,
       checksLink: '阅读 Security Proof 文档',
       checksTitle: '自动化安全防泄漏测试',
-      copyIntakeButton: '复制 AI 采购评估提示词',
-      copyIntakeCopied: '已复制提示词',
       docsLink: '浏览 Business 文档',
       groups: {
         agents: {
@@ -615,8 +609,6 @@ const COPY = {
       checksDescription: `Each check attacks one trust boundary and must be blocked. All ${BUSINESS_CANARY_COUNT} ship in @plate-business/security-proof and run through plate verify.`,
       checksLink: 'Read the Security Proof docs',
       checksTitle: 'Automated breach checks',
-      copyIntakeButton: 'Copy AI intake prompt',
-      copyIntakeCopied: 'Copied intake prompt',
       docsLink: 'Explore Business docs',
       groups: {
         agents: {
@@ -821,7 +813,7 @@ function PillTabs<T extends string>({
             key={option.id}
             aria-pressed={active}
             className={cn(
-              'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+              'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:h-9 pointer-coarse:px-3.5',
               active
                 ? 'border-foreground bg-foreground text-background'
                 : 'bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground'
@@ -1221,7 +1213,11 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
                 className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card transition-colors hover:border-foreground/20"
                 data-pro-slice={slice.name}
               >
-                <ProSliceVisual locale={locale} name={slice.name} />
+                <ProSliceVisual
+                  files={slice.files}
+                  locale={locale}
+                  name={slice.name}
+                />
                 <div className="flex flex-1 flex-col p-4">
                   <h4 className="text-sm font-medium text-foreground">
                     {title}
@@ -1304,7 +1300,6 @@ export function BusinessDeliverables({
 }) {
   const t = COPY[locale].business;
   const { labels } = COPY[locale];
-  const { copyToClipboard, isCopied } = useCopyToClipboard();
   const [hardeningSkill] = BUSINESS_SKILLS;
   const artifactCopy: Readonly<Record<string, ArtifactCopy>> = t.artifacts;
   const artifacts = [
@@ -1348,38 +1343,17 @@ export function BusinessDeliverables({
         className="mt-8"
         role="group"
       >
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="max-w-2xl">
-            <p className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <ShieldCheckIcon
-                aria-hidden
-                className="size-3.5 text-foreground"
-              />
-              {t.trustBadge}
-            </p>
-            <h3
-              className="mt-1.5 text-lg font-semibold tracking-tight text-balance"
-              id="trust-boundaries-heading"
-            >
-              {t.trustHeading}
-            </h3>
-          </div>
-          <Button
-            className="gap-1.5 shadow-none"
-            size="sm"
-            type="button"
-            variant="outline"
-            onClick={() => {
-              copyToClipboard(ENTERPRISE_AGENT_INTAKE_PROMPT);
-            }}
+        <div className="max-w-2xl">
+          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <ShieldCheckIcon aria-hidden className="size-3.5 text-foreground" />
+            {t.trustBadge}
+          </p>
+          <h3
+            className="mt-1.5 text-lg font-semibold tracking-tight text-balance"
+            id="trust-boundaries-heading"
           >
-            {isCopied ? (
-              <CheckIcon className="size-3.5" />
-            ) : (
-              <CopyIcon className="size-3.5" />
-            )}
-            {isCopied ? t.copyIntakeCopied : t.copyIntakeButton}
-          </Button>
+            {t.trustHeading}
+          </h3>
         </div>
 
         <ol className="mt-4 grid gap-3 md:grid-cols-3">

@@ -201,7 +201,7 @@ function CopyableCommandBar({
 
   return (
     <button
-      className="group flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md border bg-muted/40 px-2.5 py-1.5 text-left transition-colors hover:border-foreground/25 hover:bg-muted/70"
+      className="group flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md border bg-muted/40 px-2.5 py-1.5 text-left transition-colors outline-none hover:border-foreground/25 hover:bg-muted/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:min-h-9"
       onClick={(event) => {
         event.stopPropagation();
         copyToClipboard(command);
@@ -209,7 +209,7 @@ function CopyableCommandBar({
       title={command}
       type="button"
     >
-      <code className="truncate font-mono text-xs text-foreground">
+      <code className="min-w-0 flex-1 truncate pr-2 font-mono text-xs text-foreground">
         {command}
       </code>
       <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground group-hover:text-foreground">
@@ -495,7 +495,7 @@ export function UnlockedCatalog({
               <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 aria-label={t.filterPlaceholder}
-                className="h-8 pl-8 text-xs"
+                className="h-8 pl-8 text-xs pointer-coarse:h-9 pointer-coarse:text-base"
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder={t.filterPlaceholder}
                 value={query}
@@ -513,7 +513,8 @@ export function UnlockedCatalog({
               ).map((category) => (
                 <Button
                   key={category}
-                  className="h-7 px-2.5 text-xs"
+                  aria-pressed={selectedCategory === category}
+                  className="h-7 px-2.5 text-xs pointer-coarse:h-9"
                   onClick={() => setSelectedCategory(category)}
                   size="sm"
                   type="button"
@@ -861,7 +862,7 @@ export function UnlockedCatalog({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                        <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground/85">
                           @plate-business/{mod.name}
                         </code>
                         <span className="text-sm font-medium text-foreground">

@@ -70,6 +70,7 @@ const COPY = {
     checkoutSuccessTitle: '订阅成功',
     compareHeading: '方案对比',
     compareLink: '对比 Plate 与 Tiptap、Lexical 及其他 6 款编辑器',
+    compareSwipeHint: '左右滑动查看全部方案',
     copyIntakeButton: '复制 AI 采购评估提示词',
     copyIntakeCopied: '已复制提示词',
     customPrice: '定制',
@@ -237,6 +238,7 @@ const COPY = {
     checkoutSuccessTitle: 'Subscription active',
     compareHeading: 'Compare plans',
     compareLink: 'Compare Plate vs. Tiptap, Lexical & 6 other editors',
+    compareSwipeHint: 'Swipe to compare all plans',
     copyIntakeButton: 'Copy AI intake prompt',
     copyIntakeCopied: 'Copied intake prompt',
     customPrice: 'Custom',
@@ -540,16 +542,16 @@ export function PricingPageClient({
 
   return (
     <div className="container-wrapper flex-1">
-      <div className="container mx-auto max-w-6xl px-4 pt-5 pb-16 md:px-6 md:pt-7">
+      <div className="container mx-auto max-w-6xl px-4 pt-4 pb-16 md:px-6 md:pt-7">
         <React.Suspense fallback={null}>
           <CheckoutBanner accountHref={accountHref} locale={locale} />
         </React.Suspense>
 
         <section className="mx-auto max-w-3xl text-center">
-          <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
+          <h1 className="text-3xl leading-[1.08] font-semibold tracking-tight text-balance sm:text-4xl lg:text-5xl">
             {t.heroTitle}
           </h1>
-          <p className="mx-auto mt-2.5 max-w-2xl text-base text-balance text-muted-foreground">
+          <p className="mx-auto mt-2 max-w-2xl text-sm text-balance text-muted-foreground sm:mt-2.5 sm:text-base">
             {t.heroSubtitle}
           </p>
           <ul className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -570,7 +572,7 @@ export function PricingPageClient({
 
         <section
           aria-label={t.tiersAriaLabel}
-          className="mt-5 grid gap-px overflow-hidden rounded-xl border bg-border md:mt-6 md:grid-cols-2 xl:grid-cols-4"
+          className="mt-4 grid gap-px overflow-hidden rounded-xl border bg-border md:mt-6 md:grid-cols-2 min-[75rem]:grid-cols-4"
         >
           {PRICING_TIERS.map((tier) => {
             const tierCopy = getLocalizedTierCopy(tier, locale);
@@ -597,7 +599,7 @@ export function PricingPageClient({
               <div
                 key={tier.id}
                 className={cn(
-                  'row-span-6 grid grid-rows-subgrid gap-0 p-5',
+                  'row-span-6 grid grid-rows-subgrid gap-0 p-4 xl:p-5',
                   isHighlighted
                     ? 'bg-card bg-linear-to-b from-emerald-50/85 to-emerald-50/40 dark:from-emerald-950/45 dark:to-emerald-950/20'
                     : 'bg-card'
@@ -842,15 +844,29 @@ export function PricingPageClient({
               {t.compareHeading}
             </h2>
             <Link
-              className="inline-flex items-center gap-1 self-start text-sm font-medium text-emerald-700 underline-offset-4 hover:underline sm:self-auto dark:text-emerald-400"
+              className="self-start rounded-sm text-sm font-medium text-emerald-700 underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:self-auto dark:text-emerald-400"
+              data-slot="compare-editors-link"
               href={hrefWithLocale('/docs/comparison', locale)}
             >
               {t.compareLink}
-              <ArrowRightIcon aria-hidden className="size-3.5" />
+              <span className="whitespace-nowrap">
+                {' '}
+                <ArrowRightIcon
+                  aria-hidden
+                  className="inline size-3.5 align-[-2px]"
+                />
+              </span>
             </Link>
           </div>
-          <div className="mt-4">
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <MatrixLegend locale={locale} />
+            <p
+              className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground md:hidden"
+              data-slot="compare-swipe-hint"
+            >
+              {t.compareSwipeHint}
+              <ArrowRightIcon aria-hidden className="size-3" />
+            </p>
           </div>
           <div className="relative mt-3 overflow-x-auto rounded-xl border bg-card [--cap-w:136px] md:[--cap-w:240px]">
             <table className="w-full border-separate border-spacing-0 text-left text-sm">
