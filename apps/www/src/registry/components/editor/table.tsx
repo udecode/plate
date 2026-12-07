@@ -242,12 +242,75 @@ export const tableLockStateEqual = (
     left.borderNoneLocked === right.borderNoneLocked &&
     left.borderOuterLocked === right.borderOuterLocked);
 
+const splitTableChildren = (
+  children: React.ReactNode,
+  repeatHeaderRows: number
+): { body: React.ReactNode; header: React.ReactNode } | null => {
+  if (repeatHeaderRows <= 0) return null;
+
+  if (Array.isArray(children) && Array.isArray(children[0])) {
+    const [rowNodes, ...trailing] = children;
+
+    if (rowNodes.length <= repeatHeaderRows) return null;
+
+    return {
+      body: [rowNodes.slice(repeatHeaderRows), ...trailing],
+      header: rowNodes.slice(0, repeatHeaderRows),
+    };
+  }
+
+  const flat = React.Children.toArray(children);
+
+  if (flat.length <= repeatHeaderRows) return null;
+
+  return {
+    body: flat.slice(repeatHeaderRows),
+    header: flat.slice(0, repeatHeaderRows),
+  };
+};
+
 const isHeaderRowElement = (row: unknown): boolean =>
   ElementApi.isElement(row) &&
   row.children.some((cell) => ElementApi.isElement(cell)) &&
   row.children.every(
     (cell) => !ElementApi.isElement(cell) || cell.header === true
   );
+
+const countSafeLeadingHeaderRows = (rows: readonly unknown[]): number => {
+  let count = 0;
+
+  while (count < rows.length && isHeaderRowElement(rows[count])) {
+    count += 1;
+  }
+
+  while (count > 0) {
+    let crossesBoundary = false;
+
+    for (let rowIndex = 0; rowIndex < count; rowIndex += 1) {
+      const row = rows[rowIndex];
+
+      if (!ElementApi.isElement(row)) continue;
+      for (const cell of row.children) {
+        if (!ElementApi.isElement(cell)) continue;
+        const rowSpan =
+          typeof cell.rowSpan === 'number' && cell.rowSpan > 1
+            ? Math.floor(cell.rowSpan)
+            : 1;
+
+        if (rowIndex + rowSpan > count) {
+          crossesBoundary = true;
+          break;
+        }
+      }
+      if (crossesBoundary) break;
+    }
+
+    if (!crossesBoundary) break;
+    count -= 1;
+  }
+
+  return count;
+};
 
 /**
  * Derives per-command `BaseLockPlugin` states for a table and its current
@@ -712,6 +775,15 @@ export function TableElement({
 
     return index === -1 ? node.children.length : index;
   });
+  const repeatHeaderRows = useElementSelector(TablePlugin, (node) => {
+    if (node.stickyHeader !== true) return 0;
+    const count = countSafeLeadingHeaderRows(node.children);
+
+    return count > 0 && count < node.children.length ? count : 0;
+  });
+  const splitChildren = splitTableChildren(children, repeatHeaderRows);
+  const pinnedHeaderChildren = splitChildren?.header ?? null;
+  const bodyChildren = splitChildren?.body ?? null;
   const tablePresentation = React.useMemo(
     () => ({
       borderless: borderStyle === 'none',
@@ -746,7 +818,11 @@ export function TableElement({
     /* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- [P0 behavior-boundary] A new table interaction collapses the prior expanded cell selection. */
     <table
       ref={tableRef}
+      data-editor-repeat-header-rows={
+        repeatHeaderRows > 0 ? String(repeatHeaderRows) : undefined
+      }
       data-multi-row-selection={hasMultiRowSelection ? 'true' : undefined}
+      data-table-sticky-header={stickyHeader === true ? 'true' : undefined}
       className={cn(
         'me-0 table h-px table-fixed border-collapse',
         hasControls && 'ms-px',
@@ -792,11 +868,14 @@ export function TableElement({
           ))}
         </colgroup>
       )}
-      <tbody className="min-w-full">
-        <TablePresentationContext value={tablePresentation}>
-          {children}
-        </TablePresentationContext>
-      </tbody>
+      <TablePresentationContext value={tablePresentation}>
+        {pinnedHeaderChildren && (
+          <thead className="min-w-full print:table-header-group">
+            {pinnedHeaderChildren}
+          </thead>
+        )}
+        <tbody className="min-w-full">{bodyChildren ?? children}</tbody>
+      </TablePresentationContext>
     </table>
   );
 
@@ -812,8 +891,11 @@ export function TableElement({
         'overflow-x-auto pt-5 pb-7',
         hasControls && '-ms-4 pe-7',
         // The scroll box must wrap the controls wrapper so sticky header cells
-        // and the hover controls share one scroll origin.
-        stickyHeader && 'max-h-[480px] overflow-y-auto',
+        // and the hover controls share one scroll origin. In Paged mode and
+        // print, tables flow across pages and repeat pinned headers instead of
+        // clipping inside an inner scroll box.
+        stickyHeader &&
+          'max-h-[480px] overflow-y-auto [[data-editor-paged=true]_&]:max-h-none [[data-editor-paged=true]_&]:overflow-y-visible print:max-h-none print:overflow-y-visible',
         layout === 'wide' &&
           (hasControls
             ? 'md:-ms-14 md:-me-10 lg:-ms-20 lg:-me-16'
@@ -897,20 +979,28 @@ const measureTablePageSlices = (
 ): TablePageSlice[] | null => {
   if (table.closest('[data-editor-pagination-measuring="true"]')) return null;
 
-  const tbody = table.tBodies[0];
+  const sections: HTMLTableSectionElement[] = [];
 
-  if (!tbody) return [];
+  if (table.tHead) sections.push(table.tHead);
+  for (const tbody of table.tBodies) {
+    sections.push(tbody);
+  }
+
+  if (sections.length === 0) return [];
 
   let hasGapRow = false;
 
-  for (const node of tbody.children) {
-    if (
-      node instanceof HTMLTableRowElement &&
-      node.getAttribute('data-editor-page-gap-row') === 'true'
-    ) {
-      hasGapRow = true;
-      break;
+  for (const section of sections) {
+    for (const node of section.children) {
+      if (
+        node instanceof HTMLTableRowElement &&
+        node.getAttribute('data-editor-page-gap-row') === 'true'
+      ) {
+        hasGapRow = true;
+        break;
+      }
     }
+    if (hasGapRow) break;
   }
 
   if (!hasGapRow) return [];
@@ -936,27 +1026,33 @@ const measureTablePageSlices = (
     currentBottom = 0;
   };
 
-  for (const node of tbody.children) {
-    if (!(node instanceof HTMLTableRowElement)) continue;
-    if (node.getAttribute('data-editor-page-gap-row') === 'true') {
-      if (node.getBoundingClientRect().height > 0.5) {
-        flush();
+  for (const section of sections) {
+    for (const node of section.children) {
+      if (!(node instanceof HTMLTableRowElement)) continue;
+      if (node.getAttribute('data-editor-page-gap-row') === 'true') {
+        if (node.getBoundingClientRect().height > 0.5) {
+          flush();
+        }
+        continue;
       }
-      continue;
-    }
-    const rect = node.getBoundingClientRect();
+      const rect = node.getBoundingClientRect();
 
-    if (rect.height <= 0) continue;
-    const top = Math.max(0, (rect.top - wrapperRect.top) / zoom);
-    const bottom = Math.max(top, (rect.bottom - wrapperRect.top) / zoom);
+      if (rect.height <= 0) continue;
+      const top = Math.max(0, (rect.top - wrapperRect.top) / zoom);
+      const bottom = Math.max(top, (rect.bottom - wrapperRect.top) / zoom);
+      const nodeKey = node.getAttribute('data-editor-node-key');
 
-    if (currentTop === null) {
-      currentId = node.getAttribute('data-editor-node-key');
-      currentTop = top;
-      currentBottom = bottom;
-    } else {
-      currentTop = Math.min(currentTop, top);
-      currentBottom = Math.max(currentBottom, bottom);
+      if (currentTop === null) {
+        currentId = nodeKey;
+        currentTop = top;
+        currentBottom = bottom;
+      } else {
+        if (currentId === null && nodeKey) {
+          currentId = nodeKey;
+        }
+        currentTop = Math.min(currentTop, top);
+        currentBottom = Math.max(currentBottom, bottom);
+      }
     }
   }
 
@@ -992,7 +1088,8 @@ const observeTablePageSlices = (
     for (const node of tbody.children) {
       if (
         node instanceof HTMLTableRowElement &&
-        node.getAttribute('data-editor-page-gap-row') === 'true'
+        (node.getAttribute('data-editor-page-gap-row') === 'true' ||
+          node.getAttribute('data-editor-page-header-mirror') === 'true')
       ) {
         gapTargets.push(node);
         if (node.firstElementChild) gapTargets.push(node.firstElementChild);
@@ -1047,6 +1144,7 @@ const observeTablePageSlices = (
       ? new MutationObserver(measure)
       : null;
 
+  mutationObserver?.observe(table, { childList: true });
   mutationObserver?.observe(tbody, { childList: true });
   measure();
 
@@ -2975,7 +3073,9 @@ type RowMenuState = {
   canDuplicate: boolean;
   canHeader: boolean;
   canInsert: boolean;
+  canPinHeader: boolean;
   isHeader: boolean;
+  isHeaderPinned: boolean;
   next: boolean;
   previous: boolean;
   rtl: boolean;
@@ -3035,6 +3135,14 @@ function RowDragHandle({
       }
     }
     const headerState = tableRead.header({ at: element, scope: 'row' });
+    const safeLeadingHeaderCount = parentTable
+      ? countSafeLeadingHeaderRows(parentTable.children)
+      : 0;
+    const isLeadingHeader =
+      parentTable !== undefined &&
+      rowIndex !== undefined &&
+      rowIndex < safeLeadingHeaderCount &&
+      safeLeadingHeaderCount < parentTable.children.length;
 
     setMenuState({
       canClear: !locked && !authoredPreview,
@@ -3044,7 +3152,9 @@ function RowDragHandle({
         canMutateRow && !hasCrossingRowSpan && !(suggesting && hasSpans),
       canHeader: canMutateRow && headerState !== null,
       canInsert: canMutateRow,
+      canPinHeader: canMutateRow && isLeadingHeader,
       isHeader: headerState === true,
+      isHeaderPinned: parentTable?.stickyHeader === true,
       next: admits('next'),
       previous: admits('previous'),
       rtl: isElementRtl(target),
@@ -3186,6 +3296,19 @@ function RowDragHandle({
               <TableIcon />
               Header row
             </DropdownMenuCheckboxItem>
+            {menuState.canPinHeader && (
+              <DropdownMenuCheckboxItem
+                checked={menuState.isHeaderPinned}
+                onCheckedChange={() => {
+                  editor.plugin(TablePlugin).update.setStyle({
+                    at: element,
+                    stickyHeader: !menuState.isHeaderPinned,
+                  });
+                }}
+              >
+                Repeat header on pages
+              </DropdownMenuCheckboxItem>
+            )}
             <DropdownMenuSub>
               <DropdownMenuSubTrigger disabled={!menuState.canColor}>
                 <PaintBucketIcon />
@@ -3321,9 +3444,14 @@ export function TableCellElement(
       {...props}
       as={isHeader ? 'th' : 'td'}
       className={cn(
-        isFrozen || isStuckHeader ? 'sticky' : 'relative',
+        isFrozen
+          ? 'sticky print:relative'
+          : isStuckHeader
+            ? 'sticky [[data-editor-paged=true]_&]:relative print:relative'
+            : 'relative',
         isFrozen && (hasControls ? 'start-4' : 'start-0'),
-        isStuckHeader && 'top-0',
+        isStuckHeader &&
+          'top-0 [[data-editor-paged=true]_&]:top-auto print:top-auto',
         isFrozen && isStuckHeader
           ? 'z-35 shadow-[inset_-1px_-1px_0_var(--border)] rtl:shadow-[inset_1px_-1px_0_var(--border)]'
           : isStuckHeader

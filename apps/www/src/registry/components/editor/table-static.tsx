@@ -18,7 +18,35 @@ function countLeadingHeaderRows(children: readonly unknown[]): number {
       )
   );
 
-  return firstBodyRow === -1 ? children.length : firstBodyRow;
+  let count = firstBodyRow === -1 ? children.length : firstBodyRow;
+
+  while (count > 0) {
+    let crossesBoundary = false;
+
+    for (let rowIndex = 0; rowIndex < count; rowIndex += 1) {
+      const row = children[rowIndex];
+
+      if (!ElementApi.isElement(row)) continue;
+      for (const cell of row.children) {
+        if (!ElementApi.isElement(cell)) continue;
+        const rowSpan =
+          typeof cell.rowSpan === 'number' && cell.rowSpan > 1
+            ? Math.floor(cell.rowSpan)
+            : 1;
+
+        if (rowIndex + rowSpan > count) {
+          crossesBoundary = true;
+          break;
+        }
+      }
+      if (crossesBoundary) break;
+    }
+
+    if (!crossesBoundary) break;
+    count -= 1;
+  }
+
+  return count;
 }
 
 export function TableElementStatic({
@@ -71,6 +99,13 @@ export function TableElementStatic({
       >
         <table
           className="me-0 table h-px table-fixed border-collapse"
+          data-editor-repeat-header-rows={
+            element.stickyHeader &&
+            headerRowCount > 0 &&
+            headerRowCount < element.children.length
+              ? String(headerRowCount)
+              : undefined
+          }
           data-table-border-style={element.borderStyle}
           data-table-density={element.density}
           data-table-layout={element.layout}
@@ -102,7 +137,9 @@ export function TableElementStatic({
             </colgroup>
           )}
           {headerRows.length > 0 && (
-            <thead className="min-w-full">{headerRows}</thead>
+            <thead className="min-w-full print:table-header-group">
+              {headerRows}
+            </thead>
           )}
           {headerRowCount === 0 ? (
             <tbody className="min-w-full">{children}</tbody>

@@ -465,6 +465,7 @@ export const useTableControls = ({
 
   const ownedCell = (target: Element | null) => {
     if (!isOwnTarget(target)) return null;
+    if (target?.closest('[data-editor-root-chrome-ignore="true"]')) return null;
     const cell = target?.closest<HTMLTableCellElement>(TABLE_CELL_SELECTOR);
 
     return cell && cell.closest('table') === tableRef.current ? cell : null;
@@ -669,9 +670,13 @@ export const useTableControls = ({
     const rowEl = target.cell.closest('tr');
     const atPageBreakStart =
       rowEl?.getAttribute('data-editor-page-break-start') === 'true';
+    const nextRow =
+      rowEl?.nextElementSibling ??
+      (rowEl?.parentElement?.tagName === 'THEAD'
+        ? table.tBodies[0]?.firstElementChild
+        : null);
     const beforePageBreak =
-      rowEl?.nextElementSibling?.getAttribute('data-editor-page-gap-row') ===
-      'true';
+      nextRow?.getAttribute('data-editor-page-gap-row') === 'true';
     const previousCol = target.colAtStart && info.col > 0;
     const previousRow = target.rowAtStart && info.row > 0 && !atPageBreakStart;
     const startX = rtl ? rect.right : rect.left;

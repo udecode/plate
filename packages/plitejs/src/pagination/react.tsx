@@ -59,6 +59,7 @@ import {
   buildPageLayoutSnapshot,
   computeIncrementalPageBreaks,
   computePageBreaks,
+  computeTableRowBreaks,
   computeTableRowSpanGroups,
   DEFAULT_PAGE_GAP,
   DEFAULT_PAGE_SETTINGS,
@@ -327,8 +328,17 @@ const BASE_PAGINATION_CSS = `@media screen {
     margin-inline: auto !important;
     background-color: transparent !important;
   }
-  [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-page-gap-row="true"] {
+  [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-page-gap-row="true"],
+  [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-page-header-mirror="true"] {
     display: none !important;
+  }
+  [data-editor-page-header-mirror="true"] {
+    user-select: none !important;
+    -webkit-user-select: none !important;
+  }
+  [data-editor-page-header-mirror="true"] :is(th, td) {
+    position: relative !important;
+    top: auto !important;
   }
 }
 @media print {
@@ -345,8 +355,12 @@ const BASE_PAGINATION_CSS = `@media screen {
   }
   [data-editor-page-surfaces="true"],
   [data-editor-page-breaks="true"],
-  [data-editor-page-gap-row="true"] {
+  [data-editor-page-gap-row="true"],
+  [data-editor-page-header-mirror="true"] {
     display: none !important;
+  }
+  [data-editor-paged-id] table[data-editor-repeat-header-rows] > thead {
+    display: table-header-group !important;
   }
 }`;
 
@@ -758,10 +772,476 @@ type MeasuredTableMeta = Readonly<{
   firstRowOffset: number;
   groupStartRow: readonly number[];
   naturalHeight: number;
+  pinnedHeaderRowCount: number;
+  pinnedOpeningHeight: number;
+  rowElements: readonly HTMLTableRowElement[];
   rowHeights: readonly number[];
   rowKeys: ReadonlyArray<string | null>;
+  table: HTMLTableElement;
   trailingPadding: number;
 }>;
+
+const MIRROR_STRIPPED_ATTRS = [
+  'contenteditable',
+  'data-editor-dragging',
+  'data-editor-inline',
+  'data-editor-leaf',
+  'data-editor-node',
+  'data-editor-node-key',
+  'data-editor-path',
+  'data-editor-placeholder',
+  'data-editor-spacer',
+  'data-editor-string',
+  'data-editor-void',
+  'data-editor-zero-width',
+  'data-selected',
+  'data-table-cell-selected',
+  'data-table-resizing',
+  'draggable',
+  'id',
+  'tabindex',
+] as const;
+
+const isHeaderMirrorRow = (node: Element | null | undefined): boolean =>
+  node instanceof HTMLTableRowElement &&
+  node.getAttribute('data-editor-page-header-mirror') === 'true';
+
+const isPageGapRow = (node: Element | null | undefined): boolean =>
+  node instanceof HTMLTableRowElement &&
+  node.getAttribute('data-editor-page-gap-row') === 'true';
+
+const countLeadingThRows = (rows: readonly HTMLTableRowElement[]): number => {
+  let count = 0;
+
+  for (const row of rows) {
+    const contentCells = Array.from(row.cells).filter(
+      (cell) =>
+        cell.getAttribute('data-editor-node') === 'element' &&
+        !cell.hasAttribute('data-table-control-col')
+    );
+
+    if (
+      contentCells.length === 0 ||
+      contentCells.some((cell) => cell.tagName !== 'TH')
+    ) {
+      break;
+    }
+    count += 1;
+  }
+
+  return count;
+};
+
+const readTablePinnedHeaderRowCount = (
+  table: HTMLTableElement,
+  contentRows: readonly HTMLTableRowElement[],
+  theadContentRowCount: number
+): number => {
+  const raw = table.getAttribute('data-editor-repeat-header-rows');
+
+  if (raw === 'false' || raw === '0') return 0;
+  if (raw === 'true' || raw === '') {
+    return theadContentRowCount > 0
+      ? theadContentRowCount
+      : countLeadingThRows(contentRows);
+  }
+  if (raw !== null) {
+    const parsed = Number.parseInt(raw, 10);
+
+    return Number.isSafeInteger(parsed) && parsed > 0
+      ? Math.min(parsed, contentRows.length)
+      : 0;
+  }
+
+  return theadContentRowCount;
+};
+
+const sanitizeMirrorCell = (cell: HTMLTableCellElement) => {
+  if (cell.hasAttribute('data-table-control-col')) {
+    cell.replaceChildren();
+  } else {
+    for (const interactive of cell.querySelectorAll(
+      '[data-editor-root-chrome-ignore], button, [role="button"], input, select, textarea'
+    )) {
+      interactive.remove();
+    }
+  }
+
+  const stripElement = (el: Element) => {
+    for (const attr of MIRROR_STRIPPED_ATTRS) {
+      el.removeAttribute(attr);
+    }
+    if (el.tagName === 'A') {
+      el.setAttribute('tabindex', '-1');
+    }
+  };
+
+  stripElement(cell);
+  for (const descendant of cell.querySelectorAll('*')) {
+    stripElement(descendant);
+  }
+};
+
+const syncHeaderMirrorRow = (
+  mirrorTr: HTMLTableRowElement,
+  sourceTr: HTMLTableRowElement
+) => {
+  mirrorTr.className = sourceTr.className;
+  mirrorTr.setAttribute('aria-hidden', 'true');
+  mirrorTr.setAttribute('contenteditable', 'false');
+  mirrorTr.setAttribute('data-editor-page-header-mirror', 'true');
+  mirrorTr.setAttribute('data-editor-root-chrome-ignore', 'true');
+  mirrorTr.style.userSelect = 'none';
+
+  const rowMinHeight = sourceTr.style.getPropertyValue('--tableRowMinHeight');
+
+  if (rowMinHeight) {
+    mirrorTr.style.setProperty('--tableRowMinHeight', rowMinHeight);
+  } else {
+    mirrorTr.style.removeProperty('--tableRowMinHeight');
+  }
+
+  const clonedCells: HTMLTableCellElement[] = [];
+
+  for (const child of sourceTr.children) {
+    if (!(child instanceof HTMLTableCellElement)) continue;
+    const clone = child.cloneNode(true) as HTMLTableCellElement;
+
+    sanitizeMirrorCell(clone);
+    clonedCells.push(clone);
+  }
+
+  mirrorTr.replaceChildren(...clonedCells);
+};
+
+const focusSourceHeaderRowCell = (
+  editor: EditorType,
+  editable: HTMLElement,
+  sourceTr: HTMLTableRowElement,
+  mirrorTr: HTMLTableRowElement,
+  target: EventTarget | null
+) => {
+  const mirrorCell =
+    target instanceof Element ? target.closest('td, th') : null;
+  const cellIndex = mirrorCell
+    ? Array.from(mirrorTr.cells).indexOf(mirrorCell as HTMLTableCellElement)
+    : -1;
+  const candidate = cellIndex >= 0 ? sourceTr.cells[cellIndex] : undefined;
+  const sourceCell =
+    candidate?.getAttribute('data-editor-node') === 'element'
+      ? candidate
+      : Array.from(sourceTr.cells).find(
+          (cell) => cell.getAttribute('data-editor-node') === 'element'
+        );
+  const cellKey = sourceCell?.getAttribute('data-editor-node-key');
+
+  if (!cellKey || !sourceCell) return;
+
+  editor.update((tx) => {
+    const entry = tx.nodes.get(cellKey as NodeKey);
+
+    if (!entry) return;
+    const endPoint = tx.points.end(entry[1]);
+
+    if (endPoint) {
+      tx.selection.set({ anchor: endPoint, focus: endPoint });
+    }
+  });
+  editable.focus();
+  sourceCell.scrollIntoView?.({ block: 'nearest' });
+};
+
+type DesiredBreakRowMirrors = Readonly<{
+  breakRowEl: HTMLTableRowElement;
+  repeatHeaderCount: number;
+}>;
+
+type DesiredTableMirrors = Readonly<{
+  breakRows: readonly DesiredBreakRowMirrors[];
+  sourceHeaderRows: readonly HTMLTableRowElement[];
+  table: HTMLTableElement;
+}>;
+
+type TableHeaderMirrorManager = Readonly<{
+  clearAll: () => void;
+  reconcile: () => boolean;
+  setDesired: (
+    next: ReadonlyMap<HTMLTableElement, DesiredTableMirrors>
+  ) => boolean;
+}>;
+
+const createTableHeaderMirrorManager = (
+  editor: EditorType,
+  editable: HTMLElement
+): TableHeaderMirrorManager => {
+  let desiredTables = new Map<HTMLTableElement, DesiredTableMirrors>();
+  const mountedByBreakRow = new Map<
+    HTMLTableRowElement,
+    {
+      mirrors: HTMLTableRowElement[];
+      sourceRows: readonly HTMLTableRowElement[];
+    }
+  >();
+  const mirrorSourceMap = new WeakMap<
+    HTMLTableRowElement,
+    HTMLTableRowElement
+  >();
+  const tableObservers = new Map<HTMLTableSectionElement, MutationObserver>();
+  const sourceObservers = new Map<HTMLTableRowElement, MutationObserver>();
+
+  const findPrecedingGapRow = (
+    breakRowEl: HTMLTableRowElement
+  ): HTMLTableRowElement | null => {
+    let cursor = breakRowEl.previousElementSibling;
+
+    while (cursor && isHeaderMirrorRow(cursor)) {
+      cursor = cursor.previousElementSibling;
+    }
+
+    return isPageGapRow(cursor) ? (cursor as HTMLTableRowElement) : null;
+  };
+
+  const removeMirrorsForBreakRow = (
+    breakRowEl: HTMLTableRowElement
+  ): boolean => {
+    const existing = mountedByBreakRow.get(breakRowEl);
+
+    if (!existing) return false;
+    for (const mirror of existing.mirrors) {
+      mirror.remove();
+    }
+    mountedByBreakRow.delete(breakRowEl);
+    return true;
+  };
+
+  const createMirrorRow = (
+    doc: Document,
+    sourceTr: HTMLTableRowElement
+  ): HTMLTableRowElement => {
+    const mirrorTr = doc.createElement('tr');
+
+    mirrorSourceMap.set(mirrorTr, sourceTr);
+    mirrorTr.addEventListener('mousedown', (event) => {
+      if (event.button !== 0) return;
+      // native-override: continuation header mirror is non-editable view chrome so primary click routes selection to the real first-page header cell instead of placing a broken caret
+      event.preventDefault();
+      event.stopPropagation();
+      if (editor.read.view.isReadOnly()) return;
+      const currentSource = mirrorSourceMap.get(mirrorTr);
+
+      if (currentSource?.isConnected) {
+        focusSourceHeaderRowCell(
+          editor,
+          editable,
+          currentSource,
+          mirrorTr,
+          event.target
+        );
+      }
+    });
+    syncHeaderMirrorRow(mirrorTr, sourceTr);
+    return mirrorTr;
+  };
+
+  const syncSourceMirrors = (sourceTr: HTMLTableRowElement) => {
+    for (const entry of mountedByBreakRow.values()) {
+      for (let i = 0; i < entry.mirrors.length; i += 1) {
+        if (entry.sourceRows[i] === sourceTr) {
+          const mirror = entry.mirrors[i];
+
+          if (mirror) syncHeaderMirrorRow(mirror, sourceTr);
+        }
+      }
+    }
+  };
+
+  const syncObservers = () => {
+    const activeBodies = new Set<HTMLTableSectionElement>();
+    const activeSources = new Set<HTMLTableRowElement>();
+
+    for (const [table, spec] of desiredTables) {
+      if (table.isConnected && spec.breakRows.length > 0) {
+        for (const tbody of table.tBodies) {
+          activeBodies.add(tbody);
+        }
+        for (const sourceRow of spec.sourceHeaderRows) {
+          if (sourceRow.isConnected) activeSources.add(sourceRow);
+        }
+      }
+    }
+
+    for (const [tbody, observer] of Array.from(tableObservers)) {
+      if (!activeBodies.has(tbody)) {
+        observer.disconnect();
+        tableObservers.delete(tbody);
+      }
+    }
+
+    if (typeof MutationObserver !== 'undefined') {
+      for (const tbody of activeBodies) {
+        if (tableObservers.has(tbody)) continue;
+        const observer = new MutationObserver((records) => {
+          let relevant = false;
+
+          for (const record of records) {
+            for (const node of [...record.addedNodes, ...record.removedNodes]) {
+              if (!(node instanceof Element) || !isHeaderMirrorRow(node)) {
+                relevant = true;
+                break;
+              }
+            }
+            if (relevant) break;
+          }
+          if (relevant) reconcile();
+        });
+
+        observer.observe(tbody, { childList: true });
+        tableObservers.set(tbody, observer);
+      }
+    }
+
+    for (const [sourceRow, observer] of Array.from(sourceObservers)) {
+      if (!activeSources.has(sourceRow)) {
+        observer.disconnect();
+        sourceObservers.delete(sourceRow);
+      }
+    }
+
+    if (typeof MutationObserver !== 'undefined') {
+      for (const sourceRow of activeSources) {
+        if (sourceObservers.has(sourceRow)) continue;
+        const observer = new MutationObserver(() => {
+          if (sourceRow.isConnected) {
+            syncSourceMirrors(sourceRow);
+          }
+        });
+
+        observer.observe(sourceRow, {
+          attributes: true,
+          characterData: true,
+          childList: true,
+          subtree: true,
+        });
+        sourceObservers.set(sourceRow, observer);
+      }
+    }
+  };
+
+  const reconcile = (): boolean => {
+    let changed = false;
+    const desiredBreakSet = new Set<HTMLTableRowElement>();
+
+    for (const spec of desiredTables.values()) {
+      for (const item of spec.breakRows) {
+        if (item.repeatHeaderCount > 0) {
+          desiredBreakSet.add(item.breakRowEl);
+        }
+      }
+    }
+
+    for (const breakRowEl of Array.from(mountedByBreakRow.keys())) {
+      if (
+        (!desiredBreakSet.has(breakRowEl) || !breakRowEl.isConnected) &&
+        removeMirrorsForBreakRow(breakRowEl)
+      ) {
+        changed = true;
+      }
+    }
+
+    for (const spec of desiredTables.values()) {
+      if (!spec.table.isConnected) continue;
+      const doc = spec.table.ownerDocument;
+
+      for (const { breakRowEl, repeatHeaderCount } of spec.breakRows) {
+        if (!breakRowEl.isConnected) continue;
+        const parent = breakRowEl.parentElement;
+
+        if (!parent) continue;
+        const gapRow = findPrecedingGapRow(breakRowEl);
+
+        if (!gapRow) {
+          if (removeMirrorsForBreakRow(breakRowEl)) changed = true;
+          continue;
+        }
+
+        const count = Math.min(repeatHeaderCount, spec.sourceHeaderRows.length);
+
+        if (count <= 0) {
+          if (removeMirrorsForBreakRow(breakRowEl)) changed = true;
+          continue;
+        }
+
+        const existing = mountedByBreakRow.get(breakRowEl);
+        const nextMirrors: HTMLTableRowElement[] = [];
+        const nextSources = spec.sourceHeaderRows.slice(0, count);
+
+        for (let i = 0; i < count; i += 1) {
+          const sourceTr = nextSources[i];
+
+          if (!sourceTr) continue;
+          let mirrorTr = existing?.mirrors[i];
+
+          if (!mirrorTr) {
+            mirrorTr = createMirrorRow(doc, sourceTr);
+            changed = true;
+          } else {
+            mirrorSourceMap.set(mirrorTr, sourceTr);
+            syncHeaderMirrorRow(mirrorTr, sourceTr);
+          }
+          nextMirrors.push(mirrorTr);
+        }
+
+        if (existing) {
+          for (let i = count; i < existing.mirrors.length; i += 1) {
+            existing.mirrors[i]?.remove();
+            changed = true;
+          }
+        }
+
+        for (let i = nextMirrors.length - 1; i >= 0; i -= 1) {
+          const mirrorTr = nextMirrors[i];
+          const expectedNext = nextMirrors[i + 1] ?? breakRowEl;
+
+          if (
+            mirrorTr &&
+            (mirrorTr.parentElement !== parent ||
+              mirrorTr.nextElementSibling !== expectedNext)
+          ) {
+            expectedNext.before(mirrorTr);
+            changed = true;
+          }
+        }
+
+        mountedByBreakRow.set(breakRowEl, {
+          mirrors: nextMirrors,
+          sourceRows: nextSources,
+        });
+      }
+    }
+
+    syncObservers();
+    return changed;
+  };
+
+  return {
+    clearAll: () => {
+      desiredTables = new Map();
+      for (const observer of tableObservers.values()) observer.disconnect();
+      tableObservers.clear();
+      for (const observer of sourceObservers.values()) observer.disconnect();
+      sourceObservers.clear();
+      for (const entry of mountedByBreakRow.values()) {
+        for (const mirror of entry.mirrors) mirror.remove();
+      }
+      mountedByBreakRow.clear();
+    },
+    reconcile,
+    setDesired: (next) => {
+      desiredTables = new Map(next);
+      return reconcile();
+    },
+  };
+};
 
 /**
  * Return the owned `<table>` ONLY when `blockEl` itself represents a top-level
@@ -810,24 +1290,40 @@ const measureTableMeta = (
 
   if (!table) return null;
 
-  const tbody = table.tBodies[0];
+  const rowContainers: HTMLTableSectionElement[] = [];
 
-  if (!tbody) return null;
+  if (table.tHead) rowContainers.push(table.tHead);
+  for (const tbody of table.tBodies) {
+    rowContainers.push(tbody);
+  }
+
+  if (rowContainers.length === 0) return null;
 
   const contentRows: HTMLTableRowElement[] = [];
+  let theadContentRowCount = 0;
   let mountedSpacerHeight = 0;
+  let mountedMirrorHeight = 0;
 
-  for (const node of tbody.children) {
-    if (!(node instanceof HTMLTableRowElement)) continue;
-    if (node.getAttribute('data-editor-page-gap-row') === 'true') {
-      mountedSpacerHeight += node.getBoundingClientRect().height / zoom;
-      continue;
-    }
-    if (
-      node.getAttribute('data-editor-node') === 'element' &&
-      !node.hasAttribute('data-editor-root-chrome-ignore')
-    ) {
-      contentRows.push(node);
+  for (const section of rowContainers) {
+    const isThead = section === table.tHead;
+
+    for (const node of section.children) {
+      if (!(node instanceof HTMLTableRowElement)) continue;
+      if (isPageGapRow(node)) {
+        mountedSpacerHeight += node.getBoundingClientRect().height / zoom;
+        continue;
+      }
+      if (isHeaderMirrorRow(node)) {
+        mountedMirrorHeight += node.getBoundingClientRect().height / zoom;
+        continue;
+      }
+      if (
+        node.getAttribute('data-editor-node') === 'element' &&
+        !node.hasAttribute('data-editor-root-chrome-ignore')
+      ) {
+        contentRows.push(node);
+        if (isThead) theadContentRowCount += 1;
+      }
     }
   }
 
@@ -858,110 +1354,52 @@ const measureTableMeta = (
     }
   }
 
+  const pinnedHeaderRowCount = readTablePinnedHeaderRowCount(
+    table,
+    contentRows,
+    theadContentRowCount
+  );
+  let pinnedOpeningHeight = firstGroupHeight;
+
+  if (
+    pinnedHeaderRowCount > 0 &&
+    pinnedHeaderRowCount < rowHeights.length &&
+    (groupStartRow[pinnedHeaderRowCount] ?? pinnedHeaderRowCount) ===
+      pinnedHeaderRowCount
+  ) {
+    let combined = 0;
+
+    for (let r = 0; r < pinnedHeaderRowCount; r += 1) {
+      combined += rowHeights[r] ?? 0;
+    }
+    for (let r = pinnedHeaderRowCount; r < rowHeights.length; r += 1) {
+      if (groupStartRow[r] === pinnedHeaderRowCount) {
+        combined += rowHeights[r] ?? 0;
+      } else {
+        break;
+      }
+    }
+    pinnedOpeningHeight = Math.max(firstGroupHeight, combined);
+  }
+
   const tableRect = table.getBoundingClientRect();
 
   return {
     firstGroupHeight,
     firstRowOffset: (firstRect.top - blockRect.top) / zoom,
     groupStartRow,
-    naturalHeight: Math.max(0, blockRect.height / zoom - mountedSpacerHeight),
+    naturalHeight: Math.max(
+      0,
+      blockRect.height / zoom - mountedSpacerHeight - mountedMirrorHeight
+    ),
+    pinnedHeaderRowCount,
+    pinnedOpeningHeight,
+    rowElements: contentRows,
     rowHeights,
     rowKeys: contentRows.map((tr) => tr.getAttribute('data-editor-node-key')),
+    table,
     trailingPadding: Math.max(0, (blockRect.bottom - tableRect.bottom) / zoom),
   };
-};
-
-const computeTableBreaksFromMeta = (
-  meta: MeasuredTableMeta,
-  blockTop: number,
-  metrics: ResolvedPageMetrics,
-  basePageIndex = 0,
-  basePageTop = pageTopOffset(basePageIndex, metrics)
-): { addedHeight: number; breaks: Map<string, number> } => {
-  const breaks = new Map<string, number>();
-  const firstRowTop = blockTop + meta.firstRowOffset;
-  const tablePageStart = (p: number) =>
-    basePageTop +
-    (p - basePageIndex) * metrics.pageStride +
-    metrics.margins.top;
-  const tablePageEnd = (p: number) => tablePageStart(p) + metrics.contentHeight;
-  let pageIndex =
-    basePageIndex +
-    Math.max(
-      0,
-      Math.floor(Math.max(0, firstRowTop - basePageTop) / metrics.pageStride)
-    );
-  let cursorY = firstRowTop;
-  let addedHeight = 0;
-
-  const rowStartY = new Array<number>(meta.rowHeights.length);
-
-  for (let r = 0; r < meta.rowHeights.length; r += 1) {
-    rowStartY[r] = cursorY;
-    const rowH = meta.rowHeights[r] ?? 0;
-    const startOfPage = tablePageStart(pageIndex);
-    const limit = tablePageEnd(pageIndex);
-
-    if (
-      r > 0 &&
-      cursorY < startOfPage - 0.5 &&
-      (meta.groupStartRow[r] ?? r) === r
-    ) {
-      const breakKey = meta.rowKeys[r];
-      const gapHeight = Math.max(0, Math.round(startOfPage - cursorY));
-
-      if (breakKey && gapHeight > 0 && !breaks.has(breakKey)) {
-        breaks.set(breakKey, gapHeight);
-        addedHeight += gapHeight;
-        cursorY = startOfPage + rowH;
-        while (cursorY > tablePageEnd(pageIndex) + 0.5) {
-          pageIndex += 1;
-        }
-        continue;
-      }
-    }
-
-    if (r > 0 && cursorY + rowH > limit + 0.5) {
-      const breakRowIdx = meta.groupStartRow[r] ?? r;
-      const breakRowNaturalTop =
-        breakRowIdx === r ? cursorY : (rowStartY[breakRowIdx] ?? cursorY);
-
-      if (breakRowIdx > 0 && breakRowNaturalTop > startOfPage + 0.5) {
-        const breakKey = meta.rowKeys[breakRowIdx];
-
-        if (breakKey && !breaks.has(breakKey)) {
-          pageIndex += 1;
-          const targetTop = tablePageStart(pageIndex);
-          const gapHeight = Math.max(
-            0,
-            Math.round(targetTop - breakRowNaturalTop)
-          );
-
-          if (gapHeight > 0) {
-            breaks.set(breakKey, gapHeight);
-            addedHeight += gapHeight;
-            let spanHeight = 0;
-
-            for (let k = breakRowIdx; k <= r; k += 1) {
-              spanHeight += meta.rowHeights[k] ?? 0;
-            }
-            cursorY = targetTop + spanHeight;
-            while (cursorY > tablePageEnd(pageIndex) + 0.5) {
-              pageIndex += 1;
-            }
-            continue;
-          }
-        }
-      }
-    }
-
-    cursorY += rowH;
-    while (cursorY > tablePageEnd(pageIndex) + 0.5) {
-      pageIndex += 1;
-    }
-  }
-
-  return { addedHeight, breaks };
 };
 
 const MAX_CONVERGENCE_PASSES = 6;
@@ -1413,6 +1851,10 @@ export function PaginationSurface({
     const styleRoot = supportsAdoptedStyleSheets(rootNode) ? rootNode : null;
     const releaseBaseSheet = styleRoot ? acquireBaseSheet(styleRoot) : null;
     const gapSheet = createInstanceGapSheet(styleRoot);
+    const headerMirrorManager = createTableHeaderMirrorManager(
+      editor,
+      editable
+    );
 
     const applyRootMetrics = (totalHeight: number) => {
       gapSheet.setRootMetrics(pagedId, metrics, totalHeight);
@@ -2064,6 +2506,7 @@ export function PaginationSurface({
           breakIndexByKey
         );
         rowBreakStore.clearAll();
+        headerMirrorManager.clearAll();
         syncHeightMapAndCache(
           nextState,
           nextMeasuredKeys,
@@ -2090,6 +2533,7 @@ export function PaginationSurface({
         hasTableRef.current = false;
         gapSheet.syncBreaks(pagedId, new Map(), () => undefined, new Map());
         rowBreakStore.clearAll();
+        headerMirrorManager.clearAll();
         sliceStateRef.current = null;
         heightMapRef.current = createHeightMap([], { defaultBlockHeight: 32 });
         measuredKeysRef.current.clear();
@@ -2160,6 +2604,10 @@ export function PaginationSurface({
       }
 
       const nextTableBreaks = new Map<string, number>();
+      const desiredTableMirrors = new Map<
+        HTMLTableElement,
+        DesiredTableMirrors
+      >();
 
       if (tableMetaByIndex.size > 0) {
         const sortedTableIndices = Array.from(tableMetaByIndex.keys()).sort(
@@ -2174,9 +2622,15 @@ export function PaginationSurface({
 
           if (!meta || !tableItem) continue;
 
+          const probeHeight =
+            meta.pinnedHeaderRowCount > 0 &&
+            meta.firstRowOffset + meta.pinnedOpeningHeight <=
+              metrics.contentHeight
+              ? meta.firstRowOffset + meta.pinnedOpeningHeight
+              : meta.firstRowOffset + meta.firstGroupHeight;
           const probeItem: SlicerBlockInput = {
             ...tableItem,
-            height: meta.firstRowOffset + meta.firstGroupHeight,
+            height: probeHeight,
             splittable: false,
           };
           const slicePrefix = items.slice(0, tableIndex + 1);
@@ -2208,16 +2662,48 @@ export function PaginationSurface({
             ? tablePage.top
             : pageTopOffset(tablePageIndex, tableSectionMetrics);
           const pushedWhole = probeState.breaksByKey.has(tableItem.key);
-          const { addedHeight, breaks } = computeTableBreaksFromMeta(
-            meta,
-            tableStartY,
-            tableSectionMetrics,
-            tablePageIndex,
-            tablePageTop
-          );
+          const { addedHeight, breaks, effectivePinnedHeaderRows } =
+            computeTableRowBreaks(
+              {
+                basePageIndex: tablePageIndex,
+                basePageTop: tablePageTop,
+                blockTop: tableStartY,
+                firstRowOffset: meta.firstRowOffset,
+                groupStartRow: meta.groupStartRow,
+                pinnedHeaderRowCount: meta.pinnedHeaderRowCount,
+                rowHeights: meta.rowHeights,
+                rowKeys: meta.rowKeys,
+              },
+              tableSectionMetrics
+            );
 
-          for (const [rowKey, gapPx] of breaks) {
-            nextTableBreaks.set(rowKey, gapPx);
+          const breakRows: DesiredBreakRowMirrors[] = [];
+
+          for (const [rowKey, entry] of breaks) {
+            nextTableBreaks.set(rowKey, entry.gapHeight);
+            if (entry.repeatHeaderCount > 0) {
+              const rowIdx = meta.rowKeys.indexOf(rowKey);
+              const breakRowEl =
+                rowIdx !== -1 ? meta.rowElements[rowIdx] : undefined;
+
+              if (breakRowEl) {
+                breakRows.push({
+                  breakRowEl,
+                  repeatHeaderCount: entry.repeatHeaderCount,
+                });
+              }
+            }
+          }
+
+          if (effectivePinnedHeaderRows > 0 && breakRows.length > 0) {
+            desiredTableMirrors.set(meta.table, {
+              breakRows,
+              sourceHeaderRows: meta.rowElements.slice(
+                0,
+                effectivePinnedHeaderRows
+              ),
+              table: meta.table,
+            });
           }
 
           items[tableIndex] = {
@@ -2265,6 +2751,8 @@ export function PaginationSurface({
         breakIndexByKey
       );
       const tableBreaksChanged = rowBreakStore.setAll(nextTableBreaks);
+      const tableMirrorsChanged =
+        headerMirrorManager.setDesired(desiredTableMirrors);
 
       const readResidualCorrections = () => {
         if (disposed || nextState.breaksByKey.size === 0) return null;
@@ -2313,12 +2801,18 @@ export function PaginationSurface({
         }
       };
 
-      // Converge table spacer `<tr>` mutations in one batched `requestMeasure` frame.
-      if (tableBreaksChanged) {
+      // Converge table spacer and header mirror `<tr>` mutations in one batched `requestMeasure` frame.
+      if (tableBreaksChanged || tableMirrorsChanged) {
         cancelResidualMeasure = requestMeasure(editor, {
           key: residualMeasureKey,
           read: readResidualCorrections,
-          write: applyResidualCorrections,
+          write: (corrections) => {
+            const reconciled = headerMirrorManager.reconcile();
+
+            applyResidualCorrections(
+              reconciled ? readResidualCorrections() : corrections
+            );
+          },
         });
       } else {
         applyResidualCorrections(readResidualCorrections());
@@ -2581,6 +3075,7 @@ export function PaginationSurface({
       editable.removeEventListener('toggle', onAsyncContentChange, true);
       doc.fonts?.removeEventListener?.('loadingdone', onFonts);
       gapSheet.detach();
+      headerMirrorManager.clearAll();
       releaseBaseSheet?.();
     };
   }, [

@@ -90,6 +90,31 @@ export type TableRowCellSpan = Readonly<{
   rowSpan?: number;
 }>;
 
+const MAX_REPEATED_HEADER_CONTENT_SHARE = 0.5;
+
+type TableRowBreakEntry = Readonly<{
+  gapHeight: number;
+  repeatHeaderCount: number;
+}>;
+
+export type TableBreakSliceInput = Readonly<{
+  basePageIndex?: number;
+  basePageTop?: number;
+  blockTop: number;
+  firstRowOffset: number;
+  groupStartRow: readonly number[];
+  pinnedHeaderRowCount?: number;
+  rowHeights: readonly number[];
+  rowKeys: ReadonlyArray<string | null>;
+}>;
+
+export type TableBreakSliceResult = Readonly<{
+  addedHeight: number;
+  breaks: Map<string, TableRowBreakEntry>;
+  effectivePinnedHeaderRows: number;
+  repeatedHeaderHeight: number;
+}>;
+
 const EPSILON = 0.5;
 const EXACT_EPSILON = 1e-6;
 const FLOW_PAGE_BREAK_BEFORE = 1;
@@ -1375,6 +1400,206 @@ export const computeTableRowSpanGroups = (
   }
 
   return groupStartRow;
+};
+
+/**
+ * Clamp and validate a table's requested leading pinned header rows against
+ * `rowSpan` boundaries and the page's content height. Suppresses repetition
+ * cleanly when the header would leave insufficient body space on continuation
+ * pages, preventing pathological infinite-break layouts.
+ */
+const resolveEffectivePinnedHeaderRows = (
+  rowHeights: readonly number[],
+  groupStartRow: readonly number[],
+  requestedPinnedRows: number,
+  contentHeight: number
+): Readonly<{
+  effectivePinnedHeaderRows: number;
+  repeatedHeaderHeight: number;
+}> => {
+  if (
+    !Number.isFinite(requestedPinnedRows) ||
+    requestedPinnedRows <= 0 ||
+    rowHeights.length <= 1 ||
+    !Number.isFinite(contentHeight) ||
+    contentHeight <= 0
+  ) {
+    return { effectivePinnedHeaderRows: 0, repeatedHeaderHeight: 0 };
+  }
+
+  let count = Math.min(Math.floor(requestedPinnedRows), rowHeights.length - 1);
+
+  while (count > 0 && (groupStartRow[count] ?? count) < count) {
+    count -= 1;
+  }
+
+  if (count <= 0) {
+    return { effectivePinnedHeaderRows: 0, repeatedHeaderHeight: 0 };
+  }
+
+  let repeatedHeaderHeight = 0;
+
+  for (let i = 0; i < count; i += 1) {
+    repeatedHeaderHeight += Math.max(0, rowHeights[i] ?? 0);
+  }
+
+  if (
+    repeatedHeaderHeight <= 0 ||
+    repeatedHeaderHeight > contentHeight * MAX_REPEATED_HEADER_CONTENT_SHARE ||
+    contentHeight - repeatedHeaderHeight < 1
+  ) {
+    return { effectivePinnedHeaderRows: 0, repeatedHeaderHeight: 0 };
+  }
+
+  return {
+    effectivePinnedHeaderRows: count,
+    repeatedHeaderHeight,
+  };
+};
+
+/**
+ * Compute per-row page-break spacers and repeated continuation header counts
+ * for a single top-level table. Deducts `repeatedHeaderHeight` from each
+ * continuation page's available content height while preserving `rowSpan`
+ * groups and guaranteeing forward progress on oversized rows.
+ */
+export const computeTableRowBreaks = (
+  input: TableBreakSliceInput,
+  metrics: ResolvedPageMetrics
+): TableBreakSliceResult => {
+  const {
+    basePageIndex = 0,
+    blockTop,
+    firstRowOffset,
+    groupStartRow,
+    pinnedHeaderRowCount = 0,
+    rowHeights,
+    rowKeys,
+  } = input;
+  const basePageTop =
+    input.basePageTop ?? pageTopOffset(basePageIndex, metrics);
+  const breaks = new Map<string, TableRowBreakEntry>();
+  const { effectivePinnedHeaderRows, repeatedHeaderHeight } =
+    resolveEffectivePinnedHeaderRows(
+      rowHeights,
+      groupStartRow,
+      pinnedHeaderRowCount,
+      metrics.contentHeight
+    );
+
+  const firstRowTop = blockTop + firstRowOffset;
+  const tablePageStart = (p: number) =>
+    basePageTop +
+    (p - basePageIndex) * metrics.pageStride +
+    metrics.margins.top;
+  const tablePageEnd = (p: number) => tablePageStart(p) + metrics.contentHeight;
+
+  let pageIndex =
+    basePageIndex +
+    Math.max(
+      0,
+      Math.floor(Math.max(0, firstRowTop - basePageTop) / metrics.pageStride)
+    );
+  let cursorY = firstRowTop;
+  let addedHeight = 0;
+  let pageHasRepeatedHeader = false;
+
+  const rowStartY = new Array<number>(rowHeights.length);
+
+  for (let r = 0; r < rowHeights.length; r += 1) {
+    rowStartY[r] = cursorY;
+    const rowH = Math.max(0, rowHeights[r] ?? 0);
+    const startOfPage = tablePageStart(pageIndex);
+    const limit = tablePageEnd(pageIndex);
+    const pageBodyOrigin =
+      startOfPage + (pageHasRepeatedHeader ? repeatedHeaderHeight : 0);
+
+    if (
+      r > 0 &&
+      cursorY < startOfPage - EPSILON &&
+      (groupStartRow[r] ?? r) === r
+    ) {
+      const breakKey = rowKeys[r];
+      const gapHeight = Math.max(0, Math.round(startOfPage - cursorY));
+
+      if (breakKey && gapHeight > 0 && !breaks.has(breakKey)) {
+        const repeatHeaderCount =
+          effectivePinnedHeaderRows > 0 && r >= effectivePinnedHeaderRows
+            ? effectivePinnedHeaderRows
+            : 0;
+        const headerReserve = repeatHeaderCount > 0 ? repeatedHeaderHeight : 0;
+
+        breaks.set(breakKey, { gapHeight, repeatHeaderCount });
+        addedHeight += gapHeight + headerReserve;
+        rowStartY[r] = startOfPage + headerReserve;
+        cursorY = startOfPage + headerReserve + rowH;
+        pageHasRepeatedHeader = repeatHeaderCount > 0;
+        while (cursorY > tablePageEnd(pageIndex) + EPSILON) {
+          pageIndex += 1;
+          pageHasRepeatedHeader = false;
+        }
+        continue;
+      }
+    }
+
+    if (r > 0 && cursorY + rowH > limit + EPSILON) {
+      const breakRowIdx = groupStartRow[r] ?? r;
+      const breakRowNaturalTop =
+        breakRowIdx === r ? cursorY : (rowStartY[breakRowIdx] ?? cursorY);
+
+      if (breakRowIdx > 0 && breakRowNaturalTop > pageBodyOrigin + EPSILON) {
+        const breakKey = rowKeys[breakRowIdx];
+
+        if (breakKey && !breaks.has(breakKey)) {
+          pageIndex += 1;
+          const targetTop = tablePageStart(pageIndex);
+          const gapHeight = Math.max(
+            0,
+            Math.round(targetTop - breakRowNaturalTop)
+          );
+
+          if (gapHeight > 0) {
+            const repeatHeaderCount =
+              effectivePinnedHeaderRows > 0 &&
+              breakRowIdx >= effectivePinnedHeaderRows
+                ? effectivePinnedHeaderRows
+                : 0;
+            const headerReserve =
+              repeatHeaderCount > 0 ? repeatedHeaderHeight : 0;
+
+            breaks.set(breakKey, { gapHeight, repeatHeaderCount });
+            addedHeight += gapHeight + headerReserve;
+            let spanHeight = 0;
+
+            for (let k = breakRowIdx; k <= r; k += 1) {
+              rowStartY[k] = targetTop + headerReserve + spanHeight;
+              spanHeight += Math.max(0, rowHeights[k] ?? 0);
+            }
+            cursorY = targetTop + headerReserve + spanHeight;
+            pageHasRepeatedHeader = repeatHeaderCount > 0;
+            while (cursorY > tablePageEnd(pageIndex) + EPSILON) {
+              pageIndex += 1;
+              pageHasRepeatedHeader = false;
+            }
+            continue;
+          }
+        }
+      }
+    }
+
+    cursorY += rowH;
+    while (cursorY > tablePageEnd(pageIndex) + EPSILON) {
+      pageIndex += 1;
+      pageHasRepeatedHeader = false;
+    }
+  }
+
+  return {
+    addedHeight,
+    breaks,
+    effectivePinnedHeaderRows,
+    repeatedHeaderHeight,
+  };
 };
 
 const cloneFrozenSettings = (settings: PageSettings): PageSettings =>
