@@ -4,6 +4,7 @@ import { assertValidShapeFilter } from '../shape-filter';
 import type { ShapeFilter } from '../types';
 import { WorkspaceQueryError } from './errors';
 import { tryCanonicalizeFilterJson } from './extract';
+import { parseFtsQuery } from './fts-text';
 import {
   encodeJson1Path,
   isTrustedNormalizedGeneratedColumn,
@@ -959,12 +960,62 @@ const FTS_FIELD_TO_COLUMN: Readonly<Record<DocSearchField, string>> = {
   tags: 'tags_text',
   title: 'title',
 };
+const FTS_STORE_FIELD_TO_COLUMN: Readonly<Record<DocSearchField, string>> = {
+  aliases: 'aliases_text',
+  body: 'body_text',
+  tags: 'tags_text',
+  title: 'title_fts',
+};
+const ALL_STORE_CONTENT_COLUMNS = 'title_fts body_text tags_text aliases_text';
 const CANONICAL_FTS_FIELDS: readonly DocSearchField[] = [
   'title',
   'body',
   'tags',
   'aliases',
 ];
+
+const escapeFtsToken = (tok: string): string => tok.replaceAll('"', '""');
+
+const renderParsedFtsUserExpr = (
+  rawQuery: string,
+  options: Readonly<{
+    prefix?: boolean;
+    tokenizer?: FtsTokenizerSpec;
+  }>
+): string | null => {
+  const tokenizer = options.tokenizer ?? 'unicode61';
+  const prefix = options.prefix ?? true;
+  const parsed = parseFtsQuery(rawQuery, tokenizer);
+  const positives: string[] = [];
+
+  for (const phrase of parsed.positivePhrases) {
+    positives.push(`"${phrase.map(escapeFtsToken).join(' ')}"`);
+  }
+  for (const tok of parsed.positiveTerms) {
+    const escaped = escapeFtsToken(tok);
+
+    positives.push(
+      tokenizer === 'trigram' || !prefix ? `"${escaped}"` : `"${escaped}"*`
+    );
+  }
+
+  if (positives.length === 0) return null;
+
+  const negatives: string[] = [];
+
+  for (const phrase of parsed.negativePhrases) {
+    negatives.push(`"${phrase.map(escapeFtsToken).join(' ')}"`);
+  }
+  for (const tok of parsed.negativeTerms) {
+    negatives.push(`"${escapeFtsToken(tok)}"`);
+  }
+
+  const posExpr = positives.join(' ');
+
+  if (negatives.length === 0) return posExpr;
+
+  return `(${posExpr}) NOT (${negatives.join(' OR ')})`;
+};
 
 /** Validates and canonicalizes `DocSearchSpec.fields` (returns `null` when all four columns are searched). */
 export const normalizeFtsSearchFields = (
@@ -998,8 +1049,10 @@ export const normalizeFtsSearchFields = (
 /**
  * Safely compiles arbitrary user search input into an FTS5 `MATCH` expression that
  * never throws SQLite FTS5 syntax errors (even on quotes, operators, punctuation, or NUL bytes).
- * Supports optional column scoping via `fields` (e.g. `['title']` -> `{title} : ("tok"*)`).
- * Returns `null` when no searchable tokens remain (or for `< 3`-codepoint trigram queries).
+ * Supports `"quoted phrases"`, whitespace-preceded `-term`/`-"phrase"` exclusions, automatic
+ * CJK/Thai `Intl.Segmenter` word segmentation (for `unicode61`/`porter`), and optional column
+ * scoping via `fields` (e.g. `['title']` -> `{title} : ("tok"*)`).
+ * Returns `null` when no positive searchable tokens remain (or for `< 3`-codepoint trigram queries).
  */
 export const compileFts5Query = (
   rawQuery: string,
@@ -1010,44 +1063,55 @@ export const compileFts5Query = (
   }> = {}
 ): string | null => {
   const normalizedFields = normalizeFtsSearchFields(options.fields);
+  const userExpr = renderParsedFtsUserExpr(rawQuery, options);
 
-  if (typeof rawQuery !== 'string') return null;
-  const tokenizer = options.tokenizer ?? 'unicode61';
-  const stripped = rawQuery.replaceAll('\0', ' ');
-  const cleaned = (
-    tokenizer === 'trigram' ? stripped : stripped.normalize('NFC')
-  ).trim();
-
-  if (cleaned.length === 0) return null;
-
-  const prefix = options.prefix ?? true;
-  const rawTokens = cleaned.match(/[\p{L}\p{M}\p{N}]+/gu);
-
-  if (!rawTokens || rawTokens.length === 0) return null;
-
-  let baseExpr: string;
-
-  if (tokenizer === 'trigram') {
-    const valid = rawTokens.filter((tok) => Array.from(tok).length >= 3);
-
-    if (valid.length === 0) return null;
-
-    baseExpr = valid.map((tok) => `"${tok.replaceAll('"', '""')}"`).join(' ');
-  } else {
-    baseExpr = rawTokens
-      .map((tok) => {
-        const escaped = tok.replaceAll('"', '""');
-
-        return prefix ? `"${escaped}"*` : `"${escaped}"`;
-      })
-      .join(' ');
-  }
-
-  if (normalizedFields === null) return baseExpr;
+  if (userExpr === null) return null;
+  if (normalizedFields === null) return userExpr;
 
   const cols = normalizedFields.map((f) => FTS_FIELD_TO_COLUMN[f]).join(' ');
 
-  return `{${cols}} : (${baseExpr})`;
+  return `{${cols}} : (${userExpr})`;
+};
+
+/**
+ * Internal store compiler targeting the physical FTS5 layout (`title_fts`, optional `scope_tokens`).
+ * Scopes user expressions strictly to content columns whenever `scope_tokens` is present and
+ * composes any sound `scopeExpr` via `(${userExpr}) AND (${scopeExpr})`.
+ */
+export const compileStoreFts5Query = (
+  rawQuery: string,
+  options: Readonly<{
+    fields?: readonly DocSearchField[];
+    hasScopeTokens?: boolean;
+    prefix?: boolean;
+    scopeExpr?: string | null;
+    tokenizer?: FtsTokenizerSpec;
+  }> = {}
+): string | null => {
+  const normalizedFields = normalizeFtsSearchFields(options.fields);
+  const userExpr = renderParsedFtsUserExpr(rawQuery, options);
+
+  if (userExpr === null) return null;
+
+  let scopedUserExpr: string;
+
+  if (normalizedFields !== null) {
+    const cols = normalizedFields
+      .map((f) => FTS_STORE_FIELD_TO_COLUMN[f])
+      .join(' ');
+
+    scopedUserExpr = `{${cols}} : (${userExpr})`;
+  } else if (options.hasScopeTokens) {
+    scopedUserExpr = `{${ALL_STORE_CONTENT_COLUMNS}} : (${userExpr})`;
+  } else {
+    scopedUserExpr = userExpr;
+  }
+
+  if (options.scopeExpr) {
+    return `(${scopedUserExpr}) AND (${options.scopeExpr})`;
+  }
+
+  return scopedUserExpr;
 };
 
 let sentinelCounter = 0;

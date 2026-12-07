@@ -194,7 +194,7 @@ type FieldLookupResult =
   | Readonly<{ present: false }>
   | Readonly<{ present: true; value: EditorJsonValue }>;
 
-const readSummaryField = (
+export const readSummaryField = (
   summary: DocSummary,
   field: string
 ): FieldLookupResult => {

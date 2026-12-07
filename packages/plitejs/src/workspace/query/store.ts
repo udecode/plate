@@ -31,6 +31,12 @@ import {
   isPublicQueryRecordSet,
   serializeSummaryJson,
 } from './extract';
+import {
+  buildScopeTokensForSummary,
+  compileShapeFilterToFtsScope,
+  segmentFtsText,
+  stripSyntheticCjkBreaks,
+} from './fts-text';
 import { createLiveViewHost, type LiveViewHost } from './ivm/host';
 import {
   assertSupportedSqliteVersion,
@@ -46,9 +52,9 @@ import {
   buildOrderBySql,
   buildSearchSortPlan,
   buildSortTerms,
-  compileFts5Query,
   compileRecordFilterToSql,
   compileShapeFilterToSql,
+  compileStoreFts5Query,
   computeQueryFingerprint,
   createSnippetSentinels,
   decodeQueryCursor,
@@ -359,6 +365,8 @@ export const createWorkspaceQueryStore = async (
   const { driver } = options;
   const config = normalizeSchemaConfig(options);
   const p = config.tablePrefix;
+  const hasScopeTokens = config.ftsFilterFields.length > 0;
+  const ftsFilterFieldSet = new Set(config.ftsFilterFields);
   const bodyTextExtractor: BodyTextExtractor =
     options.bodyTextExtractor ?? ((doc) => extractDocumentBodyText(doc));
   let clearEpoch = 0;
@@ -827,11 +835,19 @@ export const createWorkspaceQueryStore = async (
     const { summary } = doc;
     const docId = summary.id;
     const { title } = summary;
+    const titleFts = config.fts ? segmentFtsText(title, config.tokenizer) : '';
     const collection = summary.collection ?? null;
     const uniqueTags = [...new Set(summary.tags)];
     const uniqueAliases = [...new Set(summary.aliases)];
-    const tagsText = uniqueTags.join(' ');
-    const aliasesText = uniqueAliases.join(' ');
+    const tagsText = config.fts
+      ? segmentFtsText(uniqueTags.join(' '), config.tokenizer)
+      : uniqueTags.join(' ');
+    const aliasesText = config.fts
+      ? segmentFtsText(uniqueAliases.join(' '), config.tokenizer)
+      : uniqueAliases.join(' ');
+    const scopeTokens = hasScopeTokens
+      ? buildScopeTokensForSummary(summary, config.ftsFilterFields)
+      : '';
     const tagsJson = canonicalizeJsonText(summary.tags);
     const aliasesJson = canonicalizeJsonText(summary.aliases);
     const propertiesJson = canonicalizeJsonText(summary.properties);
@@ -875,20 +891,35 @@ export const createWorkspaceQueryStore = async (
         ? computeRecordsFingerprint(normalizedReplaceRecords)
         : '';
 
+    const docInsertCols = hasScopeTokens
+      ? 'doc_id, title, title_fts, collection, body_text, tags_text, aliases_text, scope_tokens, tags_json, aliases_json, properties_json, summary_json, summary_revision, grant_generation, content_hash'
+      : 'doc_id, title, title_fts, collection, body_text, tags_text, aliases_text, tags_json, aliases_json, properties_json, summary_json, summary_revision, grant_generation, content_hash';
+    const docInsertPlaceholders = hasScopeTokens
+      ? '?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?'
+      : '?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?';
+    const scopeUpdateSql = hasScopeTokens
+      ? ', scope_tokens = excluded.scope_tokens'
+      : '';
+
     if (isBulkInsert || doc.bodyText !== undefined) {
-      const bodyText = doc.bodyText ?? '';
+      const rawBodyText = doc.bodyText ?? '';
+      const bodyText = config.fts
+        ? segmentFtsText(rawBodyText, config.tokenizer)
+        : rawBodyText;
       const contentHash = hasFullContent
-        ? computeDocContentHash(summaryJson, bodyText, recordsFp)
+        ? computeDocContentHash(summaryJson, rawBodyText, recordsFp)
         : '';
 
       stmts.push({
         params: [
           docId,
           title,
+          titleFts,
           collection,
           bodyText,
           tagsText,
           aliasesText,
+          ...(hasScopeTokens ? [scopeTokens] : []),
           tagsJson,
           aliasesJson,
           propertiesJson,
@@ -898,18 +929,20 @@ export const createWorkspaceQueryStore = async (
           contentHash,
         ],
         sql: isBulkInsert
-          ? `INSERT INTO "${p}docs" (doc_id, title, collection, body_text, tags_text, aliases_text, tags_json, aliases_json, properties_json, summary_json, summary_revision, grant_generation, content_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-          : `INSERT INTO "${p}docs" (doc_id, title, collection, body_text, tags_text, aliases_text, tags_json, aliases_json, properties_json, summary_json, summary_revision, grant_generation, content_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(doc_id) DO UPDATE SET title = excluded.title, collection = excluded.collection, body_text = excluded.body_text, tags_text = excluded.tags_text, aliases_text = excluded.aliases_text, tags_json = excluded.tags_json, aliases_json = excluded.aliases_json, properties_json = excluded.properties_json, summary_json = excluded.summary_json, summary_revision = excluded.summary_revision, grant_generation = CASE WHEN excluded.grant_generation > 0 THEN excluded.grant_generation ELSE "${p}docs".grant_generation END, content_hash = excluded.content_hash`,
+          ? `INSERT INTO "${p}docs" (${docInsertCols}) VALUES (${docInsertPlaceholders})`
+          : `INSERT INTO "${p}docs" (${docInsertCols}) VALUES (${docInsertPlaceholders}) ON CONFLICT(doc_id) DO UPDATE SET title = excluded.title, title_fts = excluded.title_fts, collection = excluded.collection, body_text = excluded.body_text, tags_text = excluded.tags_text, aliases_text = excluded.aliases_text${scopeUpdateSql}, tags_json = excluded.tags_json, aliases_json = excluded.aliases_json, properties_json = excluded.properties_json, summary_json = excluded.summary_json, summary_revision = excluded.summary_revision, grant_generation = CASE WHEN excluded.grant_generation > 0 THEN excluded.grant_generation ELSE "${p}docs".grant_generation END, content_hash = excluded.content_hash`,
       });
     } else {
       stmts.push({
         params: [
           docId,
           title,
+          titleFts,
           collection,
           '',
           tagsText,
           aliasesText,
+          ...(hasScopeTokens ? [scopeTokens] : []),
           tagsJson,
           aliasesJson,
           propertiesJson,
@@ -918,7 +951,7 @@ export const createWorkspaceQueryStore = async (
           grantGen,
           '',
         ],
-        sql: `INSERT INTO "${p}docs" (doc_id, title, collection, body_text, tags_text, aliases_text, tags_json, aliases_json, properties_json, summary_json, summary_revision, grant_generation, content_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(doc_id) DO UPDATE SET title = excluded.title, collection = excluded.collection, tags_text = excluded.tags_text, aliases_text = excluded.aliases_text, tags_json = excluded.tags_json, aliases_json = excluded.aliases_json, properties_json = excluded.properties_json, summary_json = excluded.summary_json, summary_revision = excluded.summary_revision, grant_generation = CASE WHEN excluded.grant_generation > 0 THEN excluded.grant_generation ELSE "${p}docs".grant_generation END, content_hash = ''`,
+        sql: `INSERT INTO "${p}docs" (${docInsertCols}) VALUES (${docInsertPlaceholders}) ON CONFLICT(doc_id) DO UPDATE SET title = excluded.title, title_fts = excluded.title_fts, collection = excluded.collection, tags_text = excluded.tags_text, aliases_text = excluded.aliases_text${scopeUpdateSql}, tags_json = excluded.tags_json, aliases_json = excluded.aliases_json, properties_json = excluded.properties_json, summary_json = excluded.summary_json, summary_revision = excluded.summary_revision, grant_generation = CASE WHEN excluded.grant_generation > 0 THEN excluded.grant_generation ELSE "${p}docs".grant_generation END, content_hash = ''`,
       });
     }
 
@@ -1526,7 +1559,7 @@ export const createWorkspaceQueryStore = async (
         stmts.push({
           sql: `INSERT INTO "${p}docs_fts"("${p}docs_fts") VALUES ('rebuild')`,
         });
-        stmts.push(...buildFtsTriggerStatements(p));
+        stmts.push(...buildFtsTriggerStatements(p, hasScopeTokens));
       }
 
       stmts.push(
@@ -2673,9 +2706,15 @@ export const createWorkspaceQueryStore = async (
         where: spec.where,
       });
 
-      const ftsMatch = compileFts5Query(spec.query, {
+      const scopeExpr =
+        hasScopeTokens && spec.where !== undefined
+          ? compileShapeFilterToFtsScope(spec.where, ftsFilterFieldSet)
+          : null;
+      const ftsMatch = compileStoreFts5Query(spec.query, {
         fields: spec.fields,
+        hasScopeTokens,
         prefix: spec.prefix ?? true,
+        scopeExpr,
         tokenizer: config.tokenizer,
       });
 
@@ -2685,10 +2724,25 @@ export const createWorkspaceQueryStore = async (
         tags: 2,
         title: 0,
       };
+      const SNIPPET_TIE_ORDER: readonly DocSearchField[] = [
+        'body',
+        'title',
+        'tags',
+        'aliases',
+      ];
       const snippetColIdx =
         normalizedFields !== null && normalizedFields.length === 1
           ? SNIPPET_COL_INDEX[normalizedFields[0]]
           : -1;
+      const useMultiColCfgSnippet =
+        snippetColIdx === -1 && (hasScopeTokens || normalizedFields !== null);
+      const multiSnippetFields: readonly DocSearchField[] =
+        useMultiColCfgSnippet
+          ? SNIPPET_TIE_ORDER.filter(
+              (field) =>
+                normalizedFields === null || normalizedFields.includes(field)
+            )
+          : [];
 
       return withReadGuard(spec.signal, async (queryGen) => {
         if (ftsMatch === null) {
@@ -2742,17 +2796,32 @@ export const createWorkspaceQueryStore = async (
         const orderBySql = buildOrderBySql(sortPlan.outerTerms, orderParams);
 
         const sentinels = createSnippetSentinels(ellipsis);
-        const cteParams: SqliteValue[] = [
-          weights.title,
-          weights.body,
-          weights.tags,
-          weights.aliases,
-          sentinels.open,
-          sentinels.close,
-          ellipsis,
-          maxTokens,
-          ...whereParams,
-        ];
+        const bm25Sql = hasScopeTokens
+          ? `bm25("${p}docs_fts", ?, ?, ?, ?, 0)`
+          : `bm25("${p}docs_fts", ?, ?, ?, ?)`;
+        const cteParams: SqliteValue[] = useMultiColCfgSnippet
+          ? [
+              sentinels.open,
+              sentinels.close,
+              ellipsis,
+              maxTokens,
+              weights.title,
+              weights.body,
+              weights.tags,
+              weights.aliases,
+              ...whereParams,
+            ]
+          : [
+              weights.title,
+              weights.body,
+              weights.tags,
+              weights.aliases,
+              sentinels.open,
+              sentinels.close,
+              ellipsis,
+              maxTokens,
+              ...whereParams,
+            ];
         const cteExtraCols =
           sortPlan.cteSelectCols.length > 0
             ? `, ${sortPlan.cteSelectCols.join(', ')}`
@@ -2777,15 +2846,68 @@ export const createWorkspaceQueryStore = async (
           );
         }
 
-        const sql = `WITH hits AS (SELECT d.doc_id, d.summary_json, bm25("${p}docs_fts", ?, ?, ?, ?) AS score, snippet("${p}docs_fts", ${snippetColIdx}, ?, ?, ?, ?) AS raw_snippet${cteExtraCols} FROM "${p}docs_fts" JOIN "${p}docs" d ON d.rowid = "${p}docs_fts".rowid WHERE ${whereParts.join(' AND ')}) SELECT doc_id, summary_json, score, raw_snippet${outerKeyCols} FROM hits${cursorWhereSql} ORDER BY ${orderBySql} LIMIT ?${offsetSql}`;
+        let sql: string;
+
+        if (useMultiColCfgSnippet) {
+          const snSelectCols = multiSnippetFields
+            .map(
+              (field) =>
+                `snippet("${p}docs_fts", ${SNIPPET_COL_INDEX[field]}, cfg.o, cfg.c, cfg.e, cfg.m) AS sn_${field}`
+            )
+            .join(', ');
+          const snOuterCols = multiSnippetFields
+            .map((field) => `sn_${field}`)
+            .join(', ');
+
+          sql = `WITH cfg(o, c, e, m) AS (VALUES (?, ?, ?, ?)), hits AS (SELECT d.doc_id, d.summary_json, ${bm25Sql} AS score, ${snSelectCols}${cteExtraCols} FROM cfg, "${p}docs_fts" JOIN "${p}docs" d ON d.rowid = "${p}docs_fts".rowid WHERE ${whereParts.join(' AND ')}) SELECT doc_id, summary_json, score, ${snOuterCols}${outerKeyCols} FROM hits${cursorWhereSql} ORDER BY ${orderBySql} LIMIT ?${offsetSql}`;
+        } else {
+          sql = `WITH hits AS (SELECT d.doc_id, d.summary_json, ${bm25Sql} AS score, snippet("${p}docs_fts", ${snippetColIdx}, ?, ?, ?, ?) AS raw_snippet${cteExtraCols} FROM "${p}docs_fts" JOIN "${p}docs" d ON d.rowid = "${p}docs_fts".rowid WHERE ${whereParts.join(' AND ')}) SELECT doc_id, summary_json, score, raw_snippet${outerKeyCols} FROM hits${cursorWhereSql} ORDER BY ${orderBySql} LIMIT ?${offsetSql}`;
+        }
         const rows = await runDriverQuery(sql, queryParams);
+
+        const pickBestMultiSnippet = (row: SqliteRow): string => {
+          let bestText = '';
+          let bestCount = -1;
+          let firstNonEmpty = '';
+
+          for (const field of multiSnippetFields) {
+            const candidate = String(row[`sn_${field}`] ?? '');
+
+            if (firstNonEmpty.length === 0 && candidate.length > 0) {
+              firstNonEmpty = candidate;
+            }
+            let count = 0;
+            let pos = 0;
+
+            for (;;) {
+              const idx = candidate.indexOf(sentinels.open, pos);
+
+              if (idx === -1) break;
+              count += 1;
+              pos = idx + sentinels.open.length;
+            }
+            if (count > bestCount) {
+              bestCount = count;
+              bestText = candidate;
+            }
+          }
+
+          return bestCount > 0 ? bestText : firstNonEmpty;
+        };
 
         const hasMore = rows.length > limit;
         const pageRows = hasMore ? rows.slice(0, limit) : rows;
         const items: readonly DocSearchHit[] = Object.freeze(
           pageRows.map((row) => {
+            const rawSnippet = useMultiColCfgSnippet
+              ? pickBestMultiSnippet(row)
+              : String(row.raw_snippet ?? '');
+            const cleanSnippet =
+              config.tokenizer === 'trigram'
+                ? rawSnippet
+                : stripSyntheticCjkBreaks(rawSnippet);
             const parsedSnippet = parseSnippetSegments(
-              String(row.raw_snippet ?? ''),
+              cleanSnippet,
               highlightStart,
               highlightEnd,
               sentinels.open,

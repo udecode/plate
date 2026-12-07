@@ -424,7 +424,11 @@ async function verifyFts5SafetyAndIntegrity(): Promise<void> {
         '"unclosed',
         '---***',
         'NEAR/3 (a OR NOT b)',
-        'budget^10 title:plan'
+        'budget^10 title:plan',
+        '"release plan" -draft',
+        'release -well-known',
+        '产品路线图 -"草稿"',
+        `release ${Array.from({ length: 300 }, (_, i) => `-x${i}`).join(' ')}`
       )
     ),
     { numRuns: fuzzCount, seed: seed + 2 }
@@ -676,6 +680,95 @@ async function verifyQueryPlansAndScale(): Promise<void> {
   await coldStore.close();
   db.close();
 
+  // Deterministic multi-tenant FTS5 work-count proof: ftsFilterFields narrows FTS5 candidates from N to tenant docs.
+  const mtDb = new Database(':memory:');
+  const mtDriver = createBunBatchDriver(mtDb);
+  const mtStore = await createWorkspaceQueryStore({
+    driver: mtDriver,
+    ftsFilterFields: ['properties.ownerId'],
+  });
+  const mtDocs: WorkspaceQueryIngestDoc[] = [];
+
+  for (let i = 0; i < 1000; i += 1) {
+    const owner = i < 5 ? 'tenant_target' : `tenant_${i % 200}`;
+
+    mtDocs.push({
+      bodyText: `Weekly meeting roadmap item ${i}`,
+      summary: {
+        aliases: [],
+        id: `mt-${i}` as DocId,
+        links: [],
+        properties: { ownerId: owner },
+        summaryRevision: 1,
+        tags: [],
+        title: `Meeting ${i}`,
+      },
+    });
+  }
+  await mtStore.rebuild(mtDocs);
+
+  let lastScopedMatch = '';
+  const origQuery = mtDriver.query;
+  const trackingDriver: SqliteQueryDriver = {
+    ...mtDriver,
+    query: (sql, params) => {
+      if (sql.includes('docs_fts') && params) {
+        const matchParam = params.find(
+          (val) => typeof val === 'string' && val.includes('scope_tokens')
+        );
+
+        if (typeof matchParam === 'string') {
+          lastScopedMatch = matchParam;
+        }
+      }
+
+      return origQuery(sql, params);
+    },
+  };
+  const mtReadStore = await createWorkspaceQueryStore({
+    driver: trackingDriver,
+    ftsFilterFields: ['properties.ownerId'],
+  });
+  const mtRes = await mtReadStore.searchDocs({
+    limit: 20,
+    query: 'meeting',
+    where: { field: 'properties.ownerId', op: 'eq', value: 'tenant_target' },
+  });
+
+  assert(
+    mtRes.items.length === 5 && lastScopedMatch.includes('scope_tokens'),
+    `Expected 5 scoped hits with FTS5 scope_tokens intersection, got hits=${mtRes.items.length}`
+  );
+  const unscopedCandidates = Number(
+    (
+      mtDb
+        .query(
+          `SELECT COUNT(*) AS c FROM "wq_docs_fts" WHERE "wq_docs_fts" MATCH '"meeting"*'`
+        )
+        .get() as { c: number }
+    ).c
+  );
+  const scopedCandidates = Number(
+    (
+      mtDb
+        .query(
+          `SELECT COUNT(*) AS c FROM "wq_docs_fts" WHERE "wq_docs_fts" MATCH ?`
+        )
+        .get(lastScopedMatch) as { c: number }
+    ).c
+  );
+
+  assert(
+    unscopedCandidates === 1000 && scopedCandidates === 5,
+    `Expected FTS5 candidate reduction 1000 -> 5, got ${unscopedCandidates} -> ${scopedCandidates}`
+  );
+  const mtIntegrity = await mtReadStore.verifyIntegrity();
+
+  assert(mtIntegrity.ok, 'Multi-tenant scoped FTS5 integrity-check failed');
+  await mtReadStore.close();
+  await mtStore.close();
+  mtDb.close();
+
   assertReached(
     'workspace-query:scale-plans-fts-and-paging',
     firstDocPage.items.length === 50 &&
@@ -683,12 +776,14 @@ async function verifyQueryPlansAndScale(): Promise<void> {
       recPage1.items.length === 50 &&
       recPage2.items.length === 50 &&
       agg.groups.length === 2 &&
-      integrity.ok,
-    `docs=${firstDocPage.items.length}, ftsHits=${ftsRes.items.length}, rec1=${recPage1.items.length}, rec2=${recPage2.items.length}, groups=${agg.groups.length}`
+      integrity.ok &&
+      unscopedCandidates === 1000 &&
+      scopedCandidates === 5,
+    `docs=${firstDocPage.items.length}, ftsHits=${ftsRes.items.length}, scopedCandidates=${scopedCandidates}/${unscopedCandidates}, rec1=${recPage1.items.length}, rec2=${recPage2.items.length}, groups=${agg.groups.length}`
   );
 
   console.log(
-    `[ok] scale & EXPLAIN QUERY PLAN (${noteCount.toLocaleString()} notes, ${recordCount.toLocaleString()} records): build=${buildMs.toFixed(1)}ms coldOpen+query=${coldOpenPlusQueryMs.toFixed(1)}ms fts5=${ftsMs.toFixed(1)}ms rec2Pages=${recTwoPagesMs.toFixed(1)}ms agg=${aggMs.toFixed(1)}ms`
+    `[ok] scale & EXPLAIN QUERY PLAN (${noteCount.toLocaleString()} notes, ${recordCount.toLocaleString()} records, multi-tenant FTS5 ${unscopedCandidates}->${scopedCandidates} candidates): build=${buildMs.toFixed(1)}ms coldOpen+query=${coldOpenPlusQueryMs.toFixed(1)}ms fts5=${ftsMs.toFixed(1)}ms rec2Pages=${recTwoPagesMs.toFixed(1)}ms agg=${aggMs.toFixed(1)}ms`
   );
 }
 

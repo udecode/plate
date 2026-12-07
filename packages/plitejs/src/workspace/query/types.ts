@@ -84,6 +84,12 @@ export type CreateWorkspaceQueryStoreOptions = Readonly<{
   driver: SqliteQueryDriver;
   /** Enable external-content FTS5 virtual table and sync triggers (default `true`). */
   fts?: boolean;
+  /**
+   * Optional `properties.<path>` fields (max 32, requires `fts: true` and non-`trigram` tokenizer)
+   * hashed into an FTS5 `scope_tokens` column so `searchDocs({ where })` intersects tenant/category
+   * filters inside the FTS5 inverted index before joining docs.
+   */
+  ftsFilterFields?: readonly string[];
   /** Indexed JSON1 generated columns for hot `properties.*` / `data.*` predicates and sorts. */
   generatedColumns?: readonly GeneratedColumnSpec[];
   /** Opt-in per-block SQLite cache (`doc_blocks` / `doc_skeletons` / `doc_block_heights`) for O(K) lazy hydration (default `false`). */

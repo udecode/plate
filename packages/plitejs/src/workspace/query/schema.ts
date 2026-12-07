@@ -1,5 +1,6 @@
 import { sha256HexSync } from '../../core/sha256';
 import { WorkspaceQueryError } from './errors';
+import { cjkSegmenterFingerprint, MAX_FTS_FILTER_FIELDS } from './fts-text';
 import type {
   FtsTokenizerSpec,
   GeneratedColumnSpec,
@@ -42,6 +43,7 @@ export const isTrustedNormalizedGeneratedColumn = (
 export type NormalizedSchemaConfig = Readonly<{
   bodyTextExtractorVersion: string;
   fts: boolean;
+  ftsFilterFields: readonly string[];
   generatedColumns: readonly NormalizedGeneratedColumn[];
   schemaFingerprint: string;
   storeBlocks: boolean;
@@ -182,6 +184,7 @@ export const normalizeSchemaConfig = (
   options: Readonly<{
     bodyTextExtractorVersion?: string;
     fts?: boolean;
+    ftsFilterFields?: readonly string[];
     generatedColumns?: readonly GeneratedColumnSpec[];
     storeBlocks?: boolean;
     tablePrefix?: string;
@@ -192,6 +195,60 @@ export const normalizeSchemaConfig = (
   const tokenizer = validateTokenizer(options.tokenizer);
   const fts = options.fts ?? true;
   const bodyTextExtractorVersion = options.bodyTextExtractorVersion ?? 'v1';
+
+  const normalizedFtsFilterFields: string[] = [];
+
+  if (options.ftsFilterFields !== undefined) {
+    if (!Array.isArray(options.ftsFilterFields)) {
+      throw new WorkspaceQueryError(
+        'invalid-config',
+        'ftsFilterFields must be an array of "properties.<path>" strings.'
+      );
+    }
+    if (options.ftsFilterFields.length > MAX_FTS_FILTER_FIELDS) {
+      throw new WorkspaceQueryError(
+        'invalid-config',
+        `ftsFilterFields supports at most ${MAX_FTS_FILTER_FIELDS} fields.`
+      );
+    }
+    if (options.ftsFilterFields.length > 0 && !fts) {
+      throw new WorkspaceQueryError(
+        'invalid-config',
+        'ftsFilterFields requires fts: true.'
+      );
+    }
+    if (options.ftsFilterFields.length > 0 && tokenizer === 'trigram') {
+      throw new WorkspaceQueryError(
+        'invalid-config',
+        'ftsFilterFields is not supported with tokenizer: "trigram".'
+      );
+    }
+
+    const seenFtsFields = new Set<string>();
+
+    for (const rawField of options.ftsFilterFields) {
+      try {
+        parseJsonFieldPath(rawField, 'properties.');
+      } catch (error) {
+        throw new WorkspaceQueryError(
+          'invalid-config',
+          error instanceof Error
+            ? error.message
+            : 'Invalid ftsFilterFields path.',
+          { cause: error }
+        );
+      }
+      if (seenFtsFields.has(rawField)) {
+        throw new WorkspaceQueryError(
+          'invalid-config',
+          `Duplicate ftsFilterFields entry "${rawField}".`
+        );
+      }
+      seenFtsFields.add(rawField);
+      normalizedFtsFilterFields.push(rawField);
+    }
+    normalizedFtsFilterFields.sort();
+  }
 
   if (
     typeof bodyTextExtractorVersion !== 'string' ||
@@ -301,7 +358,9 @@ export const normalizeSchemaConfig = (
   const storeBlocks = options.storeBlocks === true;
   const fingerprintPayload = JSON.stringify({
     bodyTextExtractorVersion,
+    cjkSegmenter: fts ? cjkSegmenterFingerprint(tokenizer) : 'none',
     fts,
+    ftsFilterFields: normalizedFtsFilterFields,
     generatedColumns: normalizedCols.map((c) => ({
       name: c.name,
       path: c.path,
@@ -318,6 +377,7 @@ export const normalizeSchemaConfig = (
   return Object.freeze({
     bodyTextExtractorVersion,
     fts,
+    ftsFilterFields: Object.freeze(normalizedFtsFilterFields),
     generatedColumns: Object.freeze(normalizedCols),
     schemaFingerprint: sha256HexSync(fingerprintPayload),
     storeBlocks,
@@ -372,21 +432,34 @@ export const buildDropOwnedStatements = (
   ]);
 };
 
-/** Builds external-content FTS5 sync triggers with `WHEN` early cutoff on text columns. */
+/** Builds external-content FTS5 sync triggers with `WHEN` early cutoff on indexed text columns. */
 export const buildFtsTriggerStatements = (
-  tablePrefix: string
+  tablePrefix: string,
+  hasScopeTokens = false
 ): readonly SqliteStatement[] => {
   const p = tablePrefix;
+  const ftsCols = hasScopeTokens
+    ? 'title_fts, body_text, tags_text, aliases_text, scope_tokens'
+    : 'title_fts, body_text, tags_text, aliases_text';
+  const newVals = hasScopeTokens
+    ? 'new.rowid, new.title_fts, new.body_text, new.tags_text, new.aliases_text, new.scope_tokens'
+    : 'new.rowid, new.title_fts, new.body_text, new.tags_text, new.aliases_text';
+  const oldVals = hasScopeTokens
+    ? `'delete', old.rowid, old.title_fts, old.body_text, old.tags_text, old.aliases_text, old.scope_tokens`
+    : `'delete', old.rowid, old.title_fts, old.body_text, old.tags_text, old.aliases_text`;
+  const whenDiff = hasScopeTokens
+    ? 'old.title_fts IS NOT new.title_fts OR old.body_text IS NOT new.body_text OR old.tags_text IS NOT new.tags_text OR old.aliases_text IS NOT new.aliases_text OR old.scope_tokens IS NOT new.scope_tokens'
+    : 'old.title_fts IS NOT new.title_fts OR old.body_text IS NOT new.body_text OR old.tags_text IS NOT new.tags_text OR old.aliases_text IS NOT new.aliases_text';
 
   return Object.freeze([
     {
-      sql: `CREATE TRIGGER "${p}docs_ai" AFTER INSERT ON "${p}docs" BEGIN INSERT INTO "${p}docs_fts"(rowid, title, body_text, tags_text, aliases_text) VALUES (new.rowid, new.title, new.body_text, new.tags_text, new.aliases_text); END`,
+      sql: `CREATE TRIGGER "${p}docs_ai" AFTER INSERT ON "${p}docs" BEGIN INSERT INTO "${p}docs_fts"(rowid, ${ftsCols}) VALUES (${newVals}); END`,
     },
     {
-      sql: `CREATE TRIGGER "${p}docs_ad" AFTER DELETE ON "${p}docs" BEGIN INSERT INTO "${p}docs_fts"("${p}docs_fts", rowid, title, body_text, tags_text, aliases_text) VALUES ('delete', old.rowid, old.title, old.body_text, old.tags_text, old.aliases_text); END`,
+      sql: `CREATE TRIGGER "${p}docs_ad" AFTER DELETE ON "${p}docs" BEGIN INSERT INTO "${p}docs_fts"("${p}docs_fts", rowid, ${ftsCols}) VALUES (${oldVals}); END`,
     },
     {
-      sql: `CREATE TRIGGER "${p}docs_au" AFTER UPDATE OF title, body_text, tags_text, aliases_text ON "${p}docs" WHEN old.title IS NOT new.title OR old.body_text IS NOT new.body_text OR old.tags_text IS NOT new.tags_text OR old.aliases_text IS NOT new.aliases_text BEGIN INSERT INTO "${p}docs_fts"("${p}docs_fts", rowid, title, body_text, tags_text, aliases_text) VALUES ('delete', old.rowid, old.title, old.body_text, old.tags_text, old.aliases_text); INSERT INTO "${p}docs_fts"(rowid, title, body_text, tags_text, aliases_text) VALUES (new.rowid, new.title, new.body_text, new.tags_text, new.aliases_text); END`,
+      sql: `CREATE TRIGGER "${p}docs_au" AFTER UPDATE OF ${ftsCols} ON "${p}docs" WHEN ${whenDiff} BEGIN INSERT INTO "${p}docs_fts"("${p}docs_fts", rowid, ${ftsCols}) VALUES (${oldVals}); INSERT INTO "${p}docs_fts"(rowid, ${ftsCols}) VALUES (${newVals}); END`,
     },
   ]);
 };
@@ -404,14 +477,17 @@ export const buildCreateSchemaStatements = (
   const docGcs = config.generatedColumns.filter((c) => c.table === 'docs');
   const recGcs = config.generatedColumns.filter((c) => c.table === 'records');
 
+  const hasScopeTokens = config.ftsFilterFields.length > 0;
   const docCols = [
     'rowid INTEGER PRIMARY KEY',
     'doc_id TEXT NOT NULL UNIQUE COLLATE BINARY',
     "title TEXT NOT NULL DEFAULT '' COLLATE BINARY",
+    "title_fts TEXT NOT NULL DEFAULT ''",
     'collection TEXT COLLATE BINARY',
     "body_text TEXT NOT NULL DEFAULT ''",
     "tags_text TEXT NOT NULL DEFAULT ''",
     "aliases_text TEXT NOT NULL DEFAULT ''",
+    ...(hasScopeTokens ? ["scope_tokens TEXT NOT NULL DEFAULT ''"] : []),
     "tags_json TEXT NOT NULL DEFAULT '[]'",
     "aliases_json TEXT NOT NULL DEFAULT '[]'",
     "properties_json TEXT NOT NULL DEFAULT '{}'",
@@ -496,11 +572,15 @@ export const buildCreateSchemaStatements = (
   }
 
   if (config.fts) {
+    const ftsCols = hasScopeTokens
+      ? 'title_fts, body_text, tags_text, aliases_text, scope_tokens'
+      : 'title_fts, body_text, tags_text, aliases_text';
+
     stmts.push({
-      sql: `CREATE VIRTUAL TABLE "${p}docs_fts" USING fts5(title, body_text, tags_text, aliases_text, content=${quoteSqlStringLiteral(`${p}docs`)}, content_rowid='rowid', tokenize=${quoteSqlStringLiteral(ftsTokenizerSqlClause(config.tokenizer))})`,
+      sql: `CREATE VIRTUAL TABLE "${p}docs_fts" USING fts5(${ftsCols}, content=${quoteSqlStringLiteral(`${p}docs`)}, content_rowid='rowid', tokenize=${quoteSqlStringLiteral(ftsTokenizerSqlClause(config.tokenizer))})`,
     });
     if (options.includeFtsTriggers) {
-      stmts.push(...buildFtsTriggerStatements(p));
+      stmts.push(...buildFtsTriggerStatements(p, hasScopeTokens));
     }
   }
 
