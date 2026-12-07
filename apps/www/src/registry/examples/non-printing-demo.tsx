@@ -1,6 +1,7 @@
 'use client';
 
 import { HistoryPlugin } from 'platejs';
+import { useNonPrinting } from 'platejs/non-printing/react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
@@ -57,6 +58,18 @@ const initialValue = [
   },
 ];
 
+function ProofingStatus() {
+  const { enabled } = useNonPrinting();
+
+  return (
+    <output className="block truncate text-xs text-muted-foreground">
+      {enabled
+        ? 'Showing spaces, tabs, and breaks · Zero layout shift'
+        : 'Marks hidden · Click ¶ or press ⌘⇧P'}
+    </output>
+  );
+}
+
 export default function NonPrintingDemo() {
   const editor = useCreateEditor({
     initialValue,
@@ -71,12 +84,26 @@ export default function NonPrintingDemo() {
 
   return (
     <EditorRoot editor={editor}>
-      <EditorFrame className="h-[520px]">
-        <Toolbar className="gap-1 border-b px-2 py-1">
-          <NonPrintingToolbarButton />
+      <EditorFrame className="h-full min-h-[560px] bg-background">
+        <Toolbar className="h-12 shrink-0 gap-3 border-b px-3 sm:px-4">
+          <div className="min-w-0 flex-1 leading-tight">
+            <h1 className="truncate text-sm font-semibold">Print Proofing</h1>
+            <ProofingStatus />
+          </div>
+          <span className="hidden text-sm text-muted-foreground sm:inline">
+            Formatting marks
+          </span>
+          <kbd className="hidden rounded border bg-background px-1.5 font-sans text-[11px] leading-5 text-muted-foreground md:inline">
+            ⌘⇧P
+          </kbd>
+          <NonPrintingToolbarButton className="extend-touch-target" />
         </Toolbar>
         <EditorContainer>
-          <Editor variant="demo" />
+          <Editor
+            aria-label="Print proofing notes"
+            className="mx-auto max-w-3xl px-6 pt-8 pb-72 text-base sm:px-12"
+            variant="none"
+          />
         </EditorContainer>
       </EditorFrame>
     </EditorRoot>

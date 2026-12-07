@@ -259,7 +259,7 @@ function CreateClientInner({
           </div>
           <div
             aria-label="Preview view"
-            className="absolute right-2.5 bottom-2.5 z-20 no-scrollbar flex max-w-[calc(100%-1.25rem)] items-center gap-0.5 overflow-x-auto rounded-xl bg-neutral-950/92 p-1 text-neutral-100 shadow-lg ring-1 ring-white/15 backdrop-blur-xl md:right-3 md:bottom-3"
+            className="relative z-20 no-scrollbar flex shrink-0 items-center justify-center gap-0.5 overflow-x-auto border-t bg-background p-1.5 md:justify-end"
             data-slot="preview-switcher"
             role="group"
           >
@@ -271,10 +271,10 @@ function CreateClientInner({
                   key={item.value}
                   aria-pressed={active}
                   className={cn(
-                    'h-7 min-w-8 shrink-0 cursor-pointer rounded-lg px-2.5 text-xs font-medium transition-colors pointer-coarse:h-9 pointer-coarse:px-3 focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:outline-none focus-visible:ring-inset',
+                    'h-7 min-w-8 shrink-0 cursor-pointer rounded-md px-2.5 text-xs font-medium transition-colors pointer-coarse:h-10 pointer-coarse:px-3.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
                     active
-                      ? 'bg-white/16 text-white'
-                      : 'text-neutral-400 hover:text-neutral-100'
+                      ? 'bg-muted text-foreground'
+                      : 'text-foreground/70 hover:bg-muted/60 hover:text-foreground'
                   )}
                   data-active={active}
                   onClick={() =>

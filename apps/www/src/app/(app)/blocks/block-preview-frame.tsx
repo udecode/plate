@@ -189,7 +189,7 @@ export function BlockPreviewFrame({
             setView(next);
           }}
         >
-          <TabsList className="grid h-8! grid-cols-2 items-center rounded-lg p-1 *:data-[slot=tabs-trigger]:h-6 *:data-[slot=tabs-trigger]:rounded-sm *:data-[slot=tabs-trigger]:px-2.5 *:data-[slot=tabs-trigger]:text-xs *:data-[slot=tabs-trigger]:text-foreground/75 *:data-[slot=tabs-trigger]:hover:text-foreground *:data-[slot=tabs-trigger]:data-[state=active]:text-foreground">
+          <TabsList className="grid h-8! grid-cols-2 items-center rounded-lg p-1 *:data-[slot=tabs-trigger]:h-6 *:data-[slot=tabs-trigger]:rounded-sm *:data-[slot=tabs-trigger]:px-2.5 *:data-[slot=tabs-trigger]:text-xs *:data-[slot=tabs-trigger]:text-foreground/75 *:data-[slot=tabs-trigger]:hover:text-foreground *:data-[slot=tabs-trigger]:data-[state=active]:text-foreground pointer-coarse:h-11! *:data-[slot=tabs-trigger]:pointer-coarse:h-9">
             <TabsTrigger value="preview">{copy.preview}</TabsTrigger>
             <TabsTrigger value="code">{copy.code}</TabsTrigger>
           </TabsList>
@@ -426,7 +426,7 @@ function BlockSourceView({
               {getSourceErrorMessage(copy, source.reason)}
             </p>
             <Button
-              className="h-8 gap-1.5 shadow-none"
+              className="h-8 gap-1.5 shadow-none pointer-coarse:h-10"
               size="sm"
               type="button"
               variant="outline"
@@ -467,7 +467,7 @@ function BlockSourceView({
                 key={item.path}
                 aria-current={active ? 'true' : undefined}
                 className={cn(
-                  'truncate px-4 py-1 text-left font-mono text-xs transition-colors',
+                  'truncate px-4 py-1 text-left font-mono text-xs transition-colors pointer-coarse:py-3',
                   active
                     ? 'bg-muted-foreground/15 text-code-foreground'
                     : 'text-code-foreground/85 hover:text-code-foreground'

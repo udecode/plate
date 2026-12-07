@@ -11619,13 +11619,11 @@
         "https://platejs.org/r/deep-research.json",
         "https://platejs.org/r/deep-research-engine.json",
         "https://platejs.org/r/editor.json",
-        "https://platejs.org/r/list.json",
         "https://platejs.org/r/suggestion.json",
         "https://platejs.org/r/suggestion-review-bar.json",
         "https://platejs.org/r/user-directory.json",
         "button",
-        "sheet",
-        "tabs"
+        "sheet"
       ],
       "files": [
         {

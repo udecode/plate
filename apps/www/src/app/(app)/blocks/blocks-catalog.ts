@@ -108,7 +108,7 @@ const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
     },
     'deep-research-demo': {
       description:
-        'Confirm an editable research plan, watch a live multi-step progress rail with Effort and Persistent caps, and co-edit a cited report with snippet-verified web and workspace source pills.',
+        'Run a research plan that drafts a cited brief, where every [1] pill opens the exact quote it was verified against.',
       title: 'Deep research & verified citations',
     },
     'doc-share-demo': {
@@ -500,6 +500,15 @@ const MIT_BLOCKS: Block[] = [
     title: 'Page chrome & pagination',
   },
   {
+    category: 'publishing',
+    description:
+      'Toggle spaces, non-breaking spaces, tabs, line breaks, and page or section breaks with zero layout shift or clipboard leakage.',
+    docHref: '/docs/non-printing',
+    slug: 'non-printing-demo',
+    tier: 'MIT',
+    title: 'Non-printing characters',
+  },
+  {
     category: 'collaboration',
     description:
       'Offline causal oplogs with three-way cold merge across devices, WebCrypto E2EE key rotation, device pairing and recovery kits.',
@@ -525,9 +534,10 @@ export const BLOCKS = [...SLICE_BLOCKS, ...MIT_BLOCKS, ...VIRAL_BLOCKS];
 // sit above the "Show more" fold.
 const CATEGORY_LEAD_SLUGS: Partial<Record<BlockTab, readonly string[]>> = {
   collaboration: ['board-demo', 'doc-share-demo', 'local-sync-demo'],
-  publishing: ['page-chrome-demo', 'doc-audio-demo'],
+  publishing: ['page-chrome-demo', 'non-printing-demo', 'doc-audio-demo'],
   workspace: [
     'agent-starter-demo',
+    'deep-research-demo',
     'agent-projects-memory-demo',
     'inline-tabs-ai-block-demo',
     'ai-autofill-views-demo',

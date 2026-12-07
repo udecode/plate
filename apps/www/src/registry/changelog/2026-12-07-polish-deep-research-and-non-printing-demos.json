@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-polish-deep-research-and-non-printing-demos",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-polish-deep-research-and-non-printing-demos.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Polish deep-research-demo and non-printing-demo",
+  "targets": [
+    {
+      "name": "deep-research-demo",
+      "files": ["apps/www/src/registry/examples/deep-research-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "non-printing-demo",
+      "files": ["apps/www/src/registry/examples/non-printing-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-polish-deep-research-and-non-printing-demos-1",
+      "kind": "behavior",
+      "summary": "Open on a Northwind Analytics vendor review with three verified citations from GDPR Articles 28 and 33 and a workspace vendor policy. `Run Research` appends a verified SOC 2 follow-up as a tracked suggestion, and the original `[1]` to `[3]` pills stay verified after the run.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["deep-research-demo"],
+      "source": {
+        "line": 12,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-polish-deep-research-and-non-printing-demos",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-07-polish-deep-research-and-non-printing-demos-2",
+      "kind": "behavior",
+      "summary": "Fill the preview with a centered proofing page and a slim proofing bar that shows the `Formatting marks` label, the `⌘⇧P` shortcut, and live status beside the `¶` toggle.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["non-printing-demo"],
+      "source": {
+        "line": 13,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-polish-deep-research-and-non-printing-demos",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

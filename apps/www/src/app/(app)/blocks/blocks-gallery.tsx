@@ -259,7 +259,7 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
           </p>
           <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 sm:gap-x-1.5">
             <Button
-              className="h-8 gap-1.5 px-2.5 shadow-none has-[>svg]:px-2.5 sm:px-3 sm:has-[>svg]:px-3"
+              className="h-8 gap-1.5 px-2.5 shadow-none has-[>svg]:px-2.5 sm:px-3 sm:has-[>svg]:px-3 pointer-coarse:h-10"
               size="sm"
               type="button"
               variant="outline"
@@ -273,7 +273,7 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
             </Button>
             <Button
               asChild
-              className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground has-[>svg]:px-2 sm:px-2.5 sm:has-[>svg]:px-2.5"
+              className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground has-[>svg]:px-2 sm:px-2.5 sm:has-[>svg]:px-2.5 pointer-coarse:h-10"
               size="sm"
               variant="ghost"
             >
@@ -284,7 +284,7 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
             </Button>
             <Button
               asChild
-              className="h-8 px-2 text-muted-foreground hover:text-foreground sm:px-2.5"
+              className="h-8 px-2 text-muted-foreground hover:text-foreground sm:px-2.5 pointer-coarse:h-10"
               size="sm"
               variant="ghost"
             >
@@ -445,7 +445,7 @@ function FilteredBlocks({
           {copy.noMatches(query)}
         </p>
         <Button
-          className="h-8 shadow-none"
+          className="h-8 shadow-none pointer-coarse:h-10"
           size="sm"
           type="button"
           variant="outline"

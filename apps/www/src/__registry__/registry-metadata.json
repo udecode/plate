@@ -1,5 +1,5 @@
 {
-  "generation": "f2c1644660726cd3c776e1f6d93a3d7aa848de438797698f7b9a491ab562300f",
+  "generation": "eea9f4b9f746772730501662bcf789d827b61c1df1eef7746eef58ebf1123eab",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -11817,13 +11817,11 @@
             "@plate/deep-research",
             "@plate/deep-research-engine",
             "@plate/editor",
-            "@plate/list",
             "@plate/suggestion",
             "@plate/suggestion-review-bar",
             "@plate/user-directory",
             "button",
-            "sheet",
-            "tabs"
+            "sheet"
           ]
         },
         {
@@ -27441,13 +27439,11 @@
             "@plate/deep-research",
             "@plate/deep-research-engine",
             "@plate/editor",
-            "@plate/list",
             "@plate/suggestion",
             "@plate/suggestion-review-bar",
             "@plate/user-directory",
             "button",
-            "sheet",
-            "tabs"
+            "sheet"
           ]
         },
         {
@@ -43063,13 +43059,11 @@
             "@plate/deep-research",
             "@plate/deep-research-engine",
             "@plate/editor",
-            "@plate/list",
             "@plate/suggestion",
             "@plate/suggestion-review-bar",
             "@plate/user-directory",
             "button",
-            "sheet",
-            "tabs"
+            "sheet"
           ]
         },
         {
