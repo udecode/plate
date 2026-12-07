@@ -1,5 +1,15 @@
 # platejs
 
+## 54.0.0-beta.33
+
+### Patch Changes
+
+- [`67d00b0`](https://github.com/udecode/plate/commit/67d00b0cbcf6373e96d52fedf0b2a958add40a4a) by [@zbeyens](https://github.com/zbeyens) – Add `key-info` and `keywords` autofill presets, `autoUpdate` on `DatabasePropertyAI`, and `createDatabaseAutoUpdateController` to `platejs/database`
+
+- [`6530de5`](https://github.com/udecode/plate/commit/6530de587b0a20d8b8c66feab6508880640bfe29) by [@zbeyens](https://github.com/zbeyens) – Add non-destructive `focus` (`{ x, y }`) focal-point coordinates with HTML `object-position` round-trip support to `BaseImagePlugin`.
+
+- [`e9ae879`](https://github.com/udecode/plate/commit/e9ae8794a393b9d5ed6763e2d6f8b47e096ee500) by [@zbeyens](https://github.com/zbeyens) – Fix pasting Notion to-do lists, toggles, and callouts from the clipboard so task checkboxes, toggle titles and bodies, and callout blocks with icons are preserved.
+
 ## 54.0.0-beta.32
 
 ### Patch Changes
