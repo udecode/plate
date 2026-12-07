@@ -130,7 +130,7 @@ const RESERVED_NODE_KEYS: ReadonlySet<string> = new Set(['children', 'text']);
 export const isSafeV4Key = (key: unknown): key is string =>
   typeof key === 'string' && key.length > 0 && !UNSAFE_KEYS.has(key);
 
-export const assertSafeV4Key = (key: unknown, label: string): string => {
+const assertSafeV4Key = (key: unknown, label: string): string => {
   if (!isSafeV4Key(key)) {
     throw new Error(`Invalid v4 ${label} "${String(key)}".`);
   }
@@ -138,7 +138,7 @@ export const assertSafeV4Key = (key: unknown, label: string): string => {
   return key;
 };
 
-export const assertSafePropKey = (key: unknown, label: string): string => {
+const assertSafePropKey = (key: unknown, label: string): string => {
   const safe = assertSafeV4Key(key, label);
 
   if (RESERVED_NODE_KEYS.has(safe)) {
@@ -148,7 +148,7 @@ export const assertSafePropKey = (key: unknown, label: string): string => {
   return safe;
 };
 
-export const assertNonEmptyId = (id: unknown, label: string): string => {
+const assertNonEmptyId = (id: unknown, label: string): string => {
   if (typeof id !== 'string' || id.length === 0) {
     throw new Error(`Invalid v4 ${label}: expected non-empty string.`);
   }
@@ -156,7 +156,7 @@ export const assertNonEmptyId = (id: unknown, label: string): string => {
   return id;
 };
 
-export const assertNonNegativeInt = (value: unknown, label: string): number => {
+const assertNonNegativeInt = (value: unknown, label: string): number => {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
     throw new Error(`Invalid v4 ${label}: expected non-negative integer.`);
   }
@@ -370,7 +370,7 @@ export const invertPropDelta = (
   };
 };
 
-export const assertV4Place = (place: unknown): V4Place => {
+const assertV4Place = (place: unknown): V4Place => {
   if (!isRecord(place)) {
     throw new Error('Invalid v4 place: expected object.');
   }

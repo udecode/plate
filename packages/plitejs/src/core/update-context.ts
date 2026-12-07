@@ -7,8 +7,6 @@ import { reduceEditorUpdateTags } from './update-policy';
 
 const UPDATE_TAG_CONTEXT = new WeakMap<Editor, EditorUpdateTag[][]>();
 
-export { normalizeUpdateTags } from './update-policy';
-
 export const pushUpdateTagContext = (
   editor: Editor,
   tags: readonly EditorUpdateTag[]

@@ -84,7 +84,6 @@ export {
   getActiveUpdateRoot,
   getEditorChildrenRoot,
   getEditorDocumentRecords,
-  getEditorTransactionDepth,
   getEditorUpdateRoot,
   getMutationVersion,
   getReadProjection,
@@ -94,7 +93,6 @@ export {
   getUpdateStartSnapshot,
   isEditorDryRun,
   isInTransaction,
-  markTransactionChanged,
   setEditorDefaultAuthor,
   syncInternalConverge,
   withEditorUpdateRoot,
@@ -102,7 +100,6 @@ export {
 } from './owner-store';
 export {
   fitSliceAtSite,
-  fitSliceChildren,
   fitSlicePlacements,
   isPlainTextSliceFitSite,
   nextCopiedRootName,
@@ -111,15 +108,10 @@ export {
   resolveSliceFitSite,
   takenRootNames,
 } from './slice-fit';
-export type {
-  InternalSliceChildrenTarget,
-  InternalSlicePlacement,
-  SliceFitSite,
-} from './slice-fit';
+export type { SliceFitSite } from './slice-fit';
 export {
   activateStateField,
   emitAnyEditorEffect,
-  getStateFieldEffectTypes,
   readStateFieldFromDocumentValue,
 } from './state-field-runtime';
 export {
@@ -134,7 +126,6 @@ export {
   createTransactionSpec,
   createTransactionSpecContext,
   disposeTransactionSpecContext,
-  extendTransactionSpec,
   getActiveTransactionEndedHandlers,
   finalizeTransactionRepresentation,
   finalizeWithoutOrphanedRoots,
@@ -149,7 +140,6 @@ export {
   setDraftCaret,
 } from './transaction-spec';
 export { lookupElementId, seedUniqueMaps } from './unique-directory';
-export type { AdmittedRepair } from './update-policy';
 export {
   flushEditorViewState,
   flushSharedEditorFocusedState,
@@ -157,9 +147,7 @@ export {
   getEditorMaxLength,
   getEditorViewState,
   hasEditorSurface,
-  isEditorCompositionPending,
   isModelEditorReadOnly,
-  isModelEditorViewing,
   isOwnerComposing,
   isPresentationComposing,
   notifyEditorAdmissionChange,
@@ -191,7 +179,6 @@ export type {
 export { subscribe, subscribeCommit, subscribeFence } from './listener-state';
 export { isDocumentRecordsReplacement } from './owner-store';
 export type {
-  EditorAdmissionCheck,
   EditorHistoryEdge,
   EditorHistoryEntry,
   EditorHistoryHeadRoots,
@@ -218,7 +205,6 @@ export {
   getChildList,
   getChildren,
   getEditorDocumentRoots,
-  getEditorNodeKeyForNode,
   getEditorRootOwnerPlaces,
   getEditorRuntimeElementEntries,
   getEditorRuntimeRootKeys,
@@ -236,7 +222,6 @@ export {
   getSelectionNodeEntries,
   getSnapshot,
   hasEditorRuntimeRoot,
-  hasInternalEditorState,
   initializeEditorSchemaDocument,
   initializePublicState,
   isSelectionAcrossBlocks,
@@ -268,19 +253,15 @@ export {
   applyDocumentChangeStep,
   applyUnnamedDocumentChange,
   asSelectionMotion,
-  assertCanStartEditorWrite,
   assertRootPlaced,
   carryCurrentCaret,
   carryDraftNodeKeys,
   commitRecordedDraft,
   createEditorDocumentChangeBuilder,
   currentRecordingFrontierCheckpoint,
-  decrementEditorTransactionDepth,
-  deleteEditorRoot,
   enterEditorRead,
   forgetEditorHistoryStep,
   getActiveDraftChange,
-  getActiveImplicitTarget,
   getActiveSchemaDefaultRoot,
   getActiveTransactionDocumentChange,
   getBaseCallRoot,
@@ -302,8 +283,6 @@ export {
   hasEditorAdmissionChecks,
   hasPriorDraftActivity,
   hasUnrecordedDraftSteps,
-  incrementEditorTransactionDepth,
-  incrementVersion,
   inheritEditorProjectionIndexes,
   initializeEditorSchemaSelection,
   initializeEditorSchemaSnapshot,
@@ -316,7 +295,6 @@ export {
   keysReadIn,
   mintEditorCommitHistoryStep,
   normalizeSnapshotDocumentValue,
-  notifyListeners,
   peekImplicitTarget,
   readEditor,
   readEditorCommitChangesHistoryTopStep,
@@ -350,7 +328,6 @@ export {
   runTrustedUpdate,
   samePlace,
   scheduleAfterCommitNotification,
-  setActiveImplicitTarget,
   setChildren,
   setCurrentMarks,
   setCurrentSelection,
@@ -360,7 +337,6 @@ export {
   snapshotInitialDocumentState,
   stagePluginCandidate,
   syncImplicitTargetToCurrentSelection,
-  transformImplicitTarget,
   updateEditor,
   withActiveSchemaReadScope,
   withDraftMove,
@@ -377,17 +353,14 @@ export {
 export type {
   ImplicitTargetResolution,
   RecordedDraft,
-  TransactionAuthority,
 } from './transaction-runner';
 export {
   createEditorViewTransactionState,
   getActiveEditorTransaction,
-  getActiveUpdateView,
   getCorrectionUpdateView,
   getUpdateView,
   hasLazyUpdateGroups,
   setEditorTransactionViewTransform,
-  registerTransactionViewRuntimeHost,
 } from './transaction-view';
 
 let coreStateHostsRegistered = false;

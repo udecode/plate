@@ -18,10 +18,8 @@ import {
 } from '../../interfaces/editor';
 import { type DOMElement, type DOMPoint, isDOMElement } from '../utils/dom';
 
-export const DOM_COVERAGE_BOUNDARY_ATTRIBUTE =
-  'data-editor-dom-coverage-boundary';
-export const DOM_COVERAGE_BOUNDARY_EDGE_ATTRIBUTE =
-  'data-editor-dom-coverage-edge';
+const DOM_COVERAGE_BOUNDARY_ATTRIBUTE = 'data-editor-dom-coverage-boundary';
+const DOM_COVERAGE_BOUNDARY_EDGE_ATTRIBUTE = 'data-editor-dom-coverage-edge';
 
 /** Mounted state for a model range represented by a DOM coverage boundary. */
 export type DOMCoverageBoundaryState =

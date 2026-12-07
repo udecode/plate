@@ -1,3 +1,104 @@
+import {
+  NodeApi,
+  type Descendant,
+  type Editor,
+  type EditorCommit,
+  type NodeEntry,
+  type NodeKey,
+  type Range,
+  type RootKey,
+} from 'plitejs';
+import {
+  getEditorCommitSnapshot,
+  getEditorCommitValue,
+  isDocumentView,
+  readAuthoredView,
+} from 'plitejs/internal';
+
+export const MAIN_ROOT_KEY = 'main';
+
+export const readNamedRootChildren = <TChildren extends readonly unknown[]>(
+  roots: Readonly<Record<string, TChildren | undefined>> | undefined,
+  root: string
+): TChildren | undefined =>
+  roots && Object.hasOwn(roots, root) ? roots[root] : undefined;
+
+export const readDocumentRootChildren = <
+  TChildren extends readonly unknown[],
+  TRootChildren extends readonly unknown[] = TChildren,
+>(
+  document: Readonly<{
+    children: TChildren;
+    roots?: Readonly<Record<string, TRootChildren | undefined>>;
+  }>,
+  root: string
+): TChildren | TRootChildren | undefined =>
+  root === MAIN_ROOT_KEY
+    ? document.children
+    : readNamedRootChildren(document.roots, root);
+
+export const getReaderRange = (range: Range, root: string): Range | null => {
+  const { anchor, focus } = range;
+
+  if (anchor.root === undefined && focus.root === undefined) return range;
+  if ((anchor.root ?? root) !== root || (focus.root ?? root) !== root) {
+    return null;
+  }
+
+  return {
+    ...range,
+    anchor:
+      anchor.root === undefined
+        ? anchor
+        : { offset: anchor.offset, path: anchor.path },
+    focus:
+      focus.root === undefined
+        ? focus
+        : { offset: focus.offset, path: focus.path },
+  };
+};
+
+export const isEnvelopeInput = (
+  value: unknown
+): value is Readonly<Record<string, unknown>> &
+  Readonly<{ document: unknown; schema: unknown }> =>
+  typeof value === 'object' &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Object.hasOwn(value, 'document') &&
+  Object.hasOwn(value, 'schema') &&
+  !Object.hasOwn(value, 'children');
+
+export const isAuthoredPreview = (view: Editor) =>
+  readAuthoredView(view)?.preview !== undefined;
+
+export const readShownPreview = (view: Editor) =>
+  (isDocumentView(view) ? undefined : readAuthoredView(view))?.preview;
+
+export const getEditorCommitNode = (
+  commit: EditorCommit,
+  nodeKey: NodeKey,
+  root: RootKey = 'main'
+): NodeEntry<Descendant> | null => {
+  const path = getEditorCommitSnapshot(commit, root).index.pathOf(nodeKey);
+
+  if (!path || path.length === 0) return null;
+
+  let nodes: readonly Descendant[] | undefined = readDocumentRootChildren(
+    getEditorCommitValue(commit),
+    root
+  );
+  let current: Descendant | undefined;
+
+  for (const index of path) {
+    current = nodes?.[index];
+    if (!current) return null;
+    nodes = NodeApi.isElement(current) ? current.children : undefined;
+  }
+
+  return current ? [current, path] : null;
+};
+
 export {
   captureTextQuoteAnchor,
   ContentSlice,
@@ -228,7 +329,6 @@ export {
   readRecord,
   type RecordSetVersion,
   recordSetChanges,
-  recordSetIds,
 } from 'plitejs/internal';
 export {
   sameResult,
@@ -309,7 +409,6 @@ export {
   readElementPropertyWrites,
   getCommitDocumentValue,
   hasChangeListeners,
-  isRootSelectionChanged,
   subscribeEditorNodeChange,
   subscribeEditorTextChange,
   subscribePublishedCommits,
@@ -321,8 +420,6 @@ export {
   getCompiledPropertyCandidates,
   getEditorAuthoredDocumentCapability,
   hasAuthoredRuntime,
-  getDocumentValueNode,
-  getEditorCommitNode,
   getEditorCommitSnapshot,
   getEditorCommitValue,
   getInternalEditorRuntimeOwner,
@@ -335,7 +432,6 @@ export {
   isEditorPublishingCommit,
   refuseWritePolicy,
   isPlugin as isRuntimePlugin,
-  MAIN_ROOT_KEY,
   mapSemanticUpdateMethodArguments,
   notifyEditorAdmissionChange,
   notifyObservers,
@@ -362,7 +458,6 @@ export {
   EDITOR_DOCUMENT_FIELDS,
   type EditorDocumentShapeIssue,
   getEditorDocumentShapeIssueMessage,
-  isEnvelopeInput,
   readDocumentRange,
   readDocumentRecord,
   readPersistedEnvelope,
@@ -372,14 +467,9 @@ export {
   findEndMatterLandingIndex,
   notePasteLoss,
   splitTopLevelEndMatter,
-  getReaderRange,
-  readDocumentRootChildren,
-  readNamedRootChildren,
   mapDetachedSelectionThroughChange,
-  isAuthorId,
   hasAuthoredPendingInsertion,
   isAuthoredFormatOnlyPropertyWrite,
-  isAuthoredPreview,
   isDocumentView,
   isProposeOnlyView,
   projectEditorViewCommit,
@@ -392,7 +482,6 @@ export {
   getAuthoredUpdateView,
   getAuthoredViewCommit,
   getViewCommitSource,
-  readShownPreview,
   readAuthoredView,
   withStoredAuthoredRead,
   snapshotEditorJsonValue,

@@ -89,7 +89,7 @@ export type DocumentAdmission = Readonly<{
  * One part of a commit's repair. A settling part settles a decision the commit
  * replays, so its undo takes back only what the decision settled.
  */
-export type DocumentAdmissionPart = Readonly<{
+type DocumentAdmissionPart = Readonly<{
   change: DocumentChange;
   settles: boolean;
 }>;

@@ -27,7 +27,7 @@ import {
   isSchemaVoidKind,
 } from './types';
 
-export const mapEntries = <TValue, TResult>(
+const mapEntries = <TValue, TResult>(
   source: ReadonlyMap<string, TValue>,
   map: (value: TValue) => TResult
 ) =>
@@ -39,7 +39,7 @@ export const mapEntries = <TValue, TResult>(
       )
   );
 
-export const contractContentProgram = (
+const contractContentProgram = (
   program: CompiledSchemaContentProgram
 ): EditorSchemaContractContentProgram =>
   Object.freeze({
@@ -55,7 +55,7 @@ export const contractContentProgram = (
       : {}),
   });
 
-export const contractContentRoot = (
+const contractContentRoot = (
   root: CompiledSchemaContentRoot
 ): EditorSchemaContractContentRoot =>
   Object.freeze({
@@ -64,7 +64,7 @@ export const contractContentRoot = (
     ...(root.structure ? { structure: root.structure } : {}),
   });
 
-export const contractSlicePolicy = ({
+const contractSlicePolicy = ({
   endMatter,
   plainText,
   ...policy
@@ -75,7 +75,7 @@ export const contractSlicePolicy = ({
     ...(plainText ? { plainText: true } : {}),
   });
 
-export const contractElement = (
+const contractElement = (
   element: CompiledSchemaElement
 ): EditorSchemaContractElement =>
   Object.freeze({
@@ -95,17 +95,14 @@ export const contractElement = (
     type: element.type,
   });
 
-export const contractRoot = (
-  root: CompiledSchemaRoot
-): EditorSchemaContractRoot =>
+const contractRoot = (root: CompiledSchemaRoot): EditorSchemaContractRoot =>
   Object.freeze({
     content: contractContentProgram(root.content),
     name: root.name,
   });
 
-export const contractStringSets = (
-  source: ReadonlyMap<string, ReadonlySet<string>>
-) => mapEntries(source, freezeSortedStrings);
+const contractStringSets = (source: ReadonlyMap<string, ReadonlySet<string>>) =>
+  mapEntries(source, freezeSortedStrings);
 
 /** Serialize one compiled schema into deterministic validator-free JSON data. */
 export const createEditorSchemaContract = (
@@ -148,7 +145,7 @@ export const createEditorSchemaContract = (
   });
 };
 
-export const isRecord = (value: unknown): value is Record<string, unknown> => {
+const isRecord = (value: unknown): value is Record<string, unknown> => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false;
   }
@@ -296,10 +293,10 @@ const isDenseArray = (
   return true;
 };
 
-export const isStringArray = (value: unknown): value is readonly string[] =>
+const isStringArray = (value: unknown): value is readonly string[] =>
   isDenseArray(value, (item) => typeof item === 'string');
 
-export const isContractEntryArray = (
+const isContractEntryArray = (
   value: unknown,
   isValue: (value: unknown) => boolean
 ) =>
@@ -314,7 +311,7 @@ export const isContractEntryArray = (
       isValue(entry[1])
   );
 
-export const isContractConstructionPlan = (value: unknown) =>
+const isContractConstructionPlan = (value: unknown) =>
   isRecord(value) &&
   ((value.kind === 'text' && hasOnlyKeys(value, TEXT_PLAN_KEYS)) ||
     (value.kind === 'element' &&
@@ -323,7 +320,7 @@ export const isContractConstructionPlan = (value: unknown) =>
       (value.properties === undefined ||
         isContractJsonRecord(value.properties))));
 
-export const isContractContentProgram = (
+const isContractContentProgram = (
   value: unknown,
   seen = new WeakSet<object>()
 ): boolean => {
@@ -363,7 +360,7 @@ export const isContractContentProgram = (
   return valid;
 };
 
-export const isContractContentRoot = (value: unknown) =>
+const isContractContentRoot = (value: unknown) =>
   isRecord(value) &&
   hasOnlyKeys(value, CONTENT_ROOT_KEYS) &&
   isContractContentProgram(value.content) &&
@@ -373,7 +370,7 @@ export const isContractContentRoot = (value: unknown) =>
       hasOnlyKeys(value.structure, CONTENT_ROOT_STRUCTURE_KEYS) &&
       value.structure.kind === 'set'));
 
-export const isContractElementBehavior = (value: unknown) =>
+const isContractElementBehavior = (value: unknown) =>
   isRecord(value) &&
   hasOnlyKeys(value, BEHAVIOR_KEYS) &&
   [
@@ -390,7 +387,7 @@ export const isContractElementBehavior = (value: unknown) =>
   (value.ownsExit === undefined || value.ownsExit === true) &&
   (value.voidKind === null || isSchemaVoidKind(value.voidKind));
 
-export const isContractStructureProperty = (value: unknown) =>
+const isContractStructureProperty = (value: unknown) =>
   isRecord(value) &&
   hasOnlyKeys(value, STRUCTURE_PROPERTY_KEYS) &&
   typeof value.id === 'string' &&
@@ -398,7 +395,7 @@ export const isContractStructureProperty = (value: unknown) =>
   value.kind === 'schema-property' &&
   value.placement === 'element';
 
-export const isContractElementStructure = (value: unknown) => {
+const isContractElementStructure = (value: unknown) => {
   if (!isRecord(value)) return false;
 
   switch (value.kind) {
@@ -436,7 +433,7 @@ export const isContractElementStructure = (value: unknown) => {
   }
 };
 
-export const isContractElement = (value: unknown) =>
+const isContractElement = (value: unknown) =>
   isRecord(value) &&
   hasOnlyKeys(value, ELEMENT_KEYS) &&
   typeof value.type === 'string' &&
@@ -460,7 +457,7 @@ export const isContractElement = (value: unknown) =>
   (value.structure === undefined ||
     isContractElementStructure(value.structure));
 
-export const isContractRoot = (value: unknown, requirePrimary = false) =>
+const isContractRoot = (value: unknown, requirePrimary = false) =>
   isRecord(value) &&
   hasOnlyKeys(value, ROOT_KEYS) &&
   (requirePrimary
@@ -468,7 +465,7 @@ export const isContractRoot = (value: unknown, requirePrimary = false) =>
     : value.name === null || typeof value.name === 'string') &&
   isContractContentProgram(value.content);
 
-export const isContractTarget = (
+const isContractTarget = (
   value: unknown,
   seen = new WeakSet<object>(),
   budget = { remaining: 256 }
@@ -531,7 +528,7 @@ export const isContractTarget = (
   return valid;
 };
 
-export const isContractDescriptor = (
+const isContractDescriptor = (
   value: unknown,
   seen = new WeakSet<object>()
 ): boolean => {
@@ -604,13 +601,13 @@ export const isContractDescriptor = (
   return true;
 };
 
-export const isContractLanding = (value: unknown) =>
+const isContractLanding = (value: unknown) =>
   value === undefined || value === 'adopt' || value === 'rebase';
 
-export const isContractUnique = (value: unknown) =>
+const isContractUnique = (value: unknown) =>
   value === undefined || value === true;
 
-export const isContractProperty = (value: unknown) =>
+const isContractProperty = (value: unknown) =>
   isRecord(value) &&
   hasOnlyKeys(value, PROPERTY_KEYS) &&
   isContractDescriptor(value.descriptor) &&
@@ -642,9 +639,7 @@ export const isContractProperty = (value: unknown) =>
   (value.role === 'content' || value.role === 'metadata') &&
   (value.target === null || isContractTarget(value.target));
 
-export const isEditorSchemaContractCoreShape = (
-  value: Record<string, unknown>
-) => {
+const isEditorSchemaContractCoreShape = (value: Record<string, unknown>) => {
   const { elements } = value;
   const { properties } = value;
   const isV2 = value.formatVersion === EDITOR_SCHEMA_CONTRACT_FORMAT;
@@ -795,9 +790,7 @@ const derivedTablesMatchContract = (contract: EditorSchemaContract) => {
   );
 };
 
-export const editorSchemaContractFingerprint = (
-  contract: EditorSchemaContract
-) =>
+const editorSchemaContractFingerprint = (contract: EditorSchemaContract) =>
   computeSchemaFingerprint({
     elements: contract.elements.byType,
     groups: contract.elements.groups,

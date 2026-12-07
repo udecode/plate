@@ -8,10 +8,7 @@ import {
 import { NodeApi } from '../../interfaces/node';
 import { PathApi } from '../../interfaces/path';
 import { EDITOR_TO_RUNTIME_ID_TO_ELEMENTS } from '../utils/weak-maps';
-import {
-  getPliteTextHostSegments,
-  getPliteTextHostStrings,
-} from './dom-geometry';
+import { getPliteTextHostSegments } from './dom-geometry';
 import { parsePliteDOMPath } from './dom-node-path';
 import { findDOMRootRuntime } from './dom-root-runtime';
 import { readDOMTextFlowHost, readDOMTextFlowKey } from './dom-text-flow-index';
@@ -111,9 +108,6 @@ const drawsUnownedText = (host: Element, strings: ReadonlySet<Element>) => {
   }
   return false;
 };
-
-export const drawsUnownedHostText = (host: Element) =>
-  drawsUnownedText(host, new Set(getPliteTextHostStrings(host)));
 
 const readPlainHostText = (host: Element): PageTextValue | null => {
   const segments = getPliteTextHostSegments(host);

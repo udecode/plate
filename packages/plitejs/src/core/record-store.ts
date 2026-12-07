@@ -56,7 +56,7 @@ export type RecordOpsJson = Readonly<
 >;
 
 /** A put under an id that already holds other content. */
-export class EditorRecordConflictError extends Error {
+class EditorRecordConflictError extends Error {
   override name = 'EditorRecordConflictError';
 }
 
@@ -337,14 +337,6 @@ export function* getRecordIds(
   for (const [id] of persistentMapEntries(treeOf(store, set))) yield id;
 }
 
-export const recordStoresEqual = (a: RecordStore, b: RecordStore) =>
-  a === b ||
-  [...new Set([...Object.keys(a), ...Object.keys(b)])].every(
-    (set) =>
-      persistentMapChanges(treeOf(a, set), treeOf(b, set), sameRecord)
-        .length === 0
-  );
-
 export const applyRecordOps = (
   store: RecordStore,
   ops: RecordOps
@@ -497,19 +489,6 @@ export const filterRecordOps = (
   if ([...ops.keys()].every(keep)) return ops;
 
   return new Map([...ops].filter(([set]) => keep(set)));
-};
-
-/** `ops` without its drops. */
-export const recordPutsOf = (ops: RecordOps): RecordOps => {
-  const puts = new Map<string, ReadonlyMap<string, string | null>>();
-
-  for (const [set, writes] of ops) {
-    const kept = new Map([...writes].filter(([, json]) => json !== null));
-
-    if (kept.size > 0) puts.set(set, kept);
-  }
-
-  return puts;
 };
 
 /** The writes that turn `before` into `after`, walking only changed sets. */

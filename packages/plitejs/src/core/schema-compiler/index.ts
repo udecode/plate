@@ -34,7 +34,6 @@ export { getEditorSchemaDeclarationKey } from './overrides';
 export {
   getCompiledPropertyCandidates,
   getCompiledPropertyMergeStrategy,
-  getRegisteredSetValuedResolver,
   registerSetValuedResolver,
   resolveCompiledSchemaProperty,
   schemaSetValuedResolver,
@@ -54,7 +53,6 @@ export {
 } from './targets';
 export {
   defaultSplitOf,
-  EditorSchemaCompileError,
   type CompiledEditorSchema,
   type CompiledSchemaConstructionPlan,
   type CompiledSchemaContentProgram,
@@ -68,11 +66,9 @@ export {
   type EditorSchemaContractContentRoot,
   type EditorSchemaContractDiff,
   type EditorSchemaContractElement,
-  type EditorSchemaContractElementBehavior,
   type EditorSchemaContractRoot,
   type EditorSchemaContributionRecord,
   type SchemaSides,
   type StructuralCompiledEditorSchema,
-  type StructuralCompiledSchemaProperty,
 } from './types';
 export { resolveCompiledSchemaWrapperPlan } from './wrapper-plan';

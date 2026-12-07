@@ -32,7 +32,7 @@ export type SelectedBlocksReplacement = Readonly<{
   selection: TextSelection;
 }>;
 
-export const getGridStructure = (
+const getGridStructure = (
   schema: Pick<InternalEditorSchemaApi, 'element'>,
   node: unknown
 ) => {

@@ -97,7 +97,7 @@ export const resolveStoredAnchor = <TValue extends AnchorValue>(
   return resolver ? (resolver() as TValue | null) : anchor.resolve();
 };
 
-export const anchorOwnerOf = (editor: Editor): object =>
+const anchorOwnerOf = (editor: Editor): object =>
   isDocumentView(editor)
     ? (getDocumentViewDocument(editor) ?? getEditorRuntime(editor))
     : getEditorRuntimeOwner(editor);
@@ -129,8 +129,7 @@ export const hasRoot = (value: JsonEditorValue, root: string) =>
 export const indexedRoot = (value: JsonEditorValue, root: string) =>
   DocumentIndex.fromValue(rootNodes(value, root));
 
-export const pointRoot = (point: Point, fallback: RootKey) =>
-  point.root ?? fallback;
+const pointRoot = (point: Point, fallback: RootKey) => point.root ?? fallback;
 
 export const resolveAnchorRoot = (
   explicitRoot: RootKey | undefined,

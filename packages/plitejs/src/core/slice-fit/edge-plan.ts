@@ -47,7 +47,7 @@ export type KeptBlockPropertyWrite = Readonly<{
   readonly properties: ReturnType<typeof propertyDeltaFromModifications>;
 }>;
 
-export type TailLevelPlan =
+type TailLevelPlan =
   | Readonly<{ kind: 'text' }>
   | Readonly<{
       dropsIdentity: boolean;
@@ -57,7 +57,7 @@ export type TailLevelPlan =
       type: string | null | undefined;
     }>;
 
-export type TailEdgePlan =
+type TailEdgePlan =
   | Readonly<{
       destination: ReadonlyArray<
         Readonly<{ from: number; path: readonly number[]; to: number }>
@@ -68,7 +68,7 @@ export type TailEdgePlan =
     }>
   | Readonly<{ kind: 'pasted'; receiving: number }>;
 
-export type HeadEdgePlan =
+type HeadEdgePlan =
   | Readonly<{
       blockDepth: number;
       blockPath: readonly number[];

@@ -286,9 +286,6 @@ import {
   type ViewPresentation,
 } from './view-presentation';
 
-export type { TransactionViewRuntimeHost } from './owner-store';
-export { registerTransactionViewRuntimeHost } from './state-hosts';
-
 const TRANSACTION_VIEW_TRANSFORMS = new WeakMap<
   Editor,
   (transaction: Record<string, unknown>) => void

@@ -21,17 +21,16 @@ export type StructuralPlainTextDiagnostic = Readonly<{
   severity: 'warning';
 }>;
 
-export type StructuralPlainTextEncodeContext<V extends Value = Value> =
-  Readonly<{
-    children: string;
-    node: Descendant;
-    path: Path;
-    root: string;
-    rootText: (slot: string) => string;
-    state: EditorCoreStateView<V>;
-  }>;
+type StructuralPlainTextEncodeContext<V extends Value = Value> = Readonly<{
+  children: string;
+  node: Descendant;
+  path: Path;
+  root: string;
+  rootText: (slot: string) => string;
+  state: EditorCoreStateView<V>;
+}>;
 
-export type StructuralPlainTextEncoder<V extends Value = Value> = (
+type StructuralPlainTextEncoder<V extends Value = Value> = (
   context: StructuralPlainTextEncodeContext<V>
 ) => string | undefined;
 

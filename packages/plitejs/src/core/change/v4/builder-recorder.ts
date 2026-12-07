@@ -17,7 +17,6 @@ import {
   nodeProps,
 } from '../tokens';
 import {
-  elementStreamLength,
   fromV4TextStream,
   isTextBearingElement,
   textOffsetAtChildPath,
@@ -2179,5 +2178,3 @@ export class V4BuilderRecorder {
     return this.resolvePendingIdsWithInfo(getIndex) !== null;
   }
 }
-
-export { elementStreamLength };

@@ -3,8 +3,8 @@ import { nanoid } from 'nanoid';
 import { definePlugin, type Editor, txLocate } from '../../../core';
 import {
   defineRuntimePlugin,
+  type Descendant,
   getActiveEditorUpdateId,
-  getDocumentValueNode,
   getInternalEditorRuntimeOwner,
   getRecordSetVersion,
   getSnapshotVersion,
@@ -12,6 +12,7 @@ import {
   isEditorDraftView,
   isProposeOnlyView,
   type Node,
+  NodeApi,
   type NodeKey,
   PathApi,
   property,
@@ -22,7 +23,7 @@ import {
   readShownDocument,
   readShownElementById,
   readShownRecords,
-  recordSetIds,
+  recordSetChanges,
   txStored,
 } from '../../../facade';
 import { readEditorAuthor } from '../../../lib/editor/editorUser.internal';
@@ -69,6 +70,27 @@ import {
   type InkPassageSvgSuggestion,
   renderInkPassageSvgFor,
 } from './inkSvg.internal';
+
+const recordSetIds = (version: RecordSetVersion) =>
+  recordSetChanges(null, version);
+
+const getDocumentValueNode = (
+  value: Readonly<{ children: readonly Descendant[] }>,
+  path: readonly number[]
+): Descendant | null => {
+  if (path.length === 0) return null;
+
+  let nodes: readonly Descendant[] = value.children;
+  let current: Descendant | undefined;
+
+  for (const index of path) {
+    current = nodes[index];
+    if (!current) return null;
+    nodes = NodeApi.isElement(current) ? current.children : [];
+  }
+
+  return current ?? null;
+};
 
 export type {
   InkPassageSvg,

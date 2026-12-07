@@ -82,13 +82,13 @@ type NormalizedNodeDependency = Readonly<{
   nodeKey: NodeKey;
 }>;
 
-export type NormalizedIndexDependency = Readonly<{
+type NormalizedIndexDependency = Readonly<{
   index: InternalAnyIndexHandle;
   key: string | number | undefined;
   keyTag: string;
 }>;
 
-export type NormalizedRecordDependency = Readonly<{
+type NormalizedRecordDependency = Readonly<{
   field: string | null;
   id: string | null;
   recordSet: string;

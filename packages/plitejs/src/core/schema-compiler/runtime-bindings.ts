@@ -33,13 +33,13 @@ import {
   type StructuralPropertyValueDescriptor,
 } from './types';
 
-export type RuntimePropertyDescriptor = Readonly<{
+type RuntimePropertyDescriptor = Readonly<{
   descriptor: PropertyValueDescriptor;
   references?: CompiledPropertyReferences;
   source: Source<SchemaProperty | PropertyValueDescriptor>;
 }>;
 
-export const collectRuntimePropertyDescriptors = (
+const collectRuntimePropertyDescriptors = (
   records: readonly EditorSchemaContributionRecord[]
 ) => {
   const descriptors = new Map<string, RuntimePropertyDescriptor>();
@@ -96,11 +96,11 @@ export const collectRuntimePropertyDescriptors = (
   return descriptors;
 };
 
-export type RuntimeComparablePropertyDescriptor =
+type RuntimeComparablePropertyDescriptor =
   | PropertyValueDescriptor
   | StructuralPropertyValueDescriptor;
 
-export const getRuntimeValidationBinding = (
+const getRuntimeValidationBinding = (
   descriptor: RuntimeComparablePropertyDescriptor
 ) => {
   const validate = Reflect.get(descriptor, 'validate');
@@ -108,7 +108,7 @@ export const getRuntimeValidationBinding = (
   return typeof validate === 'function' ? validate : null;
 };
 
-export const getRuntimeGeneratorBinding = (
+const getRuntimeGeneratorBinding = (
   descriptor: RuntimeComparablePropertyDescriptor
 ) => {
   const generate = Reflect.get(descriptor, 'generate');
@@ -116,7 +116,7 @@ export const getRuntimeGeneratorBinding = (
   return typeof generate === 'function' ? generate : null;
 };
 
-export const haveEquivalentRuntimeValidationBindings = (
+const haveEquivalentRuntimeValidationBindings = (
   left: RuntimeComparablePropertyDescriptor,
   right: RuntimeComparablePropertyDescriptor
 ): boolean => {
@@ -764,7 +764,7 @@ const haveEquivalentFieldMaps = (
   return true;
 };
 
-export const toStructuralRecordSets = (
+const toStructuralRecordSets = (
   recordSets: ReadonlyMap<string, CompiledSchemaRecordSet>
 ): ReadonlyMap<string, StructuralCompiledSchemaRecordSet> =>
   freezeMap(
@@ -804,7 +804,7 @@ export const toStructuralRecordSets = (
     )
   );
 
-export const haveEquivalentRecordSetBindings = (
+const haveEquivalentRecordSetBindings = (
   existing: ReadonlyMap<
     string,
     CompiledSchemaRecordSet | StructuralCompiledSchemaRecordSet
@@ -868,7 +868,7 @@ export const haveEquivalentRecordSetBindings = (
   return true;
 };
 
-export const replaceCompiledPropertyDescriptors = (
+const replaceCompiledPropertyDescriptors = (
   schema: CompiledEditorSchema | StructuralCompiledEditorSchema,
   descriptors: ReadonlyMap<string, RuntimePropertyDescriptor>,
   recordSets: ReadonlyMap<string, CompiledSchemaRecordSet>,
@@ -913,7 +913,7 @@ export const replaceCompiledPropertyDescriptors = (
   return compiled;
 };
 
-export const toStructuralPropertyDescriptor = (
+const toStructuralPropertyDescriptor = (
   descriptor: PropertyValueDescriptor
 ): StructuralPropertyValueDescriptor => {
   const item =
@@ -989,7 +989,7 @@ export const stripCompiledEditorSchemaRuntimeValidations = (
   });
 };
 
-export const isBoundTo = (
+const isBoundTo = (
   schema: CompiledEditorSchema | StructuralCompiledEditorSchema,
   current: ReadonlyMap<string, RuntimePropertyDescriptor>,
   recordSets: ReadonlyMap<string, CompiledSchemaRecordSet>,

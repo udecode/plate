@@ -66,9 +66,10 @@ const stepBefore =
 
 const beforeBase = stepBefore('caret');
 
-export const contentBefore = stepBefore('content');
+export const contentBefore: EditorStaticApi['before'] = stepBefore('content');
 
-export const structuralBefore = stepBefore('structural');
+export const structuralBefore: EditorStaticApi['before'] =
+  stepBefore('structural');
 
 export const before: EditorStaticApi['before'] = (editor, at, options = {}) => {
   if (!options.match && options.matchString === undefined) {

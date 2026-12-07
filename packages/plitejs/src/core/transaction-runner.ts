@@ -278,7 +278,6 @@ import {
   getTransactionSnapshot,
   getTransactionSpecContext,
   getUpdateStartSnapshot,
-  getVersion,
   isInTransaction,
   markTransactionChanged,
   mergeStagedPluginReconfiguration,
@@ -2092,10 +2091,7 @@ export const enterEditorRead = (editor: Editor) => {
   };
 };
 
-export const incrementEditorTransactionDepth = (
-  editor: Editor,
-  depth: number
-) => {
+const incrementEditorTransactionDepth = (editor: Editor, depth: number) => {
   const owner = getEditorRuntimeOwner(editor);
   const context = getTransactionSpecContext(owner);
 
@@ -2107,7 +2103,7 @@ export const incrementEditorTransactionDepth = (
   getOwnerStore(owner).draft.depth = depth + 1;
 };
 
-export const decrementEditorTransactionDepth = (editor: Editor) => {
+const decrementEditorTransactionDepth = (editor: Editor) => {
   const owner = getEditorRuntimeOwner(editor);
   const context = getTransactionSpecContext(owner);
 
@@ -2124,7 +2120,7 @@ export const decrementEditorTransactionDepth = (editor: Editor) => {
   return nextDepth;
 };
 
-export const assertCanStartEditorWrite = (
+const assertCanStartEditorWrite = (
   editor: Editor,
   authority?: TransactionAuthority
 ) => {
@@ -2752,33 +2748,6 @@ export const setChildren = (
   );
 };
 
-export const deleteEditorRoot = (
-  editor: Editor,
-  root: string | null | undefined
-) => {
-  const targetRoot = root ?? MAIN_ROOT_KEY;
-
-  if (targetRoot === MAIN_ROOT_KEY) {
-    return;
-  }
-
-  const currentRoots =
-    getTransactionRunnerHost().getEditorDocumentRoots(editor);
-
-  if (!Object.hasOwn(currentRoots, targetRoot)) {
-    return;
-  }
-
-  if (!getTransactionSpecContext(editor)) {
-    throw new Error('Editor roots can only change inside editor.update.');
-  }
-
-  applyDocumentChangeStep(
-    editor,
-    getActiveDocumentChangeBuilder(editor).deleteRoot(targetRoot)
-  );
-};
-
 /**
  * Reads the owner's document, because a view's own document outside an update
  * holds only its root, where no set's owner is found.
@@ -3263,7 +3232,7 @@ export const syncImplicitTargetToCurrentSelection = (editor: Editor) => {
   snapshot.implicitTargetResolved = true;
 };
 
-export const transformImplicitTarget = (
+const transformImplicitTarget = (
   editor: Editor,
   change: DocumentChange,
   before: EditorDocumentValue,
@@ -3293,14 +3262,6 @@ export const transformImplicitTarget = (
     root,
     options
   ).selection;
-};
-
-export const getActiveImplicitTarget = (
-  editor: Editor
-): Selection | undefined => {
-  const snapshot = getTransactionSnapshot(editor);
-
-  return snapshot?.implicitTargetResolved ? snapshot.implicitTarget : undefined;
 };
 
 const getImplicitTargetContext = (editor: Editor, owner: Editor) => {
@@ -3428,14 +3389,6 @@ export const askImplicitTargetOnce = (
   }
 
   return moved;
-};
-
-export const setActiveImplicitTarget = (editor: Editor, target: Selection) => {
-  const snapshot = getTransactionSnapshot(editor);
-
-  if (snapshot?.implicitTargetResolved) {
-    snapshot.implicitTarget = target;
-  }
 };
 
 const moveImplicitTarget = (
@@ -5372,7 +5325,7 @@ export const applyUnnamedDocumentChange = (
   );
 };
 
-export const notifyListeners = (
+const notifyListeners = (
   editor: Editor,
   change: EditorCommit,
   registry = getPluginRegistry(editor)
@@ -5522,10 +5475,6 @@ const runEndedHandlers = (
       runEditorObserver(editor, 'after-commit', registered.ended);
     }
   }
-};
-
-export const incrementVersion = (editor: Editor) => {
-  setVersion(editor, getVersion(editor) + 1);
 };
 
 const createEditorUpdateDraftContext = (

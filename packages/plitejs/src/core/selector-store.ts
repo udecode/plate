@@ -620,7 +620,7 @@ const buildSyncDeps = (
   };
 };
 
-export type EditorSelectorSubscribeOptions = {
+type EditorSelectorSubscribeOptions = {
   hasExplicitEditor: boolean;
   resolve: () => AnyEditor | undefined;
   subscribeTarget?: (onTargetChange: () => void) => () => void;

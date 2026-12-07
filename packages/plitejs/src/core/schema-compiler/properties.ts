@@ -667,7 +667,7 @@ export const tracksPlaces = (
   return tracks;
 };
 
-export const leftOutDefaultOf = ({ descriptor }: MutableProperty) =>
+const leftOutDefaultOf = ({ descriptor }: MutableProperty) =>
   unwrittenAs(descriptor, descriptor.default) === 'left-out'
     ? stableStringify(descriptor.default)
     : null;

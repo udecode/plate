@@ -3193,18 +3193,5 @@ export {
   hasV4ReplayCandidateSteps,
   rebaseV4ForReplay as resolveV4Replay,
   resolveV4HistoryStepsInternal as resolveV4HistorySteps,
-  type ReplayPieceProps,
-  type V4HistoryStepResolveInput,
-  type V4HistoryStepResolveResult,
-  type V4ReplayRebaseOptions as V4ReplaySchema,
-  type V4ReplayRebaseResult,
   type ValidateReplayChildren,
 } from './resolve-batch';
-
-export type V4RebasePolicy =
-  | (V4RebaseOptions & Readonly<{ mode?: 'escalate' }>)
-  | (V4RebaseOptions &
-      Readonly<{
-        mode: 'resolve';
-        schema?: import('./resolve-batch').V4ReplayRebaseOptions;
-      }>);

@@ -93,7 +93,7 @@ export type EvaluatedOutboxIntent = Readonly<{
   trigger: string;
 }>;
 
-export const isValidTriggerId = (value: unknown): value is string =>
+const isValidTriggerId = (value: unknown): value is string =>
   typeof value === 'string' && IDENTIFIER_PATTERN.test(value);
 
 export const isValidOutboxTopic = (value: unknown): value is string =>

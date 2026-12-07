@@ -51,17 +51,15 @@ type EditorTxGroupFactory<TEditor extends Editor> = (
   context: EditorUpdateContext<TEditor>
 ) => unknown;
 
-export type EditorStateGroupRegistration<TEditor extends Editor = Editor> =
-  Readonly<{
-    pluginName: string;
-    factory: EditorStateGroupFactory<TEditor>;
-  }>;
+type EditorStateGroupRegistration<TEditor extends Editor = Editor> = Readonly<{
+  pluginName: string;
+  factory: EditorStateGroupFactory<TEditor>;
+}>;
 
-export type EditorTxGroupRegistration<TEditor extends Editor = Editor> =
-  Readonly<{
-    pluginName: string;
-    factory: EditorTxGroupFactory<TEditor>;
-  }>;
+type EditorTxGroupRegistration<TEditor extends Editor = Editor> = Readonly<{
+  pluginName: string;
+  factory: EditorTxGroupFactory<TEditor>;
+}>;
 
 export type CompiledCommandPipeline = Readonly<{
   descriptor: object;
@@ -126,12 +124,12 @@ type PluginRegistryStore = {
   teardown: PluginTeardownState | null;
 };
 
-export type EditorEffectTypeRegistration = Readonly<{
+type EditorEffectTypeRegistration = Readonly<{
   pluginName: string;
   type: EditorEffectType;
 }>;
 
-export type EditorStateFieldRegistration = Readonly<{
+type EditorStateFieldRegistration = Readonly<{
   pluginName: string;
   field: EditorStateField<any>;
 }>;

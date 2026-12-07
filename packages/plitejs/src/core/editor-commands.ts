@@ -231,12 +231,12 @@ const locateTextOptionsAt = <
   return locateOptionsAt(input, place);
 };
 
-export type AddMarkCommand = {
+type AddMarkCommand = {
   key: string;
   value: unknown;
 };
 
-export type CollapseSelectionCommand = {
+type CollapseSelectionCommand = {
   options?: SelectionCollapseOptions;
 };
 
@@ -246,32 +246,28 @@ export type DeleteCommand = {
 };
 
 /** Input for the `slice.delete` command. */
-export type DeleteSliceCommand = {
+type DeleteSliceCommand = {
   at?: TextTarget;
   direction: 'backward' | 'forward';
 };
 
-export type InsertBreakCommand = void;
-
-export type InsertNodesCommand = {
+type InsertNodesCommand = {
   nodes: Descendant | readonly Descendant[];
   options?: CommandTargetOptions<
     NodeInsertNodesOptions<Node, NodeTypeSelector | undefined>
   >;
 };
 
-export type InsertSoftBreakCommand = void;
-
-export type InsertTextCommand = {
+type InsertTextCommand = {
   options?: CommandTargetOptions<TextInsertTextOptions, TextTarget>;
   text: string;
 };
 
-export type MoveSelectionCommand = {
+type MoveSelectionCommand = {
   options?: SelectionMoveOptions;
 };
 
-export type RemoveMarkCommand = {
+type RemoveMarkCommand = {
   key: string;
 };
 
@@ -279,7 +275,7 @@ export type RemoveNodesCommand = {
   options?: CommandTargetOptions<NodeRemoveNodesOptions>;
 };
 
-export type SelectCommand = {
+type SelectCommand = {
   target: EditorSelection | Location;
 };
 
@@ -288,7 +284,7 @@ export type SetNodesCommand = {
   props: Partial<NodeProps>;
 };
 
-export type SetSelectionCommand = {
+type SetSelectionCommand = {
   props: Partial<Range>;
 };
 
@@ -297,13 +293,13 @@ export type ReplaceSliceCommand = {
   slice: ContentSlice;
 };
 
-export type ToggleMarkCommand = {
+type ToggleMarkCommand = {
   key: string;
   options?: EditorToggleMarkOptions;
   value: unknown;
 };
 
-export type ToggleBlockCommand = {
+type ToggleBlockCommand = {
   options?: EditorToggleBlockOptions;
   props: Partial<NodeProps<Element>> & { type: string };
 };

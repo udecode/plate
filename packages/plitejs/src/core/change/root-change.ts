@@ -139,7 +139,7 @@ export type RootChangeJson = ReadonlyArray<{
   replacement?: readonly JsonTokenData[];
 }>;
 
-export const normalizePropertyDelta = (
+const normalizePropertyDelta = (
   delta: NodePropertyDelta
 ): readonly PropertyModification[] => {
   assertEditorJsonValue(delta, 'Node property delta');
@@ -330,7 +330,7 @@ const betweenPropertyModifications = (
       )
   );
 
-export const invertPropertyModifications = (
+const invertPropertyModifications = (
   props: Readonly<JsonRecord>,
   modifications: readonly PropertyModification[]
 ) => {
@@ -384,7 +384,7 @@ export const invertPropertyModifications = (
   return Object.freeze(inverse);
 };
 
-export const propertyModificationToJSON = (
+const propertyModificationToJSON = (
   modification: PropertyModification
 ): PropertyModificationJson =>
   modification.type === 'set'
@@ -401,9 +401,7 @@ export const propertyModificationToJSON = (
           values: cloneJson(modification.values),
         };
 
-export const propertyModificationFromJSON = (
-  value: unknown
-): PropertyModification => {
+const propertyModificationFromJSON = (value: unknown): PropertyModification => {
   if (!isRecord(value)) throw new Error('Invalid property delta JSON.');
 
   const { key, type } = value;
@@ -427,7 +425,7 @@ export const propertyModificationFromJSON = (
   throw new Error('Invalid property delta JSON.');
 };
 
-export const propertyModificationsFromJSON = (value: unknown) => {
+const propertyModificationsFromJSON = (value: unknown) => {
   if (
     !isRecord(value) ||
     value.version !== 1 ||
@@ -468,7 +466,7 @@ export const propertyDeltaFromModifications = (
   });
 };
 
-export const applyPropertyModificationsToSlice = (
+const applyPropertyModificationsToSlice = (
   slice: PreparedTokenSlice,
   modifications: readonly PropertyModification[]
 ) => {
@@ -506,7 +504,7 @@ export type PropertyChange = {
   to: number;
 };
 
-export type ChangeSetApplyFallbackReason =
+type ChangeSetApplyFallbackReason =
   | 'ambiguous-replacement-position'
   | 'invalid-property-target'
   | 'mixed-properties-and-replacements'
@@ -519,7 +517,7 @@ export type MutableChangeSetApplyWork = {
   localizedReplacements: number;
 };
 
-export const CHANGE_SET_APPLY_STATS = new WeakMap<
+const CHANGE_SET_APPLY_STATS = new WeakMap<
   RootChange,
   Readonly<{
     ancestorPaths: ReadonlyArray<readonly number[]>;
@@ -691,7 +689,7 @@ export const addSection = (
   data.push(value);
 };
 
-export const composeSections = (
+const composeSections = (
   sectionsA: readonly number[],
   dataA: readonly SectionData[],
   sectionsB: readonly number[],
@@ -1648,7 +1646,7 @@ export const transformChange = (
   }
 };
 
-export const ancestorType = (type: unknown) =>
+const ancestorType = (type: unknown) =>
   typeof type === 'string' ? type : 'element';
 
 export const getDocumentPropertyContext = (
@@ -1765,16 +1763,16 @@ export const collapseElementPropertyWrites = (
   return collapsed ? RootChange.fromSections(sections, data) : change;
 };
 
-export const TREE_DIFF_MATRIX_LIMIT = 4096;
-export const TREE_DIFF_TEXT_BOUNDARY = 128;
+const TREE_DIFF_MATRIX_LIMIT = 4096;
+const TREE_DIFF_TEXT_BOUNDARY = 128;
 
-export type NodeTextBoundary = Readonly<{
+type NodeTextBoundary = Readonly<{
   length: number;
   prefix: string;
   suffix: string;
 }>;
 
-export const commonTextPrefixLength = (left: string, right: string) => {
+const commonTextPrefixLength = (left: string, right: string) => {
   const limit = Math.min(left.length, right.length);
   let length = 0;
 
@@ -1783,7 +1781,7 @@ export const commonTextPrefixLength = (left: string, right: string) => {
   return length;
 };
 
-export const commonTextSuffixLength = (
+const commonTextSuffixLength = (
   left: string,
   right: string,
   limit = Math.min(left.length, right.length)
@@ -1803,7 +1801,7 @@ export const commonTextSuffixLength = (
  * otherwise retain an opening token on one inserted sibling and that node's
  * content/closing token on another, splitting one node key in two.
  */
-export const createStructurallyAlignedChanges = (
+const createStructurallyAlignedChanges = (
   before: DocumentIndex,
   after: DocumentIndex,
   options: BetweenOptions

@@ -20,11 +20,8 @@ export { readEditorOptions } from './editor-options';
 export { sha256HexSync } from '../core/sha256';
 export {
   claimsHistoryReplay,
-  getDocumentValueNode,
-  getEditorCommitNode,
   getEditorCommitSnapshot,
   getEditorCommitValue,
-  isRootSelectionChanged,
 } from '../core/commit';
 export { subscribePublishedCommits } from '../core/commit-publication';
 export {
@@ -53,7 +50,6 @@ export {
   readRecord,
   type RecordSetVersion,
   recordSetChanges,
-  recordSetIds,
 } from '../core/record-store';
 export {
   markRootViewInteraction,
@@ -100,7 +96,6 @@ export {
   type EditorBranchFactoryInput,
 } from '../core/branch';
 export { setEditorDefaultAuthor } from '../core/public-state';
-export { isAuthorId } from '../core/authored-document-capability';
 export {
   createAuthoredEditorView,
   getCarriedCaretEditor,
@@ -251,7 +246,6 @@ export {
   type EditorDocumentShapeIssue,
   type EditorRecordIssue,
   getEditorDocumentShapeIssueMessage,
-  isEnvelopeInput,
   readDocumentRecord,
   readPersistedEnvelope,
   readStoredEditorDocument,
@@ -270,13 +264,11 @@ export {
   hasAuthoredPendingInsertion,
   hasAuthoredRuntime,
   isAuthoredFormatOnlyPropertyWrite,
-  isAuthoredPreview,
   liftAuthoredRange,
   liftAuthoredViewRange,
   readAuthoredChangeBridge,
   readAuthoredProjectedRoot,
   readEditorSyncAccess,
-  readShownPreview,
   readAuthoredView,
   withStoredAuthoredRead,
 } from '../core/authored-runtime';
@@ -289,12 +281,6 @@ export {
   isDocumentView,
   withDocumentViewRead,
 } from '../core/document-view-read';
-export {
-  getReaderRange,
-  MAIN_ROOT_KEY,
-  readDocumentRootChildren,
-  readNamedRootChildren,
-} from './root-location';
 export { readDocumentRange } from './document-range';
 export { vetoesWrite } from '../core/node-write-veto';
 export { buildDefaultChild } from '../editor/insert-default-child';

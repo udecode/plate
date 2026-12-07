@@ -299,7 +299,7 @@ export type StoredTarget =
   | Readonly<{ kind: 'stored'; target: EditorSelectionTarget }>
   | Readonly<{ kind: 'unmapped' }>;
 
-export type AuthoredChangeBridge = Readonly<{
+type AuthoredChangeBridge = Readonly<{
   change: (
     id: string,
     incarnation?: string

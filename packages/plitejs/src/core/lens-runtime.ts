@@ -41,7 +41,6 @@ import { type ProjectionLane, getOrCreateNodeKey } from '../utils/node-keys';
 import {
   type ActiveLensProjection,
   type ActiveProjectionLane,
-  getActiveScopeFrame,
   getLensIndexHost,
   withActiveScopeFrame,
 } from './active-scope';
@@ -88,12 +87,6 @@ import {
   type InternalRecordSetLens,
   getInternalEditorLens,
 } from './lens';
-import {
-  getEditorViewLens,
-  getViewLensSession,
-  isEditorLensView,
-  registerViewLensSession,
-} from './lens-host';
 import {
   type CompiledElementTextMask,
   type ElementTextMaskStack,
@@ -242,19 +235,6 @@ export type LiftedViewRange = Readonly<{
   vStart: number;
   visibleRanges: readonly Range[];
 }>;
-
-export {
-  getEditorViewLens,
-  getViewLensSession,
-  isEditorLensView,
-  registerViewLensSession,
-};
-
-/** Return the active `ActiveLensProjection` in the current read scope, if any. */
-export const getActiveLensProjection = (
-  editor: EditorRuntimeCarrier
-): ActiveLensProjection | undefined =>
-  getActiveScopeFrame(editor).lensProjection;
 
 /** Return the active `ActiveLensDraftScope` on `editor`'s owner draft, if any. */
 export const getActiveLensDraftScope = (

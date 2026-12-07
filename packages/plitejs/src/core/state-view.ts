@@ -157,7 +157,6 @@ import {
   getTransactionSnapshot,
   getTransactionSpecContext,
   getVersion,
-  hasInitializedOwnerStore,
   isInTransaction,
   localizeLocation,
   type NodeMatchOptions,
@@ -4085,11 +4084,6 @@ export const evaluateSchemaCanWrap = <V extends Value>(
 
   return withActiveSchemaReadScope(editor, run);
 };
-
-export const hasInternalEditorState = (value: unknown): value is Editor =>
-  typeof value === 'object' &&
-  value !== null &&
-  hasInitializedOwnerStore(value as Editor);
 
 export const getSnapshot = (editor: Editor): EditorSnapshot => {
   const projection = getReadProjection(editor);

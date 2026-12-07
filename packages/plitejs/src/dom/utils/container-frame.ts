@@ -149,7 +149,7 @@ const parseCssZoom = (style: CSSStyleDeclaration): number => {
  * `container`, returning `null` under rotated, skewed, or zero-scale
  * transforms.
  */
-export const computeAxisAlignedScale = (
+const computeAxisAlignedScale = (
   container: HTMLElement,
   containerRect: ViewportRect
 ): Readonly<{ scaleX: number; scaleY: number }> | null => {

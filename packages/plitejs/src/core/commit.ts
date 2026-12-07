@@ -15,7 +15,7 @@ import type {
   TopLevelRuntimeRange,
   Value,
 } from '../interfaces/editor';
-import { NodeApi, type Descendant, type NodeEntry } from '../interfaces/node';
+import { NodeApi, type Descendant } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';
 import { type Range, RangeApi } from '../interfaces/range';
 import type { RecordSetHandle } from '../interfaces/schema';
@@ -183,7 +183,7 @@ export type EditorCommitSettlement = Readonly<{
  * A commit that settled a decision's text, split into what takes the
  * settlement back and what undoes the rest.
  */
-export type EditorCommitSplit = Readonly<{
+type EditorCommitSplit = Readonly<{
   rest: DocumentChange;
   takeBack: DocumentChange;
 }>;
@@ -292,19 +292,6 @@ export const getEditorCommitSnapshot = <V extends Value>(
   cache.set(root, frozen);
 
   return frozen;
-};
-
-/** @internal */
-export const getEditorCommitNode = (
-  commit: EditorCommit,
-  nodeKey: NodeKey,
-  root: RootKey = 'main'
-): NodeEntry<Descendant> | null => {
-  const path = getEditorCommitSnapshot(commit, root).index.pathOf(nodeKey);
-  const node =
-    path && getDocumentValueNode(getEditorCommitValue(commit), path, root);
-
-  return path && node ? [node, path] : null;
 };
 
 /** @internal */

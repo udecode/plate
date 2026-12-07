@@ -5137,7 +5137,10 @@
         "!test/tabbable/react/**",
         "!test/tabbable/react.*",
         "!test/tabbable/react-*",
-        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "test/parseHtmlSliceContent.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -5309,8 +5312,11 @@
         "test/features/details/**",
         "test/features/details.*",
         "test/features/details-*",
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
-        "src/authored/__tests__/authoredTestApi.ts"
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "src/authored/__tests__/authoredTestApi.ts",
+        "test/parseHtmlSliceContent.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -5425,7 +5431,10 @@
         "test/docx/export/**",
         "test/docx/export.*",
         "test/docx/export-*",
-        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "test/docx-zip-test-support.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -5489,6 +5498,7 @@
         "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
         "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "test/docx-zip-test-support.ts",
         "test/testing/index.ts"
       ],
       "env": [
@@ -5603,7 +5613,10 @@
         "test/features/field/**",
         "test/features/field.*",
         "test/features/field-*",
-        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "test/docx-zip-test-support.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -6087,6 +6100,7 @@
         "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
         "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "test/parseHtmlSliceContent.ts",
         "test/testing/index.ts"
       ],
       "env": [
@@ -6112,7 +6126,10 @@
         "test/features/mention/**",
         "test/features/mention.*",
         "test/features/mention-*",
-        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "test/parseHtmlSliceContent.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -6867,6 +6884,7 @@
         "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
         "src/authored/__tests__/authoredTestApi.ts",
         "src/features/details/__tests__/detailsConversionFixture.ts",
+        "test/parseHtmlSliceContent.ts",
         "test/testing/index.ts"
       ],
       "env": [
@@ -6928,7 +6946,11 @@
         "test/features/basic-styles/**",
         "test/features/basic-styles.*",
         "test/features/basic-styles-*",
-        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "test/docx-zip-test-support.ts",
+        "test/parseHtmlSliceContent.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -7049,8 +7071,11 @@
         "test/features/indent/**",
         "test/features/indent.*",
         "test/features/indent-*",
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
-        "src/features/details/__tests__/detailsConversionFixture.ts"
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "src/features/details/__tests__/detailsConversionFixture.ts",
+        "test/parseHtmlSliceContent.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -7082,6 +7107,7 @@
         "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
         "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "test/parseHtmlSliceContent.ts",
         "test/testing/index.ts"
       ],
       "env": [
@@ -7317,6 +7343,7 @@
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
         "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
         "src/authored/__tests__/authoredTestApi.ts",
+        "test/parseHtmlSliceContent.ts",
         "test/testing/index.ts"
       ],
       "env": [

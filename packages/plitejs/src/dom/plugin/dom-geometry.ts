@@ -365,7 +365,7 @@ export const getPliteStringLength = (string: HTMLElement) => {
 export const PLITE_STRING_SELECTOR =
   '[data-editor-string], [data-editor-zero-width]';
 
-export const PLITE_TEXT_SEGMENT_SELECTOR =
+const PLITE_TEXT_SEGMENT_SELECTOR =
   '[data-editor-string], [data-editor-zero-width], [data-editor-decoration-replace]';
 
 const DECORATION_HOST_SELECTOR =

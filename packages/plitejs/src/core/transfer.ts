@@ -179,7 +179,7 @@ const pruneAndSort = (entries: ReadonlyArray<NodeEntry<Descendant>>) => {
   return kept;
 };
 
-export const expandSource = (from: AnyEditor, paths: readonly Path[]) => {
+const expandSource = (from: AnyEditor, paths: readonly Path[]) => {
   const expanded = executeEditorRead(
     from,
     editorReads.transfer.source,

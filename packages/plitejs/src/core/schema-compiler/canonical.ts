@@ -109,7 +109,7 @@ export const hasIncompatiblePersistedRepair = (
       !ADDITIVE_COMPATIBLE_REPAIR_CODES.has(repair.code)
   ) ?? false;
 
-export const refuseSchemaIdentity = (): never => {
+const refuseSchemaIdentity = (): never => {
   throw new TypeError('Not a schema identity.');
 };
 
@@ -186,7 +186,7 @@ export const canonicalJson = <TValue>(
 export const stableStringify = (value: unknown): string =>
   JSON.stringify(canonicalJson(value));
 
-export const omitDefaultBehaviorFlags = ({
+const omitDefaultBehaviorFlags = ({
   contentMarks,
   ownsExit,
   ...behavior

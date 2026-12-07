@@ -270,7 +270,7 @@ export const closeToken = (nodeKind: NodeKind): CloseToken =>
 export const textToken = (text: string): TextToken =>
   Object.freeze({ kind: 'text', text });
 
-export const normalizeTokens = (tokens: readonly JsonToken[]) => {
+const normalizeTokens = (tokens: readonly JsonToken[]) => {
   const normalized: JsonToken[] = [];
 
   for (const token of tokens) {
@@ -302,11 +302,11 @@ export type PreparedNodeSlice = Readonly<{
   nodeKeys: PreparedNodeKeyRange;
 }>;
 
-export const DOCUMENT_SLICE_TOKENS = new WeakMap<
+const DOCUMENT_SLICE_TOKENS = new WeakMap<
   PreparedTokenSlice,
   readonly JsonToken[]
 >();
-export const DOCUMENT_SLICE_OFFSETS = new WeakMap<
+const DOCUMENT_SLICE_OFFSETS = new WeakMap<
   PreparedTokenSlice,
   readonly number[]
 >();

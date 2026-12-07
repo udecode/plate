@@ -713,14 +713,3 @@ export function emitAnyEditorEffect<TValue>(
 ) {
   emitEditorEffectInternal(editor, type, value);
 }
-
-export const getStateFieldEffectTypes = (
-  editor: Editor
-): readonly EditorEffectType[] =>
-  Object.freeze(
-    [...getStateFieldMap(editor).values()].flatMap((field) => {
-      const { effect } = getStateFieldRuntime(field);
-
-      return effect ? [effect] : [];
-    })
-  );

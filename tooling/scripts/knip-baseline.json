@@ -223,303 +223,30 @@
       "linksIn",
       "projectAuthoredFragment"
     ],
-    "packages/plitejs/src/core/anchor-shared.ts": [
-      "anchorOwnerOf",
-      "pointRoot"
-    ],
-    "packages/plitejs/src/core/anchor-state.ts": [
-      "discardAnchorTransaction",
-      "RECOVERY_ASSOCIATION_MASK",
-      "RECOVERY_KIND_MASK",
-      "RECOVERY_PATH_MODE_MASK",
-      "RECOVERY_RECORD_SIZE"
-    ],
-    "packages/plitejs/src/core/causal/step-closure.ts": ["cloneJson"],
-    "packages/plitejs/src/core/change-events.ts": [
-      "forEachEditorNodeChange",
-      "forEachEditorTextChange"
-    ],
-    "packages/plitejs/src/core/change/builder.ts": [
-      "PREPARED_DOCUMENT_CHANGES"
-    ],
-    "packages/plitejs/src/core/change/carried-projection.ts": [
-      "CarriedProjectionError"
-    ],
-    "packages/plitejs/src/core/change/document-change.ts": [
-      "assertNamedDocumentRootKey",
-      "callStructuralCollectionMethod",
-      "freezeReadonlySet",
-      "freezeRootClassification",
-      "hasFunctions",
-      "readStructuralCollection",
-      "readStructuralSet"
-    ],
+    "packages/plitejs/src/core/anchor-state.ts": ["RECOVERY_RECORD_SIZE"],
+    "packages/plitejs/src/core/change-events.ts": ["forEachEditorNodeChange"],
     "packages/plitejs/src/core/change/record.ts": ["FactsJsonError"],
-    "packages/plitejs/src/core/change/root-change.ts": [
-      "ancestorType",
-      "applyPropertyModificationsToSlice",
-      "CHANGE_SET_APPLY_STATS",
-      "changeText",
-      "commonTextPrefixLength",
-      "commonTextSuffixLength",
-      "composeSections",
-      "createStructurallyAlignedChanges",
-      "invertPropertyModifications",
-      "normalizePropertyDelta",
-      "propertyModificationFromJSON",
-      "propertyModificationsFromJSON",
-      "propertyModificationToJSON",
-      "TREE_DIFF_MATRIX_LIMIT",
-      "TREE_DIFF_TEXT_BOUNDARY"
-    ],
-    "packages/plitejs/src/core/change/schema-containment.ts": [
-      "checkRelocatedContainment"
-    ],
-    "packages/plitejs/src/core/change/text-leaf-boundary.ts": [
-      "shiftMergedEmptyTextDeletion"
-    ],
-    "packages/plitejs/src/core/change/tokens.ts": [
-      "DOCUMENT_SLICE_OFFSETS",
-      "DOCUMENT_SLICE_TOKENS",
-      "normalizeTokens"
-    ],
-    "packages/plitejs/src/core/change/v4/builder-recorder.ts": [
-      "elementStreamLength"
-    ],
-    "packages/plitejs/src/core/change/v4/ids.ts": ["remapV4StepIds"],
-    "packages/plitejs/src/core/change/v4/record-steps.ts": [
-      "composePropDeltas",
-      "invertPropDelta",
-      "readRecordSetMemberWriteId"
-    ],
-    "packages/plitejs/src/core/change/v4/text-ot.ts": ["getDefined"],
+    "packages/plitejs/src/core/change/root-change.ts": ["changeText"],
     "packages/plitejs/src/core/change/v4/types.ts": [
-      "assertNonEmptyId",
-      "assertNonNegativeInt",
-      "assertSafePropKey",
-      "assertSafeV4Key",
-      "assertV4Place",
       "readV4BuilderFallbackDiffs",
       "resetV4BuilderFallbackDiffs"
     ],
-    "packages/plitejs/src/core/document-fit.ts": ["compileDocumentFitter"],
     "packages/plitejs/src/core/editor-view-lifetime.ts": [
       "registerEditorViewLifetimeCleanup"
     ],
-    "packages/plitejs/src/core/element-owned-root-index.ts": [
-      "getElementOwnedRootIndex"
-    ],
     "packages/plitejs/src/core/height-map.ts": ["inspectHeightMapBalance"],
-    "packages/plitejs/src/core/insert-limit.ts": ["limitFragmentInsert"],
-    "packages/plitejs/src/core/lens-bootstrap.ts": ["ensureLensRuntimeHost"],
-    "packages/plitejs/src/core/lens-runtime.ts": [
-      "getActiveLensProjection",
-      "getEditorViewLens",
-      "getViewLensSession",
-      "isEditorLensView",
-      "registerViewLensSession"
-    ],
-    "packages/plitejs/src/core/lens-text-mask.ts": [
-      "cloneTextMaskStack",
-      "compileElementTextMask",
-      "mapCanonicalOffsetToViewSingle",
-      "mapViewOffsetToCanonicalSingle",
-      "mapViewRangeToCanonicalSingle",
-      "normalizeTextMasks"
-    ],
-    "packages/plitejs/src/core/missing-reference.ts": ["isMissingReference"],
-    "packages/plitejs/src/core/node-selection.ts": ["getGridStructure"],
-    "packages/plitejs/src/core/plugin-definition.ts": ["PLUGIN_STATE"],
-    "packages/plitejs/src/core/plugin-dispatch.ts": ["callPluginUpdateMethod"],
-    "packages/plitejs/src/core/plugin-lifecycle.ts": [
-      "releaseActivation",
-      "releasePluginRecords"
-    ],
-    "packages/plitejs/src/core/plugin-portals.ts": ["createPluginUpdatePortal"],
     "packages/plitejs/src/core/plugin-publication.ts": [
       "preparePluginPublication"
     ],
-    "packages/plitejs/src/core/plugin.ts": [
-      "createPluginUpdatePortal",
-      "getCandidateEditorApiValue",
-      "getCandidatePluginApi",
-      "preparePluginPublication"
-    ],
-    "packages/plitejs/src/core/public-root.ts": ["getPublicExplicitRangeRoot"],
-    "packages/plitejs/src/core/public-state.ts": [
-      "assertCanStartEditorWrite",
-      "decrementEditorTransactionDepth",
-      "deleteEditorRoot",
-      "extendTransactionSpec",
-      "fitSliceChildren",
-      "getActiveImplicitTarget",
-      "getActiveUpdateView",
-      "getEditorNodeKeyForNode",
-      "getEditorTransactionDepth",
-      "getStateFieldEffectTypes",
-      "hasInternalEditorState",
-      "incrementEditorTransactionDepth",
-      "incrementVersion",
-      "isEditorCompositionPending",
-      "isModelEditorViewing",
-      "markTransactionChanged",
-      "notifyListeners",
-      "registerTransactionViewRuntimeHost",
-      "setActiveImplicitTarget",
-      "setEditorMaxLength",
-      "transformImplicitTarget"
-    ],
-    "packages/plitejs/src/core/record-schema.ts": [
-      "assertRecordFieldExists",
-      "getRecordSetFieldAcl"
-    ],
-    "packages/plitejs/src/core/record-store.ts": [
-      "EditorRecordConflictError",
-      "recordPutsOf",
-      "recordStoresEqual"
-    ],
-    "packages/plitejs/src/core/reserved-element-id.ts": [
-      "ELEMENT_ID_MINT_DRAWS",
-      "RESERVED_ELEMENT_ID_PROPERTY_ID"
-    ],
-    "packages/plitejs/src/core/schema-compiler/canonical.ts": [
-      "omitDefaultBehaviorFlags",
-      "refuseSchemaIdentity"
-    ],
-    "packages/plitejs/src/core/schema-compiler/content.ts": [
-      "compileContentRule"
-    ],
-    "packages/plitejs/src/core/schema-compiler/contract.ts": [
-      "contractContentProgram",
-      "contractContentRoot",
-      "contractElement",
-      "contractRoot",
-      "contractSlicePolicy",
-      "contractStringSets",
-      "editorSchemaContractFingerprint",
-      "isContractConstructionPlan",
-      "isContractContentProgram",
-      "isContractContentRoot",
-      "isContractDescriptor",
-      "isContractElement",
-      "isContractElementBehavior",
-      "isContractElementStructure",
-      "isContractEntryArray",
-      "isContractLanding",
-      "isContractProperty",
-      "isContractRoot",
-      "isContractStructureProperty",
-      "isContractTarget",
-      "isContractUnique",
-      "isEditorSchemaContractCoreShape",
-      "isRecord",
-      "isStringArray",
-      "mapEntries"
-    ],
-    "packages/plitejs/src/core/schema-compiler/derived-queries.ts": [
-      "contentPlaceOf",
-      "splitKeysOf"
-    ],
-    "packages/plitejs/src/core/schema-compiler/index.ts": [
-      "EditorSchemaCompileError",
-      "getRegisteredSetValuedResolver"
-    ],
-    "packages/plitejs/src/core/schema-compiler/overrides.ts": [
-      "canonicalDeclaration",
-      "getSchemaContributionDeclarationKey",
-      "remapSchemaContent",
-      "remapSchemaContentRootInput",
-      "remapSchemaContentRule",
-      "remapSchemaTarget",
-      "remapSchemaType",
-      "SCHEMA_CONTRIBUTION_DECLARATION_KEYS"
-    ],
-    "packages/plitejs/src/core/schema-compiler/properties.ts": [
-      "leftOutDefaultOf"
-    ],
-    "packages/plitejs/src/core/schema-compiler/runtime-bindings.ts": [
-      "collectRuntimePropertyDescriptors",
-      "getRuntimeGeneratorBinding",
-      "getRuntimeValidationBinding",
-      "haveEquivalentRecordSetBindings",
-      "haveEquivalentRuntimeValidationBindings",
-      "isBoundTo",
-      "replaceCompiledPropertyDescriptors",
-      "toStructuralPropertyDescriptor",
-      "toStructuralRecordSets"
-    ],
-    "packages/plitejs/src/core/schema-compiler/targets.ts": [
-      "collectTargetAtoms",
-      "getTargetDepth",
-      "representativeTypes"
-    ],
-    "packages/plitejs/src/core/schema-compiler/types.ts": [
-      "COMPLETE_SCHEMA_LINEAGE_FIELDS",
-      "schemaVoidKinds"
-    ],
-    "packages/plitejs/src/core/schema-compiler/validation.ts": [
-      "DEFAULT_DERIVED_EDITOR_SCHEMA",
-      "DEFAULT_DERIVED_EDITOR_SCHEMA_RECORD"
-    ],
-    "packages/plitejs/src/core/schema-lens.ts": [
-      "deriveSchemaLensWrapperId",
-      "getSchemaLensGraphEditorFactory",
-      "SCHEMA_LENS_WRAPPER_PREFIX"
-    ],
-    "packages/plitejs/src/core/screen-reader-announcement.ts": [
-      "SCREEN_READER_ANNOUNCEMENT_EFFECT_KEY"
-    ],
+    "packages/plitejs/src/core/public-state.ts": ["setEditorMaxLength"],
+    "packages/plitejs/src/core/schema-lens.ts": ["deriveSchemaLensWrapperId"],
     "packages/plitejs/src/core/selector-dependencies.ts": [
       "commitMatchesSelectorDependencies"
     ],
-    "packages/plitejs/src/core/set-root.ts": ["settleRange"],
     "packages/plitejs/src/core/sha256.ts": ["sha256BitLengthWords"],
     "packages/plitejs/src/core/slice-fit.ts": ["fitSliceChildren"],
     "packages/plitejs/src/core/snapshot-index.ts": ["buildSnapshotIndex"],
-    "packages/plitejs/src/core/state-field-runtime.ts": [
-      "getStateFieldEffectTypes"
-    ],
-    "packages/plitejs/src/core/state-handles.ts": [
-      "peekUpdateAnnotationRuntime"
-    ],
-    "packages/plitejs/src/core/state-view.ts": ["hasInternalEditorState"],
-    "packages/plitejs/src/core/transaction-runner.ts": [
-      "assertCanStartEditorWrite",
-      "decrementEditorTransactionDepth",
-      "deleteEditorRoot",
-      "getActiveImplicitTarget",
-      "incrementEditorTransactionDepth",
-      "incrementVersion",
-      "notifyListeners",
-      "setActiveImplicitTarget",
-      "transformImplicitTarget"
-    ],
-    "packages/plitejs/src/core/transaction-view.ts": [
-      "registerTransactionViewRuntimeHost"
-    ],
-    "packages/plitejs/src/core/transfer-guard.ts": [
-      "ancestorsAt",
-      "landsMoved",
-      "nodeAt",
-      "noDroppedKeys",
-      "trackedPaths"
-    ],
-    "packages/plitejs/src/core/transfer.ts": ["expandSource"],
-    "packages/plitejs/src/core/trigger.ts": ["isValidTriggerId"],
-    "packages/plitejs/src/core/update-context.ts": ["normalizeUpdateTags"],
-    "packages/plitejs/src/core/update-policy.ts": ["normalizeUpdateTags"],
-    "packages/plitejs/src/core/view-carets.ts": [
-      "bookmarksOn",
-      "keyBookmark",
-      "nodeFallbackPoint",
-      "resolveBookmarkFallback",
-      "settlePlacement"
-    ],
-    "packages/plitejs/src/core/view-state.ts": [
-      "getEditorAdmissionRevision",
-      "isEditorCompositionPending"
-    ],
-    "packages/plitejs/src/core/whole-block-landing.ts": ["resolveLandingRange"],
+    "packages/plitejs/src/core/view-state.ts": ["isEditorCompositionPending"],
     "packages/plitejs/src/diff/lib/comparison-internal.ts": [
       "createAbortError",
       "hasComparisonElementIds"
@@ -528,93 +255,20 @@
       "renameCollidingBranchIds",
       "scalarPropsOf"
     ],
-    "packages/plitejs/src/dom/internal/index.ts": [
-      "auditDOMTextProofs",
-      "createCompiledHotkeyMatcher",
-      "createDOMPhaseScheduler",
-      "destroyEditorDOMPhaseSchedulerFallback",
-      "DOMCoverage",
-      "DOMIntegrityObserver",
-      "DOMSyncMutationOwnership",
-      "EDITOR_TO_DOM_SCROLL",
-      "getActiveElement",
-      "getDOMClipboardFormatKey",
-      "getElements",
-      "getEventTargetInRoot",
-      "getNodeDataAttributeKeys",
-      "installEditorDOMPhaseScheduler",
-      "isAfter",
-      "isBefore",
-      "isEditor",
-      "isElement",
-      "isLeaf",
-      "isNode",
-      "isString",
-      "isText",
-      "isUsableScrollRect",
-      "isVoid",
-      "keyToDataAttribute",
-      "normalizeDOMPoint",
-      "readDOMFragmentData",
-      "readDOMStringModelText",
-      "resolveDOMTextFlowPoint",
-      "resolveDOMTextFlowStringOffset",
-      "resolveLastEditorWindow",
-      "toScrollRect",
-      "writeDOMFragmentData",
-      "writeDOMRangeData"
-    ],
     "packages/plitejs/src/dom/plugin/dom-clipboard-runtime.ts": [
       "writeDOMFragmentData"
     ],
-    "packages/plitejs/src/dom/plugin/dom-coverage.ts": [
-      "DOM_COVERAGE_BOUNDARY_ATTRIBUTE",
-      "DOM_COVERAGE_BOUNDARY_EDGE_ATTRIBUTE",
-      "DOMCoverage"
-    ],
+    "packages/plitejs/src/dom/plugin/dom-coverage.ts": ["DOMCoverage"],
     "packages/plitejs/src/dom/plugin/dom-editor.ts": ["FOCUS_SETTLE_TIMEOUT"],
     "packages/plitejs/src/dom/plugin/dom-geometry.ts": [
-      "getVerticalNavigationCaretX",
-      "PLITE_TEXT_SEGMENT_SELECTOR"
-    ],
-    "packages/plitejs/src/dom/plugin/dom-node-path.ts": [
-      "getPliteDOMRuntimePath",
-      "isSamePath"
-    ],
-    "packages/plitejs/src/dom/plugin/dom-root-runtime.ts": [
-      "findEditorDOMRootRuntimeOrLastActive",
-      "getEditorDOMRoot"
+      "getVerticalNavigationCaretX"
     ],
     "packages/plitejs/src/dom/plugin/dom-text-display.ts": [
       "formatDisplayedDOMStringData",
       "readDOMStringModelText"
     ],
-    "packages/plitejs/src/dom/plugin/dom-text-freshness.ts": [
-      "drawsUnownedHostText"
-    ],
     "packages/plitejs/src/dom/plugin/dom-text-proofs.ts": [
       "auditDOMTextProofs"
-    ],
-    "packages/plitejs/src/dom/utils/container-frame.ts": [
-      "computeAxisAlignedScale"
-    ],
-    "packages/plitejs/src/dom/utils/dom.ts": [
-      "getEditableChild",
-      "getEditableChildAndIndex",
-      "getFragmentAttribute",
-      "isDOMComment"
-    ],
-    "packages/plitejs/src/dom/utils/plite-dom-markers.ts": [
-      "getElements",
-      "getNodeDataAttributeKeys",
-      "isEditor",
-      "isElement",
-      "isLeaf",
-      "isNode",
-      "isString",
-      "isText",
-      "isVoid",
-      "keyToDataAttribute"
     ],
     "packages/plitejs/src/editor-runtime-view.ts": [
       "getProposeOnlyViewCapability",
@@ -649,39 +303,30 @@
     "packages/plitejs/src/interfaces/editor.ts": [
       "addMark",
       "collapse",
-      "defineCommand",
       "delete",
       "deselect",
       "edges",
-      "elementReadOnly",
       "fragment",
-      "getFragment",
       "hasBlocks",
       "hasTexts",
       "insertNode",
       "insertNodes",
       "insertSoftBreak",
-      "install",
-      "isSelectable",
       "liftNodes",
       "mergeNodes",
       "moveNodes",
       "previous",
-      "read",
       "removeMark",
       "removeNodes",
-      "replaceChildren",
       "reset",
       "select",
       "setNodes",
       "setPoint",
       "setSelection",
       "splitNodes",
-      "toggleBlock",
       "toggleMark",
       "unsetNodes",
       "unwrapNodes",
-      "update",
       "wrapNodes"
     ],
     "packages/plitejs/src/internal/root-location.ts": [
@@ -1035,14 +680,7 @@
     ],
     "packages/plitejs/src/workspace/workspace.ts": ["isStagedBranchEditor"]
   },
-  "knip/unused-file": {
-    "packages/platejs/src/docx/docx-zip-test-support.ts": [
-      "packages/platejs/src/docx/docx-zip-test-support.ts"
-    ],
-    "packages/platejs/src/internal/testing/parseHtmlSliceContent.ts": [
-      "packages/platejs/src/internal/testing/parseHtmlSliceContent.ts"
-    ]
-  },
+  "knip/unused-file": {},
   "knip/unused-type": {
     "packages/platejs/src/ai/lib/editorAgentDispatcher.internal.ts": [
       "AgentDispatchContext",
@@ -1224,158 +862,11 @@
       "RecordedTextStrike"
     ],
     "packages/plitejs/src/authored/tree/resolve.ts": ["DecidingCards"],
-    "packages/plitejs/src/core/active-scope.ts": [
-      "ActiveReadProjection",
-      "ActiveReadSelection",
-      "ActiveRootScope"
-    ],
-    "packages/plitejs/src/core/anchor-state.ts": ["AnchorHistoryCapture"],
-    "packages/plitejs/src/core/authored-runtime.ts": [
-      "AuthoredChangeBridge",
-      "SyncClaimsReader"
-    ],
-    "packages/plitejs/src/core/causal/step-closure.ts": ["BlameAttribution"],
-    "packages/plitejs/src/core/change-sections.ts": ["DocumentChangeSection"],
-    "packages/plitejs/src/core/change/builder.ts": ["PreparedDocumentChange"],
-    "packages/plitejs/src/core/change/document-change.ts": [
-      "V4Place",
-      "V4PropDelta"
-    ],
-    "packages/plitejs/src/core/change/document-index.ts": [
-      "DecodeFrame",
-      "IndexEntry"
-    ],
+    "packages/plitejs/src/core/authored-runtime.ts": ["SyncClaimsReader"],
     "packages/plitejs/src/core/change/record.ts": [
-      "FactFault",
       "FactFaultReason",
       "FactTable"
     ],
-    "packages/plitejs/src/core/change/root-change.ts": [
-      "ChangeSetApplyFallbackReason",
-      "NodeTextBoundary"
-    ],
-    "packages/plitejs/src/core/change/v4/rebase.ts": [
-      "ReplayPieceProps",
-      "V4HistoryStepResolveInput",
-      "V4HistoryStepResolveResult",
-      "V4RebasePolicy",
-      "V4ReplayRebaseResult",
-      "V4ReplaySchema"
-    ],
-    "packages/plitejs/src/core/change/v4/resolve-batch.ts": [
-      "ReplayPieceProps"
-    ],
-    "packages/plitejs/src/core/commit.ts": ["EditorCommitSplit"],
-    "packages/plitejs/src/core/document-admission.ts": [
-      "DocumentAdmissionPart"
-    ],
-    "packages/plitejs/src/core/document-fit.ts": [
-      "CompiledDocumentFitter",
-      "FitElementIdMode"
-    ],
-    "packages/plitejs/src/core/editor-commands.ts": [
-      "AddMarkCommand",
-      "CollapseSelectionCommand",
-      "DeleteSliceCommand",
-      "InsertBreakCommand",
-      "InsertNodesCommand",
-      "InsertSoftBreakCommand",
-      "InsertTextCommand",
-      "MoveSelectionCommand",
-      "RemoveMarkCommand",
-      "SelectCommand",
-      "SetSelectionCommand",
-      "ToggleBlockCommand",
-      "ToggleMarkCommand"
-    ],
-    "packages/plitejs/src/core/height-map.ts": [
-      "HeightMapBlock",
-      "HeightMapEntry",
-      "HeightMapMeasurementUpdate",
-      "HeightMapMetaPatch",
-      "HeightMapPageBreakPushUpdate"
-    ],
-    "packages/plitejs/src/core/lens-change-project.ts": ["LensPresencePoint"],
-    "packages/plitejs/src/core/lens-text-mask.ts": ["CompiledTextMaskSpan"],
-    "packages/plitejs/src/core/owner-store.ts": [
-      "ActiveCaretRootWatch",
-      "ActiveTransactionDraft",
-      "CaretTargetWatch",
-      "CommitCoordinator",
-      "EditorSpeculativeRuntimeHooks",
-      "FrameIndexEntry",
-      "PendingCommitObserver"
-    ],
-    "packages/plitejs/src/core/plain-text.ts": [
-      "StructuralPlainTextEncodeContext",
-      "StructuralPlainTextEncoder"
-    ],
-    "packages/plitejs/src/core/plugin-definition.ts": ["PluginCleanup"],
-    "packages/plitejs/src/core/plugin-registry.ts": [
-      "EditorEffectTypeRegistration",
-      "EditorStateFieldRegistration",
-      "EditorStateGroupRegistration",
-      "EditorTxGroupRegistration"
-    ],
-    "packages/plitejs/src/core/plugin.ts": ["PreparedPluginPublication"],
-    "packages/plitejs/src/core/public-state.ts": [
-      "AdmittedRepair",
-      "EditorAdmissionCheck",
-      "InternalSliceChildrenTarget",
-      "InternalSlicePlacement",
-      "TransactionAuthority"
-    ],
-    "packages/plitejs/src/core/schema-compiler/fingerprint.ts": [
-      "SchemaFingerprintElementInput",
-      "SchemaFingerprintPropertyInput"
-    ],
-    "packages/plitejs/src/core/schema-compiler/index.ts": [
-      "EditorSchemaContractElementBehavior",
-      "StructuralCompiledSchemaProperty"
-    ],
-    "packages/plitejs/src/core/schema-compiler/overrides.ts": [
-      "ElementOverridePatch",
-      "PropertyOverridePatch"
-    ],
-    "packages/plitejs/src/core/schema-compiler/runtime-bindings.ts": [
-      "RuntimeComparablePropertyDescriptor",
-      "RuntimePropertyDescriptor"
-    ],
-    "packages/plitejs/src/core/schema-compiler/types.ts": [
-      "CompiledSchemaPropertyKeyPrefix",
-      "CompiledSchemaVocabulary",
-      "EditorSchemaContractEntry"
-    ],
-    "packages/plitejs/src/core/selector-dependencies.ts": [
-      "NormalizedIndexDependency",
-      "NormalizedRecordDependency"
-    ],
-    "packages/plitejs/src/core/selector-store.ts": [
-      "EditorSelectorSubscribeOptions"
-    ],
-    "packages/plitejs/src/core/set-root.ts": ["SettledRange"],
-    "packages/plitejs/src/core/slice-fit.ts": [
-      "InternalSliceChildrenTarget",
-      "InternalSlicePlacement"
-    ],
-    "packages/plitejs/src/core/slice-fit/compiled-slice-fitter.ts": [
-      "CompiledSliceFitter",
-      "InternalSliceFitTarget"
-    ],
-    "packages/plitejs/src/core/slice-fit/edge-plan.ts": [
-      "HeadEdgePlan",
-      "TailEdgePlan",
-      "TailLevelPlan"
-    ],
-    "packages/plitejs/src/core/slice-fit/frontier.ts": ["SliceFitContent"],
-    "packages/plitejs/src/core/slice-fit/origin.ts": ["FitRun"],
-    "packages/plitejs/src/core/state-handles.ts": [
-      "EffectSessionHistoryRuntime"
-    ],
-    "packages/plitejs/src/core/transaction-view.ts": [
-      "TransactionViewRuntimeHost"
-    ],
-    "packages/plitejs/src/core/view-carets.ts": ["MovedBookmark"],
     "packages/plitejs/src/diff/lib/comparison-align.ts": [
       "Anchor",
       "WholeRange"
@@ -1384,57 +875,12 @@
       "ComparisonRootIndex",
       "ComparisonTextSegment"
     ],
-    "packages/plitejs/src/dom/internal/index.ts": [
-      "DOMCoverageBoundaryAnchor",
-      "DOMCoverageBoundaryState",
-      "DOMCoveragePathRange",
-      "DOMCoverageRuntimeRange",
-      "DOMFragmentDataPayload",
-      "DOMIntegrityDiagnostics",
-      "DOMIntegrityObserverOptions",
-      "DOMPhaseSchedulerDiagnostics"
-    ],
-    "packages/plitejs/src/dom/plugin/dom-editor.ts": [
-      "DOMEditorClipboardInterface"
-    ],
-    "packages/plitejs/src/dom/plugin/dom-integrity-observer.ts": [
-      "DOMIntegrityCompositionLine"
-    ],
-    "packages/plitejs/src/dom/utils/dom.ts": ["DOMComment"],
     "packages/plitejs/src/editor-runtime-view.ts": [
       "ProjectedEditorViewCommit"
     ],
     "packages/plitejs/src/history/history-codec.ts": ["HistoryBatchJSON"],
     "packages/plitejs/src/history/history-selective.ts": [
       "PeerTextRestoreDedupResult"
-    ],
-    "packages/plitejs/src/interfaces/editor.ts": [
-      "CompatibleEditorRead",
-      "EditorAfterOptions",
-      "EditorApiValueFromPlugin",
-      "EditorBeforeOptions",
-      "EditorCoreApiGroups",
-      "EditorCorrectionQuery",
-      "EditorDirectedDeletionOptions",
-      "EditorDocumentRoots",
-      "EditorElementReadOnlyOptions",
-      "EditorElementSlicePolicy",
-      "EditorLastOptions",
-      "EditorReadCapabilities",
-      "EditorReadContinuation",
-      "EditorReadRequiredEditor",
-      "EditorReadValueFromPlugin",
-      "EditorResolvedInstalledPlugins",
-      "EditorSchemaCreate",
-      "EditorSelectionSetNodesOptions",
-      "EditorStringOptions",
-      "EditorUnhangRangeOptions",
-      "EditorUpdateValueApi",
-      "EditorVoidOptions",
-      "PluginChangeHandlers",
-      "PluginRegistry",
-      "PluginSchemaFactory",
-      "PluginSchemaFactoryContext"
     ],
     "packages/plitejs/src/internal/document-range.ts": ["DocumentRangeSource"],
     "packages/plitejs/src/internal/root-location.ts": ["RootVisibility"],

@@ -63,7 +63,7 @@ export const uniqueRefusalOf = (
   return null;
 };
 
-export const contentPlaceOf = (programId: string) => {
+const contentPlaceOf = (programId: string) => {
   const [kind, type, slot] = programId.split(':');
 
   if (kind === 'root') return type ? `root "${type}"` : 'the root';
@@ -139,7 +139,7 @@ const SPLIT_KEYS = new WeakMap<
   Readonly<{ dropped: ReadonlySet<string>; handover: ReadonlySet<string> }>
 >();
 
-export const splitKeysOf = (schema: CompiledEditorSchema) => {
+const splitKeysOf = (schema: CompiledEditorSchema) => {
   let keys = SPLIT_KEYS.get(schema);
 
   if (!keys) {

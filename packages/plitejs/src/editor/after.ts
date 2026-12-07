@@ -58,6 +58,6 @@ const stepAfter =
     return target;
   };
 
-export const after = stepAfter('caret');
+export const after: EditorStaticApi['after'] = stepAfter('caret');
 
-export const contentAfter = stepAfter('content');
+export const contentAfter: EditorStaticApi['after'] = stepAfter('content');

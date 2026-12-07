@@ -1573,7 +1573,7 @@ export const findEditorDOMRootRuntime = (
   return runtime?.connected && runtime.rootRef.current ? runtime : null;
 };
 
-export const findEditorDOMRootRuntimeOrLastActive = (
+const findEditorDOMRootRuntimeOrLastActive = (
   editor: object
 ): DOMRootRuntime | null => {
   const runtime = findEditorDOMRootRuntime(editor);
@@ -1588,7 +1588,7 @@ export const findEditorDOMRootRuntimeOrLastActive = (
 };
 
 /** Resolve the mounted DOM root that currently represents an editor. */
-export const getEditorDOMRoot = (editor: object): HTMLElement | null =>
+const getEditorDOMRoot = (editor: object): HTMLElement | null =>
   findEditorDOMRootRuntimeOrLastActive(editor)?.rootRef.current ?? null;
 
 /** Undefined permits direct DOM setup; null means mounted roots are ambiguous. */

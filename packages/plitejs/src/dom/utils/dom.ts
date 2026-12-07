@@ -19,14 +19,7 @@ const DOMText = globalThis.Text;
 const DOCUMENT_POSITION_PRECEDING = 2;
 const DOCUMENT_POSITION_FOLLOWING = 4;
 
-export type {
-  DOMComment,
-  DOMElement,
-  DOMNode,
-  DOMRange,
-  DOMSelection,
-  DOMStaticRange,
-};
+export type { DOMElement, DOMNode, DOMRange, DOMSelection, DOMStaticRange };
 
 export { DOMText };
 
@@ -60,7 +53,7 @@ export const getDefaultView = (value: unknown): Window | null => {
  * Check if a DOM node is a comment node.
  */
 
-export const isDOMComment = (value: unknown): value is DOMComment =>
+const isDOMComment = (value: unknown): value is DOMComment =>
   isDOMNode(value) && value.nodeType === 8;
 
 /**
@@ -217,7 +210,7 @@ export const normalizeDOMPoint = (domPoint: DOMPoint): DOMPoint => {
  * `direction`.
  */
 
-export const getEditableChildAndIndex = (
+const getEditableChildAndIndex = (
   parent: DOMElement,
   index: number,
   direction: 'forward' | 'backward'
@@ -272,7 +265,7 @@ export const getEditableChildAndIndex = (
  * `direction`.
  */
 
-export const getEditableChild = (
+const getEditableChild = (
   parent: DOMElement,
   index: number,
   direction: 'forward' | 'backward'
@@ -359,7 +352,7 @@ const catchEditorFragmentFormat =
   /\bdata-editor-fragment-format\s*=\s*(["'])(.*?)\1/i;
 
 /** Read an HTML clipboard envelope for the editor's configured format. */
-export const getFragmentAttribute = (
+const getFragmentAttribute = (
   dataTransfer: Pick<DataTransfer, 'getData'>,
   clipboardFormatKey = DEFAULT_CLIPBOARD_FORMAT_KEY
 ): string | void => {

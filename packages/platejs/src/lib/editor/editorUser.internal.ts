@@ -2,7 +2,6 @@ import {
   getInternalEditorRuntimeOwner,
   getInstalledPlugin,
   getViewAuthor,
-  isAuthorId,
   type RuntimeAnyEditor,
 } from '../../facade';
 import { DebugPlugin } from '../plugins/debug/DebugPlugin';
@@ -12,7 +11,7 @@ const LOCAL_USER_ID = 'local';
 
 export const resolveEditorUserId = (userId: string | undefined) => {
   if (!userId) return LOCAL_USER_ID;
-  if (!isAuthorId(userId)) {
+  if (userId.includes('\u0000')) {
     throw new Error(
       'createEditor({ userId }) cannot contain a NUL character, because authored changes store it as the author ID.'
     );

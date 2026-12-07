@@ -12,7 +12,6 @@ import { stripOverriddenPropDelta } from './text-ot';
 import {
   applyPropDeltaToRecord,
   assertV4Step,
-  invertPropDelta,
   isEmptyPropDelta,
   isSafeV4Key,
   normalizeV4SetValues,
@@ -181,7 +180,7 @@ export const readRecordFieldWriteId = (
     : baseOrField;
 };
 
-export const readRecordSetMemberWriteId = (
+const readRecordSetMemberWriteId = (
   records: RecordStore,
   recordSet: string,
   id: string,
@@ -919,7 +918,7 @@ export const invertV4RecordSteps = (
 };
 
 /** Compose two sequential `V4PropDelta` objects (`first` followed by `second`). */
-export const composePropDeltas = (
+const composePropDeltas = (
   first: V4PropDelta,
   second: V4PropDelta
 ): V4PropDelta => {
@@ -1620,5 +1619,3 @@ export const transformV4RecordStepPair = (
     ok: true,
   };
 };
-
-export { invertPropDelta };

@@ -25,7 +25,7 @@ export const parsePliteDOMPath = (value: string | null): Path | null => {
   return path.every(Number.isFinite) ? path : null;
 };
 
-export const getPliteDOMRuntimePath = <V extends Value>(
+const getPliteDOMRuntimePath = <V extends Value>(
   editor: DOMEditor<V>,
   element: HTMLElement
 ): Path | null => {
@@ -37,10 +37,6 @@ export const getPliteDOMRuntimePath = <V extends Value>(
     ? editor.read((state) => state.runtime.snapshot().index.pathOf(nodeKey))
     : null;
 };
-
-export const isSamePath = (left: Path, right: Path) =>
-  left.length === right.length &&
-  left.every((part, index) => part === right[index]);
 
 export const resolveMountedDOMPath = <V extends Value>(
   editor: DOMEditor<V>,

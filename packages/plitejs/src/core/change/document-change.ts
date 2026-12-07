@@ -98,18 +98,15 @@ import {
   isInternalRecordSet,
   V4_RECORD_META_SET,
   V4_REGISTER_SET,
-  type V4Place,
-  type V4PropDelta,
   type V4RecordStep,
   v4RootLifecycle,
   type V4Step,
 } from './v4/types';
 
-export type { DocumentChangeJson, V4Place, V4PropDelta, V4Step };
+export type { DocumentChangeJson, V4Step };
 
 export {
   assertDocumentRootKey,
-  assertNamedDocumentRootKey,
   isDocumentRootKey,
 } from '../../internal/root-location';
 
@@ -137,12 +134,12 @@ function assertDeletableRoot(root: string) {
   assertOwnKeyName(root);
 }
 
-export const hasFunctions = (
+const hasFunctions = (
   value: Record<PropertyKey, unknown>,
   keys: readonly PropertyKey[]
 ) => keys.every((key) => typeof value[key] === 'function');
 
-export const readStructuralCollection = (
+const readStructuralCollection = (
   value: unknown,
   methods: readonly PropertyKey[]
 ): readonly unknown[] | null => {
@@ -168,7 +165,7 @@ export const readStructuralCollection = (
   }
 };
 
-export const callStructuralCollectionMethod = (
+const callStructuralCollectionMethod = (
   collection: Record<PropertyKey, unknown>,
   method: PropertyKey,
   args: readonly unknown[] = []
@@ -182,9 +179,7 @@ export const callStructuralCollectionMethod = (
   return Reflect.apply(callback, collection, args);
 };
 
-export const readStructuralSet = (
-  value: unknown
-): readonly unknown[] | null => {
+const readStructuralSet = (value: unknown): readonly unknown[] | null => {
   const entries = readStructuralCollection(value, ['has', 'values']);
 
   if (!entries || !isRecord(value)) return null;
@@ -233,7 +228,7 @@ export const freezeReadonlyMap = <K, V>(
   return Object.freeze(map);
 };
 
-export const freezeReadonlySet = <T>(values: Iterable<T>): ReadonlySet<T> => {
+const freezeReadonlySet = <T>(values: Iterable<T>): ReadonlySet<T> => {
   const source = new Set(values);
   Object.freeze(source);
   const view: ReadonlySet<T> = new Proxy(source, {
@@ -272,7 +267,7 @@ export const freezeReadonlySet = <T>(values: Iterable<T>): ReadonlySet<T> => {
   return view;
 };
 
-export const freezeRootClassification = (
+const freezeRootClassification = (
   root: string,
   classification: DocumentChangeRootClassification
 ): DocumentChangeRootClassification => {

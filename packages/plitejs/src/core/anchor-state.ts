@@ -47,17 +47,17 @@ export const RECOVERY_AFTER_A = 5;
 export const RECOVERY_AFTER_B = 6;
 export const RECOVERY_NULL_POSITION = -1;
 
-export const RECOVERY_KIND_MASK = 0b11;
+const RECOVERY_KIND_MASK = 0b11;
 export const RECOVERY_KIND_PATH = 0;
 export const RECOVERY_KIND_POINT = 1;
 export const RECOVERY_KIND_RANGE = 2;
 export const RECOVERY_PATH_MODE_SHIFT = 2;
-export const RECOVERY_PATH_MODE_MASK = 0b11 << RECOVERY_PATH_MODE_SHIFT;
+const RECOVERY_PATH_MODE_MASK = 0b11 << RECOVERY_PATH_MODE_SHIFT;
 export const RECOVERY_PATH_MODE_ROOT = 1;
 export const RECOVERY_PATH_MODE_NODE = 2;
 export const RECOVERY_PATH_MODE_BOUNDARY = 3;
 export const RECOVERY_ASSOCIATION_SHIFT = 4;
-export const RECOVERY_ASSOCIATION_MASK = 0b11 << RECOVERY_ASSOCIATION_SHIFT;
+const RECOVERY_ASSOCIATION_MASK = 0b11 << RECOVERY_ASSOCIATION_SHIFT;
 export const RECOVERY_ASSOCIATION_BACKWARD = 0;
 export const RECOVERY_ASSOCIATION_FORWARD = 1;
 export const RECOVERY_ASSOCIATION_INWARD = 2;
@@ -76,7 +76,7 @@ export type AnchorHistoryRecovery = Readonly<{
   roots: readonly string[];
 }>;
 
-export type AnchorHistoryCapture = Readonly<{
+type AnchorHistoryCapture = Readonly<{
   anchorCeiling: number;
   recovery: AnchorHistoryRecovery | null;
 }>;
@@ -1697,7 +1697,7 @@ export const commitAnchorTransaction = (
   }
 };
 
-export const discardAnchorTransaction = (
+const discardAnchorTransaction = (
   editor: Editor,
   value: EditorDocumentValue
 ) => {

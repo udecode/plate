@@ -78,7 +78,7 @@ const remapPlaceId = (
   return mapped === undefined ? place : { ...place, id: mapped };
 };
 
-export const remapV4StepIds = (
+const remapV4StepIds = (
   step: V4Step,
   idMap: ReadonlyMap<string, string>
 ): V4Step => {

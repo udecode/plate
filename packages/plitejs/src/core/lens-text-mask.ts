@@ -13,7 +13,7 @@ import type { Descendant } from '../interfaces/node';
 import { TextApi, type Text } from '../interfaces/text';
 import { getDefined } from '../internal/get-defined';
 import { type ProjectionLane, inheritNodeKey } from '../utils/node-keys';
-import { cloneJson, jsonEqual } from './change/json';
+import { jsonEqual } from './change/json';
 import type { V4Step } from './change/v4/types';
 
 /** Typed V4 stream unit distinguishing plain text slices from inline elements. */
@@ -32,7 +32,7 @@ export type TextMaskStreamUnit =
     }>;
 
 /** Compiled non-overlapping masked span mapping canonical `[cStart, cEnd)` to view `[vStart, vEnd)`. */
-export type CompiledTextMaskSpan = Readonly<{
+type CompiledTextMaskSpan = Readonly<{
   cEnd: number;
   cStart: number;
   canonicalUnits: readonly TextMaskStreamUnit[];
@@ -201,7 +201,7 @@ const appendTextLeaf = (
 };
 
 /** Validate and normalize raw mask spans returned by `defineLens({ text: { mask } })`. */
-export const normalizeTextMasks = (
+const normalizeTextMasks = (
   raw: readonly EditorLensTextMask[],
   streamLength: number
 ): readonly EditorLensTextMask[] => {
@@ -264,7 +264,7 @@ export const normalizeTextMasks = (
 };
 
 /** Compile one stage's text-mask spans for a text-bearing element. */
-export const compileElementTextMask = (
+const compileElementTextMask = (
   element: Element,
   maskFn: (
     text: string,
@@ -423,7 +423,7 @@ export const projectChildrenWithTextMask = (
 };
 
 /** Map a single-stage view stream offset to canonical offset with endpoint affinity. */
-export const mapViewOffsetToCanonicalSingle = (
+const mapViewOffsetToCanonicalSingle = (
   mask: CompiledElementTextMask,
   vOffset: number,
   affinity: OffsetAffinity
@@ -522,7 +522,7 @@ const expandViewOffsetToCanonicalOuter = (
 };
 
 /** Map a single-stage view range `[vOffset, vOffset + vLength)` to canonical coordinates. */
-export const mapViewRangeToCanonicalSingle = (
+const mapViewRangeToCanonicalSingle = (
   mask: CompiledElementTextMask,
   vOffset: number,
   vLength: number
@@ -572,7 +572,7 @@ export const mapViewRangeToCanonicalSingle = (
 };
 
 /** Map a canonical stream offset to view offset through one stage; `null` if strictly inside a mask. */
-export const mapCanonicalOffsetToViewSingle = (
+const mapCanonicalOffsetToViewSingle = (
   mask: CompiledElementTextMask,
   cOffset: number
 ): number | null => {
@@ -1817,10 +1817,3 @@ export const verifyProtectedTextSlicesPreserved = (
     }
   }
 };
-
-export const cloneTextMaskStack = (
-  stack: ElementTextMaskStack
-): ElementTextMaskStack =>
-  Object.freeze(
-    stack.map((m) => Object.freeze({ ...m, spans: cloneJson(m.spans) }))
-  );

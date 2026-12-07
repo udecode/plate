@@ -375,7 +375,7 @@ export const resolvePluginMethod = (
   return { authoredMethod, owner, txOnly, value };
 };
 
-export const callPluginUpdateMethod = (
+const callPluginUpdateMethod = (
   label: string,
   method: PluginMethodPath,
   args: readonly unknown[]

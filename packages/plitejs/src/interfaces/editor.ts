@@ -423,7 +423,7 @@ export type EditorDocumentRecords = Readonly<
   Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>
 >;
 
-export type EditorDocumentRoots<TRoots> = object & {
+type EditorDocumentRoots<TRoots> = object & {
   readonly [Symbol.iterator]?: never;
 } & {
   readonly [K in keyof TRoots]: Value;
@@ -948,24 +948,23 @@ export type EditorTransactionValueApi<V extends Value = Value> =
     replace: (input: SnapshotInput<V>, options?: ValueReplaceOptions) => void;
   };
 
-export type EditorUpdateValueApi<V extends Value = Value> =
-  EditorStateValueApi<V> & {
-    /**
-     * Repair every document root with the installed corrections.
-     *
-     * This maintenance task starts its own history-skipped update and
-     * cannot run inside another update.
-     */
-    repair: () => void;
-    /**
-     * Load a complete document and its metadata, resetting local history.
-     * A root-bound view instead authors a replacement of its own root;
-     * load document metadata through the complete editor.
-     */
-    replace: (input: SnapshotInput<V>, options?: ValueReplaceOptions) => void;
-  };
+type EditorUpdateValueApi<V extends Value = Value> = EditorStateValueApi<V> & {
+  /**
+   * Repair every document root with the installed corrections.
+   *
+   * This maintenance task starts its own history-skipped update and
+   * cannot run inside another update.
+   */
+  repair: () => void;
+  /**
+   * Load a complete document and its metadata, resetting local history.
+   * A root-bound view instead authors a replacement of its own root;
+   * load document metadata through the complete editor.
+   */
+  replace: (input: SnapshotInput<V>, options?: ValueReplaceOptions) => void;
+};
 
-export type EditorSelectionSetNodesOptions = Readonly<
+type EditorSelectionSetNodesOptions = Readonly<
   {
     /** `object` picks one object itself; defaults to `block`. */
     mode?: NodeSelectionMode;
@@ -1879,7 +1878,7 @@ type WithoutInternalPrimaryRoot<TQuery> = TQuery extends {
       : unknown
   : unknown;
 
-export type EditorSchemaCreate = {
+type EditorSchemaCreate = {
   <
     TSchema extends EditorSchemaSource,
     TType extends SchemaElementTypes<TSchema>,
@@ -2081,7 +2080,7 @@ export type EditorElementBehavior = Readonly<{
   void: boolean;
 }>;
 
-export type EditorElementSlicePolicy = Readonly<{
+type EditorElementSlicePolicy = Readonly<{
   endMatter: boolean;
   plainText: boolean;
   preserveContext: boolean;
@@ -3073,14 +3072,14 @@ export type EditorReadResult<
 > =
   TRead extends PrivateEditorReadTypes<any, infer Result, any> ? Result : never;
 
-export type EditorReadRequiredEditor<
+type EditorReadRequiredEditor<
   TRead extends EditorReadDescriptor<any, any, any>,
 > =
   TRead extends PrivateEditorReadTypes<any, any, infer TEditor>
     ? TEditor
     : never;
 
-export type EditorReadCapabilities<TEditor> =
+type EditorReadCapabilities<TEditor> =
   TEditor extends BaseEditor<
     infer V extends Value,
     infer TPlugins extends readonly unknown[]
@@ -3099,7 +3098,7 @@ type IsDefaultEditor<TEditor> = [PluginsOf<TEditor>] extends [readonly []]
     : false
   : false;
 
-export type CompatibleEditorRead<
+type CompatibleEditorRead<
   TEditor,
   TRead extends EditorReadDescriptor<any, any, any>,
 > =
@@ -3111,7 +3110,7 @@ export type CompatibleEditorRead<
       ? TRead
       : never;
 
-export type EditorReadContinuation<Input, Result> = (
+type EditorReadContinuation<Input, Result> = (
   ...input: [] | [input: Input]
 ) => Result;
 
@@ -3281,7 +3280,7 @@ export type EditorCorrectionTransaction<
 
 export type EditorCorrectionEvent = 'children' | 'content' | 'properties';
 
-export type EditorCorrectionQuery<TNode extends Node = Node> =
+type EditorCorrectionQuery<TNode extends Node = Node> =
   | 'root'
   | Readonly<{
       match?(node: TNode, path: Path): boolean;
@@ -3415,7 +3414,7 @@ export type EditorKeyApi = {
   (at: Location): NodeKey | null;
 };
 
-export type EditorCoreApiGroups = Record<never, never>;
+type EditorCoreApiGroups = Record<never, never>;
 
 export type PluginCleanupContext = Readonly<{
   reason: 'remove' | 'replace' | 'rollback';
@@ -3609,18 +3608,18 @@ export type EditorTextChangeHandler<TEditor = Editor> = (
   context: EditorTextChangeContext<TEditor>
 ) => void;
 
-export type PluginChangeHandlers<TEditor = Editor> = Readonly<{
+type PluginChangeHandlers<TEditor = Editor> = Readonly<{
   commit?: EditorCommitHandler<TEditor>;
   nodeChange?: EditorNodeChangeHandler<TEditor>;
   textChange?: EditorTextChangeHandler<TEditor>;
   transactionChange?: EditorTransactionChangeHandler<TEditor>;
 }>;
 
-export type PluginSchemaFactoryContext = Readonly<{
+type PluginSchemaFactoryContext = Readonly<{
   name: string;
 }>;
 
-export type PluginSchemaFactory = (
+type PluginSchemaFactory = (
   context: PluginSchemaFactoryContext
 ) => EditorSchemaDeclaration;
 
@@ -4132,34 +4131,33 @@ type EditorResolvedVariadicPlugins<TPlugins extends readonly unknown[]> =
             EditorResolvedArrayPluginAndDependencies<TPlugins[number]>
           >;
 
-export type EditorResolvedInstalledPlugins<
-  TPlugins extends readonly unknown[],
-> = number extends TPlugins['length']
-  ? EditorResolvedVariadicPlugins<TPlugins>
-  : TPlugins extends readonly []
-    ? readonly []
-    : TPlugins extends readonly [
-          infer TFirst,
-          ...infer TRest extends readonly unknown[],
-        ]
-      ? [PluginName<TFirst>] extends [never]
-        ? EditorResolvedInstalledPlugins<TRest>
-        : [EditorLiteralPluginName<TFirst>] extends [never]
-          ? PluginEnabled<TFirst> extends never
-            ? EditorResolvedInstalledPlugins<TRest>
-            : [
-                ...EditorResolvedPluginAndDependencies<TFirst>,
-                ...EditorResolvedInstalledPlugins<TRest>,
-              ]
-          : EditorLiteralPluginName<TFirst> extends PluginNames<TRest>
-            ? EditorResolvedInstalledPlugins<TRest>
-            : PluginEnabled<TFirst> extends never
+type EditorResolvedInstalledPlugins<TPlugins extends readonly unknown[]> =
+  number extends TPlugins['length']
+    ? EditorResolvedVariadicPlugins<TPlugins>
+    : TPlugins extends readonly []
+      ? readonly []
+      : TPlugins extends readonly [
+            infer TFirst,
+            ...infer TRest extends readonly unknown[],
+          ]
+        ? [PluginName<TFirst>] extends [never]
+          ? EditorResolvedInstalledPlugins<TRest>
+          : [EditorLiteralPluginName<TFirst>] extends [never]
+            ? PluginEnabled<TFirst> extends never
               ? EditorResolvedInstalledPlugins<TRest>
               : [
                   ...EditorResolvedPluginAndDependencies<TFirst>,
                   ...EditorResolvedInstalledPlugins<TRest>,
                 ]
-      : readonly [];
+            : EditorLiteralPluginName<TFirst> extends PluginNames<TRest>
+              ? EditorResolvedInstalledPlugins<TRest>
+              : PluginEnabled<TFirst> extends never
+                ? EditorResolvedInstalledPlugins<TRest>
+                : [
+                    ...EditorResolvedPluginAndDependencies<TFirst>,
+                    ...EditorResolvedInstalledPlugins<TRest>,
+                  ]
+        : readonly [];
 
 type EditorDefinitionSlot<TPlugin, TSlot extends 'api' | 'read' | 'update'> =
   PluginCapabilityOf<TPlugin> extends infer TDefinition
@@ -4328,7 +4326,7 @@ export type EditorInstalledApiGroups<
         >
       >;
 
-export type EditorApiValueFromPlugin<TPlugin> =
+type EditorApiValueFromPlugin<TPlugin> =
   EditorApiGroupsFromPlugin<TPlugin> extends infer TApi
     ? TPlugin extends { name: infer TName }
       ? TName extends keyof TApi
@@ -4337,7 +4335,7 @@ export type EditorApiValueFromPlugin<TPlugin> =
       : never
     : never;
 
-export type EditorReadValueFromPlugin<V extends Value, TPlugin> =
+type EditorReadValueFromPlugin<V extends Value, TPlugin> =
   EditorReadGroupsFromPlugin<V, TPlugin> extends infer TRead
     ? TPlugin extends { name: infer TName }
       ? TName extends keyof TRead
@@ -4364,7 +4362,7 @@ export type RegisteredPlugin = {
   requiredBy: ReadonlySet<PluginReference>;
 };
 
-export type PluginRegistry = {
+type PluginRegistry = {
   commands: Readonly<{
     byDescriptor: ReadonlyMap<
       object,
@@ -4598,13 +4596,13 @@ export interface EditorBlockOptions<
   voids?: boolean;
 }
 
-export interface EditorAfterOptions {
+interface EditorAfterOptions {
   distance?: number;
   unit?: TextUnitAdjustment;
   voids?: boolean;
 }
 
-export interface EditorBeforeOptions {
+interface EditorBeforeOptions {
   /**
    * Return the point after the matched text or predicate instead of the point
    * before it.
@@ -4629,11 +4627,11 @@ export interface EditorBeforeOptions {
   voids?: boolean;
 }
 
-export interface EditorDirectedDeletionOptions {
+interface EditorDirectedDeletionOptions {
   unit?: TextUnit;
 }
 
-export interface EditorElementReadOnlyOptions {
+interface EditorElementReadOnlyOptions {
   at?: Location;
   mode?: MaximizeMode;
   voids?: boolean;
@@ -4665,7 +4663,7 @@ export interface EditorLevelsOptions<
   voids?: boolean;
 }
 
-export interface EditorLastOptions {
+interface EditorLastOptions {
   level?: number;
 }
 
@@ -4739,7 +4737,7 @@ export interface EditorPreviousOptions<
   voids?: boolean;
 }
 
-export interface EditorStringOptions {
+interface EditorStringOptions {
   /**
    * Read only content text: text a capability keeps in the document without
    * counting it as content, such as struck suggestions, is skipped.
@@ -4748,13 +4746,13 @@ export interface EditorStringOptions {
   voids?: boolean;
 }
 
-export interface EditorUnhangRangeOptions {
+interface EditorUnhangRangeOptions {
   character?: boolean;
   unhang?: boolean;
   voids?: boolean;
 }
 
-export interface EditorVoidOptions {
+interface EditorVoidOptions {
   at?: Location;
   mode?: MaximizeMode;
   voids?: boolean;
@@ -5896,17 +5894,14 @@ const {
   collapse,
   deselect,
   edges,
-  elementReadOnly,
   first,
   fragment,
-  getFragment,
   getChildren,
   getLastCommit,
   getPluginRegistry,
   getSnapshot,
   getPathByNodeKey,
   getNodeKey,
-  read,
   getSelection,
   hasBlocks,
   hasInlines,
@@ -5924,7 +5919,6 @@ const {
   isEmpty,
   isEnd,
   isInline,
-  isSelectable,
   isStart,
   isVoid,
   last,
@@ -5941,25 +5935,20 @@ const {
   positions,
   previous,
   range,
-  defineCommand,
-  install,
   replace,
   reset,
   removeMark,
   removeNodes,
-  replaceChildren,
   select,
   setPoint,
   setNodes,
   setSelection,
   splitNodes,
-  toggleBlock,
   toggleMark,
   unwrapNodes,
   unsetNodes,
   wrapNodes,
   string,
-  update,
   unhangRange,
   shouldMergeNodesRemovePrevNode,
 } = editorInternalApi;
@@ -5973,19 +5962,16 @@ export {
   after,
   before,
   collapse,
-  defineCommand,
   deleteEditor as delete,
   deleteBackward,
   deleteForward,
   deleteSlice,
   deselect,
   edges,
-  elementReadOnly,
   first,
   fragment,
   getChildren,
   getPluginRegistry,
-  getFragment,
   getLastCommit,
   getNodeKey,
   getPathByNodeKey,
@@ -6000,7 +5986,6 @@ export {
   insertNodes,
   insertSoftBreak,
   insertText,
-  install,
   isBlock,
   isEdge,
   isEditor,
@@ -6008,7 +5993,6 @@ export {
   isEmpty,
   isEnd,
   isInline,
-  isSelectable,
   isStart,
   isVoid,
   last,
@@ -6025,11 +6009,9 @@ export {
   positions,
   previous,
   range,
-  read,
   removeMark,
   removeNodes,
   replace,
-  replaceChildren,
   reset,
   select,
   setNodes,
@@ -6038,12 +6020,10 @@ export {
   shouldMergeNodesRemovePrevNode,
   splitNodes,
   string,
-  toggleBlock,
   toggleMark,
   unhangRange,
   unsetNodes,
   unwrapNodes,
-  update,
   voidEditor as void,
   wrapNodes,
 };

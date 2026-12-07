@@ -85,9 +85,7 @@ import type {
 import { createVariantFamilyBuilder } from './variant-families';
 
 export type {
-  CompiledSliceFitter,
   InternalSliceFitOptions,
-  InternalSliceFitTarget,
   InternalSlicePlacementFit,
   InternalSlicePlacementsFitOptions,
   InternalSlicePlacementsFitResult,

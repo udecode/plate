@@ -45,7 +45,7 @@ type ScheduleDOMIntegrityTask = (
   }
 ) => () => void;
 
-export type DOMIntegrityCompositionLine = Readonly<{
+type DOMIntegrityCompositionLine = Readonly<{
   holds: (node: Node) => boolean;
   restored: () => void;
 }>;

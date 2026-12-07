@@ -40,7 +40,7 @@ const lensSessionOf = (owner: Editor, lens: EditorLens) => {
 };
 
 /** Register the lens runtime host idempotently so tree-shaking bundlers keep it when lenses are created. */
-export const ensureLensRuntimeHost = (): void => {
+const ensureLensRuntimeHost = (): void => {
   if (registered) return;
   registered = true;
   registerLensRuntimeHost({

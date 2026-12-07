@@ -261,7 +261,7 @@ export const matchesCompiledSchemaTarget = (
   return failInvariant('Unexpected schema target');
 };
 
-export const collectTargetAtoms = (
+const collectTargetAtoms = (
   target: SchemaTarget | null,
   types: Set<string>,
   groups: Set<string>
@@ -299,7 +299,7 @@ export const collectTargetAtoms = (
   }
 };
 
-export const getTargetDepth = (target: SchemaTarget | null): number => {
+const getTargetDepth = (target: SchemaTarget | null): number => {
   if (!target) return 0;
   if (target.kind === 'parent') return 1 + getTargetDepth(target.target);
   if (target.kind === 'not') return getTargetDepth(target.target);
@@ -310,7 +310,7 @@ export const getTargetDepth = (target: SchemaTarget | null): number => {
   return 0;
 };
 
-export const representativeTypes = (
+const representativeTypes = (
   schema: Pick<TargetSchemaLookup, 'elements' | 'unknown'>,
   targets: ReadonlyArray<SchemaTarget | null>
 ) => {

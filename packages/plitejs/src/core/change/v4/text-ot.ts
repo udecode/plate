@@ -1,4 +1,3 @@
-import { getDefined } from '../../../internal/get-defined';
 import { cloneJson, type JsonRecord } from '../json';
 import type { GridSchemaSpec } from './grid';
 import {
@@ -1332,5 +1331,3 @@ export const isTextStep = (step: V4Step): step is V4TextStep =>
   step.op === 'insert_text' ||
   step.op === 'delete_text' ||
   step.op === 'format_text';
-
-export { getDefined };

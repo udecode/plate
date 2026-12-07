@@ -55,9 +55,7 @@ export const usesImplicitSelectionLocation = (
   options: { at?: unknown } | undefined
 ) => options?.at === undefined;
 
-export const getPublicExplicitRangeRoot = (
-  value: unknown
-): string | undefined => {
+const getPublicExplicitRangeRoot = (value: unknown): string | undefined => {
   if (
     typeof value === 'object' &&
     value !== null &&

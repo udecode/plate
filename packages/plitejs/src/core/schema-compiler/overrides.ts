@@ -23,7 +23,7 @@ import {
   isCompleteSchemaDeclaration,
 } from './validation';
 
-export const canonicalDeclaration = (
+const canonicalDeclaration = (
   value: unknown,
   key: string | null = null,
   ancestors = new Set<object>()
@@ -128,17 +128,12 @@ export const canonicalDeclaration = (
   }
 };
 
-export const SCHEMA_CONTRIBUTION_DECLARATION_KEYS = new WeakMap<
-  object,
-  string
->();
+const SCHEMA_CONTRIBUTION_DECLARATION_KEYS = new WeakMap<object, string>();
 
-export const remapSchemaType = (
-  type: string,
-  renames: ReadonlyMap<string, string>
-) => renames.get(type) ?? type;
+const remapSchemaType = (type: string, renames: ReadonlyMap<string, string>) =>
+  renames.get(type) ?? type;
 
-export const remapSchemaContentRule = (
+const remapSchemaContentRule = (
   rule: SchemaContentRule,
   renames: ReadonlyMap<string, string>
 ): SchemaContentRule => {
@@ -184,7 +179,7 @@ export const remapSchemaContentRule = (
   return rule;
 };
 
-export const remapSchemaContent = (
+const remapSchemaContent = (
   content: SchemaContent,
   renames: ReadonlyMap<string, string>
 ): SchemaContent =>
@@ -219,7 +214,7 @@ export const remapSchemaContent = (
       : {}),
   });
 
-export const remapSchemaTarget = (
+const remapSchemaTarget = (
   target: SchemaTarget,
   renames: ReadonlyMap<string, string>
 ): SchemaTarget => {
@@ -263,7 +258,7 @@ export const remapSchemaTarget = (
   return failInvariant('Unexpected schema target');
 };
 
-export const remapSchemaContentRootInput = (
+const remapSchemaContentRootInput = (
   input: SchemaContentRootInput,
   renames: ReadonlyMap<string, string>
 ): SchemaContentRootInput =>
@@ -274,13 +269,13 @@ export const remapSchemaContentRootInput = (
         content: remapSchemaContent(input.content, renames),
       });
 
-export type ElementOverridePatch = Readonly<{
+type ElementOverridePatch = Readonly<{
   content?: SchemaContent;
   groups?: readonly string[];
   type?: string;
 }>;
 
-export type PropertyOverridePatch = Readonly<{
+type PropertyOverridePatch = Readonly<{
   target?: SchemaTarget | null;
 }>;
 
@@ -590,7 +585,7 @@ export const prepareEditorSchemaRecords = (
   return Object.freeze(prepared);
 };
 
-export const getSchemaContributionDeclarationKey = (
+const getSchemaContributionDeclarationKey = (
   contribution: EditorSchemaDeclaration
 ) => {
   const known = SCHEMA_CONTRIBUTION_DECLARATION_KEYS.get(contribution);

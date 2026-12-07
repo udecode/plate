@@ -58,7 +58,7 @@ export const isRetainedFromOtherRange = (
  * text]`. Both cuts produce the same token stream, and the shifted cut keeps
  * inserts inside either text leaf on their edge instead of inside the deletion.
  */
-export const shiftMergedEmptyTextDeletion = (
+const shiftMergedEmptyTextDeletion = (
   replacements: readonly TextReplacement[],
   otherReplacements: readonly TextReplacement[],
   document: DocumentIndex

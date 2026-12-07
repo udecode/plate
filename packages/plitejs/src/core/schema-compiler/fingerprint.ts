@@ -26,7 +26,7 @@ import {
   type StructuralPropertyValueDescriptor,
 } from './types';
 
-export type SchemaFingerprintElementInput = Readonly<{
+type SchemaFingerprintElementInput = Readonly<{
   behavior: EditorSchemaContractElementBehavior;
   content:
     | CompiledSchemaContentProgram
@@ -59,7 +59,7 @@ export type SchemaFingerprintElementInput = Readonly<{
   type: string;
 }>;
 
-export type SchemaFingerprintPropertyInput = Readonly<{
+type SchemaFingerprintPropertyInput = Readonly<{
   descriptor: PropertyValueDescriptor | StructuralPropertyValueDescriptor;
   exclusiveGroupIds: Iterable<string>;
   id: string;

@@ -5,7 +5,7 @@ export type FitSource =
   | Readonly<{ kind: 'fit' }>
   | Readonly<{ kind: 'slice' }>;
 
-export type FitRun = Readonly<{ length: number; source: FitSource }>;
+type FitRun = Readonly<{ length: number; source: FitSource }>;
 
 export type FitSection = Readonly<{
   from: number;

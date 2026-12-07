@@ -67,7 +67,7 @@ type FitSelectionInput = Readonly<{
   selection: NonNullable<Selection>;
 }>;
 
-export type FitElementIdMode = 'fill' | 'mint';
+type FitElementIdMode = 'fill' | 'mint';
 
 export type FitDocumentOptions = Readonly<{
   elementIds?: FitElementIdMode;
@@ -93,7 +93,7 @@ type FitPositions = Readonly<{
   selection?: FitSelectionInput;
 }>;
 
-export type CompiledDocumentFitter<V extends Value = Value> = Readonly<{
+type CompiledDocumentFitter<V extends Value = Value> = Readonly<{
   fitDocument: <TValue extends Value>(
     input: EditorDocumentValue<TValue>,
     options?: FitDocumentOptions
@@ -210,7 +210,7 @@ export type DocumentFitterDelegate<V extends Value = Value> = Pick<
   | 'fitDocumentWithSelection'
 >;
 
-export const compileDocumentFitter = <V extends Value>(
+const compileDocumentFitter = <V extends Value>(
   dependencies: DocumentFitterDependencies<V>
 ): CompiledDocumentFitter<V> => {
   const {

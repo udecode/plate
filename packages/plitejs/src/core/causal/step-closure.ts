@@ -1,6 +1,6 @@
 import { readNamedRootChildren } from '../../internal/root-location';
 import { canonicalJsonString } from '../canonical-digest';
-import { cloneJson, jsonEqual } from '../change/json';
+import { jsonEqual } from '../change/json';
 import { visitRootNames } from '../change/lazy-root';
 import {
   isElementNode,
@@ -979,7 +979,7 @@ export const deduplicateRestoredSteps = (
   });
 };
 
-export type BlameAttribution<TOpId = unknown> = Readonly<{
+type BlameAttribution<TOpId = unknown> = Readonly<{
   author?: string;
   opId: TOpId | null;
   origin?: string;
@@ -1289,5 +1289,3 @@ export const computeDocumentBlame = <TOpId>(
 
   return Object.freeze(blocks);
 };
-
-export { cloneJson };

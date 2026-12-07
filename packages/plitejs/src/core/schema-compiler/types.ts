@@ -32,7 +32,7 @@ export const BUILT_IN_GROUPS = [
 ] as const;
 export const BUILT_IN_GROUP_SET = new Set<string>(BUILT_IN_GROUPS);
 export const COMPLETE_SCHEMA_COMMON_FIELDS = ['root'] as const;
-export const COMPLETE_SCHEMA_LINEAGE_FIELDS = ['id', 'version'] as const;
+const COMPLETE_SCHEMA_LINEAGE_FIELDS = ['id', 'version'] as const;
 export const COMPLETE_SCHEMA_FIELDS = [
   ...COMPLETE_SCHEMA_COMMON_FIELDS,
   ...COMPLETE_SCHEMA_LINEAGE_FIELDS,
@@ -235,7 +235,7 @@ export type CompiledSchemaProperty = Readonly<{
   target: SchemaTarget | null;
 }>;
 
-export type CompiledSchemaPropertyKeyPrefix = Readonly<{
+type CompiledSchemaPropertyKeyPrefix = Readonly<{
   prefix: string;
   propertyIds: readonly string[];
 }>;
@@ -245,7 +245,7 @@ export type CompiledSchemaPropertyLookup = Readonly<{
   prefixes: readonly CompiledSchemaPropertyKeyPrefix[];
 }>;
 
-export type CompiledSchemaVocabulary = Readonly<{
+type CompiledSchemaVocabulary = Readonly<{
   elementTypes: readonly string[];
   groupNames: readonly string[];
   propertyIds: readonly string[];
@@ -441,7 +441,7 @@ export function assertName(
 export const sortedStrings = (values: Iterable<string>) =>
   [...new Set(values)].sort((left, right) => left.localeCompare(right));
 
-export const schemaVoidKinds: Readonly<
+const schemaVoidKinds: Readonly<
   Record<NonNullable<SchemaElement['void']>, true>
 > = { block: true, inline: true, 'markable-inline': true };
 
@@ -471,7 +471,7 @@ export const defaultSplitOf = (descriptor: PropertyValueDescriptor) =>
 
 export const EDITOR_SCHEMA_CONTRACT_FORMAT = 2 as const;
 
-export type EditorSchemaContractEntry<TValue> = readonly [string, TValue];
+type EditorSchemaContractEntry<TValue> = readonly [string, TValue];
 
 /** Serialized content grammar program for an element or document root. */
 export type EditorSchemaContractContentProgram = Readonly<{

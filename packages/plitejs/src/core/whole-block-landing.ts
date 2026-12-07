@@ -96,7 +96,7 @@ const withPointRoot = (
 ): Point | undefined =>
   point && root !== undefined ? { ...point, root } : point;
 
-export const resolveLandingRange = (
+const resolveLandingRange = (
   state: LandingStateView,
   at: NodeTarget | undefined
 ) => {

@@ -9,7 +9,7 @@ import type { NodeKey } from '../interfaces/editor';
 
 export type HeightMapCoordinateMode = 'flow' | 'paged';
 
-export type HeightMapEntry = Readonly<{
+type HeightMapEntry = Readonly<{
   blockHash: string;
   collapsedMarginTop: number;
   estimatedHeight: number | null;
@@ -31,7 +31,7 @@ export type HeightMapEntryInput = Readonly<{
   pageBreakPush?: number;
 }>;
 
-export type HeightMapBlock = Readonly<{
+type HeightMapBlock = Readonly<{
   blockHash: string;
   bottom: number;
   collapsedMarginTop: number;
@@ -54,19 +54,19 @@ export type HeightMapViewportRange = Readonly<{
   topSpacerHeight: number;
 }>;
 
-export type HeightMapPageBreakPushUpdate = Readonly<{
+type HeightMapPageBreakPushUpdate = Readonly<{
   index: number;
   key: NodeKey;
   pageBreakPush: number;
 }>;
 
-export type HeightMapMeasurementUpdate = Readonly<{
+type HeightMapMeasurementUpdate = Readonly<{
   collapsedMarginTop?: number;
   flowFlags?: number;
   height: number;
 }>;
 
-export type HeightMapMetaPatch = Readonly<{
+type HeightMapMetaPatch = Readonly<{
   blockHash?: string;
   collapsedMarginTop?: number;
   estimatedHeight?: number | null;

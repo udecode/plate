@@ -40,7 +40,7 @@ export type ValidateReplayChildren = (
   ancestors: readonly JsonNode[]
 ) => boolean;
 
-export type ReplayPieceProps = (
+type ReplayPieceProps = (
   element: JsonNode,
   parent: readonly number[],
   root: string,

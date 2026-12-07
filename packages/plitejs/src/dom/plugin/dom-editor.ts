@@ -579,7 +579,7 @@ export type DOMVisualPointOptions = Readonly<{
   unit: 'character' | 'word';
 }>;
 
-export interface DOMEditorClipboardInterface {
+interface DOMEditorClipboardInterface {
   /**
    * Insert data from a `DataTransfer` into the editor.
    */

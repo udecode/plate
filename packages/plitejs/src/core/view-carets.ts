@@ -145,7 +145,7 @@ export type KeyLens = Readonly<{
 }>;
 
 /** A bookmark in path form, to cross into a document with other node keys. */
-export type MovedBookmark = Readonly<{
+type MovedBookmark = Readonly<{
   generation: number;
   presentation: ViewPresentation;
   root: string;
@@ -426,7 +426,7 @@ export const getBookmark = (
 export const hasBookmarksIn = (book: CaretBook, root: string) =>
   book.nodes.has(root);
 
-export const bookmarksOn = (
+const bookmarksOn = (
   book: CaretBook,
   root: string,
   keys: Iterable<NodeKey>
@@ -507,7 +507,7 @@ const keyPoint = (lens: KeyLens, point: Point): KeyedPoint | null => {
  * Keys a selection on the document `lens` reads. A node selection keeps
  * `fallback` as the point it becomes once every node it selects is removed.
  */
-export const keyBookmark = (
+const keyBookmark = (
   selection: EditorSelection,
   root: string,
   generation: number,
@@ -605,7 +605,7 @@ export const keyBookmark = (
   }
 };
 
-export const nodeFallbackPoint =
+const nodeFallbackPoint =
   (children: () => readonly Descendant[], selection: EditorSelection) =>
   (): Point => ({
     offset: 0,
@@ -638,7 +638,7 @@ const resolvePoint = (lens: KeyLens, point: KeyedPoint): Point | null => {
   return path ? { offset: point.offset, path: [...path] } : null;
 };
 
-export const resolveBookmarkFallback = (lens: KeyLens, bookmark: Bookmark) =>
+const resolveBookmarkFallback = (lens: KeyLens, bookmark: Bookmark) =>
   bookmark.selection.kind === 'node' || bookmark.selection.kind === 'grid'
     ? resolvePoint(lens, bookmark.selection.fallback)
     : null;
@@ -884,7 +884,7 @@ export const mapBookThroughStep = (
   return setBookmarks(book, writes);
 };
 
-export const settlePlacement = (
+const settlePlacement = (
   before: CaretState,
   after: CaretState,
   placement: Placement,

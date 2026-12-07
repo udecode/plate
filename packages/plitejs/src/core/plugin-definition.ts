@@ -66,7 +66,7 @@ export type PluginState = {
   records: Map<string, PluginRecord>;
 };
 
-export type PluginCleanup = (context: PluginCleanupContext) => void;
+type PluginCleanup = (context: PluginCleanupContext) => void;
 
 export type PluginActivation = {
   abortController: AbortController;
@@ -80,7 +80,7 @@ export type PluginActivation = {
   takes: Array<() => PluginCleanup>;
 };
 
-export const PLUGIN_STATE = new WeakMap<Editor, PluginState>();
+const PLUGIN_STATE = new WeakMap<Editor, PluginState>();
 export const CANONICAL_PLUGINS = new WeakSet<object>();
 export const PLUGIN_AUTHORED_DEFINITIONS = new WeakMap<
   PluginReference,

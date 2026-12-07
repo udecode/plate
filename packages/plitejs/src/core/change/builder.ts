@@ -493,7 +493,7 @@ export type CompletedTextDeletion = Readonly<{
   toBefore: number;
 }>;
 
-export type PreparedDocumentChange = Readonly<{
+type PreparedDocumentChange = Readonly<{
   after: JsonEditorValue;
   authority: object;
   before: JsonEditorValue;
@@ -512,10 +512,7 @@ export type PreparedDocumentChange = Readonly<{
   v4Steps: readonly V4Step[] | null;
 }>;
 
-export const PREPARED_DOCUMENT_CHANGES = new WeakMap<
-  object,
-  PreparedDocumentChange
->();
+const PREPARED_DOCUMENT_CHANGES = new WeakMap<object, PreparedDocumentChange>();
 
 /** Builds and applies canonical document steps against one immutable draft. */
 export class ChangeDraft {

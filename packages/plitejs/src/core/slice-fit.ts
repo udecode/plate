@@ -1469,9 +1469,9 @@ const fitSliceIntoActiveDraft = <V extends Value>(
   );
 };
 
-export type InternalSliceChildrenTarget = NodeKey | Path;
+type InternalSliceChildrenTarget = NodeKey | Path;
 
-export type InternalSlicePlacement<V extends Value = Value> = Readonly<{
+type InternalSlicePlacement<V extends Value = Value> = Readonly<{
   at: InternalSliceChildrenTarget;
   content: ReadonlyArray<DescendantIn<V>>;
 }>;

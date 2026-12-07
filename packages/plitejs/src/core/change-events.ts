@@ -410,7 +410,7 @@ export const forEachEditorNodeChange = <TEditor extends Editor>(
   }
 };
 
-export const forEachEditorTextChange = <TEditor extends Editor>(
+const forEachEditorTextChange = <TEditor extends Editor>(
   editor: TEditor,
   commit: EditorCommit<ValueOf<TEditor>>,
   beforeValue: EditorDocumentValue<ValueOf<TEditor>>,

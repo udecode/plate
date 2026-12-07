@@ -86,9 +86,7 @@ export type InternalEditorUpdateOptions = {
   tags?: readonly EditorUpdateTag[];
 };
 
-export const normalizeUpdateTags = (
-  tags?: EditorUpdateTagInput
-): EditorUpdateTag[] =>
+const normalizeUpdateTags = (tags?: EditorUpdateTagInput): EditorUpdateTag[] =>
   tags ? (typeof tags === 'string' ? [tags] : [...tags]) : [];
 
 export const applyEditorUpdateTag = (

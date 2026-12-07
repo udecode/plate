@@ -16,7 +16,7 @@ import type {
 import type { EditorJsonValue } from '../interfaces/json';
 import type { DocumentChange } from './change/document-change';
 
-export type EffectSessionHistoryRuntime<TValue = unknown> = Readonly<{
+type EffectSessionHistoryRuntime<TValue = unknown> = Readonly<{
   replay: (
     editor: Editor,
     value: TValue,
@@ -187,7 +187,7 @@ export const registerUpdateAnnotationRuntime = <TValue>(
   UPDATE_ANNOTATION_RUNTIMES.set(annotation, runtime);
 };
 
-export const peekUpdateAnnotationRuntime = <TValue>(
+const peekUpdateAnnotationRuntime = <TValue>(
   annotation: EditorUpdateAnnotation<TValue>
 ): UpdateAnnotationRuntime<TValue> | undefined =>
   typeof annotation === 'object' && annotation !== null

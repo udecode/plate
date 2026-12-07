@@ -6,15 +6,3 @@
 export class EditorMissingReferenceError extends Error {
   override name = 'EditorMissingReferenceError';
 }
-
-export const isMissingReference = (error: unknown): boolean => {
-  for (
-    let current: unknown = error;
-    current instanceof Error;
-    current = current.cause
-  ) {
-    if (current instanceof EditorMissingReferenceError) return true;
-  }
-
-  return false;
-};

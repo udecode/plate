@@ -29,7 +29,7 @@ export type SliceVariantFamily = Readonly<{
   source: ContentSlice;
 }>;
 
-export type SliceFitContent = Readonly<{ from: number; to: number }>;
+type SliceFitContent = Readonly<{ from: number; to: number }>;
 
 type SliceFitCandidateBase = Readonly<{
   cost: number;

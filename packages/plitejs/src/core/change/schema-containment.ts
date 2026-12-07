@@ -53,7 +53,7 @@ export const hasValidTextContainment = (
   return true;
 };
 
-export const checkRelocatedContainment = (
+const checkRelocatedContainment = (
   afterStructural: DocumentIndex,
   targetPath: readonly number[],
   edited: readonly JsonNode[],

@@ -80,7 +80,7 @@ export type CarriedProjection = Readonly<{
 }>;
 
 /** A projection the documents leave no place for. */
-export class CarriedProjectionError extends Error {
+class CarriedProjectionError extends Error {
   override name = 'CarriedProjectionError';
 }
 

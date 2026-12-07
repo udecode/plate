@@ -128,7 +128,7 @@ export const withPluginPortalCandidates = <T>(
   }
 };
 
-export const createPluginUpdatePortal = (
+const createPluginUpdatePortal = (
   editor: Editor,
   pluginName: string,
   expectedPlugin?: PluginReference

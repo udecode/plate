@@ -59,7 +59,7 @@ const toDocumentValue = (
   value: EditorDocumentValue | JsonEditorValue
 ): EditorDocumentValue => value as unknown as EditorDocumentValue;
 
-export interface LensPresencePoint {
+interface LensPresencePoint {
   readonly id: string;
   readonly offset: number;
   readonly root?: string;

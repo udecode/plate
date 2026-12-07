@@ -16,7 +16,7 @@ import {
   getCommitDocumentValue,
   isDocumentView,
   isEditorLensView,
-  isRootSelectionChanged,
+  MAIN_ROOT_KEY,
   projectEditorViewCommit,
   runEditorObserver,
   SelectionApi,
@@ -254,9 +254,16 @@ function PlateEditorObservers({
         );
       }
 
+      const rootSelectionChanged =
+        commit.selectionChanged &&
+        ((commit.selectionBefore !== null &&
+          (commit.selectionBeforeRoot ?? MAIN_ROOT_KEY) === mountedRoot) ||
+          (commit.selectionAfter !== null &&
+            (commit.selectionAfterRoot ?? MAIN_ROOT_KEY) === mountedRoot));
+
       if (
         innerOnSelectionChange &&
-        isRootSelectionChanged(mountedRoot, commit) &&
+        rootSelectionChanged &&
         !SelectionApi.equals(
           projected.getBeforeSnapshot().selection,
           snapshot.selection

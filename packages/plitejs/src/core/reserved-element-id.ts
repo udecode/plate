@@ -4,7 +4,7 @@ import {
   type EditorSchemaValidationLocation,
 } from './schema-validation';
 
-export const RESERVED_ELEMENT_ID_PROPERTY_ID = 'core:reserved-id';
+const RESERVED_ELEMENT_ID_PROPERTY_ID = 'core:reserved-id';
 export const REPAIR_SCOPE = 'repair';
 
 const ELEMENT_ID_SCOPE_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz';
@@ -122,7 +122,7 @@ export const parseScopedElementId = (id: string): ScopedElementId | null => {
   return { counter, scope };
 };
 
-export const ELEMENT_ID_MINT_DRAWS = 8;
+const ELEMENT_ID_MINT_DRAWS = 8;
 
 export const mintFreshReservedElementId = (
   generate: () => string | undefined,

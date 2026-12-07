@@ -35,8 +35,6 @@ export type SettledCaret = Readonly<{
 
 export type SettledSelection = SettledCaret['selection'];
 
-export type SettledRange = Settled<Range>;
-
 export type SetSite = DocumentRead &
   Readonly<{ schema: InternalEditorSchemaApi }>;
 
@@ -416,27 +414,6 @@ export const holderSelection = (root: string, path: Path): NodeSelection =>
     mode: 'block',
     ...(root === MAIN_ROOT_KEY ? {} : { root }),
   });
-
-/**
- * For display and shown snapshots: a range with no previous selection, kept
- * in its anchor's member.
- */
-export const settleRange = (
-  site: SetSite,
-  range: Range,
-  root: string
-): SettledRange | null => {
-  const anchorSlot = range.anchor.path[0];
-
-  if (anchorSlot === range.focus.path[0] || !isSetRoot(site, root)) {
-    return range as SettledRange;
-  }
-  const kept = clampToMember(site, root, range, anchorSlot ?? 0);
-
-  return SelectionApi.isText(kept)
-    ? ({ anchor: kept.anchor, focus: kept.focus } as SettledRange)
-    : null;
-};
 
 export const settleShown = (
   site: SetSite,

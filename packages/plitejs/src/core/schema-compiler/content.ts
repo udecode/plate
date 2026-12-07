@@ -184,7 +184,7 @@ export const resolveMembership = (
   return result;
 };
 
-export const compileContentRule = (
+const compileContentRule = (
   rule: SchemaContentRule,
   source: Source<SchemaContent>,
   elementTypes: ReadonlySet<string>,

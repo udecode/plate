@@ -104,7 +104,7 @@ import type { ViewPresentation } from './view-presentation';
 
 export type ChildrenSource = DocumentIndex | readonly Descendant[];
 
-export type FrameIndexEntry = Readonly<{
+type FrameIndexEntry = Readonly<{
   index: SnapshotIndex;
   root: DocumentIndex;
 }>;
@@ -117,7 +117,7 @@ export type TypedMarks = Readonly<{
   text: PliteNode | null;
 }>;
 
-export type ActiveCaretRootWatch = {
+type ActiveCaretRootWatch = {
   readonly listeners: Set<() => void>;
   root: string | null;
   readonly stopOwner: () => void;
@@ -125,7 +125,7 @@ export type ActiveCaretRootWatch = {
 
 export type CaretTarget = Readonly<{ root: string; view: CaretPair | null }>;
 
-export type CaretTargetWatch = {
+type CaretTargetWatch = {
   readonly listeners: Set<() => void>;
   readonly stopOwner: () => void;
   target: CaretTarget;
@@ -457,7 +457,7 @@ export type TransactionSpecContext = {
   updateView?: { token: TransactionToken; view: object };
 };
 
-export interface ActiveTransactionDraft {
+interface ActiveTransactionDraft {
   activeLensDraft: unknown;
   depth: number;
   inCommandFrame: boolean;
@@ -469,14 +469,14 @@ export interface ActiveTransactionDraft {
   specDraftReadDepth: number;
 }
 
-export interface PendingCommitObserver {
+interface PendingCommitObserver {
   cancelled: boolean;
   ready: boolean;
   run: (() => void) | null;
   version: number;
 }
 
-export interface CommitCoordinator {
+interface CommitCoordinator {
   afterOpenDrafts: Array<() => void>;
   commitNotificationDepth: number;
   deferredDrains: number;
@@ -494,7 +494,7 @@ export type EditorIndexRuntimeHooks = {
   onCommit: (commit: EditorCommit) => void;
 };
 
-export type EditorSpeculativeRuntimeHooks = {
+type EditorSpeculativeRuntimeHooks = {
   destroy: () => void;
   onCommit: (
     commit: EditorCommit,

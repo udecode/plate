@@ -34,17 +34,17 @@ export type ActiveProjectionLane =
   | 'proposed'
   | 'stored';
 
-export type ActiveReadProjection = Readonly<{
+type ActiveReadProjection = Readonly<{
   lane: ActiveProjectionLane;
   value: EditorDocumentValue;
 }>;
 
-export type ActiveReadSelection = Readonly<{
+type ActiveReadSelection = Readonly<{
   root: string;
   selection: () => Selection;
 }>;
 
-export type ActiveRootScope = Readonly<{
+type ActiveRootScope = Readonly<{
   activeChildrenRoot?: string;
   activeUpdateRoot?: string;
   currentChildrenRoot: string;

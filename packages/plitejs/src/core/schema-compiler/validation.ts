@@ -13,25 +13,24 @@ import {
   type Source,
 } from './types';
 
-export const DEFAULT_DERIVED_EDITOR_SCHEMA: EditorSchemaDefinition =
-  Object.freeze({
-    elements: Object.freeze({
-      paragraph: Object.freeze({
-        content: Object.freeze({
-          allowed: Object.freeze({ kind: 'text' as const }),
-          default: 'text' as const,
-          min: 1,
-        }),
+const DEFAULT_DERIVED_EDITOR_SCHEMA: EditorSchemaDefinition = Object.freeze({
+  elements: Object.freeze({
+    paragraph: Object.freeze({
+      content: Object.freeze({
+        allowed: Object.freeze({ kind: 'text' as const }),
+        default: 'text' as const,
+        min: 1,
       }),
     }),
-    root: Object.freeze({
-      allowed: Object.freeze({ kind: 'open-blocks' as const }),
-      default: Object.freeze({ type: 'paragraph' }),
-    }),
-    unknown: 'preserve' as const,
-  });
+  }),
+  root: Object.freeze({
+    allowed: Object.freeze({ kind: 'open-blocks' as const }),
+    default: Object.freeze({ type: 'paragraph' }),
+  }),
+  unknown: 'preserve' as const,
+});
 
-export const DEFAULT_DERIVED_EDITOR_SCHEMA_RECORD: Readonly<{
+const DEFAULT_DERIVED_EDITOR_SCHEMA_RECORD: Readonly<{
   contribution: EditorSchemaDeclaration;
   pluginName: string;
 }> = Object.freeze({

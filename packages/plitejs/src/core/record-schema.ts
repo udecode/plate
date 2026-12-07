@@ -116,7 +116,7 @@ const validateDescriptorValue = (
   }
 };
 
-export const assertRecordFieldExists = (
+const assertRecordFieldExists = (
   spec: CompiledSchemaRecordSet,
   setName: string,
   fieldKey: string
@@ -458,24 +458,6 @@ export const isRecordFieldSuggestWritable = (
   }
 
   return true;
-};
-
-export const getRecordSetFieldAcl = (
-  spec: CompiledSchemaRecordSet,
-  fieldKey: string
-) => {
-  const baseField = spec.fields?.get(fieldKey);
-
-  if (baseField?.acl) return baseField.acl;
-  if (spec.mixins) {
-    for (const mixinFields of spec.mixins.values()) {
-      const field = mixinFields.get(fieldKey);
-
-      if (field?.acl) return field.acl;
-    }
-  }
-
-  return undefined;
 };
 
 export const canonicalCompiledRecordSet = (

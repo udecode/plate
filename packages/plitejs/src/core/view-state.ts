@@ -718,7 +718,7 @@ const policyChannels = (
   return channels;
 };
 
-export const getEditorAdmissionRevision = (editor: Editor): number =>
+const getEditorAdmissionRevision = (editor: Editor): number =>
   peekOwnerStore(editor)?.admissionRevision ?? 0;
 
 /** @internal */

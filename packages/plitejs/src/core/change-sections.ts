@@ -9,7 +9,7 @@ import { PROPERTY_SECTION_LENGTH } from './change/tokens';
 import type { PropertyModification } from './change/transform';
 import { MAIN_ROOT_KEY } from './public-root';
 
-export type DocumentChangeSection =
+type DocumentChangeSection =
   | Readonly<{
       fromA: number;
       fromB: number;

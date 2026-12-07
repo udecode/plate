@@ -214,7 +214,7 @@ const cacheIndex = (
   return index;
 };
 
-export const getElementOwnedRootIndex = (
+const getElementOwnedRootIndex = (
   schema: CompiledEditorSchema,
   root: RootKey,
   document: DocumentIndex

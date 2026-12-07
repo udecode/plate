@@ -63,7 +63,7 @@ export const deactivatePluginRecord = (
   return errors;
 };
 
-export const releaseActivation = (
+const releaseActivation = (
   record: PluginRecord,
   reason: PluginCleanupContext['reason']
 ) => {
@@ -89,7 +89,7 @@ export const releaseActivation = (
   return errors;
 };
 
-export const releasePluginRecords = (
+const releasePluginRecords = (
   records: readonly PluginRecord[],
   reason: PluginCleanupContext['reason']
 ) => {

@@ -150,7 +150,7 @@ const limitFragmentToLength = <V extends Value>(
     .filter((node): node is DescendantIn<V> => node !== null);
 };
 
-export const limitFragmentInsert = <V extends Value>(
+const limitFragmentInsert = <V extends Value>(
   editor: InsertLimitSource<V>,
   fragment: ReadonlyArray<DescendantIn<V>>,
   options: { at?: InsertLimitTarget } | undefined

@@ -80,7 +80,7 @@ export class SchemaLensError extends Error {
 }
 
 /** Dedicated internal prefix for wrapper element IDs synthesized by `wrapNode`. */
-export const SCHEMA_LENS_WRAPPER_PREFIX = 'slw_';
+const SCHEMA_LENS_WRAPPER_PREFIX = 'slw_';
 
 /** Returns `true` if `id` is a synthetic wrapper element ID produced by `wrapNode`. */
 export const isSchemaLensWrapperId = (id: string): boolean =>
@@ -4156,22 +4156,4 @@ export const isForwardSchemaTransition = (
   }
 
   return false;
-};
-
-/**
- * Internal helper returning the `createEditor` factory registered for a schema
- * version in `graph` (or `null` when registered by bare wire fingerprint).
- */
-export const getSchemaLensGraphEditorFactory = (
-  graph: SchemaLensGraph,
-  ref: string | EditorSchemaIdentity
-): (() => AnyEditor) | null => {
-  const internal = SCHEMA_LENS_GRAPH_INTERNALS.get(graph);
-
-  if (!internal) return null;
-  const resolved = graph.version(ref);
-
-  if (!resolved) return null;
-
-  return internal.byId.get(resolved.id)?.createEditor ?? null;
 };

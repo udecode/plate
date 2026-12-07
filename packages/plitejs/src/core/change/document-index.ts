@@ -38,7 +38,7 @@ import {
 } from './tokens';
 import { transformPathAfterRemove } from './transform';
 
-export type IndexEntry = {
+type IndexEntry = {
   contentFrom: number;
   contentTo: number;
   from: number;
@@ -56,7 +56,7 @@ export type IndexedNodeRange = Readonly<{
   to: number;
 }>;
 
-export type DecodeFrame = {
+type DecodeFrame = {
   children: JsonNode[];
   from: number;
   kind: NodeKind;

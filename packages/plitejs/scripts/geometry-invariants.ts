@@ -7,14 +7,16 @@ import { Window } from 'happy-dom';
 
 import { createEditor, definePlugin, schema } from '../src';
 import {
-  createDOMPhaseScheduler,
   createViewportRect,
   EDITOR_TO_ELEMENT,
-  installEditorDOMPhaseScheduler,
   setEditorDOMRootElement,
   type ViewportRect,
 } from '../src/dom/internal';
 import { createDOMGeometryKernel } from '../src/dom/plugin/dom-geometry';
+import {
+  createDOMPhaseScheduler,
+  installEditorDOMPhaseScheduler,
+} from '../src/dom/plugin/dom-phase-scheduler';
 import {
   bindGeometryDOMObservers,
   enqueueGeometryBatchTask,

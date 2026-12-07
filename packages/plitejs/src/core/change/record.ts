@@ -84,7 +84,7 @@ export type FactFaultReason =
   | 'overlap'
   | 'root';
 
-export type FactFault = Readonly<{
+type FactFault = Readonly<{
   index: number;
   reason: FactFaultReason;
   root: string;

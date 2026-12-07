@@ -49,14 +49,14 @@ const childrenAt = (
   return current;
 };
 
-export const nodeAt = (children: readonly Descendant[], path: Path) =>
+const nodeAt = (children: readonly Descendant[], path: Path) =>
   path.length === 0
     ? null
     : (childrenAt(children, path.slice(0, -1))?.[path.at(-1) as number] ??
       null);
 
 /** The elements above `path` in `children`, nearest first. */
-export const ancestorsAt = (children: readonly Descendant[], path: Path) => {
+const ancestorsAt = (children: readonly Descendant[], path: Path) => {
   const ancestors: Element[] = [];
   let current = children;
 
@@ -103,7 +103,7 @@ export type DroppedKeys = (source: object) => ReadonlySet<string>;
 
 const NO_KEYS: ReadonlySet<string> = new Set();
 
-export const noDroppedKeys: DroppedKeys = () => NO_KEYS;
+const noDroppedKeys: DroppedKeys = () => NO_KEYS;
 
 /** The drops `steps` recorded, by the node each value was carried from. */
 export const droppedKeysOf = (steps: readonly DraftStep[]): DroppedKeys => {
@@ -585,7 +585,7 @@ export const carryMove = ({
   };
 };
 
-export const landsMoved = (
+const landsMoved = (
   landed: readonly Descendant[],
   {
     carried,
@@ -979,7 +979,7 @@ export type LandingSample = Readonly<{
   spans: readonly DraftSpan[];
 }>;
 
-export const trackedPaths = (
+const trackedPaths = (
   index: DocumentIndex,
   spans: readonly DraftSpan[]
 ): Array<Path | null> =>
