@@ -22,12 +22,39 @@ export const BlockList: ListWrapper = (props) => {
   return function BlockListWrapper(innerProps) {
     const list = innerProps.editor.plugin(ListPlugin);
     const marker = list.read.marker?.(innerProps.element);
-    const listStart =
-      listType === 'numbered'
-        ? marker
-          ? marker.ordinal
-          : list.read.ordinal(innerProps.element)
-        : undefined;
+    const isNumbered = listType === 'numbered';
+    const listStart = isNumbered
+      ? marker
+        ? marker.ordinal
+        : list.read.ordinal(innerProps.element)
+      : undefined;
+
+    if (listType !== 'task') {
+      const InnerList = isNumbered ? 'ol' : 'ul';
+      const markerStyle =
+        isNumbered && listStart === undefined
+          ? 'none'
+          : (marker?.cssStyle ??
+            listStyle ??
+            (isNumbered ? 'decimal' : 'none'));
+
+      return (
+        <InnerList
+          className="relative m-0 p-0"
+          data-editor-html-list-id={innerProps.element.listId ?? ''}
+          data-editor-html-list-levels={
+            innerProps.element.listLevels
+              ? JSON.stringify(innerProps.element.listLevels)
+              : undefined
+          }
+          data-list-marker={marker?.label}
+          style={{ listStyleType: markerStyle }}
+          start={isNumbered ? listStart : undefined}
+        >
+          <li>{innerProps.children}</li>
+        </InnerList>
+      );
+    }
 
     return (
       <List

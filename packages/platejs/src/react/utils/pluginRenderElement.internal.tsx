@@ -28,10 +28,6 @@ import { useEditorReadOnly, useClaimEditableDOMCommit } from '../plite-react';
 import { createPluginContext } from '../plugin/createPluginContext.internal';
 import type { AnyResolvedPlugin } from '../plugin/PlatePlugin';
 import { useEditor } from '../stores';
-import {
-  renderElementProvider,
-  useElementProvider,
-} from '../stores/element/useElementStore';
 import { getRenderNodeProps } from './getRenderNodeProps.internal';
 
 export type RenderElement = (
@@ -188,12 +184,6 @@ export function PluginElementContent({
       ? pluginContext
       : createPluginContext(editor, plugin.name)
   );
-  const elementProvider = useElementProvider({
-    element: initialProps.element,
-    entry: [initialProps.element, path],
-    path,
-    scope: plugin.name,
-  });
   useRedrawWithBlock();
   let props = {
     ...resolvedPluginContext,
@@ -321,9 +311,7 @@ export function PluginElementContent({
     }
   }
 
-  const rendered = wrapRenderContext(
-    renderElementProvider(elementProvider, component)
-  );
+  const rendered = wrapRenderContext(component);
 
   return blockRedrawVersion === null ? (
     rendered

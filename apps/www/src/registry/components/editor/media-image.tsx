@@ -59,14 +59,10 @@ const IMAGE_WRAP_CSS = `
   display: table;
   clear: both;
 }
-.editor-draggable:has(> .editor-blockWrapper > [data-image-wrap]) {
+[data-editor="true"] [data-image-wrap] {
   z-index: 1;
 }
-.editor-draggable:has(> .editor-blockWrapper > [data-image-wrap]) > .editor-blockWrapper,
-.editor-draggable:has(> .editor-blockWrapper > [data-image-wrap]) ~ .editor-draggable:not(:has(> .editor-blockWrapper > [data-image-block])) > .editor-blockWrapper {
-  display: block;
-}
-.editor-draggable:has(> .editor-blockWrapper > [data-image-block]) {
+[data-editor="true"] [data-image-block] {
   clear: both;
 }
 `;

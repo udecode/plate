@@ -18,7 +18,7 @@ import type { AnyEditor } from '../../interfaces/editor';
 import { ElementContext } from '../context';
 import { readPathByNodeKey } from '../editable/runtime-live-state';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
-import { useEditorContext } from './use-editor-context';
+import { useOptionalEditorContext } from './use-editor-context';
 import { useIsomorphicLayoutEffect } from './use-isomorphic-layout-effect';
 
 const MISSING_PATH_CONTEXT_ERROR =
@@ -46,10 +46,10 @@ export function usePath<T>(
   selector?: (path: Path) => T,
   options?: { equalityFn?: (left: T, right: T) => boolean }
 ): T | Path | null {
-  const editor = useEditorContext();
+  const editor = useOptionalEditorContext();
   const element = useContext(ElementContext);
   const renderedPath = element?.path ?? null;
-  const nodeKey = element?.nodeKey ?? null;
+  const nodeKey = editor ? (element?.nodeKey ?? null) : null;
   const customEqualityFn = options?.equalityFn;
 
   const normalizedDeps = useMemo(
@@ -97,34 +97,42 @@ export function usePath<T>(
     [customEqualityFn, selector]
   );
 
-  const resolveTarget = useCallback((): AnyEditor => editor, [editor]);
+  const resolveTarget = useCallback(
+    (): AnyEditor | undefined => editor ?? undefined,
+    [editor]
+  );
   const [store] = useState(() =>
     createEditorSelectorStore<PathSelection<T | Path>>(normalizedDeps)
   );
 
   const subscribe = useCallback(
     (listener: () => void) =>
-      store.subscribe(listener, normalizedDeps, {
-        hasExplicitEditor: true,
-        resolve: resolveTarget,
-      }),
+      editor
+        ? store.subscribe(listener, normalizedDeps, {
+            hasExplicitEditor: true,
+            resolve: resolveTarget,
+          })
+        : () => {},
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- subscriptionKey encodes wantsCommits + viewSub; store.commit updates committedDeps in layout effect
-    [resolveTarget, store, subscriptionKey]
+    [editor, resolveTarget, store, subscriptionKey]
   );
 
-  const readSnapshot = () =>
-    store.read(
-      editor,
-      selectPath,
-      equalityFn,
-      normalizedDeps,
-      MISSING_PATH_CONTEXT_ERROR
-    );
+  const readSnapshot = (): PathSelection<T | Path> =>
+    editor
+      ? store.read(
+          editor,
+          selectPath,
+          equalityFn,
+          normalizedDeps,
+          MISSING_PATH_CONTEXT_ERROR
+        )
+      : { found: false };
 
   const selected = useSyncExternalStore(subscribe, readSnapshot, readSnapshot);
   const renderedRevision = store.getRevision();
 
   useIsomorphicLayoutEffect(() => {
+    if (!editor) return;
     store.commit(
       editor,
       selectPath,

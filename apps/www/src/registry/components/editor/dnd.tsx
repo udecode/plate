@@ -31,21 +31,18 @@ import {
   DndTableSelectionProvider,
   type ExternalDropEdge,
   type ExternalDropHandler,
+  readDndGutterTop,
   setExternalDragGhost as setNativeExternalDragGhost,
   startNativeBlockDrag,
-  useDndBlockHover,
   useDndDropIndicator,
-  useDndGutterPosition,
   useDndTableCellSelection,
 } from 'platejs/dnd/react';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
   type Editor,
-  type RenderNodeWrapperProps,
   type WrapRootProps,
   useEditor,
   useEditorSelector,
-  useElementSelected,
 } from 'platejs/react';
 import { BaseTablePlugin } from 'platejs/table';
 import * as React from 'react';
@@ -904,34 +901,224 @@ const EMPTY_NODE_KEYS: readonly NodeKey[] = [];
 
 const ADD_BLOCK_ICON = <PlusIcon className="size-4" />;
 const DRAG_HANDLE_ICON = <GripVertical />;
+const LOCK_HANDLE_ICON = <LockIcon />;
+
+const DND_BLOCK_STYLES = `
+[data-editor="true"] {
+  --node-selection-tint: color-mix(in oklab, var(--foreground) 7%, transparent);
+}
+.dark [data-editor="true"] {
+  --node-selection-tint: color-mix(in oklab, var(--foreground) 12%, transparent);
+}
+[data-editor="true"] [data-editor-node="element"][data-editor-dragging] {
+  opacity: 0.5;
+}
+[data-editor="true"] [data-editor-node="element"]:is([data-actions-open], [data-gutter-active]) {
+  border-radius: var(--radius-md);
+  background-color: color-mix(in oklab, var(--accent) 70%, transparent);
+  outline: 1px solid color-mix(in oklab, var(--ring) 50%, transparent);
+  outline-offset: 2px;
+}
+[data-editor="true"] [data-editor-node="element"][data-block-link-target] {
+  border-radius: var(--radius-md);
+  background-color: color-mix(in oklab, var(--primary) 12%, transparent);
+  outline: 1px solid color-mix(in oklab, var(--primary) 40%, transparent);
+  outline-offset: 2px;
+}
+[data-editor="true"] [data-editor-node="element"][data-actions-open] {
+  --node-selection-tint: transparent;
+}
+`;
+
+const isBlockDraggable = (
+  editor: Editor,
+  element: Element,
+  path: readonly number[]
+): boolean => {
+  if (
+    !editor
+      .plugin(BaseDndPlugin)
+      .read.isDraggable(element, { depth: path.length })
+  ) {
+    return false;
+  }
+
+  // First block inside a callout shares the emoji row, so hovering it
+  // should activate the callout's outer handle instead of overlapping
+  // the emoji.
+  if (path.length > 1 && path.at(-1) === 0) {
+    const parent = editor.read.nodes.parent(element)?.[0];
+
+    if (ElementApi.isElement(parent) && parent.type === 'callout') {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const findBlockElement = (
+  editable: HTMLElement | null,
+  nodeKey: NodeKey
+): HTMLElement | null => {
+  if (!editable) return null;
+
+  const escapedKey = CSS.escape(nodeKey);
+  const match = editable.querySelector<HTMLElement>(
+    `[data-editor-node="element"][data-editor-node-key="${escapedKey}"]`
+  );
+
+  if (!match || match.closest('[data-editor="true"]') !== editable) {
+    return null;
+  }
+
+  return match;
+};
+
+const resolveDraggableFromTarget = (
+  editor: Editor,
+  editable: HTMLElement,
+  target: EventTarget | null
+): {
+  blockEl: HTMLElement;
+  element: Element;
+  nodeKey: NodeKey;
+  path: readonly number[];
+} | null => {
+  const startNode =
+    target instanceof HTMLElement
+      ? target
+      : target instanceof Node
+        ? target.parentElement
+        : null;
+
+  if (!startNode || !editable.contains(startNode)) return null;
+
+  let current: HTMLElement | null = startNode.closest<HTMLElement>(
+    '[data-editor-node="element"]'
+  );
+
+  while (current && editable.contains(current)) {
+    if (current.closest('[data-editor="true"]') !== editable) return null;
+
+    const nodeKey = current.getAttribute(
+      'data-editor-node-key'
+    ) as NodeKey | null;
+
+    if (nodeKey) {
+      const entry = editor.read.nodes.get(nodeKey);
+
+      if (
+        entry &&
+        ElementApi.isElement(entry[0]) &&
+        isBlockDraggable(editor, entry[0], entry[1])
+      ) {
+        return {
+          blockEl: current,
+          element: entry[0],
+          nodeKey,
+          path: entry[1],
+        };
+      }
+    }
+
+    current =
+      current.parentElement?.closest<HTMLElement>(
+        '[data-editor-node="element"]'
+      ) ?? null;
+  }
+
+  return null;
+};
+
+const collectOwnLockedKeys = (editor: Editor): readonly NodeKey[] => {
+  if (!editor.plugin(BaseLockPlugin).installed) return EMPTY_NODE_KEYS;
+
+  const keys: NodeKey[] = [];
+  const visit = (nodes: readonly unknown[], parentPath: number[]) => {
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+
+      if (!ElementApi.isElement(node)) continue;
+
+      const path = [...parentPath, i];
+
+      if (node.locked === true && isBlockDraggable(editor, node, path)) {
+        const key = editor.key(node);
+
+        if (key) keys.push(key);
+      }
+
+      if (Array.isArray(node.children) && node.children.length > 0) {
+        visit(node.children, path);
+      }
+    }
+  };
+
+  visit(editor.read.children(), []);
+
+  return keys.length > 0 ? keys : EMPTY_NODE_KEYS;
+};
+
+const resolveSelectionDraggableKey = (editor: Editor): NodeKey | null => {
+  if (editor.read.selection.nodeMode()) return null;
+
+  const selection = editor.read.selection();
+
+  if (!selection || SelectionApi.isNode(selection)) return null;
+
+  const anchorPath = selection.anchor.path;
+
+  for (let depth = anchorPath.length - 1; depth >= 1; depth--) {
+    const path = anchorPath.slice(0, depth);
+    const node = editor.read.nodes.get(path)?.[0];
+
+    if (ElementApi.isElement(node) && isBlockDraggable(editor, node, path)) {
+      return editor.key(node) ?? null;
+    }
+  }
+
+  return null;
+};
+
+const sameNodeKeys = (left: readonly NodeKey[], right: readonly NodeKey[]) =>
+  left.length === right.length &&
+  left.every((key, index) => key === right[index]);
 
 type DndActiveMenu = Readonly<{
-  buttonEl: HTMLButtonElement;
-  draggableEl: HTMLElement | null;
+  blockEl: HTMLElement | null;
   editor: Editor;
   element: Element;
   menu: HandleMenuState;
   menuExtension: BlockHandleMenuExtension | null;
+  nodeKey: NodeKey;
 }>;
 
-type DndOverlayContextValue = Readonly<{
+type DndOverlayStateValue = Readonly<{
+  activeMenu: DndActiveMenu | null;
+  editableRef: React.RefObject<HTMLDivElement | null>;
   hasTableCellSelection: boolean;
-  onBlockPointerEnter: (draggableEl: HTMLElement, element: Element) => void;
-  onBlockPointerLeave: (draggableEl: HTMLElement) => void;
-  onGutterButtonActive: (
-    draggableEl: HTMLElement | null,
-    active: boolean
+  hoveredKey: NodeKey | null;
+  lockedKeys: readonly NodeKey[];
+  nodeSelectedKeys: readonly NodeKey[];
+  onGutterButtonActive: (nodeKey: NodeKey, active: boolean) => void;
+  onGutterPointerEnter: (nodeKey: NodeKey) => void;
+  onGutterPointerLeave: (
+    nodeKey: NodeKey,
+    relatedTarget: EventTarget | null
   ) => void;
-  onGutterPointerEnter: (draggableEl: HTMLElement | null) => void;
+  onMenuOpenChange: (open: boolean) => void;
   openMenu: (
     event: React.MouseEvent<HTMLButtonElement>,
     editor: Editor,
     element: Element,
+    nodeKey: NodeKey,
     menuExtension: BlockHandleMenuExtension | null
   ) => void;
+  touchSelectedKey: NodeKey | null;
 }>;
 
-const DndOverlayContext = React.createContext<DndOverlayContextValue | null>(
+const DndOverlayStateContext = React.createContext<DndOverlayStateValue | null>(
   null
 );
 
@@ -1099,406 +1286,290 @@ function HandleActionsMenuContent({
   );
 }
 
-function DraggableGutter({
-  draggableEl,
-  editor,
-  element,
-  isNodeSelected = false,
-  isSelected = false,
-  ownLocked = false,
-  renderPath,
+function DndBlockGutterOverlay({
+  activeMenu,
+  editableRef,
+  isHovered,
+  isNodeSelected,
+  isTouchSelected,
+  nodeKey,
+  onGutterButtonActive,
+  onGutterPointerEnter,
+  onGutterPointerLeave,
+  onMenuOpenChange,
+  openMenu,
+  ownLocked,
 }: {
-  draggableEl: HTMLElement | null;
-  editor: Editor;
-  element: Element;
-  isNodeSelected?: boolean;
-  isSelected?: boolean;
-  ownLocked?: boolean;
-  renderPath: readonly number[];
+  activeMenu: DndActiveMenu | null;
+  editableRef: React.RefObject<HTMLDivElement | null>;
+  isHovered: boolean;
+  isNodeSelected: boolean;
+  isTouchSelected: boolean;
+  nodeKey: NodeKey;
+  onGutterButtonActive: (nodeKey: NodeKey, active: boolean) => void;
+  onGutterPointerEnter: (nodeKey: NodeKey) => void;
+  onGutterPointerLeave: (
+    nodeKey: NodeKey,
+    relatedTarget: EventTarget | null
+  ) => void;
+  onMenuOpenChange: (open: boolean) => void;
+  openMenu: DndOverlayStateValue['openMenu'];
+  ownLocked: boolean;
 }) {
-  const draggableRef = React.useRef<HTMLElement | null>(null);
+  const editor = useEditor();
+  const menuExtension = React.useContext(BlockHandleMenuContext);
+  const gutterRef = React.useRef<HTMLDivElement>(null);
   const handleRef = React.useRef<HTMLButtonElement>(null);
-  const [menu, setMenu] = React.useState<HandleMenuState | null>(null);
-  const [actionsOpen, setActionsOpen] = React.useState(false);
   const [tooltipOpen, setTooltipOpen] = React.useState(false);
-  const topLevel = renderPath.length === 1;
-  const hasTableCellSelection = useDndTableCellSelection();
+
+  const entry = useEditorSelector(
+    editor,
+    (innerEditor) => {
+      const found = innerEditor.read.nodes.get(nodeKey);
+
+      if (!found || !ElementApi.isElement(found[0])) return null;
+
+      return { element: found[0], path: found[1] };
+    },
+    {
+      equalityFn: (left, right) =>
+        left === right ||
+        (left !== null &&
+          right !== null &&
+          left.element === right.element &&
+          left.path.length === right.path.length &&
+          left.path.every((segment, index) => segment === right.path[index])),
+    }
+  );
+
+  const element = entry?.element ?? null;
+  const path = entry?.path ?? null;
+  const topLevel = path?.length === 1;
   const table = editor.plugin(BaseTablePlugin);
-  const isTable = table.installed && element.type === table.schema.type;
-  const dnd = editor.plugin(BaseDndPlugin);
+  const isTable =
+    element !== null && table.installed && element.type === table.schema.type;
+  const actionsOpen = activeMenu?.nodeKey === nodeKey;
 
   React.useLayoutEffect(() => {
-    draggableRef.current = draggableEl;
-  }, [draggableEl]);
+    const gutterEl = gutterRef.current;
+    const editable = editableRef.current;
 
-  React.useLayoutEffect(() => {
-    if (!draggableEl) return undefined;
-    draggableEl.toggleAttribute('data-actions-open', actionsOpen);
+    if (!gutterEl || !editable || !element) return undefined;
+
+    const syncPosition = () => {
+      const blockEl = findBlockElement(editable, nodeKey);
+
+      if (!blockEl) {
+        gutterEl.style.visibility = 'hidden';
+        return;
+      }
+
+      const insideCell = blockEl.closest('td,th') !== null;
+      const gutterWidth = insideCell ? 12 : 22;
+
+      gutterEl.style.width = `${gutterWidth}px`;
+      gutterEl.toggleAttribute('data-dnd-inside-cell', insideCell);
+
+      const offsetParent = gutterEl.offsetParent as HTMLElement | null;
+      const blockRect = blockEl.getBoundingClientRect();
+      const win = blockEl.ownerDocument.defaultView;
+      const isRtl =
+        (win?.getComputedStyle(blockEl).direction ?? 'ltr') === 'rtl';
+      const tableExtra = isTable ? 16 : 0;
+
+      if (offsetParent) {
+        const parentRect = offsetParent.getBoundingClientRect();
+        const scaleX =
+          offsetParent.offsetWidth > 0
+            ? parentRect.width / offsetParent.offsetWidth
+            : 1;
+        const scaleY =
+          offsetParent.offsetHeight > 0
+            ? parentRect.height / offsetParent.offsetHeight
+            : 1;
+        const left = isRtl
+          ? (blockRect.right - parentRect.left) / (scaleX || 1) +
+            offsetParent.scrollLeft -
+            offsetParent.clientLeft +
+            tableExtra
+          : (blockRect.left - parentRect.left) / (scaleX || 1) +
+            offsetParent.scrollLeft -
+            offsetParent.clientLeft -
+            gutterWidth -
+            tableExtra;
+        const top =
+          (blockRect.top - parentRect.top) / (scaleY || 1) +
+          offsetParent.scrollTop -
+          offsetParent.clientTop;
+        const height = blockRect.height / (scaleY || 1);
+
+        gutterEl.style.left = `${left}px`;
+        gutterEl.style.top = `${top}px`;
+        gutterEl.style.height = `${height}px`;
+      } else {
+        gutterEl.style.left = `${blockRect.left - gutterWidth - tableExtra}px`;
+        gutterEl.style.top = `${blockRect.top}px`;
+        gutterEl.style.height = `${blockRect.height}px`;
+      }
+
+      const gutterTop = readDndGutterTop(editor, element, blockEl);
+
+      if (gutterTop !== null) {
+        gutterEl.style.setProperty(
+          '--editor-gutter-top',
+          `${Math.round(gutterTop)}px`
+        );
+      }
+
+      gutterEl.style.visibility = '';
+    };
+
+    syncPosition();
+
+    const blockEl = findBlockElement(editable, nodeKey);
+    const win = editable.ownerDocument.defaultView;
+    const resizeObserver =
+      typeof ResizeObserver === 'function'
+        ? new ResizeObserver(syncPosition)
+        : null;
+
+    if (resizeObserver) {
+      resizeObserver.observe(editable);
+      if (blockEl) resizeObserver.observe(blockEl);
+    }
+
+    win?.addEventListener('resize', syncPosition);
+    editable.addEventListener('scroll', syncPosition, true);
 
     return () => {
-      draggableEl.removeAttribute('data-actions-open');
+      resizeObserver?.disconnect();
+      win?.removeEventListener('resize', syncPosition);
+      editable.removeEventListener('scroll', syncPosition, true);
     };
-  }, [actionsOpen, draggableEl]);
+  }, [editableRef, editor, element, isTable, nodeKey, path]);
 
-  useDndGutterPosition({
-    draggableRef,
-    editor,
-    element,
-    enabled: Boolean(draggableEl),
-  });
+  if (!element || !path) return null;
 
-  const setGutterActive = (active: boolean) => {
-    if (draggableEl) {
-      draggableEl.toggleAttribute('data-gutter-active', active);
-    }
-  };
+  const handleButton = (
+    <button
+      ref={handleRef}
+      aria-expanded={actionsOpen}
+      aria-haspopup="menu"
+      aria-label={ownLocked ? 'Locked block actions' : 'Drag block'}
+      className={cn(
+        'pointer-events-auto absolute start-0 top-(--editor-gutter-top) flex h-6 w-4.5 cursor-grab items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground in-data-dnd-inside-cell:w-3',
+        ownLocked && 'text-muted-foreground/70 [&_svg]:size-3.5'
+      )}
+      data-editor-prevent-deselect
+      data-editor-selectable
+      draggable
+      type="button"
+      onBlur={() => onGutterButtonActive(nodeKey, false)}
+      onClick={(event) => {
+        openMenu(event, editor, element, nodeKey, menuExtension);
+      }}
+      onContextMenu={(event) => {
+        editor.plugin(BaseDndPlugin).api.selectBlocks(element);
 
-  const selectBlocks = () => dnd.api.selectBlocks(element);
-  const openActions = (event: React.MouseEvent<HTMLElement>) => {
-    selectBlocks();
-    const actions = dnd.read.blockActions(element);
+        const editable = editableRef.current;
+        const contextTarget = editable?.parentElement;
 
-    setMenu({
-      ...actions,
-      rtl:
-        event.currentTarget.ownerDocument.defaultView?.getComputedStyle(
-          event.currentTarget
-        ).direction === 'rtl',
-    });
-    setActionsOpen(true);
-  };
+        if (!contextTarget || event.defaultPrevented) return;
 
-  if (hasTableCellSelection) return null;
+        const win = event.currentTarget.ownerDocument.defaultView;
+        const MouseEventCtor = win?.MouseEvent ?? MouseEvent;
+        const forwarded = new MouseEventCtor('contextmenu', {
+          bubbles: true,
+          button: event.button,
+          cancelable: true,
+          clientX: event.clientX,
+          clientY: event.clientY,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+          shiftKey: event.shiftKey,
+        });
+
+        if (!contextTarget.dispatchEvent(forwarded)) {
+          event.preventDefault();
+        }
+      }}
+      onDragStart={(event) => startBlockDrag(editor, event, element)}
+      onFocus={() => onGutterButtonActive(nodeKey, true)}
+      onPointerEnter={() => onGutterButtonActive(nodeKey, true)}
+      onPointerLeave={() => onGutterButtonActive(nodeKey, false)}
+    >
+      {ownLocked ? LOCK_HANDLE_ICON : DRAG_HANDLE_ICON}
+    </button>
+  );
 
   return (
     <Gutter
+      ref={gutterRef}
       className={cn(
-        isTable && 'end-[calc(100%+1rem)]',
-        actionsOpen && 'opacity-100',
-        isSelected &&
-          '[@media(hover:none)]:flex! [@media(hover:none)]:opacity-100',
-        (isNodeSelected || actionsOpen) && 'flex!',
-        ownLocked && 'flex! opacity-100'
+        'start-auto end-auto',
+        (isHovered || actionsOpen || ownLocked) && 'flex! opacity-100',
+        isNodeSelected && 'flex!',
+        isTouchSelected &&
+          '[@media(hover:none)]:flex! [@media(hover:none)]:opacity-100'
       )}
+      data-dnd-gutter-for={nodeKey}
+      data-locked={ownLocked ? 'true' : undefined}
+      onPointerEnter={() => onGutterPointerEnter(nodeKey)}
+      onPointerLeave={(event) =>
+        onGutterPointerLeave(nodeKey, event.relatedTarget)
+      }
     >
       {topLevel && (
         <button
           aria-label="Add block below"
           className={cn(
             'pointer-events-auto absolute end-full top-(--editor-gutter-top) hidden h-6 w-4.5 cursor-pointer items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground sm:flex [@media(hover:none)]:hidden',
-            ownLocked &&
-              'opacity-0 focus-visible:opacity-100 in-data-hovered:opacity-100'
+            ownLocked && !isHovered && 'opacity-0 focus-visible:opacity-100'
           )}
           data-editor-prevent-deselect
           data-editor-selectable
           type="button"
-          onBlur={() => setGutterActive(false)}
+          onBlur={() => onGutterButtonActive(nodeKey, false)}
           onClick={() => addBlockBelow(editor, element)}
-          onFocus={() => setGutterActive(true)}
-          onPointerEnter={() => setGutterActive(true)}
-          onPointerLeave={() => setGutterActive(false)}
+          onFocus={() => onGutterButtonActive(nodeKey, true)}
+          onPointerEnter={() => onGutterButtonActive(nodeKey, true)}
+          onPointerLeave={() => onGutterButtonActive(nodeKey, false)}
         >
           {ADD_BLOCK_ICON}
         </button>
       )}
       <Tooltip open={tooltipOpen} onOpenChange={setTooltipOpen}>
-        <TooltipTrigger asChild>
-          <button
-            ref={handleRef}
-            aria-expanded={actionsOpen}
-            aria-haspopup="menu"
-            aria-label={ownLocked ? 'Locked block actions' : 'Drag block'}
-            className={cn(
-              'pointer-events-auto absolute start-0 top-(--editor-gutter-top) flex h-6 w-4.5 cursor-grab items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground [:is(td,th)_&]:w-3',
-              ownLocked && 'text-muted-foreground/70 [&_svg]:size-3.5'
-            )}
-            data-editor-prevent-deselect
-            data-editor-selectable
-            draggable
-            type="button"
-            onBlur={() => setGutterActive(false)}
-            onClick={openActions}
-            onContextMenu={selectBlocks}
-            onDragStart={(event) => startBlockDrag(editor, event, element)}
-            onFocus={() => setGutterActive(true)}
-            onPointerEnter={() => setGutterActive(true)}
-            onPointerLeave={() => setGutterActive(false)}
-          >
-            {ownLocked ? <LockIcon /> : DRAG_HANDLE_ICON}
-          </button>
-        </TooltipTrigger>
+        <TooltipTrigger asChild>{handleButton}</TooltipTrigger>
         <TooltipContent className={hiddenWhenClosed}>
           {ownLocked
             ? 'Locked block, Option/Alt-drag to copy, click for actions'
             : 'Drag to move, click for actions'}
         </TooltipContent>
       </Tooltip>
-      {menu && (
+      {actionsOpen && activeMenu && (
         <HandleActionsMenuContent
-          editor={editor}
-          element={element}
+          editor={activeMenu.editor}
+          element={activeMenu.element}
           handleRef={handleRef}
-          menu={menu}
-          open={actionsOpen}
-          onOpenChange={setActionsOpen}
+          menu={activeMenu.menu}
+          menuExtension={activeMenu.menuExtension}
+          open
+          onOpenChange={onMenuOpenChange}
         />
       )}
     </Gutter>
   );
 }
 
-function LockedDraggable(props: RenderNodeWrapperProps) {
-  const { children, editor, element, renderPath } = props;
-  const draggableRef = React.useRef<HTMLDivElement>(null);
-  const [draggableEl, setDraggableEl] = React.useState<HTMLDivElement | null>(
-    null
-  );
-  const selected = useElementSelected();
-  const nodeSelected = useElementSelected({ mode: 'node' });
-  const table = editor.plugin(BaseTablePlugin);
-  const isTable = table.installed && element.type === table.schema.type;
-  const hoverProps = useDndBlockHover({
-    draggableRef,
-    editor,
-    element,
-  });
+const isInsideActiveGutter = (
+  node: EventTarget | null,
+  key: NodeKey
+): boolean => {
+  if (!(node instanceof Node)) return false;
+  const el = node instanceof HTMLElement ? node : node.parentElement;
 
-  React.useLayoutEffect(() => {
-    setDraggableEl(draggableRef.current);
-  }, []);
-
-  return (
-    <div
-      ref={draggableRef}
-      className={cn(
-        'editor-draggable relative data-hovered:[&>.editor-gutterLeft]:opacity-100 [&>.editor-blockWrapper>[data-editor-dragging]]:opacity-50',
-        '[&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:rounded-md [&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:bg-accent/70 [&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:outline-1 [&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:outline-offset-2 [&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:outline-ring/50',
-        '[&[data-block-link-target]>.editor-blockWrapper]:rounded-md [&[data-block-link-target]>.editor-blockWrapper]:bg-primary/12 [&[data-block-link-target]>.editor-blockWrapper]:outline-1 [&[data-block-link-target]>.editor-blockWrapper]:outline-offset-2 [&[data-block-link-target]>.editor-blockWrapper]:outline-primary/40',
-        '[--node-selection-tint:color-mix(in_oklab,var(--foreground)_7%,transparent)] dark:[--node-selection-tint:color-mix(in_oklab,var(--foreground)_12%,transparent)] [&[data-actions-open]]:[--node-selection-tint:transparent]',
-        isTable &&
-          'isolate [&:is(:hover,[data-hover-grace])>.editor-gutterLeft]:opacity-100'
-      )}
-      data-dnd-key={props.attributes?.['data-editor-node-key']}
-      data-locked="true"
-      {...hoverProps}
-    >
-      <DraggableGutter
-        draggableEl={draggableEl}
-        editor={editor}
-        element={element}
-        isNodeSelected={nodeSelected}
-        isSelected={selected}
-        ownLocked
-        renderPath={renderPath}
-      />
-      <div className="editor-blockWrapper flow-root">{children}</div>
-    </div>
-  );
-}
-
-function Draggable(props: RenderNodeWrapperProps) {
-  const { attributes, children, editor, element, renderPath } = props;
-  const overlay = React.useContext(DndOverlayContext);
-  const menuExtension = React.useContext(BlockHandleMenuContext);
-
-  if (element.locked === true) {
-    return <LockedDraggable {...props} />;
-  }
-
-  const topLevel = renderPath.length === 1;
-  const table = editor.plugin(BaseTablePlugin);
-  const isTable = table.installed && element.type === table.schema.type;
-  const hasTableCellSelection = overlay?.hasTableCellSelection ?? false;
-
-  return (
-    <div
-      className={cn(
-        'editor-draggable relative data-hovered:[&>.editor-gutterLeft]:opacity-100 [&>.editor-blockWrapper>[data-editor-dragging]]:opacity-50',
-        '[&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:rounded-md [&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:bg-accent/70 [&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:outline-1 [&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:outline-offset-2 [&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:outline-ring/50',
-        '[&[data-block-link-target]>.editor-blockWrapper]:rounded-md [&[data-block-link-target]>.editor-blockWrapper]:bg-primary/12 [&[data-block-link-target]>.editor-blockWrapper]:outline-1 [&[data-block-link-target]>.editor-blockWrapper]:outline-offset-2 [&[data-block-link-target]>.editor-blockWrapper]:outline-primary/40',
-        '[--node-selection-tint:color-mix(in_oklab,var(--foreground)_7%,transparent)] dark:[--node-selection-tint:color-mix(in_oklab,var(--foreground)_12%,transparent)] [&[data-actions-open]]:[--node-selection-tint:transparent]',
-        'data-actions-open:[&>.editor-gutterLeft]:flex! data-actions-open:[&>.editor-gutterLeft]:opacity-100 data-node-selected-gutter:[&>.editor-gutterLeft]:flex!',
-        isTable &&
-          'isolate [&:is(:hover,[data-hover-grace])>.editor-gutterLeft]:opacity-100',
-        !topLevel &&
-          isTable &&
-          '[&:not(:hover,[data-hover-grace])>.editor-gutterLeft]:hidden',
-        !topLevel &&
-          !isTable &&
-          'not-data-hovered:[&>.editor-gutterLeft]:hidden'
-      )}
-      data-dnd-depth={renderPath.length}
-      data-dnd-key={attributes?.['data-editor-node-key']}
-      data-dnd-table={isTable ? '' : undefined}
-      onPointerEnter={(event) => {
-        overlay?.onBlockPointerEnter(event.currentTarget, element);
-      }}
-      onPointerLeave={(event) => {
-        overlay?.onBlockPointerLeave(event.currentTarget);
-      }}
-    >
-      {!hasTableCellSelection && (
-        <Gutter
-          className={isTable ? 'end-[calc(100%+1rem)]' : undefined}
-          onPointerEnter={(event) => {
-            overlay?.onGutterPointerEnter(event.currentTarget.parentElement);
-          }}
-        >
-          {topLevel && (
-            <button
-              aria-label="Add block below"
-              className="pointer-events-auto absolute end-full top-(--editor-gutter-top) hidden h-6 w-4.5 cursor-pointer items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground sm:flex [@media(hover:none)]:hidden"
-              data-editor-prevent-deselect
-              data-editor-selectable
-              type="button"
-              onBlur={(event) => {
-                overlay?.onGutterButtonActive(
-                  event.currentTarget.closest('.editor-draggable'),
-                  false
-                );
-              }}
-              onClick={() => addBlockBelow(editor, element)}
-              onFocus={(event) => {
-                overlay?.onGutterButtonActive(
-                  event.currentTarget.closest('.editor-draggable'),
-                  true
-                );
-              }}
-              onPointerEnter={(event) => {
-                overlay?.onGutterButtonActive(
-                  event.currentTarget.closest('.editor-draggable'),
-                  true
-                );
-              }}
-              onPointerLeave={(event) => {
-                overlay?.onGutterButtonActive(
-                  event.currentTarget.closest('.editor-draggable'),
-                  false
-                );
-              }}
-            >
-              {ADD_BLOCK_ICON}
-            </button>
-          )}
-          <button
-            aria-expanded={false}
-            aria-haspopup="menu"
-            aria-label="Drag block"
-            className="pointer-events-auto absolute start-0 top-(--editor-gutter-top) flex h-6 w-4.5 cursor-grab items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground [:is(td,th)_&]:w-3"
-            data-editor-prevent-deselect
-            data-editor-selectable
-            draggable
-            title="Drag to move, click for actions"
-            type="button"
-            onBlur={(event) => {
-              overlay?.onGutterButtonActive(
-                event.currentTarget.closest('.editor-draggable'),
-                false
-              );
-            }}
-            onClick={(event) => {
-              overlay?.openMenu(event, editor, element, menuExtension);
-            }}
-            onContextMenu={() => {
-              editor.plugin(BaseDndPlugin).api.selectBlocks(element);
-            }}
-            onDragStart={(event) => startBlockDrag(editor, event, element)}
-            onFocus={(event) => {
-              overlay?.onGutterButtonActive(
-                event.currentTarget.closest('.editor-draggable'),
-                true
-              );
-            }}
-            onPointerEnter={(event) => {
-              overlay?.onGutterButtonActive(
-                event.currentTarget.closest('.editor-draggable'),
-                true
-              );
-            }}
-            onPointerLeave={(event) => {
-              overlay?.onGutterButtonActive(
-                event.currentTarget.closest('.editor-draggable'),
-                false
-              );
-            }}
-          >
-            {DRAG_HANDLE_ICON}
-          </button>
-        </Gutter>
-      )}
-      <div className="editor-blockWrapper flow-root">{children}</div>
-    </div>
-  );
-}
-
-function DndHoveredGutterPosition({
-  editor,
-  target,
-}: {
-  editor: Editor;
-  target: Readonly<{ draggableEl: HTMLElement; element: Element }>;
-}) {
-  const draggableRef = React.useRef<HTMLElement | null>(null);
-
-  React.useLayoutEffect(() => {
-    draggableRef.current = target.draggableEl;
-  }, [target.draggableEl]);
-
-  useDndGutterPosition({
-    draggableRef,
-    editor,
-    element: target.element,
-    enabled: true,
-  });
-
-  return null;
-}
-
-function DndActiveMenuHost({
-  activeMenu,
-  onOpenChange,
-}: {
-  activeMenu: DndActiveMenu;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const handleRef = React.useRef<HTMLButtonElement | null>(null);
-
-  React.useLayoutEffect(() => {
-    handleRef.current = activeMenu.buttonEl;
-    activeMenu.buttonEl.setAttribute('aria-expanded', 'true');
-    activeMenu.draggableEl?.setAttribute('data-actions-open', '');
-
-    return () => {
-      activeMenu.buttonEl.setAttribute('aria-expanded', 'false');
-      activeMenu.draggableEl?.removeAttribute('data-actions-open');
-    };
-  }, [activeMenu]);
-
-  return (
-    <HandleActionsMenuContent
-      editor={activeMenu.editor}
-      element={activeMenu.element}
-      handleRef={handleRef}
-      menu={activeMenu.menu}
-      menuExtension={activeMenu.menuExtension}
-      open
-      onOpenChange={onOpenChange}
-    />
-  );
-}
-
-type DndOverlayStateValue = Readonly<{
-  activeMenu: DndActiveMenu | null;
-  hoveredPositionTarget: Readonly<{
-    draggableEl: HTMLElement;
-    element: Element;
-  }> | null;
-  onMenuOpenChange: (open: boolean) => void;
-}>;
-
-const DndOverlayStateContext = React.createContext<DndOverlayStateValue | null>(
-  null
-);
+  return el?.closest(`[data-dnd-gutter-for="${CSS.escape(key)}"]`) !== null;
+};
 
 function DndOverlayProvider({
   children,
@@ -1507,45 +1578,75 @@ function DndOverlayProvider({
   children: React.ReactNode;
   editableRef: React.RefObject<HTMLDivElement | null>;
 }) {
+  const editor = useEditor();
   const hasTableCellSelection = useDndTableCellSelection();
   const [activeMenu, setActiveMenu] = React.useState<DndActiveMenu | null>(
     null
   );
-  const [hoveredPositionTarget, setHoveredPositionTarget] =
-    React.useState<Readonly<{
-      draggableEl: HTMLElement;
-      element: Element;
-    }> | null>(null);
+  const [hoveredKey, setHoveredKey] = React.useState<NodeKey | null>(null);
+  const [touchActive, setTouchActive] = React.useState(false);
+
+  const hoveredKeyRef = React.useRef<NodeKey | null>(null);
   const hoveredElRef = React.useRef<HTMLElement | null>(null);
   const closeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
-  const actionsOpenElRef = React.useRef<HTMLElement | null>(null);
+  const actionsOpenKeyRef = React.useRef<NodeKey | null>(null);
 
   const nodeSelectedKeys = useEditorSelector(
     (innerEditor) => {
-      const selection = innerEditor.read.selection();
-
-      if (!selection || !SelectionApi.isNode(selection)) {
+      if (!innerEditor.read.selection.nodeMode()) {
         return EMPTY_NODE_KEYS;
       }
 
       const keys: NodeKey[] = [];
 
-      for (const path of selection.paths) {
-        const key = innerEditor.key(path);
+      for (const [node, path] of innerEditor.read.selection.nodes()) {
+        if (
+          !ElementApi.isElement(node) ||
+          !isBlockDraggable(innerEditor, node, path)
+        ) {
+          continue;
+        }
+
+        const key = innerEditor.key(node);
 
         if (key) keys.push(key);
       }
 
       return keys.length > 0 ? keys : EMPTY_NODE_KEYS;
     },
-    {
-      equalityFn: (left, right) =>
-        left.length === right.length &&
-        left.every((key, index) => key === right[index]),
-    }
+    { equalityFn: sameNodeKeys }
   );
+
+  const lockedKeys = useEditorSelector(collectOwnLockedKeys, {
+    equalityFn: sameNodeKeys,
+  });
+
+  const touchSelectedKey = useEditorSelector((innerEditor) =>
+    touchActive ? resolveSelectionDraggableKey(innerEditor) : null
+  );
+
+  React.useEffect(() => {
+    const win =
+      editableRef.current?.ownerDocument.defaultView ?? globalThis.window;
+
+    if (typeof win?.matchMedia !== 'function') return undefined;
+
+    const media = win.matchMedia('(hover: none)');
+
+    if (media.matches) setTouchActive(true);
+
+    const onChange = (event: MediaQueryListEvent) => {
+      if (event.matches) setTouchActive(true);
+    };
+
+    media.addEventListener?.('change', onChange);
+
+    return () => {
+      media.removeEventListener?.('change', onChange);
+    };
+  }, [editableRef]);
 
   React.useLayoutEffect(() => {
     const editable = editableRef.current;
@@ -1555,9 +1656,7 @@ function DndOverlayProvider({
     const marked: HTMLElement[] = [];
 
     for (const key of nodeSelectedKeys) {
-      const targetEl = editable.querySelector(
-        `.editor-draggable[data-dnd-key="${key}"]`
-      ) as HTMLElement | null;
+      const targetEl = findBlockElement(editable, key);
 
       if (!targetEl) continue;
       targetEl.setAttribute('data-node-selected-gutter', '');
@@ -1571,6 +1670,39 @@ function DndOverlayProvider({
     };
   }, [editableRef, nodeSelectedKeys]);
 
+  React.useLayoutEffect(() => {
+    const editable = editableRef.current;
+
+    if (!editable || lockedKeys.length === 0) return undefined;
+
+    const marked: HTMLElement[] = [];
+
+    for (const key of lockedKeys) {
+      const targetEl = findBlockElement(editable, key);
+
+      if (!targetEl) continue;
+      targetEl.setAttribute('data-locked', 'true');
+      marked.push(targetEl);
+    }
+
+    return () => {
+      for (const el of marked) {
+        el.removeAttribute('data-locked');
+      }
+    };
+  }, [editableRef, lockedKeys]);
+
+  React.useLayoutEffect(() => {
+    const blockEl = activeMenu?.blockEl;
+
+    if (!blockEl) return undefined;
+    blockEl.setAttribute('data-actions-open', '');
+
+    return () => {
+      blockEl.removeAttribute('data-actions-open');
+    };
+  }, [activeMenu]);
+
   const cancelCloseTimer = React.useCallback(() => {
     if (closeTimerRef.current !== null) {
       clearTimeout(closeTimerRef.current);
@@ -1579,116 +1711,247 @@ function DndOverlayProvider({
     hoveredElRef.current?.removeAttribute('data-hover-grace');
   }, []);
 
+  const clearHoverImmediate = React.useCallback(() => {
+    cancelCloseTimer();
+    const prev = hoveredElRef.current;
+
+    if (prev) {
+      prev.removeAttribute('data-hovered');
+      prev.removeAttribute('data-hover-grace');
+      prev.removeAttribute('data-gutter-active');
+      hoveredElRef.current = null;
+    }
+    hoveredKeyRef.current = null;
+    setHoveredKey(null);
+  }, [cancelCloseTimer]);
+
+  const scheduleHoverClose = React.useCallback(
+    (key: NodeKey, blockEl: HTMLElement) => {
+      if (hoveredKeyRef.current !== key || actionsOpenKeyRef.current === key) {
+        return;
+      }
+      cancelCloseTimer();
+      blockEl.setAttribute('data-hover-grace', '');
+      closeTimerRef.current = setTimeout(() => {
+        closeTimerRef.current = null;
+        if (
+          hoveredKeyRef.current !== key ||
+          actionsOpenKeyRef.current === key
+        ) {
+          return;
+        }
+        hoveredKeyRef.current = null;
+        hoveredElRef.current = null;
+        blockEl.removeAttribute('data-hovered');
+        blockEl.removeAttribute('data-hover-grace');
+        blockEl.removeAttribute('data-gutter-active');
+        setHoveredKey(null);
+      }, HOVER_CLOSE_GRACE_MS);
+    },
+    [cancelCloseTimer]
+  );
+
   React.useEffect(() => cancelCloseTimer, [cancelCloseTimer]);
+
+  const onEditablePointerOver = React.useEffectEvent(
+    (editable: HTMLElement, event: PointerEvent) => {
+      const target = resolveDraggableFromTarget(editor, editable, event.target);
+
+      if (!target) return;
+
+      cancelCloseTimer();
+
+      const previous = hoveredElRef.current;
+
+      if (previous && previous !== target.blockEl) {
+        previous.removeAttribute('data-hovered');
+        previous.removeAttribute('data-hover-grace');
+        previous.removeAttribute('data-gutter-active');
+      }
+
+      hoveredElRef.current = target.blockEl;
+      hoveredKeyRef.current = target.nodeKey;
+      target.blockEl.setAttribute('data-hovered', '');
+      setHoveredKey((current) =>
+        current === target.nodeKey ? current : target.nodeKey
+      );
+    }
+  );
+
+  const onEditablePointerOut = React.useEffectEvent((event: PointerEvent) => {
+    const key = hoveredKeyRef.current;
+    const blockEl = hoveredElRef.current;
+
+    if (!key || !blockEl) return;
+
+    const related = event.relatedTarget;
+
+    if (related instanceof Node && blockEl.contains(related)) return;
+    if (isInsideActiveGutter(related, key)) return;
+
+    scheduleHoverClose(key, blockEl);
+  });
+
+  const onEditablePointerLeaveCapture = React.useEffectEvent(
+    (editable: HTMLElement, event: PointerEvent) => {
+      const key = hoveredKeyRef.current;
+      const blockEl = hoveredElRef.current;
+
+      if (!key || !blockEl) return;
+      if (event.target !== blockEl && event.target !== editable) return;
+      if (isInsideActiveGutter(event.relatedTarget, key)) return;
+
+      scheduleHoverClose(key, blockEl);
+    }
+  );
+
+  const onEditablePointerDown = React.useEffectEvent((event: PointerEvent) => {
+    if (event.pointerType === 'touch') {
+      setTouchActive(true);
+    }
+  });
+
+  const onEditableCleanup = React.useEffectEvent(() => {
+    clearHoverImmediate();
+  });
+
+  React.useEffect(() => {
+    const editable = editableRef.current;
+
+    if (!editable) return undefined;
+
+    const handlePointerOver = (event: PointerEvent) =>
+      onEditablePointerOver(editable, event);
+    const handlePointerOut = (event: PointerEvent) =>
+      onEditablePointerOut(event);
+    const handlePointerLeaveCapture = (event: PointerEvent) =>
+      onEditablePointerLeaveCapture(editable, event);
+    const handlePointerDown = (event: PointerEvent) =>
+      onEditablePointerDown(event);
+
+    editable.addEventListener('pointerover', handlePointerOver);
+    editable.addEventListener('pointerout', handlePointerOut);
+    editable.addEventListener('pointerleave', handlePointerLeaveCapture, true);
+    editable.addEventListener('pointerdown', handlePointerDown);
+
+    return () => {
+      editable.removeEventListener('pointerover', handlePointerOver);
+      editable.removeEventListener('pointerout', handlePointerOut);
+      editable.removeEventListener(
+        'pointerleave',
+        handlePointerLeaveCapture,
+        true
+      );
+      editable.removeEventListener('pointerdown', handlePointerDown);
+      onEditableCleanup();
+    };
+  }, [editableRef]);
 
   const handleMenuOpenChange = React.useCallback((open: boolean) => {
     if (!open) {
-      actionsOpenElRef.current = null;
+      actionsOpenKeyRef.current = null;
       setActiveMenu(null);
     }
   }, []);
 
-  const contextValue = React.useMemo<DndOverlayContextValue>(
-    () => ({
-      hasTableCellSelection,
-      onBlockPointerEnter: (draggableEl, element) => {
+  const onGutterButtonActive = React.useCallback(
+    (nodeKey: NodeKey, active: boolean) => {
+      const blockEl =
+        hoveredKeyRef.current === nodeKey
+          ? hoveredElRef.current
+          : findBlockElement(editableRef.current, nodeKey);
+
+      blockEl?.toggleAttribute('data-gutter-active', active);
+    },
+    [editableRef]
+  );
+
+  const onGutterPointerEnter = React.useCallback(
+    (nodeKey: NodeKey) => {
+      if (hoveredKeyRef.current === nodeKey) {
         cancelCloseTimer();
-        const previous = hoveredElRef.current;
+      }
+    },
+    [cancelCloseTimer]
+  );
 
-        if (previous && previous !== draggableEl) {
-          previous.removeAttribute('data-hovered');
-          previous.removeAttribute('data-hover-grace');
-          previous.removeAttribute('data-gutter-active');
-        }
+  const onGutterPointerLeave = React.useCallback(
+    (nodeKey: NodeKey, relatedTarget: EventTarget | null) => {
+      const blockEl = hoveredElRef.current;
 
-        hoveredElRef.current = draggableEl;
-        draggableEl.setAttribute('data-hovered', '');
-        setHoveredPositionTarget((current) =>
-          current &&
-          current.draggableEl === draggableEl &&
-          current.element === element
-            ? current
-            : { draggableEl, element }
-        );
-      },
-      onBlockPointerLeave: (draggableEl) => {
-        if (
-          hoveredElRef.current !== draggableEl ||
-          actionsOpenElRef.current === draggableEl
-        ) {
-          return;
-        }
-        cancelCloseTimer();
-        draggableEl.setAttribute('data-hover-grace', '');
-        closeTimerRef.current = setTimeout(() => {
-          closeTimerRef.current = null;
-          if (
-            hoveredElRef.current !== draggableEl ||
-            actionsOpenElRef.current === draggableEl
-          ) {
-            return;
-          }
-          hoveredElRef.current = null;
-          draggableEl.removeAttribute('data-hovered');
-          draggableEl.removeAttribute('data-hover-grace');
-          draggableEl.removeAttribute('data-gutter-active');
-        }, HOVER_CLOSE_GRACE_MS);
-      },
-      onGutterButtonActive: (draggableEl, active) => {
-        if (draggableEl) {
-          draggableEl.toggleAttribute('data-gutter-active', active);
-        }
-      },
-      onGutterPointerEnter: (draggableEl) => {
-        if (draggableEl && hoveredElRef.current === draggableEl) {
-          cancelCloseTimer();
-        }
-      },
-      openMenu: (event, targetEditor, element, menuExtension) => {
-        const dnd = targetEditor.plugin(BaseDndPlugin);
+      if (hoveredKeyRef.current !== nodeKey || !blockEl) return;
+      if (relatedTarget instanceof Node && blockEl.contains(relatedTarget)) {
+        return;
+      }
 
-        dnd.api.selectBlocks(element);
-        const actions = dnd.read.blockActions(element);
-        const buttonEl = event.currentTarget;
-        const draggableEl = buttonEl.closest(
-          '.editor-draggable'
-        ) as HTMLElement | null;
+      scheduleHoverClose(nodeKey, blockEl);
+    },
+    [scheduleHoverClose]
+  );
 
-        actionsOpenElRef.current = draggableEl;
-        cancelCloseTimer();
-        setActiveMenu({
-          buttonEl,
-          draggableEl,
-          editor: targetEditor,
-          element,
-          menu: {
-            ...actions,
-            rtl:
-              buttonEl.ownerDocument.defaultView?.getComputedStyle(buttonEl)
-                .direction === 'rtl',
-          },
-          menuExtension,
-        });
-      },
-    }),
-    [cancelCloseTimer, hasTableCellSelection]
+  const openMenu = React.useCallback<DndOverlayStateValue['openMenu']>(
+    (event, targetEditor, element, nodeKey, menuExtension) => {
+      const dnd = targetEditor.plugin(BaseDndPlugin);
+
+      dnd.api.selectBlocks(element);
+      const actions = dnd.read.blockActions(element);
+      const buttonEl = event.currentTarget;
+      const blockEl = findBlockElement(editableRef.current, nodeKey);
+
+      actionsOpenKeyRef.current = nodeKey;
+      cancelCloseTimer();
+      setActiveMenu({
+        blockEl,
+        editor: targetEditor,
+        element,
+        menu: {
+          ...actions,
+          rtl:
+            buttonEl.ownerDocument.defaultView?.getComputedStyle(buttonEl)
+              .direction === 'rtl',
+        },
+        menuExtension,
+        nodeKey,
+      });
+    },
+    [cancelCloseTimer, editableRef]
   );
 
   const stateValue = React.useMemo<DndOverlayStateValue>(
     () => ({
       activeMenu,
-      hoveredPositionTarget,
+      editableRef,
+      hasTableCellSelection,
+      hoveredKey,
+      lockedKeys,
+      nodeSelectedKeys,
+      onGutterButtonActive,
+      onGutterPointerEnter,
+      onGutterPointerLeave,
       onMenuOpenChange: handleMenuOpenChange,
+      openMenu,
+      touchSelectedKey,
     }),
-    [activeMenu, handleMenuOpenChange, hoveredPositionTarget]
+    [
+      activeMenu,
+      editableRef,
+      handleMenuOpenChange,
+      hasTableCellSelection,
+      hoveredKey,
+      lockedKeys,
+      nodeSelectedKeys,
+      onGutterButtonActive,
+      onGutterPointerEnter,
+      onGutterPointerLeave,
+      openMenu,
+      touchSelectedKey,
+    ]
   );
 
   return (
-    <DndOverlayContext value={contextValue}>
-      <DndOverlayStateContext value={stateValue}>
-        {children}
-      </DndOverlayStateContext>
-    </DndOverlayContext>
+    <DndOverlayStateContext value={stateValue}>
+      {children}
+    </DndOverlayStateContext>
   );
 }
 
@@ -1742,19 +2005,9 @@ function DndBlockHashTarget({
       if (!root) return;
 
       const escapedKey = CSS.escape(matchedKey);
-      const byAttr = root.querySelector<HTMLElement>(
-        `.editor-draggable[data-dnd-key="${escapedKey}"]`
+      const targetEl = root.querySelector<HTMLElement>(
+        `[data-editor-node-key="${escapedKey}"]`
       );
-      const byNode = byAttr
-        ? null
-        : root.querySelector<HTMLElement>(
-            `[data-editor-node-key="${escapedKey}"]`
-          );
-      const targetEl =
-        byAttr ??
-        byNode?.closest<HTMLElement>('.editor-draggable') ??
-        byNode ??
-        null;
 
       if (!targetEl) return;
 
@@ -1825,22 +2078,54 @@ function DndAfterEditable(): React.ReactElement | null {
   const editor = useEditor();
   const overlayState = React.useContext(DndOverlayStateContext);
 
+  const visibleKeys: NodeKey[] = [];
+  const lockedSet = new Set(overlayState?.lockedKeys ?? EMPTY_NODE_KEYS);
+  const nodeSelectedSet = new Set(
+    overlayState?.nodeSelectedKeys ?? EMPTY_NODE_KEYS
+  );
+
+  if (overlayState && !overlayState.hasTableCellSelection) {
+    const pushUnique = (key: NodeKey | null | undefined) => {
+      if (key && !visibleKeys.includes(key)) {
+        visibleKeys.push(key);
+      }
+    };
+
+    pushUnique(overlayState.hoveredKey);
+    pushUnique(overlayState.activeMenu?.nodeKey);
+    pushUnique(overlayState.touchSelectedKey);
+
+    for (const key of overlayState.nodeSelectedKeys) {
+      pushUnique(key);
+    }
+    for (const key of overlayState.lockedKeys) {
+      pushUnique(key);
+    }
+  }
+
   return (
     <>
+      <style data-dnd-styles="">{DND_BLOCK_STYLES}</style>
       <DndBlockHashNavigator editor={editor} />
       <DropIndicator />
-      {overlayState?.hoveredPositionTarget && (
-        <DndHoveredGutterPosition
-          editor={editor}
-          target={overlayState.hoveredPositionTarget}
-        />
-      )}
-      {overlayState?.activeMenu && (
-        <DndActiveMenuHost
-          activeMenu={overlayState.activeMenu}
-          onOpenChange={overlayState.onMenuOpenChange}
-        />
-      )}
+      {overlayState &&
+        visibleKeys.map((nodeKey) => (
+          <DndBlockGutterOverlay
+            key={nodeKey}
+            activeMenu={overlayState.activeMenu}
+            editableRef={overlayState.editableRef}
+            isHovered={overlayState.hoveredKey === nodeKey}
+            isNodeSelected={nodeSelectedSet.has(nodeKey)}
+            isTouchSelected={overlayState.touchSelectedKey === nodeKey}
+            nodeKey={nodeKey}
+            ownLocked={lockedSet.has(nodeKey)}
+            onGutterButtonActive={overlayState.onGutterButtonActive}
+            onGutterPointerEnter={overlayState.onGutterPointerEnter}
+            onGutterPointerLeave={overlayState.onGutterPointerLeave}
+            onMenuOpenChange={overlayState.onMenuOpenChange}
+            openMenu={overlayState.openMenu}
+          />
+        ))}
     </>
   );
 }
@@ -1855,7 +2140,7 @@ function Gutter({
       {...props}
       className={cn(
         'editor-gutterLeft',
-        'absolute end-full top-0 z-50 flex h-full w-[22px] cursor-text select-none opacity-0 hover:opacity-100 [:is(td,th)_&]:w-3 print:hidden',
+        'pointer-events-none absolute end-full top-0 z-50 flex h-full w-[22px] select-none opacity-0 hover:opacity-100 print:hidden',
         'focus-within:opacity-100',
         className
       )}
@@ -1975,31 +2260,6 @@ export const DndPlugin = BaseReactDndPlugin.extend({
   },
   slots: {
     afterEditable: DndAfterEditable,
-    wrapNode: {
-      component: Draggable,
-      match: ({ editor, element, renderPath }) => {
-        if (
-          !editor
-            .plugin(BaseDndPlugin)
-            .read.isDraggable(element, { depth: renderPath.length })
-        ) {
-          return false;
-        }
-
-        // First block inside a callout shares the emoji row, so hovering it
-        // should activate the callout's outer handle instead of overlapping
-        // the emoji.
-        if (renderPath.length > 1 && renderPath.at(-1) === 0) {
-          const parent = editor.read.nodes.parent(element)?.[0];
-
-          if (ElementApi.isElement(parent) && parent.type === 'callout') {
-            return false;
-          }
-        }
-
-        return true;
-      },
-    },
     wrapRoot: DndRoot,
   },
 });

@@ -1,9 +1,83 @@
-const HOOK_CALL_PATTERN = /\buse[A-Z_]\w*\s*\(|React\s*\.\s*use/;
+import * as React from 'react';
+
+import { isHtmlVoidElementTag } from '../../internal/plugin/defaultElementTag';
+import { mergeNodeAttributes } from '../../internal/plugin/mergeNodeAttributes.internal';
+import { EditorElement, EditorLeaf } from '../components/plate-nodes';
+
+const HOOK_CALL_PATTERN =
+  /\buse(?!MemoCache\b)[A-Z_]\w*\s*\(|React\s*\.\s*use(?!MemoCache\b)/;
+const COMPILER_CACHE_DECL_PATTERN =
+  /(?:^|[;,{(\s])([$\w]+)\s*=\s*(?:\(\s*0\s*,\s*[\w$.]+\s*\)|[\w$.]+)\s*\(\s*\d+\s*\)/g;
 const SIDE_EFFECT_SOURCE_PATTERN =
   /\+\+|--|\+=|-=|\*=|\/=|\]\s*=|\.push\s*\(|\.set\s*\(|\.add\s*\(|\.delete\s*\(|\bdata-testid\b|\[native code\]|\bmock\b|\bref\s*:/;
 const WRAP_EXTRA_PATTERN = /\brenderPath\b|\battributes\b/;
 const EVENT_PROP_PATTERN = /^on[A-Z]/;
 const PROBE_CHILDREN = Symbol('native-template-children');
+const REACT_MEMO_CACHE_SENTINEL = Symbol.for('react.memo_cache_sentinel');
+const PROBE_MEMO_CACHE_DISPATCHER = {
+  useMemoCache(size: number) {
+    const data = new Array<unknown>(size);
+
+    for (let i = 0; i < size; i += 1) {
+      data[i] = REACT_MEMO_CACHE_SENTINEL;
+    }
+
+    return data;
+  },
+};
+
+type ReactInternalsWithDispatcher = {
+  H?: unknown;
+};
+
+const invokePureProbe = (
+  fn: (props: Record<string, unknown>) => unknown,
+  props: Record<string, unknown>
+): unknown => {
+  const internals = (
+    React as unknown as {
+      __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: ReactInternalsWithDispatcher;
+    }
+  ).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+
+  if (!internals || !('H' in internals)) {
+    return fn(props);
+  }
+
+  const previousDispatcher = internals.H;
+
+  internals.H = PROBE_MEMO_CACHE_DISPATCHER;
+  try {
+    return fn(props);
+  } finally {
+    internals.H = previousDispatcher;
+  }
+};
+
+const stripCompilerMemoCacheWrites = (source: string): string => {
+  const cacheVars: string[] = [];
+
+  COMPILER_CACHE_DECL_PATTERN.lastIndex = 0;
+  for (
+    let match = COMPILER_CACHE_DECL_PATTERN.exec(source);
+    match !== null;
+    match = COMPILER_CACHE_DECL_PATTERN.exec(source)
+  ) {
+    if (match[1]) cacheVars.push(match[1]);
+  }
+
+  if (cacheVars.length === 0) return source;
+
+  const escaped = cacheVars
+    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|');
+  const writePattern = new RegExp(
+    `(?<![$\\w])(?:${escaped})\\[\\d+\\]\\s*=`,
+    'g'
+  );
+
+  return source.replace(writePattern, '');
+};
 const PROBE_REF = () => {};
 const PROBE_ELEMENT_ATTRS = Object.freeze({
   'data-editor-node': 'element',
@@ -71,6 +145,141 @@ const isReactHostElement = (
   typeof (value as { props?: unknown }).props === 'object' &&
   (value as { props?: unknown }).props !== null;
 
+const isReactElementOf = (
+  value: unknown,
+  component: unknown
+): value is Readonly<{ props: Record<string, unknown>; type: unknown }> =>
+  typeof value === 'object' &&
+  value !== null &&
+  (value as { type?: unknown }).type === component &&
+  typeof (value as { props?: unknown }).props === 'object' &&
+  (value as { props?: unknown }).props !== null;
+
+const unwrapEditorElementVdom = (
+  vdom: unknown
+): Readonly<{ props: Record<string, unknown>; type: string }> | null => {
+  if (isReactHostElement(vdom)) return vdom;
+  if (!isReactElementOf(vdom, EditorElement)) return null;
+
+  const {
+    as: rawTag,
+    attributes,
+    children,
+    className,
+    inset: insetProp,
+    plugin,
+    ref,
+    style,
+  } = vdom.props;
+
+  if (ref !== undefined && ref !== null && ref !== PROBE_REF) return null;
+
+  const pluginAffinity = (
+    plugin as { rules?: { selection?: { affinity?: string } } } | undefined
+  )?.rules?.selection?.affinity;
+  const inset = insetProp ?? pluginAffinity === 'directional';
+
+  if (inset) return null;
+
+  const tag = typeof rawTag === 'string' ? rawTag : 'div';
+
+  if (isHtmlVoidElementTag(tag as keyof HTMLElementTagNameMap)) return null;
+
+  if (
+    typeof attributes !== 'object' ||
+    attributes === null ||
+    Array.isArray(attributes)
+  ) {
+    return null;
+  }
+
+  const merged = mergeNodeAttributes(attributes as Record<string, unknown>, {
+    className: typeof className === 'string' ? className : undefined,
+    style:
+      style && typeof style === 'object' && !Array.isArray(style)
+        ? (style as Record<string, unknown>)
+        : undefined,
+  });
+
+  if (className !== undefined && typeof className !== 'string') return null;
+  if (
+    style !== undefined &&
+    (typeof style !== 'object' || Array.isArray(style))
+  ) {
+    return null;
+  }
+
+  const inlineAttr = (merged as { 'data-editor-inline'?: unknown })[
+    'data-editor-inline'
+  ];
+
+  if (!inlineAttr) {
+    merged.style = {
+      position: 'relative',
+      ...(merged.style as Record<string, unknown> | undefined),
+    };
+  }
+  merged.children = children;
+
+  return { props: merged, type: tag };
+};
+
+const unwrapEditorLeafVdom = (
+  vdom: unknown
+): Readonly<{ props: Record<string, unknown>; type: string }> | null => {
+  if (isReactHostElement(vdom)) return vdom;
+  if (!isReactElementOf(vdom, EditorLeaf)) return null;
+
+  const {
+    as: rawTag,
+    attributes,
+    children,
+    className,
+    inset: insetProp,
+    plugin,
+    ref,
+    style,
+  } = vdom.props;
+
+  if (ref !== undefined && ref !== null) return null;
+
+  const pluginAffinity = (
+    plugin as { rules?: { selection?: { affinity?: string } } } | undefined
+  )?.rules?.selection?.affinity;
+  const inset = insetProp ?? pluginAffinity === 'hard';
+
+  if (inset) return null;
+
+  const tag = typeof rawTag === 'string' ? rawTag : 'span';
+
+  if (
+    typeof attributes !== 'object' ||
+    attributes === null ||
+    Array.isArray(attributes)
+  ) {
+    return null;
+  }
+  if (className !== undefined && typeof className !== 'string') return null;
+  if (
+    style !== undefined &&
+    (typeof style !== 'object' || Array.isArray(style))
+  ) {
+    return null;
+  }
+
+  const merged = mergeNodeAttributes(attributes as Record<string, unknown>, {
+    className: typeof className === 'string' ? className : undefined,
+    style:
+      style && typeof style === 'object' && !Array.isArray(style)
+        ? (style as Record<string, unknown>)
+        : undefined,
+  });
+
+  merged.children = children;
+
+  return { props: merged, type: tag };
+};
+
 export const isCandidatePurePlateComponent = (
   fn: unknown
 ): fn is (...args: never[]) => unknown => {
@@ -83,10 +292,11 @@ export const isCandidatePurePlateComponent = (
   const proto = (fn as { prototype?: { isReactComponent?: unknown } })
     .prototype;
   const source = Function.prototype.toString.call(fn);
+  const sanitizedSource = stripCompilerMemoCacheWrites(source);
   const ok =
     !proto?.isReactComponent &&
-    !HOOK_CALL_PATTERN.test(source) &&
-    !SIDE_EFFECT_SOURCE_PATTERN.test(source);
+    !HOOK_CALL_PATTERN.test(sanitizedSource) &&
+    !SIDE_EFFECT_SOURCE_PATTERN.test(sanitizedSource);
 
   PURE_COMPONENT_CACHE.set(fn, ok);
 
@@ -188,25 +398,30 @@ export const probePlateElementComponent = (
   let vdom: unknown;
 
   try {
-    vdom = (component as (props: Record<string, unknown>) => unknown)({
-      attributes: probeAttributes,
-      children: PROBE_CHILDREN,
-      element,
-    });
+    vdom = invokePureProbe(
+      component as (props: Record<string, unknown>) => unknown,
+      {
+        attributes: probeAttributes,
+        children: PROBE_CHILDREN,
+        element,
+      }
+    );
   } catch {
     UNSUPPORTED_COMPONENTS.add(component);
 
     return null;
   }
 
-  if (!isReactHostElement(vdom)) {
+  const hostVdom = unwrapEditorElementVdom(vdom);
+
+  if (!hostVdom) {
     UNSUPPORTED_COMPONENTS.add(component);
 
     return null;
   }
 
   const outerProps = extractPlainHostProps(
-    vdom.props,
+    hostVdom.props,
     RESERVED_ELEMENT_ATTRS,
     true
   );
@@ -222,14 +437,14 @@ export const probePlateElementComponent = (
         : (outerProps.className ?? pluginClassName)
       : undefined;
 
-  const child = vdom.props.children;
+  const child = hostVdom.props.children;
 
   if (child === PROBE_CHILDREN) {
     return {
       attrs: outerProps.attrs,
       className,
       style: outerProps.style,
-      tag: vdom.type,
+      tag: hostVdom.type,
     };
   }
 
@@ -246,7 +461,7 @@ export const probePlateElementComponent = (
         attrs: outerProps.attrs,
         className,
         style: outerProps.style,
-        tag: vdom.type,
+        tag: hostVdom.type,
         wrapperAttrs: wrapperProps.attrs ? [wrapperProps.attrs] : undefined,
         wrapperClassNames: wrapperProps.className
           ? [wrapperProps.className]
@@ -277,10 +492,13 @@ export const probePlateWrapNodeChildren = (
   let vdom: unknown;
 
   try {
-    vdom = (wrapFn as (props: Record<string, unknown>) => unknown)({
-      ...wrapProps,
-      children: PROBE_CHILDREN,
-    });
+    vdom = invokePureProbe(
+      wrapFn as (props: Record<string, unknown>) => unknown,
+      {
+        ...wrapProps,
+        children: PROBE_CHILDREN,
+      }
+    );
   } catch {
     return null;
   }
@@ -328,28 +546,33 @@ export const probePlateLeafComponent = (
   let vdom: unknown;
 
   try {
-    vdom = (component as (props: Record<string, unknown>) => unknown)({
-      attributes: pluginClassName
-        ? { ...PROBE_LEAF_ATTRS, className: pluginClassName }
-        : PROBE_LEAF_ATTRS,
-      children: PROBE_CHILDREN,
-      leaf: marks,
-      text: marks,
-    });
+    vdom = invokePureProbe(
+      component as (props: Record<string, unknown>) => unknown,
+      {
+        attributes: pluginClassName
+          ? { ...PROBE_LEAF_ATTRS, className: pluginClassName }
+          : PROBE_LEAF_ATTRS,
+        children: PROBE_CHILDREN,
+        leaf: marks,
+        text: marks,
+      }
+    );
   } catch {
     UNSUPPORTED_COMPONENTS.add(component);
 
     return null;
   }
 
-  if (!isReactHostElement(vdom)) {
+  const hostVdom = unwrapEditorLeafVdom(vdom);
+
+  if (!hostVdom) {
     UNSUPPORTED_COMPONENTS.add(component);
 
     return null;
   }
 
   const extracted = extractPlainHostProps(
-    vdom.props,
+    hostVdom.props,
     RESERVED_LEAF_ATTRS,
     false
   );
@@ -358,13 +581,13 @@ export const probePlateLeafComponent = (
     !extracted ||
     extracted.attrs ||
     extracted.style ||
-    vdom.props.children !== PROBE_CHILDREN
+    hostVdom.props.children !== PROBE_CHILDREN
   ) {
     return null;
   }
 
   return {
     className: extracted.className ?? pluginClassName,
-    tag: vdom.type,
+    tag: hostVdom.type,
   };
 };

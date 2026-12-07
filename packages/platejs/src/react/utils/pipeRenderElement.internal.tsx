@@ -44,10 +44,6 @@ import {
 import { useEditorReadOnly } from '../plite-react';
 import { createPluginContext } from '../plugin/createPluginContext.internal';
 import type { AnyResolvedPlugin } from '../plugin/PlatePlugin';
-import {
-  renderElementProvider,
-  useElementProvider,
-} from '../stores/element/useElementStore';
 import { getRenderNodeProps } from './getRenderNodeProps.internal';
 import {
   extractPlainElementAttributes,
@@ -133,12 +129,6 @@ function FastElementWithPath({
   const { editor, wrap } = usePlateRenderContext(modelEditor);
   const path = getRenderedElementPath(editor, element, attributes);
   const blockRedrawVersion = useBlockRedraw(editor, path, hasInjected);
-  const elementProvider = useElementProvider({
-    element,
-    entry: [element, path],
-    path,
-    scope: plugin.name,
-  });
   useRedrawWithBlock();
   const readOnly = useEditorReadOnly();
   const viewEditor = useEditorContext();
@@ -174,21 +164,18 @@ function FastElementWithPath({
       : getDefaultElementTag(mergedAttributes);
 
   const rendered = wrap(
-    renderElementProvider(
-      elementProvider,
-      <EditorElement
-        {...pluginContext}
-        as={tag}
-        attributes={mergedAttributes}
-        element={element}
-        slots={slots}
-      >
-        {children}
-        {isRenderEditOnly
-          ? renderFallbackContentRoots(editor, element, slots)
-          : null}
-      </EditorElement>
-    )
+    <EditorElement
+      {...pluginContext}
+      as={tag}
+      attributes={mergedAttributes}
+      element={element}
+      slots={slots}
+    >
+      {children}
+      {isRenderEditOnly
+        ? renderFallbackContentRoots(editor, element, slots)
+        : null}
+    </EditorElement>
   );
 
   return blockRedrawVersion === null ? (
@@ -259,12 +246,6 @@ function FastIntrinsicElement({
     usePlateRenderContext(modelEditor);
   const path = getRenderedElementPath(editor, element, attributes);
   const blockRedrawVersion = useBlockRedraw(editor, path, hasInjected);
-  const elementProvider = useElementProvider({
-    element,
-    entry: [element, path],
-    path,
-    scope: plugin.name,
-  });
   useRedrawWithBlock();
   const readOnly = useEditorReadOnly();
   const viewEditor = useEditorContext();
@@ -368,9 +349,7 @@ function FastIntrinsicElement({
         )
       : React.createElement(effectiveTag, fastElementProps, elementChildren);
 
-  const wrapped = wrapRenderContext(
-    renderElementProvider(elementProvider, rendered)
-  );
+  const wrapped = wrapRenderContext(rendered);
 
   return blockRedrawVersion === null ? (
     wrapped
@@ -415,26 +394,17 @@ function DefaultElementWithPath({
     }
   >;
   const { path: _path, ...nodeProps } = ctxProps;
-  const elementProvider = useElementProvider({
-    element: ctxProps.element,
-    entry: [ctxProps.element, path],
-    path,
-    scope: ctxProps.element.type ?? 'default',
-  });
 
   const wrapped = wrap(
-    renderElementProvider(
-      elementProvider,
-      <DefaultPlateElement
-        {...nodeProps}
-        as={getDefaultElementTag(attributes)}
-        attributes={attributes}
-      >
-        {props.children}
+    <DefaultPlateElement
+      {...nodeProps}
+      as={getDefaultElementTag(attributes)}
+      attributes={attributes}
+    >
+      {props.children}
 
-        <AfterNodeChildren {...nodeProps} />
-      </DefaultPlateElement>
-    )
+      <AfterNodeChildren {...nodeProps} />
+    </DefaultPlateElement>
   );
 
   return blockRedrawVersion === null ? (

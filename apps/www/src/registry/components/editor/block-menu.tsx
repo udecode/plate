@@ -1024,9 +1024,7 @@ export function BlockContextMenu({ children }: WrapContentProps) {
                 : false;
             }}
           >
-            <BlockHandleMenuContext value={blockHandleMenuExtension}>
-              {children}
-            </BlockHandleMenuContext>
+            {children}
           </div>
         </div>
       </ContextMenuTrigger>
@@ -1208,8 +1206,16 @@ function BlockContextMenuItems() {
   );
 }
 
+function BlockHandleMenuProvider({ children }: { children: React.ReactNode }) {
+  return (
+    <BlockHandleMenuContext value={blockHandleMenuExtension}>
+      {children}
+    </BlockHandleMenuContext>
+  );
+}
+
 export const BlockMenuKit = [
   definePlugin('blockMenuUi', {
-    slots: { wrapContent: BlockContextMenu },
+    slots: { wrapContent: BlockContextMenu, wrapRoot: BlockHandleMenuProvider },
   }),
 ];

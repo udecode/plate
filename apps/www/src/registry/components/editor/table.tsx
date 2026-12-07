@@ -2974,6 +2974,25 @@ function ColorDropdownMenu({
   );
 }
 
+const ROW_DRAG_HANDLE_ICON = <GripVertical className="text-muted-foreground" />;
+const ROW_WITH_CONTROLS_CLASS =
+  'group/row [&:hover>td>.editor-row-drag-handle]:opacity-100 data-[table-resizing=true]:[&>td>.editor-row-drag-handle]:opacity-0 data-editor-dragging:[&>:not(:first-child)]:opacity-50';
+const ROW_NO_CONTROLS_CLASS =
+  'group/row [&:hover>td>.editor-row-drag-handle]:opacity-100 data-[table-resizing=true]:[&>td>.editor-row-drag-handle]:opacity-0 data-editor-dragging:opacity-50';
+const CONTROL_TD_CLASS =
+  'relative z-51 w-4 max-w-4 min-w-4 p-0 select-none hover:[&>.editor-row-drag-handle]:opacity-100';
+const CONTROL_TD_STICKY_CLASS =
+  'relative z-51 w-4 max-w-4 min-w-4 p-0 select-none hover:[&>.editor-row-drag-handle]:opacity-100 sticky start-0 bg-background';
+const ROW_DRAG_HANDLE_CLASS = cn(
+  buttonVariants({ variant: 'outline' }),
+  '-translate-y-1/2 absolute top-1/2 start-0 h-6 w-4 overflow-hidden p-0 has-[>svg]:px-0 focus-visible:ring-0 focus-visible:ring-offset-0 cursor-grab active:cursor-grabbing editor-row-drag-handle opacity-0 transition-opacity duration-100 focus-visible:opacity-100 aria-expanded:opacity-100 group-data-[editor-selected]/row:[@media(hover:none)]:opacity-100'
+);
+
+const CELL_BASE_CLASS =
+  "h-full overflow-visible border-none p-0 before:size-full data-[table-cell-selected=true]:before:z-10 data-[table-cell-selected=true]:before:bg-editor-primary/5 before:absolute before:box-border before:select-none before:content-[''] group-data-[editor-page-break-start=true]/row:before:border-t group-data-[editor-page-break-start=true]/row:before:border-t-border";
+const CELL_DEFAULT_NORMAL_CLASS = `relative ${CELL_BASE_CLASS} bg-background before:border-b before:border-b-border before:border-e before:border-e-border`;
+const CELL_DEFAULT_HEADER_CLASS = `relative ${CELL_BASE_CLASS} bg-muted/50 text-start font-medium *:m-0 before:border-b before:border-b-border before:border-e before:border-e-border`;
+
 export function TableRowElement({
   children,
   ...props
@@ -3021,14 +3040,9 @@ export function TableRowElement({
             ? { 'data-editor-page-break-start': 'true' }
             : {}),
         }}
-        className={cn(
-          'group/row [&:hover>td>.editor-row-drag-handle]:opacity-100 data-[table-resizing=true]:[&>td>.editor-row-drag-handle]:opacity-0',
-          // Opacity on the row would trap the handle's z-index below the table's
-          // block gutter, and Chrome cancels a drag whose origin gets covered.
-          hasControls
-            ? 'data-editor-dragging:[&>:not(:first-child)]:opacity-50'
-            : 'data-editor-dragging:opacity-50'
-        )}
+        className={
+          hasControls ? ROW_WITH_CONTROLS_CLASS : ROW_NO_CONTROLS_CLASS
+        }
         style={
           {
             '--tableRowMinHeight': rowMinHeight
@@ -3039,11 +3053,9 @@ export function TableRowElement({
       >
         {hasControls && (
           <td
-            className={cn(
-              'relative z-51 w-4 max-w-4 min-w-4 p-0 select-none hover:[&>.editor-row-drag-handle]:opacity-100',
-              // Keeps the row handles from sliding behind the frozen column.
-              stickyColumn && 'sticky start-0 bg-background'
-            )}
+            className={
+              stickyColumn ? CONTROL_TD_STICKY_CLASS : CONTROL_TD_CLASS
+            }
             contentEditable={false}
             data-table-control-col=""
           >
@@ -3160,21 +3172,13 @@ function RowDragHandle({
 
   return (
     <>
-      <Button
+      <button
         aria-expanded={open}
         aria-haspopup="menu"
         aria-label="Drag row or open row actions"
+        className={ROW_DRAG_HANDLE_CLASS}
         draggable
-        variant="outline"
-        className={cn(
-          // Any overflow past the control column would cover the first cell's
-          // block handle and keep this column hovered.
-          '-translate-y-1/2 absolute top-1/2 start-0 h-6 w-4 overflow-hidden p-0 has-[>svg]:px-0 focus-visible:ring-0 focus-visible:ring-offset-0',
-          'cursor-grab active:cursor-grabbing',
-          'editor-row-drag-handle opacity-0 transition-opacity duration-100',
-          'focus-visible:opacity-100 aria-expanded:opacity-100',
-          'group-data-[editor-selected]/row:[@media(hover:none)]:opacity-100'
-        )}
+        type="button"
         onClick={(event) => {
           openMenu(event.currentTarget);
         }}
@@ -3189,8 +3193,8 @@ function RowDragHandle({
           startBlockDrag(editor, event, element);
         }}
       >
-        <GripVertical className="text-muted-foreground" />
-      </Button>
+        {ROW_DRAG_HANDLE_ICON}
+      </button>
       {menuState && (
         <DropdownMenu
           modal={false}
@@ -3429,68 +3433,122 @@ export function TableCellElement(
   const colSpan = (cellFlags >> 9) & 0x3_ff;
   const rowSpan = (cellFlags >> 20) & 0x3_ff;
   const { verticalAlign } = element;
+  const isDefaultStandardCell =
+    !isFrozen &&
+    !isStuckHeader &&
+    !element.backgroundColor &&
+    !isStriped &&
+    !verticalAlign &&
+    hasBottomBorder &&
+    hasRightBorder &&
+    !hasLeftBorder &&
+    !hasTopBorder &&
+    !showGuides;
+
+  let cellClassName: string;
+
+  if (isDefaultStandardCell) {
+    cellClassName = isHeader
+      ? CELL_DEFAULT_HEADER_CLASS
+      : CELL_DEFAULT_NORMAL_CLASS;
+  } else {
+    const parts: string[] = [
+      isFrozen
+        ? 'sticky print:relative'
+        : isStuckHeader
+          ? 'sticky [[data-editor-paged=true]_&]:relative print:relative'
+          : 'relative',
+      CELL_BASE_CLASS,
+    ];
+
+    if (isFrozen) parts.push(hasControls ? 'start-4' : 'start-0');
+    if (isStuckHeader) {
+      parts.push('top-0 [[data-editor-paged=true]_&]:top-auto print:top-auto');
+    }
+    if (isFrozen && isStuckHeader) {
+      parts.push(
+        'z-35 shadow-[inset_-1px_-1px_0_var(--border)] rtl:shadow-[inset_1px_-1px_0_var(--border)]'
+      );
+    } else if (isStuckHeader) {
+      parts.push('z-30 shadow-[inset_0_-1px_0_var(--border)]');
+    } else if (isFrozen) {
+      parts.push(
+        'z-25 shadow-[inset_-1px_0_0_var(--border)] rtl:shadow-[inset_1px_0_0_var(--border)]'
+      );
+    }
+    if (element.backgroundColor) {
+      parts.push('bg-(--cellBackground)');
+    } else if (isHeader) {
+      parts.push(isFrozen || isStuckHeader ? 'bg-muted' : 'bg-muted/50');
+    } else if (isStriped) {
+      parts.push(
+        isFrozen
+          ? 'bg-[color-mix(in_oklab,var(--muted)_30%,var(--background))]'
+          : 'bg-muted/30'
+      );
+    } else {
+      parts.push('bg-background');
+    }
+    if (isHeader) parts.push('text-start font-medium *:m-0');
+    if (verticalAlign === 'top') parts.push('align-top');
+    else if (verticalAlign === 'middle') parts.push('align-middle');
+    else if (verticalAlign === 'bottom') parts.push('align-bottom');
+
+    if (hasBottomBorder) {
+      parts.push('before:border-b before:border-b-border');
+    } else if (showGuides) {
+      parts.push(
+        'group-hover/table:before:border-b group-hover/table:before:border-b-border/40 group-hover/table:before:[border-bottom-style:dashed]'
+      );
+    }
+    if (hasRightBorder) {
+      parts.push('before:border-e before:border-e-border');
+    } else if (showGuides) {
+      parts.push(
+        'group-hover/table:before:border-e group-hover/table:before:border-e-border/40 group-hover/table:before:[border-inline-end-style:dashed]'
+      );
+    }
+    if (hasLeftBorder) {
+      parts.push('before:border-s before:border-s-border');
+    } else if (showLeftGuide) {
+      parts.push(
+        'group-hover/table:before:border-s group-hover/table:before:border-s-border/40 group-hover/table:before:[border-inline-start-style:dashed]'
+      );
+    }
+    if (hasTopBorder) {
+      parts.push('before:border-t before:border-t-border');
+    } else if (showTopGuide) {
+      parts.push(
+        'group-hover/table:before:border-t group-hover/table:before:border-t-border/40 group-hover/table:before:[border-top-style:dashed]'
+      );
+    }
+
+    cellClassName = parts.join(' ');
+  }
+
+  const innerCellClassName = compact
+    ? verticalAlign === 'middle'
+      ? 'relative z-20 box-border h-full px-2.5 py-1 text-[13px] flex flex-col justify-center'
+      : verticalAlign === 'bottom'
+        ? 'relative z-20 box-border h-full px-2.5 py-1 text-[13px] flex flex-col justify-end'
+        : 'relative z-20 box-border h-full px-2.5 py-1 text-[13px]'
+    : verticalAlign === 'middle'
+      ? 'relative z-20 box-border h-full px-3 py-2 flex flex-col justify-center'
+      : verticalAlign === 'bottom'
+        ? 'relative z-20 box-border h-full px-3 py-2 flex flex-col justify-end'
+        : 'relative z-20 box-border h-full px-3 py-2';
 
   return (
     <EditorElement
       {...props}
       as={isHeader ? 'th' : 'td'}
-      className={cn(
-        isFrozen
-          ? 'sticky print:relative'
-          : isStuckHeader
-            ? 'sticky [[data-editor-paged=true]_&]:relative print:relative'
-            : 'relative',
-        isFrozen && (hasControls ? 'start-4' : 'start-0'),
-        isStuckHeader &&
-          'top-0 [[data-editor-paged=true]_&]:top-auto print:top-auto',
-        isFrozen && isStuckHeader
-          ? 'z-35 shadow-[inset_-1px_-1px_0_var(--border)] rtl:shadow-[inset_1px_-1px_0_var(--border)]'
-          : isStuckHeader
-            ? 'z-30 shadow-[inset_0_-1px_0_var(--border)]'
-            : isFrozen &&
-              'z-25 shadow-[inset_-1px_0_0_var(--border)] rtl:shadow-[inset_1px_0_0_var(--border)]',
-        'h-full overflow-visible border-none p-0',
-        element.backgroundColor
-          ? 'bg-(--cellBackground)'
-          : isHeader
-            ? isFrozen || isStuckHeader
-              ? 'bg-muted'
-              : 'bg-muted/50'
-            : isStriped
-              ? isFrozen
-                ? 'bg-[color-mix(in_oklab,var(--muted)_30%,var(--background))]'
-                : 'bg-muted/30'
-              : 'bg-background',
-        isHeader && 'text-start font-medium *:m-0',
-        verticalAlign === 'top' && 'align-top',
-        verticalAlign === 'middle' && 'align-middle',
-        verticalAlign === 'bottom' && 'align-bottom',
-        'before:size-full',
-        'data-[table-cell-selected=true]:before:z-10',
-        'data-[table-cell-selected=true]:before:bg-editor-primary/5',
-        "before:absolute before:box-border before:select-none before:content-['']",
-        hasBottomBorder
-          ? 'before:border-b before:border-b-border'
-          : showGuides &&
-              'group-hover/table:before:border-b group-hover/table:before:border-b-border/40 group-hover/table:before:[border-bottom-style:dashed]',
-        hasRightBorder
-          ? 'before:border-e before:border-e-border'
-          : showGuides &&
-              'group-hover/table:before:border-e group-hover/table:before:border-e-border/40 group-hover/table:before:[border-inline-end-style:dashed]',
-        hasLeftBorder
-          ? 'before:border-s before:border-s-border'
-          : showLeftGuide &&
-              'group-hover/table:before:border-s group-hover/table:before:border-s-border/40 group-hover/table:before:[border-inline-start-style:dashed]',
-        hasTopBorder
-          ? 'before:border-t before:border-t-border'
-          : showTopGuide &&
-              'group-hover/table:before:border-t group-hover/table:before:border-t-border/40 group-hover/table:before:[border-top-style:dashed]',
-        'group-data-[editor-page-break-start=true]/row:before:border-t group-data-[editor-page-break-start=true]/row:before:border-t-border'
-      )}
+      className={cellClassName}
       style={
-        {
-          '--cellBackground': element.backgroundColor,
-        } as React.CSSProperties
+        element.backgroundColor
+          ? ({
+              '--cellBackground': element.backgroundColor,
+            } as React.CSSProperties)
+          : undefined
       }
       attributes={{
         ...props.attributes,
@@ -3500,12 +3558,7 @@ export function TableCellElement(
       }}
     >
       <div
-        className={cn(
-          'relative z-20 box-border h-full',
-          compact ? 'px-2.5 py-1 text-[13px]' : 'px-3 py-2',
-          verticalAlign === 'middle' && 'flex flex-col justify-center',
-          verticalAlign === 'bottom' && 'flex flex-col justify-end'
-        )}
+        className={innerCellClassName}
         style={
           rowSpan === 1
             ? { minHeight: 'var(--tableRowMinHeight, 0px)' }

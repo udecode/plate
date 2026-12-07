@@ -1,10 +1,7 @@
 import type { Element } from '../../../facade';
 import type { ElementDescriptor, ElementForDescriptor } from './useElement';
-import { useElementStoreContext } from './useElementStore';
-import {
-  MISSING_ELEMENT_STORE_VALUE,
-  useElementStoreSelector,
-} from './useElementStoreSelector.internal';
+import { useResolvedElementSelector } from './useElementStore';
+import { MISSING_ELEMENT_STORE_VALUE } from './useElementStoreSelector.internal';
 
 type UseElementSelectorOptions<T> = {
   equalityFn?: (a: T, b: T) => boolean;
@@ -40,10 +37,8 @@ export function useElementSelector<T>(
   const options = (
     typeof pluginOrSelector === 'function' ? selectorOrOptions : pluginOptions
   ) as UseElementSelectorOptions<T> | undefined;
-  const context = useElementStoreContext(plugin?.name);
-  const snapshot = useElementStoreSelector(
-    context,
-    'element',
+  const snapshot = useResolvedElementSelector(
+    plugin?.name,
     selector,
     options?.equalityFn
   );
