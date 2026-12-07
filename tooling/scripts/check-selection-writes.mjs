@@ -96,15 +96,81 @@ const listSourceFiles = (directory) =>
       : [];
   });
 
-const safeRealpath = (filePath) => {
-  try {
-    return realpathSync(filePath);
-  } catch {
-    return path.resolve(filePath);
+const WATCHED_WORD_RE = new RegExp(
+  `\\b(?:${[...METHODS, ...RAW_WRITERS].join('|')})\\b`,
+  'u'
+);
+const WATCHED_KEY_SOURCE_RE = new RegExp(
+  `(?:['"\`](?:${[...METHODS, ...RAW_WRITERS].join('|')})['"\`]|\\bkeyof\\b)`,
+  'u'
+);
+const SEL_OR_GET_RE = /\b(?:Selection|getSelection)\b/u;
+const NODE_MODULES_SEGMENT = `${path.sep}node_modules${path.sep}`;
+
+const NUMERIC_BINARY_OPS = new Set([
+  ts.SyntaxKind.MinusToken,
+  ts.SyntaxKind.AsteriskToken,
+  ts.SyntaxKind.SlashToken,
+  ts.SyntaxKind.PercentToken,
+  ts.SyntaxKind.AsteriskAsteriskToken,
+  ts.SyntaxKind.LessThanLessThanToken,
+  ts.SyntaxKind.GreaterThanGreaterThanToken,
+  ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken,
+  ts.SyntaxKind.AmpersandToken,
+  ts.SyntaxKind.BarToken,
+  ts.SyntaxKind.CaretToken,
+]);
+
+const isSyntacticallyNumeric = (expression) => {
+  let current = expression;
+
+  while (ts.isParenthesizedExpression(current)) {
+    current = current.expression;
   }
+
+  if (ts.isNumericLiteral(current)) return true;
+  if (ts.isPrefixUnaryExpression(current)) {
+    return (
+      current.operator === ts.SyntaxKind.MinusToken ||
+      current.operator === ts.SyntaxKind.PlusToken ||
+      current.operator === ts.SyntaxKind.TildeToken ||
+      current.operator === ts.SyntaxKind.PlusPlusToken ||
+      current.operator === ts.SyntaxKind.MinusMinusToken
+    );
+  }
+  if (ts.isPostfixUnaryExpression(current)) return true;
+  if (ts.isBinaryExpression(current)) {
+    if (NUMERIC_BINARY_OPS.has(current.operatorToken.kind)) return true;
+    if (current.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      return (
+        isSyntacticallyNumeric(current.left) &&
+        isSyntacticallyNumeric(current.right)
+      );
+    }
+  }
+
+  return false;
 };
 
-const createRawSelectionWriterMatcher = (root) => {
+const createSafeRealpath = () => {
+  const cache = new Map();
+
+  return (filePath) => {
+    let resolved = cache.get(filePath);
+
+    if (resolved !== undefined) return resolved;
+    try {
+      resolved = realpathSync(filePath);
+    } catch {
+      resolved = path.resolve(filePath);
+    }
+    cache.set(filePath, resolved);
+
+    return resolved;
+  };
+};
+
+const createRawSelectionWriterMatcher = (root, safeRealpath) => {
   const realRoot = safeRealpath(root);
   const hasCanonical = CANONICAL_WRITER_FILES.some((relative) =>
     existsSync(path.resolve(root, relative))
@@ -118,19 +184,37 @@ const createRawSelectionWriterMatcher = (root) => {
     allowed.add(path.resolve(realRoot, relative));
   }
 
+  const cache = new Map();
+
   return (fileName) => {
+    let hit = cache.get(fileName);
+
+    if (hit !== undefined) return hit;
     const resolved = path.resolve(fileName);
 
-    return allowed.has(resolved) || allowed.has(safeRealpath(resolved));
+    hit = allowed.has(resolved) || allowed.has(safeRealpath(resolved));
+    cache.set(fileName, hit);
+
+    return hit;
   };
 };
+
+const isLibDomFile = (fileName) => path.basename(fileName) === 'lib.dom.d.ts';
+
+const isDOMSelectionSymbol = (symbol) =>
+  symbol?.declarations?.some(
+    (declaration) =>
+      ts.isInterfaceDeclaration(declaration) &&
+      declaration.name.text === 'Selection' &&
+      isLibDomFile(declaration.getSourceFile().fileName)
+  ) ?? false;
 
 const isDOMSelectionMember = (symbol) =>
   symbol.declarations?.some(
     (declaration) =>
       ts.isInterfaceDeclaration(declaration.parent) &&
       declaration.parent.name.text === 'Selection' &&
-      path.basename(declaration.getSourceFile().fileName) === 'lib.dom.d.ts'
+      isLibDomFile(declaration.getSourceFile().fileName)
   ) ?? false;
 
 const resolveTargetSymbol = (checker, symbol) => {
@@ -254,12 +338,7 @@ const isDestructuringPatternExpression = (node) => {
   );
 };
 
-const keysOf = (checker, expression) => {
-  if (ts.isStringLiteralLike(expression)) {
-    return { hasUnknownKey: false, keys: [expression.text] };
-  }
-
-  const type = checker.getTypeAtLocation(expression);
+const keysFromType = (checker, type) => {
   const constraint = checker.getBaseConstraintOfType(type) ?? type;
   const members = constraint.isUnion() ? constraint.types : [constraint];
 
@@ -270,6 +349,14 @@ const keysOf = (checker, expression) => {
       .map((member) => member.value)
       .sort(),
   };
+};
+
+const keysOf = (checker, expression) => {
+  if (ts.isStringLiteralLike(expression)) {
+    return { hasUnknownKey: false, keys: [expression.text] };
+  }
+
+  return keysFromType(checker, checker.getTypeAtLocation(expression));
 };
 
 const propertyOfType = (checker, type, name) =>
@@ -334,10 +421,11 @@ const isDestructuringTarget = (node) => {
   return false;
 };
 
-const collectWriterReach = (program, checker, isWriterFile) => {
+const collectWriterReach = (program, checker, isWriterFile, safeRealpath) => {
   // Only propagate along modules that actually export a raw writer (or namespace containing one).
   const exportingFiles = new Set();
   for (const sf of program.getSourceFiles()) {
+    if (sf.fileName.includes(NODE_MODULES_SEGMENT)) continue;
     const file = safeRealpath(sf.fileName);
     if (isWriterFile(sf.fileName) || isWriterFile(file)) {
       exportingFiles.add(file);
@@ -368,46 +456,49 @@ const collectWriterReach = (program, checker, isWriterFile) => {
 
   // Also include files that re-export a namespace or import from an exporting file.
   const reachable = new Set(exportingFiles);
-  for (const sf of program.getSourceFiles()) {
-    const file = safeRealpath(sf.fileName);
-    if (reachable.has(file)) continue;
-    for (const stmt of sf.statements) {
-      if (
-        !(ts.isImportDeclaration(stmt) || ts.isExportDeclaration(stmt)) ||
-        !stmt.moduleSpecifier
-      ) {
-        continue;
-      }
-      const modSym = checker.getSymbolAtLocation(stmt.moduleSpecifier);
-      if (!modSym) continue;
-      const targetsWriterExport = (modSym.declarations ?? []).some((decl) =>
-        exportingFiles.has(safeRealpath(decl.getSourceFile().fileName))
-      );
-      if (!targetsWriterExport) continue;
-      if (ts.isExportDeclaration(stmt)) {
-        reachable.add(file);
-        break;
-      }
-      const clause = stmt.importClause;
-      if (!clause) continue;
-      if (clause.name) {
-        reachable.add(file);
-        break;
-      }
-      const bindings = clause.namedBindings;
-      if (!bindings) continue;
-      if (ts.isNamespaceImport(bindings)) {
-        reachable.add(file);
-        break;
-      }
-      if (ts.isNamedImports(bindings)) {
-        const importsWriter = bindings.elements.some((el) => {
-          const sym = checker.getSymbolAtLocation(el.name);
-          return Boolean(rawSelectionWriterName(checker, sym, isWriterFile));
-        });
-        if (importsWriter) {
+  if (exportingFiles.size > 0) {
+    for (const sf of program.getSourceFiles()) {
+      if (sf.fileName.includes(NODE_MODULES_SEGMENT)) continue;
+      const file = safeRealpath(sf.fileName);
+      if (reachable.has(file)) continue;
+      for (const stmt of sf.statements) {
+        if (
+          !(ts.isImportDeclaration(stmt) || ts.isExportDeclaration(stmt)) ||
+          !stmt.moduleSpecifier
+        ) {
+          continue;
+        }
+        const modSym = checker.getSymbolAtLocation(stmt.moduleSpecifier);
+        if (!modSym) continue;
+        const targetsWriterExport = (modSym.declarations ?? []).some((decl) =>
+          exportingFiles.has(safeRealpath(decl.getSourceFile().fileName))
+        );
+        if (!targetsWriterExport) continue;
+        if (ts.isExportDeclaration(stmt)) {
           reachable.add(file);
           break;
+        }
+        const clause = stmt.importClause;
+        if (!clause) continue;
+        if (clause.name) {
+          reachable.add(file);
+          break;
+        }
+        const bindings = clause.namedBindings;
+        if (!bindings) continue;
+        if (ts.isNamespaceImport(bindings)) {
+          reachable.add(file);
+          break;
+        }
+        if (ts.isNamedImports(bindings)) {
+          const importsWriter = bindings.elements.some((el) => {
+            const sym = checker.getSymbolAtLocation(el.name);
+            return Boolean(rawSelectionWriterName(checker, sym, isWriterFile));
+          });
+          if (importsWriter) {
+            reachable.add(file);
+            break;
+          }
         }
       }
     }
@@ -436,6 +527,1215 @@ const collectWriterReach = (program, checker, isWriterFile) => {
   return { rawWriterKeys, reachable };
 };
 
+const UNSAFE_QUICK_TYPE_FLAGS =
+  ts.TypeFlags.Any |
+  ts.TypeFlags.Unknown |
+  ts.TypeFlags.TypeParameter |
+  ts.TypeFlags.Conditional |
+  ts.TypeFlags.IndexedAccess |
+  ts.TypeFlags.Substitution |
+  ts.TypeFlags.NonPrimitive |
+  ts.TypeFlags.Never;
+
+const uninstantiateTarget = (type) =>
+  type &&
+  (type.flags & ts.TypeFlags.Object) !== 0 &&
+  (type.objectFlags & ts.ObjectFlags.Reference) !== 0 &&
+  type.target
+    ? type.target
+    : type;
+
+const createQuickTypeResolver = (checker) => {
+  const symbolTypeCache = new Map();
+  const safeMemberCache = new Map();
+
+  const lookupPropertyOnUninstantiated = (rawType, propName, depth = 0) => {
+    if (depth > 8) return null;
+    const type = uninstantiateTarget(rawType);
+
+    if (!type) return null;
+    if (
+      (type.flags &
+        (ts.TypeFlags.TypeParameter |
+          ts.TypeFlags.Conditional |
+          ts.TypeFlags.IndexedAccess |
+          ts.TypeFlags.Substitution)) !==
+      0
+    ) {
+      const constraint = checker.getBaseConstraintOfType(type);
+
+      if (constraint && constraint !== type) {
+        const hit = lookupPropertyOnUninstantiated(
+          constraint,
+          propName,
+          depth + 1
+        );
+
+        if (hit) return hit;
+      }
+      if ((type.flags & ts.TypeFlags.Conditional) !== 0) {
+        const rootNode = type.root?.node;
+
+        if (rootNode && ts.isConditionalTypeNode(rootNode)) {
+          const trueType = checker.getTypeFromTypeNode(rootNode.trueType);
+          const falseType = checker.getTypeFromTypeNode(rootNode.falseType);
+          const tProp = lookupPropertyOnUninstantiated(
+            trueType,
+            propName,
+            depth + 1
+          );
+          const fProp = lookupPropertyOnUninstantiated(
+            falseType,
+            propName,
+            depth + 1
+          );
+
+          if (tProp && !fProp && (falseType.flags & ts.TypeFlags.Any) === 0) {
+            return tProp;
+          }
+          if (fProp && !tProp && (trueType.flags & ts.TypeFlags.Any) === 0) {
+            return fProp;
+          }
+        }
+      }
+
+      return null;
+    }
+    if ((type.flags & UNSAFE_QUICK_TYPE_FLAGS) !== 0) return null;
+    if (type.isIntersection()) {
+      for (const member of type.types) {
+        if ((member.flags & ts.TypeFlags.Conditional) !== 0) {
+          const prop = lookupPropertyOnUninstantiated(
+            member,
+            propName,
+            depth + 1
+          );
+
+          if (prop) return prop;
+          continue;
+        }
+        const uninst = uninstantiateTarget(member);
+
+        if ((uninst.flags & ts.TypeFlags.Object) === 0) continue;
+        if ((uninst.objectFlags & ts.ObjectFlags.Mapped) !== 0) {
+          const aliasName = uninst.aliasSymbol?.getName();
+
+          if (
+            (aliasName === 'Pick' || aliasName === 'Omit') &&
+            uninst.aliasTypeArguments?.[0]
+          ) {
+            const prop = lookupPropertyOnUninstantiated(
+              uninst.aliasTypeArguments[0],
+              propName,
+              depth + 1
+            );
+
+            if (prop) return prop;
+            continue;
+          }
+          if (
+            uninst.modifiersType &&
+            (uninst.modifiersType.flags & UNSAFE_QUICK_TYPE_FLAGS) !== 0
+          ) {
+            continue;
+          }
+        }
+        const prop = checker.getPropertyOfType(uninst, propName);
+
+        if (prop) return prop;
+      }
+
+      return null;
+    }
+
+    return checker.getPropertyOfType(
+      checker.getApparentType(checker.getNonNullableType(type)),
+      propName
+    );
+  };
+
+  const getCallableSignatures = (rawType) => {
+    let type = checker.getNonNullableType(rawType);
+
+    if ((type.flags & ts.TypeFlags.TypeParameter) !== 0) {
+      const constraint = checker.getBaseConstraintOfType(type);
+
+      if (constraint && constraint !== type) {
+        type = checker.getNonNullableType(constraint);
+      }
+    }
+    const direct = type.getCallSignatures();
+
+    if (direct.length > 0) return direct;
+    if (type.isUnion()) {
+      const sigs = [];
+
+      for (const member of type.types) {
+        const memberSigs = checker
+          .getNonNullableType(member)
+          .getCallSignatures();
+
+        for (const sig of memberSigs) sigs.push(sig);
+      }
+
+      return sigs;
+    }
+
+    return [];
+  };
+
+  const unwrapConstraint = (rawType) => {
+    let type = checker.getNonNullableType(uninstantiateTarget(rawType));
+
+    if ((type.flags & ts.TypeFlags.TypeParameter) !== 0) {
+      const constraint = checker.getBaseConstraintOfType(type);
+
+      if (constraint && constraint !== type) {
+        type = checker.getNonNullableType(uninstantiateTarget(constraint));
+      }
+    }
+
+    return type;
+  };
+
+  const getPropertyTypesOn = (
+    baseTypes,
+    propName,
+    { allowUnionFilter = false } = {}
+  ) => {
+    const results = new Set();
+
+    for (const rawBase of baseTypes) {
+      const base = unwrapConstraint(rawBase);
+
+      if (allowUnionFilter && base.isUnion()) {
+        for (const member of base.types) {
+          const prop = lookupPropertyOnUninstantiated(member, propName);
+
+          if (!prop) continue;
+          const decl = prop.valueDeclaration ?? prop.declarations?.[0];
+
+          if (!decl) return null;
+          results.add(
+            uninstantiateTarget(checker.getTypeOfSymbolAtLocation(prop, decl))
+          );
+        }
+        continue;
+      }
+      const prop = lookupPropertyOnUninstantiated(base, propName);
+
+      if (!prop) {
+        if (allowUnionFilter) continue;
+
+        return null;
+      }
+      const decl = prop.valueDeclaration ?? prop.declarations?.[0];
+
+      if (!decl) return null;
+      results.add(
+        uninstantiateTarget(checker.getTypeOfSymbolAtLocation(prop, decl))
+      );
+    }
+
+    return results.size > 0 ? [...results] : null;
+  };
+
+  const signatureMatchesArity = (sig, argCount) => {
+    const params = sig.parameters;
+    let hasRest = false;
+    let minRequired = 0;
+
+    for (const p of params) {
+      const decl = p.valueDeclaration ?? p.declarations?.[0];
+
+      if (decl && ts.isParameter(decl) && decl.dotDotDotToken) {
+        hasRest = true;
+        break;
+      }
+      if (
+        (p.flags & ts.SymbolFlags.Optional) === 0 &&
+        !(
+          decl &&
+          ts.isParameter(decl) &&
+          (decl.questionToken || decl.initializer)
+        )
+      ) {
+        minRequired += 1;
+      }
+    }
+
+    return argCount >= minRequired && (hasRest || argCount <= params.length);
+  };
+
+  const getContextualTypes = (node, depth) => {
+    if (depth > 32 || !node.parent) return null;
+    let current = node;
+
+    while (current.parent && ts.isParenthesizedExpression(current.parent)) {
+      current = current.parent;
+    }
+
+    const { parent } = current;
+
+    if (ts.isCallExpression(parent)) {
+      const argIndex = parent.arguments.indexOf(current);
+
+      if (argIndex === -1) return null;
+      const argCount = parent.arguments.length;
+      const calleeTypes = getQuickUninstantiatedTypes(
+        parent.expression,
+        depth + 1
+      );
+
+      if (!calleeTypes || calleeTypes.length === 0) return null;
+      const paramTypes = new Set();
+
+      for (const calleeType of calleeTypes) {
+        const sigs = getCallableSignatures(calleeType);
+
+        if (sigs.length === 0) continue;
+        for (const sig of sigs) {
+          if (!signatureMatchesArity(sig, argCount)) continue;
+          const param = sig.parameters[argIndex];
+
+          if (!param) continue;
+          const decl = param.valueDeclaration ?? param.declarations?.[0];
+
+          if (!decl) return null;
+          const paramType = checker.getTypeOfSymbolAtLocation(param, decl);
+
+          paramTypes.add(uninstantiateTarget(paramType));
+        }
+      }
+
+      return paramTypes.size > 0 ? [...paramTypes] : null;
+    }
+
+    if (
+      ts.isPropertyAssignment(parent) &&
+      parent.initializer === current &&
+      ts.isObjectLiteralExpression(parent.parent) &&
+      (ts.isIdentifier(parent.name) || ts.isStringLiteralLike(parent.name))
+    ) {
+      const objTypes = getContextualTypes(parent.parent, depth + 1);
+
+      if (!objTypes) return null;
+
+      return getPropertyTypesOn(objTypes, parent.name.text, {
+        allowUnionFilter: true,
+      });
+    }
+
+    if (ts.isArrayLiteralExpression(parent)) {
+      const arrTypes = getContextualTypes(parent, depth + 1);
+
+      if (!arrTypes) return null;
+      const elemTypes = new Set();
+
+      for (const arrType of arrTypes) {
+        const nonNull = checker.getNonNullableType(arrType);
+        const elemType = checker.getIndexTypeOfType(
+          nonNull,
+          ts.IndexKind.Number
+        );
+
+        if (!elemType) return null;
+        elemTypes.add(uninstantiateTarget(elemType));
+      }
+
+      return elemTypes.size > 0 ? [...elemTypes] : null;
+    }
+
+    if (ts.isArrowFunction(parent) && parent.body === current) {
+      const fnTypes = getContextualTypes(parent, depth + 1);
+
+      if (!fnTypes) return null;
+      const retTypes = new Set();
+
+      for (const fnType of fnTypes) {
+        const sigs = getCallableSignatures(fnType);
+
+        if (sigs.length === 0) continue;
+        for (const sig of sigs) {
+          retTypes.add(uninstantiateTarget(sig.getReturnType()));
+        }
+      }
+
+      return retTypes.size > 0 ? [...retTypes] : null;
+    }
+
+    if (
+      ts.isReturnStatement(parent) &&
+      parent.expression === current &&
+      parent.parent &&
+      ts.isBlock(parent.parent) &&
+      (ts.isArrowFunction(parent.parent.parent) ||
+        ts.isFunctionExpression(parent.parent.parent))
+    ) {
+      const fnTypes = getContextualTypes(parent.parent.parent, depth + 1);
+
+      if (!fnTypes) return null;
+      const retTypes = new Set();
+
+      for (const fnType of fnTypes) {
+        const sigs = getCallableSignatures(fnType);
+
+        if (sigs.length === 0) continue;
+        for (const sig of sigs) {
+          retTypes.add(uninstantiateTarget(sig.getReturnType()));
+        }
+      }
+
+      return retTypes.size > 0 ? [...retTypes] : null;
+    }
+
+    return null;
+  };
+
+  const getSignatureParamType = (sig, paramIndex) => {
+    const params = sig.parameters;
+
+    if (paramIndex < params.length) {
+      const p = params[paramIndex];
+      const pDecl = p.valueDeclaration ?? p.declarations?.[0];
+
+      if (!pDecl) return null;
+      const pType = checker.getTypeOfSymbolAtLocation(p, pDecl);
+
+      if (ts.isParameter(pDecl) && pDecl.dotDotDotToken) {
+        const nonNull = checker.getNonNullableType(pType);
+
+        if (checker.isTupleType(nonNull) && nonNull.typeArguments?.[0]) {
+          return uninstantiateTarget(nonNull.typeArguments[0]);
+        }
+
+        return null;
+      }
+
+      return uninstantiateTarget(pType);
+    }
+    const last = params.at(-1);
+    const lastDecl = last?.valueDeclaration ?? last?.declarations?.[0];
+
+    if (lastDecl && ts.isParameter(lastDecl) && lastDecl.dotDotDotToken) {
+      const restStart = params.length - 1;
+      const pType = checker.getNonNullableType(
+        checker.getTypeOfSymbolAtLocation(last, lastDecl)
+      );
+      const tupleOffset = paramIndex - restStart;
+
+      if (checker.isTupleType(pType) && pType.typeArguments?.[tupleOffset]) {
+        return uninstantiateTarget(pType.typeArguments[tupleOffset]);
+      }
+    }
+
+    return null;
+  };
+
+  const getParameterTypeFromDecl = (decl, depth) => {
+    if (ts.isParameter(decl)) {
+      if (decl.type) {
+        return [uninstantiateTarget(checker.getTypeFromTypeNode(decl.type))];
+      }
+      const fn = decl.parent;
+
+      if (!fn || !(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn))) {
+        return null;
+      }
+      const paramIndex = fn.parameters.indexOf(decl);
+
+      if (paramIndex === -1) return null;
+      const fnTypes = getContextualTypes(fn, depth + 1);
+
+      if (!fnTypes) return null;
+      const paramTypes = new Set();
+
+      for (const fnType of fnTypes) {
+        const sigs = getCallableSignatures(fnType);
+
+        if (sigs.length === 0) continue;
+        for (const sig of sigs) {
+          const pType = getSignatureParamType(sig, paramIndex);
+
+          if (!pType) continue;
+          paramTypes.add(pType);
+        }
+      }
+
+      return paramTypes.size > 0 ? [...paramTypes] : null;
+    }
+
+    if (
+      ts.isBindingElement(decl) &&
+      ts.isObjectBindingPattern(decl.parent) &&
+      !decl.dotDotDotToken
+    ) {
+      const propKey = decl.propertyName ?? decl.name;
+
+      if (!(ts.isIdentifier(propKey) || ts.isStringLiteralLike(propKey))) {
+        return null;
+      }
+      const parentTypes = getParameterTypeFromDecl(
+        decl.parent.parent,
+        depth + 1
+      );
+
+      if (!parentTypes) return null;
+
+      return getPropertyTypesOn(parentTypes, propKey.text);
+    }
+
+    return null;
+  };
+
+  const getQuickUninstantiatedTypes = (expr, depth = 0) => {
+    if (depth > 32) return null;
+    let current = expr;
+
+    while (ts.isParenthesizedExpression(current)) {
+      current = current.expression;
+    }
+
+    if (ts.isCallExpression(current)) {
+      const calleeTypes = getQuickUninstantiatedTypes(
+        current.expression,
+        depth + 1
+      );
+
+      if (!calleeTypes || calleeTypes.length === 0) return null;
+      const returns = new Set();
+
+      for (const calleeType of calleeTypes) {
+        const sigs = checker.getNonNullableType(calleeType).getCallSignatures();
+
+        if (sigs.length === 0) return null;
+        for (const sig of sigs) {
+          returns.add(uninstantiateTarget(sig.getReturnType()));
+        }
+      }
+
+      return returns.size > 0 ? [...returns] : null;
+    }
+
+    if (ts.isPropertyAccessExpression(current)) {
+      const bases = getQuickUninstantiatedTypes(current.expression, depth + 1);
+
+      if (!bases || bases.length === 0) return null;
+
+      return getPropertyTypesOn(bases, current.name.text);
+    }
+
+    if (ts.isIdentifier(current)) {
+      const sym = checker.getSymbolAtLocation(current);
+
+      if (!sym) return null;
+      const target = resolveTargetSymbol(checker, sym);
+
+      if (!target) return null;
+      if (symbolTypeCache.has(target)) return symbolTypeCache.get(target);
+      // Prevent re-entry on recursive declarations.
+      symbolTypeCache.set(target, null);
+      const decl = target.valueDeclaration ?? target.declarations?.[0];
+      let resolved = null;
+
+      if (decl) {
+        if (
+          ts.isFunctionDeclaration(decl) ||
+          ts.isMethodSignature(decl) ||
+          ts.isFunctionExpression(decl)
+        ) {
+          resolved = [
+            uninstantiateTarget(
+              checker.getTypeOfSymbolAtLocation(target, decl)
+            ),
+          ];
+        } else if (
+          ts.isVariableDeclaration(decl) &&
+          decl.parent &&
+          ts.isVariableDeclarationList(decl.parent) &&
+          (decl.parent.flags & ts.NodeFlags.Const) !== 0
+        ) {
+          if (decl.type) {
+            resolved = [
+              uninstantiateTarget(checker.getTypeFromTypeNode(decl.type)),
+            ];
+          } else if (
+            decl.initializer &&
+            (ts.isCallExpression(decl.initializer) ||
+              ts.isArrowFunction(decl.initializer) ||
+              ts.isFunctionExpression(decl.initializer))
+          ) {
+            resolved =
+              ts.isArrowFunction(decl.initializer) ||
+              ts.isFunctionExpression(decl.initializer)
+                ? [
+                    uninstantiateTarget(
+                      checker.getTypeOfSymbolAtLocation(target, decl)
+                    ),
+                  ]
+                : getQuickUninstantiatedTypes(decl.initializer, depth + 1);
+          }
+        } else if (ts.isParameter(decl) || ts.isBindingElement(decl)) {
+          resolved = getParameterTypeFromDecl(decl, depth + 1);
+        }
+      }
+      symbolTypeCache.set(target, resolved);
+
+      return resolved;
+    }
+
+    return null;
+  };
+
+  const isProvablySafeMember = (type, method, seen) => {
+    if (!type) return false;
+    if (seen.has(type)) return true;
+    const cacheKey = `${method}:${type.id ?? ''}`;
+    if (type.id !== undefined && safeMemberCache.has(cacheKey)) {
+      return safeMemberCache.get(cacheKey);
+    }
+    seen.add(type);
+    let safe = false;
+
+    if ((type.flags & ts.TypeFlags.Conditional) !== 0) {
+      const rootNode = type.root?.node;
+
+      if (rootNode && ts.isConditionalTypeNode(rootNode)) {
+        const tType = checker.getTypeFromTypeNode(rootNode.trueType);
+        const fType = checker.getTypeFromTypeNode(rootNode.falseType);
+
+        safe =
+          isProvablySafeMember(tType, method, seen) &&
+          isProvablySafeMember(fType, method, seen);
+      }
+    } else if (
+      (type.flags & (ts.TypeFlags.Never | ts.TypeFlags.Unknown)) !==
+      0
+    ) {
+      safe = true;
+    } else if ((type.flags & UNSAFE_QUICK_TYPE_FLAGS) !== 0) {
+      safe = false;
+    } else if (type.isUnionOrIntersection()) {
+      safe = type.types.every((m) => isProvablySafeMember(m, method, seen));
+    } else if ((type.flags & ts.TypeFlags.Object) !== 0) {
+      if ((type.objectFlags & ts.ObjectFlags.Mapped) !== 0) {
+        const mod = type.modifiersType;
+        const modSafe =
+          !mod ||
+          (mod.flags & ts.TypeFlags.Unknown) !== 0 ||
+          isProvablySafeMember(mod, method, seen);
+
+        if (modSafe) {
+          const prop = checker.getPropertyOfType(type, method);
+          const indexInfo = checker.getIndexInfoOfType(
+            type,
+            ts.IndexKind.String
+          );
+          const indexSafe =
+            !indexInfo ||
+            ((indexInfo.type.flags & UNSAFE_QUICK_TYPE_FLAGS) === 0 &&
+              !isDOMSelectionSymbol(indexInfo.type.symbol));
+
+          safe = (!prop || !isDOMSelectionMember(prop)) && indexSafe;
+        }
+      } else {
+        const uninst = uninstantiateTarget(type);
+        const prop = checker.getPropertyOfType(uninst, method);
+
+        safe = !prop || !isDOMSelectionMember(prop);
+      }
+    } else {
+      safe = true;
+    }
+
+    seen.delete(type);
+    if (type.id !== undefined && seen.size === 0) {
+      safeMemberCache.set(cacheKey, safe);
+    }
+
+    return safe;
+  };
+
+  const isConcreteNonSelectionForMethod = (type, method, seen = new Set()) => {
+    if (!type || seen.has(type)) return false;
+    seen.add(type);
+    if ((type.flags & UNSAFE_QUICK_TYPE_FLAGS) !== 0) return false;
+    if (type.isUnion()) {
+      let hasNonNull = false;
+
+      for (const member of type.types) {
+        if (
+          (member.flags &
+            (ts.TypeFlags.Null |
+              ts.TypeFlags.Undefined |
+              ts.TypeFlags.Void)) !==
+          0
+        ) {
+          continue;
+        }
+        hasNonNull = true;
+        if (!isConcreteNonSelectionForMethod(member, method, seen)) {
+          return false;
+        }
+      }
+
+      return hasNonNull;
+    }
+    if (type.isIntersection()) {
+      const members = type.types.map(uninstantiateTarget);
+      const hasConcreteMethod = members.some((member) => {
+        if ((member.flags & ts.TypeFlags.Object) === 0) return false;
+        if (
+          (member.objectFlags & ts.ObjectFlags.Mapped) !== 0 &&
+          member.modifiersType &&
+          (member.modifiersType.flags & UNSAFE_QUICK_TYPE_FLAGS) !== 0
+        ) {
+          return false;
+        }
+        const prop = checker.getPropertyOfType(member, method);
+
+        return Boolean(prop) && !isDOMSelectionMember(prop);
+      });
+
+      if (!hasConcreteMethod) return false;
+
+      return members.every((member) =>
+        isProvablySafeMember(member, method, new Set())
+      );
+    }
+    const uninst = uninstantiateTarget(type);
+
+    if ((uninst.flags & ts.TypeFlags.Object) === 0) return false;
+    if (
+      (uninst.objectFlags & ts.ObjectFlags.Mapped) !== 0 &&
+      uninst.modifiersType &&
+      (uninst.modifiersType.flags & UNSAFE_QUICK_TYPE_FLAGS) !== 0
+    ) {
+      return false;
+    }
+    const prop = checker.getPropertyOfType(uninst, method);
+
+    return Boolean(prop) && !isDOMSelectionMember(prop);
+  };
+
+  return {
+    getQuickUninstantiatedTypes,
+    isConcreteNonSelectionForMethod,
+  };
+};
+
+const propagateImportedSymbols = (
+  projectSFs,
+  checker,
+  safeRealpath,
+  reachable,
+  exportSymbols,
+  scanFileExports
+) => {
+  const modCache = new Map();
+  const moduleExportsSymbol = (modSym) => {
+    let cached = modCache.get(modSym);
+
+    if (cached !== undefined) return cached;
+    cached = checker.getExportsOfModule(modSym).some((exp) => {
+      const target = resolveTargetSymbol(checker, exp);
+
+      return Boolean(target && exportSymbols.has(target));
+    });
+    modCache.set(modSym, cached);
+
+    return cached;
+  };
+
+  let changed = true;
+
+  while (changed) {
+    changed = false;
+    modCache.clear();
+    for (const sf of projectSFs) {
+      const file = safeRealpath(sf.fileName);
+
+      if (reachable.has(file)) continue;
+      for (const stmt of sf.statements) {
+        if (
+          !(ts.isImportDeclaration(stmt) || ts.isExportDeclaration(stmt)) ||
+          !stmt.moduleSpecifier
+        ) {
+          continue;
+        }
+        if (ts.isImportDeclaration(stmt)) {
+          const clause = stmt.importClause;
+
+          if (!clause) continue;
+          if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+            const importsMatch = clause.namedBindings.elements.some((el) => {
+              const target = resolveTargetSymbol(
+                checker,
+                checker.getSymbolAtLocation(el.name)
+              );
+
+              return Boolean(target && exportSymbols.has(target));
+            });
+
+            if (importsMatch) {
+              reachable.add(file);
+              scanFileExports(sf);
+              changed = true;
+              break;
+            }
+            continue;
+          }
+        }
+        const modSym = checker.getSymbolAtLocation(stmt.moduleSpecifier);
+
+        if (modSym && moduleExportsSymbol(modSym)) {
+          reachable.add(file);
+          scanFileExports(sf);
+          changed = true;
+          break;
+        }
+      }
+    }
+  }
+};
+
+const collectDomSelectionReach = (
+  program,
+  checker,
+  safeRealpath,
+  quickResolver
+) => {
+  const projectSFs = program
+    .getSourceFiles()
+    .filter((sf) => !sf.fileName.includes(NODE_MODULES_SEGMENT));
+  const posCache = new Map();
+  const negCache = new Map();
+
+  const typeProducesDOMSelection = (
+    rawType,
+    polarity = 1,
+    stack = new Set(),
+    depth = 0
+  ) => {
+    if (!rawType) return false;
+    const type = uninstantiateTarget(rawType);
+    const cache = polarity > 0 ? posCache : negCache;
+    const cached = cache.get(type);
+
+    if (cached !== undefined) return cached;
+    if (stack.has(type) || depth > 6) return false;
+    if (isDOMSelectionSymbol(type.symbol)) {
+      const hit = polarity > 0;
+
+      cache.set(type, hit);
+
+      return hit;
+    }
+    const symDeclFile = (
+      type.symbol?.valueDeclaration ?? type.symbol?.declarations?.[0]
+    )?.getSourceFile()?.fileName;
+
+    if (symDeclFile?.includes(NODE_MODULES_SEGMENT)) {
+      if (rawType.typeArguments?.length) {
+        stack.add(type);
+        const hit = rawType.typeArguments.some((arg) =>
+          typeProducesDOMSelection(arg, polarity, stack, depth + 1)
+        );
+
+        stack.delete(type);
+        if (stack.size === 0) cache.set(type, hit);
+
+        return hit;
+      }
+      cache.set(type, false);
+
+      return false;
+    }
+    if ((type.flags & NON_OBJECT_NS_FLAGS) !== 0) {
+      cache.set(type, false);
+
+      return false;
+    }
+
+    stack.add(type);
+    let hit = false;
+
+    if (type.isUnionOrIntersection()) {
+      hit = type.types.some((member) =>
+        typeProducesDOMSelection(member, polarity, stack, depth + 1)
+      );
+    } else {
+      if (
+        rawType.typeArguments?.some((arg) =>
+          typeProducesDOMSelection(arg, polarity, stack, depth + 1)
+        )
+      ) {
+        hit = true;
+      }
+      if (!hit) {
+        for (const sig of type.getCallSignatures()) {
+          if (
+            typeProducesDOMSelection(
+              sig.getReturnType(),
+              polarity,
+              stack,
+              depth + 1
+            )
+          ) {
+            hit = true;
+            break;
+          }
+          for (const param of sig.getParameters()) {
+            const decl = param.valueDeclaration ?? param.declarations?.[0];
+
+            if (
+              decl &&
+              typeProducesDOMSelection(
+                checker.getTypeOfSymbolAtLocation(param, decl),
+                -polarity,
+                stack,
+                depth + 1
+              )
+            ) {
+              hit = true;
+              break;
+            }
+          }
+          if (hit) break;
+        }
+      }
+      if (!hit && (type.flags & ts.TypeFlags.Object) !== 0 && depth < 3) {
+        for (const prop of checker.getPropertiesOfType(type)) {
+          const decl = prop.valueDeclaration ?? prop.declarations?.[0];
+
+          if (!decl) continue;
+          if (decl.getSourceFile().fileName.includes(NODE_MODULES_SEGMENT)) {
+            continue;
+          }
+          if (
+            typeProducesDOMSelection(
+              checker.getTypeOfSymbolAtLocation(prop, decl),
+              polarity,
+              stack,
+              depth + 1
+            )
+          ) {
+            hit = true;
+            break;
+          }
+        }
+      }
+    }
+
+    stack.delete(type);
+    if (stack.size === 0) cache.set(type, hit);
+
+    return hit;
+  };
+
+  const reachable = new Set();
+  const exportSymbols = new Set();
+  let hasAmbient = false;
+
+  const scanFileExports = (sf) => {
+    const modSym = checker.getSymbolAtLocation(sf);
+
+    if (!modSym) {
+      if (sf.isDeclarationFile) hasAmbient = true;
+
+      return;
+    }
+    for (const exp of checker.getExportsOfModule(modSym)) {
+      const target = resolveTargetSymbol(checker, exp);
+
+      if (!target || exportSymbols.has(target)) continue;
+      const decl = target.valueDeclaration ?? target.declarations?.[0];
+
+      if (!decl) continue;
+      if (
+        ts.isVariableDeclaration(decl) &&
+        !decl.type &&
+        decl.initializer &&
+        ts.isCallExpression(decl.initializer)
+      ) {
+        const quickTypes = quickResolver.getQuickUninstantiatedTypes(
+          decl.initializer
+        );
+
+        if (
+          quickTypes &&
+          quickTypes.length > 0 &&
+          quickTypes.every(
+            (qt) =>
+              (qt.flags & UNSAFE_QUICK_TYPE_FLAGS) === 0 &&
+              !typeProducesDOMSelection(qt, 1)
+          )
+        ) {
+          continue;
+        }
+      }
+      if ((target.flags & ts.SymbolFlags.Value) !== 0) {
+        const type = checker.getTypeOfSymbolAtLocation(target, decl);
+
+        if (typeProducesDOMSelection(type, 1)) {
+          exportSymbols.add(target);
+          continue;
+        }
+      }
+      if ((target.flags & ts.SymbolFlags.Type) !== 0) {
+        const declaredType = checker.getDeclaredTypeOfSymbol(target);
+
+        if (declaredType && typeProducesDOMSelection(declaredType, 1)) {
+          exportSymbols.add(target);
+        }
+      }
+    }
+  };
+
+  for (const sf of projectSFs) {
+    if (!SEL_OR_GET_RE.test(sf.text)) continue;
+    let hit = false;
+    const visit = (node) => {
+      if (hit) return;
+      if (ts.isStringLiteralLike(node) && node.text === 'getSelection') {
+        hit = true;
+
+        return;
+      }
+      if (ts.isIdentifier(node)) {
+        if (node.text === 'Selection') {
+          if (isDOMSelectionSymbol(checker.getSymbolAtLocation(node))) {
+            hit = true;
+
+            return;
+          }
+        } else if (node.text === 'getSelection') {
+          const { parent } = node;
+
+          if (
+            (ts.isMethodSignature(parent) ||
+              ts.isMethodDeclaration(parent) ||
+              ts.isPropertySignature(parent) ||
+              ts.isPropertyAssignment(parent)) &&
+            parent.name === node
+          ) {
+            return;
+          }
+          const sym = checker.getSymbolAtLocation(node);
+
+          if (
+            !sym ||
+            sym.declarations?.some((decl) =>
+              isLibDomFile(decl.getSourceFile().fileName)
+            )
+          ) {
+            hit = true;
+
+            return;
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+
+    visit(sf);
+    if (hit) {
+      reachable.add(safeRealpath(sf.fileName));
+      scanFileExports(sf);
+    }
+  }
+
+  if (!hasAmbient && exportSymbols.size > 0) {
+    propagateImportedSymbols(
+      projectSFs,
+      checker,
+      safeRealpath,
+      reachable,
+      exportSymbols,
+      scanFileExports
+    );
+  }
+
+  return { hasAmbient, reachable };
+};
+
+const isNonStringLiteralInitializer = (initializer) => {
+  let current = initializer;
+
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isSatisfiesExpression(current)
+  ) {
+    if (ts.isAsExpression(current)) return false;
+    current = current.expression;
+  }
+
+  return (
+    ts.isArrowFunction(current) ||
+    ts.isFunctionExpression(current) ||
+    ts.isObjectLiteralExpression(current) ||
+    ts.isArrayLiteralExpression(current) ||
+    ts.isNewExpression(current) ||
+    ts.isClassExpression(current) ||
+    ts.isNumericLiteral(current) ||
+    current.kind === ts.SyntaxKind.TrueKeyword ||
+    current.kind === ts.SyntaxKind.FalseKeyword ||
+    current.kind === ts.SyntaxKind.NullKeyword
+  );
+};
+
+const collectWatchedKeyReach = (
+  program,
+  checker,
+  safeRealpath,
+  quickResolver
+) => {
+  const projectSFs = program
+    .getSourceFiles()
+    .filter((sf) => !sf.fileName.includes(NODE_MODULES_SEGMENT));
+  const typeHasWatchedKey = (type, seen = new Set(), depth = 0) => {
+    if (!type || depth > 5 || seen.has(type)) return false;
+    seen.add(type);
+    if (type.isStringLiteral()) {
+      return METHODS.has(type.value) || RAW_WRITERS.has(type.value);
+    }
+    if (type.isUnionOrIntersection()) {
+      return type.types.some((m) => typeHasWatchedKey(m, seen, depth + 1));
+    }
+    if ((type.flags & ts.TypeFlags.TypeParameter) !== 0) {
+      const constraint = checker.getBaseConstraintOfType(type);
+
+      return constraint && constraint !== type
+        ? typeHasWatchedKey(constraint, seen, depth + 1)
+        : false;
+    }
+
+    return false;
+  };
+
+  const reachable = new Set();
+  const exportSymbols = new Set();
+
+  const scanFileExports = (sf) => {
+    const modSym = checker.getSymbolAtLocation(sf);
+
+    if (!modSym) return;
+    for (const exp of checker.getExportsOfModule(modSym)) {
+      const target = resolveTargetSymbol(checker, exp);
+
+      if (!target || exportSymbols.has(target)) continue;
+      const decl = target.valueDeclaration ?? target.declarations?.[0];
+
+      if (!decl) continue;
+      if (
+        ts.isFunctionDeclaration(decl) ||
+        ts.isClassDeclaration(decl) ||
+        ts.isInterfaceDeclaration(decl) ||
+        ts.isModuleDeclaration(decl)
+      ) {
+        continue;
+      }
+      if (ts.isVariableDeclaration(decl) && !decl.type && decl.initializer) {
+        if (isNonStringLiteralInitializer(decl.initializer)) continue;
+        if (ts.isCallExpression(decl.initializer)) {
+          const quickTypes = quickResolver.getQuickUninstantiatedTypes(
+            decl.initializer
+          );
+
+          if (
+            quickTypes &&
+            quickTypes.length > 0 &&
+            quickTypes.every(
+              (qt) =>
+                (qt.flags & UNSAFE_QUICK_TYPE_FLAGS) === 0 &&
+                !typeHasWatchedKey(qt)
+            )
+          ) {
+            continue;
+          }
+        }
+      }
+      if (
+        (target.flags & ts.SymbolFlags.Value) !== 0 &&
+        typeHasWatchedKey(checker.getTypeOfSymbolAtLocation(target, decl))
+      ) {
+        exportSymbols.add(target);
+        continue;
+      }
+      if (
+        (target.flags & ts.SymbolFlags.Type) !== 0 &&
+        ts.isTypeAliasDeclaration(decl)
+      ) {
+        if (
+          ts.isTypeLiteralNode(decl.type) ||
+          ts.isFunctionTypeNode(decl.type) ||
+          ts.isTupleTypeNode(decl.type) ||
+          ts.isArrayTypeNode(decl.type) ||
+          (decl.typeParameters?.length > 0 &&
+            !WATCHED_KEY_SOURCE_RE.test(sf.text.slice(decl.pos, decl.end)))
+        ) {
+          continue;
+        }
+        if (ts.isTypeReferenceNode(decl.type)) {
+          const refSym = resolveTargetSymbol(
+            checker,
+            checker.getSymbolAtLocation(decl.type.typeName)
+          );
+          const refDecl = refSym?.valueDeclaration ?? refSym?.declarations?.[0];
+
+          if (
+            refDecl &&
+            (ts.isInterfaceDeclaration(refDecl) ||
+              ts.isClassDeclaration(refDecl))
+          ) {
+            continue;
+          }
+          if (
+            refDecl &&
+            ts.isTypeAliasDeclaration(refDecl) &&
+            !WATCHED_KEY_SOURCE_RE.test(sf.text.slice(decl.pos, decl.end))
+          ) {
+            const refFile = refDecl.getSourceFile();
+
+            if (
+              !WATCHED_KEY_SOURCE_RE.test(
+                refFile.text.slice(refDecl.pos, refDecl.end)
+              )
+            ) {
+              continue;
+            }
+          }
+        }
+        const dt = checker.getDeclaredTypeOfSymbol(target);
+
+        if (dt && typeHasWatchedKey(dt)) {
+          exportSymbols.add(target);
+        }
+      }
+    }
+  };
+
+  for (const sf of projectSFs) {
+    if (!WATCHED_KEY_SOURCE_RE.test(sf.text)) continue;
+    reachable.add(safeRealpath(sf.fileName));
+    scanFileExports(sf);
+  }
+
+  if (exportSymbols.size > 0) {
+    propagateImportedSymbols(
+      projectSFs,
+      checker,
+      safeRealpath,
+      reachable,
+      exportSymbols,
+      scanFileExports
+    );
+  }
+
+  return reachable;
+};
+
 const NON_NAMESPACE_SYMBOL_FLAGS =
   ts.SymbolFlags.Function |
   ts.SymbolFlags.Class |
@@ -448,11 +1748,23 @@ const NON_NAMESPACE_SYMBOL_FLAGS =
   ts.SymbolFlags.TypeAlias |
   ts.SymbolFlags.TypeParameter;
 
-const createCheckContext = (program, checker, isWriterFile) => {
+const createCheckContext = (program, checker, isWriterFile, safeRealpath) => {
+  const quickResolver = createQuickTypeResolver(checker);
   const { rawWriterKeys, reachable: writerReachableFiles } = collectWriterReach(
     program,
     checker,
-    isWriterFile
+    isWriterFile,
+    safeRealpath
+  );
+  const {
+    hasAmbient: hasAmbientDomSelection,
+    reachable: domSelectionReachableFiles,
+  } = collectDomSelectionReach(program, checker, safeRealpath, quickResolver);
+  const watchedKeyReachableFiles = collectWatchedKeyReach(
+    program,
+    checker,
+    safeRealpath,
+    quickResolver
   );
   const rawWriterBySymbol = new Map();
   const rawWriterNsBySymbol = new Map();
@@ -540,11 +1852,17 @@ const createCheckContext = (program, checker, isWriterFile) => {
 
   return {
     assignmentTarget,
+    domSelectionReachableFiles,
+    hasAmbientDomSelection,
+    isConcreteNonSelectionForMethod:
+      quickResolver.isConcreteNonSelectionForMethod,
     isDOMSelection,
     isRawWriterNamespace,
     isRawWriterNamespaceForIdentifier,
+    getQuickUninstantiatedTypes: quickResolver.getQuickUninstantiatedTypes,
     rawWriterKeys,
     rawWriterName,
+    watchedKeyReachableFiles,
     writerReachableFiles,
   };
 };
@@ -702,7 +2020,153 @@ const isCandidateKey = (ctx, keyName, fileHasWriterReach) =>
   RAW_WRITERS.has(keyName) ||
   (fileHasWriterReach && ctx.rawWriterKeys.has(keyName));
 
-const readsOf = (checker, ctx, node, fileHasWriterReach) => {
+const isObviouslyNonAnyTypeNode = (typeNode) => {
+  if (!typeNode) return false;
+  if (
+    ts.isArrayTypeNode(typeNode) ||
+    ts.isTupleTypeNode(typeNode) ||
+    ts.isTypeLiteralNode(typeNode) ||
+    ts.isFunctionTypeNode(typeNode) ||
+    typeNode.kind === ts.SyntaxKind.StringKeyword ||
+    typeNode.kind === ts.SyntaxKind.NumberKeyword ||
+    typeNode.kind === ts.SyntaxKind.BooleanKeyword
+  ) {
+    return true;
+  }
+  if (ts.isTypeOperatorNode(typeNode)) {
+    return isObviouslyNonAnyTypeNode(typeNode.type);
+  }
+  if (ts.isParenthesizedTypeNode(typeNode)) {
+    return isObviouslyNonAnyTypeNode(typeNode.type);
+  }
+  if (ts.isTypeReferenceNode(typeNode) && ts.isIdentifier(typeNode.typeName)) {
+    const name = typeNode.typeName.text;
+
+    if (
+      name === 'Array' ||
+      name === 'ReadonlyArray' ||
+      name === 'Record' ||
+      name === 'Map' ||
+      name === 'Set'
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const isObviouslyNonAnyExpression = (checker, expr, depth = 0) => {
+  if (depth > 4) return false;
+  let current = expr;
+
+  while (ts.isParenthesizedExpression(current)) {
+    current = current.expression;
+  }
+
+  if (
+    ts.isArrayLiteralExpression(current) ||
+    ts.isObjectLiteralExpression(current) ||
+    ts.isStringLiteralLike(current) ||
+    ts.isTemplateExpression(current)
+  ) {
+    return true;
+  }
+
+  if (
+    ts.isCallExpression(current) &&
+    ts.isPropertyAccessExpression(current.expression) &&
+    (current.expression.name.text === 'sort' ||
+      current.expression.name.text === 'slice' ||
+      current.expression.name.text === 'filter' ||
+      current.expression.name.text === 'map' ||
+      current.expression.name.text === 'concat') &&
+    isObviouslyNonAnyExpression(
+      checker,
+      current.expression.expression,
+      depth + 1
+    )
+  ) {
+    return true;
+  }
+
+  if (ts.isIdentifier(current)) {
+    const sym = checker.getSymbolAtLocation(current);
+    const decl = sym?.valueDeclaration ?? sym?.declarations?.[0];
+
+    if (!decl) return false;
+    if (
+      (ts.isParameter(decl) || ts.isVariableDeclaration(decl)) &&
+      isObviouslyNonAnyTypeNode(decl.type)
+    ) {
+      return true;
+    }
+    if (
+      ts.isVariableDeclaration(decl) &&
+      !decl.type &&
+      decl.initializer &&
+      decl.parent &&
+      ts.isVariableDeclarationList(decl.parent) &&
+      (decl.parent.flags & ts.NodeFlags.Const) !== 0 &&
+      isObviouslyNonAnyExpression(checker, decl.initializer, depth + 1)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const isObviouslyNumericIdentifier = (checker, expr) => {
+  if (!ts.isIdentifier(expr)) return false;
+  const sym = checker.getSymbolAtLocation(expr);
+  const decl = sym?.valueDeclaration ?? sym?.declarations?.[0];
+
+  if (!decl) return false;
+  if (
+    (ts.isParameter(decl) || ts.isVariableDeclaration(decl)) &&
+    decl.type?.kind === ts.SyntaxKind.NumberKeyword
+  ) {
+    return true;
+  }
+  if (
+    ts.isVariableDeclaration(decl) &&
+    !decl.type &&
+    decl.initializer &&
+    isSyntacticallyNumeric(decl.initializer)
+  ) {
+    return true;
+  }
+  // Parameter 1 of Array.from(iterable, (item, index) => ...) is always number.
+  if (
+    ts.isParameter(decl) &&
+    !decl.type &&
+    decl.parent &&
+    (ts.isArrowFunction(decl.parent) || ts.isFunctionExpression(decl.parent)) &&
+    decl.parent.parameters[1] === decl &&
+    decl.parent.parent &&
+    ts.isCallExpression(decl.parent.parent) &&
+    ts.isPropertyAccessExpression(decl.parent.parent.expression) &&
+    ts.isIdentifier(decl.parent.parent.expression.expression) &&
+    decl.parent.parent.expression.expression.text === 'Array' &&
+    decl.parent.parent.expression.name.text === 'from' &&
+    decl.parent.parent.arguments[1] === decl.parent &&
+    checker
+      .getSymbolAtLocation(decl.parent.parent.expression.expression)
+      ?.declarations?.some((d) =>
+        path.basename(d.getSourceFile().fileName).startsWith('lib.')
+      )
+  ) {
+    return true;
+  }
+
+  return false;
+};
+
+const readsOf = (checker, ctx, node, fileFlags) => {
+  const { fileHasDomSelReach, fileHasWatchedKeyReach, fileHasWriterReach } =
+    fileFlags;
+
   if (ts.isIdentifier(node) && isValueIdentifierReference(node)) {
     if (!fileHasWriterReach) return [];
     const symbol = checker.getSymbolAtLocation(node);
@@ -778,30 +2242,55 @@ const readsOf = (checker, ctx, node, fileHasWriterReach) => {
       (fileHasWriterReach && ctx.rawWriterKeys.has(name));
     if (!isMethod && !isPossibleWriter) return [];
 
+    if (isMethod && !isPossibleWriter && !fileHasDomSelReach) {
+      const quickTypes = ctx.getQuickUninstantiatedTypes(node.expression);
+
+      if (
+        quickTypes &&
+        quickTypes.length > 0 &&
+        quickTypes.every((type) =>
+          ctx.isConcreteNonSelectionForMethod(type, name)
+        )
+      ) {
+        return [];
+      }
+    }
+
     const symbol = checker.getSymbolAtLocation(node.name);
-    const needsReceiverType = isMethod || RAW_WRITERS.has(name);
-    const receiverType = needsReceiverType
-      ? checker.getTypeAtLocation(node.expression)
-      : null;
+    let receiverType = null;
+    const getReceiverType = () => {
+      receiverType ??= checker.getTypeAtLocation(node.expression);
+
+      return receiverType;
+    };
 
     if (isMethod) {
-      const read = readOfMethodType(name, receiverType, symbol);
-
-      if (read) return [read];
+      if (symbol) {
+        if (isDOMSelectionMember(symbol)) {
+          return [{ kind: 'selection', method: name }];
+        }
+      } else if (isAnyType(getReceiverType())) {
+        return [{ kind: 'untyped', method: name }];
+      }
     }
 
     if (isPossibleWriter && !isInsideTypePosition(node)) {
-      const writerRead = readOfRawWriterType(ctx, name, receiverType, symbol);
+      const writer = ctx.rawWriterName(symbol);
 
-      if (writerRead) return [writerRead];
+      if (writer) return [{ kind: 'raw-writer', method: writer }];
+      if (RAW_WRITERS.has(name) && !symbol && isAnyType(getReceiverType())) {
+        return [{ kind: 'untyped', method: name }];
+      }
     }
 
     return [];
   }
   if (ts.isElementAccessExpression(node)) {
-    if (ts.isNumericLiteral(node.argumentExpression)) return [];
-    if (ts.isStringLiteralLike(node.argumentExpression)) {
-      const keyName = node.argumentExpression.text;
+    const arg = node.argumentExpression;
+
+    if (isSyntacticallyNumeric(arg)) return [];
+    if (ts.isStringLiteralLike(arg)) {
+      const keyName = arg.text;
       if (!isCandidateKey(ctx, keyName, fileHasWriterReach)) return [];
       return readsFromKeysOnType(
         checker,
@@ -811,13 +2300,25 @@ const readsOf = (checker, ctx, node, fileHasWriterReach) => {
         false
       );
     }
-    const argType = checker.getTypeAtLocation(node.argumentExpression);
+    if (!fileHasDomSelReach && !fileHasWriterReach) {
+      if (!fileHasWatchedKeyReach) return [];
+      if (isObviouslyNumericIdentifier(checker, arg)) return [];
+      if (isObviouslyNonAnyExpression(checker, node.expression)) return [];
+    }
+    const argType = checker.getTypeAtLocation(arg);
     const argConstraint = checker.getBaseConstraintOfType(argType) ?? argType;
     if ((argConstraint.flags & ts.TypeFlags.NumberLike) !== 0) return [];
-    const { hasUnknownKey, keys } = keysOf(checker, node.argumentExpression);
+    const { hasUnknownKey, keys } = keysFromType(checker, argType);
     if (
       !hasUnknownKey &&
       !keys.some((k) => isCandidateKey(ctx, k, fileHasWriterReach))
+    ) {
+      return [];
+    }
+    if (
+      !fileHasDomSelReach &&
+      !fileHasWriterReach &&
+      !keys.some((k) => METHODS.has(k) || RAW_WRITERS.has(k))
     ) {
       return [];
     }
@@ -845,6 +2346,9 @@ const readsOf = (checker, ctx, node, fileHasWriterReach) => {
         [keyName],
         false
       );
+    }
+    if (!fileHasDomSelReach && !fileHasWriterReach && !fileHasWatchedKeyReach) {
+      return [];
     }
     const { hasUnknownKey, keys } = keysOf(checker, key.expression);
 
@@ -897,10 +2401,11 @@ const isRawWriterKind = (kind) =>
   kind === 'raw-writer-namespace';
 
 export const findSelectionWrites = ({ files, options, root }) => {
+  const safeRealpath = createSafeRealpath();
   const program = ts.createProgram(files, { ...options, noEmit: true });
   const checker = program.getTypeChecker();
-  const isWriterFile = createRawSelectionWriterMatcher(root);
-  const ctx = createCheckContext(program, checker, isWriterFile);
+  const isWriterFile = createRawSelectionWriterMatcher(root, safeRealpath);
+  const ctx = createCheckContext(program, checker, isWriterFile, safeRealpath);
   const found = [];
 
   if (
@@ -917,11 +2422,29 @@ export const findSelectionWrites = ({ files, options, root }) => {
 
     if (!file) throw new Error(`${relative}: not in the program`);
 
-    const fileHasWriterReach = ctx.writerReachableFiles.has(
-      safeRealpath(file.fileName)
-    );
+    const realFile = safeRealpath(file.fileName);
+    const fileHasWriterReach = ctx.writerReachableFiles.has(realFile);
+    const fileHasDomSelReach =
+      ctx.hasAmbientDomSelection ||
+      ctx.domSelectionReachableFiles.has(realFile);
+    const fileHasWatchedKeyReach = ctx.watchedKeyReachableFiles.has(realFile);
+
+    if (
+      !fileHasWriterReach &&
+      !fileHasDomSelReach &&
+      !fileHasWatchedKeyReach &&
+      !WATCHED_WORD_RE.test(file.text)
+    ) {
+      continue;
+    }
+
+    const fileFlags = {
+      fileHasDomSelReach,
+      fileHasWatchedKeyReach,
+      fileHasWriterReach,
+    };
     const visit = (node) => {
-      for (const read of readsOf(checker, ctx, node, fileHasWriterReach)) {
+      for (const read of readsOf(checker, ctx, node, fileFlags)) {
         const { line, character } = file.getLineAndCharacterOfPosition(
           node.getStart()
         );

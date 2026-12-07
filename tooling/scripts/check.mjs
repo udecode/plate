@@ -3018,10 +3018,13 @@ export const steps = [
     fix: 'Route native DOM selection writes through writeEditableDOMSelection/clearEditableDOMSelection (plitejs/dom), and reads via readDOMSelectionRange',
     invariant:
       'Package source writes native DOM selection only through editable-scoped gates and reads via readDOMSelectionRange.',
-    affected: touches(
-      'packages/',
-      'tooling/scripts/check-selection-writes.mjs'
-    ),
+    affected: (files) =>
+      files.some(
+        (file) =>
+          file === 'tooling/scripts/check-selection-writes.mjs' ||
+          (/^packages\/(?!test\/)[^/]+\/src\/.+\.[cm]?[jt]sx?$/u.test(file) &&
+            !/(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\./u.test(file))
+      ),
     key: [],
   },
   {
