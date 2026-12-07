@@ -152,6 +152,7 @@ export { lookupElementId, seedUniqueMaps } from './unique-directory';
 export type { AdmittedRepair } from './update-policy';
 export {
   flushEditorViewState,
+  flushSharedEditorFocusedState,
   getActiveCaretRoot,
   getEditorMaxLength,
   getEditorViewState,

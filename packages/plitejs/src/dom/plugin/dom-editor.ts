@@ -208,7 +208,7 @@ const EDITOR_TO_FOCUS_REQUEST_GENERATION = new WeakMap<EditorType, number>();
 // A page focuses one element across its shadow roots and frames.
 const PAGE_TO_FOCUS_REQUEST_OWNER = new WeakMap<
   Document,
-  { editor: WeakRef<EditorType> }
+  { editor: WeakRef<EditorType> | null }
 >();
 
 export const FOCUS_SETTLE_TIMEOUT = 50;
@@ -260,10 +260,12 @@ const clearPageFocusRequestOwner = (
 
   if (!pageNode) return;
   const page = pageOf(pageNode.ownerDocument ?? (pageNode as Document));
-  const holder = PAGE_TO_FOCUS_REQUEST_OWNER.get(page)?.editor.deref();
+  const holder = PAGE_TO_FOCUS_REQUEST_OWNER.get(page)?.editor?.deref();
 
   if (holder === editor || holder === reachView(editor)) {
-    PAGE_TO_FOCUS_REQUEST_OWNER.delete(page);
+    // Store a fresh cleared token instead of deleting so watchers captured
+    // before an intervening claim+blur still see a distinct page token (no ABA).
+    PAGE_TO_FOCUS_REQUEST_OWNER.set(page, { editor: null });
   }
 };
 
@@ -290,7 +292,7 @@ export const isFocusRequestedElsewhere = (
   editor: EditorType,
   node: DOMNode
 ) => {
-  const holder = readFocusRequest(node)?.editor.deref();
+  const holder = readFocusRequest(node)?.editor?.deref();
 
   return !!holder && holder !== editor && holder !== reachView(editor);
 };

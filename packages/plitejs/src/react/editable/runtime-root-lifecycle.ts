@@ -1,7 +1,6 @@
 import type { RefObject } from 'react';
 
 import { runCleanupsLifo } from '../../core/editor-view-lifetime';
-import { flushEditorViewState } from '../../core/public-state';
 import {
   clearCaretUnlessHeldElsewhere,
   mayClearCaret,
@@ -27,7 +26,10 @@ import {
   getEditableInputTimestamp,
 } from './input-controller';
 import { attachEditableGlobalDragLifecycleListeners } from './input-router';
-import { setEditorFocused } from './runtime-editor-api';
+import {
+  flushSharedEditorFocusedState,
+  setEditorFocused,
+} from './runtime-editor-api';
 import { attachEditableVisualViewportResizeListener } from './visual-viewport-scroll';
 
 export const attachEditableOutsideFocusBoundaryListener = ({
@@ -78,7 +80,7 @@ export const attachEditableOutsideFocusBoundaryListener = ({
       // Keep the sibling's native selection, but release this view's focus.
       if (ReactEditor.isFocused(editor)) {
         setEditorFocused(editor, false);
-        flushEditorViewState(editor);
+        flushSharedEditorFocusedState(editor);
       }
       return undefined;
     }
@@ -115,7 +117,7 @@ export const attachEditableOutsideFocusBoundaryListener = ({
     }
 
     setEditorFocused(editor, false);
-    flushEditorViewState(editor);
+    flushSharedEditorFocusedState(editor);
 
     if (holdsReadOnlyCaret) {
       clearCaretUnlessHeldElsewhere(editor);

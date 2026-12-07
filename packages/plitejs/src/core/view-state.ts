@@ -959,12 +959,33 @@ type SharedViewStateHub = Readonly<{
   any: Set<() => void>;
   authored: Set<() => void>;
   composing: Set<() => void>;
+  editor: Editor;
   focused: Set<() => void>;
   readOnly: Set<() => void>;
   stop: () => void;
 }>;
 
 const SHARED_VIEW_STATE_HUBS = new WeakMap<object, SharedViewStateHub>();
+const SHARED_VIEW_STATE_HUBS_BY_OWNER = new WeakMap<
+  object,
+  Set<SharedViewStateHub>
+>();
+
+export const flushSharedEditorFocusedState = (editor: Editor) => {
+  const runtime = getEditorRuntime(editor);
+  const owner = runtime.ownerRuntime ?? runtime;
+  const hubs = SHARED_VIEW_STATE_HUBS_BY_OWNER.get(owner);
+
+  if (!hubs) return;
+
+  for (const hub of [...hubs]) {
+    if (hub.focused.size === 0) continue;
+
+    notifyObservers(hub.editor, hub.focused, 'commit-listener', (notify) => {
+      notify();
+    });
+  }
+};
 
 const bucketForViewStateChange = (
   change: Exclude<EditorViewStateChange, 'admission'>
@@ -1008,8 +1029,15 @@ export const subscribeSharedEditorViewState = <V extends Value>(
       notifyBucket(buckets[bucketForViewStateChange(change)]);
     });
 
-    hub = { any, authored, composing, focused, readOnly, stop };
+    const owner = runtime.ownerRuntime ?? runtime;
+
+    hub = { any, authored, composing, editor, focused, readOnly, stop };
     SHARED_VIEW_STATE_HUBS.set(runtime, hub);
+
+    const ownerHubs = SHARED_VIEW_STATE_HUBS_BY_OWNER.get(owner) ?? new Set();
+
+    ownerHubs.add(hub);
+    SHARED_VIEW_STATE_HUBS_BY_OWNER.set(owner, ownerHubs);
   }
 
   const shared = hub;
@@ -1043,6 +1071,15 @@ export const subscribeSharedEditorViewState = <V extends Value>(
     shared.stop();
     if (SHARED_VIEW_STATE_HUBS.get(runtime) === shared) {
       SHARED_VIEW_STATE_HUBS.delete(runtime);
+    }
+    const owner = runtime.ownerRuntime ?? runtime;
+    const ownerHubs = SHARED_VIEW_STATE_HUBS_BY_OWNER.get(owner);
+
+    if (ownerHubs) {
+      ownerHubs.delete(shared);
+      if (ownerHubs.size === 0) {
+        SHARED_VIEW_STATE_HUBS_BY_OWNER.delete(owner);
+      }
     }
   };
 };

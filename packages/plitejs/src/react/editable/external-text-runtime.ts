@@ -51,6 +51,7 @@ import { registerExternalTextHost } from './interaction-owner';
 import {
   dispatchCommand,
   editorCommands,
+  flushSharedEditorFocusedState,
   getEditorRuntimeOwner,
   getEditorSelectionRoot,
   getSnapshot,
@@ -1219,6 +1220,7 @@ export class ExternalTextRuntime {
     setEditorFocused(this.runtime.editor, this.focused !== null);
     if (previous && previous !== this.focused) this.refresh(previous);
     this.refresh(entry);
+    flushSharedEditorFocusedState(this.runtime.editor);
   }
 
   private endComposition(entry: Entry) {

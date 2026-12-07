@@ -366,10 +366,37 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
         const view = state.mountedView;
 
         assert.ok(view, 'Expected mounted view from EditorRoot');
+        const editable = DOMEditor.editable(view);
+
+        assert.ok(editable, 'Expected mounted editable element');
         const rendersAfterMount = state.siblingRenders;
 
         assert.equal(state.observedOuterFocused.at(-1), false);
         assert.equal(state.observedInnerFocused.at(-1), false);
+
+        // DOM focus and blur must update useEditorFocused() synchronously
+        // inside the event turn with zero EditorRoot re-renders.
+        act(() => {
+          editable.focus();
+        });
+        assert.equal(state.observedOuterFocused.at(-1), true);
+        assert.equal(state.observedInnerFocused.at(-1), true);
+        assertZeroRootRerenders(
+          rendersAfterMount,
+          state.siblingRenders,
+          'dom-focus'
+        );
+
+        act(() => {
+          editable.blur();
+        });
+        assert.equal(state.observedOuterFocused.at(-1), false);
+        assert.equal(state.observedInnerFocused.at(-1), false);
+        assertZeroRootRerenders(
+          rendersAfterMount,
+          state.siblingRenders,
+          'dom-blur'
+        );
 
         await act(async () => {
           setEditorFocused(view, true);
@@ -591,6 +618,15 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
         // DOMEditor.blur must cancel pending retries and release page ownership.
         DOMEditor.blur(viewA);
         assertSingleFocusOwner(cancel2Count === 1, watchA(), 'blur-cancels');
+        assert.equal(isFocusRequestedElsewhere(viewB, elB), false);
+
+        // Intervening claim + blur on another editor must still supersede an
+        // earlier watcher captured while no editor held page focus (no ABA).
+        const watchBIdle = watchFocusSuperseded(viewB, elB);
+
+        claimFocusRequest(viewA, elA);
+        DOMEditor.blur(viewA);
+        assertSingleFocusOwner(true, watchBIdle(), 'claim-blur-aba');
         assert.equal(isFocusRequestedElsewhere(viewB, elB), false);
 
         // Claiming on B supersedes A's focus request across the page.
