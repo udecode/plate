@@ -441,6 +441,30 @@ const cloneBranchPluginValue = (
   return value;
 };
 
+const clonedLazyFactories = new WeakSet<() => InternalPluginStore>();
+
+const wrapLazyStoreWithBranchClone = (
+  factory: () => InternalPluginStore
+): (() => InternalPluginStore) => {
+  if (clonedLazyFactories.has(factory)) return factory;
+
+  const wrapped = () => {
+    const store = factory();
+    const cloned = cloneBranchPluginValue(
+      store.base.store.getState(),
+      new WeakMap()
+    ) as Record<string, unknown>;
+
+    store.base.set('state', snapshotPluginState(cloned, false));
+
+    return store;
+  };
+
+  clonedLazyFactories.add(wrapped);
+
+  return wrapped;
+};
+
 /** Clone each Plate plugin's current runtime store state from `source` into `target`. */
 export const copyPluginStores = (source: object, target: object): void => {
   const sourceEntry = PLUGIN_STORES.get(getPlateRuntimeOwner(source));
@@ -455,6 +479,35 @@ export const copyPluginStores = (source: object, target: object): void => {
 
     const sourceStore = rawSource as InternalPluginStore;
     const targetStore = rawTarget;
+    const cloned = cloneBranchPluginValue(
+      sourceStore.base.store.getState(),
+      new WeakMap()
+    ) as Record<string, unknown>;
+
+    targetStore.base.set('state', snapshotPluginState(cloned, false));
+  }
+
+  for (const [name, sourceFactory] of sourceEntry.lazy) {
+    const isolatedSourceFactory = wrapLazyStoreWithBranchClone(sourceFactory);
+
+    sourceEntry.lazy.set(name, isolatedSourceFactory);
+
+    const targetFactory = targetEntry.lazy.get(name);
+
+    if (targetFactory) {
+      targetEntry.lazy.set(name, wrapLazyStoreWithBranchClone(targetFactory));
+      continue;
+    }
+
+    const rawTarget = targetEntry.plugins.get(name);
+
+    if (!rawTarget) continue;
+
+    const sourceStore = getPluginStore(source, name);
+
+    if (!sourceStore) continue;
+
+    const targetStore = rawTarget as InternalPluginStore;
     const cloned = cloneBranchPluginValue(
       sourceStore.base.store.getState(),
       new WeakMap()

@@ -664,7 +664,13 @@ const createPlateConfiguration = (
     let applicationSchema: ReturnType<typeof compileEditorApplicationSchema>;
 
     if (blueprint) {
-      ({ applicationSchema, model } = blueprint);
+      ({ applicationSchema } = blueprint);
+      // Each editor keeps a distinct revision token so caches keyed on
+      // model.revision (such as Markdown format contexts) stay isolated.
+      model = Object.freeze({
+        ...blueprint.model,
+        revision: Object.freeze({}),
+      });
     } else {
       const authoredModel = compilePlateModel(editor);
       applicationSchema = compileEditorApplicationSchema(authoredModel, schema);
