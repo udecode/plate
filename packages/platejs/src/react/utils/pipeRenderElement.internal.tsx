@@ -630,6 +630,14 @@ export const pipeRenderElement = (
           });
 
           if (!injectedProps) continue;
+          if (
+            plugin.editOnly === true ||
+            (typeof plugin.editOnly === 'object' &&
+              plugin.editOnly !== null &&
+              plugin.editOnly.inject)
+          ) {
+            return null;
+          }
           extraAttributes = extraAttributes
             ? mergeNodeAttributes(
                 extraAttributes,

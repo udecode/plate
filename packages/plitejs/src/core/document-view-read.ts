@@ -61,11 +61,14 @@ export const withDocumentViewRead = <T>(
 ): T => {
   if (!isDocumentView(editor)) return fn();
 
+  const currentDepth = getActiveScopeFrame(editor).documentViewReadDepth;
+
+  if (currentDepth > 0) return fn();
+
   return withActiveScopeFrame(
     editor,
     {
-      documentViewReadDepth:
-        getActiveScopeFrame(editor).documentViewReadDepth + 1,
+      documentViewReadDepth: currentDepth + 1,
     },
     fn
   );

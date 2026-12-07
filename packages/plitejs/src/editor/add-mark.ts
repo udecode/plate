@@ -1,5 +1,10 @@
 import { getEditorSchema } from '../core/editor-runtime';
 import {
+  hasReadOnlyAncestorOrOwner,
+  hasReadOnlyOwnerRoot,
+  schemaHasReadOnlyElement,
+} from '../core/non-writable';
+import {
   getSelectionRoot,
   runEditorTransaction,
   withTransactionSpecDraftRead,
@@ -31,6 +36,15 @@ export const applyAddMark: EditorStaticApi['addMark'] = (
 
     const match = (innerNode: Node, path: Path) =>
       NodeApi.isText(innerNode) && isWritableMarkLeaf(editor, path, root, key);
+    const hasReadOnlyElements = schemaHasReadOnlyElement(editor);
+    const setNodesMatch = hasReadOnlyElements
+      ? (innerNode: Node, path: Path) =>
+          NodeApi.isText(innerNode) &&
+          !hasReadOnlyAncestorOrOwner(editor, path, root)
+      : undefined;
+    if (!hasReadOnlyElements && hasReadOnlyOwnerRoot(editor, root)) {
+      return;
+    }
     if (
       SelectionApi.isNode(selection) ||
       SelectionApi.isGrid(selection) ||
@@ -55,7 +69,7 @@ export const applyAddMark: EditorStaticApi['addMark'] = (
           {
             at: range,
             marks: true,
-            match,
+            match: setNodesMatch,
             split: true,
             voids: true,
           }
@@ -84,7 +98,7 @@ export const applyAddMark: EditorStaticApi['addMark'] = (
         {
           at: selectedPath,
           marks: true,
-          match,
+          match: setNodesMatch,
           voids: true,
         }
       );
@@ -94,7 +108,7 @@ export const applyAddMark: EditorStaticApi['addMark'] = (
         { [key]: value },
         {
           marks: true,
-          match,
+          match: setNodesMatch,
           split: true,
           voids: true,
         }

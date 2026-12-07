@@ -29,6 +29,7 @@ import {
   recordDrawnBlockDirection,
 } from '../hooks/use-plite-node-ref';
 import { clearNodeDecorationsFromElement } from '../node-decoration-host';
+import type { NativeReactIslandRecord } from './editable-block-flow-islands';
 import { extractTextMarks } from './editable-block-flow-probe';
 import {
   type EditableTextFlowEntry,
@@ -346,7 +347,10 @@ export type NativeElementRecord = {
   textFlow: NativeTextFlowRecord | null;
 };
 
-export type NativeChildRecord = NativeElementRecord | NativeTextLeafRecord;
+export type NativeChildRecord =
+  | NativeElementRecord
+  | NativeReactIslandRecord
+  | NativeTextLeafRecord;
 
 const buildTextSegments = (
   text: string,
@@ -618,6 +622,7 @@ export type SubtreeUnbindContext = Readonly<{
   binder: NativeNodeBinder;
   editableRuntime: EditableDOMRuntime | null;
   elementRecordsByKey: Map<NodeKey, NativeElementRecord>;
+  islandRecordsByKey?: Map<NodeKey, NativeReactIslandRecord>;
   textFlowByNodeKey: Map<NodeKey, NativeTextFlowRecord>;
   textLeafRecordsByKey: Map<NodeKey, NativeTextLeafRecord>;
 }>;
@@ -626,6 +631,11 @@ export const unbindBlockFlowSubtree = (
   ctx: SubtreeUnbindContext,
   rec: NativeChildRecord
 ) => {
+  if (rec.kind === 'react-island') {
+    ctx.islandRecordsByKey?.delete(rec.nodeKey);
+
+    return;
+  }
   if (rec.kind === 'element') {
     if (rec.textFlow) {
       disposeTextFlowRecord(ctx.textFlowByNodeKey, rec.textFlow);
@@ -682,6 +692,13 @@ export const shiftBlockFlowSubtreePaths = (
   nextPathDotKey: string,
   skipLiveCheck = false
 ) => {
+  if (rec.kind === 'react-island') {
+    rec.path = nextPath;
+    rec.pathAttr = nextPathAttr;
+    rec.pathDotKey = nextPathDotKey;
+
+    return;
+  }
   if (!skipLiveCheck && readPathByNodeKey(ctx.editor, rec.nodeKey) === null) {
     ctx.binder.unbind(rec.dom, rec.node, rec.pathDotKey, rec.nodeKey);
 
@@ -903,17 +920,17 @@ export const alignBlockFlowChildNodes = (
 ): boolean => {
   const nextCount = nextRecords.length;
   const nextMiddleEnd = nextCount - suffixLen;
+  const suffixHead = suffixLen > 0 ? nextRecords[nextMiddleEnd].dom : null;
   const useSuffixCursor =
-    suffixLen > 0 && nextRecords[nextMiddleEnd].dom.parentNode === contentHost;
-  let cursor: ChildNode | null = useSuffixCursor
-    ? nextRecords[nextMiddleEnd].dom
-    : tailAnchor;
+    suffixHead !== null && suffixHead.parentNode === contentHost;
+  let cursor: ChildNode | null = useSuffixCursor ? suffixHead : tailAnchor;
   const startIndex = useSuffixCursor ? nextMiddleEnd - 1 : nextCount - 1;
   let moved = false;
 
   for (let i = startIndex; i >= prefixLen; i -= 1) {
     const el = nextRecords[i].dom;
 
+    if (!el) continue;
     if (el.parentNode !== contentHost || el.nextSibling !== cursor) {
       markDOMSyncMutationTarget(contentHost, 'childList');
       if (cursor) cursor.before(el);

@@ -52,9 +52,17 @@ type IndexedCorrection = Readonly<{
   id: string;
 }>;
 
+type IndexedCorrectionBucket = Readonly<{
+  byType: ReadonlyMap<string, readonly IndexedCorrection[]>;
+  root: readonly IndexedCorrection[];
+  wildcard: readonly IndexedCorrection[];
+}>;
+
 type CorrectionTarget = Readonly<{
   correction: EditorCorrection;
   correctionId: string;
+  enqueuedAtCounter: number;
+  entry: NodeEntry;
   event: EditorCorrectionEvent;
   key: string;
   path: Path;
@@ -136,12 +144,16 @@ const fingerprintValue = (value: unknown) => {
     .padStart(8, '0')}`;
 };
 
-const readTargetState = (editor: Editor, root: string, entry: NodeEntry) => {
+const readTargetState = (
+  beforeRootChildCount: number,
+  root: string,
+  entry: NodeEntry
+) => {
   const [targetNode, path] = entry;
 
   if (path.length === 0) {
     return {
-      childCount: getChildList(editor).length,
+      childCount: beforeRootChildCount,
       root,
     };
   }
@@ -163,15 +175,86 @@ const readTargetState = (editor: Editor, root: string, entry: NodeEntry) => {
 };
 
 const indexCorrections = (editor: Editor) => {
-  const byEvent = new Map<EditorCorrectionEvent, IndexedCorrection[]>(
-    CORRECTION_EVENTS.map((event) => [event, []])
+  const byEvent = new Map<
+    EditorCorrectionEvent,
+    {
+      byType: Map<string, IndexedCorrection[]>;
+      root: IndexedCorrection[];
+      wildcard: IndexedCorrection[];
+    }
+  >(
+    CORRECTION_EVENTS.map((event) => [
+      event,
+      { byType: new Map(), root: [], wildcard: [] },
+    ])
   );
 
   for (const [id, correction] of getPluginRegistry(editor).corrections) {
-    getDefined(byEvent.get(correction.event)).push({ correction, id });
+    const bucket = getDefined(byEvent.get(correction.event));
+    const indexed: IndexedCorrection = { correction, id };
+    const { query } = correction;
+
+    if (query === 'root') {
+      bucket.root.push(indexed);
+      continue;
+    }
+
+    const queryType = query?.type;
+
+    if (typeof queryType === 'string') {
+      let list = bucket.byType.get(queryType);
+
+      if (!list) {
+        list = [];
+        bucket.byType.set(queryType, list);
+      }
+      list.push(indexed);
+    } else if (
+      Array.isArray(queryType) &&
+      queryType.every((t) => typeof t === 'string')
+    ) {
+      for (const typeName of queryType) {
+        let list = bucket.byType.get(typeName);
+
+        if (!list) {
+          list = [];
+          bucket.byType.set(typeName, list);
+        }
+        list.push(indexed);
+      }
+    } else {
+      bucket.wildcard.push(indexed);
+    }
   }
 
-  return byEvent;
+  return byEvent as ReadonlyMap<EditorCorrectionEvent, IndexedCorrectionBucket>;
+};
+
+const readDescendantAtPath = (
+  editor: Editor,
+  rootChildren: ReturnType<typeof getChildList>,
+  path: Path
+): NodeEntry | null => {
+  if (path.length === 0) return [editor, path];
+
+  let current: unknown = rootChildren.at(path[0]);
+
+  if (!current) return null;
+
+  for (let depth = 1; depth < path.length; depth += 1) {
+    if (
+      typeof current !== 'object' ||
+      current === null ||
+      !('children' in current) ||
+      !Array.isArray(current.children)
+    ) {
+      return null;
+    }
+    current = (current.children as readonly unknown[])[path[depth]];
+    if (!current) return null;
+  }
+
+  return [current as NodeEntry[0], path];
 };
 
 export const correctDocument = (
@@ -202,35 +285,74 @@ export const correctDocument = (
     const seenTransitions = new Map<string, number>();
     let orderIndex = 0;
     let mutationStep = 0;
+    let docMutationCounter = 0;
     let capturedChanges: DocumentChange[] | null = null;
+
+    const enqueueCandidate = (
+      entry: NodeEntry,
+      event: EditorCorrectionEvent,
+      indexed: IndexedCorrection,
+      getCachedNodeKey: () => NodeKey | null
+    ) => {
+      if (!matchesEditorCorrection(entry, indexed.correction)) return;
+
+      const [, path] = entry;
+      const nodeKey = getCachedNodeKey();
+      const key = targetKey(root, nodeKey, path, event, indexed.id);
+      const target: CorrectionTarget = {
+        correction: indexed.correction,
+        correctionId: indexed.id,
+        enqueuedAtCounter: docMutationCounter,
+        entry,
+        event,
+        key,
+        path: [...path],
+        nodeKey,
+      };
+
+      if (!pending.has(key)) order.push(key);
+      pending.set(key, target);
+    };
 
     const enqueueEntry = (
       entry: NodeEntry,
       events: readonly EditorCorrectionEvent[]
     ) => {
-      const [, path] = entry;
+      const [targetNode, path] = entry;
       let nodeKey: NodeKey | null | undefined;
+      const getCachedNodeKey = () => {
+        if (nodeKey === undefined) {
+          nodeKey = getNodeKey(editor, path);
+        }
+
+        return nodeKey;
+      };
+      const isRoot = path.length === 0;
+      const nodeType =
+        !isRoot && 'type' in targetNode && typeof targetNode.type === 'string'
+          ? targetNode.type
+          : null;
 
       for (const event of events) {
-        for (const indexed of getDefined(corrections.get(event))) {
-          if (!matchesEditorCorrection(entry, indexed.correction)) continue;
+        const bucket = getDefined(corrections.get(event));
 
-          if (nodeKey === undefined) {
-            nodeKey = getNodeKey(editor, path);
+        if (isRoot) {
+          for (const indexed of bucket.root) {
+            enqueueCandidate(entry, event, indexed, getCachedNodeKey);
           }
+          continue;
+        }
+        if (nodeType !== null) {
+          const typed = bucket.byType.get(nodeType);
 
-          const key = targetKey(root, nodeKey, path, event, indexed.id);
-          const target: CorrectionTarget = {
-            correction: indexed.correction,
-            correctionId: indexed.id,
-            event,
-            key,
-            path: [...path],
-            nodeKey,
-          };
-
-          if (!pending.has(key)) order.push(key);
-          pending.set(key, target);
+          if (typed) {
+            for (const indexed of typed) {
+              enqueueCandidate(entry, event, indexed, getCachedNodeKey);
+            }
+          }
+        }
+        for (const indexed of bucket.wildcard) {
+          enqueueCandidate(entry, event, indexed, getCachedNodeKey);
         }
       }
     };
@@ -238,9 +360,29 @@ export const correctDocument = (
       paths: Iterable<Path>,
       events: readonly EditorCorrectionEvent[]
     ) => {
+      let hasAnyCorrectionForEvents = false;
+
+      for (const event of events) {
+        const bucket = getDefined(corrections.get(event));
+
+        if (
+          bucket.root.length > 0 ||
+          bucket.byType.size > 0 ||
+          bucket.wildcard.length > 0
+        ) {
+          hasAnyCorrectionForEvents = true;
+          break;
+        }
+      }
+      if (!hasAnyCorrectionForEvents) return;
+
+      const rootChildren = getChildList(editor);
+
       for (const path of [...paths].sort(comparePaths)) {
-        if (!NodeApi.has(editor, path)) continue;
-        enqueueEntry(node(editor, path), events);
+        const entry = readDescendantAtPath(editor, rootChildren, path);
+
+        if (!entry) continue;
+        enqueueEntry(entry, events);
       }
     };
     const enqueueChangedDocument = (
@@ -332,6 +474,7 @@ export const correctDocument = (
         return;
       }
 
+      docMutationCounter += 1;
       remapPendingTargets();
       enqueueChangedDocument(change, changed);
     };
@@ -351,6 +494,13 @@ export const correctDocument = (
       return undefined;
     };
     const resolveTarget = (target: CorrectionTarget): NodeEntry | null => {
+      if (
+        target.enqueuedAtCounter === docMutationCounter &&
+        registry.corrections.get(target.correctionId) === target.correction
+      ) {
+        return target.entry;
+      }
+
       const runtimePath = target.nodeKey
         ? getPathByNodeKey(editor, target.nodeKey)
         : null;
@@ -457,7 +607,8 @@ export const correctDocument = (
 
             if (!entry) continue;
 
-            const beforeState = readTargetState(editor, root, entry);
+            const beforeRootChildCount =
+              entry[1].length === 0 ? getChildList(editor).length : 0;
             const changes: DocumentChange[] = [];
 
             capturedChanges = changes;
@@ -474,7 +625,9 @@ export const correctDocument = (
                 `${target.event} correction "${target.correctionId}" for ${
                   target.nodeKey ?? ROOT_NODE_KEY
                 } at [${target.path.join(',')}] in root "${root}"`,
-                beforeState,
+                changes.length > 0
+                  ? readTargetState(beforeRootChildCount, root, entry)
+                  : null,
                 changes
               );
             }

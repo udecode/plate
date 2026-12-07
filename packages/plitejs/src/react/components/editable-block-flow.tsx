@@ -28,6 +28,8 @@ import { useRequiredEditorSelectorContext } from '../hooks/use-editor-selector';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import {
   createNativeNodeBinder,
+  findDirectRootChildForNodeKey,
+  getDOMTextRenderRevision,
   type NativeNodeBinder,
 } from '../hooks/use-plite-node-ref';
 import {
@@ -37,6 +39,7 @@ import {
 import { toPublicRootOption } from '../root-key';
 import { BlockWidgetHost } from './decoration-widget-host';
 import {
+  alignBlockFlowChildNodes,
   EMPTY_DECORATION_SLICES,
   getTailAnchor,
   type NativeChildRecord,
@@ -47,6 +50,13 @@ import {
   syncElementDirection,
   syncElementRenderedAttributes,
 } from './editable-block-flow-dom';
+import {
+  collectIslandKeys,
+  createReactIslandRecord,
+  mountInitialNativeRunsAroundIslands,
+  type NativeReactIslandRecord,
+  sameNodeKeyList,
+} from './editable-block-flow-islands';
 import { isTextDescendant } from './editable-block-flow-probe';
 import { createBlockFlowReconciler } from './editable-block-flow-reconcile';
 import { scheduleImperativeTextFlowReconcile } from './editable-text-flow';
@@ -97,6 +107,7 @@ export const EditableBlockFlow = ({
   registerRootChange,
   renderElement,
   renderLeaf,
+  renderReactBlock,
   renderText,
   rootBlockWidgets,
 }: Readonly<{
@@ -107,6 +118,7 @@ export const EditableBlockFlow = ({
   ) => void;
   renderElement?: unknown;
   renderLeaf?: unknown;
+  renderReactBlock?: (nodeKey: NodeKey) => React.ReactNode;
   renderText?: unknown;
   rootBlockWidgets?: RootBlockWidgetsMap;
 }>) => {
@@ -115,6 +127,10 @@ export const EditableBlockFlow = ({
   const decorationStore = useDecorationManager();
   const selectorContext = useRequiredEditorSelectorContext();
   const [commitTick, setCommitTick] = React.useState(0);
+  const [reactIslandKeys, setReactIslandKeys] = React.useState<
+    readonly NodeKey[]
+  >([]);
+  const [islandSyncTick, setIslandSyncTick] = React.useState(0);
   const [widgetPortals, setWidgetPortals] = React.useState<
     Array<
       Readonly<{
@@ -128,22 +144,51 @@ export const EditableBlockFlow = ({
     onFallbackToReact,
     renderElement,
     renderLeaf,
+    renderReactBlock,
     renderText,
   });
   const reconcileRef = React.useRef<(() => void) | null>(null);
+  const reconcileFreshRef = React.useRef<(() => void) | null>(null);
+  const syncIslandsRef = React.useRef<(() => void) | null>(null);
   const syncWidgetsRef = React.useRef<
     ((widgets: RootBlockWidgetsMap | undefined) => void) | null
   >(null);
   const rootBlockWidgetsRef = React.useRef(rootBlockWidgets);
+  const prevRenderersRef = React.useRef({
+    renderElement,
+    renderLeaf,
+    renderText,
+  });
 
   useIsomorphicLayoutEffect(() => {
-    renderersRef.current = {
-      onFallbackToReact,
+    const prev = prevRenderersRef.current;
+    const rendererChanged =
+      prev.renderElement !== renderElement ||
+      prev.renderLeaf !== renderLeaf ||
+      prev.renderText !== renderText;
+
+    prevRenderersRef.current = {
       renderElement,
       renderLeaf,
       renderText,
     };
-  }, [onFallbackToReact, renderElement, renderLeaf, renderText]);
+    renderersRef.current = {
+      onFallbackToReact,
+      renderElement,
+      renderLeaf,
+      renderReactBlock,
+      renderText,
+    };
+    if (rendererChanged) {
+      reconcileFreshRef.current?.();
+    }
+  }, [
+    onFallbackToReact,
+    renderElement,
+    renderLeaf,
+    renderReactBlock,
+    renderText,
+  ]);
 
   useIsomorphicLayoutEffect(() => {
     rootBlockWidgetsRef.current = rootBlockWidgets;
@@ -160,6 +205,8 @@ export const EditableBlockFlow = ({
       activeCleanup = null;
       activeRoot = null;
       reconcileRef.current = null;
+      reconcileFreshRef.current = null;
+      syncIslandsRef.current = null;
       syncWidgetsRef.current = null;
       cleanup?.();
     };
@@ -184,9 +231,13 @@ export const EditableBlockFlow = ({
       const elementSpecCache = new Map<string, NativeDOMElementSpec | null>();
       const leafSpecCache = new Map<string, NativeDOMLeafSpec | null>();
       const elementRecordsByKey = new Map<NodeKey, NativeElementRecord>();
+      const islandRecordsByKey = new Map<NodeKey, NativeReactIslandRecord>();
       const textLeafRecordsByKey = new Map<NodeKey, NativeTextLeafRecord>();
       const textFlowByNodeKey = new Map<NodeKey, NativeTextFlowRecord>();
+      const canUseReactIslands = Boolean(initialRenderers.renderReactBlock);
       let topRecords: NativeChildRecord[] = [];
+      let activeIslandKeys: readonly NodeKey[] = [];
+      let pendingInitialMount = false;
       let disposed = false;
       let fellBack = false;
       let pendingSchemaChanged = false;
@@ -194,6 +245,7 @@ export const EditableBlockFlow = ({
 
       const reconciler = createBlockFlowReconciler({
         binder,
+        canUseReactIslands,
         decorationStore,
         doc,
         editableRuntime,
@@ -201,6 +253,7 @@ export const EditableBlockFlow = ({
         elementRecordsByKey,
         elementSpecCache,
         getNodeRenderedAttributes,
+        islandRecordsByKey,
         leafSpecCache,
         renderersRef,
         textFlowByNodeKey,
@@ -243,9 +296,11 @@ export const EditableBlockFlow = ({
         const keepIds = new Set<string>();
 
         for (const [targetKey, widgets] of widgetsByTargetKey) {
-          const targetRec = elementRecordsByKey.get(targetKey);
+          const targetRec =
+            elementRecordsByKey.get(targetKey) ??
+            islandRecordsByKey.get(targetKey);
 
-          if (!targetRec || targetRec.dom.parentNode !== rootEl) continue;
+          if (!targetRec?.dom || targetRec.dom.parentNode !== rootEl) continue;
           for (const widget of widgets.before) {
             const id = `b:${targetKey}:${widget.identity}`;
 
@@ -303,18 +358,24 @@ export const EditableBlockFlow = ({
 
       const cleanupAll = () => {
         runOwned(() => {
+          pendingInitialMount = false;
           clearWidgetContainers();
           for (const rec of topRecords) {
             reconciler.unbindSubtree(rec);
-            if (rec.dom.parentNode === rootEl) {
+            if (rec.kind !== 'react-island' && rec.dom.parentNode === rootEl) {
               markDOMSyncMutationTarget(rootEl, 'childList');
               rec.dom.remove();
             }
           }
           topRecords = [];
           elementRecordsByKey.clear();
+          islandRecordsByKey.clear();
           textLeafRecordsByKey.clear();
           textFlowByNodeKey.clear();
+          if (activeIslandKeys.length > 0) {
+            activeIslandKeys = [];
+            setReactIslandKeys([]);
+          }
         });
       };
 
@@ -359,6 +420,7 @@ export const EditableBlockFlow = ({
 
         if (schemaChanged) {
           elementSpecCache.clear();
+          leafSpecCache.clear();
         }
         if (hasBlockingStructuralDecorations()) {
           if (deferFallbackAfterComposition()) return;
@@ -409,6 +471,15 @@ export const EditableBlockFlow = ({
           return;
         }
         topRecords = updated;
+        const nextIslandKeys = collectIslandKeys(topRecords);
+
+        if (!sameNodeKeyList(activeIslandKeys, nextIslandKeys)) {
+          activeIslandKeys = nextIslandKeys;
+          setReactIslandKeys(nextIslandKeys);
+          setIslandSyncTick((n) => n + 1);
+
+          return;
+        }
         runOwned(() => syncRootBlockWidgets(rootBlockWidgetsRef.current));
         IS_NODE_MAP_DIRTY.set(editor, false);
         editableRuntime?.claimReactCommit();
@@ -417,13 +488,67 @@ export const EditableBlockFlow = ({
         }
       };
 
+      const syncIslandsAfterCommit = () => {
+        if (disposed || fellBack) return;
+        for (const rec of topRecords) {
+          if (rec.kind !== 'react-island') continue;
+          if (!rec.dom || rec.dom.parentNode !== rootEl) {
+            const resolved = findDirectRootChildForNodeKey(
+              editor,
+              rootEl,
+              rec.nodeKey
+            );
+
+            if (!resolved) {
+              triggerFallback();
+
+              return;
+            }
+            rec.dom = resolved;
+          }
+        }
+        if (pendingInitialMount) {
+          pendingInitialMount = false;
+          runOwned(() => {
+            mountInitialNativeRunsAroundIslands(
+              doc,
+              rootEl,
+              topRecords,
+              getTailAnchor(rootEl)
+            );
+            syncRootBlockWidgets(rootBlockWidgetsRef.current);
+          });
+        } else {
+          runOwned(() => {
+            alignBlockFlowChildNodes(
+              rootEl,
+              topRecords,
+              0,
+              0,
+              getTailAnchor(rootEl)
+            );
+            syncRootBlockWidgets(rootBlockWidgetsRef.current);
+          });
+        }
+        IS_NODE_MAP_DIRTY.set(editor, false);
+        editableRuntime?.claimReactCommit();
+        if (reconciler.consumeNeedsSelectionExport()) {
+          editableRuntime?.requestSelectionExportAfterDOMCommit();
+        }
+      };
+
       reconcileRef.current = reconcileFromCurrentSnapshot;
+      reconcileFreshRef.current = () => {
+        pendingSchemaChanged = true;
+        reconcileFromCurrentSnapshot();
+      };
+      syncIslandsRef.current = syncIslandsAfterCommit;
 
       const initialSnapshot = editor.read((state) => state.runtime.snapshot());
       const initialChildren = initialSnapshot.children;
       const initialRootKeys = readSnapshotRootNodeKeys(initialSnapshot.index);
-      const fragment = doc.createDocumentFragment();
       const initialBuilt: NativeChildRecord[] = [];
+      const initialIslandKeys: NodeKey[] = [];
       let mountOk = true;
       const runInitialBuild = () => {
         reconciler.setInBatchedInitialMount(true);
@@ -455,11 +580,27 @@ export const EditableBlockFlow = ({
             );
 
             if (!rec) {
-              mountOk = false;
-              break;
+              if (!canUseReactIslands) {
+                mountOk = false;
+                break;
+              }
+              initialBuilt.push(
+                createReactIslandRecord(
+                  islandRecordsByKey,
+                  child,
+                  childKey,
+                  childPath,
+                  String(i),
+                  String(i),
+                  i === initialChildren.length - 1,
+                  initialChildren.length === 1,
+                  getDOMTextRenderRevision(editor, [childKey])
+                )
+              );
+              initialIslandKeys.push(childKey);
+              continue;
             }
             initialBuilt.push(rec);
-            fragment.appendChild(rec.dom);
           }
         } finally {
           reconciler.setInBatchedInitialMount(false);
@@ -476,16 +617,28 @@ export const EditableBlockFlow = ({
       }
 
       topRecords = initialBuilt;
-      runOwned(() => {
-        markDOMSyncMutationTarget(rootEl, 'childList');
-        const initialTailAnchor = getTailAnchor(rootEl);
+      if (initialIslandKeys.length > 0) {
+        pendingInitialMount = true;
+        activeIslandKeys = initialIslandKeys;
+        setReactIslandKeys(initialIslandKeys);
+        setIslandSyncTick((n) => n + 1);
+      } else {
+        const fragment = doc.createDocumentFragment();
 
-        if (initialTailAnchor) initialTailAnchor.before(fragment);
-        else rootEl.append(fragment);
-        syncRootBlockWidgets(rootBlockWidgetsRef.current);
-      });
-      IS_NODE_MAP_DIRTY.set(editor, false);
-      editableRuntime?.claimReactCommit();
+        for (const rec of initialBuilt) {
+          if (rec.dom) fragment.appendChild(rec.dom);
+        }
+        runOwned(() => {
+          markDOMSyncMutationTarget(rootEl, 'childList');
+          const initialTailAnchor = getTailAnchor(rootEl);
+
+          if (initialTailAnchor) initialTailAnchor.before(fragment);
+          else rootEl.append(fragment);
+          syncRootBlockWidgets(rootBlockWidgetsRef.current);
+        });
+        IS_NODE_MAP_DIRTY.set(editor, false);
+        editableRuntime?.claimReactCommit();
+      }
 
       const updateAncestorDirectionFromSnapshot = (
         parentEl: NativeElementRecord | null,
@@ -596,6 +749,34 @@ export const EditableBlockFlow = ({
             }
           }
 
+          if (activeIslandKeys.length > 0) {
+            let pruned: NodeKey[] | null = null;
+
+            for (let idx = 0; idx < activeIslandKeys.length; idx += 1) {
+              const key = activeIslandKeys[idx];
+              const path = snapshot.index.pathOf(key);
+              const rec = islandRecordsByKey.get(key);
+              const liveNode =
+                path && path.length === 1 ? snapshot.children[path[0]] : null;
+              const prevType =
+                rec && !isTextDescendant(rec.node) ? rec.node.type : undefined;
+              const nextType =
+                liveNode && !isTextDescendant(liveNode)
+                  ? liveNode.type
+                  : undefined;
+
+              if (!liveNode || prevType !== nextType) {
+                if (!pruned) pruned = activeIslandKeys.slice(0, idx);
+                continue;
+              }
+              if (pruned) pruned.push(key);
+            }
+            if (pruned) {
+              activeIslandKeys = pruned;
+              setReactIslandKeys(pruned);
+            }
+          }
+
           requestReactReconcile(schemaChanged);
         }
       );
@@ -608,7 +789,7 @@ export const EditableBlockFlow = ({
 
       const unsubscribeViewState = subscribeEditorViewState(editor, () => {
         if (disposed || fellBack) return;
-        requestReactReconcile(false);
+        requestReactReconcile(true);
       });
 
       const unsubscribeMarkDecorations = attachBlockFlowDecorationListener(
@@ -767,10 +948,18 @@ export const EditableBlockFlow = ({
     }
   }, [commitTick]);
 
-  if (widgetPortals.length === 0) return null;
+  useIsomorphicLayoutEffect(() => {
+    if (islandSyncTick > 0) {
+      syncIslandsRef.current?.();
+    }
+  }, [islandSyncTick]);
+
+  if (reactIslandKeys.length === 0 && widgetPortals.length === 0) return null;
 
   return (
     <>
+      {renderReactBlock &&
+        reactIslandKeys.map((nodeKey) => renderReactBlock(nodeKey))}
       {widgetPortals.map(({ container, widget }) =>
         createPortal(
           <BlockWidgetHost key={`bw:${widget.identity}`} widget={widget} />,

@@ -168,6 +168,7 @@ export const setNodes = ((
 
       let cachedParentPath: Path | null = null;
       let cachedParentAllowed = false;
+      const cachedRootBlockTypeAllowed = new Map<string, boolean>();
       const sameParentPath = (path: Path, parent: Path | null): boolean => {
         if (!parent || path.length - 1 !== parent.length) return false;
         for (let i = parent.length - 1; i >= 0; i -= 1) {
@@ -194,11 +195,28 @@ export const setNodes = ((
           NodeApi.isElement(parentNode) &&
           (!schema.isVoid(parentNode) || schema.isMarkableVoid(parentNode))
         ) {
-          allowed = true;
-          for (const key of markKeys) {
-            if (!schema.isTextPropertyAllowedAt(key, path, root)) {
-              allowed = false;
-              break;
+          if (parentPath.length === 1 && typeof parentNode.type === 'string') {
+            const cached = cachedRootBlockTypeAllowed.get(parentNode.type);
+
+            if (cached !== undefined) {
+              allowed = cached;
+            } else {
+              allowed = true;
+              for (const key of markKeys) {
+                if (!schema.isTextPropertyAllowedAt(key, path, root)) {
+                  allowed = false;
+                  break;
+                }
+              }
+              cachedRootBlockTypeAllowed.set(parentNode.type, allowed);
+            }
+          } else {
+            allowed = true;
+            for (const key of markKeys) {
+              if (!schema.isTextPropertyAllowedAt(key, path, root)) {
+                allowed = false;
+                break;
+              }
             }
           }
         }

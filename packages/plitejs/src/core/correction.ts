@@ -13,6 +13,27 @@ import {
   withDraftSource,
 } from './public-state';
 
+const COMPILED_CORRECTION_MATCH = new WeakMap<
+  EditorCorrection,
+  ReturnType<typeof normalizeNodeMatch> | null
+>();
+
+const getCompiledCorrectionMatch = (correction: EditorCorrection) => {
+  let compiled = COMPILED_CORRECTION_MATCH.get(correction);
+
+  if (compiled !== undefined) return compiled;
+
+  const { query } = correction;
+
+  compiled =
+    query && query !== 'root'
+      ? (normalizeNodeMatch(query.type, query.match) ?? null)
+      : null;
+  COMPILED_CORRECTION_MATCH.set(correction, compiled);
+
+  return compiled;
+};
+
 export const matchesEditorCorrection = (
   entry: NodeEntry,
   correction: EditorCorrection
@@ -23,7 +44,7 @@ export const matchesEditorCorrection = (
   if (query === 'root') return path.length === 0;
   if (path.length === 0) return false;
 
-  const match = query && normalizeNodeMatch(query.type, query.match);
+  const match = getCompiledCorrectionMatch(correction);
 
   return match ? match(node, path) : true;
 };

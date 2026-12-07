@@ -1768,3 +1768,28 @@ export const createNativeNodeBinder = (editor: Editor): NativeNodeBinder => {
     },
   };
 };
+
+export const findDirectRootChildForNodeKey = (
+  editor: Editor,
+  rootEl: HTMLElement,
+  nodeKey: NodeKey
+): HTMLElement | null => {
+  const elements = EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(
+    getEditorRuntime(editor)
+  )?.get(nodeKey);
+
+  if (!elements) return null;
+
+  for (const el of elements) {
+    let cur: HTMLElement | null = el;
+
+    while (cur && cur.parentNode !== rootEl) {
+      cur = cur.parentElement;
+    }
+    if (cur && cur.parentNode === rootEl) {
+      return cur;
+    }
+  }
+
+  return null;
+};

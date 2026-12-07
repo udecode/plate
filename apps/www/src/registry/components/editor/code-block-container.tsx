@@ -334,16 +334,7 @@ function CodeBlockCombobox({
   const element = useElement(CodeBlockPlugin);
   const listId = React.useId();
   const value = element.language || 'plaintext';
-  const activeValue = findCodeBlockLanguage(value, languageOptions)?.value;
   const [searchValue, setSearchValue] = React.useState('');
-
-  const items = React.useMemo(
-    () =>
-      languageOptions.filter((language) =>
-        matchesCodeBlockLanguageQuery(language, searchValue)
-      ),
-    [searchValue, languageOptions]
-  );
 
   if (!canEdit) {
     if (!showLanguageLabel) return null;
@@ -355,6 +346,30 @@ function CodeBlockCombobox({
       />
     );
   }
+
+  const label =
+    getCodeBlockLanguageLabel(value, languageOptions) ?? 'Plain Text';
+
+  if (!open) {
+    return (
+      <Button
+        size="sm"
+        variant="ghost"
+        className="h-6 justify-between gap-1 px-2 text-xs text-muted-foreground select-none"
+        aria-controls={listId}
+        aria-expanded={false}
+        onClick={() => setOpen(true)}
+        role="combobox"
+      >
+        {label}
+      </Button>
+    );
+  }
+
+  const activeValue = findCodeBlockLanguage(value, languageOptions)?.value;
+  const items = languageOptions.filter((language) =>
+    matchesCodeBlockLanguageQuery(language, searchValue)
+  );
 
   return (
     <FloatingPopover
@@ -373,7 +388,7 @@ function CodeBlockCombobox({
           aria-expanded={open}
           role="combobox"
         >
-          {getCodeBlockLanguageLabel(value, languageOptions) ?? 'Plain Text'}
+          {label}
         </Button>
       </FloatingPopoverTrigger>
       <FloatingPopoverContent className="w-[200px] p-0" id={listId}>

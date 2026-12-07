@@ -24,7 +24,7 @@ import {
   valueRootIndex,
 } from './change/document-change';
 import { DocumentIndex, type NodeList } from './change/document-index';
-import { jsonEqual } from './change/json';
+import { jsonEqual, type JsonRecord } from './change/json';
 import {
   type CarriedDrop,
   formerPlace,
@@ -35,11 +35,13 @@ import {
   RootChange,
   reconcileChildrenStep,
   type SectionData,
+  setNodesChange,
 } from './change/root-change';
-import type {
-  JsonEditorValue,
-  JsonNode,
-  PreparedTokenSlice,
+import {
+  type JsonEditorValue,
+  type JsonNode,
+  nodeProps,
+  type PreparedTokenSlice,
 } from './change/tokens';
 import {
   admitsEmptyText,
@@ -1229,6 +1231,107 @@ const positionsAfterJoins = (
   };
 };
 
+const tryPropertyOnlyStep = (
+  document: DocumentIndex,
+  path: readonly number[],
+  from: number,
+  current: readonly Descendant[],
+  propertyCanonical: readonly Descendant[]
+) => {
+  if (current.length === 0 || current.length !== propertyCanonical.length) {
+    return null;
+  }
+
+  const updates: Array<{
+    newProperties: JsonRecord;
+    path: readonly number[];
+    properties: JsonRecord;
+  }> = [];
+  const nodeUpdates: Array<{ path: readonly number[]; props: JsonRecord }> = [];
+
+  const visit = (
+    beforeNode: Descendant,
+    afterNode: Descendant,
+    nodePath: readonly number[]
+  ): boolean => {
+    if (beforeNode === afterNode) return true;
+
+    const beforeIsText = TextApi.isText(beforeNode);
+    const afterIsText = TextApi.isText(afterNode);
+
+    if (beforeIsText !== afterIsText) return false;
+
+    if (beforeIsText && afterIsText) {
+      if (beforeNode.text !== afterNode.text) return false;
+      const beforeProps = nodeProps(beforeNode);
+      const afterProps = nodeProps(afterNode);
+
+      if (!jsonEqual(beforeProps, afterProps)) {
+        updates.push({
+          newProperties: afterProps,
+          path: nodePath,
+          properties: beforeProps,
+        });
+        nodeUpdates.push({ path: nodePath, props: afterProps });
+      }
+
+      return true;
+    }
+
+    if (ElementApi.isElement(beforeNode) && ElementApi.isElement(afterNode)) {
+      if (beforeNode.children.length !== afterNode.children.length) {
+        return false;
+      }
+      const beforeProps = nodeProps(beforeNode);
+      const afterProps = nodeProps(afterNode);
+
+      if (!jsonEqual(beforeProps, afterProps)) {
+        updates.push({
+          newProperties: afterProps,
+          path: nodePath,
+          properties: beforeProps,
+        });
+        nodeUpdates.push({ path: nodePath, props: afterProps });
+      }
+
+      if (beforeNode.children !== afterNode.children) {
+        for (let i = 0; i < beforeNode.children.length; i += 1) {
+          if (
+            !visit(beforeNode.children[i], afterNode.children[i], [
+              ...nodePath,
+              i,
+            ])
+          ) {
+            return false;
+          }
+        }
+      }
+
+      return true;
+    }
+
+    return false;
+  };
+
+  for (let i = 0; i < current.length; i += 1) {
+    if (!visit(current[i], propertyCanonical[i], [...path, from + i])) {
+      return null;
+    }
+  }
+
+  if (updates.length === 0) {
+    return Object.freeze({
+      after: document,
+      change: RootChange.empty(document.length),
+    });
+  }
+
+  return Object.freeze({
+    after: document.withNodeUpdates(nodeUpdates),
+    change: setNodesChange(document, updates),
+  });
+};
+
 const writePropertiesFirst = (
   draft: CanonicalRootDraft,
   path: readonly number[],
@@ -1237,6 +1340,22 @@ const writePropertiesFirst = (
   propertyCanonical: readonly Descendant[]
 ) => {
   if (sameChildren(propertyCanonical, current)) return current;
+
+  const fastStep = tryPropertyOnlyStep(
+    draft.document,
+    path,
+    from,
+    current,
+    propertyCanonical
+  );
+
+  if (fastStep) {
+    if (!fastStep.change.empty) {
+      addDraftStep(draft, fastStep);
+    }
+
+    return propertyCanonical;
+  }
 
   let index = 0;
 

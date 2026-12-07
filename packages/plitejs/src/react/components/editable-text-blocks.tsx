@@ -2911,6 +2911,7 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
       registerRootChange={registerNativeFlowRootChange}
       renderElement={renderElement}
       renderLeaf={renderLeaf}
+      renderReactBlock={descendant}
       renderText={renderText}
       rootBlockWidgets={rootBlockIndex.widgetsByTargetKey}
     />

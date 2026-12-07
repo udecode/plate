@@ -91,7 +91,7 @@ export const applyToggleMark = (
 
     if (RangeApi.isExpanded(selection)) {
       const [rawStart, rawEnd] = RangeApi.edges(stripLocationRoots(selection));
-      const eligible = withTransactionSpecDraftRead(editor, () =>
+      const firstEligible = withTransactionSpecDraftRead(editor, () =>
         withEditorRootChildren(editor, root, () =>
           readEditor(editor, (state) => {
             let start = rawStart;
@@ -107,13 +107,10 @@ export const applyToggleMark = (
               if (after) start = stripLocationRoots(after);
             }
 
-            return state.nodes
-              .toArray({
-                at: { anchor: start, focus: rawEnd },
-                match: NodeApi.isText,
-                voids: true,
-              })
-              .filter(([, path]) => {
+            return state.nodes.find({
+              at: { anchor: start, focus: rawEnd },
+              match: (node, path) => {
+                if (!NodeApi.isText(node)) return false;
                 if (
                   rawEnd.offset === 0 &&
                   PathApi.equals(path, rawEnd.path) &&
@@ -123,16 +120,18 @@ export const applyToggleMark = (
                 }
 
                 return isWritableMarkLeaf(editor, path, root, key);
-              });
+              },
+              voids: true,
+            });
           })
         )
       );
 
-      if (eligible.length === 0) return;
+      if (!firstEligible) return;
 
-      const [[firstNode, firstPath]] = eligible;
+      const [firstNode, firstPath] = firstEligible;
 
-      if (!marks) {
+      if (!marks && NodeApi.isText(firstNode)) {
         const { text: _text, ...rest } = firstNode;
 
         marks = rest;

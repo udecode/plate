@@ -47,13 +47,19 @@ export const getPlateDecorationSources = <TWidget = unknown>(
     // accessors once per view and published model instead of through the
     // context proxy on every property read.
     let readBase:
-      | { context: object; runtime: object; view: object }
+      | {
+          context: object;
+          reusable: { entry?: NodeEntry };
+          reusableInUse: boolean;
+          runtime: object;
+          view: object;
+        }
       | undefined;
-    const readContextFor = (view: object) => {
+    const readContextSlotFor = (view: object) => {
       const runtime = getPlateRuntime(view);
 
       if (readBase?.view === view && readBase.runtime === runtime) {
-        return readBase.context;
+        return readBase;
       }
 
       const pluginContext = contextFor(view);
@@ -69,9 +75,15 @@ export const getPlateDecorationSources = <TWidget = unknown>(
             )
           : pluginContext;
 
-      readBase = { context, runtime, view };
+      readBase = {
+        context,
+        reusable: Object.create(context) as { entry?: NodeEntry },
+        reusableInUse: false,
+        runtime,
+        view,
+      };
 
-      return context;
+      return readBase;
     };
     const { attributes, observe } = decorate;
 
@@ -87,41 +99,50 @@ export const getPlateDecorationSources = <TWidget = unknown>(
           }
         : {}),
       read: ({ editor: view = editor, entry }) => {
-        const context = Object.create(readContextFor(view));
+        const slot = readContextSlotFor(view);
+        const reuse = !slot.reusableInUse;
+        const context = reuse
+          ? slot.reusable
+          : (Object.create(slot.context) as { entry?: NodeEntry });
 
         context.entry = entry;
+        if (reuse) slot.reusableInUse = true;
 
-        // Attribute callbacks read the same document as `read`, so they run
-        // under the same guard.
-        return withDocumentViewRead(view as Editor, () => {
-          const decorations: ReadonlyArray<Decoration<TWidget>> = Reflect.apply(
-            decorate.read,
-            undefined,
-            [context]
-          );
+        try {
+          // Attribute callbacks read the same document as `read`, so they run
+          // under the same guard.
+          return withDocumentViewRead(view as Editor, () => {
+            const decorations: ReadonlyArray<Decoration<TWidget>> =
+              Reflect.apply(decorate.read, undefined, [context]);
 
-          if (!attributes || decorations.length === 0) return decorations;
+            if (!attributes || decorations.length === 0) return decorations;
 
-          return decorations.map((decoration) => {
-            if (decoration.kind && decoration.kind !== 'mark') {
-              return decoration;
-            }
+            return decorations.map((decoration) => {
+              if (decoration.kind && decoration.kind !== 'mark') {
+                return decoration;
+              }
 
-            return {
-              ...decoration,
-              attributes: mergePlateRenderedAttributes(
-                decoration.attributes,
-                typeof attributes === 'function'
-                  ? attributes({
-                      __proto__: readContextFor(view),
-                      decoration,
-                      entry,
-                    } as never)
-                  : attributes
-              ),
-            };
+              return {
+                ...decoration,
+                attributes: mergePlateRenderedAttributes(
+                  decoration.attributes,
+                  typeof attributes === 'function'
+                    ? attributes({
+                        __proto__: slot.context,
+                        decoration,
+                        entry,
+                      } as never)
+                    : attributes
+                ),
+              };
+            });
           });
-        });
+        } finally {
+          if (reuse) {
+            context.entry = undefined;
+            slot.reusableInUse = false;
+          }
+        }
       },
     };
   });

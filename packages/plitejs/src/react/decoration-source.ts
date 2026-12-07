@@ -26,8 +26,10 @@ import {
   getEditorCommitSnapshot,
   getEditorCommitValue,
 } from '../core/commit';
+import { withDocumentViewRead } from '../core/document-view-read';
 import { getEditorRuntime, getEditorRuntimeRoot } from '../core/editor-runtime';
 import { toPublicRoot } from '../core/public-root';
+import { getSnapshotVersion } from '../core/public-state';
 import { getReaderRange } from '../internal/root-location';
 import {
   type ArbitratedStructuralDecorations,
@@ -969,6 +971,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
   let unsubscribeEditor: (() => void) | null = null;
   let unsubscribeView: (() => void) | null = null;
   let version = 0;
+  let viewStateEpoch = 0;
   let ownerSources: readonly ExactSource[] | null =
     initialSources.length > 0 ? initialSources : null;
   let providerSources = initialSources;
@@ -1917,39 +1920,45 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
   ) => {
     const { generation } = state;
     state.faultBoundary.activate();
-    const result = state.faultBoundary.run('read', () => {
-      const compiled = createEmptyCompiledSourceSnapshot<TWidget>(
-        snapshot.version
-      );
+    const result = state.faultBoundary.run('read', () =>
+      withDocumentViewRead(editor as unknown as EditorType, () => {
+        const compiled = createEmptyCompiledSourceSnapshot<TWidget>(
+          snapshot.version
+        );
+        const startBaseVersion = getSnapshotVersion(runtimeEditor);
+        const startViewEpoch = viewStateEpoch;
 
-      for (const input of inputs) {
-        addInput(compiled, state.definition, snapshot, input);
-        if (
-          destroyed ||
-          state.generation !== generation ||
-          editorGetSnapshot(runtimeEditor).version !== snapshot.version
-        ) {
-          return null;
+        for (const input of inputs) {
+          addInput(compiled, state.definition, snapshot, input);
+          if (
+            destroyed ||
+            state.generation !== generation ||
+            ((getSnapshotVersion(runtimeEditor) !== startBaseVersion ||
+              viewStateEpoch !== startViewEpoch) &&
+              editorGetSnapshot(runtimeEditor).version !== snapshot.version)
+          ) {
+            return null;
+          }
         }
-      }
-      for (const [outputKey, parts] of compiled.partsByOutputKey) {
-        compiled.bucketsByOutputKey.set(
+        for (const [outputKey, parts] of compiled.partsByOutputKey) {
+          compiled.bucketsByOutputKey.set(
+            outputKey,
+            freezeSourceBucket(parts, snapshot)
+          );
+        }
+        for (const [
           outputKey,
-          freezeSourceBucket(parts, snapshot)
-        );
-      }
-      for (const [
-        outputKey,
-        parts,
-      ] of compiled.nodeDecorationPartsByOutputKey) {
-        compiled.nodeDecorationBucketsByOutputKey.set(
-          outputKey,
-          freezeNodeDecorationBucket(parts, snapshot)
-        );
-      }
+          parts,
+        ] of compiled.nodeDecorationPartsByOutputKey) {
+          compiled.nodeDecorationBucketsByOutputKey.set(
+            outputKey,
+            freezeNodeDecorationBucket(parts, snapshot)
+          );
+        }
 
-      return compiled;
-    });
+        return compiled;
+      })
+    );
 
     if (!result.ok) {
       metrics.failureCount += 1;
@@ -2042,45 +2051,62 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       const changes: DecorationSourceBucketChange[] = [];
       let structuralChanged = false;
 
-      for (let inputIndex = 0; inputIndex < inputKeys.length; inputIndex++) {
-        const inputKey = inputKeys[inputIndex];
-        const path = snapshot.index.pathOf(inputKey);
-        const node = path && getDescendantAtPath(snapshot, path);
+      const startBaseVersion = getSnapshotVersion(runtimeEditor);
+      const startViewEpoch = viewStateEpoch;
+      const aborted = withDocumentViewRead(
+        editor as unknown as EditorType,
+        () => {
+          for (
+            let inputIndex = 0;
+            inputIndex < inputKeys.length;
+            inputIndex++
+          ) {
+            const inputKey = inputKeys[inputIndex];
+            const path = snapshot.index.pathOf(inputKey);
+            const node = path && getDescendantAtPath(snapshot, path);
 
-        if (!path || !node) {
-          nextInputs[inputIndex] = null;
-          continue;
-        }
-        metrics.sourceReadCount += 1;
-        const decorations = state.definition.read({
-          editor,
-          entry: [node, path],
-        });
+            if (!path || !node) {
+              nextInputs[inputIndex] = null;
+              continue;
+            }
+            metrics.sourceReadCount += 1;
+            const decorations = state.definition.read({
+              editor,
+              entry: [node, path],
+            });
 
-        if (
-          destroyed ||
-          state.generation !== generation ||
-          editorGetSnapshot(runtimeEditor).version !== snapshot.version
-        ) {
-          return null;
-        }
+            if (
+              destroyed ||
+              state.generation !== generation ||
+              ((getSnapshotVersion(runtimeEditor) !== startBaseVersion ||
+                viewStateEpoch !== startViewEpoch) &&
+                editorGetSnapshot(runtimeEditor).version !== snapshot.version)
+            ) {
+              return true;
+            }
 
-        if (!Array.isArray(decorations)) {
-          throw new Error(
-            `Decoration source "${state.definition.id}" must return an array.`
-          );
-        }
-        nextInputs[inputIndex] =
-          decorations.length === 0
-            ? null
-            : compileInput(
-                state.definition,
-                snapshot,
-                { node, nodeKey: inputKey, path },
-                keyOwners,
-                decorations
+            if (!Array.isArray(decorations)) {
+              throw new Error(
+                `Decoration source "${state.definition.id}" must return an array.`
               );
-      }
+            }
+            nextInputs[inputIndex] =
+              decorations.length === 0
+                ? null
+                : compileInput(
+                    state.definition,
+                    snapshot,
+                    { node, nodeKey: inputKey, path },
+                    keyOwners,
+                    decorations
+                  );
+          }
+
+          return false;
+        }
+      );
+
+      if (aborted) return null;
 
       for (let inputIndex = 0; inputIndex < inputKeys.length; inputIndex++) {
         const inputKey = inputKeys[inputIndex];
@@ -3916,6 +3942,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
           }
         );
         unsubscribeView = subscribeEditorViewState(runtimeEditor, (change) => {
+          viewStateEpoch += 1;
           if (change !== 'authored') return;
           const snapshot = editorGetSnapshot(runtimeEditor);
 
