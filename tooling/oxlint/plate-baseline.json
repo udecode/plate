@@ -350,9 +350,6 @@
     "packages/platejs/src/internal/plugin/blockInsertion.ts": [
       "editor: Parameters<typeof getPlateModelPublication>[0];"
     ],
-    "packages/platejs/src/internal/plugin/compilePlainTextMappings.ts": [
-      "input: Parameters<typeof serializeStructuralPlainText>[0],"
-    ],
     "packages/platejs/src/internal/utils/trustedContentSlice.ts": [
       "content: Parameters<typeof createDetachedContentSlice>[0],"
     ],
