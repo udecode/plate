@@ -205,7 +205,7 @@ export type EpochMembershipOp =
     }>;
 
 /** One encrypted 32-byte path/node secret targeting a tree node index. */
-export type RatchetPathCiphertext = Readonly<{
+type RatchetPathCiphertext = Readonly<{
   ciphertext: string;
   ephemeralPublicKey: string;
   iv: string;
@@ -215,7 +215,7 @@ export type RatchetPathCiphertext = Readonly<{
 }>;
 
 /** One internal path update node inside a BeeKEM `RatchetTreeUpdate`. */
-export type RatchetPathEntry = Readonly<{
+type RatchetPathEntry = Readonly<{
   ciphertexts: readonly RatchetPathCiphertext[];
   /** When present, this node's 32-byte secret is HKDF-derived from `derivedFromChild` (created in the same epoch). */
   derivedFromChild?: number;
@@ -263,7 +263,7 @@ export type RatchetEpochLike = Readonly<{
 }>;
 
 /** Internal node stored in a reconstructed ratchet tree state. */
-export type RatchetInternalNode = Readonly<{
+type RatchetInternalNode = Readonly<{
   epochId: string;
   publicKey: string;
   setterDeviceId: string;
@@ -280,7 +280,7 @@ export type ReconstructedRatchetTree = Readonly<{
 }>;
 
 /** Power-of-two tree math (RFC 9420 Appendix C on full power-of-two capacity). */
-export const nextPowerOfTwo = (n: number): number => {
+const nextPowerOfTwo = (n: number): number => {
   if (n <= 1) return 1;
   let cap = 1;
 
@@ -291,17 +291,16 @@ export const nextPowerOfTwo = (n: number): number => {
   return cap;
 };
 
-export const isPowerOfTwo = (n: number): boolean =>
+const isPowerOfTwo = (n: number): boolean =>
   Number.isSafeInteger(n) && n >= 1 && (n & (n - 1)) === 0;
 
-export const leafToNodeIndex = (leafIndex: number): number => leafIndex * 2;
+const leafToNodeIndex = (leafIndex: number): number => leafIndex * 2;
 
-export const nodeToLeafIndex = (nodeIndex: number): number => nodeIndex >> 1;
+const nodeToLeafIndex = (nodeIndex: number): number => nodeIndex >> 1;
 
-export const isLeafNodeIndex = (nodeIndex: number): boolean =>
-  (nodeIndex & 1) === 0;
+const isLeafNodeIndex = (nodeIndex: number): boolean => (nodeIndex & 1) === 0;
 
-export const nodeLevel = (nodeIndex: number): number => {
+const nodeLevel = (nodeIndex: number): number => {
   let k = 0;
   let v = nodeIndex;
 
@@ -313,7 +312,7 @@ export const nodeLevel = (nodeIndex: number): number => {
   return k;
 };
 
-export const leftChild = (nodeIndex: number): number => {
+const leftChild = (nodeIndex: number): number => {
   const k = nodeLevel(nodeIndex);
 
   if (k === 0) {
@@ -326,7 +325,7 @@ export const leftChild = (nodeIndex: number): number => {
   return nodeIndex ^ (1 << (k - 1));
 };
 
-export const rightChild = (nodeIndex: number): number => {
+const rightChild = (nodeIndex: number): number => {
   const k = nodeLevel(nodeIndex);
 
   if (k === 0) {
@@ -339,7 +338,7 @@ export const rightChild = (nodeIndex: number): number => {
   return nodeIndex ^ (3 << (k - 1));
 };
 
-export const parentNode = (nodeIndex: number, capacity: number): number => {
+const parentNode = (nodeIndex: number, capacity: number): number => {
   const root = capacity - 1;
 
   if (nodeIndex === root) return -1;
@@ -349,26 +348,7 @@ export const parentNode = (nodeIndex: number, capacity: number): number => {
   return (nodeIndex | (1 << k)) & ~(b << (k + 1));
 };
 
-export const siblingNode = (nodeIndex: number, capacity: number): number => {
-  const p = parentNode(nodeIndex, capacity);
-
-  if (p < 0) return -1;
-
-  return nodeIndex < p ? rightChild(p) : leftChild(p);
-};
-
-export const subtreeLeafBounds = (
-  nodeIndex: number
-): readonly [number, number] => {
-  const k = nodeLevel(nodeIndex);
-  const span = 1 << k;
-  const minNode = nodeIndex - (span - 1);
-  const maxNode = nodeIndex + (span - 1);
-
-  return [minNode >> 1, maxNode >> 1];
-};
-
-export const computeActiveRootIndex = (
+const computeActiveRootIndex = (
   activeLeafIndices: readonly number[],
   capacity: number
 ): number => {
@@ -401,7 +381,7 @@ export const computeActiveRootIndex = (
   return b;
 };
 
-export const ancestorsUpTo = (
+const ancestorsUpTo = (
   nodeIndex: number,
   rootIndex: number,
   capacity: number
@@ -437,7 +417,7 @@ const isDescendantOrEqual = (
 };
 
 /** Computes a domain-separated SHA-256 commitment to a 32-byte ratchet node secret. */
-export const computeNodeSecretCommit = async (
+const computeNodeSecretCommit = async (
   secret32: Uint8Array
 ): Promise<string> => {
   const prefix = UTF8_ENCODER.encode(`${DOMAIN_NODE_SECRET_COMMIT}\0`);
@@ -507,7 +487,7 @@ export const deriveX25519KeyPairFromSecret = async (
   }
 };
 
-export const deriveParentNodeSecret = async (
+const deriveParentNodeSecret = async (
   childSecret: Uint8Array,
   context: Readonly<{
     depth: number;
@@ -550,7 +530,7 @@ export const deriveParentNodeSecret = async (
   return new Uint8Array(bits);
 };
 
-export const deriveEpochHkdfKeyFromRootSecret = async (
+const deriveEpochHkdfKeyFromRootSecret = async (
   rootSecret: Uint8Array,
   context: Readonly<{
     depth: number;
@@ -634,7 +614,7 @@ const buildWrapInfoAndAad = (
     ephemeralPublicKey,
   ]);
 
-export const wrapTreeSecretForNode = async (
+const wrapTreeSecretForNode = async (
   secret32: Uint8Array,
   ctx: WrapContext
 ): Promise<RatchetPathCiphertext> => {
@@ -723,7 +703,7 @@ export const wrapTreeSecretForNode = async (
   }
 };
 
-export const unwrapTreeSecretForNode = async (
+const unwrapTreeSecretForNode = async (
   wrap: RatchetPathCiphertext,
   recipientPrivateKey: CryptoKey,
   ctx: WrapContext
@@ -835,7 +815,7 @@ const getEmptySubtreeHash = (level: number): Promise<string> => {
   return cached;
 };
 
-export const computeMerkleTreeHash = async (
+const computeMerkleTreeHash = async (
   capacity: number,
   leavesByIndex: ReadonlyMap<number, RatchetEpochMember>,
   internalNodes: ReadonlyMap<number, RatchetInternalNode>,

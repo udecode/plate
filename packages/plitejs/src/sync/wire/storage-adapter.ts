@@ -159,17 +159,3 @@ export const decodeOpfsSegment = (dirName: string): string | null => {
     return null;
   }
 };
-
-/** True when `key` starts with every segment of `prefix`. */
-export const storageKeyStartsWith = (
-  key: StorageKey,
-  prefix: StorageKey
-): boolean => {
-  if (prefix.length > key.length) return false;
-
-  for (let i = 0; i < prefix.length; i += 1) {
-    if (key[i] !== prefix[i]) return false;
-  }
-
-  return true;
-};

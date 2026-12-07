@@ -600,7 +600,7 @@ const createAggregateGroupComparator =
     return compareGroupKeyValues(left.groupKey, right.groupKey);
   };
 
-export type LiveQueryPipelineStepResult = Readonly<{
+type LiveQueryPipelineStepResult = Readonly<{
   changed: boolean;
   items: readonly unknown[];
   totalCount: number;

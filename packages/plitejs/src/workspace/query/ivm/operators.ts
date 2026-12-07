@@ -36,30 +36,6 @@ export const createIvmFilter = <TRow>(
   },
 });
 
-/** O(|delta|) Z-set projection operator with batch-level early cutoff when projected output is unchanged. */
-export const createIvmProject = <TIn, TOut>(
-  project: (row: TIn) => TOut,
-  equals: (a: TOut, b: TOut) => boolean = jsonDeepEqual
-): IvmOperator<TIn, TOut> => ({
-  reset: () => {},
-  step: (delta) => {
-    if (delta.length === 0) return [];
-    const mapped: Array<ZSetChange<TOut>> = [];
-
-    for (const change of delta) {
-      if (change.weight !== 0) {
-        mapped.push({
-          key: change.key,
-          row: project(change.row),
-          weight: change.weight,
-        });
-      }
-    }
-
-    return coalesceZSetDelta(mapped, equals);
-  },
-});
-
 // --- Stateful Hash Join (Inner & Left Outer, Scalar & Multi-Key Array FKs) ---
 
 export type IvmHashJoinOptions<TLeft, TRight, TOut> = Readonly<{
@@ -524,7 +500,7 @@ class ExactNumericAccumulator {
 
 // --- Stateful Incremental Aggregate Operator ---
 
-export type IvmAggregateMetricSpec<TRow> = Readonly<{
+type IvmAggregateMetricSpec<TRow> = Readonly<{
   as: string;
   fn: RecordAggregateFn;
   read?: (row: TRow) => { present: boolean; value?: EditorJsonValue };
@@ -785,7 +761,7 @@ export type IvmSortTopKOptions<TRow> = Readonly<{
   tieDirection?: 'asc' | 'desc';
 }>;
 
-export type IvmSortTopKSnapshot<TRow> = Readonly<{
+type IvmSortTopKSnapshot<TRow> = Readonly<{
   changed: boolean;
   items: readonly TRow[];
   itemsChanged: boolean;

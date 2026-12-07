@@ -237,12 +237,12 @@ const windowsKey = (windows: readonly BlockWindow[]): string =>
     .map((window) => `${window.root}:${window.start}:${window.end}`)
     .join('|');
 
-export const isTrackActive = (track: DraftGuardWindowTrack | null): boolean =>
+const isTrackActive = (track: DraftGuardWindowTrack | null): boolean =>
   track !== null &&
   !track.recordChanged &&
   !(track.dirty && track.seenOther && track.writtenRecords.length === 0);
 
-export const stepWindowTrack = (
+const stepWindowTrack = (
   track: DraftGuardWindowTrack | null,
   entry: LaterEntry,
   otherWriter: boolean,

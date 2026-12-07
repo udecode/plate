@@ -89,7 +89,7 @@ export const getHistoryRuntime = (editor: AnyEditor): HistoryRuntime => {
 };
 
 export const NO_DROPS: readonly CrossingDrop[] = Object.freeze([]);
-export const NO_FORGOTTEN: ReadonlySet<string> = new Set();
+const NO_FORGOTTEN: ReadonlySet<string> = new Set();
 
 export const withDrops = <S extends AnyStore>(
   store: S,

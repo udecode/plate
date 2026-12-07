@@ -17,7 +17,6 @@ export type {
   SyncAccess,
   SyncAtHead,
   SyncAuthored,
-  SyncClaimsReader,
   SyncCover,
   SyncDelegatedActor,
   SyncGrant,
@@ -41,8 +40,6 @@ const POLICY_CODE_PATTERN = /^[\u0021-\u007E]{1,64}$/;
 
 export const isValidPolicyCode = (value: unknown): value is string =>
   typeof value === 'string' && POLICY_CODE_PATTERN.test(value);
-
-export { readJsonMeta } from '../wire/json';
 
 export const readEntryMeta = (
   value: unknown

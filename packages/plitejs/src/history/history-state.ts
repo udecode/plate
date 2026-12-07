@@ -1590,9 +1590,7 @@ export const configureHistoryState = <V extends Value>(
   return schemaChanged;
 };
 
-export const getWorkingHistory = <V extends Value>(
-  editor: Editor<V>
-): History<V> => {
+const getWorkingHistory = <V extends Value>(editor: Editor<V>): History<V> => {
   const store = getStore(editor);
 
   if (store.snapshot) return store.snapshot;

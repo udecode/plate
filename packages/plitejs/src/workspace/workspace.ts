@@ -1,7 +1,4 @@
-import {
-  isEditorBranch,
-  runWithInternalBranchMergePolicy,
-} from '../core/branch';
+import { runWithInternalBranchMergePolicy } from '../core/branch';
 import {
   DocumentChange,
   documentChangeBetween,
@@ -6321,7 +6318,3 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
   return frozenWorkspace;
 };
-
-/** Re-export branch predicate check used internally by workspace tests. */
-export const isStagedBranchEditor = (value: unknown): boolean =>
-  isEditorBranch(value);

@@ -22,7 +22,7 @@ export type ParsedMuxFrame =
   | Readonly<{ ch: string; data: string; kind: 'data' }>
   | Readonly<{ ch: string; code?: number; kind: 'close' }>;
 
-export const isValidMuxChannelId = (ch: string): boolean =>
+const isValidMuxChannelId = (ch: string): boolean =>
   CHANNEL_ID_PATTERN.test(ch);
 
 export const encodeMuxOpen = (ch: string, metaJson: string): string =>

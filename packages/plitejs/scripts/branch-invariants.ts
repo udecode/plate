@@ -16,16 +16,14 @@ import {
 } from '../src';
 import { createAuthoredPlugin } from '../src/authored/authored';
 import { registerEditorDraftGuard } from '../src/core/document-recorder';
-import {
-  createMemoryLocks,
-  createMemoryOutboxStore,
-} from '../src/sync/client/browser';
+import { createMemoryOutboxStore } from '../src/sync/client/browser';
 import { sync } from '../src/sync/plugin';
 import {
   createSyncServer,
   loopbackTransport,
   memoryStorage,
 } from '../src/sync/server/index';
+import { createMemoryLocks } from '../src/sync/wire/locks';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
 const args = process.argv.slice(2);

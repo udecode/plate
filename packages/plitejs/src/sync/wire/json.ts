@@ -30,7 +30,7 @@ export const isPlainObject = (
   return proto === Object.prototype || proto === null;
 };
 
-export const cloneJsonValue = (
+const cloneJsonValue = (
   value: unknown,
   seen = new Set<object>(),
   depth = 0

@@ -161,7 +161,6 @@ export {
   setEditorComposing,
   setEditorCompositionPending,
   setEditorFocused,
-  setEditorMaxLength,
   setEditorReadOnly,
   setEditorViewing,
   subscribeActiveCaretRoot,

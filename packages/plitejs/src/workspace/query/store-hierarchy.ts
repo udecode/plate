@@ -24,7 +24,7 @@ const MAX_DESCENDANT_LIMIT = 2000;
 const ORIGIN_CHUNK_SIZE = 500;
 const MAX_BIND_PARAMS = 90;
 
-export type CompiledHierarchyChunk = Readonly<{
+type CompiledHierarchyChunk = Readonly<{
   originIds: readonly DocId[];
   params: readonly SqliteValue[];
   sql: string;

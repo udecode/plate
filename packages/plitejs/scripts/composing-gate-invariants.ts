@@ -40,13 +40,13 @@ import {
   setEditorComposing,
 } from '../src/core/view-state';
 import { sync } from '../src/sync';
-import { createMemoryLocks } from '../src/sync/client/browser';
 import { localSync, memoryStorageAdapter } from '../src/sync/local';
 import {
   createSyncServer,
   loopbackTransport,
   memoryStorage,
 } from '../src/sync/server/index';
+import { createMemoryLocks } from '../src/sync/wire/locks';
 import { createMultiTabCoordinator } from '../src/sync/wire/multi-tab-coordinator';
 import type { MultiTabChannel } from '../src/sync/wire/multi-tab-types';
 import { assertCalibration, assertReached } from './oracle-assertions';

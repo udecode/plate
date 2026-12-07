@@ -93,7 +93,7 @@ const validateRecordFieldPath = (field: unknown): void => {
 };
 
 /** Validates a `RecordFilter` AST against depth, node-count, and field-path bounds. */
-export const assertValidRecordFilter = (filter: RecordFilter): void => {
+const assertValidRecordFilter = (filter: RecordFilter): void => {
   let visited = 0;
 
   const visit = (node: RecordFilter, depth: number): void => {
@@ -1949,40 +1949,5 @@ export const validateAggregateSpec = (spec: RecordAggregateSpec): void => {
 
   if (spec.groupBy !== undefined) {
     validateRecordFieldPath(spec.groupBy);
-  }
-};
-
-/** Reconstructs an exact JS `EditorJsonValue | undefined` from SQLite `(json_type, json_extract)`. */
-export const reconstructJsonValueFromSqlite = (
-  jsonType: SqliteValue,
-  rawValue: SqliteValue
-): EditorJsonValue | undefined => {
-  if (jsonType === null) return undefined;
-  switch (jsonType) {
-    case 'null': {
-      return null;
-    }
-    case 'true': {
-      return true;
-    }
-    case 'false': {
-      return false;
-    }
-    case 'integer':
-    case 'real': {
-      return typeof rawValue === 'number' ? rawValue : Number(rawValue);
-    }
-    case 'text': {
-      return typeof rawValue === 'string' ? rawValue : String(rawValue ?? '');
-    }
-    case 'array':
-    case 'object': {
-      return typeof rawValue === 'string'
-        ? (JSON.parse(rawValue) as EditorJsonValue)
-        : null;
-    }
-    default: {
-      return undefined;
-    }
   }
 };

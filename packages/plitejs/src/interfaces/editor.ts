@@ -28,58 +28,22 @@ import type {
   ReadonlyAnchor,
 } from '../core/anchor';
 import type { DocumentChange } from '../core/change/document-change';
-import { defineCommand as defineEditorCommand } from '../core/command-definition';
-import { dispatchCommand } from '../core/command-registry';
-import { editorCommands } from '../core/editor-commands';
-import { isEditorNodeSelectable } from '../core/editor-read-execution';
-import {
-  getEditorRuntime,
-  getEditorRuntimeOwner,
-  getEditorSchema,
-} from '../core/editor-runtime';
+import { getEditorRuntime, getEditorSchema } from '../core/editor-runtime';
 import type { EditorRuntimeCarrier } from '../core/editor-runtime';
 import type { PluginCompartment } from '../core/plugin-compartment';
-import {
-  getCurrentSelection,
-  getCurrentSelectionRoot,
-  getEditorUpdateRoot,
-  isInTransaction,
-  replaceSnapshot,
-  withEditorUpdateRoot,
-  withEditorUpdateRootChildren,
-} from '../core/public-state';
+import { replaceSnapshot } from '../core/public-state';
 import type {
   EditorSchemaPluginProvider,
   SchemaDescendantInValue,
 } from '../core/schema-source.internal';
 import type { TxOnlyMethod } from '../core/tx-only';
-import { addMark as executeAddMarkCommand } from '../editor/add-mark';
 import { deleteBackward as executeDeleteBackwardCommand } from '../editor/delete-backward';
 import { deleteForward as executeDeleteForwardCommand } from '../editor/delete-forward';
 import { deleteSlice as executeDeleteSliceCommand } from '../editor/delete-slice';
 import { insertBreak as executeInsertBreakCommand } from '../editor/insert-break';
-import { insertSoftBreak as executeInsertSoftBreakCommand } from '../editor/insert-soft-break';
 import { insertText as executeInsertTextCommand } from '../editor/insert-text';
 import { isEditor as isEditorValue } from '../editor/is-editor';
-import { removeMark as executeRemoveMarkCommand } from '../editor/remove-mark';
-import { toggleMark as executeToggleMarkCommand } from '../editor/toggle-mark';
-import { getLocationRoot } from '../internal/root-location';
-import {
-  liftNodes as executeLiftNodes,
-  mergeNodes as executeMergeNodes,
-  moveNodes as executeMoveNodes,
-  replaceChildren as executeReplaceChildren,
-  splitNodes as executeSplitNodes,
-  unsetNodes as executeUnsetNodes,
-  unwrapNodes as executeUnwrapNodes,
-  wrapNodes as executeWrapNodes,
-} from '../transforms-node';
-import {
-  deselect as executeDeselect,
-  setPoint as executeSetPoint,
-} from '../transforms-selection';
 import { move as executeMoveCommand } from '../transforms-selection/move';
-import { deleteText as executeDeleteText } from '../transforms-text/delete-text';
 import type {
   LeafEdge,
   MaximizeMode,
@@ -123,21 +87,12 @@ import type {
   ResolvedGridSelection,
   Selection,
 } from './selection';
-import { SelectionApi } from './selection';
 import type {
   BlockDuplicateOptions,
   NodeInsertNodesOptions,
-  NodeLiftNodesOptions,
-  NodeMergeNodesOptions,
-  NodeMoveNodesOptions,
   NodeMutationMethods,
-  NodeRemoveNodesOptions,
   NodeReplaceChildrenOptions,
   NodeSetNodesOptions,
-  NodeSplitNodesOptions,
-  NodeUnsetNodesOptions,
-  NodeUnwrapNodesOptions,
-  NodeWrapNodesOptions,
 } from './transforms/node';
 import type {
   SelectionCollapseOptions,
@@ -5297,94 +5252,6 @@ export interface EditorStaticApi {
   ) => boolean;
 }
 
-type EditorInternalApiTable = EditorStaticApi & {
-  defineCommand: typeof defineEditorCommand;
-};
-
-const getImplicitSelectionRoot = (editor: AnyEditor) =>
-  getCurrentSelection(editor) ? getCurrentSelectionRoot(editor) : undefined;
-
-const getWriteRoot = (
-  editor: AnyEditor,
-  at: Location | NodeSelection | undefined
-) =>
-  at === undefined
-    ? getImplicitSelectionRoot(editor)
-    : SelectionApi.isNode(at)
-      ? (at.root ?? getEditorUpdateRoot(editor))
-      : getLocationRoot(at);
-
-const isPathLocation = (
-  value: Location | NodeSelection | undefined
-): value is Path =>
-  Array.isArray(value) && value.every((segment) => Number.isInteger(segment));
-
-const runRootedInternalWrite = <T>(
-  editor: AnyEditor,
-  fn: () => T,
-  root?: string
-): T =>
-  root
-    ? withEditorUpdateRoot(editor, root, () =>
-        withEditorUpdateRootChildren(editor, root, fn)
-      )
-    : fn();
-
-const runInternalEditorWrite = <T>(
-  editor: AnyEditor,
-  fn: (owner: AnyEditor) => T,
-  root?: string
-): T => {
-  const owner = getEditorRuntimeOwner(editor);
-  const runRooted = <TReturn>(callback: () => TReturn) =>
-    runRootedInternalWrite(owner, callback, root);
-
-  if (isInTransaction(owner)) {
-    return runRooted(() => fn(owner));
-  }
-
-  let result!: T;
-
-  const runUpdate = () => {
-    editor.update(() => {
-      result = fn(owner);
-    });
-  };
-
-  runRooted(runUpdate);
-
-  return result;
-};
-
-const runInternalEditorWriteSkipNormalize = <T>(
-  editor: AnyEditor,
-  fn: (owner: AnyEditor) => T,
-  root?: string
-): T => {
-  const owner = getEditorRuntimeOwner(editor);
-
-  if (isInTransaction(owner)) {
-    return runRootedInternalWrite(owner, () => fn(owner), root);
-  }
-
-  let result!: T;
-
-  runRootedInternalWrite(
-    owner,
-    () => {
-      getEditorRuntime(editor).update(
-        () => {
-          result = fn(owner);
-        },
-        { skipCorrections: true }
-      );
-    },
-    root
-  );
-
-  return result;
-};
-
 const isEditorView = (
   editor: AnyEditor | EditorView<any, any>
 ): editor is EditorView => Object.hasOwn(editor, 'root');
@@ -5404,579 +5271,179 @@ const replaceEditorSnapshot = (
   replaceSnapshot(editor, input, options);
 };
 
-const editorInternalApi: EditorInternalApiTable = {
-  above: ((editor: AnyEditor, options?: EditorAboveOptions<Ancestor>) =>
-    getEditorRuntime(editor).above(options)) as EditorStaticApi['above'],
-
-  addMark(editor, key, value) {
-    executeAddMarkCommand(editor, key, value);
-  },
-
-  after(editor, at, options) {
-    return getEditorRuntime(editor).after(at, options);
-  },
-
-  before(editor, at, options) {
-    return getEditorRuntime(editor).before(at, options);
-  },
-
-  deleteBackward(editor, options = {}) {
-    const { unit = 'character' } = options;
-    executeDeleteBackwardCommand(editor, unit);
-  },
-
-  deleteForward(editor, options = {}) {
-    const { unit = 'character' } = options;
-    executeDeleteForwardCommand(editor, unit);
-  },
-
-  deleteSlice(editor, options) {
-    executeDeleteSliceCommand(editor, options);
-  },
-
-  delete(editor, options) {
-    runInternalEditorWrite(
-      editor,
-      (owner) => {
-        executeDeleteText(owner, options);
-      },
-      getWriteRoot(editor, options?.at)
-    );
-  },
-
-  collapse(editor, options) {
-    dispatchCommand(editor, editorCommands.collapse, {
-      options,
-    });
-  },
-
-  deselect(editor) {
-    runInternalEditorWrite(
-      editor,
-      (owner) => {
-        executeDeselect(owner);
-      },
-      getImplicitSelectionRoot(editor)
-    );
-  },
-
-  edges(editor, at) {
-    return getEditorRuntime(editor).edges(at);
-  },
-
-  elementReadOnly(
-    editor: AnyEditor,
-    options: EditorElementReadOnlyOptions = {}
-  ) {
-    return getEditorRuntime(editor).elementReadOnly(options);
-  },
-
-  first(editor, at) {
-    return getEditorRuntime(editor).first(at);
-  },
-
-  fragment<V extends Value>(editor: Editor<V>, at: Location) {
-    return getEditorRuntime(editor).fragment(at) as Array<DescendantIn<V>>;
-  },
-
-  getFragment(editor) {
-    return editor.read((state) => state.fragment());
-  },
-
-  getChildren(editor) {
-    return getEditorRuntime(editor).getChildren();
-  },
-
-  getLastCommit<V extends Value>(editor: Editor<V>) {
-    return getEditorRuntime<V>(editor).getLastCommit();
-  },
-
-  getSnapshot(editor) {
-    return getEditorRuntime(editor).getSnapshot();
-  },
-
-  getPathByNodeKey(editor, nodeKey) {
-    return getEditorRuntime(editor).getPathByNodeKey(nodeKey);
-  },
-
-  getNodeKey(editor, path) {
-    return getEditorRuntime(editor).getNodeKey(path);
-  },
-
-  read(editor, fn) {
-    return editor.read(fn);
-  },
-
-  getSelection(editor) {
-    return getEditorRuntime(editor).getSelection();
-  },
-
-  hasBlocks(editor, element) {
-    return getEditorRuntime(editor).hasBlocks(element);
-  },
-
-  hasInlines(editor, element) {
-    return getEditorRuntime(editor).hasInlines(element);
-  },
-
-  hasPath(editor, path) {
-    return getEditorRuntime(editor).hasPath(path);
-  },
-
-  hasTexts(editor, element) {
-    return getEditorRuntime(editor).hasTexts(element);
-  },
-
-  insertBreak(editor) {
-    executeInsertBreakCommand(editor);
-  },
-
-  insertNode: ((
-    editor: AnyEditor,
-    node: Descendant,
-    options?: NodeInsertNodesOptions<Node, NodeTypeSelector | undefined>
-  ) => {
-    dispatchCommand(editor, editorCommands.insertNodes, {
-      nodes: node,
-      options,
-    });
-  }) as EditorStaticApi['insertNode'],
-
-  insertNodes: ((
-    editor: AnyEditor,
-    nodes: Descendant | readonly Descendant[],
-    options?: NodeInsertNodesOptions<Node, NodeTypeSelector | undefined>
-  ) => {
-    dispatchCommand(editor, editorCommands.insertNodes, {
-      nodes,
-      options,
-    });
-  }) as EditorStaticApi['insertNodes'],
-
-  insertSoftBreak(editor) {
-    executeInsertSoftBreakCommand(editor);
-  },
-
-  insertText(editor, text, options) {
-    executeInsertTextCommand(editor, text, options);
-  },
-
-  isBlock(editor, value) {
-    return getEditorRuntime(editor).isBlock(value);
-  },
-
-  isEdge(editor, point, at) {
-    return getEditorRuntime(editor).isEdge(point, at);
-  },
-
-  isEditor(value, options) {
-    return isEditorValue(value, options);
-  },
-
-  isElementReadOnly(editor, element) {
-    return getEditorSchema(editor).isReadOnly(element);
-  },
-
-  isEmpty(editor, element) {
-    return getEditorRuntime(editor).isEmpty(element);
-  },
-
-  isEnd(editor, point, at) {
-    return getEditorRuntime(editor).isEnd(point, at);
-  },
-
-  isInline(editor, value) {
-    return getEditorSchema(editor).isInline(value);
-  },
-
-  isSelectable(editor, value) {
-    return isEditorNodeSelectable(editor, value);
-  },
-
-  isStart(editor, point, at) {
-    return getEditorRuntime(editor).isStart(point, at);
-  },
-
-  isVoid(editor, value) {
-    return getEditorSchema(editor).isVoid(value);
-  },
-
-  last(editor, at, options) {
-    return getEditorRuntime(editor).last(at, options);
-  },
-
-  leaf(editor, at, options) {
-    return getEditorRuntime(editor).leaf(at, options);
-  },
-
-  liftNodes: ((editor: AnyEditor, options?: NodeLiftNodesOptions) => {
-    runInternalEditorWrite(
-      editor,
-      (owner) => {
-        executeLiftNodes(owner, options);
-      },
-      getWriteRoot(editor, options?.at)
-    );
-  }) as EditorStaticApi['liftNodes'],
-
-  levels: ((editor: AnyEditor, options?: EditorLevelsOptions<Node>) =>
-    getEditorRuntime(editor).levels(options)) as EditorStaticApi['levels'],
-
-  next: ((editor: AnyEditor, options?: EditorNextOptions<Descendant>) =>
-    getEditorRuntime(editor).next(options)) as EditorStaticApi['next'],
-
-  mergeNodes: ((editor: AnyEditor, options?: NodeMergeNodesOptions) => {
-    runInternalEditorWrite(
-      editor,
-      (owner) => {
-        executeMergeNodes(owner, options);
-      },
-      getWriteRoot(editor, options?.at)
-    );
-  }) as EditorStaticApi['mergeNodes'],
-
-  move(editor, options) {
-    executeMoveCommand(editor, options);
-  },
-
-  moveNodes: ((editor: AnyEditor, options: NodeMoveNodesOptions) => {
-    if (isPathLocation(options.at) && options.at.length === 1) {
-      runInternalEditorWriteSkipNormalize(
-        editor,
-        (owner) => {
-          executeMoveNodes(owner, options);
-        },
-        getWriteRoot(editor, options.at)
-      );
-      return;
-    }
-
-    runInternalEditorWrite(
-      editor,
-      (owner) => {
-        executeMoveNodes(owner, options);
-      },
-      getWriteRoot(editor, options.at)
-    );
-  }) as EditorStaticApi['moveNodes'],
-
-  parent: ((editor: AnyEditor, at: Location, options?: EditorParentOptions) =>
-    getEditorRuntime(editor).parent(
-      at,
-      options as EditorParentOptions<Ancestor, undefined> | undefined
-    )) as EditorStaticApi['parent'],
-
-  path(editor, at, options) {
-    return getEditorRuntime(editor).path(at, options);
-  },
-
-  point(editor, at, options) {
-    return getEditorRuntime(editor).point(at, options);
-  },
-
-  positions(editor, options) {
-    return getEditorRuntime(editor).positions(options);
-  },
-
-  previous: ((editor: AnyEditor, options?: EditorPreviousOptions<Node>) =>
-    getEditorRuntime(editor).previous(options)) as EditorStaticApi['previous'],
-
-  range(editor, at, to) {
-    return getEditorRuntime(editor).range(at, to);
-  },
-
-  defineCommand: defineEditorCommand,
-
-  install(editor, plugin, options) {
-    return editor.install(plugin, options);
-  },
-
-  replace(editor, input) {
-    replaceEditorSnapshot(editor, input);
-  },
-
-  reset(editor, input) {
-    replaceEditorSnapshot(editor, input);
-  },
-
-  removeMark(editor, key) {
-    executeRemoveMarkCommand(editor, key);
-  },
-
-  removeNodes: ((editor: AnyEditor, options?: NodeRemoveNodesOptions) => {
-    dispatchCommand(editor, editorCommands.removeNodes, {
-      options,
-    });
-  }) as EditorStaticApi['removeNodes'],
-
-  replaceChildren(editor, children, options) {
-    runInternalEditorWrite(
-      editor,
-      (owner) => {
-        executeReplaceChildren(owner, children, options);
-      },
-      getWriteRoot(editor, options.at)
-    );
-  },
-
-  select(editor, target) {
-    dispatchCommand(editor, editorCommands.select, {
-      target,
-    });
-  },
-
-  setPoint(editor, props, options) {
-    runInternalEditorWrite(
-      editor,
-      (owner) => {
-        executeSetPoint(owner, props, options);
-      },
-      getImplicitSelectionRoot(editor)
-    );
-  },
-
-  setNodes: ((
-    editor: AnyEditor,
-    props: Partial<Node>,
-    options?: NodeSetNodesOptions
-  ) => {
-    dispatchCommand(editor, editorCommands.setNodes, {
-      options,
-      props: props as Partial<NodeProps>,
-    });
-  }) as EditorStaticApi['setNodes'],
-
-  setSelection(editor, props) {
-    dispatchCommand(editor, editorCommands.setSelection, {
-      props,
-    });
-  },
-
-  splitNodes: ((editor: AnyEditor, options?: NodeSplitNodesOptions) => {
-    runInternalEditorWrite(
-      editor,
-      (owner) => {
-        executeSplitNodes(owner, options);
-      },
-      getWriteRoot(editor, options?.at)
-    );
-  }) as EditorStaticApi['splitNodes'],
-
-  toggleMark(editor, key, value, options) {
-    const nextValue = value === undefined ? true : value;
-    executeToggleMarkCommand(editor, key, nextValue, options);
-  },
-
-  toggleBlock(editor, props, options) {
-    dispatchCommand(editor, editorCommands.toggleBlock, {
-      options,
-      props,
-    });
-  },
-
-  unsetNodes: ((
-    editor: AnyEditor,
-    props: string | readonly string[],
-    options?: NodeUnsetNodesOptions
-  ) => {
-    runInternalEditorWrite(
-      editor,
-      (owner) => {
-        executeUnsetNodes(owner, props, options);
-      },
-      getWriteRoot(editor, options?.at)
-    );
-  }) as EditorStaticApi['unsetNodes'],
-
-  unwrapNodes: ((editor: AnyEditor, options?: NodeUnwrapNodesOptions) => {
-    runInternalEditorWrite(
-      editor,
-      (owner) => {
-        executeUnwrapNodes(owner, options);
-      },
-      getWriteRoot(editor, options?.at)
-    );
-  }) as EditorStaticApi['unwrapNodes'],
-
-  wrapNodes: ((
-    editor: AnyEditor,
-    element: Element,
-    options?: NodeWrapNodesOptions
-  ) => {
-    runInternalEditorWrite(
-      editor,
-      (owner) => {
-        executeWrapNodes(owner, element, options);
-      },
-      getWriteRoot(editor, options?.at)
-    );
-  }) as EditorStaticApi['wrapNodes'],
-
-  string(editor, at, options) {
-    return getEditorRuntime(editor).string(at, options);
-  },
-
-  update(editor, fn) {
-    editor.update(fn);
-  },
-
-  unhangRange(editor, range, options) {
-    return getEditorRuntime(editor).unhangRange(range, options);
-  },
-
-  void(editor, options) {
-    return getEditorRuntime(editor).void(options);
-  },
-
-  shouldMergeNodesRemovePrevNode: (editor, previousNode, curNode) =>
+export const above = ((
+  editor: AnyEditor,
+  options?: EditorAboveOptions<Ancestor>
+) => getEditorRuntime(editor).above(options)) as EditorStaticApi['above'];
+
+export const after: EditorStaticApi['after'] = (editor, at, options) =>
+  getEditorRuntime(editor).after(at, options);
+
+export const before: EditorStaticApi['before'] = (editor, at, options) =>
+  getEditorRuntime(editor).before(at, options);
+
+export const deleteBackward: EditorStaticApi['deleteBackward'] = (
+  editor,
+  options = {}
+) => {
+  const { unit = 'character' } = options;
+  executeDeleteBackwardCommand(editor, unit);
+};
+
+export const deleteForward: EditorStaticApi['deleteForward'] = (
+  editor,
+  options = {}
+) => {
+  const { unit = 'character' } = options;
+  executeDeleteForwardCommand(editor, unit);
+};
+
+export const deleteSlice: EditorStaticApi['deleteSlice'] = (
+  editor,
+  options
+) => {
+  executeDeleteSliceCommand(editor, options);
+};
+
+export const first: EditorStaticApi['first'] = (editor, at) =>
+  getEditorRuntime(editor).first(at);
+
+export const getChildren: EditorStaticApi['getChildren'] = (editor) =>
+  getEditorRuntime(editor).getChildren();
+
+export const getLastCommit: EditorStaticApi['getLastCommit'] = <
+  V extends Value,
+>(
+  editor: Editor<V>
+) => getEditorRuntime<V>(editor).getLastCommit();
+
+export const getSnapshot: EditorStaticApi['getSnapshot'] = (editor) =>
+  getEditorRuntime(editor).getSnapshot();
+
+export const getPathByNodeKey: EditorStaticApi['getPathByNodeKey'] = (
+  editor,
+  nodeKey
+) => getEditorRuntime(editor).getPathByNodeKey(nodeKey);
+
+export const getNodeKey: EditorStaticApi['getNodeKey'] = (editor, path) =>
+  getEditorRuntime(editor).getNodeKey(path);
+
+export const getSelection: EditorStaticApi['getSelection'] = (editor) =>
+  getEditorRuntime(editor).getSelection();
+
+export const hasInlines: EditorStaticApi['hasInlines'] = (editor, element) =>
+  getEditorRuntime(editor).hasInlines(element);
+
+export const hasPath: EditorStaticApi['hasPath'] = (editor, path) =>
+  getEditorRuntime(editor).hasPath(path);
+
+export const insertBreak: EditorStaticApi['insertBreak'] = (editor) => {
+  executeInsertBreakCommand(editor);
+};
+
+export const insertText: EditorStaticApi['insertText'] = (
+  editor,
+  text,
+  options
+) => {
+  executeInsertTextCommand(editor, text, options);
+};
+
+export const isBlock: EditorStaticApi['isBlock'] = (editor, value) =>
+  getEditorRuntime(editor).isBlock(value);
+
+export const isEdge: EditorStaticApi['isEdge'] = (editor, point, at) =>
+  getEditorRuntime(editor).isEdge(point, at);
+
+export const isEditor: EditorStaticApi['isEditor'] = (value, options) =>
+  isEditorValue(value, options);
+
+export const isElementReadOnly: EditorStaticApi['isElementReadOnly'] = (
+  editor,
+  element
+) => getEditorSchema(editor).isReadOnly(element);
+
+export const isEmpty: EditorStaticApi['isEmpty'] = (editor, element) =>
+  getEditorRuntime(editor).isEmpty(element);
+
+export const isEnd: EditorStaticApi['isEnd'] = (editor, point, at) =>
+  getEditorRuntime(editor).isEnd(point, at);
+
+export const isInline: EditorStaticApi['isInline'] = (editor, value) =>
+  getEditorSchema(editor).isInline(value);
+
+export const isStart: EditorStaticApi['isStart'] = (editor, point, at) =>
+  getEditorRuntime(editor).isStart(point, at);
+
+export const isVoid: EditorStaticApi['isVoid'] = (editor, value) =>
+  getEditorSchema(editor).isVoid(value);
+
+export const last: EditorStaticApi['last'] = (editor, at, options) =>
+  getEditorRuntime(editor).last(at, options);
+
+export const leaf: EditorStaticApi['leaf'] = (editor, at, options) =>
+  getEditorRuntime(editor).leaf(at, options);
+
+export const levels = ((
+  editor: AnyEditor,
+  options?: EditorLevelsOptions<Node>
+) => getEditorRuntime(editor).levels(options)) as EditorStaticApi['levels'];
+
+export const move: EditorStaticApi['move'] = (editor, options) => {
+  executeMoveCommand(editor, options);
+};
+
+export const next = ((
+  editor: AnyEditor,
+  options?: EditorNextOptions<Descendant>
+) => getEditorRuntime(editor).next(options)) as EditorStaticApi['next'];
+
+export const parent = ((
+  editor: AnyEditor,
+  at: Location,
+  options?: EditorParentOptions
+) =>
+  getEditorRuntime(editor).parent(
+    at,
+    options as EditorParentOptions<Ancestor, undefined> | undefined
+  )) as EditorStaticApi['parent'];
+
+export const path: EditorStaticApi['path'] = (editor, at, options) =>
+  getEditorRuntime(editor).path(at, options);
+
+export const point: EditorStaticApi['point'] = (editor, at, options) =>
+  getEditorRuntime(editor).point(at, options);
+
+export const positions: EditorStaticApi['positions'] = (editor, options) =>
+  getEditorRuntime(editor).positions(options);
+
+export const range: EditorStaticApi['range'] = (editor, at, to) =>
+  getEditorRuntime(editor).range(at, to);
+
+export const replace: EditorStaticApi['replace'] = (editor, input) => {
+  replaceEditorSnapshot(editor, input);
+};
+
+export const shouldMergeNodesRemovePrevNode: EditorStaticApi['shouldMergeNodesRemovePrevNode'] =
+  (editor, previousNode, curNode) =>
     getEditorRuntime(editor).shouldMergeNodesRemovePrevNode(
       previousNode,
       curNode
-    ),
-};
+    );
 
-const {
-  above,
-  addMark,
-  after,
-  before,
-  deleteBackward,
-  deleteForward,
-  deleteSlice,
-  collapse,
-  deselect,
-  edges,
-  first,
-  fragment,
-  getChildren,
-  getLastCommit,
-  getSnapshot,
-  getPathByNodeKey,
-  getNodeKey,
-  getSelection,
-  hasBlocks,
-  hasInlines,
-  hasPath,
-  hasTexts,
-  insertBreak,
-  insertNode,
-  insertNodes,
-  insertSoftBreak,
-  insertText,
-  isBlock,
-  isEdge,
-  isEditor,
-  isElementReadOnly,
-  isEmpty,
-  isEnd,
-  isInline,
-  isStart,
-  isVoid,
-  last,
-  leaf,
-  liftNodes,
-  levels,
-  next,
-  mergeNodes,
-  move,
-  moveNodes,
-  parent,
-  path,
-  point,
-  positions,
-  previous,
-  range,
-  replace,
-  reset,
-  removeMark,
-  removeNodes,
-  select,
-  setPoint,
-  setNodes,
-  setSelection,
-  splitNodes,
-  toggleMark,
-  unwrapNodes,
-  unsetNodes,
-  wrapNodes,
-  string,
-  unhangRange,
-  shouldMergeNodesRemovePrevNode,
-} = editorInternalApi;
+export const string: EditorStaticApi['string'] = (editor, at, options) =>
+  getEditorRuntime(editor).string(at, options);
 
-const deleteEditor = editorInternalApi.delete;
-const voidEditor = editorInternalApi.void;
+export const unhangRange: EditorStaticApi['unhangRange'] = (
+  editor,
+  targetRange,
+  options
+) => getEditorRuntime(editor).unhangRange(targetRange, options);
 
-export {
-  above,
-  addMark,
-  after,
-  before,
-  collapse,
-  deleteEditor as delete,
-  deleteBackward,
-  deleteForward,
-  deleteSlice,
-  deselect,
-  edges,
-  first,
-  fragment,
-  getChildren,
-  getLastCommit,
-  getNodeKey,
-  getPathByNodeKey,
-  getSelection,
-  getSnapshot,
-  hasBlocks,
-  hasInlines,
-  hasPath,
-  hasTexts,
-  insertBreak,
-  insertNode,
-  insertNodes,
-  insertSoftBreak,
-  insertText,
-  isBlock,
-  isEdge,
-  isEditor,
-  isElementReadOnly,
-  isEmpty,
-  isEnd,
-  isInline,
-  isStart,
-  isVoid,
-  last,
-  leaf,
-  levels,
-  liftNodes,
-  mergeNodes,
-  move,
-  moveNodes,
-  next,
-  parent,
-  path,
-  point,
-  positions,
-  previous,
-  range,
-  removeMark,
-  removeNodes,
-  replace,
-  reset,
-  select,
-  setNodes,
-  setPoint,
-  setSelection,
-  shouldMergeNodesRemovePrevNode,
-  splitNodes,
-  string,
-  toggleMark,
-  unhangRange,
-  unsetNodes,
-  unwrapNodes,
-  voidEditor as void,
-  wrapNodes,
-};
+const voidEditor: EditorStaticApi['void'] = (editor, options) =>
+  getEditorRuntime(editor).void(options);
+
+export { voidEditor as void };
 
 export type PropsCompare = (prop: unknown, node: unknown) => boolean;
 export type PropsMerge = (prop: unknown, node: unknown) => unknown;

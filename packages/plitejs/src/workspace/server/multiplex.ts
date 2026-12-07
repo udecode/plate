@@ -9,7 +9,6 @@ import {
   encodeMuxData,
   parseMuxFrame,
   SYNC_MAX_MUX_CHANNELS,
-  SYNC_MUX_PREFIX,
 } from '../../sync/wire/multi-tab-mux';
 import type { MultiTabMuxDial } from '../../sync/wire/multi-tab-types';
 import { SYNC_CLOSE } from '../../sync/wire/protocol';
@@ -22,8 +21,6 @@ import type {
   WorkspaceWireServerMessage,
 } from '../types';
 import type { WorkspaceAuthRequest, WorkspaceSyncServer } from './index';
-
-export { SYNC_MAX_MUX_CHANNELS, SYNC_MUX_PREFIX };
 
 /** Minimal physical socket interface accepted by `multiplexWorkspaceSocket`. */
 export type WorkspaceMuxWebSocketLike = Readonly<{

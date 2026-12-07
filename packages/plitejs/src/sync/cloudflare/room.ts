@@ -765,26 +765,6 @@ export type InternalSyncRoomOptions<
 > &
   SyncRoomHostOptions<SyncServer<TEditor>>;
 
-export const roomServer = <
-  V extends Value = Value,
-  TPlugins extends readonly unknown[] = readonly [],
-  TEditor extends AnyEditor = Editor<V, TPlugins>,
->(
-  state: RoomState,
-  options: InternalSyncRoomOptions<V, TPlugins, TEditor>,
-  storage: (real: SyncStorage) => SyncStorage = (real) => real,
-  hostHooks?: SyncServerHostHooks
-): SyncServer<TEditor> => {
-  const { onOutboxPending: _onOutboxPending, ...serverOptions } = options;
-
-  return createSyncServer({
-    ...serverOptions,
-    ...(hostHooks ? { hostHooks } : {}),
-    storage: storage(sqliteStorage(state.id.name ?? '', state.storage)),
-    unload: 'host',
-  });
-};
-
 /**
  * A Durable Object class that holds one sync room, named by the object's
  * name, in the object's SQLite storage.

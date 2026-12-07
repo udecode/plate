@@ -2,7 +2,6 @@ import { canonicalJsonString as coreCanonicalJsonString } from '../../core/canon
 import { isPlainObject } from '../wire/json';
 import { sha256HexSync } from '../wire/sha256';
 import {
-  formatOpId,
   isValidPeerId,
   normalizeVersionVector,
   parsePeerId,
@@ -92,7 +91,7 @@ const wrapUnsupportedCrypto = (error: unknown, operation: string): never => {
 };
 
 /** Pure-TS URL-safe base64 encoder (no padding, zero Node `Buffer` dependency). */
-export const toBase64Url = (bytes: Uint8Array): string => {
+const toBase64Url = (bytes: Uint8Array): string => {
   let binary = '';
 
   for (let i = 0; i < bytes.byteLength; i += 1) {
@@ -106,7 +105,7 @@ export const toBase64Url = (bytes: Uint8Array): string => {
 };
 
 /** Strict pure-TS URL-safe base64 decoder; returns `null` on malformed input. */
-export const fromBase64Url = (encoded: string): Uint8Array | null => {
+const fromBase64Url = (encoded: string): Uint8Array | null => {
   if (typeof encoded !== 'string' || !/^[A-Za-z0-9_-]*$/.test(encoded)) {
     return null;
   }
@@ -200,7 +199,7 @@ export const sha256HexBytes = async (bytes: Uint8Array): Promise<string> => {
 };
 
 /** Computes lowercase hex SHA-256 digest of a UTF-8 string. */
-export const sha256Hex = (text: string): Promise<string> =>
+const sha256Hex = (text: string): Promise<string> =>
   sha256HexBytes(UTF8_ENCODER.encode(text));
 
 export type { E2eeMemberRole, EpochMembershipOp };
@@ -2788,5 +2787,3 @@ export const decodeJsonBytes = (bytes: Uint8Array): unknown => {
     return null;
   }
 };
-
-export { formatOpId };

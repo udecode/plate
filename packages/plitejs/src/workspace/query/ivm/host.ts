@@ -30,7 +30,7 @@ import {
 
 type SourceRow = DocSummary | QueryRecordRow;
 
-export type LiveCommitPlan = Readonly<{
+type LiveCommitPlan = Readonly<{
   clearAll: boolean;
   effectiveInvalidations: readonly DocSummary[];
   effectiveUpserts: readonly WorkspaceQueryIngestDoc[];

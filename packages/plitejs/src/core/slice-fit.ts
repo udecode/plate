@@ -1476,21 +1476,6 @@ type InternalSlicePlacement<V extends Value = Value> = Readonly<{
   content: ReadonlyArray<DescendantIn<V>>;
 }>;
 
-/** Fit one complete slice into an element's exact child interval. */
-export const fitSliceChildren = <V extends Value>(
-  editor: Editor<V>,
-  slice: import('../interfaces/editor').ContentSlice,
-  options: Readonly<{ at: InternalSliceChildrenTarget }>
-) => {
-  const spec = createSliceFitTransactionSpec(editor, slice, undefined, {
-    childrenAt: options.at,
-  });
-
-  if (spec) applyTransactionSpec(editor, spec);
-
-  return spec !== false;
-};
-
 type GroupedSliceParent = Readonly<{
   key: NodeKey;
   properties: Readonly<Record<string, unknown>>;

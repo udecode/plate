@@ -246,7 +246,7 @@ export type SyncSubmitRefusal =
   | 'size'
   | 'writer';
 
-export type SyncSettled = 'accepted' | 'duplicate' | 'satisfied';
+type SyncSettled = 'accepted' | 'duplicate' | 'satisfied';
 
 /** Server acknowledgement settling or refusing a submitted sync batch. */
 export type SyncReceipt = Readonly<{
@@ -271,7 +271,7 @@ export type SyncReceipt = Readonly<{
     | Readonly<{ epoch: string; reason: 'epoch'; status: 'refused' }>
   );
 
-export type SyncGrantMessage = Readonly<{
+type SyncGrantMessage = Readonly<{
   access: SyncAccess;
   decide?: boolean;
   delegatedActors?: readonly SyncDelegatedActor[];

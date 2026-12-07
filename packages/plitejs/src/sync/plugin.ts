@@ -77,7 +77,7 @@ import type { StorageAdapter } from './wire/storage-adapter';
 import type { Clock, SyncTransport } from './wire/transport';
 
 /** Internal non-public test-driver injection for deterministic multi-tab simulations. */
-export type SyncTestDrivers = Readonly<{
+type SyncTestDrivers = Readonly<{
   clock?: Clock;
   locks: SyncLocks;
   onClient?: (client: SyncClient | null) => void;

@@ -1,5 +1,3 @@
-import { dispatchCommand } from '../core/command-registry';
-import { editorCommands } from '../core/editor-commands';
 import { getEditorSchema } from '../core/editor-runtime';
 import {
   getSelectionRoot,
@@ -92,11 +90,5 @@ export const applyRemoveMark: EditorStaticApi['removeMark'] = (editor, key) => {
       delete marks[key as keyof Node];
       tx.setMarks(marks);
     }
-  });
-};
-
-export const removeMark: EditorStaticApi['removeMark'] = (editor, key) => {
-  dispatchCommand(editor, editorCommands.removeMark, {
-    key,
   });
 };

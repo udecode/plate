@@ -33,7 +33,7 @@ export const assertValidConsumer = (consumer: unknown): string => {
   return consumer;
 };
 
-export const normalizeTopicsFilter = (
+const normalizeTopicsFilter = (
   topics: readonly string[] | undefined
 ): readonly string[] | null => {
   if (topics === undefined) return null;

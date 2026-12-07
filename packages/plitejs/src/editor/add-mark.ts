@@ -1,5 +1,3 @@
-import { dispatchCommand } from '../core/command-registry';
-import { editorCommands } from '../core/editor-commands';
 import { getEditorSchema } from '../core/editor-runtime';
 import {
   getSelectionRoot,
@@ -121,12 +119,5 @@ export const applyAddMark: EditorStaticApi['addMark'] = (
 
       tx.setMarks(marks);
     }
-  });
-};
-
-export const addMark: EditorStaticApi['addMark'] = (editor, key, value) => {
-  dispatchCommand(editor, editorCommands.addMark, {
-    key,
-    value,
   });
 };

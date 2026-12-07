@@ -7,7 +7,7 @@ import {
 import type { RoomStorage, SqlValue } from './platform';
 
 /** Pre-hello connection deadline (30 s), enforced via DO `alarm()` (`4408`). */
-export const PENDING_HELLO_TIMEOUT_MS = 30_000;
+const PENDING_HELLO_TIMEOUT_MS = 30_000;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS sync_connections (
@@ -43,7 +43,7 @@ type CoreStateJson =
       schema: string;
     }>;
 
-export type DueConnection = Readonly<{
+type DueConnection = Readonly<{
   deadline: number;
   kind: 'joined' | 'pending';
   peer: string;
@@ -67,7 +67,7 @@ export type ConnectionStore = Readonly<{
   setMeta: (key: string, value: number | null) => void;
 }>;
 
-export const coreStateOf = (
+const coreStateOf = (
   snapshot: Exclude<SyncConnectionSnapshot, { kind: 'closed' }>
 ): CoreStateJson =>
   snapshot.kind === 'pending'
@@ -90,7 +90,7 @@ export const coreStateJsonOf = (
   snapshot: Exclude<SyncConnectionSnapshot, { kind: 'closed' }>
 ): string => JSON.stringify(coreStateOf(snapshot));
 
-export const deadlineOf = (
+const deadlineOf = (
   snapshot: Exclude<SyncConnectionSnapshot, { kind: 'closed' }>
 ): number | null =>
   snapshot.kind === 'pending'

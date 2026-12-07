@@ -190,7 +190,7 @@ export type SyncKeptItem = Readonly<{
   text: string;
 }>;
 
-export type SyncClientDecisions = Readonly<{
+type SyncClientDecisions = Readonly<{
   commitAuthoredActors?: (
     step: Readonly<{
       after: JsonEditorValue;

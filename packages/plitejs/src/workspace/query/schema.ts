@@ -8,8 +8,8 @@ import type {
 } from './types';
 
 export const WORKSPACE_QUERY_SCHEMA_VERSION = 2;
-export const DEFAULT_TABLE_PREFIX = 'wq_';
-export const MIN_SQLITE_VERSION = Object.freeze({
+const DEFAULT_TABLE_PREFIX = 'wq_';
+const MIN_SQLITE_VERSION = Object.freeze({
   major: 3,
   minor: 31,
   patch: 0,
@@ -147,7 +147,7 @@ export const validateSqlAlias = (
   return resolved;
 };
 
-export const validateTokenizer = (
+const validateTokenizer = (
   tokenizer: FtsTokenizerSpec | undefined
 ): FtsTokenizerSpec => {
   const resolved = tokenizer ?? 'unicode61';
@@ -166,7 +166,7 @@ export const validateTokenizer = (
   return resolved;
 };
 
-export const ftsTokenizerSqlClause = (tokenizer: FtsTokenizerSpec): string => {
+const ftsTokenizerSqlClause = (tokenizer: FtsTokenizerSpec): string => {
   switch (tokenizer) {
     case 'porter': {
       return 'porter unicode61 remove_diacritics 2';

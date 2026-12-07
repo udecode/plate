@@ -86,7 +86,7 @@ export type SyncEvent =
   | Readonly<{ type: 'closed' }>
   | Readonly<{ type: 'unanswered' }>;
 
-export type SyncPeer = Readonly<{
+type SyncPeer = Readonly<{
   hello: () => SyncHello;
   receive: (event: SyncEvent) => void;
   sending: (frame: string) => void;

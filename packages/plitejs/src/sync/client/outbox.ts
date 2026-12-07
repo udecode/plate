@@ -7,7 +7,7 @@ import type {
   JsonElementNode,
 } from '../../core/change/tokens';
 
-export type DelegatedWriterHead = Readonly<{
+type DelegatedWriterHead = Readonly<{
   nextSeq: number;
   writer: string;
 }>;
@@ -27,7 +27,7 @@ export type OutboxHead = Readonly<{
   writer: string;
 }>;
 
-export type Confirmed = Readonly<{
+type Confirmed = Readonly<{
   document: JsonEditorValue;
   version: number | null;
 }>;
@@ -74,7 +74,7 @@ export type CommitDecision =
   | Readonly<{ kind: 'made'; step: null }>
   | Readonly<{ kind: 'made' | 'redo' | 'undo'; step: string }>;
 
-export type Decision =
+type Decision =
   | Extract<CommitDecision, { step: null }>
   | (Extract<CommitDecision, { step: string }> &
       Readonly<{ superseded?: true; unrebased: DocumentChangeJson }>);

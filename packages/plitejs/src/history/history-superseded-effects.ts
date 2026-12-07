@@ -37,7 +37,7 @@ export const journalEntries = <V extends Value>(
   return entries.reverse();
 };
 
-export const collectSupersededEffectKeys = <V extends Value>(
+const collectSupersededEffectKeys = <V extends Value>(
   entries: ReadonlyArray<SupersededPendingMapping<V>>
 ): ReadonlySet<string> | undefined => {
   let combined: Set<string> | null = null;
@@ -150,22 +150,6 @@ export const applyEmptyChangeMapping = <V extends Value, TBranch>(
       supersededEffectKeys: superseded,
       textOnly: false,
     }),
-  };
-};
-
-export const buildDropMapping = <V extends Value>(
-  after: EditorDocumentValue<V>,
-  change: DocumentChange,
-  supersededEffectKeys: ReadonlySet<string> | undefined,
-  textOnly: boolean
-): SupersededPendingMapping<V> | null => {
-  if (change.empty && !supersededEffectKeys) return null;
-
-  return {
-    after,
-    change,
-    ...(supersededEffectKeys ? { supersededEffectKeys } : {}),
-    textOnly: !supersededEffectKeys && textOnly,
   };
 };
 

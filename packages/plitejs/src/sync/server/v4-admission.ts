@@ -22,7 +22,6 @@ import type { SyncGrant } from './grant';
 import type { DeletedIdRecord, ScopeRecord, SyncStorage } from './storage';
 
 export const EVENT_SCOPE_PREFIX = 'ev:';
-export { REPAIR_SCOPE };
 const AUTHORED_EVENTS_SET = 'authored-events';
 
 const putEventScopesOf = (change?: DocumentChange): readonly string[] => {

@@ -15,9 +15,6 @@ import {
   type VersionVector,
 } from './coordinates';
 import { canonicalJsonString } from './crypto';
-import { LocalSyncError } from './errors';
-
-export { sha256HexSync, sha256Sync };
 
 // ASCII "PLOP" magic prefix + version(1) + kind(1) + sha256(32).
 // Version 2 authenticates optional entry attribution (`author`, `origin`, `txId`, `reverts`)
@@ -29,7 +26,7 @@ const HEADER_BYTES = 4 + 1 + 1 + 32;
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 
-export type OplogWireKind =
+type OplogWireKind =
   | 'shallow-snapshot'
   | 'snapshot'
   | 'update'
@@ -638,5 +635,3 @@ export const decodeOplogPayload = async (
     }),
   });
 };
-
-export { LocalSyncError };

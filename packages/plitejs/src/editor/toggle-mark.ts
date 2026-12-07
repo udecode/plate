@@ -1,6 +1,4 @@
 import { jsonEqual } from '../core/change/json';
-import { dispatchCommand } from '../core/command-registry';
-import { editorCommands } from '../core/editor-commands';
 import { getEditorSchema } from '../core/editor-runtime';
 import {
   getSelectionRoot,
@@ -9,10 +7,7 @@ import {
   withEditorRootChildren,
   withTransactionSpecDraftRead,
 } from '../core/public-state';
-import type {
-  AnyEditor as Editor,
-  EditorStaticApi,
-} from '../interfaces/editor';
+import type { AnyEditor as Editor } from '../interfaces/editor';
 import { NodeApi } from '../interfaces/node';
 import { PathApi } from '../interfaces/path';
 import { RangeApi } from '../interfaces/range';
@@ -167,20 +162,5 @@ export const applyToggleMark = (
       });
       applyAddMark(editor, key, nextValue);
     }
-  });
-};
-
-export const toggleMark: EditorStaticApi['toggleMark'] = (
-  editor,
-  key,
-  value,
-  options
-) => {
-  const nextValue = value === undefined ? true : value;
-
-  dispatchCommand(editor, editorCommands.toggleMark, {
-    key,
-    options,
-    value: nextValue,
   });
 };

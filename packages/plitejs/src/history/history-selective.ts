@@ -18,29 +18,20 @@ import {
   getInternalDocumentChangeRecords,
   getV4Steps,
   isInternalTextOnlyDocumentChange,
-  peekAttachedV4Steps,
-  peekBoundDocumentChangeEntries,
 } from '../core/change/document-change';
-import type { DocumentIndex } from '../core/change/document-index';
 import { visitRootNames } from '../core/change/lazy-root';
-import type {
-  DocumentSetPropertyResolver,
-  RootChange,
-} from '../core/change/root-change';
+import type { DocumentSetPropertyResolver } from '../core/change/root-change';
 import {
   isElementNode,
   isTextNode,
   type JsonEditorValue,
   type JsonElementNode,
   type JsonNode,
-  peekPreparedTokenSliceTokens,
-  PreparedTokenSlice,
 } from '../core/change/tokens';
 import { applyV4Steps } from '../core/change/v4/apply';
 import { extractV4Between } from '../core/change/v4/extract';
 import { rebaseV4Changes } from '../core/change/v4/rebase';
 import type { V4Step } from '../core/change/v4/types';
-import { isFillElementId } from '../core/element-id';
 import { getRecordText, getValueRecords } from '../core/record-store';
 import { readNamedRootChildren } from '../internal/root-location';
 import type { Batch } from './history';
@@ -137,7 +128,7 @@ export const extractDeleteBoundaries = (
   return boundaries.length > 0 ? Object.freeze(boundaries) : undefined;
 };
 
-export const advanceDeleteBoundaries = (
+const advanceDeleteBoundaries = (
   boundaries: readonly HistoryDeleteBoundary[] | undefined,
   base: JsonEditorValue,
   edit: DocumentChange,
@@ -244,7 +235,7 @@ const longestSuffixPrefixOverlap = (left: string, right: string): number => {
   return 0;
 };
 
-export type PeerTextRestoreDedupResult = Readonly<{
+type PeerTextRestoreDedupResult = Readonly<{
   a: DocumentChange;
   b: DocumentChange;
   boundaries: readonly HistoryDeleteBoundary[] | undefined;
@@ -255,7 +246,7 @@ export type PeerTextRestoreDedupResult = Readonly<{
  * concurrent inserts from a third peer (such as a teammate retyping identical
  * text when `isRestore` is false and no adjacent peer deletion matches).
  */
-export const tryDeduplicatePeerTextRestore = (
+const tryDeduplicatePeerTextRestore = (
   base: JsonEditorValue,
   edit: DocumentChange,
   editAfter: JsonEditorValue,
@@ -751,7 +742,7 @@ const rebaseStepsOverForward = (
   };
 };
 
-export const detectDeletedParentRefusal = (
+const detectDeletedParentRefusal = (
   beforeDoc: JsonEditorValue,
   change: DocumentChange,
   afterDoc: JsonEditorValue,
@@ -1003,120 +994,6 @@ export const mapSelectiveHistoryMapping = <
   }
 
   return { mapped, nextBoundaries, nextRefusal };
-};
-
-export const checkRestoredBlockDivergence = (
-  findLiveById: (id: string) => Readonly<{
-    node: JsonElementNode;
-    path: readonly number[];
-    root: string;
-  }> | null,
-  getRootIndex: (root: string) => DocumentIndex,
-  change: DocumentChange
-): readonly string[] | null => {
-  if (change.empty) return null;
-  // Inspect only already-bound root changes or already-attached V4 steps
-  // without forcing lazy/carried materialization on large documents.
-  const insertedNodes: JsonElementNode[] = [];
-  const removedStepIds = new Set<string>();
-  const attachedSteps = peekAttachedV4Steps(change);
-  let boundMap: Map<string, RootChange> | null = null;
-
-  if (attachedSteps) {
-    for (const step of attachedSteps) {
-      if (step.op === 'remove_node') {
-        removedStepIds.add(step.id);
-      } else if (
-        step.op === 'insert_node' &&
-        isElementNode(step.node) &&
-        typeof step.node.id === 'string' &&
-        step.node.id.length > 0
-      ) {
-        insertedNodes.push(step.node);
-      }
-    }
-  } else {
-    const boundEntries = peekBoundDocumentChangeEntries(change);
-
-    if (!boundEntries) return null;
-    boundMap = new Map(boundEntries);
-    for (const [, rootChange] of boundEntries) {
-      for (const slice of rootChange.data) {
-        if (!(slice instanceof PreparedTokenSlice)) continue;
-        const tokens = peekPreparedTokenSliceTokens(slice);
-
-        if (!tokens) continue;
-        for (const tok of tokens) {
-          if (
-            tok.kind === 'open' &&
-            typeof tok.props.id === 'string' &&
-            tok.props.id.length > 0 &&
-            tok.sourceNode &&
-            isElementNode(tok.sourceNode)
-          ) {
-            insertedNodes.push(tok.sourceNode);
-          }
-        }
-      }
-    }
-  }
-  if (insertedNodes.length === 0) return null;
-
-  const conflicting: string[] = [];
-
-  for (const node of insertedNodes) {
-    const id = node.id as string;
-
-    // Positional fill.N placeholders are not durable cross-peer identities.
-    if (isFillElementId(id)) continue;
-    const live = findLiveById(id);
-
-    if (!live) continue;
-    // A change that deletes the live element (or its root/ancestor) before
-    // inserting it is moving or rewriting the live block, not restoring a
-    // deleted block whose ID was already resurrected by a peer.
-    if (change.deleteRoots.has(live.root)) continue;
-    if (attachedSteps) {
-      if (removedStepIds.has(id)) continue;
-      const rootIndex = getRootIndex(live.root);
-      let ancestorRemoved = false;
-
-      for (let depth = 1; depth < live.path.length; depth++) {
-        const anc = rootIndex.find(live.path.slice(0, depth));
-
-        if (
-          anc &&
-          isElementNode(anc) &&
-          typeof anc.id === 'string' &&
-          removedStepIds.has(anc.id)
-        ) {
-          ancestorRemoved = true;
-          break;
-        }
-      }
-      if (ancestorRemoved) continue;
-    } else if (boundMap) {
-      const liveRootChange = boundMap.get(live.root);
-
-      if (liveRootChange) {
-        const { from } = getRootIndex(live.root).nodeRange(live.path);
-        let removedByChange = false;
-
-        liveRootChange.iterChangedRanges((fromBefore, toBefore) => {
-          if (fromBefore < toBefore && fromBefore <= from && from < toBefore) {
-            removedByChange = true;
-          }
-        });
-        if (removedByChange) continue;
-      }
-    }
-
-    if (canonicalJsonString(live.node) !== canonicalJsonString(node)) {
-      conflicting.push(id);
-    }
-  }
-
-  return conflicting.length > 0 ? Object.freeze(conflicting) : null;
 };
 
 type ImmutableRecordOps = ReadonlyMap<

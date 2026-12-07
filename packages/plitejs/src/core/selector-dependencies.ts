@@ -1,6 +1,4 @@
 import type {
-  AnyEditor,
-  EditorCommit,
   EditorCommitChangeKind,
   EditorCommitRuntimeChangeKind,
   EditorStateField,
@@ -13,7 +11,6 @@ import type {
   EditorStringKeyIndexHandle,
 } from '../interfaces/index-engine';
 import type { RecordSetHandle } from '../interfaces/schema';
-import { hasCommitNodeKeyAny } from './commit';
 import {
   type InternalAnyIndexHandle,
   getIndexDefinition,
@@ -218,12 +215,6 @@ const VALID_RUNTIME_CHANGE_KINDS = new Set<EditorCommitRuntimeChangeKind>([
   'selection',
   'text',
 ]);
-
-const DEFAULT_NODE_KINDS: readonly EditorCommitRuntimeChangeKind[] = [
-  'node',
-  'path',
-  'presence',
-];
 
 const validateRuntimeKind = (
   kind: unknown
@@ -721,114 +712,4 @@ export const selectorDependenciesSubscriptionKey = (
     view === null ? '' : view === 'any' ? '*' : [...view].sort().join(',');
 
   return `${commits}|${viewPart}`;
-};
-
-const hasNodeKeyInScope = (
-  commit: EditorCommit<any>,
-  root: ReturnType<AnyEditor['read']['view']['root']>,
-  nodeKey: NodeKey,
-  kind: EditorCommitRuntimeChangeKind
-): boolean =>
-  root !== undefined
-    ? commit.changed.hasNodeKey(nodeKey, kind, root)
-    : hasCommitNodeKeyAny(commit, nodeKey, kind);
-
-const matchesNodeKeyKind = (
-  commit: EditorCommit<any>,
-  root: ReturnType<AnyEditor['read']['view']['root']>,
-  nodeKey: NodeKey,
-  kind: EditorCommitRuntimeChangeKind
-): boolean => {
-  if (
-    kind === 'selection' &&
-    !commit.selectionChanged &&
-    (!commit.changed.hasAny('structure') ||
-      (!hasNodeKeyInScope(commit, root, nodeKey, 'path') &&
-        !hasNodeKeyInScope(commit, root, nodeKey, 'presence')))
-  ) {
-    return false;
-  }
-
-  return hasNodeKeyInScope(commit, root, nodeKey, kind);
-};
-
-export const commitMatchesSelectorDependencies = (
-  editor: AnyEditor,
-  commit: EditorCommit<any> | undefined,
-  deps: NormalizedSelectorDependencies
-): boolean => {
-  if (!commit) return selectorDependenciesWantCommits(deps);
-  if (deps.allCommits) return true;
-
-  for (const kind of deps.changeKinds) {
-    if (kind === 'selection') {
-      if (commit.selectionChanged || commit.changed.hasAny('selection')) {
-        return true;
-      }
-    } else if (kind === 'document' && commit.changed.hasAny('configuration')) {
-      return true;
-    } else if (commit.changed.hasAny(kind)) {
-      return true;
-    }
-  }
-
-  if (deps.stateFieldKeys.length > 0) {
-    if (commit.changed.hasAny('configuration')) {
-      return true;
-    }
-    for (const fieldKey of deps.stateFieldKeys) {
-      if (commit.dirtyStateKeys.includes(fieldKey)) {
-        return true;
-      }
-    }
-  }
-
-  if (deps.recordEntries.length > 0) {
-    if (
-      commit.changed.hasAny('configuration') ||
-      commit.changed.hasAny('replace')
-    ) {
-      return true;
-    }
-    if (commit.changed.hasAny('records')) {
-      const deltas = commit.changed.records();
-
-      for (const entry of deps.recordEntries) {
-        for (const delta of deltas) {
-          if (delta.recordSet !== entry.recordSet) continue;
-          if (entry.id !== null && delta.id !== entry.id) continue;
-          if (
-            entry.field !== null &&
-            !delta.changedFields.includes(entry.field)
-          ) {
-            continue;
-          }
-          return true;
-        }
-      }
-    }
-  }
-
-  if (deps.indexEntries.length > 0) {
-    return true;
-  }
-
-  if (deps.nodeEntries.length > 0) {
-    const root = editor.read.view.root();
-    for (const { kind, nodeKey } of deps.nodeEntries) {
-      if (kind !== null) {
-        if (matchesNodeKeyKind(commit, root, nodeKey, kind)) {
-          return true;
-        }
-      } else {
-        for (const defaultKind of DEFAULT_NODE_KINDS) {
-          if (matchesNodeKeyKind(commit, root, nodeKey, defaultKind)) {
-            return true;
-          }
-        }
-      }
-    }
-  }
-
-  return false;
 };

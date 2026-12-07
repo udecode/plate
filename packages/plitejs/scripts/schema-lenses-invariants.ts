@@ -53,10 +53,7 @@ import {
   translateDocumentWithSchemaLens,
   wrapNode,
 } from '../src/index';
-import {
-  createMemoryLocks,
-  createMemoryOutboxStore,
-} from '../src/sync/client/browser';
+import { createMemoryOutboxStore } from '../src/sync/client/browser';
 import { openSyncClient } from '../src/sync/client/client';
 import { createLocalOplog } from '../src/sync/local/index';
 import {
@@ -65,6 +62,7 @@ import {
   memoryStorage,
   type SyncGrant,
 } from '../src/sync/server/index';
+import { createMemoryLocks } from '../src/sync/wire/locks';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
 const isLight = process.argv.includes('--light');

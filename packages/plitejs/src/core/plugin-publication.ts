@@ -1624,17 +1624,6 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
   );
 };
 
-export const preparePluginPublication = (
-  editor: Editor,
-  input: PluginInput
-): PreparedPluginPublication =>
-  prepareScopedPluginPublication(
-    editor,
-    normalizePluginInput(input).map((plugin) =>
-      getDefined(createAuthoredPluginInput(plugin, editor))
-    )
-  );
-
 /**
  * Initial construction is the only publication allowed to fill root defaults.
  *

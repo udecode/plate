@@ -800,7 +800,7 @@ export const mapTextSelectionViaV4 = (
   ).selection;
 };
 
-export const tryExternalCarriedFormat = (
+const tryExternalCarriedFormat = (
   base: JsonEditorValue,
   edit: DocumentChange,
   editAfter: JsonEditorValue,

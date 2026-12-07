@@ -17,7 +17,7 @@ import { withLandedMarks } from '../core/selection-protocol';
 import type { AnyEditor } from '../interfaces/editor';
 import type { Batch } from './history';
 
-export const clonePoint = (point: Point, root?: string): Point => {
+const clonePoint = (point: Point, root?: string): Point => {
   const nextRoot = point.root ?? root;
 
   return {
@@ -104,7 +104,7 @@ const getBatchChangeRoot = <V extends Value>(
   return roots.length === 1 ? roots[0] : undefined;
 };
 
-export const getHistoricSelectionRoot = <V extends Value>(
+const getHistoricSelectionRoot = <V extends Value>(
   batch: Batch<V>,
   target: 'after' | 'before' = 'before'
 ): string | undefined => {

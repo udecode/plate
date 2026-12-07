@@ -27,10 +27,7 @@ import {
   liftLensChange,
   projectDocumentChange,
 } from '../src/index';
-import {
-  createMemoryLocks,
-  createMemoryOutboxStore,
-} from '../src/sync/client/browser';
+import { createMemoryOutboxStore } from '../src/sync/client/browser';
 import { openSyncClient } from '../src/sync/client/client';
 import {
   createSyncServer,
@@ -38,6 +35,7 @@ import {
   memoryStorage,
   type SyncGrant,
 } from '../src/sync/server/index';
+import { createMemoryLocks } from '../src/sync/wire/locks';
 import {
   parsePresenceServerFrame,
   SYNC_PRESENCE_PREFIX,

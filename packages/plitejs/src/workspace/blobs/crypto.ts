@@ -14,7 +14,7 @@ import {
   verifyKeyEpochGraph,
 } from '../../sync/local';
 import { isPlainObject } from '../../sync/wire/json';
-import { sha256HexSync, sha256Sync } from '../../sync/wire/sha256';
+import { sha256Sync } from '../../sync/wire/sha256';
 import {
   type BlobE2eeConfig,
   type BlobHash,
@@ -122,7 +122,7 @@ export const toBase64Url = (bytes: Uint8Array): string => {
     .replace(/=+$/, '');
 };
 
-export const fromBase64Url = (encoded: string): Uint8Array | null => {
+const fromBase64Url = (encoded: string): Uint8Array | null => {
   if (typeof encoded !== 'string' || !/^[A-Za-z0-9_-]*$/.test(encoded)) {
     return null;
   }
@@ -166,19 +166,6 @@ export const sha256BytesFast = async (
   }
 
   return sha256Sync(bytes);
-};
-
-/** Computes lowercase hex SHA-256 using native WebCrypto when available. */
-export const sha256HexFast = async (bytes: Uint8Array): Promise<BlobHash> => {
-  const subtle = globalThis.crypto?.subtle;
-
-  if (subtle) {
-    return bytesToHex(
-      new Uint8Array(await subtle.digest('SHA-256', toCryptoBytes(bytes)))
-    ) as BlobHash;
-  }
-
-  return sha256HexSync(bytes) as BlobHash;
 };
 
 /**
@@ -228,9 +215,7 @@ export const deriveBlobSlotId = async (
 };
 
 /** Imports a raw 32-byte per-object AES-256-GCM content key as a non-extractable `CryptoKey`. */
-export const importContentKey = async (
-  rawBytes: Uint8Array
-): Promise<CryptoKey> => {
+const importContentKey = async (rawBytes: Uint8Array): Promise<CryptoKey> => {
   if (rawBytes.byteLength !== 32) {
     throw new BlobStoreError(
       'corrupt-manifest',

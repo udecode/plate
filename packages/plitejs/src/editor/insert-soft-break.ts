@@ -1,6 +1,4 @@
-import { dispatchCommand } from '../core/command-registry';
 import { landTextWriteOutsideStruck } from '../core/content-landing';
-import { editorCommands } from '../core/editor-commands';
 import {
   getActiveEditorTransaction,
   getChildList,
@@ -88,8 +86,4 @@ export const applyInsertSoftBreak: EditorStaticApi['insertSoftBreak'] = (
   if (explicit) setCurrentMarks(editor, withoutTypedMarks(editor, explicit));
   setTypedMarks(editor, null);
   applyInsertTextCommand(editor, '\n');
-};
-
-export const insertSoftBreak: EditorStaticApi['insertSoftBreak'] = (editor) => {
-  dispatchCommand(editor, editorCommands.insertSoftBreak);
 };

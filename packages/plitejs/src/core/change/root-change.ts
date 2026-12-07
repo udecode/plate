@@ -6849,7 +6849,7 @@ export class RootChange {
   }
 }
 
-export const changeText = (
+const changeText = (
   document: DocumentIndex,
   path: readonly number[],
   from: number,

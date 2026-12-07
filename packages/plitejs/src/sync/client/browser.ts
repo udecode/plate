@@ -2,8 +2,6 @@ import { cloneValue } from '../../core/clone';
 import { createMemoryLocks, type SyncLocks } from '../wire/locks';
 import { applyWrite, type OutboxRecord, type OutboxStore } from './outbox';
 
-export { createMemoryLocks };
-
 /**
  * In-memory outbox store keeping unconfirmed batches and kept conflict cards
  * across transient disconnects and in-page React remounts.

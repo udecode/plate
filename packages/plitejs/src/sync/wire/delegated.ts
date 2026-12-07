@@ -5,13 +5,13 @@ import type {
 import { hasLoneSurrogate } from './json';
 
 /** Maximum UTF-16 code-unit length allowed for a sync actor identifier. */
-export const SYNC_MAX_ACTOR_LENGTH = 256;
+const SYNC_MAX_ACTOR_LENGTH = 256;
 
 /** Maximum number of delegated actor entries permitted on a single `SyncGrant`. */
 export const SYNC_MAX_DELEGATED_ACTORS = 256;
 
 /** Maximum UTF-16 code-unit length allowed for a delegated actor namespace prefix. */
-export const SYNC_MAX_DELEGATED_PREFIX_LENGTH = 128;
+const SYNC_MAX_DELEGATED_PREFIX_LENGTH = 128;
 
 /** Maximum serialized UTF-8 byte size allowed for `SyncGrant.meta`. */
 export const SYNC_MAX_GRANT_META_BYTES = 1024;
@@ -65,7 +65,7 @@ export const isValidDelegatedPrefix = (value: unknown): value is string => {
 const matchesProperPrefix = (prefix: string, candidate: string): boolean =>
   candidate.length > prefix.length && candidate.startsWith(prefix);
 
-export const isDelegatedActorWireEntry = (
+const isDelegatedActorWireEntry = (
   value: unknown
 ): value is SyncDelegatedActor => {
   if (typeof value === 'string') return isValidActor(value);

@@ -217,9 +217,7 @@ export type SyncWriteCheck = {
   ): SyncAtHead | SyncCover;
 };
 
-export type SyncClaimsReader = (
-  document: JsonEditorValue
-) => readonly ChangeClaim[];
+type SyncClaimsReader = (document: JsonEditorValue) => readonly ChangeClaim[];
 
 export type SyncAuthored = Readonly<{
   claimsIn: SyncClaimsReader;

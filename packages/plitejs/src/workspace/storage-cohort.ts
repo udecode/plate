@@ -21,7 +21,7 @@ const COHORT_RECORD_VERSION = 4;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const MAX_LOAD_DOC_RETRIES = 6;
 
-export type PersistedCohortDocRef = Readonly<{
+type PersistedCohortDocRef = Readonly<{
   baseSummaryMeta?: DocSummaryInput;
   chunkId: string;
   docHash: string;

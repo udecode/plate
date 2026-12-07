@@ -30,10 +30,7 @@ import {
   renameField,
   schema,
 } from '../src/index';
-import {
-  createMemoryLocks,
-  createMemoryOutboxStore,
-} from '../src/sync/client/browser';
+import { createMemoryOutboxStore } from '../src/sync/client/browser';
 import { openSyncClient } from '../src/sync/client/client';
 import { createPresenceTracker } from '../src/sync/client/presence';
 import { type Dial, socketTransport } from '../src/sync/client/transport';
@@ -51,6 +48,7 @@ import {
   memoryStorage,
 } from '../src/sync/server/index';
 import { connectLoopback } from '../src/sync/server/loopback';
+import { createMemoryLocks } from '../src/sync/wire/locks';
 import {
   SYNC_PRESENCE_PREFIX,
   type SyncPresencePeerState,

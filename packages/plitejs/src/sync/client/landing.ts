@@ -38,12 +38,7 @@ export type Landing = Readonly<{
   sourceWriter?: string;
 }>;
 
-export type LandingVerdict =
-  | 'failed'
-  | 'prepared'
-  | 'rewritten'
-  | 'stopped'
-  | null;
+type LandingVerdict = 'failed' | 'prepared' | 'rewritten' | 'stopped' | null;
 
 export type LandingOutcome = Readonly<{
   landedRevision?: number;

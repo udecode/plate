@@ -185,7 +185,6 @@
     "packages/plitejs/src/core/anchor-state.ts": ["RECOVERY_RECORD_SIZE"],
     "packages/plitejs/src/core/change-events.ts": ["forEachEditorNodeChange"],
     "packages/plitejs/src/core/change/record.ts": ["FactsJsonError"],
-    "packages/plitejs/src/core/change/root-change.ts": ["changeText"],
     "packages/plitejs/src/core/change/v4/types.ts": [
       "readV4BuilderFallbackDiffs",
       "resetV4BuilderFallbackDiffs"
@@ -194,16 +193,8 @@
       "registerEditorViewLifetimeCleanup"
     ],
     "packages/plitejs/src/core/height-map.ts": ["inspectHeightMapBalance"],
-    "packages/plitejs/src/core/plugin-publication.ts": [
-      "preparePluginPublication"
-    ],
-    "packages/plitejs/src/core/public-state.ts": ["setEditorMaxLength"],
     "packages/plitejs/src/core/schema-lens.ts": ["deriveSchemaLensWrapperId"],
-    "packages/plitejs/src/core/selector-dependencies.ts": [
-      "commitMatchesSelectorDependencies"
-    ],
     "packages/plitejs/src/core/sha256.ts": ["sha256BitLengthWords"],
-    "packages/plitejs/src/core/slice-fit.ts": ["fitSliceChildren"],
     "packages/plitejs/src/core/snapshot-index.ts": ["buildSnapshotIndex"],
     "packages/plitejs/src/core/view-state.ts": ["isEditorCompositionPending"],
     "packages/plitejs/src/diff/lib/comparison-internal.ts": [
@@ -235,59 +226,6 @@
     ],
     "packages/plitejs/src/editor/fragment.ts": ["fragment"],
     "packages/plitejs/src/editor/reach.ts": ["skippedAbove"],
-    "packages/plitejs/src/history/history-merge-policy.ts": ["groupRoots"],
-    "packages/plitejs/src/history/history-origin.ts": [
-      "isTrackActive",
-      "stepWindowTrack"
-    ],
-    "packages/plitejs/src/history/history-selection.ts": [
-      "clonePoint",
-      "getHistoricSelectionRoot"
-    ],
-    "packages/plitejs/src/history/history-selective.ts": [
-      "advanceDeleteBoundaries",
-      "checkRestoredBlockDivergence",
-      "detectDeletedParentRefusal",
-      "tryDeduplicatePeerTextRestore"
-    ],
-    "packages/plitejs/src/history/history-state.ts": ["getWorkingHistory"],
-    "packages/plitejs/src/history/history-store.ts": ["NO_FORGOTTEN"],
-    "packages/plitejs/src/history/history-superseded-effects.ts": [
-      "buildDropMapping",
-      "collectSupersededEffectKeys"
-    ],
-    "packages/plitejs/src/history/history-v4-adapters.ts": [
-      "tryExternalCarriedFormat"
-    ],
-    "packages/plitejs/src/interfaces/editor.ts": [
-      "addMark",
-      "collapse",
-      "delete",
-      "deselect",
-      "edges",
-      "fragment",
-      "hasBlocks",
-      "hasTexts",
-      "insertNode",
-      "insertNodes",
-      "insertSoftBreak",
-      "liftNodes",
-      "mergeNodes",
-      "moveNodes",
-      "previous",
-      "removeMark",
-      "removeNodes",
-      "reset",
-      "select",
-      "setNodes",
-      "setPoint",
-      "setSelection",
-      "splitNodes",
-      "toggleMark",
-      "unsetNodes",
-      "unwrapNodes",
-      "wrapNodes"
-    ],
     "packages/plitejs/src/internal/root-location.ts": [
       "getSelectionPatchInverseRoot",
       "getSelectionPatchRoot",
@@ -356,76 +294,16 @@
     "packages/plitejs/src/react/virtualized/use-height-map-viewport.ts": [
       "reconcileHeightMapKeys"
     ],
-    "packages/plitejs/src/sync/client/browser.ts": [
-      "createMemoryLocks",
-      "createMemoryOutboxStore"
-    ],
+    "packages/plitejs/src/sync/client/browser.ts": ["createMemoryOutboxStore"],
     "packages/plitejs/src/sync/client/presence.ts": [
-      "decodeWirePointToPoint",
-      "decodeWireSelectionToRange",
-      "encodePointToWire",
       "mapWireSelectionThroughChange"
     ],
-    "packages/plitejs/src/sync/cloudflare/connections.ts": [
-      "coreStateOf",
-      "deadlineOf",
-      "PENDING_HELLO_TIMEOUT_MS"
-    ],
-    "packages/plitejs/src/sync/cloudflare/room.ts": ["roomServer"],
-    "packages/plitejs/src/sync/local/crypto.ts": [
-      "formatOpId",
-      "fromBase64Url",
-      "sha256Hex",
-      "toBase64Url"
-    ],
-    "packages/plitejs/src/sync/local/oplog-format.ts": [
-      "LocalSyncError",
-      "sha256HexSync",
-      "sha256Sync"
-    ],
     "packages/plitejs/src/sync/local/ratchet-tree.ts": [
-      "ancestorsUpTo",
-      "computeActiveRootIndex",
-      "computeMerkleTreeHash",
-      "computeNodeSecretCommit",
-      "deriveEpochHkdfKeyFromRootSecret",
-      "deriveParentNodeSecret",
-      "deriveX25519KeyPairFromSecret",
-      "isLeafNodeIndex",
-      "isPowerOfTwo",
-      "leafToNodeIndex",
-      "leftChild",
-      "nextPowerOfTwo",
-      "nodeLevel",
-      "nodeToLeafIndex",
-      "parentNode",
-      "rightChild",
-      "siblingNode",
-      "subtreeLeafBounds",
-      "unwrapTreeSecretForNode",
-      "wrapTreeSecretForNode"
+      "deriveX25519KeyPairFromSecret"
     ],
     "packages/plitejs/src/sync/plugin.ts": ["registerSyncTestDrivers"],
-    "packages/plitejs/src/sync/server/grant.ts": ["readJsonMeta"],
-    "packages/plitejs/src/sync/server/storage-helpers.ts": [
-      "normalizeTopicsFilter"
-    ],
-    "packages/plitejs/src/sync/server/v4-admission.ts": ["REPAIR_SCOPE"],
-    "packages/plitejs/src/sync/wire/delegated.ts": [
-      "isDelegatedActorWireEntry",
-      "SYNC_MAX_ACTOR_LENGTH",
-      "SYNC_MAX_DELEGATED_PREFIX_LENGTH"
-    ],
-    "packages/plitejs/src/sync/wire/json.ts": ["cloneJsonValue"],
-    "packages/plitejs/src/sync/wire/multi-tab-mux.ts": [
-      "encodeMuxOpen",
-      "isValidMuxChannelId"
-    ],
+    "packages/plitejs/src/sync/wire/multi-tab-mux.ts": ["encodeMuxOpen"],
     "packages/plitejs/src/sync/wire/presence.ts": ["SYNC_MAX_PRESENCE_BYTES"],
-    "packages/plitejs/src/sync/wire/sha256.ts": ["sha256BitLengthWords"],
-    "packages/plitejs/src/sync/wire/storage-adapter.ts": [
-      "storageKeyStartsWith"
-    ],
     "packages/plitejs/src/sync/wire/transport.ts": ["readServerMessage"],
     "packages/plitejs/src/transforms-text/insert-text.ts": ["createTypedText"],
     "packages/plitejs/src/utils/node-keys.ts": ["MAX_DEFERRED_NODE_KEY_STEPS"],
@@ -434,30 +312,7 @@
       "getWordDistance",
       "getWordSegments",
       "splitByCharacterDistance"
-    ],
-    "packages/plitejs/src/workspace/blobs/crypto.ts": [
-      "fromBase64Url",
-      "importContentKey",
-      "sha256HexFast"
-    ],
-    "packages/plitejs/src/workspace/query/ivm/operators.ts": [
-      "createIvmProject"
-    ],
-    "packages/plitejs/src/workspace/query/schema.ts": [
-      "DEFAULT_TABLE_PREFIX",
-      "ftsTokenizerSqlClause",
-      "MIN_SQLITE_VERSION",
-      "validateTokenizer"
-    ],
-    "packages/plitejs/src/workspace/query/sql-compiler.ts": [
-      "assertValidRecordFilter",
-      "reconstructJsonValueFromSqlite"
-    ],
-    "packages/plitejs/src/workspace/server/multiplex.ts": [
-      "SYNC_MAX_MUX_CHANNELS",
-      "SYNC_MUX_PREFIX"
-    ],
-    "packages/plitejs/src/workspace/workspace.ts": ["isStagedBranchEditor"]
+    ]
   },
   "knip/unused-file": {},
   "knip/unused-type": {
@@ -542,11 +397,6 @@
       "RecordedTextStrike"
     ],
     "packages/plitejs/src/authored/tree/resolve.ts": ["DecidingCards"],
-    "packages/plitejs/src/core/authored-runtime.ts": ["SyncClaimsReader"],
-    "packages/plitejs/src/core/change/record.ts": [
-      "FactFaultReason",
-      "FactTable"
-    ],
     "packages/plitejs/src/diff/lib/comparison-align.ts": [
       "Anchor",
       "WholeRange"
@@ -559,9 +409,6 @@
       "ProjectedEditorViewCommit"
     ],
     "packages/plitejs/src/history/history-codec.ts": ["HistoryBatchJSON"],
-    "packages/plitejs/src/history/history-selective.ts": [
-      "PeerTextRestoreDedupResult"
-    ],
     "packages/plitejs/src/internal/root-location.ts": ["RootVisibility"],
     "packages/plitejs/src/pagination/frame-cache.internal.ts": [
       "CachedTableRowMetrics",
@@ -580,50 +427,9 @@
     "packages/plitejs/src/react/editable/root-interaction-controller.ts": [
       "RootInteractionEditor"
     ],
-    "packages/plitejs/src/sync/client/client.ts": ["SyncClientDecisions"],
-    "packages/plitejs/src/sync/client/landing.ts": ["LandingVerdict"],
-    "packages/plitejs/src/sync/client/outbox.ts": [
-      "Confirmed",
-      "Decision",
-      "DelegatedWriterHead"
-    ],
-    "packages/plitejs/src/sync/cloudflare/connections.ts": ["DueConnection"],
-    "packages/plitejs/src/sync/local/oplog-format.ts": ["OplogWireKind"],
-    "packages/plitejs/src/sync/local/ratchet-tree.ts": [
-      "RatchetInternalNode",
-      "RatchetPathCiphertext",
-      "RatchetPathEntry"
-    ],
-    "packages/plitejs/src/sync/plugin.ts": ["SyncTestDrivers"],
-    "packages/plitejs/src/sync/server/grant.ts": ["SyncClaimsReader"],
-    "packages/plitejs/src/sync/wire/protocol.ts": [
-      "SyncGrantMessage",
-      "SyncSettled"
-    ],
-    "packages/plitejs/src/sync/wire/transport.ts": ["SyncPeer"],
     "packages/plitejs/src/transforms-text/delete-text-grid.ts": [
       "GridSafeStep"
     ],
-    "packages/plitejs/src/utils/string.ts": ["WordSegment"],
-    "packages/plitejs/src/workspace/coordinated-cohort.ts": [
-      "CrossTabCohortCommitPayload",
-      "CrossTabCohortDeltaMessage",
-      "CrossTabCohortWireCommitDoc",
-      "MutablePendingCohortDoc"
-    ],
-    "packages/plitejs/src/workspace/query/ivm/host.ts": ["LiveCommitPlan"],
-    "packages/plitejs/src/workspace/query/ivm/operators.ts": [
-      "IvmAggregateMetricSpec",
-      "IvmSortTopKSnapshot"
-    ],
-    "packages/plitejs/src/workspace/query/ivm/plan.ts": [
-      "LiveQueryPipelineStepResult"
-    ],
-    "packages/plitejs/src/workspace/query/store-hierarchy.ts": [
-      "CompiledHierarchyChunk"
-    ],
-    "packages/plitejs/src/workspace/storage-cohort.ts": [
-      "PersistedCohortDocRef"
-    ]
+    "packages/plitejs/src/utils/string.ts": ["WordSegment"]
   }
 }

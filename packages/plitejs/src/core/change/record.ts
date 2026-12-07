@@ -73,9 +73,9 @@ export type ChangeFacts =
 
 type RecordedFacts = Extract<ChangeFacts, { kind: 'recorded' }>;
 
-export type FactTable = keyof RootFacts;
+type FactTable = keyof RootFacts;
 
-export type FactFaultReason =
+type FactFaultReason =
   | 'copy'
   | 'kept'
   | 'kind'

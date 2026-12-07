@@ -868,7 +868,8 @@
         "$TURBO_ROOT$/packages/plitejs/src/dom/index.ts",
         "$TURBO_ROOT$/packages/plitejs/src/dom/utils/environment.ts",
         "$TURBO_ROOT$/packages/plitejs/src/dom/utils/hotkeys.ts",
-        "$TURBO_ROOT$/packages/plitejs/test/tsconfig.json"
+        "$TURBO_ROOT$/packages/plitejs/test/tsconfig.json",
+        "test/support/editor-helpers.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -899,6 +900,7 @@
         "$TURBO_ROOT$/packages/plitejs/test/history/undo/**",
         "$TURBO_ROOT$/packages/plitejs/test/tsconfig.json",
         "test/support/authored.ts",
+        "test/support/editor-helpers.ts",
         "test/support/first-write-model.ts",
         "test/support/recording-laws.ts",
         "test/support/schema.ts",
@@ -976,6 +978,7 @@
         "$TURBO_ROOT$/packages/plitejs/test/tsconfig.json",
         "$TURBO_ROOT$/tooling/config/vitest-load-trace.mjs",
         "test/support/authored.ts",
+        "test/support/editor-helpers.ts",
         "test/support/schema.ts",
         "test/support/sync-client.ts",
         "test/support/sync-host.ts",

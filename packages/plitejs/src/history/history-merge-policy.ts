@@ -239,7 +239,7 @@ const sameStrings = (left: readonly string[], right: readonly string[]) =>
   left.length === right.length &&
   left.every((item, index) => item === right[index]);
 
-export const groupRoots = (group: HistoryBatchGroup): readonly RootKey[] =>
+const groupRoots = (group: HistoryBatchGroup): readonly RootKey[] =>
   group.kind === 'effects'
     ? []
     : group.kind === 'text'

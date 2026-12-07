@@ -74,7 +74,7 @@ const textStreamLengthOf = (node: JsonElementNode): number => {
  * Encodes a Plite `Point` (in `root`) as a v4 element-ID + text-stream offset
  * so remote peers can project it across concurrent edits.
  */
-export const encodePointToWire = (
+const encodePointToWire = (
   value: JsonEditorValue,
   point: Point,
   root: string = MAIN_ROOT_KEY
@@ -248,7 +248,7 @@ const findElementById = (
  * Decodes a v4 wire point back to a live Plite `Point` on `value`. Returns
  * `null` if the target element no longer exists in `value`.
  */
-export const decodeWirePointToPoint = (
+const decodeWirePointToPoint = (
   value: JsonEditorValue,
   wire: SyncWirePoint,
   hint?: Readonly<{ path: Path; root: string }> | null
@@ -326,20 +326,6 @@ export const decodeWirePointToPoint = (
   }
 
   return null;
-};
-
-export const decodeWireSelectionToRange = (
-  value: JsonEditorValue,
-  wire: SyncWireSelection | null
-): Range | null => {
-  if (!wire) return null;
-
-  const anchor = decodeWirePointToPoint(value, wire.anchor);
-  const focus = decodeWirePointToPoint(value, wire.focus);
-
-  if (!anchor || !focus) return null;
-
-  return { anchor, focus };
 };
 
 const PRESENCE_POINT_OPTIONS: MapV4PointOptions = {

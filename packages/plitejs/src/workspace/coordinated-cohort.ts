@@ -33,7 +33,7 @@ export type CrossTabCohortCommitDoc = Readonly<{
   summary: DocSummary;
 }>;
 
-export type MutablePendingCohortDoc = {
+type MutablePendingCohortDoc = {
   change?: DocumentChange;
   docId: DocId;
   document: EditorDocumentValue;
@@ -47,7 +47,7 @@ export type CohortRebaseContext = Readonly<{
   queuedDocsById: ReadonlyMap<DocId, MutablePendingCohortDoc[]>;
 }>;
 
-export type CrossTabCohortWireCommitDoc = Readonly<{
+type CrossTabCohortWireCommitDoc = Readonly<{
   baseDoc?: EditorDocumentValue;
   baseVersion: number;
   change?: DocumentChangeJson;
@@ -57,7 +57,7 @@ export type CrossTabCohortWireCommitDoc = Readonly<{
   summary: DocSummary;
 }>;
 
-export type CrossTabCohortCommitPayload = Readonly<{
+type CrossTabCohortCommitPayload = Readonly<{
   commitId: string;
   deletes: readonly DocId[];
   docs: readonly CrossTabCohortWireCommitDoc[];
@@ -78,7 +78,7 @@ export type CrossTabCohortAuthoritativeOp =
       version: number;
     }>;
 
-export type CrossTabCohortDeltaMessage = Readonly<{
+type CrossTabCohortDeltaMessage = Readonly<{
   cohortSeq: number;
   commitId: string;
   ops: readonly CrossTabCohortAuthoritativeOp[];
