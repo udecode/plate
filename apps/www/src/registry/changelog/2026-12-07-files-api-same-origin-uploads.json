@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-files-api-same-origin-uploads",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-files-api-same-origin-uploads.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Always allow same-origin uploads alongside configured allowedOrigins in createFilesGateway",
+  "targets": [
+    {
+      "name": "files-api",
+      "files": ["apps/www/src/registry/lib/files.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-files-api-always-allow-same-origin-44c3a8ce",
+      "kind": "fix",
+      "summary": "Always allow same-origin uploads alongside configured allowedOrigins in createFilesGateway",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["files-api"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-files-api-same-origin-uploads",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

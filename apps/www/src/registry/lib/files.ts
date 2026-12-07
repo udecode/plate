@@ -185,10 +185,14 @@ export const createFilesGateway = (options: FilesGatewayOptions) => {
       });
       let rejection: Response | undefined;
       const { onUploadComplete } = options;
+      const extraAllowedOrigins = options.allowedOrigins?.filter(Boolean);
+      const allowedOrigins = extraAllowedOrigins?.length
+        ? [...new Set([url.origin, ...extraAllowedOrigins])]
+        : undefined;
       const router = createFilesRouter({
         files,
         secret: options.secret,
-        allowedOrigins: options.allowedOrigins && [...options.allowedOrigins],
+        allowedOrigins,
         onUploadComplete: onUploadComplete
           ? async ({ file, req: completeReq }) => {
               const result = await onUploadComplete({
