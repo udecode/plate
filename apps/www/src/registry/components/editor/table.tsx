@@ -30,6 +30,7 @@ import {
   ItalicIcon,
   MinusIcon,
   PaintBucketIcon,
+  PinIcon,
   PlusIcon,
   Rows3Icon,
   SlidersHorizontalIcon,
@@ -3295,6 +3296,7 @@ function RowDragHandle({
                   });
                 }}
               >
+                <PinIcon />
                 Repeat header on pages
               </DropdownMenuCheckboxItem>
             )}
