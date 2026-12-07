@@ -13,7 +13,11 @@ import type {
   Value,
 } from '../..';
 import { NodeApi } from '../..';
-import { getEditorCommitSnapshot, keyMovedAt } from '../../core/commit';
+import {
+  getEditorCommitRootShiftBand,
+  getEditorCommitSnapshot,
+  keyMovedAt,
+} from '../../core/commit';
 import { readSnapshotRootNodeKeys } from '../../core/snapshot-index';
 import { isDOMElement } from '../../dom';
 import {
@@ -258,7 +262,7 @@ const syncPliteElementPath = ({
 
 type RootShiftBand = Readonly<{
   bLen: number;
-  beforeRootKeys: readonly NodeKey[];
+  beforeRootKeyAt: (index: number) => NodeKey | null;
   prefixLen: number;
   rootDelta: number;
   suffixBeforeStart: number;
@@ -267,65 +271,40 @@ type RootShiftBand = Readonly<{
 const computeRootShiftBand = <V extends Value>(
   commit: EditorCommit<V> | undefined,
   snapshot: EditorSnapshot<V> | undefined,
-  root: NamedRootKey | undefined
+  root: NamedRootKey | undefined,
+  mountedCount: number
 ): RootShiftBand | null => {
   if (!commit || !snapshot) return null;
 
   const internalRoot = root ?? 'main';
+  const band = getEditorCommitRootShiftBand(commit, internalRoot);
+
+  if (!band) return null;
+
   const beforeSnapshot = getEditorCommitSnapshot(
     commit,
     internalRoot,
     'before'
   );
-  const beforeChildren = beforeSnapshot.children;
-  const afterChildren = snapshot.children;
-  const beforeRootKeys = readSnapshotRootNodeKeys(beforeSnapshot.index);
-  const afterRootKeys = readSnapshotRootNodeKeys(snapshot.index);
-
-  if (
-    !beforeRootKeys ||
-    !afterRootKeys ||
-    beforeRootKeys.length !== beforeChildren.length ||
-    afterRootKeys.length !== afterChildren.length
-  ) {
-    return null;
-  }
-
-  const bLen = beforeChildren.length;
-  const aLen = afterChildren.length;
-  const minLen = Math.min(bLen, aLen);
-  let prefixLen = 0;
-
-  while (
-    prefixLen < minLen &&
-    beforeChildren[prefixLen] === afterChildren[prefixLen] &&
-    beforeRootKeys[prefixLen] === afterRootKeys[prefixLen]
-  ) {
-    prefixLen += 1;
-  }
-
-  const remBefore = bLen - prefixLen;
-  const remAfter = aLen - prefixLen;
-  const minRem = Math.min(remBefore, remAfter);
-  let suffixLen = 0;
-
-  while (
-    suffixLen < minRem &&
-    beforeChildren[bLen - 1 - suffixLen] ===
-      afterChildren[aLen - 1 - suffixLen] &&
-    beforeRootKeys[bLen - 1 - suffixLen] === afterRootKeys[aLen - 1 - suffixLen]
-  ) {
-    suffixLen += 1;
-  }
-
-  if (prefixLen === 0 && suffixLen === 0) return null;
+  let beforeRootKeys: readonly NodeKey[] | null | undefined;
 
   return {
-    bLen,
-    beforeRootKeys,
-    prefixLen,
-    rootDelta: aLen - bLen,
-    suffixBeforeStart: bLen - suffixLen,
+    ...band,
+    beforeRootKeyAt: (index) => {
+      if (beforeRootKeys === undefined) {
+        if (mountedCount * 4 >= band.bLen) {
+          const keys = readSnapshotRootNodeKeys(beforeSnapshot.index);
+
+          beforeRootKeys = keys?.length === band.bLen ? keys : null;
+        } else {
+          beforeRootKeys = null;
+        }
+      }
+
+      return beforeRootKeys
+        ? (beforeRootKeys[index] ?? null)
+        : beforeSnapshot.index.keyAt([index]);
+    },
   };
 };
 
@@ -339,24 +318,23 @@ const shiftPathByBand = (
   if (rootIndex === undefined || rootIndex < 0 || rootIndex >= band.bLen) {
     return 'unknown';
   }
-  if (prevPath.length === 1 && band.beforeRootKeys[rootIndex] !== nodeKey) {
+  if (rootIndex >= band.prefixLen && rootIndex < band.suffixBeforeStart) {
+    return 'unknown';
+  }
+  if (prevPath.length === 1 && band.beforeRootKeyAt(rootIndex) !== nodeKey) {
     return 'unknown';
   }
   if (rootIndex < band.prefixLen) {
     return 'unchanged';
   }
-  if (rootIndex >= band.suffixBeforeStart) {
-    if (band.rootDelta === 0) return 'unchanged';
-    const nextRootIndex = rootIndex + band.rootDelta;
+  if (band.rootDelta === 0) return 'unchanged';
+  const nextRootIndex = rootIndex + band.rootDelta;
 
-    return prevPath.length === 1
-      ? ([nextRootIndex] as Path)
-      : prevPath.length === 2
-        ? ([nextRootIndex, prevPath[1]] as Path)
-        : ([nextRootIndex, ...prevPath.slice(1)] as Path);
-  }
-
-  return 'unknown';
+  return prevPath.length === 1
+    ? ([nextRootIndex] as Path)
+    : prevPath.length === 2
+      ? ([nextRootIndex, prevPath[1]] as Path)
+      : ([nextRootIndex, ...prevPath.slice(1)] as Path);
 };
 
 export const syncPliteNodePathBindingsToDOM = <V extends Value>(
@@ -374,7 +352,12 @@ export const syncPliteNodePathBindingsToDOM = <V extends Value>(
 
   const syncAll = () => {
     const pathElementMap = getPathElementMap(editor);
-    const shiftBand = computeRootShiftBand(commit, snapshot, root);
+    const shiftBand = computeRootShiftBand(
+      commit,
+      snapshot,
+      root,
+      (runtimeElementMap?.size ?? 0) + (flowElementMap?.size ?? 0)
+    );
     let snapshotIndex:
       | Readonly<{ pathOf: (key: NodeKey) => Path | null }>
       | undefined = snapshot?.index;

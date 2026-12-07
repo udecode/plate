@@ -156,6 +156,9 @@ type EditorCommitSnapshotSource = Readonly<{
   beforeIndexAt?: (root: RootKey) => SnapshotIndex | undefined;
   beforeValue: EditorDocumentValue;
   editor: Editor;
+  recreatedRoots: ReadonlySet<RootKey>;
+  rekeyedRoots: ReadonlySet<RootKey>;
+  replace: boolean;
   schemas: SchemaSides;
   value: EditorDocumentValue;
 }>;
@@ -304,6 +307,114 @@ export const getDocumentValueNode = (
     valueRootNodes(value, root) as NodeList<Descendant>,
     path
   );
+
+type CommitRootShiftBand = Readonly<{
+  bLen: number;
+  prefixLen: number;
+  rootDelta: number;
+  suffixBeforeStart: number;
+}>;
+
+const boundaryTopLevelIndexAt = (
+  document: DocumentIndex,
+  position: number,
+  side: -1 | 1
+) => {
+  const boundary = document.childBoundaryAt(position);
+
+  if (boundary && boundary.parentPath.length === 0) {
+    return side === 1 ? boundary.index : boundary.index - 1;
+  }
+
+  const [outer] = document.openContextAt(position);
+
+  return outer ? outer.path[0] : side === 1 ? document.size : -1;
+};
+
+/**
+ * Unchanged top-level prefix and suffix bands for a commit on one root,
+ * computed from token ranges without materializing lazy root arrays.
+ *
+ * @internal
+ */
+export const getEditorCommitRootShiftBand = (
+  commit: EditorCommit,
+  root: RootKey = 'main'
+): CommitRootShiftBand | null => {
+  const source = EDITOR_COMMIT_SNAPSHOT_SOURCES.get(commit);
+
+  if (
+    !source ||
+    source.replace ||
+    source.recreatedRoots.has(root) ||
+    source.rekeyedRoots.has(root) ||
+    commit.changes.createRoots.has(root) ||
+    commit.changes.deleteRoots.has(root)
+  ) {
+    return null;
+  }
+
+  const beforeDocument = valueRootIndex(source.beforeValue, root);
+  const afterDocument = valueRootIndex(source.value, root);
+  const bLen = beforeDocument.size;
+  const aLen = afterDocument.size;
+  const unchangedBand = (): CommitRootShiftBand | null =>
+    bLen !== aLen || bLen === 0
+      ? null
+      : {
+          bLen,
+          prefixLen: bLen,
+          rootDelta: 0,
+          suffixBeforeStart: bLen,
+        };
+  const change = getInternalDocumentRootChange(commit.changes, root);
+
+  if (!change) return unchangedBand();
+
+  let minBefore = bLen;
+  let maxBefore = -1;
+  let minAfter = aLen;
+  let maxAfter = -1;
+  let sawRange = false;
+
+  change.iterChangedRanges((fromBefore, toBefore, fromAfter, toAfter) => {
+    sawRange = true;
+    minBefore = Math.min(
+      minBefore,
+      boundaryTopLevelIndexAt(beforeDocument, fromBefore, 1)
+    );
+    maxBefore = Math.max(
+      maxBefore,
+      boundaryTopLevelIndexAt(beforeDocument, toBefore, -1)
+    );
+    minAfter = Math.min(
+      minAfter,
+      boundaryTopLevelIndexAt(afterDocument, fromAfter, 1)
+    );
+    maxAfter = Math.max(
+      maxAfter,
+      boundaryTopLevelIndexAt(afterDocument, toAfter, -1)
+    );
+  });
+
+  if (!sawRange) return unchangedBand();
+
+  const prefixLen = Math.max(0, Math.min(minBefore, minAfter, bLen, aLen));
+  const suffixLen = Math.max(
+    0,
+    Math.min(bLen - (maxBefore + 1), aLen - (maxAfter + 1))
+  );
+  const suffixBeforeStart = Math.max(prefixLen, bLen - suffixLen);
+
+  if (prefixLen === 0 && suffixBeforeStart >= bLen) return null;
+
+  return {
+    bLen,
+    prefixLen,
+    rootDelta: aLen - bLen,
+    suffixBeforeStart,
+  };
+};
 
 /**
  * Return a commit's whole document value, its named roots included.
@@ -1843,6 +1954,9 @@ export const createEditorCommit = <V extends Value>(
     beforeIndexAt,
     beforeValue,
     editor,
+    recreatedRoots,
+    rekeyedRoots,
+    replace,
     schemas,
     value: afterValue,
   });
