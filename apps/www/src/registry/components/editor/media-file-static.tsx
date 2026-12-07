@@ -3,6 +3,7 @@ import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
 
 import { CaptionStatic } from './caption-static';
+import { MiddleTruncate } from './middle-truncate';
 
 export function FileElementStatic(
   props: EditorElementProps<typeof BaseFilePlugin>
@@ -20,10 +21,10 @@ export function FileElementStatic(
           rel="noopener noreferrer"
           target="_blank"
         >
-          <div className="flex items-center gap-1 p-1">
+          <div className="flex min-w-0 items-center gap-1 p-1">
             <svg
               aria-hidden="true"
-              className="size-5"
+              className="size-5 shrink-0"
               fill="none"
               stroke="currentColor"
               strokeLinecap="round"
@@ -36,7 +37,7 @@ export function FileElementStatic(
               <path d="M12 12v6" />
               <path d="m15 15-3-3-3 3" />
             </svg>
-            <div>{name || url}</div>
+            <MiddleTruncate>{name || url}</MiddleTruncate>
           </div>
         </a>
         <CaptionStatic align="start" element={props.element}>

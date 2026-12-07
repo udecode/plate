@@ -60,6 +60,7 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { FixedToolbarKit } from '@/registry/components/editor/fixed-toolbar-buttons';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import {
   UserDirectoryProvider,
@@ -669,7 +670,7 @@ function RawSpanPane({
     >
       <header className="flex min-h-10 flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
         <b className="font-medium text-foreground">Raw .md</b>
-        <span className="truncate font-mono">{fileName}</span>
+        <MiddleTruncate className="font-mono">{fileName}</MiddleTruncate>
         {preset && (
           <Button
             className="ms-auto"
@@ -1293,9 +1294,9 @@ export function GitSyncWorkbench({
       {/* Slim top toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <FileCodeIcon className="size-4 text-muted-foreground" />
-            <span>{filePath}</span>
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
+            <FileCodeIcon className="size-4 shrink-0 text-muted-foreground" />
+            <MiddleTruncate>{filePath}</MiddleTruncate>
           </span>
           <Badge className="gap-1 font-normal" variant="secondary">
             <Code2Icon className="size-3" />

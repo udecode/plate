@@ -51,6 +51,7 @@ import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { LinkKit } from '@/registry/components/editor/link';
 import { ListKit } from '@/registry/components/editor/list';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   createReferenceWorkspaceStore,
@@ -445,11 +446,11 @@ export function MarkdownVaultBridgeWorkspace() {
                 size="sm"
                 variant="ghost"
               >
-                <FileTextIcon className="text-muted-foreground" />
-                <span className="truncate font-mono text-xs">
+                <FileTextIcon className="shrink-0 text-muted-foreground" />
+                <MiddleTruncate className="font-mono text-xs">
                   {fileName(activePath)}
-                </span>
-                <ChevronDownIcon className="text-muted-foreground" />
+                </MiddleTruncate>
+                <ChevronDownIcon className="shrink-0 text-muted-foreground" />
               </Button>
             </PopoverTrigger>
             <PopoverContent align="start" className="w-80 p-0">
@@ -471,8 +472,11 @@ export function MarkdownVaultBridgeWorkspace() {
                       <FileTextIcon className="size-4 shrink-0 text-muted-foreground" />
                       <span className="grid min-w-0 flex-1">
                         <span className="truncate">{note.title}</span>
-                        <span className="truncate font-mono text-xs text-muted-foreground">
-                          {`${fileName(note.path)} · ${note.outgoing} out · ${note.backlinks} backlinks`}
+                        <span className="flex min-w-0 items-center gap-1 font-mono text-xs text-muted-foreground">
+                          <MiddleTruncate>{fileName(note.path)}</MiddleTruncate>
+                          <span className="shrink-0">
+                            {`· ${note.outgoing} out · ${note.backlinks} backlinks`}
+                          </span>
                         </span>
                       </span>
                       {note.path === activePath && (
@@ -511,7 +515,9 @@ export function MarkdownVaultBridgeWorkspace() {
             <PopoverContent align="start" className="w-80 text-xs">
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
                 <dt className="text-muted-foreground">File</dt>
-                <dd className="truncate font-mono">{activePath}</dd>
+                <dd className="flex min-w-0 font-mono">
+                  <MiddleTruncate>{activePath}</MiddleTruncate>
+                </dd>
                 {cloudSafe.ok ? (
                   <>
                     <dt className="text-muted-foreground">Receipt</dt>
@@ -620,7 +626,9 @@ export function MarkdownVaultBridgeWorkspace() {
           <section className="flex min-h-104 min-w-0 flex-col lg:h-136">
             <header className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
               <b className="font-medium text-foreground">Disk</b>
-              <span className="font-mono">{fileName(activePath)}</span>
+              <MiddleTruncate className="font-mono">
+                {fileName(activePath)}
+              </MiddleTruncate>
               <Button
                 className="font-mono"
                 data-vault-action="toggle-private"
@@ -677,8 +685,10 @@ export function MarkdownVaultBridgeWorkspace() {
             data-conflict-path={sidecar.path}
           >
             <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs">
-              <TriangleAlertIcon className="size-4 text-amber-600 dark:text-amber-400" />
-              <span className="truncate font-mono">{sidecar.path}</span>
+              <TriangleAlertIcon className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <MiddleTruncate className="font-mono">
+                {sidecar.path}
+              </MiddleTruncate>
               <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-amber-800 dark:text-amber-200">
                 Non-destructive sidecar
               </span>

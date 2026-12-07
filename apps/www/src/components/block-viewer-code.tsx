@@ -34,6 +34,7 @@ import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { toShellPackageArguments } from '@/lib/registry-install';
 import type { FileTree } from '@/lib/rehype-utils';
 import { cn } from '@/lib/utils';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
 import { useBlockViewer } from './block-viewer';
 
@@ -88,7 +89,9 @@ export function BlockViewerCode({
           data-language={language}
         >
           {getIconForLanguageExtension(language)}
-          <span className="min-w-0 flex-1 truncate">{file.target}</span>
+          <MiddleTruncate className="flex-1">
+            {file.target ?? ''}
+          </MiddleTruncate>
           <div className="flex items-center gap-2">
             {dependencies.length > 0 && (
               <CopyNpmCommandButton
@@ -170,7 +173,7 @@ function Tree({ index, item }: { index: number; item: FileTree }) {
         >
           <ChevronRight className="invisible shrink-0" />
           <File className="size-4 shrink-0" />
-          <span className="truncate">{item.name}</span>
+          <MiddleTruncate>{item.name}</MiddleTruncate>
         </SidebarMenuButton>
       </SidebarMenuItem>
     );
@@ -195,7 +198,7 @@ function Tree({ index, item }: { index: number; item: FileTree }) {
           >
             <ChevronRight className="size-4 shrink-0 transition-transform" />
             <Folder className="size-4 shrink-0" />
-            <span className="truncate">{item.name}</span>
+            <MiddleTruncate>{item.name}</MiddleTruncate>
           </SidebarMenuButton>
         </CollapsibleTrigger>
         <CollapsibleContent>

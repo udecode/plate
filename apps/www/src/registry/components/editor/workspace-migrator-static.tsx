@@ -2,6 +2,7 @@ import type { MigrationReport } from 'platejs/workspace/migrator';
 import * as React from 'react';
 
 import { cn } from '@/lib/utils';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
 export function WorkspaceMigratorStatic({
   className,
@@ -53,7 +54,9 @@ export function WorkspaceMigratorStatic({
                 className="flex items-center justify-between gap-2 rounded-md border border-border/60 px-2.5 py-1.5"
                 key={doc.vaultPath}
               >
-                <span className="truncate font-mono">{doc.vaultPath}</span>
+                <MiddleTruncate className="font-mono">
+                  {doc.vaultPath}
+                </MiddleTruncate>
                 <span className="shrink-0 text-[11px] text-muted-foreground">
                   {doc.cloudSafe.private ? 'CloudSafe: private' : 'Cloud-ready'}
                 </span>

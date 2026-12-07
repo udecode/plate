@@ -9,6 +9,7 @@ import {
   getCodeBlockTitle,
 } from '@/registry/components/editor/code-block-languages';
 import { createCodeBlockLowlight } from '@/registry/components/editor/code-block-lowlight';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
 export function CodeBlockElementStatic({
   lineWrap = false,
@@ -34,9 +35,9 @@ export function CodeBlockElementStatic({
             contentEditable={false}
             data-slot="code-block-header"
           >
-            <span className="truncate font-mono text-xs text-muted-foreground">
+            <MiddleTruncate className="font-mono text-xs text-muted-foreground">
               {title}
-            </span>
+            </MiddleTruncate>
             {showLanguageLabel && languageLabel && (
               <span className="shrink-0 px-2 text-xs text-muted-foreground">
                 {languageLabel}

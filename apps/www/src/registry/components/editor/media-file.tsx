@@ -15,6 +15,7 @@ import * as React from 'react';
 
 import { Caption } from './caption';
 import { MediaToolbar } from './media-toolbar';
+import { MiddleTruncate } from './middle-truncate';
 
 export function FileElement(props: EditorElementProps<typeof FilePlugin>) {
   const editor = useEditor();
@@ -55,9 +56,11 @@ export function FileElement(props: EditorElementProps<typeof FilePlugin>) {
                 }
               }}
             >
-              <div className={cn('flex items-center gap-1 p-1')}>
-                <FileUp className="size-5" />
-                <div>{props.element.name || props.element.url}</div>
+              <div className={cn('flex min-w-0 items-center gap-1 p-1')}>
+                <FileUp className="size-5 shrink-0" />
+                <MiddleTruncate>
+                  {props.element.name || props.element.url}
+                </MiddleTruncate>
               </div>
             </a>
           </div>

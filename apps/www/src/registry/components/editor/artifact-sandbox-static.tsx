@@ -1,6 +1,8 @@
 import { cn } from 'cn';
 import { FileCodeIcon, LockIcon } from 'lucide-react';
 
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
+
 import {
   compileMcpUiCsp,
   type McpUiResourceCsp,
@@ -110,12 +112,12 @@ export function ArtifactSandboxPaneStatic({
         <FileCodeIcon className="size-4 text-muted-foreground" />
         <h3 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h3>
         {resourceUri ? (
-          <span
-            className="max-w-full truncate rounded-md border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+          <MiddleTruncate
+            className="rounded-md border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
             data-slot="artifact-sandbox-resource-uri"
           >
             {resourceUri}
-          </span>
+          </MiddleTruncate>
         ) : null}
         <span
           className="inline-flex items-center gap-1 rounded-full border border-emerald-600/20 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"

@@ -1261,6 +1261,23 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
+      'Pure-CSS middle truncation preserving filename extensions, version suffixes, and leaf paths without JS layout measurement.',
+    files: [
+      {
+        path: 'components/editor/middle-truncate.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/media' }],
+      examples: ['media-demo'],
+    },
+    name: 'middle-truncate',
+    title: 'Middle Truncate',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Minimal monochrome Plate AI mark (Plate horizontal bar plus two expressive eyes) with bare and tile variants and eight live states.',
     files: [
       {

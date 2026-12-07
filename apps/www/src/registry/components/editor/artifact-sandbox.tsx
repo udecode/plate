@@ -48,6 +48,7 @@ import { ArtifactSandboxSource } from './artifact-sandbox-static';
 import { BasicNodesKit } from './basic-nodes';
 import { CodeBlockKit } from './code-block';
 import { DocumentDiff } from './diff';
+import { MiddleTruncate } from './middle-truncate';
 
 export {
   type ArtifactSandboxTabContract,
@@ -623,8 +624,8 @@ export function ArtifactSandboxPane({
         <div className="min-w-0 flex-1 basis-40">
           <h3 className="truncate text-sm font-medium">{title}</h3>
           {resourceUri ? (
-            <p className="truncate font-mono text-xs text-muted-foreground">
-              {resourceUri}
+            <p className="flex min-w-0 font-mono text-xs text-muted-foreground">
+              <MiddleTruncate>{resourceUri}</MiddleTruncate>
             </p>
           ) : null}
         </div>

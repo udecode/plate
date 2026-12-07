@@ -26,6 +26,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {
@@ -487,7 +488,7 @@ export function PromptAttachmentStrip({
       {attachments.map((attachment) => (
         <span key={attachment.id} className={pillClass} title={attachment.name}>
           <FileTextIcon className="size-3 shrink-0 text-muted-foreground" />
-          <span className="truncate">{attachment.name}</span>
+          <MiddleTruncate title="">{attachment.name}</MiddleTruncate>
           <button
             aria-label={`Remove ${attachment.name}`}
             className={dismissClass}

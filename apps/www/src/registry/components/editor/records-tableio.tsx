@@ -37,6 +37,7 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
 import {
   TableMergeDiffRows,
@@ -740,8 +741,11 @@ function ImportPanel({
             <Panel
               actions={
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  <span className="truncate">
-                    {draft.fileName} · {source.rows.length} rows
+                  <span className="inline-flex min-w-0 items-center gap-1">
+                    <MiddleTruncate>{draft.fileName}</MiddleTruncate>
+                    <span className="shrink-0">
+                      · {source.rows.length} rows
+                    </span>
                   </span>
                   {draft.parse.tables.length > 1 && (
                     <select
@@ -1071,9 +1075,9 @@ function ExportPanel({
             data-xlsx-bytes={workbook.bytes.length}
           >
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-              <span className="flex items-center gap-1.5 font-medium text-foreground">
-                <FileCodeIcon className="size-4 text-muted-foreground" />
-                {fileName}
+              <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+                <FileCodeIcon className="size-4 shrink-0 text-muted-foreground" />
+                <MiddleTruncate>{fileName}</MiddleTruncate>
               </span>
               <span className="text-xs text-muted-foreground tabular-nums">
                 {formatBytes(workbook.bytes.length)} ·{' '}
@@ -1132,8 +1136,8 @@ function ExportPanel({
               </h5>
               <ul className="grid gap-x-4 gap-y-1 font-mono text-xs text-foreground @2xl:grid-cols-2">
                 {workbook.partNames.map((part) => (
-                  <li key={part} className="truncate" data-xlsx-part={part}>
-                    {part}
+                  <li key={part} className="flex min-w-0" data-xlsx-part={part}>
+                    <MiddleTruncate>{part}</MiddleTruncate>
                   </li>
                 ))}
               </ul>

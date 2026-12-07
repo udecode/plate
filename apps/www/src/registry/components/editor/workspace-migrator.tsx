@@ -27,6 +27,7 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
 export type WorkspaceMigratorPresetItem = Readonly<{
   description: string;
@@ -363,9 +364,9 @@ export function WorkspaceMigratorWorkbench({
                 >
                   <span className="flex min-w-0 items-center gap-1.5">
                     <FileText className="size-3.5 shrink-0" />
-                    <span className="truncate font-mono text-[11px]">
+                    <MiddleTruncate className="font-mono text-[11px]">
                       {doc.vaultPath}
-                    </span>
+                    </MiddleTruncate>
                   </span>
                   {doc.cloudSafe.private ? (
                     <Lock
@@ -403,9 +404,9 @@ export function WorkspaceMigratorWorkbench({
                     >
                       <span className="flex min-w-0 items-center gap-1.5">
                         <Table className="size-3.5 shrink-0" />
-                        <span className="truncate font-mono text-[11px]">
+                        <MiddleTruncate className="font-mono text-[11px]">
                           {rec.basePath}
-                        </span>
+                        </MiddleTruncate>
                       </span>
                       <span className="text-[10px] text-muted-foreground">
                         {rec.rows.length}r
@@ -430,8 +431,10 @@ export function WorkspaceMigratorWorkbench({
                       {selectedDoc.title}
                     </h3>
                   </div>
-                  <p className="truncate font-mono text-[11px] text-muted-foreground">
-                    {selectedDoc.sourcePath} → {selectedDoc.vaultPath}
+                  <p className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-muted-foreground">
+                    <MiddleTruncate>{selectedDoc.sourcePath}</MiddleTruncate>
+                    <span className="shrink-0">→</span>
+                    <MiddleTruncate>{selectedDoc.vaultPath}</MiddleTruncate>
                   </p>
                 </div>
                 <span

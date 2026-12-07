@@ -33,6 +33,7 @@ import * as React from 'react';
 import { toast } from 'sonner';
 import { useFilePicker } from 'use-file-picker';
 
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { useObjectUrl } from '@/registry/hooks/use-object-url';
 
 // The copied playground uses one document; applications supply their active document ID.
@@ -436,9 +437,9 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
                 {currentContent.icon}
               </div>
               <div className="min-w-0 text-sm text-muted-foreground">
-                <div className="truncate text-foreground/90">
+                <MiddleTruncate className="flex text-foreground/90">
                   {currentFile.name}
-                </div>
+                </MiddleTruncate>
                 <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs">
                   <span
                     className="shrink-0 font-medium text-destructive"
@@ -507,11 +508,22 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
                   {currentContent.icon}
                 </div>
                 <div className="min-w-0 text-sm text-muted-foreground">
-                  <div
-                    className={cn('truncate', loading && 'text-foreground/90')}
-                  >
-                    {currentFile?.name ?? currentContent.content}
-                  </div>
+                  {currentFile ? (
+                    <MiddleTruncate
+                      className={cn('flex', loading && 'text-foreground/90')}
+                    >
+                      {currentFile.name}
+                    </MiddleTruncate>
+                  ) : (
+                    <div
+                      className={cn(
+                        'truncate',
+                        loading && 'text-foreground/90'
+                      )}
+                    >
+                      {currentContent.content}
+                    </div>
+                  )}
 
                   {loading && !isImage && currentFile && (
                     <div className="mt-0.5 flex items-center gap-1.5 text-xs">

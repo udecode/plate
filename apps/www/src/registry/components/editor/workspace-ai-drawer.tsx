@@ -108,6 +108,7 @@ import {
 } from '@/registry/components/editor/dropdown-menu';
 import { EditorStatic } from '@/registry/components/editor/editor-static';
 import { InertRemoteMediaPlugin } from '@/registry/components/editor/inert-remote-media';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import {
@@ -1590,11 +1591,13 @@ function PageChip({
   icon,
   onRemove,
   removeLabel,
+  truncate = true,
   ...props
 }: React.ComponentProps<'span'> & {
   icon?: React.ReactNode;
   onRemove?: () => void;
   removeLabel?: string;
+  truncate?: boolean;
 }) {
   return (
     <span
@@ -1604,7 +1607,7 @@ function PageChip({
       {icon ?? (
         <FileTextIcon className="size-3 shrink-0 text-muted-foreground" />
       )}
-      <span className="truncate">{children}</span>
+      {truncate ? <span className="truncate">{children}</span> : children}
       {onRemove && (
         <button
           aria-label={removeLabel}
@@ -4507,8 +4510,9 @@ export function WorkspaceAiDrawer({
                               <PaperclipIcon className="size-3 shrink-0 text-muted-foreground" />
                             }
                             key={attachment.id}
+                            truncate={false}
                           >
-                            {attachment.name}
+                            <MiddleTruncate>{attachment.name}</MiddleTruncate>
                           </PageChip>
                         ))}
                       </div>
@@ -4739,8 +4743,9 @@ export function WorkspaceAiDrawer({
                     onRemove={() => removeAttachment(attachment)}
                     removeLabel={`Remove ${attachment.name}`}
                     title={attachment.name}
+                    truncate={false}
                   >
-                    {attachment.name}
+                    <MiddleTruncate title="">{attachment.name}</MiddleTruncate>
                   </PageChip>
                 ))}
                 {webSearch && (

@@ -78,6 +78,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { LocalSyncStatusBar } from '@/registry/components/editor/local-sync-status';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { QrCode } from '@/registry/components/editor/recovery-kit-sheet';
 
 export type RoomRotationStatus = 'failed' | 'pending' | 'rotated';
@@ -1369,10 +1370,10 @@ export function E2eeRoomConsole({
           </Button>
           {archive && (
             <div className="grid gap-2 rounded-lg border border-border p-2.5 text-xs">
-              <div className="flex items-center gap-2">
-                <span className="truncate font-mono">
-                  {room.spaceId}.platevault.enc
-                </span>
+              <div className="flex min-w-0 items-center gap-2">
+                <MiddleTruncate className="font-mono">
+                  {`${room.spaceId}.platevault.enc`}
+                </MiddleTruncate>
                 <span className="ms-auto shrink-0 text-muted-foreground">
                   {(archive.byteLength / 1024).toFixed(1)} KB
                 </span>

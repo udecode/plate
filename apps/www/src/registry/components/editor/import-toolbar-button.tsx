@@ -40,6 +40,7 @@ import {
   FloatingPopoverContent,
   FloatingPopoverTrigger,
 } from '@/registry/components/editor/floating-popover';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useUserDirectory } from '@/registry/components/editor/user-directory';
 
@@ -943,11 +944,8 @@ export function ImportToolbarButton({
           <div className="border-t px-3.5 py-2.5" data-slot="import-warnings">
             <div className="flex items-center gap-2">
               <TriangleAlertIcon className="size-3.5 shrink-0 text-amber-600 dark:text-amber-500" />
-              <p
-                className="min-w-0 flex-1 truncate text-xs font-medium"
-                title={lastImport.fileName}
-              >
-                {lastImport.fileName}
+              <p className="flex min-w-0 flex-1 text-xs font-medium">
+                <MiddleTruncate>{lastImport.fileName}</MiddleTruncate>
               </p>
               <span className="shrink-0 text-xs text-muted-foreground">
                 {plural(lastImport.warnings.length, 'warning')}

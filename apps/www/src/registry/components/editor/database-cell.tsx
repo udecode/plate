@@ -48,6 +48,7 @@ import {
   FloatingPopoverContent,
   FloatingPopoverTrigger,
 } from '@/registry/components/editor/floating-popover';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
 export type EditEnd = 'blur' | 'down' | 'left' | 'right' | 'stay';
 
@@ -256,7 +257,7 @@ export function FileChip({
       ) : (
         <PaperclipIcon className="size-3 shrink-0 text-muted-foreground" />
       )}
-      <span className="truncate">{fileName(value)}</span>
+      <MiddleTruncate>{fileName(value)}</MiddleTruncate>
     </>
   );
 

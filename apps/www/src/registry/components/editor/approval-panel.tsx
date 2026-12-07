@@ -32,6 +32,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 export type ApprovalActorIdentity = Readonly<{
@@ -686,9 +687,11 @@ export function ApprovalGovernancePanel({
                     <span className="truncate font-medium">
                       {ev.section.title}
                     </span>
-                    <span className="truncate font-mono text-[11px] text-muted-foreground">
-                      {ev.section.sectionPath} ·{' '}
-                      {formatShortHash(ev.contentSha256)}
+                    <span className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-muted-foreground">
+                      <MiddleTruncate>{ev.section.sectionPath}</MiddleTruncate>
+                      <span className="shrink-0">
+                        · {formatShortHash(ev.contentSha256)}
+                      </span>
                     </span>
                     {ev.owners.length > 0 ? (
                       <span className="text-[11px] text-muted-foreground">

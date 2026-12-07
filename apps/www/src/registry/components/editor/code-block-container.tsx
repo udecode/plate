@@ -46,6 +46,7 @@ import {
   FloatingPopoverContent,
   FloatingPopoverTrigger,
 } from '@/registry/components/editor/floating-popover';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
 /** What a wrapper such as `withDiagrams` adds to either code-block variant. */
 export type CodeBlockAddon = Readonly<{
@@ -160,9 +161,9 @@ export function CodeBlockContainer({
             contentEditable={false}
             data-slot="code-block-header"
           >
-            <span className="truncate font-mono text-xs text-muted-foreground">
+            <MiddleTruncate className="font-mono text-xs text-muted-foreground">
               {title}
-            </span>
+            </MiddleTruncate>
             <div className="flex shrink-0 items-center gap-0.5 print:hidden">
               {controls}
             </div>

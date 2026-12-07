@@ -10,6 +10,8 @@ import {
   triageBranchComments,
 } from 'platejs/workspace/branch-inbox';
 
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
+
 export interface WorkspaceBranchInboxStaticProps {
   branchId: string;
   files: readonly BranchInboxFileEntry[];
@@ -69,9 +71,9 @@ function FolderList({ node }: { node: BranchFolderNode }) {
           >
             {KIND_LETTER[file.changeKind]}
           </span>
-          <span className="min-w-0 truncate">
+          <MiddleTruncate>
             {file.path.slice(file.path.lastIndexOf('/') + 1)}
-          </span>
+          </MiddleTruncate>
           <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
             +{file.addedCount} -{file.removedCount}
           </span>

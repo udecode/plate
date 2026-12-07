@@ -48,6 +48,7 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { DocumentDiff } from '@/registry/components/editor/diff';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
 /** One changed document in a workspace branch, as the inbox reviews it. */
 export interface BranchInboxDocSnapshot {
@@ -667,7 +668,7 @@ function FolderBranch({
               type="button"
             >
               <KindMark kind={file.changeKind} />
-              <span className="min-w-0 truncate">{fileName(file.path)}</span>
+              <MiddleTruncate>{fileName(file.path)}</MiddleTruncate>
               {badge && (
                 <span
                   className={cn(
@@ -1400,9 +1401,9 @@ export function WorkspaceBranchInbox({
             <>
               <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
                 <FileText className="size-4 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 truncate font-mono text-sm">
+                <MiddleTruncate className="font-mono text-sm">
                   {selected.path}
-                </span>
+                </MiddleTruncate>
                 <span className="text-xs tabular-nums">
                   <span className="text-emerald-700 dark:text-emerald-400">
                     +{selected.addedCount}

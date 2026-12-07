@@ -28,6 +28,7 @@ import {
 } from '@/lib/registry-install';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
 import type { Block } from './blocks-catalog';
 
@@ -467,7 +468,7 @@ function BlockSourceView({
                 key={item.path}
                 aria-current={active ? 'true' : undefined}
                 className={cn(
-                  'truncate px-4 py-1 text-left font-mono text-xs transition-colors pointer-coarse:py-3',
+                  'flex min-w-0 px-4 py-1 text-left font-mono text-xs transition-colors pointer-coarse:py-3',
                   active
                     ? 'bg-muted-foreground/15 text-code-foreground'
                     : 'text-code-foreground/85 hover:text-code-foreground'
@@ -476,7 +477,9 @@ function BlockSourceView({
                 type="button"
                 onClick={() => setActivePath(item.path)}
               >
-                {name.split('/').pop()}
+                <MiddleTruncate title="">
+                  {name.split('/').pop() ?? name}
+                </MiddleTruncate>
               </button>
             );
           })}
@@ -491,9 +494,9 @@ function BlockSourceView({
           data-language={language}
         >
           {getIconForLanguageExtension(language)}
-          <span className="min-w-0 flex-1 truncate font-mono text-xs">
+          <MiddleTruncate className="flex-1 font-mono text-xs">
             {fileName}
-          </span>
+          </MiddleTruncate>
           <Button
             className="extend-touch-target size-7 text-code-foreground shadow-none hover:bg-muted-foreground/15 hover:text-code-foreground"
             size="icon"

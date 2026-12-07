@@ -10,6 +10,7 @@ import {
   InputGroupAddon,
   InputGroupButton,
 } from '@/components/ui/input-group';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import {
   PromptCiteEmbed,
   PromptCiteReplyButton,
@@ -231,12 +232,12 @@ export default function PromptEditorDemo() {
                 <span
                   // oxlint-disable-next-line react-doctor/no-array-index-as-key -- Attachment chips hold no state, and two files can share a name.
                   key={`${index}-${file.name}`}
-                  className="flex items-center gap-1.5 rounded-md border py-0.5 pr-0.5 pl-2 text-xs text-foreground"
+                  className="flex max-w-full min-w-0 items-center gap-1.5 rounded-md border py-0.5 pr-0.5 pl-2 text-xs text-foreground"
                   data-filename={file.name}
                   data-slot="attachment"
                 >
-                  <FileTextIcon />
-                  {file.name}
+                  <FileTextIcon className="shrink-0" />
+                  <MiddleTruncate>{file.name}</MiddleTruncate>
                   <InputGroupButton
                     aria-label={`Remove ${file.name}`}
                     size="icon-xs"
