@@ -131,7 +131,14 @@ export function ToolbarButton({
       <TooltipTrigger asChild {...tooltipTriggerProps}>
         {button}
       </TooltipTrigger>
-      <TooltipContent sideOffset={4} {...tooltipContentProps}>
+      <TooltipContent
+        sideOffset={4}
+        {...tooltipContentProps}
+        className={cn(
+          'data-[state=closed]:invisible data-[state=closed]:animate-none!',
+          tooltipContentProps?.className
+        )}
+      >
         {tooltip}
       </TooltipContent>
     </Tooltip>

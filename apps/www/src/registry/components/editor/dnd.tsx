@@ -597,8 +597,6 @@ export function BlockMenuSeparator() {
   );
 }
 
-const hiddenWhenClosed = 'data-closed:hidden data-[state=closed]:hidden';
-
 /**
  * The menu primitives the block menu quick actions and Layout submenu render
  * with: the handle menu's dropdown by default, or the context menu's.
@@ -735,9 +733,7 @@ export function BlockMenuQuickAction({
           </Item>
         </span>
       </TooltipTrigger>
-      <TooltipContent
-        className={cn('animate-none! transition-none!', hiddenWhenClosed)}
-      >
+      <TooltipContent className="animate-none! transition-none!">
         {label}
         {hint && <span className="ms-2 opacity-60">{hint}</span>}
       </TooltipContent>
@@ -1540,7 +1536,7 @@ function DndBlockGutterOverlay({
       )}
       <Tooltip open={tooltipOpen} onOpenChange={setTooltipOpen}>
         <TooltipTrigger asChild>{handleButton}</TooltipTrigger>
-        <TooltipContent className={hiddenWhenClosed}>
+        <TooltipContent>
           {ownLocked
             ? 'Locked block, Option/Alt-drag to copy, click for actions'
             : 'Drag to move, click for actions'}

@@ -17,7 +17,7 @@ export function TooltipContent({
   return (
     <ShadcnTooltipContent
       className={cn(
-        'data-[state=closed]:hidden data-[state=closed]:animate-none',
+        'data-[state=closed]:invisible data-[state=closed]:animate-none!',
         className
       )}
       {...props}

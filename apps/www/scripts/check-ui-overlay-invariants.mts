@@ -142,7 +142,9 @@ const TW_ANIMATE_STYLESHEET_FILES = new Set([
 ]);
 
 const TOOLTIP_NO_EXIT_FADE_FILES = new Set([
+  'apps/www/src/registry/bases/base/toolbar.tsx',
   'apps/www/src/registry/bases/base/tooltip.tsx',
+  'apps/www/src/registry/bases/radix/toolbar.tsx',
   'apps/www/src/registry/bases/radix/tooltip.tsx',
   'apps/www/src/registry/bases/ui-sdk/toolbar.tsx',
   'apps/www/src/registry/bases/ui-sdk/tooltip.tsx',
@@ -155,6 +157,10 @@ const TOOLTIP_NO_EXIT_FADE_FILES = new Set([
   'private-apps/potion/src/registry/components/editor/toolbar.tsx',
   'private-apps/potion/src/registry/components/editor/tooltip.tsx',
 ]);
+
+const DATA_CLOSED_HIDDEN_RE = /\bdata-(?:closed|\[state=closed\]):hidden\b/u;
+const UNBANGED_ANIMATE_NONE_RE =
+  /\bdata-(?:closed|instant|open|\[state=(?:closed|open)\]):animate-none(?![!\w-])/u;
 
 const EXPORT_PADDING_CALC_RE = /calc\(\s*50%\s*-\s*350px\s*\)/u;
 const TW_ANIMATE_IMPORT_RE = /@import\s+['"]tw-animate-css['"]\s*;/u;
@@ -332,6 +338,32 @@ export function checkUiOverlaySource(
         invariant: 'no-split-owner-body-container',
         line: lineOf(sourceFile, node),
       });
+    }
+
+    if (
+      ts.isStringLiteral(node) ||
+      ts.isNoSubstitutionTemplateLiteral(node) ||
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddle(node) ||
+      ts.isTemplateTail(node)
+    ) {
+      if (DATA_CLOSED_HIDDEN_RE.test(node.text)) {
+        violations.push({
+          file: normalized,
+          fix: 'Replace data-closed:hidden / data-[state=closed]:hidden with data-closed:invisible data-closed:animate-none! so @ui-sdk/core initial placement never measures a 0x0 display:none box and crawls near viewport edges.',
+          invariant: 'no-data-closed-display-none',
+          line: lineOf(sourceFile, node),
+        });
+      }
+
+      if (UNBANGED_ANIMATE_NONE_RE.test(node.text)) {
+        violations.push({
+          file: normalized,
+          fix: 'Add the Tailwind v4 ! suffix (data-closed:animate-none! / data-instant:animate-none!) because tailwind-merge keeps tw-animate-css animate-in/animate-out and alphabetical CSS order overrides un-banged animate-none.',
+          invariant: 'animate-none-requires-important',
+          line: lineOf(sourceFile, node),
+        });
+      }
     }
 
     if (
@@ -596,19 +628,20 @@ export function checkUiOverlaySource(
 
   if (TOOLTIP_NO_EXIT_FADE_FILES.has(normalized)) {
     const isRadix = normalized.includes('/bases/radix/');
-    const hasHidden = isRadix
-      ? sourceText.includes('data-[state=closed]:hidden')
-      : sourceText.includes('data-closed:hidden');
+    const hasInvisible = isRadix
+      ? sourceText.includes('data-[state=closed]:invisible')
+      : sourceText.includes('data-closed:invisible');
     const hasAnimateNone = isRadix
-      ? sourceText.includes('data-[state=closed]:animate-none')
-      : sourceText.includes('data-closed:animate-none');
+      ? sourceText.includes('data-[state=closed]:animate-none!')
+      : sourceText.includes('data-closed:animate-none!') &&
+        sourceText.includes('data-instant:animate-none!');
 
-    if (!hasHidden || !hasAnimateNone) {
+    if (!hasInvisible || !hasAnimateNone) {
       violations.push({
         file: normalized,
         fix: isRadix
-          ? 'Add data-[state=closed]:hidden data-[state=closed]:animate-none to TooltipContent so tooltips do not fade out as empty boxes or stack.'
-          : 'Add data-closed:hidden data-closed:animate-none data-instant:animate-none to TooltipContent so tooltips do not fade out as empty boxes or stack.',
+          ? 'Add data-[state=closed]:invisible data-[state=closed]:animate-none! to TooltipContent so tooltips hide without exit fade or 0x0 display:none placement glitches.'
+          : 'Add data-closed:invisible data-closed:animate-none! data-instant:animate-none! to TooltipContent so tooltips measure full width on open and suppress closed/instant animations cleanly.',
         invariant: 'tooltip-no-exit-fade',
         line: 1,
       });

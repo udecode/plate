@@ -1126,7 +1126,7 @@ function SelectEditorField({
         <FloatingPopover open>
           <FloatingPopoverAnchor element={anchor} />
           <FloatingPopoverContent
-            className="p-0 data-[state=open]:animate-none"
+            className="p-0 data-[state=open]:animate-none! data-open:animate-none!"
             style={{
               width: 'calc(var(--floating-popover-anchor-width) + 8px)',
             }}

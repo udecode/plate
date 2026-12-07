@@ -749,7 +749,7 @@ function FilterRulePill({
         </PopoverTrigger>
         <PopoverContent
           align="start"
-          className="w-72 space-y-2 p-2.5 text-xs data-[state=closed]:animate-none data-[state=open]:animate-none"
+          className="w-72 space-y-2 p-2.5 text-xs data-[state=closed]:animate-none! data-[state=open]:animate-none! data-open:animate-none! data-closed:animate-none!"
           onKeyDown={(event) => event.stopPropagation()}
         >
           <div className="flex items-center gap-1.5">
@@ -1219,7 +1219,7 @@ export function DatabaseFilterBar({
             </PopoverTrigger>
             <PopoverContent
               align="start"
-              className="w-72 space-y-2 p-2.5 text-xs data-[state=closed]:animate-none data-[state=open]:animate-none"
+              className="w-72 space-y-2 p-2.5 text-xs data-[state=closed]:animate-none! data-[state=open]:animate-none! data-open:animate-none! data-closed:animate-none!"
               onKeyDown={(event) => event.stopPropagation()}
             >
               <SortPopoverContent
@@ -1281,7 +1281,7 @@ export function DatabaseFilterBar({
           </PopoverTrigger>
           <PopoverContent
             align="start"
-            className="w-52 p-1.5 text-xs data-[state=closed]:animate-none data-[state=open]:animate-none"
+            className="w-52 p-1.5 text-xs data-[state=closed]:animate-none! data-[state=open]:animate-none! data-open:animate-none! data-closed:animate-none!"
             onKeyDown={(event) => event.stopPropagation()}
           >
             <PropertySearchList
@@ -1422,7 +1422,7 @@ export function DatabaseQueryToolbar({
           </PopoverTrigger>
           <PopoverContent
             align="end"
-            className="w-52 p-1.5 text-xs data-[state=closed]:animate-none data-[state=open]:animate-none"
+            className="w-52 p-1.5 text-xs data-[state=closed]:animate-none! data-[state=open]:animate-none! data-open:animate-none! data-closed:animate-none!"
             onKeyDown={(event) => event.stopPropagation()}
           >
             <PropertySearchList
@@ -1540,7 +1540,7 @@ export function DatabaseQueryToolbar({
         </PopoverTrigger>
         <PopoverContent
           align="end"
-          className="w-72 space-y-2 p-2.5 text-xs data-[state=closed]:animate-none data-[state=open]:animate-none"
+          className="w-72 space-y-2 p-2.5 text-xs data-[state=closed]:animate-none! data-[state=open]:animate-none! data-open:animate-none! data-closed:animate-none!"
           onKeyDown={(event) => event.stopPropagation()}
         >
           <SortPopoverContent
@@ -1578,7 +1578,7 @@ export function DatabaseQueryToolbar({
           </PopoverTrigger>
           <PopoverContent
             align="end"
-            className="w-60 space-y-1.5 p-2 text-xs data-[state=closed]:animate-none data-[state=open]:animate-none"
+            className="w-60 space-y-1.5 p-2 text-xs data-[state=closed]:animate-none! data-[state=open]:animate-none! data-open:animate-none! data-closed:animate-none!"
             onKeyDown={(event) => event.stopPropagation()}
           >
             <div className="flex items-center justify-between px-1 text-muted-foreground">

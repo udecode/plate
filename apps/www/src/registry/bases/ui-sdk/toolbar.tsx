@@ -155,7 +155,7 @@ export function ToolbarButton({
         sideOffset={4}
         {...tooltipContentProps}
         className={cn(
-          'data-closed:hidden data-closed:animate-none data-instant:animate-none',
+          'data-closed:invisible data-closed:animate-none! data-instant:animate-none!',
           tooltipContentProps?.className
         )}
       >

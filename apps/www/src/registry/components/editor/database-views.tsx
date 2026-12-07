@@ -29,7 +29,7 @@ import { CommitInput, OPTION_DOT_CLASSES, OptionTag } from './database-cell';
 
 /** Strips the shadcn open/close keyframes from popovers and menus. */
 export const NO_MOTION =
-  'data-[state=closed]:animate-none data-[state=open]:animate-none';
+  'data-closed:animate-none! data-open:animate-none! data-[state=closed]:animate-none! data-[state=open]:animate-none!';
 
 export type AddRowOptions = {
   cells?: Record<string, Cell | null>;
