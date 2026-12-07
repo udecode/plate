@@ -346,8 +346,31 @@ export const findDOMRootRuntime = (node: Node): DOMRootRuntime | null => {
   return null;
 };
 
+const hasDirectOwnedEditorNode = (container: Element) => {
+  if (container.hasAttribute('data-editor-node')) return true;
+
+  for (const editorNode of container.querySelectorAll('[data-editor-node]')) {
+    let parent = composedParent(editorNode);
+    let insideNestedEditor = false;
+
+    while (parent && parent !== container) {
+      if (parent.hasAttribute('data-editor')) {
+        insideNestedEditor = true;
+        break;
+      }
+      parent = composedParent(parent);
+    }
+
+    if (!insideNestedEditor) return true;
+  }
+
+  return false;
+};
+
 export const isNestedEditableOrInput = (root: Element, node: Node | null) => {
-  let current = node ? asElement(node) : null;
+  const start = node ? asElement(node) : null;
+  let current = start;
+  let sawOwnedEditorNode = false;
 
   while (current && current !== root) {
     const tag = current.tagName;
@@ -357,8 +380,21 @@ export const isNestedEditableOrInput = (root: Element, node: Node | null) => {
     if (
       tag === 'INPUT' ||
       tag === 'TEXTAREA' ||
-      current.hasAttribute('data-editor') ||
-      (ceLower !== undefined && ceLower !== 'false' && ceLower !== 'inherit')
+      current.hasAttribute('data-editor')
+    ) {
+      return true;
+    }
+
+    if (current.hasAttribute('data-editor-node')) {
+      sawOwnedEditorNode = true;
+    }
+
+    if (
+      ceLower !== undefined &&
+      ceLower !== 'false' &&
+      ceLower !== 'inherit' &&
+      !sawOwnedEditorNode &&
+      !(start && hasDirectOwnedEditorNode(start))
     ) {
       return true;
     }
