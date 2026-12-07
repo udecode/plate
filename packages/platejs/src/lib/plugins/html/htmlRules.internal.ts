@@ -570,10 +570,17 @@ const addRuleBucket = (
   buckets.set(key, bucket);
 };
 
+const EMPTY_MATCHED_RULES: readonly CompiledHtmlRule[] = Object.freeze([]);
+
 const freezeRuleBuckets = (
   buckets: Map<string, CompiledHtmlRule[]>
 ): ReadonlyMap<string, readonly CompiledHtmlRule[]> =>
-  new Map([...buckets].map(([key, rules]) => [key, Object.freeze([...rules])]));
+  new Map(
+    [...buckets].map(([key, rules]) => [
+      key,
+      Object.freeze([...new Set(rules)].sort(compareRules)),
+    ])
+  );
 
 export const compileMatcherIndex = (
   rules: readonly CompiledHtmlRule[]
@@ -615,25 +622,48 @@ export const getMatchedRules = (
   index: CompiledHtmlMatcherIndex,
   element: HTMLElement
 ): readonly CompiledHtmlRule[] => {
+  const tagRules = index.tags.get(element.tagName.toLowerCase());
+
+  if (element.attributes.length === 0) {
+    if (!tagRules || tagRules.length === 0) return EMPTY_MATCHED_RULES;
+    if (tagRules.length === 1) {
+      return ruleMatches(tagRules[0], element) ? tagRules : EMPTY_MATCHED_RULES;
+    }
+
+    const matched: CompiledHtmlRule[] = [];
+
+    for (const rule of tagRules) {
+      if (ruleMatches(rule, element)) matched.push(rule);
+    }
+
+    return matched.length > 0 ? matched : EMPTY_MATCHED_RULES;
+  }
+
   const candidates = new Set<CompiledHtmlRule>();
   const add = (rules: readonly CompiledHtmlRule[] | undefined) => {
-    rules?.forEach((rule) => {
+    if (!rules) return;
+    for (const rule of rules) {
       candidates.add(rule);
-    });
+    }
   };
 
-  add(index.tags.get(element.tagName.toLowerCase()));
-  element.getAttributeNames().forEach((attribute) => {
-    add(index.attributes.get(attribute.toLowerCase()));
-  });
-  element.classList.forEach((className) => {
-    add(index.classes.get(className));
-  });
+  add(tagRules);
+
+  for (const attr of Array.from(element.attributes)) {
+    add(index.attributes.get(attr.name.toLowerCase()));
+  }
+  if (index.classes.size > 0 && element.hasAttribute('class')) {
+    element.classList.forEach((className) => {
+      add(index.classes.get(className));
+    });
+  }
   if (index.styles.size > 0 && element.hasAttribute('style')) {
-    for (const style of Array.from(element.style)) {
-      add(index.styles.get(normalizeStyleName(style)));
+    for (const styleName of Array.from(element.style)) {
+      add(index.styles.get(normalizeStyleName(styleName)));
     }
   }
+
+  if (candidates.size === 0) return EMPTY_MATCHED_RULES;
 
   return [...candidates]
     .sort(compareRules)

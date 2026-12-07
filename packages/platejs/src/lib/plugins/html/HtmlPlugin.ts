@@ -89,7 +89,20 @@ const restoreAppleConvertedSpaces = (root: HTMLElement) => {
   });
 };
 
-const COMPLEX_TRANSFER_HTML_RE = /<(?:style|math|!doctype|html|head|body)\b/i;
+const COMPLEX_TRANSFER_HTML_RE = /<(?:style|math|link|base)\b/i;
+const DOCUMENT_WRAPPER_HTML_RE = /<(?:!doctype|html|head|body)\b/i;
+const SIMPLE_BODY_DOCUMENT_RE =
+  /^\s*(?:<!doctype\s+html\s*>\s*)?(?:<html\s*>\s*)?(?:<head\s*>\s*(?:<meta\b[^>]*>\s*)*<\/head>\s*)?<body\s*>([\s\S]*)<\/body>\s*(?:<\/html>\s*)?$/i;
+
+const unwrapSimpleBodyHtml = (html: string): string | null => {
+  if (!DOCUMENT_WRAPPER_HTML_RE.test(html)) return html;
+
+  const match = SIMPLE_BODY_DOCUMENT_RE.exec(html);
+
+  if (!match || DOCUMENT_WRAPPER_HTML_RE.test(match[1])) return null;
+
+  return match[1];
+};
 
 const withinDomParseLimits = (
   root: Node,
@@ -148,64 +161,68 @@ const decodeHtmlTransferWithArtifact = (
     typeof document !== 'undefined' &&
     !COMPLEX_TRANSFER_HTML_RE.test(context.data)
   ) {
-    if (!skipMaxBytes && !fitsHtmlByteLimit(context.data)) return null;
-    const targetDocument = createBrowserHtmlDocument();
-    const template = targetDocument.createElement('template');
+    const fragmentHtml = unwrapSimpleBodyHtml(context.data);
 
-    template.innerHTML = context.data;
-    if (
-      !withinDomParseLimits(
-        template.content,
-        DEFAULT_TEXT_PARSE_LIMITS.maxNodes,
-        DEFAULT_TEXT_PARSE_LIMITS.maxDepth
-      )
-    ) {
-      return null;
-    }
-    const root = targetDocument.body;
+    if (fragmentHtml !== null) {
+      if (!skipMaxBytes && !fitsHtmlByteLimit(context.data)) return null;
+      const targetDocument = createBrowserHtmlDocument();
+      const template = targetDocument.createElement('template');
 
-    if (!root) return null;
-    root.replaceChildren(template.content);
-    const removals: HtmlWarningDiagnostic[] = [];
+      template.innerHTML = fragmentHtml;
+      if (
+        !withinDomParseLimits(
+          template.content,
+          DEFAULT_TEXT_PARSE_LIMITS.maxNodes,
+          DEFAULT_TEXT_PARSE_LIMITS.maxDepth
+        )
+      ) {
+        return null;
+      }
+      const root = targetDocument.body;
 
-    sanitizeHtmlDom(
-      root,
-      (element, removal) => {
-        removals.push(
-          unsafeContentDiagnostic(
-            removal,
-            { source: htmlTreeLocation(element, root) },
-            'allow'
-          ) as HtmlWarningDiagnostic
-        );
-      },
-      { admitsMathml: false }
-    );
-    if (plainText && isTransferHtml && getDomPlainText(root) === plainText) {
-      return null;
-    }
-    restoreAppleConvertedSpaces(root);
-    prepareNotionClipboardHtml(root, context.snapshot);
-    const result = decodeMaterializedHtmlWithEditor(
-      artifact.editor,
-      'slice',
-      root,
-      removals,
-      { lossPolicy: 'allow' },
-      (read) => read(context.state),
-      context.snapshot,
-      true
-    ) as HtmlSliceParseResult;
+      if (!root) return null;
+      root.replaceChildren(template.content);
+      const removals: HtmlWarningDiagnostic[] = [];
 
-    if (!result.ok) return null;
-    result.diagnostics.forEach((diagnostic) => {
-      context.report({
-        impact: 'impact' in diagnostic ? diagnostic.impact : 'lossy',
-        message: diagnostic.message,
+      sanitizeHtmlDom(
+        root,
+        (element, removal) => {
+          removals.push(
+            unsafeContentDiagnostic(
+              removal,
+              { source: htmlTreeLocation(element, root) },
+              'allow'
+            ) as HtmlWarningDiagnostic
+          );
+        },
+        { admitsMathml: false }
+      );
+      if (plainText && isTransferHtml && getDomPlainText(root) === plainText) {
+        return null;
+      }
+      restoreAppleConvertedSpaces(root);
+      prepareNotionClipboardHtml(root, context.snapshot);
+      const result = decodeMaterializedHtmlWithEditor(
+        artifact.editor,
+        'slice',
+        root,
+        removals,
+        { lossPolicy: 'allow' },
+        (read) => read(context.state),
+        context.snapshot,
+        true
+      ) as HtmlSliceParseResult;
+
+      if (!result.ok) return null;
+      result.diagnostics.forEach((diagnostic) => {
+        context.report({
+          impact: 'impact' in diagnostic ? diagnostic.impact : 'lossy',
+          message: diagnostic.message,
+        });
       });
-    });
 
-    return result.slice;
+      return result.slice;
+    }
   }
 
   const parsed = parseHtmlAst(context.data, 'slice', {

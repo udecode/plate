@@ -166,6 +166,16 @@ export const setNodes = ((
         (key) => !NON_SETTABLE_NODE_PROPERTIES.has(key)
       );
 
+      let cachedParentPath: Path | null = null;
+      let cachedParentAllowed = false;
+      const sameParentPath = (path: Path, parent: Path | null): boolean => {
+        if (!parent || path.length - 1 !== parent.length) return false;
+        for (let i = parent.length - 1; i >= 0; i -= 1) {
+          if (path[i] !== parent[i]) return false;
+        }
+        return true;
+      };
+
       const marksMatch: NodeMatchPredicate = (node, path) => {
         if (!NodeApi.isText(node)) {
           return false;
@@ -173,23 +183,30 @@ export const setNodes = ((
         if (originalMatch && !originalMatch(node, path)) {
           return false;
         }
-
-        const [parentNode] = getParentEntry(editor, path);
-
-        if (!NodeApi.isElement(parentNode)) {
-          return false;
-        }
-        if (schema.isVoid(parentNode) && !schema.isMarkableVoid(parentNode)) {
-          return false;
+        if (sameParentPath(path, cachedParentPath)) {
+          return cachedParentAllowed;
         }
 
-        for (const key of markKeys) {
-          if (!schema.isTextPropertyAllowedAt(key, path, root)) {
-            return false;
+        const [parentNode, parentPath] = getParentEntry(editor, path);
+        let allowed = false;
+
+        if (
+          NodeApi.isElement(parentNode) &&
+          (!schema.isVoid(parentNode) || schema.isMarkableVoid(parentNode))
+        ) {
+          allowed = true;
+          for (const key of markKeys) {
+            if (!schema.isTextPropertyAllowedAt(key, path, root)) {
+              allowed = false;
+              break;
+            }
           }
         }
 
-        return true;
+        cachedParentPath = parentPath;
+        cachedParentAllowed = allowed;
+
+        return allowed;
       };
       const isExpandedRange = RangeApi.isExpanded(at);
       let markAcceptingVoidSelected = false;

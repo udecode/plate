@@ -1723,13 +1723,19 @@ export const decodeCompiledHtml = (
     }
   );
 
+type CachedOmitDefault = Readonly<{
+  defaultValue: unknown;
+  omit: boolean;
+}>;
+
 const dropOmittedTextDefaults = (
   descendants: readonly Descendant[],
-  state: EditorCoreStateView
+  state: EditorCoreStateView,
+  cache = new Map<string, CachedOmitDefault>()
 ): readonly Descendant[] => {
   let changed = false;
   const next = descendants.map((node) => {
-    const dropped = dropOmittedTextDefault(node, state);
+    const dropped = dropOmittedTextDefault(node, state, cache);
 
     changed ||= dropped !== node;
 
@@ -1741,10 +1747,11 @@ const dropOmittedTextDefaults = (
 
 const dropOmittedTextDefault = (
   node: Descendant,
-  state: EditorCoreStateView
+  state: EditorCoreStateView,
+  cache: Map<string, CachedOmitDefault>
 ): Descendant => {
   if (ElementApi.isElement(node)) {
-    const children = dropOmittedTextDefaults(node.children, state);
+    const children = dropOmittedTextDefaults(node.children, state, cache);
 
     return children === node.children ? node : { ...node, children };
   }
@@ -1752,16 +1759,25 @@ const dropOmittedTextDefault = (
 
   let kept: Record<string, unknown> | null = null;
 
-  for (const key of Object.keys(node)) {
-    if (key === 'text') continue;
+  for (const key in node) {
+    if (key === 'text' || !Object.hasOwn(node, key)) continue;
 
-    const soleOwner = state.schema.property({ key, placement: 'text' })?.value;
+    let cached = cache.get(key);
 
-    if (
-      soleOwner?.omitDefault &&
-      'default' in soleOwner &&
-      isEqual(node[key], soleOwner.default)
-    ) {
+    if (cached === undefined) {
+      const soleOwner = state.schema.property({
+        key,
+        placement: 'text',
+      })?.value;
+
+      cached =
+        soleOwner?.omitDefault && 'default' in soleOwner
+          ? { defaultValue: soleOwner.default, omit: true }
+          : { defaultValue: undefined, omit: false };
+      cache.set(key, cached);
+    }
+
+    if (cached.omit && isEqual(node[key], cached.defaultValue)) {
       kept ??= { ...node };
       delete kept[key];
     }

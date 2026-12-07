@@ -4,69 +4,87 @@ description: Compare large-document editor benchmarks and measure performance on
 ---
 
 Performance is about whether the editor stays responsive when the document gets
-large. This page reports 10,000-block benchmarks comparing upstream Slate
-against Plate (running on Plite) in both default complete-DOM mode
-(`EditorContent`) and virtualized HeightMap mode (`VirtualizedEditorContent`),
-along with the exact command to reproduce them. For an architecture, licensing,
-and pricing breakdown across editors, see [Comparison](/docs/comparison).
+large. This page reports 10,000-block benchmarks comparing Plite and Plate
+(in both default complete-DOM `EditorContent` mode and virtualized HeightMap
+`VirtualizedEditorContent` mode) against ProseMirror, Lexical, Tiptap, Slate,
+BlockNote, and Quill, along with the commands to reproduce them. For an
+architecture, licensing, and pricing breakdown across editors, see
+[Comparison](/docs/comparison).
 
 ## Recorded snapshot
 
-Captured on December 6, 2026 in headless `Chrome/137.0.7151.55` against a
-production Next.js build (`1440x900` viewport, `640 px` bounded editor scroll
-container) on an Apple M5 Max (18 cores, 128 GB RAM, macOS arm64; host load
-average `23.3` before and `26.1` after).
+Captured on December 7, 2026 in headless Chromium (`149.0.7827.55`) against
+production bundles (`reactCompiler: true` for Plite and Plate, `1440x900`
+viewport, `960x640 px` bounded scroll container) on an Apple M5 Max (18 cores,
+128 GB RAM, macOS arm64; host load average `44.2` to `11.0` during mount,
+`10.5` to `20.6` during editing, and `15.9` to `23.9` during extended runs).
 
-Packages tested: `platejs@54.0.0-beta.29`, `plitejs@54.0.0-beta.29`,
-`slate@0.124.1`, `slate-react@0.124.2`, and `react@19.2.8`. Every workload ran
-interleaved across all seven configurations with rotated lane order (7 measured
-mount rounds after 2 warmup rounds; 100 measured keystrokes across 5 interleaved
-rounds of 20 after 5 warmup keystrokes per round). Every round verified zero
-browser console or page errors, exact 10,000-block document state, expected
-mounted DOM block and `<code>` counts, and inserted characters in both model and
-live DOM before stopping the timer.
+Packages tested: `platejs@54.0.0-beta.32`, `plitejs@54.0.0-beta.32`,
+`prosemirror-view@1.42.3`, `lexical@0.54.0`, `@tiptap/core@3.35.1`,
+`slate@0.124.1`, `slate-react@0.124.2`, `@blocknote/core@0.57.1`,
+`quill@2.0.3`, and `react@19.2.8`. Every suite ran strictly sequentially with
+interleaved surfaces and rotated lane order (`3` measured rounds after `1`
+warmup round per workload, zero source drift). Every round verified zero browser
+console or page errors, exact 10,000-block document state, expected mounted DOM
+block counts, and inserted characters in both model and live DOM before stopping
+the timer.
 
-| Configuration | DOM blocks | Cold open, mixed (median, range) | View mount, mixed (median, range) | Type, mixed (median, p95) | Cold open, code (median, range) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Slate (chunked) | `10,000` | `422 ms` (`405` to `438`) | `460 ms` (`420` to `485`) | `8.1 ms` (`11.0`) | `483 ms` (`383` to `606`) |
-| Plite (default) | `10,000` | `1,124 ms` (`1,070` to `1,191`) | `1,147 ms` (`1,091` to `1,668`) | `14.4 ms` (`19.4`) | `1,895 ms` (`1,597` to `2,243`) |
-| Plite (virtualized) | `23` | `128 ms` (`108` to `237`) | `67.1 ms` (`63.2` to `86.1`) | `2.2 ms` (`2.7`) | `175 ms` (`125` to `258`) |
-| Plate core (default) | `10,000` | `1,407 ms` (`1,240` to `1,468`) | `1,261 ms` (`1,210` to `1,408`) | `15.5 ms` (`21.1`) | `1,639 ms` (`1,216` to `1,992`) |
-| Plate core (virtualized) | `23` | `131 ms` (`120` to `188`) | `78.2 ms` (`73.1` to `102`) | `2.4 ms` (`3.4`) | `199 ms` (`137` to `326`) |
-| Plate basic (default) | `10,000` | `1,314 ms` (`1,237` to `1,396`) | `1,348 ms` (`1,266` to `1,389`) | `17.2 ms` (`21.3`) | `2,173 ms` (`1,671` to `2,692`) |
-| Plate basic (virtualized) | `23` | `124 ms` (`114` to `141`) | `74.9 ms` (`71.4` to `110`) | `2.5 ms` (`3.3`) | `172 ms` (`145` to `368`) |
+| Configuration | DOM blocks | Cold open, mixed (median, range) | View mount, mixed (median, range) | Type, 10k middle (median, p95) | 40-key burst, 10k (median, p95) | Cold open, code (median, range) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Plite (virtualized) | `25` | `74.7 ms` (`70.3` to `76.2`) | `7.4 ms` (`7.3` to `8.1`) | `7.1 ms` (`13.8`) | `7.3 ms` (`12.9`) | `74.6 ms` (`73.1` to `75.7`) |
+| Plate core (virtualized) | `25` | `103.8 ms` (`97.6` to `111.8`) | `9.3 ms` (`8.8` to `9.4`) | `6.7 ms` (`8.1`) | n/a | `97.8 ms` (`96.9` to `98.5`) |
+| Plate rich (virtualized) | `25` | `108.3 ms` (`104.0` to `118.4`) | `10.6 ms` (`10.0` to `11.7`) | `7.0 ms` (`8.3`) | `7.4 ms` (`11.1`) | `107.3 ms` (`106.9` to `109.7`) |
+| Plate UI (virtualized) | `25` | `111.4 ms` (`110.2` to `115.9`) | `12.6 ms` (`10.8` to `14.0`) | `7.1 ms` (`8.3`) | `7.4 ms` (`10.7`) | `112.0 ms` (`111.6` to `113.6`) |
+| Plite (default) | `10,000` | `209.4 ms` (`201.2` to `211.1`) | `145.2 ms` (`143.9` to `150.6`) | `22.4 ms` (`29.2`) | `26.9 ms` (`28.6`) | `193.2 ms` (`189.0` to `197.9`) |
+| Plate rich (default) | `10,000` | `245.4 ms` (`227.7` to `254.0`) | `159.9 ms` (`141.2` to `180.4`) | `21.5 ms` (`27.6`) | `21.5 ms` (`22.0`) | `229.5 ms` (`229.0` to `231.0`) |
+| Plate UI (default) | `10,000` | `260.0 ms` (`253.9` to `275.9`) | `142.6 ms` (`138.0` to `158.5`) | `14.1 ms` (`25.5`) | `14.2 ms` (`20.1`) | `240.8 ms` (`240.4` to `246.3`) |
+| ProseMirror | `10,000` | `74.4 ms` (`73.8` to `86.7`) | `65.9 ms` (`64.9` to `74.6`) | `15.6 ms` (`21.5`) | `14.8 ms` (`14.9`) | `64.5 ms` (`64.2` to `65.1`) |
+| Lexical | `10,000` | `127.2 ms` (`125.2` to `127.3`) | `89.2 ms` (`84.8` to `97.4`) | `21.7 ms` (`22.7`) | `15.0 ms` (`21.0`) | `101.8 ms` (`101.8` to `106.7`) |
+| Tiptap | `10,000` | `152.5 ms` (`140.1` to `158.0`) | `135.2 ms` (`124.4` to `135.6`) | `22.1 ms` (`56.0`) | `14.6 ms` (`17.1`) | `124.6 ms` (`121.6` to `125.7`) |
+| Slate (chunked) | `10,000` | `139.5 ms` (`135.3` to `148.0`) | `124.5 ms` (`121.0` to `127.1`) | `13.3 ms` (`15.6`) | `12.9 ms` (`13.7`) | `132.1 ms` (`130.1` to `134.2`) |
+| Slate (flat) | `10,000` | `213.4 ms` (`198.9` to `224.3`) | `222.1 ms` (`211.7` to `232.8`) | `22.6 ms` (`37.3`) | `29.4 ms` (`29.9`) | `189.0 ms` (`187.0` to `189.1`) |
+| BlockNote | `10,000` | `415.0 ms` (`412.3` to `416.1`) | `266.2 ms` (`263.9` to `267.7`) | `22.4 ms` (`30.3`) | `22.2 ms` (`28.2`) | `365.0 ms` (`364.7` to `366.0`) |
+| Quill | `10,000` | `463.8 ms` (`453.0` to `496.5`) | `499.2 ms` (`493.3` to `513.1`) | `14.2 ms` (`22.1`) | `18.7 ms` (`21.0`) | `680.0 ms` (`666.5` to `680.9`) |
 
 Default rows render `EditorContent` (complete 10,000-block DOM). Virtualized
-rows render `VirtualizedEditorContent` (Plite HeightMap viewport). On the
-code-heavy workload, Slate, Plite, and Plate basic all render `<code>` elements
-(`10,000` in default mode and `23` in virtualized mode); Plate core validates
-the `code` leaf property without `CodePlugin` (`0` `<code>` elements).
+rows render `VirtualizedEditorContent` (Plite HeightMap viewport). Plate UI
+includes the full registry kits (`BasicBlocksKit`, `BasicMarksKit`, `ListKit`,
+`TableKit`, `DndKit`) with delegated hover drag gutters and native block flow
+rendering for stateless blocks and leaves. `Plate core` is omitted from the
+extended 40-key burst suite (`n/a`).
 
 ### What limits each configuration
 
-- **Typing latency:** `VirtualizedEditorContent` keeps only the visible
-  HeightMap window mounted (`23` blocks on mount, `12` to `16` after height
-  measurement settles), delivering `2.2` to `2.5 ms` median keystroke-to-paint
-  latency (`2.5 ms` median, `3.3 ms` p95 with basic plugins). Chunked Slate runs
-  at `8.1 ms` median (`11.0 ms` p95). Default complete-DOM `EditorContent` runs
-  at `14.4` to `17.2 ms` median while keeping all 10,000 blocks in the DOM.
-- **View mount vs cold document ingestion:** Mounting a prebuilt 10,000-block
-  editor with `VirtualizedEditorContent` takes `67.1` to `78.2 ms` median across
-  Plite, Plate core, and Plate basic plugins (`1.1` to `1.2 ms` layout, `1.2` to
-  `1.3 ms` style recalculation), compared to `460 ms` for chunked Slate (`178 ms`
-  layout, `127 ms` style recalculation) and `1,147` to `1,348 ms` for complete
-  DOM. On a cold open from raw JSON, validating, freezing, filling element IDs,
-  and indexing the 10,000-block tree adds `~49` to `61 ms` on top of view mount
-  (`124` to `131 ms` total virtualized across Plite, Plate core, and Plate basic
-  plugins, over 3x faster than chunked Slate's `422 ms`). Upstream Slate assigns
-  the raw mutable array by reference without up-front validation.
-- **Complete DOM trade-off:** Upstream Slate runs with `chunkSize: 1000` and
-  `content-visibility: auto` on lowest chunks. Default `EditorContent` mounts
-  all 10,000 DOM blocks without omitting offscreen nodes (`~156` to `161 ms`
-  layout and `~306` to `344 ms` style recalculation), preserving native browser
-  find, screen reader traversal, and print across the full document. Switch to
-  [`VirtualizedEditorContent`](/docs/virtualized-rendering) when your document
-  budget requires bounded DOM mount and typing cost.
+- **10,000-block typing and scrolling:** `VirtualizedEditorContent` keeps only
+  the visible HeightMap window mounted (`25` blocks on initial mount), reaching
+  `6.7` to `7.1 ms` median keystroke-to-paint latency (`7.1 ms` median, `8.3 ms`
+  p95 with full Plate UI), `7.3` to `7.4 ms` during a 40-keystroke burst, and
+  `0.4 ms` median scroll frame time (`0` dropped frames) on `Plite` and `Plate
+  rich`. Complete-DOM `Plate UI` runs at `14.1 ms` median typing and `14.2 ms`
+  burst typing while keeping all 10,000 blocks in the DOM, ahead of ProseMirror
+  (`15.6 ms` typing, `14.8 ms` burst), Lexical (`21.7 ms`), Tiptap (`22.1 ms`),
+  and BlockNote (`22.4 ms`).
+- **Prebuilt view mount:** Mounting an already-constructed 10,000-block editor
+  with `VirtualizedEditorContent` takes `7.4 ms` for Plite and `9.3` to `12.6 ms`
+  for Plate (`0.4` to `0.6 ms` layout, `0.2` to `0.4 ms` style recalculation),
+  which is 5x to 9x faster than ProseMirror (`65.9 ms`, `49.8 ms` layout) and
+  over 20x faster than BlockNote (`266.2 ms`). In complete-DOM mode, native
+  block flow rendering cuts `Plate UI` 10,000-block view mount to `142.6 ms`
+  (`70.0 ms` JS, `54.2 ms` layout), ahead of flat Slate (`222.1 ms`), BlockNote
+  (`266.2 ms`), and Quill (`499.2 ms`).
+- **Cold open vs upfront validation:** On cold open from raw 10,000-block JSON,
+  `Plite (virtualized)` matches bare ProseMirror (`74.7 ms` vs `74.4 ms`), and
+  virtualized Plate (`103.8` to `111.4 ms`) stays ahead of Lexical (`127.2 ms`),
+  chunked Slate (`139.5 ms`), Tiptap (`152.5 ms`), BlockNote (`415.0 ms`), and
+  Quill (`463.8 ms`). Plite validates, fills element IDs, and indexes the full
+  tree up front, so complete-DOM cold opens (`209.4` to `260.0 ms`) combine that
+  ingestion cost with full 10,000-block browser layout (`62.4` to `70.0 ms`).
+- **Where non-React kernels still lead:** Bare ProseMirror keeps a clear lead on
+  1,000-cell table mounts (`14.3 ms` vs `87.9 ms` for `Plate rich` and
+  `309.9 ms` for `Plate UI`, where interactive cell selection and resize hooks
+  run per cell) and mounting 300 editors on one page (`11.3 ms` vs `267.6 ms`
+  for Plite and `864.7 ms` for BlockNote), where React root creation and plugin
+  registration dominate.
 
 Read this snapshot as a hardware- and version-specific workload profile, not a
 universal editor score. Cold ingestion, view mount, typing latency, plugin cost,
@@ -74,8 +92,15 @@ and document shape are distinct performance questions.
 
 ## Run the benchmark
 
-Build and start the docs app in production mode so React runs without
-development checks:
+Run the cross-editor benchmark suite directly from the repo root (supports
+`mount`, `editing`, `table`, `multi-editor`, and `extended`):
+
+```bash
+node benchmarks/cross-editor/run.mjs --suite mount --rounds 3 --warmups 1
+```
+
+To run the standalone Next.js `/dev/editor-perf` benchmark, build and start the
+docs app in production mode so React runs without development checks:
 
 <CodeBlockCommand
   __bunCommand__="bun run --filter www build && bun run --filter www start"
@@ -100,20 +125,21 @@ and main-thread task metrics, to `apps/www/.tmp/editor-perf-public-summary.json`
 
 ## What it measures
 
-The public preset keeps the comparison focused on four end-to-end workloads:
+The recorded comparison covers five core workloads:
 
 | Measurement | What it tells you |
 | --- | --- |
 | Cold open, mixed document | Wall-clock time from raw 10,000-block JSON (headings and paragraphs) through editor creation, React commit, layout, and paint. |
 | Prebuilt view mount, mixed document | Wall-clock time to mount an already-constructed 10,000-block editor into the DOM and paint, separating view cost from document ingestion. |
-| Type in mixed document | Keystroke-to-paint latency in a loaded 10,000-block document, timed until the inserted character is present in live DOM and painted. |
+| Type in 10,000-block document | Keystroke-to-paint latency at the middle of a loaded 10,000-block document, timed until the inserted character is present in live DOM and painted. |
+| 40-key burst in 10,000-block document | Sustained keystroke-to-paint latency across 40 consecutive trusted keystrokes in a 10,000-block document. |
 | Cold open, code-heavy document | Wall-clock cold open across 10,000 blocks carrying inline `code` marks. |
 
 Plite isolates the headless editor substrate (`plitejs/react`). Plate core adds
-the `platejs/react` plugin runtime with no extra user plugins. Plate basic
-plugins adds the standard block and mark plugins (`BlockquotePlugin`,
-`HeadingPlugin`, `HorizontalRulePlugin`, `BoldPlugin`, `CodePlugin`,
-`ItalicPlugin`, `StrikethroughPlugin`, `ScriptPlugin`, and `UnderlinePlugin`).
+the `platejs/react` plugin runtime with no extra user plugins. Plate rich adds
+standard block, mark, list, code block, and table plugins with minimal render
+components. Plate UI uses the full registry kits (`BasicBlocksKit`,
+`BasicMarksKit`, `ListKit`, `TableKit`, `DndKit`) and styled components.
 
 ## Read the numbers
 
@@ -121,7 +147,7 @@ Compare like with like:
 
 - use cold open numbers when measuring initial JSON load plus first paint
 - use prebuilt view mount numbers when switching views on an existing editor instance
-- use typing numbers for steady-state editing responsiveness
+- use typing and burst numbers for steady-state editing responsiveness
 - compare `EditorContent` against `VirtualizedEditorContent` based on whether your product needs complete native DOM coverage or bounded viewport cost
 - rerun the benchmark against a production build on your target hardware before citing numbers
 
@@ -131,8 +157,9 @@ census and store fan-out lanes, for debugging Plate internals.
 ## Source
 
 Use the [Huge Document](/docs/examples/huge-document) and [Hundreds of Editors](/docs/examples/hundreds-editors) demos for manual
-inspection. The benchmark route lives at `/dev/editor-perf`
-(`apps/www/src/app/dev/editor-perf/page.tsx`), and the runner lives in
+inspection. The cross-editor runner lives in `benchmarks/cross-editor/run.mjs`.
+The standalone Next.js benchmark route lives at `/dev/editor-perf`
+(`apps/www/src/app/dev/editor-perf/page.tsx`), and its runner lives in
 `apps/www/scripts/run-editor-perf.mts`.
 
 ## Optimize the measured cost
