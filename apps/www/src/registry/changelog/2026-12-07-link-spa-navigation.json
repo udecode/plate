@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-link-spa-navigation",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-link-spa-navigation.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add LinkNavigationProvider for SPA internal link routing",
+  "targets": [
+    {
+      "name": "link",
+      "files": ["apps/www/src/registry/components/editor/link.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-link-linknavigationprovider-spa-internal-routing-570786aa",
+      "kind": "new",
+      "summary": "Add LinkNavigationProvider for SPA internal link routing",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["link"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-link-spa-navigation",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

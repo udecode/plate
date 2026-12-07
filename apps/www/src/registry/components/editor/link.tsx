@@ -52,6 +52,7 @@ import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 export function LinkElement(props: EditorElementProps<typeof LinkPlugin>) {
   const { api } = props.editor.plugin(LinkPlugin);
   const readOnly = useEditorReadOnly();
+  const onNavigate = useLinkNavigation();
   const attributes = usePluginStore(LinkPlugin, () =>
     api.getAttributes(props.element)
   );
@@ -69,12 +70,27 @@ export function LinkElement(props: EditorElementProps<typeof LinkPlugin>) {
         ...attributes,
         // A plain click places the caret; Mod+click follows the link.
         onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {
-          if (
-            readOnly ||
-            !(event.metaKey || event.ctrlKey) ||
-            event.button !== 0 ||
-            !attributes.href
-          ) {
+          if (event.button !== 0 || !attributes.href) {
+            return;
+          }
+
+          if (readOnly) {
+            if (
+              !(
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              ) &&
+              onNavigate?.(attributes.href, event) === true
+            ) {
+              event.preventDefault();
+            }
+
+            return;
+          }
+
+          if (!(event.metaKey || event.ctrlKey)) {
             return;
           }
 
@@ -126,6 +142,38 @@ export function LinkSuggestionsProvider({
 
 export function useLinkSuggestions() {
   return React.useContext(LinkSuggestionsContext);
+}
+
+export type LinkNavigateHandler = (
+  href: string,
+  event: React.MouseEvent<HTMLAnchorElement>
+) => boolean | void;
+
+const LinkNavigationContext = React.createContext<LinkNavigateHandler | null>(
+  null
+);
+
+/**
+ * Intercepts plain primary clicks on links (in read-only editor text and the
+ * floating link toolbar) so host apps can route internal URLs via their SPA
+ * router. Return `true` when the click was handled.
+ */
+export function LinkNavigationProvider({
+  children,
+  onNavigate,
+}: {
+  children: React.ReactNode;
+  onNavigate: LinkNavigateHandler;
+}) {
+  return (
+    <LinkNavigationContext.Provider value={onNavigate}>
+      {children}
+    </LinkNavigationContext.Provider>
+  );
+}
+
+export function useLinkNavigation() {
+  return React.useContext(LinkNavigationContext);
 }
 
 type FloatingLinkState =
@@ -787,6 +835,7 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
 function LinkActions({ editable, url }: { editable: boolean; url: string }) {
   const { api } = useEditor().plugin(linkPlugin);
   const allowedSchemes = usePluginStore(linkPlugin, 'allowedSchemes');
+  const onNavigate = useLinkNavigation();
   const [copied, setCopied] = React.useState(false);
   const href = getLinkHref(url, { allowedSchemes });
   const shownUrl = decodeLinkUrl(url);
@@ -825,6 +874,22 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
           rel="noopener noreferrer"
           target="_blank"
           title={shownUrl}
+          onClick={(event) => {
+            if (
+              event.button !== 0 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.shiftKey ||
+              event.altKey
+            ) {
+              return;
+            }
+
+            if (onNavigate?.(href, event) === true) {
+              event.preventDefault();
+              api.hide();
+            }
+          }}
           onFocus={(event) => {
             event.stopPropagation();
           }}
