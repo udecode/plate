@@ -1,4 +1,4 @@
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 import {
@@ -12,17 +12,110 @@ import type { UnistNode } from '@/types/unist';
 
 import registryShadcnData from '../../registry-shadcn.json';
 import { failInvariant } from './failInvariant';
-import { getRegistryMetadata } from './registry-metadata';
+import {
+  PLATE_DEFAULT_REGISTRY_BASE,
+  type PlateRegistryBase,
+} from './plate-registry-styles';
+
+type RegistryMetadataFile = {
+  generation: string;
+  registries: Record<PlateRegistryBase, Registry>;
+};
 
 const registryShadcn = registryShadcnData as unknown as Registry;
-const registry = getRegistryMetadata();
 
 const PLATE_REGISTRY_NAMESPACE = '@plate/';
 const SHADCN_REGISTRY_NAMESPACE = '@shadcn/';
-const plateRegistryNames = new Set(registry.items.map((item) => item.name));
 const shadcnRegistryNames = new Set(
   registryShadcn.items.map((item) => item.name)
 );
+
+let cachedPlateRegistry: {
+  mtimeMs: number;
+  names: Set<string>;
+  path: string;
+  registry: Registry;
+} | null = null;
+
+function resolveRegistryMetadataPath() {
+  const appPath = path.join(
+    /* turbopackIgnore: true */
+    process.cwd(),
+    'src/__registry__/registry-metadata.json'
+  );
+  if (
+    existsSync(
+      /* turbopackIgnore: true */
+      appPath
+    )
+  ) {
+    return appPath;
+  }
+
+  const repoPath = path.join(
+    /* turbopackIgnore: true */
+    process.cwd(),
+    'apps/www/src/__registry__/registry-metadata.json'
+  );
+  if (
+    existsSync(
+      /* turbopackIgnore: true */
+      repoPath
+    )
+  ) {
+    return repoPath;
+  }
+
+  return appPath;
+}
+
+function readRegistryMetadataMtime(metadataPath: string) {
+  try {
+    return statSync(
+      /* turbopackIgnore: true */
+      metadataPath
+    ).mtimeMs;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new Error(
+        `Registry metadata not found at ${metadataPath}. Run pnpm --filter www build:registry.`,
+        { cause: error }
+      );
+    }
+    throw error;
+  }
+}
+
+function getPlateRegistryState() {
+  const metadataPath = resolveRegistryMetadataPath();
+  const mtimeMs = readRegistryMetadataMtime(metadataPath);
+
+  if (
+    cachedPlateRegistry &&
+    cachedPlateRegistry.path === metadataPath &&
+    cachedPlateRegistry.mtimeMs === mtimeMs
+  ) {
+    return cachedPlateRegistry;
+  }
+
+  const parsed = JSON.parse(
+    readFileSync(
+      /* turbopackIgnore: true */
+      metadataPath,
+      'utf-8'
+    )
+  ) as RegistryMetadataFile;
+  const registry = parsed.registries[PLATE_DEFAULT_REGISTRY_BASE];
+
+  cachedPlateRegistry = {
+    mtimeMs,
+    names: new Set(registry.items.map((item) => item.name)),
+    path: metadataPath,
+    registry,
+  };
+
+  return cachedPlateRegistry;
+}
 
 function resolveRegistryDependency(name: string, isShadcnContext?: boolean) {
   if (name.startsWith(PLATE_REGISTRY_NAMESPACE)) {
@@ -43,7 +136,7 @@ function resolveRegistryDependency(name: string, isShadcnContext?: boolean) {
     return { isShadcn: true, name };
   }
 
-  if (plateRegistryNames.has(name)) {
+  if (getPlateRegistryState().names.has(name)) {
     return { isShadcn: false, name };
   }
 
@@ -120,7 +213,9 @@ export function normalizeRegistryFilePath(filePath: string) {
 }
 
 export function getRegistryDefinition(name: string, isShadcn?: boolean) {
-  const registryTarget = isShadcn ? registryShadcn : registry;
+  const registryTarget = isShadcn
+    ? registryShadcn
+    : getPlateRegistryState().registry;
 
   return registryTarget.items.find((item) => item.name === name);
 }
@@ -131,7 +226,9 @@ export function getAllFiles(
   isShadcn?: boolean
 ) {
   const dependency = resolveRegistryDependency(name, isShadcn);
-  const registryTarget = dependency.isShadcn ? registryShadcn : registry;
+  const registryTarget = dependency.isShadcn
+    ? registryShadcn
+    : getPlateRegistryState().registry;
   const itemName = dependency.name;
   const seenKey = getSeenKey(itemName, dependency.isShadcn);
 
@@ -212,7 +309,9 @@ export function getAllDependencies(
   isShadcn?: boolean
 ): string[] {
   const dependency = resolveRegistryDependency(name, isShadcn);
-  const registryTarget = dependency.isShadcn ? registryShadcn : registry;
+  const registryTarget = dependency.isShadcn
+    ? registryShadcn
+    : getPlateRegistryState().registry;
   const itemName = dependency.name;
   const seenKey = getSeenKey(itemName, dependency.isShadcn);
 
@@ -333,7 +432,9 @@ async function getAllItemFiles(
     return [];
   }
 
-  const registryTarget = dependency.isShadcn ? registryShadcn : registry;
+  const registryTarget = dependency.isShadcn
+    ? registryShadcn
+    : getPlateRegistryState().registry;
   const item = registryTarget.items.find((c) => c.name === itemName);
 
   if (!item) return [];

@@ -75,6 +75,7 @@ const docsSourceDir =
 const withMDX = createMDX({ outDir: docsSourceDir });
 
 const REGISTRY_SOURCE_INCLUDES = [
+  './src/__registry__/registry-metadata.json',
   './src/registry/app/**/*',
   './src/registry/bases/**/*',
   './src/registry/blocks/**/*',
@@ -185,8 +186,14 @@ const nextConfig = (_phase: string) => {
       ],
       '/registry/changelog/\\[event\\]': ['./src/registry/changelog/*.json'],
       '/view/\\[name\\]': REGISTRY_SOURCE_INCLUDES,
-      '/cn/docs/examples/html-export': ['./public/tailwind.css'],
-      '/docs/examples/html-export': ['./public/tailwind.css'],
+      '/cn/docs/examples/html-export': [
+        './public/tailwind.css',
+        './src/__registry__/registry-metadata.json',
+      ],
+      '/docs/examples/html-export': [
+        './public/tailwind.css',
+        './src/__registry__/registry-metadata.json',
+      ],
       '/.well-known/skills/index.json': ['../../skills/plate/**/*'],
       '/.well-known/skills/\\[...path\\]': ['../../skills/plate/**/*'],
     },
