@@ -20,13 +20,12 @@ import {
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { BaseLockPlugin } from 'platejs/lock';
-
 import {
   type SmartChipAppearance,
   isCanonicalSmartChipUrl,
   isValidSmartChipAppearance,
   parseSmartChipUrl,
-} from './smart-chip-engine';
+} from 'platejs/smart-chip';
 
 export const SMART_CHIP_TYPE = 'smartChip' as const;
 

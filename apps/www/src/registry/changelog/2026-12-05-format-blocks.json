@@ -19,17 +19,22 @@
   "targets": [
     {
       "name": "format-blocks-engine",
-      "files": ["apps/www/src/registry/lib/format-blocks-engine.ts"],
-      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for format-blocks-engine."
+        }
+      ]
     },
     {
       "name": "dropdown-chip",
       "files": [
         "apps/www/src/registry/components/editor/dropdown-chip-plugin.ts",
         "apps/www/src/registry/components/editor/dropdown-chip-static.tsx",
-        "apps/www/src/registry/components/editor/dropdown-chip.tsx",
-        "apps/www/src/registry/lib/format-blocks-engine.ts"
+        "apps/www/src/registry/components/editor/dropdown-chip.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
@@ -38,8 +43,7 @@
       "name": "dropdown-chip-static",
       "files": [
         "apps/www/src/registry/components/editor/dropdown-chip-plugin.ts",
-        "apps/www/src/registry/components/editor/dropdown-chip-static.tsx",
-        "apps/www/src/registry/lib/format-blocks-engine.ts"
+        "apps/www/src/registry/components/editor/dropdown-chip-static.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
@@ -48,8 +52,7 @@
       "name": "format-blocks",
       "files": [
         "apps/www/src/registry/components/editor/format-blocks-static.tsx",
-        "apps/www/src/registry/components/editor/format-blocks.tsx",
-        "apps/www/src/registry/lib/format-blocks-engine.ts"
+        "apps/www/src/registry/components/editor/format-blocks.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
@@ -57,8 +60,7 @@
     {
       "name": "format-blocks-static",
       "files": [
-        "apps/www/src/registry/components/editor/format-blocks-static.tsx",
-        "apps/www/src/registry/lib/format-blocks-engine.ts"
+        "apps/www/src/registry/components/editor/format-blocks-static.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []

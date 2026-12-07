@@ -10,7 +10,6 @@ import {
   property,
   txLocate,
 } from 'platejs';
-
 import {
   type DropdownChipNodeData,
   type DropdownOption,
@@ -20,7 +19,7 @@ import {
   isPresetBoundDropdownChip,
   normalizeDropdownOptions,
   parseDropdownChipNodeData,
-} from '@/registry/lib/format-blocks-engine';
+} from 'platejs/format-blocks';
 
 export { DROPDOWN_CHIP_TYPE };
 

@@ -554,10 +554,6 @@ export const registryFeatures: Registry['items'] = [
       'Section CODEOWNERS approvals, auto-lock on sign-off, expiring Verified badges, revision-pinned read confirmations, and spec-to-code gate panel.',
     files: [
       {
-        path: 'components/editor/approval-engine.ts',
-        type: 'registry:component',
-      },
-      {
         path: 'components/editor/approval-panel.tsx',
         type: 'registry:component',
       },
@@ -903,10 +899,6 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
-      {
-        path: 'components/editor/guardrails-engine.ts',
-        type: 'registry:lib',
-      },
       {
         path: 'components/editor/guardrails.tsx',
         type: 'registry:component',
@@ -1876,10 +1868,6 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/playbook-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/playbook-plugin.ts',
         type: 'registry:lib',
       },
@@ -1900,10 +1888,6 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
-      {
-        path: 'components/editor/playbook-engine.ts',
-        type: 'registry:lib',
-      },
       {
         path: 'components/editor/playbook-plugin.ts',
         type: 'registry:lib',
@@ -2114,10 +2098,6 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/smart-chip-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/smart-chip-plugin.ts',
         type: 'registry:lib',
       },
@@ -2184,10 +2164,6 @@ export const registryFeatures: Registry['items'] = [
       'Granola-style meeting notes: Enhance expands bold shorthand into tracked proposals with clickable transcript citations and vault links, push-to-talk or typed spoken edits, and a diarized transcript drawer.',
     files: [
       {
-        path: 'lib/meeting-docs-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/meeting-notes-workspace-static.tsx',
         type: 'registry:component',
       },
@@ -2208,10 +2184,6 @@ export const registryFeatures: Registry['items'] = [
     description:
       'Zero-JS server renderer for meeting notes with transcript citation links that jump to and highlight the cited turn.',
     files: [
-      {
-        path: 'lib/meeting-docs-engine.ts',
-        type: 'registry:lib',
-      },
       {
         path: 'components/editor/meeting-notes-workspace-static.tsx',
         type: 'registry:component',
@@ -2615,10 +2587,6 @@ export const registryFeatures: Registry['items'] = [
       'Role-scoped document sharing dialog, @assignee comment tasks panel, auto-grouped Named Version History panel, and Two-Doc Compare modal with tracked-suggestion insertion.',
     files: [
       {
-        path: 'lib/doc-share-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/doc-share-dialog.tsx',
         type: 'registry:component',
       },
@@ -2635,10 +2603,6 @@ export const registryFeatures: Registry['items'] = [
     description:
       'Zero-JS server snapshot of document sharing access: active role, collaborator list, expiring guest links, disableExport policy, open comment tasks, and named version milestones.',
     files: [
-      {
-        path: 'lib/doc-share-engine.ts',
-        type: 'registry:lib',
-      },
       {
         path: 'components/editor/doc-share-static.tsx',
         type: 'registry:component',
@@ -2814,10 +2778,6 @@ export const registryFeatures: Registry['items'] = [
       'Inline color-toned status pills bound to org presets or ad-hoc option sets, with a keyboard-accessible option menu and HTML, Markdown, DOCX and plain-text codecs that never forge a preset on paste.',
     files: [
       {
-        path: 'lib/format-blocks-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/dropdown-chip-plugin.ts',
         type: 'registry:lib',
       },
@@ -2843,10 +2803,6 @@ export const registryFeatures: Registry['items'] = [
       'Zero-JS server renderer for dropdown status pills with tone and org-preset lock badge.',
     files: [
       {
-        path: 'lib/format-blocks-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/dropdown-chip-plugin.ts',
         type: 'registry:lib',
       },
@@ -2867,10 +2823,6 @@ export const registryFeatures: Registry['items'] = [
     description:
       'Building Blocks picker with save-selection-as-block, @ mention sources for status pills and blocks, and a bottom-bar or side-panel Format AI composer that proposes Match doc format and Match writing style as tracked suggestions.',
     files: [
-      {
-        path: 'lib/format-blocks-engine.ts',
-        type: 'registry:lib',
-      },
       {
         path: 'components/editor/format-blocks-static.tsx',
         type: 'registry:component',
@@ -2893,10 +2845,6 @@ export const registryFeatures: Registry['items'] = [
     description:
       'Zero-JS server summary of a style blueprint, approved org Building Blocks, and dropdown status presets.',
     files: [
-      {
-        path: 'lib/format-blocks-engine.ts',
-        type: 'registry:lib',
-      },
       {
         path: 'components/editor/format-blocks-static.tsx',
         type: 'registry:component',

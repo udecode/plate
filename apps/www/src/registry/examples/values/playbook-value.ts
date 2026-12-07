@@ -1,6 +1,5 @@
 import type { Value } from 'platejs';
-
-import type { ClausePlaybook } from '@/registry/components/editor/playbook-engine';
+import type { ClausePlaybook } from 'platejs/playbook';
 
 const PLAYBOOK_VERSION = '2.4.0';
 

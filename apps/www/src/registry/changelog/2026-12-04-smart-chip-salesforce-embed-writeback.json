@@ -20,7 +20,6 @@
     {
       "name": "smart-chip",
       "files": [
-        "apps/www/src/registry/components/editor/smart-chip-engine.ts",
         "apps/www/src/registry/components/editor/smart-chip-plugin.ts",
         "apps/www/src/registry/components/editor/smart-chip-static.tsx",
         "apps/www/src/registry/components/editor/smart-chip.tsx"

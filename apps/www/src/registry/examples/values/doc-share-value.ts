@@ -1,5 +1,4 @@
 import type { Value } from 'platejs';
-
 import {
   type DocCommentTaskRecord,
   type DocMemberRecord,
@@ -8,7 +7,7 @@ import {
   type DocShareStoredRole,
   type DocVersionRecord,
   resolveEffectiveDocAccess,
-} from '@/registry/lib/doc-share-engine';
+} from 'platejs/doc-share';
 
 export const SPACE_ID = 'northwind';
 export const SPEC_DOC_ID = 'q4-security-launch';

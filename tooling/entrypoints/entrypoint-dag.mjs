@@ -365,8 +365,11 @@ export const entrypointDags = {
       'docx-html': client(
         privateDirectory('docx/html', ['core', 'docx-internal'])
       ),
+      approvals: headless(directory('approvals', [], [], { edgeSafe: true })),
       citations: headless(directory('citations', [], [], { edgeSafe: true })),
       deck: headless(directory('deck', [], [], { edgeSafe: true })),
+      'doc-audio': headless(directory('doc-audio', [], [], { edgeSafe: true })),
+      'doc-share': headless(directory('doc-share', [], [], { edgeSafe: true })),
       'e2ee-vault': headless(
         directory('e2ee-vault', [], [], { edgeSafe: true })
       ),
@@ -375,6 +378,20 @@ export const entrypointDags = {
       ),
       emailpress: headless(directory('emailpress', [], [], { edgeSafe: true })),
       explainer: headless(directory('explainer', [], [], { edgeSafe: true })),
+      'format-blocks': headless(
+        directory('format-blocks', [], [], { edgeSafe: true })
+      ),
+      guardrails: headless(directory('guardrails', [], [], { edgeSafe: true })),
+      'meeting-docs': headless(
+        directory('meeting-docs', [], [], { edgeSafe: true })
+      ),
+      'page-chrome': headless(
+        directory('page-chrome', ['edge-crypto'], [], { edgeSafe: true })
+      ),
+      playbook: headless(directory('playbook', [], [], { edgeSafe: true })),
+      'smart-chip': headless(
+        directory('smart-chip', [], [], { edgeSafe: true })
+      ),
       template: headless(directory('template', [], [], { edgeSafe: true })),
       history: headless(directory('history', [], ['plitejs/history'])),
       timeline: headless(directory('timeline', [], ['plitejs/timeline'])),
@@ -577,6 +594,7 @@ export const entrypointDags = {
         ...publicReactOnlyEntrypoints.map((name) => `${name}/react`),
         'ai',
         'ai/react',
+        'approvals',
         'authored',
         'authored/react',
         'board',
@@ -587,6 +605,8 @@ export const entrypointDags = {
         'database/automations',
         'database/records',
         'deck',
+        'doc-audio',
+        'doc-share',
         'docx/export',
         'docx/import',
         'docx/paste',
@@ -596,11 +616,17 @@ export const entrypointDags = {
         'edge-crypto',
         'emailpress',
         'explainer',
+        'format-blocks',
+        'guardrails',
         'html',
         'html/server',
         'markdown',
         'math',
         'math/react',
+        'meeting-docs',
+        'page-chrome',
+        'playbook',
+        'smart-chip',
         'sync',
         'sync/cloudflare',
         'sync/local',

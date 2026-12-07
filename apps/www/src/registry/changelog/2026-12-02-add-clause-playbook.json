@@ -20,7 +20,6 @@
     {
       "name": "playbook",
       "files": [
-        "apps/www/src/registry/components/editor/playbook-engine.ts",
         "apps/www/src/registry/components/editor/playbook-plugin.ts",
         "apps/www/src/registry/components/editor/playbook.tsx"
       ],
@@ -30,7 +29,6 @@
     {
       "name": "playbook-static",
       "files": [
-        "apps/www/src/registry/components/editor/playbook-engine.ts",
         "apps/www/src/registry/components/editor/playbook-plugin.ts",
         "apps/www/src/registry/components/editor/playbook-static.tsx"
       ],

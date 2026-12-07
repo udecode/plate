@@ -11,6 +11,25 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import {
+  type PageChromeConfig,
+  type PageChromeNodeLike,
+  type PageLineNumbersConfig,
+  type PagelessWidthPreset,
+  type WatermarkLayout,
+  DEFAULT_LINE_NUMBERS_CONFIG,
+  DEFAULT_WATERMARK_CONFIG,
+  INLINE_CAPTION_LABELS,
+  PAGE_CHROME_SECTION_BREAK_TYPE,
+  PAGELESS_WIDTH_PRESETS,
+  PAGELESS_WIDTH_PX,
+  UNRESOLVED_CROSS_REF_LABEL,
+  formatCrossRefLabel,
+  isInlineCaptionKind,
+  isSafeCoverImageUrl,
+  projectPageSettingsFromNodes,
+  resolvePageHeaderFooterRoots,
+} from 'platejs/page-chrome';
+import {
   type PageMargins,
   type PageSectionSettings,
   type PageSettings,
@@ -60,25 +79,6 @@ import {
 import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import {
-  type PageChromeConfig,
-  type PageChromeNodeLike,
-  type PageLineNumbersConfig,
-  type PagelessWidthPreset,
-  type WatermarkLayout,
-  DEFAULT_LINE_NUMBERS_CONFIG,
-  DEFAULT_WATERMARK_CONFIG,
-  INLINE_CAPTION_LABELS,
-  PAGE_CHROME_SECTION_BREAK_TYPE,
-  PAGELESS_WIDTH_PRESETS,
-  PAGELESS_WIDTH_PX,
-  UNRESOLVED_CROSS_REF_LABEL,
-  formatCrossRefLabel,
-  isInlineCaptionKind,
-  isSafeCoverImageUrl,
-  projectPageSettingsFromNodes,
-  resolvePageHeaderFooterRoots,
-} from '@/registry/lib/page-chrome-engine';
 
 import {
   BaseCrossRefPlugin,

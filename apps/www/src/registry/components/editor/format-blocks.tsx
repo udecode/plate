@@ -22,18 +22,6 @@ import {
   TextApi,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
-import { useEditor } from 'platejs/react';
-import * as React from 'react';
-
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-import type { MentionContextSource } from '@/registry/components/editor/mention';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   type BuildingBlockDefinition,
   type DropdownPreset,
@@ -51,7 +39,19 @@ import {
   FORMAT_TRANSFER_DEFAULT_AUTHOR_ID,
   sanitizeBuildingBlockNodes,
   scanTransferOutputForExemplarBleed,
-} from '@/registry/lib/format-blocks-engine';
+} from 'platejs/format-blocks';
+import { useEditor } from 'platejs/react';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import type { MentionContextSource } from '@/registry/components/editor/mention';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import { BaseDropdownChipPlugin } from './dropdown-chip-plugin';
 import { StyleBlueprintTokens } from './format-blocks-static';

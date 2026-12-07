@@ -429,7 +429,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Approvals that keep locked content intact, CODEOWNERS quorum sign-offs, a scheduled freshness check, and a D1 Worker handler.',
     docHref: '/docs/pro/slices/approvals',
     files: [
-      '@lib/approvals/approval-engine.ts',
       '@lib/approvals/approval-workflow.ts',
       '@lib/approvals/approval-worker.ts',
       '@lib/approvals/README.md',
@@ -635,18 +634,13 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Self-hosted Cloudflare Worker that turns documents into narrated audio and 2-speaker Audio Overviews, with paragraph-synced captions, range streaming, bring-your-own TTS keys, and Business policy hooks that fail closed.',
     docHref: '/docs/pro/slices/doc-audio',
     files: [
-      '@lib/doc-audio/doc-audio-engine.ts',
       '@lib/doc-audio/doc-audio-store.ts',
       '@lib/doc-audio/doc-audio-worker.ts',
       '@lib/doc-audio/README.md',
     ],
     infra: 'Cloudflare Workers + D1 + private R2 + BYOK TTS',
     name: 'doc-audio',
-    registryDependencies: [
-      '@plate/doc-audio-engine',
-      '@plate/doc-audio',
-      '@plate/doc-audio-static',
-    ],
+    registryDependencies: ['@plate/doc-audio', '@plate/doc-audio-static'],
     relatedPluginHref: '/docs/media',
     title: 'Document Audio Overviews & Audience-Keyed TTS Worker',
   },
@@ -657,18 +651,13 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Self-hosted Cloudflare Worker for Viewer, Commenter, and Editor roles, expiring guest share links, server-enforced export blocks, comment tasks, named version history, two-doc compare, and a Paper/Potion client.',
     docHref: '/docs/pro/slices/doc-share',
     files: [
-      '@lib/doc-share/doc-share-engine.ts',
       '@lib/doc-share/doc-share-store.ts',
       '@lib/doc-share/doc-share-worker.ts',
       '@lib/doc-share/README.md',
     ],
     infra: 'Cloudflare Workers + D1 + Durable Object room tokens',
     name: 'doc-share',
-    registryDependencies: [
-      '@plate/doc-share-engine',
-      '@plate/doc-share',
-      '@plate/doc-share-static',
-    ],
+    registryDependencies: ['@plate/doc-share', '@plate/doc-share-static'],
     relatedPluginHref: '/docs/doc-share',
     title:
       'Role-Scoped Share Links, Comment Tasks & Named Version Compare Worker',
@@ -679,7 +668,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Publishes workspaces as /llms.txt, Markdown, print-styled HTML, Typst, and PDF with captions, cross-references, and line numbers, rendered by Cloudflare Browser Rendering, self-hosted Gotenberg, or Typst WASM.',
     docHref: '/docs/pro/slices/docs-press',
     files: [
-      '@lib/press/page-chrome-engine.ts',
       '@lib/press/page-chrome-press.ts',
       '@lib/press/page-css.ts',
       '@lib/press/typst-compiler.ts',
@@ -779,7 +767,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Self-hosted Cloudflare Worker for org Building Blocks with two-person approval, org status dropdown presets, Match doc format and Match writing style with your own AI key, leak scanning on style examples, and a Paper-ready client.',
     docHref: '/docs/pro/slices/format-blocks',
     files: [
-      '@lib/format-blocks/format-blocks-engine.ts',
       '@lib/format-blocks/format-blocks-store.ts',
       '@lib/format-blocks/format-blocks-worker.ts',
       '@lib/format-blocks/README.md',
@@ -790,7 +777,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       '@plate/dropdown-chip',
       '@plate/format-blocks',
       '@plate/format-blocks-static',
-      '@plate/format-blocks-engine',
     ],
     relatedPluginHref: '/docs/format-blocks',
     title: 'Org Building Blocks, Dropdown Presets & Style Transfer Worker',
@@ -820,7 +806,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Evasion-resistant rulepack engine, Vale importer, LanguageTool and grounded LLM adapters with DLP scrubbing, and Check Worker.',
     docHref: '/docs/pro/slices/guardrails',
     files: [
-      '@lib/guardrails/guardrails-engine.ts',
       '@lib/guardrails/rulepack-compiler.ts',
       '@lib/guardrails/languagetool-adapter.ts',
       '@lib/guardrails/llm-guardrail-adapter.ts',
@@ -901,7 +886,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Botless browser and Electron audio capture, a D1 or in-memory session store, a Cloudflare Worker that never retains audio, and grounded EmailPress and Deck follow-ups.',
     docHref: '/docs/pro/slices/meeting-docs',
     files: [
-      '@lib/meeting-docs/meeting-docs-engine.ts',
       '@lib/meeting-docs/audio-capture-adapters.ts',
       '@lib/meeting-docs/meeting-docs-store.ts',
       '@lib/meeting-docs/meeting-docs-worker.ts',
@@ -911,7 +895,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Cloudflare Worker + D1 + zero-retention R2 (or direct stream) + BYOK ASR/LLM',
     name: 'meeting-docs',
     registryDependencies: [
-      '@plate/meeting-docs-engine',
       '@plate/meeting-notes-workspace',
       '@plate/suggestion-review-bar',
       '@plate/reference',
@@ -926,7 +909,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Versioned legal clause playbook evaluation, stripped-DOCX re-anchoring, redline export with SHA-256 receipts, and Worker API.',
     docHref: '/docs/pro/slices/playbooks',
     files: [
-      '@lib/playbooks/playbook-engine.ts',
       '@lib/playbooks/playbook-roundtrip.ts',
       '@lib/playbooks/playbook-workspace.ts',
       '@lib/playbooks/playbook-handler.ts',
@@ -1006,7 +988,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Smart-chip URL and field engine, GitHub, Linear, and HubSpot OAuth connectors with verified webhooks, and per-viewer Worker handlers.',
     docHref: '/docs/pro/slices/smart-chips',
     files: [
-      '@lib/smart-chips/smart-chip-engine.ts',
       '@lib/smart-chips/smart-chip-connectors.ts',
       '@lib/smart-chips/smart-chip-worker.ts',
       '@lib/smart-chips/README.md',

@@ -1,13 +1,13 @@
 import { cn } from 'cn';
 import { getLinkHref } from 'platejs';
-import { type EditorElementProps, EditorElement } from 'platejs/static';
-import * as React from 'react';
-
 import {
   type SmartChipProviderId,
   isValidSmartChipAppearance,
   parseSmartChipUrl,
-} from './smart-chip-engine';
+} from 'platejs/smart-chip';
+import { type EditorElementProps, EditorElement } from 'platejs/static';
+import * as React from 'react';
+
 import { BaseSmartChipPlugin } from './smart-chip-plugin';
 
 const PROVIDER_BADGES: Readonly<

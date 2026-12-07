@@ -1,9 +1,8 @@
 import { cn } from 'cn';
 import { LockIcon } from 'lucide-react';
+import type { DropdownChipTone } from 'platejs/format-blocks';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
-
-import type { DropdownChipTone } from '@/registry/lib/format-blocks-engine';
 
 import {
   BaseDropdownChipPlugin,

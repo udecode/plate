@@ -53,19 +53,6 @@ export const registryLib: Registry['items'] = [
   {
     dependencies: [],
     description:
-      'Zero-dependency meeting notes engine: bold-anchored shorthand enhancement planning, anchor preservation checks, transcript citation nodes, bounded proposal provenance, PII and speaker scrubbing, consent evaluation, and zero-audio retention leases.',
-    files: [
-      {
-        path: 'lib/meeting-docs-engine.ts',
-        type: 'registry:lib',
-      },
-    ],
-    name: 'meeting-docs-engine',
-    type: 'registry:lib',
-  },
-  {
-    dependencies: [],
-    description:
       'Zero-dependency Workspace AI policy engine: effective approval-mode clamping, Share-modal agent access grants, sanitized Page-as-Instructions and Skills context compilation, Search-or-Ask ranking, and UTC cron scheduling for creator-ceiling AI tasks.',
     files: [
       {
@@ -100,58 +87,6 @@ export const registryLib: Registry['items'] = [
       },
     ],
     name: 'date-reminder',
-    type: 'registry:lib',
-  },
-  {
-    dependencies: [],
-    description:
-      'Zero-dependency document sharing and review policy engine: Viewer/Commenter/Editor/Owner role lattice, expiring guest share links, disableExport gating, comment-task validation, auto-grouped Named Version History, and zero-oracle Two-Doc Compare ACLs.',
-    files: [
-      {
-        path: 'lib/doc-share-engine.ts',
-        type: 'registry:lib',
-      },
-    ],
-    name: 'doc-share-engine',
-    type: 'registry:lib',
-  },
-  {
-    dependencies: [],
-    description:
-      'Zero-dependency page chrome engine: section and header/footer slot resolution, caption, bookmark and cross-reference indexing, Word SEQ/REF field instructions, watermark SVG, and print HTML compilation.',
-    files: [
-      {
-        path: 'lib/page-chrome-engine.ts',
-        type: 'registry:lib',
-      },
-    ],
-    name: 'page-chrome-engine',
-    type: 'registry:lib',
-  },
-  {
-    dependencies: [],
-    description:
-      'Zero-import Format & Style Transfer engine: preset-bound and ad-hoc dropdown chip data, Building Block allowlist sanitizing, structure-only style blueprints, lossless match-format plans, and exemplar bleed scanning.',
-    files: [
-      {
-        path: 'lib/format-blocks-engine.ts',
-        type: 'registry:lib',
-      },
-    ],
-    name: 'format-blocks-engine',
-    type: 'registry:lib',
-  },
-  {
-    dependencies: [],
-    description:
-      'Zero-dependency document audio engine: accepted-projection speech extraction, 2-speaker Audio Overview planner, escaped WebVTT block-sync compiler/parser, continuous voice dictation command parser, PII scrubbing, CloudSafe metadata inspection, allowlist audioButton scrubbing, and audience-keyed cache material.',
-    files: [
-      {
-        path: 'lib/doc-audio-engine.ts',
-        type: 'registry:lib',
-      },
-    ],
-    name: 'doc-audio-engine',
     type: 'registry:lib',
   },
   {

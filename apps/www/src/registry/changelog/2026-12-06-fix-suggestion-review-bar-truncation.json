@@ -29,8 +29,7 @@
       "name": "format-blocks",
       "files": [
         "apps/www/src/registry/components/editor/format-blocks-static.tsx",
-        "apps/www/src/registry/components/editor/format-blocks.tsx",
-        "apps/www/src/registry/lib/format-blocks-engine.ts"
+        "apps/www/src/registry/components/editor/format-blocks.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []

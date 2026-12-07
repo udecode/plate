@@ -46,10 +46,7 @@
     },
     {
       "name": "guardrails",
-      "files": [
-        "apps/www/src/registry/components/editor/guardrails-engine.ts",
-        "apps/www/src/registry/components/editor/guardrails.tsx"
-      ],
+      "files": ["apps/www/src/registry/components/editor/guardrails.tsx"],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     }

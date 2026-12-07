@@ -16,12 +16,6 @@ import {
   target,
 } from 'platejs';
 import {
-  type PageSettings,
-  pageSettingsCodec,
-  paginationPageField,
-} from 'platejs/pagination';
-
-import {
   type CrossRefFormat,
   type InlineCaptionKind,
   type PageChromeDocumentIndex,
@@ -50,7 +44,12 @@ import {
   parseCrossRefInstruction,
   projectPageSettingsFromNodes,
   UNRESOLVED_CROSS_REF_LABEL,
-} from '@/registry/lib/page-chrome-engine';
+} from 'platejs/page-chrome';
+import {
+  type PageSettings,
+  pageSettingsCodec,
+  paginationPageField,
+} from 'platejs/pagination';
 
 const SECTION_BREAK_TYPES = [
   'continuous',

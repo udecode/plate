@@ -1,0 +1,577 @@
+import { sha256HexSync } from '../internal/edge-crypto';
+import {
+  canonicalPageChromeJson,
+  type CrossRefFormat,
+  DEFAULT_LINE_NUMBERS_CONFIG,
+  DEFAULT_PAGE_CHROME_SETTINGS,
+  escapePageChromeCssString,
+  escapePageChromeHtml,
+  escapePageChromeTypstMarkup,
+  escapePageChromeTypstString,
+  extractVisiblePlainText,
+  type IndexedCaptionEntry,
+  type IndexedTableOfCaptions,
+  isCrossRefFormat,
+  isRecord,
+  isSafeCoverImageUrl,
+  isValidBookmarkSlug,
+  isValidTypstLabelSlug,
+  normalizeClassificationText,
+  normalizePageFlowProps,
+  normalizeWatermarkConfig,
+  PAGE_CHROME_CROSS_REF_TYPE,
+  PAGE_CHROME_INLINE_CAPTION_TYPE,
+  PAGE_CHROME_SECTION_BREAK_TYPE,
+  PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE,
+  type PageChromeDocumentIndex,
+  type PageChromeNodeLike,
+  type PageChromePrintCompileOptions,
+  type PageChromePrintCompileResult,
+  type PageChromeTypstCompileResult,
+  renderWatermarkSvg,
+  type StructuralLineNumberEntry,
+  UNRESOLVED_CROSS_REF_LABEL,
+} from './page-chrome-01';
+import {
+  computeStructuralLineNumberSeal,
+  formatCrossRefLabel,
+  indexPageChromeDocument,
+  normalizeCssMargins,
+  resolveBlockSectionIndex,
+  resolveEffectivePageSections,
+  resolvePageHeaderFooterRoots,
+  splitTableHeaderRows,
+} from './page-chrome-02';
+
+const renderInlineNodesHtml = (
+  children: readonly PageChromeNodeLike[] | undefined,
+  index: PageChromeDocumentIndex
+): string => {
+  if (!Array.isArray(children)) return '';
+  let out = '';
+  for (const child of children) {
+    if (!isRecord(child)) continue;
+    if (typeof child.text === 'string') {
+      let textHtml = escapePageChromeHtml(child.text);
+      if (child.code === true) textHtml = `<code>${textHtml}</code>`;
+      if (child.bold === true) textHtml = `<strong>${textHtml}</strong>`;
+      if (child.italic === true) textHtml = `<em>${textHtml}</em>`;
+      if (child.underline === true) textHtml = `<u>${textHtml}</u>`;
+      out += textHtml;
+      continue;
+    }
+    if (child.type === PAGE_CHROME_CROSS_REF_TYPE) {
+      const targetId =
+        typeof child.targetId === 'string' ? child.targetId.trim() : '';
+      const format: CrossRefFormat = isCrossRefFormat(child.format)
+        ? child.format
+        : 'label-and-number';
+      const target = targetId ? index.bookmarksById[targetId] : undefined;
+      const label = escapePageChromeHtml(formatCrossRefLabel(target, format));
+      if (target) {
+        out += `<a class="page-chrome-cross-ref" href="#${escapePageChromeHtml(target.bookmark)}">${label}</a>`;
+      } else {
+        out += `<span class="page-chrome-cross-ref page-chrome-cross-ref-broken">${label}</span>`;
+      }
+      continue;
+    }
+    if (child.type === 'a' || child.type === 'link') {
+      const inner = renderInlineNodesHtml(
+        Array.isArray(child.children) ? child.children : undefined,
+        index
+      );
+      const url = typeof child.url === 'string' ? child.url.trim() : '';
+      const safeHref =
+        url.startsWith('#') ||
+        url.startsWith('https://') ||
+        url.startsWith('http://') ||
+        url.startsWith('mailto:')
+          ? escapePageChromeHtml(url)
+          : '';
+      out += safeHref ? `<a href="${safeHref}">${inner}</a>` : inner;
+      continue;
+    }
+    if (Array.isArray(child.children)) {
+      out += renderInlineNodesHtml(child.children, index);
+    }
+  }
+  return out;
+};
+
+/** Compiles document blocks, multi-section CSS `@page` rules, headers/footers, watermarks, and seals into print HTML. */
+export function compilePageChromePrintHtml(
+  nodes: readonly PageChromeNodeLike[],
+  options: PageChromePrintCompileOptions = {}
+): PageChromePrintCompileResult {
+  const pageSettings = options.pageSettings ?? DEFAULT_PAGE_CHROME_SETTINGS;
+  const sections = resolveEffectivePageSections(nodes, pageSettings);
+  const index = indexPageChromeDocument(nodes, sections);
+  const lineNumberSeal = computeStructuralLineNumberSeal(
+    nodes,
+    sections,
+    options.chrome?.lineNumbers
+  );
+  const watermark = options.watermarkOverride
+    ? normalizeWatermarkConfig(options.watermarkOverride)
+    : normalizeWatermarkConfig(options.chrome?.watermark);
+
+  const roots = options.roots ?? {};
+  const banner = options.classificationBanner
+    ? normalizeClassificationText(options.classificationBanner)
+    : '';
+
+  const pageCssRules: string[] = [];
+  for (let s = 0; s < sections.length; s += 1) {
+    const sec = sections[s];
+    if (!sec) continue;
+    const preset = sec.preset ?? pageSettings.preset ?? 'letter';
+    const orientation =
+      sec.orientation ?? pageSettings.orientation ?? 'portrait';
+    const m = normalizeCssMargins(sec.margins ?? pageSettings.margins);
+    const resolvedRoots = resolvePageHeaderFooterRoots({
+      pageIndex: 0,
+      pageSettings,
+      section: sec,
+      sectionPageIndex: 1,
+    });
+    const rawHeader =
+      (resolvedRoots.headerRoot &&
+      Object.hasOwn(roots, resolvedRoots.headerRoot)
+        ? extractVisiblePlainText(roots[resolvedRoots.headerRoot]).trim()
+        : '') ||
+      options.headerTextFallback ||
+      '';
+    const rawFooter =
+      (resolvedRoots.footerRoot &&
+      Object.hasOwn(roots, resolvedRoots.footerRoot)
+        ? extractVisiblePlainText(roots[resolvedRoots.footerRoot]).trim()
+        : '') ||
+      options.footerTextFallback ||
+      '';
+    const normalizedRawHeader = normalizeClassificationText(rawHeader);
+    const effectiveHeader = banner
+      ? normalizedRawHeader &&
+        normalizedRawHeader.toLowerCase().includes(banner.toLowerCase())
+        ? normalizedRawHeader
+        : normalizedRawHeader
+          ? `${banner} | ${normalizedRawHeader}`
+          : banner
+      : rawHeader;
+
+    pageCssRules.push(
+      `@page sec_${s} { ` +
+        `size: ${preset} ${orientation}; ` +
+        `margin: ${m.top}px ${m.right}px ${m.bottom}px ${m.left}px; ${
+          effectiveHeader
+            ? `@top-center { content: "${escapePageChromeCssString(effectiveHeader)}"; font-size: 9pt; color: #475569; } `
+            : ''
+        }${
+          rawFooter
+            ? `@bottom-left { content: "${escapePageChromeCssString(rawFooter)}"; font-size: 9pt; color: #475569; } `
+            : ''
+        }@bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 9pt; color: #475569; } }`
+    );
+  }
+
+  const lineEntryByBlock = new Map<number, StructuralLineNumberEntry>();
+  for (const entry of lineNumberSeal.entries) {
+    lineEntryByBlock.set(entry.blockIndex, entry);
+  }
+  const tocByBlock = new Map<number, IndexedTableOfCaptions>();
+  for (const t of index.tablesOfCaptions) {
+    tocByBlock.set(t.blockIndex, t);
+  }
+  const captionByBlock = new Map<number, IndexedCaptionEntry>();
+  for (const c of index.captions) {
+    captionByBlock.set(c.blockIndex, c);
+  }
+
+  const sectionsHtml: string[] = [];
+  for (let s = 0; s < sections.length; s += 1) {
+    const secBlocks: string[] = [];
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      if (!node || node.type === PAGE_CHROME_SECTION_BREAK_TYPE) continue;
+      if (resolveBlockSectionIndex(i, sections) !== s) continue;
+
+      const flow = normalizePageFlowProps(node);
+      const flowClasses: string[] = [];
+      if (flow.keepWithNext) flowClasses.push('page-chrome-keep-with-next');
+      if (flow.keepLinesTogether) flowClasses.push('page-chrome-keep-lines');
+      if (flow.pageBreakBefore) {
+        flowClasses.push('page-chrome-page-break-before');
+      }
+      if (flow.widowControl === false) {
+        flowClasses.push('page-chrome-no-widow-control');
+      }
+
+      const lineEntry = lineEntryByBlock.get(i);
+      const lineBadge =
+        lineEntry?.displayNumber !== null &&
+        lineEntry?.displayNumber !== undefined
+          ? `<span class="page-chrome-line-num" aria-hidden="true">${lineEntry.displayNumber}</span>`
+          : '';
+      const bookmarkAttr = isValidBookmarkSlug(node.bookmark)
+        ? ` id="${escapePageChromeHtml(node.bookmark)}"`
+        : '';
+      const classAttr =
+        flowClasses.length > 0 ? ` class="${flowClasses.join(' ')}"` : '';
+
+      if (node.type === PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE) {
+        const toc = tocByBlock.get(i);
+        const items = (toc?.entries ?? [])
+          .map(
+            (c) =>
+              `<li><a href="#${escapePageChromeHtml(c.bookmark)}"><strong>${escapePageChromeHtml(c.displayLabel)}</strong>${c.captionText ? `: ${escapePageChromeHtml(c.captionText)}` : ''}</a></li>`
+          )
+          .join('');
+        secBlocks.push(
+          `<nav class="page-chrome-toc-captions${flowClasses.length ? ` ${flowClasses.join(' ')}` : ''}">` +
+            `<h3>${escapePageChromeHtml(toc?.title ?? 'Table of Captions')}</h3>` +
+            `<ol>${items || '<li>No captions in document.</li>'}</ol></nav>`
+        );
+      } else if (node.type === PAGE_CHROME_INLINE_CAPTION_TYPE) {
+        const cap = captionByBlock.get(i);
+        const capId = cap?.bookmark ?? '';
+        secBlocks.push(
+          `<figcaption${capId ? ` id="${escapePageChromeHtml(capId)}"` : ''} class="page-chrome-inline-caption${flowClasses.length ? ` ${flowClasses.join(' ')}` : ''}">` +
+            `${lineBadge}<strong>${escapePageChromeHtml(cap?.displayLabel ?? 'Figure')}</strong>` +
+            `${cap?.captionText ? `: ${escapePageChromeHtml(cap.captionText)}` : ''}</figcaption>`
+        );
+      } else if (node.type === 'table') {
+        const rows = Array.isArray(node.children) ? node.children : [];
+        const { bodyRows, headerRows } = splitTableHeaderRows(rows);
+        const renderRow = (row: PageChromeNodeLike, isHeader: boolean) => {
+          const cells = Array.isArray(row.children) ? row.children : [];
+          const tag = isHeader ? 'th' : 'td';
+          return `<tr>${cells.map((cell) => `<${tag}>${renderInlineNodesHtml(cell.children, index)}</${tag}>`).join('')}</tr>`;
+        };
+        secBlocks.push(
+          `<table class="page-chrome-print-table${flowClasses.length ? ` ${flowClasses.join(' ')}` : ''}">${
+            headerRows.length > 0
+              ? `<thead>${headerRows.map((r) => renderRow(r, true)).join('')}</thead>`
+              : ''
+          }<tbody>${bodyRows.map((r) => renderRow(r, false)).join('')}</tbody></table>`
+        );
+      } else if (
+        typeof node.type === 'string' &&
+        (node.type === 'heading' || /^h[1-6]$/.test(node.type))
+      ) {
+        const level =
+          typeof node.level === 'number' && node.level >= 1 && node.level <= 6
+            ? node.level
+            : /^h([1-6])$/.test(node.type)
+              ? Number(node.type.slice(1))
+              : 2;
+        secBlocks.push(
+          `<h${level}${bookmarkAttr}${classAttr}>${lineBadge}${renderInlineNodesHtml(node.children, index)}</h${level}>`
+        );
+      } else {
+        secBlocks.push(
+          `<p${bookmarkAttr}${classAttr}>${lineBadge}${renderInlineNodesHtml(node.children, index)}</p>`
+        );
+      }
+    }
+
+    sectionsHtml.push(
+      `<section class="page-chrome-section" style="page: sec_${s};" data-section-index="${s}">${secBlocks.join('\n')}</section>`
+    );
+  }
+
+  const watermarkSvg = watermark.enabled ? renderWatermarkSvg(watermark) : '';
+  const coverHtml =
+    options.chrome?.cover &&
+    isSafeCoverImageUrl(options.chrome.cover.url, { allowHttps: false })
+      ? `<div class="page-chrome-cover"><img src="${escapePageChromeHtml(options.chrome.cover.url)}" alt="${escapePageChromeHtml(options.chrome.cover.alt ?? '')}" /></div>`
+      : '';
+  const bannerHtml = banner
+    ? `<div class="page-chrome-classification-banner" role="banner">${escapePageChromeHtml(banner)}</div>`
+    : '';
+  const titleHtml = escapePageChromeHtml(options.title ?? 'Document');
+
+  const html = [
+    '<!DOCTYPE html>',
+    '<html lang="en"><head><meta charset="utf-8" />',
+    `<title>${titleHtml}</title>`,
+    '<style>',
+    pageCssRules.join('\n'),
+    'body { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; color: #0f172a; line-height: 1.6; }',
+    '.page-chrome-keep-with-next { break-after: avoid; page-break-after: avoid; }',
+    '.page-chrome-keep-lines { break-inside: avoid; page-break-inside: avoid; }',
+    '.page-chrome-page-break-before { break-before: page; page-break-before: always; }',
+    'p { orphans: 2; widows: 2; }',
+    '.page-chrome-no-widow-control { orphans: 1; widows: 1; }',
+    '.page-chrome-print-table { width: 100%; border-collapse: collapse; margin: 12px 0; }',
+    '.page-chrome-print-table thead { display: table-header-group; }',
+    '.page-chrome-print-table tr { break-inside: avoid; page-break-inside: avoid; }',
+    '.page-chrome-print-table th, .page-chrome-print-table td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }',
+    '.page-chrome-watermark-layer { position: fixed; inset: 0; pointer-events: none; z-index: 0; }',
+    '.page-chrome-classification-banner { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; text-align: center; padding: 4px 8px; border-bottom: 1px solid #cbd5e1; margin-bottom: 12px; }',
+    '.page-chrome-line-num { display: inline-block; width: 2.5em; margin-left: -2.8em; color: #64748b; font-size: 10px; font-variant-numeric: tabular-nums; user-select: none; }',
+    '</style></head><body>',
+    watermarkSvg
+      ? `<div class="page-chrome-watermark-layer">${watermarkSvg}</div>`
+      : '',
+    bannerHtml,
+    coverHtml,
+    sectionsHtml.join('\n'),
+    '</body></html>',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const chromeDigestSha256 = sha256HexSync(
+    canonicalPageChromeJson({
+      banner,
+      html,
+      lineNumberDigestSha256: lineNumberSeal.lineNumberDigestSha256,
+      watermark,
+    })
+  );
+
+  return {
+    chromeDigestSha256,
+    html,
+    index,
+    lineNumberSeal,
+    sections,
+  };
+}
+
+/** Compiles document blocks, multi-section page geometry, captions, cross-refs, and seals into Typst markup. */
+export function compilePageChromeToTypst(
+  nodes: readonly PageChromeNodeLike[],
+  options: PageChromePrintCompileOptions = {}
+): PageChromeTypstCompileResult {
+  const pageSettings = options.pageSettings ?? DEFAULT_PAGE_CHROME_SETTINGS;
+  const sections = resolveEffectivePageSections(nodes, pageSettings);
+  const index = indexPageChromeDocument(nodes, sections);
+  const lineNumberSeal = computeStructuralLineNumberSeal(
+    nodes,
+    sections,
+    options.chrome?.lineNumbers
+  );
+  const watermark = options.watermarkOverride
+    ? normalizeWatermarkConfig(options.watermarkOverride)
+    : normalizeWatermarkConfig(options.chrome?.watermark);
+  const roots = options.roots ?? {};
+  const banner = options.classificationBanner
+    ? normalizeClassificationText(options.classificationBanner)
+    : '';
+
+  const chunks: string[] = [
+    '// Page Chrome Typst 0.15.1 output',
+    `#set document(title: "${escapePageChromeTypstString(options.title ?? 'Document')}")`,
+  ];
+
+  const renderInlineTypst = (
+    children: readonly PageChromeNodeLike[] | undefined
+  ): string => {
+    if (!Array.isArray(children)) return '';
+    let out = '';
+    for (const child of children) {
+      if (!isRecord(child)) continue;
+      if (typeof child.text === 'string') {
+        let txt = escapePageChromeTypstMarkup(child.text);
+        if (child.bold === true) txt = `*${txt}*`;
+        if (child.italic === true) txt = `_${txt}_`;
+        out += txt;
+        continue;
+      }
+      if (child.type === PAGE_CHROME_CROSS_REF_TYPE) {
+        const targetId =
+          typeof child.targetId === 'string' ? child.targetId.trim() : '';
+        const format: CrossRefFormat = isCrossRefFormat(child.format)
+          ? child.format
+          : 'label-and-number';
+        const target = targetId ? index.bookmarksById[targetId] : undefined;
+        if (target && isValidTypstLabelSlug(target.bookmark)) {
+          if (format === 'page-number') {
+            out += `p. #context locate(<${target.bookmark}>).page()`;
+          } else if (
+            target.kind === 'caption' &&
+            format === 'label-and-number'
+          ) {
+            out += `@${target.bookmark}`;
+          } else {
+            out += `#link(<${target.bookmark}>)[${escapePageChromeTypstMarkup(formatCrossRefLabel(target, format))}]`;
+          }
+        } else {
+          out += escapePageChromeTypstMarkup(UNRESOLVED_CROSS_REF_LABEL);
+        }
+        continue;
+      }
+      if (Array.isArray(child.children)) {
+        out += renderInlineTypst(child.children);
+      }
+    }
+    return out;
+  };
+
+  const tocByBlock = new Map<number, IndexedTableOfCaptions>();
+  for (const t of index.tablesOfCaptions) {
+    tocByBlock.set(t.blockIndex, t);
+  }
+  const captionByBlock = new Map<number, IndexedCaptionEntry>();
+  for (const c of index.captions) {
+    captionByBlock.set(c.blockIndex, c);
+  }
+
+  for (let s = 0; s < sections.length; s += 1) {
+    const sec = sections[s];
+    if (!sec) continue;
+    const preset =
+      (sec.preset ?? pageSettings.preset) === 'a4' ? 'a4' : 'us-letter';
+    const flipped =
+      (sec.orientation ?? pageSettings.orientation) === 'landscape';
+    const m = normalizeCssMargins(sec.margins ?? pageSettings.margins);
+    const resolvedRoots = resolvePageHeaderFooterRoots({
+      pageIndex: 0,
+      pageSettings,
+      section: sec,
+      sectionPageIndex: 1,
+    });
+    const rawHeader =
+      (resolvedRoots.headerRoot &&
+      Object.hasOwn(roots, resolvedRoots.headerRoot)
+        ? extractVisiblePlainText(roots[resolvedRoots.headerRoot]).trim()
+        : '') ||
+      options.headerTextFallback ||
+      '';
+    const rawFooter =
+      (resolvedRoots.footerRoot &&
+      Object.hasOwn(roots, resolvedRoots.footerRoot)
+        ? extractVisiblePlainText(roots[resolvedRoots.footerRoot]).trim()
+        : '') ||
+      options.footerTextFallback ||
+      '';
+    const normalizedRawHeader = normalizeClassificationText(rawHeader);
+    const effectiveHeader = banner
+      ? normalizedRawHeader &&
+        normalizedRawHeader.toLowerCase().includes(banner.toLowerCase())
+        ? normalizedRawHeader
+        : normalizedRawHeader
+          ? `${banner} | ${normalizedRawHeader}`
+          : banner
+      : rawHeader;
+
+    const bgExpr = watermark.enabled
+      ? `place(center + horizon, rotate(${watermark.angleDeg}deg, text(size: ${watermark.fontSizePx}pt, weight: "bold", fill: rgb("${watermark.color}").transparentize(${Math.round((1 - watermark.opacity) * 100)}%), "${escapePageChromeTypstString(watermark.text)}")))`
+      : 'none';
+
+    const pageArgs = [
+      `paper: "${preset}"`,
+      `flipped: ${flipped ? 'true' : 'false'}`,
+      `margin: (top: ${Math.round(m.top * 0.75)}pt, right: ${Math.round(m.right * 0.75)}pt, bottom: ${Math.round(m.bottom * 0.75)}pt, left: ${Math.round(m.left * 0.75)}pt)`,
+      effectiveHeader
+        ? `header: align(center, text(size: 9pt, "${escapePageChromeTypstString(effectiveHeader)}"))`
+        : 'header: none',
+      rawFooter
+        ? `footer: context align(center, text(size: 9pt, "${escapePageChromeTypstString(rawFooter)} - Page " + str(counter(page).get().first()) + " of " + str(counter(page).final().first())))`
+        : 'footer: context align(right, text(size: 9pt, "Page " + str(counter(page).get().first()) + " of " + str(counter(page).final().first())))',
+      `background: ${bgExpr}`,
+    ];
+
+    chunks.push(`#set page(${pageArgs.join(', ')})`);
+
+    const lineCfg =
+      lineNumberSeal.sectionConfigs[s] ?? DEFAULT_LINE_NUMBERS_CONFIG;
+    if (lineCfg.enabled) {
+      chunks.push(
+        `#set par.line(numbering: n => if calc.rem(n - ${lineCfg.start}, ${lineCfg.step}) == 0 and n >= ${lineCfg.start} { text(size: 8pt, fill: luma(110))[#n] }, numbering-scope: "${lineCfg.restart === 'newPage' ? 'page' : 'document'}")`
+      );
+    } else {
+      chunks.push('#set par.line(numbering: none)');
+    }
+
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      if (!node || node.type === PAGE_CHROME_SECTION_BREAK_TYPE) continue;
+      if (resolveBlockSectionIndex(i, sections) !== s) continue;
+
+      const flow = normalizePageFlowProps(node);
+      if (flow.pageBreakBefore) chunks.push('#pagebreak()');
+
+      if (node.type === PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE) {
+        const toc = tocByBlock.get(i);
+        chunks.push(
+          `#outline(title: "${escapePageChromeTypstString(toc?.title ?? 'Table of Captions')}", target: figure)`
+        );
+      } else if (node.type === PAGE_CHROME_INLINE_CAPTION_TYPE) {
+        const cap = captionByBlock.get(i);
+        const labelSuffix =
+          cap && isValidTypstLabelSlug(cap.bookmark)
+            ? ` <${cap.bookmark}>`
+            : '';
+        chunks.push(
+          `#figure(kind: "${escapePageChromeTypstString(cap?.captionKind ?? 'figure')}", supplement: [${escapePageChromeTypstMarkup(cap?.seqCategory ?? 'Figure')}], caption: [${escapePageChromeTypstMarkup(cap?.captionText ?? '')}])[ ]${labelSuffix}`
+        );
+      } else if (node.type === 'table') {
+        const rows = Array.isArray(node.children) ? node.children : [];
+        const { bodyRows, headerRows } = splitTableHeaderRows(rows);
+        const colCount = Math.max(
+          1,
+          ...rows.map((r) =>
+            Array.isArray(r.children) ? r.children.length : 0
+          )
+        );
+        const renderCells = (row: PageChromeNodeLike) =>
+          (Array.isArray(row.children) ? row.children : [])
+            .map((cell) => `[${renderInlineTypst(cell.children)}]`)
+            .join(', ');
+        const headerPart =
+          headerRows.length > 0
+            ? `table.header(${headerRows.map(renderCells).join(', ')}), `
+            : '';
+        const bodyPart = bodyRows.map(renderCells).join(', ');
+        chunks.push(`#table(columns: ${colCount}, ${headerPart}${bodyPart})`);
+      } else if (
+        typeof node.type === 'string' &&
+        (node.type === 'heading' || /^h[1-6]$/.test(node.type))
+      ) {
+        const level =
+          typeof node.level === 'number' && node.level >= 1 && node.level <= 6
+            ? node.level
+            : /^h([1-6])$/.test(node.type)
+              ? Number(node.type.slice(1))
+              : 2;
+        const labelSuffix = isValidTypstLabelSlug(node.bookmark)
+          ? ` <${node.bookmark}>`
+          : '';
+        chunks.push(
+          `${'='.repeat(level)} ${renderInlineTypst(node.children)}${labelSuffix}`
+        );
+      } else {
+        const body = renderInlineTypst(node.children);
+        const wrapped = flow.keepLinesTogether
+          ? `#block(breakable: false)[${body}]`
+          : body;
+        if (isValidTypstLabelSlug(node.bookmark)) {
+          chunks.push(
+            `#metadata("${escapePageChromeTypstString(node.bookmark)}") <${node.bookmark}>\n${wrapped}`
+          );
+        } else {
+          chunks.push(wrapped);
+        }
+      }
+    }
+  }
+
+  const typst = chunks.join('\n\n');
+  const chromeDigestSha256 = sha256HexSync(
+    canonicalPageChromeJson({
+      banner,
+      lineNumberDigestSha256: lineNumberSeal.lineNumberDigestSha256,
+      typst,
+      watermark,
+    })
+  );
+
+  return {
+    chromeDigestSha256,
+    index,
+    lineNumberSeal,
+    sections,
+    typst,
+  };
+}

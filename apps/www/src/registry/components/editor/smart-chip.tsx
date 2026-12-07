@@ -43,6 +43,20 @@ import {
   useElementSelected,
   usePath,
 } from 'platejs/react';
+import {
+  type ParsedSmartChipUrl,
+  type SmartChipActionInput,
+  type SmartChipActionResult,
+  type SmartChipActionType,
+  type SmartChipAppearance,
+  type SmartChipCiState,
+  type SmartChipProviderId,
+  type SmartChipResolution,
+  type SmartChipStatusTone,
+  type SmartChipSummaryResult,
+  isValidSmartChipAppearance,
+  parseSmartChipUrl,
+} from 'platejs/smart-chip';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -64,20 +78,6 @@ import {
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { useMounted } from '@/registry/hooks/use-mounted';
 
-import {
-  type ParsedSmartChipUrl,
-  type SmartChipActionInput,
-  type SmartChipActionResult,
-  type SmartChipActionType,
-  type SmartChipAppearance,
-  type SmartChipCiState,
-  type SmartChipProviderId,
-  type SmartChipResolution,
-  type SmartChipStatusTone,
-  type SmartChipSummaryResult,
-  isValidSmartChipAppearance,
-  parseSmartChipUrl,
-} from './smart-chip-engine';
 import {
   BaseSmartChipPlugin,
   SMART_CHIP_TYPE,

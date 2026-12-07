@@ -2,6 +2,10 @@
 
 import { PlusIcon } from 'lucide-react';
 import type { Value } from 'platejs';
+import {
+  compileGuardrailRulepack,
+  type GuardrailRulepack,
+} from 'platejs/guardrails';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -27,10 +31,6 @@ import {
   GUARDRAIL_PRESETS,
   GuardrailsPanel,
 } from '@/registry/components/editor/guardrails';
-import {
-  compileGuardrailRulepack,
-  type GuardrailRulepack,
-} from '@/registry/components/editor/guardrails-engine';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { EditorKit } from '@/registry/components/editor/plugins';
 

@@ -5,6 +5,7 @@
       "platejs": ["./packages/platejs/src/index.tsx"],
       "platejs/ai": ["./packages/platejs/src/ai/index.ts"],
       "platejs/ai/react": ["./packages/platejs/src/ai/react/index.ts"],
+      "platejs/approvals": ["./packages/platejs/src/approvals/index.ts"],
       "platejs/authored": ["./packages/platejs/src/authored/index.ts"],
       "platejs/authored/react": [
         "./packages/platejs/src/react/authored/index.ts"
@@ -57,6 +58,8 @@
       "platejs/dnd/react": [
         "./packages/platejs/src/react/features/dnd/index.ts"
       ],
+      "platejs/doc-audio": ["./packages/platejs/src/doc-audio/index.ts"],
+      "platejs/doc-share": ["./packages/platejs/src/doc-share/index.ts"],
       "platejs/docx/export": ["./packages/platejs/src/docx/export/index.ts"],
       "platejs/docx/import": ["./packages/platejs/src/docx/import/index.ts"],
       "platejs/docx/paste": ["./packages/platejs/src/docx/paste/index.ts"],
@@ -73,9 +76,13 @@
       "platejs/footnote/react": [
         "./packages/platejs/src/react/features/footnote/index.ts"
       ],
+      "platejs/format-blocks": [
+        "./packages/platejs/src/format-blocks/index.ts"
+      ],
       "platejs/format-painter/react": [
         "./packages/platejs/src/react/features/format-painter/index.ts"
       ],
+      "platejs/guardrails": ["./packages/platejs/src/guardrails/index.ts"],
       "platejs/history": ["./packages/platejs/src/history/index.ts"],
       "platejs/html": ["./packages/platejs/src/html/index.ts"],
       "platejs/html/server": ["./packages/platejs/src/html/server/index.ts"],
@@ -96,6 +103,7 @@
       "platejs/media/react": [
         "./packages/platejs/src/react/features/media/index.ts"
       ],
+      "platejs/meeting-docs": ["./packages/platejs/src/meeting-docs/index.ts"],
       "platejs/mention": ["./packages/platejs/src/features/mention/index.ts"],
       "platejs/mention/react": [
         "./packages/platejs/src/react/features/mention/index.ts"
@@ -107,10 +115,12 @@
       "platejs/non-printing/react": [
         "./packages/platejs/src/react/features/non-printing/index.ts"
       ],
+      "platejs/page-chrome": ["./packages/platejs/src/page-chrome/index.ts"],
       "platejs/pagination": ["./packages/platejs/src/pagination/index.ts"],
       "platejs/pagination/react": [
         "./packages/platejs/src/pagination/react/index.ts"
       ],
+      "platejs/playbook": ["./packages/platejs/src/playbook/index.ts"],
       "platejs/react": ["./packages/platejs/src/react/index.tsx"],
       "platejs/react/virtualized": [
         "./packages/platejs/src/react/virtualized.tsx"
@@ -121,6 +131,7 @@
       "platejs/resizable/react": [
         "./packages/platejs/src/react/features/resizable/index.ts"
       ],
+      "platejs/smart-chip": ["./packages/platejs/src/smart-chip/index.ts"],
       "platejs/static": ["./packages/platejs/src/static/index.ts"],
       "platejs/sync": ["./packages/platejs/src/sync/index.ts"],
       "platejs/sync/cloudflare": [

@@ -9,16 +9,6 @@ import {
   LockOpenIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import { BaseLockPlugin } from 'platejs/lock';
-import { useEditorSelector, useModelEditor } from 'platejs/react';
-import * as React from 'react';
-
-import { Button } from '@/components/ui/button';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
 import {
   APPROVAL_HASH_VERSION,
   type ApprovalDocumentInput,
@@ -31,7 +21,17 @@ import {
   type SectionVerificationRecord,
   actorMatchesOwners,
   evaluateDocumentGovernance,
-} from '@/registry/components/editor/approval-engine';
+} from 'platejs/approvals';
+import { BaseLockPlugin } from 'platejs/lock';
+import { useEditorSelector, useModelEditor } from 'platejs/react';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 export type ApprovalActorIdentity = Readonly<{

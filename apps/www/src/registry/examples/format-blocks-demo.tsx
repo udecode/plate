@@ -1,6 +1,12 @@
 'use client';
 
 import { ArrowDownToLineIcon, Columns2Icon, FileTextIcon } from 'lucide-react';
+import {
+  type BuildingBlockDefinition,
+  type FormatComposerDockMode,
+  BUILTIN_BUILDING_BLOCKS,
+  FORMAT_TRANSFER_DEFAULT_AUTHOR_ID,
+} from 'platejs/format-blocks';
 import { MentionPlugin } from 'platejs/mention/react';
 import {
   type EditableSiblingProps,
@@ -39,12 +45,6 @@ import {
   FORMAT_SPEC_TITLE,
   formatBlocksValue,
 } from '@/registry/examples/values/format-blocks-value';
-import {
-  type BuildingBlockDefinition,
-  type FormatComposerDockMode,
-  BUILTIN_BUILDING_BLOCKS,
-  FORMAT_TRANSFER_DEFAULT_AUTHOR_ID,
-} from '@/registry/lib/format-blocks-engine';
 
 const OWNER_ID = 'priya';
 

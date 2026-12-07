@@ -2,6 +2,7 @@
 
 import { ShieldCheckIcon } from 'lucide-react';
 import type { Descendant, Value } from 'platejs';
+import { createAudioButtonNode } from 'platejs/doc-audio';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -15,7 +16,6 @@ import {
 } from '@/registry/components/editor/doc-audio';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { ListKit } from '@/registry/components/editor/list';
-import { createAudioButtonNode } from '@/registry/lib/doc-audio-engine';
 
 const text = (value: string, marks: Record<string, boolean> = {}) => ({
   ...marks,

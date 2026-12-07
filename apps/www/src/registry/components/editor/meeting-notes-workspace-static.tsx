@@ -1,5 +1,12 @@
 import { cn } from 'cn';
 import { type Value, createEditor, definePlugin, property } from 'platejs';
+import {
+  MEETING_CITATION_NODE_TYPE,
+  type MeetingConsentMode,
+  type MeetingSpeaker,
+  type TranscriptSegment,
+  formatTimestampMs,
+} from 'platejs/meeting-docs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
 
@@ -9,13 +16,6 @@ import { EditorStatic } from '@/registry/components/editor/editor-static';
 import { BaseListKit } from '@/registry/components/editor/list-static';
 import { BaseLockKit } from '@/registry/components/editor/lock-static';
 import { BaseReferenceKit } from '@/registry/components/editor/reference-static';
-import {
-  MEETING_CITATION_NODE_TYPE,
-  type MeetingConsentMode,
-  type MeetingSpeaker,
-  type TranscriptSegment,
-  formatTimestampMs,
-} from '@/registry/lib/meeting-docs-engine';
 
 export const MEETING_CITATION_TYPE = MEETING_CITATION_NODE_TYPE;
 

@@ -23,6 +23,24 @@ import {
   openSpeculativeLane,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
+import {
+  type DocAudioMode,
+  type DocAudioPlaybackManifest,
+  type DocAudioVoiceStyle,
+  type DocAudioVttCue,
+  type DocSpeechBlock,
+  type VoiceDictationAction,
+  DOC_AUDIO_VOICE_STYLES,
+  buildDocAudioCuesFromSegments,
+  buildDocAudioVtt,
+  clampDocAudioSpeed,
+  findActiveAudioCue,
+  parseDocAudioVtt,
+  parseVoiceDictationInput,
+  planAudioOverviewScript,
+  sanitizeAudioButtonProps,
+  summarizeSpeechBlocks,
+} from 'platejs/doc-audio';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
   type Editor,
@@ -50,24 +68,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import {
-  type DocAudioMode,
-  type DocAudioPlaybackManifest,
-  type DocAudioVoiceStyle,
-  type DocAudioVttCue,
-  type DocSpeechBlock,
-  type VoiceDictationAction,
-  DOC_AUDIO_VOICE_STYLES,
-  buildDocAudioCuesFromSegments,
-  buildDocAudioVtt,
-  clampDocAudioSpeed,
-  findActiveAudioCue,
-  parseDocAudioVtt,
-  parseVoiceDictationInput,
-  planAudioOverviewScript,
-  sanitizeAudioButtonProps,
-  summarizeSpeechBlocks,
-} from '@/registry/lib/doc-audio-engine';
 
 import {
   BaseAudioButtonPlugin,

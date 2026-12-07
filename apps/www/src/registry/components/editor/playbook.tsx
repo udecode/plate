@@ -6,6 +6,18 @@ import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
 import { BaseLockPlugin } from 'platejs/lock';
 import { useIsOwnLocked } from 'platejs/lock/react';
 import {
+  type ClauseEvaluationResult,
+  type ClauseMatch,
+  type ClausePlaybook,
+  type ClausePosition,
+  type FieldTransferRecord,
+  type PlaybookClauseRule,
+  buildClauseContainer,
+  evaluatePlaybook,
+  matchDocumentClauses,
+  planFallbackSwap,
+} from 'platejs/playbook';
+import {
   type Editor,
   type EditorElementProps,
   EditorElement,
@@ -25,18 +37,6 @@ import {
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
 import { LockKit } from './lock';
-import {
-  type ClauseEvaluationResult,
-  type ClauseMatch,
-  type ClausePlaybook,
-  type ClausePosition,
-  type FieldTransferRecord,
-  type PlaybookClauseRule,
-  buildClauseContainer,
-  evaluatePlaybook,
-  matchDocumentClauses,
-  planFallbackSwap,
-} from './playbook-engine';
 import { BaseClausePlugin, CLAUSE_TYPE } from './playbook-plugin';
 
 export const ClausePlugin = toReactPlugin(BaseClausePlugin);

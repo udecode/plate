@@ -9,6 +9,18 @@ import {
   type Value,
 } from 'platejs';
 import { projectAuthoredDocument } from 'platejs/authored';
+import {
+  type CompiledGuardrailRule,
+  type CompiledGuardrailRulepack,
+  type GuardrailDlpDetector,
+  compileGuardrailRulepack,
+  evaluateGuardrailDocument,
+  evaluateGuardrailNodes,
+  evaluateGuardrailText,
+  type GuardrailDocumentReport,
+  type GuardrailDocumentViolation,
+  type GuardrailRulepack,
+} from 'platejs/guardrails';
 import { BaseLintPlugin, type LintRule } from 'platejs/lint';
 import {
   type EditableSiblingProps,
@@ -21,18 +33,6 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import {
-  type CompiledGuardrailRule,
-  type CompiledGuardrailRulepack,
-  type GuardrailDlpDetector,
-  compileGuardrailRulepack,
-  evaluateGuardrailDocument,
-  evaluateGuardrailNodes,
-  evaluateGuardrailText,
-  type GuardrailDocumentReport,
-  type GuardrailDocumentViolation,
-  type GuardrailRulepack,
-} from '@/registry/components/editor/guardrails-engine';
 import {
   isProse,
   LintPopover,

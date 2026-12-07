@@ -1,7 +1,6 @@
+import { sanitizeAudioButtonProps } from 'platejs/doc-audio';
 import { EditorElement, type EditorElementProps } from 'platejs/static';
 import * as React from 'react';
-
-import { sanitizeAudioButtonProps } from '@/registry/lib/doc-audio-engine';
 
 import { BaseAudioButtonPlugin, BaseDocAudioPlugin } from './doc-audio-plugin';
 

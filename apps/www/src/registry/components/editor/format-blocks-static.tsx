@@ -1,13 +1,12 @@
 import { cn } from 'cn';
 import { LockIcon, ShieldCheckIcon } from 'lucide-react';
-import * as React from 'react';
-
 import type {
   BuildingBlockDefinition,
   DropdownPreset,
   StyleBlueprint,
   StyleBlueprintSlot,
-} from '@/registry/lib/format-blocks-engine';
+} from 'platejs/format-blocks';
+import * as React from 'react';
 
 import {
   DROPDOWN_DOT_CLASSES,

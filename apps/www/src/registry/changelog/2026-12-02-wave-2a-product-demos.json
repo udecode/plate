@@ -19,10 +19,7 @@
   "targets": [
     {
       "name": "approvals",
-      "files": [
-        "apps/www/src/registry/components/editor/approval-engine.ts",
-        "apps/www/src/registry/components/editor/approval-panel.tsx"
-      ],
+      "files": ["apps/www/src/registry/components/editor/approval-panel.tsx"],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     },

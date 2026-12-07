@@ -13,6 +13,16 @@ import {
 import { type Path, type Point, ElementApi, NodeApi, TextApi } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import {
+  type MeetingConsentMode,
+  type MeetingSpeaker,
+  type MeetingWikilinkTarget,
+  type TranscriptSegment,
+  buildMeetingAuthoredData,
+  formatTimestampMs,
+  planBoldAnchoredEnhancement,
+  verifyBoldAnchorsPreserved,
+} from 'platejs/meeting-docs';
+import {
   type EditorElementProps,
   EditorElement,
   toReactPlugin,
@@ -43,16 +53,6 @@ import {
   parseSpokenFeedback,
 } from '@/registry/components/editor/voice-suggestions-engine';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
-import {
-  type MeetingConsentMode,
-  type MeetingSpeaker,
-  type MeetingWikilinkTarget,
-  type TranscriptSegment,
-  buildMeetingAuthoredData,
-  formatTimestampMs,
-  planBoldAnchoredEnhancement,
-  verifyBoldAnchorsPreserved,
-} from '@/registry/lib/meeting-docs-engine';
 
 type MeetingCitationContextValue = Readonly<{
   activeSegmentId: string | null;

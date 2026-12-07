@@ -9,7 +9,6 @@ import {
   property,
 } from 'platejs';
 import { projectAuthoredDocument } from 'platejs/authored';
-
 import {
   AUDIO_BUTTON_TYPE,
   type AudioButtonProps,
@@ -23,9 +22,9 @@ import {
   isDocAudioVoiceStyle,
   isValidDocAudioTabId,
   sanitizeAudioButtonProps,
-} from '@/registry/lib/doc-audio-engine';
+} from 'platejs/doc-audio';
 
-export { AUDIO_BUTTON_TYPE } from '@/registry/lib/doc-audio-engine';
+export { AUDIO_BUTTON_TYPE } from 'platejs/doc-audio';
 
 export const DOC_AUDIO_SPECULATIVE_LANE_PREFIX = 'doc-audio-dictation:';
 

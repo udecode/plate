@@ -48,6 +48,11 @@
       "import": "./dist/ai/react/index.js",
       "default": "./dist/ai/react/index.js"
     },
+    "./approvals": {
+      "types": "./dist/approvals/index.d.ts",
+      "import": "./dist/approvals/index.js",
+      "default": "./dist/approvals/index.js"
+    },
     "./board": {
       "types": "./dist/features/board/index.d.ts",
       "import": "./dist/features/board/index.js",
@@ -153,6 +158,16 @@
       "import": "./dist/react/features/dnd/index.js",
       "default": "./dist/react/features/dnd/index.js"
     },
+    "./doc-audio": {
+      "types": "./dist/doc-audio/index.d.ts",
+      "import": "./dist/doc-audio/index.js",
+      "default": "./dist/doc-audio/index.js"
+    },
+    "./doc-share": {
+      "types": "./dist/doc-share/index.d.ts",
+      "import": "./dist/doc-share/index.js",
+      "default": "./dist/doc-share/index.js"
+    },
     "./diff": {
       "types": "./dist/diff/index.d.ts",
       "import": "./dist/diff/index.js",
@@ -228,10 +243,20 @@
       "import": "./dist/react/features/footnote/index.js",
       "default": "./dist/react/features/footnote/index.js"
     },
+    "./format-blocks": {
+      "types": "./dist/format-blocks/index.d.ts",
+      "import": "./dist/format-blocks/index.js",
+      "default": "./dist/format-blocks/index.js"
+    },
     "./format-painter/react": {
       "types": "./dist/react/features/format-painter/index.d.ts",
       "import": "./dist/react/features/format-painter/index.js",
       "default": "./dist/react/features/format-painter/index.js"
+    },
+    "./guardrails": {
+      "types": "./dist/guardrails/index.d.ts",
+      "import": "./dist/guardrails/index.js",
+      "default": "./dist/guardrails/index.js"
     },
     "./authored": {
       "types": "./dist/authored/index.d.ts",
@@ -323,6 +348,11 @@
       "import": "./dist/react/features/media/index.js",
       "default": "./dist/react/features/media/index.js"
     },
+    "./meeting-docs": {
+      "types": "./dist/meeting-docs/index.d.ts",
+      "import": "./dist/meeting-docs/index.js",
+      "default": "./dist/meeting-docs/index.js"
+    },
     "./mention": {
       "types": "./dist/features/mention/index.d.ts",
       "import": "./dist/features/mention/index.js",
@@ -349,6 +379,11 @@
       "default": "./dist/migrations/index.js"
     },
     "./package.json": "./package.json",
+    "./page-chrome": {
+      "types": "./dist/page-chrome/index.d.ts",
+      "import": "./dist/page-chrome/index.js",
+      "default": "./dist/page-chrome/index.js"
+    },
     "./pagination": {
       "types": "./dist/pagination/index.d.ts",
       "import": "./dist/pagination/index.js",
@@ -358,6 +393,11 @@
       "types": "./dist/pagination/react/index.d.ts",
       "import": "./dist/pagination/react/index.js",
       "default": "./dist/pagination/react/index.js"
+    },
+    "./playbook": {
+      "types": "./dist/playbook/index.d.ts",
+      "import": "./dist/playbook/index.js",
+      "default": "./dist/playbook/index.js"
     },
     "./react": {
       "types": "./dist/react/index.d.ts",
@@ -378,6 +418,11 @@
       "types": "./dist/react/features/resizable/index.d.ts",
       "import": "./dist/react/features/resizable/index.js",
       "default": "./dist/react/features/resizable/index.js"
+    },
+    "./smart-chip": {
+      "types": "./dist/smart-chip/index.d.ts",
+      "import": "./dist/smart-chip/index.js",
+      "default": "./dist/smart-chip/index.js"
     },
     "./static": {
       "types": "./dist/static/index.d.ts",
@@ -522,6 +567,7 @@
     "lint:fix": "node ../../tooling/scripts/plate-pkg.cjs p:lint:fix",
     "lint:partition:ai": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs ai",
     "lint:partition:ai-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs ai-react",
+    "lint:partition:approvals": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs approvals",
     "lint:partition:authored": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs authored",
     "lint:partition:authored-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs authored-react",
     "lint:partition:board": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs board",
@@ -548,6 +594,8 @@
     "lint:partition:details-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs details-react",
     "lint:partition:dnd": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs dnd",
     "lint:partition:dnd-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs dnd-react",
+    "lint:partition:doc-audio": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs doc-audio",
+    "lint:partition:doc-share": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs doc-share",
     "lint:partition:docx-export": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs docx-export",
     "lint:partition:docx-html": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs docx-html",
     "lint:partition:docx-import": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs docx-import",
@@ -562,7 +610,9 @@
     "lint:partition:find": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs find",
     "lint:partition:footnote": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs footnote",
     "lint:partition:footnote-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs footnote-react",
+    "lint:partition:format-blocks": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs format-blocks",
     "lint:partition:format-painter-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs format-painter-react",
+    "lint:partition:guardrails": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs guardrails",
     "lint:partition:html": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs html",
     "lint:partition:html-server": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs html-server",
     "lint:partition:ink": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs ink",
@@ -575,13 +625,16 @@
     "lint:partition:math-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs math-react",
     "lint:partition:media": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs media",
     "lint:partition:media-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs media-react",
+    "lint:partition:meeting-docs": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs meeting-docs",
     "lint:partition:mention": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs mention",
     "lint:partition:mention-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs mention-react",
     "lint:partition:migrations": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs migrations",
     "lint:partition:non-printing": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs non-printing",
     "lint:partition:non-printing-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs non-printing-react",
+    "lint:partition:page-chrome": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs page-chrome",
     "lint:partition:pagination": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs pagination",
     "lint:partition:pagination-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs pagination-react",
+    "lint:partition:playbook": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs playbook",
     "lint:partition:proxies": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs proxies",
     "lint:partition:react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs react",
     "lint:partition:react-core": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs react-core",
@@ -589,6 +642,7 @@
     "lint:partition:reference": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs reference",
     "lint:partition:resizable-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs resizable-react",
     "lint:partition:root": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs root",
+    "lint:partition:smart-chip": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs smart-chip",
     "lint:partition:standard-basic-nodes": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs standard-basic-nodes",
     "lint:partition:standard-basic-nodes-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs standard-basic-nodes-react",
     "lint:partition:standard-basic-styles": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs standard-basic-styles",
@@ -653,6 +707,7 @@
     "test:partition:details-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs details-react",
     "test:partition:dnd": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs dnd",
     "test:partition:dnd-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs dnd-react",
+    "test:partition:doc-share": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs doc-share",
     "test:partition:docx-export": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-export",
     "test:partition:docx-html": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-html",
     "test:partition:docx-import": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-import",
@@ -665,6 +720,7 @@
     "test:partition:find": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs find",
     "test:partition:footnote": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs footnote",
     "test:partition:footnote-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs footnote-react",
+    "test:partition:format-blocks": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs format-blocks",
     "test:partition:format-painter-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs format-painter-react",
     "test:partition:html": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs html",
     "test:partition:html-server": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs html-server",
@@ -676,6 +732,7 @@
     "test:partition:markdown": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown",
     "test:partition:math": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs math",
     "test:partition:media": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs media",
+    "test:partition:meeting-docs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs meeting-docs",
     "test:partition:mention": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs mention",
     "test:partition:migrations": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs migrations",
     "test:partition:non-printing": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs non-printing",

@@ -1,7 +1,4 @@
 import { cn } from 'cn';
-import { type EditorElementProps, EditorElement } from 'platejs/static';
-import type * as React from 'react';
-
 import {
   type PageChromeConfig,
   type PageChromeDocumentLike,
@@ -16,7 +13,9 @@ import {
   readDocumentPageSettings,
   renderWatermarkSvg,
   resolvePageHeaderFooterRoots,
-} from '@/registry/lib/page-chrome-engine';
+} from 'platejs/page-chrome';
+import { type EditorElementProps, EditorElement } from 'platejs/static';
+import type * as React from 'react';
 
 import {
   BaseBookmarkPlugin,

@@ -1,664 +1,31 @@
-/**
- * Pure zero-import Document Audio Overviews, Inline Audio Buttons, WebVTT Block Sync,
- * Voice Dictation Command Parser, CloudSafe Meta Inspection, and Audience Cache Key
- * Engine for Plate MIT, Pro (`@plate-pro/doc-audio`), and Business (`policy.docAudio`).
- *
- * Strictly 0 imports, ES2023 + DOM, `"types": []`, 5-way SHA-256 byte-identical across:
- * - apps/www/src/registry/lib/doc-audio-engine.ts
- * - api/pro/registry/doc-audio/doc-audio-engine.ts
- * - business/src/registry/security-kernel/doc-audio-engine.ts
- * - private-apps/agent/src/server/plate-security/security-kernel/doc-audio-engine.ts
- * - private-apps/paper/src/server/plate-security/security-kernel/doc-audio-engine.ts
- */
-
-export const AUDIO_BUTTON_TYPE = 'audioButton' as const;
-
-export const AUDIO_BUTTON_ALLOWED_KEYS = [
-  'children',
-  'id',
-  'label',
-  'mode',
-  'speed',
-  'targetTabId',
-  'type',
-  'voiceStyle',
-] as const;
-
-const AUDIO_BUTTON_ALLOWED_KEY_SET = new Set<string>(AUDIO_BUTTON_ALLOWED_KEYS);
-
-export const DOC_AUDIO_MODES = ['read-aloud', 'summary', 'overview'] as const;
-export type DocAudioMode = (typeof DOC_AUDIO_MODES)[number];
-const DOC_AUDIO_MODE_SET = new Set<string>(DOC_AUDIO_MODES);
-
-export const DOC_AUDIO_VOICE_STYLES = [
-  'narrator',
-  'educator',
-  'explainer',
-  'coach',
-  'persuader',
-  'motivator',
-] as const;
-export type DocAudioVoiceStyle = (typeof DOC_AUDIO_VOICE_STYLES)[number];
-const DOC_AUDIO_VOICE_STYLE_SET = new Set<string>(DOC_AUDIO_VOICE_STYLES);
-
-export type DocAudioSpeakerRole = 'analyst' | 'host';
-export type DocAudioProviderLocality = 'cloud' | 'local';
-
-export const DOC_AUDIO_MAX_LABEL_CHARS = 120;
-export const DOC_AUDIO_MAX_TAB_ID_CHARS = 128;
-export const DOC_AUDIO_MAX_TEXT_CHARS = 100_000;
-export const DOC_AUDIO_MAX_OVERVIEW_TURNS = 24;
-export const DOC_AUDIO_MAX_VTT_CUES = 2000;
-export const DOC_AUDIO_MIN_SPEED = 0.5;
-export const DOC_AUDIO_MAX_SPEED = 2;
-export const DOC_AUDIO_DEFAULT_WPM = 165;
-
-const TAB_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
-const ZERO_WIDTH_AND_BIDI_RE =
-  /[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
-
-const NON_SPOKEN_BLOCK_TYPES = new Set<string>([
-  'audio',
+import {
   AUDIO_BUTTON_TYPE,
-  'documentTab',
-  'documentTabMain',
-  'file',
-  'hr',
-  'image',
-  'mediaEmbed',
-  'sectionBreak',
-  'tableOfCaptions',
-  'toc',
-  'video',
-]);
-
-const SKIPPED_INLINE_TYPES = new Set<string>([
-  AUDIO_BUTTON_TYPE,
-  'actionButton',
-  'audio',
-  'file',
-  'image',
-  'video',
-]);
-
-export type DocAudioRootedDocument =
-  | ReadonlyArray<Record<string, unknown>>
-  | Readonly<{
-      children: ReadonlyArray<Record<string, unknown>>;
-      meta?: Readonly<Record<string, unknown>>;
-      roots?: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>>;
-    }>;
-
-export interface DocSpeechBlock {
-  readonly blockId: string;
-  readonly blockIndex: number;
-  readonly estimatedDurationMs: number;
-  readonly kind: 'heading' | 'list-item' | 'paragraph' | 'quote' | 'table-row';
-  readonly rootKey: string;
-  readonly tabId: string | null;
-  readonly text: string;
-}
-
-export interface ExtractDocSpeechOptions {
-  readonly excludeBlockTypes?: readonly string[];
-  readonly maxTextChars?: number;
-  readonly rootKeys?: readonly string[];
-  readonly speed?: number;
-  readonly tabId?: string | null;
-  readonly wpm?: number;
-}
-
-export interface AudioOverviewTurn {
-  readonly estimatedDurationMs: number;
-  readonly rootKey: string;
-  readonly sourceBlockIds: readonly string[];
-  readonly speaker: DocAudioSpeakerRole;
-  readonly speakerName: string;
-  readonly text: string;
-  readonly turnId: string;
-}
-
-export interface PlanAudioOverviewOptions {
-  readonly analystName?: string;
-  readonly hostName?: string;
-  readonly maxTurns?: number;
-  readonly speed?: number;
-  readonly title?: string;
-  readonly wpm?: number;
-}
-
-export interface DocAudioCueTimingInput {
-  readonly blockId: string;
-  readonly durationMs: number;
-  readonly rootKey: string;
-  readonly sourceBlockIds?: readonly string[];
-  readonly speaker?: DocAudioSpeakerRole;
-  readonly speakerName?: string;
-  readonly text: string;
-}
-
-export interface DocAudioVttCue {
-  readonly blockId: string;
-  readonly cueId: string;
-  readonly endMs: number;
-  readonly rootKey: string;
-  readonly sourceBlockIds: readonly string[];
-  readonly speaker?: DocAudioSpeakerRole;
-  readonly speakerName?: string;
-  readonly startMs: number;
-  readonly text: string;
-}
-
-export interface AudioButtonProps {
-  readonly label: string;
-  readonly mode: DocAudioMode;
-  readonly speed?: number;
-  readonly targetTabId?: string;
-  readonly voiceStyle?: DocAudioVoiceStyle;
-}
-
-export interface AudioButtonNode extends AudioButtonProps {
-  readonly children: readonly [{ readonly text: '' }];
-  readonly id?: string;
-  readonly type: typeof AUDIO_BUTTON_TYPE;
-}
-
-export interface ExtractedAudioButton {
-  readonly forbiddenKeys: readonly string[];
-  readonly label: string;
-  readonly mode: string;
-  readonly node: Readonly<Record<string, unknown>>;
-  readonly path: readonly number[];
-  readonly rootKey: string;
-  readonly targetTabId?: string;
-}
-
-export interface DocAudioManifestSegment {
-  readonly audioPath: string;
-  readonly audioSha256: string;
-  readonly blockId: string;
-  readonly durationMs: number;
-  readonly endMs: number;
-  readonly index: number;
-  readonly rootKey: string;
-  readonly sourceBlockIds: readonly string[];
-  readonly speaker?: DocAudioSpeakerRole;
-  readonly speakerName?: string;
-  readonly startMs: number;
-}
-
-export interface DocAudioPlaybackManifest {
-  readonly audioSha256: string;
-  readonly cacheKey: string;
-  readonly contentType: string;
-  readonly generationId: string;
-  readonly mode: DocAudioMode;
-  readonly segments: readonly DocAudioManifestSegment[];
-  readonly totalDurationMs: number;
-  readonly vttPath: string;
-  readonly vttSha256: string;
-}
-
-export type VoiceDictationAction =
-  | Readonly<{ kind: 'control'; command: 'pause' | 'stop' }>
-  | Readonly<{ kind: 'delete-last-word' }>
-  | Readonly<{ kind: 'insert-text'; text: string }>
-  | Readonly<{ kind: 'new-line' }>
-  | Readonly<{ kind: 'new-paragraph' }>
-  | Readonly<{ kind: 'punctuation'; text: string }>
-  | Readonly<{
-      blockType: 'h1' | 'h2' | 'h3' | 'ol' | 'p' | 'ul';
-      kind: 'set-block';
-    }>
-  | Readonly<{
-      kind: 'toggle-mark';
-      mark: 'bold' | 'italic' | 'strikethrough' | 'underline';
-    }>
-  | Readonly<{ kind: 'undo' }>;
-
-export interface DocAudioScrubResult {
-  readonly categories: readonly string[];
-  readonly redactions: number;
-  readonly text: string;
-}
-
-export interface DocAudioCacheKeyInput {
-  readonly audienceFingerprintSha256: string;
-  readonly blockIdsDigestSha256: string;
-  readonly docId: string;
-  readonly mode: DocAudioMode;
-  readonly policyVersion: string;
-  readonly projectedScriptSha256: string;
-  readonly providerId: string;
-  readonly spaceId: string;
-  readonly speed: number;
-  readonly tabId: string;
-  readonly tenantId: string;
-  readonly voiceStyle: DocAudioVoiceStyle;
-}
-
-export interface ScrubAudioButtonsOptions {
-  readonly allowedTabIds?: ReadonlySet<string> | null;
-  readonly hasTabsManifest: boolean;
-  readonly redactTextPatterns?: readonly RegExp[];
-}
-
-export interface ScrubAudioButtonsResult {
-  readonly nodes: Array<Record<string, unknown>>;
-  readonly removed: number;
-  readonly scrubbedLabels: number;
-}
-
-export interface DocAudioMetaCloudSafeResult {
-  readonly allowed: boolean;
-  readonly malformed: boolean;
-  readonly reason?: string;
-}
-
-export const isDocAudioMode = (value: unknown): value is DocAudioMode =>
-  typeof value === 'string' && DOC_AUDIO_MODE_SET.has(value);
-
-export const isDocAudioVoiceStyle = (
-  value: unknown
-): value is DocAudioVoiceStyle =>
-  typeof value === 'string' && DOC_AUDIO_VOICE_STYLE_SET.has(value);
-
-export const clampDocAudioSpeed = (value: unknown): number => {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
-  const clamped = Math.min(
-    DOC_AUDIO_MAX_SPEED,
-    Math.max(DOC_AUDIO_MIN_SPEED, value)
-  );
-  return Math.round(clamped * 100) / 100;
-};
-
-export const isValidDocAudioTabId = (value: unknown): value is string =>
-  typeof value === 'string' &&
-  value.length > 0 &&
-  value.length <= DOC_AUDIO_MAX_TAB_ID_CHARS &&
-  TAB_ID_RE.test(value);
-
-export const normalizeDocAudioText = (value: string): string =>
-  value
-    .normalize('NFKC')
-    .replaceAll(ZERO_WIDTH_AND_BIDI_RE, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-export const inspectAudioButtonForbiddenKeys = (
-  node: Readonly<Record<string, unknown>>
-): readonly string[] => {
-  const forbidden: string[] = [];
-  for (const key of Object.keys(node)) {
-    if (!AUDIO_BUTTON_ALLOWED_KEY_SET.has(key)) {
-      forbidden.push(key);
-    }
-  }
-  return forbidden.sort();
-};
-
-export const sanitizeAudioButtonProps = (
-  raw: Readonly<Record<string, unknown>>
-): AudioButtonProps => {
-  const rawLabel =
-    typeof raw.label === 'string'
-      ? normalizeDocAudioText(raw.label).slice(0, DOC_AUDIO_MAX_LABEL_CHARS)
-      : '';
-  const mode: DocAudioMode = isDocAudioMode(raw.mode) ? raw.mode : 'summary';
-  const defaultLabel =
-    mode === 'overview'
-      ? 'Play Audio Overview'
-      : mode === 'read-aloud'
-        ? 'Listen to this tab'
-        : 'Play Audio Summary';
-  const label = rawLabel || defaultLabel;
-  const voiceStyle: DocAudioVoiceStyle = isDocAudioVoiceStyle(raw.voiceStyle)
-    ? raw.voiceStyle
-    : 'narrator';
-  const speed = clampDocAudioSpeed(raw.speed);
-  const targetTabId = isValidDocAudioTabId(raw.targetTabId)
-    ? raw.targetTabId
-    : undefined;
-
-  return {
-    label,
-    mode,
-    speed,
-    ...(targetTabId ? { targetTabId } : {}),
-    voiceStyle,
-  };
-};
-
-export const createAudioButtonNode = (
-  props: Partial<AudioButtonProps> & { readonly id?: string } = {}
-): AudioButtonNode => {
-  const sanitized = sanitizeAudioButtonProps(props);
-  return {
-    ...sanitized,
-    ...(typeof props.id === 'string' && props.id.trim()
-      ? { id: props.id.trim().slice(0, 64) }
-      : {}),
-    children: [{ text: '' }],
-    type: AUDIO_BUTTON_TYPE,
-  };
-};
-
-const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const collectSpokenText = (node: unknown): string => {
-  if (!isPlainRecord(node)) return '';
-  if (typeof node.text === 'string') {
-    return node.text;
-  }
-  const type = typeof node.type === 'string' ? node.type : '';
-  if (type && SKIPPED_INLINE_TYPES.has(type)) return '';
-  const { children } = node;
-  if (!Array.isArray(children)) return '';
-  let out = '';
-  for (const child of children) {
-    const piece = collectSpokenText(child);
-    if (piece) out += piece;
-  }
-  return out;
-};
-
-const classifyBlockKind = (
-  type: string
-): 'heading' | 'list-item' | 'paragraph' | 'quote' | 'table-row' => {
-  if (type === 'heading' || /^h[1-6]$/.test(type)) return 'heading';
-  if (type === 'blockquote') return 'quote';
-  if (type === 'tableRow' || type === 'tr') return 'table-row';
-  if (
-    type === 'listItem' ||
-    type === 'li' ||
-    type === 'lic' ||
-    type === 'taskItem'
-  ) {
-    return 'list-item';
-  }
-  return 'paragraph';
-};
-
-export const estimateSpeechDurationMs = (
-  text: string,
-  speed = 1,
-  wpm = DOC_AUDIO_DEFAULT_WPM
-): number => {
-  const normalized = normalizeDocAudioText(text);
-  if (!normalized) return 0;
-  const words = normalized.split(' ').filter(Boolean).length;
-  const effectiveSpeed = clampDocAudioSpeed(speed);
-  const safeWpm = Math.max(60, Math.min(350, wpm));
-  const ms = Math.round((words / (safeWpm * effectiveSpeed)) * 60_000);
-  return Math.max(650, ms);
-};
-
-const normalizeDocumentRoots = (
-  doc: DocAudioRootedDocument
-): Readonly<{
-  children: ReadonlyArray<Record<string, unknown>>;
-  roots: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>>;
-}> => {
-  if (!doc || typeof doc !== 'object') {
-    return { children: [], roots: {} };
-  }
-  if (Array.isArray(doc)) {
-    return { children: doc, roots: {} };
-  }
-  const rooted = doc as Readonly<{
-    children?: ReadonlyArray<Record<string, unknown>>;
-    roots?: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>>;
-  }>;
-  return {
-    children: Array.isArray(rooted.children) ? rooted.children : [],
-    roots: isPlainRecord(rooted.roots) ? rooted.roots : {},
-  };
-};
-
-const resolveOrderedRootKeys = (
-  normalized: Readonly<{
-    children: ReadonlyArray<Record<string, unknown>>;
-    roots: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>>;
-  }>,
-  options?: ExtractDocSpeechOptions
-): ReadonlyArray<{
-  readonly rootKey: string;
-  readonly tabId: string | null;
-}> => {
-  if (options?.rootKeys && options.rootKeys.length > 0) {
-    return options.rootKeys.map((rootKey) => ({
-      rootKey,
-      tabId:
-        rootKey === 'main'
-          ? 'main'
-          : rootKey.startsWith('tab:')
-            ? rootKey.slice(4)
-            : null,
-    }));
-  }
-
-  if (options?.tabId) {
-    if (options.tabId === 'main') {
-      return [{ rootKey: 'main', tabId: 'main' }];
-    }
-    const tabRoot = `tab:${options.tabId}`;
-    if (Array.isArray(normalized.roots[tabRoot])) {
-      return [{ rootKey: tabRoot, tabId: options.tabId }];
-    }
-    return [];
-  }
-
-  const ordered: Array<{
-    readonly rootKey: string;
-    readonly tabId: string | null;
-  }> = [];
-  const manifest = normalized.roots['doc-tabs'];
-  if (Array.isArray(manifest) && manifest.length > 0) {
-    const seen = new Set<string>();
-    const walkManifest = (nodes: readonly unknown[]): void => {
-      for (const raw of nodes) {
-        if (!isPlainRecord(raw)) continue;
-        if (raw.type === 'documentTabMain' && !seen.has('main')) {
-          seen.add('main');
-          ordered.push({ rootKey: 'main', tabId: 'main' });
-        } else if (raw.type === 'documentTab') {
-          const tabId = typeof raw.tabId === 'string' ? raw.tabId : '';
-          const childRoots = isPlainRecord(raw.childRoots)
-            ? raw.childRoots
-            : null;
-          const contentRoot =
-            childRoots && typeof childRoots.content === 'string'
-              ? childRoots.content
-              : tabId
-                ? `tab:${tabId}`
-                : '';
-          if (
-            tabId &&
-            contentRoot &&
-            Array.isArray(normalized.roots[contentRoot]) &&
-            !seen.has(contentRoot)
-          ) {
-            seen.add(contentRoot);
-            ordered.push({ rootKey: contentRoot, tabId });
-          }
-        }
-        if (Array.isArray(raw.children)) {
-          walkManifest(raw.children);
-        }
-      }
-    };
-    walkManifest(manifest);
-    return ordered;
-  }
-
-  return [{ rootKey: 'main', tabId: null }];
-};
-
-/**
- * Extracts ordered, speakable blocks from an ALREADY-PROJECTED rooted document.
- * Block indices are derived strictly post-projection so hidden tabs or blocks
- * never shift indices or leak existence.
- */
-export const extractDocSpeechBlocks = (
-  doc: DocAudioRootedDocument,
-  options?: ExtractDocSpeechOptions
-): readonly DocSpeechBlock[] => {
-  const normalized = normalizeDocumentRoots(doc);
-  const speed = clampDocAudioSpeed(options?.speed ?? 1);
-  const wpm = options?.wpm ?? DOC_AUDIO_DEFAULT_WPM;
-  const maxTextChars = Math.max(
-    1,
-    Math.min(
-      DOC_AUDIO_MAX_TEXT_CHARS,
-      options?.maxTextChars ?? DOC_AUDIO_MAX_TEXT_CHARS
-    )
-  );
-  const excluded = new Set<string>(NON_SPOKEN_BLOCK_TYPES);
-  if (options?.excludeBlockTypes) {
-    for (const t of options.excludeBlockTypes) excluded.add(t);
-  }
-
-  const rootTargets = resolveOrderedRootKeys(normalized, options);
-  const blocks: DocSpeechBlock[] = [];
-  let charBudget = maxTextChars;
-
-  const emitNode = (
-    node: Record<string, unknown>,
-    rootKey: string,
-    tabId: string | null,
-    topIndex: number
-  ): void => {
-    if (charBudget <= 0) return;
-    const type = typeof node.type === 'string' ? node.type : 'paragraph';
-    if (excluded.has(type)) return;
-
-    if (type === 'table' && Array.isArray(node.children)) {
-      for (let r = 0; r < node.children.length; r++) {
-        const row = node.children[r];
-        if (!isPlainRecord(row)) continue;
-        const cells = Array.isArray(row.children)
-          ? row.children
-              .map((cell) => normalizeDocAudioText(collectSpokenText(cell)))
-              .filter(Boolean)
-          : [];
-        if (cells.length === 0) continue;
-        const rowText = cells.join(', ').slice(0, charBudget);
-        if (!rowText) continue;
-        charBudget -= rowText.length;
-        const blockId =
-          typeof row.id === 'string' && row.id.trim()
-            ? row.id.trim()
-            : typeof node.id === 'string' && node.id.trim()
-              ? `${node.id.trim()}:r${r}`
-              : `${rootKey}:${topIndex}:r${r}`;
-        blocks.push({
-          blockId,
-          blockIndex: blocks.length,
-          estimatedDurationMs: estimateSpeechDurationMs(rowText, speed, wpm),
-          kind: 'table-row',
-          rootKey,
-          tabId,
-          text: rowText,
-        });
-      }
-      return;
-    }
-
-    if (
-      (type === 'columnGroup' ||
-        type === 'column' ||
-        type === 'callout' ||
-        type === 'toggle' ||
-        type === 'inlineTabGroup' ||
-        type === 'inlineTabItem' ||
-        type === 'aiBlock') &&
-      Array.isArray(node.children)
-    ) {
-      for (const child of node.children) {
-        if (isPlainRecord(child)) {
-          emitNode(child, rootKey, tabId, topIndex);
-        }
-      }
-      return;
-    }
-
-    const rawText = normalizeDocAudioText(collectSpokenText(node));
-    if (!rawText) return;
-    const text = rawText.slice(0, charBudget);
-    charBudget -= text.length;
-    const blockId =
-      typeof node.id === 'string' && node.id.trim()
-        ? node.id.trim()
-        : `${rootKey}:${topIndex}`;
-    blocks.push({
-      blockId,
-      blockIndex: blocks.length,
-      estimatedDurationMs: estimateSpeechDurationMs(text, speed, wpm),
-      kind: classifyBlockKind(type),
-      rootKey,
-      tabId,
-      text,
-    });
-  };
-
-  for (const target of rootTargets) {
-    const nodes =
-      target.rootKey === 'main'
-        ? normalized.children
-        : (normalized.roots[target.rootKey] ?? []);
-    for (let i = 0; i < nodes.length; i++) {
-      const node = nodes[i];
-      if (isPlainRecord(node)) {
-        emitNode(node, target.rootKey, target.tabId, i);
-      }
-    }
-  }
-
-  return blocks;
-};
-
-/**
- * Deterministic extractive summary preserving source block IDs for zero-server
- * "Play Audio Summary" fallback and testing.
- */
-export const summarizeSpeechBlocks = (
-  blocks: readonly DocSpeechBlock[],
-  options?: { readonly maxBlocks?: number }
-): readonly DocSpeechBlock[] => {
-  if (blocks.length === 0) return [];
-  const maxBlocks = Math.max(1, Math.min(8, options?.maxBlocks ?? 4));
-  if (blocks.length <= maxBlocks) return blocks;
-
-  const picked: DocSpeechBlock[] = [];
-  const seen = new Set<string>();
-  const add = (block: DocSpeechBlock | undefined): void => {
-    if (!block || seen.has(block.blockId) || picked.length >= maxBlocks) return;
-    seen.add(block.blockId);
-    picked.push(block);
-  };
-
-  // Lead heading / opening block
-  add(blocks[0]);
-  // Prioritize headings + first substantive non-heading paragraph
-  for (const block of blocks) {
-    if (block.kind === 'heading' && picked.length < maxBlocks - 1) {
-      add(block);
-    }
-  }
-  for (const block of blocks) {
-    if (block.kind !== 'heading' && block.text.length >= 24) {
-      add(block);
-    }
-  }
-  for (const block of blocks) {
-    add(block);
-  }
-
-  return picked
-    .sort((a, b) => a.blockIndex - b.blockIndex)
-    .map((block, index) => ({ ...block, blockIndex: index }));
-};
+  type AudioOverviewTurn,
+  clampDocAudioSpeed,
+  DOC_AUDIO_DEFAULT_WPM,
+  DOC_AUDIO_MAX_OVERVIEW_TURNS,
+  DOC_AUDIO_MAX_VTT_CUES,
+  type DocAudioCacheKeyInput,
+  type DocAudioCueTimingInput,
+  type DocAudioRootedDocument,
+  type DocAudioScrubResult,
+  type DocAudioSpeakerRole,
+  type DocAudioVttCue,
+  type DocSpeechBlock,
+  estimateSpeechDurationMs,
+  type ExtractedAudioButton,
+  inspectAudioButtonForbiddenKeys,
+  isPlainRecord,
+  normalizeDocAudioText,
+  normalizeDocumentRoots,
+  type PlanAudioOverviewOptions,
+  sanitizeAudioButtonProps,
+  type ScrubAudioButtonsOptions,
+  type ScrubAudioButtonsResult,
+  summarizeSpeechBlocks,
+  type VoiceDictationAction,
+  ZERO_WIDTH_AND_BIDI_RE,
+} from './doc-audio-01';
 
 /**
  * Deterministic 2-speaker Audio Overview script planner (NotebookLM style)
@@ -749,6 +116,7 @@ export const planAudioOverviewScript = (
   return turns;
 };
 
+/** Escapes cue text newlines, angle brackets, and `-->` sequences so untrusted text cannot forge WebVTT cues. */
 export const escapeWebVttText = (value: string): string =>
   value
     .replaceAll('\r\n', ' ')
@@ -760,6 +128,7 @@ export const escapeWebVttText = (value: string): string =>
     .replaceAll('-->', '--&gt;')
     .trim();
 
+/** Reverses WebVTT entity escaping produced by `escapeWebVttText`. */
 export const unescapeWebVttText = (value: string): string =>
   value
     .replaceAll('--&gt;', '-->')
@@ -797,6 +166,7 @@ const parseVttTimestamp = (raw: string): number | null => {
 const sanitizeMetaToken = (value: string): string =>
   value.replace(/[^a-zA-Z0-9._:-]/g, '_').slice(0, 128);
 
+/** Computes sequential start/end `DocAudioVttCue` records from ordered segment durations. */
 export const buildDocAudioCuesFromSegments = (
   segments: readonly DocAudioCueTimingInput[]
 ): readonly DocAudioVttCue[] => {
@@ -829,6 +199,7 @@ export const buildDocAudioCuesFromSegments = (
   return cues;
 };
 
+/** Serializes `DocAudioVttCue` records into an escaped WebVTT caption file carrying block-sync metadata. */
 export const buildDocAudioVtt = (cues: readonly DocAudioVttCue[]): string => {
   const lines: string[] = ['WEBVTT', ''];
   const limit = Math.min(cues.length, DOC_AUDIO_MAX_VTT_CUES);
@@ -860,6 +231,7 @@ export const buildDocAudioVtt = (cues: readonly DocAudioVttCue[]): string => {
   return lines.join('\n');
 };
 
+/** Parses a WebVTT caption file back into bounded `DocAudioVttCue` records with block attribution. */
 export const parseDocAudioVtt = (vtt: string): readonly DocAudioVttCue[] => {
   const normalized = vtt.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
   const firstLine = normalized.split('\n', 1)[0]?.trim() ?? '';
@@ -986,6 +358,7 @@ export const parseDocAudioVtt = (vtt: string): readonly DocAudioVttCue[] => {
   return cues;
 };
 
+/** Finds the active `DocAudioVttCue` covering a given playback timestamp in milliseconds. */
 export const findActiveAudioCue = (
   cues: readonly DocAudioVttCue[],
   positionMs: number
@@ -1176,11 +549,16 @@ const ibanMod97Check = (raw: string): boolean => {
 };
 
 const SSN_RE = /\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b/g;
+
 const CARD_CANDIDATE_RE = /\b(?:\d[ -]?){13,19}\b/g;
+
 const IBAN_CANDIDATE_RE = /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}\b/g;
+
 const EMAIL_RE = /\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b/g;
+
 const PHONE_RE =
   /(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}\b/g;
+
 const SECRET_TOKEN_RE =
   /\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._~+/-]{16,})\b/g;
 
@@ -1243,6 +621,7 @@ export const scrubDocAudioText = (
   };
 };
 
+/** Serializes a JSON value with deterministically sorted keys for cache-key and manifest hashing. */
 export const canonicalizeDocAudioValue = (value: unknown): string => {
   if (value === null || typeof value !== 'object') {
     return JSON.stringify(value);
@@ -1259,6 +638,7 @@ export const canonicalizeDocAudioValue = (value: unknown): string => {
     .join(',')}}`;
 };
 
+/** Builds canonical audience-scoped cache key material so redacted viewer audio never leaks across audiences. */
 export const buildAudienceAudioCacheKeyMaterial = (
   input: DocAudioCacheKeyInput
 ): string =>
@@ -1277,6 +657,7 @@ export const buildAudienceAudioCacheKeyMaterial = (
     voiceStyle: input.voiceStyle,
   });
 
+/** Walks a rooted document and extracts all `audioButton` elements alongside any forbidden-key findings. */
 export const extractAudioButtons = (
   doc: DocAudioRootedDocument
 ): readonly ExtractedAudioButton[] => {
@@ -1313,7 +694,9 @@ export const extractAudioButtons = (
 
   walk(normalized.children, 'main', []);
   for (const rootKey of Object.keys(normalized.roots).sort()) {
-    const rootNodes = normalized.roots[rootKey];
+    const rootNodes = Object.hasOwn(normalized.roots, rootKey)
+      ? normalized.roots[rootKey]
+      : undefined;
     if (Array.isArray(rootNodes)) {
       walk(rootNodes, rootKey, []);
     }
@@ -1411,130 +794,4 @@ export const scrubUnauthorizedAudioButtonsInNodes = (
     removed,
     scrubbedLabels,
   };
-};
-
-const isFalsyCloudSafeFlag = (value: unknown): boolean =>
-  value === false ||
-  (typeof value === 'string' && value.trim().toLowerCase() === 'false');
-
-const isTruthyPrivateFlag = (value: unknown): boolean =>
-  value === true ||
-  (typeof value === 'string' && value.trim().toLowerCase() === 'true');
-
-/**
- * Pure document/tab metadata CloudSafe inspector (intersected with Plite's
- * `inspectFrontmatterCloudSafe` and `inspectDocumentMetaCloudSafe` in Business).
- * Fails closed on malformed metadata, `private: true`, `cloudSafe: false`,
- * or any configured denied metadata key.
- */
-export const inspectDocAudioMetaCloudSafe = (
-  meta: unknown,
-  deniedKeys?: readonly string[]
-): DocAudioMetaCloudSafeResult => {
-  if (meta === undefined || meta === null) {
-    return { allowed: true, malformed: false };
-  }
-  if (!isPlainRecord(meta)) {
-    return {
-      allowed: false,
-      malformed: true,
-      reason: 'cloudsafe-malformed-meta',
-    };
-  }
-
-  if (isTruthyPrivateFlag(meta.private)) {
-    return {
-      allowed: false,
-      malformed: false,
-      reason: 'cloudsafe-private-true',
-    };
-  }
-  if (
-    isFalsyCloudSafeFlag(meta.cloudSafe) ||
-    isFalsyCloudSafeFlag(meta.cloud_safe)
-  ) {
-    return {
-      allowed: false,
-      malformed: false,
-      reason: 'cloudsafe-flag-false',
-    };
-  }
-
-  if (deniedKeys) {
-    for (const key of deniedKeys) {
-      if (
-        Object.hasOwn(meta, key) &&
-        meta[key] !== undefined &&
-        meta[key] !== false &&
-        meta[key] !== null
-      ) {
-        return {
-          allowed: false,
-          malformed: false,
-          reason: `cloudsafe-denied-key:${key}`,
-        };
-      }
-    }
-  }
-
-  const mdFrontmatter = meta['markdown.frontmatter'];
-  if (mdFrontmatter !== undefined && mdFrontmatter !== null) {
-    if (
-      !isPlainRecord(mdFrontmatter) ||
-      typeof mdFrontmatter.value !== 'string'
-    ) {
-      return {
-        allowed: false,
-        malformed: true,
-        reason: 'cloudsafe-malformed-frontmatter',
-      };
-    }
-    const rawFm = mdFrontmatter.value;
-    if (/^\s*private\s*[:=]\s*true\b/im.test(rawFm)) {
-      return {
-        allowed: false,
-        malformed: false,
-        reason: 'cloudsafe-private-true',
-      };
-    }
-    if (/^\s*cloud[_-]?safe\s*[:=]\s*false\b/im.test(rawFm)) {
-      return {
-        allowed: false,
-        malformed: false,
-        reason: 'cloudsafe-flag-false',
-      };
-    }
-    if (deniedKeys) {
-      for (const key of deniedKeys) {
-        const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        if (new RegExp(`^\\s*${escaped}\\s*[:=]`, 'im').test(rawFm)) {
-          return {
-            allowed: false,
-            malformed: false,
-            reason: `cloudsafe-denied-key:${key}`,
-          };
-        }
-      }
-    }
-  }
-
-  if (typeof meta.frontmatter === 'string') {
-    const rawFm = meta.frontmatter;
-    if (/^\s*private\s*[:=]\s*true\b/im.test(rawFm)) {
-      return {
-        allowed: false,
-        malformed: false,
-        reason: 'cloudsafe-private-true',
-      };
-    }
-    if (/^\s*cloud[_-]?safe\s*[:=]\s*false\b/im.test(rawFm)) {
-      return {
-        allowed: false,
-        malformed: false,
-        reason: 'cloudsafe-flag-false',
-      };
-    }
-  }
-
-  return { allowed: true, malformed: false };
 };

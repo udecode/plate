@@ -18,7 +18,7 @@ docs:
   caption="Switch between Owner, Editor, Commenter, and Viewer personas, share expiring links, assign comment tasks, name version checkpoints, and compare against a baseline as tracked suggestions."
 />
 
-`<DocumentShareDialog>`, `<CommentTasksPanel>`, `<NamedVersionHistoryPanel>`, and `<TwoDocCompareDialog>` compose Plate's `AuthoredPlugin` (`proposeComparison`), `CommentsPlugin`, `platejs/diff` (`compare`), and `@/components/editor/diff` (`<DocumentDiff>`) around a zero-dependency policy engine (`doc-share-engine.ts`).
+`<DocumentShareDialog>`, `<CommentTasksPanel>`, `<NamedVersionHistoryPanel>`, and `<TwoDocCompareDialog>` compose Plate's `AuthoredPlugin` (`proposeComparison`), `CommentsPlugin`, `platejs/diff` (`compare`), and `@/components/editor/diff` (`<DocumentDiff>`) around the edge-safe `platejs/doc-share` policy engine.
 
 The client components control local UI affordances (`readOnly` for Viewers, `editor.plugin(AuthoredPlugin).api.setView({ intent: 'propose' })` for Commenters, disabled export triggers). Client-side editor settings never constitute authorization; enforce real role, link-expiry, and export gates on your server.
 
@@ -31,7 +31,7 @@ The client components control local UI affordances (`readOnly` for Viewers, `edi
 Start with an [Editor](/docs/editor) and [Suggestions](/docs/suggestion), then add the document share components:
 
 ```bash
-npx shadcn@latest add @plate/doc-share-engine @plate/doc-share @plate/doc-share-static
+npx shadcn@latest add @plate/doc-share @plate/doc-share-static
 ```
 
 <ComponentSource name="doc-share" />
@@ -54,7 +54,7 @@ import {
   type DocShareLinkRecord,
   type DocSharePolicy,
   resolveEffectiveDocAccess,
-} from '@/lib/doc-share-engine';
+} from 'platejs/doc-share';
 
 const PLUGINS = [...BasicNodesKit, ...SuggestionKit];
 

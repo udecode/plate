@@ -177,13 +177,13 @@ await editor.api.localSync.whenReady();
 
 ## 主权 E2EE 密钥库、配对与恢复
 
-安装 MIT 开源的加密引擎与可复制控制台/恢复组件，无需向服务端暴露明文密钥即可管理多文档 E2EE 房间：
+安装可复制控制台/恢复组件，并搭配 `platejs/e2ee-vault` 子路径，无需向服务端暴露明文密钥即可管理多文档 E2EE 房间：
 
 ```bash
-npx shadcn@latest add @plate/e2ee-vault-engine @plate/e2ee-room-console @plate/recovery-kit-sheet @plate/recovery-kit-sheet-static
+npx shadcn@latest add @plate/e2ee-room-console @plate/recovery-kit-sheet @plate/recovery-kit-sheet-static
 ```
 
-- **纯 TypeScript 密钥库引擎（`@plate/e2ee-vault-engine`）：** 零外部依赖的 `e2ee-vault-engine.ts` 实现 BIP-39 12 词恢复助记词与确定性 X25519 密钥对、Matrix 风格 commit-then-reveal 临时 X25519 7 表情符号 SAS 校验、ISO/IEC 18004 二维码载荷（Versions 1-20）、GF(256) Shamir M-of-N 受托人密钥封装以及 Ed25519 签名 `.platevault.enc` v1 归档。
+- **边缘安全密钥库引擎（`platejs/e2ee-vault`）：** 纯 TypeScript 子路径实现 BIP-39 12 词恢复助记词与确定性 X25519 密钥对、Matrix 风格 commit-then-reveal 临时 X25519 7 表情符号 SAS 校验、ISO/IEC 18004 二维码载荷（Versions 1-20）、GF(256) Shamir M-of-N 受托人密钥封装以及 Ed25519 签名 `.platevault.enc` v1 归档。
 - **房间控制台（`@plate/e2ee-room-console`）：** 提供 `<E2eeRoomConsole>`，支持多文档 SAS/QR 设备配对、在线设备列表查看、跨纪元即时吊销设备以及 `.platevault.enc` 归档导出与恢复。
 - **可打印恢复套件（`@plate/recovery-kit-sheet`、`@plate/recovery-kit-sheet-static`）：** 提供 `<RecoveryKitSheet>` 与零 JS RSC `<RecoveryKitSheetStatic>`，用于打印 12 词恢复单与受托人分片交接。
 

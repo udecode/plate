@@ -13,6 +13,31 @@ import {
 import { NodeApi, type PluginReference, type Value } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { compare } from 'platejs/diff';
+import {
+  type DocCommentTaskRecord,
+  type DocMemberRecord,
+  type DocShareGrantRole,
+  type DocShareLinkRecord,
+  type DocSharePolicy,
+  type DocShareOrgCeiling,
+  type DocShareRole,
+  type DocShareStoredRole,
+  type DocVersionRecord,
+  type EffectiveDocAccessResult,
+  type EvaluateCommentTaskMutationInput,
+  type EvaluateDocSharePolicyUpdateInput,
+  evaluateCommentTaskMutation,
+  evaluateDocExport,
+  evaluateDocMemberMutation,
+  evaluateDocSharePolicyUpdate,
+  evaluateShareLinkCreate,
+  evaluateTwoDocCompare,
+  evaluateVersionRestore,
+  generateShareLinkToken,
+  groupDocVersions,
+  hashShareLinkTokenSha256,
+  minDocShareRole,
+} from 'platejs/doc-share';
 import { useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
@@ -49,31 +74,6 @@ import {
   describeExportPosture,
   formatDocShareRelative,
 } from '@/registry/components/editor/doc-share-static';
-import {
-  type DocCommentTaskRecord,
-  type DocMemberRecord,
-  type DocShareGrantRole,
-  type DocShareLinkRecord,
-  type DocSharePolicy,
-  type DocShareOrgCeiling,
-  type DocShareRole,
-  type DocShareStoredRole,
-  type DocVersionRecord,
-  type EffectiveDocAccessResult,
-  type EvaluateCommentTaskMutationInput,
-  type EvaluateDocSharePolicyUpdateInput,
-  evaluateCommentTaskMutation,
-  evaluateDocExport,
-  evaluateDocMemberMutation,
-  evaluateDocSharePolicyUpdate,
-  evaluateShareLinkCreate,
-  evaluateTwoDocCompare,
-  evaluateVersionRestore,
-  generateShareLinkToken,
-  groupDocVersions,
-  hashShareLinkTokenSha256,
-  minDocShareRole,
-} from '@/registry/lib/doc-share-engine';
 
 export interface DocShareActor {
   actorId: string;

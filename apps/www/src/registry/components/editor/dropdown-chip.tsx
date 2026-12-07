@@ -4,6 +4,10 @@ import { cn } from 'cn';
 import { ChevronDownIcon, LockIcon } from 'lucide-react';
 import { IS_APPLE } from 'platejs';
 import {
+  type DropdownPreset,
+  BUILTIN_DROPDOWN_PRESETS,
+} from 'platejs/format-blocks';
+import {
   type EditorElementProps,
   EditorElement,
   toReactPlugin,
@@ -25,10 +29,6 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { useMounted } from '@/registry/hooks/use-mounted';
-import {
-  type DropdownPreset,
-  BUILTIN_DROPDOWN_PRESETS,
-} from '@/registry/lib/format-blocks-engine';
 
 import {
   BaseDropdownChipPlugin,

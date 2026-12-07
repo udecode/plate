@@ -9,6 +9,7 @@ import {
   ScrollTextIcon,
 } from 'lucide-react';
 import type { Descendant } from 'platejs';
+import { DEFAULT_WATERMARK_CONFIG } from 'platejs/page-chrome';
 import { PaginationPlugin, usePageLayout } from 'platejs/pagination/react';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 
@@ -32,7 +33,6 @@ import {
 } from '@/registry/components/editor/page-chrome';
 import { refreshPageChrome } from '@/registry/components/editor/page-chrome-plugin';
 import { TableKit } from '@/registry/components/editor/table';
-import { DEFAULT_WATERMARK_CONFIG } from '@/registry/lib/page-chrome-engine';
 
 const text = (value: string, marks: Record<string, boolean> = {}) => ({
   ...marks,

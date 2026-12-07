@@ -26,6 +26,7 @@
       "dependsOn": [
         "lint:partition:ai",
         "lint:partition:ai-react",
+        "lint:partition:approvals",
         "lint:partition:authored",
         "lint:partition:authored-react",
         "lint:partition:board",
@@ -52,6 +53,8 @@
         "lint:partition:details-react",
         "lint:partition:dnd",
         "lint:partition:dnd-react",
+        "lint:partition:doc-audio",
+        "lint:partition:doc-share",
         "lint:partition:docx-export",
         "lint:partition:docx-html",
         "lint:partition:docx-import",
@@ -66,7 +69,9 @@
         "lint:partition:find",
         "lint:partition:footnote",
         "lint:partition:footnote-react",
+        "lint:partition:format-blocks",
         "lint:partition:format-painter-react",
+        "lint:partition:guardrails",
         "lint:partition:html",
         "lint:partition:html-server",
         "lint:partition:ink",
@@ -79,13 +84,16 @@
         "lint:partition:math-react",
         "lint:partition:media",
         "lint:partition:media-react",
+        "lint:partition:meeting-docs",
         "lint:partition:mention",
         "lint:partition:mention-react",
         "lint:partition:migrations",
         "lint:partition:non-printing",
         "lint:partition:non-printing-react",
+        "lint:partition:page-chrome",
         "lint:partition:pagination",
         "lint:partition:pagination-react",
+        "lint:partition:playbook",
         "lint:partition:proxies",
         "lint:partition:react",
         "lint:partition:react-core",
@@ -93,6 +101,7 @@
         "lint:partition:reference",
         "lint:partition:resizable-react",
         "lint:partition:root",
+        "lint:partition:smart-chip",
         "lint:partition:standard-basic-nodes",
         "lint:partition:standard-basic-nodes-react",
         "lint:partition:standard-basic-styles",
@@ -170,6 +179,18 @@
         "test/ai/react/**",
         "test/ai/react.*",
         "test/ai/react-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:approvals": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/approvals/**",
+        "test/approvals/**",
+        "test/approvals.*",
+        "test/approvals-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -362,12 +383,21 @@
         "!src/features/database/automations/**",
         "!src/features/database/records/**",
         "!src/docx/html/**",
+        "!src/approvals/**",
         "!src/citations/**",
         "!src/deck/**",
+        "!src/doc-audio/**",
+        "!src/doc-share/**",
         "!src/e2ee-vault/**",
         "!src/internal/edge-crypto/**",
         "!src/emailpress/**",
         "!src/explainer/**",
+        "!src/format-blocks/**",
+        "!src/guardrails/**",
+        "!src/meeting-docs/**",
+        "!src/page-chrome/**",
+        "!src/playbook/**",
+        "!src/smart-chip/**",
         "!src/template/**",
         "!src/history/**",
         "!src/timeline/**",
@@ -505,12 +535,21 @@
         "!test/docx/html/**",
         "!test/docx/html.*",
         "!test/docx/html-*",
+        "!test/approvals/**",
+        "!test/approvals.*",
+        "!test/approvals-*",
         "!test/citations/**",
         "!test/citations.*",
         "!test/citations-*",
         "!test/deck/**",
         "!test/deck.*",
         "!test/deck-*",
+        "!test/doc-audio/**",
+        "!test/doc-audio.*",
+        "!test/doc-audio-*",
+        "!test/doc-share/**",
+        "!test/doc-share.*",
+        "!test/doc-share-*",
         "!test/e2ee-vault/**",
         "!test/e2ee-vault.*",
         "!test/e2ee-vault-*",
@@ -523,6 +562,24 @@
         "!test/explainer/**",
         "!test/explainer.*",
         "!test/explainer-*",
+        "!test/format-blocks/**",
+        "!test/format-blocks.*",
+        "!test/format-blocks-*",
+        "!test/guardrails/**",
+        "!test/guardrails.*",
+        "!test/guardrails-*",
+        "!test/meeting-docs/**",
+        "!test/meeting-docs.*",
+        "!test/meeting-docs-*",
+        "!test/page-chrome/**",
+        "!test/page-chrome.*",
+        "!test/page-chrome-*",
+        "!test/playbook/**",
+        "!test/playbook.*",
+        "!test/playbook-*",
+        "!test/smart-chip/**",
+        "!test/smart-chip.*",
+        "!test/smart-chip-*",
         "!test/template/**",
         "!test/template.*",
         "!test/template-*",
@@ -935,6 +992,30 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "lint:partition:doc-audio": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/doc-audio/**",
+        "test/doc-audio/**",
+        "test/doc-audio.*",
+        "test/doc-audio-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:doc-share": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/doc-share/**",
+        "test/doc-share/**",
+        "test/doc-share.*",
+        "test/doc-share-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "lint:partition:docx-export": {
       "cache": true,
       "dependsOn": ["source-hash:lint-harness"],
@@ -1103,6 +1184,18 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "lint:partition:format-blocks": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/format-blocks/**",
+        "test/format-blocks/**",
+        "test/format-blocks.*",
+        "test/format-blocks-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "lint:partition:format-painter-react": {
       "cache": true,
       "dependsOn": ["source-hash:lint-harness"],
@@ -1111,6 +1204,18 @@
         "test/react/features/format-painter/**",
         "test/react/features/format-painter.*",
         "test/react/features/format-painter-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:guardrails": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/guardrails/**",
+        "test/guardrails/**",
+        "test/guardrails.*",
+        "test/guardrails-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -1267,6 +1372,18 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "lint:partition:meeting-docs": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/meeting-docs/**",
+        "test/meeting-docs/**",
+        "test/meeting-docs.*",
+        "test/meeting-docs-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "lint:partition:mention": {
       "cache": true,
       "dependsOn": ["source-hash:lint-harness"],
@@ -1327,6 +1444,18 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "lint:partition:page-chrome": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/page-chrome/**",
+        "test/page-chrome/**",
+        "test/page-chrome.*",
+        "test/page-chrome-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "lint:partition:pagination": {
       "cache": true,
       "dependsOn": ["source-hash:lint-harness"],
@@ -1351,6 +1480,18 @@
         "test/pagination/react/**",
         "test/pagination/react.*",
         "test/pagination/react-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:playbook": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/playbook/**",
+        "test/playbook/**",
+        "test/playbook.*",
+        "test/playbook-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -1615,12 +1756,21 @@
         "!test/docx/html/**",
         "!test/docx/html.*",
         "!test/docx/html-*",
+        "!test/approvals/**",
+        "!test/approvals.*",
+        "!test/approvals-*",
         "!test/citations/**",
         "!test/citations.*",
         "!test/citations-*",
         "!test/deck/**",
         "!test/deck.*",
         "!test/deck-*",
+        "!test/doc-audio/**",
+        "!test/doc-audio.*",
+        "!test/doc-audio-*",
+        "!test/doc-share/**",
+        "!test/doc-share.*",
+        "!test/doc-share-*",
         "!test/e2ee-vault/**",
         "!test/e2ee-vault.*",
         "!test/e2ee-vault-*",
@@ -1633,6 +1783,24 @@
         "!test/explainer/**",
         "!test/explainer.*",
         "!test/explainer-*",
+        "!test/format-blocks/**",
+        "!test/format-blocks.*",
+        "!test/format-blocks-*",
+        "!test/guardrails/**",
+        "!test/guardrails.*",
+        "!test/guardrails-*",
+        "!test/meeting-docs/**",
+        "!test/meeting-docs.*",
+        "!test/meeting-docs-*",
+        "!test/page-chrome/**",
+        "!test/page-chrome.*",
+        "!test/page-chrome-*",
+        "!test/playbook/**",
+        "!test/playbook.*",
+        "!test/playbook-*",
+        "!test/smart-chip/**",
+        "!test/smart-chip.*",
+        "!test/smart-chip-*",
         "!test/template/**",
         "!test/template.*",
         "!test/template-*",
@@ -1903,6 +2071,18 @@
         "test/root/**",
         "test/root.*",
         "test/root-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:smart-chip": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/smart-chip/**",
+        "test/smart-chip/**",
+        "test/smart-chip.*",
+        "test/smart-chip-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -2502,6 +2682,19 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:approvals": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/approvals/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:authored": {
       "cache": true,
       "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
@@ -2720,12 +2913,21 @@
         "!src/features/database/automations/**",
         "!src/features/database/records/**",
         "!src/docx/html/**",
+        "!src/approvals/**",
         "!src/citations/**",
         "!src/deck/**",
+        "!src/doc-audio/**",
+        "!src/doc-share/**",
         "!src/e2ee-vault/**",
         "!src/internal/edge-crypto/**",
         "!src/emailpress/**",
         "!src/explainer/**",
+        "!src/format-blocks/**",
+        "!src/guardrails/**",
+        "!src/meeting-docs/**",
+        "!src/page-chrome/**",
+        "!src/playbook/**",
+        "!src/smart-chip/**",
         "!src/template/**",
         "!src/history/**",
         "!src/timeline/**",
@@ -2999,6 +3201,32 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:doc-audio": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/doc-audio/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:doc-share": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/doc-share/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:docx-export": {
       "cache": true,
       "dependsOn": [
@@ -3207,6 +3435,19 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:format-blocks": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/format-blocks/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:format-painter-react": {
       "cache": true,
       "dependsOn": [
@@ -3216,6 +3457,19 @@
       ],
       "inputs": [
         "src/react/features/format-painter/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:guardrails": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/guardrails/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -3401,6 +3655,19 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:meeting-docs": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/meeting-docs/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:mention": {
       "cache": true,
       "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
@@ -3491,6 +3758,22 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:page-chrome": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:edge-crypto",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/page-chrome/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:pagination": {
       "cache": true,
       "dependsOn": [
@@ -3518,6 +3801,19 @@
       ],
       "inputs": [
         "src/pagination/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:playbook": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/playbook/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -3668,6 +3964,19 @@
       "inputs": [
         "src/index.*",
         "src/root.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:smart-chip": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/smart-chip/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -4365,6 +4674,7 @@
         "test:partition:details-react",
         "test:partition:dnd",
         "test:partition:dnd-react",
+        "test:partition:doc-share",
         "test:partition:docx-export",
         "test:partition:docx-html",
         "test:partition:docx-import",
@@ -4377,6 +4687,7 @@
         "test:partition:find",
         "test:partition:footnote",
         "test:partition:footnote-react",
+        "test:partition:format-blocks",
         "test:partition:format-painter-react",
         "test:partition:html",
         "test:partition:html-server",
@@ -4388,6 +4699,7 @@
         "test:partition:markdown",
         "test:partition:math",
         "test:partition:media",
+        "test:partition:meeting-docs",
         "test:partition:mention",
         "test:partition:migrations",
         "test:partition:non-printing",
@@ -4889,12 +5201,21 @@
         "!src/features/database/automations/**",
         "!src/features/database/records/**",
         "!src/docx/html/**",
+        "!src/approvals/**",
         "!src/citations/**",
         "!src/deck/**",
+        "!src/doc-audio/**",
+        "!src/doc-share/**",
         "!src/e2ee-vault/**",
         "!src/internal/edge-crypto/**",
         "!src/emailpress/**",
         "!src/explainer/**",
+        "!src/format-blocks/**",
+        "!src/guardrails/**",
+        "!src/meeting-docs/**",
+        "!src/page-chrome/**",
+        "!src/playbook/**",
+        "!src/smart-chip/**",
         "!src/template/**",
         "!src/history/**",
         "!src/timeline/**",
@@ -5032,12 +5353,21 @@
         "!test/docx/html/**",
         "!test/docx/html.*",
         "!test/docx/html-*",
+        "!test/approvals/**",
+        "!test/approvals.*",
+        "!test/approvals-*",
         "!test/citations/**",
         "!test/citations.*",
         "!test/citations-*",
         "!test/deck/**",
         "!test/deck.*",
         "!test/deck-*",
+        "!test/doc-audio/**",
+        "!test/doc-audio.*",
+        "!test/doc-audio-*",
+        "!test/doc-share/**",
+        "!test/doc-share.*",
+        "!test/doc-share-*",
         "!test/e2ee-vault/**",
         "!test/e2ee-vault.*",
         "!test/e2ee-vault-*",
@@ -5050,6 +5380,24 @@
         "!test/explainer/**",
         "!test/explainer.*",
         "!test/explainer-*",
+        "!test/format-blocks/**",
+        "!test/format-blocks.*",
+        "!test/format-blocks-*",
+        "!test/guardrails/**",
+        "!test/guardrails.*",
+        "!test/guardrails-*",
+        "!test/meeting-docs/**",
+        "!test/meeting-docs.*",
+        "!test/meeting-docs-*",
+        "!test/page-chrome/**",
+        "!test/page-chrome.*",
+        "!test/page-chrome-*",
+        "!test/playbook/**",
+        "!test/playbook.*",
+        "!test/playbook-*",
+        "!test/smart-chip/**",
+        "!test/smart-chip.*",
+        "!test/smart-chip-*",
         "!test/template/**",
         "!test/template.*",
         "!test/template-*",
@@ -5592,6 +5940,32 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "test:partition:doc-share": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:doc-share",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/doc-share/**",
+        "test/doc-share/**",
+        "test/doc-share.*",
+        "test/doc-share-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "test:partition:docx-export": {
       "cache": true,
       "dependsOn": [
@@ -5944,6 +6318,32 @@
         "test/react/features/footnote-*",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
         "src/react/__tests__/TestPlate.tsx"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:format-blocks": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:format-blocks",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/format-blocks/**",
+        "test/format-blocks/**",
+        "test/format-blocks.*",
+        "test/format-blocks-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -6314,6 +6714,32 @@
         "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
         "test/parseHtmlSliceContent.ts",
         "test/testing/index.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:meeting-docs": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:meeting-docs",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/meeting-docs/**",
+        "test/meeting-docs/**",
+        "test/meeting-docs.*",
+        "test/meeting-docs-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -6782,12 +7208,21 @@
         "!test/docx/html/**",
         "!test/docx/html.*",
         "!test/docx/html-*",
+        "!test/approvals/**",
+        "!test/approvals.*",
+        "!test/approvals-*",
         "!test/citations/**",
         "!test/citations.*",
         "!test/citations-*",
         "!test/deck/**",
         "!test/deck.*",
         "!test/deck-*",
+        "!test/doc-audio/**",
+        "!test/doc-audio.*",
+        "!test/doc-audio-*",
+        "!test/doc-share/**",
+        "!test/doc-share.*",
+        "!test/doc-share-*",
         "!test/e2ee-vault/**",
         "!test/e2ee-vault.*",
         "!test/e2ee-vault-*",
@@ -6800,6 +7235,24 @@
         "!test/explainer/**",
         "!test/explainer.*",
         "!test/explainer-*",
+        "!test/format-blocks/**",
+        "!test/format-blocks.*",
+        "!test/format-blocks-*",
+        "!test/guardrails/**",
+        "!test/guardrails.*",
+        "!test/guardrails-*",
+        "!test/meeting-docs/**",
+        "!test/meeting-docs.*",
+        "!test/meeting-docs-*",
+        "!test/page-chrome/**",
+        "!test/page-chrome.*",
+        "!test/page-chrome-*",
+        "!test/playbook/**",
+        "!test/playbook.*",
+        "!test/playbook-*",
+        "!test/smart-chip/**",
+        "!test/smart-chip.*",
+        "!test/smart-chip-*",
         "!test/template/**",
         "!test/template.*",
         "!test/template-*",

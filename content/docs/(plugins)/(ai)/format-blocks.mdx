@@ -22,7 +22,7 @@ Format Blocks has three parts:
 - `<BuildingBlocksPicker>` and the `@` mention sources insert reusable Building Blocks, such as meeting notes or a decision log.
 - `<FormatAiComposer>` reads a structure-only `StyleBlueprint` from an exemplar document and proposes changes to the current document through `AuthoredPlugin`. Reviewers accept or reject each change in `<SuggestionReviewBar>`.
 
-All three parts use `format-blocks-engine.ts`, a pure module with no imports.
+All three parts use the edge-safe `platejs/format-blocks` subpath.
 
 ## Kit usage
 
@@ -54,7 +54,7 @@ import {
 } from '@/components/editor/dropdown-chip';
 import { Editor, EditorContainer } from '@/components/editor/editor';
 import { SuggestionKit } from '@/components/editor/suggestion';
-import { BUILTIN_DROPDOWN_PRESETS } from '@/lib/format-blocks-engine';
+import { BUILTIN_DROPDOWN_PRESETS } from 'platejs/format-blocks';
 
 const PLUGINS = [...BasicNodesKit, ...DropdownChipKit, ...SuggestionKit];
 
@@ -148,7 +148,7 @@ import { FormatBlocksSummaryStatic } from '@/components/editor/format-blocks-sta
 import {
   BUILTIN_BUILDING_BLOCKS,
   BUILTIN_DROPDOWN_PRESETS,
-} from '@/lib/format-blocks-engine';
+} from 'platejs/format-blocks';
 
 export function FormatSummary() {
   return (

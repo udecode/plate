@@ -4,6 +4,7 @@ import { cn } from 'cn';
 import { Columns2Icon, GitCompareArrowsIcon } from 'lucide-react';
 import type { InitialValue } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
+import type { DocShareStoredRole } from 'platejs/doc-share';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -39,7 +40,6 @@ import {
   SPEC_VALUE,
   VERSION_SNAPSHOTS,
 } from '@/registry/examples/values/doc-share-value';
-import type { DocShareStoredRole } from '@/registry/lib/doc-share-engine';
 
 const PLUGINS = [...BasicNodesKit, ...SuggestionKit];
 

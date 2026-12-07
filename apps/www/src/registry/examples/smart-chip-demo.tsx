@@ -3,6 +3,17 @@
 import { LockIcon } from 'lucide-react';
 import type { Descendant, EditorDocumentValue } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
+import {
+  type SmartChipAppearance,
+  type SmartChipProviderId,
+  type SmartChipResolution,
+  type SmartChipResolvedData,
+  buildProjectedSmartChipSummary,
+  collapseInaccessibleResolution,
+  parseSmartChipUrl,
+  projectSmartChipFields,
+  SMART_CHIP_ALL_FIELDS,
+} from 'platejs/smart-chip';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -22,17 +33,6 @@ import {
   SmartChipProvider,
   SmartChipToolbarButton,
 } from '@/registry/components/editor/smart-chip';
-import {
-  type SmartChipAppearance,
-  type SmartChipProviderId,
-  type SmartChipResolution,
-  type SmartChipResolvedData,
-  buildProjectedSmartChipSummary,
-  collapseInaccessibleResolution,
-  parseSmartChipUrl,
-  projectSmartChipFields,
-  SMART_CHIP_ALL_FIELDS,
-} from '@/registry/components/editor/smart-chip-engine';
 import { SmartChipRules } from '@/registry/components/editor/smart-chip-plugin';
 
 const VIEWERS = [

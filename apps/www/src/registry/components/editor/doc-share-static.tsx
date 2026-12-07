@@ -1,5 +1,4 @@
 import { cn } from 'cn';
-
 import type {
   DocCommentTaskRecord,
   DocMemberRecord,
@@ -7,7 +6,7 @@ import type {
   DocShareLinkRecord,
   DocShareRole,
   DocVersionRecord,
-} from '@/registry/lib/doc-share-engine';
+} from 'platejs/doc-share';
 
 export const DOC_SHARE_ROLE_LABELS: Readonly<Record<DocShareRole, string>> = {
   commenter: 'Commenter',
