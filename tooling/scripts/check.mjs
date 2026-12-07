@@ -10,8 +10,17 @@ import {
   rmSync,
 } from 'node:fs';
 import { constants as osConstants, tmpdir } from 'node:os';
-import { basename, dirname, join, matchesGlob, relative } from 'node:path';
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  matchesGlob,
+  relative,
+  resolve,
+} from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 
 import {
   TEST_TIMEOUT_MS,
@@ -50,7 +59,12 @@ import {
   PLITEJS_TEST_SHARD_NAMES,
   PLITEJS_TEST_SHARDS,
 } from './plitejs-test-shards.mjs';
-import { hasPrivateHalf, trackedFiles } from './private-files.mjs';
+import {
+  changedSince,
+  hasPrivateHalf,
+  trackedFiles,
+} from './private-files.mjs';
+import { failureFile, failuresOf } from './step-failures.mjs';
 import { TEST_SLOW_SHARDS, testSlowShardOf } from './test-slow-shards.mjs';
 import { workerBudget } from './worker-budget.mjs';
 
@@ -734,12 +748,50 @@ const namingTests = (file) => {
   namingTestsCache.set(file, found);
   return found;
 };
+const SCRIPT_TEST_DIR =
+  /^(?:apps\/(?:plite|www)\/scripts|tooling\/(?:device|oxlint))\//u;
+let scriptDirImporters;
+const scriptDirTests = (file) => {
+  if (!scriptDirImporters) {
+    const { edgesOf, real, save } = importGraph();
+    scriptDirImporters = new Map();
+    const scripts = trackedFiles(root, { untracked: true }).filter(
+      (candidate) =>
+        SCRIPT_TEST_DIR.test(candidate) &&
+        CODE.test(candidate) &&
+        !TEST.test(candidate)
+    );
+    for (const script of scripts) {
+      const seen = new Set();
+      const pending = [join(real, script)];
+      while (pending.length > 0) {
+        const current = pending.pop();
+        if (seen.has(current)) continue;
+        seen.add(current);
+        pending.push(...edgesOf(current));
+      }
+      for (const loaded of seen) {
+        const rel = relative(real, loaded);
+        if (!SCRIPT_TEST_DIR.test(rel)) continue;
+        if (!scriptDirImporters.has(rel)) {
+          scriptDirImporters.set(rel, new Set());
+        }
+        scriptDirImporters.get(rel).add(script);
+      }
+    }
+    save();
+  }
+  const scripts = scriptDirImporters.get(file) ?? new Set([file]);
+  return [...new Set([...scripts].flatMap((script) => namingTests(script)))];
+};
 // A test that loads a file through a computed path is missed here, and Local
 // CI's full run catches it on next after landing. Bun ignores the www
 // Playwright specs, so editing one cannot change the tests.
-const reachesTestsCache = new WeakMap();
-const reachesTests = (files) => {
-  if (reachesTestsCache.has(files)) return reachesTestsCache.get(files);
+const reachesTestsDetailCache = new WeakMap();
+const reachesTestsDetail = (files) => {
+  if (reachesTestsDetailCache.has(files)) {
+    return reachesTestsDetailCache.get(files);
+  }
   const product = files.filter(
     (file) =>
       touches(
@@ -754,38 +806,54 @@ const reachesTests = (files) => {
       reachesProduct(file) &&
       !file.startsWith('apps/www/tests/browser/')
   );
-  const placed = (file) => {
-    const tests = fastTestImporters().get(file);
-    if (tests) return [...tests];
-    if (!existsSync(join(root, file)) || BUILD_CONFIG.test(file)) return null;
-    return CODE.test(file) ? [] : namingTests(file);
-  };
-  const loading = product.map(placed);
-  if (loading.some((tests) => !tests)) {
-    reachesTestsCache.set(files, true);
-    return true;
+  const matched = new Set();
+  for (const file of product) {
+    if (!existsSync(join(root, file))) {
+      const detail = { fallback: 'missing-file', tests: null };
+      reachesTestsDetailCache.set(files, detail);
+      return detail;
+    }
+    if (BUILD_CONFIG.test(file)) {
+      const detail = { fallback: 'build-config', tests: null };
+      reachesTestsDetailCache.set(files, detail);
+      return detail;
+    }
+    const importers = fastTestImporters().get(file);
+    if (importers) {
+      for (const test of importers) matched.add(test);
+    }
+    if (SCRIPT_TEST_DIR.test(file)) {
+      for (const test of scriptDirTests(file)) matched.add(test);
+    } else if (!importers && !CODE.test(file)) {
+      for (const test of namingTests(file)) matched.add(test);
+    }
   }
-  const matched = [
-    ...new Set([
-      ...loading.flat(),
-      ...files.flatMap((file) =>
-        [
-          ...(toolingReach(file)?.tests ?? []),
-          ...(CHECK_SCRIPT.test(file)
-            ? [
-                'tooling/scripts/ci-contracts.test.mjs',
-                'tooling/scripts/ci-workflow.test.mjs',
-              ]
-            : []),
-          ...(PLITE_BROWSER_SPEC.test(file)
-            ? ['tooling/scripts/plite-browser-shards.test.mjs']
-            : []),
-        ].filter(inTestSuite)
-      ),
-    ]),
-  ].filter((test) => existsSync(join(root, test)));
-  reachesTestsCache.set(files, matched);
-  return matched;
+  for (const file of files) {
+    for (const test of [
+      ...(toolingReach(file)?.tests ?? []),
+      ...(CHECK_SCRIPT.test(file)
+        ? [
+            'tooling/scripts/ci-contracts.test.mjs',
+            'tooling/scripts/ci-workflow.test.mjs',
+          ]
+        : []),
+      ...(PLITE_BROWSER_SPEC.test(file)
+        ? ['tooling/scripts/plite-browser-shards.test.mjs']
+        : []),
+    ].filter(inTestSuite)) {
+      matched.add(test);
+    }
+  }
+  const detail = {
+    fallback: null,
+    tests: [...matched].filter((test) => existsSync(join(root, test))),
+  };
+  reachesTestsDetailCache.set(files, detail);
+  return detail;
+};
+const reachesTests = (files) => {
+  const detail = reachesTestsDetail(files);
+  return detail.fallback ? true : detail.tests;
 };
 
 let packageTestImports;
@@ -4049,9 +4117,258 @@ export const planStepAffected = (
   return needed === null ? null : commandFor(step, needed);
 };
 
+const SLOW_TEST_FILE_MS = 5000;
+const slowTestFileSet = () => {
+  const common = commonDir(root);
+  if (!common) return new Set();
+  try {
+    const times = JSON.parse(
+      readFileSync(join(common, 'plate-test-times.json'), 'utf-8')
+    );
+    return new Set(
+      Object.entries(times)
+        .filter(([, ms]) => ms >= SLOW_TEST_FILE_MS)
+        .map(([file]) => file)
+    );
+  } catch {
+    return new Set();
+  }
+};
+const fastTestSuiteFiles = () => {
+  const slow = slowTestFileSet();
+  return trackedFiles(root, { untracked: true })
+    .filter((file) => inTestSuite(file) && !slow.has(file))
+    .sort((a, b) => a.localeCompare(b));
+};
+
+const toRepoRelativeTestPath = (candidate, repoRoot, sectionDir = '') => {
+  if (!candidate) return null;
+  let cleaned = candidate.trim().replace(/^file:\/\//u, '');
+  if (!cleaned) return null;
+  const roots = [resolve(repoRoot)];
+  try {
+    const real = realpathSync(repoRoot);
+    if (real !== roots[0]) roots.push(real);
+  } catch {
+    // Temp roots may already be gone when parsing synthetic logs.
+  }
+  if (isAbsolute(cleaned)) {
+    for (const base of roots) {
+      const rel = relative(base, cleaned).replaceAll('\\', '/');
+      if (!rel.startsWith('..') && !isAbsolute(rel)) {
+        cleaned = rel;
+        break;
+      }
+    }
+  } else {
+    cleaned = cleaned.replaceAll('\\', '/').replace(/^\.\//u, '');
+    if (sectionDir && !cleaned.startsWith(`${sectionDir}/`)) {
+      const scoped = `${sectionDir}/${cleaned}`;
+      if (
+        existsSync(join(repoRoot, scoped)) ||
+        !existsSync(join(repoRoot, cleaned))
+      ) {
+        cleaned = scoped;
+      }
+    }
+  }
+  return TEST.test(cleaned) ? cleaned : null;
+};
+
+/**
+ * Extracts sorted unique repo-relative failing test file paths from `pnpm test:fast` output.
+ */
+export const extractFailingTestFiles = (output, repoRoot = root) => {
+  const failing = new Set();
+  for (const key of failuresOf(output, repoRoot, 'test').keys()) {
+    const file = failureFile(key);
+    const normalized = toRepoRelativeTestPath(file, repoRoot);
+    if (normalized) failing.add(normalized);
+  }
+  let sectionDir = '';
+  let isolatedFile = null;
+  let currentBunFile = null;
+  let inBunSummary = false;
+  for (const raw of output.split('\n')) {
+    const line = stripVTControlCharacters(raw);
+    const banner = /^\[test\] bun (.+)$/u.exec(line);
+    if (banner) {
+      currentBunFile = null;
+      inBunSummary = false;
+      const target = banner[1].trim();
+      const batch = /^(\S+) \(\d+ files?\)$/u.exec(target);
+      if (batch) {
+        sectionDir = batch[1] === '.' ? '' : batch[1];
+        isolatedFile = null;
+      } else {
+        sectionDir = '';
+        isolatedFile = toRepoRelativeTestPath(target, repoRoot);
+      }
+      continue;
+    }
+    if (line.startsWith('[test] node ')) {
+      sectionDir = '';
+      isolatedFile = null;
+      currentBunFile = null;
+      inBunSummary = false;
+      continue;
+    }
+    if (line.startsWith('bun test v')) {
+      inBunSummary = false;
+      continue;
+    }
+    if (/^\d+ tests? failed:$/u.test(line)) {
+      inBunSummary = true;
+      continue;
+    }
+    const header = /^(\S+):$/u.exec(line);
+    if (header && TEST.test(header[1])) {
+      currentBunFile = toRepoRelativeTestPath(header[1], repoRoot, sectionDir);
+      continue;
+    }
+    if (line.startsWith('(fail) ')) {
+      if (!inBunSummary && currentBunFile) failing.add(currentBunFile);
+      else if (isolatedFile) failing.add(isolatedFile);
+      continue;
+    }
+    const nodeAt = /^test at (\S+?):\d+:\d+$/u.exec(line);
+    if (nodeAt) {
+      const resolved = toRepoRelativeTestPath(nodeAt[1], repoRoot, sectionDir);
+      if (resolved) failing.add(resolved);
+      continue;
+    }
+    const nodePropFile = /^\s*file:\s*['"]([^'"]+)['"]/u.exec(line);
+    if (nodePropFile) {
+      const resolved = toRepoRelativeTestPath(
+        nodePropFile[1],
+        repoRoot,
+        sectionDir
+      );
+      if (resolved) failing.add(resolved);
+      continue;
+    }
+    if (
+      isolatedFile &&
+      /^(?:error:|SyntaxError:|ReferenceError:|TypeError:)/u.test(line)
+    ) {
+      failing.add(isolatedFile);
+      continue;
+    }
+    const stackPath =
+      /(?:at\s+(?:\S+\s+\()?|from\s+['"]?)((?:file:\/\/)?[^\s)'":]+\.(?:spec|test)\.[cm]?[jt]sx?):\d+/u.exec(
+        line
+      );
+    if (stackPath && !line.trimStart().startsWith('(')) {
+      const resolved = toRepoRelativeTestPath(
+        stackPath[1],
+        repoRoot,
+        sectionDir
+      );
+      if (resolved) failing.add(resolved);
+    }
+  }
+  return [...failing].sort((a, b) => a.localeCompare(b));
+};
+
+/**
+ * Computes shadow fast-test selection metadata for the `test` step on `files`.
+ */
+export const computeTestShadowSelection = (
+  files,
+  { fastFiles = fastTestSuiteFiles(), versions = () => null } = {}
+) => {
+  const shadowTotal = fastFiles.length;
+  if (files.length === 0) {
+    return {
+      selectedFiles: [],
+      shadowFallback: null,
+      shadowSelected: 0,
+      shadowTotal,
+    };
+  }
+  const manifests = files.includes(LOCKFILE)
+    ? lockfileReach(versions?.(LOCKFILE))
+    : [];
+  if (manifests === null) {
+    return {
+      selectedFiles: null,
+      shadowFallback: 'lockfile',
+      shadowSelected: shadowTotal,
+      shadowTotal,
+    };
+  }
+  const reached = [...files, ...manifests];
+  if (
+    reached.some((file) => GLOBAL_PATHS.some((path) => matches(path, file)))
+  ) {
+    return {
+      selectedFiles: null,
+      shadowFallback: 'global',
+      shadowSelected: shadowTotal,
+      shadowTotal,
+    };
+  }
+  const testStep = steps.find((step) => step.name === 'test');
+  const called = new Set(
+    files.flatMap((file) =>
+      [...(toolingReach(file)?.scripts ?? [])].map((script) => basename(script))
+    )
+  );
+  if (called.size > 0 && testStep) {
+    const tokens = commandTokens(testStep.run);
+    for (const script of called) {
+      if (tokens.has(script)) {
+        return {
+          selectedFiles: null,
+          shadowFallback: 'runner',
+          shadowSelected: shadowTotal,
+          shadowTotal,
+        };
+      }
+    }
+  }
+  const detail = reachesTestsDetail(reached);
+  if (detail.fallback) {
+    return {
+      selectedFiles: null,
+      shadowFallback: detail.fallback,
+      shadowSelected: shadowTotal,
+      shadowTotal,
+    };
+  }
+  const fastSet = new Set(fastFiles);
+  const selectedFiles = detail.tests
+    .filter((file) => fastSet.has(file))
+    .sort((a, b) => a.localeCompare(b));
+  return {
+    selectedFiles,
+    shadowFallback: null,
+    shadowSelected: selectedFiles.length,
+    shadowTotal,
+  };
+};
+
+/**
+ * Returns failing test files from `output` not covered by `shadow`, or
+ * `['<unattributed>']` when a non-zero exit yields no parseable test path.
+ */
+export const detectShadowMissedFailures = (
+  output,
+  shadow,
+  { exit = 0, root: repoRoot = root } = {}
+) => {
+  if (exit === 0 || exit === INTERRUPTED) return [];
+  if (!shadow || shadow.shadowFallback !== null) return [];
+  const failing = extractFailingTestFiles(output, repoRoot);
+  if (failing.length === 0) return ['<unattributed>'];
+  const selected = new Set(shadow.selectedFiles);
+  return failing.filter((file) => !selected.has(file));
+};
+
 /** The base that covers `step`, or else the narrowest need its bases leave. */
 const planStep = (step, bases) => {
   let need = true;
+  let needBase = null;
   // Tracing a changed tooling script to its callers reads every source, so
   // the base with the fewest changed files goes first and usually covers.
   const fewest = bases.toSorted((a, b) => a.files.length - b.files.length);
@@ -4064,9 +4381,12 @@ const planStep = (step, bases) => {
       (!Array.isArray(need) || needed.length < need.length)
     ) {
       need = needed;
+      needBase = base;
+    } else if (!Array.isArray(need) && needBase === null) {
+      needBase = base;
     }
   }
-  return { need };
+  return { base: needBase, need };
 };
 
 /**
@@ -4368,7 +4688,11 @@ const main = async () => {
       key: step.key,
       name: step.name,
     };
-    const { cover: covered, need } = planStep(
+    const {
+      base,
+      cover: covered,
+      need,
+    } = planStep(
       step,
       cache.bases(scope, { baseRef, mergeBase: affected, near })
     );
@@ -4383,9 +4707,48 @@ const main = async () => {
       logStep({ step: step.name, covered: cover.label });
       continue;
     }
+    let shadow = null;
+    if (step.name === 'test' && !writing) {
+      const fastFiles = fastTestSuiteFiles();
+      const noBase = () => ({
+        selectedFiles: null,
+        shadowFallback: 'no-base',
+        shadowSelected: fastFiles.length,
+        shadowTotal: fastFiles.length,
+      });
+      if (affected) {
+        if (Array.isArray(need)) {
+          const fastSet = new Set(fastFiles);
+          const selectedFiles = need
+            .filter((file) => fastSet.has(file))
+            .sort((a, b) => a.localeCompare(b));
+          shadow = {
+            selectedFiles,
+            shadowFallback: null,
+            shadowSelected: selectedFiles.length,
+            shadowTotal: fastFiles.length,
+          };
+        } else if (base) {
+          const computed = computeTestShadowSelection(base.files, {
+            fastFiles,
+            versions: base.versions,
+          });
+          shadow = computed.shadowFallback === null ? noBase() : computed;
+        } else {
+          shadow = noBase();
+        }
+      } else {
+        const diffFiles = changedSince(root, 'HEAD~1');
+        shadow =
+          diffFiles === null
+            ? noBase()
+            : computeTestShadowSelection(diffFiles, { fastFiles });
+      }
+    }
     selected.push({
       command: writing ? step.write : commandFor(step, need),
       scope: ran,
+      shadow,
       step,
     });
   }
@@ -4432,7 +4795,7 @@ const main = async () => {
   if (recordsPasses) cache.watch();
   let firstFailure = null;
   let forcedPliteBuild = false;
-  const start = async ({ command, scope, step }) => {
+  const start = async ({ command, scope, shadow, step }) => {
     console.info(`[check] ${step.name} started`);
     const log = join(logs, `${step.name}.log`);
     cache.begin(step.name);
@@ -4450,11 +4813,26 @@ const main = async () => {
     });
     const reason = cache.end(step.name);
     results.set(step.name, result);
+    const logOutput = readFileSync(log, 'utf-8');
+    const exit = interrupted ? INTERRUPTED : result.status;
+    const shadowTelemetry =
+      shadow && step.name === 'test'
+        ? {
+            shadowFallback: shadow.shadowFallback,
+            shadowMissed: detectShadowMissedFailures(logOutput, shadow, {
+              exit,
+              root,
+            }),
+            shadowSelected: shadow.shadowSelected,
+            shadowTotal: shadow.shadowTotal,
+          }
+        : {};
     logStep({
       cores: Math.min(step.cores ?? 1, budget),
-      exit: interrupted ? INTERRUPTED : result.status,
+      exit,
       seconds: result.seconds,
       step: step.name,
+      ...shadowTelemetry,
     });
     // pnpm exits 0 when an interrupt stops its script, so a step that ends
     // after one never counts as passed.
@@ -4465,7 +4843,7 @@ const main = async () => {
     }
     if (group) console.info(`::group::${step.name}`);
     console.info(`${group ? '' : '\n'}[check] ${step.name}: ${command}`);
-    process.stdout.write(readFileSync(log));
+    process.stdout.write(logOutput);
     rmSync(log, { force: true });
     const state = interrupted
       ? 'interrupted'
