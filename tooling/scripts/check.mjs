@@ -1139,13 +1139,14 @@ export const steps = [
     name: 'www-tokens-browser',
     cores: 2,
     holds: [
+      'apps/www/.registry-build',
       'apps/www/.source-dev',
       'apps/www/.next',
       'apps/www/.next-plite-browser',
       'packages/plitejs/dist',
       'packages/platejs/dist',
     ],
-    run: 'PLATE_WWW_SKIP_REGISTRY_BUILD=1 pnpm --filter www test:www-browser:chromium tests/browser/suggestion-colors.spec.ts tests/browser/diff-and-cursor-colors.spec.ts tests/browser/dark-mode-chrome-contrast.spec.ts',
+    run: 'pnpm --filter www test:www-browser:chromium tests/browser/suggestion-colors.spec.ts tests/browser/diff-and-cursor-colors.spec.ts tests/browser/dark-mode-chrome-contrast.spec.ts',
     optIn: '--browser',
     affected: touches(
       'apps/www/playwright.config.ts',
@@ -1164,6 +1165,7 @@ export const steps = [
     name: 'www-focus-browser',
     cores: 4,
     holds: [
+      'apps/www/.registry-build',
       'apps/www/.source-dev',
       'apps/www/.next',
       'apps/www/.next-plite-browser',
@@ -1171,7 +1173,7 @@ export const steps = [
       'packages/platejs/dist',
     ],
     private: true,
-    run: 'PLATE_WWW_SKIP_REGISTRY_BUILD=1 pnpm --filter www exec node scripts/run-www-browser.mjs chromium,firefox --fully-parallel --workers=4 tests/browser/regressions/ui-action-focus-continuity.spec.ts tests/browser/tabbable.spec.ts',
+    run: 'pnpm --filter www exec node scripts/run-www-browser.mjs chromium,firefox --fully-parallel --workers=4 tests/browser/regressions/ui-action-focus-continuity.spec.ts tests/browser/tabbable.spec.ts',
     fix: 'Fix editor/composer/slot/tabbable focus restoration in the failing UI control and rerun pnpm check www-focus-browser',
     invariant:
       'Activating editor-coupled controls (version-history Restore, discussion reply Submit, upload Cancel, Plite linting Apply first fix) and TabbableKit list/void Tab traversal preserves live focus across Chromium and Firefox without dropping to document.body.',
@@ -1197,6 +1199,7 @@ export const steps = [
     name: 'www-mobile-browser',
     cores: 2,
     holds: [
+      'apps/www/.registry-build',
       'apps/www/.source-dev',
       'apps/www/.next',
       'apps/www/.next-plite-browser',
@@ -1204,7 +1207,7 @@ export const steps = [
       'packages/platejs/dist',
     ],
     private: true,
-    run: 'PLATE_WWW_SKIP_REGISTRY_BUILD=1 pnpm --filter www test:www-browser:chromium tests/browser/regressions/mobile-viewport-overflow-invariants.spec.ts',
+    run: 'pnpm --filter www test:www-browser:chromium tests/browser/regressions/mobile-viewport-overflow-invariants.spec.ts',
     fix: 'Fix horizontal overflow or control clipping at 390px/411px and rerun pnpm check www-mobile-browser',
     invariant:
       'Guarded mobile surfaces (/docs/ink, /blocks/ink-demo, /docs/examples/html-export, /docs/installation/{next,react}, /docs/markdown, /blocks/page-chrome-demo, /docs/pagination, /blocks/pagination-demo) keep zero horizontal page overflow, unclipped controls, readable previews, and >= 24px export margins at 390px/411px.',

@@ -20,6 +20,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
+import { hasRegistryOutputs } from './registry-cache.mjs';
+
 const SERVER_START_TIMEOUT_MS = 300_000;
 const READY_POLL_INTERVAL_MS = 250;
 const SERVER_STOP_GRACE_MS = 5000;
@@ -370,15 +372,18 @@ const prewarmRoutes = async (baseURL, routes, deadline, signal) => {
 const startManagedServer = async (distDirName, prewarmTargetRoutes) => {
   const skipRegistryBuild = process.env.PLATE_WWW_SKIP_REGISTRY_BUILD === '1';
 
-  if (!skipRegistryBuild) {
-    const registryResult = await runChild('pnpm', ['run', 'build:registry'], {
+  if (!skipRegistryBuild || !hasRegistryOutputs(appRoot)) {
+    const registryArgs = skipRegistryBuild
+      ? ['scripts/ensure-registry.mjs', '--if-missing', '--quiet']
+      : ['scripts/ensure-registry.mjs'];
+    const registryResult = await runChild(process.execPath, registryArgs, {
       ...process.env,
     });
 
     if (terminatingSignal) return null;
     if (registryResult.code !== 0) {
       throw new Error(
-        `pnpm run build:registry failed with exit code ${registryResult.code ?? 1}`
+        `node ${registryArgs.join(' ')} failed with exit code ${registryResult.code ?? 1}`
       );
     }
   }
