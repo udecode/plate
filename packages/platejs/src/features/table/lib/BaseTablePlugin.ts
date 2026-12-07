@@ -1999,6 +1999,21 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
         },
         cell: (options: TableCellReadOptions = {}) => {
           if (PathApi.isPath(options.at)) return cellAt(options.at);
+          if (
+            ElementApi.isElement(options.at) &&
+            options.at.type === cellType()
+          ) {
+            const table = state.nodes.above({ at: options.at, type });
+
+            if (table) {
+              const context = createDetachedTableContext(table[0], table[1]);
+              const anchor = context.anchorOf(options.at);
+
+              if (anchor) {
+                return cellInfo(context, anchor, state.view.root());
+              }
+            }
+          }
 
           const view = selectionView(options);
 

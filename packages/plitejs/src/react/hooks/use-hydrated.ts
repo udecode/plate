@@ -1,6 +1,9 @@
-import { useSyncExternalStore } from 'react';
+import { createContext, useContext, useSyncExternalStore } from 'react';
 
 const subscribeToNothing = () => () => {};
+
+/** @internal */
+export const HydratedContext = createContext<boolean | null>(null);
 
 /**
  * False on the server and during hydration, then true on the client, so a
@@ -14,3 +17,10 @@ export const useHydrated = () =>
     () => true,
     () => false
   );
+
+/** @internal */
+export const useRootHydrated = () => {
+  const fromContext = useContext(HydratedContext);
+
+  return fromContext ?? false;
+};

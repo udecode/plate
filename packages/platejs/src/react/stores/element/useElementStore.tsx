@@ -3,6 +3,10 @@ import React from 'react';
 import type { Element, ElementEntry, Path } from '../../../facade';
 import type { Nullable } from '../../../lib/types/Nullable';
 import { useIsomorphicLayoutEffect } from '../../internal/react-helpers';
+import {
+  MISSING_ELEMENT_STORE_VALUE,
+  useElementStoreSelector,
+} from './useElementStoreSelector.internal';
 
 export type ElementStoreState = {
   element: Element;
@@ -19,28 +23,27 @@ type ElementStoreContextValue = {
 type ElementRuntimeState = Nullable<ElementStoreState>;
 
 type ElementRuntimeStore = {
-  ValueContext: React.Context<Element | null>;
   beginRender: (nextState: ElementRuntimeState) => void;
   commitState: (nextState: ElementRuntimeState) => void;
   getState: () => ElementRuntimeState;
+  matchesCommitted: (nextState: ElementRuntimeState) => boolean;
   subscribe: (listener: () => void) => () => void;
 };
 
 const ElementStoreContext =
   React.createContext<ElementStoreContextValue | null>(null);
-const EmptyElementValueContext = React.createContext<Element | null>(null);
+
+const identityElement = (element: Element) => element;
 
 const createElementRuntimeStore = (
   innerInitialState: ElementRuntimeState
 ): ElementRuntimeStore => {
-  const ValueContext = React.createContext<Element | null>(null);
   const listeners = new Set<() => void>();
   let committedState = innerInitialState;
   let activeRenderState: ElementRuntimeState | null = null;
   let activeRenderToken = 0;
 
   return {
-    ValueContext,
     beginRender: (nextState) => {
       activeRenderState = nextState;
       activeRenderToken += 1;
@@ -71,6 +74,9 @@ const createElementRuntimeStore = (
       });
     },
     getState: () => activeRenderState ?? committedState,
+    matchesCommitted: (nextState) =>
+      Object.is(committedState.element, nextState.element) &&
+      Object.is(committedState.path, nextState.path),
     subscribe: (listener) => {
       listeners.add(listener);
 
@@ -115,12 +121,14 @@ export const useElementValue = (scope?: string): Element | null => {
     React.useContext(ElementStoreContext),
     scope
   );
-
-  return React.useContext(
-    matchingStoreContext
-      ? matchingStoreContext.runtime.ValueContext
-      : EmptyElementValueContext
+  const value = useElementStoreSelector(
+    matchingStoreContext,
+    'element',
+    identityElement,
+    Object.is
   );
+
+  return value === MISSING_ELEMENT_STORE_VALUE ? null : value;
 };
 
 export const useElementStoreContext = (scope?: string) =>
@@ -176,7 +184,6 @@ export const useElementProvider = ({
 
 export const renderElementProvider = (
   {
-    element,
     renderState,
     runtime,
     storeContextValue,
@@ -184,8 +191,10 @@ export const renderElementProvider = (
   children: React.ReactNode
 ) => (
   <ElementStoreContext value={storeContextValue}>
-    <StageElementRenderState runtime={runtime} state={renderState} />
-    <runtime.ValueContext value={element}>{children}</runtime.ValueContext>
+    {runtime.matchesCommitted(renderState) ? null : (
+      <StageElementRenderState runtime={runtime} state={renderState} />
+    )}
+    {children}
   </ElementStoreContext>
 );
 

@@ -68,10 +68,12 @@ export const getRenderNodeProps = <TProps extends RenderNodePropsInput>({
     ? undefined
     : getPluginNodeClass(plugin?.name);
 
-  let newProps = {
-    ...props,
-    ...resolvedPluginContext,
-  };
+  let newProps = pluginContext
+    ? props
+    : {
+        ...props,
+        ...resolvedPluginContext,
+      };
 
   if (canSkipPluginAttributes) {
     newProps = {

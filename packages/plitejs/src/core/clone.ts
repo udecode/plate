@@ -395,10 +395,87 @@ export const freezeOwnedJsonValue = <T extends object>(value: T): T => {
   return value;
 };
 
+const CLONE_PLAIN_BAIL = Symbol('clonePlainBail');
+
+const clonePlainFast = (value: unknown, depth: number): unknown => {
+  if (value === null || typeof value !== 'object') {
+    return typeof value === 'function' || typeof value === 'symbol'
+      ? CLONE_PLAIN_BAIL
+      : value;
+  }
+  if (depth > 16) return CLONE_PLAIN_BAIL;
+
+  if (Array.isArray(value)) {
+    const { length } = value;
+
+    if (Object.keys(value).length !== length) {
+      return CLONE_PLAIN_BAIL;
+    }
+
+    const copy = new Array(length);
+
+    for (let index = 0; index < length; index += 1) {
+      const item = value[index];
+
+      if (item === undefined && !(index in value)) {
+        return CLONE_PLAIN_BAIL;
+      }
+      if (item === null || typeof item !== 'object') {
+        if (typeof item === 'function' || typeof item === 'symbol') {
+          return CLONE_PLAIN_BAIL;
+        }
+        copy[index] = item;
+      } else {
+        const cloned = clonePlainFast(item, depth + 1);
+
+        if (cloned === CLONE_PLAIN_BAIL) return CLONE_PLAIN_BAIL;
+        copy[index] = cloned;
+      }
+    }
+
+    return copy;
+  }
+
+  const proto = Object.getPrototypeOf(value);
+
+  if (proto !== Object.prototype && proto !== null) {
+    return CLONE_PLAIN_BAIL;
+  }
+
+  const copy: Record<string, unknown> =
+    proto === null ? Object.create(null) : {};
+  const record = value as Record<string, unknown>;
+
+  for (const key in record) {
+    if (!Object.hasOwn(record, key)) continue;
+    if (key === '__proto__') return CLONE_PLAIN_BAIL;
+    const child = record[key];
+
+    if (child === null || typeof child !== 'object') {
+      if (typeof child === 'function' || typeof child === 'symbol') {
+        return CLONE_PLAIN_BAIL;
+      }
+      copy[key] = child;
+    } else {
+      const cloned = clonePlainFast(child, depth + 1);
+
+      if (cloned === CLONE_PLAIN_BAIL) return CLONE_PLAIN_BAIL;
+      copy[key] = cloned;
+    }
+  }
+
+  return copy;
+};
+
 // Primitives (including Symbol annotation tokens) clone to themselves; skipping
 // the host call matters because every projected read clones selection.
 export const cloneValue = <T>(value: T): T => {
   if (value === null || typeof value !== 'object') return value;
+
+  const fast = clonePlainFast(value, 0);
+
+  if (fast !== CLONE_PLAIN_BAIL) return fast as T;
+
   if (
     typeof globalThis.structuredClone !== 'function' ||
     containsSharedArrayBuffer(value)

@@ -258,7 +258,7 @@ export const attachEditableVisualViewportResizeListener = ({
 
     if (!win || !visualViewport) return () => {};
 
-    let previousHeight = visualViewport.height;
+    let previousHeight: number | null = null;
     let shrinkRevealArmed = false;
     let suppressSelfScrollUntil = 0;
     let measureGeneration = 0;
@@ -350,7 +350,8 @@ export const attachEditableVisualViewportResizeListener = ({
 
     const handleVisualViewportResize = () => {
       const nextHeight = visualViewport.height;
-      const shrank = nextHeight < previousHeight - 1;
+      const baselineHeight = previousHeight ?? win.innerHeight;
+      const shrank = nextHeight < baselineHeight - 1;
 
       previousHeight = nextHeight;
 

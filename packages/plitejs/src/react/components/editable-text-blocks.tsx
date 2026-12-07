@@ -98,7 +98,6 @@ import { useInheritedReadOnly } from '../hooks/use-editor-read-only';
 import { useEditorSelector } from '../hooks/use-editor-selector';
 import { useOptionalEditorViewState } from '../hooks/use-editor-view-state';
 import { usePath } from '../hooks/use-element-path';
-import { useHydrated } from '../hooks/use-hydrated';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import { useMountedNodeRenderSelector } from '../hooks/use-node-selector';
 import { useDeclaredContentRoot } from '../hooks/use-plite-content-root';
@@ -1063,6 +1062,7 @@ export type EditorContentProps<
 >;
 
 const EditableDescendantNodeInner = <TElement extends ElementNode>({
+  hasParentElementContext = false,
   placeholder,
   placeholderRef,
   renderElement,
@@ -1073,6 +1073,7 @@ const EditableDescendantNodeInner = <TElement extends ElementNode>({
   nodeKey,
   renderChildrenOverride,
 }: {
+  hasParentElementContext?: boolean;
   placeholder?: ReactNode;
   placeholderRef?: React.RefCallback<HTMLElement>;
   renderElement?: RenderElementRenderer<TElement>;
@@ -1084,10 +1085,6 @@ const EditableDescendantNodeInner = <TElement extends ElementNode>({
   renderChildrenOverride?: (from?: number, to?: number) => ReactNode;
 }) => {
   const editor = useEditorContext();
-  const inheritedElementContext = React.useContext(ElementContext);
-  const [hasInheritedElementContext] = React.useState(
-    () => inheritedElementContext !== null
-  );
   const editableRuntime = useEditableDOMRuntime();
   useIsomorphicLayoutEffect(() => {
     editableRuntime?.claimReactCommit();
@@ -1189,11 +1186,8 @@ const EditableDescendantNodeInner = <TElement extends ElementNode>({
     pinnedHasChildTextStructural,
     rawHasChildTextStructural,
   ]);
-  const hasClientDOM = useHydrated();
   const canRenderImperativeTextFlow =
-    React.useContext(ImperativeTextFlowContext) &&
-    hasClientDOM &&
-    !renderChildrenOverride;
+    React.useContext(ImperativeTextFlowContext) && !renderChildrenOverride;
   const bindNodeRef = usePliteNodeRef(nodeKey, { editorNode: node });
 
   if (!node || !path) {
@@ -1239,7 +1233,7 @@ const EditableDescendantNodeInner = <TElement extends ElementNode>({
         zeroWidth={resolveTextZeroWidth({ editor, node, path })}
       />
     );
-    if (hasInheritedElementContext) {
+    if (hasParentElementContext || React.use(ElementContext) !== null) {
       return content;
     }
 
@@ -1331,6 +1325,7 @@ const EditableDescendantNodeInner = <TElement extends ElementNode>({
       </EditableDirectTextNode>
     ) : (
       <EditableDescendantNode
+        hasParentElementContext
         key={childNodeKey}
         placeholder={placeholder}
         placeholderRef={placeholderRef}

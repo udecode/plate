@@ -101,6 +101,7 @@ import {
   EditorSelectorContext,
   useEditorSelectorContext,
 } from '../hooks/use-editor-selector';
+import { HydratedContext, useHydrated } from '../hooks/use-hydrated';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import {
   syncChangedTextToDOM,
@@ -505,6 +506,7 @@ const useEditorRuntimeViewRender = <
   const inheritedEditingArea = useContext(PliteEditingAreaContext);
   const inheritedExplicitReadOnly = useExplicitReadOnlyOverride();
   const inheritedTextFlow = useContext(ImperativeTextFlowContext);
+  const hasClientDOM = useHydrated();
   const [resetsElementContext] = useState(() => inheritedElement !== null);
   const [resetsEditingArea] = useState(() => inheritedEditingArea);
   const [forcesImperativeTextFlow] = useState(() => Boolean(parentEditor));
@@ -714,15 +716,19 @@ const useEditorRuntimeViewRender = <
     </PliteRuntimeContext>
   );
 
-  if (forcesImperativeTextFlow) {
-    scopedChildren = (
-      <ImperativeTextFlowContext
-        value={Boolean(parentEditor) || inheritedTextFlow}
-      >
+  const effectiveImperativeTextFlow =
+    hasClientDOM &&
+    (forcesImperativeTextFlow
+      ? Boolean(parentEditor) || inheritedTextFlow
+      : inheritedTextFlow);
+
+  scopedChildren = (
+    <HydratedContext value={hasClientDOM}>
+      <ImperativeTextFlowContext value={effectiveImperativeTextFlow}>
         {scopedChildren}
       </ImperativeTextFlowContext>
-    );
-  }
+    </HydratedContext>
+  );
 
   scopedChildren = (
     <ReadOnlyContext value={readOnly}>

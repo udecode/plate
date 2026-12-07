@@ -64,7 +64,7 @@ export interface InternalEditorSelectorOptions<T = unknown> {
   equalityFn?: (a: T, b: T) => boolean;
   includeRootOrderChanges?: boolean;
   profileId?: string;
-  runtimeEventSource?: 'node' | 'render';
+  runtimeEventSource?: 'node' | 'render' | 'text-flow';
   nodeKey?: NodeKey | null;
   nodeKeys?: readonly NodeKey[] | null;
   shouldUpdate?: (change?: EditorCommit) => boolean;
@@ -320,6 +320,9 @@ export function useEditorSelectorContext() {
   const eventListeners = useRef(new Set<Callback>());
   const runtimeEventListeners = useRef(new Map<NodeKey, Set<Callback>>());
   const runtimeRenderEventListeners = useRef(new Map<NodeKey, Set<Callback>>());
+  const runtimeTextFlowEventListeners = useRef(
+    new Map<NodeKey, Set<Callback>>()
+  );
   const rootOrderRuntimeEventListeners = useRef(new Set<Callback>());
   const deferredEventListeners = useRef(
     new Map<Callback, DeferredCallbackPayload>()
@@ -353,6 +356,11 @@ export function useEditorSelectorContext() {
       runtimeRenderEventListeners.current.get(nodeKey)?.forEach((listener) => {
         listeners.add(listener);
       });
+      runtimeTextFlowEventListeners.current
+        .get(nodeKey)
+        ?.forEach((listener) => {
+          listeners.add(listener);
+        });
     }
 
     return listeners;
@@ -403,6 +411,7 @@ export function useEditorSelectorContext() {
         for (const map of [
           runtimeEventListeners.current,
           runtimeRenderEventListeners.current,
+          runtimeTextFlowEventListeners.current,
         ]) {
           map.forEach((listeners) => {
             listeners.forEach((listener) => runtimeCallbacks.add(listener));
@@ -411,6 +420,7 @@ export function useEditorSelectorContext() {
       } else {
         const nodes = runtimeEventListeners.current;
         const renders = runtimeRenderEventListeners.current;
+        const textFlows = runtimeTextFlowEventListeners.current;
         const syncedTextOnlyChange =
           renders.size > 0 &&
           change.changed.hasAny('text') &&
@@ -418,13 +428,23 @@ export function useEditorSelectorContext() {
           !change.changed.hasAny('structure') &&
           !change.changed.hasAny('properties');
 
-        if (nodes.size || (renders.size && !syncedTextOnlyChange)) {
+        if (
+          nodes.size ||
+          textFlows.size ||
+          (renders.size && !syncedTextOnlyChange)
+        ) {
           const keys = change.changed.nodeKeysAll('node');
-          collect(nodes, keys);
-          if (!syncedTextOnlyChange) collect(renders, keys);
+          if (nodes.size) collect(nodes, keys);
+          if (textFlows.size) collect(textFlows, keys);
+          if (!syncedTextOnlyChange && renders.size) collect(renders, keys);
         }
-        if (nodes.size) {
-          collect(nodes, change.changed.nodeKeysAll('selection'));
+        if (textFlows.size && change.changed.hasAny('structure')) {
+          collect(textFlows, change.changed.nodeKeysAll('presence'));
+        }
+        if (nodes.size || textFlows.size) {
+          const selectionKeys = change.changed.nodeKeysAll('selection');
+          if (nodes.size) collect(nodes, selectionKeys);
+          if (textFlows.size) collect(textFlows, selectionKeys);
         }
         if (nodes.size && change.changed.has('structure', root)) {
           for (const [key, listeners] of nodes) {
@@ -534,7 +554,9 @@ export function useEditorSelectorContext() {
         const listenerMap =
           runtimeEventSource === 'render'
             ? runtimeRenderEventListeners.current
-            : runtimeEventListeners.current;
+            : runtimeEventSource === 'text-flow'
+              ? runtimeTextFlowEventListeners.current
+              : runtimeEventListeners.current;
         const listenerSets: Array<Set<Callback>> = [];
 
         subscribedNodeKeys.forEach((subscribedNodeKey) => {

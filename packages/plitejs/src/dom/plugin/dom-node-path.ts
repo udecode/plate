@@ -6,6 +6,7 @@ import type { AnyEditor } from '../../interfaces/editor';
 import { isDOMElement } from '../utils/dom';
 import {
   EDITOR_TO_ELEMENT,
+  EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS,
   EDITOR_TO_RUNTIME_ID_TO_ELEMENTS,
   NODE_TO_INDEX,
   NODE_TO_PARENT,
@@ -85,14 +86,21 @@ export const findMountedDOMNodeByPath = (
 
   const pathAttr = path.join(',');
   const nodeKey = editor.read((state) => state.key(path));
+  const runtime = getEditorRuntime(editor);
   const bound = nodeKey
-    ? EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(getEditorRuntime(editor))?.get(
-        nodeKey
-      )
+    ? EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(runtime)?.get(nodeKey)
     : undefined;
+  const flowBound =
+    !bound?.size && nodeKey
+      ? EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS.get(runtime)?.get(nodeKey)
+      : undefined;
   const elements = bound?.size
     ? [...bound]
-    : Array.from(editorEl.querySelectorAll(`[data-editor-path="${pathAttr}"]`));
+    : flowBound?.size
+      ? [...flowBound]
+      : Array.from(
+          editorEl.querySelectorAll(`[data-editor-path="${pathAttr}"]`)
+        );
 
   const matches = elements
     .filter(isDOMElement)

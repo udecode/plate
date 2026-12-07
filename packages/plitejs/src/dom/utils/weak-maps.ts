@@ -65,6 +65,10 @@ export const EDITOR_TO_RUNTIME_ID_TO_ELEMENTS = new WeakMap<
   object,
   Map<NodeKey, Set<HTMLElement>>
 >();
+export const EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS = new WeakMap<
+  object,
+  Map<NodeKey, Set<HTMLElement>>
+>();
 export const EDITOR_TO_KEY_TO_ELEMENT = new WeakMap<
   AnyPluginEditor,
   WeakMap<Key, HTMLElement>

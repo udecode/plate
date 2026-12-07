@@ -1,8 +1,11 @@
 import React from 'react';
 
-import type { Path } from '../../facade';
+import type { NodeKey, Path } from '../../facade';
 import { failInvariant } from '../../internal/failInvariant';
-import { mergePlateRenderedAttributes } from '../../internal/mergePlateRenderedAttributes';
+import {
+  EMPTY_RENDERED_ATTRIBUTES,
+  mergePlateRenderedAttributes,
+} from '../../internal/mergePlateRenderedAttributes';
 import { getPlateRuntime } from '../../internal/plugin/compilePlateModel';
 import { getDefaultElementTag } from '../../internal/plugin/defaultElementTag';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
@@ -35,6 +38,25 @@ export type RenderElement = (
   props: EditorNodeProps & RenderElementProps & { path: Path }
 ) => React.ReactElement<any> | undefined;
 
+const PLAIN_PLUGIN_CONTEXT_CACHE = new WeakMap<
+  object,
+  Record<string, unknown>
+>();
+
+const materializePluginContext = (
+  pluginContext: Record<string, unknown>
+): Record<string, unknown> => {
+  const cached = PLAIN_PLUGIN_CONTEXT_CACHE.get(pluginContext);
+
+  if (cached) return cached;
+
+  const plain = { ...pluginContext };
+
+  PLAIN_PLUGIN_CONTEXT_CACHE.set(pluginContext, plain);
+
+  return plain;
+};
+
 export function PluginElementContent({
   editor: initialEditor,
   hasInjected = false,
@@ -59,8 +81,9 @@ export function PluginElementContent({
     resolvePath?.(editor, initialProps.element, initialProps.attributes) ??
     failInvariant('Expected element path');
   const blockRedrawVersion = useBlockRedraw(editor, path, hasInjected);
-  const resolvedPluginContext =
-    pluginContext ?? createPluginContext(editor, plugin.name);
+  const resolvedPluginContext = materializePluginContext(
+    pluginContext ?? createPluginContext(editor, plugin.name)
+  );
   const elementProvider = useElementProvider({
     element: initialProps.element,
     entry: [initialProps.element, path],
@@ -75,8 +98,11 @@ export function PluginElementContent({
   } as EditorNodeProps & RenderElementProps & { path: Path };
   const readOnly = useEditorReadOnly();
   const viewEditor = useEditorContext();
+  const attrNodeKey = initialProps.attributes['data-editor-node-key'];
   const renderedAttributes = usePlateRenderedAttributes(
-    getElementNodeKey(viewEditor, initialProps.element)
+    typeof attrNodeKey === 'string' && attrNodeKey.length > 0
+      ? (attrNodeKey as NodeKey)
+      : getElementNodeKey(viewEditor, initialProps.element)
   );
 
   useClaimEditableDOMCommit();
@@ -96,13 +122,15 @@ export function PluginElementContent({
     props: props as any,
     readOnly,
   });
-  props = {
-    ...props,
-    attributes: mergePlateRenderedAttributes(
-      props.attributes,
-      renderedAttributes
-    ),
-  };
+  if (renderedAttributes !== EMPTY_RENDERED_ATTRIBUTES) {
+    props = {
+      ...props,
+      attributes: mergePlateRenderedAttributes(
+        props.attributes,
+        renderedAttributes
+      ),
+    };
+  }
   const { path: _path, ...nodeProps } = props;
 
   let children = _children;
@@ -125,6 +153,7 @@ export function PluginElementContent({
     }
   });
 
+  const runtimeSlots = getPlateRuntime(editor).pluginCache.slots;
   const tag = Component ?? getDefaultElementTag(nodeProps.attributes);
   const defaultProps = typeof tag === 'string' ? { as: tag } : {};
 
@@ -135,7 +164,9 @@ export function PluginElementContent({
         ? renderFallbackContentRoots(editor, nodeProps.element, nodeProps.slots)
         : null}
 
-      <AfterNodeChildren {...defaultProps} {...nodeProps} />
+      {runtimeSlots.afterNodeChildren.length > 0 ? (
+        <AfterNodeChildren {...defaultProps} {...nodeProps} />
+      ) : null}
     </Element>
   );
 
@@ -221,7 +252,9 @@ export const pluginRenderElement = (
   editor: Editor,
   plugin: AnyResolvedPlugin
 ): RenderElement => {
-  const pluginContext = createPluginContext(editor, plugin);
+  const pluginContext = materializePluginContext(
+    createPluginContext(editor, plugin)
+  );
 
   return function render(props) {
     return (

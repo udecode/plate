@@ -239,9 +239,30 @@ export type InternalEditorRuntime<V extends Value = Value> =
       presentation?: ViewPresentation;
     };
 
+export type EditorRuntimeSlot = {
+  owner: Editor;
+  ownerSlot: EditorRuntimeSlot | undefined;
+  ownerStore: unknown;
+  root: RootKey;
+  runtime: InternalEditorRuntime;
+  self: Editor;
+};
+
+const EDITOR_RUNTIME_SLOT = Symbol('editor.runtimeSlot');
 const EDITOR_RUNTIME = new WeakMap<Editor, InternalEditorRuntime>();
 const EDITOR_RUNTIME_OWNER = new WeakMap<Editor, Editor>();
 const EDITOR_RUNTIME_ROOT = new WeakMap<Editor, RootKey>();
+
+export const getEditorRuntimeSlot = (
+  editor: unknown
+): EditorRuntimeSlot | undefined => {
+  if (typeof editor !== 'object' || editor === null) return undefined;
+  const slot = (editor as { [EDITOR_RUNTIME_SLOT]?: EditorRuntimeSlot })[
+    EDITOR_RUNTIME_SLOT
+  ];
+
+  return slot !== undefined && slot.self === editor ? slot : undefined;
+};
 
 export const setEditorRuntime = <V extends Value>(
   editor: Editor<V>,
@@ -249,20 +270,64 @@ export const setEditorRuntime = <V extends Value>(
   owner: Editor = editor,
   root: RootKey = 'main'
 ) => {
-  EDITOR_RUNTIME.set(editor, runtime as unknown as InternalEditorRuntime);
+  const runtimeValue = runtime as unknown as InternalEditorRuntime;
+
+  EDITOR_RUNTIME.set(editor, runtimeValue);
   EDITOR_RUNTIME_OWNER.set(editor, owner);
   EDITOR_RUNTIME_ROOT.set(editor, root);
+
+  if (owner !== editor || root !== 'main') return;
+
+  const existing = getEditorRuntimeSlot(editor);
+
+  if (existing) {
+    existing.runtime = runtimeValue;
+    existing.owner = owner;
+    existing.root = root;
+    existing.ownerSlot = existing;
+  } else if (Object.isExtensible(editor)) {
+    const slot: EditorRuntimeSlot = {
+      owner,
+      ownerSlot: undefined,
+      ownerStore: undefined,
+      root,
+      runtime: runtimeValue,
+      self: editor,
+    };
+
+    slot.ownerSlot = slot;
+    Object.defineProperty(editor, EDITOR_RUNTIME_SLOT, {
+      configurable: true,
+      enumerable: false,
+      value: slot,
+      writable: false,
+    });
+  }
 };
 
-export const hasEditorRuntime = (value: unknown): value is Editor =>
-  typeof value === 'object' &&
-  value !== null &&
-  EDITOR_RUNTIME.has(value as Editor);
+export const hasEditorRuntime = (value: unknown): value is Editor => {
+  if (typeof value !== 'object' || value === null) return false;
+  const slot = (value as { [EDITOR_RUNTIME_SLOT]?: EditorRuntimeSlot })[
+    EDITOR_RUNTIME_SLOT
+  ];
+
+  if (slot !== undefined && slot.self === value) {
+    return true;
+  }
+
+  return EDITOR_RUNTIME.has(value as Editor);
+};
 
 export const getEditorRuntime = <V extends Value = Value>(
   editor: Editor<V>
 ): InternalEditorRuntime<V> => {
-  const runtime = EDITOR_RUNTIME.get(editor);
+  const slot = (editor as { [EDITOR_RUNTIME_SLOT]?: EditorRuntimeSlot })[
+    EDITOR_RUNTIME_SLOT
+  ];
+  const runtime =
+    slot !== undefined && slot.self === editor
+      ? slot.runtime
+      : EDITOR_RUNTIME.get(editor);
 
   if (!runtime) {
     throw new Error('Editor runtime has not been initialized');
@@ -284,11 +349,25 @@ export type EditorRuntimeOwnerOf<TEditor extends EditorRuntimeCarrier> = Omit<
   'root'
 >;
 
-export const getEditorRuntimeOwner = (editor: EditorRuntimeCarrier): Editor =>
-  EDITOR_RUNTIME_OWNER.get(editor as Editor) ?? (editor as Editor);
+export const getEditorRuntimeOwner = (editor: EditorRuntimeCarrier): Editor => {
+  const slot = (editor as { [EDITOR_RUNTIME_SLOT]?: EditorRuntimeSlot })[
+    EDITOR_RUNTIME_SLOT
+  ];
 
-export const getEditorRuntimeRoot = (editor: Editor): RootKey =>
-  EDITOR_RUNTIME_ROOT.get(editor) ?? 'main';
+  return slot !== undefined && slot.self === (editor as unknown)
+    ? slot.owner
+    : (EDITOR_RUNTIME_OWNER.get(editor as Editor) ?? (editor as Editor));
+};
+
+export const getEditorRuntimeRoot = (editor: Editor): RootKey => {
+  const slot = (editor as { [EDITOR_RUNTIME_SLOT]?: EditorRuntimeSlot })[
+    EDITOR_RUNTIME_SLOT
+  ];
+
+  return slot !== undefined && slot.self === editor
+    ? slot.root
+    : (EDITOR_RUNTIME_ROOT.get(editor) ?? 'main');
+};
 
 export const getEditorSchema = <V extends Value>(
   editor: Editor<V>

@@ -70,7 +70,11 @@ import { V4_REGISTER_SET, type V4RecordStep } from './change/v4/types';
 import { areLiveValuesEqual } from './clone';
 import type { EditorCommitSettlement } from './commit';
 import type { DraftTrack } from './draft-track';
-import { getEditorRuntimeOwner, getEditorRuntimeRoot } from './editor-runtime';
+import {
+  getEditorRuntimeOwner,
+  getEditorRuntimeRoot,
+  getEditorRuntimeSlot,
+} from './editor-runtime';
 import {
   combineHistoryGroupingIntent,
   type HistoryGroupingIntent,
@@ -659,20 +663,42 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
 
 /** @internal */
 export const getOwnerStore = (editor: Editor): EditorOwnerStore => {
-  const owner = getEditorRuntimeOwner(editor);
+  const slot = getEditorRuntimeSlot(editor);
+  const ownerSlot = slot?.ownerSlot;
+
+  if (ownerSlot?.ownerStore !== undefined) {
+    return ownerSlot.ownerStore as EditorOwnerStore;
+  }
+
+  const owner = slot ? slot.owner : getEditorRuntimeOwner(editor);
   let store = OWNER_STORES.get(owner);
 
   if (!store) {
     store = createOwnerStore(owner);
     OWNER_STORES.set(owner, store);
   }
+  const targetSlot = ownerSlot ?? getEditorRuntimeSlot(owner);
+
+  if (targetSlot) {
+    targetSlot.ownerStore = store;
+  }
 
   return store;
 };
 
 /** @internal */
-export const peekOwnerStore = (editor: Editor): EditorOwnerStore | undefined =>
-  OWNER_STORES.get(getEditorRuntimeOwner(editor));
+export const peekOwnerStore = (
+  editor: Editor
+): EditorOwnerStore | undefined => {
+  const slot = getEditorRuntimeSlot(editor);
+  const ownerSlot = slot?.ownerSlot;
+
+  if (ownerSlot?.ownerStore !== undefined) {
+    return ownerSlot.ownerStore as EditorOwnerStore;
+  }
+
+  return OWNER_STORES.get(slot ? slot.owner : getEditorRuntimeOwner(editor));
+};
 
 /** @internal */
 export const hasInitializedOwnerStore = (editor: Editor): boolean => {

@@ -12,12 +12,14 @@ import { unwrapNodeChange, wrapChildrenChange } from '../enclosure';
 import { cloneJson, jsonEqual, type JsonRecord } from '../json';
 import { lazyRootOf, visitRootNames } from '../lazy-root';
 import {
+  type ChildRun,
   insertNodeChange,
   insertTextChange,
   mergeNodeChange,
   moveNodeChange,
   removeNodeChange,
   removeTextChange,
+  replaceChildRunsChange,
   RootChange,
   type RootChangeJson,
   setNodeChange,
@@ -1814,13 +1816,13 @@ export const lowerV4Steps = (
     ): boolean => {
       structurallyModifiedRoots.add(root);
       if (stepIdx + 1 >= nonRegisterSteps.length) return true;
-      if (nextIdx.size <= 256) {
+      if (nextIdx.length <= 512) {
         mappedLargeRoots.delete(root);
         buildRootMap(root, nextIdx);
 
         return true;
       }
-      if (nonRegisterSteps.length > 16) return false;
+      if (nonRegisterSteps.length - (stepIdx + 1) > 16) return false;
       rootMaps.delete(root);
       mappedLargeRoots.add(root);
 
@@ -2107,6 +2109,137 @@ export const lowerV4Steps = (
               }
               continue;
             }
+          }
+        }
+      }
+
+      if (
+        (step.op === 'insert_node' &&
+          'id' in step.to &&
+          'index' in step.to &&
+          step.node.children.length > 0) ||
+        step.op === 'remove_node'
+      ) {
+        const batchOp = step.op;
+        let batchRoot: string | null = null;
+        const batchRuns: ChildRun[] = [];
+        const seenParents = new Set<string>();
+        const seenNodeIds = new Set<string>();
+        const collectSubtreeIds = (node: JsonNode) => {
+          if (!isElementNode(node)) return;
+          if (typeof node.id === 'string' && node.id.length > 0) {
+            seenNodeIds.add(node.id);
+          }
+          for (const child of node.children) collectSubtreeIds(child);
+        };
+        let endIdx = stepIdx;
+
+        while (endIdx < nonRegisterSteps.length) {
+          if (consumedSteps.has(endIdx)) break;
+          const candidate = getDefined(nonRegisterSteps[endIdx]);
+
+          if (candidate.op !== batchOp) break;
+
+          if (candidate.op === 'insert_node') {
+            if (
+              !('id' in candidate.to) ||
+              !('index' in candidate.to) ||
+              candidate.node.children.length === 0 ||
+              seenNodeIds.has(candidate.to.id)
+            ) {
+              break;
+            }
+            const parentLoc = dynamicLookup(candidate.to.id);
+
+            if (!parentLoc) break;
+            if (batchRoot === null) {
+              batchRoot = parentLoc.root;
+            } else if (batchRoot !== parentLoc.root) {
+              break;
+            }
+            const parentKey = parentLoc.path.join(',');
+
+            if (seenParents.has(parentKey)) break;
+            seenParents.add(parentKey);
+            collectSubtreeIds(candidate.node);
+            batchRuns.push({
+              children: [candidate.node],
+              index: candidate.to.index,
+              path: parentLoc.path,
+              removeCount: 0,
+            });
+          } else {
+            const loc = dynamicLookup(candidate.id);
+
+            if (!loc || loc.path.length === 0) break;
+            if (batchRoot === null) {
+              batchRoot = loc.root;
+            } else if (batchRoot !== loc.root) {
+              break;
+            }
+            const curIdx = getWorkingIndex(batchRoot);
+            const parentPath = loc.path.slice(0, -1);
+
+            if (parentPath.length > 0) {
+              const parentNode = curIdx.node(parentPath);
+
+              if (
+                isElementNode(parentNode) &&
+                isTextBearingElement(parentNode)
+              ) {
+                break;
+              }
+            }
+            const parentKey = parentPath.join(',');
+
+            if (seenParents.has(parentKey)) break;
+            seenParents.add(parentKey);
+            batchRuns.push({
+              children: [],
+              index: getDefined(loc.path.at(-1)),
+              path: parentPath,
+              removeCount: 1,
+            });
+          }
+          endIdx += 1;
+        }
+
+        if (batchRoot !== null && batchRuns.length >= 2) {
+          const allSameDepth = batchRuns.every(
+            (run) => run.path.length === batchRuns[0].path.length
+          );
+
+          if (allSameDepth) {
+            batchRuns.sort((left, right) => {
+              const length = Math.min(left.path.length, right.path.length);
+
+              for (let i = 0; i < length; i += 1) {
+                if (left.path[i] !== right.path[i]) {
+                  return left.path[i] - right.path[i];
+                }
+              }
+
+              return (
+                left.path.length - right.path.length || left.index - right.index
+              );
+            });
+            const curIdx = getWorkingIndex(batchRoot);
+            const batchChange = replaceChildRunsChange(curIdx, batchRuns);
+            const prev = roots.get(batchRoot);
+
+            roots.set(
+              batchRoot,
+              prev ? prev.compose(batchChange) : batchChange
+            );
+            const nextIdx = batchChange.apply(curIdx);
+
+            workingIndexes.set(batchRoot, nextIdx);
+            stepIdx = endIdx - 1;
+            if (!markRootModified(batchRoot, nextIdx, stepIdx)) {
+              allComposed = false;
+              break;
+            }
+            continue;
           }
         }
       }

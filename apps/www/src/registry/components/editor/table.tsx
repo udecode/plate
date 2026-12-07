@@ -59,7 +59,6 @@ import {
   useElement,
   useElementSelected,
   useElementSelector,
-  usePath,
   usePluginStore,
   useSelectionFragmentProp,
 } from 'platejs/react';
@@ -118,8 +117,7 @@ import {
 } from './font-color-toolbar-button';
 
 type TableResizeContextValue = {
-  hasMultiRowSelection: boolean;
-  rowSizeOverrides: Map<number, number>;
+  rowSizeOverrides: Map<string, number>;
 };
 
 const TABLE_CONTROL_COLUMN_WIDTH = 16;
@@ -561,7 +559,7 @@ export function TableElement({
     new Map<number, number>()
   );
   const [rowSizeOverrides, setRowSizeOverrides] = React.useState(
-    new Map<number, number>()
+    new Map<string, number>()
   );
   const marginLeft = props.element.marginLeft ?? 0;
   const baseColSizes = usePluginStore(
@@ -652,9 +650,14 @@ export function TableElement({
   const previewResize = (resize: TableResize) => {
     if (resize.rowIndex !== undefined) {
       const { height, rowIndex } = resize;
+      const table = tableRef.current;
+      const rowKey = table
+        ? contentRows(table)[rowIndex]?.getAttribute('data-editor-node-key')
+        : null;
 
+      if (!rowKey) return;
       setRowSizeOverrides((overrides) =>
-        new Map(overrides).set(rowIndex, height)
+        new Map(overrides).set(rowKey, height)
       );
       return;
     }
@@ -678,16 +681,21 @@ export function TableElement({
       return;
     }
     if (!deferColumnResize) {
-      setRowSizeOverrides(
-        new Map(
-          rows.map((row, index) => [index, row.getBoundingClientRect().height])
-        )
-      );
+      const nextOverrides = new Map<string, number>();
+
+      for (const row of rows) {
+        const rowKey = row.getAttribute('data-editor-node-key');
+
+        if (rowKey) {
+          nextOverrides.set(rowKey, row.getBoundingClientRect().height);
+        }
+      }
+      setRowSizeOverrides(nextOverrides);
     }
   };
   const tableResizeContext = React.useMemo(
-    () => ({ hasMultiRowSelection, rowSizeOverrides }),
-    [hasMultiRowSelection, rowSizeOverrides]
+    () => ({ rowSizeOverrides }),
+    [rowSizeOverrides]
   );
   const { borderStyle, density, layout, stickyColumn, stickyHeader, striped } =
     props.element;
@@ -738,9 +746,11 @@ export function TableElement({
     /* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- [P0 behavior-boundary] A new table interaction collapses the prior expanded cell selection. */
     <table
       ref={tableRef}
+      data-multi-row-selection={hasMultiRowSelection ? 'true' : undefined}
       className={cn(
         'me-0 table h-px table-fixed border-collapse',
         hasControls && 'ms-px',
+        hasMultiRowSelection && '[&_.editor-row-drag-handle]:hidden',
         blockSelected &&
           '[&_:is(td,th)[data-editor-node-key]]:before:z-10 [&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint)',
         hasExpandedCellSelection && '[&_*::selection]:bg-transparent'
@@ -2880,27 +2890,17 @@ export function TableRowElement({
   children,
   ...props
 }: EditorElementProps<typeof TableRowPlugin>) {
-  const readOnly = useEditorReadOnly();
-  const authoredPreview = useEditorSelector(
-    (innerEditor) => {
-      const authored = innerEditor.plugin(AuthoredPlugin);
-      const view = authored.installed ? authored.read.view() : null;
-
-      return view !== null && 'preview' in view;
-    },
-    { dependsOn: 'authored' }
-  );
-  const rowIndex = usePath((path) => path.at(-1));
-
-  if (rowIndex === undefined) {
-    throw new Error('Table row path must include an index.');
-  }
+  const rowNodeKey = props.attributes['data-editor-node-key'];
   const rowSize = useElementSelector(TableRowPlugin, (node) => node.height);
-  const { hasMultiRowSelection, rowSizeOverrides } = useTableResizeContext();
-  const rowMinHeight = rowSizeOverrides.get(rowIndex) ?? rowSize;
+  const { rowSizeOverrides } = useTableResizeContext();
+  const rowMinHeight =
+    (typeof rowNodeKey === 'string'
+      ? rowSizeOverrides.get(rowNodeKey)
+      : undefined) ?? rowSize;
   const pageBreakHeight = useTableRowPageBreak(props.element);
-  const hasControls = !readOnly && !authoredPreview;
-  const { stickyColumn } = React.useContext(TablePresentationContext);
+  const { hasControls, stickyColumn } = React.useContext(
+    TablePresentationContext
+  );
 
   return (
     <>
@@ -2959,7 +2959,7 @@ export function TableRowElement({
             contentEditable={false}
             data-table-control-col=""
           >
-            {!hasMultiRowSelection && <RowDragHandle />}
+            <RowDragHandle />
           </td>
         )}
         {children}
@@ -3239,22 +3239,6 @@ export function TableCellElement(
   const editor = useEditor();
   const { element } = props;
   const isHeader = element.header === true;
-
-  const cellInfo = useElementSelector(
-    TablePlugin,
-    () => editor.plugin(TablePlugin).read.cell({ at: element }),
-    {
-      equalityFn: (next, previous) =>
-        next?.col === previous?.col &&
-        next?.row === previous?.row &&
-        next?.colSpan === previous?.colSpan &&
-        next?.rowSpan === previous?.rowSpan &&
-        next?.borders === previous?.borders,
-    }
-  );
-  const borders = cellInfo?.borders;
-  const colSpan = cellInfo?.colSpan ?? element.colSpan ?? 1;
-  const rowSpan = cellInfo?.rowSpan ?? element.rowSpan ?? 1;
   const {
     borderless,
     compact,
@@ -3264,16 +3248,62 @@ export function TableCellElement(
     stickyHeader,
     striped,
   } = React.useContext(TablePresentationContext);
-  const row = cellInfo?.row ?? 0;
-  const bodyRowIndex = row - leadingHeaderRows;
-  const isStriped =
-    striped && !isHeader && bodyRowIndex >= 0 && bodyRowIndex % 2 === 1;
-  const isFrozen = stickyColumn && cellInfo?.col === 0;
-  const isStuckHeader = stickyHeader && isHeader && row < leadingHeaderRows;
-  const { verticalAlign } = element;
   // Borderless tables keep a faint dashed guide on hover so cells stay
   // findable while editing; explicit cell borders still draw solid.
   const showGuides = borderless && hasControls;
+
+  const cellFlags = useElementSelector(TablePlugin, () => {
+    const info = editor.plugin(TablePlugin).read.cell({ at: element });
+
+    if (!info) {
+      const fallbackColSpan = Math.min(element.colSpan ?? 1, 1023);
+      const fallbackRowSpan = Math.min(element.rowSpan ?? 1, 1023);
+
+      return (fallbackColSpan << 9) | (fallbackRowSpan << 20);
+    }
+    const isFirstCol = info.col === 0;
+    const isFirstRow = info.row === 0;
+    const bodyRowIndex = info.row - leadingHeaderRows;
+    const isStripedCell =
+      striped && !isHeader && bodyRowIndex >= 0 && bodyRowIndex % 2 === 1;
+    const isFrozenCell = stickyColumn && isFirstCol;
+    const isStuckHeaderCell =
+      stickyHeader && isHeader && info.row < leadingHeaderRows;
+    const resolvedColSpan = Math.min(
+      info.colSpan ?? element.colSpan ?? 1,
+      1023
+    );
+    const resolvedRowSpan = Math.min(
+      info.rowSpan ?? element.rowSpan ?? 1,
+      1023
+    );
+
+    return (
+      (info.borders.bottom.width ? 1 : 0) |
+      (info.borders.right.width ? 2 : 0) |
+      (info.borders.left?.width ? 4 : 0) |
+      (info.borders.top?.width ? 8 : 0) |
+      (showGuides && isFirstCol ? 16 : 0) |
+      (showGuides && isFirstRow ? 32 : 0) |
+      (isStripedCell ? 64 : 0) |
+      (isFrozenCell ? 128 : 0) |
+      (isStuckHeaderCell ? 256 : 0) |
+      (resolvedColSpan << 9) |
+      (resolvedRowSpan << 20)
+    );
+  });
+  const hasBottomBorder = (cellFlags & 1) !== 0;
+  const hasRightBorder = (cellFlags & 2) !== 0;
+  const hasLeftBorder = (cellFlags & 4) !== 0;
+  const hasTopBorder = (cellFlags & 8) !== 0;
+  const showLeftGuide = (cellFlags & 16) !== 0;
+  const showTopGuide = (cellFlags & 32) !== 0;
+  const isStriped = (cellFlags & 64) !== 0;
+  const isFrozen = (cellFlags & 128) !== 0;
+  const isStuckHeader = (cellFlags & 256) !== 0;
+  const colSpan = (cellFlags >> 9) & 0x3_ff;
+  const rowSpan = (cellFlags >> 20) & 0x3_ff;
+  const { verticalAlign } = element;
 
   return (
     <EditorElement
@@ -3309,23 +3339,21 @@ export function TableCellElement(
         'data-[table-cell-selected=true]:before:z-10',
         'data-[table-cell-selected=true]:before:bg-editor-primary/5',
         "before:absolute before:box-border before:select-none before:content-['']",
-        borders?.bottom.width
+        hasBottomBorder
           ? 'before:border-b before:border-b-border'
           : showGuides &&
               'group-hover/table:before:border-b group-hover/table:before:border-b-border/40 group-hover/table:before:[border-bottom-style:dashed]',
-        borders?.right.width
+        hasRightBorder
           ? 'before:border-e before:border-e-border'
           : showGuides &&
               'group-hover/table:before:border-e group-hover/table:before:border-e-border/40 group-hover/table:before:[border-inline-end-style:dashed]',
-        borders?.left?.width
+        hasLeftBorder
           ? 'before:border-s before:border-s-border'
-          : showGuides &&
-              cellInfo?.col === 0 &&
+          : showLeftGuide &&
               'group-hover/table:before:border-s group-hover/table:before:border-s-border/40 group-hover/table:before:[border-inline-start-style:dashed]',
-        borders?.top?.width
+        hasTopBorder
           ? 'before:border-t before:border-t-border'
-          : showGuides &&
-              row === 0 &&
+          : showTopGuide &&
               'group-hover/table:before:border-t group-hover/table:before:border-t-border/40 group-hover/table:before:[border-top-style:dashed]',
         'group-data-[editor-page-break-start=true]/row:before:border-t group-data-[editor-page-break-start=true]/row:before:border-t-border'
       )}

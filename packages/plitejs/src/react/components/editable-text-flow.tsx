@@ -1704,74 +1704,76 @@ const reconcileTextFlow = ({
   }
   state.deferredTextChangeCount += deferredTextChanges;
   state.incrementalTextChangeCount += incrementalTextChanges;
-  setExpectedAttribute(
-    root,
-    'data-editor-text-flow-boundary-visits',
-    String(boundaryVisits)
-  );
-  setExpectedAttribute(
-    root,
-    'data-editor-text-flow-created-segments',
-    String(createdSegments)
-  );
-  setExpectedAttribute(
-    root,
-    'data-editor-text-flow-deferred-text-changes',
-    String(deferredTextChanges)
-  );
-  setExpectedAttribute(
-    root,
-    'data-editor-text-flow-incremental-text-changes',
-    String(incrementalTextChanges)
-  );
-  setExpectedAttribute(
-    root,
-    'data-editor-text-flow-deferred-text-change-count',
-    String(state.deferredTextChangeCount)
-  );
-  setExpectedAttribute(
-    root,
-    'data-editor-text-flow-incremental-text-change-count',
-    String(state.incrementalTextChangeCount)
-  );
-  setExpectedAttribute(
-    root,
-    'data-editor-text-flow-records',
-    String(next.length)
-  );
-  setExpectedAttribute(
-    root,
-    'data-editor-text-flow-removed-segments',
-    String(removedSegments)
-  );
-  setExpectedAttribute(
-    root,
-    'data-editor-text-flow-reused-segments',
-    String(reusedSegments)
-  );
-  setExpectedAttribute(
-    root,
-    'data-editor-text-flow-segments',
-    String(nextSegmentCount)
-  );
   state.reconcileCount += 1;
   state.reconcileMs +=
     (globalThis.performance?.now() ?? reconcileStartedAt) - reconcileStartedAt;
-  setExpectedAttribute(
-    root,
-    'data-editor-text-flow-rebuild-count',
-    String(state.rebuildCount)
-  );
-  setExpectedAttribute(
-    root,
-    'data-editor-text-flow-reconcile-count',
-    String(state.reconcileCount)
-  );
-  setExpectedAttribute(
-    root,
-    'data-editor-text-flow-reconcile-ms',
-    String(state.reconcileMs)
-  );
+  if (process.env.NODE_ENV !== 'production') {
+    setExpectedAttribute(
+      root,
+      'data-editor-text-flow-boundary-visits',
+      String(boundaryVisits)
+    );
+    setExpectedAttribute(
+      root,
+      'data-editor-text-flow-created-segments',
+      String(createdSegments)
+    );
+    setExpectedAttribute(
+      root,
+      'data-editor-text-flow-deferred-text-changes',
+      String(deferredTextChanges)
+    );
+    setExpectedAttribute(
+      root,
+      'data-editor-text-flow-incremental-text-changes',
+      String(incrementalTextChanges)
+    );
+    setExpectedAttribute(
+      root,
+      'data-editor-text-flow-deferred-text-change-count',
+      String(state.deferredTextChangeCount)
+    );
+    setExpectedAttribute(
+      root,
+      'data-editor-text-flow-incremental-text-change-count',
+      String(state.incrementalTextChangeCount)
+    );
+    setExpectedAttribute(
+      root,
+      'data-editor-text-flow-records',
+      String(next.length)
+    );
+    setExpectedAttribute(
+      root,
+      'data-editor-text-flow-removed-segments',
+      String(removedSegments)
+    );
+    setExpectedAttribute(
+      root,
+      'data-editor-text-flow-reused-segments',
+      String(reusedSegments)
+    );
+    setExpectedAttribute(
+      root,
+      'data-editor-text-flow-segments',
+      String(nextSegmentCount)
+    );
+    setExpectedAttribute(
+      root,
+      'data-editor-text-flow-rebuild-count',
+      String(state.rebuildCount)
+    );
+    setExpectedAttribute(
+      root,
+      'data-editor-text-flow-reconcile-count',
+      String(state.reconcileCount)
+    );
+    setExpectedAttribute(
+      root,
+      'data-editor-text-flow-reconcile-ms',
+      String(state.reconcileMs)
+    );
+  }
 
   return requiresSelectionExport;
 };
@@ -1984,6 +1986,7 @@ export const EditableTextFlow = ({
     const unsubscribeEditor = addEventListener(scheduleReconcile, {
       nodeKeys,
       profileId: 'text-flow-retained',
+      runtimeEventSource: 'text-flow',
     });
     const unsubscribeDecorations = decorationManager
       ? [...new Set(nodeKeys)].map((nodeKey) =>

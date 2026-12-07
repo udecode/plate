@@ -22,8 +22,10 @@ import {
   markDOMSyncMutationTarget,
   NODE_TO_ELEMENT,
 } from '../../dom/internal';
+import { syncDOMTextFlowRecordPath } from '../../dom/plugin/dom-text-flow-index';
 import { isDOMHTMLElement } from '../../dom/utils/dom';
 import {
+  EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS,
   EDITOR_TO_RUNTIME_ID_TO_KEY,
   EDITOR_TO_RUNTIME_ID_TO_ELEMENTS,
   ELEMENT_TO_EDITOR,
@@ -53,16 +55,12 @@ import {
 import { recordPliteReactRender } from '../render-profiler';
 import { EditableDOMRuntimeContext } from './use-claim-editable-dom-commit';
 import { useRequiredEditorSelectorContext } from './use-editor-selector';
-import { useHydrated } from './use-hydrated';
+import { useRootHydrated } from './use-hydrated';
 import { useIsomorphicLayoutEffect } from './use-isomorphic-layout-effect';
 
 const EDITOR_TO_PATH_TO_ELEMENT = new WeakMap<
   Editor,
   Map<string, Set<HTMLElement>>
->();
-const EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS = new WeakMap<
-  object,
-  Map<NodeKey, Set<HTMLElement>>
 >();
 const EDITOR_TO_SYNCED_TEXT_PATHS = new WeakMap<object, Set<string>>();
 const EDITOR_TO_TEXT_RENDER_REVISIONS = new WeakMap<
@@ -191,19 +189,18 @@ const syncPliteElementPath = ({
   path: Path;
   nodeKey: NodeKey;
 }) => {
-  const nextPathKey = pathKey(path);
+  const attributePath = path.join(',');
   const previousPath = ELEMENT_TO_PATH.get(element);
 
   if (previousPath) {
-    const previousPathKey = pathKey(previousPath);
+    const previousPathKey = previousPath.join(',');
 
-    if (previousPathKey !== nextPathKey) {
+    if (previousPathKey !== attributePath) {
       unbindPathElement(editor, previousPath, element);
     }
   }
 
   ELEMENT_TO_PATH.set(element, [...path] as Path);
-  const attributePath = path.join(',');
   if (element.getAttribute('data-editor-path') !== attributePath) {
     markDOMSyncMutationTarget(element, 'attributes', 'data-editor-path');
     element.setAttribute('data-editor-path', attributePath);
@@ -220,48 +217,103 @@ export const syncPliteNodePathBindingsToDOM = <V extends Value>(
   changed?: EditorCommitChanged,
   root?: NamedRootKey
 ) => {
-  const runtimeElementMap = EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(
-    getEditorRuntime(editor)
-  );
+  const owner = getEditorRuntime(editor);
+  const runtimeElementMap = EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(owner);
 
-  if (!runtimeElementMap) {
-    return;
-  }
-
-  for (const [nodeKey, allElements] of runtimeElementMap) {
-    const elements = [...allElements].filter((element) => {
-      if (ELEMENT_TO_EDITOR.get(element) !== editor) return false;
-      if (!element.isConnected) {
-        allElements.delete(element);
-        return false;
-      }
-      return true;
-    });
-    if (allElements.size === 0) runtimeElementMap.delete(nodeKey);
-    if (
-      elements.length === 0 ||
-      (changed && !keyMovedAt(changed, nodeKey, root))
-    ) {
-      continue;
-    }
-    const path = editorGetPathByNodeKey(editor, nodeKey);
-
-    for (const element of elements) {
-      if (!path) {
-        const previousPath = ELEMENT_TO_PATH.get(element);
-
-        if (previousPath) {
-          unbindPathElement(editor, previousPath, element);
-        }
-
-        ELEMENT_TO_NODE.delete(element);
-        ELEMENT_TO_PATH.delete(element);
-        markDOMSyncMutationTarget(element, 'attributes', 'data-editor-path');
-        element.removeAttribute('data-editor-path');
+  if (runtimeElementMap) {
+    for (const [nodeKey, allElements] of runtimeElementMap) {
+      if (changed && !keyMovedAt(changed, nodeKey, root)) {
         continue;
       }
 
-      syncPliteElementPath({ editor, element, path, nodeKey });
+      let path: Path | null | undefined;
+      let hasConnected = false;
+
+      for (const element of allElements) {
+        if (!element.isConnected) {
+          allElements.delete(element);
+          continue;
+        }
+        if (ELEMENT_TO_EDITOR.get(element) !== editor) continue;
+        hasConnected = true;
+
+        if (path === undefined) {
+          path = editorGetPathByNodeKey(editor, nodeKey);
+        }
+
+        if (!path) {
+          const previousPath = ELEMENT_TO_PATH.get(element);
+
+          if (previousPath) {
+            unbindPathElement(editor, previousPath, element);
+          }
+
+          ELEMENT_TO_NODE.delete(element);
+          ELEMENT_TO_PATH.delete(element);
+          markDOMSyncMutationTarget(element, 'attributes', 'data-editor-path');
+          element.removeAttribute('data-editor-path');
+          continue;
+        }
+
+        syncPliteElementPath({ editor, element, path, nodeKey });
+      }
+
+      if (!hasConnected && allElements.size === 0) {
+        runtimeElementMap.delete(nodeKey);
+      }
+    }
+  }
+
+  const flowElementMap = EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS.get(owner);
+
+  if (flowElementMap) {
+    for (const [nodeKey, allElements] of flowElementMap) {
+      if (changed && !keyMovedAt(changed, nodeKey, root)) {
+        continue;
+      }
+
+      let path: Path | null | undefined;
+
+      for (const element of allElements) {
+        if (!element.isConnected) {
+          allElements.delete(element);
+          continue;
+        }
+        if (ELEMENT_TO_EDITOR.get(element) !== editor) continue;
+
+        if (path === undefined) {
+          path = editorGetPathByNodeKey(editor, nodeKey);
+        }
+
+        syncDOMTextFlowRecordPath(element, nodeKey, path);
+
+        if (!path) {
+          const previousPath = ELEMENT_TO_PATH.get(element);
+
+          if (previousPath) {
+            unbindPathElement(editor, previousPath, element);
+          }
+
+          ELEMENT_TO_PATH.delete(element);
+          if (element.getAttribute('data-editor-node-key') === nodeKey) {
+            markDOMSyncMutationTarget(
+              element,
+              'attributes',
+              'data-editor-path'
+            );
+            element.removeAttribute('data-editor-path');
+          }
+          continue;
+        }
+
+        if (element.getAttribute('data-editor-node-key') === nodeKey) {
+          syncPliteElementPath({ editor, element, path, nodeKey });
+        }
+      }
+
+      if (allElements.size === 0) {
+        flowElementMap.delete(nodeKey);
+      }
     }
   }
 };
@@ -800,6 +852,7 @@ export const createPliteNodeFlowRootBinding = ({
   const bind = (nodeKey: NodeKey, editorNode: Descendant) => {
     const key = getOrCreateDOMNodeKey(editor, nodeKey, editorNode);
     keyToElement.set(key, node);
+    ELEMENT_TO_EDITOR.set(node, editor);
     const elements = flowElements.get(nodeKey) ?? new Set<HTMLElement>();
     elements.add(node);
     flowElements.set(nodeKey, elements);
@@ -1053,7 +1106,7 @@ export const usePliteNodeRef = (
 
 export const usePliteNodeKeyDOMValue = (nodeKey: NodeKey | null) => {
   // Publish hydration-safe local tokens only until React mounts.
-  const hydrated = useHydrated();
+  const hydrated = useRootHydrated();
 
   if (!nodeKey) return undefined;
 
