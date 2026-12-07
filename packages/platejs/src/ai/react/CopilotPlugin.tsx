@@ -58,24 +58,67 @@ const cjkMatchRegex =
 const nonCjkMatchRegex =
   /^(\s*\S+?)(?=[\s\u1100-\u11FF\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF]|$)/;
 
-type CallCompletionOptions = {
-  api: string;
+/** Context passed to an in-process `CopilotPlugin` completion callback. */
+export type CopilotCompleteContext = Readonly<{
+  editor: Editor;
   prompt: string;
+  signal: AbortSignal;
+}>;
+
+/** Return value accepted from an in-process `CopilotPlugin` completion callback. */
+export type CopilotCompletionResult =
+  | AsyncIterable<string>
+  | Promise<AsyncIterable<string> | string | null | undefined>
+  | string
+  | null
+  | undefined;
+
+type CopilotCompleteCallbacks = {
+  onError?: (error: Error) => void;
+  onFinish?: (prompt: string, completion: string) => void;
+};
+
+type CopilotHttpCompleteOptions = CopilotCompleteCallbacks & {
+  api: string;
   body?: Record<string, unknown> | (() => Record<string, unknown>);
+  complete?: never;
   credentials?: RequestCredentials;
   fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   headers?: HeadersInit;
-  onChunk?: (delta: string, accumulated: string) => boolean;
-  onError?: (error: Error) => void;
-  onFinish?: (prompt: string, completion: string) => void;
   onResponse?: (response: Response) => Promise<void> | void;
 };
 
+type CopilotCallbackCompleteOptions = CopilotCompleteCallbacks & {
+  api?: never;
+  body?: never;
+  complete: (context: CopilotCompleteContext) => CopilotCompletionResult;
+  credentials?: never;
+  fetch?: never;
+  headers?: never;
+  onResponse?: never;
+};
+
 /** Transport and callback configuration for `CopilotPlugin` completion requests. */
-export type CopilotCompleteOptions = Omit<
-  CallCompletionOptions,
-  'onChunk' | 'prompt'
->;
+export type CopilotCompleteOptions =
+  | CopilotCallbackCompleteOptions
+  | CopilotHttpCompleteOptions;
+
+type CallCompletionOptions = CopilotCompleteOptions & {
+  editor: Editor;
+  prompt: string;
+  onChunk?: (delta: string, accumulated: string) => boolean;
+};
+
+const isAsyncIterable = (value: unknown): value is AsyncIterable<string> =>
+  typeof value === 'object' && value !== null && Symbol.asyncIterator in value;
+
+const hasIteratorReturn = (
+  value: unknown
+): value is { return: () => unknown } =>
+  typeof value === 'object' &&
+  value !== null &&
+  'return' in value &&
+  typeof value.return === 'function';
 
 /** Reactive store state and configuration owned by `CopilotPlugin`. */
 export type CopilotPluginState = {
@@ -605,31 +648,32 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
 
     const callCompletion = async (
       session: ActiveStreamSession,
-      {
-        api,
-        body,
-        credentials,
-        fetch: fetcher = fetch,
-        headers,
-        prompt,
-        onChunk,
-        onError,
-        onFinish,
-        onResponse,
-      }: CallCompletionOptions
+      options: CallCompletionOptions
     ) => {
       const { abortController } = session;
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+      let iterator: AsyncIterator<string> | undefined;
+      let iteratorClosed = false;
+      const closeIterator = () => {
+        if (iteratorClosed || !iterator) return Promise.resolve();
+        iteratorClosed = true;
+        const target = iterator;
+
+        return Promise.resolve()
+          .then(() => target.return?.())
+          .catch(() => {});
+      };
       const isCurrent = () =>
         activeStream === session &&
         context.store.get('abortController') === abortController &&
         !abortController.signal.aborted &&
         isWritable() &&
         !isAIActive();
-      const abortReader = () => {
+      const abortActive = () => {
         void reader?.cancel().catch(() => {});
+        void closeIterator();
       };
-      abortController.signal.addEventListener('abort', abortReader, {
+      abortController.signal.addEventListener('abort', abortActive, {
         once: true,
       });
 
@@ -641,117 +685,180 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
           isLoading: true,
         });
 
-        const requestHeaders: Record<string, string> = {};
-
-        if (headers instanceof Headers) {
-          headers.forEach((value, key) => {
-            requestHeaders[key] = value;
-          });
-        } else if (Array.isArray(headers)) {
-          for (const [key, value] of headers) {
-            requestHeaders[key] = value;
-          }
-        } else if (headers) {
-          Object.assign(requestHeaders, headers);
-        }
-
-        if (
-          !Object.keys(requestHeaders).some(
-            (key) => key.toLowerCase() === 'content-type'
-          )
-        ) {
-          requestHeaders['Content-Type'] = 'application/json';
-        }
-
-        const response = await fetcher(api, {
-          body: JSON.stringify({
-            prompt,
-            ...(typeof body === 'function' ? body() : body),
-          }),
-          credentials,
-          headers: requestHeaders,
-          method: 'POST',
-          signal: abortController.signal,
-        });
-
-        if (!isCurrent()) {
-          await response.body?.cancel();
-
-          return null;
-        }
-        await onResponse?.(response);
-        if (!isCurrent()) {
-          await response.body?.cancel();
-
-          return null;
-        }
-
-        if (!response.ok) {
-          throw new Error(
-            (await response.text()) ||
-              'Failed to fetch the completion response.'
-          );
-        }
-
         let text = '';
 
-        if (
-          response.headers.get('content-type')?.includes('application/json')
-        ) {
-          const payload: unknown = await response.json();
+        if (options.complete) {
+          const result = await options.complete({
+            editor: options.editor,
+            prompt: options.prompt,
+            signal: abortController.signal,
+          });
 
-          if (!isCurrent()) return null;
+          if (!isCurrent()) {
+            if (hasIteratorReturn(result)) {
+              void Promise.resolve()
+                .then(() => result.return())
+                .catch(() => {});
+            }
+
+            return null;
+          }
+
+          if (typeof result === 'string') {
+            text = result;
+            context.store.set({ completion: text });
+            if (text) options.onChunk?.(text, text);
+          } else if (isAsyncIterable(result)) {
+            iterator = result[Symbol.asyncIterator]();
+
+            while (true) {
+              const step = await iterator.next();
+
+              if (!isCurrent()) {
+                await closeIterator();
+
+                return null;
+              }
+
+              if (step.done) {
+                iteratorClosed = true;
+                break;
+              }
+
+              const delta = step.value;
+
+              if (typeof delta !== 'string' || !delta) continue;
+
+              text += delta;
+              context.store.set({ completion: text });
+
+              if (options.onChunk && !options.onChunk(delta, text)) {
+                await closeIterator();
+                break;
+              }
+            }
+          }
+        } else {
+          const {
+            api,
+            body,
+            credentials,
+            fetch: fetcher = fetch,
+            headers,
+            onChunk,
+            onResponse,
+            prompt,
+          } = options;
+          const requestHeaders: Record<string, string> = {};
+
+          if (headers instanceof Headers) {
+            headers.forEach((value, key) => {
+              requestHeaders[key] = value;
+            });
+          } else if (Array.isArray(headers)) {
+            for (const [key, value] of headers) {
+              requestHeaders[key] = value;
+            }
+          } else if (headers) {
+            Object.assign(requestHeaders, headers);
+          }
 
           if (
-            typeof payload === 'object' &&
-            payload !== null &&
-            'text' in payload &&
-            typeof payload.text === 'string'
+            !Object.keys(requestHeaders).some(
+              (key) => key.toLowerCase() === 'content-type'
+            )
           ) {
-            ({ text } = payload);
-            context.store.set({ completion: text });
-            if (text) onChunk?.(text, text);
-          }
-        } else if (response.body) {
-          reader = response.body.getReader();
-          const decoder = new TextDecoder();
-
-          while (true) {
-            const { done, value } = await reader.read();
-
-            if (!isCurrent()) {
-              await reader.cancel().catch(() => {});
-
-              return null;
-            }
-
-            if (done) break;
-
-            const delta = decoder.decode(value, { stream: true });
-
-            if (!delta) continue;
-
-            text += delta;
-            context.store.set({ completion: text });
-
-            if (onChunk && !onChunk(delta, text)) {
-              await reader.cancel().catch(() => {});
-              break;
-            }
+            requestHeaders['Content-Type'] = 'application/json';
           }
 
-          const tail = decoder.decode();
+          const response = await fetcher(api, {
+            body: JSON.stringify({
+              prompt,
+              ...(typeof body === 'function' ? body() : body),
+            }),
+            credentials,
+            headers: requestHeaders,
+            method: 'POST',
+            signal: abortController.signal,
+          });
 
-          if (tail && !session.truncated && isCurrent()) {
-            text += tail;
-            context.store.set({ completion: text });
-            onChunk?.(tail, text);
+          if (!isCurrent()) {
+            await response.body?.cancel();
+
+            return null;
+          }
+          await onResponse?.(response);
+          if (!isCurrent()) {
+            await response.body?.cancel();
+
+            return null;
+          }
+
+          if (!response.ok) {
+            throw new Error(
+              (await response.text()) ||
+                'Failed to fetch the completion response.'
+            );
+          }
+
+          if (
+            response.headers.get('content-type')?.includes('application/json')
+          ) {
+            const payload: unknown = await response.json();
+
+            if (!isCurrent()) return null;
+
+            if (
+              typeof payload === 'object' &&
+              payload !== null &&
+              'text' in payload &&
+              typeof payload.text === 'string'
+            ) {
+              ({ text } = payload);
+              context.store.set({ completion: text });
+              if (text) onChunk?.(text, text);
+            }
+          } else if (response.body) {
+            reader = response.body.getReader();
+            const decoder = new TextDecoder();
+
+            while (true) {
+              const { done, value } = await reader.read();
+
+              if (!isCurrent()) {
+                await reader.cancel().catch(() => {});
+
+                return null;
+              }
+
+              if (done) break;
+
+              const delta = decoder.decode(value, { stream: true });
+
+              if (!delta) continue;
+
+              text += delta;
+              context.store.set({ completion: text });
+
+              if (onChunk && !onChunk(delta, text)) {
+                await reader.cancel().catch(() => {});
+                break;
+              }
+            }
+
+            const tail = decoder.decode();
+
+            if (tail && !session.truncated && isCurrent()) {
+              text += tail;
+              context.store.set({ completion: text });
+              onChunk?.(tail, text);
+            }
           }
         }
 
         if (!isCurrent()) return null;
 
-        onFinish?.(prompt, session.rawAccepted || text);
+        options.onFinish?.(options.prompt, session.rawAccepted || text);
 
         return session.rawAccepted || text;
       } catch (error) {
@@ -764,9 +871,10 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
         const failure =
           error instanceof Error ? error : new Error(String(error));
         context.store.set({ error: failure });
-        onError?.(failure);
+        options.onError?.(failure);
       } finally {
-        abortController.signal.removeEventListener('abort', abortReader);
+        abortController.signal.removeEventListener('abort', abortActive);
+        void closeIterator();
         reader?.releaseLock();
         if (activeStream === session) {
           activeStream = null;
@@ -797,10 +905,25 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
 
       if (!prompt) return false;
 
-      if (!completeOptions) {
+      const hasApi =
+        typeof completeOptions?.api === 'string' &&
+        completeOptions.api.length > 0;
+      const hasComplete = typeof completeOptions?.complete === 'function';
+
+      if (!completeOptions || (!hasApi && !hasComplete)) {
         context.store.set({
           error: new Error(
-            'CopilotPlugin requires completeOptions.api before requesting a completion.'
+            'CopilotPlugin requires completeOptions.api or completeOptions.complete before requesting a completion.'
+          ),
+        });
+
+        return false;
+      }
+
+      if (hasApi && hasComplete) {
+        context.store.set({
+          error: new Error(
+            'CopilotPlugin accepts either completeOptions.api or completeOptions.complete, not both.'
           ),
         });
 
@@ -858,24 +981,10 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
         );
       }
 
-      const { headers } = completeOptions;
-      const isHeaderTupleList = (
-        value: unknown
-      ): value is ReadonlyArray<readonly [string, string]> =>
-        Array.isArray(value);
-
-      await callCompletion(session, {
+      const baseOptions = {
+        editor: commandEditor,
         prompt,
-        ...completeOptions,
-        headers:
-          headers instanceof Headers
-            ? Object.fromEntries(headers.entries())
-            : isHeaderTupleList(headers)
-              ? Object.fromEntries(headers)
-              : headers
-                ? { ...headers }
-                : undefined,
-        onChunk: (delta) => {
+        onChunk: (delta: string) => {
           if (
             activeStream !== session ||
             session.poisoned ||
@@ -921,11 +1030,11 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
 
           return true;
         },
-        onError: (error) => {
+        onError: (error: Error) => {
           context.store.set({ error });
           completeOptions.onError?.(error);
         },
-        onFinish: (sourcePrompt, completion) => {
+        onFinish: (sourcePrompt: string, completion: string) => {
           if (isAIActive()) return;
           if (blockKey && hasNonWritableAt(rootView, blockKey)) return;
 
@@ -957,7 +1066,33 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
 
           completeOptions.onFinish?.(sourcePrompt, completion);
         },
-      });
+      };
+
+      if (completeOptions.complete) {
+        await callCompletion(session, {
+          ...baseOptions,
+          complete: completeOptions.complete,
+        });
+      } else {
+        const { headers } = completeOptions;
+        const isHeaderTupleList = (
+          value: unknown
+        ): value is ReadonlyArray<readonly [string, string]> =>
+          Array.isArray(value);
+
+        await callCompletion(session, {
+          ...completeOptions,
+          ...baseOptions,
+          headers:
+            headers instanceof Headers
+              ? Object.fromEntries(headers.entries())
+              : isHeaderTupleList(headers)
+                ? Object.fromEntries(headers)
+                : headers
+                  ? { ...headers }
+                  : undefined,
+        });
+      }
 
       return undefined;
     }

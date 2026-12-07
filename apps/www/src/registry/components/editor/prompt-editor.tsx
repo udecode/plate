@@ -205,7 +205,6 @@ const EMPTY_PINNED_SKILLS: readonly string[] = [];
 const RECEIVE = 'prompt-editor-receive';
 const DEFAULT_COMPLETION_DEBOUNCE_MS = 300;
 const DEFAULT_SEARCH_TIMEOUT_MS = 5000;
-const PROMPT_COMPLETION_API = 'prompt-editor://complete';
 const REF_QUERY_PATTERN = /[a-zA-Z0-9._:/-]/;
 const FENCE_LINE_RE = /^\s{0,3}(`{3,}|~{3,})/;
 
@@ -388,82 +387,6 @@ const splitPromptMessageAtPoint = (
   const suffix = suffixLines.join('\n');
 
   return { message: prefix + suffix, prefix, suffix };
-};
-
-const isAsyncIterable = (value: unknown): value is AsyncIterable<string> =>
-  typeof value === 'object' && value !== null && Symbol.asyncIterator in value;
-
-const createPromptCompletionFetch = (
-  getProvider: () => PromptCompletionProvider | null
-): NonNullable<CopilotCompleteOptions['fetch']> => {
-  const encoder = new TextEncoder();
-
-  return async (_input, init) => {
-    const provider = getProvider();
-
-    if (!provider) {
-      return Response.json({ text: '' });
-    }
-
-    const rawBody = typeof init?.body === 'string' ? init.body : '{}';
-    const parsed = JSON.parse(rawBody) as { prompt?: string };
-    const payload = JSON.parse(parsed.prompt ?? '{}') as {
-      message?: string;
-      prefix?: string;
-      suffix?: string;
-    };
-    const signal = init?.signal ?? new AbortController().signal;
-    const result = await provider({
-      message: payload.message ?? '',
-      prefix: payload.prefix ?? '',
-      signal,
-      suffix: payload.suffix ?? '',
-    });
-
-    if (signal.aborted || result === null || result === undefined) {
-      return Response.json({ text: '' });
-    }
-
-    if (typeof result === 'string') {
-      return Response.json({ text: result });
-    }
-
-    if (isAsyncIterable(result)) {
-      const iterator = result[Symbol.asyncIterator]();
-      const stream = new ReadableStream<Uint8Array>({
-        cancel: async () => {
-          await iterator.return?.();
-        },
-        pull: async (controller) => {
-          if (signal.aborted) {
-            await iterator.return?.();
-            controller.close();
-
-            return;
-          }
-
-          const step = await iterator.next();
-
-          if (step.done || signal.aborted) {
-            controller.close();
-
-            return;
-          }
-
-          if (step.value) {
-            controller.enqueue(encoder.encode(step.value));
-          }
-        },
-      });
-
-      return new Response(stream, {
-        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-        status: 200,
-      });
-    }
-
-    return Response.json({ text: '' });
-  };
 };
 
 const isComboboxOpen = (editor: Editor) =>
@@ -2409,21 +2332,13 @@ export function PromptEditor({
 
               if (!selection || !RangeApi.isCollapsed(selection)) return '';
 
-              const { message, prefix, suffix } = splitPromptMessageAtPoint(
+              const { prefix, suffix } = splitPromptMessageAtPoint(
                 currentEditor.read.children(),
                 selection.anchor,
                 currentEditor.plugin(MentionPlugin).schema.type
               );
 
               if (!prefix.trim()) return '';
-
-              if (
-                currentEditor
-                  .plugin(PromptEditorPlugin)
-                  .store.get('completionProvider')
-              ) {
-                return JSON.stringify({ message, prefix, suffix });
-              }
 
               return suffix
                 ? `<prefix>${prefix}</prefix><suffix>${suffix}</suffix>`
@@ -2489,10 +2404,23 @@ export function PromptEditor({
   const mentionType = editor.plugin(MentionPlugin).schema.type;
   const providerCompleteOptions = React.useMemo<CopilotCompleteOptions>(
     () => ({
-      api: PROMPT_COMPLETION_API,
-      fetch: createPromptCompletionFetch(() =>
-        prompt.store.get('completionProvider')
-      ),
+      complete: ({ editor: currentEditor, signal }) => {
+        const provider = prompt.store.get('completionProvider');
+
+        if (!provider) return null;
+
+        const selection = currentEditor.read.selection();
+
+        if (!selection || !RangeApi.isCollapsed(selection)) return null;
+
+        const { message, prefix, suffix } = splitPromptMessageAtPoint(
+          currentEditor.read.children(),
+          selection.anchor,
+          currentEditor.plugin(MentionPlugin).schema.type
+        );
+
+        return provider({ message, prefix, signal, suffix });
+      },
     }),
     [prompt]
   );

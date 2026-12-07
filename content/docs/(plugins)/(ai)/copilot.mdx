@@ -129,11 +129,12 @@ const plugins = [
 ];
 ```
 
-- `completeOptions`: Configures the completion transport.
-  - `api`: Required endpoint for your AI completion route.
-  - `body`: Static extra JSON fields or a `() => Record<string, unknown>` callback evaluated on each request (such as reading `getAIConfig()`).
+- `completeOptions`: Configures the completion transport, either an HTTP endpoint (`api`) or an in-process callback (`complete`).
+  - `api`: Endpoint for your HTTP AI completion route. Mutually exclusive with `complete`.
+  - `body`: Static extra JSON fields or a `() => Record<string, unknown>` callback evaluated on each HTTP request (such as reading `getAIConfig()`).
+  - `complete`: Direct in-process completion callback `({ editor, prompt, signal }) => string | AsyncIterable<string> | Promise<...> | null | undefined` for local models, browser AI APIs, or custom providers without a synthetic `fetch` shim. Mutually exclusive with `api`.
   - `onError`: Handles a current request failure.
-  - `onFinish`: Runs after a completion stream finishes. An empty HTTP 200 stream ends cleanly with no completion and no error.
+  - `onFinish`: Runs after a completion finishes. An empty HTTP 200 stream or a `null`/`undefined`/`''` callback return ends cleanly with no completion and no error.
 - `debounceDelay`: Delay in milliseconds for auto-triggering suggestions after typing stops.
 - `filter`: Visibility filter (`EditorVisibilityFilter`) applied to every block read by the default FIM `getPrompt`.
 - `renderGhostText`: React component that renders `suggestionNodes` inline after the caret.
@@ -333,6 +334,29 @@ CopilotPlugin.configure({
 ```
 
 For more AI providers and models, see the [Vercel AI SDK documentation](https://sdk.vercel.ai/providers/ai-sdk-providers).
+
+### In-process completion callback
+
+For local completion engines, browser-native models, or custom providers that do not call an HTTP route, pass `completeOptions.complete` instead of `api`:
+
+```tsx
+import { CopilotPlugin } from 'platejs/ai/react';
+
+CopilotPlugin.configure({
+  initialState: {
+    completeOptions: {
+      complete: async function* ({ prompt, signal }) {
+        for await (const delta of streamLocalModel(prompt, { signal })) {
+          if (signal.aborted) return;
+          yield delta;
+        }
+      },
+    },
+  },
+});
+```
+
+`complete` receives `{ editor, prompt, signal }` and accepts a `string`, `AsyncIterable<string>`, `null`, `undefined`, or a `Promise` resolving to any of those. Aborting, rejecting, or hitting a newline cutoff closes an active `AsyncIterable` cleanly via `iterator.return()`.
 
 ### Custom trigger conditions
 
@@ -534,7 +558,7 @@ Plugin for streaming inline AI text completions.
 
   Additional conditions to auto-trigger Copilot on selection change.
   - **Default:** Checks that no suggestion is active, the current block is not a code block, is non-empty, and ends with a space.
-- `completeOptions` (`CopilotCompleteOptions | null`): Completion transport configuration. Set an explicit `api` endpoint before triggering a completion.
+- `completeOptions` (`CopilotCompleteOptions | null`): Completion transport configuration. Set either an HTTP `api` endpoint or an in-process `complete` callback before triggering a completion.
 - `debounceDelay` (`number` *(optional)*):
 
   Delay in milliseconds before debounced triggers run.
@@ -546,7 +570,7 @@ Plugin for streaming inline AI text completions.
 - `getNextWord` (`(options: { text: string }) => { firstWord: string; remainingText: string }` *(optional)*): Word-boundary splitter used for text leaves inside `acceptNextWord` (handles Latin and CJK boundaries).
 - `getPrompt` (`(options: { editor: Editor }) => string` *(optional)*):
 
-  Builds the prompt sent to `completeOptions.api`.
+  Builds the prompt sent to `completeOptions.api` or passed to `completeOptions.complete`.
   - **Default:** Bounded `<prefix>` and optional `<suffix>` FIM Markdown context over visible, unlocked, non-code-block siblings in the active root.
 - `renderGhostText` (`(() => React.ReactNode) | null` *(optional)*): React component rendered inline after block children when the block holds a suggestion.
 - `suggestionNodes` (`readonly Descendant[]`): Parsed inline nodes for the active ghost completion.
@@ -590,7 +614,7 @@ Parses inline Markdown and sets the ghost suggestion for a writable block withou
 
 ### `editor.plugin(CopilotPlugin).api.triggerSuggestion()`
 
-Requests a completion from `completeOptions.api` using `getPrompt`, debounced by `debounceDelay`.
+Requests a completion via `completeOptions.api` or `completeOptions.complete` using `getPrompt`, debounced by `debounceDelay`.
 
 Example shortcut: `Ctrl+Space`
 
