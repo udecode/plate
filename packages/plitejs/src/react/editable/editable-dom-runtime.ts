@@ -1621,6 +1621,12 @@ export class EditableDOMRuntime {
     };
   }
 
+  clearLatestElementIfMatches(element: HTMLElement | null) {
+    if (element && this.inputController.state.latestElement === element) {
+      this.inputController.state.latestElement = null;
+    }
+  }
+
   setRoot(node: HTMLDivElement | null) {
     const previous = this.rootRef.current;
 

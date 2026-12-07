@@ -311,12 +311,63 @@ export function useEditorSelector<T>(
   return value;
 }
 
+type ListenerBucket = Callback | Set<Callback>;
+
+const addBucketListener = (
+  map: Map<NodeKey, ListenerBucket>,
+  key: NodeKey,
+  callback: Callback
+) => {
+  const existing = map.get(key);
+
+  if (!existing) {
+    map.set(key, callback);
+  } else if (typeof existing === 'function') {
+    if (existing !== callback) {
+      map.set(key, new Set([existing, callback]));
+    }
+  } else {
+    existing.add(callback);
+  }
+};
+
+const removeBucketListener = (
+  map: Map<NodeKey, ListenerBucket>,
+  key: NodeKey,
+  callback: Callback
+) => {
+  const current = map.get(key);
+
+  if (current === callback) {
+    map.delete(key);
+  } else if (current && typeof current !== 'function') {
+    current.delete(callback);
+    if (current.size === 0) {
+      map.delete(key);
+    }
+  }
+};
+
+const collectBucket = (
+  bucket: ListenerBucket | undefined,
+  out: Set<Callback>
+) => {
+  if (!bucket) return;
+  if (typeof bucket === 'function') {
+    out.add(bucket);
+  } else {
+    bucket.forEach((listener) => out.add(listener));
+  }
+};
+
 export function useEditorSelectorContext() {
   const eventListeners = useRef(new Set<Callback>());
-  const runtimeEventListeners = useRef(new Map<NodeKey, Set<Callback>>());
-  const runtimeRenderEventListeners = useRef(new Map<NodeKey, Set<Callback>>());
+  const runtimeEventListeners = useRef(new Map<NodeKey, ListenerBucket>());
+  const runtimeRenderEventListeners = useRef(
+    new Map<NodeKey, ListenerBucket>()
+  );
   const runtimeTextFlowEventListeners = useRef(
-    new Map<NodeKey, Set<Callback>>()
+    new Map<NodeKey, ListenerBucket>()
   );
   const rootOrderRuntimeEventListeners = useRef(new Set<Callback>());
   const deferredEventListeners = useRef(
@@ -345,17 +396,15 @@ export function useEditorSelectorContext() {
     const listeners = new Set<Callback>();
 
     for (const nodeKey of nodeKeys) {
-      runtimeEventListeners.current.get(nodeKey)?.forEach((listener) => {
-        listeners.add(listener);
-      });
-      runtimeRenderEventListeners.current.get(nodeKey)?.forEach((listener) => {
-        listeners.add(listener);
-      });
-      runtimeTextFlowEventListeners.current
-        .get(nodeKey)
-        ?.forEach((listener) => {
-          listeners.add(listener);
-        });
+      collectBucket(runtimeEventListeners.current.get(nodeKey), listeners);
+      collectBucket(
+        runtimeRenderEventListeners.current.get(nodeKey),
+        listeners
+      );
+      collectBucket(
+        runtimeTextFlowEventListeners.current.get(nodeKey),
+        listeners
+      );
     }
 
     return listeners;
@@ -392,13 +441,11 @@ export function useEditorSelectorContext() {
       const invalidatedRuntimeCallbacks =
         collectInvalidated(invalidatedNodeKeys);
       const collect = (
-        listeners: Map<NodeKey, Set<Callback>>,
+        listeners: Map<NodeKey, ListenerBucket>,
         keys: readonly NodeKey[]
       ) => {
         for (const key of keys) {
-          listeners
-            .get(key)
-            ?.forEach((listener) => runtimeCallbacks.add(listener));
+          collectBucket(listeners.get(key), runtimeCallbacks);
         }
       };
 
@@ -408,8 +455,8 @@ export function useEditorSelectorContext() {
           runtimeRenderEventListeners.current,
           runtimeTextFlowEventListeners.current,
         ]) {
-          map.forEach((listeners) => {
-            listeners.forEach((listener) => runtimeCallbacks.add(listener));
+          map.forEach((bucket) => {
+            collectBucket(bucket, runtimeCallbacks);
           });
         }
       } else {
@@ -442,9 +489,9 @@ export function useEditorSelectorContext() {
           if (textFlows.size) collect(textFlows, selectionKeys);
         }
         if (nodes.size && change.changed.has('structure', root)) {
-          for (const [key, listeners] of nodes) {
+          for (const [key, bucket] of nodes) {
             if (keyMovedAt(change.changed, key, root)) {
-              listeners.forEach((listener) => runtimeCallbacks.add(listener));
+              collectBucket(bucket, runtimeCallbacks);
             }
           }
         }
@@ -484,14 +531,19 @@ export function useEditorSelectorContext() {
         shouldUpdate,
       }: InternalEditorSelectorOptions = {}
     ) => {
-      const subscribedNodeKeys =
-        nodeKeys && nodeKeys.length > 0
-          ? [...new Set(nodeKeys)]
-          : nodeKey
-            ? [nodeKey]
+      const singleNodeKey =
+        nodeKeys && nodeKeys.length === 1
+          ? nodeKeys[0]
+          : !nodeKeys && nodeKey
+            ? nodeKey
             : null;
-      const profileNodeKey =
-        subscribedNodeKeys?.length === 1 ? subscribedNodeKeys[0] : nodeKey;
+      const subscribedNodeKeys =
+        singleNodeKey !== null
+          ? null
+          : nodeKeys && nodeKeys.length > 0
+            ? [...new Set(nodeKeys)]
+            : null;
+      const profileNodeKey = singleNodeKey ?? nodeKey;
       const shouldNotify = (change?: EditorCommit) => {
         recordPliteReactRender({
           id: getSelectorProfileId(profileId, profileNodeKey, 'check'),
@@ -536,14 +588,39 @@ export function useEditorSelectorContext() {
           };
 
       recordPliteReactRender({
-        id: subscribedNodeKeys
-          ? 'selector-subscription-runtime'
-          : deferred
-            ? 'selector-subscription-deferred'
-            : 'selector-subscription-global',
+        id:
+          singleNodeKey !== null || subscribedNodeKeys
+            ? 'selector-subscription-runtime'
+            : deferred
+              ? 'selector-subscription-deferred'
+              : 'selector-subscription-global',
         kind: 'selector',
         nodeKey: profileNodeKey,
       });
+
+      if (singleNodeKey !== null) {
+        const listenerMap =
+          runtimeEventSource === 'render'
+            ? runtimeRenderEventListeners.current
+            : runtimeEventSource === 'text-flow'
+              ? runtimeTextFlowEventListeners.current
+              : runtimeEventListeners.current;
+
+        addBucketListener(listenerMap, singleNodeKey, callback);
+        if (includeRootOrderChanges) {
+          rootOrderRuntimeEventListeners.current.add(callback);
+        }
+
+        return () => {
+          if (!isSubscribed) return;
+          isSubscribed = false;
+          deferredEventListeners.current.delete(queuedCallback);
+          removeBucketListener(listenerMap, singleNodeKey, callback);
+          if (includeRootOrderChanges) {
+            rootOrderRuntimeEventListeners.current.delete(callback);
+          }
+        };
+      }
 
       if (subscribedNodeKeys) {
         const listenerMap =
@@ -552,16 +629,10 @@ export function useEditorSelectorContext() {
             : runtimeEventSource === 'text-flow'
               ? runtimeTextFlowEventListeners.current
               : runtimeEventListeners.current;
-        const listenerSets: Array<Set<Callback>> = [];
 
-        subscribedNodeKeys.forEach((subscribedNodeKey) => {
-          const listeners =
-            listenerMap.get(subscribedNodeKey) ?? new Set<Callback>();
-
-          listeners.add(callback);
-          listenerMap.set(subscribedNodeKey, listeners);
-          listenerSets.push(listeners);
-        });
+        for (const subscribedNodeKey of subscribedNodeKeys) {
+          addBucketListener(listenerMap, subscribedNodeKey, callback);
+        }
 
         if (includeRootOrderChanges) {
           rootOrderRuntimeEventListeners.current.add(callback);
@@ -571,16 +642,12 @@ export function useEditorSelectorContext() {
           if (!isSubscribed) return;
           isSubscribed = false;
           deferredEventListeners.current.delete(queuedCallback);
-          subscribedNodeKeys.forEach((subscribedNodeKey, index) => {
-            const listeners = listenerSets[index];
-
-            listeners.delete(callback);
-
-            if (listeners.size === 0) {
-              listenerMap.delete(subscribedNodeKey);
-            }
-          });
-          rootOrderRuntimeEventListeners.current.delete(callback);
+          for (const subscribedNodeKey of subscribedNodeKeys) {
+            removeBucketListener(listenerMap, subscribedNodeKey, callback);
+          }
+          if (includeRootOrderChanges) {
+            rootOrderRuntimeEventListeners.current.delete(callback);
+          }
         };
       }
 

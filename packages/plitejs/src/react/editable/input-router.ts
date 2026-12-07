@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useInsertionEffect,
+  useMemo,
   useRef,
 } from 'react';
 
@@ -888,6 +889,24 @@ export const attachEditableGlobalDragLifecycleListeners = ({
   };
 };
 
+// Module-level holder so the DOM ref closure's V8 Context captures only
+// `holder`, never the outer hook scope (`editor`, `runtime`, `forwardedRef`).
+const createDetachedSafeRootRefHolder = () => {
+  let handler: ((node: HTMLDivElement | null) => void) | null = null;
+
+  return {
+    callback: (node: HTMLDivElement | null) => {
+      handler?.(node);
+    },
+    clear: () => {
+      handler = null;
+    },
+    setHandler: (next: (node: HTMLDivElement | null) => void) => {
+      handler = next;
+    },
+  };
+};
+
 export const useEditableRootRef = ({
   forwardedRef,
   onDOMBeforeInput,
@@ -919,16 +938,32 @@ export const useEditableRootRef = ({
     });
   }, [onDOMSelectionChange, runtime, scheduleOnDOMSelectionChange]);
 
-  return useCallback(
-    (node: HTMLDivElement | null) => {
+  const lastRootRef = useRef<HTMLDivElement | null>(null);
+  const holder = useMemo(
+    () => createDetachedSafeRootRefHolder(),
+    // Re-create ref identity when editor/runtime/forwardedRef changes so React
+    // cleanly detaches the previous editor root before attaching the new one.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- intentional ref identity key
+    [editor, forwardedRef, runtime]
+  );
+
+  useInsertionEffect(() => {
+    holder.setHandler((node: HTMLDivElement | null) => {
+      const prevRoot = runtime.rootRef.current ?? lastRootRef.current;
+
       if (node == null) {
         runtime.cancelSelectionChangeHandlers();
+        if (prevRoot && ELEMENT_TO_NODE.get(prevRoot) === editor) {
+          ELEMENT_TO_NODE.delete(prevRoot);
+        }
+        runtime.clearLatestElementIfMatches(prevRoot);
 
         EDITOR_TO_ELEMENT.delete(editor);
         NODE_TO_ELEMENT.delete(editor);
         setEditorDOMEditableElement(editor, null);
         setEditorDOMRootElement(editor, null);
       } else {
+        lastRootRef.current = node;
         const editorWindow = getDefaultView(node);
 
         if (editorWindow) {
@@ -942,9 +977,45 @@ export const useEditableRootRef = ({
       }
       runtime.setRoot(node);
       assignForwardedRef(forwardedRef, node);
+      if (node == null && prevRoot && !prevRoot.isConnected) {
+        prevRoot.replaceChildren();
+        lastRootRef.current = null;
+      }
+    });
+
+    return () => {
+      // Only clear here if the root was already detached (e.g. unmounting a
+      // hidden Activity). Normal unmounts run ref(null) after insertion cleanup
+      // and clear the holder in the passive effect cleanup below.
+      if (runtime.rootRef.current === null) {
+        holder.clear();
+      }
+    };
+  }, [editor, forwardedRef, holder, runtime]);
+
+  useEffect(
+    () => () => {
+      const prevRoot = lastRootRef.current;
+
+      if (!prevRoot || !prevRoot.isConnected) {
+        if (prevRoot) {
+          if (ELEMENT_TO_NODE.get(prevRoot) === editor) {
+            ELEMENT_TO_NODE.delete(prevRoot);
+          }
+          // Sever detached subtrees after React removes the root so a stale
+          // selection/activeElement reference cannot pin the whole editor DOM.
+          prevRoot.replaceChildren();
+          lastRootRef.current = null;
+        }
+        holder.clear();
+      }
     },
-    [editor, forwardedRef, runtime]
+    [editor, holder]
   );
+
+  // Keep the DOM ref closure independent of editor/runtime so React's
+  // SelectEventPlugin.activeElementInst fiber cannot retain the editor after unmount.
+  return holder.callback;
 };
 
 export const useEditableDOMInputHandler = ({

@@ -1347,6 +1347,19 @@ export const topologyKeyAt = (
   return cell === undefined ? null : readCell(topology, cell).key;
 };
 
+export const topologyRootKeys = (topology: Topology): readonly NodeKey[] => {
+  if (topology.top === NO_TREE) return [];
+  const keys: NodeKey[] = [];
+
+  forEachCellOf(topology, topology.top, (cell) => {
+    const { key } = readCell(topology, cell);
+
+    if (key) keys.push(key);
+  });
+
+  return keys;
+};
+
 export const topologyPathOf = (
   topology: Topology,
   nodeKey: NodeKey

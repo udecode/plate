@@ -1,10 +1,4 @@
-import React, {
-  useCallback,
-  useContext,
-  useInsertionEffect,
-  useMemo,
-  useRef,
-} from 'react';
+import React, { useContext, useInsertionEffect, useState } from 'react';
 
 import { type NodeKey, NodeApi, type Path, type Text as TextNode } from '../..';
 import {
@@ -15,7 +9,10 @@ import {
   setDOMTextFlowRecordIndexes,
 } from '../../dom/internal';
 import { readDOMTextFlowPaint } from '../../dom/plugin/dom-text-flow-index';
-import { useDecorationManager } from '../decoration-context';
+import {
+  type PliteDecorationStore,
+  useDecorationManager,
+} from '../decoration-context';
 import {
   getDecorationSliceIdentity,
   getDecorationPaintChange,
@@ -23,20 +20,35 @@ import {
   type DecorationAttributes,
   type DecorationSlice,
 } from '../decoration-source';
+import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
 import { getPureTextInsertion } from '../editable/native-text-input-delta';
 import {
   readNodeByKey,
   readPathByNodeKey,
 } from '../editable/runtime-live-state';
-import {
-  EditableDOMRuntimeContext,
-  useClaimEditableDOMCommit,
-} from '../hooks/use-claim-editable-dom-commit';
+import { EditableDOMRuntimeContext } from '../hooks/use-claim-editable-dom-commit';
 import { useEditorContext } from '../hooks/use-editor-context';
-import { useRequiredEditorSelectorContext } from '../hooks/use-editor-selector';
+import {
+  type EditorSelectorContextValue,
+  useRequiredEditorSelectorContext,
+} from '../hooks/use-editor-selector';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import { createPliteNodeFlowRootBinding } from '../hooks/use-plite-node-ref';
+import type { EditorContextValue } from '../plugin/with-react';
 import { recordPliteReactRender } from '../render-profiler';
+
+export type EditableBlockEnv = Readonly<{
+  canRenderImperativeTextFlow: boolean;
+  decorationStore: PliteDecorationStore | null;
+  editableRuntime: EditableDOMRuntime | null;
+  editor: EditorContextValue;
+  hasStructuralDecorations: boolean;
+  hydrated: boolean;
+  selectorContext: EditorSelectorContextValue;
+}>;
+
+export const EditableBlockEnvContext =
+  React.createContext<EditableBlockEnv | null>(null);
 
 export type EditableTextFlowEntry = Readonly<{
   isLast: boolean;
@@ -1776,131 +1788,256 @@ const reconcileTextFlow = ({
   return requiresSelectionExport;
 };
 
-export const EditableTextFlow = ({
-  entries,
-}: {
+type EditableTextFlowHostState = {
+  claimedKeys: NodeKey[] | null;
+  claimedRuntime: EditableDOMRuntime | null;
+  decorationManager: PliteDecorationStore | null;
+  editableRuntime: EditableDOMRuntime | null;
+  editor: EditorContextValue;
   entries: readonly EditableTextFlowEntry[];
-}) => {
-  const editor = useEditorContext();
-  const decorationManager = useDecorationManager();
-  const editableRuntime = useContext(EditableDOMRuntimeContext);
-  const { addEventListener } = useRequiredEditorSelectorContext();
-  const rootRef = useRef<HTMLSpanElement | null>(null);
-  const entriesRef = useRef(entries);
-  const requireDOMMatchRef = useRef(false);
-  const stateRef = useRef<TextFlowDOMState>({
-    binding: null,
-    deferredTextChangeCount: 0,
-    incrementalTextChangeCount: 0,
-    reconcileCount: 0,
-    reconcileMs: 0,
-    rebuildCount: 0,
-    records: [],
-    rootNodes: [],
-  });
-  const nodeKeys = useMemo(
-    () => entries.map(({ nodeKey }) => nodeKey),
-    [entries]
-  );
-  const reconcile = useCallback(
-    function reconcile(): void {
-      const root = rootRef.current;
+  bindRoot: (node: HTMLSpanElement | null) => void;
+  requireDOMMatch: boolean;
+  root: HTMLSpanElement | null;
+  state: TextFlowDOMState;
+};
 
-      if (!root) return;
-      if (editableRuntime?.deferCompositionDOMWrite(root, () => reconcile())) {
-        if (editableRuntime.compositionLease.protectsDesktopHost(root)) {
-          const { records } = stateRef.current;
+const createEmptyTextFlowDOMState = (): TextFlowDOMState => ({
+  binding: null,
+  deferredTextChangeCount: 0,
+  incrementalTextChangeCount: 0,
+  reconcileCount: 0,
+  reconcileMs: 0,
+  rebuildCount: 0,
+  records: [],
+  rootNodes: [],
+});
 
-          for (const record of records) {
-            record.path = readPathByNodeKey(editor, record.nodeKey);
-          }
-          syncRecordAttributes(root, records);
-        }
-        return;
+const releaseTextFlowNativeClaims = (host: EditableTextFlowHostState) => {
+  const { claimedKeys, claimedRuntime } = host;
+
+  if (!claimedKeys || !claimedRuntime) return;
+  for (const key of claimedKeys) {
+    claimedRuntime.externalText.releaseNativeProjection(key);
+  }
+  host.claimedKeys = null;
+  host.claimedRuntime = null;
+};
+
+const acquireTextFlowNativeClaims = (
+  host: EditableTextFlowHostState,
+  runtime: EditableDOMRuntime | null,
+  entries: readonly EditableTextFlowEntry[]
+) => {
+  releaseTextFlowNativeClaims(host);
+  if (!runtime || entries.length === 0) return;
+
+  const keys = new Array<NodeKey>(entries.length);
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const key = entries[i].nodeKey;
+
+    keys[i] = key;
+    runtime.externalText.acquireNativeProjection(key);
+  }
+  host.claimedKeys = keys;
+  host.claimedRuntime = runtime;
+};
+
+const disposeTextFlowHostState = (host: EditableTextFlowHostState) => {
+  const { binding } = host.state;
+
+  if (binding) {
+    for (const record of host.state.records) {
+      disposeRecord(binding, record);
+    }
+    if (!binding.node.isConnected) {
+      binding.node.replaceChildren();
+    }
+  }
+  host.state = createEmptyTextFlowDOMState();
+};
+
+const runTextFlowReconcile = (
+  host: EditableTextFlowHostState,
+  useDirectEntries: boolean
+): void => {
+  const { decorationManager, editableRuntime, editor, root } = host;
+
+  if (!root) return;
+  if (
+    editableRuntime?.deferCompositionDOMWrite(root, () =>
+      runTextFlowReconcile(host, false)
+    )
+  ) {
+    if (editableRuntime.compositionLease.protectsDesktopHost(root)) {
+      const { records } = host.state;
+
+      for (const record of records) {
+        record.path = readPathByNodeKey(editor, record.nodeKey);
       }
-      const liveEntries = entriesRef.current.flatMap((entry) => {
-        const { node, path } = readNodeByKey(editor, entry.nodeKey);
+      syncRecordAttributes(root, records);
+    }
+    return;
+  }
 
-        return node && path && typeof (node as TextNode).text === 'string'
-          ? [{ ...entry, node: node as TextNode, path }]
-          : [];
-      });
-      const buckets = decorationManager?.hasSources()
-        ? liveEntries.map(({ nodeKey }) =>
-            decorationManager.getNodeSnapshot(nodeKey)
-          )
-        : [];
-      const requireDOMMatch = requireDOMMatchRef.current;
+  let liveEntries: readonly EditableTextFlowEntry[];
 
-      requireDOMMatchRef.current = false;
-      const runReconcile = () =>
-        reconcileTextFlow({
-          buckets,
-          editor,
-          entries: liveEntries,
-          onBindChange: editableRuntime?.renderContract.noteBind,
-          requireDOMMatch,
-          root,
-          state: stateRef.current,
-        });
-      const requiresSelectionExport = editableRuntime
-        ? editableRuntime.runOwnedDOMMutation('scheduler', runReconcile)
-        : runReconcile();
+  if (useDirectEntries) {
+    liveEntries = host.entries;
+  } else {
+    const resolved: EditableTextFlowEntry[] = [];
 
-      if (requiresSelectionExport) {
-        editableRuntime?.requestSelectionExportAfterDOMCommit();
+    for (const entry of host.entries) {
+      const { node, path } = readNodeByKey(editor, entry.nodeKey);
+
+      if (node && path && typeof (node as TextNode).text === 'string') {
+        resolved.push({ ...entry, node: node as TextNode, path });
+      }
+    }
+    liveEntries = resolved;
+  }
+
+  const buckets = decorationManager?.hasSources()
+    ? liveEntries.map(({ nodeKey }) =>
+        decorationManager.getNodeSnapshot(nodeKey)
+      )
+    : [];
+  const { requireDOMMatch } = host;
+
+  host.requireDOMMatch = false;
+  const runReconcile = () =>
+    reconcileTextFlow({
+      buckets,
+      editor,
+      entries: liveEntries,
+      onBindChange: editableRuntime?.renderContract.noteBind,
+      requireDOMMatch,
+      root,
+      state: host.state,
+    });
+  const requiresSelectionExport = editableRuntime
+    ? editableRuntime.runOwnedDOMMutation('scheduler', runReconcile)
+    : runReconcile();
+
+  if (requiresSelectionExport) {
+    editableRuntime?.requestSelectionExportAfterDOMCommit();
+  }
+};
+
+const createEditableTextFlowHost = (
+  editor: EditorContextValue,
+  decorationManager: PliteDecorationStore | null,
+  editableRuntime: EditableDOMRuntime | null,
+  entries: readonly EditableTextFlowEntry[]
+): EditableTextFlowHostState => {
+  const host: EditableTextFlowHostState = {
+    claimedKeys: null,
+    claimedRuntime: null,
+    decorationManager,
+    editableRuntime,
+    editor,
+    entries,
+    bindRoot: (node: HTMLSpanElement | null) => {
+      if (host.root === node) return;
+      host.root = node;
+      if (node) {
+        acquireTextFlowNativeClaims(host, host.editableRuntime, host.entries);
+      } else {
+        host.editableRuntime?.importUnreadPressBeforeUnmount(null);
+        releaseTextFlowNativeClaims(host);
+        disposeTextFlowHostState(host);
       }
     },
-    [decorationManager, editableRuntime, editor]
-  );
+    requireDOMMatch: false,
+    root: null,
+    state: createEmptyTextFlowDOMState(),
+  };
 
-  recordPliteReactRender({ id: nodeKeys[0] ?? null, kind: 'text' });
-  // A nested renderer can remount this flow without updating the root fence.
-  useClaimEditableDOMCommit();
-  const releaseNativeClaimsRef = useRef<(() => void) | null>(null);
-  const acquireNativeClaims = useCallback(() => {
-    if (!editableRuntime) return;
-    releaseNativeClaimsRef.current?.();
-    const releases = nodeKeys.map((nodeKey) =>
-      editableRuntime.externalText.claimNativeProjection(nodeKey)
+  return host;
+};
+
+const syncTextFlowHostInputs = (
+  host: EditableTextFlowHostState,
+  editor: EditorContextValue,
+  decorationManager: PliteDecorationStore | null,
+  editableRuntime: EditableDOMRuntime | null,
+  entries: readonly EditableTextFlowEntry[]
+) => {
+  host.editor = editor;
+  host.decorationManager = decorationManager;
+  host.editableRuntime = editableRuntime;
+  host.entries = entries;
+};
+
+const EditableTextFlowCore = ({
+  addEventListener,
+  decorationManager,
+  editableRuntime,
+  editor,
+  entries,
+}: {
+  addEventListener: EditorSelectorContextValue['addEventListener'];
+  decorationManager: PliteDecorationStore | null;
+  editableRuntime: EditableDOMRuntime | null;
+  editor: EditorContextValue;
+  entries: readonly EditableTextFlowEntry[];
+}) => {
+  const [[host, bindRoot]] = useState<
+    readonly [EditableTextFlowHostState, (node: HTMLSpanElement | null) => void]
+  >(() => {
+    const nextHost = createEditableTextFlowHost(
+      editor,
+      decorationManager,
+      editableRuntime,
+      entries
     );
-    releaseNativeClaimsRef.current = () => {
-      releases.forEach((release) => release());
-    };
-  }, [editableRuntime, nodeKeys]);
-  const releaseNativeClaims = useCallback(() => {
-    releaseNativeClaimsRef.current?.();
-    releaseNativeClaimsRef.current = null;
-  }, []);
+
+    return [nextHost, nextHost.bindRoot];
+  });
+
+  recordPliteReactRender({ id: entries[0]?.nodeKey ?? null, kind: 'text' });
 
   useInsertionEffect(() => {
-    acquireNativeClaims();
+    acquireTextFlowNativeClaims(host, editableRuntime, entries);
 
-    return releaseNativeClaims;
-  }, [acquireNativeClaims, releaseNativeClaims]);
+    return () => {
+      releaseTextFlowNativeClaims(host);
+    };
+  }, [editableRuntime, entries, host]);
+
   useIsomorphicLayoutEffect(() => {
-    if (!releaseNativeClaimsRef.current) {
-      acquireNativeClaims();
+    syncTextFlowHostInputs(
+      host,
+      editor,
+      decorationManager,
+      editableRuntime,
+      entries
+    );
+    editableRuntime?.claimReactCommit();
+    if (!host.claimedKeys && host.root) {
+      acquireTextFlowNativeClaims(host, editableRuntime, entries);
     }
 
-    return releaseNativeClaims;
-  }, [acquireNativeClaims, releaseNativeClaims]);
-  useIsomorphicLayoutEffect(() => {
-    entriesRef.current = entries;
-  }, [entries]);
-  useIsomorphicLayoutEffect(() => {
-    nodeKeys.forEach((nodeKey) =>
-      editableRuntime?.externalText.assertNativeProjection(nodeKey)
-    );
+    const entryCount = entries.length;
+    const singleKey = entryCount === 1 ? entries[0].nodeKey : null;
+    const nodeKeys =
+      singleKey !== null ? null : entries.map(({ nodeKey }) => nodeKey);
+
+    if (editableRuntime) {
+      for (const entry of entries) {
+        editableRuntime.externalText.assertNativeProjection(entry.nodeKey);
+      }
+    }
+
     let active = true;
     let cancelScheduledReconcile = () => {};
     let scheduledRevision = 0;
     const indexLagsShownInsert = () => {
-      const root = rootRef.current;
+      const { root } = host;
       let inserted = false;
       const shown =
         !!root &&
-        stateRef.current.records.every(({ nodeKey, text }) => {
+        host.state.records.every(({ nodeKey, text }) => {
           const { node } = readNodeByKey(editor, nodeKey);
 
           if (!node || !NodeApi.isText(node)) return false;
@@ -1919,13 +2056,15 @@ export const EditableTextFlow = ({
       scheduledRevision += 1;
       const revision = scheduledRevision;
       const run = () => {
-        if (active && revision === scheduledRevision) reconcile();
+        if (active && revision === scheduledRevision) {
+          runTextFlowReconcile(host, false);
+        }
       };
 
       cancelScheduledReconcile();
       cancelScheduledReconcile = () => {};
       if (indexLagsShownInsert()) {
-        requireDOMMatchRef.current = true;
+        host.requireDOMMatch = true;
         run();
         return;
       }
@@ -1939,7 +2078,7 @@ export const EditableTextFlow = ({
           receivedUserInput: editableRuntime.receivedUserInput.current,
         })
       ) {
-        requireDOMMatchRef.current = true;
+        host.requireDOMMatch = true;
         recordPliteReactRender({
           id: 'text-flow-schedule-after-native-input',
           kind: 'runtime-time',
@@ -1949,7 +2088,7 @@ export const EditableTextFlow = ({
           'retained-text-flow-after-native-input',
           run,
           {
-            key: `retained-text-flow:${nodeKeys[0]}`,
+            key: `retained-text-flow:${entries[0]?.nodeKey}`,
           }
         );
         return;
@@ -1979,61 +2118,103 @@ export const EditableTextFlow = ({
       scheduledRevision += 1;
       cancelScheduledReconcile();
       cancelScheduledReconcile = () => {};
-      reconcile();
+      runTextFlowReconcile(host, false);
     };
     const unsubscribeEditor = addEventListener(scheduleReconcile, {
+      nodeKey: singleKey,
       nodeKeys,
       profileId: 'text-flow-retained',
       runtimeEventSource: 'text-flow',
     });
-    const unsubscribeDecorations = decorationManager
-      ? [...new Set(nodeKeys)].map((nodeKey) =>
-          decorationManager.subscribeNodeKey(nodeKey, reconcileDecorationChange)
-        )
-      : [];
+    const unsubscribeSingleDecoration =
+      decorationManager && singleKey !== null
+        ? decorationManager.subscribeNodeKey(
+            singleKey,
+            reconcileDecorationChange
+          )
+        : null;
+    const unsubscribeMultiDecorations =
+      decorationManager && nodeKeys !== null
+        ? [...new Set(nodeKeys)].map((nodeKey) =>
+            decorationManager.subscribeNodeKey(
+              nodeKey,
+              reconcileDecorationChange
+            )
+          )
+        : null;
 
-    reconcile();
+    runTextFlowReconcile(host, host.state.records.length === 0);
 
     return () => {
       active = false;
       scheduledRevision += 1;
       cancelScheduledReconcile();
       unsubscribeEditor();
-      unsubscribeDecorations.forEach((unsubscribe) => unsubscribe());
-    };
-  }, [addEventListener, decorationManager, nodeKeys, reconcile]);
-  useIsomorphicLayoutEffect(
-    () => () => editableRuntime?.importUnreadPressBeforeUnmount(null),
-    [editableRuntime]
-  );
-  useIsomorphicLayoutEffect(
-    () => () => {
-      const { binding } = stateRef.current;
-
-      if (binding) {
-        for (const record of stateRef.current.records) {
-          disposeRecord(binding, record);
+      unsubscribeSingleDecoration?.();
+      if (unsubscribeMultiDecorations) {
+        for (const unsubscribe of unsubscribeMultiDecorations) {
+          unsubscribe();
         }
       }
-      stateRef.current = {
-        binding: null,
-        deferredTextChangeCount: 0,
-        incrementalTextChangeCount: 0,
-        reconcileCount: 0,
-        reconcileMs: 0,
-        rebuildCount: 0,
-        records: [],
-        rootNodes: [],
-      };
-    },
-    []
-  );
+      releaseTextFlowNativeClaims(host);
+    };
+  }, [
+    addEventListener,
+    decorationManager,
+    editableRuntime,
+    editor,
+    entries,
+    host,
+  ]);
 
   return (
     <span
       data-editor-text-flow="true"
-      ref={rootRef}
+      ref={bindRoot}
       suppressContentEditableWarning
+    />
+  );
+};
+
+const EditableTextFlowStandalone = ({
+  entries,
+}: {
+  entries: readonly EditableTextFlowEntry[];
+}) => {
+  const editor = useEditorContext();
+  const decorationManager = useDecorationManager();
+  const editableRuntime = useContext(EditableDOMRuntimeContext);
+  const { addEventListener } = useRequiredEditorSelectorContext();
+
+  return (
+    <EditableTextFlowCore
+      addEventListener={addEventListener}
+      decorationManager={decorationManager}
+      editableRuntime={editableRuntime}
+      editor={editor}
+      entries={entries}
+    />
+  );
+};
+
+export const EditableTextFlow = ({
+  entries,
+}: {
+  entries: readonly EditableTextFlowEntry[];
+}) => {
+  const env = useContext(EditableBlockEnvContext);
+
+  if (!env) {
+    return <EditableTextFlowStandalone entries={entries} />;
+  }
+
+  return (
+    <EditableTextFlowCore
+      addEventListener={env.selectorContext.addEventListener}
+      decorationManager={env.decorationStore}
+      editableRuntime={env.editableRuntime}
+      editor={env.editor}
+      entries={entries}
     />
   );
 };

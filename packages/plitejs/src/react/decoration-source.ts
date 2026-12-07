@@ -893,8 +893,11 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
   const readerRoot = getEditorRuntimeRoot(runtimeEditor);
   const readerPublicRoot = toPublicRoot(readerRoot);
 
-  const listenersByNodeKey = new Map<NodeKey, Set<() => void>>();
-  const nodeDecorationListenersByNodeKey = new Map<NodeKey, Set<() => void>>();
+  const listenersByNodeKey = new Map<NodeKey, (() => void) | Set<() => void>>();
+  const nodeDecorationListenersByNodeKey = new Map<
+    NodeKey,
+    (() => void) | Set<() => void>
+  >();
   const textStructuralListenersByNodeKey = new Map<NodeKey, Set<() => void>>();
   const blockListenersByContainerKey = new Map<
     DecorationContainerKey,
@@ -2516,9 +2519,13 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     for (const nodeKey of changed) {
       const nodeListeners = listenersByNodeKey.get(nodeKey);
 
-      nodeListeners?.forEach((listener) => {
-        nodeListenersToNotify.add(listener);
-      });
+      if (typeof nodeListeners === 'function') {
+        nodeListenersToNotify.add(nodeListeners);
+      } else {
+        nodeListeners?.forEach((listener) => {
+          nodeListenersToNotify.add(listener);
+        });
+      }
     }
     metrics.wakeCount += nodeListenersToNotify.size;
     nodeListenersToNotify.forEach((listener) => listener());
@@ -2582,9 +2589,13 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     const toWake = new Set<() => void>();
 
     for (const nodeKey of changed) {
-      nodeDecorationListenersByNodeKey
-        .get(nodeKey)
-        ?.forEach((listener) => toWake.add(listener));
+      const entry = nodeDecorationListenersByNodeKey.get(nodeKey);
+
+      if (typeof entry === 'function') {
+        toWake.add(entry);
+      } else {
+        entry?.forEach((listener) => toWake.add(listener));
+      }
     }
     metrics.wakeCount += toWake.size;
     toWake.forEach((listener) => listener());
@@ -3872,30 +3883,52 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     subscribeNodeDecorations(nodeKey, listener) {
       if (destroyed) return () => {};
 
-      const nodeListeners =
-        nodeDecorationListenersByNodeKey.get(nodeKey) ?? new Set();
+      const existing = nodeDecorationListenersByNodeKey.get(nodeKey);
 
-      nodeListeners.add(listener);
-      nodeDecorationListenersByNodeKey.set(nodeKey, nodeListeners);
+      if (!existing) {
+        nodeDecorationListenersByNodeKey.set(nodeKey, listener);
+      } else if (typeof existing === 'function') {
+        if (existing !== listener) {
+          nodeDecorationListenersByNodeKey.set(
+            nodeKey,
+            new Set([existing, listener])
+          );
+        }
+      } else {
+        existing.add(listener);
+      }
       let active = true;
 
       return () => {
         if (!active) return;
 
         active = false;
-        nodeListeners.delete(listener);
-        if (nodeListeners.size === 0) {
+        const current = nodeDecorationListenersByNodeKey.get(nodeKey);
+
+        if (current === listener) {
           nodeDecorationListenersByNodeKey.delete(nodeKey);
+        } else if (current && typeof current !== 'function') {
+          current.delete(listener);
+          if (current.size === 0) {
+            nodeDecorationListenersByNodeKey.delete(nodeKey);
+          }
         }
       };
     },
     subscribeNodeKey(nodeKey, listener) {
       if (destroyed) return () => {};
 
-      const nodeListeners = listenersByNodeKey.get(nodeKey) ?? new Set();
+      const existing = listenersByNodeKey.get(nodeKey);
 
-      nodeListeners.add(listener);
-      listenersByNodeKey.set(nodeKey, nodeListeners);
+      if (!existing) {
+        listenersByNodeKey.set(nodeKey, listener);
+      } else if (typeof existing === 'function') {
+        if (existing !== listener) {
+          listenersByNodeKey.set(nodeKey, new Set([existing, listener]));
+        }
+      } else {
+        existing.add(listener);
+      }
       metrics.downstreamNodeSubscriptionCount += 1;
       let active = true;
 
@@ -3903,9 +3936,15 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
         if (!active) return;
 
         active = false;
-        nodeListeners.delete(listener);
         metrics.downstreamNodeSubscriptionCount -= 1;
-        if (nodeListeners.size === 0) listenersByNodeKey.delete(nodeKey);
+        const current = listenersByNodeKey.get(nodeKey);
+
+        if (current === listener) {
+          listenersByNodeKey.delete(nodeKey);
+        } else if (current && typeof current !== 'function') {
+          current.delete(listener);
+          if (current.size === 0) listenersByNodeKey.delete(nodeKey);
+        }
       };
     },
     subscribeStructural(listener) {

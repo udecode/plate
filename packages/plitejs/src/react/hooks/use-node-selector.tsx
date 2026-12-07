@@ -229,6 +229,20 @@ export function useNodeSelector<T>(
   });
 }
 
+export const shouldUpdateMountedNodeRender = (
+  editor: ReactRuntimeEditor,
+  nodeKey: NodeKey | null,
+  change?: EditorCommit
+) =>
+  shouldUpdateRuntimeNode(
+    editor,
+    nodeKey,
+    change,
+    'skip-synced-text-render',
+    false,
+    true
+  );
+
 export function useMountedNodeRenderSelector<T>(
   selector: (context: EditorNodeSelectorContext) => T,
   equalityFn: (a: T, b: T) => boolean = Object.is,

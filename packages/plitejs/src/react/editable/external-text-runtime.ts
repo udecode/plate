@@ -255,7 +255,7 @@ export class ExternalTextRuntime {
   private readonly externalElementClaims = new Map<NodeKey, Set<symbol>>();
   private readonly externalFallbackClaims = new Map<NodeKey, Set<symbol>>();
   private readonly externalTextClaims = new Map<NodeKey, Set<symbol>>();
-  private readonly nativeClaims = new Map<NodeKey, Set<symbol>>();
+  private readonly nativeClaims = new Map<NodeKey, number>();
   private decorations: PliteDecorationStore | null = null;
   private focused: Entry | null = null;
   private rootFocusHold: Entry | null = null;
@@ -310,16 +310,45 @@ export class ExternalTextRuntime {
     };
   }
 
+  acquireNativeProjection(nodeKey: NodeKey) {
+    this.nativeClaims.set(nodeKey, (this.nativeClaims.get(nodeKey) ?? 0) + 1);
+  }
+
+  releaseNativeProjection(nodeKey: NodeKey) {
+    const count = this.nativeClaims.get(nodeKey);
+
+    if (count === undefined) return;
+    if (count <= 1) {
+      this.nativeClaims.delete(nodeKey);
+    } else {
+      this.nativeClaims.set(nodeKey, count - 1);
+    }
+  }
+
   claimNativeProjection(nodeKey: NodeKey) {
-    return addClaim(this.nativeClaims, nodeKey);
+    this.acquireNativeProjection(nodeKey);
+    let released = false;
+
+    return () => {
+      if (released) return;
+      released = true;
+      this.releaseNativeProjection(nodeKey);
+    };
   }
 
   assertNativeProjection(nodeKey: NodeKey) {
     if (
+      this.byText.size === 0 &&
+      this.externalTextClaims.size === 0 &&
+      this.externalFallbackClaims.size === 0
+    ) {
+      return;
+    }
+    if (
       this.retains(nodeKey) ||
       (this.externalTextClaims.get(nodeKey)?.size ?? 0) > 0 ||
       ((this.externalFallbackClaims.get(nodeKey)?.size ?? 0) > 0 &&
-        (this.nativeClaims.get(nodeKey)?.size ?? 0) > 1)
+        (this.nativeClaims.get(nodeKey) ?? 0) > 1)
     ) {
       failTextProjectionConflict();
     }
@@ -348,7 +377,7 @@ export class ExternalTextRuntime {
     const root = host.closest<HTMLElement>('[data-editor="true"]');
     if (!root) failTextProjectionConflict();
     const externalCount = this.externalElementClaims.get(elementKey)?.size ?? 0;
-    const nativeCount = this.nativeClaims.get(binding.textKey)?.size ?? 0;
+    const nativeCount = this.nativeClaims.get(binding.textKey) ?? 0;
     if (externalCount > 1 || nativeCount > 0) {
       failTextProjectionConflict();
     }

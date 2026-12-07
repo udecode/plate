@@ -101,6 +101,9 @@ class DOMTextProofs {
 
   dispose() {
     this.observer.disconnect();
+    this.clear();
+    this.walker = null;
+    this.textWalker = null;
   }
 
   keepsText(

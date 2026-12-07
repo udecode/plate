@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import type { Editor, NodeKey, Path } from '../..';
 import {
   createHeightMap,
+  createUniformHeightMap,
   type HeightMap,
   type HeightMapEntryInput,
   type HeightMapViewportRange,
@@ -160,12 +161,12 @@ export const reconcileHeightMapKeys = (
       : prevMap.setDefaultBlockHeight(defaultBlockHeight);
 
   if (prevKeys.length === 0) {
-    return createHeightMap(
-      nextKeys.map((key, index) =>
-        seedEntry ? seedEntry(key, index) : { key }
-      ),
-      { defaultBlockHeight }
-    );
+    return seedEntry
+      ? createHeightMap(
+          nextKeys.map((key, index) => seedEntry(key, index)),
+          { defaultBlockHeight }
+        )
+      : createUniformHeightMap(nextKeys, { defaultBlockHeight });
   }
 
   const prevLen = prevKeys.length;
@@ -235,7 +236,7 @@ const syncObservedRowElements = (
   observedRows: Set<HTMLElement>,
   pendingMeasurements: Map<HTMLElement, number | null>
 ) => {
-  for (const existing of Array.from(mountedRows.keys())) {
+  for (const existing of mountedRows.keys()) {
     if (!existing.isConnected) {
       mountedRows.delete(existing);
       pendingMeasurements.delete(existing);
@@ -247,7 +248,7 @@ const syncObservedRowElements = (
 
   if (!observer) return;
 
-  for (const el of Array.from(mountedRows.keys())) {
+  for (const el of mountedRows.keys()) {
     if (el.isConnected && !observedRows.has(el)) {
       observer.observe(el, { box: 'border-box' });
       observedRows.add(el);
@@ -450,10 +451,14 @@ export const useHeightMapViewport = ({
   const [heightMapState, setHeightMapState] = React.useState<HeightMapState>(
     () => ({
       keys: topLevelNodeKeys,
-      map: createHeightMap(
-        topLevelNodeKeys.map((key, index) => seedEntry(key, index)),
-        { defaultBlockHeight: estimatedBlockSize }
-      ),
+      map: heightHint
+        ? createHeightMap(
+            topLevelNodeKeys.map((key, index) => seedEntry(key, index)),
+            { defaultBlockHeight: estimatedBlockSize }
+          )
+        : createUniformHeightMap(topLevelNodeKeys, {
+            defaultBlockHeight: estimatedBlockSize,
+          }),
     })
   );
 
@@ -528,6 +533,11 @@ export const useHeightMapViewport = ({
   const scrollOffsetRef = React.useRef(scrollOffset);
   const scrollMarginRef = React.useRef(scrollMargin);
   const viewportHeightRef = React.useRef(viewportHeight);
+  const effectiveOverscanRef = React.useRef(overscan);
+  const lastVisibleRangeRef = React.useRef<{
+    endIndex: number;
+    startIndex: number;
+  } | null>(null);
   const caretBlockIndexRef = React.useRef<number | null>(null);
   const mountedRowsRef = React.useRef<Map<HTMLElement, NodeKey>>(new Map());
   const observedRowsRef = React.useRef<Set<HTMLElement>>(new Set());
@@ -749,6 +759,31 @@ export const useHeightMapViewport = ({
       lastProgrammaticScrollRef.current = null;
 
       scrollOffsetRef.current = next;
+      const lastRange = lastVisibleRangeRef.current;
+
+      if (
+        lastRange !== null &&
+        pendingMeasurementsRef.current.size === 0 &&
+        pendingScrollToRef.current === null &&
+        pendingScrollTargetRef.current === null
+      ) {
+        const nextStartY = Math.max(0, next - scrollMarginRef.current);
+        const nextEndY =
+          nextStartY + Math.max(estimatedBlockSize, viewportHeightRef.current);
+        const nextRange = heightMapRef.current.visibleRange(
+          nextStartY,
+          nextEndY,
+          effectiveOverscanRef.current,
+          'flow'
+        );
+
+        if (
+          nextRange.startIndex === lastRange.startIndex &&
+          nextRange.endIndex === lastRange.endIndex
+        ) {
+          return;
+        }
+      }
       flushSync(() => {
         setScrollOffset((prev) => (prev === next ? prev : next));
       });
@@ -793,7 +828,7 @@ export const useHeightMapViewport = ({
     const observedRows = observedRowsRef.current;
     const pendingMeasurements = pendingMeasurementsRef.current;
 
-    for (const existing of Array.from(mountedRowsRef.current.keys())) {
+    for (const existing of mountedRowsRef.current.keys()) {
       if (!existing.isConnected) {
         mountedRowsRef.current.delete(existing);
         pendingMeasurements.delete(existing);
@@ -1106,6 +1141,36 @@ export const useHeightMapViewport = ({
   ]);
 
   useIsomorphicLayoutEffect(() => {
+    effectiveOverscanRef.current = effectiveOverscan;
+    if (hasActiveScroll && count > 0) {
+      const startY = Math.max(0, scrollOffset - scrollMargin);
+      const endY = startY + Math.max(estimatedBlockSize, viewportHeight);
+      const range = heightMap.visibleRange(
+        startY,
+        endY,
+        effectiveOverscan,
+        'flow'
+      );
+
+      lastVisibleRangeRef.current = {
+        endIndex: range.endIndex,
+        startIndex: range.startIndex,
+      };
+    } else {
+      lastVisibleRangeRef.current = null;
+    }
+  }, [
+    count,
+    effectiveOverscan,
+    estimatedBlockSize,
+    hasActiveScroll,
+    heightMap,
+    scrollMargin,
+    scrollOffset,
+    viewportHeight,
+  ]);
+
+  useIsomorphicLayoutEffect(() => {
     if (!enabled) return;
     syncObservedRowElements(
       rowObserverRef.current,
@@ -1212,11 +1277,14 @@ export const useHeightMapViewport = ({
       createEditableViewportPlan({
         coordinateSpace: 'flow',
         indexes: visibleIndexes,
-        sizeAtIndex: (index) =>
-          heightMap.blockAtIndex(index)?.height ?? estimatedBlockSize,
-        startAtIndex: (index) =>
-          heightMap.blockAtIndex(index)?.naturalTop ??
-          index * estimatedBlockSize,
+        metricsAtIndex: (index) => {
+          const block = heightMap.blockAtIndex(index);
+
+          return {
+            size: block?.height ?? estimatedBlockSize,
+            start: block?.naturalTop ?? index * estimatedBlockSize,
+          };
+        },
         topLevelNodeKeys,
         totalSize: heightMap.totalHeight('flow'),
       }),

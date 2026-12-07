@@ -64,6 +64,7 @@ import {
   topologyPathOf,
   topologyRetained,
   reorderRootOwners,
+  topologyRootKeys,
   topologyRootOwners,
   topologyUniqueDiff,
   topologyUniqueEntries,
@@ -109,6 +110,10 @@ const SNAPSHOT_INDEX_CACHED_PATHS = new WeakMap<
   SnapshotIndex,
   ReadonlyMap<NodeKey, Path | null>
 >();
+const SNAPSHOT_INDEX_ROOT_KEYS = new WeakMap<
+  SnapshotIndex,
+  readonly NodeKey[]
+>();
 const NODE_KEY_MARKS = new WeakMap<SnapshotIndex, number>();
 const KNOWN_LOOKUPS = new WeakMap<
   SnapshotIndex,
@@ -132,6 +137,21 @@ export const indexSurelyHoldsNodeKey = (
     (mark === undefined || !wasNodeKeyMintedSince(editor, nodeKey, mark)) &&
     !!index.pathOf(nodeKey)
   );
+};
+
+export const readSnapshotRootNodeKeys = (
+  index: SnapshotIndex
+): readonly NodeKey[] | null => {
+  const cached = SNAPSHOT_INDEX_ROOT_KEYS.get(index);
+
+  if (cached) return cached;
+  const topology = TOPOLOGIES.get(index);
+
+  if (!topology) return null;
+  const keys = topologyRootKeys(topology);
+
+  SNAPSHOT_INDEX_ROOT_KEYS.set(index, keys);
+  return keys;
 };
 
 export const EMPTY_RUNTIME_INDEX: SnapshotIndex = Object.freeze({

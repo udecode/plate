@@ -104,6 +104,7 @@ export const createEditableViewportPlan = ({
   coordinateSpace,
   indexes,
   measureElement,
+  metricsAtIndex,
   requestMount,
   scrollToPath,
   sizeAtIndex,
@@ -114,10 +115,11 @@ export const createEditableViewportPlan = ({
 }: {
   coordinateSpace: EditableViewportPlan['coordinateSpace'];
   indexes: Iterable<number>;
+  metricsAtIndex?: (index: number) => { size: number; start: number };
   scrollToPath?: EditableViewportPlan['scrollToPath'];
-  sizeAtIndex: (index: number) => number;
+  sizeAtIndex?: (index: number) => number;
   spacerHeightForRange?: (startIndex: number, endIndex: number) => number;
-  startAtIndex: (index: number) => number;
+  startAtIndex?: (index: number) => number;
   topLevelNodeKeys: readonly NodeKey[];
   totalSize: number;
   measureElement?: EditableViewportPlan['measureElement'];
@@ -126,20 +128,30 @@ export const createEditableViewportPlan = ({
   const mountedIndexes = [...new Set(indexes)]
     .filter((index) => index >= 0 && index < topLevelNodeKeys.length)
     .sort((left, right) => left - right);
-  const items = mountedIndexes.flatMap<EditableViewportItem>((index) => {
+  const items: EditableViewportItem[] = [];
+
+  for (const index of mountedIndexes) {
     const nodeKey = topLevelNodeKeys[index];
 
-    return nodeKey
-      ? [
-          {
-            index,
-            nodeKey,
-            size: sizeAtIndex(index),
-            start: startAtIndex(index),
-          },
-        ]
-      : [];
-  });
+    if (!nodeKey) continue;
+    if (metricsAtIndex) {
+      const metrics = metricsAtIndex(index);
+
+      items.push({
+        index,
+        nodeKey,
+        size: metrics.size,
+        start: metrics.start,
+      });
+    } else {
+      items.push({
+        index,
+        nodeKey,
+        size: sizeAtIndex ? sizeAtIndex(index) : 0,
+        start: startAtIndex ? startAtIndex(index) : 0,
+      });
+    }
+  }
   const mountedTopLevelRanges = coalesceIndexes(
     items.map((item) => item.index)
   );

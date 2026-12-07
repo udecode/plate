@@ -897,9 +897,6 @@
     "packages/plitejs/src/react/hooks/use-editable-clip.tsx": [
       "createEditableClip"
     ],
-    "packages/plitejs/src/react/hooks/use-editor-selector.tsx": [
-      "callShouldUpdate"
-    ],
     "packages/plitejs/src/react/hooks/use-node-selector.tsx": [
       "useNodeSelector"
     ],

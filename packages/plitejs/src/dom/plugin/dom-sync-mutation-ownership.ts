@@ -88,6 +88,7 @@ export class DOMSyncMutationOwnership {
     this.connected = false;
     this.unregisterRoot();
     this.clear();
+    this.root = null;
   }
 
   has(mutation: MutationRecord) {

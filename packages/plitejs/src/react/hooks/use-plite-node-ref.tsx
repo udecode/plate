@@ -1,4 +1,4 @@
-import { useCallback, useContext, useRef } from 'react';
+import { useCallback, useContext, useState } from 'react';
 
 import type {
   Descendant,
@@ -30,6 +30,7 @@ import {
   EDITOR_TO_RUNTIME_ID_TO_ELEMENTS,
   ELEMENT_TO_EDITOR,
 } from '../../dom/utils/weak-maps';
+import type { PliteDecorationStore } from '../decoration-context';
 import {
   EditableDOMRuntime,
   findMountedEditableDOMRuntime,
@@ -770,27 +771,38 @@ const bindPliteNodeElement = ({
   editor,
   node,
   providedEditorNode,
+  providedPath,
   nodeKey,
 }: {
   editor: Editor;
   node: Node;
   providedEditorNode: Descendant | null;
+  providedPath?: Path | null;
   nodeKey: NodeKey;
 }) => {
-  const path = editorGetPathByNodeKey(editor, nodeKey);
+  const path = providedPath ?? editorGetPathByNodeKey(editor, nodeKey);
 
   if (!path || node.nodeType !== Node.ELEMENT_NODE) {
     return null;
   }
   const element = node as HTMLElement;
 
-  const livePliteNode = editor.read((state) => {
-    const candidate = state.nodes.get(path)?.[0];
+  let editorNode: Descendant | undefined;
 
-    return candidate && NodeApi.isDescendant(candidate) ? candidate : undefined;
-  });
-  const editorNode =
-    providedEditorNode === livePliteNode ? providedEditorNode : livePliteNode;
+  if (providedPath && providedEditorNode) {
+    editorNode = providedEditorNode;
+  } else {
+    const livePliteNode = editor.read((state) => {
+      const candidate = state.nodes.get(path)?.[0];
+
+      return candidate && NodeApi.isDescendant(candidate)
+        ? candidate
+        : undefined;
+    });
+
+    editorNode =
+      providedEditorNode === livePliteNode ? providedEditorNode : livePliteNode;
+  }
 
   if (!editorNode) {
     return null;
@@ -875,11 +887,16 @@ export const createPliteNodeFlowRootBinding = ({
     EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS.set(owner, flowElements);
   }
 
+  let boundCount = 0;
+
   const bind = (nodeKey: NodeKey, editorNode: Descendant) => {
     const key = getOrCreateDOMNodeKey(editor, nodeKey, editorNode);
     keyToElement.set(key, node);
     ELEMENT_TO_EDITOR.set(node, editor);
     const elements = flowElements.get(nodeKey) ?? new Set<HTMLElement>();
+    if (!elements.has(node)) {
+      boundCount += 1;
+    }
     elements.add(node);
     flowElements.set(nodeKey, elements);
     NODE_TO_ELEMENT.set(editorNode, node);
@@ -907,8 +924,18 @@ export const createPliteNodeFlowRootBinding = ({
         keyToElement.delete(key);
       }
       const elements = flowElements.get(nodeKey);
-      elements?.delete(node);
+      if (elements?.delete(node)) {
+        boundCount = Math.max(0, boundCount - 1);
+      }
       if (elements?.size === 0) flowElements.delete(nodeKey);
+      if (boundCount === 0) {
+        if (ELEMENT_TO_EDITOR.get(node) === editor) {
+          ELEMENT_TO_EDITOR.delete(node);
+        }
+        ELEMENT_TO_NODE.delete(node);
+      } else if (ELEMENT_TO_NODE.get(node) === editorNode) {
+        ELEMENT_TO_NODE.delete(node);
+      }
       if (NODE_TO_ELEMENT.get(editorNode) === node) {
         NODE_TO_ELEMENT.delete(editorNode);
       }
@@ -973,162 +1000,381 @@ export const isPliteNodeFlowRootBound = (
  * Use this from custom renderers or DOM-coverage shells that must keep
  * DOM-to-Plite translation accurate for a known runtime, node, or path.
  */
-const usePliteNodeRefBinding = (
-  editor: Editor | null,
-  nodeKey: NodeKey | null,
-  options: {
-    editorNode?: Descendant | null;
-    skipNativeClaim?: boolean;
-  } = {}
+type PliteNodeRefBindingState = {
+  boundDecorationStore: PliteDecorationStore | null;
+  boundEditableRuntime: EditableDOMRuntime | null;
+  boundEditor: Editor | null;
+  boundEditorNode: Descendant | null;
+  boundNodeKey: NodeKey | null;
+  boundPath: Path | null;
+  boundSkipNativeClaim: boolean;
+  callback: (nextNode: Node | null) => void;
+  cleanup: (() => void) | null;
+  decorationStore: PliteDecorationStore | null;
+  editableRuntime: EditableDOMRuntime | null;
+  editor: Editor | null;
+  editorNode: Descendant | null;
+  justBoundInRef: boolean;
+  node: Node | null;
+  nodeKey: NodeKey | null;
+  path: Path | null;
+  skipNativeClaim: boolean;
+};
+
+const bindPliteNodeFromState = (
+  state: PliteNodeRefBindingState,
+  nextNode: Node | null
 ) => {
-  const editableRuntime = useContext(EditableDOMRuntimeContext);
-  const decorationStore =
-    useOptionalPliteViewContext()?.decorationManager ?? null;
-  const nodeRef = useRef<Node | null>(null);
-  const cleanupRef = useRef<(() => void) | null>(null);
-  const providedEditorNode = options.editorNode ?? null;
-  const skipNativeClaim = options.skipNativeClaim ?? false;
+  state.cleanup?.();
+  state.cleanup = null;
 
-  const cleanupBinding = useCallback(() => {
-    cleanupRef.current?.();
-    cleanupRef.current = null;
-  }, []);
+  const {
+    decorationStore,
+    editableRuntime,
+    editor,
+    editorNode: providedEditorNode,
+    nodeKey,
+    path: providedPath,
+    skipNativeClaim,
+  } = state;
 
-  const bindNode = useCallback(
-    (nextNode: Node | null) => {
-      cleanupBinding();
+  state.boundEditor = editor;
+  state.boundNodeKey = nodeKey;
+  state.boundEditorNode = providedEditorNode;
+  state.boundPath = providedPath;
+  state.boundDecorationStore = decorationStore;
+  state.boundEditableRuntime = editableRuntime;
+  state.boundSkipNativeClaim = skipNativeClaim;
 
-      if (!nextNode) {
-        return;
-      }
+  if (!nextNode || !editor || !nodeKey) {
+    return;
+  }
 
-      if (!editor || !nodeKey) {
-        return;
-      }
-
-      const detachNode = bindPliteNodeElement({
-        editor,
-        node: nextNode,
-        providedEditorNode,
-        nodeKey,
-      });
-      if (!detachNode) return;
-
-      const releaseNativeClaim =
-        !skipNativeClaim &&
-        isDOMHTMLElement(nextNode) &&
-        nextNode.getAttribute('data-editor-node') === 'text'
-          ? editableRuntime?.externalText.claimNativeProjection(nodeKey)
-          : undefined;
-      const isElementHost =
-        isDOMHTMLElement(nextNode) &&
-        nextNode.getAttribute('data-editor-node') === 'element';
-      let unsubscribeNodeDecorations: (() => void) | undefined;
-
-      if (isElementHost && decorationStore) {
-        applyNodeDecorationsToElement(
-          nextNode,
-          decorationStore.getNodeDecorationsSnapshot(nodeKey)
-        );
-        unsubscribeNodeDecorations = decorationStore.subscribeNodeDecorations(
-          nodeKey,
-          () => {
-            applyNodeDecorationsToElement(
-              nextNode,
-              decorationStore.getNodeDecorationsSnapshot(nodeKey)
-            );
-          }
-        );
-      }
-      editableRuntime?.renderContract.noteBind(nodeKey);
-      cleanupRef.current = () => {
-        unsubscribeNodeDecorations?.();
-        if (isElementHost) {
-          clearNodeDecorationsFromElement(nextNode);
-        }
-        releaseNativeClaim?.();
-        editableRuntime?.restorePrunedLineBeforeUnbind();
-        detachNode();
-        editableRuntime?.renderContract.noteBind(nodeKey);
-      };
-      if (releaseNativeClaim) {
-        editableRuntime?.externalText.assertNativeProjection(nodeKey);
-      }
-      editableRuntime?.requestSelectionExportAfterDOMCommit();
-    },
-    [
-      cleanupBinding,
-      decorationStore,
-      editableRuntime,
-      editor,
-      providedEditorNode,
-      nodeKey,
-      skipNativeClaim,
-    ]
-  );
-
-  useIsomorphicLayoutEffect(() => {
-    bindNode(nodeRef.current);
-
-    return cleanupBinding;
-  }, [bindNode, cleanupBinding]);
-
-  useIsomorphicLayoutEffect(() => {
-    const element = nodeRef.current;
-
-    if (!editor || !nodeKey || !isDOMHTMLElement(element)) {
-      return;
-    }
-    editableRuntime?.externalText.assertNativeProjection(nodeKey);
-    const livePath = editorGetPathByNodeKey(editor, nodeKey);
-    const boundPath = ELEMENT_TO_PATH.get(element);
-
-    if (
-      livePath &&
-      (!boundPath ||
-        pathKey(boundPath) !== pathKey(livePath) ||
-        element.getAttribute('data-editor-path') !== livePath.join(','))
-    ) {
-      syncPliteElementPath({ editor, element, path: livePath, nodeKey });
-    }
-    if (
-      decorationStore &&
-      element.getAttribute('data-editor-node') === 'element'
-    ) {
-      reapplyNodeDecorationsAfterRender(
-        element,
-        decorationStore.getNodeDecorationsSnapshot(nodeKey)
-      );
-    }
+  const detachNode = bindPliteNodeElement({
+    editor,
+    node: nextNode,
+    providedEditorNode,
+    providedPath,
+    nodeKey,
   });
 
-  return useCallback(
-    (nextNode: Node | null) => {
-      if (nodeRef.current === nextNode) {
-        return;
-      }
+  if (!detachNode) return;
 
-      nodeRef.current = nextNode;
-      if (!nextNode) editableRuntime?.importUnreadPressBeforeUnmount(null);
-      bindNode(nextNode);
-    },
-    [bindNode, editableRuntime]
-  );
+  const isHtmlElement = isDOMHTMLElement(nextNode);
+  const dataEditorNode = isHtmlElement
+    ? nextNode.getAttribute('data-editor-node')
+    : null;
+  const releaseNativeClaim =
+    !skipNativeClaim && dataEditorNode === 'text'
+      ? editableRuntime?.externalText.claimNativeProjection(nodeKey)
+      : undefined;
+  const isElementHost = dataEditorNode === 'element';
+  let unsubscribeNodeDecorations: (() => void) | undefined;
+
+  if (isElementHost && decorationStore) {
+    const initialDecorations =
+      decorationStore.getNodeDecorationsSnapshot(nodeKey);
+
+    if (initialDecorations.length > 0) {
+      applyNodeDecorationsToElement(
+        nextNode as HTMLElement,
+        initialDecorations
+      );
+    }
+    unsubscribeNodeDecorations = decorationStore.subscribeNodeDecorations(
+      nodeKey,
+      () => {
+        applyNodeDecorationsToElement(
+          nextNode as HTMLElement,
+          decorationStore.getNodeDecorationsSnapshot(nodeKey)
+        );
+      }
+    );
+  }
+  editableRuntime?.renderContract.noteBind(nodeKey);
+  state.cleanup = () => {
+    unsubscribeNodeDecorations?.();
+    if (isElementHost) {
+      clearNodeDecorationsFromElement(nextNode as HTMLElement);
+    }
+    releaseNativeClaim?.();
+    editableRuntime?.restorePrunedLineBeforeUnbind();
+    detachNode();
+    editableRuntime?.renderContract.noteBind(nodeKey);
+  };
+  if (releaseNativeClaim) {
+    editableRuntime?.externalText.assertNativeProjection(nodeKey);
+  }
+  editableRuntime?.requestSelectionExportAfterDOMCommit();
 };
+
+const createPliteNodeRefBindingState = (
+  editor: Editor | null,
+  editableRuntime: EditableDOMRuntime | null,
+  decorationStore: PliteDecorationStore | null,
+  nodeKey: NodeKey | null,
+  editorNode: Descendant | null,
+  path: Path | null,
+  skipNativeClaim: boolean
+): PliteNodeRefBindingState => {
+  const state: PliteNodeRefBindingState = {
+    boundDecorationStore: null,
+    boundEditableRuntime: null,
+    boundEditor: null,
+    boundEditorNode: null,
+    boundNodeKey: null,
+    boundPath: null,
+    boundSkipNativeClaim: false,
+    callback: (nextNode: Node | null) => {
+      if (state.node === nextNode) return;
+      state.node = nextNode;
+      if (!nextNode) {
+        state.editableRuntime?.importUnreadPressBeforeUnmount(null);
+      }
+      bindPliteNodeFromState(state, nextNode);
+      state.justBoundInRef = nextNode !== null;
+    },
+    cleanup: null,
+    decorationStore,
+    editableRuntime,
+    editor,
+    editorNode,
+    justBoundInRef: false,
+    node: null,
+    nodeKey,
+    path,
+    skipNativeClaim,
+  };
+
+  return state;
+};
+
+const syncPliteNodeRefStateAfterRender = (
+  current: PliteNodeRefBindingState,
+  editor: Editor | null,
+  editableRuntime: EditableDOMRuntime | null,
+  decorationStore: PliteDecorationStore | null,
+  nodeKey: NodeKey | null,
+  providedEditorNode: Descendant | null,
+  providedPath: Path | null,
+  skipNativeClaim: boolean
+) => {
+  current.editor = editor;
+  current.nodeKey = nodeKey;
+  current.editorNode = providedEditorNode;
+  current.path = providedPath;
+  current.decorationStore = decorationStore;
+  current.editableRuntime = editableRuntime;
+  current.skipNativeClaim = skipNativeClaim;
+
+  if (
+    current.justBoundInRef &&
+    current.boundEditor === editor &&
+    current.boundNodeKey === nodeKey &&
+    current.boundEditorNode === providedEditorNode &&
+    current.boundPath === providedPath &&
+    current.boundDecorationStore === decorationStore &&
+    current.boundEditableRuntime === editableRuntime &&
+    current.boundSkipNativeClaim === skipNativeClaim
+  ) {
+    current.justBoundInRef = false;
+    return;
+  }
+  current.justBoundInRef = false;
+
+  const element = current.node;
+
+  if (!element) {
+    const { cleanup } = current;
+
+    if (cleanup) {
+      cleanup();
+      current.cleanup = null;
+    }
+    return;
+  }
+
+  if (
+    current.boundEditor !== editor ||
+    current.boundNodeKey !== nodeKey ||
+    current.boundDecorationStore !== decorationStore ||
+    current.boundEditableRuntime !== editableRuntime ||
+    current.boundSkipNativeClaim !== skipNativeClaim
+  ) {
+    bindPliteNodeFromState(current, element);
+    return;
+  }
+
+  if (
+    current.boundEditorNode !== providedEditorNode &&
+    editor &&
+    nodeKey &&
+    isDOMHTMLElement(element)
+  ) {
+    // Update node weak-maps in place without removing/re-adding DOM attributes
+    // or wiping applied NodeDecorations when the same element host re-renders.
+    const previousNode = current.boundEditorNode;
+
+    if (previousNode && NODE_TO_ELEMENT.get(previousNode) === element) {
+      NODE_TO_ELEMENT.delete(previousNode);
+    }
+    const livePath = providedPath ?? editorGetPathByNodeKey(editor, nodeKey);
+    const nextNode =
+      providedEditorNode ??
+      (livePath
+        ? editor.read((state) => {
+            const candidate = state.nodes.get(livePath)?.[0];
+
+            return candidate && NodeApi.isDescendant(candidate)
+              ? candidate
+              : null;
+          })
+        : null);
+
+    if (nextNode) {
+      const key = getOrCreateDOMNodeKey(editor, nodeKey, nextNode);
+      const keyToElement = EDITOR_TO_KEY_TO_ELEMENT.get(editor);
+
+      keyToElement?.set(key, element);
+      NODE_TO_ELEMENT.set(nextNode, element);
+      ELEMENT_TO_NODE.set(element, nextNode);
+      if (!isTextNode(nextNode)) {
+        ELEMENT_TO_RENDER_BIND.set(element, { node: nextNode });
+      } else {
+        ELEMENT_TO_RENDER_BIND.delete(element);
+      }
+    }
+    current.boundEditorNode = providedEditorNode;
+    current.boundPath = providedPath;
+    editableRuntime?.renderContract.noteBind(nodeKey);
+    editableRuntime?.requestSelectionExportAfterDOMCommit();
+  }
+
+  if (!editor || !nodeKey || !isDOMHTMLElement(element)) {
+    return;
+  }
+
+  editableRuntime?.externalText.assertNativeProjection(nodeKey);
+  const livePath = providedPath ?? editorGetPathByNodeKey(editor, nodeKey);
+  const boundPath = ELEMENT_TO_PATH.get(element);
+
+  if (
+    livePath &&
+    (!boundPath ||
+      pathKey(boundPath) !== pathKey(livePath) ||
+      element.getAttribute('data-editor-path') !== livePath.join(','))
+  ) {
+    syncPliteElementPath({
+      editor,
+      element,
+      path: livePath,
+      nodeKey,
+    });
+  }
+  if (
+    decorationStore?.hasSources() &&
+    element.getAttribute('data-editor-node') === 'element'
+  ) {
+    reapplyNodeDecorationsAfterRender(
+      element,
+      decorationStore.getNodeDecorationsSnapshot(nodeKey)
+    );
+  }
+};
+
+const disposePliteNodeRefState = (current: PliteNodeRefBindingState) => {
+  const { cleanup } = current;
+
+  if (cleanup) {
+    cleanup();
+    current.cleanup = null;
+  }
+};
+
+const usePliteNodeRefBindingCore = (
+  editor: Editor | null,
+  editableRuntime: EditableDOMRuntime | null,
+  decorationStore: PliteDecorationStore | null,
+  nodeKey: NodeKey | null,
+  providedEditorNode: Descendant | null,
+  providedPath: Path | null,
+  skipNativeClaim: boolean
+) => {
+  const [state] = useState<PliteNodeRefBindingState>(() =>
+    createPliteNodeRefBindingState(
+      editor,
+      editableRuntime,
+      decorationStore,
+      nodeKey,
+      providedEditorNode,
+      providedPath,
+      skipNativeClaim
+    )
+  );
+
+  useIsomorphicLayoutEffect(() => {
+    syncPliteNodeRefStateAfterRender(
+      state,
+      editor,
+      editableRuntime,
+      decorationStore,
+      nodeKey,
+      providedEditorNode,
+      providedPath,
+      skipNativeClaim
+    );
+  });
+
+  useIsomorphicLayoutEffect(
+    () => () => {
+      disposePliteNodeRefState(state);
+    },
+    [state]
+  );
+
+  return state.callback;
+};
+
+export const usePliteNodeRefWithEnv = (
+  editor: Editor | null,
+  editableRuntime: EditableDOMRuntime | null,
+  decorationStore: PliteDecorationStore | null,
+  nodeKey: NodeKey | null,
+  editorNode: Descendant | null,
+  path: Path | null
+) =>
+  usePliteNodeRefBindingCore(
+    editor,
+    editableRuntime,
+    decorationStore,
+    nodeKey,
+    editorNode,
+    path,
+    false
+  );
 
 export const usePliteNodeRef = (
   nodeKey: NodeKey | null,
   options: {
     editorNode?: Descendant | null;
+    path?: Path | null;
     skipNativeClaim?: boolean;
   } = {}
 ) => {
-  const editor = useOptionalPliteViewContext()?.editor ?? null;
+  const viewContext = useOptionalPliteViewContext();
+  const editor = viewContext?.editor ?? null;
+  const editableRuntime = useContext(EditableDOMRuntimeContext);
+  const decorationStore = viewContext?.decorationManager ?? null;
 
-  return usePliteNodeRefBinding(editor, nodeKey, {
-    editorNode: options.editorNode,
-    skipNativeClaim: options.skipNativeClaim,
-  });
+  return usePliteNodeRefBindingCore(
+    editor,
+    editableRuntime,
+    decorationStore,
+    nodeKey,
+    options.editorNode ?? null,
+    options.path ?? null,
+    options.skipNativeClaim ?? false
+  );
 };
 
 export const usePliteNodeKeyDOMValue = (nodeKey: NodeKey | null) => {

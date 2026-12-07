@@ -15,6 +15,7 @@ import {
   subscribeCaretTarget,
 } from '../../core/public-state';
 import { readRootEntries } from '../../core/root-entries';
+import { readSnapshotRootNodeKeys } from '../../core/snapshot-index';
 import { getCaretOwner } from '../../core/view-carets';
 import { getOwnViewPresentation } from '../../editor-runtime-view';
 import { useEditorContext } from '../hooks/use-editor-context';
@@ -107,24 +108,30 @@ const shouldUpdateEditableRootCommit = (root: string, change?: EditorCommit) =>
   change.changed.hasAny('configuration');
 
 const sameNodeKeys = (left: readonly NodeKey[], right: readonly NodeKey[]) =>
-  left.length === right.length &&
-  left.every((nodeKey, index) => nodeKey === right[index]);
+  left === right ||
+  (left.length === right.length &&
+    left.every((nodeKey, index) => nodeKey === right[index]));
 
-const sameRootNodeKeys = (left: readonly NodeKey[] | null, right: NodeKey[]) =>
-  left != null && sameNodeKeys(left, right);
+const sameRootNodeKeys = (
+  left: readonly NodeKey[] | null,
+  right: readonly NodeKey[]
+) => left != null && sameNodeKeys(left, right);
 
-const selectRootNodeKeys = (editor: ReactRuntimeEditor) =>
-  editor.read(
-    (state) =>
-      state.nodes
-        .children()
-        .map((_node: unknown, index: number) => {
-          const path = [index] as Path;
+const selectRootNodeKeys = (editor: ReactRuntimeEditor): readonly NodeKey[] =>
+  editor.read((state) => {
+    const fastKeys = readSnapshotRootNodeKeys(state.runtime.snapshot().index);
 
-          return state.key(path);
-        })
-        .filter(Boolean) as NodeKey[]
-  );
+    if (fastKeys !== null) return fastKeys;
+
+    return state.nodes
+      .children()
+      .map((_node: unknown, index: number) => {
+        const path = [index] as Path;
+
+        return state.key(path);
+      })
+      .filter(Boolean) as NodeKey[];
+  });
 
 export const useRootNodeKeys = () => {
   const editor = useEditorContext();
