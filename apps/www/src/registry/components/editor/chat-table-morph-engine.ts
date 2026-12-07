@@ -1,14 +1,13 @@
 import { type Editor, ElementApi, NodeApi, type Value } from 'platejs';
-
 import {
   type BasesChartConfig,
   type BasesTimelineConfig,
-  type LedgerEvaluation,
-  type TimelineZoomScale,
   evaluateLedgerTable,
   formatRoundedDecimal,
+  type LedgerEvaluation,
   slugifyColumnHeader,
-} from './records-engine';
+  type TimelineZoomScale,
+} from 'platejs/database/records';
 
 /** How the artifact card projects its live table below the grid. */
 export type ChatMorphView = 'chart' | 'table' | 'timeline';

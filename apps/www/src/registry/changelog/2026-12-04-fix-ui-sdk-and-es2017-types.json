@@ -22,8 +22,7 @@
       "files": [
         "apps/www/src/registry/components/editor/live-block-engine.ts",
         "apps/www/src/registry/components/editor/live-block-static.tsx",
-        "apps/www/src/registry/components/editor/live-block.tsx",
-        "apps/www/src/registry/components/editor/live-explainer-engine.ts"
+        "apps/www/src/registry/components/editor/live-block.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
@@ -38,7 +37,6 @@
       "name": "records",
       "files": [
         "apps/www/src/registry/components/editor/records-dataviz.tsx",
-        "apps/www/src/registry/components/editor/records-engine.ts",
         "apps/www/src/registry/components/editor/records-plugin.ts",
         "apps/www/src/registry/components/editor/records-static.tsx",
         "apps/www/src/registry/components/editor/records.tsx"
@@ -49,7 +47,6 @@
     {
       "name": "records-static",
       "files": [
-        "apps/www/src/registry/components/editor/records-engine.ts",
         "apps/www/src/registry/components/editor/records-plugin.ts",
         "apps/www/src/registry/components/editor/records-static.tsx"
       ],
@@ -59,10 +56,8 @@
     {
       "name": "records-tableio",
       "files": [
-        "apps/www/src/registry/components/editor/records-engine.ts",
         "apps/www/src/registry/components/editor/records-tableio-static.tsx",
-        "apps/www/src/registry/components/editor/records-tableio.tsx",
-        "apps/www/src/registry/components/editor/tableio-engine.ts"
+        "apps/www/src/registry/components/editor/records-tableio.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []

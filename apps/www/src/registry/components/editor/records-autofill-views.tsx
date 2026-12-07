@@ -10,6 +10,21 @@ import {
   TableIcon,
 } from 'lucide-react';
 import {
+  allocateAutoId,
+  type AutofillColumnSpec,
+  type AutofillProvider,
+  classifyAutofillRowState,
+  type ConditionalColorToken,
+  createLocalPreviewAutofillProvider,
+  type DataSourceCellValue,
+  type DataSourceDefinition,
+  formatCellDisplay,
+  type LinkedViewType,
+  type MapPinProjection,
+  resolveLinkedView,
+  runAutofillColumn,
+} from 'platejs/database/records';
+import {
   EditorElement,
   type EditorElementProps,
   toReactPlugin,
@@ -19,21 +34,6 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
-import {
-  type AutofillColumnSpec,
-  type AutofillProvider,
-  type ConditionalColorToken,
-  type DataSourceCellValue,
-  type DataSourceDefinition,
-  type LinkedViewType,
-  type MapPinProjection,
-  allocateAutoId,
-  classifyAutofillRowState,
-  createLocalPreviewAutofillProvider,
-  formatCellDisplay,
-  resolveLinkedView,
-  runAutofillColumn,
-} from './autofill-views-engine';
 import {
   BaseLinkedViewPlugin,
   parseLinkedViewSpecJson,

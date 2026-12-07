@@ -22,7 +22,11 @@
       "platejs/comments/react": ["./src/react/features/comments/index.ts"],
       "platejs/compiler": ["./src/compiler/index.tsx"],
       "platejs/database": ["./src/features/database/index.ts"],
+      "platejs/database/automations": [
+        "./src/features/database/automations/index.ts"
+      ],
       "platejs/database/react": ["./src/react/features/database/index.ts"],
+      "platejs/database/records": ["./src/features/database/records/index.ts"],
       "platejs/date": ["./src/features/date/index.ts"],
       "platejs/date/react": ["./src/react/features/date/index.ts"],
       "platejs/details": ["./src/features/details/index.ts"],
@@ -34,6 +38,7 @@
       "platejs/docx/import": ["./src/docx/import/index.ts"],
       "platejs/docx/paste": ["./src/docx/paste/index.ts"],
       "platejs/dom": ["./src/dom/index.ts"],
+      "platejs/explainer": ["./src/explainer/index.ts"],
       "platejs/field": ["./src/features/field/index.ts"],
       "platejs/field/react": ["./src/react/features/field/index.ts"],
       "platejs/find": ["./src/features/find/index.ts"],

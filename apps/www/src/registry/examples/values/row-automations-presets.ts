@@ -1,11 +1,11 @@
 import type { Value } from 'platejs';
-
 import type {
   RowAutomationActor,
   RowAutomationRow,
   RowAutomationRule,
   RowButtonDefinition,
-} from '@/registry/components/editor/row-automations-engine';
+} from 'platejs/database/automations';
+
 import {
   type RowAutomationColumnDef,
   formatRowCellValue,

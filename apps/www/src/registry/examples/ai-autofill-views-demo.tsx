@@ -1,11 +1,11 @@
 'use client';
 
 import { RotateCcwIcon } from 'lucide-react';
+import type { DataSourceDefinition } from 'platejs/database/records';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import type { DataSourceDefinition } from '@/registry/components/editor/autofill-views-engine';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import {

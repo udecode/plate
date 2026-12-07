@@ -12,6 +12,8 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/database.tsbuildinfo"
   },
   "exclude": [
+    "../src/features/database/automations/**/*",
+    "../src/features/database/records/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",

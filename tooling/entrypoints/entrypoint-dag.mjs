@@ -352,9 +352,23 @@ export const entrypointDags = {
           'pagination',
         ])
       ),
+      'database/automations': headless(
+        directory('features/database/automations', ['edge-crypto'], [], {
+          edgeSafe: true,
+        })
+      ),
+      'database/records': headless(
+        directory('features/database/records', ['edge-crypto'], [], {
+          edgeSafe: true,
+        })
+      ),
       'docx-html': client(
         privateDirectory('docx/html', ['core', 'docx-internal'])
       ),
+      'edge-crypto': headless(
+        privateDirectory('internal/edge-crypto', [], [], { edgeSafe: true })
+      ),
+      explainer: headless(directory('explainer', [], [], { edgeSafe: true })),
       history: headless(directory('history', [], ['plitejs/history'])),
       timeline: headless(directory('timeline', [], ['plitejs/timeline'])),
       html: client(
@@ -544,11 +558,15 @@ export const entrypointDags = {
         'board/react',
         'code-block/codemirror',
         'compiler',
+        'database/automations',
+        'database/records',
         'docx/export',
         'docx/import',
         'docx/paste',
         'docx-html',
         'docx-internal',
+        'edge-crypto',
+        'explainer',
         'html',
         'html/server',
         'markdown',
@@ -795,6 +813,32 @@ export const assertEntrypointDags = (dags = entrypointDags) => {
         if (!(dependency in entrypoints)) {
           throw new Error(
             `${packageName}/${entrypointName} references unknown entrypoint ${dependency}.`
+          );
+        }
+        if (
+          entrypoint.edgeSafe === true &&
+          entrypoints[dependency].edgeSafe !== true
+        ) {
+          throw new Error(
+            `${packageName}/${entrypointName} is edgeSafe and cannot depend on non-edgeSafe entrypoint ${dependency}.`
+          );
+        }
+      }
+
+      if (entrypoint.edgeSafe === true) {
+        if (entrypoint.runtime !== 'headless') {
+          throw new Error(
+            `${packageName}/${entrypointName} is edgeSafe and must declare runtime "headless".`
+          );
+        }
+        if (entrypoint.externalDependencies.length > 0) {
+          throw new Error(
+            `${packageName}/${entrypointName} is edgeSafe and cannot declare externalDependencies.`
+          );
+        }
+        if ((entrypoint.peerDependencies ?? []).length > 0) {
+          throw new Error(
+            `${packageName}/${entrypointName} is edgeSafe and cannot declare peerDependencies.`
           );
         }
       }
@@ -1094,6 +1138,7 @@ export const getPublicEntrypointRuntimeRows = (dags = entrypointDags) =>
       Object.entries(definition.entrypoints)
         .filter(([, entrypoint]) => entrypoint.public !== false)
         .map(([entrypointName, entrypoint]) => ({
+          edgeSafe: entrypoint.edgeSafe === true,
           entrypointName,
           packageName,
           runtime: entrypoint.runtime,

@@ -1573,11 +1573,6 @@
       ],
       "files": [
         {
-          "path": "src/registry/components/editor/live-explainer-engine.ts",
-          "type": "registry:component",
-          "target": "@components/editor/live-explainer-engine.ts"
-        },
-        {
           "path": "src/registry/components/editor/live-block-engine.ts",
           "type": "registry:component",
           "target": "@components/editor/live-block-engine.ts"
@@ -5000,11 +4995,6 @@
       ],
       "files": [
         {
-          "path": "src/registry/components/editor/live-explainer-engine.ts",
-          "type": "registry:component",
-          "target": "@components/editor/live-explainer-engine.ts"
-        },
-        {
           "path": "src/registry/components/editor/code-block-diagram.tsx",
           "type": "registry:component",
           "target": "@components/editor/code-block-diagram.tsx"
@@ -6648,11 +6638,6 @@
       ],
       "files": [
         {
-          "path": "src/registry/components/editor/records-engine.ts",
-          "type": "registry:lib",
-          "target": "@components/editor/records-engine.ts"
-        },
-        {
           "path": "src/registry/components/editor/records-plugin.ts",
           "type": "registry:lib",
           "target": "@components/editor/records-plugin.ts"
@@ -6705,11 +6690,6 @@
       ],
       "files": [
         {
-          "path": "src/registry/components/editor/records-engine.ts",
-          "type": "registry:lib",
-          "target": "@components/editor/records-engine.ts"
-        },
-        {
           "path": "src/registry/components/editor/records-plugin.ts",
           "type": "registry:lib",
           "target": "@components/editor/records-plugin.ts"
@@ -6737,7 +6717,8 @@
       "title": "Database Portals",
       "description": "Role-scoped database portals over a relational workspace: View as persona switching, row owner scoping, column and cell access rules, approval actions, conditional intake forms, and a wire payload inspector.",
       "dependencies": [
-        "cn"
+        "cn",
+        "platejs"
       ],
       "registryDependencies": [
         "button",
@@ -6745,16 +6726,6 @@
         "textarea"
       ],
       "files": [
-        {
-          "path": "src/registry/components/editor/records-engine.ts",
-          "type": "registry:lib",
-          "target": "@components/editor/records-engine.ts"
-        },
-        {
-          "path": "src/registry/components/editor/portal-engine.ts",
-          "type": "registry:lib",
-          "target": "@components/editor/portal-engine.ts"
-        },
         {
           "path": "src/registry/components/editor/records-portal.tsx",
           "type": "registry:component",
@@ -6777,17 +6748,10 @@
       "name": "records-portal-static",
       "title": "Database Portals Static",
       "description": "Static server renderer that previews what one person sees through a database portal, with schema lock state.",
+      "dependencies": [
+        "platejs"
+      ],
       "files": [
-        {
-          "path": "src/registry/components/editor/records-engine.ts",
-          "type": "registry:lib",
-          "target": "@components/editor/records-engine.ts"
-        },
-        {
-          "path": "src/registry/components/editor/portal-engine.ts",
-          "type": "registry:lib",
-          "target": "@components/editor/portal-engine.ts"
-        },
         {
           "path": "src/registry/components/editor/records-portal-static.tsx",
           "type": "registry:component",
@@ -6822,11 +6786,6 @@
       ],
       "files": [
         {
-          "path": "src/registry/components/editor/row-automations-engine.ts",
-          "type": "registry:lib",
-          "target": "@components/editor/row-automations-engine.ts"
-        },
-        {
           "path": "src/registry/components/editor/row-automations-static.tsx",
           "type": "registry:component",
           "target": "@components/editor/row-automations-static.tsx"
@@ -6854,14 +6813,10 @@
       "title": "Row Automations Static",
       "description": "Static server renderer for row automation tables, button definitions, cron schedules, and recent run logs.",
       "dependencies": [
-        "cn"
+        "cn",
+        "platejs"
       ],
       "files": [
-        {
-          "path": "src/registry/components/editor/row-automations-engine.ts",
-          "type": "registry:lib",
-          "target": "@components/editor/row-automations-engine.ts"
-        },
         {
           "path": "src/registry/components/editor/row-automations-static.tsx",
           "type": "registry:component",
@@ -6885,23 +6840,14 @@
       "title": "Table Import & Styled XLSX Export",
       "description": "Schema-mapped CSV, XLSX, and Airtable table importer with column inference, primary-key Merge with CSV dry-run diffs, and multi-sheet styled XLSX workbook export.",
       "dependencies": [
-        "cn"
+        "cn",
+        "platejs"
       ],
       "registryDependencies": [
         "button",
         "input"
       ],
       "files": [
-        {
-          "path": "src/registry/components/editor/records-engine.ts",
-          "type": "registry:lib",
-          "target": "@components/editor/records-engine.ts"
-        },
-        {
-          "path": "src/registry/components/editor/tableio-engine.ts",
-          "type": "registry:lib",
-          "target": "@components/editor/tableio-engine.ts"
-        },
         {
           "path": "src/registry/components/editor/records-tableio-static.tsx",
           "type": "registry:component",
@@ -6930,19 +6876,10 @@
       "title": "Table Import & Export Static",
       "description": "Static server renderer for Table I/O merge diff reports with summary pills and cell before-and-after previews.",
       "dependencies": [
-        "cn"
+        "cn",
+        "platejs"
       ],
       "files": [
-        {
-          "path": "src/registry/components/editor/records-engine.ts",
-          "type": "registry:lib",
-          "target": "@components/editor/records-engine.ts"
-        },
-        {
-          "path": "src/registry/components/editor/tableio-engine.ts",
-          "type": "registry:lib",
-          "target": "@components/editor/tableio-engine.ts"
-        },
         {
           "path": "src/registry/components/editor/records-tableio-static.tsx",
           "type": "registry:component",
@@ -6974,11 +6911,6 @@
         "button"
       ],
       "files": [
-        {
-          "path": "src/registry/components/editor/autofill-views-engine.ts",
-          "type": "registry:lib",
-          "target": "@components/editor/autofill-views-engine.ts"
-        },
         {
           "path": "src/registry/components/editor/records-autofill-views-plugin.ts",
           "type": "registry:lib",
@@ -7017,11 +6949,6 @@
       ],
       "files": [
         {
-          "path": "src/registry/components/editor/autofill-views-engine.ts",
-          "type": "registry:lib",
-          "target": "@components/editor/autofill-views-engine.ts"
-        },
-        {
           "path": "src/registry/components/editor/records-autofill-views-plugin.ts",
           "type": "registry:lib",
           "target": "@components/editor/records-autofill-views-plugin.ts"
@@ -7049,7 +6976,8 @@
       "title": "Agent Canvas",
       "description": "A chat thread beside a multimodal canvas: Ink steer marks on replies and UI captures, a docked board with Pip, Milo and Sera fairies that cite clusters into chat, and streamed Markdown tables upgraded to live exact-decimal Ledger, Timeline, Chart and Pivot views.",
       "dependencies": [
-        "cn"
+        "cn",
+        "platejs"
       ],
       "registryDependencies": [
         "https://platejs.org/r/plate-ai-icon.json",
@@ -7091,7 +7019,8 @@
       "title": "Agent Canvas Static",
       "description": "Static server renderers for Agent Canvas threads, Ink steer marks, and chat tables with exact-decimal totals and a spend chart.",
       "dependencies": [
-        "cn"
+        "cn",
+        "platejs"
       ],
       "registryDependencies": [
         "https://platejs.org/r/records-static.json"
@@ -10707,7 +10636,8 @@
       "title": "Database Portals",
       "description": "A procurement workspace shared through three portals: vendors edit only their own draft requests, approvers decide on submitted ones with margin in view, and an intake form reveals and requires fields as the amount grows. Switch who you view as and inspect exactly what reaches their browser.",
       "dependencies": [
-        "cn"
+        "cn",
+        "platejs"
       ],
       "registryDependencies": [
         "https://platejs.org/r/records-portal.json",
@@ -10776,6 +10706,9 @@
       "name": "table-io-demo",
       "title": "Table Import & Styled XLSX Export",
       "description": "A revenue operations workspace importing Q4 renewal CSV updates, an Airtable deals base with a duplicate-key conflict, and a formula-bearing .xlsx workbook through a column mapper and primary-key Merge with CSV dry-run diff, then exporting a styled multi-sheet .xlsx package.",
+      "dependencies": [
+        "platejs"
+      ],
       "registryDependencies": [
         "https://platejs.org/r/records-tableio.json"
       ],

@@ -1,6 +1,10 @@
 'use client';
 
 import { FileTextIcon, RotateCcwIcon, XIcon } from 'lucide-react';
+import {
+  parseFrontmatterRecord,
+  type WorkspaceRecord,
+} from 'platejs/database/records';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -19,10 +23,6 @@ import {
   RecordsQueryPlugin,
   RelationalWorkspaceView,
 } from '@/registry/components/editor/records';
-import {
-  type WorkspaceRecord,
-  parseFrontmatterRecord,
-} from '@/registry/components/editor/records-engine';
 import { createRecordsQueryNode } from '@/registry/components/editor/records-plugin';
 import {
   SectorPresetPicker,

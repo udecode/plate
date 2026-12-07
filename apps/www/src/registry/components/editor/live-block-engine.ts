@@ -20,39 +20,38 @@ import {
   property,
 } from 'platejs';
 import type { EditorBlockToolAdapter, EditorBlockToolSchema } from 'platejs/ai';
-import { z } from 'zod';
-
-import {
-  type ExplainerWorkbookCellSnapshot,
-  type ExplainerWorkbookRowSnapshot,
-  type ExplainerWorkbookSheetSnapshot,
-  type ExplainerWorkbookSnapshot,
-  type LiveBlockExplainerBinding,
-  type ResolvedExplainerChartPoint,
-  interpolateExplainerLatex,
-  sanitizeExplainerBindings,
-  validateExplainerDiagramSource,
-} from './live-explainer-engine';
 import {
   type ChartBucket,
   type ChartProjection,
   type DecimalValue,
   type DocumentWorkbookExtraction,
-  type LedgerTableNodeLike,
-  type WorkbookEvaluation,
   evaluateWorkbook,
   formatFormulaScalar,
   formatScaledDecimal,
   isDecimalValue,
+  type LedgerTableNodeLike,
   parseDecimalToScaled,
   scalarToScaled,
-} from './records-engine';
+  type WorkbookEvaluation,
+} from 'platejs/database/records';
+import {
+  type ExplainerWorkbookCellSnapshot,
+  type ExplainerWorkbookRowSnapshot,
+  type ExplainerWorkbookSheetSnapshot,
+  type ExplainerWorkbookSnapshot,
+  interpolateExplainerLatex,
+  type LiveBlockExplainerBinding,
+  type ResolvedExplainerChartPoint,
+  sanitizeExplainerBindings,
+  validateExplainerDiagramSource,
+} from 'platejs/explainer';
+import { z } from 'zod';
 
 export type {
   ExplainerWorkbookSnapshot,
   LiveBlockExplainerBinding,
   ResolvedExplainerChartPoint,
-} from './live-explainer-engine';
+} from 'platejs/explainer';
 export {
   applyRecordsStatusToMermaid,
   computeSensitivityMatrix,
@@ -70,7 +69,7 @@ export {
   syncBoardGraphToMermaid,
   syncMermaidToBoardGraph,
   validateExplainerDiagramSource,
-} from './live-explainer-engine';
+} from 'platejs/explainer';
 
 export const LIVE_BLOCK_TYPE = 'liveBlock' as const;
 export const LIVE_BLOCK_DOC_STATE_SET_NAME = 'liveBlockStateDoc' as const;

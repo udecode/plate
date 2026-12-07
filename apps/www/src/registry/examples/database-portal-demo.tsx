@@ -8,13 +8,13 @@ import {
   RotateCcwIcon,
   TableIcon,
 } from 'lucide-react';
-import * as React from 'react';
-
-import { Button } from '@/components/ui/button';
 import type {
   PortalAccessRule,
   PortalDefinition,
-} from '@/registry/components/editor/portal-engine';
+} from 'platejs/database/records';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
 import {
   DatabasePortalView,
   PortalViewAsBar,

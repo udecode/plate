@@ -1,4 +1,10 @@
 import { cn } from 'cn';
+import {
+  evaluateBasesQuery,
+  evaluateLedgerTable,
+  ledgerEvaluationToRecords,
+  projectChartView,
+} from 'platejs/database/records';
 import * as React from 'react';
 
 import {
@@ -13,12 +19,6 @@ import {
   extractStreamedMarkdownTables,
   renderScreenshotSteerSvg,
 } from './agent-canvas-engine';
-import {
-  evaluateBasesQuery,
-  evaluateLedgerTable,
-  ledgerEvaluationToRecords,
-  projectChartView,
-} from './records-engine';
 import { RecordsChartSvg } from './records-static';
 
 /** A context chip a canvas artifact hands to the chat composer. */

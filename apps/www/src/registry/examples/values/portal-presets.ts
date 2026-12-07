@@ -1,11 +1,10 @@
-import type {
-  PortalAccessRule,
-  PortalDefinition,
-} from '@/registry/components/editor/portal-engine';
 import {
-  type RelationalWorkspaceInput,
   decimal,
-} from '@/registry/components/editor/records-engine';
+  type PortalAccessRule,
+  type PortalDefinition,
+  type RelationalWorkspaceInput,
+} from 'platejs/database/records';
+
 import type { PortalPersona } from '@/registry/components/editor/records-portal';
 
 export const PORTAL_WORKSPACE: RelationalWorkspaceInput = {

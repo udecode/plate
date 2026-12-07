@@ -1,11 +1,10 @@
 import { ElementApi, NodeApi } from 'platejs';
-import type { Editor } from 'platejs/react';
-
 import {
   evaluateLedgerTable,
   exportLedgerCsv,
   sanitizeSpreadsheetCell,
-} from '@/registry/components/editor/records-engine';
+} from 'platejs/database/records';
+import type { Editor } from 'platejs/react';
 
 export type PhotoKind = 'invoice' | 'receipt' | 'whiteboard';
 

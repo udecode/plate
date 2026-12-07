@@ -86,7 +86,6 @@
     {
       "name": "row-automations",
       "files": [
-        "apps/www/src/registry/components/editor/row-automations-engine.ts",
         "apps/www/src/registry/components/editor/row-automations-static.tsx",
         "apps/www/src/registry/components/editor/row-automations.tsx"
       ],

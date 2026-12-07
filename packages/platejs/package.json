@@ -98,10 +98,20 @@
       "import": "./dist/features/database/index.js",
       "default": "./dist/features/database/index.js"
     },
+    "./database/automations": {
+      "types": "./dist/features/database/automations/index.d.ts",
+      "import": "./dist/features/database/automations/index.js",
+      "default": "./dist/features/database/automations/index.js"
+    },
     "./database/react": {
       "types": "./dist/react/features/database/index.d.ts",
       "import": "./dist/react/features/database/index.js",
       "default": "./dist/react/features/database/index.js"
+    },
+    "./database/records": {
+      "types": "./dist/features/database/records/index.d.ts",
+      "import": "./dist/features/database/records/index.js",
+      "default": "./dist/features/database/records/index.js"
     },
     "./date": {
       "types": "./dist/features/date/index.d.ts",
@@ -157,6 +167,11 @@
       "types": "./dist/dom/index.d.ts",
       "import": "./dist/dom/index.js",
       "default": "./dist/dom/index.js"
+    },
+    "./explainer": {
+      "types": "./dist/explainer/index.d.ts",
+      "import": "./dist/explainer/index.js",
+      "default": "./dist/explainer/index.js"
     },
     "./upload": {
       "types": "./dist/features/upload/index.d.ts",
@@ -467,7 +482,9 @@
     "lint:partition:compiler": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs compiler",
     "lint:partition:core": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs core",
     "lint:partition:database": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs database",
+    "lint:partition:database-automations": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs database-automations",
     "lint:partition:database-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs database-react",
+    "lint:partition:database-records": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs database-records",
     "lint:partition:date": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs date",
     "lint:partition:date-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs date-react",
     "lint:partition:details": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs details",
@@ -479,6 +496,8 @@
     "lint:partition:docx-import": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs docx-import",
     "lint:partition:docx-internal": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs docx-internal",
     "lint:partition:docx-paste": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs docx-paste",
+    "lint:partition:edge-crypto": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs edge-crypto",
+    "lint:partition:explainer": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs explainer",
     "lint:partition:field": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs field",
     "lint:partition:field-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs field-react",
     "lint:partition:find": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs find",
@@ -560,7 +579,9 @@
     "test:partition:compiler": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs compiler",
     "test:partition:core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs core",
     "test:partition:database": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database",
+    "test:partition:database-automations": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database-automations",
     "test:partition:database-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database-react",
+    "test:partition:database-records": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database-records",
     "test:partition:date": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs date",
     "test:partition:details": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs details",
     "test:partition:details-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs details-react",
@@ -571,6 +592,7 @@
     "test:partition:docx-import": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-import",
     "test:partition:docx-internal": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-internal",
     "test:partition:docx-paste": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-paste",
+    "test:partition:edge-crypto": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs edge-crypto",
     "test:partition:field": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs field",
     "test:partition:field-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs field-react",
     "test:partition:find": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs find",

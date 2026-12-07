@@ -33,6 +33,17 @@ import { useTheme } from 'next-themes';
 import type { Editor } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { BaseBoardPlugin } from 'platejs/board';
+import {
+  formatStepValue,
+  interpolateExplainerLatex,
+  type LiveBlockExplainerBinding,
+  renderMermaidFlowchartSvg,
+  type ResolveExplainerBindingsResult,
+  resolveExplainerRecordBindings,
+  sanitizeExplainerBindings,
+  svgToSafeDataUrl,
+  validateExplainerDiagramSource,
+} from 'platejs/explainer';
 import { useIsLocked } from 'platejs/lock/react';
 import {
   EditorElement,
@@ -101,17 +112,6 @@ import {
   evaluateExplainerWhatIfWorkbook,
   explainerChartPointsToProjection,
 } from './live-block-engine';
-import {
-  type LiveBlockExplainerBinding,
-  type ResolveExplainerBindingsResult,
-  formatStepValue,
-  interpolateExplainerLatex,
-  renderMermaidFlowchartSvg,
-  resolveExplainerRecordBindings,
-  sanitizeExplainerBindings,
-  svgToSafeDataUrl,
-  validateExplainerDiagramSource,
-} from './live-explainer-engine';
 import {
   type DocumentWorkbook,
   documentWorkbookIndex,

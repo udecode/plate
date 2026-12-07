@@ -26,6 +26,35 @@ import {
 } from 'lucide-react';
 import { type Editor, type Path, defineIndex, NodeApi } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
+import {
+  type BasesEvaluatedRow,
+  type BasesViewType,
+  type DocumentWorkbookExtraction,
+  evaluateBasesQuery,
+  evaluateLedgerTable,
+  evaluateRelationalWorkspace,
+  evaluateWorkbook,
+  exportLedgerCsv,
+  exportRecordsRowsCsv,
+  extractDocumentWorkbook,
+  formatFormulaScalar,
+  formatRoundedDecimal,
+  type FormulaScalar,
+  isBlockedPropertyKey,
+  isDecimalValue,
+  isFormulaError,
+  type LedgerEvaluation,
+  ledgerEvaluationToRecords,
+  type LedgerTableNodeLike,
+  parseBasesQuerySpec,
+  type RecordFieldValue,
+  type RelationalColumnDef,
+  type RelationalEvaluation,
+  type RelationalTableEvaluation,
+  type RelationalWorkspaceInput,
+  type WorkbookEvaluation,
+  type WorkspaceRecord,
+} from 'platejs/database/records';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
   type EditorElementProps,
@@ -67,35 +96,6 @@ import {
   RecordsPivotView,
   RecordsTimelineView,
 } from './records-dataviz';
-import {
-  type BasesEvaluatedRow,
-  type BasesViewType,
-  type DocumentWorkbookExtraction,
-  type FormulaScalar,
-  type LedgerEvaluation,
-  type LedgerTableNodeLike,
-  type RecordFieldValue,
-  type RelationalColumnDef,
-  type RelationalEvaluation,
-  type RelationalTableEvaluation,
-  type RelationalWorkspaceInput,
-  type WorkbookEvaluation,
-  type WorkspaceRecord,
-  evaluateBasesQuery,
-  evaluateLedgerTable,
-  evaluateRelationalWorkspace,
-  evaluateWorkbook,
-  exportLedgerCsv,
-  exportRecordsRowsCsv,
-  extractDocumentWorkbook,
-  formatFormulaScalar,
-  formatRoundedDecimal,
-  isBlockedPropertyKey,
-  isDecimalValue,
-  isFormulaError,
-  ledgerEvaluationToRecords,
-  parseBasesQuerySpec,
-} from './records-engine';
 import { BaseRecordsQueryPlugin } from './records-plugin';
 import {
   TableCellElement,

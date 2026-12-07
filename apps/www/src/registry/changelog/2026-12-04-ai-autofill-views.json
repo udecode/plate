@@ -20,7 +20,6 @@
     {
       "name": "records-autofill-views",
       "files": [
-        "apps/www/src/registry/components/editor/autofill-views-engine.ts",
         "apps/www/src/registry/components/editor/records-autofill-views-plugin.ts",
         "apps/www/src/registry/components/editor/records-autofill-views-static.tsx",
         "apps/www/src/registry/components/editor/records-autofill-views.tsx"
@@ -31,7 +30,6 @@
     {
       "name": "records-autofill-views-static",
       "files": [
-        "apps/www/src/registry/components/editor/autofill-views-engine.ts",
         "apps/www/src/registry/components/editor/records-autofill-views-plugin.ts",
         "apps/www/src/registry/components/editor/records-autofill-views-static.tsx"
       ],

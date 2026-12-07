@@ -19,19 +19,13 @@
   "targets": [
     {
       "name": "records-portal",
-      "files": [
-        "apps/www/src/registry/components/editor/portal-engine.ts",
-        "apps/www/src/registry/components/editor/records-engine.ts",
-        "apps/www/src/registry/components/editor/records-portal.tsx"
-      ],
+      "files": ["apps/www/src/registry/components/editor/records-portal.tsx"],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     },
     {
       "name": "records-portal-static",
       "files": [
-        "apps/www/src/registry/components/editor/portal-engine.ts",
-        "apps/www/src/registry/components/editor/records-engine.ts",
         "apps/www/src/registry/components/editor/records-portal-static.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],

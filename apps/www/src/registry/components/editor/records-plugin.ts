@@ -4,8 +4,6 @@ import {
   definePlugin,
   property,
 } from 'platejs';
-import { getMarkdownFrontmatter } from 'platejs/markdown';
-
 import {
   type BasesChartConfig,
   type BasesEvalOptions,
@@ -14,21 +12,22 @@ import {
   type BasesQueryResult,
   type BasesViewSpec,
   type ChartProjection,
-  type FormulaScalar,
-  type LedgerSummaryKind,
-  type PivotProjection,
-  type WorkspaceFileMeta,
-  type WorkspaceRecord,
-  type WorkspaceRecordResult,
   evaluateBasesQuery,
   formatFormulaScalar,
+  type FormulaScalar,
   isDecimalValue,
+  type LedgerSummaryKind,
   parseBasesQuerySpec,
   parseFrontmatterRecord,
+  type PivotProjection,
   projectChartView,
   projectPivotView,
   projectTimelineView,
-} from './records-engine';
+  type WorkspaceFileMeta,
+  type WorkspaceRecord,
+  type WorkspaceRecordResult,
+} from 'platejs/database/records';
+import { getMarkdownFrontmatter } from 'platejs/markdown';
 
 export const RECORDS_QUERY_TYPE = 'recordsQuery' as const;
 

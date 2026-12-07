@@ -6,6 +6,15 @@ import {
   type UIElement,
 } from '@json-render/core';
 import katex from 'katex';
+import {
+  formatStepValue,
+  interpolateExplainerLatex,
+  renderMermaidFlowchartSvg,
+  resolveExplainerRecordBindings,
+  sanitizeExplainerBindings,
+  svgToSafeDataUrl,
+  validateExplainerDiagramSource,
+} from 'platejs/explainer';
 import { EditorElement, type EditorElementProps } from 'platejs/static';
 import * as React from 'react';
 
@@ -23,15 +32,6 @@ import {
   mergeLiveBlockState,
   sanitizeLiveBlockSpec,
 } from './live-block-engine';
-import {
-  formatStepValue,
-  interpolateExplainerLatex,
-  renderMermaidFlowchartSvg,
-  resolveExplainerRecordBindings,
-  sanitizeExplainerBindings,
-  svgToSafeDataUrl,
-  validateExplainerDiagramSource,
-} from './live-explainer-engine';
 import { RecordsChartSvg, readStaticWorkbook } from './records-static';
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>

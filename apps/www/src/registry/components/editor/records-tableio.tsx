@@ -13,30 +13,6 @@ import {
   TableIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import * as React from 'react';
-
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-
-import type {
-  RelationalScalarColumnDef,
-  RelationalTableInput,
-  RelationalWorkspaceInput,
-} from './records-engine';
-import {
-  TableMergeDiffRows,
-  TableMergeSummaryPills,
-} from './records-tableio-static';
-import type {
-  StyledXlsxExportOptions,
-  TableIoColumnMapping,
-  TableIoFormat,
-  TableIoParseResult,
-  TableIoParsedTable,
-  TableMergeDuplicateKeyPolicy,
-  TableMergeEmptyCellPolicy,
-  TableMergeMode,
-} from './tableio-engine';
 import {
   applyTableMerge,
   exportStyledXlsxWorkbook,
@@ -44,8 +20,28 @@ import {
   parseCsvSource,
   parseXlsxSource,
   planTableMerge,
+  type RelationalScalarColumnDef,
+  type RelationalTableInput,
+  type RelationalWorkspaceInput,
+  type StyledXlsxExportOptions,
   suggestColumnMappings,
-} from './tableio-engine';
+  type TableIoColumnMapping,
+  type TableIoFormat,
+  type TableIoParsedTable,
+  type TableIoParseResult,
+  type TableMergeDuplicateKeyPolicy,
+  type TableMergeEmptyCellPolicy,
+  type TableMergeMode,
+} from 'platejs/database/records';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+
+import {
+  TableMergeDiffRows,
+  TableMergeSummaryPills,
+} from './records-tableio-static';
 
 /** A one-click import source the workbench can load and preview. */
 export type TableIoSource = Readonly<{

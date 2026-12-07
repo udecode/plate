@@ -17,7 +17,14 @@ import {
 } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { availableParallelism, tmpdir } from 'node:os';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import {
+  dirname,
+  join,
+  posix as posixPath,
+  relative,
+  resolve,
+  sep,
+} from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { parse } from '@babel/parser';
@@ -669,9 +676,87 @@ function auditPackedDocs({ docs, files, packageJson }) {
   return errors;
 }
 
+export function auditEdgeSafeExports({ edgeSafeSubpaths, files, packageJson }) {
+  const resolvedSubpaths = new Set(
+    edgeSafeSubpaths ??
+      Object.entries(entrypointDags[packageJson.name]?.entrypoints ?? {})
+        .filter(
+          ([, entrypoint]) =>
+            entrypoint.public !== false && entrypoint.edgeSafe === true
+        )
+        .map(([name]) => (name === 'root' ? '.' : `./${name}`))
+  );
+
+  if (resolvedSubpaths.size === 0) return [];
+
+  const filesByPath = new Map(
+    files.map((file) => [normalizePackedPath(file), file])
+  );
+  const errors = [];
+
+  for (const packageExport of getPublicExports(packageJson)) {
+    if (!resolvedSubpaths.has(packageExport.subpath)) continue;
+    if (!packageExport.importTarget) continue;
+
+    const entryPath = packageExport.importTarget.replace(
+      leadingDotSlashPattern,
+      ''
+    );
+    const queue = [entryPath];
+    const visited = new Set();
+
+    while (queue.length > 0) {
+      const currentPath = queue.shift();
+      if (visited.has(currentPath)) continue;
+      visited.add(currentPath);
+
+      const file = filesByPath.get(currentPath);
+      if (!file) continue;
+
+      const specifiers =
+        file.runtimeSpecifiers ?? collectImportSpecifiers(file.source ?? '');
+
+      for (const specifier of specifiers) {
+        if (specifier.startsWith('.')) {
+          const base = posixPath.normalize(
+            posixPath.join(posixPath.dirname(currentPath), specifier)
+          );
+          const candidate = [base, `${base}.js`, `${base}/index.js`].find(
+            (target) => filesByPath.has(target)
+          );
+
+          if (!candidate) {
+            errors.push(
+              `${packageExport.specifier} (${currentPath}): unresolved relative import "${specifier}" in edgeSafe closure`
+            );
+            continue;
+          }
+
+          if (!visited.has(candidate)) queue.push(candidate);
+          continue;
+        }
+
+        const dependencyName = getDependencyName(specifier);
+        const isBuiltin =
+          specifier.startsWith('node:') ||
+          builtins.has(specifier) ||
+          builtins.has(dependencyName);
+        const kind = isBuiltin ? 'Node builtin' : 'external dependency';
+
+        errors.push(
+          `${packageExport.specifier} (${currentPath}): edgeSafe entrypoint forbids ${kind} import "${specifier}"`
+        );
+      }
+    }
+  }
+
+  return errors;
+}
+
 export function auditPackedPackage({
   allowedPlateRuntime,
   docs,
+  edgeSafeSubpaths,
   files,
   packageJson,
   skills = [],
@@ -815,6 +900,9 @@ export function auditPackedPackage({
   }
 
   errors.push(...auditDeclarationImports(files, declarationImportsByFile));
+  errors.push(
+    ...auditEdgeSafeExports({ edgeSafeSubpaths, files, packageJson })
+  );
 
   if (docs) errors.push(...auditPackedDocs({ docs, files, packageJson }));
 

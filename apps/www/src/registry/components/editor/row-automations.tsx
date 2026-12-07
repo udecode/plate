@@ -9,15 +9,12 @@ import {
   XIcon,
 } from 'lucide-react';
 import { type Descendant, ElementApi, NodeApi } from 'platejs';
-import { BaseLockPlugin } from 'platejs/lock';
-import { useEditor, useEditorSelector } from 'platejs/react';
-import * as React from 'react';
-
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
-
 import {
+  evaluateCronRules,
+  evaluateRowTriggers,
+  executeRowButton,
+  isRowButtonDisabled,
+  projectUpdateRequestView,
   type RowAutomationActor,
   type RowAutomationRow,
   type RowAutomationRule,
@@ -26,14 +23,17 @@ import {
   type RowScalarValue,
   type RowUpdateRequest,
   type RowUpdateRequestDecision,
-  evaluateCronRules,
-  evaluateRowTriggers,
-  executeRowButton,
-  isRowButtonDisabled,
-  projectUpdateRequestView,
   submitRowUpdateRequest,
   unlockApprovedRow,
-} from './row-automations-engine';
+} from 'platejs/database/automations';
+import { BaseLockPlugin } from 'platejs/lock';
+import { useEditor, useEditorSelector } from 'platejs/react';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+
 import {
   type RowAutomationColumnDef,
   describeRowTrigger,

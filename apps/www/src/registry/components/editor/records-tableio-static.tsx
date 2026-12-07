@@ -1,18 +1,16 @@
 import { cn } from 'cn';
 import { ArrowRightIcon } from 'lucide-react';
+import {
+  type DecimalValue,
+  formatFormulaScalar,
+  type FormulaScalar,
+  isDecimalValue,
+  type RelationalTableInput,
+  type TableMergeDiffPlan,
+  type TableMergeDiffSummary,
+  type TableMergeRowAction,
+} from 'platejs/database/records';
 import * as React from 'react';
-
-import type {
-  DecimalValue,
-  FormulaScalar,
-  RelationalTableInput,
-} from './records-engine';
-import { formatFormulaScalar, isDecimalValue } from './records-engine';
-import type {
-  TableMergeDiffPlan,
-  TableMergeDiffSummary,
-  TableMergeRowAction,
-} from './tableio-engine';
 
 const NUMBER_FORMAT = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 4,

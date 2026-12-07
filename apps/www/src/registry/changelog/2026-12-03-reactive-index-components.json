@@ -27,7 +27,6 @@
       "name": "records",
       "files": [
         "apps/www/src/registry/components/editor/records-dataviz.tsx",
-        "apps/www/src/registry/components/editor/records-engine.ts",
         "apps/www/src/registry/components/editor/records-plugin.ts",
         "apps/www/src/registry/components/editor/records-static.tsx",
         "apps/www/src/registry/components/editor/records.tsx"

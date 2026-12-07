@@ -567,9 +567,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     docHref: '/docs/pro/slices/database-block',
     files: [
       '@lib/database/database-block.ts',
-      '@lib/database/records-engine.ts',
       '@lib/database/records-handler.ts',
-      '@lib/database/autofill-views-engine.ts',
       '@lib/database/autofill-views-worker.ts',
       '@lib/database/README.md',
     ],

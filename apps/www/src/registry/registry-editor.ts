@@ -778,10 +778,6 @@ export const editorComponents: Registry['items'] = [
       'CSP-safe Generative UI Live Blocks and Data-Bound Explainers rendered from sanitized json-render specs over copied shadcn components, with two-way Records bindings, Slider/Chart/Diagram/Formula primitives, Collaborative vs Personal CRDT state, SpecStream streaming, and zero-JS RSC static export.',
     files: [
       {
-        path: 'components/editor/live-explainer-engine.ts',
-        type: 'registry:component',
-      },
-      {
         path: 'components/editor/live-block-engine.ts',
         type: 'registry:component',
       },

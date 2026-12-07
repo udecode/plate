@@ -668,10 +668,6 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/live-explainer-engine.ts',
-        type: 'registry:component',
-      },
-      {
         path: 'components/editor/code-block-diagram.tsx',
         type: 'registry:component',
       },
@@ -1517,10 +1513,6 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/records-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/records-plugin.ts',
         type: 'registry:lib',
       },
@@ -1555,10 +1547,6 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/records-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/records-plugin.ts',
         type: 'registry:lib',
       },
@@ -1580,14 +1568,6 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/records-engine.ts',
-        type: 'registry:lib',
-      },
-      {
-        path: 'components/editor/portal-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/records-portal.tsx',
         type: 'registry:component',
       },
@@ -1605,14 +1585,6 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/records-engine.ts',
-        type: 'registry:lib',
-      },
-      {
-        path: 'components/editor/portal-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/records-portal-static.tsx',
         type: 'registry:component',
       },
@@ -1629,10 +1601,6 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
-      {
-        path: 'components/editor/row-automations-engine.ts',
-        type: 'registry:lib',
-      },
       {
         path: 'components/editor/row-automations-static.tsx',
         type: 'registry:component',
@@ -1655,10 +1623,6 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/row-automations-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/row-automations-static.tsx',
         type: 'registry:component',
       },
@@ -1675,14 +1639,6 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
-      {
-        path: 'components/editor/records-engine.ts',
-        type: 'registry:lib',
-      },
-      {
-        path: 'components/editor/tableio-engine.ts',
-        type: 'registry:lib',
-      },
       {
         path: 'components/editor/records-tableio-static.tsx',
         type: 'registry:component',
@@ -1705,14 +1661,6 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/records-engine.ts',
-        type: 'registry:lib',
-      },
-      {
-        path: 'components/editor/tableio-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/records-tableio-static.tsx',
         type: 'registry:component',
       },
@@ -1729,10 +1677,6 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
-      {
-        path: 'components/editor/autofill-views-engine.ts',
-        type: 'registry:lib',
-      },
       {
         path: 'components/editor/records-autofill-views-plugin.ts',
         type: 'registry:lib',
@@ -1758,10 +1702,6 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
-      {
-        path: 'components/editor/autofill-views-engine.ts',
-        type: 'registry:lib',
-      },
       {
         path: 'components/editor/records-autofill-views-plugin.ts',
         type: 'registry:lib',

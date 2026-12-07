@@ -1,12 +1,9 @@
 import { type BaseCodeBlockPlugin, NodeApi } from 'platejs';
+import { renderMermaidFlowchartSvg, svgToSafeDataUrl } from 'platejs/explainer';
 import type { EditorElementProps } from 'platejs/static';
 import * as React from 'react';
 
 import { CodeBlockElementStatic } from '@/registry/components/editor/code-block-static';
-import {
-  renderMermaidFlowchartSvg,
-  svgToSafeDataUrl,
-} from '@/registry/components/editor/live-explainer-engine';
 
 type CodeBlockStaticProps = EditorElementProps<typeof BaseCodeBlockPlugin>;
 

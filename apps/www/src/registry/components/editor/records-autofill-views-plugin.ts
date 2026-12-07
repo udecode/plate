@@ -1,11 +1,10 @@
 import { type DocxTableRow, definePlugin, property } from 'platejs';
-
 import {
   type DataSourceDefinition,
-  type LinkedViewSpec,
   formatCellDisplay,
+  type LinkedViewSpec,
   resolveLinkedView,
-} from './autofill-views-engine';
+} from 'platejs/database/records';
 
 export const LINKED_VIEW_TYPE = 'linkedDatabaseView' as const;
 

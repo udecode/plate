@@ -1,7 +1,7 @@
 import type {
   DataSourceDefinition,
   LinkedViewSpec,
-} from '@/registry/components/editor/autofill-views-engine';
+} from 'platejs/database/records';
 
 export const INITIAL_AUTOFILL_SOURCES: readonly DataSourceDefinition[] = [
   {

@@ -1,12 +1,11 @@
 import type { Value } from 'platejs';
-
 import {
+  decimal,
+  formatFormulaScalar,
   type RelationalWorkspaceInput,
   type RollupAggKind,
   type WorkspaceRecord,
-  decimal,
-  formatFormulaScalar,
-} from '@/registry/components/editor/records-engine';
+} from 'platejs/database/records';
 
 export type RecordsWorkspaceNote = Readonly<{
   label: string;

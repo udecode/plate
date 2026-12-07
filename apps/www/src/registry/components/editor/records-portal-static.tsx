@@ -1,18 +1,15 @@
 import { EyeOffIcon, LockIcon, LockOpenIcon } from 'lucide-react';
-import * as React from 'react';
-
 import {
+  formatFormulaScalar,
+  type FormulaScalar,
+  isDecimalValue,
   type PortalActor,
   type PortalDefinition,
   type PortalProjectedRow,
   projectPortalView,
-} from './portal-engine';
-import {
-  type FormulaScalar,
   type RelationalWorkspaceInput,
-  formatFormulaScalar,
-  isDecimalValue,
-} from './records-engine';
+} from 'platejs/database/records';
+import * as React from 'react';
 
 const NUMBER_FORMAT = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 2,

@@ -1,6 +1,5 @@
 import { cn } from 'cn';
 import { LockIcon } from 'lucide-react';
-
 import type {
   RowAutomationRow,
   RowAutomationRule,
@@ -8,7 +7,7 @@ import type {
   RowAutomationRunStatus,
   RowButtonDefinition,
   RowScalarValue,
-} from './row-automations-engine';
+} from 'platejs/database/automations';
 
 export type RowAutomationColumnDef = Readonly<{
   key: string;

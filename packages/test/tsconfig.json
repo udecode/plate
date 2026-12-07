@@ -32,8 +32,14 @@
       ],
       "platejs/compiler": ["../platejs/src/compiler/index.tsx"],
       "platejs/database": ["../platejs/src/features/database/index.ts"],
+      "platejs/database/automations": [
+        "../platejs/src/features/database/automations/index.ts"
+      ],
       "platejs/database/react": [
         "../platejs/src/react/features/database/index.ts"
+      ],
+      "platejs/database/records": [
+        "../platejs/src/features/database/records/index.ts"
       ],
       "platejs/date": ["../platejs/src/features/date/index.ts"],
       "platejs/date/react": ["../platejs/src/react/features/date/index.ts"],
@@ -48,6 +54,7 @@
       "platejs/docx/import": ["../platejs/src/docx/import/index.ts"],
       "platejs/docx/paste": ["../platejs/src/docx/paste/index.ts"],
       "platejs/dom": ["../platejs/src/dom/index.ts"],
+      "platejs/explainer": ["../platejs/src/explainer/index.ts"],
       "platejs/field": ["../platejs/src/features/field/index.ts"],
       "platejs/field/react": ["../platejs/src/react/features/field/index.ts"],
       "platejs/find": ["../platejs/src/features/find/index.ts"],

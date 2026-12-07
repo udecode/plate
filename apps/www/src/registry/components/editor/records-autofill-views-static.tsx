@@ -1,12 +1,12 @@
-import { type EditorElementProps, EditorElement } from 'platejs/static';
-
 import {
   type ConditionalColorToken,
   type DataSourceDefinition,
-  type MapViewProjection,
   formatCellDisplay,
+  type MapViewProjection,
   resolveLinkedView,
-} from './autofill-views-engine';
+} from 'platejs/database/records';
+import { type EditorElementProps, EditorElement } from 'platejs/static';
+
 import {
   BaseLinkedViewPlugin,
   parseLinkedViewSpecJson,

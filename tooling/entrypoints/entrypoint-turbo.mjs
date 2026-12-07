@@ -605,6 +605,10 @@ const createPartitionTsconfig = (
   );
   const toTsconfigGlob = (glob) => (glob.endsWith('/**') ? `${glob}/*` : glob);
 
+  const isEdgeSafe = definition.taskPartitions[partitionName].every(
+    (entrypointName) => definition.entrypoints[entrypointName].edgeSafe === true
+  );
+
   return {
     compilerOptions: {
       composite: true,
@@ -612,6 +616,12 @@ const createPartitionTsconfig = (
       declarationMap: false,
       emitDeclarationOnly: true,
       incremental: true,
+      ...(isEdgeSafe
+        ? {
+            lib: ['ES2023', 'DOM', 'DOM.Iterable'],
+            types: [],
+          }
+        : {}),
       noEmit: false,
       outDir: `../.turbo/entrypoint-types/${partitionName}`,
       rootDir: '../src',

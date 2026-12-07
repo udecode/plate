@@ -17,6 +17,11 @@ import {
 } from 'lucide-react';
 import type { Editor as PlateEditor } from 'platejs';
 import {
+  type BasesEvaluatedRow,
+  evaluateLedgerTable,
+  ledgerEvaluationToRecords,
+} from 'platejs/database/records';
+import {
   EditorRoot,
   useCreateEditor,
   useEditor,
@@ -76,11 +81,6 @@ import {
   RecordsChartView,
   RecordsTimelineView,
 } from '@/registry/components/editor/records-dataviz';
-import {
-  type BasesEvaluatedRow,
-  evaluateLedgerTable,
-  ledgerEvaluationToRecords,
-} from '@/registry/components/editor/records-engine';
 
 // Replays run the recorded tool durations at 70% so the full trace and table
 // drop land in about two seconds.

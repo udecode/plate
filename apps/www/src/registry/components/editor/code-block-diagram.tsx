@@ -14,6 +14,15 @@ import {
   BaseBoardPlugin,
 } from 'platejs/board';
 import {
+  type ExplainerBoardShapeLike,
+  type ExplainerStatusTone,
+  parseMermaidFlowchart,
+  renderMermaidFlowchartSvg,
+  svgToSafeDataUrl,
+  syncBoardGraphToMermaid,
+  syncMermaidToBoardGraph,
+} from 'platejs/explainer';
+import {
   HistoryPlugin,
   useEditor,
   useEditorReadOnly,
@@ -26,15 +35,6 @@ import type {
   CodeBlockComponent,
   CodeBlockElementProps,
 } from '@/registry/components/editor/code-block-container';
-import {
-  type ExplainerBoardShapeLike,
-  type ExplainerStatusTone,
-  parseMermaidFlowchart,
-  renderMermaidFlowchartSvg,
-  svgToSafeDataUrl,
-  syncBoardGraphToMermaid,
-  syncMermaidToBoardGraph,
-} from '@/registry/components/editor/live-explainer-engine';
 
 const TONE_STROKE: Readonly<Record<ExplainerStatusTone, string>> = {
   default: 'currentColor',

@@ -1,15 +1,14 @@
 import {
-  type RelationalWorkspaceInput,
   decimal,
-} from '@/registry/components/editor/records-engine';
-import type { TableIoSource } from '@/registry/components/editor/records-tableio';
-import {
-  type StyledXlsxExportOptions,
   exportStyledXlsxWorkbook,
   parseAirtableSource,
   parseCsvSource,
   parseXlsxSource,
-} from '@/registry/components/editor/tableio-engine';
+  type RelationalWorkspaceInput,
+  type StyledXlsxExportOptions,
+} from 'platejs/database/records';
+
+import type { TableIoSource } from '@/registry/components/editor/records-tableio';
 
 export const TABLEIO_WORKBOOK_NAME = 'Revenue Operations FY27';
 

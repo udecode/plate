@@ -41,7 +41,9 @@
         "lint:partition:compiler",
         "lint:partition:core",
         "lint:partition:database",
+        "lint:partition:database-automations",
         "lint:partition:database-react",
+        "lint:partition:database-records",
         "lint:partition:date",
         "lint:partition:date-react",
         "lint:partition:details",
@@ -53,6 +55,8 @@
         "lint:partition:docx-import",
         "lint:partition:docx-internal",
         "lint:partition:docx-paste",
+        "lint:partition:edge-crypto",
+        "lint:partition:explainer",
         "lint:partition:field",
         "lint:partition:field-react",
         "lint:partition:find",
@@ -332,7 +336,11 @@
         "!src/docx/internal/**",
         "!src/docx/export/**",
         "!src/docx/import/**",
+        "!src/features/database/automations/**",
+        "!src/features/database/records/**",
         "!src/docx/html/**",
+        "!src/internal/edge-crypto/**",
+        "!src/explainer/**",
         "!src/history/**",
         "!src/timeline/**",
         "!src/html/**",
@@ -454,9 +462,21 @@
         "!test/docx/import/**",
         "!test/docx/import.*",
         "!test/docx/import-*",
+        "!test/features/database/automations/**",
+        "!test/features/database/automations.*",
+        "!test/features/database/automations-*",
+        "!test/features/database/records/**",
+        "!test/features/database/records.*",
+        "!test/features/database/records-*",
         "!test/docx/html/**",
         "!test/docx/html.*",
         "!test/docx/html-*",
+        "!test/internal/edge-crypto/**",
+        "!test/internal/edge-crypto.*",
+        "!test/internal/edge-crypto-*",
+        "!test/explainer/**",
+        "!test/explainer.*",
+        "!test/explainer-*",
         "!test/history/**",
         "!test/history.*",
         "!test/history-*",
@@ -718,9 +738,29 @@
       "dependsOn": ["source-hash:lint-harness"],
       "inputs": [
         "src/features/database/**",
+        "!src/features/database/automations/**",
+        "!src/features/database/records/**",
         "test/features/database/**",
         "test/features/database.*",
-        "test/features/database-*"
+        "test/features/database-*",
+        "!test/features/database/automations/**",
+        "!test/features/database/automations.*",
+        "!test/features/database/automations-*",
+        "!test/features/database/records/**",
+        "!test/features/database/records.*",
+        "!test/features/database/records-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:database-automations": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/features/database/automations/**",
+        "test/features/database/automations/**",
+        "test/features/database/automations.*",
+        "test/features/database/automations-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -733,6 +773,18 @@
         "test/react/features/database/**",
         "test/react/features/database.*",
         "test/react/features/database-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:database-records": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/features/database/records/**",
+        "test/features/database/records/**",
+        "test/features/database/records.*",
+        "test/features/database/records-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -865,6 +917,30 @@
         "test/docx/paste/**",
         "test/docx/paste.*",
         "test/docx/paste-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:edge-crypto": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/internal/edge-crypto/**",
+        "test/internal/edge-crypto/**",
+        "test/internal/edge-crypto.*",
+        "test/internal/edge-crypto-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:explainer": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/explainer/**",
+        "test/explainer/**",
+        "test/explainer.*",
+        "test/explainer-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -1432,9 +1508,21 @@
         "!test/docx/import/**",
         "!test/docx/import.*",
         "!test/docx/import-*",
+        "!test/features/database/automations/**",
+        "!test/features/database/automations.*",
+        "!test/features/database/automations-*",
+        "!test/features/database/records/**",
+        "!test/features/database/records.*",
+        "!test/features/database/records-*",
         "!test/docx/html/**",
         "!test/docx/html.*",
         "!test/docx/html-*",
+        "!test/internal/edge-crypto/**",
+        "!test/internal/edge-crypto.*",
+        "!test/internal/edge-crypto-*",
+        "!test/explainer/**",
+        "!test/explainer.*",
+        "!test/explainer-*",
         "!test/history/**",
         "!test/history.*",
         "!test/history-*",
@@ -2376,7 +2464,11 @@
         "!src/docx/internal/**",
         "!src/docx/export/**",
         "!src/docx/import/**",
+        "!src/features/database/automations/**",
+        "!src/features/database/records/**",
         "!src/docx/html/**",
+        "!src/internal/edge-crypto/**",
+        "!src/explainer/**",
         "!src/history/**",
         "!src/timeline/**",
         "!src/html/**",
@@ -2474,6 +2566,24 @@
       "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
       "inputs": [
         "src/features/database/**",
+        "!src/features/database/automations/**",
+        "!src/features/database/records/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:database-automations": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:edge-crypto",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/features/database/automations/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -2491,6 +2601,22 @@
       ],
       "inputs": [
         "src/react/features/database/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:database-records": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:edge-crypto",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/features/database/records/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -2671,6 +2797,32 @@
       ],
       "inputs": [
         "src/docx/paste/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:edge-crypto": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/internal/edge-crypto/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:explainer": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/explainer/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -3798,7 +3950,9 @@
         "test:partition:compiler",
         "test:partition:core",
         "test:partition:database",
+        "test:partition:database-automations",
         "test:partition:database-react",
+        "test:partition:database-records",
         "test:partition:date",
         "test:partition:details",
         "test:partition:details-react",
@@ -3809,6 +3963,7 @@
         "test:partition:docx-import",
         "test:partition:docx-internal",
         "test:partition:docx-paste",
+        "test:partition:edge-crypto",
         "test:partition:field",
         "test:partition:field-react",
         "test:partition:find",
@@ -4317,7 +4472,11 @@
         "!src/docx/internal/**",
         "!src/docx/export/**",
         "!src/docx/import/**",
+        "!src/features/database/automations/**",
+        "!src/features/database/records/**",
         "!src/docx/html/**",
+        "!src/internal/edge-crypto/**",
+        "!src/explainer/**",
         "!src/history/**",
         "!src/timeline/**",
         "!src/html/**",
@@ -4439,9 +4598,21 @@
         "!test/docx/import/**",
         "!test/docx/import.*",
         "!test/docx/import-*",
+        "!test/features/database/automations/**",
+        "!test/features/database/automations.*",
+        "!test/features/database/automations-*",
+        "!test/features/database/records/**",
+        "!test/features/database/records.*",
+        "!test/features/database/records-*",
         "!test/docx/html/**",
         "!test/docx/html.*",
         "!test/docx/html-*",
+        "!test/internal/edge-crypto/**",
+        "!test/internal/edge-crypto.*",
+        "!test/internal/edge-crypto-*",
+        "!test/explainer/**",
+        "!test/explainer.*",
+        "!test/explainer-*",
         "!test/history/**",
         "!test/history.*",
         "!test/history-*",
@@ -4716,9 +4887,43 @@
       ],
       "inputs": [
         "src/features/database/**",
+        "!src/features/database/automations/**",
+        "!src/features/database/records/**",
         "test/features/database/**",
         "test/features/database.*",
         "test/features/database-*",
+        "!test/features/database/automations/**",
+        "!test/features/database/automations.*",
+        "!test/features/database/automations-*",
+        "!test/features/database/records/**",
+        "!test/features/database/records.*",
+        "!test/features/database/records-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:database-automations": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:database-automations",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/features/database/automations/**",
+        "test/features/database/automations/**",
+        "test/features/database/automations.*",
+        "test/features/database/automations-*",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json"
       ],
       "env": [
@@ -4744,6 +4949,32 @@
         "test/react/features/database/**",
         "test/react/features/database.*",
         "test/react/features/database-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:database-records": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:database-records",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/features/database/records/**",
+        "test/features/database/records/**",
+        "test/features/database/records.*",
+        "test/features/database/records-*",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json"
       ],
       "env": [
@@ -5045,6 +5276,32 @@
         "$TURBO_ROOT$/packages/platejs/src/docx/html/docx-cleaner/__tests__/input/*.html",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
         "src/react/__tests__/TestPlate.tsx"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:edge-crypto": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:edge-crypto",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/internal/edge-crypto/**",
+        "test/internal/edge-crypto/**",
+        "test/internal/edge-crypto.*",
+        "test/internal/edge-crypto-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -6014,9 +6271,21 @@
         "!test/docx/import/**",
         "!test/docx/import.*",
         "!test/docx/import-*",
+        "!test/features/database/automations/**",
+        "!test/features/database/automations.*",
+        "!test/features/database/automations-*",
+        "!test/features/database/records/**",
+        "!test/features/database/records.*",
+        "!test/features/database/records-*",
         "!test/docx/html/**",
         "!test/docx/html.*",
         "!test/docx/html-*",
+        "!test/internal/edge-crypto/**",
+        "!test/internal/edge-crypto.*",
+        "!test/internal/edge-crypto-*",
+        "!test/explainer/**",
+        "!test/explainer.*",
+        "!test/explainer-*",
         "!test/history/**",
         "!test/history.*",
         "!test/history-*",

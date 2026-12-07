@@ -20,10 +20,8 @@
     {
       "name": "records-tableio",
       "files": [
-        "apps/www/src/registry/components/editor/records-engine.ts",
         "apps/www/src/registry/components/editor/records-tableio-static.tsx",
-        "apps/www/src/registry/components/editor/records-tableio.tsx",
-        "apps/www/src/registry/components/editor/tableio-engine.ts"
+        "apps/www/src/registry/components/editor/records-tableio.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
@@ -31,9 +29,7 @@
     {
       "name": "records-tableio-static",
       "files": [
-        "apps/www/src/registry/components/editor/records-engine.ts",
-        "apps/www/src/registry/components/editor/records-tableio-static.tsx",
-        "apps/www/src/registry/components/editor/tableio-engine.ts"
+        "apps/www/src/registry/components/editor/records-tableio-static.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []

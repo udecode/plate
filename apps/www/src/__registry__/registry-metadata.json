@@ -1,5 +1,5 @@
 {
-  "generation": "64331490b3bbfe1e26e5e3f0d387e1c3f9dc41995e415d354d1af585b27e8ed2",
+  "generation": "d757e04e8e989f5c3e2e30fedb4e56405cd1dfa1650d48c81a42f70e89d4dcb8",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -1579,11 +1579,6 @@
         {
           "description": "CSP-safe Generative UI Live Blocks and Data-Bound Explainers rendered from sanitized json-render specs over copied shadcn components, with two-way Records bindings, Slider/Chart/Diagram/Formula primitives, Collaborative vs Personal CRDT state, SpecStream streaming, and zero-JS RSC static export.",
           "files": [
-            {
-              "path": "components/editor/live-explainer-engine.ts",
-              "type": "registry:component",
-              "target": "@components/editor/live-explainer-engine.ts"
-            },
             {
               "path": "components/editor/live-block-engine.ts",
               "type": "registry:component",
@@ -5067,11 +5062,6 @@
         {
           "files": [
             {
-              "path": "components/editor/live-explainer-engine.ts",
-              "type": "registry:component",
-              "target": "@components/editor/live-explainer-engine.ts"
-            },
-            {
               "path": "components/editor/code-block-diagram.tsx",
               "type": "registry:component",
               "target": "@components/editor/code-block-diagram.tsx"
@@ -6729,11 +6719,6 @@
         {
           "files": [
             {
-              "path": "components/editor/records-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/records-engine.ts"
-            },
-            {
               "path": "components/editor/records-plugin.ts",
               "type": "registry:lib",
               "target": "@components/editor/records-plugin.ts"
@@ -6794,11 +6779,6 @@
         {
           "files": [
             {
-              "path": "components/editor/records-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/records-engine.ts"
-            },
-            {
               "path": "components/editor/records-plugin.ts",
               "type": "registry:lib",
               "target": "@components/editor/records-plugin.ts"
@@ -6838,16 +6818,6 @@
         {
           "files": [
             {
-              "path": "components/editor/records-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/records-engine.ts"
-            },
-            {
-              "path": "components/editor/portal-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/portal-engine.ts"
-            },
-            {
               "path": "components/editor/records-portal.tsx",
               "type": "registry:component",
               "target": "@components/editor/records-portal.tsx"
@@ -6869,7 +6839,8 @@
           },
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
             "button",
@@ -6879,16 +6850,6 @@
         },
         {
           "files": [
-            {
-              "path": "components/editor/records-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/records-engine.ts"
-            },
-            {
-              "path": "components/editor/portal-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/portal-engine.ts"
-            },
             {
               "path": "components/editor/records-portal-static.tsx",
               "type": "registry:component",
@@ -6910,16 +6871,12 @@
             ]
           },
           "dependencies": [
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ]
         },
         {
           "files": [
-            {
-              "path": "components/editor/row-automations-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/row-automations-engine.ts"
-            },
             {
               "path": "components/editor/row-automations-static.tsx",
               "type": "registry:component",
@@ -6960,11 +6917,6 @@
         {
           "files": [
             {
-              "path": "components/editor/row-automations-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/row-automations-engine.ts"
-            },
-            {
               "path": "components/editor/row-automations-static.tsx",
               "type": "registry:component",
               "target": "@components/editor/row-automations-static.tsx"
@@ -6986,21 +6938,12 @@
           },
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ]
         },
         {
           "files": [
-            {
-              "path": "components/editor/records-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/records-engine.ts"
-            },
-            {
-              "path": "components/editor/tableio-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/tableio-engine.ts"
-            },
             {
               "path": "components/editor/records-tableio-static.tsx",
               "type": "registry:component",
@@ -7028,7 +6971,8 @@
           },
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
             "button",
@@ -7037,16 +6981,6 @@
         },
         {
           "files": [
-            {
-              "path": "components/editor/records-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/records-engine.ts"
-            },
-            {
-              "path": "components/editor/tableio-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/tableio-engine.ts"
-            },
             {
               "path": "components/editor/records-tableio-static.tsx",
               "type": "registry:component",
@@ -7069,16 +7003,12 @@
           },
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ]
         },
         {
           "files": [
-            {
-              "path": "components/editor/autofill-views-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/autofill-views-engine.ts"
-            },
             {
               "path": "components/editor/records-autofill-views-plugin.ts",
               "type": "registry:lib",
@@ -7121,11 +7051,6 @@
         },
         {
           "files": [
-            {
-              "path": "components/editor/autofill-views-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/autofill-views-engine.ts"
-            },
             {
               "path": "components/editor/records-autofill-views-plugin.ts",
               "type": "registry:lib",
@@ -7190,7 +7115,8 @@
           },
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
             "@plate/plate-ai-icon",
@@ -7227,7 +7153,8 @@
             ]
           },
           "dependencies": [
-            "cn"
+            "cn",
+            "platejs"
           ],
           "registryDependencies": [
             "@plate/records-static"
@@ -10893,7 +10820,8 @@
           "type": "registry:example",
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
             "@plate/records-portal",
@@ -10962,6 +10890,9 @@
           "name": "table-io-demo",
           "title": "Table Import & Styled XLSX Export",
           "type": "registry:example",
+          "dependencies": [
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/records-tableio"
           ]
@@ -17276,11 +17207,6 @@
           "description": "CSP-safe Generative UI Live Blocks and Data-Bound Explainers rendered from sanitized json-render specs over copied shadcn components, with two-way Records bindings, Slider/Chart/Diagram/Formula primitives, Collaborative vs Personal CRDT state, SpecStream streaming, and zero-JS RSC static export.",
           "files": [
             {
-              "path": "components/editor/live-explainer-engine.ts",
-              "type": "registry:component",
-              "target": "@components/editor/live-explainer-engine.ts"
-            },
-            {
               "path": "components/editor/live-block-engine.ts",
               "type": "registry:component",
               "target": "@components/editor/live-block-engine.ts"
@@ -20760,11 +20686,6 @@
         {
           "files": [
             {
-              "path": "components/editor/live-explainer-engine.ts",
-              "type": "registry:component",
-              "target": "@components/editor/live-explainer-engine.ts"
-            },
-            {
               "path": "components/editor/code-block-diagram.tsx",
               "type": "registry:component",
               "target": "@components/editor/code-block-diagram.tsx"
@@ -22422,11 +22343,6 @@
         {
           "files": [
             {
-              "path": "components/editor/records-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/records-engine.ts"
-            },
-            {
               "path": "components/editor/records-plugin.ts",
               "type": "registry:lib",
               "target": "@components/editor/records-plugin.ts"
@@ -22487,11 +22403,6 @@
         {
           "files": [
             {
-              "path": "components/editor/records-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/records-engine.ts"
-            },
-            {
               "path": "components/editor/records-plugin.ts",
               "type": "registry:lib",
               "target": "@components/editor/records-plugin.ts"
@@ -22531,16 +22442,6 @@
         {
           "files": [
             {
-              "path": "components/editor/records-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/records-engine.ts"
-            },
-            {
-              "path": "components/editor/portal-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/portal-engine.ts"
-            },
-            {
               "path": "components/editor/records-portal.tsx",
               "type": "registry:component",
               "target": "@components/editor/records-portal.tsx"
@@ -22562,7 +22463,8 @@
           },
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
             "button",
@@ -22572,16 +22474,6 @@
         },
         {
           "files": [
-            {
-              "path": "components/editor/records-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/records-engine.ts"
-            },
-            {
-              "path": "components/editor/portal-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/portal-engine.ts"
-            },
             {
               "path": "components/editor/records-portal-static.tsx",
               "type": "registry:component",
@@ -22603,16 +22495,12 @@
             ]
           },
           "dependencies": [
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ]
         },
         {
           "files": [
-            {
-              "path": "components/editor/row-automations-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/row-automations-engine.ts"
-            },
             {
               "path": "components/editor/row-automations-static.tsx",
               "type": "registry:component",
@@ -22653,11 +22541,6 @@
         {
           "files": [
             {
-              "path": "components/editor/row-automations-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/row-automations-engine.ts"
-            },
-            {
               "path": "components/editor/row-automations-static.tsx",
               "type": "registry:component",
               "target": "@components/editor/row-automations-static.tsx"
@@ -22679,21 +22562,12 @@
           },
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ]
         },
         {
           "files": [
-            {
-              "path": "components/editor/records-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/records-engine.ts"
-            },
-            {
-              "path": "components/editor/tableio-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/tableio-engine.ts"
-            },
             {
               "path": "components/editor/records-tableio-static.tsx",
               "type": "registry:component",
@@ -22721,7 +22595,8 @@
           },
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
             "button",
@@ -22730,16 +22605,6 @@
         },
         {
           "files": [
-            {
-              "path": "components/editor/records-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/records-engine.ts"
-            },
-            {
-              "path": "components/editor/tableio-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/tableio-engine.ts"
-            },
             {
               "path": "components/editor/records-tableio-static.tsx",
               "type": "registry:component",
@@ -22762,16 +22627,12 @@
           },
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ]
         },
         {
           "files": [
-            {
-              "path": "components/editor/autofill-views-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/autofill-views-engine.ts"
-            },
             {
               "path": "components/editor/records-autofill-views-plugin.ts",
               "type": "registry:lib",
@@ -22814,11 +22675,6 @@
         },
         {
           "files": [
-            {
-              "path": "components/editor/autofill-views-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/autofill-views-engine.ts"
-            },
             {
               "path": "components/editor/records-autofill-views-plugin.ts",
               "type": "registry:lib",
@@ -22883,7 +22739,8 @@
           },
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
             "@plate/plate-ai-icon",
@@ -22920,7 +22777,8 @@
             ]
           },
           "dependencies": [
-            "cn"
+            "cn",
+            "platejs"
           ],
           "registryDependencies": [
             "@plate/records-static"
@@ -26586,7 +26444,8 @@
           "type": "registry:example",
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
             "@plate/records-portal",
@@ -26655,6 +26514,9 @@
           "name": "table-io-demo",
           "title": "Table Import & Styled XLSX Export",
           "type": "registry:example",
+          "dependencies": [
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/records-tableio"
           ]
@@ -32969,11 +32831,6 @@
           "description": "CSP-safe Generative UI Live Blocks and Data-Bound Explainers rendered from sanitized json-render specs over copied shadcn components, with two-way Records bindings, Slider/Chart/Diagram/Formula primitives, Collaborative vs Personal CRDT state, SpecStream streaming, and zero-JS RSC static export.",
           "files": [
             {
-              "path": "components/editor/live-explainer-engine.ts",
-              "type": "registry:component",
-              "target": "@components/editor/live-explainer-engine.ts"
-            },
-            {
               "path": "components/editor/live-block-engine.ts",
               "type": "registry:component",
               "target": "@components/editor/live-block-engine.ts"
@@ -36451,11 +36308,6 @@
         {
           "files": [
             {
-              "path": "components/editor/live-explainer-engine.ts",
-              "type": "registry:component",
-              "target": "@components/editor/live-explainer-engine.ts"
-            },
-            {
               "path": "components/editor/code-block-diagram.tsx",
               "type": "registry:component",
               "target": "@components/editor/code-block-diagram.tsx"
@@ -38113,11 +37965,6 @@
         {
           "files": [
             {
-              "path": "components/editor/records-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/records-engine.ts"
-            },
-            {
               "path": "components/editor/records-plugin.ts",
               "type": "registry:lib",
               "target": "@components/editor/records-plugin.ts"
@@ -38178,11 +38025,6 @@
         {
           "files": [
             {
-              "path": "components/editor/records-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/records-engine.ts"
-            },
-            {
               "path": "components/editor/records-plugin.ts",
               "type": "registry:lib",
               "target": "@components/editor/records-plugin.ts"
@@ -38222,16 +38064,6 @@
         {
           "files": [
             {
-              "path": "components/editor/records-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/records-engine.ts"
-            },
-            {
-              "path": "components/editor/portal-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/portal-engine.ts"
-            },
-            {
               "path": "components/editor/records-portal.tsx",
               "type": "registry:component",
               "target": "@components/editor/records-portal.tsx"
@@ -38253,7 +38085,8 @@
           },
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
             "button",
@@ -38263,16 +38096,6 @@
         },
         {
           "files": [
-            {
-              "path": "components/editor/records-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/records-engine.ts"
-            },
-            {
-              "path": "components/editor/portal-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/portal-engine.ts"
-            },
             {
               "path": "components/editor/records-portal-static.tsx",
               "type": "registry:component",
@@ -38294,16 +38117,12 @@
             ]
           },
           "dependencies": [
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ]
         },
         {
           "files": [
-            {
-              "path": "components/editor/row-automations-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/row-automations-engine.ts"
-            },
             {
               "path": "components/editor/row-automations-static.tsx",
               "type": "registry:component",
@@ -38344,11 +38163,6 @@
         {
           "files": [
             {
-              "path": "components/editor/row-automations-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/row-automations-engine.ts"
-            },
-            {
               "path": "components/editor/row-automations-static.tsx",
               "type": "registry:component",
               "target": "@components/editor/row-automations-static.tsx"
@@ -38370,21 +38184,12 @@
           },
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ]
         },
         {
           "files": [
-            {
-              "path": "components/editor/records-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/records-engine.ts"
-            },
-            {
-              "path": "components/editor/tableio-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/tableio-engine.ts"
-            },
             {
               "path": "components/editor/records-tableio-static.tsx",
               "type": "registry:component",
@@ -38412,7 +38217,8 @@
           },
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
             "button",
@@ -38421,16 +38227,6 @@
         },
         {
           "files": [
-            {
-              "path": "components/editor/records-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/records-engine.ts"
-            },
-            {
-              "path": "components/editor/tableio-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/tableio-engine.ts"
-            },
             {
               "path": "components/editor/records-tableio-static.tsx",
               "type": "registry:component",
@@ -38453,16 +38249,12 @@
           },
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ]
         },
         {
           "files": [
-            {
-              "path": "components/editor/autofill-views-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/autofill-views-engine.ts"
-            },
             {
               "path": "components/editor/records-autofill-views-plugin.ts",
               "type": "registry:lib",
@@ -38505,11 +38297,6 @@
         },
         {
           "files": [
-            {
-              "path": "components/editor/autofill-views-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/autofill-views-engine.ts"
-            },
             {
               "path": "components/editor/records-autofill-views-plugin.ts",
               "type": "registry:lib",
@@ -38574,7 +38361,8 @@
           },
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
             "@plate/plate-ai-icon",
@@ -38611,7 +38399,8 @@
             ]
           },
           "dependencies": [
-            "cn"
+            "cn",
+            "platejs"
           ],
           "registryDependencies": [
             "@plate/records-static"
@@ -42277,7 +42066,8 @@
           "type": "registry:example",
           "dependencies": [
             "cn",
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
             "@plate/records-portal",
@@ -42346,6 +42136,9 @@
           "name": "table-io-demo",
           "title": "Table Import & Styled XLSX Export",
           "type": "registry:example",
+          "dependencies": [
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/records-tableio"
           ]
