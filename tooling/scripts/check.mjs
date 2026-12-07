@@ -3580,6 +3580,48 @@ export const steps = [
     standaloneLockfiles: true,
   },
   {
+    name: 'private-business-tests',
+    cores: 3,
+    holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
+    private: true,
+    run: 'pnpm turbo run build --filter=plitejs --filter=platejs && pnpm --dir business run check:artifacts && pnpm --dir business test',
+    fix: 'Fix business/ security tests or artifacts and rerun pnpm check private-business-tests',
+    invariant:
+      'All business/ security kernel, compliance-pdf, and security-proof canary specs pass against built plitejs and platejs dist.',
+    affected: (files) =>
+      files.some(
+        (file) =>
+          file.startsWith('business/') ||
+          ((file.startsWith('packages/plitejs/src/') ||
+            file.startsWith('packages/platejs/src/')) &&
+            !TEST.test(file))
+      ),
+    key: [],
+    filesOnly: true,
+  },
+  {
+    name: 'private-plate-verify',
+    cores: 3,
+    holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
+    private: true,
+    run: 'pnpm turbo run build --filter=plitejs --filter=platejs && pnpm --dir plate-verify typecheck && pnpm --dir plate-verify build && pnpm --dir plate-verify test',
+    fix: 'Fix plate-verify/ typecheck, bundle build, or must-fail canary failures and rerun pnpm check private-plate-verify',
+    invariant:
+      'plate-verify typechecks, builds dist/plate-verify.mjs, and passes all must-fail mutation-canary and integration tests against built plitejs and platejs dist.',
+    affected: (files) =>
+      files.some(
+        (file) =>
+          file.startsWith('plate-verify/') ||
+          file.startsWith('business/src/registry/') ||
+          file === 'packages/cli/package.json' ||
+          ((file.startsWith('packages/plitejs/src/') ||
+            file.startsWith('packages/platejs/src/')) &&
+            !TEST.test(file))
+      ),
+    key: [],
+    filesOnly: true,
+  },
+  {
     name: 'private-imports',
     land: true,
     run: 'node tooling/scripts/git-private.mjs imports',
