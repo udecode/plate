@@ -97,7 +97,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
-          key: turbo-pkg-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'packages/**/src/**', 'packages/**/package.json', 'packages/**/tsdown*', 'packages/**/tsconfig*.json', 'packages/**/turbo.json', 'tooling/config/**', 'tooling/scripts/check-package-build-artifacts.mjs', 'tooling/scripts/check-package-declaration-brands.mjs', 'tooling/scripts/finalize-plate-declarations.mjs', 'tooling/scripts/fix-declaration-specifiers.mjs') }}
+          key: turbo-pkg-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ hashFiles('packages/**/src/**', 'packages/**/package.json', 'packages/**/tsdown*', 'packages/**/tsconfig*.json', 'packages/**/turbo.json', 'tooling/config/**', 'tooling/scripts/check-package-build-artifacts.mjs', 'tooling/scripts/check-package-declaration-brands.mjs', 'tooling/scripts/finalize-plate-declarations.mjs', 'tooling/scripts/fix-declaration-specifiers.mjs') }}
           restore-keys: |
             turbo-pkg-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
