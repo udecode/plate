@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-fix-slide-markdown-and-citation-snippets",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-fix-slide-markdown-and-citation-snippets.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Parse inline Markdown in AI-generated slides and strip table separators from citation excerpts",
+  "targets": [
+    {
+      "name": "deck",
+      "files": [
+        "apps/www/src/registry/components/editor/deck-design.ts",
+        "apps/www/src/registry/components/editor/deck-lenses.ts",
+        "apps/www/src/registry/components/editor/deck-presenter.tsx",
+        "apps/www/src/registry/components/editor/deck-toolbar-button.tsx",
+        "apps/www/src/registry/components/editor/deck-workbench.tsx",
+        "apps/www/src/registry/components/editor/deck.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-ai-chat-demo",
+      "files": [
+        "apps/www/src/registry/examples/values/workspace-ai-chat-value.ts",
+        "apps/www/src/registry/examples/workspace-ai-chat-demo.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-deck-parse-inline-markdown-ai-ab335c1e",
+      "kind": "fix",
+      "summary": "Parse inline Markdown in AI-generated slides and strip table separators from citation excerpts",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["deck", "workspace-ai-drawer", "workspace-ai-chat-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-fix-slide-markdown-and-citation-snippets",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

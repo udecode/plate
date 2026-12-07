@@ -1,7 +1,23 @@
 'use client';
 
 import { Check, Frame, Undo2, X } from 'lucide-react';
-import { createEditorView, type Editor, type Value } from 'platejs';
+import {
+  type Descendant,
+  type Editor,
+  type Value,
+  BaseBoldPlugin,
+  BaseCodePlugin,
+  BaseHighlightPlugin,
+  BaseItalicPlugin,
+  BaseLinkPlugin,
+  BaseParagraphPlugin,
+  BaseStrikethroughPlugin,
+  BaseUnderlinePlugin,
+  createEditor,
+  createEditorView,
+  ElementApi,
+  TextApi,
+} from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import {
   type DeckJsonNode,
@@ -9,6 +25,7 @@ import {
   type DeckThemeTokens,
   extractDeckNodeText,
 } from 'platejs/deck';
+import { MarkdownPlugin } from 'platejs/markdown';
 import { useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -22,6 +39,7 @@ import {
   type DeckReadabilityIssue,
   checkDeckDesignContrast,
 } from '@/registry/components/editor/deck-design';
+import { MarkdownKit } from '@/registry/components/editor/markdown';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 export type DeckSlideLayoutKind =
@@ -375,7 +393,7 @@ export function checkSlideDensityWarnings(
     const slide = slides[idx];
 
     if (!slide) continue;
-    const label = `Slide ${idx + 1} ("${slide.title}")`;
+    const label = `Slide ${idx + 1} ("${deckInlineMarkdownToPlainText(slide.title)}")`;
     let emittedSlideWarning = false;
 
     if (slide.bullets && slide.bullets.length > DECK_SLIDE_MAX_BULLETS) {
@@ -386,12 +404,16 @@ export function checkSlideDensityWarnings(
     }
 
     const longBullet = slide.bullets?.find(
-      (bullet) => bullet.length > DECK_SLIDE_MAX_BULLET_CHARS
+      (bullet) =>
+        deckInlineMarkdownToPlainText(bullet).length >
+        DECK_SLIDE_MAX_BULLET_CHARS
     );
 
     if (longBullet) {
+      const visibleLength = deckInlineMarkdownToPlainText(longBullet).length;
+
       warnings.push(
-        `${label} has a long bullet (${longBullet.length} chars); shorten copy to avoid 16:9 overflow.`
+        `${label} has a long bullet (${visibleLength} chars); shorten copy to avoid 16:9 overflow.`
       );
       emittedSlideWarning = true;
     }
@@ -588,8 +610,107 @@ function parsePipeRow(line: string): string[] | null {
   return cells.length >= 2 ? cells : null;
 }
 
+const DECK_INLINE_LINK_SCHEMES = [
+  'http',
+  'https',
+  'mailto',
+  'tel',
+  'prompt-cite-ref',
+];
+
+const INLINE_MARKDOWN_HINT_RE =
+  /[*_`~[\]\\<&]|https?:\/\/|www\.|:[a-z0-9_+-]+:/i;
+
+let cachedDeckInlineEditor: Editor | null = null;
+
+function getDeckInlineMarkdownEditor(): Editor {
+  if (!cachedDeckInlineEditor) {
+    cachedDeckInlineEditor = createEditor({
+      plugins: [
+        BaseParagraphPlugin,
+        BaseBoldPlugin,
+        BaseItalicPlugin,
+        BaseUnderlinePlugin,
+        BaseCodePlugin,
+        BaseStrikethroughPlugin,
+        BaseHighlightPlugin,
+        BaseLinkPlugin.configure({
+          initialState: { allowedSchemes: DECK_INLINE_LINK_SCHEMES },
+        }),
+        ...MarkdownKit,
+      ],
+    });
+  }
+
+  return cachedDeckInlineEditor;
+}
+
+function collectInlineNodes(
+  nodes: readonly Descendant[],
+  out: DeckJsonNode[],
+  editor: Editor
+): void {
+  for (const node of nodes) {
+    if (TextApi.isText(node)) {
+      out.push(node);
+      continue;
+    }
+
+    if (ElementApi.isElement(node)) {
+      if (editor.read.schema.isInline(node)) {
+        out.push(node);
+      } else {
+        if (out.length > 0) out.push({ text: ' ' });
+        collectInlineNodes(node.children, out, editor);
+      }
+    }
+  }
+}
+
+/**
+ * Parse inline Markdown (`**bold**`, `*italic*`, `` `code` ``, `~~strike~~`,
+ * `[label](url)`) into Plate inline nodes using Plate's own `MarkdownPlugin`.
+ */
+export function parseDeckInlineMarkdown(
+  raw: string,
+  transform?: (text: string) => string
+): readonly DeckJsonNode[] {
+  const source = transform ? transform(raw) : raw;
+
+  if (source.length === 0) return [{ text: '' }];
+  if (!INLINE_MARKDOWN_HINT_RE.test(source)) return [{ text: source }];
+
+  const editor = getDeckInlineMarkdownEditor();
+  const { api } = editor.plugin(MarkdownPlugin);
+  const inlineResult = api.parseInline(source, { lossPolicy: 'allow' });
+
+  if (inlineResult.ok && inlineResult.slice.content.length > 0) {
+    return inlineResult.slice.content;
+  }
+
+  const sliceResult = api.parseSlice(source, { lossPolicy: 'allow' });
+
+  if (sliceResult.ok && sliceResult.slice.content.length > 0) {
+    const flattened: DeckJsonNode[] = [];
+
+    collectInlineNodes(sliceResult.slice.content, flattened, editor);
+
+    if (flattened.length > 0) return flattened;
+  }
+
+  return [{ text: source }];
+}
+
+function deckInlineMarkdownToPlainText(raw: string): string {
+  if (!INLINE_MARKDOWN_HINT_RE.test(raw)) return raw;
+
+  const children = parseDeckInlineMarkdown(raw);
+
+  return extractDeckNodeText({ children }).trim() || raw;
+}
+
 function isSeparatorRow(cells: readonly string[]): boolean {
-  return cells.every((cell) => /^:?-{2,}:?$/.test(cell));
+  return cells.every((cell) => /^:?-{1,}:?$/.test(cell));
 }
 
 function buildSlideFromSection(
@@ -957,7 +1078,9 @@ export function parseOutlineToSlidePlan(
   return {
     slides,
     source: 'offline',
-    title: options.title?.trim() || slides[0]?.title || 'Slide Deck',
+    title: deckInlineMarkdownToPlainText(
+      options.title?.trim() || slides[0]?.title || 'Slide Deck'
+    ),
     warnings: warnings.length > 0 ? warnings : undefined,
   };
 }
@@ -1171,12 +1294,13 @@ function parseAiCandidate(
 
   if (slides.length === 0) return null;
 
-  const title =
+  const title = deckInlineMarkdownToPlainText(
     isRecord(payload) &&
-    typeof payload.title === 'string' &&
-    payload.title.trim()
+      typeof payload.title === 'string' &&
+      payload.title.trim()
       ? payload.title.trim()
-      : (slides[0]?.title ?? 'Slide Deck');
+      : (slides[0]?.title ?? 'Slide Deck')
+  );
 
   const densityWarnings = checkSlideDensityWarnings(slides);
 
@@ -1252,46 +1376,6 @@ export async function generateDeckLayoutPlan(
   }
 }
 
-const INLINE_MD_TOKEN_RE =
-  /`([^`\n]+)`|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|\*([^*\n]+)\*/g;
-
-function parseDeckInlineMarkdown(raw: string): DeckJsonNode[] {
-  if (raw.length === 0) return [{ text: '' }];
-
-  const leaves: DeckJsonNode[] = [];
-  let lastIndex = 0;
-
-  INLINE_MD_TOKEN_RE.lastIndex = 0;
-
-  for (const match of raw.matchAll(INLINE_MD_TOKEN_RE)) {
-    const idx = match.index ?? 0;
-
-    if (idx > lastIndex) {
-      leaves.push({ text: raw.slice(lastIndex, idx) });
-    }
-
-    if (match[1] !== undefined) {
-      leaves.push({ code: true, text: match[1] });
-    } else if (match[2] !== undefined) {
-      leaves.push({ bold: true, text: match[2] });
-    } else if (match[3] !== undefined) {
-      leaves.push({ bold: true, text: match[3] });
-    } else if (match[4] !== undefined) {
-      leaves.push({ strikethrough: true, text: match[4] });
-    } else if (match[5] !== undefined) {
-      leaves.push({ italic: true, text: match[5] });
-    }
-
-    lastIndex = idx + match[0].length;
-  }
-
-  if (lastIndex < raw.length) {
-    leaves.push({ text: raw.slice(lastIndex) });
-  }
-
-  return leaves.length > 0 ? leaves : [{ text: raw }];
-}
-
 /**
  * Compile a typed `DeckLayoutPlan` into canonical Plate v2 AST blocks ready
  * for `projectDeck`, `<DeckPresenter>`, and `@plate-pro/deck` HTML/PDF/PPTX
@@ -1299,9 +1383,14 @@ function parseDeckInlineMarkdown(raw: string): DeckJsonNode[] {
  */
 export function compileSlidePlanToPlateBlocks(
   plan: DeckLayoutPlan,
-  options: Readonly<{ allowLiveBlock?: boolean }> = {}
+  options: Readonly<{
+    allowLiveBlock?: boolean;
+    transformInline?: (text: string) => string;
+  }> = {}
 ): readonly DeckJsonNode[] {
   const allowLiveBlock = options.allowLiveBlock ?? true;
+  const inline = (value: string) =>
+    parseDeckInlineMarkdown(value, options.transformInline);
   const blocks: DeckJsonNode[] = [];
 
   for (let i = 0; i < plan.slides.length; i += 1) {
@@ -1309,16 +1398,17 @@ export function compileSlidePlanToPlateBlocks(
 
     if (!slide) continue;
     const isTitleSlide = i === 0 && slide.layout === 'title';
+    const plainSlideTitle = deckInlineMarkdownToPlainText(slide.title);
 
     blocks.push({
-      children: [{ text: slide.title }],
+      children: inline(slide.title),
       level: isTitleSlide ? 1 : 2,
       type: 'heading',
     });
 
     if (slide.subtitle) {
       blocks.push({
-        children: parseDeckInlineMarkdown(slide.subtitle),
+        children: inline(slide.subtitle),
         type: 'paragraph',
       });
     }
@@ -1330,7 +1420,7 @@ export function compileSlidePlanToPlateBlocks(
 
           if (col.heading) {
             colChildren.push({
-              children: [{ text: col.heading }],
+              children: inline(col.heading),
               level: 3,
               type: 'heading',
             });
@@ -1338,7 +1428,7 @@ export function compileSlidePlanToPlateBlocks(
 
           for (const bullet of col.bullets) {
             colChildren.push({
-              children: parseDeckInlineMarkdown(bullet),
+              children: inline(bullet),
               indent: 1,
               listType: 'bulleted',
               type: 'paragraph',
@@ -1391,9 +1481,11 @@ export function compileSlidePlanToPlateBlocks(
           };
           elements[`metric-${mIdx}`] = {
             props: {
-              ...(item.caption ? { caption: item.caption } : {}),
-              label: item.label,
-              value: item.value,
+              ...(item.caption
+                ? { caption: deckInlineMarkdownToPlainText(item.caption) }
+                : {}),
+              label: deckInlineMarkdownToPlainText(item.label),
+              value: deckInlineMarkdownToPlainText(item.value),
             },
             type: 'Metric',
           };
@@ -1405,11 +1497,11 @@ export function compileSlidePlanToPlateBlocks(
           spec: {
             elements,
             root: 'root',
-            title: slide.title,
+            title: plainSlideTitle,
           },
           stateMode: 'document',
           stateVersion: 1,
-          title: slide.title,
+          title: plainSlideTitle,
           type: 'liveBlock',
         });
       } else {
@@ -1417,18 +1509,14 @@ export function compileSlidePlanToPlateBlocks(
           children: slide.metrics.map((item) => ({
             children: [
               {
-                children: [{ text: item.value }],
+                children: inline(item.value),
                 level: 3,
                 type: 'heading',
               },
               {
-                children: [
-                  {
-                    text: item.caption
-                      ? `${item.label} (${item.caption})`
-                      : item.label,
-                  },
-                ],
+                children: inline(
+                  item.caption ? `${item.label} (${item.caption})` : item.label
+                ),
                 type: 'paragraph',
               },
             ],
@@ -1442,6 +1530,10 @@ export function compileSlidePlanToPlateBlocks(
 
     if (slide.chart && slide.chart.data.length > 0) {
       if (allowLiveBlock) {
+        const chartTitle = deckInlineMarkdownToPlainText(
+          slide.chart.title ?? slide.title
+        );
+
         blocks.push({
           children: [{ text: '' }],
           id: `live-deck-${slide.id ?? i + 1}-chart`,
@@ -1450,9 +1542,15 @@ export function compileSlidePlanToPlateBlocks(
               chart: {
                 props: {
                   chartType: slide.chart.chartType ?? 'bar',
-                  data: slide.chart.data,
+                  data: slide.chart.data.map((pt) => ({
+                    ...pt,
+                    ...(pt.display
+                      ? { display: deckInlineMarkdownToPlainText(pt.display) }
+                      : {}),
+                    label: deckInlineMarkdownToPlainText(pt.label),
+                  })),
                   height: 280,
-                  title: slide.chart.title ?? slide.title,
+                  title: chartTitle,
                 },
                 type: 'Chart',
               },
@@ -1463,11 +1561,11 @@ export function compileSlidePlanToPlateBlocks(
               },
             },
             root: 'root',
-            title: slide.chart.title ?? slide.title,
+            title: chartTitle,
           },
           stateMode: 'document',
           stateVersion: 1,
-          title: slide.chart.title ?? slide.title,
+          title: chartTitle,
           type: 'liveBlock',
         });
       } else {
@@ -1495,15 +1593,13 @@ export function compileSlidePlanToPlateBlocks(
             ...slide.chart.data.map((pt) => ({
               children: [
                 {
-                  children: [
-                    { children: [{ text: pt.label }], type: 'paragraph' },
-                  ],
+                  children: [{ children: inline(pt.label), type: 'paragraph' }],
                   type: 'tableCell',
                 },
                 {
                   children: [
                     {
-                      children: [{ text: pt.display ?? String(pt.value) }],
+                      children: inline(pt.display ?? String(pt.value)),
                       type: 'paragraph',
                     },
                   ],
@@ -1520,6 +1616,10 @@ export function compileSlidePlanToPlateBlocks(
 
     if (slide.diagram?.source) {
       if (allowLiveBlock) {
+        const diagramTitle = deckInlineMarkdownToPlainText(
+          slide.diagram.title ?? slide.title
+        );
+
         blocks.push({
           children: [{ text: '' }],
           id: `live-deck-${slide.id ?? i + 1}-diagram`,
@@ -1529,7 +1629,7 @@ export function compileSlidePlanToPlateBlocks(
                 props: {
                   height: 300,
                   source: slide.diagram.source,
-                  title: slide.diagram.title ?? slide.title,
+                  title: diagramTitle,
                 },
                 type: 'Diagram',
               },
@@ -1540,11 +1640,11 @@ export function compileSlidePlanToPlateBlocks(
               },
             },
             root: 'root',
-            title: slide.diagram.title ?? slide.title,
+            title: diagramTitle,
           },
           stateMode: 'document',
           stateVersion: 1,
-          title: slide.diagram.title ?? slide.title,
+          title: diagramTitle,
           type: 'liveBlock',
         });
       } else {
@@ -1569,9 +1669,7 @@ export function compileSlidePlanToPlateBlocks(
     if (table && table.headers.length > 0) {
       const headerRow: DeckJsonNode = {
         children: table.headers.map((header) => ({
-          children: [
-            { children: parseDeckInlineMarkdown(header), type: 'paragraph' },
-          ],
+          children: [{ children: inline(header), type: 'paragraph' }],
           header: true,
           type: 'tableCell',
         })),
@@ -1580,10 +1678,7 @@ export function compileSlidePlanToPlateBlocks(
       const bodyRows: DeckJsonNode[] = table.rows.map((row) => ({
         children: table.headers.map((_, colIdx) => ({
           children: [
-            {
-              children: parseDeckInlineMarkdown(row[colIdx] ?? ''),
-              type: 'paragraph',
-            },
+            { children: inline(row[colIdx] ?? ''), type: 'paragraph' },
           ],
           type: 'tableCell',
         })),
@@ -1599,7 +1694,7 @@ export function compileSlidePlanToPlateBlocks(
     if (slide.bullets && slide.bullets.length > 0) {
       for (const bullet of slide.bullets) {
         blocks.push({
-          children: parseDeckInlineMarkdown(bullet),
+          children: inline(bullet),
           indent: 1,
           listType: 'bulleted',
           type: 'paragraph',
@@ -1611,7 +1706,7 @@ export function compileSlidePlanToPlateBlocks(
       blocks.push({
         children: [
           {
-            children: parseDeckInlineMarkdown(slide.callout.text),
+            children: inline(slide.callout.text),
             type: 'paragraph',
           },
         ],
@@ -1635,7 +1730,7 @@ export function compileSlidePlanToPlateBlocks(
         children: [
           { children: [{ text: 'Speaker notes' }], type: 'summary' },
           ...noteLines.map((line) => ({
-            children: [{ text: line }],
+            children: inline(line),
             type: 'paragraph',
           })),
         ],
@@ -1821,6 +1916,9 @@ export function useDeckLayoutController(
     options.defaultMode ?? (authoredAvailable ? 'propose' : 'insert')
   );
   const [plan, setPlan] = React.useState<DeckLayoutPlan | null>(null);
+  const [previewTitles, setPreviewTitles] = React.useState<readonly string[]>(
+    []
+  );
   const [isGenerating, setIsGenerating] = React.useState(false);
   const [lastResult, setLastResult] =
     React.useState<DeckLayoutApplyResult | null>(null);
@@ -1862,6 +1960,11 @@ export function useDeckLayoutController(
 
         if (!controller.signal.aborted) {
           setPlan(nextPlan);
+          setPreviewTitles(
+            nextPlan.slides.map((slide) =>
+              deckInlineMarkdownToPlainText(slide.title)
+            )
+          );
         }
 
         return nextPlan;
@@ -1907,8 +2010,15 @@ export function useDeckLayoutController(
 
   const loadSample = React.useCallback(() => {
     setOutline(SAMPLE_OUTLINE);
-    setPlan(
-      parseOutlineToSlidePlan(SAMPLE_OUTLINE, { maxSlides: options.maxSlides })
+    const samplePlan = parseOutlineToSlidePlan(SAMPLE_OUTLINE, {
+      maxSlides: options.maxSlides,
+    });
+
+    setPlan(samplePlan);
+    setPreviewTitles(
+      samplePlan.slides.map((slide) =>
+        deckInlineMarkdownToPlainText(slide.title)
+      )
     );
   }, [options.maxSlides]);
 
@@ -1924,6 +2034,7 @@ export function useDeckLayoutController(
     mode,
     outline,
     plan,
+    previewTitles,
     setMode,
     setOutline,
   };
@@ -2112,7 +2223,7 @@ export function DeckLayoutPanel({
               key={slide.id ?? `${slide.layout}-${slide.title}`}
             >
               <span className="truncate font-medium">
-                {idx + 1}. {slide.title}
+                {idx + 1}. {controller.previewTitles[idx] ?? slide.title}
               </span>
               <div className="flex shrink-0 items-center gap-1">
                 {slide.notes && <Badge variant="outline">Notes</Badge>}

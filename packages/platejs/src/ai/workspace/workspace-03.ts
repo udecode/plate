@@ -318,7 +318,15 @@ export function evaluateSearchOrAskQuery(input: {
 
     if (score <= 0) continue;
 
-    const snippetSource = page.markdown.replace(/\s+/g, ' ').trim();
+    const snippetSource = page.markdown
+      .replace(/^\s*\|?(?:\s*:?-{1,}:?\s*\|)+\s*:?-{1,}:?\s*\|?\s*$/gm, ' ')
+      .replace(/^\s*(?:[-*_]\s*){3,}$/gm, ' ')
+      .replace(/```[^\n]*/g, ' ')
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/[#>*_`|~]+/g, ' ')
+      .replace(/(?:^|\s):?-{3,}:?(?=\s|$)/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
     const snippet = truncateSurrogateSafe(snippetSource, 140);
     scored.push({
       kind: page.kind,

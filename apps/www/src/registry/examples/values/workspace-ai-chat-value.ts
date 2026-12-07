@@ -367,20 +367,54 @@ export async function* streamWorkspaceAiReply(
 export function respondToWorkspaceAi({
   blocks = [],
   context,
+  mode,
   page,
   query,
   source,
 }: WorkspaceAiRequest): WorkspaceAiReply {
   const pageId = page?.pageId ?? '';
+  const wantsSlides = mode === 'slides' || /\b(deck|slides)\b/i.test(query);
   const wantsEdit =
-    source === 'task' ||
-    /\b(add|draft|write|fix|tighten|shorten|rewrite|mitigat)/i.test(query);
+    !wantsSlides &&
+    (source === 'task' ||
+      /\b(add|draft|write|fix|tighten|shorten|rewrite|mitigat)/i.test(query));
   const wantsTighten = /\b(tighten|shorten|rewrite)/i.test(query);
   const extra = context.attachedPageIds.filter((id) => id !== pageId).length;
 
   if (!page) {
     return {
       text: 'No page is attached. Re-attach the active page or mention one with @ so I know what to read.',
+    };
+  }
+  if (wantsSlides) {
+    const cited = [
+      pageId,
+      ...context.attachedPageIds.filter((id) => id !== pageId),
+    ].flatMap((id) => WORKSPACE_PAGES.find((item) => item.pageId === id) ?? []);
+
+    return {
+      citations: cited.map((item) => ({
+        pageId: item.pageId,
+        snippet:
+          '| Milestone | Date | Owner |\n| :-------------- | :------------------ | :------------------ |\n| **Workspace Sync** | Nov 18 | Business rollout |',
+        title: item.title,
+      })),
+      text: [
+        `# **${page.title}** Deck`,
+        '- **Launch:** Ship Workspace Sync to *Business* teams on `Nov 18` [1].',
+        '- **Rollout:** Follow with Pro teams a week later via [Launch Plan](https://platejs.org) [1].',
+        '- **Risks:** Mitigate ~~untracked~~ importer beta gaps before GA.',
+        '> Keep **support playbooks** ready ahead of launch week [1].',
+        '',
+        '---',
+        '',
+        '## Rollout & Risk Matrix',
+        '| **Area** | Target | Status |',
+        '| :-------------- | :------------------ | :------------------ |',
+        '| **Workspace Sync** | `Nov 18` GA [1] | On track for *Business* |',
+        '| **Vault Importer** | Beta flag [1] | Guarded rollout |',
+      ].join('\n'),
+      trace: cited.map((item) => ({ label: `Read ${item.title}` })),
     };
   }
   if (wantsEdit) {

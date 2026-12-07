@@ -114,6 +114,7 @@ import {
   type WorkspaceMemberRole,
 } from 'platejs/ai/workspace';
 import { AuthoredPlugin } from 'platejs/authored';
+import { projectDeck } from 'platejs/deck';
 import { type MarkdownStream, MarkdownPlugin } from 'platejs/markdown';
 import {
   type Editor,
@@ -2285,6 +2286,23 @@ const hostnameOf = (url: string) => {
 
 const MAX_SHOWN_CITATIONS = 3;
 
+const TABLE_SEPARATOR_ROW_RE =
+  /^\s*\|?(?:\s*:?-{1,}:?\s*\|)+\s*:?-{1,}:?\s*\|?\s*$/gm;
+const HORIZONTAL_RULE_LINE_RE = /^\s*(?:[-*_]\s*){3,}$/gm;
+const TABLE_ALIGNMENT_TOKEN_RE = /(?:^|\s):?-{3,}:?(?=\s|$)/g;
+
+/** Strips raw Markdown syntax and table-alignment separator dashes from plain excerpts. */
+const sanitizePlainSnippet = (raw: string): string =>
+  raw
+    .replaceAll(TABLE_SEPARATOR_ROW_RE, ' ')
+    .replaceAll(HORIZONTAL_RULE_LINE_RE, ' ')
+    .replaceAll(/```[^\n]*/g, ' ')
+    .replaceAll(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replaceAll(/[#>*_`|~]+/g, ' ')
+    .replaceAll(TABLE_ALIGNMENT_TOKEN_RE, ' ')
+    .replaceAll(/\s+/g, ' ')
+    .trim();
+
 /** Numbers reply citations 1..N, in the order the inline `[n]` markers use. */
 const toInlineCitations = (
   citations: readonly WorkspaceAiCitation[]
@@ -2292,13 +2310,16 @@ const toInlineCitations = (
   citations.map((citation, index) => {
     const url = citationUrl(citation);
     const web = citation.kind === 'web' || (!citation.kind && url !== null);
+    const snippet = citation.snippet
+      ? sanitizePlainSnippet(citation.snippet)
+      : undefined;
 
     return {
       ...(citation.blockId ? { blockId: citation.blockId } : {}),
       index: index + 1,
       kind: web ? 'web' : 'page',
       ...(web ? {} : { pageId: citation.pageId }),
-      ...(citation.snippet ? { snippet: citation.snippet } : {}),
+      ...(snippet ? { snippet } : {}),
       title: citation.title,
       ...(web ? { url: url ?? citation.pageId } : {}),
     };
@@ -2414,12 +2435,18 @@ const replyDeckPlan = (
 
 /** Slide stage preview for a Slides reply, with Present, Insert and Create page. */
 function DeckPreviewCard({
+  citations,
   creatingPage,
+  markdownEditor,
+  onCitationJump,
   onCreatePage,
   onInsert,
   plan,
 }: {
+  citations?: readonly PromptInlineCitation[];
   creatingPage: boolean;
+  markdownEditor: ReturnType<typeof useCreateEditor>;
+  onCitationJump?: (citation: PromptInlineCitation) => void;
   onCreatePage?: () => void;
   onInsert?: (blocks: Value) => boolean;
   plan: DeckLayoutPlan;
@@ -2427,13 +2454,35 @@ function DeckPreviewCard({
   const [slideIndex, setSlideIndex] = React.useState(0);
   const [insertFailed, setInsertFailed] = React.useState(false);
   const [presenting, setPresenting] = React.useState<Editor | null>(null);
-  const count = plan.slides.length;
-  const index = Math.min(slideIndex, count - 1);
-  const slide = plan.slides[index];
-  const blocks = () =>
+  const replyCitations = React.useMemo<ReplyCitations | null>(
+    () =>
+      citations && citations.length > 0
+        ? { citations, onJump: onCitationJump }
+        : null,
+    [citations, onCitationJump]
+  );
+  const previewBlocks = React.useMemo(
+    () =>
+      compileSlidePlanToPlateBlocks(plan, {
+        allowLiveBlock: false,
+        transformInline:
+          citations && citations.length > 0
+            ? (text) => linkifyInlineCitations(text, citations)
+            : undefined,
+      }) as Value,
+    [citations, plan]
+  );
+  const projected = React.useMemo(
+    () => projectDeck({ children: previewBlocks }),
+    [previewBlocks]
+  );
+  const count = projected.slides.length;
+  const index = Math.min(slideIndex, Math.max(0, count - 1));
+  const activeSlide = projected.slides[index];
+  const insertBlocks = () =>
     compileSlidePlanToPlateBlocks(plan, { allowLiveBlock: false }) as Value;
 
-  if (!slide) return null;
+  if (!activeSlide) return null;
 
   return (
     <section
@@ -2441,33 +2490,28 @@ function DeckPreviewCard({
       className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/80 bg-muted/30 p-2"
       data-workspace-ai-deck-preview={count}
     >
-      <div
-        className="flex aspect-video w-full min-w-0 flex-col gap-1.5 overflow-hidden rounded-lg border border-border/80 bg-background px-4 py-3 text-start shadow-xs"
-        data-slot="workspace-ai-deck-stage"
-      >
-        <p className="line-clamp-2 text-sm leading-snug font-semibold text-foreground">
-          {slide.title}
-        </p>
-        {slide.subtitle && (
-          <p className="line-clamp-1 text-xs text-muted-foreground">
-            {slide.subtitle}
-          </p>
-        )}
-        {slide.bullets && slide.bullets.length > 0 && (
-          <ul className="flex min-w-0 list-disc flex-col gap-0.5 ps-4 text-xs text-foreground/90">
-            {slide.bullets.slice(0, 5).map((bullet) => (
-              <li className="line-clamp-1" key={bullet}>
-                {bullet}
-              </li>
-            ))}
-          </ul>
-        )}
-        {slide.callout && (
-          <p className="line-clamp-2 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
-            {slide.callout.text}
-          </p>
-        )}
-      </div>
+      <ReplyCitationsContext value={replyCitations}>
+        <div
+          className="flex aspect-video w-full min-w-0 flex-col overflow-y-auto rounded-lg border border-border/80 bg-background px-4 py-3 text-start shadow-xs"
+          data-slot="workspace-ai-deck-stage"
+        >
+          <EditorStatic
+            className={cn(
+              'text-xs leading-snug text-foreground/90 break-words [&_[data-slot=editor-content]]:p-0',
+              '[&_:is(h1,h2)]:mt-0 [&_:is(h1,h2)]:mb-1.5 [&_:is(h1,h2)]:text-sm [&_:is(h1,h2)]:leading-snug [&_:is(h1,h2)]:font-semibold [&_:is(h1,h2)]:text-foreground',
+              '[&_h3]:mt-1 [&_h3]:mb-0.5 [&_h3]:text-xs [&_h3]:font-semibold',
+              '[&_p]:my-0.5 [&_p]:text-xs [&_p]:leading-snug',
+              '[&_strong]:font-semibold [&_strong]:text-foreground',
+              '[&_table]:my-1.5 [&_table]:w-full [&_table]:text-[11px] [&_td]:px-2 [&_td]:py-1 [&_th]:px-2 [&_th]:py-1',
+              '[&_pre]:my-1 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:p-2 [&_pre]:text-[11px]',
+              '[&_[data-editor-node=element][role=listitem]]:my-0.5'
+            )}
+            editor={markdownEditor}
+            fragment={activeSlide.document.children as Value}
+            variant="none"
+          />
+        </div>
+      </ReplyCitationsContext>
       <div className="flex min-w-0 flex-wrap items-center gap-1">
         <Button
           aria-label="Previous slide"
@@ -2503,8 +2547,8 @@ function DeckPreviewCard({
             onClick={() =>
               setPresenting(
                 createEditor({
-                  initialValue: { children: blocks() },
-                  plugins: BaseEditorKit,
+                  initialValue: { children: previewBlocks },
+                  plugins: REPLY_MARKDOWN_PLUGINS,
                 })
               )
             }
@@ -2518,7 +2562,7 @@ function DeckPreviewCard({
             <Button
               className="text-muted-foreground"
               data-workspace-ai-deck-insert=""
-              onClick={() => setInsertFailed(!onInsert(blocks()))}
+              onClick={() => setInsertFailed(!onInsert(insertBlocks()))}
               size="xs"
               variant="ghost"
             >
@@ -2547,17 +2591,20 @@ function DeckPreviewCard({
         </p>
       )}
       {presenting && (
-        <React.Suspense fallback={null}>
-          <DeckPresenter
-            editable={false}
-            editor={presenting}
-            mode="static"
-            onOpenChange={(next) => {
-              if (!next) setPresenting(null);
-            }}
-            open
-          />
-        </React.Suspense>
+        <ReplyCitationsContext value={replyCitations}>
+          <React.Suspense fallback={null}>
+            <DeckPresenter
+              editable={false}
+              editor={presenting}
+              mode="static"
+              onOpenChange={(next) => {
+                if (!next) setPresenting(null);
+              }}
+              open
+              presentation={REPLY_MARKDOWN_PLUGINS}
+            />
+          </React.Suspense>
+        </ReplyCitationsContext>
       )}
     </section>
   );
@@ -2764,7 +2811,10 @@ function AssistantMessage({
       )}
       {deckPlan && (
         <DeckPreviewCard
+          citations={inlineCitations}
           creatingPage={creatingPage}
+          markdownEditor={markdownEditor}
+          onCitationJump={onCitationJump}
           onCreatePage={
             onCreatePage ? () => onCreatePage(deckPlan.title) : undefined
           }
@@ -3130,7 +3180,7 @@ export function WorkspaceSearchOrAsk({
                     )}
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">
-                    {hit.snippet}
+                    {sanitizePlainSnippet(hit.snippet)}
                   </span>
                 </span>
               </button>
@@ -4422,6 +4472,32 @@ export function WorkspaceAiDrawer({
           })
       );
 
+  const parseReplyMarkdownBlocks = (raw: string): Value => {
+    const trimmed = raw.trim();
+
+    if (!trimmed) return [];
+
+    const parsed = markdownEditor
+      .plugin(MarkdownPlugin)
+      .api.parseSlice(trimmed, { lossPolicy: 'allow' });
+
+    if (
+      parsed.ok &&
+      ElementApi.isElementList(parsed.slice.content) &&
+      parsed.slice.content.length > 0
+    ) {
+      return parsed.slice.content;
+    }
+
+    return trimmed
+      .split(/\n{2,}/)
+      .filter((paragraph) => paragraph.trim())
+      .map((paragraph) => ({
+        children: [{ text: paragraph }],
+        type: 'paragraph',
+      }));
+  };
+
   const produceTaskRun: AgentTaskRunProducer = async ({ skill, task }) => {
     const reply = await readReply(
       respond({
@@ -4438,13 +4514,7 @@ export function WorkspaceAiDrawer({
     );
 
     return {
-      blocks: (reply?.text ?? '')
-        .split(/\n{2,}/)
-        .filter((paragraph) => paragraph.trim())
-        .map((paragraph) => ({
-          children: [{ text: paragraph }],
-          type: 'paragraph',
-        })),
+      blocks: parseReplyMarkdownBlocks(reply?.text ?? ''),
       toolCalls: [],
     };
   };
@@ -5705,19 +5775,28 @@ export function WorkspaceAiDrawer({
 
     const block = editor.read.nodes.block();
     const at = [block ? (block[1][0] ?? 0) + 1 : editor.read.children().length];
+    const parsedBlocks = parseReplyMarkdownBlocks(text);
 
-    editor.update((tx) => {
-      tx.nodes.insert(
-        text
-          .split(/\n{2,}/)
-          .filter((paragraph) => paragraph.trim())
-          .map((paragraph) => ({
-            children: [{ text: paragraph }],
-            type: 'paragraph',
-          })),
-        { at }
-      );
-    });
+    if (parsedBlocks.length === 0) return;
+
+    try {
+      editor.update((tx) => {
+        tx.nodes.insert(parsedBlocks, { at });
+      });
+    } catch {
+      editor.update((tx) => {
+        tx.nodes.insert(
+          text
+            .split(/\n{2,}/)
+            .filter((paragraph) => paragraph.trim())
+            .map((paragraph) => ({
+              children: [{ text: paragraph }],
+              type: 'paragraph',
+            })),
+          { at }
+        );
+      });
+    }
   };
 
   const addFiles = (files: FileList | readonly File[] | null) => {
