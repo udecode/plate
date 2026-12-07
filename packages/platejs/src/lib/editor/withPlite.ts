@@ -403,6 +403,113 @@ const assertPlateOwnedElementTypes = (
   }
 };
 
+type CompiledPlateBlueprintEntry = Readonly<{
+  applicationSchema?: ReturnType<typeof compileEditorApplicationSchema>;
+  applicationSchemaPlugin?: RuntimePluginReference;
+  hasCompletePluginSchema: boolean;
+  identityId?: string;
+  identityVersion?: number;
+  model: ReturnType<typeof compilePlateModel>;
+  pluginSnapshots: ReadonlyArray<
+    Readonly<{
+      initialState: unknown;
+      name: string;
+      schema: unknown;
+      targetPlugins: unknown;
+    }>
+  >;
+  schema?: EditorApplicationSchema;
+  schemaFoundation?: RuntimePluginReference;
+}>;
+
+const COMPILED_PLATE_BLUEPRINTS = new WeakMap<
+  object,
+  CompiledPlateBlueprintEntry[]
+>();
+
+const samePluginArray = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+    return false;
+  }
+
+  for (let i = 0; i < a.length; i++) {
+    const left = a[i];
+    const right = b[i];
+
+    if (left === right) continue;
+    if (
+      left &&
+      right &&
+      typeof left === 'object' &&
+      typeof right === 'object' &&
+      'name' in left &&
+      'name' in right &&
+      (left as { name?: unknown }).name === (right as { name?: unknown }).name
+    ) {
+      continue;
+    }
+
+    return false;
+  }
+
+  return true;
+};
+
+const sameShallowState = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true;
+  if (
+    !a ||
+    !b ||
+    typeof a !== 'object' ||
+    typeof b !== 'object' ||
+    Array.isArray(a) ||
+    Array.isArray(b)
+  ) {
+    return false;
+  }
+
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (
+      !Object.hasOwn(b, key) ||
+      (a as Record<string, unknown>)[key] !==
+        (b as Record<string, unknown>)[key]
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const matchesBlueprintPluginList = (
+  snapshots: CompiledPlateBlueprintEntry['pluginSnapshots'],
+  pluginList: readonly AnyBasePlugin[]
+): boolean => {
+  if (snapshots.length !== pluginList.length) return false;
+
+  for (let i = 0; i < pluginList.length; i++) {
+    const snap = snapshots[i];
+    const plugin = pluginList[i];
+
+    if (
+      snap.name !== plugin.name ||
+      snap.schema !== plugin.schema ||
+      !samePluginArray(snap.targetPlugins, plugin.targetPlugins) ||
+      (typeof plugin.schema === 'function' &&
+        !sameShallowState(snap.initialState, plugin.initialState))
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
 const createPlateSchemaPlugins = (
   editor: Editor,
   identityOptions: EditorSchemaIdentity | undefined,
@@ -412,27 +519,39 @@ const createPlateSchemaPlugins = (
   publicationSchema: EditorApplicationSchema | undefined,
   pluginInputs: readonly RuntimePluginReference[],
   applicationSchema?: ReturnType<typeof compileEditorApplicationSchema>,
-  applicationName?: string
+  applicationName?: string,
+  cachedBlueprint?: Readonly<{
+    applicationSchemaPlugin?: RuntimePluginReference;
+    hasCompletePluginSchema: boolean;
+    schemaFoundation?: RuntimePluginReference;
+  }>
 ): readonly InternalPluginPublicationEntry[] => {
-  const hasCompletePluginSchema = containsCompleteEditorSchema(runtimePlugins);
-  const definition = {
-    groups: model.contribution.groups ?? {},
-    root:
-      applicationSchema?.root ??
-      createPlateBlockContent({
-        default: { type: 'paragraph' },
-        min: 1,
-      }),
-  };
-  const schemaFoundation = hasCompletePluginSchema
-    ? undefined
-    : identityOptions
-      ? defineEditorSchema(`schema:${identityOptions.id}`, {
-          ...definition,
-          id: identityOptions.id,
-          version: identityOptions.version,
-        })
-      : defineEditorSchema('schema:derived', definition);
+  const hasCompletePluginSchema =
+    cachedBlueprint?.hasCompletePluginSchema ??
+    containsCompleteEditorSchema(runtimePlugins);
+  const schemaFoundation = cachedBlueprint
+    ? cachedBlueprint.schemaFoundation
+    : hasCompletePluginSchema
+      ? undefined
+      : (() => {
+          const definition = {
+            groups: model.contribution.groups ?? {},
+            root:
+              applicationSchema?.root ??
+              createPlateBlockContent({
+                default: { type: 'paragraph' },
+                min: 1,
+              }),
+          };
+
+          return identityOptions
+            ? defineEditorSchema(`schema:${identityOptions.id}`, {
+                ...definition,
+                id: identityOptions.id,
+                version: identityOptions.version,
+              })
+            : defineEditorSchema('schema:derived', definition);
+        })();
   const { formatPlugins, runtime } = withCompiledPlateModelCandidate(
     editor,
     model,
@@ -451,11 +570,16 @@ const createPlateSchemaPlugins = (
       };
     }
   );
-  const applicationSchemaPlugin = applicationSchema
-    ? defineRuntimePlugin(`schema:application:${applicationName ?? 'editor'}`, {
-        schema: applicationSchema.contribution,
-      })
-    : undefined;
+  const applicationSchemaPlugin = cachedBlueprint
+    ? cachedBlueprint.applicationSchemaPlugin
+    : applicationSchema
+      ? defineRuntimePlugin(
+          `schema:application:${applicationName ?? 'editor'}`,
+          {
+            schema: applicationSchema.contribution,
+          }
+        )
+      : undefined;
   let publishedPluginList: readonly AnyBasePlugin[] | undefined;
   const modelPlugin = defineRuntimePlugin('coreModel', {
     validate: ({ schema: schemaApi }) => {
@@ -508,18 +632,104 @@ const createPlateConfiguration = (
   pluginList: readonly AnyBasePlugin[],
   plugins: readonly RuntimePluginReference[],
   userPlugins: readonly BasePluginInput[],
-  schema?: EditorApplicationSchema
+  schema?: EditorApplicationSchema,
+  sourcePluginsKey?: object
 ) =>
   withCompiledPlatePluginCandidate(editor, pluginList, () => {
-    const authoredModel = compilePlateModel(editor);
-    const applicationSchema = compileEditorApplicationSchema(
-      authoredModel,
-      schema
-    );
-    const model = applyEditorApplicationSchema(
-      authoredModel,
-      applicationSchema?.contribution
-    );
+    const hasCompletePluginSchema = containsCompleteEditorSchema(plugins);
+    const identityId = identity?.id;
+    const identityVersion = identity?.version;
+    let blueprint: CompiledPlateBlueprintEntry | undefined;
+
+    if (sourcePluginsKey) {
+      const entries = COMPILED_PLATE_BLUEPRINTS.get(sourcePluginsKey);
+
+      if (entries) {
+        for (const entry of entries) {
+          if (
+            entry.schema === schema &&
+            entry.hasCompletePluginSchema === hasCompletePluginSchema &&
+            entry.identityId === identityId &&
+            entry.identityVersion === identityVersion &&
+            matchesBlueprintPluginList(entry.pluginSnapshots, pluginList)
+          ) {
+            blueprint = entry;
+            break;
+          }
+        }
+      }
+    }
+
+    let model: ReturnType<typeof compilePlateModel>;
+    let applicationSchema: ReturnType<typeof compileEditorApplicationSchema>;
+
+    if (blueprint) {
+      ({ applicationSchema, model } = blueprint);
+    } else {
+      const authoredModel = compilePlateModel(editor);
+      applicationSchema = compileEditorApplicationSchema(authoredModel, schema);
+      model = applyEditorApplicationSchema(
+        authoredModel,
+        applicationSchema?.contribution
+      );
+
+      if (sourcePluginsKey) {
+        const schemaFoundation = hasCompletePluginSchema
+          ? undefined
+          : (() => {
+              const definition = {
+                groups: model.contribution.groups ?? {},
+                root:
+                  applicationSchema?.root ??
+                  createPlateBlockContent({
+                    default: { type: 'paragraph' },
+                    min: 1,
+                  }),
+              };
+
+              return identity
+                ? defineEditorSchema(`schema:${identity.id}`, {
+                    ...definition,
+                    id: identity.id,
+                    version: identity.version,
+                  })
+                : defineEditorSchema('schema:derived', definition);
+            })();
+        const applicationSchemaPlugin = applicationSchema
+          ? defineRuntimePlugin(
+              `schema:application:${schema?.id ?? 'editor'}`,
+              {
+                schema: applicationSchema.contribution,
+              }
+            )
+          : undefined;
+        const created: CompiledPlateBlueprintEntry = {
+          applicationSchema,
+          applicationSchemaPlugin,
+          hasCompletePluginSchema,
+          identityId,
+          identityVersion,
+          model,
+          pluginSnapshots: pluginList.map((plugin) => ({
+            initialState: plugin.initialState,
+            name: plugin.name,
+            schema: plugin.schema,
+            targetPlugins: plugin.targetPlugins,
+          })),
+          schema,
+          schemaFoundation,
+        };
+        const entries = COMPILED_PLATE_BLUEPRINTS.get(sourcePluginsKey);
+
+        if (entries) {
+          if (entries.length < 8) entries.push(created);
+        } else {
+          COMPILED_PLATE_BLUEPRINTS.set(sourcePluginsKey, [created]);
+        }
+        blueprint = created;
+      }
+    }
+
     const modelPlugins = createPlateSchemaPlugins(
       editor,
       identity,
@@ -529,7 +739,8 @@ const createPlateConfiguration = (
       schema,
       Object.freeze([...userPlugins, ...plugins]),
       applicationSchema,
-      schema?.id
+      schema?.id,
+      blueprint
     );
     return Object.freeze({
       entries: Object.freeze([...modelPlugins]),
@@ -634,20 +845,44 @@ const installPlateModelAccessors = (editor: Editor) => {
   };
 };
 
+const PORTAL_CANDIDATES_CACHE = new WeakMap<
+  object,
+  ReadonlyArray<{
+    createPortal: typeof createPlatePluginPortal;
+    descriptor: AnyBasePlugin;
+    sources: ReturnType<typeof getPluginSourceReferences>;
+  }>
+>();
+
 const withPlatePluginPortalCandidates = <T>(
   editor: Editor,
   sources: Parameters<typeof collectPlatePluginSourceCandidates>[0],
   run: () => T
-): T =>
-  withPluginPortalCandidates(
-    editor,
-    collectPlatePluginSourceCandidates(sources).map((descriptor) => ({
-      createPortal: createPlatePluginPortal,
-      descriptor,
-      sources: getPluginSourceReferences(descriptor),
-    })),
-    run
-  );
+): T => {
+  let portalCandidates =
+    !Array.isArray(sources) && typeof sources === 'object' && sources !== null
+      ? PORTAL_CANDIDATES_CACHE.get(sources)
+      : undefined;
+
+  if (!portalCandidates) {
+    portalCandidates = collectPlatePluginSourceCandidates(sources).map(
+      (descriptor) => ({
+        createPortal: createPlatePluginPortal,
+        descriptor,
+        sources: getPluginSourceReferences(descriptor),
+      })
+    );
+    if (
+      !Array.isArray(sources) &&
+      typeof sources === 'object' &&
+      sources !== null
+    ) {
+      PORTAL_CANDIDATES_CACHE.set(sources, portalCandidates);
+    }
+  }
+
+  return withPluginPortalCandidates(editor, portalCandidates, run);
+};
 
 const installPlateRuntimePlugins = (
   editor: Editor,
@@ -658,7 +893,8 @@ const installPlateRuntimePlugins = (
     initialSelection?: PersistedSelection;
     initialValue?: () => SnapshotInput;
   }>,
-  schema?: EditorApplicationSchema
+  schema?: EditorApplicationSchema,
+  sourcePluginsKey?: object
 ) => {
   let restoreModelAccessors: (() => void) | undefined;
 
@@ -669,7 +905,8 @@ const installPlateRuntimePlugins = (
       getPlateRuntime(editor).pluginList,
       plugins,
       userPlugins,
-      schema
+      schema,
+      sourcePluginsKey
     );
 
     withCompiledPlateModelCandidate(editor, configuration.model, () => {
@@ -869,6 +1106,7 @@ const prepareInitialPlatePlugins = (
     return {
       identity,
       restore,
+      sourcePlugins,
       userPlugins: sourcePlugins.user,
       withSchemaCandidate: <T>(run: () => T): T =>
         withPlatePluginPortalCandidates(editor, sourcePlugins, () =>
@@ -946,7 +1184,7 @@ export const buildEditor = <TEditor extends Editor = Editor>(
       plugins: pluginInputs.plate,
       schema,
     });
-    const { identity, userPlugins } = prepared;
+    const { identity, sourcePlugins, userPlugins } = prepared;
 
     prepared.withSchemaCandidate(() => {
       installPlateRuntimePlugins(
@@ -973,7 +1211,8 @@ export const buildEditor = <TEditor extends Editor = Editor>(
                       : initialValue,
                 }),
             },
-        schema
+        schema,
+        sourcePlugins
       );
     });
 

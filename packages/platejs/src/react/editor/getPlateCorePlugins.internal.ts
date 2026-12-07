@@ -22,9 +22,11 @@ export type ReactCorePlugins = readonly [
   typeof ParagraphPlugin,
 ];
 
-export const getPlateCorePlugins = (): ReactCorePlugins => [
+const REACT_CORE_PLUGINS: ReactCorePlugins = Object.freeze([
   ReactDOMPlugin,
   ReactPlugin,
   NavigationFeedbackPlugin,
   ParagraphPlugin,
-];
+] as const);
+
+export const getPlateCorePlugins = (): ReactCorePlugins => REACT_CORE_PLUGINS;

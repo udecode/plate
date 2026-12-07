@@ -271,6 +271,35 @@ const isGenericElementToggleEligible = (
   );
 };
 
+const PUBLISHED_SCHEMA_HANDLES_CACHE = new WeakMap<
+  CompiledPlateModel,
+  WeakMap<
+    NonNullable<ReturnType<typeof getCompiledEditorSchemaFromApi>>,
+    CompiledPlateModel
+  >
+>();
+
+const getOrPublishCompiledSchemaHandles = (
+  model: CompiledPlateModel,
+  compiledSchema: NonNullable<ReturnType<typeof getCompiledEditorSchemaFromApi>>
+): CompiledPlateModel => {
+  let bySchema = PUBLISHED_SCHEMA_HANDLES_CACHE.get(model);
+
+  if (!bySchema) {
+    bySchema = new WeakMap();
+    PUBLISHED_SCHEMA_HANDLES_CACHE.set(model, bySchema);
+  }
+
+  let published = bySchema.get(compiledSchema);
+
+  if (!published) {
+    published = publishCompiledSchemaHandles(model, compiledSchema);
+    bySchema.set(compiledSchema, published);
+  }
+
+  return published;
+};
+
 /** Compile the Plate runtime projection published by the schema plugin. */
 export const createPlateModelPublication = (
   _editor: Editor,
@@ -292,7 +321,10 @@ export const createPlateModelPublication = (
   if (!compiledSchema) {
     throw new Error('Plate model publication requires a compiled schema.');
   }
-  const publishedModel = publishCompiledSchemaHandles(model, compiledSchema);
+  const publishedModel = getOrPublishCompiledSchemaHandles(
+    model,
+    compiledSchema
+  );
   const publishedPluginList =
     existingPublishedPluginList ??
     publishPlatePluginDescriptors(pluginList, publishedModel);

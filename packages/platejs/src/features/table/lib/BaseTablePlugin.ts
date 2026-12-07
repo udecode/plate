@@ -494,6 +494,37 @@ const initialState: TablePluginState = {
 const MAX_IMPORTED_TABLE_CONSTRAINT_WORK = 10_000;
 const TABLE_WIDTH_CONSTRAINT_EPSILON = 0.001;
 
+const isCleanRectangularTable = (
+  table: Element,
+  isContent: (node: Node) => boolean
+): boolean => {
+  const rows = table.children;
+
+  if (rows.length === 0) return true;
+
+  let expectedCols = -1;
+
+  for (const row of rows) {
+    if (!ElementApi.isElement(row) || !isContent(row)) return false;
+
+    const cells = row.children;
+
+    if (expectedCols === -1) {
+      expectedCols = cells.length;
+    } else if (cells.length !== expectedCols) {
+      return false;
+    }
+
+    for (const cell of cells as readonly TableCellElement[]) {
+      if (!ElementApi.isElement(cell) || !isContent(cell)) return false;
+      if (cell.colSpan !== undefined && cell.colSpan !== 1) return false;
+      if (cell.rowSpan !== undefined && cell.rowSpan !== 1) return false;
+    }
+  }
+
+  return true;
+};
+
 /**
  * The table without the rows and cells a pending suggestion deletes, or the
  * table itself when it has none.
@@ -2006,10 +2037,10 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
             const table = state.nodes.above({ at: options.at, type });
 
             if (table) {
-              const context = createDetachedTableContext(table[0], table[1]);
-              const anchor = context.anchorOf(options.at);
+              const context = createTableContext(state, table[1]);
+              const anchor = context?.anchorOf(options.at);
 
-              if (anchor) {
+              if (context && anchor) {
                 return cellInfo(context, anchor, state.view.root());
               }
             }
@@ -4191,6 +4222,11 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
 
           if (node.type === context.schema.type) {
             const table = node;
+
+            if (isCleanRectangularTable(table, tx.nodes.isContent)) {
+              return;
+            }
+
             const planRepair = (target: Element) =>
               planTableMutation(createDetachedTableContext(target, path), {
                 createCell: ({ children, header, sourceRow }) =>

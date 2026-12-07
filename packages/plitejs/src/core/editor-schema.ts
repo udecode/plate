@@ -4154,7 +4154,7 @@ export const createEditorSchema = <V extends Value = Value>(
             previousChildren && {
               children: previousChildren,
               from: 0,
-              shift: 0,
+              shift: previousChildren.length - node.children.length,
             },
             carried,
             path
@@ -4188,7 +4188,7 @@ export const createEditorSchema = <V extends Value = Value>(
             previousChildren && {
               children: previousChildren,
               from: 0,
-              shift: 0,
+              shift: previousChildren.length - node.children.length,
             },
             carried,
             path

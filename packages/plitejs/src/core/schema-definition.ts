@@ -93,10 +93,13 @@ const assertOnlyKeys = (
   }
 };
 
+const CLONED_FROZEN_DECLARATIONS = new WeakSet<object>();
+
 const cloneFrozenDeclaration = <TValue>(
   value: TValue,
   owner: string,
-  ancestors = new Set<object>()
+  ancestors = new Set<object>(),
+  freezeState?: { allFrozen: boolean }
 ): TValue => {
   if (
     value === null ||
@@ -105,6 +108,7 @@ const cloneFrozenDeclaration = <TValue>(
   ) {
     return value;
   }
+  if (CLONED_FROZEN_DECLARATIONS.has(value)) return value;
   if (ancestors.has(value)) throw new Error(`${owner} cannot be cyclic.`);
 
   const prototype = Object.getPrototypeOf(value);
@@ -117,14 +121,21 @@ const cloneFrozenDeclaration = <TValue>(
     throw new Error(`${owner} must use plain declaration objects.`);
   }
 
+  if (freezeState && freezeState.allFrozen && !Object.isFrozen(value)) {
+    freezeState.allFrozen = false;
+  }
+
   ancestors.add(value);
   try {
     if (Array.isArray(value)) {
-      return Object.freeze(
+      const result = Object.freeze(
         Array.from(value, (item) =>
-          cloneFrozenDeclaration(item, owner, ancestors)
+          cloneFrozenDeclaration(item, owner, ancestors, freezeState)
         )
-      ) as TValue;
+      );
+
+      CLONED_FROZEN_DECLARATIONS.add(result);
+      return result as TValue;
     }
 
     const clone: Record<PropertyKey, unknown> = {};
@@ -138,11 +149,19 @@ const cloneFrozenDeclaration = <TValue>(
 
       Object.defineProperty(clone, key, {
         enumerable: descriptor.enumerable,
-        value: cloneFrozenDeclaration(descriptor.value, owner, ancestors),
+        value: cloneFrozenDeclaration(
+          descriptor.value,
+          owner,
+          ancestors,
+          freezeState
+        ),
       });
     }
 
-    return Object.freeze(clone) as TValue;
+    const result = Object.freeze(clone);
+
+    CLONED_FROZEN_DECLARATIONS.add(result);
+    return result as TValue;
   } finally {
     ancestors.delete(value);
   }
@@ -1620,6 +1639,7 @@ export const schema: SchemaDefinitionApi = Object.freeze({
 });
 
 const NORMALIZED_SCHEMA_DECLARATIONS = new WeakSet<object>();
+const NORMALIZED_SCHEMA_DECLARATION_CACHE = new WeakMap<object, object>();
 
 /**
  * Clone and freeze one public declaration exactly once.
@@ -1633,12 +1653,22 @@ export const normalizeEditorSchemaDeclaration = <
 ): TDeclaration => {
   if (NORMALIZED_SCHEMA_DECLARATIONS.has(declaration)) return declaration;
 
+  const cached = NORMALIZED_SCHEMA_DECLARATION_CACHE.get(declaration);
+
+  if (cached !== undefined) return cached as TDeclaration;
+
+  const freezeState = { allFrozen: true };
   const normalized = cloneFrozenDeclaration(
     declaration,
-    'Editor schema declaration'
+    'Editor schema declaration',
+    new Set(),
+    freezeState
   );
 
   NORMALIZED_SCHEMA_DECLARATIONS.add(normalized);
+  if (freezeState.allFrozen) {
+    NORMALIZED_SCHEMA_DECLARATION_CACHE.set(declaration, normalized);
+  }
   return normalized;
 };
 

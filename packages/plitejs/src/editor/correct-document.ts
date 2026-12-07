@@ -209,11 +209,15 @@ export const correctDocument = (
       events: readonly EditorCorrectionEvent[]
     ) => {
       const [, path] = entry;
-      const nodeKey = getNodeKey(editor, path);
+      let nodeKey: NodeKey | null | undefined;
 
       for (const event of events) {
         for (const indexed of getDefined(corrections.get(event))) {
           if (!matchesEditorCorrection(entry, indexed.correction)) continue;
+
+          if (nodeKey === undefined) {
+            nodeKey = getNodeKey(editor, path);
+          }
 
           const key = targetKey(root, nodeKey, path, event, indexed.id);
           const target: CorrectionTarget = {
@@ -263,10 +267,17 @@ export const correctDocument = (
       for (const path of changed?.paths(publicRoot) ??
         classification?.paths ??
         []) {
-        for (let depth = 1; depth <= path.length; depth++) {
-          const ancestor = place(path.slice(0, depth));
+        for (let depth = path.length; depth >= 1; depth--) {
+          const ancestor = place(
+            depth === path.length ? path : path.slice(0, depth)
+          );
 
-          if (ancestor) paths.set(ancestor.join(','), ancestor);
+          if (!ancestor) continue;
+
+          const key = ancestor.join(',');
+
+          if (paths.has(key)) break;
+          paths.set(key, ancestor);
         }
       }
 

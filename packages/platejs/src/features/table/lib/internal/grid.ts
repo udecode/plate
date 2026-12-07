@@ -98,8 +98,6 @@ export const isTableColumnSizes = (
 export const getTableColumnSizes = (node: Element) =>
   isTableColumnSizes(node.columnWidths) ? node.columnWidths : undefined;
 
-const freezePath = (path: readonly number[]): Path => Object.freeze([...path]);
-
 const freezeMap = <K, V>(map: Map<K, V>): ReadonlyMap<K, V> => {
   const view: ReadonlyMap<K, V> = {
     [Symbol.iterator]: () => map[Symbol.iterator](),
@@ -127,96 +125,110 @@ const buildTableGrid = (
 ): TableGrid => {
   compileCount += 1;
 
-  const height = table.children.length;
-  const slots: Array<Array<TableGridAnchor | null>> = Array.from(
-    { length: height },
-    () => []
-  );
+  const rows = table.children;
+  const height = rows.length;
+  const slots = new Array<Array<TableGridAnchor | null>>(height);
+  const anchorsByRow: TableGridAnchor[][] = new Array(height);
+
+  for (let i = 0; i < height; i++) {
+    slots[i] = [];
+    anchorsByRow[i] = [];
+  }
+
   const anchors: TableGridAnchor[] = [];
-  const anchorsByRow: TableGridAnchor[][] = Array.from(
-    { length: height },
-    () => []
-  );
   const byCell = new Map<TableCellElement, TableGridAnchor>();
   const byKey = new Map<string, TableGridAnchor>();
   const byPath = new Map<string, TableGridAnchor>();
   const problems: TableGridProblem[] = [];
   let width = 0;
 
-  table.children.forEach((rowNode, row) => {
-    const tableRow = rowNode as TableRowElement;
+  for (let row = 0; row < height; row++) {
+    const tableRow = rows[row] as TableRowElement;
+    const cells = tableRow.children as readonly TableCellElement[];
+    const rowSlots = slots[row];
+    const rowAnchors = anchorsByRow[row];
     let col = 0;
 
-    (tableRow.children as readonly TableCellElement[]).forEach(
-      (cell, cellIndex) => {
-        while (slots[row][col]) col += 1;
+    for (let cellIndex = 0; cellIndex < cells.length; cellIndex++) {
+      const cell = cells[cellIndex];
 
-        const cellPath = freezePath([row, cellIndex]);
-        const requestedRowSpan = getRowSpan(cell);
-        const colSpan = getColSpan(cell);
-        const rowSpan = Math.min(requestedRowSpan, Math.max(height - row, 1));
+      while (rowSlots[col]) col += 1;
 
-        if (!isValidSpan(cell.colSpan)) {
-          problems.push(
-            Object.freeze({
-              cellPath,
-              kind: 'invalid-col-span',
-              value: cell.colSpan,
-            })
-          );
-        }
-        if (!isValidSpan(cell.rowSpan)) {
-          problems.push(
-            Object.freeze({
-              cellPath,
-              kind: 'invalid-row-span',
-              value: cell.rowSpan,
-            })
-          );
-        }
-        if (requestedRowSpan > rowSpan) {
-          problems.push(
-            Object.freeze({
-              actual: rowSpan,
-              cellPath,
-              kind: 'row-span-overflow',
-              requested: requestedRowSpan,
-            })
-          );
-        }
+      const cellPath: Path = Object.freeze([row, cellIndex]);
+      const rawColSpan = cell.colSpan;
+      const rawRowSpan = cell.rowSpan;
+      const requestedRowSpan = rawRowSpan === undefined ? 1 : getRowSpan(cell);
+      const colSpan = rawColSpan === undefined ? 1 : getColSpan(cell);
+      const rowSpan =
+        requestedRowSpan === 1
+          ? 1
+          : Math.min(requestedRowSpan, Math.max(height - row, 1));
 
-        const key =
-          getKey?.(cell, cellPath) ??
-          (
-            cell as TableCellElement & {
-              [TABLE_CELL_OPERATION_KEY]?: string;
-            }
-          )[TABLE_CELL_OPERATION_KEY] ??
-          cellPath.join(',');
-        const anchor = Object.freeze({
-          cell,
-          cellIndex,
-          col,
-          colSpan,
-          key,
-          order: anchors.length,
-          path: cellPath,
-          row,
-          rowSpan,
-        }) satisfies TableGridAnchor;
+      if (rawColSpan !== undefined && !isValidSpan(rawColSpan)) {
+        problems.push(
+          Object.freeze({
+            cellPath,
+            kind: 'invalid-col-span',
+            value: rawColSpan,
+          })
+        );
+      }
+      if (rawRowSpan !== undefined && !isValidSpan(rawRowSpan)) {
+        problems.push(
+          Object.freeze({
+            cellPath,
+            kind: 'invalid-row-span',
+            value: rawRowSpan,
+          })
+        );
+      }
+      if (requestedRowSpan > rowSpan) {
+        problems.push(
+          Object.freeze({
+            actual: rowSpan,
+            cellPath,
+            kind: 'row-span-overflow',
+            requested: requestedRowSpan,
+          })
+        );
+      }
 
-        anchors.push(anchor);
-        anchorsByRow[row].push(anchor);
-        byCell.set(cell, anchor);
-        byPath.set(cellPath.join(','), anchor);
+      const pathStr = `${row},${cellIndex}`;
+      const key =
+        getKey?.(cell, cellPath) ??
+        (
+          cell as TableCellElement & {
+            [TABLE_CELL_OPERATION_KEY]?: string;
+          }
+        )[TABLE_CELL_OPERATION_KEY] ??
+        pathStr;
+      const anchor: TableGridAnchor = {
+        cell,
+        cellIndex,
+        col,
+        colSpan,
+        key,
+        order: anchors.length,
+        path: cellPath,
+        row,
+        rowSpan,
+      };
 
-        byKey.set(key, anchor);
+      anchors.push(anchor);
+      rowAnchors.push(anchor);
+      byCell.set(cell, anchor);
+      byPath.set(pathStr, anchor);
+      byKey.set(key, anchor);
 
+      if (rowSpan === 1 && colSpan === 1) {
+        rowSlots[col] = anchor;
+      } else {
         for (let rowOffset = 0; rowOffset < rowSpan; rowOffset++) {
+          const targetRowSlots = slots[row + rowOffset];
+
           for (let colOffset = 0; colOffset < colSpan; colOffset++) {
-            const slotRow = row + rowOffset;
             const slotCol = col + colOffset;
-            const occupied = slots[slotRow][slotCol];
+            const occupied = targetRowSlots[slotCol];
 
             if (occupied) {
               problems.push(
@@ -224,25 +236,40 @@ const buildTableGrid = (
                   cellPath,
                   kind: 'collision',
                   occupiedCellPath: occupied.path,
-                  slot: Object.freeze({ col: slotCol, row: slotRow }),
+                  slot: Object.freeze({ col: slotCol, row: row + rowOffset }),
                 })
               );
             } else {
-              slots[slotRow][slotCol] = anchor;
+              targetRowSlots[slotCol] = anchor;
             }
           }
         }
-
-        col += colSpan;
-        width = Math.max(width, col);
       }
-    );
-  });
+
+      col += colSpan;
+      if (col > width) width = col;
+    }
+  }
 
   for (let row = 0; row < height; row++) {
+    const rowSlots = slots[row];
+
+    if (rowSlots.length === width) {
+      let hasGap = false;
+
+      for (let col = 0; col < width; col++) {
+        if (!rowSlots[col]) {
+          hasGap = true;
+          break;
+        }
+      }
+
+      if (!hasGap) continue;
+    }
+
     for (let col = 0; col < width; col++) {
-      if (!slots[row][col]) {
-        slots[row][col] = null;
+      if (!rowSlots[col]) {
+        rowSlots[col] = null;
         problems.push(
           Object.freeze({
             kind: 'uncovered-slot',

@@ -229,6 +229,7 @@ export const createPluginStateSnapshot = () => {
 };
 
 type PluginStoreEntry = {
+  lazy: Map<string, () => InternalPluginStore>;
   plugins: Map<string, unknown>;
   views: WeakMap<ViewPresentation, Map<string, InternalPluginStore>>;
 };
@@ -239,7 +240,7 @@ const getPluginStoreEntry = (owner: object) => {
   let entry = PLUGIN_STORES.get(owner);
 
   if (!entry) {
-    entry = { plugins: new Map(), views: new WeakMap() };
+    entry = { lazy: new Map(), plugins: new Map(), views: new WeakMap() };
     PLUGIN_STORES.set(owner, entry);
   }
 
@@ -306,18 +307,36 @@ export function getPluginStore(
   plugin: AnyBasePlugin | PluginReference | string
 ): unknown {
   const name = typeof plugin === 'string' ? plugin : plugin.name;
+  const entry = PLUGIN_STORES.get(getPlateRuntimeOwner(editor));
 
-  return PLUGIN_STORES.get(getPlateRuntimeOwner(editor))?.plugins.get(name);
+  if (!entry) return undefined;
+
+  const existing = entry.plugins.get(name);
+
+  if (existing !== undefined) return existing;
+
+  const factory = entry.lazy.get(name);
+
+  if (!factory) return undefined;
+
+  entry.lazy.delete(name);
+  const store = factory();
+
+  entry.plugins.set(name, store);
+
+  return store;
 }
 
-export const setPluginStore = <C extends AnyBasePluginDefinition>(
+export const setLazyPluginStore = (
   editor: object,
-  plugin: AnyBasePlugin | PluginReference<C['name']> | C['name'],
-  store: InternalPluginStore<C>
+  plugin: AnyBasePlugin | PluginReference | string,
+  factory: () => InternalPluginStore
 ) => {
   const name = typeof plugin === 'string' ? plugin : plugin.name;
+  const entry = getPluginStoreEntry(getPlateRuntimeOwner(editor));
 
-  getPluginStoreEntry(getPlateRuntimeOwner(editor)).plugins.set(name, store);
+  entry.plugins.delete(name);
+  entry.lazy.set(name, factory);
 };
 
 const cloneBranchPluginValue = (
@@ -430,12 +449,12 @@ export const copyPluginStores = (source: object, target: object): void => {
   if (!sourceEntry || !targetEntry) return;
 
   for (const [name, rawSource] of sourceEntry.plugins) {
-    const rawTarget = targetEntry.plugins.get(name);
+    const rawTarget = getPluginStore(target, name);
 
     if (!rawSource || !rawTarget) continue;
 
     const sourceStore = rawSource as InternalPluginStore;
-    const targetStore = rawTarget as InternalPluginStore;
+    const targetStore = rawTarget;
     const cloned = cloneBranchPluginValue(
       sourceStore.base.store.getState(),
       new WeakMap()

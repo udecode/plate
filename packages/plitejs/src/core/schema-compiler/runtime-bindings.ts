@@ -1017,6 +1017,16 @@ export const isBoundTo = (
     );
   });
 
+type RebindTrieNode = {
+  children?: WeakMap<object, RebindTrieNode>;
+  value?: Readonly<{
+    properties: CompiledEditorSchema['properties'];
+    recordSets: CompiledEditorSchema['recordSets'];
+  }>;
+};
+
+const REBIND_CACHE_ROOT = new WeakMap<object, RebindTrieNode>();
+
 /**
  * Bind one reused structural schema to the current configuration.
  *
@@ -1028,10 +1038,59 @@ export const rebindCompiledEditorSchemaRuntimeValidations = (
   revision: number,
   elementIdMint?: ElementIdMint
 ): CompiledEditorSchema => {
+  const existingRoot = REBIND_CACHE_ROOT.get(schema);
+  let trieNode: RebindTrieNode;
+
+  if (existingRoot) {
+    trieNode = existingRoot;
+  } else {
+    trieNode = {};
+    REBIND_CACHE_ROOT.set(schema, trieNode);
+  }
+
+  for (const record of records) {
+    const { contribution } = record;
+    let { children } = trieNode;
+
+    if (!children) {
+      children = new WeakMap();
+      trieNode.children = children;
+    }
+    let next = children.get(contribution);
+
+    if (!next) {
+      next = {};
+      children.set(contribution, next);
+    }
+    trieNode = next;
+  }
+
+  if (trieNode.value) {
+    const mint =
+      elementIdMint ??
+      ('elementIdMint' in schema
+        ? schema.elementIdMint
+        : createElementIdMint());
+    const reservedElementId = createReservedElementIdProperty(mint);
+
+    return Object.freeze({
+      ...schema,
+      elementIdMint: mint,
+      properties: trieNode.value.properties,
+      recordSets: trieNode.value.recordSets,
+      reservedElementId,
+      revision,
+    });
+  }
+
   const current = collectRuntimePropertyDescriptors(records);
   const recordSets = compileSchemaRecordSets(records);
 
   if (isBoundTo(schema, current, recordSets, revision, elementIdMint)) {
+    trieNode.value = {
+      properties: schema.properties,
+      recordSets: schema.recordSets,
+    };
     return schema;
   }
 
@@ -1049,11 +1108,18 @@ export const rebindCompiledEditorSchemaRuntimeValidations = (
     });
   }
 
-  return replaceCompiledPropertyDescriptors(
+  const compiled = replaceCompiledPropertyDescriptors(
     schema,
     descriptors,
     recordSets,
     revision,
     elementIdMint
   );
+
+  trieNode.value = {
+    properties: compiled.properties,
+    recordSets: compiled.recordSets,
+  };
+
+  return compiled;
 };

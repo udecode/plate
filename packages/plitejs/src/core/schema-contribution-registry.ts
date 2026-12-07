@@ -123,6 +123,25 @@ export const registerSchemaContribution = (
   };
 };
 
+const INITIAL_SCHEMA_DELTA_CACHE = new WeakMap<
+  object,
+  ReturnType<typeof createCompiledEditorSchemaDelta>
+>();
+
+const getOrCreateInitialSchemaDelta = (
+  structuralKey: object,
+  compiled: CompiledEditorSchema
+) => {
+  let delta = INITIAL_SCHEMA_DELTA_CACHE.get(structuralKey);
+
+  if (!delta) {
+    delta = createCompiledEditorSchemaDelta(null, compiled);
+    INITIAL_SCHEMA_DELTA_CACHE.set(structuralKey, delta);
+  }
+
+  return delta;
+};
+
 export const mergeSchemaContributionRegistries = (
   configured: EditorSchemaContributionRegistry,
   base: EditorSchemaContributionRegistry,
@@ -146,20 +165,22 @@ export const mergeSchemaContributionRegistries = (
     records.set(registration.pluginName, registration);
   }
 
-  const declarationKey = getEditorSchemaDeclarationKey([...records.values()]);
-  const reusable =
-    previous?.declarationKey === declarationKey
-      ? previous.compiled
-      : getCachedSchema(declarationKey);
+  const recordList = [...records.values()];
+  const declarationKey = getEditorSchemaDeclarationKey(recordList);
+  const fromPrevious = previous?.declarationKey === declarationKey;
+  const cachedStructural = fromPrevious
+    ? null
+    : getCachedSchema(declarationKey);
+  const reusable = fromPrevious ? previous.compiled : cachedStructural;
   const elementIdMint = previous?.compiled.elementIdMint;
   const compiledBase = reusable
     ? rebindCompiledEditorSchemaRuntimeValidations(
         reusable,
-        [...records.values()],
+        recordList,
         revision,
         elementIdMint
       )
-    : compileEditorSchemaContributions([...records.values()], {
+    : compileEditorSchemaContributions(recordList, {
         elementIdMint,
         revision,
       });
@@ -176,11 +197,13 @@ export const mergeSchemaContributionRegistries = (
       })
     : compiledBase;
 
-  cacheSchema(declarationKey, compiled);
-  const delta = createCompiledEditorSchemaDelta(
-    previous?.compiled ?? null,
-    compiled
-  );
+  if (!cachedStructural) {
+    cacheSchema(declarationKey, compiled);
+  }
+  const delta =
+    previous === null && cachedStructural
+      ? getOrCreateInitialSchemaDelta(cachedStructural, compiled)
+      : createCompiledEditorSchemaDelta(previous?.compiled ?? null, compiled);
 
   return finalizeSchemaContributionRegistry({
     compiled,

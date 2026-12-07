@@ -120,20 +120,22 @@ const snapshotPluginDescriptorValue = (
   if (existing !== undefined) return existing;
   if (Array.isArray(value)) {
     const snapshot: unknown[] = [];
+    let inert = true;
 
     snapshots.set(value, snapshot);
-    snapshot.push(
-      ...value.map((item, index) =>
-        snapshotPluginDescriptorValue(
-          item,
-          snapshots,
-          appendPluginDescriptorPath(context, index),
-          publishedPlugins
-        )
-      )
-    );
+    for (let index = 0; index < value.length; index++) {
+      const child = snapshotPluginDescriptorValue(
+        value[index],
+        snapshots,
+        appendPluginDescriptorPath(context, index),
+        publishedPlugins
+      );
 
-    return freezePluginDataSnapshot(snapshot);
+      snapshot.push(child);
+      if (inert && !isImmutablePluginData(child)) inert = false;
+    }
+
+    return freezePluginDataSnapshot(snapshot, inert);
   }
 
   const prototype = Object.getPrototypeOf(value);
@@ -145,6 +147,7 @@ const snapshotPluginDescriptorValue = (
     ? { name: value.name, path: [] }
     : context;
   const snapshot: Record<PropertyKey, unknown> = Object.create(prototype);
+  let inert = !isPluginDescriptor;
 
   snapshots.set(value, snapshot);
   for (const key of Reflect.ownKeys(value)) {
@@ -157,23 +160,27 @@ const snapshotPluginDescriptorValue = (
       );
     }
 
+    const child =
+      isPluginDescriptor && key === 'initialState'
+        ? snapshotPluginState(descriptor.value)
+        : snapshotPluginDescriptorValue(
+            descriptor.value,
+            snapshots,
+            appendPluginDescriptorPath(ownerContext, key),
+            publishedPlugins
+          );
+
+    if (inert && !isImmutablePluginData(child)) inert = false;
+
     Object.defineProperty(snapshot, key, {
       enumerable: descriptor.enumerable,
-      value:
-        isPluginDescriptor && key === 'initialState'
-          ? snapshotPluginState(descriptor.value)
-          : snapshotPluginDescriptorValue(
-              descriptor.value,
-              snapshots,
-              appendPluginDescriptorPath(ownerContext, key),
-              publishedPlugins
-            ),
+      value: child,
     });
   }
 
   return isPluginDescriptor
     ? brandPluginDescriptor(Object.freeze(snapshot), value)
-    : freezePluginDataSnapshot(snapshot);
+    : freezePluginDataSnapshot(snapshot, inert);
 };
 
 /** Capture the immutable descriptor graph used by every Plate projection. */
@@ -235,9 +242,28 @@ export const getPluginDependencies = (
   return Array.isArray(value) ? value : [];
 };
 
+type PluginSourceTrieNode = {
+  children?: WeakMap<object, PluginSourceTrieNode>;
+  value?: NormalizedPlatePluginSourceGroups;
+};
+
+const SOURCE_SNAPSHOT_TRIE_ROOT: PluginSourceTrieNode = {};
+const SOURCE_CANDIDATES_CACHE = new WeakMap<
+  NormalizedPlatePluginSourceGroups,
+  readonly AnyBasePlugin[]
+>();
+
 export const collectPlatePluginSourceCandidates = (
   sourceInput: PlatePluginSourceInput
 ) => {
+  if (!Array.isArray(sourceInput)) {
+    const cached = SOURCE_CANDIDATES_CACHE.get(
+      sourceInput as NormalizedPlatePluginSourceGroups
+    );
+
+    if (cached) return cached;
+  }
+
   const sources = normalizePlatePluginSources(sourceInput);
   const candidates: AnyBasePlugin[] = [];
   const visited = new WeakSet<object>();
@@ -256,13 +282,69 @@ export const collectPlatePluginSourceCandidates = (
     queue.push(...getPluginDependencies(plugin));
   }
 
+  if (!Array.isArray(sourceInput)) {
+    const frozen = Object.freeze(candidates);
+    SOURCE_CANDIDATES_CACHE.set(
+      sourceInput as NormalizedPlatePluginSourceGroups,
+      frozen
+    );
+    return frozen;
+  }
+
   return candidates;
 };
+
+const SOURCE_SEPARATOR_KEY = {};
 
 export const snapshotPlatePluginSources = (
   sources: PlatePluginSourceGroups
 ): NormalizedPlatePluginSourceGroups => {
   const normalized = normalizePlatePluginSources(sources);
+  let canCache = true;
+
+  for (const plugin of normalized.baseCore) {
+    if (!Object.isFrozen(plugin)) {
+      canCache = false;
+      break;
+    }
+  }
+  if (canCache) {
+    for (const plugin of normalized.user) {
+      if (!Object.isFrozen(plugin)) {
+        canCache = false;
+        break;
+      }
+    }
+  }
+
+  let trieNode: PluginSourceTrieNode | undefined;
+
+  if (canCache) {
+    let currentNode = SOURCE_SNAPSHOT_TRIE_ROOT;
+    const step = (key: object) => {
+      let { children } = currentNode;
+
+      if (!children) {
+        children = new WeakMap();
+        currentNode.children = children;
+      }
+      let next = children.get(key);
+
+      if (!next) {
+        next = {};
+        children.set(key, next);
+      }
+      currentNode = next;
+    };
+
+    for (const plugin of normalized.baseCore) step(plugin);
+    step(SOURCE_SEPARATOR_KEY);
+    for (const plugin of normalized.user) step(plugin);
+
+    trieNode = currentNode;
+    if (trieNode.value) return trieNode.value;
+  }
+
   const snapshots = new WeakMap<object, unknown>();
   const snapshot = (plugin: AnyBasePlugin) =>
     snapshotPluginDescriptorValue(
@@ -272,10 +354,16 @@ export const snapshotPlatePluginSources = (
       undefined
     ) as AnyBasePlugin;
 
-  return Object.freeze({
+  const result = Object.freeze({
     baseCore: Object.freeze(normalized.baseCore.map(snapshot)),
     user: Object.freeze(normalized.user.map(snapshot)),
   });
+
+  if (trieNode) {
+    trieNode.value = result;
+  }
+
+  return result;
 };
 
 export const publishPlatePluginDescriptors = (

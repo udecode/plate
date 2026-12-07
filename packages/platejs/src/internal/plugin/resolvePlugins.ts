@@ -17,7 +17,7 @@ import {
   clearPluginStores,
   createPluginStateSnapshot,
   createPluginStore,
-  setPluginStore,
+  setLazyPluginStore,
   snapshotPluginState,
 } from './pluginStore';
 import { resolveAndSortPlugins } from './resolvePluginGraph';
@@ -31,12 +31,27 @@ export {
 
 const resolvePluginStores = (editor: Editor) => {
   getPlateRuntime(editor).pluginList.forEach((plugin) => {
-    const base = createZustandStore(snapshotPluginState(plugin.initialState), {
-      name: plugin.name,
-    });
-    const store = createPluginStore(editor, plugin, base, plugin.selectors);
+    const state = plugin.initialState as Record<string, unknown>;
+    const { selectors } = plugin;
 
-    setPluginStore(editor, plugin, store);
+    for (const key in selectors) {
+      if (Object.hasOwn(selectors, key) && Object.hasOwn(state, key)) {
+        throw new Error(
+          `Plate plugin "${plugin.name}" defines "${key}" as both state and selector.`
+        );
+      }
+    }
+
+    setLazyPluginStore(editor, plugin, () => {
+      const base = createZustandStore(
+        snapshotPluginState(plugin.initialState),
+        {
+          name: plugin.name,
+        }
+      );
+
+      return createPluginStore(editor, plugin, base, plugin.selectors);
+    });
   });
 };
 

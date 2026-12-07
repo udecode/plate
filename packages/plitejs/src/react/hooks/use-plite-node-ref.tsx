@@ -116,19 +116,6 @@ const getPathElementMap = (editor: Editor) => {
   return next;
 };
 
-const bindPathElement = (
-  editor: Editor,
-  path: readonly number[],
-  element: HTMLElement
-) => {
-  const pathElementMap = getPathElementMap(editor);
-  const key = pathKey(path);
-  const elements = pathElementMap.get(key) ?? new Set<HTMLElement>();
-
-  elements.add(element);
-  pathElementMap.set(key, elements);
-};
-
 const unbindPathElement = (
   editor: Editor,
   path: readonly number[],
@@ -182,25 +169,32 @@ const syncPliteElementPath = ({
   editor,
   element,
   path,
+  pathElementMap,
   nodeKey,
 }: {
   editor: Editor;
   element: HTMLElement;
   path: Path;
+  pathElementMap?: Map<string, Set<HTMLElement>>;
   nodeKey: NodeKey;
 }) => {
   const attributePath = path.join(',');
   const previousPath = ELEMENT_TO_PATH.get(element);
+  const map = pathElementMap ?? getPathElementMap(editor);
 
   if (previousPath) {
     const previousPathKey = previousPath.join(',');
 
     if (previousPathKey !== attributePath) {
-      unbindPathElement(editor, previousPath, element);
+      const oldDotKey = pathKey(previousPath);
+      const oldSet = map.get(oldDotKey);
+
+      oldSet?.delete(element);
+      if (oldSet?.size === 0) map.delete(oldDotKey);
     }
   }
 
-  ELEMENT_TO_PATH.set(element, [...path] as Path);
+  ELEMENT_TO_PATH.set(element, path);
   if (element.getAttribute('data-editor-path') !== attributePath) {
     markDOMSyncMutationTarget(element, 'attributes', 'data-editor-path');
     element.setAttribute('data-editor-path', attributePath);
@@ -209,7 +203,15 @@ const syncPliteElementPath = ({
     markDOMSyncMutationTarget(element, 'attributes', 'data-editor-node-key');
     element.setAttribute('data-editor-node-key', nodeKey);
   }
-  bindPathElement(editor, path, element);
+
+  const nextDotKey = pathKey(path);
+  let nextSet = map.get(nextDotKey);
+
+  if (!nextSet) {
+    nextSet = new Set<HTMLElement>();
+    map.set(nextDotKey, nextSet);
+  }
+  nextSet.add(element);
 };
 
 export const syncPliteNodePathBindingsToDOM = <V extends Value>(
@@ -219,6 +221,21 @@ export const syncPliteNodePathBindingsToDOM = <V extends Value>(
 ) => {
   const owner = getEditorRuntime(editor);
   const runtimeElementMap = EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(owner);
+  const flowElementMap = EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS.get(owner);
+
+  if (!runtimeElementMap?.size && !flowElementMap?.size) return;
+
+  const pathElementMap = getPathElementMap(editor);
+  let snapshotIndex:
+    | Readonly<{ pathOf: (key: NodeKey) => Path | null }>
+    | undefined;
+  const resolvePath = (nodeKey: NodeKey): Path | null => {
+    if (snapshotIndex === undefined) {
+      snapshotIndex = editor.read((state) => state.runtime.snapshot().index);
+    }
+
+    return snapshotIndex.pathOf(nodeKey);
+  };
 
   if (runtimeElementMap) {
     for (const [nodeKey, allElements] of runtimeElementMap) {
@@ -238,7 +255,7 @@ export const syncPliteNodePathBindingsToDOM = <V extends Value>(
         hasConnected = true;
 
         if (path === undefined) {
-          path = editorGetPathByNodeKey(editor, nodeKey);
+          path = resolvePath(nodeKey);
         }
 
         if (!path) {
@@ -255,7 +272,13 @@ export const syncPliteNodePathBindingsToDOM = <V extends Value>(
           continue;
         }
 
-        syncPliteElementPath({ editor, element, path, nodeKey });
+        syncPliteElementPath({
+          editor,
+          element,
+          path,
+          pathElementMap,
+          nodeKey,
+        });
       }
 
       if (!hasConnected && allElements.size === 0) {
@@ -263,8 +286,6 @@ export const syncPliteNodePathBindingsToDOM = <V extends Value>(
       }
     }
   }
-
-  const flowElementMap = EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS.get(owner);
 
   if (flowElementMap) {
     for (const [nodeKey, allElements] of flowElementMap) {
@@ -282,7 +303,7 @@ export const syncPliteNodePathBindingsToDOM = <V extends Value>(
         if (ELEMENT_TO_EDITOR.get(element) !== editor) continue;
 
         if (path === undefined) {
-          path = editorGetPathByNodeKey(editor, nodeKey);
+          path = resolvePath(nodeKey);
         }
 
         syncDOMTextFlowRecordPath(element, nodeKey, path);
@@ -307,7 +328,13 @@ export const syncPliteNodePathBindingsToDOM = <V extends Value>(
         }
 
         if (element.getAttribute('data-editor-node-key') === nodeKey) {
-          syncPliteElementPath({ editor, element, path, nodeKey });
+          syncPliteElementPath({
+            editor,
+            element,
+            path,
+            pathElementMap,
+            nodeKey,
+          });
         }
       }
 

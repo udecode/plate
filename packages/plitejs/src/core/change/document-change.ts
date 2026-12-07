@@ -213,45 +213,24 @@ export const readStructuralSet = (
   }
 };
 
+class FrozenDocumentChangeMap<K, V> extends Map<K, V> {
+  override clear(): void {
+    throw new TypeError('Cannot mutate a published DocumentChange map.');
+  }
+  override delete(_key: K): boolean {
+    throw new TypeError('Cannot mutate a published DocumentChange map.');
+  }
+  override set(_key: K, _value: V): this {
+    throw new TypeError('Cannot mutate a published DocumentChange map.');
+  }
+}
+
 export const freezeReadonlyMap = <K, V>(
   entries: Iterable<readonly [K, V]>
 ): ReadonlyMap<K, V> => {
-  const source = new Map(entries);
-  Object.freeze(source);
-  const view: ReadonlyMap<K, V> = new Proxy(source, {
-    defineProperty() {
-      throw new TypeError('Cannot mutate a published DocumentChange map.');
-    },
-    deleteProperty() {
-      throw new TypeError('Cannot mutate a published DocumentChange map.');
-    },
-    get(target, property) {
-      if (property === 'clear' || property === 'delete' || property === 'set') {
-        return () => {
-          throw new TypeError('Cannot mutate a published DocumentChange map.');
-        };
-      }
-      if (property === 'forEach') {
-        return (
-          callback: (value: V, key: K, map: ReadonlyMap<K, V>) => void,
-          thisArg?: unknown
-        ) => {
-          target.forEach((value, key) => {
-            callback.call(thisArg, value, key, view);
-          });
-        };
-      }
-
-      const value = Reflect.get(target, property, target);
-
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-    set() {
-      throw new TypeError('Cannot mutate a published DocumentChange map.');
-    },
-  });
-
-  return view;
+  const map = new Map(entries);
+  Object.setPrototypeOf(map, FrozenDocumentChangeMap.prototype);
+  return Object.freeze(map);
 };
 
 export const freezeReadonlySet = <T>(values: Iterable<T>): ReadonlySet<T> => {

@@ -2891,7 +2891,7 @@ export function TableRowElement({
   ...props
 }: EditorElementProps<typeof TableRowPlugin>) {
   const rowNodeKey = props.attributes['data-editor-node-key'];
-  const rowSize = useElementSelector(TableRowPlugin, (node) => node.height);
+  const rowSize = props.element.height;
   const { rowSizeOverrides } = useTableResizeContext();
   const rowMinHeight =
     (typeof rowNodeKey === 'string'
@@ -2959,7 +2959,7 @@ export function TableRowElement({
             contentEditable={false}
             data-table-control-col=""
           >
-            <RowDragHandle />
+            <RowDragHandle element={props.element} />
           </td>
         )}
         {children}
@@ -2968,23 +2968,27 @@ export function TableRowElement({
   );
 }
 
-function RowDragHandle() {
+type RowMenuState = {
+  canClear: boolean;
+  canColor: boolean;
+  canDelete: boolean;
+  canDuplicate: boolean;
+  canHeader: boolean;
+  canInsert: boolean;
+  isHeader: boolean;
+  next: boolean;
+  previous: boolean;
+  rtl: boolean;
+};
+
+function RowDragHandle({
+  element,
+}: {
+  element: EditorElementProps<typeof TableRowPlugin>['element'];
+}) {
   const editor = useEditor();
-  const element = useElement(TableRowPlugin);
-  const selected = useElementSelected();
-  const [open, setOpen] = React.useState(false);
-  const [rtl, setRtl] = React.useState(false);
-  const [menuState, setMenuState] = React.useState({
-    canClear: false,
-    canColor: false,
-    canDelete: false,
-    canDuplicate: false,
-    canHeader: false,
-    canInsert: false,
-    isHeader: false,
-    next: false,
-    previous: false,
-  });
+  const [menuState, setMenuState] = React.useState<RowMenuState | null>(null);
+  const open = menuState !== null;
 
   const openMenu = (target: HTMLElement) => {
     const key = editor.key(element);
@@ -3032,7 +3036,6 @@ function RowDragHandle() {
     }
     const headerState = tableRead.header({ at: element, scope: 'row' });
 
-    setRtl(isElementRtl(target));
     setMenuState({
       canClear: !locked && !authoredPreview,
       canColor: canMutateRow,
@@ -3044,8 +3047,8 @@ function RowDragHandle() {
       isHeader: headerState === true,
       next: admits('next'),
       previous: admits('previous'),
+      rtl: isElementRtl(target),
     });
-    setOpen(true);
   };
   const move = (to: 'next' | 'previous', announce: string) => {
     editor.api.transfer.move({
@@ -3070,7 +3073,7 @@ function RowDragHandle() {
           'cursor-grab active:cursor-grabbing',
           'editor-row-drag-handle opacity-0 transition-opacity duration-100',
           'focus-visible:opacity-100 aria-expanded:opacity-100',
-          selected && '[@media(hover:none)]:opacity-100'
+          'group-data-[editor-selected]/row:[@media(hover:none)]:opacity-100'
         )}
         onClick={(event) => {
           openMenu(event.currentTarget);
@@ -3088,147 +3091,155 @@ function RowDragHandle() {
       >
         <GripVertical className="text-muted-foreground" />
       </Button>
-      <DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
-        <DropdownMenuTrigger tabIndex={-1}>
-          <span
-            aria-hidden
-            className="pointer-events-none absolute start-0 top-1/2 h-6 w-4 -translate-y-1/2"
-          />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="center"
-          side={rtl ? 'right' : 'left'}
-          onFinalFocus={(event) => {
-            event.preventDefault();
-            editor.api.dom.focus();
+      {menuState && (
+        <DropdownMenu
+          modal={false}
+          open={true}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setMenuState(null);
           }}
         >
-          <DropdownMenuItem
-            finalFocus={() => editor.api.dom.focus()}
-            onSelect={() => {
-              editor
-                .plugin(TablePlugin)
-                .update.select({ at: element, scope: 'row' });
+          <DropdownMenuTrigger tabIndex={-1}>
+            <span
+              aria-hidden
+              className="pointer-events-none absolute start-0 top-1/2 h-6 w-4 -translate-y-1/2"
+            />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="center"
+            side={menuState.rtl ? 'right' : 'left'}
+            onFinalFocus={(event) => {
+              event.preventDefault();
+              editor.api.dom.focus();
             }}
           >
-            <Rows3Icon />
-            Select row
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={!menuState.canInsert}
-            finalFocus={() => editor.api.dom.focus()}
-            onSelect={() => {
-              editor
-                .plugin(TablePlugin)
-                .update.insertRow({ at: element, before: true });
-            }}
-          >
-            <ArrowUpToLineIcon />
-            Insert row above
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={!menuState.canInsert}
-            finalFocus={() => editor.api.dom.focus()}
-            onSelect={() => {
-              editor.plugin(TablePlugin).update.insertRow({ at: element });
-            }}
-          >
-            <ArrowDownToLineIcon />
-            Insert row below
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={!menuState.canDuplicate}
-            finalFocus={() => editor.api.dom.focus()}
-            onSelect={() => {
-              editor.plugin(TablePlugin).update.duplicateRow({ at: element });
-            }}
-          >
-            <CopyIcon />
-            Duplicate row
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            disabled={!menuState.previous}
-            finalFocus={() => editor.api.dom.focus()}
-            onSelect={() => move('previous', 'Moved up')}
-          >
-            <ArrowUp />
-            Move up
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={!menuState.next}
-            finalFocus={() => editor.api.dom.focus()}
-            onSelect={() => move('next', 'Moved down')}
-          >
-            <ArrowDown />
-            Move down
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuCheckboxItem
-            checked={menuState.isHeader}
-            disabled={!menuState.canHeader}
-            onCheckedChange={() => {
-              editor
-                .plugin(TablePlugin)
-                .update.toggleHeader({ at: element, scope: 'row' });
-            }}
-          >
-            <TableIcon />
-            Header row
-          </DropdownMenuCheckboxItem>
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger disabled={!menuState.canColor}>
-              <PaintBucketIcon />
-              Background color
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              <ToolbarMenuGroup label="Colors">
-                <ColorDropdownMenuItems
-                  className="px-2"
-                  colors={DEFAULT_BACKGROUND_COLORS}
-                  updateColor={(color) => {
+            <DropdownMenuItem
+              finalFocus={() => editor.api.dom.focus()}
+              onSelect={() => {
+                editor
+                  .plugin(TablePlugin)
+                  .update.select({ at: element, scope: 'row' });
+              }}
+            >
+              <Rows3Icon />
+              Select row
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!menuState.canInsert}
+              finalFocus={() => editor.api.dom.focus()}
+              onSelect={() => {
+                editor
+                  .plugin(TablePlugin)
+                  .update.insertRow({ at: element, before: true });
+              }}
+            >
+              <ArrowUpToLineIcon />
+              Insert row above
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!menuState.canInsert}
+              finalFocus={() => editor.api.dom.focus()}
+              onSelect={() => {
+                editor.plugin(TablePlugin).update.insertRow({ at: element });
+              }}
+            >
+              <ArrowDownToLineIcon />
+              Insert row below
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!menuState.canDuplicate}
+              finalFocus={() => editor.api.dom.focus()}
+              onSelect={() => {
+                editor.plugin(TablePlugin).update.duplicateRow({ at: element });
+              }}
+            >
+              <CopyIcon />
+              Duplicate row
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              disabled={!menuState.previous}
+              finalFocus={() => editor.api.dom.focus()}
+              onSelect={() => move('previous', 'Moved up')}
+            >
+              <ArrowUp />
+              Move up
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!menuState.next}
+              finalFocus={() => editor.api.dom.focus()}
+              onSelect={() => move('next', 'Moved down')}
+            >
+              <ArrowDown />
+              Move down
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuCheckboxItem
+              checked={menuState.isHeader}
+              disabled={!menuState.canHeader}
+              onCheckedChange={() => {
+                editor
+                  .plugin(TablePlugin)
+                  .update.toggleHeader({ at: element, scope: 'row' });
+              }}
+            >
+              <TableIcon />
+              Header row
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger disabled={!menuState.canColor}>
+                <PaintBucketIcon />
+                Background color
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <ToolbarMenuGroup label="Colors">
+                  <ColorDropdownMenuItems
+                    className="px-2"
+                    colors={DEFAULT_BACKGROUND_COLORS}
+                    updateColor={(color) => {
+                      editor
+                        .plugin(TablePlugin)
+                        .update.setCellBackground({ at: element, color });
+                      setMenuState(null);
+                    }}
+                  />
+                </ToolbarMenuGroup>
+                <DropdownMenuItem
+                  onSelect={() => {
                     editor
                       .plugin(TablePlugin)
-                      .update.setCellBackground({ at: element, color });
-                    setOpen(false);
+                      .update.setCellBackground({ at: element, color: null });
                   }}
-                />
-              </ToolbarMenuGroup>
-              <DropdownMenuItem
-                onSelect={() => {
-                  editor
-                    .plugin(TablePlugin)
-                    .update.setCellBackground({ at: element, color: null });
-                }}
-              >
-                <EraserIcon />
-                Clear
-              </DropdownMenuItem>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-          <DropdownMenuItem
-            disabled={!menuState.canClear}
-            finalFocus={() => editor.api.dom.focus()}
-            onSelect={() => {
-              editor.plugin(TablePlugin).update.clearCells({ at: element });
-            }}
-          >
-            <EraserIcon />
-            Clear contents
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            disabled={!menuState.canDelete}
-            finalFocus={() => editor.api.dom.focus()}
-            onSelect={() => {
-              editor.plugin(TablePlugin).update.removeRow({ at: element });
-            }}
-          >
-            <Trash2Icon />
-            Delete row
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+                >
+                  <EraserIcon />
+                  Clear
+                </DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuItem
+              disabled={!menuState.canClear}
+              finalFocus={() => editor.api.dom.focus()}
+              onSelect={() => {
+                editor.plugin(TablePlugin).update.clearCells({ at: element });
+              }}
+            >
+              <EraserIcon />
+              Clear contents
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              disabled={!menuState.canDelete}
+              finalFocus={() => editor.api.dom.focus()}
+              onSelect={() => {
+                editor.plugin(TablePlugin).update.removeRow({ at: element });
+              }}
+            >
+              <Trash2Icon />
+              Delete row
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </>
   );
 }

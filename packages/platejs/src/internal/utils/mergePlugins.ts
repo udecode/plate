@@ -1,11 +1,8 @@
-import mergeWith from 'lodash/mergeWith.js';
-
 import {
   brandRuntimePluginDescriptor,
   type RuntimePluginReference,
 } from '../../facade';
 import type {
-  BasePlugin,
   ErasedPluginCallable,
   ErasedPluginConfigurationLayer,
 } from '../../lib';
@@ -296,9 +293,7 @@ export const isNominalPluginReference = (
 const immutablePluginData = new WeakSet<object>();
 
 export const isImmutablePluginData = (value: unknown): boolean =>
-  value === null ||
-  (typeof value !== 'object' && typeof value !== 'function') ||
-  (typeof value === 'object' && immutablePluginData.has(value));
+  value === null || typeof value !== 'object' || immutablePluginData.has(value);
 
 /** Reuse owned inert data; plugin references still need editor-local resolution. */
 export const freezePluginDataSnapshot = <T extends object>(
@@ -454,52 +449,117 @@ const mergeDefinedProperties = (
   return merged;
 };
 
-export function mergePlugins<T>(basePlugin: T, ...sourcePlugins: unknown[]): T {
-  const identitySources = [basePlugin, ...sourcePlugins].filter(
-    isNominalPluginDescriptor
-  );
-  const preservesDescriptorIdentity = identitySources.length > 0;
-  const schemaFamilies = new Set(
-    identitySources.map((source) => getPluginSchemaFamily(source))
-  );
+const isPlainMergeObject = (
+  value: unknown
+): value is Record<PropertyKey, unknown> => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
 
-  if (schemaFamilies.size > 1) {
-    throw new Error(
-      'Plate cannot merge plugin descriptors from different schema families.'
-    );
+  const proto = Object.getPrototypeOf(value);
+
+  return proto === Object.prototype || proto === null;
+};
+
+const mergePluginLayer = (
+  target: Record<PropertyKey, unknown>,
+  source: Record<PropertyKey, unknown>,
+  opaqueHostResources: WeakSet<object>,
+  topLevel: boolean
+): Record<PropertyKey, unknown> => {
+  const result = { ...target };
+
+  for (const key of Object.keys(source)) {
+    const srcValue = source[key];
+
+    if (srcValue === undefined) {
+      if (!(key in result)) result[key] = undefined;
+      continue;
+    }
+
+    const objValue = result[key];
+
+    if (isObjectReference(srcValue) && opaqueHostResources.has(srcValue)) {
+      result[key] = srcValue;
+      continue;
+    }
+    if (Array.isArray(srcValue)) {
+      result[key] = srcValue;
+      continue;
+    }
+    if (topLevel && key === 'schema') {
+      result[key] = srcValue;
+      continue;
+    }
+    if (topLevel && key === 'initialState') {
+      result[key] = mergeDefinedProperties(objValue, srcValue);
+      continue;
+    }
+    if (
+      isPlainMergeObject(srcValue) &&
+      !isNominalPluginDescriptor(srcValue) &&
+      isPlainMergeObject(objValue) &&
+      !isNominalPluginDescriptor(objValue)
+    ) {
+      result[key] = mergePluginLayer(
+        objValue,
+        srcValue,
+        opaqueHostResources,
+        false
+      );
+      continue;
+    }
+
+    result[key] = srcValue;
   }
-  const plugins = [basePlugin, ...sourcePlugins];
+
+  return result;
+};
+
+export function mergePlugins<T>(basePlugin: T, ...sourcePlugins: unknown[]): T {
+  const identitySources: object[] = [];
+
+  if (isNominalPluginDescriptor(basePlugin)) identitySources.push(basePlugin);
+  for (const src of sourcePlugins) {
+    if (isNominalPluginDescriptor(src)) identitySources.push(src);
+  }
+
+  const preservesDescriptorIdentity = identitySources.length > 0;
+
+  if (identitySources.length > 1) {
+    const firstFamily = getPluginSchemaFamily(identitySources[0]);
+
+    for (let i = 1; i < identitySources.length; i++) {
+      if (getPluginSchemaFamily(identitySources[i]) !== firstFamily) {
+        throw new Error(
+          'Plate cannot merge plugin descriptors from different schema families.'
+        );
+      }
+    }
+  }
+
   const opaqueHostResources = new WeakSet<object>();
 
-  plugins.forEach((plugin) => {
-    collectOpaquePluginHostResources(plugin, opaqueHostResources);
-  });
-  const merged = mergeWith(
-    {},
-    ...plugins,
-    (objValue: unknown, srcValue: unknown, key: keyof BasePlugin) => {
-      if (isObjectReference(srcValue) && opaqueHostResources.has(srcValue)) {
-        return srcValue;
-      }
+  collectOpaquePluginHostResources(basePlugin, opaqueHostResources);
+  for (const src of sourcePlugins) {
+    collectOpaquePluginHostResources(src, opaqueHostResources);
+  }
 
-      // Overwrite arrays without cloning.
-      if (Array.isArray(srcValue)) {
-        return srcValue;
-      }
-      // Schema descriptors are one semantic unit. Partial deep merges can
-      // combine incompatible element/mark declarations across revisions.
-      if (key === 'schema') return srcValue;
+  let merged: Record<PropertyKey, unknown> =
+    basePlugin && typeof basePlugin === 'object'
+      ? { ...(basePlugin as Record<PropertyKey, unknown>) }
+      : {};
 
-      // Shallow merge plugin initial state.
-      if (key === 'initialState') {
-        return mergeDefinedProperties(objValue, srcValue);
-      }
-
-      return undefined;
+  for (const src of sourcePlugins) {
+    if (src && typeof src === 'object') {
+      merged = mergePluginLayer(
+        merged,
+        src as Record<PropertyKey, unknown>,
+        opaqueHostResources,
+        true
+      );
     }
-  );
+  }
 
-  return preservesDescriptorIdentity && merged && typeof merged === 'object'
+  return preservesDescriptorIdentity
     ? (brandPluginDescriptor(merged, identitySources[0]) as T)
-    : merged;
+    : (merged as T);
 }

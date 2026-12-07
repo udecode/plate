@@ -1,69 +1,80 @@
-const createImmutableCollectionMutation = (message: string) => () => {
-  throw new Error(message);
+const DEFAULT_IMMUTABLE_MESSAGE = 'Compiled editor schemas are immutable.';
+
+const FROZEN_MAP_CLASSES = new Map<string, typeof Map>();
+const FROZEN_SET_CLASSES = new Map<string, typeof Set>();
+
+const getFrozenMapClass = (message: string): typeof Map => {
+  let FrozenMapClass = FROZEN_MAP_CLASSES.get(message);
+
+  if (!FrozenMapClass) {
+    const fail = (): never => {
+      throw new Error(message);
+    };
+
+    FrozenMapClass = class FrozenMap<K, V> extends Map<K, V> {
+      override clear(): void {
+        fail();
+      }
+      override delete(_key: K): boolean {
+        return fail();
+      }
+      override set(_key: K, _value: V): this {
+        return fail();
+      }
+    };
+    FROZEN_MAP_CLASSES.set(message, FrozenMapClass);
+  }
+
+  return FrozenMapClass;
 };
 
-const DEFAULT_IMMUTABLE_MESSAGE = 'Compiled editor schemas are immutable.';
+const getFrozenSetClass = (message: string): typeof Set => {
+  let FrozenSetClass = FROZEN_SET_CLASSES.get(message);
+
+  if (!FrozenSetClass) {
+    const fail = (): never => {
+      throw new Error(message);
+    };
+
+    FrozenSetClass = class FrozenSet<T> extends Set<T> {
+      override add(_value: T): this {
+        return fail();
+      }
+      override clear(): void {
+        fail();
+      }
+      override delete(_value: T): boolean {
+        return fail();
+      }
+    };
+    FROZEN_SET_CLASSES.set(message, FrozenSetClass);
+  }
+
+  return FrozenSetClass;
+};
 
 export const freezeMap = <TKey, TValue>(
   source: ReadonlyMap<TKey, TValue>,
   message = DEFAULT_IMMUTABLE_MESSAGE
 ): ReadonlyMap<TKey, TValue> => {
-  const immutableMutation = createImmutableCollectionMutation(message);
+  const FrozenMapClass = getFrozenMapClass(message);
   const map = new Map(source);
-  const immutable: Map<TKey, TValue> = new Proxy(map, {
-    get(target, property) {
-      if (property === 'clear' || property === 'delete' || property === 'set') {
-        return immutableMutation;
-      }
-      if (property === 'forEach') {
-        return (
-          callback: (value: TValue, key: TKey, map: Map<TKey, TValue>) => void,
-          thisArg?: unknown
-        ) => {
-          target.forEach((value, key) => {
-            callback.call(thisArg, value, key, immutable);
-          });
-        };
-      }
 
-      const value = Reflect.get(target, property, target);
+  Object.setPrototypeOf(map, FrozenMapClass.prototype);
 
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
-
-  return Object.freeze(immutable);
+  return Object.freeze(map);
 };
 
 export const freezeSet = <TValue>(
   source: Iterable<TValue>,
   message = DEFAULT_IMMUTABLE_MESSAGE
 ): ReadonlySet<TValue> => {
-  const immutableMutation = createImmutableCollectionMutation(message);
+  const FrozenSetClass = getFrozenSetClass(message);
   const set = new Set(source);
-  const immutable: Set<TValue> = new Proxy(set, {
-    get(target, property) {
-      if (property === 'add' || property === 'clear' || property === 'delete') {
-        return immutableMutation;
-      }
-      if (property === 'forEach') {
-        return (
-          callback: (value: TValue, key: TValue, set: Set<TValue>) => void,
-          thisArg?: unknown
-        ) => {
-          target.forEach((value) => {
-            callback.call(thisArg, value, value, immutable);
-          });
-        };
-      }
 
-      const value = Reflect.get(target, property, target);
+  Object.setPrototypeOf(set, FrozenSetClass.prototype);
 
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
-
-  return Object.freeze(immutable);
+  return Object.freeze(set);
 };
 
 export const freezeSetMap = (
