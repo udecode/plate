@@ -96,8 +96,8 @@ const PACKAGE_TARGETS = {
       targetDir: PLATE_SKILL_DIR,
     },
     directory: 'packages/platejs',
-    includeFile: (file) =>
-      !file.endsWith('.cn.mdx') && !inSeparateDocsSite(file),
+    includeFile: (file, root) =>
+      !file.endsWith('.cn.mdx') && !inSeparateDocsSite(file, root),
   },
   plitejs: {
     baseRoute: '/docs/plite',
@@ -107,13 +107,13 @@ const PACKAGE_TARGETS = {
   },
 };
 
-const inSeparateDocsSite = (file) => {
+const inSeparateDocsSite = (file, root = ROOT) => {
   for (
     let dir = path.dirname(file);
     dir.startsWith(`${DOCS_SOURCE}/`);
     dir = path.dirname(dir)
   ) {
-    const meta = path.join(ROOT, dir, 'meta.json');
+    const meta = path.join(root, dir, 'meta.json');
 
     if (
       existsSync(meta) &&
@@ -126,10 +126,10 @@ const inSeparateDocsSite = (file) => {
   return false;
 };
 
-let cachedReferenceManifests = null;
+const cachedReferenceManifests = new Map();
 
-function readRequiredManifest(relPath) {
-  const fullPath = path.join(ROOT, relPath);
+function readRequiredManifest(relPath, root = ROOT) {
+  const fullPath = path.join(root, relPath);
 
   if (!existsSync(fullPath)) {
     throw new Error(
@@ -146,46 +146,49 @@ const COMPONENT_PROPS_MANIFEST =
   'apps/www/src/generated/component-props-manifest.json';
 const REGISTRY_METADATA = 'apps/www/src/__registry__/registry-metadata.json';
 
-function ensureReferenceManifests() {
-  if (!existsSync(path.join(ROOT, API_REFERENCE_MANIFEST))) {
+function ensureReferenceManifests(root = ROOT) {
+  if (!existsSync(path.join(root, API_REFERENCE_MANIFEST))) {
     execFileSync(
       'pnpm',
       ['--filter', 'www', 'api-reference', '--manifest-only'],
-      { cwd: ROOT, stdio: 'inherit' }
+      { cwd: root, stdio: 'inherit' }
     );
   }
 
-  if (!existsSync(path.join(ROOT, COMPONENT_PROPS_MANIFEST))) {
-    if (!existsSync(path.join(ROOT, REGISTRY_METADATA))) {
-      ensureRegistry(path.join(ROOT, 'apps/www'), { quiet: true });
+  if (!existsSync(path.join(root, COMPONENT_PROPS_MANIFEST))) {
+    if (!existsSync(path.join(root, REGISTRY_METADATA))) {
+      ensureRegistry(path.join(root, 'apps/www'), { quiet: true });
     }
     execFileSync('pnpm', ['--filter', 'www', 'component-props'], {
-      cwd: ROOT,
+      cwd: root,
       stdio: 'inherit',
     });
   }
 }
 
-function getReferenceManifests() {
-  if (cachedReferenceManifests) return cachedReferenceManifests;
+function getReferenceManifests(root = ROOT) {
+  const cached = cachedReferenceManifests.get(root);
+  if (cached) return cached;
 
-  ensureReferenceManifests();
+  ensureReferenceManifests(root);
 
-  const api = readRequiredManifest(API_REFERENCE_MANIFEST);
-
-  cachedReferenceManifests = {
+  const api = readRequiredManifest(API_REFERENCE_MANIFEST, root);
+  const manifests = {
     apiSymbols: Object.values(api.packages.platejs.symbols),
-    props: readRequiredManifest(COMPONENT_PROPS_MANIFEST),
+    props: readRequiredManifest(COMPONENT_PROPS_MANIFEST, root),
     spec: readRequiredManifest(
-      'apps/www/src/generated/spec-evidence-manifest.json'
+      'apps/www/src/generated/spec-evidence-manifest.json',
+      root
     ),
   };
 
-  return cachedReferenceManifests;
+  cachedReferenceManifests.set(root, manifests);
+
+  return manifests;
 }
 
-function referenceTagAsMarkdown(tag) {
-  const { apiSymbols, props, spec } = getReferenceManifests();
+function referenceTagAsMarkdown(tag, root = ROOT) {
+  const { apiSymbols, props, spec } = getReferenceManifests(root);
 
   if (tag.kind === 'SpecList' && tag.spec) {
     return renderSpecListMarkdownFromDomain(spec.specs[tag.spec]);
@@ -210,7 +213,12 @@ function referenceTagAsMarkdown(tag) {
   return '';
 }
 
-function registryTagAsText(registryFiles, file, { caption, kind, name, src }) {
+function registryTagAsText(
+  getRegistryContext,
+  file,
+  { caption, kind, name, src },
+  root = ROOT
+) {
   const withCaption = (line) =>
     caption ? (line ? `${line}\n\n_${caption}_` : `_${caption}_`) : line;
   const sourceNote = (label, files) =>
@@ -222,7 +230,9 @@ function registryTagAsText(registryFiles, file, { caption, kind, name, src }) {
     if (!src) throw new Error(`${file}: <Component${kind}> has no name or src`);
     return withCaption(sourceNote('Source', [src]));
   }
-  if (existsSync(path.join(ROOT, 'apps/www/public/r', `${name}.json`))) {
+
+  const { registryFiles } = getRegistryContext();
+  if (existsSync(path.join(root, 'apps/www/public/r', `${name}.json`))) {
     return withCaption(
       `_Registry item \`${name}\`: \`npx shadcn@latest add @plate/${name}\`._`
     );
@@ -239,8 +249,8 @@ function renderToolbarButtonsCatalogMarkdown(registryItems) {
   });
 }
 
-function toMarkdown(registryFiles, registryItems, file) {
-  const text = readFileSync(path.join(ROOT, file), 'utf-8');
+function toMarkdown(getRegistryContext, file, root = ROOT) {
+  const text = readFileSync(path.join(root, file), 'utf-8');
   const [, head, body] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text) ?? [];
   if (head === undefined) throw new Error(`${file} has no frontmatter`);
 
@@ -254,13 +264,13 @@ function toMarkdown(registryFiles, registryItems, file) {
   const content = replaceMdxPrimitives(
     replaceReferenceTags(
       replaceComponentTags(body, (tag) =>
-        registryTagAsText(registryFiles, file, tag)
+        registryTagAsText(getRegistryContext, file, tag, root)
       ),
-      referenceTagAsMarkdown
+      (tag) => referenceTagAsMarkdown(tag, root)
     ),
     {
       toolbarButtonsCatalog: () =>
-        renderToolbarButtonsCatalogMarkdown(registryItems),
+        renderToolbarButtonsCatalogMarkdown(getRegistryContext().registryItems),
     }
   ).trim();
 
@@ -279,7 +289,7 @@ function routeToOutputPath(route, baseRoute) {
   return `${route.slice(`${baseRoute}/`.length)}.md`;
 }
 
-export function writePackageDocs(targetName = 'platejs') {
+export function writePackageDocs(targetName = 'platejs', { root = ROOT } = {}) {
   const target = PACKAGE_TARGETS[targetName];
   if (!target) {
     throw new Error(
@@ -287,24 +297,32 @@ export function writePackageDocs(targetName = 'platejs') {
     );
   }
 
-  const packageDir = path.join(ROOT, target.directory);
+  const packageDir = path.join(root, target.directory);
   const packageJson = JSON.parse(
     readFileSync(path.join(packageDir, 'package.json'), 'utf-8')
   );
   const outDir = path.join(packageDir, DOCS_DIR);
-  ensureRegistry(path.join(ROOT, 'apps/www'), { quiet: true });
-  const registryItems = readRegistryItems(ROOT);
-  const registryFiles = new Map(
-    registryItems.map((item) => [
-      item.name,
-      item.files.map((file) => file.path),
-    ])
-  );
-  const pages = listDocPages(ROOT)
-    .filter(({ file }) => target.includeFile(file))
+  let registryContext = null;
+  const getRegistryContext = () => {
+    if (registryContext) return registryContext;
+
+    ensureRegistry(path.join(root, 'apps/www'), { quiet: true });
+    const registryItems = readRegistryItems(root);
+    const registryFiles = new Map(
+      registryItems.map((item) => [
+        item.name,
+        item.files.map((file) => file.path),
+      ])
+    );
+    registryContext = { registryFiles, registryItems };
+
+    return registryContext;
+  };
+  const pages = listDocPages(root)
+    .filter(({ file }) => target.includeFile(file, root))
     .map(({ file, route }) => ({
       out: routeToOutputPath(route, target.baseRoute),
-      ...toMarkdown(registryFiles, registryItems, file),
+      ...toMarkdown(getRegistryContext, file, root),
     }))
     .sort((a, b) => (a.out < b.out ? -1 : 1));
 
@@ -324,7 +342,7 @@ export function writePackageDocs(targetName = 'platejs') {
     const skillDestDir = path.join(packageDir, target.bundledSkill.targetDir);
     rmSync(skillDestDir, { force: true, recursive: true });
     mkdirSync(path.dirname(skillDestDir), { recursive: true });
-    cpSync(path.join(ROOT, target.bundledSkill.sourceDir), skillDestDir, {
+    cpSync(path.join(root, target.bundledSkill.sourceDir), skillDestDir, {
       recursive: true,
     });
   }

@@ -18,8 +18,10 @@ export const REGISTRY_CACHE_SCHEMA_VERSION = 1;
 const DEFAULT_MAX_CACHE_ENTRIES = 5;
 const TMP_STALE_MS = 10 * 60 * 1000;
 const RECENT_TOUCH_GRACE_MS = 60 * 1000;
-const LOCK_WAIT_TIMEOUT_MS = 120_000;
-const LOCK_POLL_MS = 250;
+const LOCK_WAIT_TIMEOUT_MS = 300_000;
+const LOCK_POLL_MS = 100;
+const CORRUPT_LOCK_GRACE_MS = 5000;
+const sleepView = new Int32Array(new SharedArrayBuffer(4));
 
 const TEST_FILE_RE = /\.(?:spec|test|slow)\.[cm]?[jt]sx?$/u;
 const HEX_64_RE = /^[0-9a-f]{64}$/u;
@@ -449,6 +451,10 @@ export function saveRegistryToCache(appRoot, cacheHash, options = {}) {
   }
 }
 
+function sleepMs(ms) {
+  Atomics.wait(sleepView, 0, 0, ms);
+}
+
 function isProcessAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
@@ -459,20 +465,187 @@ function isProcessAlive(pid) {
   }
 }
 
+function readLockFile(lockPath) {
+  let raw;
+  try {
+    raw = readFileSync(lockPath, 'utf-8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { kind: 'missing' };
+    throw error;
+  }
+
+  try {
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      Number.isInteger(parsed.pid) &&
+      parsed.pid > 0 &&
+      typeof parsed.token === 'string' &&
+      parsed.token.length > 0
+    ) {
+      return { kind: 'valid', owner: parsed };
+    }
+  } catch {
+    // Handle a concurrent creator mid-write or a truncated lock file via mtime grace.
+  }
+
+  let mtimeMs = Date.now();
+  try {
+    ({ mtimeMs } = statSync(lockPath));
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { kind: 'missing' };
+  }
+  return { kind: 'unreadable', mtimeMs };
+}
+
+function recoverDeadEnsureLock(buildRoot, lockPath, expected) {
+  const recoverSuffix =
+    expected.kind === 'valid'
+      ? expected.owner.token
+      : `corrupt-${Math.floor(expected.mtimeMs)}`;
+  const recoverPath = path.join(
+    buildRoot,
+    `ensure-lock.recover-${recoverSuffix}`
+  );
+  const recoverPayload = `${JSON.stringify({
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    token: recoverSuffix,
+  })}\n`;
+
+  try {
+    writeFileSync(recoverPath, recoverPayload, { flag: 'wx' });
+  } catch (error) {
+    if (error?.code !== 'EEXIST') throw error;
+    const recoverState = readLockFile(recoverPath);
+    if (
+      (recoverState.kind === 'valid' &&
+        !isProcessAlive(recoverState.owner.pid)) ||
+      (recoverState.kind === 'unreadable' &&
+        Date.now() - recoverState.mtimeMs >= CORRUPT_LOCK_GRACE_MS)
+    ) {
+      rmSync(recoverPath, { force: true });
+    }
+    return false;
+  }
+
+  try {
+    const current = readLockFile(lockPath);
+    if (
+      expected.kind === 'valid' &&
+      current.kind === 'valid' &&
+      current.owner.token === expected.owner.token &&
+      !isProcessAlive(current.owner.pid)
+    ) {
+      rmSync(lockPath, { force: true });
+      return true;
+    }
+    if (
+      expected.kind === 'unreadable' &&
+      current.kind === 'unreadable' &&
+      Math.floor(current.mtimeMs) === Math.floor(expected.mtimeMs) &&
+      Date.now() - current.mtimeMs >= CORRUPT_LOCK_GRACE_MS
+    ) {
+      rmSync(lockPath, { force: true });
+      return true;
+    }
+    return false;
+  } finally {
+    rmSync(recoverPath, { force: true });
+  }
+}
+
+function acquireEnsureLock(appRoot) {
+  const buildRoot = path.join(appRoot, '.registry-build');
+  const lockPath = path.join(buildRoot, 'ensure-lock');
+  const token = `${process.pid}-${randomBytes(8).toString('hex')}`;
+  const payload = `${JSON.stringify(
+    {
+      pid: process.pid,
+      startedAt: new Date().toISOString(),
+      token,
+    },
+    null,
+    2
+  )}\n`;
+  const deadline = Date.now() + LOCK_WAIT_TIMEOUT_MS;
+
+  mkdirSync(buildRoot, { recursive: true });
+
+  while (true) {
+    try {
+      writeFileSync(lockPath, payload, { flag: 'wx' });
+      return { lockPath, token };
+    } catch (error) {
+      if (error?.code === 'ENOENT') {
+        mkdirSync(buildRoot, { recursive: true });
+        continue;
+      }
+      if (error?.code !== 'EEXIST') throw error;
+    }
+
+    const state = readLockFile(lockPath);
+    if (state.kind === 'missing') continue;
+
+    const isRecoverable =
+      (state.kind === 'valid' && !isProcessAlive(state.owner.pid)) ||
+      (state.kind === 'unreadable' &&
+        Date.now() - state.mtimeMs >= CORRUPT_LOCK_GRACE_MS);
+    if (isRecoverable && recoverDeadEnsureLock(buildRoot, lockPath, state)) {
+      continue;
+    }
+
+    if (Date.now() >= deadline) {
+      const ownerDetail =
+        state.kind === 'valid'
+          ? ` owned by running pid ${state.owner.pid}`
+          : '';
+      throw new Error(
+        `Timed out waiting for registry ensure lock${ownerDetail}.`
+      );
+    }
+
+    sleepMs(LOCK_POLL_MS);
+  }
+}
+
+function releaseEnsureLock({ lockPath, token }) {
+  const current = readLockFile(lockPath);
+  if (current.kind === 'valid' && current.owner.token === token) {
+    rmSync(lockPath, { force: true });
+  }
+}
+
+function hasActiveBuildLock(appRoot) {
+  const state = readLockFile(path.join(appRoot, '.registry-build/lock'));
+  return state.kind === 'valid' && isProcessAlive(state.owner.pid);
+}
+
 function waitForActiveBuildLock(appRoot) {
   const lockPath = path.join(appRoot, '.registry-build/lock');
   const deadline = Date.now() + LOCK_WAIT_TIMEOUT_MS;
-  const sleepView = new Int32Array(new SharedArrayBuffer(4));
 
-  while (existsSync(lockPath) && Date.now() < deadline) {
-    let owner;
-    try {
-      owner = JSON.parse(readFileSync(lockPath, 'utf-8'));
-    } catch {
-      break;
+  while (true) {
+    const state = readLockFile(lockPath);
+    if (state.kind === 'missing') return;
+    if (state.kind === 'valid' && !isProcessAlive(state.owner.pid)) return;
+    if (
+      state.kind === 'unreadable' &&
+      Date.now() - state.mtimeMs >= CORRUPT_LOCK_GRACE_MS
+    ) {
+      return;
     }
-    if (!isProcessAlive(owner?.pid)) break;
-    Atomics.wait(sleepView, 0, 0, LOCK_POLL_MS);
+    if (Date.now() >= deadline) {
+      const ownerDetail =
+        state.kind === 'valid'
+          ? ` owned by running pid ${state.owner.pid}`
+          : '';
+      throw new Error(
+        `Timed out waiting for registry build lock${ownerDetail}.`
+      );
+    }
+    sleepMs(LOCK_POLL_MS);
   }
 }
 
@@ -486,13 +659,17 @@ export function ensureRegistry(
     quiet = false,
   } = {}
 ) {
-  if (onlyIfMissing && !force && hasRegistryOutputs(appRoot)) {
+  const ensureLockPath = path.join(appRoot, '.registry-build/ensure-lock');
+  const buildLockPath = path.join(appRoot, '.registry-build/lock');
+  const hasAnyLock = existsSync(ensureLockPath) || existsSync(buildLockPath);
+
+  if (onlyIfMissing && !force && !hasAnyLock && hasRegistryOutputs(appRoot)) {
     return { status: 'present' };
   }
 
   const cacheHash = computeRegistryCacheHash(appRoot);
 
-  if (!force) {
+  if (!force && !hasAnyLock) {
     const freshGeneration = isWorktreeRegistryFresh(appRoot, cacheHash);
     if (freshGeneration) {
       if (!quiet) {
@@ -500,50 +677,75 @@ export function ensureRegistry(
       }
       return { cacheHash, generation: freshGeneration, status: 'fresh' };
     }
+  }
 
+  const ensureLock = acquireEnsureLock(appRoot);
+  try {
     waitForActiveBuildLock(appRoot);
 
-    const afterWaitGeneration = isWorktreeRegistryFresh(appRoot, cacheHash);
-    if (afterWaitGeneration) {
-      if (!quiet) {
-        console.info(`Registry generation ${afterWaitGeneration} is fresh.`);
-      }
-      return { cacheHash, generation: afterWaitGeneration, status: 'fresh' };
+    if (onlyIfMissing && !force && hasRegistryOutputs(appRoot)) {
+      return { status: 'present' };
     }
 
-    if (restoreRegistryFromCache(appRoot, cacheHash, { cacheDir })) {
-      if (!quiet) {
-        console.info(
-          `Restored registry outputs from cache (${cacheHash.slice(0, 12)}).`
-        );
+    if (!force) {
+      const freshGeneration = isWorktreeRegistryFresh(appRoot, cacheHash);
+      if (freshGeneration) {
+        if (!quiet) {
+          console.info(`Registry generation ${freshGeneration} is fresh.`);
+        }
+        return { cacheHash, generation: freshGeneration, status: 'fresh' };
       }
-      return { cacheHash, status: 'cache-hit' };
+
+      if (restoreRegistryFromCache(appRoot, cacheHash, { cacheDir })) {
+        if (!quiet) {
+          console.info(
+            `Restored registry outputs from cache (${cacheHash.slice(0, 12)}).`
+          );
+        }
+        return { cacheHash, status: 'cache-hit' };
+      }
     }
-  }
 
-  const args = [
-    'exec',
-    'tsx',
-    '--tsconfig',
-    './scripts/tsconfig.scripts.json',
-    'scripts/build-registry.mts',
-    `--cache-hash=${cacheHash}`,
-    ...(force ? ['--force'] : []),
-    ...extraArgs,
-  ];
-  const result = spawnSync('pnpm', args, {
-    cwd: appRoot,
-    env: cacheDir
-      ? { ...process.env, PLATE_REGISTRY_CACHE_DIR: cacheDir }
-      : process.env,
-    stdio: 'inherit',
-  });
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    throw new Error(
-      `build-registry.mts failed with exit code ${result.status ?? 1}`
-    );
-  }
+    const args = [
+      'exec',
+      'tsx',
+      '--tsconfig',
+      './scripts/tsconfig.scripts.json',
+      'scripts/build-registry.mts',
+      `--cache-hash=${cacheHash}`,
+      ...(force ? ['--force'] : []),
+      ...extraArgs,
+    ];
+    const result = spawnSync('pnpm', args, {
+      cwd: appRoot,
+      env: cacheDir
+        ? { ...process.env, PLATE_REGISTRY_CACHE_DIR: cacheDir }
+        : process.env,
+      stdio: 'inherit',
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+      if (
+        !force &&
+        (hasActiveBuildLock(appRoot) ||
+          isWorktreeRegistryFresh(appRoot, cacheHash))
+      ) {
+        waitForActiveBuildLock(appRoot);
+        const racedGeneration = isWorktreeRegistryFresh(appRoot, cacheHash);
+        if (racedGeneration) {
+          if (!quiet) {
+            console.info(`Registry generation ${racedGeneration} is fresh.`);
+          }
+          return { cacheHash, generation: racedGeneration, status: 'fresh' };
+        }
+      }
+      throw new Error(
+        `build-registry.mts failed with exit code ${result.status ?? 1}`
+      );
+    }
 
-  return { cacheHash, status: 'rebuilt' };
+    return { cacheHash, status: 'rebuilt' };
+  } finally {
+    releaseEnsureLock(ensureLock);
+  }
 }

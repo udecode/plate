@@ -29,6 +29,7 @@ import { fileURLToPath } from 'node:url';
 
 import { parse } from '@babel/parser';
 
+import { ensureRegistry } from '../../apps/www/scripts/registry-cache.mjs';
 import {
   entrypointDags,
   getPublicEntrypointRuntimeRows,
@@ -1635,6 +1636,13 @@ async function packConsumer(workDirectory, packageContracts) {
     private: true,
     type: 'module',
   });
+
+  if (
+    process.env.PLATE_SKIP_PACKAGE_DOCS !== '1' &&
+    packageContracts.some((packageContract) => Boolean(packageContract.docs))
+  ) {
+    ensureRegistry(join(repoRoot, 'apps', 'www'), { quiet: true });
+  }
 
   const packedPackages = await Promise.all(
     packageContracts.map((packageContract) =>
