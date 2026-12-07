@@ -33,9 +33,15 @@ import {
 import { isTextBearingElement } from './change/v4/apply';
 import { getValueIdLookup } from './change/v4/lower';
 import { locateV4StreamPointInIndex } from './change/v4/map-point';
+import { cloneFrozen } from './clone';
 import { getEditorRuntimeRoot } from './editor-runtime';
 import { isFillElementId } from './element-id';
 import { mapSelectionBookmarkCore } from './selection-bookmark-map';
+import {
+  matchCanonicalNodePath,
+  pickNearestSurvivingIndex,
+  resolveSurvivingNodeEndpoints,
+} from './selection-helpers';
 import { assertSelectionSupported } from './selection-protocol';
 
 /** Serializable, snapshot-free anchor for one text point. */
@@ -403,6 +409,13 @@ export const createSelectionBookmark = (
 
       if (!anchor || !focus) return null;
 
+      const isCollapsed =
+        resolvedSelection.anchor.offset === resolvedSelection.focus.offset &&
+        PathApi.equals(
+          resolvedSelection.anchor.path,
+          resolvedSelection.focus.path
+        );
+
       return Object.freeze({
         ...(resolvedSelection.affinity === undefined
           ? {}
@@ -410,9 +423,9 @@ export const createSelectionBookmark = (
         anchor,
         focus,
         kind: 'text',
-        ...(resolvedSelection.marks === undefined
-          ? {}
-          : { marks: resolvedSelection.marks }),
+        ...(isCollapsed && resolvedSelection.marks !== undefined
+          ? { marks: cloneFrozen(resolvedSelection.marks) }
+          : {}),
         ...rootProp,
       });
     }
@@ -806,15 +819,41 @@ export const resolveSelectionBookmark = (
 
       if (!first) return null;
 
-      const anchorPath = resolveNodeBookmark(value, root, bookmark.anchor);
-      const focusPath = resolveNodeBookmark(value, root, bookmark.focus);
-      const hasPath = (candidate: Path | null): candidate is Path =>
-        candidate !== null && paths.some((p) => PathApi.equals(p, candidate));
       const rootOpt = includeRoot ? { root } : {};
-      const selected = SelectionApi.nodes([first, ...paths.slice(1)], {
-        anchorPath: hasPath(anchorPath) ? anchorPath : first,
-        focusPath: hasPath(focusPath) ? focusPath : (paths.at(-1) ?? first),
-        mode: paths.length === 1 ? bookmark.mode : 'block',
+      const canonical = SelectionApi.nodes([first, ...paths.slice(1)], {
+        mode: 'block',
+        ...rootOpt,
+      });
+      const sameNodeBookmark = (
+        left: SelectionNodeBookmark,
+        right: SelectionNodeBookmark
+      ) => left.elementId === right.elementId && left.pos === right.pos;
+      const anchorIndex = bookmark.nodes.findIndex((entry) =>
+        sameNodeBookmark(entry, bookmark.anchor)
+      );
+      const focusIndex = bookmark.nodes.findIndex((entry) =>
+        sameNodeBookmark(entry, bookmark.focus)
+      );
+      const backward =
+        anchorIndex !== -1 && focusIndex !== -1 && anchorIndex > focusIndex;
+      const anchorPath = matchCanonicalNodePath(
+        canonical.paths,
+        resolveNodeBookmark(value, root, bookmark.anchor)
+      );
+      const focusPath = matchCanonicalNodePath(
+        canonical.paths,
+        resolveNodeBookmark(value, root, bookmark.focus)
+      );
+      const endpoints = resolveSurvivingNodeEndpoints(
+        canonical.paths,
+        anchorPath,
+        focusPath,
+        backward
+      );
+      const selected = SelectionApi.nodes(canonical.paths, {
+        anchorPath: endpoints.anchor,
+        focusPath: endpoints.focus,
+        mode: canonical.paths.length === 1 ? bookmark.mode : 'block',
         ...rootOpt,
       });
 
@@ -848,19 +887,10 @@ export const resolveSelectionBookmark = (
 
       if (resolvedEntries.length === 0) return null;
 
-      let primaryIndex = 0;
-      let bestDist = Number.POSITIVE_INFINITY;
-
-      for (let i = 0; i < resolvedEntries.length; i += 1) {
-        const dist = Math.abs(
-          resolvedEntries[i].origIndex - bookmark.primaryIndex
-        );
-
-        if (dist < bestDist) {
-          bestDist = dist;
-          primaryIndex = i;
-        }
-      }
+      const primaryIndex = pickNearestSurvivingIndex(
+        resolvedEntries,
+        bookmark.primaryIndex
+      );
 
       const ranges = resolvedEntries.map((entry) => entry.range) as [
         Range,

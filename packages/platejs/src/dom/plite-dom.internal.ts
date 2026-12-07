@@ -1,5 +1,7 @@
 export {
+  captureDOMSelection,
   cleanDOMClipboardContents,
+  clearEditableDOMSelection,
   containsShadowAware,
   domCommands,
   dom,
@@ -8,12 +10,14 @@ export {
   dataTransferFormats,
   isDOMElement,
   isDOMNode,
+  isElementFocused,
   isHotkey,
+  isNestedEditableOrInput,
   projectViewportRectToContainer,
   readContainerFrame,
   readDOMSelectionRange,
   usesAppleDOMHotkeys,
-  writeDOMSelection,
+  writeEditableDOMSelection,
 } from 'plitejs/dom';
 
 export type {
@@ -24,7 +28,7 @@ export type {
   DOMPlugin,
   DOMNode,
   DOMRange,
-  DOMSelectionPoints,
+  DOMSelectionSnapshot,
   DOMText,
   DataTransferFormat,
   DataTransferDecodeContext,

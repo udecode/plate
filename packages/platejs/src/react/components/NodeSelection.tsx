@@ -3,7 +3,12 @@
 import React from 'react';
 import ReactDOM from 'react-dom';
 
-import { containsShadowAware } from '../../dom/plite-dom.internal';
+import {
+  clearEditableDOMSelection,
+  containsShadowAware,
+  isElementFocused,
+  isNestedEditableOrInput,
+} from '../../dom/plite-dom.internal';
 import {
   closestShadowAware,
   ElementApi,
@@ -17,11 +22,6 @@ import {
   type NodeKey,
 } from '../../facade';
 import type { Editor } from '../editor/Editor';
-import {
-  clearOwnedDOMSelection,
-  isEditableElementFocused,
-  isNestedEditableOrInput,
-} from '../internal/domSelectionGate.internal';
 import { useEditorEditableElement } from '../plite-react';
 import { useEditor } from '../stores/plate/useEditor';
 import { useEditorSelector } from '../stores/plate/useEditorSelector';
@@ -839,13 +839,19 @@ export function NodeSelectionDrag({
         if (!editable.isConnected) return;
         if (editor.read.lastCommit() !== committedChange) return;
         if (
-          !isEditableElementFocused(editable) &&
+          !isElementFocused(editable) &&
           hasExternalFocus(editable, ownerDocument, ownerWindow)
         ) {
           return;
         }
         editable.focus({ preventScroll: true });
-        clearOwnedDOMSelection(editable, { extraOwnedRoot: clearOwnedRoot });
+        if (
+          !clearEditableDOMSelection(editable, { policy: 'focused' }) &&
+          clearOwnedRoot &&
+          isElementFocused(editable)
+        ) {
+          clearEditableDOMSelection(clearOwnedRoot, { policy: 'owned' });
+        }
 
         if (
           committedPaths.length > 0 &&
@@ -995,8 +1001,13 @@ export function NodeSelectionDrag({
     // The press on a start area was not canceled, so the browser still runs
     // its own selection drag and would extend a caret in the editable.
     const clearNativeDrag = () => {
-      if (areaPress) {
-        clearOwnedDOMSelection(editable, { extraOwnedRoot: container });
+      if (
+        areaPress &&
+        !clearEditableDOMSelection(editable, { policy: 'focused' }) &&
+        container &&
+        isElementFocused(editable)
+      ) {
+        clearEditableDOMSelection(container, { policy: 'owned' });
       }
     };
     const onPointerMove = (event: PointerEvent) => {
@@ -1157,7 +1168,7 @@ export function NodeSelectionDrag({
         event.stopPropagation();
       }
       // A focused contenteditable can recreate its native caret before keyup.
-      clearOwnedDOMSelection(editable);
+      clearEditableDOMSelection(editable, { policy: 'focused' });
       if (event.type === 'keyup' || event.key === 'Shift') return;
       const step = event.key === 'ArrowUp' ? -1 : 1;
       let next = focus + step;

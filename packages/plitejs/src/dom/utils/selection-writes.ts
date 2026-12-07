@@ -29,8 +29,8 @@ const UNPLACED_WRITES = new WeakMap<
   DOMSelectionPoints
 >();
 
-const closestElement = (node: Node) =>
-  node.nodeType === 1 ? (node as Element) : node.parentElement;
+const closestElement = (node: Node | null | undefined) =>
+  !node ? null : node.nodeType === 1 ? (node as Element) : node.parentElement;
 
 const hasLayoutBox = ([node]: DOMPoint) => {
   const element = closestElement(node);
@@ -358,13 +358,6 @@ export const readsSelectionAsHost = (tree: Document | ShadowRoot) =>
  * a write while their anchor had no layout box, neither the user nor a write
  * of other points has come since, and the anchor has one now.
  */
-export const writeDOMSelection = (
-  tree: Document | ShadowRoot,
-  points: DOMSelectionPoints | null
-) => {
-  changeDOMSelection(tree, points);
-};
-
 export const changeDOMSelection = (
   tree: Document | ShadowRoot,
   points: DOMSelectionPoints | null,

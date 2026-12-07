@@ -12,10 +12,12 @@ import {
 } from '../../../core';
 import { isComposingKeyEvent } from '../../../dom';
 import {
+  clearEditableDOMSelection,
   getSelection,
   isHotkey,
   readDOMSelectionRange,
   usesAppleDOMHotkeys,
+  writeEditableDOMSelection,
 } from '../../../dom/plite-dom.internal';
 import { readComposedSelectionRange, readShownPreview } from '../../../facade';
 import {
@@ -37,10 +39,6 @@ import {
 } from '../../../features/table/lib/internal/tabularText';
 import { failInvariant } from '../../../internal/failInvariant';
 import { type Editor, toReactPlugin } from '../../core';
-import {
-  clearOwnedDOMSelection,
-  writeFocusedDOMSelection,
-} from '../../internal/domSelectionGate.internal';
 
 const readInternalSelection = (
   editor: Editor,
@@ -113,10 +111,14 @@ const bridgeTableClipboardSelection = (editor: Editor) => {
   const endOffset = endCell.childNodes.length;
 
   if (
-    !writeFocusedDOMSelection(editable, {
-      anchor: [startCell, 0],
-      focus: [endCell, endOffset],
-    })
+    !writeEditableDOMSelection(
+      editable,
+      {
+        anchor: [startCell, 0],
+        focus: [endCell, endOffset],
+      },
+      { policy: 'focused' }
+    )
   ) {
     return false;
   }
@@ -126,12 +128,15 @@ const bridgeTableClipboardSelection = (editor: Editor) => {
     const activeRoot = activeEditable.getRootNode() as Document | ShadowRoot;
     const currentSelection = getSelection(activeRoot);
 
-    if (!currentSelection || currentSelection.rangeCount === 0) return false;
+    if (!currentSelection) return false;
 
     const currentRange =
       ('host' in activeRoot
         ? readComposedSelectionRange(activeEditable, currentSelection)
-        : null) ?? readDOMSelectionRange(currentSelection);
+        : null) ??
+      (currentSelection.rangeCount > 0
+        ? readDOMSelectionRange(currentSelection)
+        : null);
 
     if (!currentRange) return false;
 
@@ -154,7 +159,7 @@ const bridgeTableClipboardSelection = (editor: Editor) => {
       (readInternalSelection(editor)?.cellEntries.length ?? 0) > 1 &&
       (!requireBridgedMatch || matchesBridgedRange(activeEditable))
     ) {
-      clearOwnedDOMSelection(activeEditable, { policy: 'owned' });
+      clearEditableDOMSelection(activeEditable, { policy: 'owned' });
     }
   };
 

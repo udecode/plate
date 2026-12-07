@@ -21,7 +21,12 @@ import {
 } from '../interfaces/selection';
 import { getDefined } from '../internal/get-defined';
 import { readDocumentRootChildren } from '../internal/root-location';
-import { toStoredTarget, withAuthoredUpdateView } from './authored-runtime';
+import { withActiveScopeFrame } from './active-scope';
+import {
+  projectSelectionToView,
+  toStoredTarget,
+  withAuthoredUpdateView,
+} from './authored-runtime';
 import type { DocumentIndex } from './change/document-index';
 import type { RootChange } from './change/root-change';
 import { isDocumentView } from './document-view-read';
@@ -45,6 +50,11 @@ import {
   withEditorRootChildren,
   withEditorUpdateRootScope,
 } from './public-state';
+import {
+  matchCanonicalNodePath,
+  pickNearestSurvivingIndex,
+  resolveSurvivingNodeEndpoints,
+} from './selection-helpers';
 import type { SettledCaret } from './set-root';
 import { changeEditedRanges } from './stored-element-id';
 import {
@@ -669,19 +679,10 @@ export const resolveBookmark = (
 
       if (resolvedEntries.length === 0) return null;
 
-      let primaryIndex = 0;
-      let bestDist = Number.POSITIVE_INFINITY;
-
-      for (let i = 0; i < resolvedEntries.length; i += 1) {
-        const dist = Math.abs(
-          resolvedEntries[i].origIndex - selection.primaryIndex
-        );
-
-        if (dist < bestDist) {
-          bestDist = dist;
-          primaryIndex = i;
-        }
-      }
+      const primaryIndex = pickNearestSurvivingIndex(
+        resolvedEntries,
+        selection.primaryIndex
+      );
 
       return SelectionApi.multiRange(
         resolvedEntries.map((entry) => entry.range) as [Range, ...Range[]],
@@ -732,18 +733,32 @@ export const resolveBookmark = (
       const [first] = paths;
 
       if (first) {
+        const canonical = SelectionApi.nodes([first, ...paths.slice(1)], {
+          mode: 'block',
+        });
         const pathOf = (key: NodeKey) => {
-          const path = lens.pathOf(key);
+          const matched = matchCanonicalNodePath(
+            canonical.paths,
+            lens.pathOf(key) ?? null
+          );
 
-          return path && paths.some((kept) => PathApi.equals(kept, path))
-            ? [...path]
-            : null;
+          return matched ? [...matched] : null;
         };
+        const anchorIndex = selection.nodes.indexOf(selection.anchor);
+        const focusIndex = selection.nodes.indexOf(selection.focus);
+        const backward =
+          anchorIndex !== -1 && focusIndex !== -1 && anchorIndex > focusIndex;
+        const endpoints = resolveSurvivingNodeEndpoints(
+          canonical.paths,
+          pathOf(selection.anchor),
+          pathOf(selection.focus),
+          backward
+        );
 
-        return SelectionApi.nodes([first, ...paths.slice(1)], {
-          anchorPath: pathOf(selection.anchor) ?? first,
-          focusPath: pathOf(selection.focus) ?? paths.at(-1) ?? first,
-          mode: paths.length === 1 ? selection.mode : 'block',
+        return SelectionApi.nodes(canonical.paths, {
+          anchorPath: endpoints.anchor,
+          focusPath: endpoints.focus,
+          mode: canonical.paths.length === 1 ? selection.mode : 'block',
         });
       }
 
@@ -1435,7 +1450,11 @@ export const resolveParkedCaret = (view: Editor): Selection => {
 
   if (!bookmark) return null;
 
-  return rooted(resolveBookmark(committedLens(owner, root), bookmark), root);
+  return projectSelectionToView(
+    view,
+    rooted(resolveBookmark(committedLens(owner, root), bookmark), root),
+    root
+  );
 };
 
 export const keepBookmark = (
@@ -1448,6 +1467,7 @@ export const keepBookmark = (
   const presentation = getOwnViewPresentation(view);
 
   if (
+    isDocumentView(view) ||
     !presentation ||
     !isViewPresentationRetained(presentation) ||
     getActiveEditorTransaction(owner) ||
@@ -1468,8 +1488,24 @@ export const keepBookmark = (
     return null;
   }
 
+  const lifted = toStoredTarget(view, selection, {
+    recordBuiltPlacement: false,
+  });
+
+  if (lifted.kind !== 'stored') return null;
+
+  const storedSelection: EditorSelection | null = SelectionApi.isSelection(
+    lifted.target
+  )
+    ? lifted.target
+    : RangeApi.isRange(lifted.target)
+      ? SelectionApi.text(lifted.target)
+      : null;
+
+  if (!storedSelection) return null;
+
   const bookmark = keyBookmark(
-    selection,
+    storedSelection,
     root,
     carets.generation,
     committedLens(owner, root)
@@ -1487,8 +1523,25 @@ export const keepBookmark = (
 
 export const resolveLiveCaret = (view: Editor): Selection => {
   const owner = getEditorRuntimeOwner(view);
+  const { liveRoot, liveSelection } = withActiveScopeFrame(
+    owner,
+    {
+      lensProjection: undefined,
+      readProjection: undefined,
+      readSelection: undefined,
+      viewReadRoot: undefined,
+    },
+    () => ({
+      liveRoot: getCurrentSelectionRoot(owner),
+      liveSelection: getCurrentSelection(owner),
+    })
+  );
 
-  return rooted(getCurrentSelection(owner), getCurrentSelectionRoot(owner));
+  return projectSelectionToView(
+    view,
+    rooted(liveSelection, liveRoot),
+    liveRoot
+  );
 };
 
 export const getPlacementGeneration = (editor: EditorRuntimeCarrier) => {
@@ -1516,6 +1569,8 @@ const setSelectionAsViewInternal = (
   target: EditorSelectionTarget | null,
   alreadyLifted: boolean
 ) => {
+  if (isDocumentView(view)) return;
+
   const owner = getEditorRuntimeOwner(view);
   const transaction = getActiveEditorTransaction(owner);
   const lensSession = getViewLensSession(view);
@@ -1561,9 +1616,21 @@ const setSelectionAsViewInternal = (
 
 export const setSelectionAsView = (
   view: Editor,
+  target: EditorSelectionTarget | null,
+  options?: Readonly<{ canonical?: boolean }>
+) => {
+  setSelectionAsViewInternal(view, target, options?.canonical ?? false);
+};
+
+/**
+ * Places a target already in canonical stored coordinates as `view`'s own
+ * selection without re-lifting it through `view`'s lens.
+ */
+export const setCanonicalSelectionAsView = (
+  view: Editor,
   target: EditorSelectionTarget | null
 ) => {
-  setSelectionAsViewInternal(view, target, false);
+  setSelectionAsViewInternal(view, target, true);
 };
 
 export const liftShownTarget = (
@@ -1582,20 +1649,29 @@ export const liftShownTarget = (
  */
 export const toViewStoredTarget = (
   view: Editor,
-  shown: EditorSelectionTarget | null
-): EditorSelectionTarget | null => {
+  shown: EditorSelection | Range | null
+): EditorSelection | Range | null => {
   const stored = liftShownTarget(view, shown);
   const lensSession = getViewLensSession(view);
 
-  if (!stored || !lensSession) return stored;
-  if (!SelectionApi.isNode(stored) && !RangeApi.isRange(stored)) return null;
+  if (!stored || !lensSession) {
+    return SelectionApi.isSelection(stored) || RangeApi.isRange(stored)
+      ? stored
+      : null;
+  }
+
+  const selection: EditorSelection | null = SelectionApi.isSelection(stored)
+    ? stored
+    : RangeApi.isRange(stored)
+      ? SelectionApi.text(stored)
+      : null;
+
+  if (!selection) return null;
 
   return lensSession.mapSelectionToView(
-    SelectionApi.isNode(stored) || SelectionApi.isText(stored)
-      ? stored
-      : SelectionApi.text(stored),
+    selection,
     toInternalRoot(view.read.view.root()),
-    lensSession.projectCurrent(isDocumentView(view) ? 'document' : 'stored')
+    lensSession.projectCurrent('stored')
   );
 };
 

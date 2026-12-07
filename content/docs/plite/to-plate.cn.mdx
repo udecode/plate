@@ -341,7 +341,7 @@ const editor = useCreateEditor({
 | `dom`、`DOMEditorOptions`、`DOMPlugin`、`DOMPluginTypes` | 无 | Plate 会自动安装核心 DOM 插件；在来自 `platejs/react` 的 `createEditor` 或 `useCreateEditor` 中配置 `clipboardFormatKey`。 |
 | `cleanDOMClipboardContents` | `editor.api.dom.clipboard` 和插件的 `dataTransferFormats` | |
 | `Hotkeys` | 来自 `platejs/dom` 的 `isHotkey` | Plate 移除了 `Hotkeys`；直接使用 `isHotkey` 匹配快捷键。 |
-| `readDOMSelectionRange`、`writeDOMSelection`、`DOMSelectionPoints` | 无 | `EditorContent` 负责读写 DOM 选区。 |
+| `readDOMSelectionRange`、`writeEditableDOMSelection`、`clearEditableDOMSelection`、`captureDOMSelection`、`isElementFocused`、`isNestedEditableOrInput`、`DOMSelectionPoints`、`DOMSelectionSnapshot`、`EditableDOMSelectionWritePolicy`、`EditableDOMSelectionClearPolicy`、`WriteEditableDOMSelectionOptions`、`ClearEditableDOMSelectionOptions` | 无 | `EditorContent` 负责读写 DOM 选区。 |
 | `getSelection`、`getDefaultView`、`isDOMNode`、`isDOMElement`、`isDOMText`、`containsShadowAware` | 无 | 使用 DOM API。 |
 | `DOMCoverageBoundary`、`DOMCoverageBoundaryAnchor`、`DOMCoverageBoundaryState`、`DOMCoverageCopyPolicy`、`DOMCoverageMaterializeRangeRole`、`DOMCoverageMaterializeReason`、`DOMCoveragePathRange`、`DOMCoverageReason`、`DOMCoverageRuntimeRange`、`DOMCoverageSelectionPolicy` | 无 | `EditorContent` 负责 DOM 覆盖。 |
 

@@ -73,22 +73,39 @@ import {
 } from "plitejs/dom";
 ```
 
-Write the native selection with `writeDOMSelection(tree, points)`, where
-`tree` is the editable element's root node, and pass `null` to clear it.
-Integration code must not change the browser `Selection` directly. When an
-editor shows several views of one document, Plite compares each later native
-selection with its last write to tell its own writes from the user's, so a
-direct change looks like the user's selection.
+Write or clear the native selection through editable-scoped gates:
+`writeEditableDOMSelection(editable, points, options)` requires `editable` to
+own both endpoints (rejecting nodes outside `editable` or inside nested
+editables/inputs) and satisfy `policy` (`'editable'` or `'focused'`), and
+`clearEditableDOMSelection(editable, options)` clears only when `editable` owns
+the active selection (and may redeem a one-shot `DOMSelectionSnapshot` captured
+earlier with `captureDOMSelection(tree)` while `editable` keeps focus).
+`isElementFocused(element)` and `isNestedEditableOrInput(root, node)` check
+shadow-aware focus and nested editable boundaries. Integration code must not
+mutate the browser `Selection` directly: when an editor renders several views
+of one document, Plite compares each later native selection with its last write
+to tell its own writes from the user's.
 `readDOMSelectionRange(selection)` returns a copy of the selection's first
 range, so changing the copy leaves the selection alone.
 
 ```ts
-import { writeDOMSelection } from "plitejs/dom";
+import {
+  captureDOMSelection,
+  clearEditableDOMSelection,
+  writeEditableDOMSelection,
+} from "plitejs/dom";
 
-const tree = editable.getRootNode() as Document | ShadowRoot;
+const previous = captureDOMSelection(document);
 
-writeDOMSelection(tree, { anchor: [text, 0], focus: [text, 4] });
-writeDOMSelection(tree, null);
+writeEditableDOMSelection(
+  editable,
+  { anchor: [text, 0], focus: [text, 4] },
+  { policy: "focused" }
+);
+clearEditableDOMSelection(editable, {
+  policy: "owned",
+  restore: previous,
+});
 ```
 
 Mounted DOM adapters resolve browser behavior from their own root.
@@ -200,11 +217,13 @@ spans and inline styles stay, except the style a decoration paints on the text.
 
 ## Public type groups
 
-DOM bridge types include `DOMApi`, `DOMClipboardApi`, `DOMDragApi`,
-`DOMEditorOptions`, `DOMPlugin`, `DOMPluginTypes`,
-`DOMSelectionPoints`, `DOMVisualPoint`, `DOMVisualPointOptions`,
-`ScrollIntoViewOptions`, `ScrollIntoViewTarget`, `ScrollMargin`, and
-`ViewportRect`.
+DOM bridge types include `ClearEditableDOMSelectionOptions`, `DOMApi`,
+`DOMClipboardApi`, `DOMDragApi`, `DOMEditorOptions`, `DOMPlugin`,
+`DOMPluginTypes`, `DOMSelectionPoints`, `DOMSelectionSnapshot`,
+`DOMVisualPoint`, `DOMVisualPointOptions`, `EditableDOMSelectionClearPolicy`,
+`EditableDOMSelectionWritePolicy`, `ScrollIntoViewOptions`,
+`ScrollIntoViewTarget`, `ScrollMargin`, `ViewportRect`, and
+`WriteEditableDOMSelectionOptions`.
 
 Drag and drop types include `DOMDragStart`, `DOMDropEdge`, `DOMDropTarget`,
 `DOMDropTargetInput`, `DOMDropTargetOptions`, and `DropIndicator`.

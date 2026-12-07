@@ -14,7 +14,7 @@ import { getEditorReadDepth } from '../../core/public-state';
 import {
   holdsCaret,
   resolveParkedCaret,
-  setSelectionAsView,
+  setShownSelectionAsView,
 } from '../../core/view-carets';
 import type { AnyEditor } from '../../interfaces/editor';
 import {
@@ -86,7 +86,7 @@ export const ensureFocusCaret = (
   if (!caret && getEditorReadDepth(getEditorRuntimeOwner(view)) === 0) {
     const start = view.read.points.start([]);
 
-    if (start) setSelectionAsView(view, start);
+    if (start) setShownSelectionAsView(view, start);
   }
 
   return caret;

@@ -1,6 +1,7 @@
 import type { RefObject } from 'react';
 
 import { runCleanupsLifo } from '../../core/editor-view-lifetime';
+import { flushEditorViewState } from '../../core/public-state';
 import {
   clearCaretUnlessHeldElsewhere,
   mayClearCaret,
@@ -77,6 +78,7 @@ export const attachEditableOutsideFocusBoundaryListener = ({
       // Keep the sibling's native selection, but release this view's focus.
       if (ReactEditor.isFocused(editor)) {
         setEditorFocused(editor, false);
+        flushEditorViewState(editor);
       }
       return undefined;
     }
@@ -113,6 +115,7 @@ export const attachEditableOutsideFocusBoundaryListener = ({
     }
 
     setEditorFocused(editor, false);
+    flushEditorViewState(editor);
 
     if (holdsReadOnlyCaret) {
       clearCaretUnlessHeldElsewhere(editor);

@@ -3589,6 +3589,19 @@ export const createAuthoredPlugin = (
             ledger.buildProjectionAccepted(storedValue(editor));
           }
         },
+        previewDocument: (view) => {
+          const preview = previewModeOf(view);
+
+          if (!preview) return null;
+
+          return {
+            document: ledger.preview(
+              storedValue(owner),
+              preview
+            ) as EditorDocumentValue,
+            lane: preview,
+          };
+        },
         readProjectedRoot: (view, mode, root) => {
           const preview = ledger.preview(
             storedValue(view),
@@ -3647,7 +3660,7 @@ export const createAuthoredPlugin = (
           state.views.set(getViewPresentation(view), normalized);
         },
         sync: AUTHORED_SYNC_CAPABILITY,
-        toStored: (view, root, target) => {
+        toStored: (view, root, target, recordBuiltPlacement = true) => {
           const preview = previewModeOf(view);
 
           if (!preview) return { kind: 'stored', target };
@@ -3656,11 +3669,24 @@ export const createAuthoredPlugin = (
             .lens(storedValue(owner), preview)
             .fromView(target, root);
 
-          if (lifted.kind === 'stored' && lifted.shownInBuilt) {
+          if (
+            recordBuiltPlacement &&
+            lifted.kind === 'stored' &&
+            lifted.shownInBuilt
+          ) {
             builtPlacements.set(nextMintedGeneration(owner), preview);
           }
 
           return lifted;
+        },
+        toView: (view, root, selection) => {
+          const preview = previewModeOf(view);
+
+          if (!preview || !selection) return selection;
+
+          return ledger
+            .lens(storedValue(owner), preview)
+            .toView(selection, root, leansFor(preview));
         },
         view: viewOf,
         viewCommit: (view, commit) => {

@@ -85,10 +85,21 @@ export { Hotkeys, isComposingKeyEvent, isHotkey } from './utils/hotkeys';
 export { ariaKeyShortcuts } from './utils/hotkey-match';
 
 export type { DOMSelectionPoints } from './utils/selection-writes';
+export { readDOMSelectionRange } from './utils/selection-writes';
+export type {
+  DOMSelectionSnapshot,
+  EditableDOMSelectionClearPolicy,
+  EditableDOMSelectionWritePolicy,
+  PublicClearEditableDOMSelectionOptions as ClearEditableDOMSelectionOptions,
+  PublicWriteEditableDOMSelectionOptions as WriteEditableDOMSelectionOptions,
+} from './plugin/dom-root-runtime';
 export {
-  readDOMSelectionRange,
-  writeDOMSelection,
-} from './utils/selection-writes';
+  captureDOMSelection,
+  clearPublicEditableDOMSelection as clearEditableDOMSelection,
+  isElementFocused,
+  isNestedEditableOrInput,
+  writePublicEditableDOMSelection as writeEditableDOMSelection,
+} from './plugin/dom-root-runtime';
 export type { ContainerFrame } from './utils/container-frame';
 export {
   projectViewportRectToContainer,

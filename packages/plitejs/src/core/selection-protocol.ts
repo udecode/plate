@@ -41,6 +41,12 @@ import type { InternalEditorSchemaApi } from './editor-schema';
 import { resolveGridSelectionInValue } from './grid-selection';
 import { toPublicRoot } from './public-root';
 import {
+  collectCoveredTopLevelSlots,
+  matchCanonicalNodePath,
+  pickNearestSurvivingIndex,
+  resolveSurvivingNodeEndpoints,
+} from './selection-helpers';
+import {
   carryCaret,
   holderSelection,
   landCaret,
@@ -774,24 +780,38 @@ const computeGridSelectionRange = (
   const root = SelectionApi.root(selection) ?? fallbackRoot ?? 'main';
   const includeRoot = selection.root !== undefined;
   const document = valueRootIndex(documentValue, root);
+  const compiled = compiledSchemaOf(editor);
+  const resolved = compiled
+    ? resolveGridSelectionInValue(compiled, selection, documentValue, root)
+    : null;
+  const firstCellPath = resolved
+    ? resolved.cellPaths[0]
+    : PathApi.compare(selection.anchorCellPath, selection.focusCellPath) <= 0
+      ? selection.anchorCellPath
+      : selection.focusCellPath;
+  const lastCellPath = resolved
+    ? (resolved.cellPaths.at(-1) ?? firstCellPath)
+    : PathApi.compare(selection.anchorCellPath, selection.focusCellPath) <= 0
+      ? selection.focusCellPath
+      : selection.anchorCellPath;
   const endpoints = pathListToSelectionRanges(
     document,
-    [selection.anchorCellPath, selection.focusCellPath],
+    [firstCellPath, lastCellPath],
     root,
     includeRoot,
     'Grid selection'
   );
-  const anchorRange = endpoints[0];
-  const focusRange = endpoints[1];
+  const firstRange = endpoints[0];
+  const lastRange = endpoints[1];
 
-  if (!anchorRange || !focusRange) return null;
+  if (!firstRange || !lastRange) return null;
 
   const backward =
     PathApi.compare(selection.anchorCellPath, selection.focusCellPath) > 0;
 
   return projectSelectionRange({
-    anchor: backward ? anchorRange.focus : anchorRange.anchor,
-    focus: backward ? focusRange.anchor : focusRange.focus,
+    anchor: backward ? lastRange.focus : firstRange.anchor,
+    focus: backward ? firstRange.anchor : lastRange.focus,
   });
 };
 
@@ -1058,35 +1078,24 @@ export const mapSelectionWithContext = (
       });
       const backward =
         PathApi.compare(selection.anchorPath, selection.focusPath) > 0;
-      const firstPath = canonical.paths[0];
-      const lastPath = canonical.paths.at(-1) ?? firstPath;
-      const resolveEndpoint = (source: Path, fallback: Path) => {
+      const resolveEndpoint = (source: Path) => {
         const mapped = mappedEntries.find(({ source: candidate }) =>
           PathApi.equals(candidate, source)
         )?.mapped;
 
-        if (!mapped) return fallback;
-
-        return (
-          canonical.paths.find(
-            (path) =>
-              PathApi.equals(path, mapped) || PathApi.isAncestor(path, mapped)
-          ) ?? fallback
-        );
+        return matchCanonicalNodePath(canonical.paths, mapped ?? null);
       };
-      const anchorPath = resolveEndpoint(
-        selection.anchorPath,
-        backward ? lastPath : firstPath
-      );
-      const focusPath = resolveEndpoint(
-        selection.focusPath,
-        backward ? firstPath : lastPath
+      const endpoints = resolveSurvivingNodeEndpoints(
+        canonical.paths,
+        resolveEndpoint(selection.anchorPath),
+        resolveEndpoint(selection.focusPath),
+        backward
       );
 
       return Object.freeze(
         SelectionApi.nodes(canonical.paths, {
-          anchorPath,
-          focusPath,
+          anchorPath: endpoints.anchor,
+          focusPath: endpoints.focus,
           mode: selection.mode,
           ...rootOptions,
         })
@@ -1149,19 +1158,10 @@ export const mapSelectionWithContext = (
 
       if (mappedEntries.length === 0) return null;
 
-      let primaryIndex = 0;
-      let bestDist = Number.POSITIVE_INFINITY;
-
-      for (let i = 0; i < mappedEntries.length; i += 1) {
-        const dist = Math.abs(
-          mappedEntries[i].origIndex - selection.primaryIndex
-        );
-
-        if (dist < bestDist) {
-          bestDist = dist;
-          primaryIndex = i;
-        }
-      }
+      const primaryIndex = pickNearestSurvivingIndex(
+        mappedEntries,
+        selection.primaryIndex
+      );
 
       const ranges = mappedEntries.map((entry) => entry.range) as [
         Range,
@@ -1300,7 +1300,9 @@ const landSetSelection = (
   if (change.deleteRoots.has(root)) return landAfterHolder();
   const slots = (() => {
     if (typeof selection.kind !== 'string') {
-      return [(selection as Range).anchor.path[0] ?? 0];
+      const range = selection as Range;
+
+      return collectCoveredTopLevelSlots(range.anchor.path, range.focus.path);
     }
 
     switch (selection.kind) {
@@ -1318,12 +1320,17 @@ const landSetSelection = (
       case 'multi-range': {
         return [
           ...new Set(
-            selection.ranges.map((range) => range.anchor.path[0] ?? 0)
+            selection.ranges.flatMap((range) =>
+              collectCoveredTopLevelSlots(range.anchor.path, range.focus.path)
+            )
           ),
         ];
       }
       case 'text': {
-        return [selection.anchor.path[0] ?? 0];
+        return collectCoveredTopLevelSlots(
+          selection.anchor.path,
+          selection.focus.path
+        );
       }
       default: {
         const _exhaustive: never = selection;

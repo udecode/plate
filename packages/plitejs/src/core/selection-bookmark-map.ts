@@ -13,10 +13,11 @@ import {
   isElementNode,
   type JsonEditorValue,
   type JsonElementNode,
-  type JsonNode,
 } from './change/tokens';
+import { applyV4Steps } from './change/v4/apply';
 import { mapV4StreamPoints, type V4StreamPoint } from './change/v4/map-point';
 import type { V4Step } from './change/v4/types';
+import { cloneFrozen } from './clone';
 import { isFillElementId } from './element-id';
 import type {
   MapSelectionBookmarkOptions,
@@ -25,77 +26,108 @@ import type {
   SelectionPointBookmark,
   SelectionRangeBookmark,
 } from './selection-bookmark';
+import {
+  pickNearestSurvivingIndex,
+  resolveSurvivingNodeEndpoints,
+} from './selection-helpers';
 
-const collectDescendants = (node: JsonElementNode, out: Set<string>): void => {
+type ElementRootState = Readonly<{
+  hasFinalTree: boolean;
+  removed: ReadonlySet<string>;
+  rootOf: ReadonlyMap<string, RootKey>;
+}>;
+
+const indexSubtreeRoots = (
+  node: JsonElementNode,
+  root: RootKey,
+  rootOf: Map<string, RootKey>
+) => {
   if (typeof node.id === 'string' && node.id.length > 0) {
-    out.add(node.id);
+    rootOf.set(node.id, root);
   }
   for (const child of node.children) {
     if (isElementNode(child)) {
-      collectDescendants(child, out);
+      indexSubtreeRoots(child, root, rootOf);
     }
   }
 };
 
-const collectElementTreeIndex = (
-  value: JsonEditorValue
-): ReadonlyMap<string, JsonElementNode> => {
-  const byId = new Map<string, JsonElementNode>();
-  const walk = (nodes: readonly JsonNode[]) => {
-    for (const node of nodes) {
-      if (!isElementNode(node)) continue;
-      if (typeof node.id === 'string' && node.id.length > 0) {
-        byId.set(node.id, node);
-      }
-      walk(node.children);
-    }
-  };
-
-  walk(value.children);
-  if (value.roots) {
-    for (const root of Object.keys(value.roots)) {
-      const children = readDocumentRootChildren(value, root);
-
-      if (children) walk(children);
+const clearSubtreeRemoved = (node: JsonElementNode, removed: Set<string>) => {
+  if (typeof node.id === 'string' && node.id.length > 0) {
+    removed.delete(node.id);
+  }
+  for (const child of node.children) {
+    if (isElementNode(child)) {
+      clearSubtreeRemoved(child, removed);
     }
   }
-
-  return byId;
 };
 
-const collectRemovedElementIds = (
+const resolveV4ElementRootState = (
   steps: readonly V4Step[],
   base?: JsonEditorValue
-): ReadonlySet<string> => {
+): ElementRootState => {
   const removed = new Set<string>();
-  const baseElements = base ? collectElementTreeIndex(base) : null;
-  const insertedElements = new Map<string, JsonElementNode>();
+  const rootOf = new Map<string, RootKey>();
+
+  if (base) {
+    const afterValue = applyV4Steps(base, steps);
+
+    for (const node of afterValue.children) {
+      if (isElementNode(node)) indexSubtreeRoots(node, MAIN_ROOT_KEY, rootOf);
+    }
+    if (afterValue.roots) {
+      for (const r of Object.keys(afterValue.roots)) {
+        const children = readDocumentRootChildren(afterValue, r);
+
+        if (children) {
+          for (const node of children) {
+            if (isElementNode(node)) indexSubtreeRoots(node, r, rootOf);
+          }
+        }
+      }
+    }
+
+    return { hasFinalTree: true, removed, rootOf };
+  }
 
   for (const step of steps) {
-    if (step.op === 'insert_node') {
-      const walk = (node: JsonElementNode) => {
-        if (typeof node.id === 'string' && node.id.length > 0) {
-          insertedElements.set(node.id, node);
+    switch (step.op) {
+      case 'insert_node': {
+        clearSubtreeRemoved(step.node, removed);
+        if ('root' in step.to) {
+          indexSubtreeRoots(step.node, step.to.root, rootOf);
         }
-        for (const child of node.children) {
-          if (isElementNode(child)) walk(child);
+        break;
+      }
+      case 'move_node': {
+        if ('root' in step.to) {
+          rootOf.set(step.id, step.to.root);
         }
-      };
-
-      walk(step.node);
-    } else if (step.op === 'remove_node') {
-      removed.add(step.id);
-      const node = insertedElements.get(step.id) ?? baseElements?.get(step.id);
-
-      if (node) collectDescendants(node, removed);
-    } else if (step.op === 'join_nodes') {
-      removed.add(step.source);
-    } else if (step.op === 'unwrap_inline') {
-      removed.add(step.id);
+        break;
+      }
+      case 'remove_node': {
+        removed.add(step.id);
+        rootOf.delete(step.id);
+        break;
+      }
+      case 'join_nodes': {
+        removed.add(step.source);
+        rootOf.delete(step.source);
+        break;
+      }
+      case 'unwrap_inline': {
+        removed.add(step.id);
+        rootOf.delete(step.id);
+        break;
+      }
+      default: {
+        break;
+      }
     }
   }
 
-  return removed;
+  return { hasFinalTree: false, removed, rootOf };
 };
 
 const stepNeedsBaseForPointId = (
@@ -114,9 +146,7 @@ const stepNeedsBaseForPointId = (
       return step.id !== elementId;
     }
     case 'move_node': {
-      return (
-        'offset' in step.to || ('root' in step.to && step.to.root !== root)
-      );
+      return !('root' in step.to) || step.to.root !== root;
     }
     case 'insert_node': {
       return 'offset' in step.to;
@@ -137,17 +167,27 @@ const stepsNeedBaseForPointId = (
 ): boolean =>
   steps.some((step) => stepNeedsBaseForPointId(step, elementId, root));
 
+const isStructuralElementStep = (step: V4Step): boolean =>
+  step.op === 'insert_node' ||
+  step.op === 'remove_node' ||
+  step.op === 'move_node' ||
+  step.op === 'join_nodes' ||
+  step.op === 'unwrap_inline';
+
 const stepNeedsBaseForNodeId = (
   step: V4Step,
   elementId: string,
   root: RootKey
 ): boolean => {
   switch (step.op) {
+    case 'insert_node': {
+      return !('root' in step.to) || step.to.root !== root;
+    }
     case 'remove_node': {
       return step.id !== elementId;
     }
     case 'move_node': {
-      return 'root' in step.to && step.to.root !== root;
+      return !('root' in step.to) || step.to.root !== root;
     }
     default: {
       return false;
@@ -210,9 +250,17 @@ export const mapSelectionBookmarkCore = (
   const deletion = options.deletion ?? 'nearest';
   const assocNum: -1 | 1 = options.association === 'backward' ? -1 : 1;
   const hasMoveStep = steps.some((step) => step.op === 'move_node');
-  const v4RemovedIds = hasSteps
-    ? collectRemovedElementIds(steps, baseValue)
-    : null;
+  const hasStructuralElementStep =
+    hasSteps && steps.some(isStructuralElementStep);
+  let cachedElementRoots: ElementRootState | null | undefined;
+  const getV4ElementRoots = (): ElementRootState | null => {
+    if (!hasStructuralElementStep) return null;
+    if (cachedElementRoots === undefined) {
+      cachedElementRoots = resolveV4ElementRootState(steps, baseValue);
+    }
+
+    return cachedElementRoots;
+  };
 
   const mapPoint = (
     point: SelectionPointBookmark,
@@ -335,8 +383,23 @@ export const mapSelectionBookmarkCore = (
           nextElementId = node.elementId;
         }
       } else if (canMapNodeV4) {
-        if (v4RemovedIds?.has(node.elementId)) {
-          return null;
+        const elementRoots = getV4ElementRoots();
+
+        if (elementRoots) {
+          if (elementRoots.hasFinalTree) {
+            if (elementRoots.rootOf.get(node.elementId) !== root) {
+              return null;
+            }
+          } else {
+            if (elementRoots.removed.has(node.elementId)) {
+              return null;
+            }
+            const finalRoot = elementRoots.rootOf.get(node.elementId);
+
+            if (finalRoot !== undefined && finalRoot !== root) {
+              return null;
+            }
+          }
         }
         nextElementId = node.elementId;
       } else {
@@ -366,6 +429,12 @@ export const mapSelectionBookmarkCore = (
 
       if (!anchor || !focus) return null;
 
+      const staysCollapsed =
+        anchor.elementId === focus.elementId &&
+        anchor.offset === focus.offset &&
+        anchor.pos === focus.pos &&
+        anchor.affinity === focus.affinity;
+
       return Object.freeze({
         ...(bookmark.affinity === undefined
           ? {}
@@ -373,12 +442,26 @@ export const mapSelectionBookmarkCore = (
         anchor,
         focus,
         kind: 'text',
-        ...(bookmark.marks === undefined ? {} : { marks: bookmark.marks }),
+        ...(staysCollapsed && bookmark.marks !== undefined
+          ? { marks: cloneFrozen(bookmark.marks) }
+          : {}),
         ...rootProp,
       });
     }
 
     case 'node': {
+      const sameNodeBookmark = (
+        left: SelectionNodeBookmark,
+        right: SelectionNodeBookmark
+      ) => left.elementId === right.elementId && left.pos === right.pos;
+      const anchorIndex = bookmark.nodes.findIndex((entry) =>
+        sameNodeBookmark(entry, bookmark.anchor)
+      );
+      const focusIndex = bookmark.nodes.findIndex((entry) =>
+        sameNodeBookmark(entry, bookmark.focus)
+      );
+      const backward =
+        anchorIndex !== -1 && focusIndex !== -1 && anchorIndex > focusIndex;
       const mappedNodes: SelectionNodeBookmark[] = [];
 
       for (const entry of bookmark.nodes) {
@@ -391,17 +474,20 @@ export const mapSelectionBookmarkCore = (
 
       if (!first) return null;
 
-      const anchor = mapNode(bookmark.anchor) ?? first;
-      const focus = mapNode(bookmark.focus) ?? mappedNodes.at(-1) ?? first;
-
       const frozenNodes: readonly [
         SelectionNodeBookmark,
         ...SelectionNodeBookmark[],
       ] = Object.freeze([first, ...mappedNodes.slice(1)]);
+      const endpoints = resolveSurvivingNodeEndpoints(
+        frozenNodes,
+        mapNode(bookmark.anchor),
+        mapNode(bookmark.focus),
+        backward
+      );
 
       return Object.freeze({
-        anchor,
-        focus,
+        anchor: endpoints.anchor,
+        focus: endpoints.focus,
         kind: 'node',
         mode: mappedNodes.length === 1 ? bookmark.mode : 'block',
         nodes: frozenNodes,
@@ -439,19 +525,10 @@ export const mapSelectionBookmarkCore = (
         });
       }
 
-      let bestIndex = 0;
-      let bestDist = Number.POSITIVE_INFINITY;
-
-      for (let i = 0; i < mappedEntries.length; i += 1) {
-        const dist = Math.abs(
-          mappedEntries[i].origIndex - bookmark.primaryIndex
-        );
-
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestIndex = i;
-        }
-      }
+      const bestIndex = pickNearestSurvivingIndex(
+        mappedEntries,
+        bookmark.primaryIndex
+      );
 
       return Object.freeze({
         kind: 'multi-range',

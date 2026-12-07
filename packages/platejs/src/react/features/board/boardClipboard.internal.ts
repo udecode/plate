@@ -1,8 +1,10 @@
 import { ElementApi } from '../../../core';
 import {
-  type DOMSelectionPoints,
-  getSelection,
+  captureDOMSelection,
+  clearEditableDOMSelection,
+  type DOMSelectionSnapshot,
   usesAppleDOMHotkeys,
+  writeEditableDOMSelection,
 } from '../../../dom/plite-dom.internal';
 import {
   BaseBoardImagePlugin,
@@ -10,10 +12,6 @@ import {
 } from '../../../features/board/lib';
 import { readImageLink } from '../../../internal/plugin/imageLink';
 import { pastedUploadFiles } from '../../../internal/plugin/pastedUploadFiles';
-import {
-  clearOwnedDOMSelection,
-  writeFocusedDOMSelection,
-} from '../../internal/domSelectionGate.internal';
 import type { BoardViewCore } from './boardView.internal';
 import { activeElementOf } from './boardVoice.internal';
 
@@ -59,7 +57,7 @@ export const attachBoardClipboard = (
   const { editor } = core;
   let bridge: HTMLDivElement | null = null;
   let bridgeTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
-  let savedSelection: DOMSelectionPoints | null = null;
+  let savedSelection: DOMSelectionSnapshot | null = null;
   let hover: BoardPlace | null = null;
 
   const isBridgeTarget = (rawTarget: EventTarget | null) =>
@@ -89,7 +87,7 @@ export const attachBoardClipboard = (
     const stillOnBridge =
       activeElementOf(host) === el || doc.activeElement === el;
 
-    clearOwnedDOMSelection(el, {
+    clearEditableDOMSelection(el, {
       policy: 'owned',
       restore: restoreFocus && stillOnBridge ? previousSelection : null,
     });
@@ -117,18 +115,7 @@ export const attachBoardClipboard = (
     if (!container) return;
     disarmBridge(false);
 
-    const selection = getSelection(doc);
-
-    savedSelection =
-      selection &&
-      selection.rangeCount > 0 &&
-      selection.anchorNode &&
-      selection.focusNode
-        ? {
-            anchor: [selection.anchorNode, selection.anchorOffset],
-            focus: [selection.focusNode, selection.focusOffset],
-          }
-        : null;
+    savedSelection = captureDOMSelection(doc);
 
     const el = doc.createElement('div');
 
@@ -152,10 +139,14 @@ export const attachBoardClipboard = (
     bridge = el;
     el.focus({ preventScroll: true });
 
-    writeFocusedDOMSelection(el, {
-      anchor: [el, 0],
-      focus: [el, kind === 'paste' ? 0 : el.childNodes.length],
-    });
+    writeEditableDOMSelection(
+      el,
+      {
+        anchor: [el, 0],
+        focus: [el, kind === 'paste' ? 0 : el.childNodes.length],
+      },
+      { policy: 'focused' }
+    );
 
     bridgeTimer = globalThis.setTimeout(() => {
       disarmBridge(true);

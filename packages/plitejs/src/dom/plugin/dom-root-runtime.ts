@@ -278,7 +278,12 @@ export const subscribeDOMReach = (handle: object, listener: () => void) => {
 };
 
 const asElement = (node: Node): Element | null =>
-  node.nodeType === ELEMENT_NODE ? (node as Element) : node.parentElement;
+  node.nodeType === ELEMENT_NODE
+    ? (node as Element)
+    : (node.parentElement ??
+      (node.parentNode && 'host' in node.parentNode
+        ? (node.parentNode as ShadowRoot).host
+        : null));
 
 const runAllDOMRootRuntimeSteps = (steps: ReadonlyArray<() => void>) => {
   let firstError: unknown;
@@ -341,18 +346,19 @@ export const findDOMRootRuntime = (node: Node): DOMRootRuntime | null => {
   return null;
 };
 
-const isNestedEditableOrInput = (root: Element, node: Node | null) => {
+export const isNestedEditableOrInput = (root: Element, node: Node | null) => {
   let current = node ? asElement(node) : null;
 
   while (current && current !== root) {
     const tag = current.tagName;
     const ce = current.getAttribute('contenteditable');
+    const ceLower = ce?.toLowerCase();
 
     if (
       tag === 'INPUT' ||
       tag === 'TEXTAREA' ||
       current.hasAttribute('data-editor') ||
-      (ce !== null && ce.toLowerCase() !== 'false')
+      (ceLower !== undefined && ceLower !== 'false' && ceLower !== 'inherit')
     ) {
       return true;
     }
@@ -362,6 +368,11 @@ const isNestedEditableOrInput = (root: Element, node: Node | null) => {
 
   return false;
 };
+
+const isNodeOwnedByEditable = (editable: Element, node: Node | null) =>
+  !!node &&
+  containsShadowAware(editable, node) &&
+  !isNestedEditableOrInput(editable, node);
 
 const isRuntimeRootActive = (runtime: DOMRootRuntime) => {
   const root = runtime.rootRef.current;
@@ -798,9 +809,51 @@ export const shouldClearEditableDOMSelection = (
   );
 };
 
+declare const DOM_SELECTION_SNAPSHOT_BRAND: unique symbol;
+
+/**
+ * Opaque snapshot of a live browser selection captured by `captureDOMSelection`,
+ * redeemable once when clearing a temporary editable bridge.
+ */
+export type DOMSelectionSnapshot = Readonly<{
+  readonly [DOM_SELECTION_SNAPSHOT_BRAND]: true;
+}>;
+
+const CAPTURED_DOM_SELECTIONS = new WeakMap<
+  DOMSelectionSnapshot,
+  Readonly<{ points: DOMSelectionPoints; tree: Document | ShadowRoot }>
+>();
+
+/**
+ * Captures the live browser selection in `tree` as an unforgeable snapshot that
+ * `clearEditableDOMSelection` can restore when tearing down a temporary bridge.
+ */
+export const captureDOMSelection = (
+  tree: Document | ShadowRoot
+): DOMSelectionSnapshot | null => {
+  const points = readShadowAwareDOMSelectionPoints(tree, getSelection(tree));
+
+  if (!points) return null;
+
+  const snapshot = Object.freeze({}) as DOMSelectionSnapshot;
+
+  CAPTURED_DOM_SELECTIONS.set(snapshot, Object.freeze({ points, tree }));
+
+  return snapshot;
+};
+
 export type EditableDOMSelectionWritePolicy = 'editable' | 'focused';
 
 export type EditableDOMSelectionClearPolicy = 'editable' | 'focused' | 'owned';
+
+export type PublicWriteEditableDOMSelectionOptions = Readonly<{
+  policy?: EditableDOMSelectionWritePolicy;
+}>;
+
+export type PublicClearEditableDOMSelectionOptions = Readonly<{
+  policy?: EditableDOMSelectionClearPolicy;
+  restore?: DOMSelectionSnapshot | null;
+}>;
 
 export type WriteEditableDOMSelectionOptions = Readonly<{
   beforeChange?: () => void;
@@ -813,6 +866,7 @@ export type ClearEditableDOMSelectionOptions = Readonly<{
   beforeChange?: () => void;
   editor?: object;
   policy?: EditableDOMSelectionClearPolicy;
+  restore?: DOMSelectionSnapshot | null;
 }>;
 
 export const canWriteEditableDOMSelection = (
@@ -829,6 +883,23 @@ export const canWriteEditableDOMSelection = (
     ? isElementFocused(editable)
     : canWriteDOMSelection(editable, editor);
 
+const isLiveSelectionTree = (node: Node): node is Document | ShadowRoot =>
+  node.nodeType === 9 || node.nodeType === 11;
+
+const isValidDOMPointOffset = ([node, offset]: readonly [Node, number]) => {
+  if (!Number.isInteger(offset) || offset < 0) return false;
+
+  const maxOffset =
+    node.nodeType === 3 ||
+    node.nodeType === 4 ||
+    node.nodeType === 7 ||
+    node.nodeType === 8
+      ? (node as CharacterData).length
+      : node.childNodes.length;
+
+  return offset <= maxOffset;
+};
+
 export const writeEditableDOMSelection = (
   editable: Element,
   points: DOMSelectionPoints,
@@ -839,10 +910,21 @@ export const writeEditableDOMSelection = (
     record = 'write',
   }: WriteEditableDOMSelectionOptions = {}
 ): boolean => {
-  const tree = editable.getRootNode() as Document | ShadowRoot;
+  const rootNode = editable.getRootNode();
+
+  if (!editable.isConnected || !isLiveSelectionTree(rootNode)) return false;
+
+  const tree = rootNode;
   const isAllowed = () =>
+    editable.isConnected &&
     editable.getRootNode() === tree &&
-    canWriteEditableDOMSelection(editable, { editor, policy });
+    canWriteEditableDOMSelection(editable, { editor, policy }) &&
+    points.anchor[0].getRootNode() === tree &&
+    points.focus[0].getRootNode() === tree &&
+    isValidDOMPointOffset(points.anchor) &&
+    isValidDOMPointOffset(points.focus) &&
+    isNodeOwnedByEditable(editable, points.anchor[0]) &&
+    isNodeOwnedByEditable(editable, points.focus[0]);
 
   if (!isAllowed()) return false;
 
@@ -860,11 +942,16 @@ export const clearEditableDOMSelection = (
     beforeChange,
     editor,
     policy = 'editable',
+    restore = null,
   }: ClearEditableDOMSelectionOptions = {}
 ): boolean => {
-  const tree = editable.getRootNode() as Document | ShadowRoot;
+  const rootNode = editable.getRootNode();
+
+  if (!editable.isConnected || !isLiveSelectionTree(rootNode)) return false;
+
+  const tree = rootNode;
   const isAllowed = () => {
-    if (editable.getRootNode() !== tree) return false;
+    if (!editable.isConnected || editable.getRootNode() !== tree) return false;
 
     const focusElement = findDOMRootRuntime(editable)?.nodeSelectionFocus();
     const selection = getSelection(tree);
@@ -876,11 +963,48 @@ export const clearEditableDOMSelection = (
           isSelectionOwnedByEditable(editable, selection, focusElement)
         : shouldClearEditableDOMSelection(editable, editor);
   };
+  const captured = restore ? CAPTURED_DOM_SELECTIONS.get(restore) : undefined;
+  const canRestore = () =>
+    !!captured &&
+    captured.tree === tree &&
+    isElementFocused(editable) &&
+    captured.points.anchor[0].isConnected &&
+    captured.points.focus[0].isConnected &&
+    captured.points.anchor[0].getRootNode() === tree &&
+    captured.points.focus[0].getRootNode() === tree &&
+    isValidDOMPointOffset(captured.points.anchor) &&
+    isValidDOMPointOffset(captured.points.focus);
+  const nextPoints = captured && canRestore() ? captured.points : null;
+  const canCommit = () => isAllowed() && (nextPoints === null || canRestore());
 
-  if (!isAllowed()) return false;
+  if (!canCommit()) return false;
 
-  return changeDOMSelection(tree, null, beforeChange, isAllowed);
+  const changed = changeDOMSelection(tree, nextPoints, beforeChange, canCommit);
+
+  if (changed && restore) {
+    CAPTURED_DOM_SELECTIONS.delete(restore);
+  }
+
+  return changed;
 };
+
+export const writePublicEditableDOMSelection = (
+  editable: Element,
+  points: DOMSelectionPoints,
+  options?: PublicWriteEditableDOMSelectionOptions
+): boolean =>
+  writeEditableDOMSelection(editable, points, {
+    policy: options?.policy,
+  });
+
+export const clearPublicEditableDOMSelection = (
+  editable: Element,
+  options?: PublicClearEditableDOMSelectionOptions
+): boolean =>
+  clearEditableDOMSelection(editable, {
+    policy: options?.policy,
+    restore: options?.restore,
+  });
 
 export const resolveInnermostElementAtPoint = (
   root: Document | ShadowRoot,
@@ -932,6 +1056,13 @@ export const focusedElementOnPage = (node: Node) => {
       extraShadowRoots.set(shadowRoot.host, shadowRoot);
     }
   };
+  if (
+    node.parentNode &&
+    'host' in node.parentNode &&
+    node.parentNode.nodeType === node.DOCUMENT_FRAGMENT_NODE
+  ) {
+    addShadow(node.parentNode as ShadowRoot);
+  }
   const element =
     'host' in node && node.nodeType === node.DOCUMENT_FRAGMENT_NODE
       ? (addShadow(node as ShadowRoot), (node as ShadowRoot).host)

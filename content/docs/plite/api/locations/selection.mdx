@@ -119,12 +119,13 @@ create or move the targets.
 
 #### `SelectionApi.equals(left: Selection, right: Selection) => boolean`
 
-Compare complete text or node selection values.
+Compare complete text, node, multi-range, or grid selection values.
 
 #### `SelectionApi.isSelection(value: unknown) => value is EditorSelection`
 
-Strictly check either built-in serializable selection shape. This predicate
-does not verify whether its points or paths exist in a document.
+Strictly check any built-in serializable selection shape (`text`, `node`,
+`multi-range`, or `grid`). This predicate does not verify whether its points or
+paths exist in a document.
 
 #### `SelectionApi.isText(value: unknown) => value is TextSelection`
 
@@ -218,12 +219,15 @@ if (editor.read.selection.isValid(input)) {
 }
 ```
 
-This check accepts `null`, rejects unknown kinds, and verifies every text point
-or exact node path against its document root.
+This check accepts `null`, rejects unknown kinds, and verifies every text point,
+exact node path, disjoint multi-range endpoint, or grid cell path against its
+document root.
 
-In Plite React, node selection is model-only: `selection()` still exposes its
-active model range while the editor remains focused and the native browser
-selection has no range. See
+In Plite React, `node` and `grid` selections are model-only: `selection()` still
+exposes their active representative range while the editor remains focused and
+the native browser selection has no range. A `multi-range` selection projects
+its primary range (`ranges[primaryIndex]`) to the native browser selection while
+keeping all secondary ranges in editor state. See
 [Object elements with editable children](../../concepts/16-selection-and-dom#object-elements-with-editable-children)
 for asset focus, child-content navigation, and deletion.
 

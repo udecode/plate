@@ -21,7 +21,7 @@ import {
   placedSince,
   resolveLiveCaret,
   resolveParkedCaret,
-  setSelectionAsView,
+  setShownSelectionAsView,
   withoutPlacement,
 } from '../../core/view-carets';
 import { countCoreWork } from '../../core/work';
@@ -269,7 +269,7 @@ export const activateViewCaret = (
       // A commit listener may place again inside this write; focus only for
       // this placement.
       receipt = nextMintedGeneration(view);
-      setSelectionAsView(view, visibleTarget(view, target));
+      setShownSelectionAsView(view, visibleTarget(view, target));
     }
   }
   if (focus && !superseded?.()) {

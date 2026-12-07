@@ -6,7 +6,7 @@ import {
   type Selection,
   SelectionApi,
 } from '../..';
-import { toLensViewSelection } from '../../core/lens-host';
+import { projectSelectionToView } from '../../core/authored-runtime';
 import { getChildList } from '../../core/public-state';
 import { liftShownTarget } from '../../core/view-carets';
 import { getSelection, isDOMElement, isDOMText } from '../../dom';
@@ -733,7 +733,12 @@ export const resolveEditableImplicitTarget = ({
   );
   const selectionViewElement = selectionView?.rootRef.current;
   // The request and its answer are canonical; the DOM shows the view.
-  const shownFallback = toLensViewSelection(editor, request.fallback);
+  const viewRoot = toInternalRoot(editor.read.view.root());
+  const shownFallback = projectSelectionToView(
+    editor,
+    request.fallback,
+    viewRoot
+  );
   const hiddenEnd =
     selectionView && selectionViewElement && RangeApi.isRange(shownFallback)
       ? readHiddenEndTarget(
@@ -751,9 +756,18 @@ export const resolveEditableImplicitTarget = ({
   });
   const lifted =
     domTarget && liftShownTarget(editor, SelectionApi.text(domTarget));
+  const fallbackPrimary =
+    SelectionApi.isMultiRange(request.fallback) &&
+    toInternalRoot(SelectionApi.root(request.fallback)) === viewRoot
+      ? request.fallback.ranges[request.fallback.primaryIndex]
+      : null;
   const target =
     lifted && RangeApi.isRange(lifted)
-      ? SelectionApi.text(lifted)
+      ? fallbackPrimary &&
+        samePliteRootPoint(fallbackPrimary.anchor, lifted.anchor, viewRoot) &&
+        samePliteRootPoint(fallbackPrimary.focus, lifted.focus, viewRoot)
+        ? request.fallback
+        : SelectionApi.text(lifted)
       : request.fallback;
 
   if (

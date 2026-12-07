@@ -7,6 +7,7 @@ import {
 } from 'react';
 
 import { SelectionApi } from '../..';
+import { flushEditorViewState } from '../../core/public-state';
 import { isModelOnlySelection } from '../../core/selection-protocol';
 import {
   capturePlacement,
@@ -267,6 +268,7 @@ export const useRuntimeFocusMouseEvents = ({
         readOnly,
         state,
       });
+      flushEditorViewState(editor);
 
       const { target: blurTarget } = resolveEditableEventTarget(event);
 
@@ -386,6 +388,7 @@ export const useRuntimeFocusMouseEvents = ({
       });
 
       if (handled) {
+        flushEditorViewState(editor);
         clearControlFallbackBlur();
         if (eventTarget === editorElement) {
           findMountedEditableDOMRuntime(

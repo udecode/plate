@@ -4,11 +4,12 @@ import {
   type Selection,
   SelectionApi,
 } from '../..';
+import { projectSelectionToView } from '../../core/authored-runtime';
 import { reportEditorLifecycleError } from '../../core/lifecycle-error';
 import { getMutationVersion } from '../../core/public-state';
 import { markRootViewUsed } from '../../core/root-target';
 import { isValidEditorSelection } from '../../core/selection-protocol';
-import { setSelectionAsView } from '../../core/view-carets';
+import { setCanonicalSelectionAsView } from '../../core/view-carets';
 import { claimFocusRequest } from '../../dom/plugin/dom-editor';
 import { focusedElementOnPage } from '../../dom/plugin/dom-root-runtime';
 import {
@@ -166,10 +167,20 @@ const decideHistoryFocus = ({
 const selectionFitsPane = (
   pane: EditableDOMRuntime,
   selection: NonNullable<Selection>
-) =>
-  toInternalRoot(SelectionApi.root(selection)) ===
-    toInternalRoot(pane.editor.read((state) => state.view.root())) &&
-  isValidEditorSelection(getEditorRuntimeOwner(pane.editor), selection);
+) => {
+  const paneRoot = toInternalRoot(
+    pane.editor.read((state) => state.view.root())
+  );
+
+  if (
+    toInternalRoot(SelectionApi.root(selection)) !== paneRoot ||
+    !isValidEditorSelection(getEditorRuntimeOwner(pane.editor), selection)
+  ) {
+    return false;
+  }
+
+  return projectSelectionToView(pane.editor, selection, paneRoot) !== null;
+};
 
 const decideTarget = (
   target: HistoryStepTarget,
@@ -212,7 +223,7 @@ const walkHistoryFocus = (
 
   if (focused === root && !handlerEdited) {
     markRootViewUsed(pane.editor);
-    setSelectionAsView(pane.editor, selection);
+    setCanonicalSelectionAsView(pane.editor, selection);
     if (!pane.externalText.focusSelection({ force: true })) {
       pane.requestSelectionExportAfterDOMCommit();
     }

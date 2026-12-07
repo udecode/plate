@@ -44,6 +44,7 @@ import {
   isEditorDryRun,
   MAIN_ROOT_KEY,
   setSelectionAsView,
+  setShownSelectionAsView,
   vetoesWrite,
 } from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
@@ -796,7 +797,11 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
                 path[detailsPath.length] !== 0
             );
           if (isInBody && summaryEnd) {
-            setSelectionAsView(viewEditor, summaryEnd);
+            if (activeTx) {
+              setSelectionAsView(viewEditor, summaryEnd, { canonical: true });
+            } else {
+              setShownSelectionAsView(viewEditor, summaryEnd);
+            }
           }
         }
 

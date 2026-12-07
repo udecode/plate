@@ -36,7 +36,7 @@ import {
 import {
   getPlacementGeneration,
   placedSince,
-  setSelectionAsView,
+  setShownSelectionAsView,
   watchFirstPlacement,
 } from '../../core/view-carets';
 import {
@@ -1003,7 +1003,7 @@ export class EditableDOMRuntime {
           ),
       });
     }
-    if (target.parked) setSelectionAsView(editor, target.parked);
+    if (target.parked) setShownSelectionAsView(editor, target.parked);
 
     return true;
   }

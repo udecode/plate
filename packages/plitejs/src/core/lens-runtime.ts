@@ -138,6 +138,7 @@ import {
 } from './record-store';
 import { EditorReadOnlyError } from './refusal';
 import type { CompiledEditorSchema } from './schema-compiler/types';
+import { pickNearestSurvivingIndex } from './selection-helpers';
 import { settleSelectionMode } from './selection-protocol';
 import { snapshotIndexOf } from './snapshot-index';
 import { registerDocumentValueRoots } from './unique-directory';
@@ -2214,6 +2215,16 @@ export class LensSession {
     });
   }
 
+  /** Project `baseDoc` (or live owner document when omitted) with live session records. */
+  projectOver(
+    baseDoc: EditorDocumentValue | null,
+    baseLane: ActiveProjectionLane = 'stored'
+  ): LensProjectionSnapshot {
+    if (!baseDoc) return this.projectCurrent(baseLane);
+
+    return this.project(baseDoc, getEditorSessionRecords(this.owner), baseLane);
+  }
+
   /** Get the current live (or active-draft) projection snapshot. */
   projectCurrent(
     baseLane: ActiveProjectionLane = 'stored'
@@ -2412,9 +2423,12 @@ export class LensSession {
       }
 
       case 'multi-range': {
-        const mappedRanges: Range[] = [];
+        const mappedEntries: Array<
+          Readonly<{ origIndex: number; range: Range }>
+        > = [];
 
-        for (const range of selection.ranges) {
+        for (let index = 0; index < selection.ranges.length; index += 1) {
+          const range = selection.ranges[index];
           const anchorRoot = resolveCoordinateRoot(
             range.anchor.root,
             defaultRoot
@@ -2437,18 +2451,21 @@ export class LensSession {
           );
 
           if (anchor && focus) {
-            mappedRanges.push({ anchor, focus });
+            mappedEntries.push({ origIndex: index, range: { anchor, focus } });
           }
         }
 
-        if (mappedRanges.length === 0) return null;
+        if (mappedEntries.length === 0) return null;
 
-        return SelectionApi.multiRange(mappedRanges as [Range, ...Range[]], {
-          primaryIndex: Math.min(
-            selection.primaryIndex,
-            mappedRanges.length - 1
-          ),
-        });
+        const primaryIndex = pickNearestSurvivingIndex(
+          mappedEntries,
+          selection.primaryIndex
+        );
+
+        return SelectionApi.multiRange(
+          mappedEntries.map((entry) => entry.range) as [Range, ...Range[]],
+          { primaryIndex }
+        );
       }
 
       case 'text': {

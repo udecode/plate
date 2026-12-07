@@ -663,6 +663,62 @@ const runLaw2GridSelection = (): void => {
   assert.equal(abcEditor.read.selection.ranges().length, 3);
   markReached('grid:span-closure-2x2-abc');
 
+  // Witness: span-closed and anti-diagonal representative selection() in both directions
+  const abForwardRange = abcEditor.read.selection();
+  assert.deepEqual(abForwardRange, {
+    anchor: { offset: 0, path: [0, 0, 0, 0, 0] },
+    focus: { offset: 1, path: [0, 1, 0, 0, 0] },
+  });
+  abcEditor.update((tx) => {
+    tx.selection.set(
+      SelectionApi.grid({
+        anchorCellPath: [0, 0, 1],
+        focusCellPath: [0, 0, 0],
+      })
+    );
+  });
+  const abBackwardRange = abcEditor.read.selection();
+  assert.deepEqual(abBackwardRange, {
+    anchor: { offset: 1, path: [0, 1, 0, 0, 0] },
+    focus: { offset: 0, path: [0, 0, 0, 0, 0] },
+  });
+  const antiDiagEditor = createEditor({
+    initialValue: {
+      children: [
+        tableNode([
+          rowNode([cellNode('R0C0'), cellNode('R0C1')]),
+          rowNode([cellNode('R1C0'), cellNode('R1C1')]),
+        ]),
+      ],
+    },
+    plugins: [...BASE_PLUGINS],
+  });
+  antiDiagEditor.update((tx) => {
+    tx.selection.set(
+      SelectionApi.grid({
+        anchorCellPath: [0, 0, 1],
+        focusCellPath: [0, 1, 0],
+      })
+    );
+  });
+  assert.deepEqual(antiDiagEditor.read.selection(), {
+    anchor: { offset: 0, path: [0, 0, 0, 0, 0] },
+    focus: { offset: 4, path: [0, 1, 1, 0, 0] },
+  });
+  antiDiagEditor.update((tx) => {
+    tx.selection.set(
+      SelectionApi.grid({
+        anchorCellPath: [0, 1, 0],
+        focusCellPath: [0, 0, 1],
+      })
+    );
+  });
+  assert.deepEqual(antiDiagEditor.read.selection(), {
+    anchor: { offset: 4, path: [0, 1, 1, 0, 0] },
+    focus: { offset: 0, path: [0, 0, 0, 0, 0] },
+  });
+  markReached('grid:span-closed-and-antidiagonal-range');
+
   // Witness 2: Caption child before rows preserves true AST indices ([0, 1, 0], not [0, 0, 0])
   const captionTable = tableNode(
     [
@@ -1483,6 +1539,281 @@ const runLaw3SelectionBookmark = (): void => {
     kind: 'text',
   });
   markReached('bookmark:named-root');
+
+  // Witness: cross-root move_node via { id, index } drops moved node + descendants, while out-and-back preserves
+  const moveRootSchema = definePlugin('bookmarkCrossRootMoveSchema', {
+    schema: {
+      elements: {
+        box: { content: schema.content.types(['p', 'box'], { min: 0 }) },
+        p: schema.element.textBlock(),
+      },
+      root: schema.content.types(['p', 'box'], { min: 0 }),
+      roots: {
+        aside: schema.content.types(['p', 'box'], { min: 0 }),
+      },
+    },
+  });
+  const moveEditor = createEditor({
+    initialValue: {
+      children: [
+        {
+          children: [
+            { children: [{ text: 'Child' }], id: 'child1', type: 'p' },
+          ],
+          id: 'box1',
+          type: 'box',
+        },
+        {
+          children: [
+            { children: [{ text: 'SplitA' }], id: 'splitA', type: 'p' },
+            { children: [{ text: 'SplitB' }], id: 'splitB', type: 'p' },
+          ],
+          id: 'box2',
+          type: 'box',
+        },
+        { children: [{ text: 'Stay' }], id: 'stay1', type: 'p' },
+      ],
+      roots: {
+        aside: [
+          {
+            children: [
+              {
+                children: [{ text: 'AsideInner' }],
+                id: 'asideChild',
+                type: 'p',
+              },
+            ],
+            id: 'asideBox',
+            type: 'box',
+          },
+        ],
+      },
+    },
+    plugins: [moveRootSchema],
+  });
+  const baseMoveDoc = moveEditor.read.persisted().document;
+  const childNodeBm = createSelectionBookmark(
+    moveEditor,
+    SelectionApi.nodes([[0, 0]], { mode: 'block' })
+  );
+  assert.ok(childNodeBm !== null && childNodeBm.kind === 'node');
+  // Move parent box1 into asideBox via { id: 'asideBox', index: 0 } (no `root` property on step.to!)
+  const crossRootParentMove = DocumentChange.fromJSON({
+    steps: [{ id: 'box1', op: 'move_node', to: { id: 'asideBox', index: 0 } }],
+    version: 4,
+  });
+  const mappedOutChild = mapSelectionBookmark(
+    childNodeBm,
+    crossRootParentMove,
+    {
+      base: baseMoveDoc,
+    }
+  );
+  assert.equal(
+    mappedOutChild,
+    null,
+    '[SELECTION_BOOKMARK_ROUNDTRIP_AND_TRANSFORM] Descendant of ancestor moved to another root via {id,index} must drop'
+  );
+  // Move box1 out to asideBox and back into main in one change -> child1 survives in main.
+  const roundTripMove = DocumentChange.fromJSON({
+    steps: [
+      { id: 'box1', op: 'move_node', to: { id: 'asideBox', index: 0 } },
+      { id: 'box1', op: 'move_node', to: { index: 1, root: 'main' } },
+    ],
+    version: 4,
+  });
+  const mappedBackChild = mapSelectionBookmark(childNodeBm, roundTripMove, {
+    base: baseMoveDoc,
+  });
+  assert.ok(
+    mappedBackChild !== null && mappedBackChild.kind === 'node',
+    '[SELECTION_BOOKMARK_ROUNDTRIP_AND_TRANSFORM] Out-and-back cross-root move must preserve node bookmark'
+  );
+  // split_node moves trailing child splitB into box2Split, then move_node moves box2Split into asideBox:
+  // splitB must drop (final root is aside) while splitA survives in main.
+  const splitABm = createSelectionBookmark(
+    moveEditor,
+    SelectionApi.nodes([[1, 0]], { mode: 'block' })
+  );
+  const splitBBm = createSelectionBookmark(
+    moveEditor,
+    SelectionApi.nodes([[1, 1]], { mode: 'block' })
+  );
+  assert.ok(splitABm !== null && splitBBm !== null);
+  const splitAndCrossRootMove = DocumentChange.fromJSON({
+    steps: [
+      { at: 1, id: 'box2', newId: 'box2Split', op: 'split_node' },
+      { id: 'box2Split', op: 'move_node', to: { id: 'asideBox', index: 0 } },
+    ],
+    version: 4,
+  });
+  assert.ok(
+    mapSelectionBookmark(splitABm, splitAndCrossRootMove, {
+      base: baseMoveDoc,
+    }) !== null,
+    '[SELECTION_BOOKMARK_ROUNDTRIP_AND_TRANSFORM] Child staying in pre-split parent must survive in main'
+  );
+  assert.equal(
+    mapSelectionBookmark(splitBBm, splitAndCrossRootMove, {
+      base: baseMoveDoc,
+    }),
+    null,
+    '[SELECTION_BOOKMARK_ROUNDTRIP_AND_TRANSFORM] Child split into newId and moved cross-root must drop'
+  );
+  markReached('bookmark:cross-root-move-and-descendant-final-root');
+
+  // Witness: backward node bookmark preserves direction on anchor deletion & canonicalizes reordered paths
+  const nodeDirEditor = createEditor({
+    initialValue: {
+      children: [
+        { children: [{ text: 'Zero' }], id: 'n0', type: 'p' },
+        { children: [{ text: 'One' }], id: 'n1', type: 'p' },
+        { children: [{ text: 'Two' }], id: 'n2', type: 'p' },
+      ],
+    },
+    plugins: [...BASE_PLUGINS],
+  });
+  const backwardNodeSel = SelectionApi.nodes([[0], [1], [2]], {
+    anchorPath: [2],
+    focusPath: [0],
+    mode: 'block',
+  });
+  const backwardNodeBm = createSelectionBookmark(
+    nodeDirEditor,
+    backwardNodeSel
+  );
+  assert.ok(backwardNodeBm !== null && backwardNodeBm.kind === 'node');
+  let removeLastChange: DocumentChange | null = null;
+  nodeDirEditor.update((tx) => {
+    tx.nodes.remove({ at: [2] });
+  });
+  removeLastChange = nodeDirEditor.read.lastCommit()?.changes ?? null;
+  assert.ok(removeLastChange !== null);
+  const mappedBackwardNodeBm = mapSelectionBookmark(
+    backwardNodeBm,
+    removeLastChange
+  );
+  assert.ok(
+    mappedBackwardNodeBm !== null && mappedBackwardNodeBm.kind === 'node'
+  );
+  const resolvedMappedBackward = resolveSelectionBookmark(
+    nodeDirEditor,
+    mappedBackwardNodeBm
+  );
+  assert.ok(
+    resolvedMappedBackward !== null &&
+      resolvedMappedBackward.kind === 'node' &&
+      PathApi.equals(resolvedMappedBackward.anchorPath, [1]) &&
+      PathApi.equals(resolvedMappedBackward.focusPath, [0]),
+    '[SELECTION_BOOKMARK_ROUNDTRIP_AND_TRANSFORM] Backward node bookmark must keep anchor on last survivor after anchor deletion'
+  );
+  // Also resolve original unmapped bookmark directly against post-delete editor.
+  const resolvedDirectBackward = resolveSelectionBookmark(
+    nodeDirEditor,
+    backwardNodeBm
+  );
+  assert.ok(
+    resolvedDirectBackward !== null &&
+      resolvedDirectBackward.kind === 'node' &&
+      PathApi.equals(resolvedDirectBackward.anchorPath, [1]) &&
+      PathApi.equals(resolvedDirectBackward.focusPath, [0]),
+    '[SELECTION_BOOKMARK_ROUNDTRIP_AND_TRANSFORM] Direct resolve of backward node bookmark must keep direction after anchor deletion'
+  );
+  // Reordering selected nodes (moving n2 before n0) must resolve canonically sorted paths
+  // while keeping anchor on n2 ([0]) and focus on n0 ([1]).
+  const reorderEditor = createEditor({
+    initialValue: {
+      children: [
+        { children: [{ text: 'Zero' }], id: 'r0', type: 'p' },
+        { children: [{ text: 'One' }], id: 'r1', type: 'p' },
+        { children: [{ text: 'Two' }], id: 'r2', type: 'p' },
+      ],
+    },
+    plugins: [...BASE_PLUGINS],
+  });
+  const reorderBm = createSelectionBookmark(
+    reorderEditor,
+    SelectionApi.nodes([[0], [1], [2]], {
+      anchorPath: [2],
+      focusPath: [0],
+      mode: 'block',
+    })
+  );
+  assert.ok(reorderBm !== null && reorderBm.kind === 'node');
+  reorderEditor.update((tx) => {
+    tx.nodes.move({ at: [2], to: [0] });
+  });
+  const resolvedReordered = resolveSelectionBookmark(reorderEditor, reorderBm);
+  assert.ok(
+    resolvedReordered !== null &&
+      resolvedReordered.kind === 'node' &&
+      resolvedReordered.paths.length === 3 &&
+      PathApi.equals(resolvedReordered.paths[0], [0]) &&
+      PathApi.equals(resolvedReordered.paths[1], [1]) &&
+      PathApi.equals(resolvedReordered.paths[2], [2]) &&
+      PathApi.equals(resolvedReordered.anchorPath, [0]) &&
+      PathApi.equals(resolvedReordered.focusPath, [1]),
+    '[SELECTION_BOOKMARK_ROUNDTRIP_AND_TRANSFORM] Reordered node bookmark must canonicalize paths and track moved anchor/focus'
+  );
+  markReached('bookmark:backward-node-and-reordered-paths');
+
+  // Witness: marks frozen on capture & map (no aliasing), stripped when expanded or diverging
+  const marksEditor = createEditor({
+    initialValue: {
+      children: [{ children: [{ text: 'Hello' }], id: 'm0', type: 'p' }],
+    },
+    plugins: [...BASE_PLUGINS],
+  });
+  const callerMarks: Record<string, unknown> = { bold: true };
+  const collapsedWithMarks: EditorSelection = {
+    anchor: { offset: 2, path: [0, 0] },
+    focus: { offset: 2, path: [0, 0] },
+    kind: 'text',
+    marks: callerMarks,
+  };
+  const marksBm = createSelectionBookmark(marksEditor, collapsedWithMarks);
+  assert.ok(marksBm !== null && marksBm.kind === 'text');
+  assert.ok(Object.isFrozen(marksBm.marks));
+  callerMarks.bold = false;
+  assert.equal(marksBm.marks?.bold, true);
+  // Expanded text selection with marks is invalid and rejected by createSelectionBookmark.
+  const expandedWithMarks: EditorSelection = {
+    anchor: { offset: 0, path: [0, 0] },
+    focus: { offset: 3, path: [0, 0] },
+    kind: 'text',
+    marks: { italic: true },
+  };
+  assert.equal(createSelectionBookmark(marksEditor, expandedWithMarks), null);
+  // Mapping a JSON-parsed bookmark through a non-empty change freezes marks and does not alias input.
+  const parsedMarksBm = JSON.parse(
+    JSON.stringify(marksBm)
+  ) as SelectionBookmark;
+  marksEditor.update((tx) => {
+    tx.text.insert('!', { at: { offset: 5, path: [0, 0] } });
+  });
+  const tailInsertChange = marksEditor.read.lastCommit()?.changes;
+  assert.ok(tailInsertChange !== undefined);
+  const mappedMarksBm = mapSelectionBookmark(parsedMarksBm, tailInsertChange);
+  assert.ok(mappedMarksBm !== null && mappedMarksBm.kind === 'text');
+  assert.ok(Object.isFrozen(mappedMarksBm.marks));
+  if (parsedMarksBm.kind === 'text' && parsedMarksBm.marks) {
+    (parsedMarksBm.marks as Record<string, unknown>).bold = false;
+  }
+  assert.equal(mappedMarksBm.marks?.bold, true);
+  // Mapping a non-collapsed bookmark with stale marks strips marks.
+  const nonCollapsedStaleMarksBm: SelectionBookmark = {
+    anchor: { elementId: 'm0', offset: 0, pos: 1 },
+    focus: { elementId: 'm0', offset: 2, pos: 3 },
+    kind: 'text',
+    marks: { bold: true },
+  };
+  const strippedMarksBm = mapSelectionBookmark(
+    nonCollapsedStaleMarksBm,
+    tailInsertChange
+  );
+  assert.ok(strippedMarksBm !== null && strippedMarksBm.kind === 'text');
+  assert.equal(strippedMarksBm.marks, undefined);
+  markReached('bookmark:marks-frozen-and-collapsed-only');
 };
 
 // Law 4: Non-vacuous calibration checks (must-fail on corrupted observations)
@@ -1577,6 +1908,7 @@ const REQUIRED_WITNESSES = [
   'multi-range:toggle-mark',
   'multi-range:json-roundtrip',
   'grid:span-closure-2x2-abc',
+  'grid:span-closed-and-antidiagonal-range',
   'grid:non-row-caption-ast-index',
   'grid:nested-table',
   'grid:idless-table',
@@ -1593,6 +1925,9 @@ const REQUIRED_WITNESSES = [
   'bookmark:branch-rebase',
   'bookmark:history-undo-redo',
   'bookmark:named-root',
+  'bookmark:cross-root-move-and-descendant-final-root',
+  'bookmark:backward-node-and-reordered-paths',
+  'bookmark:marks-frozen-and-collapsed-only',
 ] as const;
 
 const main = (): void => {

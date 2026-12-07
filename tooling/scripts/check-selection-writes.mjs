@@ -50,14 +50,9 @@ const EXCEPTIONS = [
   },
 ];
 
-const RAW_WRITERS = new Set(['changeDOMSelection', 'writeDOMSelection']);
+const RAW_WRITERS = new Set(['changeDOMSelection']);
 
 const WRITER_EXCEPTIONS = [
-  {
-    file: 'packages/plitejs/src/dom/utils/selection-writes.ts',
-    fn: 'writeDOMSelection',
-    reason: 'Public plitejs/dom wrapper over changeDOMSelection.',
-  },
   {
     file: 'packages/plitejs/src/dom/plugin/dom-root-runtime.ts',
     fn: 'writeEditableDOMSelection',
@@ -67,18 +62,6 @@ const WRITER_EXCEPTIONS = [
     file: 'packages/plitejs/src/dom/plugin/dom-root-runtime.ts',
     fn: 'clearEditableDOMSelection',
     reason: 'Editable-scoped DOM selection clear gate in plitejs.',
-  },
-  {
-    file: 'packages/platejs/src/react/internal/domSelectionGate.internal.ts',
-    fn: 'writeFocusedDOMSelection',
-    reason:
-      'Guarded Plate focus-and-ownership write gate across the public plitejs/dom package boundary.',
-  },
-  {
-    file: 'packages/platejs/src/react/internal/domSelectionGate.internal.ts',
-    fn: 'clearOwnedDOMSelection',
-    reason:
-      'Guarded Plate focus-and-ownership clear gate across the public plitejs/dom package boundary.',
   },
 ];
 

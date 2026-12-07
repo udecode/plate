@@ -1,6 +1,7 @@
 import type {
   AnyEditor as Editor,
   EditorCommit,
+  EditorDocumentValue,
   EditorSelectionTarget,
   EditorViewOptions,
   Value,
@@ -9,11 +10,12 @@ import type { Descendant } from '../interfaces/node';
 import type { Path } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
+import { type Selection, SelectionApi } from '../interfaces/selection';
 import { getActiveScopeFrame, withActiveScopeFrame } from './active-scope';
 import type { DocumentChange } from './change/document-change';
 import { jsonEqual } from './change/json';
 import type { JsonEditorValue } from './change/tokens';
-import { isDocumentView } from './document-view-read';
+import { getDocumentViewDocument, isDocumentView } from './document-view-read';
 import { getEditorRuntimeOwner } from './editor-runtime';
 import { getViewLensSession } from './lens-host';
 import { definePluginPoint } from './plugin-point';
@@ -346,6 +348,10 @@ type AuthoredRuntime = {
     value: T
   ) => T | null;
   onCommit?: (commit: EditorCommit) => void;
+  previewDocument: (view: Editor) => Readonly<{
+    document: EditorDocumentValue;
+    lane: 'accepted' | 'proposed';
+  }> | null;
   /** Read a root's projected children directly from the ledger for an explicit preview mode. */
   readProjectedRoot: (
     view: Editor,
@@ -360,28 +366,92 @@ type AuthoredRuntime = {
   toStored: (
     view: Editor,
     root: string,
-    target: EditorSelectionTarget
+    target: EditorSelectionTarget,
+    recordBuiltPlacement?: boolean
   ) => StoredTarget;
+  toView: (view: Editor, root: string, selection: Selection) => Selection;
   view: (view: Editor) => AuthoredView;
   viewCommit: (view: Editor, commit: EditorCommit) => EditorCommit;
 };
 
 const AUTHORED_RUNTIMES = new WeakMap<Editor, AuthoredRuntime>();
 
+const projectLensSnapshotForView = (
+  view: Editor,
+  lensSession: NonNullable<ReturnType<typeof getViewLensSession>>
+) => {
+  if (isDocumentView(view)) {
+    const doc = getDocumentViewDocument(view) as
+      | EditorDocumentValue
+      | undefined;
+
+    return doc
+      ? lensSession.projectOver(doc, 'document')
+      : lensSession.projectCurrent('document');
+  }
+
+  const installed = AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view));
+  const preview = installed?.previewDocument(view) ?? null;
+
+  return preview
+    ? lensSession.projectOver(preview.document, preview.lane)
+    : lensSession.projectCurrent('stored');
+};
+
+/**
+ * Projects a canonical stored `selection` (in `canonicalRoot` when rootless)
+ * into `view`'s shown coordinates, composing authored preview and lens in the
+ * exact same order as view reads. Detached document views always project to
+ * `null`.
+ */
+export const projectSelectionToView = (
+  view: Editor,
+  selection: Selection,
+  canonicalRoot: string
+): Selection => {
+  if (!selection || isDocumentView(view)) return null;
+
+  const owner = getEditorRuntimeOwner(view);
+  const viewRoot = toInternalRoot(view.read.view.root());
+  const explicitRoot = SelectionApi.root(selection);
+  const effectiveRoot =
+    explicitRoot !== undefined ? toInternalRoot(explicitRoot) : canonicalRoot;
+
+  if (effectiveRoot !== viewRoot) return null;
+  const installed = AUTHORED_RUNTIMES.get(owner);
+  const authoredSelection = installed
+    ? installed.toView(view, effectiveRoot, selection)
+    : selection;
+
+  if (!authoredSelection) return null;
+
+  const lensSession = getViewLensSession(view);
+
+  if (!lensSession) return authoredSelection;
+
+  return lensSession.mapSelectionToView(
+    authoredSelection,
+    effectiveRoot,
+    projectLensSnapshotForView(view, lensSession)
+  );
+};
+
 export const toStoredTarget = (
   view: Editor,
-  target: EditorSelectionTarget
+  target: EditorSelectionTarget,
+  options?: Readonly<{ recordBuiltPlacement?: boolean }>
 ): StoredTarget => {
+  if (isDocumentView(view)) return { kind: 'unmapped' };
+
   const root = toInternalRoot(view.read.view.root());
   const lensSession = getViewLensSession(view);
   let effectiveTarget: EditorSelectionTarget = target;
 
   if (lensSession) {
-    const lane = isDocumentView(view) ? 'document' : 'stored';
     const lifted = lensSession.liftSelectionTarget(
       target,
       root,
-      lensSession.projectCurrent(lane)
+      projectLensSnapshotForView(view, lensSession)
     );
 
     if (!lifted) return { kind: 'unmapped' };
@@ -391,7 +461,12 @@ export const toStoredTarget = (
   const installed = AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view));
 
   return installed
-    ? installed.toStored(view, root, effectiveTarget)
+    ? installed.toStored(
+        view,
+        root,
+        effectiveTarget,
+        options?.recordBuiltPlacement ?? true
+      )
     : { kind: 'stored', target: effectiveTarget };
 };
 
@@ -413,7 +488,7 @@ export const mapFromAuthoredView = <T extends AuthoredLocation>(
   let effectiveValue: T = value;
 
   if (lensSession) {
-    const snap = lensSession.projectCurrent('stored');
+    const snap = projectLensSnapshotForView(view, lensSession);
 
     if (!lensSession.isRootAllowedInSnapshot(root, snap)) {
       return null;
@@ -447,7 +522,7 @@ export const mapToAuthoredView = <T extends AuthoredLocation>(
 
   if (!lensSession) return authoredMapped;
 
-  const snap = lensSession.projectCurrent('stored');
+  const snap = projectLensSnapshotForView(view, lensSession);
 
   if (!lensSession.isRootAllowedInSnapshot(root, snap)) {
     return null;

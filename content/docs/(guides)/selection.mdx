@@ -21,9 +21,9 @@ its presentation from that state.
 
 `editor.read.selection()` returns the active representative `Range` or `null`.
 Use `editor.read.selection.value()` to read the complete serializable
-`Selection` (`TextSelection | NodeSelection | null`, preserving named roots).
-For an exact node selection, use `selection.nodes()` or `selection.ranges()`
-instead of treating that representative range as exact membership.
+`Selection` (`TextSelection | NodeSelection | MultiRangeSelection | GridCellSelection | null`, preserving named roots).
+Use `editor.read.selection.nodes()`, `editor.read.selection.ranges()`, or `editor.read.selection.grid()`
+for exact membership instead of treating that representative range as exact membership.
 
 ```tsx title="selection.ts" showLineNumbers
 const range = editor.read.selection();
@@ -44,7 +44,9 @@ editor.update.selection.set(null);
 | Model state | `selection()` | Exact membership | Browser presentation |
 | --- | --- | --- | --- |
 | Text selection | One `Range` | `ranges()` returns that range | Native browser selection while the mounted editor is focused |
+| Multi-range selection | Primary `Range` | `ranges()` returns every disjoint range | Native browser selection mirrors `ranges[primaryIndex]`; secondary ranges stay in editor state |
 | Node selection | One representative `Range` | `nodes()` and `ranges()` return every selected node | Plate node-selection primitives; the native selection stays empty |
+| Grid cell selection | Span-closed representative `Range` | `grid()` returns span-closed `cellPaths` and `bounds`; `ranges()` returns one range per cell | Model-only selection painted via element decorations; the native selection stays empty |
 | No selection | `null` | Empty arrays | None |
 
 Every node selection records how it was made in `mode`:

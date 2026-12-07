@@ -367,6 +367,7 @@ import {
 import {
   assertSelectionSupported,
   getSelectionRange,
+  isModelOnlySelection,
   isValidEditorSelection,
   mapSelectionThroughChange,
 } from './selection-protocol';
@@ -3334,6 +3335,11 @@ export const peekImplicitTarget = (editor: Editor): Selection => {
   }
 
   const targetContext = getImplicitTargetContext(editor, owner);
+
+  if (isModelOnlySelection(targetContext.fallback)) {
+    return targetContext.fallback;
+  }
+
   const moved = askImplicitTargetOnce(editor, {
     fallback: targetContext.fallback,
     fallbackKey: targetContext.fallbackKey,
@@ -3554,7 +3560,7 @@ export const resolveCommandImplicitTarget = (
   const { crossRootFallback, fallback, fallbackKey, fallbackRoot, viewRoot } =
     getImplicitTargetContext(editor, owner);
 
-  if (SelectionApi.isNode(fallback)) {
+  if (isModelOnlySelection(fallback)) {
     snapshot.implicitTarget = cloneValue(fallback);
     snapshot.implicitTargetResolved = true;
 

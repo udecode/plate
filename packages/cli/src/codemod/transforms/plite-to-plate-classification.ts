@@ -225,8 +225,26 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'Use PaginationContentProps or PaginationPlugin.configure(...) from platejs/pagination/react instead of Plite PaginationSurfaceProps.',
   'plitejs/dom#readDOMSelectionRange':
     'readDOMSelectionRange is a Plite DOM helper not re-exported by platejs/dom.',
-  'plitejs/dom#writeDOMSelection':
-    'writeDOMSelection is a Plite DOM helper not re-exported by platejs/dom.',
+  'plitejs/dom#captureDOMSelection':
+    'captureDOMSelection is a Plite DOM helper not re-exported by platejs/dom.',
+  'plitejs/dom#clearEditableDOMSelection':
+    'clearEditableDOMSelection is a Plite DOM helper not re-exported by platejs/dom.',
+  'plitejs/dom#isElementFocused':
+    'isElementFocused is a Plite DOM helper not re-exported by platejs/dom.',
+  'plitejs/dom#isNestedEditableOrInput':
+    'isNestedEditableOrInput is a Plite DOM helper not re-exported by platejs/dom.',
+  'plitejs/dom#writeEditableDOMSelection':
+    'writeEditableDOMSelection is a Plite DOM helper not re-exported by platejs/dom.',
+  'plitejs/dom#DOMSelectionSnapshot':
+    'DOMSelectionSnapshot is a Plite DOM type not re-exported by platejs/dom.',
+  'plitejs/dom#EditableDOMSelectionClearPolicy':
+    'EditableDOMSelectionClearPolicy is a Plite DOM type not re-exported by platejs/dom.',
+  'plitejs/dom#EditableDOMSelectionWritePolicy':
+    'EditableDOMSelectionWritePolicy is a Plite DOM type not re-exported by platejs/dom.',
+  'plitejs/dom#ClearEditableDOMSelectionOptions':
+    'ClearEditableDOMSelectionOptions is a Plite DOM type not re-exported by platejs/dom.',
+  'plitejs/dom#WriteEditableDOMSelectionOptions':
+    'WriteEditableDOMSelectionOptions is a Plite DOM type not re-exported by platejs/dom.',
   'plitejs/history#HistoryPlugin':
     'HistoryPlugin in platejs is a plugin value (not Plite HistoryPlugin type); use typeof HistoryPlugin from platejs.',
   'plitejs/history#HistoryPluginTypeProvider':
