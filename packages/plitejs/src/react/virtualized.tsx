@@ -353,6 +353,21 @@ export const VirtualizedEditorContent = <
 };
 
 export {
+  createGridWindowMap,
+  type CreateGridWindowMapOptions,
+  type GridCellCoord,
+  type GridCellRect,
+  type GridCellSpan,
+  type GridMissingRange,
+  type GridRowPageBreakPush,
+  type GridSpanIntersection,
+  type GridTrackInput,
+  type GridTrackSegment,
+  type GridViewportInput,
+  type GridWindowMap,
+  type GridWindowSnapshot,
+} from '../core/grid-window-map';
+export {
   createSparseHeightMapViewport,
   type SparseHeightMapViewportController,
   type SparseHeightMapViewportOptions,
@@ -361,3 +376,10 @@ export {
   useSparseHeightMapViewport,
   type UseSparseHeightMapViewportResult,
 } from './virtualized/sparse-viewport';
+export {
+  type GridCellDOMProps,
+  type GridSpacerDOMProps,
+  useGridWindow,
+  type UseGridWindowOptions,
+  type UseGridWindowResult,
+} from './virtualized/use-grid-window';

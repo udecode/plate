@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { getEditorRuntime } from '../core/editor-runtime';
+import { getSelectionGridInWindow } from '../core/state-view';
 import type { NodeDecoration } from '../interfaces/decoration';
 import type { NodeKey } from '../interfaces/editor';
 import { PathApi } from '../interfaces/path';
@@ -10,6 +11,10 @@ import type { Decoration, DecorationSource } from './decoration-source';
 import { getSnapshot as editorGetSnapshot } from './editable/runtime-editor-api';
 import { readRuntimeSelection } from './editable/runtime-selection-state';
 import type { ReactRuntimeEditor } from './plugin/react-editor';
+import {
+  getVirtualizedGridHostByKey,
+  subscribeVirtualizedGridHostByKey,
+} from './viewport-bridge';
 
 const EMPTY_DECORATIONS: ReadonlyArray<Decoration<ReactNode>> = Object.freeze(
   []
@@ -31,17 +36,29 @@ export const createPliteGridSelectionDecorationSource = (
 
     if (!selection || !SelectionApi.isGrid(selection)) return null;
 
-    const resolved = editor.read((state) => state.selection.grid(selection));
+    const gridPath = selection.anchorCellPath.slice(0, -2);
 
-    if (!resolved) return null;
+    if (gridPath.length === 0) return null;
 
-    return editorGetSnapshot(editor).index.keyAt(resolved.gridPath);
+    return editorGetSnapshot(editor).index.keyAt(gridPath);
   };
 
   return Object.freeze({
     id,
     observe: ({ refresh }) => {
       let previousGridKey = getActiveGridKey();
+      let unsubscribeGridHost: (() => void) | null = null;
+
+      const rebindGridHost = (gridKey: NodeKey | null) => {
+        unsubscribeGridHost?.();
+        unsubscribeGridHost = gridKey
+          ? subscribeVirtualizedGridHostByKey(editor, gridKey, () => {
+              refresh({ nodeKeys: [gridKey] });
+            })
+          : null;
+      };
+
+      rebindGridHost(previousGridKey);
 
       refresh({
         nodeKeys: previousGridKey ? [previousGridKey] : [],
@@ -54,13 +71,16 @@ export const createPliteGridSelectionDecorationSource = (
         if (previousGridKey) nodeKeys.add(previousGridKey);
         if (nextGridKey) nodeKeys.add(nextGridKey);
 
-        previousGridKey = nextGridKey;
+        if (nextGridKey !== previousGridKey) {
+          previousGridKey = nextGridKey;
+          rebindGridHost(nextGridKey);
+        }
         if (nodeKeys.size > 0) {
           refresh({ nodeKeys: [...nodeKeys] });
         }
       };
 
-      return getEditorRuntime(editor).subscribe((commit) => {
+      const unsubRuntime = getEditorRuntime(editor).subscribe((commit) => {
         if (
           !commit.selectionChanged &&
           !commit.changed.hasAny('selection') &&
@@ -70,6 +90,12 @@ export const createPliteGridSelectionDecorationSource = (
         }
         refreshAffectedGrids();
       });
+
+      return () => {
+        unsubRuntime();
+        unsubscribeGridHost?.();
+        unsubscribeGridHost = null;
+      };
     },
     read: ({ entry: [, path] }) => {
       const selection = readRuntimeSelection(editor);
@@ -78,7 +104,32 @@ export const createPliteGridSelectionDecorationSource = (
         return EMPTY_DECORATIONS;
       }
 
-      const resolved = editor.read((state) => state.selection.grid(selection));
+      const gridPath = selection.anchorCellPath.slice(0, -2);
+
+      if (!PathApi.equals(gridPath, path)) {
+        return EMPTY_DECORATIONS;
+      }
+
+      const snapshot = editorGetSnapshot(editor);
+      const gridKey = snapshot.index.keyAt(path);
+      const gridHost = getVirtualizedGridHostByKey(editor, gridKey);
+      const resolved = gridHost
+        ? (() => {
+            const win = gridHost.getWindowSnapshot();
+
+            return getSelectionGridInWindow(
+              editor,
+              selection,
+              {
+                hasSpans: gridHost.getSpans().length > 0,
+                mountedCols: win.mountedCols,
+                mountedRows: win.mountedRows,
+              },
+              undefined,
+              editor.read((state) => state.view.root()) ?? 'main'
+            );
+          })()
+        : editor.read((state) => state.selection.grid(selection));
 
       if (!resolved || !PathApi.equals(resolved.gridPath, path)) {
         return EMPTY_DECORATIONS;

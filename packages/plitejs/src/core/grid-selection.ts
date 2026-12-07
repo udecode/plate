@@ -147,13 +147,20 @@ const compileGridSelectionLayout = (
   const rowCount = rowEntries.length;
   const cells: GridSelectionCellEntry[] = [];
   const byCellPathKey = new Map<string, GridSelectionCellEntry>();
-  const slots = new Map<string, GridSelectionCellEntry>();
+  // Sparse span-occupancy map: populated ONLY for cells with rowSpan > 1 or
+  // colSpan > 1 so span-free 50k x 50 grids avoid allocating 2.5M map entries.
+  const spanSlots = new Map<string, GridSelectionCellEntry>();
+  const rowCells: GridSelectionCellEntry[][] = new Array(rowCount);
+  const rowIsUniform: boolean[] = new Array(rowCount);
+  const rowHasSpan: boolean[] = new Array(rowCount).fill(false);
   let colCount = 0;
   let hasCollision = false;
 
   for (let row = 0; row < rowCount; row += 1) {
     const rowEntry = rowEntries[row];
+    const currentRowCells: GridSelectionCellEntry[] = [];
     let col = 0;
+    let uniform = true;
 
     for (
       let cellAstIndex = 0;
@@ -172,7 +179,10 @@ const compileGridSelectionLayout = (
         continue;
       }
 
-      while (slots.has(`${row},${col}`)) col += 1;
+      while (spanSlots.size > 0 && spanSlots.has(`${row},${col}`)) {
+        uniform = false;
+        col += 1;
+      }
 
       const colSpan = readPositiveSpan(child, cellSpec.columnSpanKey);
       const rawRowSpan = readPositiveSpan(child, cellSpec.rowSpanKey);
@@ -193,27 +203,71 @@ const compileGridSelectionLayout = (
       });
 
       cells.push(entry);
+      currentRowCells.push(entry);
       byCellPathKey.set(pathKey(cellPath), entry);
 
-      for (let r = row; r < row + rowSpan; r += 1) {
-        for (let c = col; c < col + colSpan; c += 1) {
-          const slotKey = `${r},${c}`;
+      if (rowSpan > 1 || colSpan > 1) {
+        uniform = false;
+        for (let r = row; r < row + rowSpan; r += 1) {
+          rowHasSpan[r] = true;
+          for (let c = col; c < col + colSpan; c += 1) {
+            const slotKey = `${r},${c}`;
 
-          if (slots.has(slotKey)) {
-            hasCollision = true;
-          } else {
-            slots.set(slotKey, entry);
+            if (spanSlots.has(slotKey)) {
+              hasCollision = true;
+            } else {
+              spanSlots.set(slotKey, entry);
+            }
           }
         }
+      } else if (col !== currentRowCells.length - 1) {
+        uniform = false;
       }
 
       col += colSpan;
       if (col > colCount) colCount = col;
     }
 
-    while (slots.has(`${row},${col}`)) col += 1;
+    while (spanSlots.size > 0 && spanSlots.has(`${row},${col}`)) {
+      uniform = false;
+      col += 1;
+    }
     if (col > colCount) colCount = col;
+    rowCells[row] = currentRowCells;
+    rowIsUniform[row] = uniform && !rowHasSpan[row];
   }
+
+  const slotAt = (row: number, col: number): GridSelectionCellEntry | null => {
+    if (row < 0 || row >= rowCount || col < 0) return null;
+    if (rowIsUniform[row]) {
+      return rowCells[row]?.[col] ?? null;
+    }
+    const spanned = spanSlots.get(`${row},${col}`);
+
+    if (spanned) return spanned;
+    const list = rowCells[row];
+
+    if (!list || list.length === 0) return null;
+
+    // Binary search by `entry.col` (monotone ascending within a row).
+    let lo = 0;
+    let hi = list.length - 1;
+
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const entry = list[mid];
+
+      if (col < entry.col) {
+        hi = mid - 1;
+      } else if (col >= entry.col + entry.colSpan) {
+        lo = mid + 1;
+      } else {
+        return entry;
+      }
+    }
+
+    return null;
+  };
 
   const layout: CompiledGridSelectionLayout = Object.freeze({
     byCellPathKey,
@@ -222,7 +276,7 @@ const compileGridSelectionLayout = (
     gridPath: Object.freeze([...gridPath]),
     hasCollision,
     rowCount,
-    slotAt: (row: number, col: number) => slots.get(`${row},${col}`) ?? null,
+    slotAt,
   });
 
   if (isStructurallyImmutable(gridNode)) {
@@ -400,4 +454,177 @@ export const resolveGridSelectionInValue = (
     gridPath: layout.gridPath,
     ...(selection.root === undefined ? {} : { root: selection.root }),
   });
+};
+
+/**
+ * Window-scoped resolution for painting grid selection decorations on large
+ * virtualized grids (`50,000 x 50`+). When the caller's `VirtualizedGridHost`
+ * reports zero spans (`hasSpans === false`) and both endpoints plus mounted
+ * window cells are direct span-free schema cells, resolves in O(mounted) with
+ * zero O(R * C) compilation or 2.5M-element `cellPaths` allocation. Falls back
+ * to full `resolveGridSelectionInValue` whenever any span or non-uniform row is
+ * encountered.
+ */
+export const resolveGridSelectionInWindow = (
+  schema: CompiledEditorSchema,
+  selection: GridCellSelection,
+  documentValue: EditorDocumentValue,
+  window: Readonly<{
+    hasSpans: boolean;
+    mountedCols: readonly number[];
+    mountedRows: readonly number[];
+  }>,
+  fallbackRoot: RootKey = 'main'
+): ResolvedGridSelection | null => {
+  if (!window.hasSpans) {
+    const spec = getGridSchemaSpec(schema);
+    const root = selection.root ?? fallbackRoot;
+    const rootChildren = readDocumentRootChildren(
+      documentValue as JsonEditorValue,
+      root
+    );
+    const gridPath = selection.anchorCellPath.slice(0, -2);
+
+    if (
+      spec &&
+      rootChildren &&
+      gridPath.length > 0 &&
+      PathApi.equals(gridPath, selection.focusCellPath.slice(0, -2))
+    ) {
+      const gridNode = readElementAtPath(rootChildren, gridPath);
+
+      if (
+        gridNode &&
+        typeof gridNode.type === 'string' &&
+        spec.grids.has(gridNode.type)
+      ) {
+        const anchorRowIdx = selection.anchorCellPath.at(-2) ?? -1;
+        const anchorColIdx = selection.anchorCellPath.at(-1) ?? -1;
+        const focusRowIdx = selection.focusCellPath.at(-2) ?? -1;
+        const focusColIdx = selection.focusCellPath.at(-1) ?? -1;
+        const anchorRow = gridNode.children[anchorRowIdx];
+        const focusRow = gridNode.children[focusRowIdx];
+        const isSchemaRow = (
+          node: JsonNode | undefined
+        ): node is JsonElementNode =>
+          Boolean(
+            node &&
+            isElementNode(node) &&
+            typeof node.type === 'string' &&
+            spec.rows.has(node.type)
+          );
+        const isUnspannedSchemaCell = (
+          node: JsonNode | undefined
+        ): node is JsonElementNode => {
+          if (!node || !isElementNode(node) || typeof node.type !== 'string') {
+            return false;
+          }
+          const cellSpec = spec.cells.get(node.type);
+
+          if (!cellSpec) return false;
+
+          return (
+            readPositiveSpan(node, cellSpec.rowSpanKey) === 1 &&
+            readPositiveSpan(node, cellSpec.columnSpanKey) === 1
+          );
+        };
+
+        const gridProgram = schema.elements.byType.get(gridNode.type)?.content;
+        const schemaAllowsOnlyRows =
+          gridProgram !== null &&
+          gridProgram !== undefined &&
+          !gridProgram.allowsText &&
+          !gridProgram.allowsUnknownElements &&
+          gridProgram.allowedElementTypes.size > 0 &&
+          Array.from(gridProgram.allowedElementTypes).every((childType) =>
+            spec.rows.has(childType)
+          );
+
+        if (
+          schemaAllowsOnlyRows &&
+          isSchemaRow(gridNode.children[0]) &&
+          isSchemaRow(anchorRow) &&
+          isSchemaRow(focusRow) &&
+          isUnspannedSchemaCell(anchorRow.children[anchorColIdx]) &&
+          isUnspannedSchemaCell(focusRow.children[focusColIdx])
+        ) {
+          const minRow = Math.min(anchorRowIdx, focusRowIdx);
+          const maxRow = Math.max(anchorRowIdx, focusRowIdx);
+          const minCol = Math.min(anchorColIdx, focusColIdx);
+          const maxCol = Math.max(anchorColIdx, focusColIdx);
+          const bounds: GridSelectionBounds = Object.freeze({
+            maxCol,
+            maxRow,
+            minCol,
+            minRow,
+          });
+
+          const cellPaths: Path[] = [];
+          const seen = new Set<string>();
+          let uniformWindow = true;
+
+          const pushIfValid = (r: number, c: number) => {
+            const rowNode = gridNode.children[r];
+
+            if (!isSchemaRow(rowNode)) {
+              uniformWindow = false;
+              return;
+            }
+            const cellNode = rowNode.children[c];
+
+            if (!isUnspannedSchemaCell(cellNode)) {
+              uniformWindow = false;
+              return;
+            }
+            const key = `${r},${c}`;
+
+            if (!seen.has(key)) {
+              seen.add(key);
+              cellPaths.push(Object.freeze([...gridPath, r, c]));
+            }
+          };
+
+          for (const r of window.mountedRows) {
+            if (r < minRow || r > maxRow) continue;
+            for (const c of window.mountedCols) {
+              if (c < minCol || c > maxCol) continue;
+              pushIfValid(r, c);
+              if (!uniformWindow) break;
+            }
+            if (!uniformWindow) break;
+          }
+
+          if (uniformWindow) {
+            pushIfValid(anchorRowIdx, anchorColIdx);
+            pushIfValid(focusRowIdx, focusColIdx);
+          }
+
+          if (uniformWindow && cellPaths.length > 0) {
+            const first = cellPaths[0];
+            const frozenCellPaths: readonly [Path, ...Path[]] = Object.freeze([
+              first,
+              ...cellPaths.slice(1),
+            ]);
+
+            return Object.freeze({
+              anchorCellPath: Object.freeze([...selection.anchorCellPath]),
+              bounds,
+              cellPaths: frozenCellPaths,
+              complete: true,
+              focusCellPath: Object.freeze([...selection.focusCellPath]),
+              gridPath: Object.freeze([...gridPath]),
+              ...(selection.root === undefined ? {} : { root: selection.root }),
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return resolveGridSelectionInValue(
+    schema,
+    selection,
+    documentValue,
+    fallbackRoot
+  );
 };

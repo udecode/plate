@@ -199,6 +199,28 @@ top-level blocks (`=== "true"` on the block element or
 - `data-editor-keep-lines-together="true"` (`keepLinesTogether`): keeps the
   block's lines on one page instead of splitting them across pages when the
   block fits on a single page.
+- `data-editor-column-break-before="true"`: advances to the next column inside a
+  multi-column section (or to the next page from the last column).
+- `data-editor-column-span="all"`: spans the full page content width across all
+  columns, balancing the column band above it before resuming columns below.
+
+Multi-column page and section settings (`page.columns` or
+`page.sections[i].columns`) accept `{ count, fill, spacePx, separator }`:
+
+- `count`: integer from `1` to `12`.
+- `fill`: `"balance"` (default) balances column heights on the final page of a
+  section and before continuous section breaks or `column-span="all"` blocks;
+  `"auto"` fills columns sequentially left to right.
+- `spacePx`: column gutter width in CSS pixels (default `36`).
+- `separator`: renders vertical column divider rules between columns on each
+  page sheet.
+
+Each `PageLayoutPage` in `usePageLayout()` exposes page-relative `columns`
+(`PageLayoutColumn[]`) and `columnSeparators` (`PageLayoutColumnSeparator[]`)
+when a page contains multi-column bands. Under `@media print`, single-section
+multi-column layouts emit native CSS `column-count`, `column-gap`,
+`column-fill`, and `column-rule` declarations; heterogeneous multi-section
+column changes print in single-column sequential flow.
 
 Both `LineHeightKit` and `PageChromeKit` include first-party `PageFlowPlugin` (`BasePageFlowPlugin` from `platejs`, `PageFlowPlugin` from `platejs/react`), which stores `pageBreakBefore`, `keepWithNext`, `keepLinesTogether`, and `widowControl` as block properties, emits these DOM attributes and `@media print` break hints (`break-after: avoid`, `break-inside: avoid`, `break-before: page`), and round-trips them through HTML and DOCX. `PaginationContent` also re-measures incremental paragraph margin changes across active page-break gaps so `spaceBefore` and `spaceAfter` updates reflow pages accurately.
 
@@ -237,7 +259,8 @@ measurement activates after hydration without swapping the editable DOM node.
 - `PAGE_SETTINGS_FIELD_KEY`, `paginationPageField`, `pageSettingsCodec`: state
   field and codec for persisting validated `PageSettings` values.
 - `PagePreset`, `PageOrientation`, `PageMargins`, `PageSectionBreak`,
-  `PageSectionSettings`, `PageColumns`, `PageStoryRoots`, `PageSizePx`,
+  `PageSectionSettings`, `PageColumnFill`, `PageColumns`, `PageLayoutColumn`,
+  `PageLayoutColumnSeparator`, `PageStoryRoots`, `PageSizePx`,
   `PageSettings`, `PageSettingsJson`, `PageSettingsSource`, `PageRect`,
   `PageLayoutPage`, `PageLayoutSnapshot`.
 

@@ -58,6 +58,44 @@ but it has no native DOM. Model selection and clipboard serialization can cross
 an omitted range. Selected endpoints stay mounted, and Plate mounts a requested
 target before scrolling or editing it.
 
+## 2D virtualized grids and tables
+
+Use `createGridWindowMap` and `useGridWindow` from `platejs/react/virtualized` to
+virtualize 2D table and sheet cells (`[rowStart..rowEnd] x [colStart..colEnd]`)
+across large row and column counts without mounting offscreen DOM cells.
+
+```tsx
+import { useGridWindow } from "platejs/react/virtualized";
+
+const grid = useGridWindow({
+  colCount: 50,
+  defaultColWidth: 140,
+  defaultRowHeight: 36,
+  editor,
+  gridPath,
+  pinnedCols: 1,
+  pinnedRows: 1,
+  rowCount: 50_000,
+  scrollElement,
+  tableRef,
+});
+```
+
+- `window.rowSegments` and `window.colSegments` return canonical interleaved
+  mounted tracks and omitted gap ranges (`missingRowRanges` / `missingColRanges`)
+  that conserve total pixel height and width across pinned prefixes, retained
+  cells, and paged table row breaks.
+- `getCellProps(row, col)` omits `contentEditable` inside a live `EditorContent`
+  so mounted cells inherit the editor's native editing host, and promotes cells
+  to native `contentEditable` on focus in standalone non-editor sheets.
+- `getRowSpacerProps(range)` and `getColSpacerProps(range)` emit valid
+  `data-editor-dom-coverage-boundary` spacer props for omitted runs.
+- `measureRow(row, expectedKey, height)` and `measureCol(col, expectedKey, width)`
+  batch measurements with key checks so stale measurements after a splice are
+  ignored.
+- `printCellBudget` (default `5_000`) caps synchronous full-grid expansion on
+  `beforeprint` and `matchMedia("print")`.
+
 ## Native behavior limits
 
 | Area             | Behavior                                                                               |

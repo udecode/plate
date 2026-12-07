@@ -30,10 +30,13 @@ import {
   findScrollableAncestor,
 } from '../react/scroll-root';
 import {
+  getVirtualizedGridHost,
   type HeightMapAnchorHost,
   type PaginationViewportBridge,
   PaginationViewportBridgeContext,
   registerHeightMapAnchorHost,
+  subscribeVirtualizedGridHostRegistrations,
+  type VirtualizedGridHost,
   type VirtualizedPaginationChildConfig,
 } from '../react/viewport-bridge';
 import {
@@ -41,6 +44,7 @@ import {
   createInitialViewportIndexes,
   type EditableViewportPlan,
 } from '../react/viewport-plan';
+import { resolveColumnGeometry } from './columns.internal';
 import {
   collapseVerticalMargins,
   createPaginationFrameCache,
@@ -59,6 +63,7 @@ import {
   buildPageLayoutSnapshot,
   computeIncrementalPageBreaks,
   computePageBreaks,
+  computeSparseTableRowSpanGroups,
   computeTableRowBreaks,
   computeTableRowSpanGroups,
   DEFAULT_PAGE_GAP,
@@ -70,16 +75,21 @@ import {
   type PageSliceState,
   pageTopOffset,
   type ResolvedPageMetrics,
+  resolveSectionColumns,
   resolveSectionPageMetrics,
   samePageLayoutSnapshot,
   samePageSettings,
+  settingsHasMultiColumn,
   type SlicerBlockInput,
   type TableRowCellSpan,
   totalPagesHeight,
 } from './page-slicer.internal';
 
 export type {
+  PageColumnFill,
   PageColumns,
+  PageLayoutColumn,
+  PageLayoutColumnSeparator,
   PageLayoutPage,
   PageLayoutSnapshot,
   PageMargins,
@@ -516,6 +526,13 @@ const acquireBaseSheet = (root: StyleRoot): (() => void) => {
 
 type InstanceGapSheet = {
   detach: () => void;
+  prepareColumnSlots: (
+    pagedId: string,
+    settings: PageSettings,
+    pageGap: number,
+    elements: readonly HTMLElement[],
+    resolveModelIndex?: (el: HTMLElement, domIndex: number) => number
+  ) => void;
   setRootMetrics: (
     pagedId: string,
     metrics: ResolvedPageMetrics,
@@ -526,6 +543,13 @@ type InstanceGapSheet = {
     breaks: ReadonlyMap<string, number>,
     resolveBlockEl: (key: string, index: number) => HTMLElement | undefined,
     indexByKey: ReadonlyMap<string, number>
+  ) => void;
+  syncColumnAssignments: (
+    pagedId: string,
+    settings: PageSettings,
+    pageGap: number,
+    state: PageSliceState,
+    resolveBlockEl: (key: string, index: number) => HTMLElement | undefined
   ) => void;
   updateBreakMargin: (key: string, marginTopPx: number) => void;
 };
@@ -545,6 +569,72 @@ const formatRootVars = (
   ` --editor-page-margin-left: ${metrics.margins.left}px;` +
   ` }`;
 
+const buildStaticColumnRules = (
+  pagedId: string,
+  settings: PageSettings,
+  pageGap: number
+): Readonly<{ printCss: string; screenRules: readonly string[] }> => {
+  if (!settingsHasMultiColumn(settings)) {
+    return { printCss: '', screenRules: [] };
+  }
+
+  const sectionCount = Math.max(1, settings.sections?.length ?? 0);
+  const screenRules: string[] = [];
+
+  for (let s = 0; s < sectionCount; s += 1) {
+    const secColumns = resolveSectionColumns(settings, s);
+    const secMetrics = resolveSectionPageMetrics(settings, s, pageGap);
+    const geom = resolveColumnGeometry(secColumns, secMetrics.contentWidth);
+
+    if (geom.columnCount <= 1) continue;
+    const trailingEnd = Math.max(0, secMetrics.contentWidth - geom.columnWidth);
+
+    for (let c = 0; c < geom.columnCount; c += 1) {
+      const slot = `s${s}c${c}`;
+      const colOffset = c * (geom.columnWidth + geom.spacePx);
+
+      // Width constraint stays active during measuring so pass 1 wraps text at
+      // exact column width while preserving author inline `margin-left` (IndentPlugin).
+      screenRules.push(
+        `[data-editor-paged-id="${pagedId}"] > [data-editor-page-col="${slot}"] { margin-inline-end: ${trailingEnd}px !important; max-width: ${geom.columnWidth}px !important; box-sizing: border-box !important; }`
+      );
+      if (colOffset > 0) {
+        screenRules.push(
+          `[data-editor-paged-id="${pagedId}"]:not([data-editor-pagination-measuring="true"]) > [data-editor-page-col="${slot}"] { position: relative !important; inset-inline-start: ${colOffset}px !important; }`
+        );
+      }
+    }
+  }
+
+  // Uniform single-section multi-column print CSS (heterogeneous multi-section
+  // documents fall back to sequential print flow since flat DOM has no section wrappers).
+  let printCss = '';
+
+  if (
+    sectionCount === 1 &&
+    (settings.columns?.count ?? 1) > 1 &&
+    settings.columns
+  ) {
+    const secMetrics = resolveSectionPageMetrics(settings, 0, pageGap);
+    const geom = resolveColumnGeometry(
+      settings.columns,
+      secMetrics.contentWidth
+    );
+    const ruleDecl = geom.separator
+      ? ' column-rule: 1px solid var(--editor-page-column-separator, currentColor) !important;'
+      : '';
+
+    printCss =
+      `@media print {\n` +
+      `  [data-editor-paged-id="${pagedId}"] { column-count: ${geom.columnCount} !important; column-gap: ${geom.spacePx}px !important; column-fill: ${geom.fill} !important;${ruleDecl} }\n` +
+      `  [data-editor-paged-id="${pagedId}"] > [data-editor-column-span="all"] { column-span: all !important; }\n` +
+      `  [data-editor-paged-id="${pagedId}"] > [data-editor-column-break-before="true"] { break-before: column !important; }\n` +
+      `}`;
+  }
+
+  return { printCss, screenRules };
+};
+
 const createInstanceGapSheet = (root: StyleRoot | null): InstanceGapSheet => {
   const sheet =
     root && supportsAdoptedStyleSheets(root) ? new CSSStyleSheet() : null;
@@ -562,6 +652,10 @@ const createInstanceGapSheet = (root: StyleRoot | null): InstanceGapSheet => {
       token: string;
     }
   >();
+  const activeColEls = new Set<HTMLElement>();
+  let columnScreenRules: readonly string[] = [];
+  let columnPrintCss = '';
+  let columnRulesSig = '';
   let rootMetricsRule: CSSStyleRule | null = null;
   let lastRootSpec: {
     metrics: ResolvedPageMetrics;
@@ -580,15 +674,23 @@ const createInstanceGapSheet = (root: StyleRoot | null): InstanceGapSheet => {
       );
     }
 
+    for (const colRule of columnScreenRules) {
+      lines.push(colRule);
+    }
+
     for (const entry of activeTokens.values()) {
       lines.push(
         `[data-editor-paged-id="${pagedId}"]:not([data-editor-pagination-measuring="true"]) > [data-editor-page-gap="${entry.token}"] { margin-top: ${entry.marginTop}px !important; }`
       );
     }
 
-    sheet.replaceSync(
-      lines.length > 0 ? `@media screen {\n${lines.join('\n')}\n}` : ''
-    );
+    const screenBlock =
+      lines.length > 0 ? `@media screen {\n${lines.join('\n')}\n}` : '';
+    const fullCss = columnPrintCss
+      ? `${screenBlock}\n${columnPrintCss}`
+      : screenBlock;
+
+    sheet.replaceSync(fullCss);
 
     const mediaRule = sheet.cssRules[0] as CSSMediaRule | undefined;
     let idx = 0;
@@ -601,11 +703,36 @@ const createInstanceGapSheet = (root: StyleRoot | null): InstanceGapSheet => {
       rootMetricsRule = null;
     }
 
+    idx += columnScreenRules.length;
+
     for (const entry of activeTokens.values()) {
       entry.rule =
         (mediaRule?.cssRules[idx] as CSSStyleRule | undefined) ?? null;
       idx += 1;
     }
+  };
+
+  const ensureColumnRules = (
+    pagedId: string,
+    settings: PageSettings,
+    pageGap: number
+  ) => {
+    const built = buildStaticColumnRules(pagedId, settings, pageGap);
+    const sig = `${built.screenRules.join('\n')}||${built.printCss}`;
+
+    if (sig !== columnRulesSig) {
+      columnRulesSig = sig;
+      columnScreenRules = built.screenRules;
+      columnPrintCss = built.printCss;
+      rebuildRules(pagedId);
+    }
+  };
+
+  const clearColumnAttrs = () => {
+    for (const el of activeColEls) {
+      el.removeAttribute('data-editor-page-col');
+    }
+    activeColEls.clear();
   };
 
   return {
@@ -614,12 +741,66 @@ const createInstanceGapSheet = (root: StyleRoot | null): InstanceGapSheet => {
         entry.el.removeAttribute('data-editor-page-gap');
       }
       activeTokens.clear();
+      clearColumnAttrs();
+      columnScreenRules = [];
+      columnPrintCss = '';
+      columnRulesSig = '';
       rootMetricsRule = null;
       lastRootSpec = null;
       if (root && sheet) {
         root.adoptedStyleSheets = root.adoptedStyleSheets.filter(
           (s) => s !== sheet
         );
+      }
+    },
+    prepareColumnSlots: (
+      pagedId,
+      settings,
+      pageGap,
+      elements,
+      resolveModelIndex
+    ) => {
+      ensureColumnRules(pagedId, settings, pageGap);
+      if (!settingsHasMultiColumn(settings)) {
+        clearColumnAttrs();
+        return;
+      }
+
+      const { sections } = settings;
+
+      for (let i = 0; i < elements.length; i += 1) {
+        const el = elements[i];
+
+        if (!el) continue;
+        const modelIdx = resolveModelIndex ? resolveModelIndex(el, i) : i;
+        let secIdx = 0;
+
+        if (sections) {
+          while (
+            secIdx < sections.length - 1 &&
+            sections[secIdx]?.afterBlockIndex !== undefined &&
+            modelIdx >
+              (sections[secIdx]?.afterBlockIndex ?? Number.POSITIVE_INFINITY)
+          ) {
+            secIdx += 1;
+          }
+        }
+        const secCols = resolveSectionColumns(settings, secIdx);
+        const spanAll =
+          readBlockFlowHints(el).columnSpan === 'all' ||
+          Boolean(findOwnedTable(el));
+
+        if ((secCols?.count ?? 1) > 1 && !spanAll) {
+          const curAttr = el.getAttribute('data-editor-page-col');
+
+          if (!curAttr || !curAttr.startsWith(`s${secIdx}c`)) {
+            el.setAttribute('data-editor-page-col', `s${secIdx}c0`);
+          }
+          activeColEls.add(el);
+        } else if (el.hasAttribute('data-editor-page-col')) {
+          el.removeAttribute('data-editor-page-col');
+          activeColEls.delete(el);
+        }
       }
     },
     setRootMetrics: (pagedId, metrics, totalHeight) => {
@@ -718,6 +899,58 @@ const createInstanceGapSheet = (root: StyleRoot | null): InstanceGapSheet => {
         rebuildRules(pagedId);
       }
     },
+    syncColumnAssignments: (
+      pagedId,
+      settings,
+      pageGap,
+      state,
+      resolveBlockEl
+    ) => {
+      ensureColumnRules(pagedId, settings, pageGap);
+      if (!state.hasMultiColumn || !state.blockColumns) {
+        clearColumnAttrs();
+        return;
+      }
+
+      const nextActive = new Set<HTMLElement>();
+
+      for (let i = 0; i < state.keys.length; i += 1) {
+        const key = state.keys[i];
+        const el = key ? resolveBlockEl(key, i) : undefined;
+
+        if (!el) continue;
+        const secIdx = state.blockSectionIndices?.[i] ?? 0;
+        const pageIdx = state.blockPages[i] ?? 0;
+        const page = state.pages[pageIdx];
+        const secCols = resolveSectionColumns(settings, secIdx);
+        const colWidth = state.blockWidths?.[i];
+        const isNarrowColumn =
+          (secCols?.count ?? 1) > 1 &&
+          colWidth !== undefined &&
+          page !== undefined &&
+          colWidth < page.contentRect.width - 0.5;
+
+        if (isNarrowColumn) {
+          const colIdx = state.blockColumns[i] ?? 0;
+          const slot = `s${secIdx}c${colIdx}`;
+
+          if (el.getAttribute('data-editor-page-col') !== slot) {
+            el.setAttribute('data-editor-page-col', slot);
+          }
+          nextActive.add(el);
+        } else if (el.hasAttribute('data-editor-page-col')) {
+          el.removeAttribute('data-editor-page-col');
+        }
+      }
+
+      for (const prevEl of activeColEls) {
+        if (!nextActive.has(prevEl)) {
+          prevEl.removeAttribute('data-editor-page-col');
+        }
+      }
+      activeColEls.clear();
+      for (const el of nextActive) activeColEls.add(el);
+    },
     updateBreakMargin: (key, marginTopPx) => {
       const entry = activeTokens.get(key);
 
@@ -763,21 +996,29 @@ const readBlockFlowHints = (
   el: HTMLElement
 ): Pick<
   SlicerBlockInput,
-  'keepLinesTogether' | 'keepWithNext' | 'pageBreakBefore'
+  | 'columnBreakBefore'
+  | 'columnSpan'
+  | 'keepLinesTogether'
+  | 'keepWithNext'
+  | 'pageBreakBefore'
 > => {
   const target =
     el.getAttribute('data-editor-node') === 'element'
       ? el
       : (el.querySelector<HTMLElement>(':scope [data-editor-node="element"]') ??
         el);
-  const hasAttr = (name: string) =>
-    el.getAttribute(name) === 'true' ||
-    (target !== el && target.getAttribute(name) === 'true');
+  const hasAttr = (name: string, expected = 'true') =>
+    el.getAttribute(name) === expected ||
+    (target !== el && target.getAttribute(name) === expected);
   const pageBreakBefore = hasAttr('data-editor-page-break-before');
   const keepWithNext = hasAttr('data-editor-keep-with-next');
   const keepLinesTogether = hasAttr('data-editor-keep-lines-together');
+  const columnBreakBefore = hasAttr('data-editor-column-break-before');
+  const columnSpanAll = hasAttr('data-editor-column-span', 'all');
 
   return {
+    ...(columnBreakBefore ? { columnBreakBefore: true } : {}),
+    ...(columnSpanAll ? { columnSpan: 'all' as const } : {}),
     ...(keepLinesTogether ? { keepLinesTogether: true } : {}),
     ...(keepWithNext ? { keepWithNext: true } : {}),
     ...(pageBreakBefore ? { pageBreakBefore: true } : {}),
@@ -889,9 +1130,11 @@ type MeasuredTableMeta = Readonly<{
   pinnedOpeningHeight: number;
   rowElements: readonly HTMLTableRowElement[];
   rowHeights: readonly number[];
+  rowIndexByKey: ReadonlyMap<string, number>;
   rowKeys: ReadonlyArray<string | null>;
   table: HTMLTableElement;
   trailingPadding: number;
+  virtualGridHost?: VirtualizedGridHost;
 }>;
 
 const MIRROR_STRIPPED_ATTRS = [
@@ -1403,6 +1646,90 @@ const measureTableMeta = (
 
   if (!table) return null;
 
+  const virtualGridHost =
+    getVirtualizedGridHost(table) ?? getVirtualizedGridHost(blockEl);
+
+  if (virtualGridHost) {
+    const gridMap = virtualGridHost.getGridWindowMap();
+    const { rowCount } = gridMap;
+
+    if (rowCount <= 1) return null;
+
+    const spans = virtualGridHost.getSpans();
+    const groupStartRow = computeSparseTableRowSpanGroups(rowCount, spans);
+    const rowHeights = new Array<number>(rowCount);
+    const rowKeys = new Array<string | null>(rowCount);
+    const rowIndexByKey = new Map<string, number>();
+    let naturalRowSum = 0;
+
+    for (let r = 0; r < rowCount; r += 1) {
+      const h = gridMap.rowHeightAt(r);
+      const k = gridMap.rowKeyAt(r);
+
+      rowHeights[r] = h;
+      rowKeys[r] = k;
+      if (k !== null) rowIndexByKey.set(k, r);
+      naturalRowSum += h;
+    }
+
+    let firstGroupHeight = 0;
+
+    for (let r = 0; r < rowCount; r += 1) {
+      if (groupStartRow[r] === 0) {
+        firstGroupHeight += rowHeights[r] ?? 0;
+      } else {
+        break;
+      }
+    }
+
+    const pinnedHeaderRowCount = Math.min(
+      virtualGridHost.getPinnedRowCount(),
+      rowCount - 1
+    );
+    let pinnedOpeningHeight = firstGroupHeight;
+
+    if (
+      pinnedHeaderRowCount > 0 &&
+      (groupStartRow[pinnedHeaderRowCount] ?? pinnedHeaderRowCount) ===
+        pinnedHeaderRowCount
+    ) {
+      let combined = 0;
+
+      for (let r = 0; r < pinnedHeaderRowCount; r += 1) {
+        combined += rowHeights[r] ?? 0;
+      }
+      for (let r = pinnedHeaderRowCount; r < rowCount; r += 1) {
+        if (groupStartRow[r] === pinnedHeaderRowCount) {
+          combined += rowHeights[r] ?? 0;
+        } else {
+          break;
+        }
+      }
+      pinnedOpeningHeight = Math.max(firstGroupHeight, combined);
+    }
+
+    const tableRect = table.getBoundingClientRect();
+
+    return {
+      firstGroupHeight,
+      firstRowOffset: Math.max(0, (tableRect.top - blockRect.top) / zoom),
+      groupStartRow,
+      naturalHeight: naturalRowSum,
+      pinnedHeaderRowCount,
+      pinnedOpeningHeight,
+      rowElements: [],
+      rowHeights,
+      rowIndexByKey,
+      rowKeys,
+      table,
+      trailingPadding: Math.max(
+        0,
+        (blockRect.bottom - tableRect.bottom) / zoom
+      ),
+      virtualGridHost,
+    };
+  }
+
   const rowContainers: HTMLTableSectionElement[] = [];
 
   if (table.tHead) rowContainers.push(table.tHead);
@@ -1496,6 +1823,16 @@ const measureTableMeta = (
   }
 
   const tableRect = table.getBoundingClientRect();
+  const rowKeys = contentRows.map((tr) =>
+    tr.getAttribute('data-editor-node-key')
+  );
+  const rowIndexByKey = new Map<string, number>();
+
+  for (let r = 0; r < rowKeys.length; r += 1) {
+    const k = rowKeys[r];
+
+    if (k !== null) rowIndexByKey.set(k, r);
+  }
 
   return {
     firstGroupHeight,
@@ -1509,7 +1846,8 @@ const measureTableMeta = (
     pinnedOpeningHeight,
     rowElements: contentRows,
     rowHeights,
-    rowKeys: contentRows.map((tr) => tr.getAttribute('data-editor-node-key')),
+    rowIndexByKey,
+    rowKeys,
     table,
     trailingPadding: Math.max(0, (blockRect.bottom - tableRect.bottom) / zoom),
   };
@@ -1584,11 +1922,17 @@ const computeStyleHash = (
   const typography = computed
     ? `${computed.fontFamily}|${computed.fontSize}|${computed.lineHeight}|${computed.letterSpacing}|${computed.direction}`
     : '';
-  const cols = settings.columns
-    ? `${settings.columns.count}:${settings.columns.spacePx ?? 0}`
-    : '1';
+  const formatCols = (cols: PageSettings['columns']) =>
+    cols
+      ? `${cols.count}:${cols.fill ?? 'balance'}:${cols.spacePx ?? 0}:${cols.separator ? 1 : 0}`
+      : '1';
+  const sectionCols = settings.sections
+    ? settings.sections
+        .map((s) => `${s.afterBlockIndex ?? ''}:${formatCols(s.columns)}`)
+        .join(',')
+    : '';
 
-  return `${editable.className}|${typography}|z${Math.round(zoom * 1000)}|f${fontEpoch}|c${cols}|m${metrics.margins.left}:${metrics.margins.right}`;
+  return `${editable.className}|${typography}|z${Math.round(zoom * 1000)}|f${fontEpoch}|c${formatCols(settings.columns)}|sc${sectionCols}|m${metrics.margins.left}:${metrics.margins.right}`;
 };
 
 const readPaginationScrollMetrics = (
@@ -1767,6 +2111,10 @@ export function PaginationSurface({
   const sliceStateRef = useRef<PageSliceState | null>(null);
   const breakMarginSigRef = useRef<Map<string, string>>(new Map());
   const hasTableRef = useRef<boolean>(false);
+  const activeVirtualGridHostsRef = useRef<Set<VirtualizedGridHost>>(new Set());
+  const pushedRowsByGridHostRef = useRef<
+    WeakMap<VirtualizedGridHost, Map<number, NodeKey>>
+  >(new WeakMap());
   const hasChromeChildrenRef = useRef<boolean>(false);
   const prevEnabledRef = useRef<boolean>(enabled);
   const pendingToggleAnchorRef = useRef<ScrollAnchor | null>(null);
@@ -1897,9 +2245,15 @@ export function PaginationSurface({
           return {
             estimated: !measuredKeysRef.current.has(key),
             height,
-            left: pageEntry?.contentRect.left ?? metrics.margins.left,
+            left:
+              state.blockLefts?.[topLevelIndex] ??
+              pageEntry?.contentRect.left ??
+              metrics.margins.left,
             top,
-            width: pageEntry?.contentRect.width ?? metrics.contentWidth,
+            width:
+              state.blockWidths?.[topLevelIndex] ??
+              pageEntry?.contentRect.width ??
+              metrics.contentWidth,
           };
         }
 
@@ -1951,11 +2305,80 @@ export function PaginationSurface({
     pendingToggleAnchorRef.current = null;
     prevEnabledRef.current = enabled;
 
+    const resetVirtualGridHosts = (keep?: ReadonlySet<VirtualizedGridHost>) => {
+      for (const host of Array.from(activeVirtualGridHostsRef.current)) {
+        if (keep?.has(host)) continue;
+        const prevPushed = pushedRowsByGridHostRef.current.get(host);
+        const zeroPushes: Array<{
+          index: number;
+          key: NodeKey;
+          pageBreakPush: number;
+        }> = [];
+
+        if (prevPushed) {
+          for (const [index, key] of prevPushed) {
+            zeroPushes.push({ index, key, pageBreakPush: 0 });
+          }
+          pushedRowsByGridHostRef.current.delete(host);
+        }
+        host.applyRowPageBreaks(zeroPushes, false);
+        activeVirtualGridHostsRef.current.delete(host);
+      }
+    };
+
+    const pushVirtualGridBreaks = (
+      host: VirtualizedGridHost,
+      meta: MeasuredTableMeta,
+      breaks: ReadonlyMap<
+        string,
+        Readonly<{ gapHeight: number; repeatHeaderCount: number }>
+      >,
+      repeatedHeaderHeight: number
+    ) => {
+      const prevPushed =
+        pushedRowsByGridHostRef.current.get(host) ?? new Map<number, NodeKey>();
+      const nextPushed = new Map<number, NodeKey>();
+      const pushes: Array<{
+        index: number;
+        key: NodeKey;
+        pageBreakPush: number;
+      }> = [];
+
+      for (const [rk, entry] of breaks) {
+        const r = meta.rowIndexByKey.get(rk);
+
+        if (r === undefined) continue;
+        const headerReserve =
+          entry.repeatHeaderCount > 0 ? repeatedHeaderHeight : 0;
+        const pushAmount = entry.gapHeight + headerReserve;
+
+        if (pushAmount > 0) {
+          nextPushed.set(r, rk as NodeKey);
+          pushes.push({
+            index: r,
+            key: rk as NodeKey,
+            pageBreakPush: pushAmount,
+          });
+        }
+      }
+
+      for (const [prevRow, prevKey] of prevPushed) {
+        if (!nextPushed.has(prevRow)) {
+          pushes.push({ index: prevRow, key: prevKey, pageBreakPush: 0 });
+        }
+      }
+
+      pushedRowsByGridHostRef.current.set(host, nextPushed);
+      activeVirtualGridHostsRef.current.add(host);
+      host.applyRowPageBreaks(pushes, true);
+    };
+
     if (!enabled) {
       clearEditablePaginationAttrs(editable);
       sliceStateRef.current = null;
       hasTableRef.current = false;
       rowBreakStore.clearAll();
+      resetVirtualGridHosts();
       publish(editable, null);
       restoreScrollAnchor(editable, scroller, anchor);
 
@@ -2041,10 +2464,15 @@ export function PaginationSurface({
             : 0;
 
           if (!el || !findOwnedTable(el)) {
+            const effectiveWidth =
+              state.blockWidths?.[i] ??
+              state.pages[state.blockPages[i] ?? 0]?.contentRect.width ??
+              metrics.contentWidth;
+
             frameCacheRef.current.set(
               {
                 blockHash,
-                contentWidthPx: metrics.contentWidth,
+                contentWidthPx: effectiveWidth,
                 styleHash,
               },
               {
@@ -2234,6 +2662,7 @@ export function PaginationSurface({
       // measure ONLY dirty blocks and their immediate neighbors instead of all N blocks.
       const canUseSparseIncremental =
         !isChildVirtualized &&
+        !settingsHasMultiColumn(settings) &&
         mode === 'incremental' &&
         prev !== null &&
         !hasTableRef.current &&
@@ -2425,16 +2854,18 @@ export function PaginationSurface({
               const actualTop =
                 (el.getBoundingClientRect().top - editableTop) / zoom;
               const targetPage = nextState.pages[entry.pageIndex];
-              const targetTop = targetPage
-                ? targetPage.top + targetPage.contentRect.top
-                : pageContentStart(entry.pageIndex, metrics);
+              const targetTop =
+                entry.targetTop ??
+                (targetPage
+                  ? targetPage.top + targetPage.contentRect.top
+                  : pageContentStart(entry.pageIndex, metrics));
               const residual = actualTop - targetTop;
 
               if (Math.abs(residual) > 0.5) {
-                const corrected = Math.max(
-                  0,
-                  entry.appliedMarginTop - residual
-                );
+                const rawCorrected = entry.appliedMarginTop - residual;
+                const corrected = entry.allowNegative
+                  ? rawCorrected
+                  : Math.max(0, rawCorrected);
                 const actualDelta = corrected - entry.appliedMarginTop;
 
                 nextState.breaksByKey.set(key, {
@@ -2519,12 +2950,24 @@ export function PaginationSurface({
             const node = rootChildren[i] as EditorElementNode;
             const key = state.key([i]) as NodeKey;
             const cachedHash = blockHashByKeyRef.current.get(key);
-            const hash =
-              cachedHash && !dirtyIndices.includes(i) && prev?.keys[i] === key
+            const mountedEl = blockByKey.get(key);
+            const isVirtualTable =
+              mountedEl !== undefined &&
+              (getVirtualizedGridHost(mountedEl) !== null ||
+                (() => {
+                  const tbl = findOwnedTable(mountedEl);
+
+                  return tbl !== null && getVirtualizedGridHost(tbl) !== null;
+                })());
+            const hash = isVirtualTable
+              ? ''
+              : cachedHash && !dirtyIndices.includes(i) && prev?.keys[i] === key
                 ? cachedHash
                 : hashLayoutBlock(node);
 
-            blockHashByKeyRef.current.set(key, hash);
+            if (hash) {
+              blockHashByKeyRef.current.set(key, hash);
+            }
             out[i] = { hash, key };
           }
 
@@ -2549,6 +2992,24 @@ export function PaginationSurface({
           setPagedPlanVersion((v) => v + 1);
           return;
         }
+
+        const modelIndexByKey = new Map<string, number>();
+
+        for (let i = 0; i < modelInfo.length; i += 1) {
+          modelIndexByKey.set(modelInfo[i].key, i);
+        }
+
+        gapSheet.prepareColumnSlots(
+          pagedId,
+          settings,
+          pageGap,
+          elements,
+          (el, domIdx) => {
+            const k = el.getAttribute('data-editor-node-key');
+
+            return (k ? modelIndexByKey.get(k) : undefined) ?? domIdx;
+          }
+        );
 
         const mountedRectsByKey = new Map<string, DOMRect>();
         const mountedIndexSet = new Set<number>();
@@ -2629,13 +3090,26 @@ export function PaginationSurface({
             prevMarginBottomByIdx[i] = computed
               ? (Number.parseFloat(computed.marginBottom) || 0) / zoom
               : 0;
-            items[i] = { ...flowHints, collapsedMarginTop, height, key };
+            const prevMarginBottom =
+              i > 0 ? (prevMarginBottomByIdx[i - 1] ?? 0) : 0;
+
+            items[i] = {
+              ...flowHints,
+              collapsedMarginTop,
+              height,
+              key,
+              ...(prevMarginBottom !== 0 ? { prevMarginBottom } : {}),
+            };
           } else {
-            const cached = frameCacheRef.current.get({
-              blockHash: hash,
-              contentWidthPx: metrics.contentWidth,
-              styleHash,
-            });
+            const prevWidth =
+              prevIdx !== undefined ? prev?.blockWidths?.[prevIdx] : undefined;
+            const cached = hash
+              ? frameCacheRef.current.get({
+                  blockHash: hash,
+                  contentWidthPx: prevWidth ?? metrics.contentWidth,
+                  styleHash,
+                })
+              : null;
             const wasMeasuredPreviously =
               prev !== null &&
               prevIdx !== undefined &&
@@ -2703,8 +3177,127 @@ export function PaginationSurface({
           }
         }
 
+        const nextVirtualTableBreaks = new Map<string, number>();
+        const seenVirtualGridHosts = new Set<VirtualizedGridHost>();
+        const virtualTableMetaByIndex = new Map<number, MeasuredTableMeta>();
+
+        for (let idx = 0; idx < modelInfo.length; idx += 1) {
+          const k = modelInfo[idx]?.key;
+          const el = k ? blockByKey.get(k) : undefined;
+          const rect = k ? mountedRectsByKey.get(k) : undefined;
+
+          if (!el || !rect) continue;
+          const tbl = findOwnedTable(el);
+
+          if (
+            !tbl ||
+            (!getVirtualizedGridHost(tbl) && !getVirtualizedGridHost(el))
+          ) {
+            continue;
+          }
+          const meta = measureTableMeta(el, rect, zoom);
+
+          if (meta?.virtualGridHost) {
+            virtualTableMetaByIndex.set(idx, meta);
+          }
+        }
+
+        if (virtualTableMetaByIndex.size > 0) {
+          const sortedVirtualTables = Array.from(
+            virtualTableMetaByIndex.keys()
+          ).sort((a, b) => a - b);
+          let runningState: PageSliceState | null = null;
+          let lastSolvedEnd = 0;
+
+          for (const tableIndex of sortedVirtualTables) {
+            const meta = virtualTableMetaByIndex.get(tableIndex);
+            const tableItem = items[tableIndex];
+
+            if (!meta || !meta.virtualGridHost || !tableItem) continue;
+            const probeHeight =
+              meta.pinnedHeaderRowCount > 0 &&
+              meta.firstRowOffset + meta.pinnedOpeningHeight <=
+                metrics.contentHeight
+                ? meta.firstRowOffset + meta.pinnedOpeningHeight
+                : meta.firstRowOffset + meta.firstGroupHeight;
+            const slicePrefix = items.slice(0, tableIndex + 1);
+
+            slicePrefix[tableIndex] = {
+              ...tableItem,
+              columnSpan: 'all',
+              height: probeHeight,
+              splittable: false,
+            };
+            const probeState: PageSliceState =
+              runningState && lastSolvedEnd <= tableIndex
+                ? computeIncrementalPageBreaks(
+                    runningState,
+                    slicePrefix,
+                    [lastSolvedEnd, tableIndex],
+                    metrics,
+                    settings,
+                    { trustedPrefix: true }
+                  )
+                : computePageBreaks(slicePrefix, metrics, settings);
+
+            const tPageIdx = probeState.blockPages[tableIndex] ?? 0;
+            const prevTablePage =
+              tableIndex > 0 ? (probeState.blockPages[tableIndex - 1] ?? 0) : 0;
+            const tPage = probeState.pages[tPageIdx];
+            const tMetrics = resolveSectionPageMetrics(
+              settings,
+              tPage?.sectionIndex ?? 0,
+              pageGap
+            );
+            const tStartY =
+              probeState.blockTops[tableIndex] ??
+              pageContentStart(tPageIdx, tMetrics);
+            const pushedWhole = tableIndex > 0 && tPageIdx > prevTablePage;
+            const { addedHeight, breaks, repeatedHeaderHeight } =
+              computeTableRowBreaks(
+                {
+                  basePageIndex: tPageIdx,
+                  basePageTop: tPage
+                    ? tPage.top
+                    : pageTopOffset(tPageIdx, tMetrics),
+                  blockTop: tStartY,
+                  firstRowOffset: meta.firstRowOffset,
+                  groupStartRow: meta.groupStartRow,
+                  pinnedHeaderRowCount: meta.pinnedHeaderRowCount,
+                  rowHeights: meta.rowHeights,
+                  rowKeys: meta.rowKeys,
+                },
+                tMetrics
+              );
+
+            for (const [rk, entry] of breaks) {
+              nextVirtualTableBreaks.set(rk, entry.gapHeight);
+            }
+            seenVirtualGridHosts.add(meta.virtualGridHost);
+            pushVirtualGridBreaks(
+              meta.virtualGridHost,
+              meta,
+              breaks,
+              repeatedHeaderHeight
+            );
+
+            items[tableIndex] = {
+              ...tableItem,
+              columnSpan: 'all',
+              height: meta.naturalHeight + addedHeight,
+              splittable: !pushedWhole && !tableItem.keepLinesTogether,
+              trailingPadding: meta.trailingPadding,
+            };
+            runningState = probeState;
+            lastSolvedEnd = tableIndex;
+          }
+        }
+
         const nextState =
-          mode === 'incremental' && prev && dirtyIndices.length > 0
+          mode === 'incremental' &&
+          prev &&
+          dirtyIndices.length > 0 &&
+          virtualTableMetaByIndex.size === 0
             ? computeIncrementalPageBreaks(
                 prev,
                 items,
@@ -2735,6 +3328,13 @@ export function PaginationSurface({
         }
 
         applyRootMetrics(totalPagesHeight(nextState.pages, metrics));
+        gapSheet.syncColumnAssignments(
+          pagedId,
+          settings,
+          pageGap,
+          nextState,
+          (key) => blockByKey.get(key)
+        );
         gapSheet.syncBreaks(
           pagedId,
           nextBreakMargins,
@@ -2750,7 +3350,13 @@ export function PaginationSurface({
             return prevKey ? blockByKey.get(prevKey) : undefined;
           }
         );
-        rowBreakStore.clearAll();
+
+        resetVirtualGridHosts(seenVirtualGridHosts);
+        if (nextVirtualTableBreaks.size > 0) {
+          rowBreakStore.setAll(nextVirtualTableBreaks);
+        } else {
+          rowBreakStore.clearAll();
+        }
         headerMirrorManager.clearAll();
         syncHeightMapAndCache(
           nextState,
@@ -2795,6 +3401,8 @@ export function PaginationSurface({
 
       hasTableRef.current = hasAnyTable;
 
+      gapSheet.prepareColumnSlots(pagedId, settings, pageGap, elements);
+
       // Single-pass DOM read without toggling `data-editor-pagination-measuring`;
       // natural table height subtracts mounted `[data-editor-page-gap-row]` heights.
       const rects = elements.map((el) => el.getBoundingClientRect());
@@ -2816,6 +3424,9 @@ export function PaginationSurface({
       const items: SlicerBlockInput[] = new Array(elements.length);
       const nextMeasuredKeys = new Set<string>();
       const fullPassBreakChecks: PendingBreakMarginCheck[] = [];
+      const docView = editable.ownerDocument.defaultView;
+      const isMultiCol = settingsHasMultiColumn(settings);
+      let prevComputedMarginBottom = 0;
 
       for (let i = 0; i < elements.length; i += 1) {
         const key = keys[i] ?? '';
@@ -2861,8 +3472,26 @@ export function PaginationSurface({
         }
 
         const flowHints = blockEl ? readBlockFlowHints(blockEl) : {};
+        const isOwnedTable = blockEl ? Boolean(findOwnedTable(blockEl)) : false;
+        const prevMarginBottom = i > 0 ? prevComputedMarginBottom : 0;
 
-        items[i] = { ...flowHints, collapsedMarginTop, height, key };
+        if (isMultiCol && blockEl && docView) {
+          prevComputedMarginBottom =
+            (Number.parseFloat(
+              docView.getComputedStyle(blockEl).marginBottom
+            ) || 0) / zoom;
+        } else {
+          prevComputedMarginBottom = 0;
+        }
+
+        items[i] = {
+          ...flowHints,
+          ...(isOwnedTable ? { columnSpan: 'all' as const } : {}),
+          collapsedMarginTop,
+          height,
+          key,
+          ...(prevMarginBottom !== 0 ? { prevMarginBottom } : {}),
+        };
       }
 
       if (fullPassBreakChecks.length > 0) {
@@ -2882,6 +3511,7 @@ export function PaginationSurface({
       }
 
       const nextTableBreaks = new Map<string, number>();
+      const seenVirtualGridHosts = new Set<VirtualizedGridHost>();
       const desiredTableMirrors = new Map<
         HTMLTableElement,
         DesiredTableMirrors
@@ -2908,6 +3538,7 @@ export function PaginationSurface({
               : meta.firstRowOffset + meta.firstGroupHeight;
           const probeItem: SlicerBlockInput = {
             ...tableItem,
+            columnSpan: 'all',
             height: probeHeight,
             splittable: false,
           };
@@ -2928,6 +3559,8 @@ export function PaginationSurface({
 
           const tableStartY = probeState.blockTops[tableIndex] ?? 0;
           const tablePageIndex = probeState.blockPages[tableIndex] ?? 0;
+          const prevTablePage =
+            tableIndex > 0 ? (probeState.blockPages[tableIndex - 1] ?? 0) : 0;
           const tablePage = probeState.pages[tablePageIndex];
           const tableSectionMetrics = tablePage
             ? resolveSectionPageMetrics(
@@ -2939,28 +3572,32 @@ export function PaginationSurface({
           const tablePageTop = tablePage
             ? tablePage.top
             : pageTopOffset(tablePageIndex, tableSectionMetrics);
-          const pushedWhole = probeState.breaksByKey.has(tableItem.key);
-          const { addedHeight, breaks, effectivePinnedHeaderRows } =
-            computeTableRowBreaks(
-              {
-                basePageIndex: tablePageIndex,
-                basePageTop: tablePageTop,
-                blockTop: tableStartY,
-                firstRowOffset: meta.firstRowOffset,
-                groupStartRow: meta.groupStartRow,
-                pinnedHeaderRowCount: meta.pinnedHeaderRowCount,
-                rowHeights: meta.rowHeights,
-                rowKeys: meta.rowKeys,
-              },
-              tableSectionMetrics
-            );
+          const pushedWhole = tableIndex > 0 && tablePageIndex > prevTablePage;
+          const {
+            addedHeight,
+            breaks,
+            effectivePinnedHeaderRows,
+            repeatedHeaderHeight,
+          } = computeTableRowBreaks(
+            {
+              basePageIndex: tablePageIndex,
+              basePageTop: tablePageTop,
+              blockTop: tableStartY,
+              firstRowOffset: meta.firstRowOffset,
+              groupStartRow: meta.groupStartRow,
+              pinnedHeaderRowCount: meta.pinnedHeaderRowCount,
+              rowHeights: meta.rowHeights,
+              rowKeys: meta.rowKeys,
+            },
+            tableSectionMetrics
+          );
 
           const breakRows: DesiredBreakRowMirrors[] = [];
 
           for (const [rowKey, entry] of breaks) {
             nextTableBreaks.set(rowKey, entry.gapHeight);
             if (entry.repeatHeaderCount > 0) {
-              const rowIdx = meta.rowKeys.indexOf(rowKey);
+              const rowIdx = meta.rowIndexByKey.get(rowKey) ?? -1;
               const breakRowEl =
                 rowIdx !== -1 ? meta.rowElements[rowIdx] : undefined;
 
@@ -2971,6 +3608,16 @@ export function PaginationSurface({
                 });
               }
             }
+          }
+
+          if (meta.virtualGridHost) {
+            seenVirtualGridHosts.add(meta.virtualGridHost);
+            pushVirtualGridBreaks(
+              meta.virtualGridHost,
+              meta,
+              breaks,
+              repeatedHeaderHeight
+            );
           }
 
           if (effectivePinnedHeaderRows > 0 && breakRows.length > 0) {
@@ -3022,6 +3669,13 @@ export function PaginationSurface({
       }
 
       applyRootMetrics(totalPagesHeight(nextState.pages, metrics));
+      gapSheet.syncColumnAssignments(
+        pagedId,
+        settings,
+        pageGap,
+        nextState,
+        (key) => blockByKey.get(key)
+      );
       gapSheet.syncBreaks(
         pagedId,
         nextBreakMargins,
@@ -3033,6 +3687,7 @@ export function PaginationSurface({
         (key) => blockByKey.get(key),
         (index) => (index > 0 ? elements[index - 1] : undefined)
       );
+      resetVirtualGridHosts(seenVirtualGridHosts);
       const tableBreaksChanged = rowBreakStore.setAll(nextTableBreaks);
       const tableMirrorsChanged =
         headerMirrorManager.setDesired(desiredTableMirrors);
@@ -3054,13 +3709,18 @@ export function PaginationSurface({
           const actualTop =
             (el.getBoundingClientRect().top - editableTop) / zoom;
           const targetPage = nextState.pages[entry.pageIndex];
-          const targetTop = targetPage
-            ? targetPage.top + targetPage.contentRect.top
-            : pageContentStart(entry.pageIndex, metrics);
+          const targetTop =
+            entry.targetTop ??
+            (targetPage
+              ? targetPage.top + targetPage.contentRect.top
+              : pageContentStart(entry.pageIndex, metrics));
           const residual = actualTop - targetTop;
 
           if (Math.abs(residual) > 0.5) {
-            const corrected = Math.max(0, entry.appliedMarginTop - residual);
+            const rawCorrected = entry.appliedMarginTop - residual;
+            const corrected = entry.allowNegative
+              ? rawCorrected
+              : Math.max(0, rawCorrected);
             const actualDelta = corrected - entry.appliedMarginTop;
 
             corrections.push({ actualDelta, corrected, entry, key });
@@ -3216,7 +3876,30 @@ export function PaginationSurface({
       let windowStart = 0;
       let windowEnd = blockElements.length - 1;
 
-      if (map && blockElements.length > OBSERVED_VIEWPORT_BLOCK_OVERSCAN * 2) {
+      let activeMultiColPages: ReadonlySet<number> | null = null;
+
+      if (
+        state?.hasMultiColumn &&
+        state.pages.length > 0 &&
+        blockElements.length > OBSERVED_VIEWPORT_BLOCK_OVERSCAN * 2
+      ) {
+        const win = scrollWindowRef.current;
+        const pageRange = findVisiblePageRange(
+          state.pages,
+          win.scrollTop,
+          win.viewportHeight,
+          2
+        );
+        const set = new Set<number>();
+
+        for (let p = pageRange.startIndex; p <= pageRange.endIndex; p += 1) {
+          set.add(p);
+        }
+        activeMultiColPages = set;
+      } else if (
+        map &&
+        blockElements.length > OBSERVED_VIEWPORT_BLOCK_OVERSCAN * 2
+      ) {
         const win = scrollWindowRef.current;
         const range = map.visibleRange(
           win.scrollTop,
@@ -3234,8 +3917,9 @@ export function PaginationSurface({
         const key = el.getAttribute('data-editor-node-key');
         const modelIndex =
           (key ? indexByKeyRef.current.get(key) : undefined) ?? i;
-        const inViewportWindow =
-          modelIndex >= windowStart && modelIndex <= windowEnd;
+        const inViewportWindow = activeMultiColPages
+          ? activeMultiColPages.has(state?.blockPages[modelIndex] ?? 0)
+          : modelIndex >= windowStart && modelIndex <= windowEnd;
 
         if (
           inViewportWindow ||
@@ -3315,6 +3999,11 @@ export function PaginationSurface({
       if (!disposed) onFonts();
     });
 
+    const unsubGridHosts = subscribeVirtualizedGridHostRegistrations(
+      editable,
+      () => schedulePass('full')
+    );
+
     // Synchronous initial pass so first paint already has exact page geometry (no width flash).
     runLayoutPass('full');
     restoreScrollAnchor(editable, scroller, anchor);
@@ -3347,6 +4036,7 @@ export function PaginationSurface({
       );
       disposed = true;
       cancelPendingMeasures();
+      unsubGridHosts();
       unsubscribeCommit();
       resizeObserver?.disconnect();
       childResizeObserver?.disconnect();
@@ -3359,6 +4049,7 @@ export function PaginationSurface({
       doc.fonts?.removeEventListener?.('loadingdone', onFonts);
       gapSheet.detach();
       headerMirrorManager.clearAll();
+      resetVirtualGridHosts();
       releaseBaseSheet?.();
     };
   }, [
@@ -3420,6 +4111,57 @@ export function PaginationSurface({
         count,
         retainedIndexes: virtualizedChild.retainedIndexes,
       });
+    } else if (sliceState?.hasMultiColumn && sliceState.pages.length > 0) {
+      // Multi-column pages have non-monotone Y across sibling columns: window by
+      // monotone page bands AND vertical extent overlap so every column of every
+      // visible/retained page plus any tall spanning table overlapping the active
+      // page band stays mounted.
+      const pageOverscan = Math.min(2, Math.max(1, virtualizedChild.overscan));
+      const visiblePagesRange = findVisiblePageRange(
+        sliceState.pages,
+        scrollWindow.scrollTop,
+        scrollWindow.viewportHeight,
+        pageOverscan
+      );
+      const activePages = new Set<number>();
+
+      for (
+        let p = visiblePagesRange.startIndex;
+        p <= visiblePagesRange.endIndex;
+        p += 1
+      ) {
+        activePages.add(p);
+      }
+      for (const idx of virtualizedChild.retainedIndexes) {
+        if (idx >= 0 && idx < count) {
+          const p = sliceState.blockPages[idx];
+
+          if (p !== undefined) activePages.add(p);
+        }
+      }
+      const firstActivePage = sliceState.pages[visiblePagesRange.startIndex];
+      const lastActivePage = sliceState.pages[visiblePagesRange.endIndex];
+      const activeBandTop = firstActivePage ? firstActivePage.top : 0;
+      const activeBandBottom = lastActivePage
+        ? lastActivePage.top + lastActivePage.height
+        : Number.POSITIVE_INFINITY;
+      const set = new Set<number>();
+
+      for (let i = 0; i < count; i += 1) {
+        const startPage = sliceState.blockPages[i] ?? 0;
+
+        if (activePages.has(startPage)) {
+          set.add(i);
+          continue;
+        }
+        const blockTop = sliceState.blockTops[i] ?? 0;
+        const blockBottom = blockTop + (sliceState.heights[i] ?? 0);
+
+        if (blockTop <= activeBandBottom && blockBottom >= activeBandTop) {
+          set.add(i);
+        }
+      }
+      indexes = Array.from(set).sort((a, b) => a - b);
     } else {
       const range = map.visibleRange(
         scrollWindow.scrollTop,
@@ -3662,6 +4404,23 @@ export function PaginationSurface({
                       }}
                     />
                   )}
+                  {pageItem.columnSeparators?.map((sep, sepIdx) => (
+                    <div
+                      aria-hidden="true"
+                      data-editor-page-column-separator="true"
+                      key={`${sep.bandIndex}-${sepIdx}`}
+                      style={{
+                        backgroundColor:
+                          'var(--editor-page-column-separator, rgba(0, 0, 0, 0.14))',
+                        height: sep.height,
+                        left: sep.x,
+                        pointerEvents: 'none',
+                        position: 'absolute',
+                        top: sep.top,
+                        width: 1,
+                      }}
+                    />
+                  ))}
                 </div>
               );
             })}

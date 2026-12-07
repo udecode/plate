@@ -1,6 +1,9 @@
 import {
   PAGE_SETTINGS_FIELD_KEY,
+  type PageColumnFill,
   type PageColumns,
+  type PageLayoutColumn,
+  type PageLayoutColumnSeparator,
   type PageLayoutPage,
   type PageLayoutSnapshot,
   type PageMargins,
@@ -22,7 +25,10 @@ import { definePlugin } from '../core';
 
 export {
   PAGE_SETTINGS_FIELD_KEY,
+  type PageColumnFill,
   type PageColumns,
+  type PageLayoutColumn,
+  type PageLayoutColumnSeparator,
   type PageLayoutPage,
   type PageLayoutSnapshot,
   type PageMargins,

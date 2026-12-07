@@ -19,9 +19,14 @@ export type PageSizePx = Readonly<{
   widthPx: number;
 }>;
 
+/** Multi-column filling strategy inside a page or continuous section band. */
+export type PageColumnFill = 'auto' | 'balance';
+
 /** Multi-column section configuration in CSS pixels. */
 export type PageColumns = Readonly<{
   count: number;
+  /** How columns fill on final section pages and before continuous breaks or spanning blocks. Defaults to `'balance'`. */
+  fill?: PageColumnFill;
   separator?: boolean;
   spacePx?: number;
 }>;
@@ -106,8 +111,25 @@ export type PageRect = Readonly<{
   width: number;
 }>;
 
+/** Axis-aligned geometry of one rendered column band slot on a page. */
+export type PageLayoutColumn = Readonly<{
+  bandIndex: number;
+  columnIndex: number;
+  rect: PageRect;
+}>;
+
+/** Vertical column rule geometry rendered between columns when `PageColumns.separator` is enabled. */
+export type PageLayoutColumnSeparator = Readonly<{
+  bandIndex: number;
+  height: number;
+  top: number;
+  x: number;
+}>;
+
 /** Geometry of one rendered page sheet inside a paginated surface. */
 export type PageLayoutPage = Readonly<{
+  columns?: readonly PageLayoutColumn[];
+  columnSeparators?: readonly PageLayoutColumnSeparator[];
   contentRect: PageRect;
   height: number;
   index: number;
@@ -195,6 +217,13 @@ const decodePageColumns = (value: unknown): PageColumns | undefined => {
   ) {
     throw new Error('Invalid page columns.');
   }
+  if (
+    value.fill !== undefined &&
+    value.fill !== 'auto' &&
+    value.fill !== 'balance'
+  ) {
+    throw new Error('Invalid page column fill.');
+  }
   if (value.spacePx !== undefined && !isNonNegativeFinite(value.spacePx)) {
     throw new Error('Invalid page column spacing.');
   }
@@ -204,6 +233,7 @@ const decodePageColumns = (value: unknown): PageColumns | undefined => {
 
   return {
     count: value.count,
+    ...(value.fill !== undefined ? { fill: value.fill } : {}),
     ...(value.separator !== undefined ? { separator: value.separator } : {}),
     ...(value.spacePx !== undefined ? { spacePx: value.spacePx } : {}),
   };

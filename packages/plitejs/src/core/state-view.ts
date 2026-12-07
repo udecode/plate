@@ -129,7 +129,10 @@ import { getCompiledEditorSchemaFromApi } from './editor-schema';
 import { compareFractionalKeys } from './fractional-index';
 import { getContentSlice } from './get-content-slice';
 import { getFragment } from './get-fragment';
-import { resolveGridSelectionInValue } from './grid-selection';
+import {
+  resolveGridSelectionInValue,
+  resolveGridSelectionInWindow,
+} from './grid-selection';
 import { topologyHolding } from './identity-owner';
 import { readEditorIndex } from './index-engine';
 import { normalizeEditorValue } from './initial-value';
@@ -2383,6 +2386,32 @@ export const getSelectionGrid = <V extends Value>(
     compiled,
     selection,
     documentValue,
+    selection.root ?? fallbackRoot
+  );
+};
+
+export const getSelectionGridInWindow = <V extends Value>(
+  editor: Editor<V>,
+  selection: Selection,
+  window: Readonly<{
+    hasSpans: boolean;
+    mountedCols: readonly number[];
+    mountedRows: readonly number[];
+  }>,
+  documentValue: EditorDocumentValue = getEditorDocumentValue(editor),
+  fallbackRoot: string = MAIN_ROOT_KEY
+): ResolvedGridSelection | null => {
+  if (!SelectionApi.isGrid(selection)) return null;
+
+  const compiled = getCompiledEditorSchemaFromApi(getEditorSchema(editor));
+
+  if (!compiled) return null;
+
+  return resolveGridSelectionInWindow(
+    compiled,
+    selection,
+    documentValue,
+    window,
     selection.root ?? fallbackRoot
   );
 };

@@ -1,5 +1,12 @@
+import {
+  balancePageColumns,
+  type ColumnBalanceBlock,
+  resolveColumnGeometry,
+} from './columns.internal';
 import type {
   PageColumns,
+  PageLayoutColumn,
+  PageLayoutColumnSeparator,
   PageLayoutPage,
   PageLayoutSnapshot,
   PageMargins,
@@ -44,11 +51,15 @@ export type ResolvedPageMetrics = Readonly<{
 
 export type SlicerBlockInput = Readonly<{
   collapsedMarginTop: number;
+  columnBreakBefore?: boolean;
+  columnSpan?: 'all' | 'none';
   height: number;
   keepLinesTogether?: boolean;
   keepWithNext?: boolean;
   key: string;
   pageBreakBefore?: boolean;
+  /** Preceding block's CSS `margin-bottom` in unzoomed px for exact CSS 2.1 §8.3.1 mixed-sign margin collapse compensation. */
+  prevMarginBottom?: number;
   /** True for tables that split row-by-row from their starting page rather than pushing whole. */
   splittable?: boolean;
   /** Empty trailing wrapper padding below the block's last visible row/line (for example table wrapper `pb-*`). */
@@ -56,11 +67,13 @@ export type SlicerBlockInput = Readonly<{
 }>;
 
 export type PageBreakEntry = Readonly<{
+  allowNegative?: boolean;
   appliedMarginTop: number;
   extraPush: number;
   index: number;
   key: string;
   pageIndex: number;
+  targetTop?: number;
 }>;
 
 export type PageSliceWork = Readonly<{
@@ -70,16 +83,23 @@ export type PageSliceWork = Readonly<{
 }>;
 
 export type PageSliceState = {
+  blockBands?: number[];
+  blockColumns?: number[];
+  blockLefts?: number[];
   blockPages: number[];
+  blockSectionIndices?: number[];
   blockTops: number[];
+  blockWidths?: number[];
   breaksByKey: Map<string, PageBreakEntry>;
   collapsedMargins: number[];
   flowFlags: number[];
+  hasMultiColumn?: boolean;
   heights: number[];
   keys: string[];
   metrics: ResolvedPageMetrics;
   pageCount: number;
   pages: PageLayoutPage[];
+  prevMarginBottoms?: number[];
   settings?: PageSettings;
   trailingPaddings?: number[];
   work: PageSliceWork;
@@ -121,29 +141,89 @@ const FLOW_PAGE_BREAK_BEFORE = 1;
 const FLOW_KEEP_WITH_NEXT = 2;
 const FLOW_KEEP_LINES_TOGETHER = 4;
 const FLOW_SPLITTABLE = 8;
+const FLOW_COLUMN_BREAK_BEFORE = 16;
+const FLOW_COLUMN_SPAN_ALL = 32;
 
 export const blockFlowFlags = (
   item: Pick<
     SlicerBlockInput,
-    'keepLinesTogether' | 'keepWithNext' | 'pageBreakBefore' | 'splittable'
+    | 'columnBreakBefore'
+    | 'columnSpan'
+    | 'keepLinesTogether'
+    | 'keepWithNext'
+    | 'pageBreakBefore'
+    | 'splittable'
   >
 ): number =>
   (item.pageBreakBefore ? FLOW_PAGE_BREAK_BEFORE : 0) |
   (item.keepWithNext ? FLOW_KEEP_WITH_NEXT : 0) |
   (item.keepLinesTogether ? FLOW_KEEP_LINES_TOGETHER : 0) |
-  (item.splittable ? FLOW_SPLITTABLE : 0);
+  (item.splittable ? FLOW_SPLITTABLE : 0) |
+  (item.columnBreakBefore ? FLOW_COLUMN_BREAK_BEFORE : 0) |
+  (item.columnSpan === 'all' ? FLOW_COLUMN_SPAN_ALL : 0);
 
 export const flowHintsFromFlags = (
   flags: number
 ): Pick<
   SlicerBlockInput,
-  'keepLinesTogether' | 'keepWithNext' | 'pageBreakBefore' | 'splittable'
+  | 'columnBreakBefore'
+  | 'columnSpan'
+  | 'keepLinesTogether'
+  | 'keepWithNext'
+  | 'pageBreakBefore'
+  | 'splittable'
 > => ({
+  ...(flags & FLOW_COLUMN_BREAK_BEFORE ? { columnBreakBefore: true } : {}),
+  ...(flags & FLOW_COLUMN_SPAN_ALL ? { columnSpan: 'all' as const } : {}),
   ...(flags & FLOW_KEEP_LINES_TOGETHER ? { keepLinesTogether: true } : {}),
   ...(flags & FLOW_KEEP_WITH_NEXT ? { keepWithNext: true } : {}),
   ...(flags & FLOW_PAGE_BREAK_BEFORE ? { pageBreakBefore: true } : {}),
   ...(flags & FLOW_SPLITTABLE ? { splittable: true } : {}),
 });
+
+/**
+ * Resolve the effective `PageColumns` for a given section index, falling back
+ * to document-level `settings.columns`.
+ */
+export const resolveSectionColumns = (
+  settings: PageSettings | undefined,
+  sectionIndex: number
+): PageColumns | undefined => {
+  const section = settings?.sections?.[sectionIndex];
+
+  return section?.columns !== undefined ? section.columns : settings?.columns;
+};
+
+export const settingsHasMultiColumn = (
+  settings: PageSettings | undefined
+): boolean => {
+  if (!settings) return false;
+  if ((settings.columns?.count ?? 1) > 1) return true;
+  if (settings.sections) {
+    for (const section of settings.sections) {
+      if ((section.columns?.count ?? 1) > 1) return true;
+    }
+  }
+
+  return false;
+};
+
+/**
+ * Exact closed-form inverse of CSS 2.1 §8.3.1 vertical margin collapsing:
+ * returns `marginTop` such that `collapseVerticalMargins(prevMarginBottom, marginTop) === desiredGap`.
+ */
+const solveAppliedMarginTop = (
+  prevMarginBottom: number,
+  desiredGap: number
+): number => {
+  const b = Number.isFinite(prevMarginBottom) ? prevMarginBottom : 0;
+
+  if (b >= 0) {
+    return desiredGap >= b ? desiredGap : desiredGap - b;
+  }
+
+  return desiredGap <= b ? desiredGap : desiredGap - b;
+};
 
 export const normalizePageMargins = (
   margins: PageMargins
@@ -387,6 +467,10 @@ const sameBreakEntry = (
   left !== undefined &&
   right !== undefined &&
   left.pageIndex === right.pageIndex &&
+  Boolean(left.allowNegative) === Boolean(right.allowNegative) &&
+  (left.targetTop === undefined ||
+    right.targetTop === undefined ||
+    Math.abs(left.targetTop - right.targetTop) <= EXACT_EPSILON) &&
   Math.abs(left.appliedMarginTop - right.appliedMarginTop) <= EXACT_EPSILON;
 
 const sameMetrics = (left: ResolvedPageMetrics, right: ResolvedPageMetrics) =>
@@ -476,10 +560,30 @@ const NO_SECTION_BREAK = () => false;
  * across every page they span, and force the next block onto content start if
  * it would otherwise land in a bottom margin, inter-page gutter, or header band.
  */
+type MultiColumnConvergenceConfig = Readonly<{
+  delta: number;
+  maxDirty: number;
+  prev: PageSliceState;
+  startOffset: number;
+}>;
+
+type MultiColumnConvergenceHit = Readonly<{
+  domFlowBottom: number;
+  localIdx: number;
+  localPage: number;
+  prevIdx: number;
+  prevPage: number;
+}>;
+
+type InternalSliceState = PageSliceState & {
+  _convergenceHit?: MultiColumnConvergenceHit;
+};
+
 export const computePageBreaks = (
   items: readonly SlicerBlockInput[],
   metrics: ResolvedPageMetrics,
-  settings?: PageSettings
+  settings?: PageSettings,
+  convergence?: MultiColumnConvergenceConfig
 ): PageSliceState => {
   const count = items.length;
   const keys = new Array<string>(count);
@@ -574,11 +678,43 @@ export const computePageBreaks = (
     return getPageAt(targetPageIdx);
   };
 
+  const hasMultiColumn = settingsHasMultiColumn(settings);
+  const blockBands = hasMultiColumn
+    ? new Array<number>(count).fill(0)
+    : undefined;
+  const blockColumns = hasMultiColumn
+    ? new Array<number>(count).fill(0)
+    : undefined;
+  const blockLefts = hasMultiColumn
+    ? new Array<number>(count).fill(0)
+    : undefined;
+  const blockWidths = hasMultiColumn
+    ? new Array<number>(count).fill(0)
+    : undefined;
+  const blockSectionIndices = hasMultiColumn
+    ? new Array<number>(count).fill(0)
+    : undefined;
+  const prevMarginBottoms = hasMultiColumn
+    ? new Array<number>(count).fill(0)
+    : undefined;
+  const pageColumnsAccum = hasMultiColumn
+    ? new Map<number, PageLayoutColumn[]>()
+    : undefined;
+  const pageSeparatorsAccum = hasMultiColumn
+    ? new Map<number, PageLayoutColumnSeparator[]>()
+    : undefined;
+  const pageBandCounter = hasMultiColumn
+    ? new Map<number, number>()
+    : undefined;
+
   let sectionIndex = 0;
   let sectionPageIndex = 0;
   let pageIndex = 0;
   let cursorY = layoutPageContentStart(firstPage);
+  let domFlowBottom = cursorY;
   let pageHasContent = false;
+  let convergenceHit: MultiColumnConvergenceHit | undefined;
+  let visitedBlocks = 0;
 
   for (let i = 0; i < count; i++) {
     const item = items[i];
@@ -625,6 +761,7 @@ export const computePageBreaks = (
           );
         }
         cursorY = layoutPageContentStart(getPageAt(pageIndex));
+        domFlowBottom = cursorY;
         pageHasContent = false;
       } else {
         let nextPageIndex = pageHasContent ? pageIndex + 1 : pageIndex;
@@ -673,6 +810,338 @@ export const computePageBreaks = (
       }
     }
 
+    const currentMetrics = getSectionMetrics(sectionIndex);
+    const activeColumns = resolveSectionColumns(settings, sectionIndex);
+    const colGeom = resolveColumnGeometry(
+      activeColumns,
+      currentMetrics.contentWidth
+    );
+
+    if (hasMultiColumn && colGeom.columnCount > 1 && activeColumns) {
+      // Collect maximal contiguous run in this multi-column section up to the
+      // next section transition or explicit `pageBreakBefore` after runStart.
+      const runStart = i;
+
+      if (
+        (sectionForcedNewPage || (item.pageBreakBefore && pageHasContent)) &&
+        runStart > 0
+      ) {
+        if (!sectionForcedNewPage) {
+          pageIndex += 1;
+          sectionPageIndex += 1;
+          ensurePage(pageIndex, sectionIndex, sectionPageIndex, currentMetrics);
+        }
+        cursorY = layoutPageContentStart(getPageAt(pageIndex));
+        pageHasContent = false;
+      }
+
+      let runEnd = runStart + 1;
+
+      while (runEnd < count) {
+        const candidate = items[runEnd];
+
+        if (!candidate) break;
+        if (nextSectionAfter(runEnd, sectionIndex) !== sectionIndex) break;
+        if (candidate.pageBreakBefore) break;
+        runEnd += 1;
+      }
+
+      for (let k = runStart; k < runEnd; k += 1) {
+        const blk = items[k];
+
+        if (!blk) continue;
+        keys[k] = blk.key;
+        heights[k] = Math.max(0, blk.height);
+        collapsedMargins[k] = blk.collapsedMarginTop;
+        flowFlags[k] = blockFlowFlags(blk);
+        trailingPaddings[k] = Math.max(0, blk.trailingPadding ?? 0);
+        if (prevMarginBottoms) {
+          prevMarginBottoms[k] = blk.prevMarginBottom ?? 0;
+        }
+      }
+
+      let cur = runStart;
+
+      while (cur < runEnd) {
+        const page = getPageAt(pageIndex);
+        const startOfPage = layoutPageContentStart(page);
+        const limit = layoutPageContentEnd(page);
+
+        if (cursorY < startOfPage - EPSILON) {
+          cursorY = startOfPage;
+        }
+
+        const remainingHeight = Math.max(0, limit - cursorY);
+        const sliceBlocks: ColumnBalanceBlock[] = [];
+        const lookaheadBudget =
+          (activeColumns.count + 2) * Math.max(1, currentMetrics.contentHeight);
+        let accumMinHeight = 0;
+        let sawDeepNegative = false;
+
+        for (let k = cur; k < runEnd; k += 1) {
+          const blk = items[k];
+          const h = heights[k] ?? 0;
+          const isSplittable =
+            Boolean(blk.splittable) && !blk.keepLinesTogether;
+          const forceSpanAll = blk.columnSpan === 'all' || isSplittable;
+          const netContribution =
+            k > cur && blk.collapsedMarginTop < 0
+              ? h + blk.collapsedMarginTop
+              : h;
+
+          if (netContribution < 0) {
+            sawDeepNegative = true;
+          }
+          if (
+            !sawDeepNegative &&
+            sliceBlocks.length > 0 &&
+            accumMinHeight > lookaheadBudget &&
+            !items[k - 1]?.keepWithNext
+          ) {
+            break;
+          }
+
+          sliceBlocks.push({
+            collapsedMarginTop: blk.collapsedMarginTop,
+            ...(blk.columnBreakBefore ? { columnBreakBefore: true } : {}),
+            ...(forceSpanAll ? { columnSpan: 'all' as const } : {}),
+            height: h,
+            ...(blk.keepWithNext ? { keepWithNext: true } : {}),
+            key: blk.key,
+            ...(isSplittable ? { splittable: true } : {}),
+          });
+          accumMinHeight += Math.max(0, netContribution);
+        }
+
+        const bandDocTop = cursorY;
+        const result = balancePageColumns(sliceBlocks, {
+          columns: activeColumns,
+          contentWidth: currentMetrics.contentWidth,
+          maxColumnHeight: remainingHeight,
+          originLeft: page.contentRect.left,
+          originTop: bandDocTop - page.top,
+          pageContentHeight: currentMetrics.contentHeight,
+          pageHasContent,
+        });
+
+        if (result.consumedCount === 0 && pageHasContent) {
+          pageIndex += 1;
+          sectionPageIndex += 1;
+          const nextPage = ensurePage(
+            pageIndex,
+            sectionIndex,
+            sectionPageIndex,
+            currentMetrics
+          );
+
+          cursorY = layoutPageContentStart(nextPage);
+          pageHasContent = false;
+          continue;
+        }
+
+        const bandBase = pageBandCounter?.get(pageIndex) ?? 0;
+        let maxLocalBand = -1;
+        let maxPlacedBottom = bandDocTop + result.bandHeight;
+
+        for (const assignment of result.assignments) {
+          const globalIdx = cur + assignment.blockIndex;
+          const blk = items[globalIdx];
+          const absTop = page.top + assignment.top;
+          const absBand = bandBase + assignment.bandIndex;
+          const placedBottom = absTop + (heights[globalIdx] ?? 0);
+
+          if (placedBottom > maxPlacedBottom) {
+            maxPlacedBottom = placedBottom;
+          }
+          if (assignment.bandIndex > maxLocalBand) {
+            maxLocalBand = assignment.bandIndex;
+          }
+
+          blockPages[globalIdx] = pageIndex;
+          blockTops[globalIdx] = absTop;
+          if (blockLefts) blockLefts[globalIdx] = assignment.left;
+          if (blockWidths) blockWidths[globalIdx] = assignment.width;
+          if (blockColumns) blockColumns[globalIdx] = assignment.columnIndex;
+          if (blockBands) blockBands[globalIdx] = absBand;
+          if (blockSectionIndices) {
+            blockSectionIndices[globalIdx] = sectionIndex;
+          }
+
+          if (globalIdx > 0 && blk) {
+            const prevBottom = domFlowBottom;
+            const naturalTop = prevBottom + blk.collapsedMarginTop;
+            const desiredGap = absTop - prevBottom;
+            const prevPageIdx = blockPages[globalIdx - 1] ?? -1;
+            const prevColIdx = blockColumns?.[globalIdx - 1] ?? 0;
+            const prevBandIdx = blockBands?.[globalIdx - 1] ?? 0;
+            const needsBreak =
+              Math.abs(absTop - naturalTop) > EPSILON ||
+              pageIndex !== prevPageIdx ||
+              assignment.columnIndex !== prevColIdx ||
+              absBand !== prevBandIdx;
+
+            if (needsBreak) {
+              const appliedMarginTop = solveAppliedMarginTop(
+                blk.prevMarginBottom ?? 0,
+                desiredGap
+              );
+
+              breaksByKey.set(blk.key, {
+                ...(appliedMarginTop < 0 ? { allowNegative: true } : {}),
+                appliedMarginTop,
+                extraPush: absTop - naturalTop,
+                index: globalIdx,
+                key: blk.key,
+                pageIndex,
+                targetTop: absTop,
+              });
+            }
+          }
+
+          domFlowBottom = placedBottom;
+          visitedBlocks += 1;
+        }
+
+        if (result.columns.length > 0 && pageColumnsAccum) {
+          const list = pageColumnsAccum.get(pageIndex) ?? [];
+
+          for (const col of result.columns) {
+            list.push(
+              Object.freeze({
+                bandIndex: bandBase + col.bandIndex,
+                columnIndex: col.columnIndex,
+                rect: col.rect,
+              })
+            );
+          }
+          pageColumnsAccum.set(pageIndex, list);
+        }
+
+        if (result.separatorLines.length > 0 && pageSeparatorsAccum) {
+          const list = pageSeparatorsAccum.get(pageIndex) ?? [];
+
+          for (const sep of result.separatorLines) {
+            list.push(
+              Object.freeze({
+                bandIndex: bandBase + sep.bandIndex,
+                height: sep.height,
+                top: sep.top,
+                x: sep.x,
+              })
+            );
+          }
+          pageSeparatorsAccum.set(pageIndex, list);
+        }
+
+        pageBandCounter?.set(
+          pageIndex,
+          bandBase + Math.max(1, maxLocalBand + 1)
+        );
+        cursorY = maxPlacedBottom;
+        pageHasContent = true;
+        cur += Math.max(1, result.consumedCount);
+
+        let spilledPage = false;
+
+        while (cursorY > layoutPageContentEnd(getPageAt(pageIndex)) + EPSILON) {
+          pageIndex += 1;
+          sectionPageIndex += 1;
+          const nextPage = ensurePage(
+            pageIndex,
+            sectionIndex,
+            sectionPageIndex,
+            currentMetrics
+          );
+
+          pageHasContent = cursorY > layoutPageContentStart(nextPage) + EPSILON;
+          spilledPage = true;
+        }
+
+        if (spilledPage && !pageHasContent) {
+          cursorY = layoutPageContentStart(getPageAt(pageIndex));
+        }
+
+        if (cur < runEnd && !spilledPage) {
+          pageIndex += 1;
+          sectionPageIndex += 1;
+          const nextPage = ensurePage(
+            pageIndex,
+            sectionIndex,
+            sectionPageIndex,
+            currentMetrics
+          );
+
+          cursorY = layoutPageContentStart(nextPage);
+          pageHasContent = false;
+        }
+
+        if (
+          convergence &&
+          cur < runEnd &&
+          !pageHasContent &&
+          convergence.startOffset + cur > convergence.maxDirty
+        ) {
+          const oldIdx = convergence.startOffset + cur - convergence.delta;
+          const prevState = convergence.prev;
+          const curItem = items[cur];
+
+          if (oldIdx > 0 && oldIdx < prevState.keys.length && curItem) {
+            const prevPageIdx = prevState.blockPages[oldIdx] ?? -1;
+            const prevBeforePage = prevState.blockPages[oldIdx - 1] ?? -1;
+            const prevPageLayout = prevState.pages[prevPageIdx];
+            const prevBeforeBottom =
+              (prevState.blockTops[oldIdx - 1] ?? 0) +
+              (prevState.heights[oldIdx - 1] ?? 0);
+
+            if (
+              prevPageLayout &&
+              prevBeforePage < prevPageIdx &&
+              prevBeforeBottom <=
+                layoutPageContentStart(prevPageLayout) + EPSILON &&
+              prevState.keys[oldIdx] === curItem.key &&
+              Math.abs(
+                (prevState.blockTops[oldIdx] ?? 0) -
+                  layoutPageContentStart(prevPageLayout)
+              ) <= EXACT_EPSILON &&
+              (prevState.flowFlags[oldIdx] ?? 0) === blockFlowFlags(curItem) &&
+              Math.abs(
+                (prevState.heights[oldIdx] ?? 0) - Math.max(0, curItem.height)
+              ) <= EXACT_EPSILON &&
+              Math.abs(
+                (prevState.collapsedMargins[oldIdx] ?? 0) -
+                  curItem.collapsedMarginTop
+              ) <= EXACT_EPSILON &&
+              Math.abs(
+                (prevState.prevMarginBottoms?.[oldIdx] ?? 0) -
+                  (curItem.prevMarginBottom ?? 0)
+              ) <= EXACT_EPSILON
+            ) {
+              // Drop the empty trailing page we just allocated before returning
+              // so the incremental caller splices `prevState.pages[prevPageIdx..]`.
+              if (pages.length > pageIndex) {
+                pages.pop();
+              }
+              convergenceHit = {
+                domFlowBottom,
+                localIdx: cur,
+                localPage: pageIndex,
+                prevIdx: oldIdx,
+                prevPage: prevPageIdx,
+              };
+              break;
+            }
+          }
+        }
+      }
+
+      if (convergenceHit) {
+        break;
+      }
+
+      i = runEnd - 1;
+      continue;
+    }
+
     const height = Math.max(0, item.height);
     const { collapsedMarginTop } = item;
 
@@ -680,10 +1149,13 @@ export const computePageBreaks = (
     heights[i] = height;
     collapsedMargins[i] = collapsedMarginTop;
     flowFlags[i] = blockFlowFlags(item);
+    if (prevMarginBottoms) {
+      prevMarginBottoms[i] = item.prevMarginBottom ?? 0;
+    }
+    visitedBlocks += 1;
     trailingPaddings[i] = Math.max(0, item.trailingPadding ?? 0);
 
     const currentPage = getPageAt(pageIndex);
-    const currentMetrics = getSectionMetrics(sectionIndex);
     const naturalTop = cursorY + collapsedMarginTop;
     const startOfPage = layoutPageContentStart(currentPage);
     const limit = layoutPageContentEnd(currentPage);
@@ -706,17 +1178,32 @@ export const computePageBreaks = (
               sectionTransitionForcesPageBreak
             ))));
 
+    const flowBaseBottom = i === 0 ? startOfPage : domFlowBottom;
+    const flowNaturalTop = flowBaseBottom + collapsedMarginTop;
+
+    if (blockLefts) blockLefts[i] = currentPage.contentRect.left;
+    if (blockWidths) blockWidths[i] = currentPage.contentRect.width;
+    if (blockColumns) blockColumns[i] = 0;
+    if (blockBands) blockBands[i] = pageBandCounter?.get(pageIndex) ?? 0;
+    if (blockSectionIndices) blockSectionIndices[i] = sectionIndex;
+
     if (i > 0 && (sectionForcedNewPage || naturalTop < startOfPage - EPSILON)) {
-      // Section break or previous oversized block ending inside bottom margin,
-      // inter-page gutter, or header band; push cleanly to content start.
-      const extraPush = startOfPage - naturalTop;
+      const extraPush = startOfPage - flowNaturalTop;
+      const appliedMarginTop = hasMultiColumn
+        ? solveAppliedMarginTop(
+            item.prevMarginBottom ?? 0,
+            startOfPage - flowBaseBottom
+          )
+        : collapsedMarginTop + extraPush;
 
       breaksByKey.set(item.key, {
-        appliedMarginTop: collapsedMarginTop + extraPush,
+        ...(appliedMarginTop < 0 ? { allowNegative: true } : {}),
+        appliedMarginTop,
         extraPush,
         index: i,
         key: item.key,
         pageIndex,
+        targetTop: startOfPage,
       });
       blockPages[i] = pageIndex;
       blockTops[i] = startOfPage;
@@ -731,23 +1218,55 @@ export const computePageBreaks = (
         currentMetrics
       );
       const targetTop = layoutPageContentStart(nextPage);
-      const extraPush = targetTop - naturalTop;
+      const extraPush = targetTop - flowNaturalTop;
+      const appliedMarginTop = hasMultiColumn
+        ? solveAppliedMarginTop(
+            item.prevMarginBottom ?? 0,
+            targetTop - flowBaseBottom
+          )
+        : collapsedMarginTop + extraPush;
 
       breaksByKey.set(item.key, {
-        appliedMarginTop: collapsedMarginTop + extraPush,
+        ...(appliedMarginTop < 0 ? { allowNegative: true } : {}),
+        appliedMarginTop,
         extraPush,
         index: i,
         key: item.key,
         pageIndex,
+        targetTop,
       });
       blockPages[i] = pageIndex;
       blockTops[i] = targetTop;
+      if (blockLefts) blockLefts[i] = nextPage.contentRect.left;
+      if (blockWidths) blockWidths[i] = nextPage.contentRect.width;
       cursorY = targetTop + height;
     } else {
+      if (
+        hasMultiColumn &&
+        i > 0 &&
+        Math.abs(naturalTop - flowNaturalTop) > EPSILON
+      ) {
+        const appliedMarginTop = solveAppliedMarginTop(
+          item.prevMarginBottom ?? 0,
+          naturalTop - flowBaseBottom
+        );
+
+        breaksByKey.set(item.key, {
+          ...(appliedMarginTop < 0 ? { allowNegative: true } : {}),
+          appliedMarginTop,
+          extraPush: naturalTop - flowNaturalTop,
+          index: i,
+          key: item.key,
+          pageIndex,
+          targetTop: naturalTop,
+        });
+      }
       blockPages[i] = pageIndex;
       blockTops[i] = naturalTop;
       cursorY = naturalTop + height;
     }
+
+    domFlowBottom = cursorY;
 
     pageHasContent = true;
 
@@ -762,6 +1281,24 @@ export const computePageBreaks = (
       );
 
       pageHasContent = cursorY > nextPage.top + EPSILON;
+    }
+  }
+
+  // Attach accumulated column geometry and vertical separators onto pages.
+  if (hasMultiColumn && pageColumnsAccum && pageSeparatorsAccum) {
+    for (let p = 0; p < pages.length; p += 1) {
+      const cols = pageColumnsAccum.get(p);
+      const seps = pageSeparatorsAccum.get(p);
+
+      if ((cols && cols.length > 0) || (seps && seps.length > 0)) {
+        pages[p] = Object.freeze({
+          ...pages[p],
+          ...(cols && cols.length > 0 ? { columns: Object.freeze(cols) } : {}),
+          ...(seps && seps.length > 0
+            ? { columnSeparators: Object.freeze(seps) }
+            : {}),
+        });
+      }
     }
   }
 
@@ -797,25 +1334,35 @@ export const computePageBreaks = (
 
   const pageCount = Math.max(1, pages.length);
 
-  return {
+  const resultState: InternalSliceState = {
+    ...(convergenceHit ? { _convergenceHit: convergenceHit } : {}),
+    ...(blockBands ? { blockBands } : {}),
+    ...(blockColumns ? { blockColumns } : {}),
+    ...(blockLefts ? { blockLefts } : {}),
     blockPages,
+    ...(blockSectionIndices ? { blockSectionIndices } : {}),
     blockTops,
+    ...(blockWidths ? { blockWidths } : {}),
     breaksByKey,
     collapsedMargins,
     flowFlags,
+    ...(hasMultiColumn ? { hasMultiColumn: true } : {}),
     heights,
     keys,
     metrics: getSectionMetrics(0),
     pageCount,
     pages,
+    ...(prevMarginBottoms ? { prevMarginBottoms } : {}),
     ...(settings !== undefined ? { settings } : {}),
     trailingPaddings,
     work: {
-      blocksVisited: count,
+      blocksVisited: convergenceHit ? visitedBlocks : count,
       breaksWritten: breaksByKey.size,
       copiedSuffix: 0,
     },
   };
+
+  return resultState;
 };
 
 /**
@@ -912,13 +1459,16 @@ export const computeIncrementalPageBreaks = (
       const prevFlags = prev.flowFlags[idx] ?? 0;
       const nextTrailing = Math.max(0, item.trailingPadding ?? 0);
       const prevTrailing = prev.trailingPaddings?.[idx] ?? 0;
+      const nextPrevMarginBottom = item.prevMarginBottom ?? 0;
+      const prevPrevMarginBottom = prev.prevMarginBottoms?.[idx] ?? 0;
 
       if (
         prev.keys[idx] !== item.key ||
         nextFlags !== prevFlags ||
         Math.abs(Math.max(0, item.height) - prevHeight) > EXACT_EPSILON ||
         Math.abs(nextMargin - prevMargin) > EXACT_EPSILON ||
-        Math.abs(nextTrailing - prevTrailing) > EXACT_EPSILON
+        Math.abs(nextTrailing - prevTrailing) > EXACT_EPSILON ||
+        Math.abs(nextPrevMarginBottom - prevPrevMarginBottom) > EXACT_EPSILON
       ) {
         allUnchanged = false;
         break;
@@ -928,12 +1478,17 @@ export const computeIncrementalPageBreaks = (
         const sibling = items[idx + 1];
         const prevSiblingMargin = prev.collapsedMargins[idx + 1] ?? 0;
         const prevSiblingFlags = prev.flowFlags[idx + 1] ?? 0;
+        const nextSiblingPrevMarginBottom = sibling?.prevMarginBottom ?? 0;
+        const prevSiblingPrevMarginBottom =
+          prev.prevMarginBottoms?.[idx + 1] ?? 0;
 
         if (
           !sibling ||
           prev.keys[idx + 1] !== sibling.key ||
           blockFlowFlags(sibling) !== prevSiblingFlags ||
           Math.abs(sibling.collapsedMarginTop - prevSiblingMargin) >
+            EXACT_EPSILON ||
+          Math.abs(nextSiblingPrevMarginBottom - prevSiblingPrevMarginBottom) >
             EXACT_EPSILON
         ) {
           allUnchanged = false;
@@ -956,6 +1511,345 @@ export const computeIncrementalPageBreaks = (
   // downstream of an edit; recompute exact per-section layout when blocks change.
   if (settings?.sections && settings.sections.length > 1) {
     return computePageBreaks(items, metrics, settings);
+  }
+
+  // Multi-column documents treat each balanced page/band as an atomic relayout
+  // unit: rewind to the start of the earliest affected page, re-slice pages
+  // cleanly, and converge only at whole non-final page boundaries so edits in
+  // later columns never diverge from full minimax balancing.
+  if (prev.hasMultiColumn || settingsHasMultiColumn(settings)) {
+    const activeColumns = resolveSectionColumns(settings, 0);
+
+    if (!activeColumns || activeColumns.count <= 1) {
+      return computePageBreaks(items, metrics, settings);
+    }
+
+    let start = sortedDirty[0] ?? 0;
+    const maxDirty = sortedDirty.at(-1) ?? start;
+
+    if (start > prevCount) {
+      return computePageBreaks(items, metrics, settings);
+    }
+
+    // Rewind to the first block on `prev.blockPages[start] - 1` (so shrinking
+    // or deleting the first block of page `p` can pull back onto page `p - 1`),
+    // past any earlier multi-page block whose bottom spills onto `targetStartPage`,
+    // and across any keepWithNext chain crossing into it.
+    const rawStartPage =
+      start < prevCount
+        ? (prev.blockPages[start] ?? 0)
+        : Math.max(0, prev.pageCount - 1);
+    let targetStartPage = Math.max(0, rawStartPage - 1);
+
+    let rewound = true;
+
+    while (rewound && start > 0) {
+      rewound = false;
+
+      // Include every block starting on `targetStartPage` or later.
+      while (
+        start > 0 &&
+        (prev.blockPages[start - 1] ?? 0) >= targetStartPage
+      ) {
+        start -= 1;
+        rewound = true;
+      }
+
+      // Check ALL blocks on the immediately preceding page (any column may
+      // spill past `targetStartTop` even when the last block on that page
+      // sits in a shorter column).
+      if (start > 0) {
+        const targetPageObj = prev.pages[targetStartPage];
+        const targetStartTop = targetPageObj
+          ? layoutPageContentStart(targetPageObj)
+          : pageContentStart(targetStartPage, effectiveMetrics);
+        const checkPage = prev.blockPages[start - 1] ?? 0;
+        let scan = start - 1;
+        let pageSpillsIntoTarget = false;
+
+        while (scan >= 0 && (prev.blockPages[scan] ?? 0) === checkPage) {
+          const blkBottom =
+            (prev.blockTops[scan] ?? 0) + (prev.heights[scan] ?? 0);
+
+          if (blkBottom > targetStartTop - EPSILON) {
+            pageSpillsIntoTarget = true;
+          }
+          scan -= 1;
+        }
+
+        if (pageSpillsIntoTarget) {
+          targetStartPage = checkPage;
+          start = scan + 1;
+          rewound = true;
+        }
+      }
+
+      while (
+        start > 0 &&
+        (((prev.flowFlags[start - 1] ?? 0) & FLOW_KEEP_WITH_NEXT) !== 0 ||
+          Boolean(items[start - 1]?.keepWithNext))
+      ) {
+        targetStartPage = Math.min(
+          targetStartPage,
+          prev.blockPages[start - 1] ?? 0
+        );
+        start -= 1;
+        rewound = true;
+      }
+    }
+
+    // If the rewind reached page 0, run the clean full multi-column slicer directly.
+    if (start === 0) {
+      return computePageBreaks(items, metrics, settings);
+    }
+
+    // Verify prefix integrity before reusing pages [0 .. startPage - 1].
+    if (!options?.trustedPrefix) {
+      for (let i = 0; i < start; i += 1) {
+        const item = items[i];
+
+        if (
+          !item ||
+          prev.keys[i] !== item.key ||
+          (prev.flowFlags[i] ?? 0) !== blockFlowFlags(item)
+        ) {
+          return computePageBreaks(items, metrics, settings);
+        }
+      }
+    }
+
+    // Re-slice suffix `[start .. nextCount)` starting at `startPage` with
+    // whole-page convergence back into untouched `prev` suffix pages.
+    const startPage =
+      prev.blockPages[start] ?? (prev.blockPages[start - 1] ?? 0) + 1;
+    const delta = nextCount - prevCount;
+    const suffixSlice = computePageBreaks(
+      items.slice(start),
+      effectiveMetrics,
+      settings,
+      { delta, maxDirty, prev, startOffset: start }
+    ) as InternalSliceState;
+    const hit = suffixSlice._convergenceHit;
+    const pageShift = startPage;
+    const yShift = pageShift * effectiveMetrics.pageStride;
+
+    const mergedKeys = new Array<string>(nextCount);
+    const mergedHeights = new Array<number>(nextCount);
+    const mergedMargins = new Array<number>(nextCount);
+    const mergedPrevMarginBottoms = new Array<number>(nextCount);
+    const mergedFlowFlags = new Array<number>(nextCount);
+    const mergedTrailing = new Array<number>(nextCount);
+    const mergedPagesArr = new Array<number>(nextCount);
+    const mergedTops = new Array<number>(nextCount);
+    const mergedLefts = new Array<number>(nextCount);
+    const mergedWidths = new Array<number>(nextCount);
+    const mergedColumns = new Array<number>(nextCount);
+    const mergedBands = new Array<number>(nextCount);
+    const mergedSections = new Array<number>(nextCount);
+    const mergedBreaks = new Map<string, PageBreakEntry>();
+
+    for (let i = 0; i < start; i += 1) {
+      const k = prev.keys[i] ?? '';
+
+      mergedKeys[i] = k;
+      mergedHeights[i] = prev.heights[i] ?? 0;
+      mergedMargins[i] = prev.collapsedMargins[i] ?? 0;
+      mergedPrevMarginBottoms[i] = prev.prevMarginBottoms?.[i] ?? 0;
+      mergedFlowFlags[i] = prev.flowFlags[i] ?? 0;
+      mergedTrailing[i] = prev.trailingPaddings?.[i] ?? 0;
+      mergedPagesArr[i] = prev.blockPages[i] ?? 0;
+      mergedTops[i] = prev.blockTops[i] ?? 0;
+      mergedLefts[i] = prev.blockLefts?.[i] ?? effectiveMetrics.margins.left;
+      mergedWidths[i] = prev.blockWidths?.[i] ?? effectiveMetrics.contentWidth;
+      mergedColumns[i] = prev.blockColumns?.[i] ?? 0;
+      mergedBands[i] = prev.blockBands?.[i] ?? 0;
+      mergedSections[i] = prev.blockSectionIndices?.[i] ?? 0;
+
+      const brk = prev.breaksByKey.get(k);
+
+      if (brk) mergedBreaks.set(k, brk);
+    }
+
+    const prefixLastBottom =
+      (prev.blockTops[start - 1] ?? 0) + (prev.heights[start - 1] ?? 0);
+    const middleEnd = hit ? hit.localIdx : suffixSlice.keys.length;
+
+    for (let j = 0; j < middleEnd; j += 1) {
+      const globalIdx = start + j;
+      const k = suffixSlice.keys[j] ?? '';
+      const absTop = (suffixSlice.blockTops[j] ?? 0) + yShift;
+      const absPage = (suffixSlice.blockPages[j] ?? 0) + pageShift;
+
+      mergedKeys[globalIdx] = k;
+      mergedHeights[globalIdx] = suffixSlice.heights[j] ?? 0;
+      mergedMargins[globalIdx] = suffixSlice.collapsedMargins[j] ?? 0;
+      mergedPrevMarginBottoms[globalIdx] =
+        suffixSlice.prevMarginBottoms?.[j] ?? 0;
+      mergedFlowFlags[globalIdx] = suffixSlice.flowFlags[j] ?? 0;
+      mergedTrailing[globalIdx] = suffixSlice.trailingPaddings?.[j] ?? 0;
+      mergedPagesArr[globalIdx] = absPage;
+      mergedTops[globalIdx] = absTop;
+      mergedLefts[globalIdx] =
+        suffixSlice.blockLefts?.[j] ?? effectiveMetrics.margins.left;
+      mergedWidths[globalIdx] =
+        suffixSlice.blockWidths?.[j] ?? effectiveMetrics.contentWidth;
+      mergedColumns[globalIdx] = suffixSlice.blockColumns?.[j] ?? 0;
+      mergedBands[globalIdx] = suffixSlice.blockBands?.[j] ?? 0;
+      mergedSections[globalIdx] = suffixSlice.blockSectionIndices?.[j] ?? 0;
+
+      if (j === 0) {
+        const blk = items[globalIdx];
+        const desiredGap = absTop - prefixLastBottom;
+        const naturalTop = prefixLastBottom + (blk?.collapsedMarginTop ?? 0);
+        const appliedMarginTop = solveAppliedMarginTop(
+          blk?.prevMarginBottom ?? 0,
+          desiredGap
+        );
+
+        mergedBreaks.set(k, {
+          ...(appliedMarginTop < 0 ? { allowNegative: true } : {}),
+          appliedMarginTop,
+          extraPush: absTop - naturalTop,
+          index: globalIdx,
+          key: k,
+          pageIndex: absPage,
+          targetTop: absTop,
+        });
+      } else {
+        const brk = suffixSlice.breaksByKey.get(k);
+
+        if (brk) {
+          mergedBreaks.set(k, {
+            ...brk,
+            index: globalIdx,
+            pageIndex: brk.pageIndex + pageShift,
+            ...(brk.targetTop !== undefined
+              ? { targetTop: brk.targetTop + yShift }
+              : {}),
+          });
+        }
+      }
+    }
+
+    const mergedPages: PageLayoutPage[] = prev.pages.slice(0, startPage);
+
+    for (const sp of suffixSlice.pages) {
+      mergedPages.push(
+        Object.freeze({
+          ...sp,
+          index: sp.index + pageShift,
+          sectionPageIndex: sp.sectionPageIndex + pageShift,
+          top: sp.top + yShift,
+        })
+      );
+    }
+
+    let copiedSuffix = start;
+
+    if (hit) {
+      const tailGlobalStart = start + hit.localIdx;
+      const tailPageShift = startPage + hit.localPage - hit.prevPage;
+      const tailYShift = tailPageShift * effectiveMetrics.pageStride;
+      const middleLastBottom = hit.domFlowBottom + yShift;
+
+      for (let g = tailGlobalStart; g < nextCount; g += 1) {
+        const oldIdx = g - delta;
+        const k = prev.keys[oldIdx] ?? '';
+        const absTop = (prev.blockTops[oldIdx] ?? 0) + tailYShift;
+        const absPage = (prev.blockPages[oldIdx] ?? 0) + tailPageShift;
+
+        mergedKeys[g] = k;
+        mergedHeights[g] = prev.heights[oldIdx] ?? 0;
+        mergedMargins[g] = prev.collapsedMargins[oldIdx] ?? 0;
+        mergedPrevMarginBottoms[g] = prev.prevMarginBottoms?.[oldIdx] ?? 0;
+        mergedFlowFlags[g] = prev.flowFlags[oldIdx] ?? 0;
+        mergedTrailing[g] = prev.trailingPaddings?.[oldIdx] ?? 0;
+        mergedPagesArr[g] = absPage;
+        mergedTops[g] = absTop;
+        mergedLefts[g] =
+          prev.blockLefts?.[oldIdx] ?? effectiveMetrics.margins.left;
+        mergedWidths[g] =
+          prev.blockWidths?.[oldIdx] ?? effectiveMetrics.contentWidth;
+        mergedColumns[g] = prev.blockColumns?.[oldIdx] ?? 0;
+        mergedBands[g] = prev.blockBands?.[oldIdx] ?? 0;
+        mergedSections[g] = prev.blockSectionIndices?.[oldIdx] ?? 0;
+
+        if (g === tailGlobalStart) {
+          const blk = items[g];
+          const desiredGap = absTop - middleLastBottom;
+          const naturalTop = middleLastBottom + (blk?.collapsedMarginTop ?? 0);
+          const appliedMarginTop = solveAppliedMarginTop(
+            blk?.prevMarginBottom ?? 0,
+            desiredGap
+          );
+
+          mergedBreaks.set(k, {
+            ...(appliedMarginTop < 0 ? { allowNegative: true } : {}),
+            appliedMarginTop,
+            extraPush: absTop - naturalTop,
+            index: g,
+            key: k,
+            pageIndex: absPage,
+            targetTop: absTop,
+          });
+        } else {
+          const brk = prev.breaksByKey.get(k);
+
+          if (brk) {
+            mergedBreaks.set(k, {
+              ...brk,
+              index: g,
+              pageIndex: brk.pageIndex + tailPageShift,
+              ...(brk.targetTop !== undefined
+                ? { targetTop: brk.targetTop + tailYShift }
+                : {}),
+            });
+          }
+        }
+      }
+
+      for (let p = hit.prevPage; p < prev.pages.length; p += 1) {
+        const pp = prev.pages[p];
+
+        mergedPages.push(
+          Object.freeze({
+            ...pp,
+            index: pp.index + tailPageShift,
+            sectionPageIndex: pp.sectionPageIndex + tailPageShift,
+            top: pp.top + tailYShift,
+          })
+        );
+      }
+
+      copiedSuffix += nextCount - tailGlobalStart;
+    }
+
+    return {
+      blockBands: mergedBands,
+      blockColumns: mergedColumns,
+      blockLefts: mergedLefts,
+      blockPages: mergedPagesArr,
+      blockSectionIndices: mergedSections,
+      blockTops: mergedTops,
+      blockWidths: mergedWidths,
+      breaksByKey: mergedBreaks,
+      collapsedMargins: mergedMargins,
+      flowFlags: mergedFlowFlags,
+      hasMultiColumn: true,
+      heights: mergedHeights,
+      keys: mergedKeys,
+      metrics: effectiveMetrics,
+      pageCount: Math.max(1, mergedPages.length),
+      pages: mergedPages,
+      prevMarginBottoms: mergedPrevMarginBottoms,
+      ...(settings !== undefined ? { settings } : {}),
+      trailingPaddings: mergedTrailing,
+      work: {
+        blocksVisited: suffixSlice.work.blocksVisited,
+        breaksWritten: mergedBreaks.size,
+        copiedSuffix,
+      },
+    };
   }
 
   let start = sortedDirty[0] ?? 0;
@@ -1403,6 +2297,70 @@ export const computeTableRowSpanGroups = (
 };
 
 /**
+ * Sparse O(R + S log S) equivalent of `computeTableRowSpanGroups` for virtualized
+ * tables supplying only cells with `rowSpan > 1`, avoiding O(R * C) cell scans.
+ */
+export const computeSparseTableRowSpanGroups = (
+  rowCount: number,
+  spans: ReadonlyArray<Readonly<{ row: number; rowSpan: number }>>
+): number[] => {
+  const safeCount = Math.max(0, Math.floor(rowCount));
+  const groupStartRow = Array.from({ length: safeCount }, (_, i) => i);
+
+  if (safeCount <= 1 || spans.length === 0) {
+    return groupStartRow;
+  }
+
+  const intervals: Array<readonly [start: number, end: number]> = [];
+
+  for (const span of spans) {
+    if (
+      !Number.isInteger(span.row) ||
+      !Number.isInteger(span.rowSpan) ||
+      span.rowSpan <= 1 ||
+      span.row < 0 ||
+      span.row >= safeCount
+    ) {
+      continue;
+    }
+
+    const end = Math.min(safeCount - 1, span.row + span.rowSpan - 1);
+
+    if (end > span.row) {
+      intervals.push([span.row, end]);
+    }
+  }
+
+  if (intervals.length === 0) return groupStartRow;
+
+  intervals.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+
+  let curStart = intervals[0][0];
+  let curEnd = intervals[0][1];
+
+  const applyInterval = (start: number, end: number) => {
+    for (let r = start; r <= end; r += 1) {
+      groupStartRow[r] = start;
+    }
+  };
+
+  for (let i = 1; i < intervals.length; i += 1) {
+    const [nextStart, nextEnd] = intervals[i];
+
+    if (nextStart <= curEnd) {
+      if (nextEnd > curEnd) curEnd = nextEnd;
+    } else {
+      applyInterval(curStart, curEnd);
+      curStart = nextStart;
+      curEnd = nextEnd;
+    }
+  }
+  applyInterval(curStart, curEnd);
+
+  return groupStartRow;
+};
+
+/**
  * Clamp and validate a table's requested leading pinned header rows against
  * `rowSpan` boundaries and the page's content height. Suppresses repetition
  * cleanly when the header would leave insufficient body space on continuation
@@ -1715,6 +2673,7 @@ const samePageColumns = (
 ): boolean =>
   left === right ||
   (left?.count === right?.count &&
+    left?.fill === right?.fill &&
     left?.spacePx === right?.spacePx &&
     left?.separator === right?.separator);
 
@@ -1785,6 +2744,66 @@ export const samePageSettings = (
   );
 };
 
+const samePageLayoutColumns = (
+  left: readonly PageLayoutColumn[] | undefined,
+  right: readonly PageLayoutColumn[] | undefined
+): boolean => {
+  const lLen = left?.length ?? 0;
+  const rLen = right?.length ?? 0;
+
+  if (lLen !== rLen) return false;
+  if (lLen === 0 || left === right) return true;
+
+  for (let i = 0; i < lLen; i += 1) {
+    const lc = left?.[i];
+    const rc = right?.[i];
+
+    if (
+      !lc ||
+      !rc ||
+      lc.bandIndex !== rc.bandIndex ||
+      lc.columnIndex !== rc.columnIndex ||
+      lc.rect.top !== rc.rect.top ||
+      lc.rect.left !== rc.rect.left ||
+      lc.rect.width !== rc.rect.width ||
+      lc.rect.height !== rc.rect.height
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const samePageLayoutSeparators = (
+  left: readonly PageLayoutColumnSeparator[] | undefined,
+  right: readonly PageLayoutColumnSeparator[] | undefined
+): boolean => {
+  const lLen = left?.length ?? 0;
+  const rLen = right?.length ?? 0;
+
+  if (lLen !== rLen) return false;
+  if (lLen === 0 || left === right) return true;
+
+  for (let i = 0; i < lLen; i += 1) {
+    const ls = left?.[i];
+    const rs = right?.[i];
+
+    if (
+      !ls ||
+      !rs ||
+      ls.bandIndex !== rs.bandIndex ||
+      ls.x !== rs.x ||
+      ls.top !== rs.top ||
+      ls.height !== rs.height
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
 export const samePageLayoutSnapshot = (
   left: PageLayoutSnapshot | null,
   right: PageLayoutSnapshot | null
@@ -1817,7 +2836,9 @@ export const samePageLayoutSnapshot = (
       lp.contentRect.top !== rp.contentRect.top ||
       lp.contentRect.left !== rp.contentRect.left ||
       lp.contentRect.width !== rp.contentRect.width ||
-      lp.contentRect.height !== rp.contentRect.height
+      lp.contentRect.height !== rp.contentRect.height ||
+      !samePageLayoutColumns(lp.columns, rp.columns) ||
+      !samePageLayoutSeparators(lp.columnSeparators, rp.columnSeparators)
     ) {
       return false;
     }

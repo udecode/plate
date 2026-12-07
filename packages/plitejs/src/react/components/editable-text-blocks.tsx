@@ -2586,7 +2586,11 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
   }, [hasViewportPlan, revealMounted, scrollViewportPathIntoView]);
   const materializeViewportBoundary = React.useCallback(
     (boundary: DOMCoverageBoundary, options: DOMCoverageMaterializeOptions) => {
-      if (boundary.reason !== 'viewport-virtualization' || !viewportPlan) {
+      if (
+        boundary.reason !== 'viewport-virtualization' ||
+        boundary.ownerPath.length > 0 ||
+        !viewportPlan
+      ) {
         return false;
       }
 

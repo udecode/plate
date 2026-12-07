@@ -2196,6 +2196,31 @@ export const steps = [
     key: [],
   },
   {
+    name: 'grid-window-columns-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:grid-window-columns-invariants',
+    light: 'pnpm check:grid-window-columns-invariants --light',
+    invariant:
+      'Pure-TS 2D GridWindowMap differential linear-oracle parity, unconditional segment pixel conservation across pinned/retained/paged row breaks, bounded <=400-cell 50k x 50 staircase-span scale, O(1) span-free grid selection windowing, minimax-optimal balancePageColumns parity against exhaustive DP, CSS 2.1 margin-collapse inverse, and multi-column full vs incremental slicer parity hold.',
+    fix: 'Fix packages/plitejs/src/core/{grid-window-map,grid-selection}.ts, packages/plitejs/src/react/virtualized/use-grid-window.ts, or packages/plitejs/src/pagination/{index,columns.internal,page-slicer.internal,react}.ts*; debug with pnpm check:grid-window-columns-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/grid-window-columns-invariants.ts',
+      'packages/plitejs/src/core/grid-window-map.ts',
+      'packages/plitejs/src/core/grid-selection.ts',
+      'packages/plitejs/src/core/height-map.ts',
+      'packages/plitejs/src/react/selection-decorations.ts',
+      'packages/plitejs/src/react/viewport-bridge.ts',
+      'packages/plitejs/src/react/virtualized.tsx',
+      'packages/plitejs/src/react/virtualized/use-grid-window.ts',
+      'packages/plitejs/src/pagination/index.ts',
+      'packages/plitejs/src/pagination/columns.internal.ts',
+      'packages/plitejs/src/pagination/page-slicer.internal.ts',
+      'packages/plitejs/src/pagination/react.tsx'
+    ),
+    key: [],
+  },
+  {
     name: 'heightmap-pagination-invariants',
     cores: 2,
     private: true,

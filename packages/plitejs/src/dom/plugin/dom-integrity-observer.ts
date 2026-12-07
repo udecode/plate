@@ -141,7 +141,13 @@ const isInsideOwnedRoot = (
 };
 
 const PAGINATION_VIEW_ATTRIBUTES = new Set([
+  'data-editor-column-break-before',
+  'data-editor-column-span',
+  'data-editor-grid-cell',
+  'data-editor-grid-cell-editing',
+  'data-editor-grid-virtualized',
   'data-editor-page-break-start',
+  'data-editor-page-col',
   'data-editor-page-gap',
   'data-editor-paged',
   'data-editor-paged-id',
