@@ -666,6 +666,8 @@ function InlineBlockViewerToolbar() {
   );
 }
 
+export const INLINE_PREVIEW_MAX_HEIGHT_PX = 780;
+
 function InlineBlockViewerView({
   height,
   preview,
@@ -687,13 +689,21 @@ function InlineBlockViewerView({
     (item.meta?.iframeHeight ? `${item.meta.iframeHeight}px` : undefined);
 
   if (previewNode) {
+    const maxHeight = explicitHeight ?? `${INLINE_PREVIEW_MAX_HEIGHT_PX}px`;
+
     return (
       <div
         className={cn(
-          'w-full overflow-y-auto group-data-[view=code]/block-view-wrapper:hidden',
+          'w-full overflow-y-auto group-data-[view=code]/block-view-wrapper:hidden [&_[data-slot=editor-frame]]:max-h-(--inline-preview-max-height)',
           !explicitHeight && 'min-h-[350px] max-h-[780px] md:min-h-[460px]'
         )}
-        style={explicitHeight ? { height: explicitHeight } : undefined}
+        data-inline-preview=""
+        style={
+          {
+            '--inline-preview-max-height': maxHeight,
+            ...(explicitHeight ? { height: explicitHeight } : undefined),
+          } as React.CSSProperties
+        }
       >
         {previewNode}
       </div>

@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-06-fix-pagination-preview-and-print-padding",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-06-fix-pagination-preview-and-print-padding.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-06",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep docs preview toolbars pinned, drop editor print bottom padding, and populate pagination demo final page",
+  "targets": [
+    {
+      "name": "editor",
+      "files": ["apps/www/src/registry/components/editor/editor.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-static",
+      "files": ["apps/www/src/registry/components/editor/editor-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "document-tabs",
+      "files": [
+        "apps/www/src/registry/components/editor/document-tabs-engine.ts",
+        "apps/www/src/registry/components/editor/document-tabs-plugin.ts",
+        "apps/www/src/registry/components/editor/document-tabs-static.tsx",
+        "apps/www/src/registry/components/editor/document-tabs.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "pagination-demo",
+      "files": [
+        "apps/www/src/registry/examples/pagination-demo.tsx",
+        "apps/www/src/registry/examples/values/pagination-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-chrome-demo",
+      "files": ["apps/www/src/registry/examples/page-chrome-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "document-tabs-demo",
+      "files": ["apps/www/src/registry/examples/document-tabs-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-projects-memory-demo",
+      "files": [
+        "apps/www/src/registry/examples/agent-projects-memory-demo.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-06-editor-keep-docs-preview-toolbars-6f4549da",
+      "kind": "fix",
+      "summary": "Keep docs preview toolbars pinned, drop editor print bottom padding, and populate pagination demo final page",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "editor",
+        "editor-static",
+        "document-tabs",
+        "pagination-demo",
+        "page-chrome-demo",
+        "document-tabs-demo",
+        "agent-projects-memory-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-06",
+          "entry": "2026-12-06-fix-pagination-preview-and-print-padding",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

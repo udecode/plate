@@ -211,9 +211,9 @@ export default function DocumentTabsDemo() {
   });
 
   return (
-    <div className="w-full min-w-0 p-4">
+    <div className="flex h-[740px] max-h-full w-full min-w-0 flex-col p-4">
       <EditorRoot editor={editor}>
-        <DocumentTabsWorkspace className="h-[min(calc(100vh-2rem),740px)] min-h-[640px] rounded-xl shadow-xs" />
+        <DocumentTabsWorkspace className="min-h-0 flex-1 rounded-xl shadow-xs" />
       </EditorRoot>
     </div>
   );

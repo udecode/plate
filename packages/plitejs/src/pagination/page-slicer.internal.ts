@@ -51,6 +51,8 @@ export type SlicerBlockInput = Readonly<{
   pageBreakBefore?: boolean;
   /** True for tables that split row-by-row from their starting page rather than pushing whole. */
   splittable?: boolean;
+  /** Empty trailing wrapper padding below the block's last visible row/line (for example table wrapper `pb-*`). */
+  trailingPadding?: number;
 }>;
 
 export type PageBreakEntry = Readonly<{
@@ -79,6 +81,7 @@ export type PageSliceState = {
   pageCount: number;
   pages: PageLayoutPage[];
   settings?: PageSettings;
+  trailingPaddings?: number[];
   work: PageSliceWork;
 };
 
@@ -308,6 +311,50 @@ const updateUniformPages = (
   return nextPages;
 };
 
+const isSplittableFlowFlags = (flags: number): boolean =>
+  (flags & FLOW_SPLITTABLE) !== 0 && (flags & FLOW_KEEP_LINES_TOGETHER) === 0;
+
+const shouldTrimTrailingEmptyPage = (
+  lastVisualBottom: number,
+  lastSplittable: boolean,
+  trailingPageTop: number,
+  prevPageContentEnd: number | undefined
+): boolean =>
+  lastVisualBottom <= trailingPageTop + EPSILON ||
+  (lastSplittable &&
+    prevPageContentEnd !== undefined &&
+    lastVisualBottom <= prevPageContentEnd + EPSILON);
+
+const trimUniformTrailingPageCount = (
+  initialPageCount: number,
+  lastAssignedPage: number,
+  lastTop: number,
+  lastBottom: number,
+  lastTrailingPadding: number,
+  lastFlags: number,
+  metrics: ResolvedPageMetrics
+): number => {
+  let pageCount = initialPageCount;
+  const lastVisualBottom = Math.max(lastTop, lastBottom - lastTrailingPadding);
+  const lastSplittable = isSplittableFlowFlags(lastFlags);
+
+  while (pageCount > 1 && lastAssignedPage < pageCount - 1) {
+    if (
+      !shouldTrimTrailingEmptyPage(
+        lastVisualBottom,
+        lastSplittable,
+        pageTopOffset(pageCount - 1, metrics),
+        pageContentEnd(pageCount - 2, metrics)
+      )
+    ) {
+      break;
+    }
+    pageCount -= 1;
+  }
+
+  return pageCount;
+};
+
 const sameBreakEntry = (
   left: PageBreakEntry | undefined,
   right: PageBreakEntry | undefined
@@ -414,6 +461,7 @@ export const computePageBreaks = (
   const heights = new Array<number>(count);
   const collapsedMargins = new Array<number>(count);
   const flowFlags = new Array<number>(count);
+  const trailingPaddings = new Array<number>(count);
   const blockPages = new Array<number>(count);
   const blockTops = new Array<number>(count);
   const breaksByKey = new Map<string, PageBreakEntry>();
@@ -607,6 +655,7 @@ export const computePageBreaks = (
     heights[i] = height;
     collapsedMargins[i] = collapsedMarginTop;
     flowFlags[i] = blockFlowFlags(item);
+    trailingPaddings[i] = Math.max(0, item.trailingPadding ?? 0);
 
     const currentPage = getPageAt(pageIndex);
     const currentMetrics = getSectionMetrics(sectionIndex);
@@ -691,16 +740,32 @@ export const computePageBreaks = (
     }
   }
 
-  // If the final block was oversized and ended cleanly inside a bottom margin
-  // without a following block, keep only pages that actually contain content.
+  // If the final block's visible content (excluding empty trailing wrapper
+  // padding such as a table's bottom gutter) ended before a trailing page, keep
+  // only pages that actually contain content.
   if (count > 0) {
-    const lastAssignedPage = blockPages[count - 1] ?? 0;
+    const lastIdx = count - 1;
+    const lastAssignedPage = blockPages[lastIdx] ?? 0;
+    const lastVisualBottom = Math.max(
+      blockTops[lastIdx] ?? 0,
+      cursorY - (trailingPaddings[lastIdx] ?? 0)
+    );
+    const lastSplittable = isSplittableFlowFlags(flowFlags[lastIdx] ?? 0);
 
-    while (
-      pages.length > 1 &&
-      lastAssignedPage < pages.length - 1 &&
-      cursorY <= (pages.at(-1)?.top ?? 0) + EPSILON
-    ) {
+    while (pages.length > 1 && lastAssignedPage < pages.length - 1) {
+      const trailingPage = pages.at(-1);
+      const prevPage = pages.at(-2);
+
+      if (
+        !shouldTrimTrailingEmptyPage(
+          lastVisualBottom,
+          lastSplittable,
+          trailingPage?.top ?? 0,
+          prevPage ? layoutPageContentEnd(prevPage) : undefined
+        )
+      ) {
+        break;
+      }
       pages.pop();
     }
   }
@@ -719,6 +784,7 @@ export const computePageBreaks = (
     pageCount,
     pages,
     ...(settings !== undefined ? { settings } : {}),
+    trailingPaddings,
     work: {
       blocksVisited: count,
       breaksWritten: breaksByKey.size,
@@ -785,6 +851,7 @@ export const computeIncrementalPageBreaks = (
       pageCount: 1,
       pages: [createPageLayoutPage(0, 0, effectiveMetrics, 0, 0)],
       ...(settings !== undefined ? { settings } : {}),
+      trailingPaddings: [],
       work: {
         blocksVisited: 0,
         breaksWritten: prev.breaksByKey.size,
@@ -818,12 +885,15 @@ export const computeIncrementalPageBreaks = (
       const prevMargin = prev.collapsedMargins[idx] ?? 0;
       const nextFlags = blockFlowFlags(item);
       const prevFlags = prev.flowFlags[idx] ?? 0;
+      const nextTrailing = Math.max(0, item.trailingPadding ?? 0);
+      const prevTrailing = prev.trailingPaddings?.[idx] ?? 0;
 
       if (
         prev.keys[idx] !== item.key ||
         nextFlags !== prevFlags ||
         Math.abs(Math.max(0, item.height) - prevHeight) > EXACT_EPSILON ||
-        Math.abs(nextMargin - prevMargin) > EXACT_EPSILON
+        Math.abs(nextMargin - prevMargin) > EXACT_EPSILON ||
+        Math.abs(nextTrailing - prevTrailing) > EXACT_EPSILON
       ) {
         allUnchanged = false;
         break;
@@ -938,17 +1008,24 @@ export const computeIncrementalPageBreaks = (
     ? prev.collapsedMargins
     : new Array<number>(nextCount);
   const nextFlowFlags = inPlace ? prev.flowFlags : new Array<number>(nextCount);
+  const nextTrailingPaddings =
+    inPlace && prev.trailingPaddings
+      ? prev.trailingPaddings
+      : new Array<number>(nextCount);
   const nextPages = inPlace ? prev.blockPages : new Array<number>(nextCount);
   const nextTops = inPlace ? prev.blockTops : new Array<number>(nextCount);
 
-  if (!inPlace) {
+  if (!inPlace || !prev.trailingPaddings) {
     for (let i = 0; i < start; i++) {
-      nextKeys[i] = prev.keys[i] ?? '';
-      nextHeights[i] = prev.heights[i] ?? 0;
-      nextMargins[i] = prev.collapsedMargins[i] ?? 0;
-      nextFlowFlags[i] = prev.flowFlags[i] ?? 0;
-      nextPages[i] = prev.blockPages[i] ?? 0;
-      nextTops[i] = prev.blockTops[i] ?? 0;
+      if (!inPlace) {
+        nextKeys[i] = prev.keys[i] ?? '';
+        nextHeights[i] = prev.heights[i] ?? 0;
+        nextMargins[i] = prev.collapsedMargins[i] ?? 0;
+        nextFlowFlags[i] = prev.flowFlags[i] ?? 0;
+        nextPages[i] = prev.blockPages[i] ?? 0;
+        nextTops[i] = prev.blockTops[i] ?? 0;
+      }
+      nextTrailingPaddings[i] = prev.trailingPaddings?.[i] ?? 0;
     }
   }
 
@@ -1098,6 +1175,7 @@ export const computeIncrementalPageBreaks = (
     nextHeights[i] = height;
     nextMargins[i] = collapsedMarginTop;
     nextFlowFlags[i] = itemFlags;
+    nextTrailingPaddings[i] = Math.max(0, item.trailingPadding ?? 0);
     nextPages[i] = thisPage;
     nextTops[i] = thisTop;
 
@@ -1142,6 +1220,9 @@ export const computeIncrementalPageBreaks = (
           nextHeights[j] = prev.heights[prevIdx] ?? 0;
           nextMargins[j] = prev.collapsedMargins[prevIdx] ?? 0;
           nextFlowFlags[j] = prev.flowFlags[prevIdx] ?? 0;
+          nextTrailingPaddings[j] = prev.trailingPaddings?.[prevIdx] ?? 0;
+        } else if (!prev.trailingPaddings) {
+          nextTrailingPaddings[j] = 0;
         }
         nextPages[j] = (prev.blockPages[prevIdx] ?? 0) + convergedDeltaPages;
         nextTops[j] = (prev.blockTops[prevIdx] ?? 0) + deltaY;
@@ -1164,20 +1245,23 @@ export const computeIncrementalPageBreaks = (
 
     // Recompute pageCount from the final block cleanly in O(1).
     const lastIdx = nextCount - 1;
-    const lastBottom = (nextTops[lastIdx] ?? 0) + (nextHeights[lastIdx] ?? 0);
-    let finalPage = nextPages[lastIdx] ?? 0;
+    const lastTop = nextTops[lastIdx] ?? 0;
+    const lastBottom = lastTop + (nextHeights[lastIdx] ?? 0);
+    const lastAssignedPage = nextPages[lastIdx] ?? 0;
+    let finalPage = lastAssignedPage;
 
     while (lastBottom > pageContentEnd(finalPage, effectiveMetrics) + EPSILON) {
       finalPage += 1;
     }
-    let pageCount = Math.max(1, finalPage + 1);
-
-    if (
-      lastBottom <= pageTopOffset(pageCount - 1, effectiveMetrics) + EPSILON &&
-      (nextPages[lastIdx] ?? 0) < pageCount - 1
-    ) {
-      pageCount = Math.max(1, pageCount - 1);
-    }
+    const pageCount = trimUniformTrailingPageCount(
+      Math.max(1, finalPage + 1),
+      lastAssignedPage,
+      lastTop,
+      lastBottom,
+      nextTrailingPaddings[lastIdx] ?? 0,
+      nextFlowFlags[lastIdx] ?? 0,
+      effectiveMetrics
+    );
 
     return {
       blockPages: nextPages,
@@ -1191,6 +1275,7 @@ export const computeIncrementalPageBreaks = (
       pageCount,
       pages: updateUniformPages(prev.pages, pageCount, effectiveMetrics),
       ...(settings !== undefined ? { settings } : {}),
+      trailingPaddings: nextTrailingPaddings,
       work: {
         blocksVisited,
         breaksWritten,
@@ -1199,15 +1284,18 @@ export const computeIncrementalPageBreaks = (
     };
   }
 
-  const lastBlockPage = Math.max(pageIndex, nextPages[nextCount - 1] ?? 0);
-  let pageCount = Math.max(1, lastBlockPage + 1);
-
-  if (
-    cursorY <= pageTopOffset(pageCount - 1, effectiveMetrics) + EPSILON &&
-    (nextPages[nextCount - 1] ?? 0) < pageCount - 1
-  ) {
-    pageCount = Math.max(1, pageCount - 1);
-  }
+  const lastIdx = nextCount - 1;
+  const lastAssignedPage = nextPages[lastIdx] ?? 0;
+  const lastBlockPage = Math.max(pageIndex, lastAssignedPage);
+  const pageCount = trimUniformTrailingPageCount(
+    Math.max(1, lastBlockPage + 1),
+    lastAssignedPage,
+    nextTops[lastIdx] ?? 0,
+    cursorY,
+    nextTrailingPaddings[lastIdx] ?? 0,
+    nextFlowFlags[lastIdx] ?? 0,
+    effectiveMetrics
+  );
 
   return {
     blockPages: nextPages,
@@ -1221,6 +1309,7 @@ export const computeIncrementalPageBreaks = (
     pageCount,
     pages: updateUniformPages(prev.pages, pageCount, effectiveMetrics),
     ...(settings !== undefined ? { settings } : {}),
+    trailingPaddings: nextTrailingPaddings,
     work: {
       blocksVisited,
       breaksWritten,

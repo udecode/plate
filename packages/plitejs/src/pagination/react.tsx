@@ -337,6 +337,12 @@ const BASE_PAGINATION_CSS = `@media screen {
     height: auto !important;
     overflow: visible !important;
   }
+  [data-editor-paged-id] {
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+  }
   [data-editor-page-surfaces="true"],
   [data-editor-page-breaks="true"],
   [data-editor-page-gap-row="true"] {
@@ -754,6 +760,7 @@ type MeasuredTableMeta = Readonly<{
   naturalHeight: number;
   rowHeights: readonly number[];
   rowKeys: ReadonlyArray<string | null>;
+  trailingPadding: number;
 }>;
 
 /**
@@ -851,6 +858,8 @@ const measureTableMeta = (
     }
   }
 
+  const tableRect = table.getBoundingClientRect();
+
   return {
     firstGroupHeight,
     firstRowOffset: (firstRect.top - blockRect.top) / zoom,
@@ -858,6 +867,7 @@ const measureTableMeta = (
     naturalHeight: Math.max(0, blockRect.height / zoom - mountedSpacerHeight),
     rowHeights,
     rowKeys: contentRows.map((tr) => tr.getAttribute('data-editor-node-key')),
+    trailingPadding: Math.max(0, (blockRect.bottom - tableRect.bottom) / zoom),
   };
 };
 
@@ -1504,6 +1514,9 @@ export function PaginationSurface({
       dirtyIndices: readonly number[] = []
     ) => {
       if (disposed) return;
+      if (editable.ownerDocument.defaultView?.matchMedia?.('print')?.matches) {
+        return;
+      }
       cancelResidualMeasure?.();
       cancelResidualMeasure = null;
 
@@ -2211,6 +2224,7 @@ export function PaginationSurface({
             ...tableItem,
             height: meta.naturalHeight + addedHeight,
             splittable: !pushedWhole && !tableItem.keepLinesTogether,
+            trailingPadding: meta.trailingPadding,
           };
           runningState = probeState;
           lastSolvedEnd = tableIndex;
@@ -2502,6 +2516,12 @@ export function PaginationSurface({
       schedulePass('full');
     };
     const onAsyncContentChange = () => schedulePass('full');
+    const printMedia = win?.matchMedia?.('print');
+    const onPrintMediaChange = (event: MediaQueryListEvent) => {
+      if (!event.matches) {
+        schedulePass('full');
+      }
+    };
 
     updateScrollWindow();
     const scrollTarget: EventTarget | null = scroller ?? win;
@@ -2510,6 +2530,7 @@ export function PaginationSurface({
       passive: true,
     });
     win?.addEventListener('resize', onResize);
+    printMedia?.addEventListener?.('change', onPrintMediaChange);
     editable.addEventListener('load', onAsyncContentChange, true);
     editable.addEventListener('toggle', onAsyncContentChange, true);
     doc.fonts?.addEventListener?.('loadingdone', onFonts);
@@ -2555,6 +2576,7 @@ export function PaginationSurface({
       observedBlockEls.clear();
       scrollTarget?.removeEventListener('scroll', updateScrollWindow);
       win?.removeEventListener('resize', onResize);
+      printMedia?.removeEventListener?.('change', onPrintMediaChange);
       editable.removeEventListener('load', onAsyncContentChange, true);
       editable.removeEventListener('toggle', onAsyncContentChange, true);
       doc.fonts?.removeEventListener?.('loadingdone', onFonts);

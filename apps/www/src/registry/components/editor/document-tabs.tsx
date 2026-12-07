@@ -1189,7 +1189,7 @@ export function DocumentTabsWorkspace({
     <DocumentTabsContext value={contextValue}>
       <div
         className={cn(
-          'flex min-h-[620px] w-full min-w-0 flex-col overflow-hidden rounded-lg border bg-background',
+          'flex min-h-0 w-full min-w-0 flex-col overflow-hidden rounded-lg border bg-background',
           className
         )}
         data-active-tab={effectiveActiveTabId}

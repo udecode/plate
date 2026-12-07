@@ -280,7 +280,7 @@ export default function PaginationDemo() {
 
   return (
     <div
-      className="flex h-[720px] w-full min-w-0 flex-col bg-background"
+      className="flex h-[720px] max-h-full w-full min-w-0 flex-col bg-background print:h-auto!"
       data-slot="pagination-demo"
     >
       <UserDirectoryProvider initialUsers={proposalUsers}>

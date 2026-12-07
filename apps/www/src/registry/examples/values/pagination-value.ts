@@ -172,10 +172,70 @@ export const proposalValue: Value = [
     'Termination',
     'Either party may terminate for material breach with 60 days of written notice. Meridian delivers a complete data export within 14 days of termination.'
   ),
+  { children: [{ text: 'Commercial Summary' }], level: 2, type: 'heading' },
+  paragraph(
+    'Pricing is locked for the full 36-month term and invoiced annually net 30 upon countersignature.'
+  ),
+  {
+    children: [
+      { bold: true, text: 'Platform subscription (1,240 seats): ' },
+      { text: '$148,800 / year ($10 per seat monthly, locked through 2029).' },
+    ],
+    indent: 1,
+    listId: 'proposal-pricing',
+    listType: 'bulleted',
+    type: 'paragraph',
+  },
+  {
+    children: [
+      { bold: true, text: 'Dedicated EU-West cluster (48 vCPU): ' },
+      {
+        text: '$42,000 / year including encrypted daily snapshots and eu-west-1 failover.',
+      },
+    ],
+    indent: 1,
+    listId: 'proposal-pricing',
+    listType: 'bulleted',
+    type: 'paragraph',
+  },
+  {
+    children: [
+      { bold: true, text: 'Migration & analyst training: ' },
+      {
+        text: '$18,000 one-time, waived upon countersignature by December 15.',
+      },
+    ],
+    indent: 1,
+    listId: 'proposal-pricing',
+    listType: 'bulleted',
+    type: 'paragraph',
+  },
+  {
+    children: [
+      { bold: true, text: 'Annual renewal total: ' },
+      {
+        text: '$190,800 / year ($572,400 three-year commitment across all workspaces).',
+      },
+    ],
+    indent: 1,
+    listId: 'proposal-pricing',
+    listType: 'bulleted',
+    type: 'paragraph',
+  },
+  { children: [{ text: 'Acceptance & Sign-Off' }], level: 2, type: 'heading' },
   term(
     'Print and sign-off',
     'This proposal prints exactly as shown, one sheet per page. Return the countersigned copy to Jordan Reyes by December 15 to lock Q4 pricing.'
   ),
+  {
+    children: [
+      paragraph(
+        'Meridian Cloud: Jordan Reyes, VP of Enterprise Delivery · Alder & Finch Advisory: Elena Vance, Head of Analytics · Effective January 1.'
+      ),
+    ],
+    icon: '✍️',
+    type: 'callout',
+  },
 ];
 
 /** Anchors Elena's review thread to the highlighted uptime guarantee. */

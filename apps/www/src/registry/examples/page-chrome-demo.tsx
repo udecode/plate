@@ -268,7 +268,7 @@ export default function PageChromeDemo() {
 
   return (
     <div
-      className="flex h-[760px] w-full min-w-0 flex-col bg-background"
+      className="flex h-[760px] max-h-full w-full min-w-0 flex-col bg-background print:h-auto!"
       data-slot="page-chrome-demo"
     >
       <EditorRoot editor={editor}>

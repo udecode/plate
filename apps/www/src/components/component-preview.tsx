@@ -89,8 +89,9 @@ function PreviewSurface({
               <div
                 key={resetKey}
                 className={cn(
-                  'size-full grow',
-                  align === 'start' && 'grid min-w-0 [&>*]:min-w-0'
+                  'min-h-0 size-full grow',
+                  align === 'start' && 'grid min-w-0 [&>*]:min-w-0',
+                  align === 'start' && height && 'grid-rows-[minmax(0,1fr)]'
                 )}
               >
                 {preview}

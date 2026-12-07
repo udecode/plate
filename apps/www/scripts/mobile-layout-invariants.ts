@@ -15,6 +15,7 @@ export type MobileLayoutLawId =
   | 'DEMO-TOOLBAR-NARROW-FIT'
   | 'DESKTOP-HTML-EXPORT-CENTERING'
   | 'DESKTOP-PAGED-IDENTITY'
+  | 'DOCS-PREVIEW-HEIGHT-FIT'
   | 'EFFECTIVE-ZOOM-DOM-PARSE'
   | 'INK-DOCK-MOBILE-BOUNDS'
   | 'MOBILE-HTML-EXPORT-PADDING'
@@ -63,6 +64,14 @@ type PaperZoomModule = Readonly<{
 
 const FIT_GUTTER_PX = 16;
 const DESKTOP_GUTTER_PX = 64;
+const INLINE_PREVIEW_MAX_HEIGHT_PX = 780;
+const INLINE_PREVIEW_HEIGHT_GUARDED_DEMOS = new Set([
+  'apps/www/src/registry/examples/agent-projects-memory-demo.tsx',
+  'apps/www/src/registry/examples/document-tabs-demo.tsx',
+  'apps/www/src/registry/examples/docx-demo.tsx',
+  'apps/www/src/registry/examples/page-chrome-demo.tsx',
+  'apps/www/src/registry/examples/pagination-demo.tsx',
+]);
 const FULL_VIEWPORTS = [
   320, 360, 375, 390, 411, 430, 640, 768, 832, 1024, 1280, 1440,
 ] as const;
@@ -447,6 +456,11 @@ export const checkMobileSourceInvariants = (
   let hasWrapOrScrollToolbar = false;
   let hasForbiddenP20 = false;
   let forbiddenP20Node: ts.Node | null = null;
+  const oversizedPreviewHeights: Array<{
+    node: ts.Node;
+    px: number;
+    token: string;
+  }> = [];
   let callsResolveEffectiveDomZoom = false;
 
   const visit = (node: ts.Node) => {
@@ -489,6 +503,20 @@ export const checkMobileSourceInvariants = (
       if (hasClassToken(className, 'p-20')) {
         hasForbiddenP20 = true;
         if (!forbiddenP20Node) forbiddenP20Node = node;
+      }
+
+      if (
+        INLINE_PREVIEW_HEIGHT_GUARDED_DEMOS.has(normalized) ||
+        normalized.startsWith('apps/www/src/registry/examples/')
+      ) {
+        for (const match of className.matchAll(
+          /\b(?:min-)?h-\[(?:min\([^)]*,)?(\d+)px\]/gu
+        )) {
+          const px = Number(match[1]);
+          if (px > INLINE_PREVIEW_MAX_HEIGHT_PX) {
+            oversizedPreviewHeights.push({ node, px, token: match[0] });
+          }
+        }
       }
     }
 
@@ -624,6 +652,22 @@ export const checkMobileSourceInvariants = (
     });
   }
 
+  const oversizedPreviewHeight = oversizedPreviewHeights[0];
+
+  if (
+    oversizedPreviewHeight &&
+    (INLINE_PREVIEW_HEIGHT_GUARDED_DEMOS.has(normalized) || mountsPagedSurface)
+  ) {
+    violations.push({
+      caseId: `docs-preview-height-fit:${path.basename(normalized)}`,
+      detail: `Demo declares ${oversizedPreviewHeight.token} (${oversizedPreviewHeight.px}px), exceeding InlineBlockViewerView's ${INLINE_PREVIEW_MAX_HEIGHT_PX}px cap and creating a nested scrollbar that scrolls its toolbar out of view.`,
+      file: normalized,
+      fix: `Keep workspace demo root height <= h-[${INLINE_PREVIEW_MAX_HEIGHT_PX}px] (with max-h-full for shorter explicit ComponentPreview heights) so the demo toolbar stays pinned.`,
+      law: 'DOCS-PREVIEW-HEIGHT-FIT',
+      line: lineOf(sourceFile, oversizedPreviewHeight.node),
+    });
+  }
+
   if (
     normalized ===
       'private-apps/paper/src/components/status-bar/docs-status-bar.tsx' &&
@@ -670,6 +714,9 @@ export const collectGuardedMobileFiles = (rootDir: string): string[] => {
     'apps/www/src/registry/components/editor/editor-static.tsx',
     'apps/www/src/registry/components/editor/ink-dock.tsx',
     'apps/www/src/registry/components/editor/page-chrome.tsx',
+    'apps/www/src/registry/examples/agent-projects-memory-demo.tsx',
+    'apps/www/src/registry/examples/document-tabs-demo.tsx',
+    'apps/www/src/registry/examples/docx-demo.tsx',
     'apps/www/src/registry/examples/markdown-streaming-demo.tsx',
     'apps/www/src/registry/examples/page-chrome-demo.tsx',
     'apps/www/src/registry/examples/pagination-demo.tsx',
@@ -902,6 +949,28 @@ const runCalibrations = () => {
   );
 
   assertCalibration(
+    'oversized-pagination-demo-h840',
+    'DOCS-PREVIEW-HEIGHT-FIT',
+    () => {
+      const violations = checkMobileSourceInvariants(
+        'apps/www/src/registry/examples/pagination-demo.tsx',
+        `
+        export default function PaginationDemo() {
+          return (
+            <div className="flex h-[840px] w-full min-w-0 flex-col bg-background" data-slot="pagination-demo">
+              <div className="flex flex-wrap items-center" />
+            </div>
+          );
+        }
+        `
+      );
+      if (violations.length > 0) {
+        throw new Error(violations.map((v) => v.law).join(','));
+      }
+    }
+  );
+
+  assertCalibration(
     'paper-status-bar-raw-zoom-387',
     'PAPER-STATUS-BAR-EFFECTIVE-ZOOM',
     () => {
@@ -968,6 +1037,7 @@ export const runMobileLayoutInvariants = async ({
   let reachedDesktop1280 = false;
   let reachedPagelessMobile = false;
   let reachedPagedSurfaces = 0;
+  let reachedPreviewHeightGuards = 0;
 
   if (matchesCase('html-export-padding')) {
     casesChecked += PHONE_WIDTHS.length + 1;
@@ -1166,12 +1236,19 @@ export const runMobileLayoutInvariants = async ({
     ) {
       reachedPagedSurfaces += 1;
     }
+    if (INLINE_PREVIEW_HEIGHT_GUARDED_DEMOS.has(rel)) {
+      reachedPreviewHeightGuards += 1;
+    }
     violations.push(...checkMobileSourceInvariants(rel, sourceText));
   }
 
   if (caseFilter === null) {
     assertReached('html-export-css-evaluated', reachedHtmlExport);
     assertReached('paged-surfaces-scanned', reachedPagedSurfaces >= 2);
+    assertReached(
+      'docs-preview-height-checked',
+      reachedPreviewHeightGuards >= 4
+    );
     assertReached('chrome-files-scanned', guardedFiles.length >= 6);
     if (fs.existsSync(paperZoomAbs)) {
       assertReached('narrow-390-paged-checked', reachedNarrow390);

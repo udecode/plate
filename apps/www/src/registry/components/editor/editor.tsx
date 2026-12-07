@@ -17,7 +17,7 @@ import {
 import * as React from 'react';
 
 const editorContainerVariants = cva(
-  'relative isolate w-full cursor-text select-text overflow-y-auto focus-visible:outline-none',
+  'relative isolate w-full cursor-text select-text overflow-y-auto focus-visible:outline-none print:overflow-visible',
   {
     defaultVariants: {
       variant: 'default',
@@ -46,7 +46,7 @@ export function EditorFrame({
   return (
     <div
       className={cn(
-        'relative flex h-full min-h-0 w-full min-w-0 flex-col',
+        'relative flex h-full max-h-full min-h-0 w-full min-w-0 flex-col print:h-auto print:max-h-none',
         className
       )}
       data-slot="editor-frame"
@@ -101,10 +101,10 @@ const editorVariants = cva(
           'rounded-none border-none bg-transparent text-base md:text-sm'
         ),
         default:
-          'size-full ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] pt-4 pb-72 text-base',
-        demo: 'size-full ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] pt-4 pb-72 text-base',
+          'size-full ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] pt-4 pb-72 text-base print:pb-0',
+        demo: 'size-full ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] pt-4 pb-72 text-base print:pb-0',
         fullWidth:
-          'size-full ps-[clamp(24px,15%,96px)] pe-[clamp(52px,15%,96px)] pt-4 pb-72 text-base',
+          'size-full ps-[clamp(24px,15%,96px)] pe-[clamp(52px,15%,96px)] pt-4 pb-72 text-base print:pb-0',
         none: '',
         select: 'px-3 py-2 text-base data-readonly:w-fit',
       },
