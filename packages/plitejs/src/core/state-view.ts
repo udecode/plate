@@ -2477,9 +2477,9 @@ export const isSelectionAtBlockStart = <V extends Value>(
   const [startPoint, endPoint] = RangeApi.edges(range);
 
   return (
-    state.points.isStart(startPoint, startBlock[1]) ||
+    state.points.isStart(startPoint, startBlock[0]) ||
     (RangeApi.isExpanded(range) &&
-      state.points.isStart(endPoint, startBlock[1]))
+      state.points.isStart(endPoint, startBlock[0]))
   );
 };
 
@@ -2495,8 +2495,11 @@ export const isSelectionAtBlockEnd = <V extends Value>(
 
   const endPoint = RangeApi.end(range);
 
-  if (state.points.isEnd(endPoint, endBlock[1])) return true;
-  if (!state.points.isEnd(endPoint, endPoint.path)) return false;
+  if (state.points.isEnd(endPoint, endBlock[0])) return true;
+
+  const endLeaf = state.nodes.get(endPoint)?.[0];
+
+  if (!endLeaf || !state.points.isEnd(endPoint, endLeaf)) return false;
 
   const pointAfter = state.points.after(endPoint, { unit: 'offset' });
   const nextBlock = pointAfter

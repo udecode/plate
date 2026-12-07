@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-fix-synced-block-post-paste-propagation",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-fix-synced-block-post-paste-propagation.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Register and flush cross-page synced block embeds immediately on paste",
+  "targets": [
+    {
+      "name": "synced-block",
+      "files": [
+        "apps/www/src/registry/components/editor/synced-block-plugin.ts",
+        "apps/www/src/registry/components/editor/synced-block-static.tsx",
+        "apps/www/src/registry/components/editor/synced-block.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-synced-block-register-flush-cross-page-b37b2654",
+      "kind": "fix",
+      "summary": "Register and flush cross-page synced block embeds immediately on paste",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["synced-block"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-fix-synced-block-post-paste-propagation",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

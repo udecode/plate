@@ -105,13 +105,28 @@ export type AttachSyncedBlockPortalInput = Readonly<{
   transclusionScope?: TransclusionScope;
 }>;
 
+export type SyncedBlockAttachedPortal = Readonly<{
+  content: Value;
+  docUrl?: string;
+  sourceTitle?: string;
+  syncedId: string;
+}>;
+
+export type SyncedBlockSourceDocument = Readonly<{
+  documentId?: string;
+  title?: string;
+}>;
+
 type SyncedBlockPluginState = {
   excludedBodyTypes: readonly string[];
+  flushAfterPaste: (() => Promise<void> | void) | null;
   flushBeforeCopy: (() => Promise<void>) | null;
+  getSourceDocument: (() => SyncedBlockSourceDocument | null) | null;
   getStatus: (id: string) => SyncedBlockStatus;
   onCopied: (() => void) | null;
   onCopyError: ((message: string) => void) | null;
   onPasteError: ((message: string) => void) | null;
+  onPortalAttached: ((portal: SyncedBlockAttachedPortal) => void) | null;
   onRowLoaded:
     | ((snapshot: SyncedBlockSnapshot, rootValue: Value) => void)
     | null;
@@ -150,6 +165,28 @@ const cloneJsonValue = <T>(value: T): T => {
   return value;
 };
 
+/**
+ * Structural equality for synced root values. Sync acks and cross-tab replays
+ * produce fresh object references for unchanged content, so reference checks
+ * cannot tell a real edit from an echo.
+ */
+export function areSyncedBlockValuesEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a)) {
+    return (
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, index) => areSyncedBlockValuesEqual(item, b[index]))
+    );
+  }
+  if (!isPlainObject(a) || !isPlainObject(b)) return false;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every(
+    (key) => Object.hasOwn(b, key) && areSyncedBlockValuesEqual(a[key], b[key])
+  );
+}
+
 const emptyParagraph = (): Descendant[] => [
   { children: [{ text: '' }], type: PLUGINS.paragraph },
 ];
@@ -172,6 +209,39 @@ export function unwrapSyncedBlocksInSlice(
   });
 }
 
+const formatOriginDocUrl = (docId: DocId, syncedId: string | null): string => {
+  const anchored = syncedId
+    ? parseDocUrl(`${formatDocUrl(docId)}#${encodeURIComponent(syncedId)}`)
+    : null;
+  return formatDocUrl(anchored ?? docId);
+};
+
+// Only the copied slice carries the origin `docUrl`: on the source page itself
+// a self `docUrl` would read as an embed edge and report a false cycle.
+const stampCopyOrigin = (editor: Editor, element: Element): Element => {
+  const record = element as Record<string, unknown>;
+  if (typeof record.docUrl === 'string' && parseDocUrl(record.docUrl)) {
+    return element;
+  }
+  const plugin = editor.plugin(BaseSyncedBlockPlugin);
+  const sourceDoc = plugin.installed
+    ? plugin.store.get('getSourceDocument')?.()
+    : null;
+  const docId = sourceDoc?.documentId ? parseDocId(sourceDoc.documentId) : null;
+  if (!docId) return element;
+
+  const sourceTitle =
+    typeof record.sourceTitle === 'string' && record.sourceTitle.trim()
+      ? record.sourceTitle
+      : sourceDoc?.title?.trim();
+
+  return {
+    ...element,
+    docUrl: formatOriginDocUrl(docId, getSyncedBlockId(element)),
+    ...(sourceTitle ? { sourceTitle } : {}),
+  };
+};
+
 export function buildSyncedBlockCopySlice(
   editor: Editor,
   element: Element
@@ -184,7 +254,7 @@ export function buildSyncedBlockCopySlice(
   const bodyRoot = bodyKey ? editor.read.value().roots?.[bodyKey] : undefined;
 
   return {
-    content: [element],
+    content: [stampCopyOrigin(editor, element)],
     openEnd: 0,
     openStart: 0,
     roots: bodyKey && bodyRoot ? { [bodyKey]: bodyRoot } : {},
@@ -526,11 +596,14 @@ export const BaseSyncedComponentStatePlugin = definePlugin(
  */
 const defaultSyncedBlockState: SyncedBlockPluginState = {
   excludedBodyTypes: [],
+  flushAfterPaste: null,
   flushBeforeCopy: null,
+  getSourceDocument: null,
   getStatus: () => 'ready',
   onCopied: null,
   onCopyError: null,
   onPasteError: null,
+  onPortalAttached: null,
   onRowLoaded: null,
   readSyncedBlock: null,
 };
@@ -728,6 +801,86 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
     };
   };
 
+  const getActiveDocId = (): string | undefined =>
+    store.get('getSourceDocument')?.()?.documentId;
+
+  // A pasted copy on another page embeds the source: it never becomes a second
+  // `source`, and a copy pasted back onto its origin page drops the self `docUrl`.
+  const normalizePastedPortal = (
+    node: Record<string, unknown>,
+    activeDocId: string | undefined,
+    isMissing: boolean
+  ): Record<string, unknown> => {
+    const parsed =
+      typeof node.docUrl === 'string' ? parseDocUrl(node.docUrl) : null;
+    if (parsed && activeDocId !== undefined && parsed.id === activeDocId) {
+      const { docUrl: _selfDocUrl, ...rest } = node;
+      return rest;
+    }
+    const crossPage =
+      isMissing || (parsed !== null && activeDocId !== undefined);
+    return crossPage && node.transclusionRole === 'source'
+      ? { ...node, transclusionRole: 'embed' }
+      : node;
+  };
+
+  const normalizePastedSlice = (
+    slice: ContentSlice,
+    missingIds: ReadonlySet<string>
+  ): ContentSlice => {
+    const activeDocId = getActiveDocId();
+    const mapNodes = (nodes: readonly unknown[]): unknown[] =>
+      nodes.map((node) => {
+        if (!isPlainObject(node)) return node;
+        const id = getSyncedBlockId(node);
+        if (id !== null) {
+          return normalizePastedPortal(node, activeDocId, missingIds.has(id));
+        }
+        return Array.isArray(node.children)
+          ? { ...node, children: mapNodes(node.children) }
+          : node;
+      });
+    return { ...slice, content: mapNodes(slice.content) as Descendant[] };
+  };
+
+  const findPortalNode = (
+    nodes: readonly unknown[],
+    syncedId: string
+  ): unknown => {
+    for (const node of nodes) {
+      if (getSyncedBlockId(node) === syncedId) return node;
+      if (isPlainObject(node) && Array.isArray(node.children)) {
+        const nested = findPortalNode(node.children, syncedId);
+        if (nested) return nested;
+      }
+    }
+    return undefined;
+  };
+
+  const notifyPortalsAttached = (
+    slice: ContentSlice,
+    syncedIds: readonly string[]
+  ): void => {
+    if (syncedIds.length === 0) return;
+    const onPortalAttached = store.get('onPortalAttached');
+    const landedRoots = editor.read.value().roots;
+    for (const syncedId of syncedIds) {
+      const content = landedRoots?.[toTransclusionRootKey(syncedId)];
+      if (!onPortalAttached || content === undefined) continue;
+      const { docUrl, sourceTitle } = extractPortalMeta(
+        findPortalNode(slice.content, syncedId)
+      );
+      onPortalAttached({
+        content,
+        ...(docUrl ? { docUrl } : {}),
+        ...(sourceTitle ? { sourceTitle } : {}),
+        syncedId,
+      });
+    }
+    // Normal sync retries a failed flush; the paste itself already landed.
+    void Promise.resolve(store.get('flushAfterPaste')?.()).catch(() => {});
+  };
+
   const applyMixedSyncedSlice = (
     tx: Readonly<{
       roots: Readonly<{ create: (root: string, value: Value) => unknown }>;
@@ -838,15 +991,15 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
         syncedId: singleId,
       });
 
+      if (existingBefore.has(toTransclusionRootKey(singleId))) return;
       const onRowLoaded = store.get('onRowLoaded');
-      if (onRowLoaded && !existingBefore.has(toTransclusionRootKey(singleId))) {
-        const snapshot = loadedSnapshots.find((s) => s.id === singleId);
-        const landedRoot =
-          editor.read.value().roots?.[toTransclusionRootKey(singleId)];
-        if (snapshot && landedRoot !== undefined) {
-          onRowLoaded(snapshot, landedRoot);
-        }
+      const snapshot = loadedSnapshots.find((s) => s.id === singleId);
+      const landedRoot =
+        editor.read.value().roots?.[toTransclusionRootKey(singleId)];
+      if (onRowLoaded && snapshot && landedRoot !== undefined) {
+        onRowLoaded(snapshot, landedRoot);
       }
+      notifyPortalsAttached(withFetchedRoots, [singleId]);
       return;
     }
 
@@ -869,14 +1022,17 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
     });
 
     const onRowLoaded = store.get('onRowLoaded');
-    if (!onRowLoaded) return;
     const landedRoots = editor.read.value().roots;
     for (const snapshot of newlyAttached) {
       const landedRoot = landedRoots?.[toTransclusionRootKey(snapshot.id)];
-      if (landedRoot !== undefined) {
+      if (onRowLoaded && landedRoot !== undefined) {
         onRowLoaded(snapshot, landedRoot);
       }
     }
+    notifyPortalsAttached(
+      resolvedSlice,
+      newlyAttached.map((snapshot) => snapshot.id)
+    );
   };
 
   return {
@@ -923,12 +1079,13 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
         const missingIds = sliceIds.filter(
           (id) => !existingRoots.has(toTransclusionRootKey(id))
         );
+        const slice = normalizePastedSlice(read.slice, new Set(missingIds));
 
         if (missingIds.length === 0) {
-          const singleId = isSingleSyncedPortalSlice(read.slice);
+          const singleId = isSingleSyncedPortalSlice(slice);
           if (singleId !== null) {
             const rootKey = toTransclusionRootKey(singleId);
-            const portalMeta = extractPortalMeta(read.slice.content[0]);
+            const portalMeta = extractPortalMeta(slice.content[0]);
             return state.transaction((tx) => {
               tx.nodes.insert({
                 ...portalMeta,
@@ -939,14 +1096,14 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
             });
           }
           return state.transaction((tx) => {
-            applyMixedSyncedSlice(tx, read.slice, existingRoots);
+            applyMixedSyncedSlice(tx, slice, existingRoots);
           });
         }
 
         const readSyncedBlock = store.get('readSyncedBlock');
         if (!readSyncedBlock) {
           const unwrapped = unwrapSyncedBlocksInSlice(
-            read.slice,
+            slice,
             new Set(missingIds),
             readExistingRoot
           );
@@ -956,7 +1113,7 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
         }
 
         void resolveCrossPagePaste(
-          read.slice,
+          slice,
           sliceIds,
           missingIds,
           readSyncedBlock

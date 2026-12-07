@@ -725,6 +725,42 @@ const TRANSCLUSION_SCOPE_LABELS: Record<TransclusionScope, string> = {
   section: 'Section',
 };
 
+// A freshly pasted embed knows its origin from `docUrl` before any peer tab
+// announces it, so the origin and this page count as hosts right away.
+const withOriginHost = (
+  hosts: readonly SyncedBlockHostInfo[],
+  {
+    activeDocumentId,
+    activeTitle,
+    originDocId,
+    originTitle,
+  }: {
+    activeDocumentId?: string;
+    activeTitle?: string;
+    originDocId?: string;
+    originTitle?: string;
+  }
+): readonly SyncedBlockHostInfo[] => {
+  if (!originDocId) return hosts;
+  const byId = new Map(hosts.map((host) => [host.documentId, host]));
+  const origin = byId.get(originDocId);
+  byId.delete(originDocId);
+  if (activeDocumentId && !byId.has(activeDocumentId)) {
+    byId.set(activeDocumentId, {
+      documentId: activeDocumentId,
+      title: activeTitle || activeDocumentId,
+    });
+  }
+  return [
+    {
+      documentId: originDocId,
+      isOriginal: true,
+      title: origin?.title ?? originTitle ?? originDocId,
+    },
+    ...byId.values(),
+  ];
+};
+
 export function SyncedBlockElement(
   props: EditorElementProps<typeof BaseSyncedBlockPlugin>
 ) {
@@ -818,7 +854,18 @@ export function SyncedBlockElement(
     },
     { dependsOn: 'document' }
   );
-  const hosts = entry?.hosts ?? [];
+  const activeDocumentId = workspace?.activeDocumentId;
+  const hosts = withOriginHost(entry?.hosts ?? [], {
+    activeDocumentId,
+    activeTitle: activeDocumentId
+      ? workspace?.workspace?.doc(activeDocumentId as DocId).summary()?.title
+      : undefined,
+    originDocId:
+      parsedDocUrl && parsedDocUrl.id !== activeDocumentId
+        ? parsedDocUrl.id
+        : undefined,
+    originTitle: sourceDocTitle,
+  });
   const otherHostCount = Math.max(0, hosts.length - 1);
   const showToolbar = selected || copying || hostsOpen || accessOpen;
 
@@ -941,15 +988,18 @@ export function SyncedBlockElement(
                 </span>
               ) : parsedDocUrl ? (
                 <button
-                  className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-primary/25 bg-primary/15 px-1.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-primary/25"
+                  className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-muted sm:max-w-44"
                   data-slot="synced-transclusion-origin"
                   onClick={() => workspace?.onNavigateHost?.(parsedDocUrl.id)}
                   onPointerDown={(event) => event.preventDefault()}
                   title={`Open source document (${docUrl})`}
                   type="button"
                 >
-                  <span>From {sourceDocTitle}</span>
-                  <ExternalLinkIcon className="size-2.5" />
+                  <span className="truncate">From {sourceDocTitle}</span>
+                  <ExternalLinkIcon
+                    aria-hidden="true"
+                    className="size-2.5 shrink-0"
+                  />
                 </button>
               ) : null}
               {hosts.length > 0 && (
@@ -966,26 +1016,28 @@ export function SyncedBlockElement(
                     variant="ghost"
                   >
                     <Link2Icon className="size-3" />
-                    {otherHostCount > 0
-                      ? `Editing in ${otherHostCount} other ${otherHostCount === 1 ? 'page' : 'pages'}`
-                      : 'Synced block'}
+                    <span className="tabular-nums">
+                      {otherHostCount > 0
+                        ? `Editing in ${otherHostCount} other ${otherHostCount === 1 ? 'page' : 'pages'}`
+                        : 'Synced block'}
+                    </span>
                   </Button>
                   {hostsOpen && (
                     <div
-                      className="absolute top-7 left-0 z-30 w-56 rounded-md border border-border bg-popover p-2 text-xs shadow-md"
+                      className="absolute top-7 left-0 z-30 w-56 max-w-[calc(100vw-2rem)] rounded-md border border-border bg-popover p-1.5 text-xs text-popover-foreground shadow-md"
                       data-slot="synced-hosts-popover"
                     >
-                      <div className="mb-1.5 font-medium text-muted-foreground">
+                      <div className="px-1.5 pt-0.5 pb-1.5 font-medium text-muted-foreground tabular-nums">
                         Active hosts ({hosts.length})
                       </div>
                       <ul className="space-y-1">
                         {hosts.map((host) => (
                           <li
-                            className="flex items-center justify-between gap-2 rounded px-1.5 py-1 hover:bg-muted"
+                            className="flex min-w-0 items-center justify-between gap-2 rounded-sm px-1.5 py-1 hover:bg-muted"
                             key={host.documentId}
                           >
                             <button
-                              className="truncate text-left font-medium text-foreground"
+                              className="min-w-0 truncate text-left font-medium text-foreground"
                               onClick={() => {
                                 workspace?.onNavigateHost?.(host.documentId);
                                 setHostsOpen(false);
@@ -995,7 +1047,7 @@ export function SyncedBlockElement(
                               {host.title}
                             </button>
                             {host.isOriginal && (
-                              <span className="shrink-0 rounded bg-destructive/15 px-1.5 py-1 text-xs font-semibold text-destructive">
+                              <span className="shrink-0 rounded-sm bg-destructive/10 px-1 py-0.5 text-xs font-medium tracking-wide text-destructive">
                                 ORIGINAL
                               </span>
                             )}
@@ -1021,11 +1073,13 @@ export function SyncedBlockElement(
                     variant="ghost"
                   >
                     <UsersIcon className="size-3" />
-                    Access ({entry.allowedActors.length})
+                    <span className="tabular-nums">
+                      Access ({entry.allowedActors.length})
+                    </span>
                   </Button>
                   {accessOpen && (
                     <div
-                      className="absolute top-7 left-0 z-30 w-48 rounded-md border border-border bg-popover p-2 text-xs shadow-md"
+                      className="absolute top-7 left-0 z-30 w-48 max-w-[calc(100vw-2rem)] rounded-md border border-border bg-popover p-2 text-xs text-popover-foreground shadow-md"
                       data-slot="synced-access-popover"
                     >
                       <div className="mb-1 font-medium text-muted-foreground">
