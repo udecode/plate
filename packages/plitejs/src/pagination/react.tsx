@@ -1935,29 +1935,111 @@ const computeStyleHash = (
   return `${editable.className}|${typography}|z${Math.round(zoom * 1000)}|f${fontEpoch}|c${formatCols(settings.columns)}|sc${sectionCols}|m${metrics.margins.left}:${metrics.margins.right}`;
 };
 
+type BlockMargins = Readonly<{
+  marginBottom: number;
+  marginTop: number;
+}>;
+
+const collectDomSpacers = (editable: HTMLElement): HTMLElement[] => {
+  const spacers: HTMLElement[] = [];
+
+  for (const child of editable.children) {
+    if (
+      child instanceof HTMLElement &&
+      child.hasAttribute('data-editor-viewport-spacer')
+    ) {
+      spacers.push(child);
+    }
+  }
+
+  return spacers;
+};
+
+const computeMissingIndexRanges = (
+  mountedIndexSet: ReadonlySet<number>,
+  count: number
+): Array<readonly [number, number]> => {
+  const ranges: Array<readonly [number, number]> = [];
+  let rangeStart = -1;
+
+  for (let i = 0; i < count; i += 1) {
+    if (mountedIndexSet.has(i)) {
+      if (rangeStart >= 0) {
+        ranges.push([rangeStart, i - 1]);
+        rangeStart = -1;
+      }
+    } else if (rangeStart < 0) {
+      rangeStart = i;
+    }
+  }
+  if (rangeStart >= 0) {
+    ranges.push([rangeStart, count - 1]);
+  }
+
+  return ranges;
+};
+
+const computePagedSpacerHeight = (
+  state: PageSliceState,
+  metrics: ResolvedPageMetrics,
+  blockMargins: ReadonlyMap<string, BlockMargins>,
+  startIndex: number,
+  endIndex: number
+): number => {
+  const count = state.keys.length;
+  const prevBlockKey = startIndex > 0 ? state.keys[startIndex - 1] : undefined;
+  const nextBlockKey =
+    endIndex + 1 < count ? state.keys[endIndex + 1] : undefined;
+  const prevMarginBottom = prevBlockKey
+    ? (blockMargins.get(prevBlockKey)?.marginBottom ?? 0)
+    : 0;
+  const nextMarginTop = nextBlockKey
+    ? (blockMargins.get(nextBlockKey)?.marginTop ?? 0)
+    : 0;
+  const rangeStartTop =
+    startIndex === 0
+      ? metrics.margins.top
+      : (state.blockTops[startIndex - 1] ?? 0) +
+        (state.heights[startIndex - 1] ?? 0) +
+        prevMarginBottom;
+  const rangeEndTop =
+    endIndex + 1 < count
+      ? (state.blockTops[endIndex + 1] ?? 0) - nextMarginTop
+      : totalPagesHeight(state.pages, metrics) - metrics.margins.bottom;
+
+  return Math.max(0, rangeEndTop - rangeStartTop);
+};
+
 const readPaginationScrollMetrics = (
   editable: HTMLElement,
   scroller: HTMLElement | null
 ): Readonly<{ scrollTop: number; viewportHeight: number }> => {
   const doc = editable.ownerDocument;
   const win = doc.defaultView;
+  const zoom = resolveZoom(editable);
 
   if (scroller) {
     const scrollerRect = scroller.getBoundingClientRect();
     const editableRect = editable.getBoundingClientRect();
-    const relativeTop = Math.max(0, scrollerRect.top - editableRect.top);
-    const viewportHeight =
+    const relativeTop = Math.max(
+      0,
+      (scrollerRect.top - editableRect.top) / zoom
+    );
+    const scrollerZoom = resolveZoom(scroller);
+    const rawViewportHeight =
       scroller.clientHeight > 0
-        ? scroller.clientHeight
-        : win?.innerHeight || 900;
+        ? scroller.clientHeight * scrollerZoom
+        : scrollerRect.height > 0
+          ? scrollerRect.height
+          : win?.innerHeight || 900;
 
-    return { scrollTop: relativeTop, viewportHeight };
+    return { scrollTop: relativeTop, viewportHeight: rawViewportHeight / zoom };
   }
 
   const editableRect = editable.getBoundingClientRect();
-  const relativeTop = Math.max(0, -editableRect.top);
+  const relativeTop = Math.max(0, -editableRect.top / zoom);
   const viewportHeight =
-    win?.innerHeight || doc.documentElement.clientHeight || 900;
+    (win?.innerHeight || doc.documentElement.clientHeight || 900) / zoom;
 
   return { scrollTop: relativeTop, viewportHeight };
 };
@@ -2110,6 +2192,9 @@ export function PaginationSurface({
   const anchorListenersRef = useRef<Set<() => void>>(new Set());
   const sliceStateRef = useRef<PageSliceState | null>(null);
   const breakMarginSigRef = useRef<Map<string, string>>(new Map());
+  const blockMarginsRef = useRef<Map<string, BlockMargins>>(new Map());
+  const virtualizedSyncRef = useRef<(() => void) | null>(null);
+  const virtualConvergenceRef = useRef<number>(0);
   const hasTableRef = useRef<boolean>(false);
   const activeVirtualGridHostsRef = useRef<Set<VirtualizedGridHost>>(new Set());
   const pushedRowsByGridHostRef = useRef<
@@ -2134,6 +2219,11 @@ export function PaginationSurface({
   scrollWindowRef.current = scrollWindow;
   const hasVirtualizedChild =
     virtualizedChild !== null && !virtualizedChild.printing;
+  const virtualizedScrollElement =
+    virtualizedChild?.scrollElement &&
+    !virtualizedChild.scrollElement.hasAttribute('data-editor-pagination-shell')
+      ? virtualizedChild.scrollElement
+      : null;
   const [pagedPlanVersion, setPagedPlanVersion] = useState(0);
   const [snapshot, setSnapshot] = useState<PageLayoutSnapshot | null>(() =>
     enabled
@@ -2212,11 +2302,14 @@ export function PaginationSurface({
       hostObserver.observe(parent, { childList: true });
     }
 
+    const blockMargins = blockMarginsRef.current;
+
     return () => {
       hostObserver?.disconnect();
       clearEditablePaginationAttrs(host);
       sliceStateRef.current = null;
       breakMarginSigRef.current.clear();
+      blockMargins.clear();
       heightMapRef.current = null;
       measuredKeysRef.current.clear();
       indexByKeyRef.current.clear();
@@ -2294,7 +2387,8 @@ export function PaginationSurface({
 
     if (!editable) return undefined;
 
-    const scroller = findPaginationScrollContainer(editable);
+    const scroller =
+      virtualizedScrollElement ?? findPaginationScrollContainer(editable);
     const wasEnabled = prevEnabledRef.current;
     const isToggling = wasEnabled !== enabled;
     const anchor = isToggling
@@ -2454,14 +2548,20 @@ export function PaginationSurface({
 
         if (measured && blockHash && height > 0) {
           const el = blockByKey.get(key);
+          const storedMargins = blockMarginsRef.current.get(key);
           const view = el?.ownerDocument.defaultView;
-          const computed = el && view ? view.getComputedStyle(el) : null;
-          const marginTop = computed
-            ? (Number.parseFloat(computed.marginTop) || 0) / zoom
-            : collapsedMarginTop;
-          const marginBottom = computed
-            ? (Number.parseFloat(computed.marginBottom) || 0) / zoom
-            : 0;
+          const computed =
+            !storedMargins && el && view ? view.getComputedStyle(el) : null;
+          const marginTop = storedMargins
+            ? storedMargins.marginTop
+            : computed && !el?.hasAttribute('data-editor-page-gap')
+              ? (Number.parseFloat(computed.marginTop) || 0) / zoom
+              : collapsedMarginTop;
+          const marginBottom = storedMargins
+            ? storedMargins.marginBottom
+            : computed
+              ? (Number.parseFloat(computed.marginBottom) || 0) / zoom
+              : 0;
 
           if (!el || !findOwnedTable(el)) {
             const effectiveWidth =
@@ -2522,6 +2622,96 @@ export function PaginationSurface({
         next.set(key, readBreakMarginSignature(el, resolvePrevEl(entry.index)));
       }
       breakMarginSigRef.current = next;
+    };
+
+    let lastSyncedElements: readonly HTMLElement[] = [];
+    let lastSyncedSpacerHeights: readonly number[] = [];
+    let pendingResidualSync = false;
+
+    const readSpacerHeights = (): number[] =>
+      collectDomSpacers(editable).map(
+        (spacer) => Number.parseFloat(spacer.style.height) || 0
+      );
+
+    const applyVirtualizedResidualCorrections = (
+      state: PageSliceState,
+      mountedSet: ReadonlySet<number>,
+      breakMargins: ReadonlyMap<string, number>,
+      blockMap: ReadonlyMap<string, HTMLElement>,
+      measuredKeys: ReadonlySet<string>,
+      styleHash: string,
+      zoom: number
+    ) => {
+      if (disposed || breakMargins.size === 0) return;
+
+      const editableTop = editable.getBoundingClientRect().top;
+      const sortedBreaks = Array.from(breakMargins.keys())
+        .map((key) => {
+          const entry = state.breaksByKey.get(key);
+
+          return entry ? { entry, key } : null;
+        })
+        .filter(
+          (
+            item
+          ): item is {
+            entry: NonNullable<ReturnType<typeof state.breaksByKey.get>>;
+            key: string;
+          } => item !== null
+        )
+        .sort((a, b) => a.entry.index - b.entry.index);
+
+      let runDelta = 0;
+      let prevBreakIndex = -2;
+      let anyCorrected = false;
+
+      for (const { entry, key } of sortedBreaks) {
+        const el = blockMap.get(key);
+
+        if (!el || !el.isConnected) continue;
+        if (prevBreakIndex >= 0) {
+          for (let idx = prevBreakIndex + 1; idx < entry.index; idx += 1) {
+            if (!mountedSet.has(idx)) {
+              runDelta = 0;
+              break;
+            }
+          }
+        }
+        prevBreakIndex = entry.index;
+
+        const actualTop =
+          (el.getBoundingClientRect().top - editableTop) / zoom + runDelta;
+        const targetPage = state.pages[entry.pageIndex];
+        const targetTop =
+          entry.targetTop ??
+          (targetPage
+            ? targetPage.top + targetPage.contentRect.top
+            : pageContentStart(entry.pageIndex, metrics));
+        const residual = actualTop - targetTop;
+
+        if (Math.abs(residual) > 0.5) {
+          const rawCorrected = entry.appliedMarginTop - residual;
+          const corrected = entry.allowNegative
+            ? rawCorrected
+            : Math.max(0, rawCorrected);
+          const actualDelta = corrected - entry.appliedMarginTop;
+
+          if (Math.abs(actualDelta) > 0.25) {
+            state.breaksByKey.set(key, {
+              ...entry,
+              appliedMarginTop: corrected,
+              extraPush: entry.extraPush + actualDelta,
+            });
+            gapSheet.updateBreakMargin(key, corrected);
+            runDelta += actualDelta;
+            anyCorrected = true;
+          }
+        }
+      }
+
+      if (anyCorrected) {
+        syncHeightMapAndCache(state, measuredKeys, styleHash, blockMap, zoom);
+      }
     };
 
     const runLayoutPass = (
@@ -2980,10 +3170,15 @@ export function PaginationSurface({
           rowBreakStore.clearAll();
           sliceStateRef.current = null;
           breakMarginSigRef.current.clear();
+          blockMarginsRef.current.clear();
           heightMapRef.current = createHeightMap([], {
             defaultBlockHeight: activeVirtualizedChild.estimatedBlockSize,
           });
           measuredKeysRef.current.clear();
+          lastSyncedElements = [];
+          lastSyncedSpacerHeights = [];
+          pendingResidualSync = false;
+          virtualConvergenceRef.current = 0;
           applyRootMetrics(metrics.pageHeight);
           publish(
             editable,
@@ -3029,6 +3224,7 @@ export function PaginationSurface({
         const nextMeasuredKeys = new Set<string>();
         const prevMarginBottomByIdx = new Array<number>(modelInfo.length);
         const virtualizedBreakChecks: PendingBreakMarginCheck[] = [];
+        let mountedMarginsChanged = false;
 
         for (let i = 0; i < modelInfo.length; i += 1) {
           const { hash, key } = modelInfo[i];
@@ -3086,10 +3282,30 @@ export function PaginationSurface({
             const flowHints = readBlockFlowHints(el);
             const view = el.ownerDocument.defaultView;
             const computed = view ? view.getComputedStyle(el) : null;
-
-            prevMarginBottomByIdx[i] = computed
+            const marginBottom = computed
               ? (Number.parseFloat(computed.marginBottom) || 0) / zoom
               : 0;
+            const prevStoredMargins = blockMarginsRef.current.get(key);
+            const hasGapAttr = el.hasAttribute('data-editor-page-gap');
+            const naturalMarginTop = !hasGapAttr
+              ? computed
+                ? (Number.parseFloat(computed.marginTop) || 0) / zoom
+                : 0
+              : (prevStoredMargins?.marginTop ?? collapsedMarginTop);
+
+            if (
+              !prevStoredMargins ||
+              Math.abs(prevStoredMargins.marginTop - naturalMarginTop) > 0.25 ||
+              Math.abs(prevStoredMargins.marginBottom - marginBottom) > 0.25
+            ) {
+              blockMarginsRef.current.set(key, {
+                marginBottom,
+                marginTop: naturalMarginTop,
+              });
+              mountedMarginsChanged = true;
+            }
+
+            prevMarginBottomByIdx[i] = marginBottom;
             const prevMarginBottom =
               i > 0 ? (prevMarginBottomByIdx[i - 1] ?? 0) : 0;
 
@@ -3122,7 +3338,8 @@ export function PaginationSurface({
                 prev.flowFlags[prevIdx] ?? 0
               );
 
-              prevMarginBottomByIdx[i] = 0;
+              prevMarginBottomByIdx[i] =
+                blockMarginsRef.current.get(key)?.marginBottom ?? 0;
               items[i] = {
                 ...flowHints,
                 collapsedMarginTop: prev.collapsedMargins[prevIdx] ?? 0,
@@ -3376,7 +3593,98 @@ export function PaginationSurface({
             settled
           )
         );
-        setPagedPlanVersion((v) => v + 1);
+
+        const currentSpacerHeights = readSpacerHeights();
+        const expectedMissingRanges = computeMissingIndexRanges(
+          mountedIndexSet,
+          modelInfo.length
+        );
+        let spacersMismatch =
+          currentSpacerHeights.length !== expectedMissingRanges.length;
+
+        if (!spacersMismatch) {
+          for (let k = 0; k < expectedMissingRanges.length; k += 1) {
+            const [rangeStart, rangeEnd] = expectedMissingRanges[k];
+            const expectedHeight = computePagedSpacerHeight(
+              nextState,
+              metrics,
+              blockMarginsRef.current,
+              rangeStart,
+              rangeEnd
+            );
+
+            if (
+              Math.abs((currentSpacerHeights[k] ?? 0) - expectedHeight) > 0.5
+            ) {
+              spacersMismatch = true;
+              break;
+            }
+          }
+        }
+
+        let stateGeometryChanged =
+          !prev ||
+          prev.keys.length !== nextState.keys.length ||
+          mountedMarginsChanged ||
+          virtualTableMetaByIndex.size > 0 ||
+          Math.abs(
+            totalPagesHeight(prev.pages, metrics) -
+              totalPagesHeight(nextState.pages, metrics)
+          ) > 0.25;
+
+        if (!stateGeometryChanged && prev) {
+          for (let i = 0; i < nextState.keys.length; i += 1) {
+            if (prev.keys[i] !== nextState.keys[i]) {
+              stateGeometryChanged = true;
+              break;
+            }
+          }
+        }
+
+        if (!stateGeometryChanged && prev) {
+          for (const idx of mountedIndexSet) {
+            if (
+              Math.abs(
+                (prev.heights[idx] ?? 0) - (nextState.heights[idx] ?? 0)
+              ) > 0.25 ||
+              Math.abs(
+                (prev.blockTops[idx] ?? 0) - (nextState.blockTops[idx] ?? 0)
+              ) > 0.25 ||
+              Math.abs(
+                (prev.collapsedMargins[idx] ?? 0) -
+                  (nextState.collapsedMargins[idx] ?? 0)
+              ) > 0.25 ||
+              (prev.flowFlags[idx] ?? 0) !== (nextState.flowFlags[idx] ?? 0)
+            ) {
+              stateGeometryChanged = true;
+              break;
+            }
+          }
+        }
+
+        lastSyncedElements = elements;
+        lastSyncedSpacerHeights = currentSpacerHeights;
+
+        if (
+          (spacersMismatch || stateGeometryChanged) &&
+          virtualConvergenceRef.current < MAX_CONVERGENCE_PASSES
+        ) {
+          virtualConvergenceRef.current += 1;
+          pendingResidualSync = true;
+          setPagedPlanVersion((v) => v + 1);
+        } else {
+          virtualConvergenceRef.current = 0;
+          pendingResidualSync = false;
+          applyVirtualizedResidualCorrections(
+            nextState,
+            mountedIndexSet,
+            nextBreakMargins,
+            blockByKey,
+            nextMeasuredKeys,
+            styleHash,
+            zoom
+          );
+        }
         return;
       }
 
@@ -3942,16 +4250,10 @@ export function PaginationSurface({
       }
     }
 
-    const resizeObserver =
-      typeof ResizeObserver !== 'undefined'
-        ? new ResizeObserver(() => schedulePass('full'))
-        : null;
-
-    resizeObserver?.observe(editable);
-
     const doc = editable.ownerDocument;
     const win = doc.defaultView;
     const updateScrollWindow = () => {
+      virtualConvergenceRef.current = 0;
       const next = readPaginationScrollMetrics(editable, scroller);
 
       scrollWindowRef.current = next;
@@ -3967,19 +4269,40 @@ export function PaginationSurface({
         syncObservedBlockChildren(currentEls, sliceStateRef.current);
       }
     };
+
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            virtualConvergenceRef.current = 0;
+            updateScrollWindow();
+            schedulePass('full');
+          })
+        : null;
+
+    resizeObserver?.observe(editable);
+    if (scroller && scroller !== editable) {
+      resizeObserver?.observe(scroller);
+    }
+
     const onResize = () => {
+      virtualConvergenceRef.current = 0;
       updateScrollWindow();
       schedulePass('full');
     };
     const onFonts = () => {
+      virtualConvergenceRef.current = 0;
       fontEpochRef.current += 1;
       frameCacheRef.current.clear();
       schedulePass('full');
     };
-    const onAsyncContentChange = () => schedulePass('full');
+    const onAsyncContentChange = () => {
+      virtualConvergenceRef.current = 0;
+      schedulePass('full');
+    };
     const printMedia = win?.matchMedia?.('print');
     const onPrintMediaChange = (event: MediaQueryListEvent) => {
       if (!event.matches) {
+        virtualConvergenceRef.current = 0;
         schedulePass('full');
       }
     };
@@ -4001,8 +4324,78 @@ export function PaginationSurface({
 
     const unsubGridHosts = subscribeVirtualizedGridHostRegistrations(
       editable,
-      () => schedulePass('full')
+      () => {
+        virtualConvergenceRef.current = 0;
+        schedulePass('full');
+      }
     );
+
+    virtualizedSyncRef.current = () => {
+      if (disposed) return;
+      const activeVirtualizedChild = virtualizedChildRef.current;
+
+      if (!activeVirtualizedChild || activeVirtualizedChild.printing) return;
+
+      const { blockByKey, elements } = collectDirectBlocks(editable);
+      const currentSpacerHeights = readSpacerHeights();
+      const elementsMatch =
+        elements.length === lastSyncedElements.length &&
+        elements.every((el, idx) => el === lastSyncedElements[idx]);
+      const spacersMatch =
+        currentSpacerHeights.length === lastSyncedSpacerHeights.length &&
+        currentSpacerHeights.every(
+          (height, idx) =>
+            Math.abs(height - (lastSyncedSpacerHeights[idx] ?? 0)) <= 0.25
+        );
+
+      if (!elementsMatch || !spacersMatch) {
+        runLayoutPass('full');
+        return;
+      }
+
+      if (pendingResidualSync && sliceStateRef.current) {
+        pendingResidualSync = false;
+        virtualConvergenceRef.current = 0;
+        const state = sliceStateRef.current;
+        const mountedSet = new Set<number>();
+
+        for (let i = 0; i < state.keys.length; i += 1) {
+          const key = state.keys[i];
+
+          if (key && blockByKey.has(key)) {
+            mountedSet.add(i);
+          }
+        }
+        const activeBreaks = new Map<string, number>();
+
+        for (const [key, entry] of state.breaksByKey) {
+          if (
+            mountedSet.has(entry.index) &&
+            (entry.index === 0 || mountedSet.has(entry.index - 1))
+          ) {
+            activeBreaks.set(key, entry.appliedMarginTop);
+          }
+        }
+        const zoom = resolveZoom(editable);
+        const styleHash = computeStyleHash(
+          editable,
+          metrics,
+          settings,
+          zoom,
+          fontEpochRef.current
+        );
+
+        applyVirtualizedResidualCorrections(
+          state,
+          mountedSet,
+          activeBreaks,
+          blockByKey,
+          measuredKeysRef.current,
+          styleHash,
+          zoom
+        );
+      }
+    };
 
     // Synchronous initial pass so first paint already has exact page geometry (no width flash).
     runLayoutPass('full');
@@ -4014,6 +4407,7 @@ export function PaginationSurface({
       const viewRoot = editor.read((state) => state.view.root());
 
       if (!changed.has('document', viewRoot)) return;
+      virtualConvergenceRef.current = 0;
       const nextBlockCount = editor.read((state) => state.children.length);
       const lengthChanged = nextBlockCount !== lastCommitBlockCount;
 
@@ -4032,9 +4426,10 @@ export function PaginationSurface({
       // Paged -> Pageless toggle restores the user's exact viewport position.
       pendingToggleAnchorRef.current = readActiveBlockAnchor(
         editable,
-        findPaginationScrollContainer(editable)
+        scroller ?? findPaginationScrollContainer(editable)
       );
       disposed = true;
+      virtualizedSyncRef.current = null;
       cancelPendingMeasures();
       unsubGridHosts();
       unsubscribeCommit();
@@ -4065,6 +4460,7 @@ export function PaginationSurface({
     publish,
     rowBreakStore,
     settings,
+    virtualizedScrollElement,
   ]);
 
   // Build shared paged `EditableViewportPlan` when `<VirtualizedEditorContent />` is composed inside `<PaginationSurface>`.
@@ -4233,18 +4629,13 @@ export function PaginationSurface({
       endIndex: number
     ): number => {
       if (sliceState) {
-        const rangeStartTop =
-          startIndex === 0
-            ? metrics.margins.top
-            : (sliceState.blockTops[startIndex - 1] ?? 0) +
-              (sliceState.heights[startIndex - 1] ?? 0);
-        const rangeEndTop =
-          endIndex + 1 < count
-            ? (sliceState.blockTops[endIndex + 1] ?? 0)
-            : totalPagesHeight(sliceState.pages, metrics) -
-              metrics.margins.bottom;
-
-        return Math.max(0, rangeEndTop - rangeStartTop);
+        return computePagedSpacerHeight(
+          sliceState,
+          metrics,
+          blockMarginsRef.current,
+          startIndex,
+          endIndex
+        );
       }
       if (map) {
         const nextPush =
@@ -4290,6 +4681,11 @@ export function PaginationSurface({
     scrollWindow.viewportHeight,
     virtualizedChild,
   ]);
+
+  useLayoutEffect(() => {
+    if (!enabled || !pagedViewportPlan) return;
+    virtualizedSyncRef.current?.();
+  }, [enabled, pagedViewportPlan]);
 
   const paginationBridge = useMemo<PaginationViewportBridge>(
     () => ({
