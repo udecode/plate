@@ -20,7 +20,6 @@
     {
       "name": "synced-block",
       "files": [
-        "apps/www/src/registry/components/editor/synced-block-engine.ts",
         "apps/www/src/registry/components/editor/synced-block-plugin.ts",
         "apps/www/src/registry/components/editor/synced-block-static.tsx",
         "apps/www/src/registry/components/editor/synced-block.tsx"

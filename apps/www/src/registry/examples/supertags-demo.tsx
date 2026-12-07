@@ -4,6 +4,14 @@ import { HashIcon, PlusIcon } from 'lucide-react';
 import { createEditor, EditorRoot } from 'platejs/react';
 import { type DocId, createWorkspace, parseDocId } from 'platejs/workspace';
 import { createWorkspaceQueryStore } from 'platejs/workspace/query';
+import {
+  type SupertagDocumentRecord,
+  type SupertagScalarValue,
+  type WorkspaceButtonDefinition,
+  evaluateInlineFormula,
+  parseSupertagBaseYaml,
+  planWorkspaceButtonExecution,
+} from 'platejs/workspace/supertags';
 import * as React from 'react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
@@ -29,14 +37,6 @@ import {
   SUPERTAGS_DEMO_GENERATED_COLUMNS,
   SUPERTAGS_DEMO_REGISTRY,
 } from '@/registry/examples/values/supertags-value';
-import {
-  type SupertagDocumentRecord,
-  type SupertagScalarValue,
-  type WorkspaceButtonDefinition,
-  evaluateInlineFormula,
-  parseSupertagBaseYaml,
-  planWorkspaceButtonExecution,
-} from '@/registry/lib/supertags-engine';
 
 const PLUGINS = [...BasicNodesKit, ...SupertagsKit];
 const REGISTRY = SUPERTAGS_DEMO_REGISTRY;

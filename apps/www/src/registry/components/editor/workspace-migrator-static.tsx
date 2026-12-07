@@ -1,7 +1,7 @@
+import type { MigrationReport } from 'platejs/workspace/migrator';
 import * as React from 'react';
 
 import { cn } from '@/lib/utils';
-import type { MigrationReport } from '@/registry/lib/workspace-migrator-engine';
 
 export function WorkspaceMigratorStatic({
   className,

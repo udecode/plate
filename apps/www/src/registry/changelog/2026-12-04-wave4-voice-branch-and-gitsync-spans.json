@@ -34,10 +34,7 @@
     },
     {
       "name": "gitsync",
-      "files": [
-        "apps/www/src/registry/components/editor/gitsync-engine.ts",
-        "apps/www/src/registry/components/editor/gitsync.tsx"
-      ],
+      "files": ["apps/www/src/registry/components/editor/gitsync.tsx"],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     },

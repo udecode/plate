@@ -6,15 +6,15 @@ import {
   parseTransclusionRootKey,
   type TransclusionScope,
 } from 'platejs/workspace';
-import * as React from 'react';
-
 import {
   isStatusTrackerData,
   isVotingTableData,
   type StatusTrackerStatus,
   summarizeStatusTracker,
   summarizeVotingTable,
-} from './synced-block-engine';
+} from 'platejs/workspace/synced-block';
+import * as React from 'react';
+
 import {
   BaseSyncedBlockPlugin,
   BaseSyncedComponentStatePlugin,

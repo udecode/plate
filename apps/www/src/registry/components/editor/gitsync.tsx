@@ -33,18 +33,6 @@ import {
 } from 'platejs/markdown';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import { type BlockIdSpanMap, rebindDocumentIds } from 'platejs/workspace';
-import * as React from 'react';
-
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { DiscussionKit } from '@/registry/components/editor/discussion';
-import {
-  Editor,
-  EditorContainer,
-  EditorFrame,
-} from '@/registry/components/editor/editor';
-import { FixedToolbarKit } from '@/registry/components/editor/fixed-toolbar-buttons';
 import {
   computeRfcReadiness,
   computeUnifiedDiff,
@@ -59,7 +47,19 @@ import {
   patchGitSourceDocument,
   scanGitContentSecrets,
   validateRepoLinks,
-} from '@/registry/components/editor/gitsync-engine';
+} from 'platejs/workspace/gitsync';
+import * as React from 'react';
+
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { DiscussionKit } from '@/registry/components/editor/discussion';
+import {
+  Editor,
+  EditorContainer,
+  EditorFrame,
+} from '@/registry/components/editor/editor';
+import { FixedToolbarKit } from '@/registry/components/editor/fixed-toolbar-buttons';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import {
   UserDirectoryProvider,

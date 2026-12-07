@@ -41,7 +41,6 @@ import {
   type WorkspaceTransclusionController,
   type WorkspaceTransclusionHost,
 } from 'platejs/workspace';
-
 import {
   extractComponentStateFromRoot,
   type FindUnlinkedMentionsOptions,
@@ -59,7 +58,7 @@ import {
   type UnlinkedMentionDocument,
   type UnlinkedMentionTarget,
   type VotingTableData,
-} from './synced-block-engine';
+} from 'platejs/workspace/synced-block';
 
 export {
   extractTransclusionIdsFromSlice as extractSyncedBlockIdsFromSlice,

@@ -1,10 +1,12 @@
 import { createEditorView, type Editor } from 'platejs';
 import { EditorStatic } from 'platejs/static';
+import {
+  extractDocumentTabs,
+  formatTabUrl,
+} from 'platejs/workspace/document-tabs';
 import * as React from 'react';
 
 import { cn } from '@/lib/utils';
-
-import { extractDocumentTabs, formatTabUrl } from './document-tabs-engine';
 
 /**
  * Server-safe static renderer for multi-tab Plate documents. Renders the tab

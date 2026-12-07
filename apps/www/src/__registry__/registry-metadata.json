@@ -1,5 +1,5 @@
 {
-  "generation": "eea9f4b9f746772730501662bcf789d827b61c1df1eef7746eef58ebf1123eab",
+  "generation": "978822dca7118e4b6f4b1936ba9da6610364808ac98ef5f58a69e50eb1d3ba28",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -5545,11 +5545,6 @@
         {
           "files": [
             {
-              "path": "components/editor/gitsync-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/gitsync-engine.ts"
-            },
-            {
               "path": "components/editor/gitsync.tsx",
               "type": "registry:component",
               "target": "@components/editor/gitsync.tsx"
@@ -7579,11 +7574,6 @@
         {
           "files": [
             {
-              "path": "components/editor/document-tabs-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/document-tabs-engine.ts"
-            },
-            {
               "path": "components/editor/document-tabs-plugin.ts",
               "type": "registry:lib",
               "target": "@components/editor/document-tabs-plugin.ts"
@@ -7686,11 +7676,6 @@
         },
         {
           "files": [
-            {
-              "path": "components/editor/synced-block-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/synced-block-engine.ts"
-            },
             {
               "path": "components/editor/synced-block-plugin.ts",
               "type": "registry:lib",
@@ -7880,10 +7865,6 @@
           "description": "Multi-doc agent WorkspaceBranch review inbox with collapsible folder tree, write-set fences, DocumentDiff viewer, revision-pinned selective cohort merge, locked-clause-safe atomic workspace find/replace, and cross-doc comment triage.",
           "files": [
             {
-              "path": "lib/branch-inbox-engine.ts",
-              "type": "registry:lib"
-            },
-            {
               "path": "components/editor/workspace-branch-inbox-static.tsx",
               "type": "registry:component",
               "target": "@components/editor/workspace-branch-inbox-static.tsx"
@@ -7923,10 +7904,6 @@
           "description": "Zero-JS server renderer for WorkspaceBranch review inbox folder trees, write-set policy badges, and open cross-doc review comments.",
           "files": [
             {
-              "path": "lib/branch-inbox-engine.ts",
-              "type": "registry:lib"
-            },
-            {
               "path": "components/editor/workspace-branch-inbox-static.tsx",
               "type": "registry:component",
               "target": "@components/editor/workspace-branch-inbox-static.tsx"
@@ -7947,7 +7924,8 @@
           "title": "Workspace Branch Inbox Static",
           "type": "registry:component",
           "dependencies": [
-            "cn"
+            "cn",
+            "platejs"
           ]
         },
         {
@@ -8891,10 +8869,6 @@
           "description": "Composable #supertags with C3 MRO inherited typed properties, inline property inspector bar, live writable .base Table/Board/Cards view over #9 SQLite JSON1, reactive /= inline formulas, and /button workspace actions.",
           "files": [
             {
-              "path": "lib/supertags-engine.ts",
-              "type": "registry:lib"
-            },
-            {
               "path": "components/editor/supertags-plugin.ts",
               "type": "registry:component",
               "target": "@components/editor/supertags-plugin.ts"
@@ -8938,10 +8912,6 @@
         {
           "description": "Zero-JS server renderer for #supertag pills, /= inline formula chips, /button chips, and static .base table views.",
           "files": [
-            {
-              "path": "lib/supertags-engine.ts",
-              "type": "registry:lib"
-            },
             {
               "path": "components/editor/supertags-plugin.ts",
               "type": "registry:component",
@@ -9079,10 +9049,6 @@
           "description": "Local ZIP/folder workspace migrator for Notion, Obsidian, Logseq, Evernote .enex, Confluence, and .docx into clean .md + Records with rewritten [[wikilinks]], Loss & Fidelity Ledger, and CloudSafe quarantine.",
           "files": [
             {
-              "path": "lib/workspace-migrator-engine.ts",
-              "type": "registry:lib"
-            },
-            {
               "path": "components/editor/workspace-migrator-static.tsx",
               "type": "registry:component",
               "target": "@components/editor/workspace-migrator-static.tsx"
@@ -9108,7 +9074,8 @@
           "title": "Workspace Migrator",
           "type": "registry:component",
           "dependencies": [
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
             "button"
@@ -9117,10 +9084,6 @@
         {
           "description": "Zero-JS server renderer for batch workspace migration summaries, migrated vault document lists, and Loss & Fidelity Ledgers.",
           "files": [
-            {
-              "path": "lib/workspace-migrator-engine.ts",
-              "type": "registry:lib"
-            },
             {
               "path": "components/editor/workspace-migrator-static.tsx",
               "type": "registry:component",
@@ -9140,7 +9103,10 @@
           },
           "name": "workspace-migrator-static",
           "title": "Workspace Migrator Static",
-          "type": "registry:component"
+          "type": "registry:component",
+          "dependencies": [
+            "platejs"
+          ]
         },
         {
           "description": "Inline color-toned status pills bound to org presets or ad-hoc option sets, with a keyboard-accessible option menu and HTML, Markdown, DOCX and plain-text codecs that never forge a preset on paste.",
@@ -9771,18 +9737,6 @@
         },
         {
           "dependencies": [],
-          "description": "Zero-dependency multi-doc WorkspaceBranch folder-tree review engine, write-set fence evaluator, rooted locked-block integrity checker, cross-doc comment triage, Plannotator feedback formatter, and atomic workspace find/replace planner.",
-          "files": [
-            {
-              "path": "lib/branch-inbox-engine.ts",
-              "type": "registry:lib"
-            }
-          ],
-          "name": "branch-inbox-engine",
-          "type": "registry:lib"
-        },
-        {
-          "dependencies": [],
           "description": "Zero-dependency meeting notes engine: bold-anchored shorthand enhancement planning, anchor preservation checks, transcript citation nodes, bounded proposal provenance, PII and speaker scrubbing, consent evaluation, and zero-audio retention leases.",
           "files": [
             {
@@ -9795,18 +9749,6 @@
         },
         {
           "dependencies": [],
-          "description": "Zero-dependency #supertag C3 MRO multiple-inheritance engine with monotonic security lattices, accepted inline + #1 record extraction, .base YAML to #9 ShapeFilter and GeneratedColumnSpec compilation, bounded /= inline formulas, and declarative /button workspace action planning.",
-          "files": [
-            {
-              "path": "lib/supertags-engine.ts",
-              "type": "registry:lib"
-            }
-          ],
-          "name": "supertags-engine",
-          "type": "registry:lib"
-        },
-        {
-          "dependencies": [],
           "description": "Zero-dependency E2EE vault engine: BIP-39 12-word recovery phrases, commit-then-reveal emoji SAS device pairing, SVG QR codes, Shamir M-of-N escrow shares, and public-key-sealed, signed .platevault.enc archives with an opacity checker.",
           "files": [
             {
@@ -9815,18 +9757,6 @@
             }
           ],
           "name": "e2ee-vault-engine",
-          "type": "registry:lib"
-        },
-        {
-          "dependencies": [],
-          "description": "Zero-dependency batch workspace migration engine for Notion ZIPs, Obsidian vaults, Logseq graphs, Evernote .enex, Confluence HTML/storage, and .docx folders with [[wikilink]] rewriting, Records materialization, Loss & Fidelity Ledger, and CloudSafe quarantine.",
-          "files": [
-            {
-              "path": "lib/workspace-migrator-engine.ts",
-              "type": "registry:lib"
-            }
-          ],
-          "name": "workspace-migrator-engine",
           "type": "registry:lib"
         },
         {
@@ -11920,6 +11850,9 @@
           "name": "workspace-migrator-demo",
           "title": "Workspace Migrator",
           "type": "registry:example",
+          "dependencies": [
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/workspace-migrator"
           ]
@@ -21167,11 +21100,6 @@
         {
           "files": [
             {
-              "path": "components/editor/gitsync-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/gitsync-engine.ts"
-            },
-            {
               "path": "components/editor/gitsync.tsx",
               "type": "registry:component",
               "target": "@components/editor/gitsync.tsx"
@@ -23201,11 +23129,6 @@
         {
           "files": [
             {
-              "path": "components/editor/document-tabs-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/document-tabs-engine.ts"
-            },
-            {
               "path": "components/editor/document-tabs-plugin.ts",
               "type": "registry:lib",
               "target": "@components/editor/document-tabs-plugin.ts"
@@ -23308,11 +23231,6 @@
         },
         {
           "files": [
-            {
-              "path": "components/editor/synced-block-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/synced-block-engine.ts"
-            },
             {
               "path": "components/editor/synced-block-plugin.ts",
               "type": "registry:lib",
@@ -23502,10 +23420,6 @@
           "description": "Multi-doc agent WorkspaceBranch review inbox with collapsible folder tree, write-set fences, DocumentDiff viewer, revision-pinned selective cohort merge, locked-clause-safe atomic workspace find/replace, and cross-doc comment triage.",
           "files": [
             {
-              "path": "lib/branch-inbox-engine.ts",
-              "type": "registry:lib"
-            },
-            {
               "path": "components/editor/workspace-branch-inbox-static.tsx",
               "type": "registry:component",
               "target": "@components/editor/workspace-branch-inbox-static.tsx"
@@ -23545,10 +23459,6 @@
           "description": "Zero-JS server renderer for WorkspaceBranch review inbox folder trees, write-set policy badges, and open cross-doc review comments.",
           "files": [
             {
-              "path": "lib/branch-inbox-engine.ts",
-              "type": "registry:lib"
-            },
-            {
               "path": "components/editor/workspace-branch-inbox-static.tsx",
               "type": "registry:component",
               "target": "@components/editor/workspace-branch-inbox-static.tsx"
@@ -23569,7 +23479,8 @@
           "title": "Workspace Branch Inbox Static",
           "type": "registry:component",
           "dependencies": [
-            "cn"
+            "cn",
+            "platejs"
           ]
         },
         {
@@ -24513,10 +24424,6 @@
           "description": "Composable #supertags with C3 MRO inherited typed properties, inline property inspector bar, live writable .base Table/Board/Cards view over #9 SQLite JSON1, reactive /= inline formulas, and /button workspace actions.",
           "files": [
             {
-              "path": "lib/supertags-engine.ts",
-              "type": "registry:lib"
-            },
-            {
               "path": "components/editor/supertags-plugin.ts",
               "type": "registry:component",
               "target": "@components/editor/supertags-plugin.ts"
@@ -24560,10 +24467,6 @@
         {
           "description": "Zero-JS server renderer for #supertag pills, /= inline formula chips, /button chips, and static .base table views.",
           "files": [
-            {
-              "path": "lib/supertags-engine.ts",
-              "type": "registry:lib"
-            },
             {
               "path": "components/editor/supertags-plugin.ts",
               "type": "registry:component",
@@ -24701,10 +24604,6 @@
           "description": "Local ZIP/folder workspace migrator for Notion, Obsidian, Logseq, Evernote .enex, Confluence, and .docx into clean .md + Records with rewritten [[wikilinks]], Loss & Fidelity Ledger, and CloudSafe quarantine.",
           "files": [
             {
-              "path": "lib/workspace-migrator-engine.ts",
-              "type": "registry:lib"
-            },
-            {
               "path": "components/editor/workspace-migrator-static.tsx",
               "type": "registry:component",
               "target": "@components/editor/workspace-migrator-static.tsx"
@@ -24730,7 +24629,8 @@
           "title": "Workspace Migrator",
           "type": "registry:component",
           "dependencies": [
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
             "button"
@@ -24739,10 +24639,6 @@
         {
           "description": "Zero-JS server renderer for batch workspace migration summaries, migrated vault document lists, and Loss & Fidelity Ledgers.",
           "files": [
-            {
-              "path": "lib/workspace-migrator-engine.ts",
-              "type": "registry:lib"
-            },
             {
               "path": "components/editor/workspace-migrator-static.tsx",
               "type": "registry:component",
@@ -24762,7 +24658,10 @@
           },
           "name": "workspace-migrator-static",
           "title": "Workspace Migrator Static",
-          "type": "registry:component"
+          "type": "registry:component",
+          "dependencies": [
+            "platejs"
+          ]
         },
         {
           "description": "Inline color-toned status pills bound to org presets or ad-hoc option sets, with a keyboard-accessible option menu and HTML, Markdown, DOCX and plain-text codecs that never forge a preset on paste.",
@@ -25393,18 +25292,6 @@
         },
         {
           "dependencies": [],
-          "description": "Zero-dependency multi-doc WorkspaceBranch folder-tree review engine, write-set fence evaluator, rooted locked-block integrity checker, cross-doc comment triage, Plannotator feedback formatter, and atomic workspace find/replace planner.",
-          "files": [
-            {
-              "path": "lib/branch-inbox-engine.ts",
-              "type": "registry:lib"
-            }
-          ],
-          "name": "branch-inbox-engine",
-          "type": "registry:lib"
-        },
-        {
-          "dependencies": [],
           "description": "Zero-dependency meeting notes engine: bold-anchored shorthand enhancement planning, anchor preservation checks, transcript citation nodes, bounded proposal provenance, PII and speaker scrubbing, consent evaluation, and zero-audio retention leases.",
           "files": [
             {
@@ -25417,18 +25304,6 @@
         },
         {
           "dependencies": [],
-          "description": "Zero-dependency #supertag C3 MRO multiple-inheritance engine with monotonic security lattices, accepted inline + #1 record extraction, .base YAML to #9 ShapeFilter and GeneratedColumnSpec compilation, bounded /= inline formulas, and declarative /button workspace action planning.",
-          "files": [
-            {
-              "path": "lib/supertags-engine.ts",
-              "type": "registry:lib"
-            }
-          ],
-          "name": "supertags-engine",
-          "type": "registry:lib"
-        },
-        {
-          "dependencies": [],
           "description": "Zero-dependency E2EE vault engine: BIP-39 12-word recovery phrases, commit-then-reveal emoji SAS device pairing, SVG QR codes, Shamir M-of-N escrow shares, and public-key-sealed, signed .platevault.enc archives with an opacity checker.",
           "files": [
             {
@@ -25437,18 +25312,6 @@
             }
           ],
           "name": "e2ee-vault-engine",
-          "type": "registry:lib"
-        },
-        {
-          "dependencies": [],
-          "description": "Zero-dependency batch workspace migration engine for Notion ZIPs, Obsidian vaults, Logseq graphs, Evernote .enex, Confluence HTML/storage, and .docx folders with [[wikilink]] rewriting, Records materialization, Loss & Fidelity Ledger, and CloudSafe quarantine.",
-          "files": [
-            {
-              "path": "lib/workspace-migrator-engine.ts",
-              "type": "registry:lib"
-            }
-          ],
-          "name": "workspace-migrator-engine",
           "type": "registry:lib"
         },
         {
@@ -27542,6 +27405,9 @@
           "name": "workspace-migrator-demo",
           "title": "Workspace Migrator",
           "type": "registry:example",
+          "dependencies": [
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/workspace-migrator"
           ]
@@ -36787,11 +36653,6 @@
         {
           "files": [
             {
-              "path": "components/editor/gitsync-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/gitsync-engine.ts"
-            },
-            {
               "path": "components/editor/gitsync.tsx",
               "type": "registry:component",
               "target": "@components/editor/gitsync.tsx"
@@ -38821,11 +38682,6 @@
         {
           "files": [
             {
-              "path": "components/editor/document-tabs-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/document-tabs-engine.ts"
-            },
-            {
               "path": "components/editor/document-tabs-plugin.ts",
               "type": "registry:lib",
               "target": "@components/editor/document-tabs-plugin.ts"
@@ -38928,11 +38784,6 @@
         },
         {
           "files": [
-            {
-              "path": "components/editor/synced-block-engine.ts",
-              "type": "registry:lib",
-              "target": "@components/editor/synced-block-engine.ts"
-            },
             {
               "path": "components/editor/synced-block-plugin.ts",
               "type": "registry:lib",
@@ -39122,10 +38973,6 @@
           "description": "Multi-doc agent WorkspaceBranch review inbox with collapsible folder tree, write-set fences, DocumentDiff viewer, revision-pinned selective cohort merge, locked-clause-safe atomic workspace find/replace, and cross-doc comment triage.",
           "files": [
             {
-              "path": "lib/branch-inbox-engine.ts",
-              "type": "registry:lib"
-            },
-            {
               "path": "components/editor/workspace-branch-inbox-static.tsx",
               "type": "registry:component",
               "target": "@components/editor/workspace-branch-inbox-static.tsx"
@@ -39165,10 +39012,6 @@
           "description": "Zero-JS server renderer for WorkspaceBranch review inbox folder trees, write-set policy badges, and open cross-doc review comments.",
           "files": [
             {
-              "path": "lib/branch-inbox-engine.ts",
-              "type": "registry:lib"
-            },
-            {
               "path": "components/editor/workspace-branch-inbox-static.tsx",
               "type": "registry:component",
               "target": "@components/editor/workspace-branch-inbox-static.tsx"
@@ -39189,7 +39032,8 @@
           "title": "Workspace Branch Inbox Static",
           "type": "registry:component",
           "dependencies": [
-            "cn"
+            "cn",
+            "platejs"
           ]
         },
         {
@@ -40133,10 +39977,6 @@
           "description": "Composable #supertags with C3 MRO inherited typed properties, inline property inspector bar, live writable .base Table/Board/Cards view over #9 SQLite JSON1, reactive /= inline formulas, and /button workspace actions.",
           "files": [
             {
-              "path": "lib/supertags-engine.ts",
-              "type": "registry:lib"
-            },
-            {
               "path": "components/editor/supertags-plugin.ts",
               "type": "registry:component",
               "target": "@components/editor/supertags-plugin.ts"
@@ -40180,10 +40020,6 @@
         {
           "description": "Zero-JS server renderer for #supertag pills, /= inline formula chips, /button chips, and static .base table views.",
           "files": [
-            {
-              "path": "lib/supertags-engine.ts",
-              "type": "registry:lib"
-            },
             {
               "path": "components/editor/supertags-plugin.ts",
               "type": "registry:component",
@@ -40321,10 +40157,6 @@
           "description": "Local ZIP/folder workspace migrator for Notion, Obsidian, Logseq, Evernote .enex, Confluence, and .docx into clean .md + Records with rewritten [[wikilinks]], Loss & Fidelity Ledger, and CloudSafe quarantine.",
           "files": [
             {
-              "path": "lib/workspace-migrator-engine.ts",
-              "type": "registry:lib"
-            },
-            {
               "path": "components/editor/workspace-migrator-static.tsx",
               "type": "registry:component",
               "target": "@components/editor/workspace-migrator-static.tsx"
@@ -40350,7 +40182,8 @@
           "title": "Workspace Migrator",
           "type": "registry:component",
           "dependencies": [
-            "lucide-react"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
             "button"
@@ -40359,10 +40192,6 @@
         {
           "description": "Zero-JS server renderer for batch workspace migration summaries, migrated vault document lists, and Loss & Fidelity Ledgers.",
           "files": [
-            {
-              "path": "lib/workspace-migrator-engine.ts",
-              "type": "registry:lib"
-            },
             {
               "path": "components/editor/workspace-migrator-static.tsx",
               "type": "registry:component",
@@ -40382,7 +40211,10 @@
           },
           "name": "workspace-migrator-static",
           "title": "Workspace Migrator Static",
-          "type": "registry:component"
+          "type": "registry:component",
+          "dependencies": [
+            "platejs"
+          ]
         },
         {
           "description": "Inline color-toned status pills bound to org presets or ad-hoc option sets, with a keyboard-accessible option menu and HTML, Markdown, DOCX and plain-text codecs that never forge a preset on paste.",
@@ -41013,18 +40845,6 @@
         },
         {
           "dependencies": [],
-          "description": "Zero-dependency multi-doc WorkspaceBranch folder-tree review engine, write-set fence evaluator, rooted locked-block integrity checker, cross-doc comment triage, Plannotator feedback formatter, and atomic workspace find/replace planner.",
-          "files": [
-            {
-              "path": "lib/branch-inbox-engine.ts",
-              "type": "registry:lib"
-            }
-          ],
-          "name": "branch-inbox-engine",
-          "type": "registry:lib"
-        },
-        {
-          "dependencies": [],
           "description": "Zero-dependency meeting notes engine: bold-anchored shorthand enhancement planning, anchor preservation checks, transcript citation nodes, bounded proposal provenance, PII and speaker scrubbing, consent evaluation, and zero-audio retention leases.",
           "files": [
             {
@@ -41037,18 +40857,6 @@
         },
         {
           "dependencies": [],
-          "description": "Zero-dependency #supertag C3 MRO multiple-inheritance engine with monotonic security lattices, accepted inline + #1 record extraction, .base YAML to #9 ShapeFilter and GeneratedColumnSpec compilation, bounded /= inline formulas, and declarative /button workspace action planning.",
-          "files": [
-            {
-              "path": "lib/supertags-engine.ts",
-              "type": "registry:lib"
-            }
-          ],
-          "name": "supertags-engine",
-          "type": "registry:lib"
-        },
-        {
-          "dependencies": [],
           "description": "Zero-dependency E2EE vault engine: BIP-39 12-word recovery phrases, commit-then-reveal emoji SAS device pairing, SVG QR codes, Shamir M-of-N escrow shares, and public-key-sealed, signed .platevault.enc archives with an opacity checker.",
           "files": [
             {
@@ -41057,18 +40865,6 @@
             }
           ],
           "name": "e2ee-vault-engine",
-          "type": "registry:lib"
-        },
-        {
-          "dependencies": [],
-          "description": "Zero-dependency batch workspace migration engine for Notion ZIPs, Obsidian vaults, Logseq graphs, Evernote .enex, Confluence HTML/storage, and .docx folders with [[wikilink]] rewriting, Records materialization, Loss & Fidelity Ledger, and CloudSafe quarantine.",
-          "files": [
-            {
-              "path": "lib/workspace-migrator-engine.ts",
-              "type": "registry:lib"
-            }
-          ],
-          "name": "workspace-migrator-engine",
           "type": "registry:lib"
         },
         {
@@ -43162,6 +42958,9 @@
           "name": "workspace-migrator-demo",
           "title": "Workspace Migrator",
           "type": "registry:example",
+          "dependencies": [
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/workspace-migrator"
           ]

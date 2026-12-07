@@ -929,10 +929,6 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/gitsync-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/gitsync.tsx',
         type: 'registry:component',
       },
@@ -2001,10 +1997,6 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/document-tabs-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/document-tabs-plugin.ts',
         type: 'registry:lib',
       },
@@ -2061,10 +2053,6 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
-      {
-        path: 'components/editor/synced-block-engine.ts',
-        type: 'registry:lib',
-      },
       {
         path: 'components/editor/synced-block-plugin.ts',
         type: 'registry:lib',
@@ -2178,10 +2166,6 @@ export const registryFeatures: Registry['items'] = [
       'Multi-doc agent WorkspaceBranch review inbox with collapsible folder tree, write-set fences, DocumentDiff viewer, revision-pinned selective cohort merge, locked-clause-safe atomic workspace find/replace, and cross-doc comment triage.',
     files: [
       {
-        path: 'lib/branch-inbox-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/workspace-branch-inbox-static.tsx',
         type: 'registry:component',
       },
@@ -2202,10 +2186,6 @@ export const registryFeatures: Registry['items'] = [
     description:
       'Zero-JS server renderer for WorkspaceBranch review inbox folder trees, write-set policy badges, and open cross-doc review comments.',
     files: [
-      {
-        path: 'lib/branch-inbox-engine.ts',
-        type: 'registry:lib',
-      },
       {
         path: 'components/editor/workspace-branch-inbox-static.tsx',
         type: 'registry:component',
@@ -2697,10 +2677,6 @@ export const registryFeatures: Registry['items'] = [
       'Composable #supertags with C3 MRO inherited typed properties, inline property inspector bar, live writable .base Table/Board/Cards view over #9 SQLite JSON1, reactive /= inline formulas, and /button workspace actions.',
     files: [
       {
-        path: 'lib/supertags-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/supertags-plugin.ts',
         type: 'registry:component',
       },
@@ -2730,10 +2706,6 @@ export const registryFeatures: Registry['items'] = [
     description:
       'Zero-JS server renderer for #supertag pills, /= inline formula chips, /button chips, and static .base table views.',
     files: [
-      {
-        path: 'lib/supertags-engine.ts',
-        type: 'registry:lib',
-      },
       {
         path: 'components/editor/supertags-plugin.ts',
         type: 'registry:component',
@@ -2814,10 +2786,6 @@ export const registryFeatures: Registry['items'] = [
       'Local ZIP/folder workspace migrator for Notion, Obsidian, Logseq, Evernote .enex, Confluence, and .docx into clean .md + Records with rewritten [[wikilinks]], Loss & Fidelity Ledger, and CloudSafe quarantine.',
     files: [
       {
-        path: 'lib/workspace-migrator-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/workspace-migrator-static.tsx',
         type: 'registry:component',
       },
@@ -2843,10 +2811,6 @@ export const registryFeatures: Registry['items'] = [
     description:
       'Zero-JS server renderer for batch workspace migration summaries, migrated vault document lists, and Loss & Fidelity Ledgers.',
     files: [
-      {
-        path: 'lib/workspace-migrator-engine.ts',
-        type: 'registry:lib',
-      },
       {
         path: 'components/editor/workspace-migrator-static.tsx',
         type: 'registry:component',

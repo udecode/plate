@@ -23,10 +23,6 @@ import {
   type Workspace,
   type WorkspaceBranch,
 } from 'platejs/workspace';
-import * as React from 'react';
-
-import { Button } from '@/components/ui/button';
-import { DocumentDiff } from '@/registry/components/editor/diff';
 import {
   applyFileDisposition,
   type BranchDocChangeKind,
@@ -47,7 +43,11 @@ import {
   type WorkspaceRefactorPlan,
   type WorkspaceRefactorQuery,
   type WorkspaceRefactorSkipReason,
-} from '@/registry/lib/branch-inbox-engine';
+} from 'platejs/workspace/branch-inbox';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import { DocumentDiff } from '@/registry/components/editor/diff';
 
 /** One changed document in a workspace branch, as the inbox reviews it. */
 export interface BranchInboxDocSnapshot {

@@ -17,18 +17,6 @@ import {
   toReactPlugin,
   useEditorReadOnly,
 } from 'platejs/react';
-import * as React from 'react';
-
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
 import {
   type ResolvedSupertagField,
   type SupertagBaseViewSpec,
@@ -51,7 +39,19 @@ import {
   SUPERTAG_PROPS_RECORD_SET,
   SUPERTAG_TAGS_RECORD_KEY,
   SUPERTAG_TAGS_RECORD_SET,
-} from '@/registry/lib/supertags-engine';
+} from 'platejs/workspace/supertags';
+import * as React from 'react';
+
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 
 import {
   type SupertagRecordWritableEditor,

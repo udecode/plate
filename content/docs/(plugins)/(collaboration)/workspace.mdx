@@ -598,7 +598,7 @@ export function BranchReviewPanel({
 }
 ```
 
-- **Included helpers:** `@plate/workspace-branch-inbox` copies `@/components/editor/workspace-branch-inbox` (`WorkspaceBranchInbox`, `readBranchInboxSnapshots`, `executeSelectiveBranchMerge`, `rebaseApprovedBranchFiles`, `digestBranchDocument`), `@/components/editor/workspace-branch-inbox-static` (`WorkspaceBranchInboxStatic`), and `@/lib/branch-inbox-engine` (`buildBranchFolderTree`, `evaluateBranchWriteSet`, `planWorkspaceRefactor`, `triageBranchComments`, `formatBranchReviewFeedback`, `inspectLockedBlockIntegrity`).
+- **Included helpers:** `@plate/workspace-branch-inbox` copies `@/components/editor/workspace-branch-inbox` (`WorkspaceBranchInbox`, `readBranchInboxSnapshots`, `executeSelectiveBranchMerge`, `rebaseApprovedBranchFiles`, `digestBranchDocument`) and `@/components/editor/workspace-branch-inbox-static` (`WorkspaceBranchInboxStatic`), importing the edge-safe engine from `platejs/workspace/branch-inbox` (`buildBranchFolderTree`, `evaluateBranchWriteSet`, `planWorkspaceRefactor`, `triageBranchComments`, `formatBranchReviewFeedback`, `inspectLockedBlockIntegrity`).
 - **Zero-JS server rendering:** Install `@plate/workspace-branch-inbox-static` when you only need `<WorkspaceBranchInboxStatic>` to render branch folder trees, write-set policy badges, and open review comments in React Server Components without client JavaScript.
 
 ### Query palette (`<WorkspaceQueryPalette>`)

@@ -509,11 +509,29 @@ export const entrypointDags = {
       'workspace/blobs': headless(
         directory('workspace/blobs', ['upload'], ['plitejs/workspace/blobs'])
       ),
+      'workspace/branch-inbox': headless(
+        directory('workspace/branch-inbox', [], [], { edgeSafe: true })
+      ),
+      'workspace/document-tabs': headless(
+        directory('workspace/document-tabs', [], [], { edgeSafe: true })
+      ),
+      'workspace/gitsync': headless(
+        directory('workspace/gitsync', ['edge-crypto'], [], { edgeSafe: true })
+      ),
+      'workspace/migrator': headless(
+        directory('workspace/migrator', ['edge-crypto'], [], { edgeSafe: true })
+      ),
       'workspace/query': headless(
         directory('workspace/query', [], ['plitejs/workspace/query'])
       ),
       'workspace/server': headless(
         directory('workspace/server', [], ['plitejs/workspace/server'])
+      ),
+      'workspace/supertags': headless(
+        directory('workspace/supertags', [], [], { edgeSafe: true })
+      ),
+      'workspace/synced-block': headless(
+        directory('workspace/synced-block', [], [], { edgeSafe: true })
       ),
       'workspace/react': client(
         directory('workspace/react', [], ['plitejs/workspace/react'], {
@@ -582,9 +600,15 @@ export const entrypointDags = {
         'testing',
         'workspace',
         'workspace/blobs',
+        'workspace/branch-inbox',
+        'workspace/document-tabs',
+        'workspace/gitsync',
+        'workspace/migrator',
         'workspace/query',
         'workspace/react',
         'workspace/server',
+        'workspace/supertags',
+        'workspace/synced-block',
       ]),
     },
   },

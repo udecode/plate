@@ -11,7 +11,6 @@ import {
   property,
   schema,
 } from 'platejs';
-
 import {
   canReparentTab,
   collectTabSubtreeIds,
@@ -33,7 +32,7 @@ import {
   sanitizeTabTitle,
   type SplitDocumentIntoTabsOptions,
   toDocumentTabRootKey,
-} from './document-tabs-engine';
+} from 'platejs/workspace/document-tabs';
 
 const isLayoutMode = (value: unknown): value is DocumentTabLayoutMode =>
   value === 'paged' || value === 'pageless';

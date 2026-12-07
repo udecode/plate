@@ -53,8 +53,7 @@
       "name": "supertags-static",
       "files": [
         "apps/www/src/registry/components/editor/supertags-plugin.ts",
-        "apps/www/src/registry/components/editor/supertags-static.tsx",
-        "apps/www/src/registry/lib/supertags-engine.ts"
+        "apps/www/src/registry/components/editor/supertags-static.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []

@@ -568,7 +568,7 @@ export function BranchReviewPanel({
 }
 ```
 
-- **包含的辅助函数：** `@plate/workspace-branch-inbox` 会复制 `@/components/editor/workspace-branch-inbox`（`WorkspaceBranchInbox`、`readBranchInboxSnapshots`、`executeSelectiveBranchMerge`、`rebaseApprovedBranchFiles`、`digestBranchDocument`）、`@/components/editor/workspace-branch-inbox-static`（`WorkspaceBranchInboxStatic`）以及 `@/lib/branch-inbox-engine`（`buildBranchFolderTree`、`evaluateBranchWriteSet`、`planWorkspaceRefactor`、`triageBranchComments`、`formatBranchReviewFeedback`、`inspectLockedBlockIntegrity`）。
+- **包含的辅助函数：** `@plate/workspace-branch-inbox` 会复制 `@/components/editor/workspace-branch-inbox`（`WorkspaceBranchInbox`、`readBranchInboxSnapshots`、`executeSelectiveBranchMerge`、`rebaseApprovedBranchFiles`、`digestBranchDocument`）与 `@/components/editor/workspace-branch-inbox-static`（`WorkspaceBranchInboxStatic`），并从 `platejs/workspace/branch-inbox` 导入边缘安全引擎（`buildBranchFolderTree`、`evaluateBranchWriteSet`、`planWorkspaceRefactor`、`triageBranchComments`、`formatBranchReviewFeedback`、`inspectLockedBlockIntegrity`）。
 - **零 JS 服务端渲染：** 若仅需在 React Server Components 中无客户端 JavaScript 渲染分支目录树、写集合策略徽章与未解决的审阅评论，可单独安装 `@plate/workspace-branch-inbox-static` 使用 `<WorkspaceBranchInboxStatic>`。
 
 ### 查询面板（`<WorkspaceQueryPalette>`）

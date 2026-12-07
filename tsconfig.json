@@ -149,6 +149,18 @@
       "platejs/workspace/blobs": [
         "./packages/platejs/src/workspace/blobs/index.ts"
       ],
+      "platejs/workspace/branch-inbox": [
+        "./packages/platejs/src/workspace/branch-inbox/index.ts"
+      ],
+      "platejs/workspace/document-tabs": [
+        "./packages/platejs/src/workspace/document-tabs/index.ts"
+      ],
+      "platejs/workspace/gitsync": [
+        "./packages/platejs/src/workspace/gitsync/index.ts"
+      ],
+      "platejs/workspace/migrator": [
+        "./packages/platejs/src/workspace/migrator/index.ts"
+      ],
       "platejs/workspace/query": [
         "./packages/platejs/src/workspace/query/index.ts"
       ],
@@ -157,6 +169,12 @@
       ],
       "platejs/workspace/server": [
         "./packages/platejs/src/workspace/server/index.ts"
+      ],
+      "platejs/workspace/supertags": [
+        "./packages/platejs/src/workspace/supertags/index.ts"
+      ],
+      "platejs/workspace/synced-block": [
+        "./packages/platejs/src/workspace/synced-block/index.ts"
       ],
       "plitejs": ["./packages/plitejs/src/index.ts"],
       "plitejs/authored": ["./packages/plitejs/src/authored/index.ts"],

@@ -33,20 +33,6 @@ import {
   useRootEditor,
 } from 'platejs/react';
 import { BaseTocPlugin, type Heading, readTocHeadings } from 'platejs/toc';
-import * as React from 'react';
-
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { cn } from '@/lib/utils';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/registry/components/editor/dropdown-menu';
-
 import {
   buildTabBundlePath,
   buildZipArchive,
@@ -67,7 +53,21 @@ import {
   resolveTabAncestry,
   rewriteCrossTabLinksInNodes,
   type TabBundleFile,
-} from './document-tabs-engine';
+} from 'platejs/workspace/document-tabs';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/registry/components/editor/dropdown-menu';
+
 import {
   BaseDocumentTabMainPlugin,
   BaseDocumentTabPlugin,

@@ -41,12 +41,6 @@ import {
   type Workspace,
 } from 'platejs/workspace';
 import { useWorkspaceTransclusion } from 'platejs/workspace/react';
-import * as React from 'react';
-
-import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
-
 import {
   applyStatusTrackerMutation,
   applyVoteMutation,
@@ -64,7 +58,13 @@ import {
   type UnlinkedMentionCandidate,
   type VoteMutation,
   type VotingTableData,
-} from './synced-block-engine';
+} from 'platejs/workspace/synced-block';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+
 import {
   attachSyncedBlockPortal,
   BaseSyncedBlockPlugin,

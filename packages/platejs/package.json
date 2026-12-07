@@ -439,6 +439,26 @@
       "import": "./dist/workspace/blobs/index.js",
       "default": "./dist/workspace/blobs/index.js"
     },
+    "./workspace/branch-inbox": {
+      "types": "./dist/workspace/branch-inbox/index.d.ts",
+      "import": "./dist/workspace/branch-inbox/index.js",
+      "default": "./dist/workspace/branch-inbox/index.js"
+    },
+    "./workspace/document-tabs": {
+      "types": "./dist/workspace/document-tabs/index.d.ts",
+      "import": "./dist/workspace/document-tabs/index.js",
+      "default": "./dist/workspace/document-tabs/index.js"
+    },
+    "./workspace/gitsync": {
+      "types": "./dist/workspace/gitsync/index.d.ts",
+      "import": "./dist/workspace/gitsync/index.js",
+      "default": "./dist/workspace/gitsync/index.js"
+    },
+    "./workspace/migrator": {
+      "types": "./dist/workspace/migrator/index.d.ts",
+      "import": "./dist/workspace/migrator/index.js",
+      "default": "./dist/workspace/migrator/index.js"
+    },
     "./workspace/query": {
       "types": "./dist/workspace/query/index.d.ts",
       "import": "./dist/workspace/query/index.js",
@@ -448,6 +468,16 @@
       "types": "./dist/workspace/server/index.d.ts",
       "import": "./dist/workspace/server/index.js",
       "default": "./dist/workspace/server/index.js"
+    },
+    "./workspace/supertags": {
+      "types": "./dist/workspace/supertags/index.d.ts",
+      "import": "./dist/workspace/supertags/index.js",
+      "default": "./dist/workspace/supertags/index.js"
+    },
+    "./workspace/synced-block": {
+      "types": "./dist/workspace/synced-block/index.d.ts",
+      "import": "./dist/workspace/synced-block/index.js",
+      "default": "./dist/workspace/synced-block/index.js"
     },
     "./workspace/react": {
       "types": "./dist/workspace/react/index.d.ts",
@@ -559,9 +589,15 @@
     "lint:partition:upload-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs upload-react",
     "lint:partition:workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace",
     "lint:partition:workspace-blobs": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace-blobs",
+    "lint:partition:workspace-branch-inbox": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace-branch-inbox",
+    "lint:partition:workspace-document-tabs": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace-document-tabs",
+    "lint:partition:workspace-gitsync": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace-gitsync",
+    "lint:partition:workspace-migrator": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace-migrator",
     "lint:partition:workspace-query": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace-query",
     "lint:partition:workspace-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace-react",
     "lint:partition:workspace-server": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace-server",
+    "lint:partition:workspace-supertags": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace-supertags",
+    "lint:partition:workspace-synced-block": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs workspace-synced-block",
     "prepack": "node ../../tooling/scripts/build-package-docs.mjs",
     "test": "node ../../tooling/scripts/run-entrypoint-package-task.mjs platejs test",
     "test:partition:ai": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai",
@@ -640,7 +676,13 @@
     "test:partition:upload-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs upload-react",
     "test:partition:workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace",
     "test:partition:workspace-blobs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-blobs",
+    "test:partition:workspace-branch-inbox": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-branch-inbox",
+    "test:partition:workspace-document-tabs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-document-tabs",
+    "test:partition:workspace-gitsync": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-gitsync",
+    "test:partition:workspace-migrator": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-migrator",
     "test:partition:workspace-query": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-query",
+    "test:partition:workspace-supertags": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-supertags",
+    "test:partition:workspace-synced-block": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-synced-block",
     "test:watch": "node ../../tooling/scripts/plate-pkg.cjs p:test:watch",
     "typecheck": "node ../../tooling/scripts/typecheck.mjs platejs"
   },

@@ -467,7 +467,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Cloudflare Worker and D1 store for a multi-doc branch review inbox, cross-doc comment triage, an MCP coding-agent loop, and hook snippets for Claude Code, Cursor, and T3 Code.',
     docHref: '/docs/pro/slices/branch-review',
     files: [
-      '@lib/branch-review/branch-inbox-engine.ts',
       '@lib/branch-review/branch-review-store.ts',
       '@lib/branch-review/branch-review-worker.ts',
       '@lib/branch-review/branch-review-mcp.ts',
@@ -475,11 +474,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     ],
     infra: 'Cloudflare Workers + D1',
     name: 'branch-review',
-    registryDependencies: [
-      '@plate/branch-inbox-engine',
-      '@plate/workspace-branch-inbox',
-      '@plate/diff',
-    ],
+    registryDependencies: ['@plate/workspace-branch-inbox', '@plate/diff'],
     relatedPluginHref: '/docs/diff',
     title: 'Branch Review Inbox & MCP Hooks',
   },
@@ -710,7 +705,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       '3-level nested document tabs engine, multi-tab /llms.txt and .md compiler with cross-tab links, and Cloudflare Worker/D1 handler.',
     docHref: '/docs/pro/slices/document-tabs',
     files: [
-      '@lib/document-tabs/document-tabs-engine.ts',
       '@lib/document-tabs/document-tabs-workspace.ts',
       '@lib/document-tabs/document-tabs-worker.ts',
       '@lib/document-tabs/README.md',
@@ -813,7 +807,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Source-span .md/.mdx diff-minimal patcher, GitHub App and GitLab provider adapters, webhook verifiers, 3-way conflict detector, and Worker/D1 sync handler.',
     docHref: '/docs/pro/slices/gitsync',
     files: [
-      '@lib/gitsync/gitsync-engine.ts',
       '@lib/gitsync/git-provider.ts',
       '@lib/gitsync/vault-bridge-sync.ts',
       '@lib/gitsync/gitsync-worker.ts',
@@ -1055,7 +1048,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Two-way synced-block and Loop component engine, shared-root Plate plugin, D1 hub with conflict-safe revisions, voting, and Durable Object fan-out.',
     docHref: '/docs/pro/slices/synced-block',
     files: [
-      '@lib/synced-block/synced-block-engine.ts',
       '@lib/synced-block/synced-block.ts',
       '@lib/synced-block/synced-block-worker.ts',
       '@lib/synced-block/README.md',
@@ -1133,7 +1125,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Standalone Cloudflare Worker that imports from Notion, Confluence, GitBook, and Mintlify in batches, re-hosts assets in R2, and quarantines risky files for Business.',
     docHref: '/docs/pro/slices/workspace-migrator',
     files: [
-      '@lib/workspace-migrator/workspace-migrator-engine.ts',
       '@lib/workspace-migrator/source-connectors.ts',
       '@lib/workspace-migrator/workspace-migrator-store.ts',
       '@lib/workspace-migrator/workspace-migrator-worker.ts',
@@ -1141,10 +1132,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     ],
     infra: 'Cloudflare Workers + D1 + R2',
     name: 'workspace-migrator',
-    registryDependencies: [
-      '@plate/workspace-migrator-engine',
-      '@plate/workspace-migrator',
-    ],
+    registryDependencies: ['@plate/workspace-migrator'],
     relatedPluginHref: '/docs/markdown',
     title: 'Workspace Migrator & Asset Re-Hosting Worker',
   },
@@ -1155,7 +1143,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Standalone Cloudflare Worker and D1 store for typed workspace records, JSON queries with cursor pagination, bounded formulas, and button actions ready for Business guards.',
     docHref: '/docs/pro/slices/workspace-types',
     files: [
-      '@lib/workspace-types/supertags-engine.ts',
       '@lib/workspace-types/workspace-types-store.ts',
       '@lib/workspace-types/workspace-types-query.ts',
       '@lib/workspace-types/workspace-types-worker.ts',
@@ -1163,7 +1150,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     ],
     infra: 'Cloudflare Workers + D1',
     name: 'workspace-types',
-    registryDependencies: ['@plate/supertags-engine', '@plate/supertags'],
+    registryDependencies: ['@plate/supertags'],
     relatedPluginHref: '/docs/records',
     title: 'Workspace Supertags & .base D1/JSON1 Worker',
   },

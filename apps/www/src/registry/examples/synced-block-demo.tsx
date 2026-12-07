@@ -10,6 +10,14 @@ import {
   parseDocId,
 } from 'platejs/workspace';
 import { WorkspaceProvider } from 'platejs/workspace/react';
+import {
+  buildComponentStateRoot,
+  createStatusTrackerData,
+  createVotingTableData,
+  SYNCED_BLOCK_TYPE,
+  type SyncedTransclusionScope,
+  toSyncedRootKey,
+} from 'platejs/workspace/synced-block';
 import * as React from 'react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
@@ -26,14 +34,6 @@ import {
   useWorkspaceSyncedTransclusion,
   WorkspaceDocLinkElement,
 } from '@/registry/components/editor/synced-block';
-import {
-  buildComponentStateRoot,
-  createStatusTrackerData,
-  createVotingTableData,
-  SYNCED_BLOCK_TYPE,
-  type SyncedTransclusionScope,
-  toSyncedRootKey,
-} from '@/registry/components/editor/synced-block-engine';
 import { Toolbar } from '@/registry/components/editor/toolbar';
 
 const requireDocId = (raw: string): DocId => {

@@ -1,14 +1,13 @@
 import { cn } from 'cn';
 import { EditorElement, type EditorElementProps } from 'platejs/static';
-import * as React from 'react';
-
 import {
   type SupertagBaseViewSpec,
   type SupertagDocumentRecord,
   type SupertagSchemaRegistry,
   evaluateSupertagBaseView,
   normalizeSupertagId,
-} from '@/registry/lib/supertags-engine';
+} from 'platejs/workspace/supertags';
+import * as React from 'react';
 
 import {
   BaseActionButtonPlugin,

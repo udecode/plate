@@ -14,6 +14,11 @@ import {
   type DocSummaryInput,
   parseDocId,
 } from 'platejs/workspace';
+import type {
+  BranchReviewComment,
+  BranchWriteSetPolicy,
+  WorkspaceRefactorPlan,
+} from 'platejs/workspace/branch-inbox';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -25,11 +30,6 @@ import {
   rebaseApprovedBranchFiles,
   WorkspaceBranchInbox,
 } from '@/registry/components/editor/workspace-branch-inbox';
-import type {
-  BranchReviewComment,
-  BranchWriteSetPolicy,
-  WorkspaceRefactorPlan,
-} from '@/registry/lib/branch-inbox-engine';
 
 const PLUGINS = [
   ...BasicNodesKit,

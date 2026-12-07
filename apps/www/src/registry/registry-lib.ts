@@ -53,19 +53,6 @@ export const registryLib: Registry['items'] = [
   {
     dependencies: [],
     description:
-      'Zero-dependency multi-doc WorkspaceBranch folder-tree review engine, write-set fence evaluator, rooted locked-block integrity checker, cross-doc comment triage, Plannotator feedback formatter, and atomic workspace find/replace planner.',
-    files: [
-      {
-        path: 'lib/branch-inbox-engine.ts',
-        type: 'registry:lib',
-      },
-    ],
-    name: 'branch-inbox-engine',
-    type: 'registry:lib',
-  },
-  {
-    dependencies: [],
-    description:
       'Zero-dependency meeting notes engine: bold-anchored shorthand enhancement planning, anchor preservation checks, transcript citation nodes, bounded proposal provenance, PII and speaker scrubbing, consent evaluation, and zero-audio retention leases.',
     files: [
       {
@@ -79,19 +66,6 @@ export const registryLib: Registry['items'] = [
   {
     dependencies: [],
     description:
-      'Zero-dependency #supertag C3 MRO multiple-inheritance engine with monotonic security lattices, accepted inline + #1 record extraction, .base YAML to #9 ShapeFilter and GeneratedColumnSpec compilation, bounded /= inline formulas, and declarative /button workspace action planning.',
-    files: [
-      {
-        path: 'lib/supertags-engine.ts',
-        type: 'registry:lib',
-      },
-    ],
-    name: 'supertags-engine',
-    type: 'registry:lib',
-  },
-  {
-    dependencies: [],
-    description:
       'Zero-dependency E2EE vault engine: BIP-39 12-word recovery phrases, commit-then-reveal emoji SAS device pairing, SVG QR codes, Shamir M-of-N escrow shares, and public-key-sealed, signed .platevault.enc archives with an opacity checker.',
     files: [
       {
@@ -100,19 +74,6 @@ export const registryLib: Registry['items'] = [
       },
     ],
     name: 'e2ee-vault-engine',
-    type: 'registry:lib',
-  },
-  {
-    dependencies: [],
-    description:
-      'Zero-dependency batch workspace migration engine for Notion ZIPs, Obsidian vaults, Logseq graphs, Evernote .enex, Confluence HTML/storage, and .docx folders with [[wikilink]] rewriting, Records materialization, Loss & Fidelity Ledger, and CloudSafe quarantine.',
-    files: [
-      {
-        path: 'lib/workspace-migrator-engine.ts',
-        type: 'registry:lib',
-      },
-    ],
-    name: 'workspace-migrator-engine',
     type: 'registry:lib',
   },
   {

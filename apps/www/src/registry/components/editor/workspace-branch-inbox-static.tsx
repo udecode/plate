@@ -1,5 +1,4 @@
 import { cn } from 'cn';
-
 import {
   type BranchDocChangeKind,
   type BranchFolderNode,
@@ -9,7 +8,7 @@ import {
   buildBranchFolderTree,
   evaluateBranchWriteSet,
   triageBranchComments,
-} from '@/registry/lib/branch-inbox-engine';
+} from 'platejs/workspace/branch-inbox';
 
 export interface WorkspaceBranchInboxStaticProps {
   branchId: string;

@@ -79,8 +79,14 @@ export const plateAdditionalEntries = [
   'src/timeline/index.ts',
   'src/workspace/index.ts',
   'src/workspace/blobs/index.ts',
+  'src/workspace/branch-inbox/index.ts',
+  'src/workspace/document-tabs/index.ts',
+  'src/workspace/gitsync/index.ts',
+  'src/workspace/migrator/index.ts',
   'src/workspace/query/index.ts',
   'src/workspace/server/index.ts',
+  'src/workspace/supertags/index.ts',
+  'src/workspace/synced-block/index.ts',
   'src/workspace/react/index.ts',
 ] as const;
 

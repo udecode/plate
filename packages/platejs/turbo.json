@@ -118,9 +118,15 @@
         "lint:partition:upload-react",
         "lint:partition:workspace",
         "lint:partition:workspace-blobs",
+        "lint:partition:workspace-branch-inbox",
+        "lint:partition:workspace-document-tabs",
+        "lint:partition:workspace-gitsync",
+        "lint:partition:workspace-migrator",
         "lint:partition:workspace-query",
         "lint:partition:workspace-react",
-        "lint:partition:workspace-server"
+        "lint:partition:workspace-server",
+        "lint:partition:workspace-supertags",
+        "lint:partition:workspace-synced-block"
       ],
       "inputs": [
         "$TURBO_ROOT$/config/workspace-source-entries.mjs",
@@ -367,8 +373,14 @@
         "!src/testing/**",
         "!src/workspace/**",
         "!src/workspace/blobs/**",
+        "!src/workspace/branch-inbox/**",
+        "!src/workspace/document-tabs/**",
+        "!src/workspace/gitsync/**",
+        "!src/workspace/migrator/**",
         "!src/workspace/query/**",
         "!src/workspace/server/**",
+        "!src/workspace/supertags/**",
+        "!src/workspace/synced-block/**",
         "!src/workspace/react/**",
         "!src/features/basic-nodes/**",
         "!src/features/basic-styles/**",
@@ -555,12 +567,30 @@
         "!test/workspace/blobs/**",
         "!test/workspace/blobs.*",
         "!test/workspace/blobs-*",
+        "!test/workspace/branch-inbox/**",
+        "!test/workspace/branch-inbox.*",
+        "!test/workspace/branch-inbox-*",
+        "!test/workspace/document-tabs/**",
+        "!test/workspace/document-tabs.*",
+        "!test/workspace/document-tabs-*",
+        "!test/workspace/gitsync/**",
+        "!test/workspace/gitsync.*",
+        "!test/workspace/gitsync-*",
+        "!test/workspace/migrator/**",
+        "!test/workspace/migrator.*",
+        "!test/workspace/migrator-*",
         "!test/workspace/query/**",
         "!test/workspace/query.*",
         "!test/workspace/query-*",
         "!test/workspace/server/**",
         "!test/workspace/server.*",
         "!test/workspace/server-*",
+        "!test/workspace/supertags/**",
+        "!test/workspace/supertags.*",
+        "!test/workspace/supertags-*",
+        "!test/workspace/synced-block/**",
+        "!test/workspace/synced-block.*",
+        "!test/workspace/synced-block-*",
         "!test/workspace/react/**",
         "!test/workspace/react.*",
         "!test/workspace/react-*",
@@ -1595,12 +1625,30 @@
         "!test/workspace/blobs/**",
         "!test/workspace/blobs.*",
         "!test/workspace/blobs-*",
+        "!test/workspace/branch-inbox/**",
+        "!test/workspace/branch-inbox.*",
+        "!test/workspace/branch-inbox-*",
+        "!test/workspace/document-tabs/**",
+        "!test/workspace/document-tabs.*",
+        "!test/workspace/document-tabs-*",
+        "!test/workspace/gitsync/**",
+        "!test/workspace/gitsync.*",
+        "!test/workspace/gitsync-*",
+        "!test/workspace/migrator/**",
+        "!test/workspace/migrator.*",
+        "!test/workspace/migrator-*",
         "!test/workspace/query/**",
         "!test/workspace/query.*",
         "!test/workspace/query-*",
         "!test/workspace/server/**",
         "!test/workspace/server.*",
         "!test/workspace/server-*",
+        "!test/workspace/supertags/**",
+        "!test/workspace/supertags.*",
+        "!test/workspace/supertags-*",
+        "!test/workspace/synced-block/**",
+        "!test/workspace/synced-block.*",
+        "!test/workspace/synced-block-*",
         "!test/workspace/react/**",
         "!test/workspace/react.*",
         "!test/workspace/react-*",
@@ -2126,8 +2174,14 @@
       "inputs": [
         "src/workspace/**",
         "!src/workspace/blobs/**",
+        "!src/workspace/branch-inbox/**",
+        "!src/workspace/document-tabs/**",
+        "!src/workspace/gitsync/**",
+        "!src/workspace/migrator/**",
         "!src/workspace/query/**",
         "!src/workspace/server/**",
+        "!src/workspace/supertags/**",
+        "!src/workspace/synced-block/**",
         "!src/workspace/react/**",
         "test/workspace/**",
         "test/workspace.*",
@@ -2135,12 +2189,30 @@
         "!test/workspace/blobs/**",
         "!test/workspace/blobs.*",
         "!test/workspace/blobs-*",
+        "!test/workspace/branch-inbox/**",
+        "!test/workspace/branch-inbox.*",
+        "!test/workspace/branch-inbox-*",
+        "!test/workspace/document-tabs/**",
+        "!test/workspace/document-tabs.*",
+        "!test/workspace/document-tabs-*",
+        "!test/workspace/gitsync/**",
+        "!test/workspace/gitsync.*",
+        "!test/workspace/gitsync-*",
+        "!test/workspace/migrator/**",
+        "!test/workspace/migrator.*",
+        "!test/workspace/migrator-*",
         "!test/workspace/query/**",
         "!test/workspace/query.*",
         "!test/workspace/query-*",
         "!test/workspace/server/**",
         "!test/workspace/server.*",
         "!test/workspace/server-*",
+        "!test/workspace/supertags/**",
+        "!test/workspace/supertags.*",
+        "!test/workspace/supertags-*",
+        "!test/workspace/synced-block/**",
+        "!test/workspace/synced-block.*",
+        "!test/workspace/synced-block-*",
         "!test/workspace/react/**",
         "!test/workspace/react.*",
         "!test/workspace/react-*"
@@ -2156,6 +2228,54 @@
         "test/workspace/blobs/**",
         "test/workspace/blobs.*",
         "test/workspace/blobs-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:workspace-branch-inbox": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/workspace/branch-inbox/**",
+        "test/workspace/branch-inbox/**",
+        "test/workspace/branch-inbox.*",
+        "test/workspace/branch-inbox-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:workspace-document-tabs": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/workspace/document-tabs/**",
+        "test/workspace/document-tabs/**",
+        "test/workspace/document-tabs.*",
+        "test/workspace/document-tabs-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:workspace-gitsync": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/workspace/gitsync/**",
+        "test/workspace/gitsync/**",
+        "test/workspace/gitsync.*",
+        "test/workspace/gitsync-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:workspace-migrator": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/workspace/migrator/**",
+        "test/workspace/migrator/**",
+        "test/workspace/migrator.*",
+        "test/workspace/migrator-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -2192,6 +2312,30 @@
         "test/workspace/server/**",
         "test/workspace/server.*",
         "test/workspace/server-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:workspace-supertags": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/workspace/supertags/**",
+        "test/workspace/supertags/**",
+        "test/workspace/supertags.*",
+        "test/workspace/supertags-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:workspace-synced-block": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/workspace/synced-block/**",
+        "test/workspace/synced-block/**",
+        "test/workspace/synced-block.*",
+        "test/workspace/synced-block-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -2495,8 +2639,14 @@
         "!src/testing/**",
         "!src/workspace/**",
         "!src/workspace/blobs/**",
+        "!src/workspace/branch-inbox/**",
+        "!src/workspace/document-tabs/**",
+        "!src/workspace/gitsync/**",
+        "!src/workspace/migrator/**",
         "!src/workspace/query/**",
         "!src/workspace/server/**",
+        "!src/workspace/supertags/**",
+        "!src/workspace/synced-block/**",
         "!src/workspace/react/**",
         "!src/features/basic-nodes/**",
         "!src/features/basic-styles/**",
@@ -3812,8 +3962,14 @@
       "inputs": [
         "src/workspace/**",
         "!src/workspace/blobs/**",
+        "!src/workspace/branch-inbox/**",
+        "!src/workspace/document-tabs/**",
+        "!src/workspace/gitsync/**",
+        "!src/workspace/migrator/**",
         "!src/workspace/query/**",
         "!src/workspace/server/**",
+        "!src/workspace/supertags/**",
+        "!src/workspace/synced-block/**",
         "!src/workspace/react/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
@@ -3832,6 +3988,64 @@
       ],
       "inputs": [
         "src/workspace/blobs/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:workspace-branch-inbox": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/workspace/branch-inbox/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:workspace-document-tabs": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/workspace/document-tabs/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:workspace-gitsync": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:edge-crypto",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/workspace/gitsync/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:workspace-migrator": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:edge-crypto",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/workspace/migrator/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -3880,6 +4094,32 @@
       ],
       "inputs": [
         "src/workspace/server/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:workspace-supertags": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/workspace/supertags/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:workspace-synced-block": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/workspace/synced-block/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -4011,7 +4251,13 @@
         "test:partition:upload-react",
         "test:partition:workspace",
         "test:partition:workspace-blobs",
-        "test:partition:workspace-query"
+        "test:partition:workspace-branch-inbox",
+        "test:partition:workspace-document-tabs",
+        "test:partition:workspace-gitsync",
+        "test:partition:workspace-migrator",
+        "test:partition:workspace-query",
+        "test:partition:workspace-supertags",
+        "test:partition:workspace-synced-block"
       ],
       "inputs": [
         "$TURBO_ROOT$/config/workspace-source-entries.mjs",
@@ -4503,8 +4749,14 @@
         "!src/testing/**",
         "!src/workspace/**",
         "!src/workspace/blobs/**",
+        "!src/workspace/branch-inbox/**",
+        "!src/workspace/document-tabs/**",
+        "!src/workspace/gitsync/**",
+        "!src/workspace/migrator/**",
         "!src/workspace/query/**",
         "!src/workspace/server/**",
+        "!src/workspace/supertags/**",
+        "!src/workspace/synced-block/**",
         "!src/workspace/react/**",
         "!src/features/basic-nodes/**",
         "!src/features/basic-styles/**",
@@ -4691,12 +4943,30 @@
         "!test/workspace/blobs/**",
         "!test/workspace/blobs.*",
         "!test/workspace/blobs-*",
+        "!test/workspace/branch-inbox/**",
+        "!test/workspace/branch-inbox.*",
+        "!test/workspace/branch-inbox-*",
+        "!test/workspace/document-tabs/**",
+        "!test/workspace/document-tabs.*",
+        "!test/workspace/document-tabs-*",
+        "!test/workspace/gitsync/**",
+        "!test/workspace/gitsync.*",
+        "!test/workspace/gitsync-*",
+        "!test/workspace/migrator/**",
+        "!test/workspace/migrator.*",
+        "!test/workspace/migrator-*",
         "!test/workspace/query/**",
         "!test/workspace/query.*",
         "!test/workspace/query-*",
         "!test/workspace/server/**",
         "!test/workspace/server.*",
         "!test/workspace/server-*",
+        "!test/workspace/supertags/**",
+        "!test/workspace/supertags.*",
+        "!test/workspace/supertags-*",
+        "!test/workspace/synced-block/**",
+        "!test/workspace/synced-block.*",
+        "!test/workspace/synced-block-*",
         "!test/workspace/react/**",
         "!test/workspace/react.*",
         "!test/workspace/react-*",
@@ -6358,12 +6628,30 @@
         "!test/workspace/blobs/**",
         "!test/workspace/blobs.*",
         "!test/workspace/blobs-*",
+        "!test/workspace/branch-inbox/**",
+        "!test/workspace/branch-inbox.*",
+        "!test/workspace/branch-inbox-*",
+        "!test/workspace/document-tabs/**",
+        "!test/workspace/document-tabs.*",
+        "!test/workspace/document-tabs-*",
+        "!test/workspace/gitsync/**",
+        "!test/workspace/gitsync.*",
+        "!test/workspace/gitsync-*",
+        "!test/workspace/migrator/**",
+        "!test/workspace/migrator.*",
+        "!test/workspace/migrator-*",
         "!test/workspace/query/**",
         "!test/workspace/query.*",
         "!test/workspace/query-*",
         "!test/workspace/server/**",
         "!test/workspace/server.*",
         "!test/workspace/server-*",
+        "!test/workspace/supertags/**",
+        "!test/workspace/supertags.*",
+        "!test/workspace/supertags-*",
+        "!test/workspace/synced-block/**",
+        "!test/workspace/synced-block.*",
+        "!test/workspace/synced-block-*",
         "!test/workspace/react/**",
         "!test/workspace/react.*",
         "!test/workspace/react-*",
@@ -7170,8 +7458,14 @@
       "inputs": [
         "src/workspace/**",
         "!src/workspace/blobs/**",
+        "!src/workspace/branch-inbox/**",
+        "!src/workspace/document-tabs/**",
+        "!src/workspace/gitsync/**",
+        "!src/workspace/migrator/**",
         "!src/workspace/query/**",
         "!src/workspace/server/**",
+        "!src/workspace/supertags/**",
+        "!src/workspace/synced-block/**",
         "!src/workspace/react/**",
         "test/workspace/**",
         "test/workspace.*",
@@ -7179,12 +7473,30 @@
         "!test/workspace/blobs/**",
         "!test/workspace/blobs.*",
         "!test/workspace/blobs-*",
+        "!test/workspace/branch-inbox/**",
+        "!test/workspace/branch-inbox.*",
+        "!test/workspace/branch-inbox-*",
+        "!test/workspace/document-tabs/**",
+        "!test/workspace/document-tabs.*",
+        "!test/workspace/document-tabs-*",
+        "!test/workspace/gitsync/**",
+        "!test/workspace/gitsync.*",
+        "!test/workspace/gitsync-*",
+        "!test/workspace/migrator/**",
+        "!test/workspace/migrator.*",
+        "!test/workspace/migrator-*",
         "!test/workspace/query/**",
         "!test/workspace/query.*",
         "!test/workspace/query-*",
         "!test/workspace/server/**",
         "!test/workspace/server.*",
         "!test/workspace/server-*",
+        "!test/workspace/supertags/**",
+        "!test/workspace/supertags.*",
+        "!test/workspace/supertags-*",
+        "!test/workspace/synced-block/**",
+        "!test/workspace/synced-block.*",
+        "!test/workspace/synced-block-*",
         "!test/workspace/react/**",
         "!test/workspace/react.*",
         "!test/workspace/react-*",
@@ -7236,6 +7548,110 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "test:partition:workspace-branch-inbox": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:workspace-branch-inbox",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/workspace/branch-inbox/**",
+        "test/workspace/branch-inbox/**",
+        "test/workspace/branch-inbox.*",
+        "test/workspace/branch-inbox-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:workspace-document-tabs": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:workspace-document-tabs",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/workspace/document-tabs/**",
+        "test/workspace/document-tabs/**",
+        "test/workspace/document-tabs.*",
+        "test/workspace/document-tabs-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:workspace-gitsync": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:workspace-gitsync",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/workspace/gitsync/**",
+        "test/workspace/gitsync/**",
+        "test/workspace/gitsync.*",
+        "test/workspace/gitsync-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:workspace-migrator": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:workspace",
+        "source-hash:partition:workspace-migrator",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/workspace/migrator/**",
+        "test/workspace/migrator/**",
+        "test/workspace/migrator.*",
+        "test/workspace/migrator-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "test:partition:workspace-query": {
       "cache": true,
       "dependsOn": [
@@ -7248,6 +7664,59 @@
         "test/workspace/query/**",
         "test/workspace/query.*",
         "test/workspace/query-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:workspace-supertags": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:workspace",
+        "source-hash:partition:workspace-query",
+        "source-hash:partition:workspace-supertags",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/workspace/supertags/**",
+        "test/workspace/supertags/**",
+        "test/workspace/supertags.*",
+        "test/workspace/supertags-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:workspace-synced-block": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:workspace-synced-block",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/workspace/synced-block/**",
+        "test/workspace/synced-block/**",
+        "test/workspace/synced-block.*",
+        "test/workspace/synced-block-*",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json"
       ],
       "env": [

@@ -1,6 +1,5 @@
 import type { EditorDocumentValue } from 'platejs';
 import { type DocId, parseDocId } from 'platejs/workspace';
-
 import {
   SUPERTAG_PROPS_RECORD_KEY,
   SUPERTAG_PROPS_RECORD_SET,
@@ -10,7 +9,7 @@ import {
   type SupertagSchemaRegistry,
   type WorkspaceButtonDefinition,
   deriveSupertagGeneratedColumns,
-} from '@/registry/lib/supertags-engine';
+} from 'platejs/workspace/supertags';
 
 export { createSqliteWasmDriver } from './workspace-query-value';
 
