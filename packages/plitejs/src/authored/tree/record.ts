@@ -2546,6 +2546,7 @@ const recordSteps = (
             moveRole: sub.role,
             oneText: input.oneText ?? (() => false),
             origin: step.origin,
+            pairMove: !step.internalMove,
             standing: input.standing,
             commitWriteId: input.commitWriteId,
             selectionBefore:
@@ -2947,6 +2948,7 @@ type RecorderOptions = Readonly<{
   moveRole: 'landing' | 'source' | null;
   oneText: (type: string) => boolean;
   origin: DraftStepOrigin;
+  pairMove: boolean;
   selectionBefore: number | null;
   source: DraftStepSource;
   standing: Standing;
@@ -3942,8 +3944,23 @@ class RootRecorder {
     const left = stores
       ? []
       : this.struckBlocksTheLandingRefuses(copyFrom, copyTo, landing.before);
+    const ownDeleteIncarnation = incarnationOf(this.options.markOf('delete'));
+    const hasOwnStrikeInSource = this.index
+      .slice(copyFrom, copyTo)
+      .tokens.some(
+        (token) =>
+          token.kind === 'open' &&
+          this.marks(token.props).some(
+            (mark) =>
+              mark.kind === 'delete' &&
+              incarnationOf(mark) === ownDeleteIncarnation
+          )
+      );
     const moveId =
-      stores || isEditingChange(this.options.changeId)
+      stores ||
+      !this.options.pairMove ||
+      isEditingChange(this.options.changeId) ||
+      hasOwnStrikeInSource
         ? undefined
         : this.options.createTagId();
     const inCopy = (position: number) =>

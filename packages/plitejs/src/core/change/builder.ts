@@ -416,6 +416,7 @@ export type DraftStep = Readonly<{
   indexedAfter: ReadonlyMap<string, DocumentIndex>;
   indexedBefore: ReadonlyMap<string, DocumentIndex>;
   change: DocumentChange;
+  internalMove?: boolean;
   move: DraftStepMove | null;
   origin: DraftStepOrigin;
   source: DraftStepSource;
@@ -1393,6 +1394,7 @@ export class ChangeDraft {
       facts?: ChangeFacts;
       fit?: DraftStep['fit'];
       indexedAfter?: ReadonlyMap<string, DocumentIndex>;
+      internalMove?: boolean;
       origin?: DraftStepOrigin;
       relocations?: readonly Relocation[];
       v4Recorded?: boolean;
@@ -1549,6 +1551,7 @@ export class ChangeDraft {
             ...(carried?.length ? { carried } : {}),
             ...(options.drops?.length ? { drops: options.drops } : {}),
             ...(options.fit ? { fit: options.fit } : {}),
+            ...(options.internalMove ? { internalMove: true } : {}),
             facts,
           })
         );
@@ -1741,6 +1744,7 @@ export class ChangeDraft {
       facts?: ChangeFacts;
       fit?: DraftStep['fit'];
       indexedAfter?: ReadonlyMap<string, DocumentIndex>;
+      internalMove?: boolean;
       origin?: DraftStepOrigin;
       recordsAfter?: RecordStore;
       runtimeCandidates?: ReadonlyMap<
@@ -2482,7 +2486,10 @@ export class ChangeDraft {
     root: string,
     path: readonly number[],
     newPath: readonly number[],
-    options: Readonly<{ preservesRepresentation?: boolean }> = {}
+    options: Readonly<{
+      internalMove?: boolean;
+      preservesRepresentation?: boolean;
+    }> = {}
   ) {
     const document = this.getIndex(root);
     const wasCanonical = this.cursor.validationCursor.canonical;
@@ -2504,7 +2511,8 @@ export class ChangeDraft {
         ),
         heirs: [],
         merges: [],
-      }
+      },
+      options.internalMove
     );
 
     if (wasCanonical && options.preservesRepresentation) {
@@ -2952,7 +2960,8 @@ export class ChangeDraft {
       heirs: Heir[];
       mends?: Mend[];
       merges: Merge[];
-    }>
+    }>,
+    internalMove?: boolean
   ) {
     return this.apply(
       createInternalDocumentChange(
@@ -2964,6 +2973,7 @@ export class ChangeDraft {
         indexedAfter: indexedAfter
           ? new Map([[root, indexedAfter]])
           : undefined,
+        ...(internalMove ? { internalMove: true } : {}),
         origin,
         relocations,
         v4Recorded: true,

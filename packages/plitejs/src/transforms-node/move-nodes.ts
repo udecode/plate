@@ -20,7 +20,11 @@ import { getDefined } from '../internal/get-defined';
 import { refuseMemberCrossingNodes } from '../transforms-text/delete-text';
 import { normalizeNodeMatch } from '../utils/node-match';
 
-export const moveNodes = ((editor: Editor, options: NodeMoveNodesOptions) => {
+export const moveNodesInternal = (
+  editor: Editor,
+  options: NodeMoveNodesOptions,
+  internal: Readonly<{ internalMove?: boolean }> = {}
+) => {
   runEditorTransaction(editor, (tx) => {
     const { to, mode = 'lowest', voids = false } = options;
     const at = tx.resolveTarget({ at: options.at });
@@ -59,6 +63,7 @@ export const moveNodes = ((editor: Editor, options: NodeMoveNodesOptions) => {
 
           applyBuiltDocumentChange(editor, (builder, root) =>
             builder.moveNode(root, at, effectiveTo, {
+              ...(internal.internalMove ? { internalMove: true } : {}),
               preservesRepresentation:
                 at.length === effectiveTo.length &&
                 PathApi.equals(at.slice(0, -1), effectiveTo.slice(0, -1)) &&
@@ -102,7 +107,9 @@ export const moveNodes = ((editor: Editor, options: NodeMoveNodesOptions) => {
       }
 
       applyBuiltDocumentChange(editor, (builder, root) =>
-        builder.moveNode(root, path, newPath)
+        builder.moveNode(root, path, newPath, {
+          ...(internal.internalMove ? { internalMove: true } : {}),
+        })
       );
 
       if (PathApi.isSibling(newPath, path) && PathApi.isAfter(newPath, path)) {
@@ -112,4 +119,8 @@ export const moveNodes = ((editor: Editor, options: NodeMoveNodesOptions) => {
 
     toAnchor.release();
   });
+};
+
+export const moveNodes = ((editor: Editor, options: NodeMoveNodesOptions) => {
+  moveNodesInternal(editor, options);
 }) as NodeMutationMethods['moveNodes'];

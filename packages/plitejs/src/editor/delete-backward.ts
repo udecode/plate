@@ -26,7 +26,7 @@ import { type Path, PathApi } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
 import { type NodeSelection, SelectionApi } from '../interfaces/selection';
-import { moveNodes } from '../transforms-node/move-nodes';
+import { moveNodesInternal } from '../transforms-node/move-nodes';
 import { removeNodes } from '../transforms-node/remove-nodes';
 import { deleteText } from '../transforms-text/delete-text';
 import type { TextUnit } from '../types/types';
@@ -381,11 +381,15 @@ const tryApplyLeadingInlineVoidBoundaryDelete = (
     const sourcePath = [...block[1], sourceChildIndex];
 
     for (let index = 0; index < childrenToMove.length; index++) {
-      moveNodes(editor, {
-        at: sourcePath,
-        to: [...previousPath, insertIndex + index],
-        voids: true,
-      });
+      moveNodesInternal(
+        editor,
+        {
+          at: sourcePath,
+          to: [...previousPath, insertIndex + index],
+          voids: true,
+        },
+        { internalMove: true }
+      );
     }
     removeNodes(editor, { at: block[1], voids: true });
     const target = withRootPoint(previousEnd, root);

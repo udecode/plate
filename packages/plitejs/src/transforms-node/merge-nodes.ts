@@ -42,7 +42,7 @@ import { select } from '../transforms-selection/select';
 import { removeText } from '../transforms-text/delete-text';
 import { formatDebugValue } from '../utils/format-debug-value';
 import { normalizeNodeMatch } from '../utils/node-match';
-import { moveNodes } from './move-nodes';
+import { moveNodesInternal } from './move-nodes';
 import { removeNodes } from './remove-nodes';
 
 const readAbove = (editor: Editor, options?: EditorAboveOptions<Ancestor>) =>
@@ -373,7 +373,11 @@ export const mergeNodes = ((
     // If the node isn't already the next sibling of the previous node, move
     // it so that it is before merging.
     if (!isPreviousSibling) {
-      moveNodes(editor, { at: path, to: newPath, voids });
+      moveNodesInternal(
+        editor,
+        { at: path, to: newPath, voids },
+        { internalMove: true }
+      );
     }
 
     // If there was going to be an empty ancestor of the node that was merged,
