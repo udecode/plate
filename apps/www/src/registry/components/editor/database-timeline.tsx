@@ -16,6 +16,8 @@ import {
   NewRowButton,
   resolveDateProperty,
   rowDay,
+  RowTitle,
+  usePendingTitleEdit,
   ViewSelect,
 } from './database-views';
 
@@ -48,15 +50,18 @@ const MONTH_LABEL = new Intl.DateTimeFormat('en-US', {
 
 export function DatabaseTimeline({
   database,
+  edit,
   hasActiveQuery,
   onAddRow,
   onClearQuery,
   onPatchConfig,
   openPage,
+  pendingNewRowId,
   rows,
   view,
 }: LayoutProps & { onPatchConfig: (patch: ViewConfigPatch) => void }) {
   const [scale, setScale] = useState<Scale>('month');
+  const [editingId, setEditingId] = usePendingTitleEdit(pendingNewRowId, rows);
   const scroller = useRef<HTMLDivElement>(null);
   const candidates = dateProperties(database.properties);
   const dateProperty = resolveDateProperty(database.properties, view);
@@ -169,17 +174,14 @@ export function DatabaseTimeline({
                 <span className="flex size-4 shrink-0 items-center justify-center text-xs text-muted-foreground">
                   {row.icon ?? <FileTextIcon className="size-3.5" />}
                 </span>
-                <button
-                  className={cn(
-                    'min-w-0 truncate text-left text-sm hover:underline disabled:no-underline',
-                    !row.title && 'text-muted-foreground'
-                  )}
-                  disabled={!row.canOpen}
-                  onClick={() => openPage(row.id)}
-                  type="button"
-                >
-                  {row.title || 'Untitled'}
-                </button>
+                <RowTitle
+                  className="min-w-0 flex-1 text-sm font-normal"
+                  edit={edit}
+                  editing={editingId === row.id}
+                  onDone={() => setEditingId(null)}
+                  openPage={openPage}
+                  row={row}
+                />
               </div>
             ))}
           </div>

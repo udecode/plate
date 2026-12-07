@@ -1,5 +1,6 @@
 'use client';
 
+import { cn } from 'cn';
 import * as React from 'react';
 
 import {
@@ -85,6 +86,7 @@ function resolveTooltipPortalContainer(
 }
 
 export function TooltipContent({
+  className,
   container,
   ...props
 }: React.ComponentProps<typeof ShadcnTooltipContent>) {
@@ -97,5 +99,14 @@ export function TooltipContent({
   const resolvedContainer =
     container ?? resolveTooltipPortalContainer(anchor?.triggerEl) ?? clientBody;
 
-  return <ShadcnTooltipContent container={resolvedContainer} {...props} />;
+  return (
+    <ShadcnTooltipContent
+      className={cn(
+        'data-closed:hidden data-closed:animate-none data-instant:animate-none',
+        className
+      )}
+      container={resolvedContainer}
+      {...props}
+    />
+  );
 }

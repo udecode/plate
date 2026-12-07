@@ -1,5 +1,5 @@
 {
-  "generation": "996713b36a1abdb419867b12538c28b4aed5b9cf0136e3db3bccf75d160058a9",
+  "generation": "516f798945163efc416e2a0a063f6ebc435f06d0a03337032474335327ef0bf1",
   "registries": {
     "ui-sdk": {
       "homepage": "https://platejs.org",
@@ -2910,6 +2910,9 @@
           "name": "editor-tooltip",
           "title": "Editor Tooltip",
           "type": "registry:component",
+          "dependencies": [
+            "cn"
+          ],
           "registryDependencies": [
             "tooltip"
           ]
@@ -18519,6 +18522,9 @@
           "name": "editor-tooltip",
           "title": "Editor Tooltip",
           "type": "registry:component",
+          "dependencies": [
+            "cn"
+          ],
           "registryDependencies": [
             "tooltip"
           ]
@@ -34125,6 +34131,9 @@
           "name": "editor-tooltip",
           "title": "Editor Tooltip",
           "type": "registry:component",
+          "dependencies": [
+            "cn"
+          ],
           "registryDependencies": [
             "tooltip"
           ]

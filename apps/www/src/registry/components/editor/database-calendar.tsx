@@ -27,6 +27,8 @@ import {
   parseDayKey,
   resolveDateProperty,
   rowDay,
+  RowTitle,
+  usePendingTitleEdit,
   ViewSelect,
 } from './database-views';
 
@@ -58,13 +60,41 @@ export function rowAccent(
 
 function EventChip({
   accent,
+  edit,
+  editing = false,
+  onDone,
   onOpen,
   row,
 }: {
   accent: OptionColor | null;
   onOpen: () => void;
   row: DatabaseRow;
+  edit?: LayoutProps['edit'];
+  editing?: boolean;
+  onDone?: () => void;
 }) {
+  if (edit && editing) {
+    return (
+      <div className="flex w-full min-w-0 items-center gap-1 rounded bg-muted px-1 py-0.5 text-left text-xs leading-4 text-foreground">
+        <span
+          aria-hidden="true"
+          className={cn(
+            'size-1.5 shrink-0 rounded-full',
+            accent ? OPTION_DOT_CLASSES[accent] : 'bg-muted-foreground/40'
+          )}
+        />
+        <RowTitle
+          className="h-4 min-w-0 flex-1 text-xs leading-4 font-normal"
+          edit={edit}
+          editing
+          onDone={onDone ?? (() => {})}
+          openPage={onOpen}
+          row={row}
+        />
+      </div>
+    );
+  }
+
   return (
     <button
       className="flex w-full min-w-0 items-center gap-1 rounded bg-muted px-1 py-0.5 text-left text-xs leading-4 text-foreground transition-colors hover:bg-accent disabled:cursor-default sm:text-xs"
@@ -89,11 +119,13 @@ function EventChip({
 
 export function DatabaseCalendar({
   database,
+  edit,
   hasActiveQuery,
   onAddRow,
   onClearQuery,
   onPatchConfig,
   openPage,
+  pendingNewRowId,
   rows,
   view,
 }: LayoutProps & { onPatchConfig: (patch: ViewConfigPatch) => void }) {
@@ -103,6 +135,8 @@ export function DatabaseCalendar({
     return new Date(today.getFullYear(), today.getMonth(), 1);
   });
   const [undatedOpen, setUndatedOpen] = useState(false);
+  const [editingId, setEditingId] = usePendingTitleEdit(pendingNewRowId, rows);
+  const [revealedEditId, setRevealedEditId] = useState<string | null>(null);
   const candidates = dateProperties(database.properties);
   const dateProperty = resolveDateProperty(database.properties, view);
   const canCreateOnDay = Boolean(onAddRow && dateProperty?.type === 'date');
@@ -122,6 +156,28 @@ export function DatabaseCalendar({
 
     bucket.push(row);
     byDay.set(day, bucket);
+  }
+
+  if (editingId && editingId !== revealedEditId) {
+    const editingRow = rows.find((row) => row.id === editingId);
+
+    if (editingRow) {
+      setRevealedEditId(editingId);
+      const editingDay = rowDay(dateProperty, editingRow);
+
+      if (!editingDay) {
+        if (!undatedOpen) setUndatedOpen(true);
+      } else {
+        const parsed = parseDayKey(editingDay);
+
+        if (
+          parsed.getFullYear() !== month.getFullYear() ||
+          parsed.getMonth() !== month.getMonth()
+        ) {
+          setMonth(new Date(parsed.getFullYear(), parsed.getMonth(), 1));
+        }
+      }
+    }
   }
 
   const offset = month.getDay();
@@ -210,6 +266,14 @@ export function DatabaseCalendar({
           {days.map((date, index) => {
             const key = dayKey(date);
             const events = byDay.get(key) ?? [];
+            const editingIndex = editingId
+              ? events.findIndex((row) => row.id === editingId)
+              : -1;
+            const editingEvent =
+              editingIndex >= MAX_CHIPS ? events[editingIndex] : undefined;
+            const visibleEvents = editingEvent
+              ? [...events.slice(0, MAX_CHIPS - 1), editingEvent]
+              : events.slice(0, MAX_CHIPS);
             const inMonth = date.getMonth() === month.getMonth();
             const isToday = key === today;
 
@@ -252,10 +316,13 @@ export function DatabaseCalendar({
                     </button>
                   )}
                 </div>
-                {events.slice(0, MAX_CHIPS).map((row) => (
+                {visibleEvents.map((row) => (
                   <EventChip
                     accent={rowAccent(database.properties, row)}
+                    edit={edit}
+                    editing={editingId === row.id}
                     key={row.id}
+                    onDone={() => setEditingId(null)}
                     onOpen={() => openPage(row.id)}
                     row={row}
                   />
@@ -317,7 +384,10 @@ export function DatabaseCalendar({
               {undated.map((row) => (
                 <EventChip
                   accent={rowAccent(database.properties, row)}
+                  edit={edit}
+                  editing={editingId === row.id}
                   key={row.id}
+                  onDone={() => setEditingId(null)}
                   onOpen={() => openPage(row.id)}
                   row={row}
                 />

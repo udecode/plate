@@ -1,9 +1,28 @@
 'use client';
 
-// biome-ignore lint/performance/noBarrelFile: This adapter owns one stable tooltip API across registry bases.
-export {
+import { cn } from 'cn';
+import * as React from 'react';
+
+import {
   Tooltip,
-  TooltipContent,
+  TooltipContent as ShadcnTooltipContent,
   TooltipProvider,
   TooltipTrigger,
 } from '@/registry/bases/base/ui/tooltip';
+
+export function TooltipContent({
+  className,
+  ...props
+}: React.ComponentProps<typeof ShadcnTooltipContent>) {
+  return (
+    <ShadcnTooltipContent
+      className={cn(
+        'data-closed:hidden data-closed:animate-none data-instant:animate-none',
+        className
+      )}
+      {...props}
+    />
+  );
+}
+
+export { Tooltip, TooltipProvider, TooltipTrigger };

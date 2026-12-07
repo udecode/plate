@@ -150,7 +150,15 @@ export function ToolbarButton({
   return (
     <Tooltip {...tooltipProps}>
       <TooltipTrigger render={button} {...tooltipTriggerProps} />
-      <TooltipContent container={body} sideOffset={4} {...tooltipContentProps}>
+      <TooltipContent
+        container={body}
+        sideOffset={4}
+        {...tooltipContentProps}
+        className={cn(
+          'data-closed:hidden data-closed:animate-none data-instant:animate-none',
+          tooltipContentProps?.className
+        )}
+      >
         {tooltip}
       </TooltipContent>
     </Tooltip>

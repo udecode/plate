@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-fix-dnd-callout-tooltip-database-ui",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-fix-dnd-callout-tooltip-database-ui.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix block-link hash navigation, block menu overflow, callout handle overlap and icon alignment, tooltip close artifacts, and database Calendar/Timeline row focus",
+  "targets": [
+    {
+      "name": "dnd",
+      "files": ["apps/www/src/registry/components/editor/dnd.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "callout",
+      "files": ["apps/www/src/registry/components/editor/callout.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "database",
+      "files": [
+        "apps/www/src/registry/components/editor/database-autofill.tsx",
+        "apps/www/src/registry/components/editor/database-board.tsx",
+        "apps/www/src/registry/components/editor/database-calendar.tsx",
+        "apps/www/src/registry/components/editor/database-cell.tsx",
+        "apps/www/src/registry/components/editor/database-chart.tsx",
+        "apps/www/src/registry/components/editor/database-gallery.tsx",
+        "apps/www/src/registry/components/editor/database-list.tsx",
+        "apps/www/src/registry/components/editor/database-row-properties.tsx",
+        "apps/www/src/registry/components/editor/database-static.tsx",
+        "apps/www/src/registry/components/editor/database-table.tsx",
+        "apps/www/src/registry/components/editor/database-timeline.tsx",
+        "apps/www/src/registry/components/editor/database-toolbar.tsx",
+        "apps/www/src/registry/components/editor/database-views.tsx",
+        "apps/www/src/registry/components/editor/database.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-tooltip",
+      "files": [
+        "apps/www/src/registry/bases/base/tooltip.tsx",
+        "apps/www/src/registry/bases/radix/tooltip.tsx",
+        "apps/www/src/registry/bases/ui-sdk/tooltip.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "toolbar",
+      "files": [
+        "apps/www/src/registry/bases/base/toolbar.tsx",
+        "apps/www/src/registry/bases/radix/toolbar.tsx",
+        "apps/www/src/registry/bases/ui-sdk/toolbar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-dnd-fix-block-link-hash-8bc4c9d2",
+      "kind": "fix",
+      "summary": "Fix block-link hash navigation, block menu overflow, callout handle overlap and icon alignment, tooltip close artifacts, and database Calendar/Timeline row focus",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["dnd", "callout", "database", "editor-tooltip", "toolbar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-fix-dnd-callout-tooltip-database-ui",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

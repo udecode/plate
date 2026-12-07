@@ -334,12 +334,16 @@ export function CalloutElement(
           <Button
             aria-label="Choose callout icon"
             disabled={hideAuthorChrome}
+            size="icon-sm"
             variant="ghost"
-            className="size-6 shrink-0 p-1 text-[18px] leading-none select-none hover:bg-muted-foreground/15 disabled:opacity-100"
+            className="size-7 shrink-0 p-0 text-[18px] leading-none select-none hover:bg-muted-foreground/15 disabled:opacity-100"
             style={{ fontFamily: EMOJI_FONT_FAMILY }}
             contentEditable={false}
           >
-            <span aria-hidden="true">
+            <span
+              aria-hidden="true"
+              className="inline-flex items-center justify-center leading-none"
+            >
               {element.icon || (variant ? variant.icon : '💡')}
             </span>
           </Button>

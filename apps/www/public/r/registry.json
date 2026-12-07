@@ -2842,6 +2842,9 @@
       "name": "editor-tooltip",
       "title": "Editor Tooltip",
       "description": "Provider-neutral tooltip adapter for Plate UI.",
+      "dependencies": [
+        "cn"
+      ],
       "registryDependencies": [
         "tooltip"
       ],

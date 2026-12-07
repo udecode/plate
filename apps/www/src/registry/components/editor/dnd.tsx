@@ -551,7 +551,7 @@ export function BlockMenuSearch({
         />
       </div>
       <div
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
         data-slot="block-menu-list"
       >
         {children}
@@ -595,7 +595,9 @@ function HandleActionItem({
 
 /** Separates block menu sections while no search filters them. */
 export function BlockMenuSeparator() {
-  return useBlockMenuQuery() ? null : <DropdownMenuSeparator />;
+  return useBlockMenuQuery() ? null : (
+    <DropdownMenuSeparator className="mx-0" />
+  );
 }
 
 const hiddenWhenClosed = 'data-closed:hidden data-[state=closed]:hidden';
@@ -1271,6 +1273,7 @@ function LockedDraggable(props: RenderNodeWrapperProps) {
       className={cn(
         'editor-draggable relative data-hovered:[&>.editor-gutterLeft]:opacity-100 [&>.editor-blockWrapper>[data-editor-dragging]]:opacity-50',
         '[&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:rounded-md [&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:bg-accent/70 [&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:outline-1 [&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:outline-offset-2 [&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:outline-ring/50',
+        '[&[data-block-link-target]>.editor-blockWrapper]:rounded-md [&[data-block-link-target]>.editor-blockWrapper]:bg-primary/12 [&[data-block-link-target]>.editor-blockWrapper]:outline-1 [&[data-block-link-target]>.editor-blockWrapper]:outline-offset-2 [&[data-block-link-target]>.editor-blockWrapper]:outline-primary/40',
         '[--node-selection-tint:color-mix(in_oklab,var(--foreground)_7%,transparent)] dark:[--node-selection-tint:color-mix(in_oklab,var(--foreground)_12%,transparent)] [&[data-actions-open]]:[--node-selection-tint:transparent]',
         isTable &&
           'isolate [&:is(:hover,[data-hover-grace])>.editor-gutterLeft]:opacity-100'
@@ -1312,6 +1315,7 @@ function Draggable(props: RenderNodeWrapperProps) {
       className={cn(
         'editor-draggable relative data-hovered:[&>.editor-gutterLeft]:opacity-100 [&>.editor-blockWrapper>[data-editor-dragging]]:opacity-50',
         '[&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:rounded-md [&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:bg-accent/70 [&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:outline-1 [&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:outline-offset-2 [&:is([data-actions-open],[data-gutter-active])>.editor-blockWrapper]:outline-ring/50',
+        '[&[data-block-link-target]>.editor-blockWrapper]:rounded-md [&[data-block-link-target]>.editor-blockWrapper]:bg-primary/12 [&[data-block-link-target]>.editor-blockWrapper]:outline-1 [&[data-block-link-target]>.editor-blockWrapper]:outline-offset-2 [&[data-block-link-target]>.editor-blockWrapper]:outline-primary/40',
         '[--node-selection-tint:color-mix(in_oklab,var(--foreground)_7%,transparent)] dark:[--node-selection-tint:color-mix(in_oklab,var(--foreground)_12%,transparent)] [&[data-actions-open]]:[--node-selection-tint:transparent]',
         'data-actions-open:[&>.editor-gutterLeft]:flex! data-actions-open:[&>.editor-gutterLeft]:opacity-100 data-node-selected-gutter:[&>.editor-gutterLeft]:flex!',
         isTable &&
@@ -1688,12 +1692,142 @@ function DndOverlayProvider({
   );
 }
 
+const BLOCK_LINK_HIGHLIGHT_MS = 2200;
+
+const decodeBlockHash = (hash: string): string | null => {
+  const raw = hash.startsWith('#') ? hash.slice(1) : hash;
+
+  if (!raw) return null;
+
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+};
+
+const findBlockKeyForHash = (
+  editor: Editor,
+  hashId: string
+): NodeKey | null => {
+  const byId = editor.read.nodes.byId(hashId);
+
+  if (byId) return byId.key;
+
+  const byKey = editor.read.nodes.get(hashId as NodeKey)?.[0];
+
+  return ElementApi.isElement(byKey) ? (editor.key(byKey) ?? null) : null;
+};
+
+function DndBlockHashTarget({
+  editor,
+  hashId,
+}: {
+  editor: Editor;
+  hashId: string;
+}) {
+  const appliedRef = React.useRef<NodeKey | null>(null);
+  const matchedKey = useEditorSelector(editor, (innerEditor) =>
+    findBlockKeyForHash(innerEditor, hashId)
+  );
+
+  React.useEffect(() => {
+    if (!matchedKey || appliedRef.current === matchedKey) return undefined;
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let highlighted: HTMLElement | null = null;
+    const frame = requestAnimationFrame(() => {
+      const root = editor.api.dom.root();
+
+      if (!root) return;
+
+      const escapedKey = CSS.escape(matchedKey);
+      const byAttr = root.querySelector<HTMLElement>(
+        `.editor-draggable[data-dnd-key="${escapedKey}"]`
+      );
+      const byNode = byAttr
+        ? null
+        : root.querySelector<HTMLElement>(
+            `[data-editor-node-key="${escapedKey}"]`
+          );
+      const targetEl =
+        byAttr ??
+        byNode?.closest<HTMLElement>('.editor-draggable') ??
+        byNode ??
+        null;
+
+      if (!targetEl) return;
+
+      appliedRef.current = matchedKey;
+      targetEl.scrollIntoView({ block: 'center' });
+      targetEl.setAttribute('data-block-link-target', '');
+      highlighted = targetEl;
+      timer = setTimeout(() => {
+        highlighted?.removeAttribute('data-block-link-target');
+        highlighted = null;
+      }, BLOCK_LINK_HIGHLIGHT_MS);
+    });
+
+    return () => {
+      cancelAnimationFrame(frame);
+      if (timer !== null) clearTimeout(timer);
+      highlighted?.removeAttribute('data-block-link-target');
+    };
+  }, [editor, matchedKey]);
+
+  return null;
+}
+
+function DndBlockHashNavigator({ editor }: { editor: Editor }) {
+  const [hashState, setHashState] = React.useState<{
+    id: string | null;
+    seq: number;
+  }>(() => ({
+    id:
+      typeof window === 'undefined'
+        ? null
+        : decodeBlockHash(window.location.hash),
+    seq: 0,
+  }));
+
+  React.useEffect(() => {
+    const win = editor.api.dom.resolveWindow() ?? globalThis.window;
+
+    if (!win) return undefined;
+
+    const sync = () => {
+      setHashState((current) => ({
+        id: decodeBlockHash(win.location.hash),
+        seq: current.seq + 1,
+      }));
+    };
+
+    sync();
+    win.addEventListener('hashchange', sync);
+
+    return () => {
+      win.removeEventListener('hashchange', sync);
+    };
+  }, [editor]);
+
+  if (!hashState.id) return null;
+
+  return (
+    <DndBlockHashTarget
+      key={`${hashState.seq}:${hashState.id}`}
+      editor={editor}
+      hashId={hashState.id}
+    />
+  );
+}
+
 function DndAfterEditable(): React.ReactElement | null {
   const editor = useEditor();
   const overlayState = React.useContext(DndOverlayStateContext);
 
   return (
     <>
+      <DndBlockHashNavigator editor={editor} />
       <DropIndicator />
       {overlayState?.hoveredPositionTarget && (
         <DndHoveredGutterPosition
@@ -1843,10 +1977,28 @@ export const DndPlugin = BaseReactDndPlugin.extend({
     afterEditable: DndAfterEditable,
     wrapNode: {
       component: Draggable,
-      match: ({ editor, element, renderPath }) =>
-        editor
-          .plugin(BaseDndPlugin)
-          .read.isDraggable(element, { depth: renderPath.length }),
+      match: ({ editor, element, renderPath }) => {
+        if (
+          !editor
+            .plugin(BaseDndPlugin)
+            .read.isDraggable(element, { depth: renderPath.length })
+        ) {
+          return false;
+        }
+
+        // First block inside a callout shares the emoji row, so hovering it
+        // should activate the callout's outer handle instead of overlapping
+        // the emoji.
+        if (renderPath.length > 1 && renderPath.at(-1) === 0) {
+          const parent = editor.read.nodes.parent(element)?.[0];
+
+          if (ElementApi.isElement(parent) && parent.type === 'callout') {
+            return false;
+          }
+        }
+
+        return true;
+      },
     },
     wrapRoot: DndRoot,
   },
