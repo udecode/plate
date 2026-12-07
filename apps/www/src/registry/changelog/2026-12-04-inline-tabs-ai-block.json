@@ -19,9 +19,15 @@
   "targets": [
     {
       "name": "ai-block-engine",
-      "files": ["apps/www/src/registry/lib/ai-block-engine.ts"],
-      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for ai-block-engine."
+        }
+      ]
     },
     {
       "name": "inline-tabs",

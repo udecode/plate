@@ -19,15 +19,20 @@
   "targets": [
     {
       "name": "workspace-ai-engine",
-      "files": ["apps/www/src/registry/lib/workspace-ai-engine.ts"],
-      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for workspace-ai-engine."
+        }
+      ]
     },
     {
       "name": "workspace-ai-drawer",
       "files": [
-        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
-        "apps/www/src/registry/lib/workspace-ai-engine.ts"
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
@@ -35,8 +40,7 @@
     {
       "name": "workspace-ai-drawer-static",
       "files": [
-        "apps/www/src/registry/components/editor/workspace-ai-drawer-static.tsx",
-        "apps/www/src/registry/lib/workspace-ai-engine.ts"
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-static.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []

@@ -373,7 +373,7 @@ npx shadcn@latest add @plate/prompt-editor
 
 ### Strict Knip checks
 
-Multi-file registry items copy optional companions alongside the main component. For example, `@plate/prompt-editor` copies `prompt-queue.tsx` for Queue & Steer and `prompt-composer-engine.ts` for shared composer helpers. When your app runs `knip --production --include exports,files,types` and only uses a subset of those copied files or exports, either delete the optional files you do not import or exclude your copied UI directories in `knip.json`:
+Multi-file registry items copy optional companions alongside the main component. For example, `@plate/prompt-editor` copies `prompt-queue.tsx` for Queue & Steer and `prompt-markdown-reveal.ts` for streamed Markdown reveals. When your app runs `knip --production --include exports,files,types` and only uses a subset of those copied files or exports, either delete the optional files you do not import or exclude your copied UI directories in `knip.json`:
 
 ```json title="knip.json"
 {

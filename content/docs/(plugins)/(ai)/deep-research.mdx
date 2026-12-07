@@ -24,7 +24,7 @@ Deep Research composes five copied primitives over Plate's existing [Citations](
 - `DeepResearchCitationKit` renders clickable IEEE `[1]` pills backed by `<DeepResearchSourcesProvider>` popovers showing `"Snippet verified in fetched source"` or `"Workspace source verified"`, the exact quoted excerpt, clickable source URL, and snapshot hash.
 - `<DeepResearchSummaryStatic>` renders the approved plan, budget ceiling, and verified source ledger in a zero-JS Server Component.
 
-All five share `deep-research-engine.ts`, a pure zero-import module.
+All five import headless plan, egress, and citation helpers from `platejs/ai/research`.
 
 ## Kit usage
 
@@ -68,6 +68,14 @@ export const runResearchBrief: DeepResearchRunProducer = async ({
 ```tsx title="components/editor/research-brief-editor.tsx" showLineNumbers
 'use client';
 
+import {
+  type OrgDeepResearchManagedPolicy,
+  type ResearchPlan,
+  type ResearchReportDraft,
+  type ResearchSourceRecord,
+  type ResearchStepRecord,
+  buildCitedPlateReportValue,
+} from 'platejs/ai/research';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { BasicNodesKit } from '@/components/editor/basic-nodes';
@@ -81,31 +89,32 @@ import {
 import { Editor, EditorContainer } from '@/components/editor/editor';
 import { SuggestionKit } from '@/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/components/editor/suggestion-review-bar';
-import {
-  buildCitedPlateReportValue,
-  createDemoDeepResearchFixtures,
-} from '@/lib/deep-research-engine';
 import { runResearchBrief } from '@/lib/research-producer';
 
-const FIXTURES = createDemoDeepResearchFixtures();
 const PLUGINS = [
   ...BasicNodesKit,
   ...SuggestionKit,
   ...DeepResearchCitationKit,
 ];
 
-export function ResearchBriefEditor() {
+export function ResearchBriefEditor(props: {
+  orgPolicy: OrgDeepResearchManagedPolicy;
+  plan: ResearchPlan;
+  report: ResearchReportDraft;
+  sources: readonly ResearchSourceRecord[];
+  steps: readonly ResearchStepRecord[];
+}) {
   const editor = useCreateEditor({
-    initialValue: buildCitedPlateReportValue(FIXTURES.report) as never,
+    initialValue: buildCitedPlateReportValue(props.report) as never,
     plugins: PLUGINS,
   });
   const research = useDeepResearchWorkspace({
     editor,
-    initialPlan: FIXTURES.plan,
-    initialReport: FIXTURES.report,
-    initialSources: FIXTURES.sources,
-    initialSteps: FIXTURES.steps,
-    orgPolicy: FIXTURES.orgPolicy,
+    initialPlan: props.plan,
+    initialReport: props.report,
+    initialSources: props.sources,
+    initialSteps: props.steps,
+    orgPolicy: props.orgPolicy,
     produce: runResearchBrief,
   });
 

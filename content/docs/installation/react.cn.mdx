@@ -368,7 +368,7 @@ npx shadcn@latest add @plate/prompt-editor
 
 ### 严格 Knip 检查
 
-多文件注册表条目会连同可选配套文件一起复制到项目中。例如 `@plate/prompt-editor` 会一并复制用于 Queue & Steer 的 `prompt-queue.tsx` 与共享助手 `prompt-composer-engine.ts`。如果项目运行 `knip --production --include exports,files,types` 且仅使用其中部分文件或导出，可删除未导入的可选文件，或在 `knip.json` 中忽略复制的组件目录：
+多文件注册表条目会连同可选配套文件一起复制到项目中。例如 `@plate/prompt-editor` 会一并复制用于 Queue & Steer 的 `prompt-queue.tsx` 与用于流式 Markdown 渐显的 `prompt-markdown-reveal.ts`。如果项目运行 `knip --production --include exports,files,types` 且仅使用其中部分文件或导出，可删除未导入的可选文件，或在 `knip.json` 中忽略复制的组件目录：
 
 ```json title="knip.json"
 {

@@ -17,11 +17,6 @@ import {
   type Editor,
   type EditorDocumentValue,
 } from 'platejs';
-import { projectAuthoredDocument } from 'platejs/authored';
-import * as React from 'react';
-
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import {
   ARTIFACT_DESIGN_ACCENTS,
   ARTIFACT_DESIGN_PADDINGS,
@@ -42,7 +37,12 @@ import {
   resolvePreviewPinAnchor,
   sanitizeDocumentForShare,
   validateArtifactDesignRecord,
-} from '@/registry/components/editor/agent-workspace-engine';
+} from 'platejs/ai/artifacts';
+import { projectAuthoredDocument } from 'platejs/authored';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 
 /** Design records keyed by target id, as `artifactDesignState` holds them. */
 export type ArtifactDesignState = Readonly<

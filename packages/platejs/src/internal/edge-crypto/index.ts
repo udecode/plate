@@ -21,8 +21,17 @@ const SHA256_H = new Uint32Array([
   0x9b_05_68_8c, 0x1f_83_d9_ab, 0x5b_e0_cd_19,
 ]);
 
-/** Pure ES2023+DOM synchronous FIPS 180-4 SHA-256 hex digest with zero Node dependencies. */
-export function sha256HexSync(input: string | Uint8Array): string {
+function bytesToHex(bytes: Uint8Array): string {
+  let hex = '';
+  for (const byte of bytes) {
+    hex += byte.toString(16).padStart(2, '0');
+  }
+
+  return hex;
+}
+
+/** Pure ES2023+DOM synchronous FIPS 180-4 SHA-256 32-byte digest with zero Node dependencies. */
+function sha256Bytes(input: string | Uint8Array): Uint8Array {
   const data = typeof input === 'string' ? UTF8_ENCODER.encode(input) : input;
   const byteLen = data.byteLength;
   const totalLen = Math.ceil((byteLen + 9) / 64) * 64;
@@ -107,10 +116,44 @@ export function sha256HexSync(input: string | Uint8Array): string {
     state[7] = (state[7] + h) >>> 0;
   }
 
-  let hex = '';
+  const out = new Uint8Array(32);
+  const outView = new DataView(out.buffer);
   for (let i = 0; i < 8; i += 1) {
-    hex += state[i].toString(16).padStart(8, '0');
+    outView.setUint32(i * 4, state[i], false);
   }
 
-  return hex;
+  return out;
+}
+
+/** Pure ES2023+DOM synchronous FIPS 180-4 SHA-256 hex digest with zero Node dependencies. */
+export function sha256HexSync(input: string | Uint8Array): string {
+  return bytesToHex(sha256Bytes(input));
+}
+
+/** Pure ES2023+DOM synchronous RFC 2104 / RFC 4231 HMAC-SHA-256 hex digest with zero Node dependencies. */
+export function hmacSha256HexSync(
+  key: string | Uint8Array,
+  message: string | Uint8Array
+): string {
+  const rawKey = typeof key === 'string' ? UTF8_ENCODER.encode(key) : key;
+  const msgBytes =
+    typeof message === 'string' ? UTF8_ENCODER.encode(message) : message;
+  const blockKey = new Uint8Array(64);
+  if (rawKey.byteLength > 64) {
+    blockKey.set(sha256Bytes(rawKey));
+  } else {
+    blockKey.set(rawKey);
+  }
+
+  const oPad = new Uint8Array(64 + 32);
+  const iPad = new Uint8Array(64 + msgBytes.byteLength);
+  for (let i = 0; i < 64; i += 1) {
+    const kb = blockKey[i];
+    oPad[i] = kb ^ 0x5c;
+    iPad[i] = kb ^ 0x36;
+  }
+  iPad.set(msgBytes, 64);
+  oPad.set(sha256Bytes(iPad), 64);
+
+  return bytesToHex(sha256Bytes(oPad));
 }

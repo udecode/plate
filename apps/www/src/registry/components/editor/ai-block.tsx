@@ -18,6 +18,16 @@ import {
   NodeApi,
   PLUGINS,
 } from 'platejs';
+import {
+  AI_BLOCK_DEFAULT_AUTHOR_ID,
+  AI_BLOCK_MAX_PROMPT_CHARS,
+  type AiBlockContextScope,
+  type AiBlockContextSection,
+  compileAiBlockRefreshPayload,
+  computeAiBlockPromptDigestSha256,
+  INLINE_TAB_ITEM_TYPE,
+  inspectAiBlockCloudSafe,
+} from 'platejs/ai/blocks';
 import { type AuthoredChange, AuthoredPlugin } from 'platejs/authored';
 import { MarkdownPlugin } from 'platejs/markdown';
 import {
@@ -41,16 +51,6 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
-import {
-  AI_BLOCK_DEFAULT_AUTHOR_ID,
-  AI_BLOCK_MAX_PROMPT_CHARS,
-  type AiBlockContextScope,
-  type AiBlockContextSection,
-  compileAiBlockRefreshPayload,
-  computeAiBlockPromptDigestSha256,
-  INLINE_TAB_ITEM_TYPE,
-  inspectAiBlockCloudSafe,
-} from '@/registry/lib/ai-block-engine';
 
 import {
   AI_BLOCK_TYPE,

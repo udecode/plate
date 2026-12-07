@@ -1,4 +1,5 @@
-import { createArtifactSandboxTab } from '@/registry/components/editor/artifact-sandbox-engine';
+import { createArtifactSandboxTab } from 'platejs/mcp-apps';
+
 import { parsePromptMessage } from '@/registry/components/editor/prompt-message';
 
 export type PricingThreadMessage = Readonly<{

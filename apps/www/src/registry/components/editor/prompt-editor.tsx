@@ -22,6 +22,16 @@ import {
   RangeApi,
   TextApi,
 } from 'platejs';
+import {
+  classifyPromptChipKind,
+  createPromptHistoryState,
+  extractPromptSlots,
+  isCurrencySkillQuery,
+  navigatePromptHistory,
+  type PromptDraftSnapshot,
+  type PromptHistoryState,
+  type PromptSlotSpec,
+} from 'platejs/ai/prompt';
 import { type CopilotCompleteOptions, CopilotPlugin } from 'platejs/ai/react';
 import type { ComboboxCompletion } from 'platejs/combobox/react';
 import { MentionPlugin } from 'platejs/mention/react';
@@ -70,16 +80,6 @@ import {
   PromptCiteCommentPopover,
   type PromptCiteSourceAnchor,
 } from './prompt-cite';
-import {
-  classifyPromptChipKind,
-  createPromptHistoryState,
-  extractPromptSlots,
-  isCurrencySkillQuery,
-  navigatePromptHistory,
-  type PromptDraftSnapshot,
-  type PromptHistoryState,
-  type PromptSlotSpec,
-} from './prompt-composer-engine';
 import {
   isOffsetInCodeContext,
   scanPromptMarkdownSegment,

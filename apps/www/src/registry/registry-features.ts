@@ -1708,10 +1708,6 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/agent-canvas-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/agent-canvas-static.tsx',
         type: 'registry:component',
       },
@@ -1733,10 +1729,6 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/agent-canvas-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/agent-canvas-static.tsx',
         type: 'registry:component',
       },
@@ -1754,10 +1746,6 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
-      {
-        path: 'components/editor/agent-workspace-engine.ts',
-        type: 'registry:lib',
-      },
       {
         path: 'components/editor/agent-artifact-workspace-static.tsx',
         type: 'registry:component',
@@ -1780,10 +1768,6 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/agent-workspace-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/agent-artifact-workspace-static.tsx',
         type: 'registry:component',
       },
@@ -1800,10 +1784,6 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
-      {
-        path: 'components/editor/artifact-sandbox-engine.ts',
-        type: 'registry:lib',
-      },
       {
         path: 'components/editor/artifact-sandbox-static.tsx',
         type: 'registry:component',
@@ -1826,10 +1806,6 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/artifact-sandbox-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/artifact-sandbox-static.tsx',
         type: 'registry:component',
       },
@@ -1846,10 +1822,6 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
-      {
-        path: 'components/editor/agent-workspace-engine.ts',
-        type: 'registry:lib',
-      },
       {
         path: 'components/editor/artifact-ux.tsx',
         type: 'registry:component',
@@ -2202,10 +2174,6 @@ export const registryFeatures: Registry['items'] = [
       'Docked workspace AI drawer with streaming Markdown replies and Stop, editor read and edit-proposal cards, a model picker, live @ page mentions, a + menu for files, web search and skills, Always ask / Review for me / Auto approval modes clamped by page grants, memory, skills and scheduled-task views, conversation branches, a Search-or-Ask modal, and Share-modal agent access settings.',
     files: [
       {
-        path: 'lib/workspace-ai-engine.ts',
-        type: 'registry:lib',
-      },
-      {
         path: 'components/editor/workspace-ai-drawer.tsx',
         type: 'registry:component',
       },
@@ -2222,10 +2190,6 @@ export const registryFeatures: Registry['items'] = [
     description:
       'Zero-JS server snapshot of the workspace AI companion: active page, approval mode, linked instructions and skills, scheduled task cadence, and the page agent access policy.',
     files: [
-      {
-        path: 'lib/workspace-ai-engine.ts',
-        type: 'registry:lib',
-      },
       {
         path: 'components/editor/workspace-ai-drawer-static.tsx',
         type: 'registry:component',

@@ -43,10 +43,60 @@
       "import": "./dist/ai/index.js",
       "default": "./dist/ai/index.js"
     },
+    "./ai/artifacts": {
+      "types": "./dist/ai/artifacts/index.d.ts",
+      "import": "./dist/ai/artifacts/index.js",
+      "default": "./dist/ai/artifacts/index.js"
+    },
+    "./ai/automations": {
+      "types": "./dist/ai/automations/index.d.ts",
+      "import": "./dist/ai/automations/index.js",
+      "default": "./dist/ai/automations/index.js"
+    },
+    "./ai/blocks": {
+      "types": "./dist/ai/blocks/index.d.ts",
+      "import": "./dist/ai/blocks/index.js",
+      "default": "./dist/ai/blocks/index.js"
+    },
+    "./ai/canvas": {
+      "types": "./dist/ai/canvas/index.d.ts",
+      "import": "./dist/ai/canvas/index.js",
+      "default": "./dist/ai/canvas/index.js"
+    },
+    "./ai/memory": {
+      "types": "./dist/ai/memory/index.d.ts",
+      "import": "./dist/ai/memory/index.js",
+      "default": "./dist/ai/memory/index.js"
+    },
+    "./ai/policy": {
+      "types": "./dist/ai/policy/index.d.ts",
+      "import": "./dist/ai/policy/index.js",
+      "default": "./dist/ai/policy/index.js"
+    },
+    "./ai/prompt": {
+      "types": "./dist/ai/prompt/index.d.ts",
+      "import": "./dist/ai/prompt/index.js",
+      "default": "./dist/ai/prompt/index.js"
+    },
     "./ai/react": {
       "types": "./dist/ai/react/index.d.ts",
       "import": "./dist/ai/react/index.js",
       "default": "./dist/ai/react/index.js"
+    },
+    "./ai/research": {
+      "types": "./dist/ai/research/index.d.ts",
+      "import": "./dist/ai/research/index.js",
+      "default": "./dist/ai/research/index.js"
+    },
+    "./ai/starter": {
+      "types": "./dist/ai/starter/index.d.ts",
+      "import": "./dist/ai/starter/index.js",
+      "default": "./dist/ai/starter/index.js"
+    },
+    "./ai/workspace": {
+      "types": "./dist/ai/workspace/index.d.ts",
+      "import": "./dist/ai/workspace/index.js",
+      "default": "./dist/ai/workspace/index.js"
     },
     "./approvals": {
       "types": "./dist/approvals/index.d.ts",
@@ -338,6 +388,11 @@
       "import": "./dist/math/react/index.js",
       "default": "./dist/math/react/index.js"
     },
+    "./mcp-apps": {
+      "types": "./dist/mcp-apps/index.d.ts",
+      "import": "./dist/mcp-apps/index.js",
+      "default": "./dist/mcp-apps/index.js"
+    },
     "./media": {
       "types": "./dist/features/media/index.d.ts",
       "import": "./dist/features/media/index.js",
@@ -571,7 +626,17 @@
     "lint": "node ../../tooling/scripts/run-entrypoint-package-task.mjs platejs lint",
     "lint:fix": "node ../../tooling/scripts/plate-pkg.cjs p:lint:fix",
     "lint:partition:ai": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs ai",
+    "lint:partition:ai-artifacts": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs ai-artifacts",
+    "lint:partition:ai-automations": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs ai-automations",
+    "lint:partition:ai-blocks": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs ai-blocks",
+    "lint:partition:ai-canvas": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs ai-canvas",
+    "lint:partition:ai-memory": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs ai-memory",
+    "lint:partition:ai-policy": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs ai-policy",
+    "lint:partition:ai-prompt": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs ai-prompt",
     "lint:partition:ai-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs ai-react",
+    "lint:partition:ai-research": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs ai-research",
+    "lint:partition:ai-starter": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs ai-starter",
+    "lint:partition:ai-workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs ai-workspace",
     "lint:partition:approvals": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs approvals",
     "lint:partition:authored": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs authored",
     "lint:partition:authored-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs authored-react",
@@ -628,6 +693,7 @@
     "lint:partition:markdown": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs markdown",
     "lint:partition:math": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs math",
     "lint:partition:math-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs math-react",
+    "lint:partition:mcp-apps": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs mcp-apps",
     "lint:partition:media": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs media",
     "lint:partition:media-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs media-react",
     "lint:partition:meeting-docs": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs meeting-docs",
@@ -691,7 +757,15 @@
     "prepack": "node ../../tooling/scripts/build-package-docs.mjs",
     "test": "node ../../tooling/scripts/run-entrypoint-package-task.mjs platejs test",
     "test:partition:ai": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai",
+    "test:partition:ai-artifacts": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-artifacts",
+    "test:partition:ai-automations": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-automations",
+    "test:partition:ai-blocks": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-blocks",
+    "test:partition:ai-memory": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-memory",
+    "test:partition:ai-policy": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-policy",
     "test:partition:ai-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-react",
+    "test:partition:ai-research": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-research",
+    "test:partition:ai-starter": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-starter",
+    "test:partition:ai-workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-workspace",
     "test:partition:authored": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs authored",
     "test:partition:authored-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs authored-react",
     "test:partition:board": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs board",
@@ -737,6 +811,7 @@
     "test:partition:lock-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lock-react",
     "test:partition:markdown": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown",
     "test:partition:math": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs math",
+    "test:partition:mcp-apps": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs mcp-apps",
     "test:partition:media": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs media",
     "test:partition:meeting-docs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs meeting-docs",
     "test:partition:mention": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs mention",

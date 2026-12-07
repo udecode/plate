@@ -48,8 +48,7 @@
     {
       "name": "workspace-ai-drawer",
       "files": [
-        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
-        "apps/www/src/registry/lib/workspace-ai-engine.ts"
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []

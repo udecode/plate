@@ -18,15 +18,6 @@ import {
 } from 'lucide-react';
 import type { EditorDocumentValue } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
-import * as React from 'react';
-
-import { Button } from '@/components/ui/button';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-
 import {
   buildMcpAppChipRef,
   buildNestedSrcdocShellHtml,
@@ -43,7 +34,16 @@ import {
   serializeHostContextCss,
   validateMcpOpenLinkUrl,
   validateSandboxBoundary,
-} from './artifact-sandbox-engine';
+} from 'platejs/mcp-apps';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+
 import { ArtifactSandboxSource } from './artifact-sandbox-static';
 import { BasicNodesKit } from './basic-nodes';
 import { CodeBlockKit } from './code-block';
@@ -53,7 +53,7 @@ import { MiddleTruncate } from './middle-truncate';
 export {
   type ArtifactSandboxTabContract,
   createArtifactSandboxTab,
-} from './artifact-sandbox-engine';
+} from 'platejs/mcp-apps';
 
 /** One entry of the pane's sandbox activity log. */
 export type ArtifactSandboxRpcEvent = Readonly<{

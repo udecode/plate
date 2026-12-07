@@ -10,6 +10,12 @@ import {
 } from 'lucide-react';
 import { ElementApi, type NodeKey, type Path } from 'platejs';
 import {
+  canAddInlineTab,
+  INLINE_TABS_MAX_COUNT,
+  resolveSurvivingTabIndex,
+  sanitizeInlineTabTitle,
+} from 'platejs/ai/blocks';
+import {
   type EditorElementProps,
   EditorElement,
   toReactPlugin,
@@ -26,12 +32,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
-import {
-  canAddInlineTab,
-  INLINE_TABS_MAX_COUNT,
-  resolveSurvivingTabIndex,
-  sanitizeInlineTabTitle,
-} from '@/registry/lib/ai-block-engine';
 
 import {
   BaseInlineTabGroupPlugin,

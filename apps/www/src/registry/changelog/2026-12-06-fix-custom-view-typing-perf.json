@@ -103,8 +103,7 @@
       "name": "agent-artifact-workspace",
       "files": [
         "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
-        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
-        "apps/www/src/registry/components/editor/agent-workspace-engine.ts"
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []

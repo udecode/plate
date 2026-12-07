@@ -15,7 +15,7 @@ docs:
 
 <ComponentInstallation name="prompt-editor" inline />
 
-The registry item adds `prompt-editor.tsx`, the server-safe `prompt-message.ts` codec, `prompt-queue.tsx` for Queue & Steer and Quote-to-Composer, `prompt-composer-engine.ts`, `prompt-markdown-reveal.ts`, and the `mention` and `inline-combobox` items it imports. Install `@plate/agent-composer` to add the composable `prompt-composer-bar.tsx` chrome for pinned Custom Modes, slot strips, stash drawer, paste attachments, voice cleanup, and Queue & Steer.
+The registry item adds `prompt-editor.tsx`, the server-safe `prompt-message.ts` codec, `prompt-queue.tsx` for Queue & Steer and Quote-to-Composer, `prompt-markdown-reveal.ts`, and the `mention` and `inline-combobox` items it imports (shared composer helpers ship in `platejs/ai/prompt`). Install `@plate/agent-composer` to add the composable `prompt-composer-bar.tsx` chrome for pinned Custom Modes, slot strips, stash drawer, paste attachments, voice cleanup, and Queue & Steer.
 
 ### Vite and TanStack Start
 
@@ -58,7 +58,7 @@ function ChatRoute() {
 }
 ```
 
-Import each helper from its owning module instead of re-export barrels: codec helpers (`parsePromptMessage`, `formatPromptMention`, `formatPromptCite`, `expandPromptCitations`, `stripPromptTokens`) from `@/components/editor/prompt-message`, citation UI and jump helpers (`PromptCiteSelectionPopover`, `PromptCiteReplyButton`, `PromptCiteEmbed`, `PromptMessageContent`, `scrollAndHighlightCite`) from `@/components/editor/prompt-cite`, parameterized command types (`CommandArgument`) from `@/components/editor/command-arguments`, and composer state helpers (`classifyPromptChipKind`, `PromptSlotSpec`, `PromptDraftSnapshot`) from `@/components/editor/prompt-composer-engine`.
+Import each helper from its owning module instead of re-export barrels: codec helpers (`parsePromptMessage`, `formatPromptMention`, `formatPromptCite`, `expandPromptCitations`, `stripPromptTokens`) from `@/components/editor/prompt-message`, citation UI and jump helpers (`PromptCiteSelectionPopover`, `PromptCiteReplyButton`, `PromptCiteEmbed`, `PromptMessageContent`, `scrollAndHighlightCite`) from `@/components/editor/prompt-cite`, parameterized command types (`CommandArgument`) from `@/components/editor/command-arguments`, and composer state helpers (`classifyPromptChipKind`, `PromptSlotSpec`, `PromptDraftSnapshot`) from `platejs/ai/prompt`.
 
 If your app enforces `knip --production --include exports,files,types`, delete optional copied files you do not import (such as `prompt-queue.tsx` when you do not use Queue & Steer) or ignore your copied UI directories in `knip.json`:
 

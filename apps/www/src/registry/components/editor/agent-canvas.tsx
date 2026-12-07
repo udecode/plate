@@ -21,12 +21,6 @@ import {
   Undo2Icon,
   XIcon,
 } from 'lucide-react';
-import * as React from 'react';
-
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
-
 import {
   type AgentCanvasInkSteerPacket,
   type BoardCanvasRect,
@@ -47,7 +41,13 @@ import {
   renderBoardCanvasOverlaySvg,
   renderScreenshotSteerSvg,
   resolveCanvasActorColor,
-} from './agent-canvas-engine';
+} from 'platejs/ai/canvas';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+
 import {
   type AgentCanvasBoard,
   type AgentCanvasBoardShape,

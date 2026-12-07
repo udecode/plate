@@ -7,14 +7,13 @@ import {
   MessageSquareTextIcon,
 } from 'lucide-react';
 import { type EditorDocumentValue, ElementApi, NodeApi } from 'platejs';
-import { projectAuthoredDocument } from 'platejs/authored';
-
 import type {
   AgentArtifactDescriptor,
   AgentArtifactKind,
   AgentPermissionTier,
   ArtifactReviewComment,
-} from '@/registry/components/editor/agent-workspace-engine';
+} from 'platejs/ai/artifacts';
+import { projectAuthoredDocument } from 'platejs/authored';
 
 const NO_COMMENTS: readonly ArtifactReviewComment[] = [];
 

@@ -1,4 +1,10 @@
 import type { EditorDocumentValue } from 'platejs';
+import type {
+  PageAgentAccessSettings,
+  PageAgentGrant,
+  ScheduledAiTask,
+  WorkspaceContextPage,
+} from 'platejs/ai/workspace';
 
 import type {
   WorkspaceAiEdit,
@@ -7,12 +13,6 @@ import type {
   WorkspaceAiReply,
   WorkspaceAiStreamEvent,
 } from '@/registry/components/editor/workspace-ai-drawer';
-import type {
-  PageAgentAccessSettings,
-  PageAgentGrant,
-  ScheduledAiTask,
-  WorkspaceContextPage,
-} from '@/registry/lib/workspace-ai-engine';
 
 export const SPACE_ID = 'northwind';
 export const AGENT_ID = 'ai:workspace';

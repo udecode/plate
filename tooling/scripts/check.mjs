@@ -3242,7 +3242,6 @@ export const steps = [
     invariant:
       'plitejs/internal bridges, custom >150 LOC template glue, >1000 LOC pure-TS registry engines, giant core/tooling files, and undisposed done substrate hacks only shrink.',
     affected: touches(
-      'business/src/registry/security-kernel/',
       'packages/plitejs/package.json',
       'packages/plitejs/src/',
       'packages/platejs/package.json',

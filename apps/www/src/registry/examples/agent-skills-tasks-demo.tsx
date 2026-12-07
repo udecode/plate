@@ -31,7 +31,7 @@ import { ListKit } from '@/registry/components/editor/list';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
-import { createDemoAutomationFixtures } from '@/registry/lib/agent-automation-engine';
+import { createDemoAutomationFixtures } from '@/registry/examples/values/agent-automations-presets';
 
 const FIXTURES = createDemoAutomationFixtures();
 const OWNER_ID = 'priya';

@@ -25,7 +25,17 @@
       "cache": true,
       "dependsOn": [
         "lint:partition:ai",
+        "lint:partition:ai-artifacts",
+        "lint:partition:ai-automations",
+        "lint:partition:ai-blocks",
+        "lint:partition:ai-canvas",
+        "lint:partition:ai-memory",
+        "lint:partition:ai-policy",
+        "lint:partition:ai-prompt",
         "lint:partition:ai-react",
+        "lint:partition:ai-research",
+        "lint:partition:ai-starter",
+        "lint:partition:ai-workspace",
         "lint:partition:approvals",
         "lint:partition:authored",
         "lint:partition:authored-react",
@@ -82,6 +92,7 @@
         "lint:partition:markdown",
         "lint:partition:math",
         "lint:partition:math-react",
+        "lint:partition:mcp-apps",
         "lint:partition:media",
         "lint:partition:media-react",
         "lint:partition:meeting-docs",
@@ -161,13 +172,137 @@
       "dependsOn": ["source-hash:lint-harness"],
       "inputs": [
         "src/ai/**",
+        "!src/ai/artifacts/**",
+        "!src/ai/automations/**",
+        "!src/ai/blocks/**",
+        "!src/ai/canvas/**",
+        "!src/ai/memory/**",
+        "!src/ai/policy/**",
+        "!src/ai/prompt/**",
         "!src/ai/react/**",
+        "!src/ai/research/**",
+        "!src/ai/starter/**",
+        "!src/ai/workspace/**",
         "test/ai/**",
         "test/ai.*",
         "test/ai-*",
+        "!test/ai/artifacts/**",
+        "!test/ai/artifacts.*",
+        "!test/ai/artifacts-*",
+        "!test/ai/automations/**",
+        "!test/ai/automations.*",
+        "!test/ai/automations-*",
+        "!test/ai/blocks/**",
+        "!test/ai/blocks.*",
+        "!test/ai/blocks-*",
+        "!test/ai/canvas/**",
+        "!test/ai/canvas.*",
+        "!test/ai/canvas-*",
+        "!test/ai/memory/**",
+        "!test/ai/memory.*",
+        "!test/ai/memory-*",
+        "!test/ai/policy/**",
+        "!test/ai/policy.*",
+        "!test/ai/policy-*",
+        "!test/ai/prompt/**",
+        "!test/ai/prompt.*",
+        "!test/ai/prompt-*",
         "!test/ai/react/**",
         "!test/ai/react.*",
-        "!test/ai/react-*"
+        "!test/ai/react-*",
+        "!test/ai/research/**",
+        "!test/ai/research.*",
+        "!test/ai/research-*",
+        "!test/ai/starter/**",
+        "!test/ai/starter.*",
+        "!test/ai/starter-*",
+        "!test/ai/workspace/**",
+        "!test/ai/workspace.*",
+        "!test/ai/workspace-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:ai-artifacts": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/ai/artifacts/**",
+        "test/ai/artifacts/**",
+        "test/ai/artifacts.*",
+        "test/ai/artifacts-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:ai-automations": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/ai/automations/**",
+        "test/ai/automations/**",
+        "test/ai/automations.*",
+        "test/ai/automations-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:ai-blocks": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/ai/blocks/**",
+        "test/ai/blocks/**",
+        "test/ai/blocks.*",
+        "test/ai/blocks-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:ai-canvas": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/ai/canvas/**",
+        "test/ai/canvas/**",
+        "test/ai/canvas.*",
+        "test/ai/canvas-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:ai-memory": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/ai/memory/**",
+        "test/ai/memory/**",
+        "test/ai/memory.*",
+        "test/ai/memory-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:ai-policy": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/ai/policy/**",
+        "test/ai/policy/**",
+        "test/ai/policy.*",
+        "test/ai/policy-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:ai-prompt": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/ai/prompt/**",
+        "test/ai/prompt/**",
+        "test/ai/prompt.*",
+        "test/ai/prompt-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -180,6 +315,42 @@
         "test/ai/react/**",
         "test/ai/react.*",
         "test/ai/react-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:ai-research": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/ai/research/**",
+        "test/ai/research/**",
+        "test/ai/research.*",
+        "test/ai/research-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:ai-starter": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/ai/starter/**",
+        "test/ai/starter/**",
+        "test/ai/starter.*",
+        "test/ai/starter-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:ai-workspace": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/ai/workspace/**",
+        "test/ai/workspace/**",
+        "test/ai/workspace.*",
+        "test/ai/workspace-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -371,7 +542,17 @@
         "src/**",
         "!src/compiler/**",
         "!src/ai/**",
+        "!src/ai/artifacts/**",
+        "!src/ai/automations/**",
+        "!src/ai/blocks/**",
+        "!src/ai/canvas/**",
+        "!src/ai/memory/**",
+        "!src/ai/policy/**",
+        "!src/ai/prompt/**",
         "!src/ai/react/**",
+        "!src/ai/research/**",
+        "!src/ai/starter/**",
+        "!src/ai/workspace/**",
         "!src/authored/**",
         "!src/react/authored/**",
         "!src/code-block/codemirror/**",
@@ -395,6 +576,7 @@
         "!src/explainer/**",
         "!src/format-blocks/**",
         "!src/guardrails/**",
+        "!src/mcp-apps/**",
         "!src/meeting-docs/**",
         "!src/page-chrome/**",
         "!src/playbook/**",
@@ -498,9 +680,39 @@
         "!test/ai/**",
         "!test/ai.*",
         "!test/ai-*",
+        "!test/ai/artifacts/**",
+        "!test/ai/artifacts.*",
+        "!test/ai/artifacts-*",
+        "!test/ai/automations/**",
+        "!test/ai/automations.*",
+        "!test/ai/automations-*",
+        "!test/ai/blocks/**",
+        "!test/ai/blocks.*",
+        "!test/ai/blocks-*",
+        "!test/ai/canvas/**",
+        "!test/ai/canvas.*",
+        "!test/ai/canvas-*",
+        "!test/ai/memory/**",
+        "!test/ai/memory.*",
+        "!test/ai/memory-*",
+        "!test/ai/policy/**",
+        "!test/ai/policy.*",
+        "!test/ai/policy-*",
+        "!test/ai/prompt/**",
+        "!test/ai/prompt.*",
+        "!test/ai/prompt-*",
         "!test/ai/react/**",
         "!test/ai/react.*",
         "!test/ai/react-*",
+        "!test/ai/research/**",
+        "!test/ai/research.*",
+        "!test/ai/research-*",
+        "!test/ai/starter/**",
+        "!test/ai/starter.*",
+        "!test/ai/starter-*",
+        "!test/ai/workspace/**",
+        "!test/ai/workspace.*",
+        "!test/ai/workspace-*",
         "!test/authored/**",
         "!test/authored.*",
         "!test/authored-*",
@@ -570,6 +782,9 @@
         "!test/guardrails/**",
         "!test/guardrails.*",
         "!test/guardrails-*",
+        "!test/mcp-apps/**",
+        "!test/mcp-apps.*",
+        "!test/mcp-apps-*",
         "!test/meeting-docs/**",
         "!test/meeting-docs.*",
         "!test/meeting-docs-*",
@@ -1353,6 +1568,18 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "lint:partition:mcp-apps": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/mcp-apps/**",
+        "test/mcp-apps/**",
+        "test/mcp-apps.*",
+        "test/mcp-apps-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "lint:partition:media": {
       "cache": true,
       "dependsOn": ["source-hash:lint-harness"],
@@ -1734,9 +1961,39 @@
         "!test/ai/**",
         "!test/ai.*",
         "!test/ai-*",
+        "!test/ai/artifacts/**",
+        "!test/ai/artifacts.*",
+        "!test/ai/artifacts-*",
+        "!test/ai/automations/**",
+        "!test/ai/automations.*",
+        "!test/ai/automations-*",
+        "!test/ai/blocks/**",
+        "!test/ai/blocks.*",
+        "!test/ai/blocks-*",
+        "!test/ai/canvas/**",
+        "!test/ai/canvas.*",
+        "!test/ai/canvas-*",
+        "!test/ai/memory/**",
+        "!test/ai/memory.*",
+        "!test/ai/memory-*",
+        "!test/ai/policy/**",
+        "!test/ai/policy.*",
+        "!test/ai/policy-*",
+        "!test/ai/prompt/**",
+        "!test/ai/prompt.*",
+        "!test/ai/prompt-*",
         "!test/ai/react/**",
         "!test/ai/react.*",
         "!test/ai/react-*",
+        "!test/ai/research/**",
+        "!test/ai/research.*",
+        "!test/ai/research-*",
+        "!test/ai/starter/**",
+        "!test/ai/starter.*",
+        "!test/ai/starter-*",
+        "!test/ai/workspace/**",
+        "!test/ai/workspace.*",
+        "!test/ai/workspace-*",
         "!test/authored/**",
         "!test/authored.*",
         "!test/authored-*",
@@ -1806,6 +2063,9 @@
         "!test/guardrails/**",
         "!test/guardrails.*",
         "!test/guardrails-*",
+        "!test/mcp-apps/**",
+        "!test/mcp-apps.*",
+        "!test/mcp-apps-*",
         "!test/meeting-docs/**",
         "!test/meeting-docs.*",
         "!test/meeting-docs-*",
@@ -2676,7 +2936,114 @@
       ],
       "inputs": [
         "src/ai/**",
+        "!src/ai/artifacts/**",
+        "!src/ai/automations/**",
+        "!src/ai/blocks/**",
+        "!src/ai/canvas/**",
+        "!src/ai/memory/**",
+        "!src/ai/policy/**",
+        "!src/ai/prompt/**",
         "!src/ai/react/**",
+        "!src/ai/research/**",
+        "!src/ai/starter/**",
+        "!src/ai/workspace/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ai-artifacts": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/ai/artifacts/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ai-automations": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:edge-crypto",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/ai/automations/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ai-blocks": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/ai/blocks/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ai-canvas": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/ai/canvas/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ai-memory": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:edge-crypto",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/ai/memory/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ai-policy": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/ai/policy/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ai-prompt": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/ai/prompt/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -2695,6 +3062,48 @@
       ],
       "inputs": [
         "src/ai/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ai-research": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:edge-crypto",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/ai/research/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ai-starter": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/ai/starter/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ai-workspace": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/ai/workspace/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -2921,7 +3330,17 @@
         "src/**",
         "!src/compiler/**",
         "!src/ai/**",
+        "!src/ai/artifacts/**",
+        "!src/ai/automations/**",
+        "!src/ai/blocks/**",
+        "!src/ai/canvas/**",
+        "!src/ai/memory/**",
+        "!src/ai/policy/**",
+        "!src/ai/prompt/**",
         "!src/ai/react/**",
+        "!src/ai/research/**",
+        "!src/ai/starter/**",
+        "!src/ai/workspace/**",
         "!src/authored/**",
         "!src/react/authored/**",
         "!src/code-block/codemirror/**",
@@ -2945,6 +3364,7 @@
         "!src/explainer/**",
         "!src/format-blocks/**",
         "!src/guardrails/**",
+        "!src/mcp-apps/**",
         "!src/meeting-docs/**",
         "!src/page-chrome/**",
         "!src/playbook/**",
@@ -3639,6 +4059,19 @@
       ],
       "inputs": [
         "src/math/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:mcp-apps": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/mcp-apps/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -4687,7 +5120,15 @@
       "cache": true,
       "dependsOn": [
         "test:partition:ai",
+        "test:partition:ai-artifacts",
+        "test:partition:ai-automations",
+        "test:partition:ai-blocks",
+        "test:partition:ai-memory",
+        "test:partition:ai-policy",
         "test:partition:ai-react",
+        "test:partition:ai-research",
+        "test:partition:ai-starter",
+        "test:partition:ai-workspace",
         "test:partition:authored",
         "test:partition:authored-react",
         "test:partition:board",
@@ -4733,6 +5174,7 @@
         "test:partition:lock-react",
         "test:partition:markdown",
         "test:partition:math",
+        "test:partition:mcp-apps",
         "test:partition:media",
         "test:partition:meeting-docs",
         "test:partition:mention",
@@ -4813,13 +5255,183 @@
       ],
       "inputs": [
         "src/ai/**",
+        "!src/ai/artifacts/**",
+        "!src/ai/automations/**",
+        "!src/ai/blocks/**",
+        "!src/ai/canvas/**",
+        "!src/ai/memory/**",
+        "!src/ai/policy/**",
+        "!src/ai/prompt/**",
         "!src/ai/react/**",
+        "!src/ai/research/**",
+        "!src/ai/starter/**",
+        "!src/ai/workspace/**",
         "test/ai/**",
         "test/ai.*",
         "test/ai-*",
+        "!test/ai/artifacts/**",
+        "!test/ai/artifacts.*",
+        "!test/ai/artifacts-*",
+        "!test/ai/automations/**",
+        "!test/ai/automations.*",
+        "!test/ai/automations-*",
+        "!test/ai/blocks/**",
+        "!test/ai/blocks.*",
+        "!test/ai/blocks-*",
+        "!test/ai/canvas/**",
+        "!test/ai/canvas.*",
+        "!test/ai/canvas-*",
+        "!test/ai/memory/**",
+        "!test/ai/memory.*",
+        "!test/ai/memory-*",
+        "!test/ai/policy/**",
+        "!test/ai/policy.*",
+        "!test/ai/policy-*",
+        "!test/ai/prompt/**",
+        "!test/ai/prompt.*",
+        "!test/ai/prompt-*",
         "!test/ai/react/**",
         "!test/ai/react.*",
         "!test/ai/react-*",
+        "!test/ai/research/**",
+        "!test/ai/research.*",
+        "!test/ai/research-*",
+        "!test/ai/starter/**",
+        "!test/ai/starter.*",
+        "!test/ai/starter-*",
+        "!test/ai/workspace/**",
+        "!test/ai/workspace.*",
+        "!test/ai/workspace-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:ai-artifacts": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:ai-artifacts",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/ai/artifacts/**",
+        "test/ai/artifacts/**",
+        "test/ai/artifacts.*",
+        "test/ai/artifacts-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:ai-automations": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:ai-automations",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/ai/automations/**",
+        "test/ai/automations/**",
+        "test/ai/automations.*",
+        "test/ai/automations-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:ai-blocks": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:ai-blocks",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/ai/blocks/**",
+        "test/ai/blocks/**",
+        "test/ai/blocks.*",
+        "test/ai/blocks-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:ai-memory": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:ai-memory",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/ai/memory/**",
+        "test/ai/memory/**",
+        "test/ai/memory.*",
+        "test/ai/memory-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:ai-policy": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:ai-policy",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/ai/policy/**",
+        "test/ai/policy/**",
+        "test/ai/policy.*",
+        "test/ai/policy-*",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json"
       ],
       "env": [
@@ -4851,6 +5463,84 @@
         "test/ai/react-*",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
         "src/react/__tests__/TestPlate.tsx"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:ai-research": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:ai-research",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/ai/research/**",
+        "test/ai/research/**",
+        "test/ai/research.*",
+        "test/ai/research-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:ai-starter": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:ai-starter",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/ai/starter/**",
+        "test/ai/starter/**",
+        "test/ai/starter.*",
+        "test/ai/starter-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:ai-workspace": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:ai-workspace",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/ai/workspace/**",
+        "test/ai/workspace/**",
+        "test/ai/workspace.*",
+        "test/ai/workspace-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -5223,7 +5913,17 @@
         "src/**",
         "!src/compiler/**",
         "!src/ai/**",
+        "!src/ai/artifacts/**",
+        "!src/ai/automations/**",
+        "!src/ai/blocks/**",
+        "!src/ai/canvas/**",
+        "!src/ai/memory/**",
+        "!src/ai/policy/**",
+        "!src/ai/prompt/**",
         "!src/ai/react/**",
+        "!src/ai/research/**",
+        "!src/ai/starter/**",
+        "!src/ai/workspace/**",
         "!src/authored/**",
         "!src/react/authored/**",
         "!src/code-block/codemirror/**",
@@ -5247,6 +5947,7 @@
         "!src/explainer/**",
         "!src/format-blocks/**",
         "!src/guardrails/**",
+        "!src/mcp-apps/**",
         "!src/meeting-docs/**",
         "!src/page-chrome/**",
         "!src/playbook/**",
@@ -5350,9 +6051,39 @@
         "!test/ai/**",
         "!test/ai.*",
         "!test/ai-*",
+        "!test/ai/artifacts/**",
+        "!test/ai/artifacts.*",
+        "!test/ai/artifacts-*",
+        "!test/ai/automations/**",
+        "!test/ai/automations.*",
+        "!test/ai/automations-*",
+        "!test/ai/blocks/**",
+        "!test/ai/blocks.*",
+        "!test/ai/blocks-*",
+        "!test/ai/canvas/**",
+        "!test/ai/canvas.*",
+        "!test/ai/canvas-*",
+        "!test/ai/memory/**",
+        "!test/ai/memory.*",
+        "!test/ai/memory-*",
+        "!test/ai/policy/**",
+        "!test/ai/policy.*",
+        "!test/ai/policy-*",
+        "!test/ai/prompt/**",
+        "!test/ai/prompt.*",
+        "!test/ai/prompt-*",
         "!test/ai/react/**",
         "!test/ai/react.*",
         "!test/ai/react-*",
+        "!test/ai/research/**",
+        "!test/ai/research.*",
+        "!test/ai/research-*",
+        "!test/ai/starter/**",
+        "!test/ai/starter.*",
+        "!test/ai/starter-*",
+        "!test/ai/workspace/**",
+        "!test/ai/workspace.*",
+        "!test/ai/workspace-*",
         "!test/authored/**",
         "!test/authored.*",
         "!test/authored-*",
@@ -5422,6 +6153,9 @@
         "!test/guardrails/**",
         "!test/guardrails.*",
         "!test/guardrails-*",
+        "!test/mcp-apps/**",
+        "!test/mcp-apps.*",
+        "!test/mcp-apps-*",
         "!test/meeting-docs/**",
         "!test/meeting-docs.*",
         "!test/meeting-docs-*",
@@ -6728,6 +7462,32 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "test:partition:mcp-apps": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:mcp-apps",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/mcp-apps/**",
+        "test/mcp-apps/**",
+        "test/mcp-apps.*",
+        "test/mcp-apps-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "test:partition:media": {
       "cache": true,
       "dependsOn": [
@@ -7233,9 +7993,39 @@
         "!test/ai/**",
         "!test/ai.*",
         "!test/ai-*",
+        "!test/ai/artifacts/**",
+        "!test/ai/artifacts.*",
+        "!test/ai/artifacts-*",
+        "!test/ai/automations/**",
+        "!test/ai/automations.*",
+        "!test/ai/automations-*",
+        "!test/ai/blocks/**",
+        "!test/ai/blocks.*",
+        "!test/ai/blocks-*",
+        "!test/ai/canvas/**",
+        "!test/ai/canvas.*",
+        "!test/ai/canvas-*",
+        "!test/ai/memory/**",
+        "!test/ai/memory.*",
+        "!test/ai/memory-*",
+        "!test/ai/policy/**",
+        "!test/ai/policy.*",
+        "!test/ai/policy-*",
+        "!test/ai/prompt/**",
+        "!test/ai/prompt.*",
+        "!test/ai/prompt-*",
         "!test/ai/react/**",
         "!test/ai/react.*",
         "!test/ai/react-*",
+        "!test/ai/research/**",
+        "!test/ai/research.*",
+        "!test/ai/research-*",
+        "!test/ai/starter/**",
+        "!test/ai/starter.*",
+        "!test/ai/starter-*",
+        "!test/ai/workspace/**",
+        "!test/ai/workspace.*",
+        "!test/ai/workspace-*",
         "!test/authored/**",
         "!test/authored.*",
         "!test/authored-*",
@@ -7305,6 +8095,9 @@
         "!test/guardrails/**",
         "!test/guardrails.*",
         "!test/guardrails-*",
+        "!test/mcp-apps/**",
+        "!test/mcp-apps.*",
+        "!test/mcp-apps-*",
         "!test/meeting-docs/**",
         "!test/meeting-docs.*",
         "!test/meeting-docs-*",

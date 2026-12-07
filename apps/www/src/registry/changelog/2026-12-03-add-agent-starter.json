@@ -20,7 +20,6 @@
     {
       "name": "agent-starter",
       "files": [
-        "apps/www/src/registry/components/editor/agent-starter-engine.ts",
         "apps/www/src/registry/components/editor/agent-starter-questionnaire.tsx",
         "apps/www/src/registry/components/editor/agent-starter.tsx"
       ],

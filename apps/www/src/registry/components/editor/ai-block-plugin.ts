@@ -13,14 +13,13 @@ import {
   schema,
   txLocate,
 } from 'platejs';
-
 import {
   AI_BLOCK_MAX_PROMPT_CHARS,
   AI_BLOCK_TYPE,
   type AiBlockContextScope,
-} from '@/registry/lib/ai-block-engine';
+} from 'platejs/ai/blocks';
 
-export { AI_BLOCK_TYPE } from '@/registry/lib/ai-block-engine';
+export { AI_BLOCK_TYPE } from 'platejs/ai/blocks';
 
 const CONTEXT_SCOPES = new Set<AiBlockContextScope>(['page', 'section', 'tab']);
 

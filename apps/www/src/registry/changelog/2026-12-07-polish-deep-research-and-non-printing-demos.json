@@ -19,7 +19,10 @@
   "targets": [
     {
       "name": "deep-research-demo",
-      "files": ["apps/www/src/registry/examples/deep-research-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/deep-research-demo.tsx",
+        "apps/www/src/registry/examples/values/deep-research-presets.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },

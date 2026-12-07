@@ -8,16 +8,15 @@ import {
   CheckCheckIcon,
   CheckIcon,
 } from 'lucide-react';
-import * as React from 'react';
-
-import { Button } from '@/components/ui/button';
-
 import {
   type StarterQuestionnaireSpec,
   type StarterQuestionnaireSubmission,
   toAskUserToolOutput,
   validateQuestionnaireSubmission,
-} from './agent-starter-engine';
+} from 'platejs/ai/starter';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 

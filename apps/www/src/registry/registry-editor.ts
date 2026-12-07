@@ -446,10 +446,6 @@ export const editorComponents: Registry['items'] = [
         type: 'registry:component',
       },
       {
-        path: 'components/editor/prompt-composer-engine.ts',
-        type: 'registry:component',
-      },
-      {
         path: 'components/editor/prompt-markdown-reveal.ts',
         type: 'registry:component',
       },
@@ -489,10 +485,6 @@ export const editorComponents: Registry['items'] = [
     description:
       'A two-pane agent workspace: thread sidebar with model, access tier and WebMCP controls, a chat column with traces, ask_user questionnaires, Quote to Composer and Queue & Steer, and a live Docs, Board, Ink and Table workbench with revisions and checkpoint rewind.',
     files: [
-      {
-        path: 'components/editor/agent-starter-engine.ts',
-        type: 'registry:component',
-      },
       {
         path: 'components/editor/agent-starter-questionnaire.tsx',
         type: 'registry:component',

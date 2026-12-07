@@ -15,7 +15,7 @@ docs:
 
 <ComponentInstallation name="prompt-editor" inline />
 
-这个条目会添加 `prompt-editor.tsx`、服务端安全的 `prompt-message.ts` 编解码器、用于 Queue & Steer 与 Quote-to-Composer 的 `prompt-queue.tsx`、`prompt-composer-engine.ts`、`prompt-markdown-reveal.ts`，以及它导入的 `mention` 和 `inline-combobox` 条目。
+这个条目会添加 `prompt-editor.tsx`、服务端安全的 `prompt-message.ts` 编解码器、用于 Queue & Steer 与 Quote-to-Composer 的 `prompt-queue.tsx`、`prompt-markdown-reveal.ts`，以及它导入的 `mention` 和 `inline-combobox` 条目（共享组合器助手由 `platejs/ai/prompt` 提供）。
 
 ### Vite 与 TanStack Start
 
@@ -58,7 +58,7 @@ function ChatRoute() {
 }
 ```
 
-请直接从各自的所属模块导入辅助函数，避免使用中转重导出：编解码器（`parsePromptMessage`、`formatPromptMention`、`formatQuotedPrompt`、`parseQuotedPrompt`）来自 `@/components/editor/prompt-message`，参数化命令类型（`CommandArgument`）来自 `@/components/editor/command-arguments`，组合器状态助手（`classifyPromptChipKind`、`PromptSlotSpec`、`PromptDraftSnapshot`）来自 `@/components/editor/prompt-composer-engine`。
+请直接从各自的所属模块导入辅助函数，避免使用中转重导出：编解码器（`parsePromptMessage`、`formatPromptMention`、`formatQuotedPrompt`、`parseQuotedPrompt`）来自 `@/components/editor/prompt-message`，参数化命令类型（`CommandArgument`）来自 `@/components/editor/command-arguments`，组合器状态助手（`classifyPromptChipKind`、`PromptSlotSpec`、`PromptDraftSnapshot`）来自 `platejs/ai/prompt`。
 
 如果项目启用了 `knip --production --include exports,files,types`，请删除未导入的可选复制文件（例如不使用 Queue & Steer 时删除 `prompt-queue.tsx`），或在 `knip.json` 中忽略复制的组件目录：
 

@@ -20,7 +20,6 @@
     {
       "name": "artifact-sandbox",
       "files": [
-        "apps/www/src/registry/components/editor/artifact-sandbox-engine.ts",
         "apps/www/src/registry/components/editor/artifact-sandbox-static.tsx",
         "apps/www/src/registry/components/editor/artifact-sandbox.tsx"
       ],
@@ -30,7 +29,6 @@
     {
       "name": "artifact-sandbox-static",
       "files": [
-        "apps/www/src/registry/components/editor/artifact-sandbox-engine.ts",
         "apps/www/src/registry/components/editor/artifact-sandbox-static.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],

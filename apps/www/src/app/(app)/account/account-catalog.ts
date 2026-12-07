@@ -347,7 +347,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Self-hosted Cloudflare Worker for user-authored agent skills, scheduled tasks, Always Ask pause and resume, an encrypted connector vault for GitHub, Slack, and MCP, and Business policy hooks that fail closed.',
     docHref: '/docs/pro/slices/agent-automations',
     files: [
-      '@lib/agent-automations/agent-automation-engine.ts',
       '@lib/agent-automations/agent-automations-store.ts',
       '@lib/agent-automations/agent-automations-worker.ts',
       '@lib/agent-automations/README.md',
@@ -355,7 +354,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     infra: 'Cloudflare Workers + D1 + Cron Triggers',
     name: 'agent-automations',
     registryDependencies: [
-      '@plate/agent-automation-engine',
       '@plate/agent-automations',
       '@plate/agent-automations-static',
     ],
@@ -369,18 +367,13 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Self-hosted Cloudflare Worker with D1 or Postgres storage for project instructions and files, searchable memory with source citations, Incognito sessions that store nothing, memory import, and thread branch checkpoints.',
     docHref: '/docs/pro/slices/agent-memory',
     files: [
-      '@lib/agent-memory/agent-memory-engine.ts',
       '@lib/agent-memory/agent-memory-store.ts',
       '@lib/agent-memory/agent-memory-worker.ts',
       '@lib/agent-memory/README.md',
     ],
     infra: 'Cloudflare Workers + D1 or Postgres',
     name: 'agent-memory',
-    registryDependencies: [
-      '@plate/agent-memory-engine',
-      '@plate/agent-memory',
-      '@plate/agent-memory-static',
-    ],
+    registryDependencies: ['@plate/agent-memory', '@plate/agent-memory-static'],
     relatedPluginHref: '/docs/agent-memory',
     title: 'Agent Projects, Memory & Thread Branching Worker',
   },
@@ -391,7 +384,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Production Next.js 16 + AI SDK v7 agent workspace starter with D1 or Postgres persistence, Upstash rate limiting, fail-closed auth, real-time sync tokens, multi-question human approvals, and an upgrade generator.',
     docHref: '/docs/pro/slices/agent-starter',
     files: [
-      '@lib/agent-starter/agent-starter-engine.ts',
       '@lib/agent-starter/starter-topology.ts',
       '@lib/agent-starter/starter-store.ts',
       '@lib/agent-starter/starter-api.ts',
@@ -412,7 +404,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Standalone Cloudflare Worker and D1 store for live Plate agent artifacts, per-turn checkpoints, safe rewind, and versioned share links.',
     docHref: '/docs/pro/slices/agent-workspace',
     files: [
-      '@lib/agent-workspace/agent-workspace-engine.ts',
       '@lib/agent-workspace/agent-workspace-worker.ts',
       '@lib/agent-workspace/README.md',
     ],
@@ -446,7 +437,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Visual canvas workspace with seven shape types, bounded spatial agent tools, per-viewer overlay sync, and a chat-to-canvas D1 Worker.',
     docHref: '/docs/pro/slices/board-workspace',
     files: [
-      '@lib/board/agent-canvas-engine.ts',
       '@lib/board/board-workspace.ts',
       '@lib/board/board-overlay.ts',
       '@lib/board/board-agent-tools.ts',
@@ -542,7 +532,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     files: [
       '@lib/plate-pro/context-sources.ts',
       '@lib/plate-pro/context-expander.ts',
-      '@lib/plate-pro/agent-policy-engine.ts',
       '@lib/plate-pro/workspace-policy-presets.ts',
       '@lib/plate-pro/README.md',
     ],
@@ -594,7 +583,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Self-hosted Cloudflare Worker + D1/Cron Deep Research engine with editable plans, Effort/Persistent budget caps, BYO Tavily/Exa/Brave/Firecrawl/MCP adapters, per-hop SSRF fetch, verified Plate citations, and Business ResearchEgressFirewall hooks.',
     docHref: '/docs/pro/slices/deep-research',
     files: [
-      '@lib/deep-research/deep-research-engine.ts',
       '@lib/deep-research/deep-research-store.ts',
       '@lib/deep-research/deep-research-worker.ts',
       '@lib/deep-research/README.md',
@@ -602,7 +590,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     infra: 'Cloudflare Workers + D1 + Cron Triggers',
     name: 'deep-research',
     registryDependencies: [
-      '@plate/deep-research-engine',
       '@plate/deep-research',
       '@plate/deep-research-static',
     ],
@@ -869,7 +856,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Standalone Cloudflare Worker that sandboxes MCP Apps widgets on a separate origin, with signed launch tokens, compiled Content-Security-Policy headers, and theme sync.',
     docHref: '/docs/pro/slices/mcp-apps',
     files: [
-      '@lib/mcp-apps/artifact-sandbox-engine.ts',
       '@lib/mcp-apps/mcp-apps-sandbox-worker.ts',
       '@lib/mcp-apps/README.md',
     ],
@@ -1074,8 +1060,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
       'Standalone Cloudflare Worker for scheduled AI tasks with daily caps, AI Block refresh proposals and approvals, pages and workspace skills as instructions, per-page agent access from the Share modal, and SSRF-safe bring-your-own LLM calls.',
     docHref: '/docs/pro/slices/workspace-ai',
     files: [
-      '@lib/workspace-ai/workspace-ai-engine.ts',
-      '@lib/workspace-ai/ai-block-engine.ts',
       '@lib/workspace-ai/workspace-ai-store.ts',
       '@lib/workspace-ai/workspace-ai-worker.ts',
       '@lib/workspace-ai/README.md',
@@ -1083,7 +1067,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     infra: 'Cloudflare Workers + D1 + Cron Trigger',
     name: 'workspace-ai',
     registryDependencies: [
-      '@plate/workspace-ai-engine',
       '@plate/workspace-ai-drawer',
       '@plate/workspace-ai-drawer-static',
     ],

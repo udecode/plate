@@ -1,12 +1,8 @@
 import { cn } from 'cn';
 import { FileCodeIcon, LockIcon } from 'lucide-react';
+import { compileMcpUiCsp, type McpUiResourceCsp } from 'platejs/mcp-apps';
 
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
-
-import {
-  compileMcpUiCsp,
-  type McpUiResourceCsp,
-} from './artifact-sandbox-engine';
 
 export type ArtifactSandboxPaneStaticProps = Readonly<{
   className?: string;

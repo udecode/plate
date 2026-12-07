@@ -1,10 +1,11 @@
+import type { ArtifactReviewComment } from 'platejs/ai/artifacts';
+
 import type {
   AgentTurnHandler,
   AgentWorkspaceArtifact,
   AgentWorkspaceComposer,
   AgentWorkspaceMessage,
 } from '@/registry/components/editor/agent-artifact-workspace';
-import type { ArtifactReviewComment } from '@/registry/components/editor/agent-workspace-engine';
 import type { UserProfile } from '@/registry/components/editor/user-directory';
 
 const UPDATED_AT = Date.UTC(2026, 10, 14, 9, 30);

@@ -6,8 +6,6 @@ import {
   ShieldCheckIcon,
   TriangleAlert,
 } from 'lucide-react';
-import * as React from 'react';
-
 import {
   type AgentMemoryEntry,
   type AgentProject,
@@ -15,7 +13,8 @@ import {
   type MemorySourceKind,
   type ThreadBranchNode,
   getThreadBranchLineage,
-} from '@/registry/lib/agent-memory-engine';
+} from 'platejs/ai/memory';
+import * as React from 'react';
 
 export const MEMORY_SOURCE_LABELS: Readonly<Record<MemorySourceKind, string>> =
   {

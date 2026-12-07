@@ -816,6 +816,10 @@ export const examples: Registry['items'] = [
         path: 'examples/agent-skills-tasks-demo.tsx',
         type: 'registry:example',
       },
+      {
+        path: 'examples/values/agent-automations-presets.ts',
+        type: 'registry:example',
+      },
     ],
     meta: {
       containerClassName: 'h-dvh',
@@ -831,6 +835,10 @@ export const examples: Registry['items'] = [
     files: [
       {
         path: 'examples/deep-research-demo.tsx',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/deep-research-presets.ts',
         type: 'registry:example',
       },
     ],

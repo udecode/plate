@@ -2,6 +2,16 @@
 
 import { PlayIcon, SlidersHorizontalIcon } from 'lucide-react';
 import type { Value } from 'platejs';
+import {
+  type ResearchClaim,
+  type ResearchSourceRecord,
+  buildCitedPlateReportValue,
+  createResearchPlan,
+  DEEP_RESEARCH_EXTRACTOR_VERSION,
+  normalizeResearchQuoteText,
+  sha256HexSync,
+  verifyResearchReportCitations,
+} from 'platejs/ai/research';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { Button } from '@/components/ui/button';
@@ -27,17 +37,7 @@ import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
-import {
-  type ResearchClaim,
-  type ResearchSourceRecord,
-  buildCitedPlateReportValue,
-  createDemoDeepResearchFixtures,
-  createResearchPlan,
-  DEEP_RESEARCH_EXTRACTOR_VERSION,
-  deepResearchSha256HexSync,
-  normalizeResearchQuoteText,
-  verifyResearchReportCitations,
-} from '@/registry/lib/deep-research-engine';
+import { DEEP_RESEARCH_DEMO_ORG_POLICY } from '@/registry/examples/values/deep-research-presets';
 
 const NOW = 1_796_500_000_000;
 const USERS = {
@@ -83,7 +83,7 @@ const ENTRIES = [
   const shared = {
     canonicalText: normalizeResearchQuoteText(text),
     citationKey: key,
-    contentSha256: deepResearchSha256HexSync(normalizeResearchQuoteText(text)),
+    contentSha256: sha256HexSync(normalizeResearchQuoteText(text)),
     sourceId: `src_${key}`,
     title,
   };
@@ -163,7 +163,6 @@ const PLAN = createResearchPlan({
   steps: ALL_STEPS.map((s) => ({ ...s, enabled: true, id: s.effectId })),
   title: 'Northwind Analytics renewal review',
 });
-const ORG_POLICY = createDemoDeepResearchFixtures().orgPolicy;
 
 const produceFollowUpResearch: DeepResearchRunProducer = ({ plan }) => ({
   report: {
@@ -185,7 +184,7 @@ export default function DeepResearchDemo() {
     initialReport: REPORT,
     initialSources: SOURCES,
     initialSteps: ALL_STEPS.slice(0, 3),
-    orgPolicy: ORG_POLICY,
+    orgPolicy: DEEP_RESEARCH_DEMO_ORG_POLICY,
     produce: produceFollowUpResearch,
   });
 
@@ -261,7 +260,7 @@ export default function DeepResearchDemo() {
                       onApprove={() => void research.runPlan()}
                       onEffortChange={research.setEffort}
                       onPlanChange={research.setPlan}
-                      orgPolicy={ORG_POLICY}
+                      orgPolicy={DEEP_RESEARCH_DEMO_ORG_POLICY}
                       plan={research.plan}
                       running={research.running}
                     />

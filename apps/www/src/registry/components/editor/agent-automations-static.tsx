@@ -5,9 +5,6 @@ import {
   LockIcon,
   ShieldCheckIcon,
 } from 'lucide-react';
-import type * as React from 'react';
-
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   type AgentConnectorManifest,
   type AgentSkillSpec,
@@ -17,7 +14,10 @@ import {
   type ToolRiskLevel,
   AUTOMATION_CRON_PRESETS,
   detectSkillInstructionDrift,
-} from '@/registry/lib/agent-automation-engine';
+} from 'platejs/ai/automations';
+import type * as React from 'react';
+
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 export const AUTOMATION_RISK_LABELS: Readonly<Record<ToolRiskLevel, string>> = {
   destructive: 'Destructive',

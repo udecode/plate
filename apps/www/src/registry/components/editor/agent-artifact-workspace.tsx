@@ -32,22 +32,6 @@ import {
   type PluginReference,
   type Point,
 } from 'platejs';
-import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
-import {
-  type Editor,
-  EditorContent,
-  EditorRoot,
-  useCreateEditor,
-} from 'platejs/react';
-import * as React from 'react';
-
-import { Button } from '@/components/ui/button';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-import { AgentArtifactWorkspaceStatic } from '@/registry/components/editor/agent-artifact-workspace-static';
 import {
   type AgentArtifactDescriptor,
   type AgentArtifactKind,
@@ -69,7 +53,23 @@ import {
   resolveRewindCheckpoint,
   toggleCheckpointBookmark,
   type WordDiffSpan,
-} from '@/registry/components/editor/agent-workspace-engine';
+} from 'platejs/ai/artifacts';
+import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
+import {
+  type Editor,
+  EditorContent,
+  EditorRoot,
+  useCreateEditor,
+} from 'platejs/react';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import { AgentArtifactWorkspaceStatic } from '@/registry/components/editor/agent-artifact-workspace-static';
 import {
   applyArtifactDesignRecordUpdate,
   ArtifactDesignInspector,

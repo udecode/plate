@@ -11,6 +11,22 @@ import {
   PinIcon,
   XIcon,
 } from 'lucide-react';
+import {
+  applyPromptSlotValues,
+  classifyPromptPaste,
+  correctSpeechTranscript,
+  extractPromptSlots,
+  popPromptStash,
+  type PromptDraftSnapshot,
+  type PromptQueueItem,
+  type PromptQueueState,
+  type PromptSlotSpec,
+  type PromptStashAttachment,
+  type PromptStashEntry,
+  pushPromptStash,
+  type SpeechCorrection,
+  validatePromptSlots,
+} from 'platejs/ai/prompt';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -29,22 +45,6 @@ import {
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
-import {
-  applyPromptSlotValues,
-  classifyPromptPaste,
-  correctSpeechTranscript,
-  extractPromptSlots,
-  popPromptStash,
-  type PromptDraftSnapshot,
-  type PromptQueueItem,
-  type PromptQueueState,
-  type PromptSlotSpec,
-  type PromptStashAttachment,
-  type PromptStashEntry,
-  pushPromptStash,
-  type SpeechCorrection,
-  validatePromptSlots,
-} from './prompt-composer-engine';
 import type { PromptSkill } from './prompt-editor';
 import { stripPromptTokens } from './prompt-message';
 

@@ -275,6 +275,19 @@ export const entrypointDags = {
           }
         )
       ),
+      'ai/artifacts': headless(
+        directory('ai/artifacts', [], [], { edgeSafe: true })
+      ),
+      'ai/automations': headless(
+        directory('ai/automations', ['edge-crypto'], [], { edgeSafe: true })
+      ),
+      'ai/blocks': headless(directory('ai/blocks', [], [], { edgeSafe: true })),
+      'ai/canvas': headless(directory('ai/canvas', [], [], { edgeSafe: true })),
+      'ai/memory': headless(
+        directory('ai/memory', ['edge-crypto'], [], { edgeSafe: true })
+      ),
+      'ai/policy': headless(directory('ai/policy', [], [], { edgeSafe: true })),
+      'ai/prompt': headless(directory('ai/prompt', [], [], { edgeSafe: true })),
       'ai/react': client(
         directory(
           'ai/react',
@@ -291,6 +304,15 @@ export const entrypointDags = {
           [],
           { peerDependencies: ['react'] }
         )
+      ),
+      'ai/research': headless(
+        directory('ai/research', ['edge-crypto'], [], { edgeSafe: true })
+      ),
+      'ai/starter': headless(
+        directory('ai/starter', [], [], { edgeSafe: true })
+      ),
+      'ai/workspace': headless(
+        directory('ai/workspace', [], [], { edgeSafe: true })
       ),
       authored: headless(directory('authored', ['core'], ['plitejs/authored'])),
       'authored/react': client(
@@ -384,6 +406,7 @@ export const entrypointDags = {
         directory('format-blocks', [], [], { edgeSafe: true })
       ),
       guardrails: headless(directory('guardrails', [], [], { edgeSafe: true })),
+      'mcp-apps': headless(directory('mcp-apps', [], [], { edgeSafe: true })),
       'meeting-docs': headless(
         directory('meeting-docs', [], [], { edgeSafe: true })
       ),
@@ -595,7 +618,17 @@ export const entrypointDags = {
         ...publicFeatureReactEntrypoints.map((name) => `${name}/react`),
         ...publicReactOnlyEntrypoints.map((name) => `${name}/react`),
         'ai',
+        'ai/artifacts',
+        'ai/automations',
+        'ai/blocks',
+        'ai/canvas',
+        'ai/memory',
+        'ai/policy',
+        'ai/prompt',
         'ai/react',
+        'ai/research',
+        'ai/starter',
+        'ai/workspace',
         'approvals',
         'authored',
         'authored/react',
@@ -625,6 +658,7 @@ export const entrypointDags = {
         'markdown',
         'math',
         'math/react',
+        'mcp-apps',
         'meeting-docs',
         'page-chrome',
         'playbook',

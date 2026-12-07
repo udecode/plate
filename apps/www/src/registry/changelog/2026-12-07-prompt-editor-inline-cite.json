@@ -21,7 +21,6 @@
       "name": "prompt-editor",
       "files": [
         "apps/www/src/registry/components/editor/prompt-cite.tsx",
-        "apps/www/src/registry/components/editor/prompt-composer-engine.ts",
         "apps/www/src/registry/components/editor/prompt-editor.tsx",
         "apps/www/src/registry/components/editor/prompt-markdown-reveal.ts",
         "apps/www/src/registry/components/editor/prompt-message.ts",
@@ -47,7 +46,6 @@
     {
       "name": "agent-starter",
       "files": [
-        "apps/www/src/registry/components/editor/agent-starter-engine.ts",
         "apps/www/src/registry/components/editor/agent-starter-questionnaire.tsx",
         "apps/www/src/registry/components/editor/agent-starter.tsx"
       ],

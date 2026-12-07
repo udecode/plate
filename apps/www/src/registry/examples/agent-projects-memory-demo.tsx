@@ -2,6 +2,14 @@
 
 import { FileTextIcon } from 'lucide-react';
 import type { Value } from 'platejs';
+import {
+  type AgentProject,
+  type AgentProjectFile,
+  type MemoryProvenance,
+  type ThreadBranchNode,
+  getThreadBranchLineage,
+  sha256HexSync,
+} from 'platejs/ai/memory';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -15,14 +23,6 @@ import {
 } from '@/registry/components/editor/agent-memory';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
-import {
-  type AgentProject,
-  type AgentProjectFile,
-  type MemoryProvenance,
-  type ThreadBranchNode,
-  getThreadBranchLineage,
-  sha256HexSync,
-} from '@/registry/lib/agent-memory-engine';
 
 const OWNER = 'priya';
 const TENANT = 'northwind';

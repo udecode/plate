@@ -1,0 +1,36 @@
+export {
+  type AgentCanvasInkSteerPacket,
+  type BoardCanvasOverlayPayload,
+  type BoardCanvasRect,
+  type BoardCanvasShapeInput,
+  type BoardChatPromptChip,
+  type BoardFairyActionPlan,
+  type ChatTableColumnMeta,
+  extractMarkdownReplyBlocks,
+  type InkSteerPoint,
+  type InkSteerStroke,
+  type InkSteerTool,
+  isSafeScreenshotDataUrl,
+  type MarkdownReplyBlock,
+  resolveCanvasActorColor,
+  type ScreenshotSteerSvgResult,
+  slugifyCanvasColumnHeader,
+  type StreamedMarkdownTable,
+} from './canvas-01';
+export {
+  buildBoardChatPromptChip,
+  buildChatTableOverrideKey,
+  buildInkSteerPacket,
+  extractBoardSelectionContext,
+  planBoardFairyAction,
+  projectBoardArtifactSummary,
+  renderBoardCanvasOverlaySvg,
+  renderScreenshotSteerSvg,
+  sanitizeBoardOverlayPayload,
+} from './canvas-02';
+export {
+  applyChatTableCellEdit,
+  buildDefaultChatTableViews,
+  buildLedgerTableNode,
+  extractStreamedMarkdownTables,
+} from './canvas-03';

@@ -59,6 +59,38 @@ import {
   type EditorVisibilityFilter,
   serializeAIWorkspaceContext,
 } from 'platejs/ai';
+import {
+  type AgentConnectorManifest,
+  type AgentSkillSpec,
+  computeSkillInstructionDigestSha256,
+  type OrgAutomationManagedPolicy,
+  type ScheduledAgentTaskSpec,
+  type ToolGovernanceDecision,
+} from 'platejs/ai/automations';
+import {
+  type AgentMemoryEntry,
+  buildMemoryPromptBlock,
+  forkThreadBranch,
+  type ThreadBranchNode,
+} from 'platejs/ai/memory';
+import {
+  compileWorkspaceAiContext,
+  computeNextCronRunMs,
+  computeWorkspacePageContentSha256,
+  evaluatePageAgentAccessSettingsUpdate,
+  evaluatePageAgentGrantRequest,
+  evaluateSearchOrAskQuery,
+  type PageAgentAccessSettings,
+  type PageAgentGrant,
+  planScheduledAiTaskRun,
+  sanitizeWorkspaceInstructionText,
+  type ScheduledAiTask,
+  type WorkspaceAgentAccessLevel,
+  type WorkspaceAiApprovalMode,
+  type WorkspaceContextPage,
+  type WorkspaceContextPageKind,
+  type WorkspaceMemberRole,
+} from 'platejs/ai/workspace';
 import { AuthoredPlugin } from 'platejs/authored';
 import { type MarkdownStream, MarkdownPlugin } from 'platejs/markdown';
 import {
@@ -124,38 +156,6 @@ import {
   type WorkspaceAiAccessModel,
   type WorkspaceAiPolicy,
 } from '@/registry/components/editor/workspace-ai-drawer-static';
-import {
-  type AgentConnectorManifest,
-  type AgentSkillSpec,
-  computeSkillInstructionDigestSha256,
-  type OrgAutomationManagedPolicy,
-  type ScheduledAgentTaskSpec,
-  type ToolGovernanceDecision,
-} from '@/registry/lib/agent-automation-engine';
-import {
-  type AgentMemoryEntry,
-  buildMemoryPromptBlock,
-  forkThreadBranch,
-  type ThreadBranchNode,
-} from '@/registry/lib/agent-memory-engine';
-import {
-  compileWorkspaceAiContext,
-  computeNextCronRunMs,
-  computeWorkspacePageContentSha256,
-  evaluatePageAgentAccessSettingsUpdate,
-  evaluatePageAgentGrantRequest,
-  evaluateSearchOrAskQuery,
-  type PageAgentAccessSettings,
-  type PageAgentGrant,
-  planScheduledAiTaskRun,
-  sanitizeWorkspaceInstructionText,
-  type ScheduledAiTask,
-  type WorkspaceAgentAccessLevel,
-  type WorkspaceAiApprovalMode,
-  type WorkspaceContextPage,
-  type WorkspaceContextPageKind,
-  type WorkspaceMemberRole,
-} from '@/registry/lib/workspace-ai-engine';
 
 export type WorkspaceAiEdit = AIEditPatch;
 

@@ -6,7 +6,8 @@ import {
   type PromptQueueState,
   type PromptSlotSpec,
   reducePromptQueue,
-} from '@/registry/components/editor/prompt-composer-engine';
+} from 'platejs/ai/prompt';
+
 import type {
   PromptContextSource,
   PromptSkill,

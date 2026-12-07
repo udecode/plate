@@ -28,7 +28,25 @@
       "collections/server": ["./.source/server"],
       "platejs": ["../../packages/platejs/src/index.tsx"],
       "platejs/ai": ["../../packages/platejs/src/ai/index.ts"],
+      "platejs/ai/artifacts": [
+        "../../packages/platejs/src/ai/artifacts/index.ts"
+      ],
+      "platejs/ai/automations": [
+        "../../packages/platejs/src/ai/automations/index.ts"
+      ],
+      "platejs/ai/blocks": ["../../packages/platejs/src/ai/blocks/index.ts"],
+      "platejs/ai/canvas": ["../../packages/platejs/src/ai/canvas/index.ts"],
+      "platejs/ai/memory": ["../../packages/platejs/src/ai/memory/index.ts"],
+      "platejs/ai/policy": ["../../packages/platejs/src/ai/policy/index.ts"],
+      "platejs/ai/prompt": ["../../packages/platejs/src/ai/prompt/index.ts"],
       "platejs/ai/react": ["../../packages/platejs/src/ai/react/index.ts"],
+      "platejs/ai/research": [
+        "../../packages/platejs/src/ai/research/index.ts"
+      ],
+      "platejs/ai/starter": ["../../packages/platejs/src/ai/starter/index.ts"],
+      "platejs/ai/workspace": [
+        "../../packages/platejs/src/ai/workspace/index.ts"
+      ],
       "platejs/approvals": ["../../packages/platejs/src/approvals/index.ts"],
       "platejs/authored": ["../../packages/platejs/src/authored/index.ts"],
       "platejs/authored/react": [
@@ -141,6 +159,7 @@
       "platejs/markdown": ["../../packages/platejs/src/markdown/index.ts"],
       "platejs/math": ["../../packages/platejs/src/math/index.ts"],
       "platejs/math/react": ["../../packages/platejs/src/math/react/index.ts"],
+      "platejs/mcp-apps": ["../../packages/platejs/src/mcp-apps/index.ts"],
       "platejs/media": ["../../packages/platejs/src/features/media/index.ts"],
       "platejs/media/react": [
         "../../packages/platejs/src/react/features/media/index.ts"

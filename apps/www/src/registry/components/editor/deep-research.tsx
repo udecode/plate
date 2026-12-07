@@ -16,6 +16,30 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import { type Descendant, type Editor, createEditorView } from 'platejs';
+import {
+  type OrgDeepResearchManagedPolicy,
+  type ResearchBudget,
+  type ResearchCitationVerificationResult,
+  type ResearchEffortLevel,
+  type ResearchPlan,
+  type ResearchPlanStep,
+  type ResearchReportDraft,
+  type ResearchSourceRecord,
+  type ResearchStepRecord,
+  type ResearchTaintState,
+  type VerifiedCitationRecord,
+  addResearchPlanStep,
+  buildCitedPlateReportValue,
+  buildResearchTraceEntries,
+  clampResearchBudget,
+  computeResearchPlanDigestSha256,
+  normalizeResearchQuoteText,
+  removeResearchPlanStep,
+  reorderResearchPlanStep,
+  sourcesToBibliographyEntries,
+  updateResearchPlanStep,
+  verifyResearchReportCitations,
+} from 'platejs/ai/research';
 import { AuthoredPlugin } from 'platejs/authored';
 import { formatCitationCluster } from 'platejs/citations';
 import {
@@ -40,30 +64,6 @@ import {
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
-import {
-  type OrgDeepResearchManagedPolicy,
-  type ResearchBudget,
-  type ResearchCitationVerificationResult,
-  type ResearchEffortLevel,
-  type ResearchPlan,
-  type ResearchPlanStep,
-  type ResearchReportDraft,
-  type ResearchSourceRecord,
-  type ResearchStepRecord,
-  type ResearchTaintState,
-  type VerifiedCitationRecord,
-  addResearchPlanStep,
-  buildCitedPlateReportValue,
-  buildResearchTraceEntries,
-  clampResearchBudget,
-  computeResearchPlanDigestSha256,
-  normalizeResearchQuoteText,
-  removeResearchPlanStep,
-  reorderResearchPlanStep,
-  sourcesToBibliographyEntries,
-  updateResearchPlanStep,
-  verifyResearchReportCitations,
-} from '@/registry/lib/deep-research-engine';
 
 import {
   RESEARCH_EFFORT_LABELS,

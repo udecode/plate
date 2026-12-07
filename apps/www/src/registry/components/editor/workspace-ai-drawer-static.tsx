@@ -1,5 +1,4 @@
 import { cn } from 'cn';
-
 import {
   type AgentGrantorPolicy,
   computeNextCronRunMs,
@@ -12,7 +11,7 @@ import {
   type WorkspaceAgentAccessLevel,
   type WorkspaceAiApprovalMode,
   type WorkspaceContextPage,
-} from '@/registry/lib/workspace-ai-engine';
+} from 'platejs/ai/workspace';
 
 export const APPROVAL_MODE_LABELS: Readonly<
   Record<WorkspaceAiApprovalMode, string>

@@ -21,7 +21,6 @@
       "name": "prompt-editor",
       "files": [
         "apps/www/src/registry/components/editor/prompt-cite.tsx",
-        "apps/www/src/registry/components/editor/prompt-composer-engine.ts",
         "apps/www/src/registry/components/editor/prompt-editor.tsx",
         "apps/www/src/registry/components/editor/prompt-markdown-reveal.ts",
         "apps/www/src/registry/components/editor/prompt-message.ts",
@@ -34,8 +33,7 @@
       "name": "agent-artifact-workspace",
       "files": [
         "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
-        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
-        "apps/www/src/registry/components/editor/agent-workspace-engine.ts"
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
@@ -43,7 +41,6 @@
     {
       "name": "agent-canvas",
       "files": [
-        "apps/www/src/registry/components/editor/agent-canvas-engine.ts",
         "apps/www/src/registry/components/editor/agent-canvas-static.tsx",
         "apps/www/src/registry/components/editor/agent-canvas.tsx"
       ],
@@ -53,7 +50,6 @@
     {
       "name": "agent-starter",
       "files": [
-        "apps/www/src/registry/components/editor/agent-starter-engine.ts",
         "apps/www/src/registry/components/editor/agent-starter-questionnaire.tsx",
         "apps/www/src/registry/components/editor/agent-starter.tsx"
       ],

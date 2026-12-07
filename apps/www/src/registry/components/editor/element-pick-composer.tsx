@@ -18,6 +18,19 @@ import {
   Share2Icon,
   Undo2Icon,
 } from 'lucide-react';
+import {
+  ARTIFACT_DESIGN_ACCENTS,
+  ARTIFACT_DESIGN_PADDINGS,
+  ARTIFACT_DESIGN_SURFACES,
+  ARTIFACT_DESIGN_TOKEN_KEYS,
+  ARTIFACT_DESIGN_TONES,
+  type ArtifactDesignTokenKey,
+  type ArtifactDesignTokenValues,
+  type ArtifactReviewComment,
+  DEFAULT_MAX_PREVIEW_PINS,
+  normalizePreviewPinCoords,
+  validateArtifactDesignRecord,
+} from 'platejs/ai/artifacts';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -34,19 +47,6 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
-import {
-  ARTIFACT_DESIGN_ACCENTS,
-  ARTIFACT_DESIGN_PADDINGS,
-  ARTIFACT_DESIGN_SURFACES,
-  ARTIFACT_DESIGN_TOKEN_KEYS,
-  ARTIFACT_DESIGN_TONES,
-  type ArtifactDesignTokenKey,
-  type ArtifactDesignTokenValues,
-  type ArtifactReviewComment,
-  DEFAULT_MAX_PREVIEW_PINS,
-  normalizePreviewPinCoords,
-  validateArtifactDesignRecord,
-} from '@/registry/components/editor/agent-workspace-engine';
 import {
   ArtifactDesignInspector,
   type ArtifactDesignOptions,

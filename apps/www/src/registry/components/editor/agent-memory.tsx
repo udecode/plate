@@ -22,6 +22,28 @@ import {
   TriangleAlert,
   XIcon,
 } from 'lucide-react';
+import {
+  type AgentMemoryEntry,
+  type AgentProject,
+  type MemoryImportCandidate,
+  type MemoryProvenance,
+  type MemoryScopeBinding,
+  type MemoryScreenResult,
+  type MemoryStatus,
+  type ThreadBranchArtifactState,
+  type ThreadBranchNode,
+  type ThreadBranchTreeItem,
+  buildThreadBranchTree,
+  computeMemoryPayloadSha256,
+  extractMemorySearchTokens,
+  forkThreadBranch,
+  getThreadBranchLineage,
+  MAX_PROJECT_NAME_CHARS,
+  parseImportedMemories,
+  recallMemoriesLexical,
+  sanitizeProjectInstructions,
+  screenMemoryContent,
+} from 'platejs/ai/memory';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -45,28 +67,6 @@ import {
 } from '@/components/ui/sheet';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
-import {
-  type AgentMemoryEntry,
-  type AgentProject,
-  type MemoryImportCandidate,
-  type MemoryProvenance,
-  type MemoryScopeBinding,
-  type MemoryScreenResult,
-  type MemoryStatus,
-  type ThreadBranchArtifactState,
-  type ThreadBranchNode,
-  type ThreadBranchTreeItem,
-  buildThreadBranchTree,
-  computeMemoryPayloadSha256,
-  extractMemorySearchTokens,
-  forkThreadBranch,
-  getThreadBranchLineage,
-  MAX_PROJECT_NAME_CHARS,
-  parseImportedMemories,
-  recallMemoriesLexical,
-  sanitizeProjectInstructions,
-  screenMemoryContent,
-} from '@/registry/lib/agent-memory-engine';
 
 import {
   getBranchVersionLabel,

@@ -16,20 +16,19 @@ import {
   schema,
   txLocate,
 } from 'platejs';
-
 import {
   canAddInlineTab,
   INLINE_TAB_GROUP_TYPE,
   INLINE_TAB_ITEM_TYPE,
   INLINE_TABS_MAX_COUNT,
   sanitizeInlineTabTitle,
-} from '@/registry/lib/ai-block-engine';
+} from 'platejs/ai/blocks';
 
 export {
   INLINE_TAB_GROUP_TYPE,
   INLINE_TAB_ITEM_TYPE,
   INLINE_TABS_MAX_COUNT,
-} from '@/registry/lib/ai-block-engine';
+} from 'platejs/ai/blocks';
 
 export type InlineTabsViewState = {
   activeTabs: Map<NodeKey, NodeKey>;

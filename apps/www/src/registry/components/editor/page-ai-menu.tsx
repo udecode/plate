@@ -10,6 +10,12 @@ import {
   ShieldCheckIcon,
 } from 'lucide-react';
 import { NodeApi } from 'platejs';
+import {
+  type AiBlockContextSection,
+  evaluatePageAiChromePolicy,
+  type EvaluatePageAiChromePolicyResult,
+  inspectAiBlockCloudSafe,
+} from 'platejs/ai/blocks';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
@@ -26,12 +32,6 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
-import {
-  type AiBlockContextSection,
-  evaluatePageAiChromePolicy,
-  type EvaluatePageAiChromePolicyResult,
-  inspectAiBlockCloudSafe,
-} from '@/registry/lib/ai-block-engine';
 
 export type PageAiMenuProps = {
   className?: string;

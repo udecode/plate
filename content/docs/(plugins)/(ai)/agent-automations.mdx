@@ -21,7 +21,7 @@ Agent Automations has four parts:
 - `<ToolApprovalCard>` shows one paused tool call: the tool, its connector, the risk class, any Org Managed Policy lock, and a diff of the arguments with secrets redacted. Reviewers pick `Approve once`, `Always ask`, or `Deny`.
 - `<AgentAutomationsSummaryStatic>` renders skills, connectors, tasks, and policy locks in a Server Component.
 
-All four use `agent-automation-engine.ts`, a pure module with no imports.
+All four import headless governance, cron, and digest helpers from `platejs/ai/automations`.
 
 ## Kit usage
 
@@ -63,6 +63,12 @@ export const produceReleaseBrief: AgentTaskRunProducer = async ({
 ```tsx title="components/editor/release-brief-editor.tsx" showLineNumbers
 'use client';
 
+import type {
+  AgentConnectorManifest,
+  AgentSkillSpec,
+  OrgAutomationManagedPolicy,
+  ScheduledAgentTaskSpec,
+} from 'platejs/ai/automations';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import {
@@ -75,18 +81,24 @@ import { BasicNodesKit } from '@/components/editor/basic-nodes';
 import { Editor, EditorContainer } from '@/components/editor/editor';
 import { SuggestionKit } from '@/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/components/editor/suggestion-review-bar';
-import { createDemoAutomationFixtures } from '@/lib/agent-automation-engine';
 import { produceReleaseBrief } from '@/lib/release-brief-producer';
 
-const FIXTURES = createDemoAutomationFixtures();
 const PLUGINS = [...BasicNodesKit, ...SuggestionKit];
 
-export function ReleaseBriefEditor() {
+export function ReleaseBriefEditor(props: {
+  connectors: readonly AgentConnectorManifest[];
+  orgPolicy: OrgAutomationManagedPolicy;
+  skills: readonly AgentSkillSpec[];
+  tasks: readonly ScheduledAgentTaskSpec[];
+}) {
   const editor = useCreateEditor({ plugins: PLUGINS });
   const automations = useAgentAutomations({
-    ...FIXTURES,
+    connectors: props.connectors,
     editor,
+    orgPolicy: props.orgPolicy,
     produce: produceReleaseBrief,
+    skills: props.skills,
+    tasks: props.tasks,
   });
   const [skill] = automations.skills;
   const [request] = automations.pending;
@@ -102,11 +114,11 @@ export function ReleaseBriefEditor() {
       )}
       {skill && (
         <SkillPluginStudio
-          connectors={FIXTURES.connectors}
+          connectors={props.connectors}
           executionMode="auto"
           onSkillChange={automations.updateSkill}
           onToolOverrideChange={automations.setToolOverride}
-          orgPolicy={FIXTURES.orgPolicy}
+          orgPolicy={props.orgPolicy}
           skill={skill}
           toolOverrides={automations.toolOverrides}
         />
@@ -126,7 +138,7 @@ export function ReleaseBriefEditor() {
 }
 ```
 
-`createDemoAutomationFixtures` returns example skills, connectors, tasks, and an org policy. Replace them with your own records. Render `ScheduledTasksPanel` inside `EditorRoot`, because `Run now` writes into the editor in context.
+Pass your workspace's `connectors`, `orgPolicy`, `skills`, and `tasks` records (typed via `platejs/ai/automations`). Render `ScheduledTasksPanel` inside `EditorRoot`, because `Run now` writes into the editor in context.
 
 ### Persist skills, tasks, and tool rules
 
@@ -147,19 +159,27 @@ For docked workspace chat, `@/components/editor/workspace-ai-drawer` also export
 `<AgentAutomationsSummaryStatic>` uses no hooks and no client JavaScript:
 
 ```tsx title="app/workspace/automations-summary.tsx"
+import type {
+  AgentConnectorManifest,
+  AgentSkillSpec,
+  OrgAutomationManagedPolicy,
+  ScheduledAgentTaskSpec,
+} from 'platejs/ai/automations';
+
 import { AgentAutomationsSummaryStatic } from '@/components/editor/agent-automations-static';
-import { createDemoAutomationFixtures } from '@/lib/agent-automation-engine';
 
-export function AutomationsSummary() {
-  const { connectors, orgPolicy, skills, tasks } =
-    createDemoAutomationFixtures();
-
+export function AutomationsSummary(props: {
+  connectors: readonly AgentConnectorManifest[];
+  orgPolicy: OrgAutomationManagedPolicy;
+  skills: readonly AgentSkillSpec[];
+  tasks: readonly ScheduledAgentTaskSpec[];
+}) {
   return (
     <AgentAutomationsSummaryStatic
-      connectors={connectors}
-      orgPolicy={orgPolicy}
-      skills={skills}
-      tasks={tasks}
+      connectors={props.connectors}
+      orgPolicy={props.orgPolicy}
+      skills={props.skills}
+      tasks={props.tasks}
     />
   );
 }

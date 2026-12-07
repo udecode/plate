@@ -12,7 +12,17 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/ai.tsbuildinfo"
   },
   "exclude": [
+    "../src/ai/artifacts/**/*",
+    "../src/ai/automations/**/*",
+    "../src/ai/blocks/**/*",
+    "../src/ai/canvas/**/*",
+    "../src/ai/memory/**/*",
+    "../src/ai/policy/**/*",
+    "../src/ai/prompt/**/*",
     "../src/ai/react/**/*",
+    "../src/ai/research/**/*",
+    "../src/ai/starter/**/*",
+    "../src/ai/workspace/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",

@@ -1,3 +1,4 @@
+import type { PromptSlotSpec } from 'platejs/ai/prompt';
 import {
   type AgentStarterAccessMode,
   type AgentStarterArtifactKind,
@@ -11,8 +12,8 @@ import {
   type StarterChatMessage,
   type StarterInkPayload,
   type StarterTablePayload,
-} from '@/registry/components/editor/agent-starter-engine';
-import type { PromptSlotSpec } from '@/registry/components/editor/prompt-composer-engine';
+} from 'platejs/ai/starter';
+
 import type {
   PromptContextSource,
   PromptSkill,

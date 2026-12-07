@@ -5,15 +5,14 @@ import {
   ShieldCheckIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import * as React from 'react';
-
 import type {
   ResearchBudget,
   ResearchCitationVerificationResult,
   ResearchEffortLevel,
   ResearchPlan,
   ResearchSourceRecord,
-} from '@/registry/lib/deep-research-engine';
+} from 'platejs/ai/research';
+import * as React from 'react';
 
 export const RESEARCH_EFFORT_LABELS: Readonly<
   Record<ResearchEffortLevel, string>

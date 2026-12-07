@@ -13,22 +13,6 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import { type Descendant, type Editor, createEditorView } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
-import { useEditor } from 'platejs/react';
-import * as React from 'react';
-
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Switch } from '@/components/ui/switch';
-import { Textarea } from '@/components/ui/textarea';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from '@/registry/components/editor/dropdown-menu';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   type AgentConnectorManifest,
   type AgentSkillSpec,
@@ -50,7 +34,23 @@ import {
   parseAutomationCron,
   planAutomationTaskFire,
   validateSkillSpec,
-} from '@/registry/lib/agent-automation-engine';
+} from 'platejs/ai/automations';
+import { AuthoredPlugin } from 'platejs/authored';
+import { useEditor } from 'platejs/react';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/registry/components/editor/dropdown-menu';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {
   AUTOMATION_RULE_LABELS,

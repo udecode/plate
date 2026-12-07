@@ -19,6 +19,35 @@ import {
   XIcon,
 } from 'lucide-react';
 import type { Value } from 'platejs';
+import {
+  classifyPromptChipKind,
+  createPromptQueueState,
+  type PromptQueueAction,
+  type PromptQueueItem,
+  type PromptSlotSpec,
+  reducePromptQueue,
+} from 'platejs/ai/prompt';
+import {
+  type AgentStarterAccessMode,
+  type AgentStarterArtifactKind,
+  type AgentStarterModelSpec,
+  type AgentStarterThread,
+  type AgentStarterWorkspaceAction,
+  type AgentStarterWorkspaceState,
+  reduceAgentStarterWorkspace,
+  STARTER_SCHEMA_VERSION,
+  type SnapshotOwnedArtifactRecord,
+  type StarterBoardCard,
+  type StarterBoardPayload,
+  type StarterChatMessage,
+  type StarterChatTurnRequest,
+  type StarterInkPayload,
+  type StarterInkStroke,
+  type StarterQuestionnaireSubmission,
+  type StarterTablePayload,
+  type StarterTableRow,
+  toAskUserToolOutput,
+} from 'platejs/ai/starter';
 import { AuthoredPlugin } from 'platejs/authored';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
@@ -74,14 +103,6 @@ import {
   usePromptComposer,
 } from '@/registry/components/editor/prompt-composer-bar';
 import {
-  classifyPromptChipKind,
-  createPromptQueueState,
-  type PromptQueueAction,
-  type PromptQueueItem,
-  type PromptSlotSpec,
-  reducePromptQueue,
-} from '@/registry/components/editor/prompt-composer-engine';
-import {
   type PromptContextSource,
   PromptEditor,
   type PromptEditorHandle,
@@ -94,27 +115,6 @@ import {
   stripPromptTokens,
 } from '@/registry/components/editor/prompt-message';
 
-import {
-  type AgentStarterAccessMode,
-  type AgentStarterArtifactKind,
-  type AgentStarterModelSpec,
-  type AgentStarterThread,
-  type AgentStarterWorkspaceAction,
-  type AgentStarterWorkspaceState,
-  reduceAgentStarterWorkspace,
-  STARTER_SCHEMA_VERSION,
-  type SnapshotOwnedArtifactRecord,
-  type StarterBoardCard,
-  type StarterBoardPayload,
-  type StarterChatMessage,
-  type StarterChatTurnRequest,
-  type StarterInkPayload,
-  type StarterInkStroke,
-  type StarterQuestionnaireSubmission,
-  type StarterTablePayload,
-  type StarterTableRow,
-  toAskUserToolOutput,
-} from './agent-starter-engine';
 import { AgentStarterQuestionnaireCard } from './agent-starter-questionnaire';
 
 type OfflineReplyInput = {
