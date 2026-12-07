@@ -70,7 +70,7 @@ type ContentRootViewNode = Pick<
   'owner' | 'path' | 'root' | 'text'
 >;
 
-export const readContentRootViewNode = (
+const readContentRootViewNode = (
   editor: Pick<Editor, 'read'>,
   node: ContentRootViewNode
 ): Descendant | null => {

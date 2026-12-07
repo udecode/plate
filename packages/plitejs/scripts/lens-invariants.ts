@@ -14,9 +14,18 @@ import {
   getEditorRuntimeOwner,
   property,
   schema,
+  SelectionApi,
   type Descendant,
   type EditorDocumentValue,
 } from '../src';
+import { editorCommands } from '../src/core/editor-commands';
+import { getFragment } from '../src/core/get-fragment';
+import {
+  translatePathBetweenViews,
+  translatePointBetweenViews,
+  translateRangeBetweenViews,
+} from '../src/core/lens-host';
+import { getLiveSelection } from '../src/core/state-view';
 import { history } from '../src/history';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
@@ -1037,6 +1046,249 @@ runCase('oracle-gap-boundaries', () => {
   edRo.destroy();
   edRoot.destroy();
   edCol.destroy();
+});
+
+runCase('non-zero-start-offset-lens-parity', () => {
+  const ed = createEditor({
+    initialValue: {
+      children: [
+        {
+          audience: 'secret',
+          children: [{ text: 'SecretZero' }],
+          id: 's0',
+          type: 'p',
+        },
+        {
+          audience: 'secret',
+          children: [{ text: 'SecretOne' }],
+          id: 's1',
+          type: 'p',
+        },
+        {
+          audience: 'public',
+          children: [{ text: 'PublicTwo' }],
+          id: 'p2',
+          type: 'p',
+        },
+        {
+          audience: 'secret',
+          children: [{ text: 'SecretThree' }],
+          id: 's3',
+          type: 'p',
+        },
+        {
+          audience: 'public',
+          children: [{ text: 'PublicFour' }],
+          id: 'p4',
+          type: 'p',
+        },
+      ],
+      roots: {
+        note: [
+          {
+            audience: 'secret',
+            children: [{ text: 'NoteHidden0' }],
+            id: 'nh0',
+            type: 'p',
+          },
+          {
+            audience: 'public',
+            children: [{ text: 'NoteVisible1' }],
+            id: 'nv1',
+            type: 'p',
+          },
+        ],
+      },
+    },
+    plugins: [envPlugin],
+  });
+
+  const mainLens = defineLens({
+    blocks: {
+      where: (block) => (block as { audience?: string }).audience === 'public',
+    },
+    roots: { allow: ['main', 'note'] },
+  });
+  const view = createEditorView(ed, { lens: mainLens });
+  const noteView = createEditorView(ed, { lens: mainLens, root: 'note' });
+
+  // 1. Coordinate bridge bijection on non-zero-start main root and named root (with omitted .root)
+  for (const [canonIdx, viewIdx] of [
+    [2, 0],
+    [4, 1],
+  ] as const) {
+    const mappedPath = translatePathBetweenViews(ed, view, [canonIdx]);
+    const liftedPath = translatePathBetweenViews(view, ed, [viewIdx]);
+
+    assert.deepEqual(mappedPath, [viewIdx]);
+    assert.deepEqual(liftedPath, [canonIdx]);
+
+    const mappedPt = translatePointBetweenViews(ed, view, {
+      offset: 3,
+      path: [canonIdx, 0],
+    });
+    const liftedPt = mappedPt
+      ? translatePointBetweenViews(view, ed, mappedPt)
+      : null;
+
+    assert.deepEqual(mappedPt, { offset: 3, path: [viewIdx, 0] });
+    assert.deepEqual(liftedPt, { offset: 3, path: [canonIdx, 0] });
+  }
+  for (const hiddenIdx of [0, 1, 3]) {
+    assert.equal(translatePathBetweenViews(ed, view, [hiddenIdx]), null);
+    assert.equal(
+      translatePointBetweenViews(ed, view, { offset: 0, path: [hiddenIdx, 0] }),
+      null
+    );
+  }
+
+  const mappedRange = translateRangeBetweenViews(ed, view, {
+    anchor: { offset: 1, path: [2, 0] },
+    focus: { offset: 4, path: [4, 0] },
+  });
+
+  assert.ok(mappedRange);
+  assert.deepEqual(mappedRange, {
+    anchor: { offset: 1, path: [0, 0] },
+    focus: { offset: 4, path: [1, 0] },
+  });
+  assert.deepEqual(translateRangeBetweenViews(view, ed, mappedRange), {
+    anchor: { offset: 1, path: [2, 0] },
+    focus: { offset: 4, path: [4, 0] },
+  });
+
+  // Named-root point/range with omitted `.root` must resolve in `note`, not `main`.
+  const noteOwnerView = createEditorView(ed, { root: 'note' });
+  const mappedNotePt = translatePointBetweenViews(noteOwnerView, noteView, {
+    offset: 4,
+    path: [1, 0],
+  });
+  const liftedNotePt = mappedNotePt
+    ? translatePointBetweenViews(noteView, noteOwnerView, mappedNotePt)
+    : null;
+
+  assert.deepEqual(mappedNotePt, { offset: 4, path: [0, 0] });
+  assert.deepEqual(liftedNotePt, { offset: 4, path: [1, 0] });
+
+  // Cross-root translation between two differently-rooted lenses preserves source implicit root ('note').
+  const secondLens = defineLens({
+    blocks: {
+      where: (block) => (block as { audience?: string }).audience === 'public',
+    },
+    name: 'second-cross-root-lens',
+    roots: { allow: ['main', 'note'] },
+  });
+  const secondMainView = createEditorView(ed, { lens: secondLens });
+  const crossLensNotePt = translatePointBetweenViews(noteView, secondMainView, {
+    offset: 4,
+    path: [0, 0],
+  });
+
+  assert.deepEqual(crossLensNotePt, { offset: 4, path: [0, 0] });
+
+  // Cross-root ranges with mismatched anchor/focus roots must be rejected (null), never rewritten.
+  assert.equal(
+    translateRangeBetweenViews(ed, noteView, {
+      anchor: { offset: 0, path: [1, 0], root: 'note' },
+      focus: { offset: 2, path: [1, 0] },
+    }),
+    null
+  );
+  assert.equal(
+    translateRangeBetweenViews(secondMainView, noteView, {
+      anchor: { offset: 0, path: [0, 0], root: 'note' },
+      focus: { offset: 2, path: [0, 0] },
+    }),
+    null
+  );
+  assert.equal(
+    translateRangeBetweenViews(noteView, secondMainView, {
+      anchor: { offset: 0, path: [0, 0], root: 'other' },
+      focus: { offset: 2, path: [0, 0] },
+    }),
+    null
+  );
+  assertReached('lens-named-root-omitted-root-mapping', true);
+
+  // Cross-root selection isolation: canonical selection on 'main' at [1, 0] (hidden in mainLens)
+  // must NEVER project onto 'note' (noteView) or fabricate a 'note' fragment.
+  ed.update((tx) => {
+    tx.selection.set({
+      anchor: { offset: 0, path: [1, 0] },
+      focus: { offset: 4, path: [1, 0] },
+    });
+  });
+  assert.equal(getLiveSelection(noteView), null);
+  assert.equal(noteView.read.selection(), null);
+  assert.deepEqual(getFragment(noteView), []);
+
+  // Canonical selection on 'main' at [2, 0] must survive a write in 'noteView' untouched.
+  ed.update((tx) => {
+    tx.selection.set({
+      anchor: { offset: 0, path: [2, 0] },
+      focus: { offset: 6, path: [2, 0] },
+    });
+  });
+  assert.equal(noteView.read.selection(), null);
+  noteView.update((tx) => {
+    tx.text.insert('+', { at: { offset: 0, path: [0, 0] } });
+  });
+  const mainSelAfterNoteEdit = ed.read.selection();
+
+  assert.ok(mainSelAfterNoteEdit);
+  assert.deepEqual(mainSelAfterNoteEdit.anchor, { offset: 0, path: [2, 0] });
+  assert.deepEqual(mainSelAfterNoteEdit.focus, { offset: 6, path: [2, 0] });
+  assertReached('lens-cross-root-selection-isolation', true);
+
+  // 2. getLiveSelection + getFragment + commands on non-zero-start lens
+
+  const liveSel = getLiveSelection(view);
+
+  assert.ok(liveSel && SelectionApi.isText(liveSel));
+  assert.deepEqual(liveSel.anchor.path, [0, 0]);
+  assert.equal(liveSel.focus.offset, 6);
+
+  const frag = getFragment(view);
+  const apiFrag = view.read.fragment();
+
+  assert.equal(
+    (frag[0] as { children?: Array<{ text?: string }> })?.children?.[0]?.text,
+    'Public'
+  );
+  assert.equal(
+    (apiFrag[0] as { children?: Array<{ text?: string }> })?.children?.[0]
+      ?.text,
+    'Public'
+  );
+
+  // Run real editing commands through view.update.command on lens-local [0, 0] (canonical [2, 0])
+  view.update.command(editorCommands.select, {
+    target: {
+      anchor: { offset: 6, path: [0, 0] },
+      focus: { offset: 6, path: [0, 0] },
+    },
+  });
+  view.update.command(editorCommands.insertText, { text: '!' });
+  view.update.command(editorCommands.delete, {
+    direction: 'backward',
+    unit: 'character',
+  });
+  view.update.command(editorCommands.insertText, { text: '_OK' });
+
+  // Hidden blocks 0, 1, 3 untouched; canonical block 2 updated cleanly.
+  const children = ed.read.children();
+  const textOf = (idx: number) =>
+    (children[idx] as { children?: Array<{ text?: string }> })?.children?.[0]
+      ?.text;
+
+  assert.equal(textOf(0), 'SecretZero');
+  assert.equal(textOf(1), 'SecretOne');
+  assert.equal(textOf(2), 'Public_OKTwo');
+  assert.equal(textOf(3), 'SecretThree');
+  assert.equal(textOf(4), 'PublicFour');
+  assertReached('lens-past-zero-commands-and-fragment', true);
+
+  ed.destroy();
 });
 
 console.log(

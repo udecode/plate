@@ -41,9 +41,7 @@ export const getPliteLeafShellAttributes = () => ({
   'data-editor-leaf': true as const,
 });
 
-export const getPliteSpacerShellStyle = (
-  style?: CSSProperties
-): CSSProperties => ({
+const getPliteSpacerShellStyle = (style?: CSSProperties): CSSProperties => ({
   ...defaultSpacerStyle,
   ...style,
 });

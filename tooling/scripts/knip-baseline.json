@@ -742,9 +742,6 @@
     "packages/plitejs/src/react/editable/content-root-navigation.ts": [
       "isSetRootOfOtherView"
     ],
-    "packages/plitejs/src/react/editable/content-root-owners.ts": [
-      "readContentRootViewNode"
-    ],
     "packages/plitejs/src/react/editable/dom-coverage-vertical-selection.ts": [
       "getPlainVerticalPluginReverse"
     ],
@@ -826,8 +823,7 @@
     ],
     "packages/plitejs/src/react/editable/root-interaction-controller.ts": [
       "applyDragAutoScrollFrame",
-      "shouldReplayMouseUpDOMSelection",
-      "shouldRestoreMouseUpDOMSelection"
+      "shouldReplayMouseUpDOMSelection"
     ],
     "packages/plitejs/src/react/editable/runtime-before-input-events.ts": [
       "captureCompositionModelInput",
@@ -870,8 +866,7 @@
       "shouldExportPendingModelSelection"
     ],
     "packages/plitejs/src/react/editable/runtime-root-lifecycle.ts": [
-      "attachEditableOutsideFocusBoundaryListener",
-      "attachEditableVisualViewportResizeListener"
+      "attachEditableOutsideFocusBoundaryListener"
     ],
     "packages/plitejs/src/react/editable/runtime-selection-engine.ts": [
       "cancelRuntimeSelectionChangeFlush",
@@ -898,9 +893,6 @@
       "isTextInputSelectionHandledByCaretRepair",
       "shouldExportModelSelectionToDOM",
       "shouldSyncModelSelectionAfterCommit"
-    ],
-    "packages/plitejs/src/react/editable/visual-viewport-scroll.ts": [
-      "getVisualViewportVisibleVerticalBounds"
     ],
     "packages/plitejs/src/react/geometry-frame.internal.ts": [
       "flushGeometryBatch",
@@ -942,7 +934,6 @@
       "createPliteReactRenderCounter"
     ],
     "packages/plitejs/src/react/scroll-root.ts": ["canUseElementAsScrollRoot"],
-    "packages/plitejs/src/react/shell-runtime.ts": ["getPliteSpacerShellStyle"],
     "packages/plitejs/src/react/view-boundary-graph.ts": [
       "clonePliteViewBoundaryOwner",
       "clonePliteViewBoundaryPath",

@@ -1396,12 +1396,23 @@ export const resolveDOMTargetView = (
 
   const presentation = getOwnViewPresentation(handle);
 
-  if (presentation) {
-    return getOwnViewPresentation(view) === presentation &&
-      getEditorRuntimeRoot(view) === getEditorRuntimeRoot(handle)
-      ? view
-      : null;
+  if (
+    presentation &&
+    getOwnViewPresentation(view) === presentation &&
+    getEditorRuntimeRoot(view) === getEditorRuntimeRoot(handle)
+  ) {
+    return view;
   }
+
+  const follows = getViewFollowTarget(handle);
+
+  if (follows) {
+    const followed = reachFollowedView(handle, follows, {});
+
+    return followed === view ? view : null;
+  }
+
+  if (presentation) return null;
 
   return handle === documentOf(handle) &&
     MOUNTED_VIEWS_BY_DOCUMENT.get(handle)?.views.has(view)

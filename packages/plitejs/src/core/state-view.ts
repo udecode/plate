@@ -134,7 +134,11 @@ import { topologyHolding } from './identity-owner';
 import { readEditorIndex } from './index-engine';
 import { normalizeEditorValue } from './initial-value';
 import { canWrapAtTarget } from './inline-wrap';
-import { isEditorLensView } from './lens-host';
+import {
+  getViewLensSession,
+  isEditorLensView,
+  toLensViewSelection,
+} from './lens-host';
 import { initializeListenerState } from './listener-state';
 import {
   childrenOf,
@@ -1824,8 +1828,28 @@ export const getLiveText = (editor: Editor, path: Path): Text | null => {
 
 // Typed by the runtime carrier alone: relating a schema-typed editor to
 // `AnyEditor` depends on TypeScript's variance measurement order.
-export const getLiveSelection = (editor: EditorRuntimeCarrier): Selection =>
-  getCurrentSelection(getEditorRuntimeOwner(editor));
+export const getLiveSelection = (editor: EditorRuntimeCarrier): Selection => {
+  const owner = getEditorRuntimeOwner(editor);
+  const selection = getCurrentSelection(owner);
+  const lensSession = getViewLensSession(editor);
+
+  if (
+    !lensSession ||
+    !selection ||
+    getActiveScopeFrame(owner).lensProjection?.session === lensSession
+  ) {
+    return selection;
+  }
+
+  return toLensViewSelection(
+    editor as Editor,
+    selection,
+    getCurrentSelectionRoot(owner)
+  );
+};
+
+export const getLiveSelectionRoot = (editor: EditorRuntimeCarrier): RootKey =>
+  getCurrentSelectionRoot(getEditorRuntimeOwner(editor));
 
 export const getNodeKey = <V extends Value>(
   editor: Editor<V>,

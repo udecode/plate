@@ -1,6 +1,7 @@
 import {
   type Descendant,
   type Element as EditorElement,
+  ElementApi,
   type Node,
   NodeApi,
   type NodeSelection,
@@ -13,6 +14,7 @@ import {
   type RootKey,
   type NodeKey,
   type SelectionAssociation,
+  SelectionApi,
   TextApi,
   type Value,
 } from '../..';
@@ -21,6 +23,12 @@ import {
   getEditorRuntimeRoot,
   hasEditorRuntime,
 } from '../../core/editor-runtime';
+import {
+  getViewLensSession,
+  translatePathBetweenViews,
+  translatePointBetweenViews,
+  translateRangeBetweenViews,
+} from '../../core/lens-host';
 import {
   getPublicExplicitLocationRoot,
   toInternalRoot,
@@ -110,6 +118,7 @@ import {
   insertDOMData,
   readDOMClipboardSlice,
   writeDOMClipboardSlice,
+  writeDOMRangeData,
   writeDOMSelectionData,
 } from './dom-clipboard-runtime';
 import {
@@ -2334,13 +2343,40 @@ const DOMEditorImpl: DOMEditorInterface = {
     const scrollToken = nextScrollIntoViewToken(scrollScope);
     const isStale = () =>
       cancelled || VIEW_TO_SCROLL_TOKEN.get(scrollScope) !== scrollToken;
+    const translateScrollTarget = (
+      view: EditorType
+    ): ScrollIntoViewTarget | null => {
+      if (PathApi.isPath(target)) {
+        return translatePathBetweenViews(
+          editor,
+          view,
+          target,
+          targetRoot ?? undefined
+        );
+      }
+      if (PointApi.isPoint(target)) {
+        return translatePointBetweenViews(editor, view, target);
+      }
+      if (RangeApi.isRange(target)) {
+        return translateRangeBetweenViews(editor, view, target);
+      }
+
+      return target;
+    };
+    const initialPathTarget =
+      initialView && PathApi.isPath(target)
+        ? translatePathBetweenViews(
+            editor,
+            initialView,
+            target,
+            targetRoot ?? undefined
+          )
+        : null;
     const initialPathElement =
-      initialView &&
-      PathApi.isPath(target) &&
-      typeof initialView.read === 'function'
+      initialView && initialPathTarget && typeof initialView.read === 'function'
         ? (() => {
             const node = initialView.read(
-              (state) => state.nodes.get(target)?.[0]
+              (state) => state.nodes.get(initialPathTarget)?.[0]
             );
 
             return node ? DOMEditor.resolveDOMNode(initialView, node) : null;
@@ -2349,13 +2385,16 @@ const DOMEditorImpl: DOMEditorInterface = {
     const initialScrollMarginTop = initialPathElement
       ? readScrollMarginTop(initialPathElement)
       : 0;
-    const resolveCulledPaths = (view: EditorType): Path[] => {
-      if (PathApi.isPath(target)) return [target];
-      if (PointApi.isPoint(target)) return [target.path];
-      if (!RangeApi.isRange(target)) return [];
+    const resolveCulledPaths = (
+      view: EditorType,
+      viewTarget: ScrollIntoViewTarget
+    ): Path[] => {
+      if (PathApi.isPath(viewTarget)) return [viewTarget];
+      if (PointApi.isPoint(viewTarget)) return [viewTarget.path];
+      if (!RangeApi.isRange(viewTarget)) return [];
 
-      const startPath = RangeApi.start(target).path;
-      const endPath = RangeApi.end(target).path;
+      const startPath = RangeApi.start(viewTarget).path;
+      const endPath = RangeApi.end(viewTarget).path;
 
       if (
         PathApi.equals(startPath, endPath) ||
@@ -2422,9 +2461,12 @@ const DOMEditorImpl: DOMEditorInterface = {
       return revealed;
     };
 
-    const retryAfterTargetReveal = (view: EditorType) => {
+    const retryAfterTargetReveal = (
+      view: EditorType,
+      viewTarget: ScrollIntoViewTarget
+    ) => {
       if (isStale() || retriedTarget) return false;
-      const paths = resolveCulledPaths(view);
+      const paths = resolveCulledPaths(view, viewTarget);
 
       if (!revealCulledOnView(view, paths) || isStale()) return false;
       retriedTarget = true;
@@ -2515,24 +2557,28 @@ const DOMEditorImpl: DOMEditorInterface = {
         return;
       }
 
+      const viewTarget = translateScrollTarget(activeView);
+
+      if (!viewTarget) return;
+
       const canReadActiveView = typeof activeView.read === 'function';
 
-      if (PathApi.isPath(target)) {
+      if (PathApi.isPath(viewTarget)) {
         const node = canReadActiveView
-          ? activeView.read((state) => state.nodes.get(target)?.[0])
+          ? activeView.read((state) => state.nodes.get(viewTarget)?.[0])
           : undefined;
         const element = node
           ? DOMEditor.resolveDOMNode(activeView, node)
           : null;
 
         if (!element) {
-          if (scrollExternalTextTarget(activeView, target)) return;
-          retryAfterTargetReveal(activeView);
+          if (scrollExternalTextTarget(activeView, viewTarget)) return;
+          retryAfterTargetReveal(activeView, viewTarget);
 
           return;
         }
 
-        revealInEditableRoot(element, target);
+        revealInEditableRoot(element, viewTarget);
         const rect = element.getBoundingClientRect();
 
         if (isUsableScrollRect(rect)) {
@@ -2550,23 +2596,23 @@ const DOMEditorImpl: DOMEditorInterface = {
         return;
       }
 
-      const domRange = PointApi.isPoint(target)
+      const domRange = PointApi.isPoint(viewTarget)
         ? DOMEditor.resolveRawDOMRange(activeView, {
-            anchor: target,
-            focus: target,
+            anchor: viewTarget,
+            focus: viewTarget,
           })
-        : RangeApi.isRange(target)
-          ? DOMEditor.resolveRawDOMRange(activeView, target)
-          : target;
+        : RangeApi.isRange(viewTarget)
+          ? DOMEditor.resolveRawDOMRange(activeView, viewTarget)
+          : viewTarget;
 
       if (!domRange) {
         if (
-          (PointApi.isPoint(target) || RangeApi.isRange(target)) &&
-          scrollExternalTextTarget(activeView, target)
+          (PointApi.isPoint(viewTarget) || RangeApi.isRange(viewTarget)) &&
+          scrollExternalTextTarget(activeView, viewTarget)
         ) {
           return;
         }
-        retryAfterTargetReveal(activeView);
+        retryAfterTargetReveal(activeView, viewTarget);
 
         return;
       }
@@ -2579,16 +2625,16 @@ const DOMEditorImpl: DOMEditorInterface = {
 
       if (!leafElement) return;
 
-      if (PointApi.isPoint(target)) {
-        revealInEditableRoot(leafElement, target.path);
-      } else if (RangeApi.isRange(target)) {
-        revealInEditableRoot(leafElement, RangeApi.start(target).path);
+      if (PointApi.isPoint(viewTarget)) {
+        revealInEditableRoot(leafElement, viewTarget.path);
+      } else if (RangeApi.isRange(viewTarget)) {
+        revealInEditableRoot(leafElement, RangeApi.start(viewTarget).path);
       }
 
       if (usesDefaultReveal) {
-        const range = RangeApi.isRange(target)
-          ? target
-          : PointApi.isPoint(target)
+        const range = RangeApi.isRange(viewTarget)
+          ? viewTarget
+          : PointApi.isPoint(viewTarget)
             ? null
             : editor.read((state) => state.selection());
 
@@ -3624,10 +3670,12 @@ export const resolveWrittenDOMRange = <
   { checkPageText = false }: { checkPageText?: boolean } = {}
 ) => {
   const view = reachAt(editor, range);
+  const viewRange = view && translateRangeBetweenViews(editor, view, range);
 
   return (
     view &&
-    resolveDOMRangeInRoot(view, range, undefined, {
+    viewRange &&
+    resolveDOMRangeInRoot(view, viewRange, undefined, {
       checkPageText,
     })
   );
@@ -3702,23 +3750,80 @@ const otherRoot = (editor: EditorType, view: EditorType) =>
 const inRoot = (point: Point, root: string | undefined): Point =>
   root === undefined ? point : { ...point, root };
 
-const pointFor = (editor: EditorType, view: EditorType, point: Point | null) =>
-  point && inRoot(point, otherRoot(editor, view));
+const pointFor = (
+  editor: EditorType,
+  view: EditorType,
+  point: Point | null
+) => {
+  if (!point) return null;
+
+  const translated = translatePointBetweenViews(view, editor, point);
+
+  return translated && inRoot(translated, otherRoot(editor, view));
+};
 
 const rangeFor = (
   editor: EditorType,
   view: EditorType,
   range: Range | null
 ) => {
+  if (!range) return null;
+
+  const translated = translateRangeBetweenViews(view, editor, range);
+
+  if (!translated) return null;
+
   const root = otherRoot(editor, view);
 
-  return range && root !== undefined
+  return root !== undefined
     ? {
-        ...range,
-        anchor: inRoot(range.anchor, root),
-        focus: inRoot(range.focus, root),
+        ...translated,
+        anchor: inRoot(translated.anchor, root),
+        focus: inRoot(translated.focus, root),
       }
-    : range;
+    : translated;
+};
+
+const translateNodeSelectionBetweenViews = (
+  fromEditor: EditorType,
+  toView: EditorType,
+  selection: NodeSelection
+): NodeSelection | null => {
+  const root =
+    selection.root === undefined
+      ? toInternalRoot(fromEditor.read.view.root())
+      : toInternalRoot(selection.root);
+  const paths: Path[] = [];
+
+  for (const path of selection.paths) {
+    const mapped = translatePathBetweenViews(fromEditor, toView, path, root);
+
+    if (!mapped) return null;
+    paths.push(mapped);
+  }
+
+  const anchorPath = translatePathBetweenViews(
+    fromEditor,
+    toView,
+    selection.anchorPath,
+    root
+  );
+  const focusPath = translatePathBetweenViews(
+    fromEditor,
+    toView,
+    selection.focusPath,
+    root
+  );
+  const firstPath = paths[0];
+
+  if (!anchorPath || !focusPath || !firstPath) return null;
+
+  return SelectionApi.nodes([firstPath, ...paths.slice(1)], {
+    anchorPath,
+    focusPath,
+    mode: selection.mode,
+    ...(selection.root !== undefined ? { root: selection.root } : {}),
+  });
 };
 
 /** DOM translation, selection, focus, and clipboard operations for an editor. */
@@ -3763,7 +3868,50 @@ export const DOMEditor: DOMEditorInterface = {
   clipboard: {
     ...DOMEditorImpl.clipboard,
     writeSelection: (editor, data) => {
-      DOMEditorImpl.clipboard.writeSelection(reachView(editor), data);
+      const view = reachView(editor);
+
+      if (getViewLensSession(editor) === getViewLensSession(view)) {
+        DOMEditorImpl.clipboard.writeSelection(view, data);
+        return;
+      }
+
+      const sel = editor.read.selection.value();
+
+      if (!sel) return;
+      if (SelectionApi.isNode(sel)) {
+        const translatedNode = translateNodeSelectionBetweenViews(
+          editor,
+          view,
+          sel
+        );
+
+        if (translatedNode) {
+          writeDOMRangeData(view, data, translatedNode, {
+            slice: editor.read.slice.export(),
+          });
+        }
+        return;
+      }
+
+      const sourceRange = SelectionApi.isMultiRange(sel)
+        ? sel.ranges[sel.primaryIndex]
+        : SelectionApi.isText(sel)
+          ? sel
+          : null;
+
+      if (!sourceRange) return;
+
+      const translatedRange = translateRangeBetweenViews(
+        editor,
+        view,
+        sourceRange
+      );
+
+      if (!translatedRange) return;
+
+      writeDOMRangeData(view, data, translatedRange, {
+        slice: editor.read.slice.export(),
+      });
     },
   },
   isComposing: (editor) => DOMEditorImpl.isComposing(reachView(editor)),
@@ -3786,23 +3934,53 @@ export const DOMEditor: DOMEditorInterface = {
 
     const view = reachAt(editor, nodeOrKey);
 
-    return view && DOMEditorImpl.resolveDOMNode(view, nodeOrKey);
+    if (!view) return null;
+    if (getViewLensSession(editor) !== getViewLensSession(view)) {
+      if (typeof nodeOrKey === 'string') {
+        const visible =
+          typeof editor.read === 'function' &&
+          Boolean(editor.read((state) => state.nodes.get(nodeOrKey)));
+
+        return visible ? DOMEditorImpl.resolveDOMNode(view, nodeOrKey) : null;
+      }
+      if (!NodeApi.isDescendant(nodeOrKey)) return null;
+
+      const key =
+        typeof editor.read === 'function'
+          ? editor.read((state) => {
+              const entry = state.nodes.get(nodeOrKey);
+
+              return entry ? state.key(entry[0]) : null;
+            })
+          : null;
+
+      return key ? DOMEditorImpl.resolveDOMNode(view, key) : null;
+    }
+
+    return DOMEditorImpl.resolveDOMNode(view, nodeOrKey);
   },
   resolveRawDOMPoint: (editor, point) => {
     const view = reachAt(editor, point);
+    const viewPoint = view && translatePointBetweenViews(editor, view, point);
 
-    return view && DOMEditorImpl.resolveRawDOMPoint(view, point);
+    return (
+      view && viewPoint && DOMEditorImpl.resolveRawDOMPoint(view, viewPoint)
+    );
   },
   resolveRawDOMRange: (editor, range) => {
     const view = reachAt(editor, range);
+    const viewRange = view && translateRangeBetweenViews(editor, view, range);
 
-    return view && DOMEditorImpl.resolveRawDOMRange(view, range);
+    return (
+      view && viewRange && DOMEditorImpl.resolveRawDOMRange(view, viewRange)
+    );
   },
   resolvePath: DOMEditorImpl.resolvePath,
   resolveRangeRect: (editor, range) => {
     const view = reachAt(editor, range);
+    const viewRange = view && translateRangeBetweenViews(editor, view, range);
 
-    return view && DOMEditorImpl.resolveRangeRect(view, range);
+    return view && viewRange && DOMEditorImpl.resolveRangeRect(view, viewRange);
   },
   root: (editor) => DOMEditorImpl.root(reachView(editor)),
   scroll: (editor) =>
@@ -3811,8 +3989,29 @@ export const DOMEditor: DOMEditorInterface = {
   scrollIntoView: DOMEditorImpl.scrollIntoView,
   resolveNode: (editor, domNode) => {
     const view = reachNode(editor, domNode);
+    const node = view && DOMEditorImpl.resolveNode(view, domNode);
 
-    return view && DOMEditorImpl.resolveNode(view, domNode);
+    if (
+      !node ||
+      !view ||
+      getViewLensSession(editor) === getViewLensSession(view)
+    ) {
+      return node;
+    }
+    if (!NodeApi.isDescendant(node)) return null;
+
+    const key =
+      typeof view.read === 'function'
+        ? view.read((state) => {
+            const entry = state.nodes.get(node);
+
+            return entry ? state.key(entry[0]) : null;
+          })
+        : null;
+
+    return key && typeof editor.read === 'function'
+      ? (editor.read((state) => state.nodes.get(key)?.[0]) ?? null)
+      : null;
   },
   resolvePoint: (editor, domPoint, options) => {
     if (hasMountedDOMRoot(editor)) {
@@ -4034,8 +4233,11 @@ export const createDOMEditorCapability = <
     const view = reachAt(editor, point);
 
     if (!view) return null;
+    const viewPoint = translatePointBetweenViews(editor, view, point);
+
+    if (!viewPoint) return null;
     const root = DOMEditor.resolveDOMNode(view, view);
-    const domPoint = DOMEditor.resolveRawDOMPoint(view, point);
+    const domPoint = DOMEditor.resolveRawDOMPoint(view, viewPoint);
 
     if (!root || !domPoint) return null;
 
@@ -4055,7 +4257,9 @@ export const createDOMEditorCapability = <
     });
 
     if (!rawNext) return null;
-    const next = inRoot(rawNext, otherRoot(editor, view));
+    const next = pointFor(editor, view, rawNext);
+
+    if (!next) return null;
     const geometry = createDOMGeometryKernel({ root });
     const hostEl = isDOMElement(nextDOMPoint[0])
       ? nextDOMPoint[0]
@@ -4074,8 +4278,8 @@ export const createDOMEditorCapability = <
         (options.direction === 'left' ? 'backward' : 'forward'));
 
     if (
-      PathApi.equals(point.path, rawNext.path) &&
-      point.offset === rawNext.offset &&
+      PathApi.equals(viewPoint.path, rawNext.path) &&
+      viewPoint.offset === rawNext.offset &&
       affinity === (options.affinity ?? 'backward')
     ) {
       return null;
@@ -4085,13 +4289,15 @@ export const createDOMEditorCapability = <
   };
   const paintedPoint = (point: Point) => {
     const view = reachAt(editor, point);
+    const viewPoint = view && translatePointBetweenViews(editor, view, point);
 
-    return view && resolvePaintedDOMPoint(view, point);
+    return view && viewPoint && resolvePaintedDOMPoint(view, viewPoint);
   };
   const paintedRange = (range: Range) => {
     const view = reachAt(editor, range);
+    const viewRange = view && translateRangeBetweenViews(editor, view, range);
 
-    return view && resolvePaintedDOMRange(view, range);
+    return view && viewRange && resolvePaintedDOMRange(view, viewRange);
   };
   let indicatorView: EditorType | null = null;
   const dropView = (view: EditorType | null) =>
@@ -4133,7 +4339,80 @@ export const createDOMEditorCapability = <
     clipboard: Object.freeze({
       cut: (
         options?: Readonly<{ at?: readonly NodeKey[] | NodeSelection | Range }>
-      ) => cutDOMClipboard(reachView(editor), options),
+      ) => {
+        const view = reachView(editor);
+
+        if (getViewLensSession(editor) === getViewLensSession(view)) {
+          return cutDOMClipboard(view, options);
+        }
+
+        if (!options?.at) {
+          const sel = editor.read.selection.value();
+
+          if (!sel) return Promise.resolve(false);
+          if (SelectionApi.isNode(sel)) {
+            const translatedNode = translateNodeSelectionBetweenViews(
+              editor,
+              view,
+              sel
+            );
+
+            return translatedNode
+              ? cutDOMClipboard(view, { ...options, at: translatedNode })
+              : Promise.resolve(false);
+          }
+
+          const sourceRange = SelectionApi.isMultiRange(sel)
+            ? sel.ranges[sel.primaryIndex]
+            : SelectionApi.isText(sel)
+              ? sel
+              : null;
+
+          if (!sourceRange) return Promise.resolve(false);
+
+          const translatedRange = translateRangeBetweenViews(
+            editor,
+            view,
+            sourceRange
+          );
+
+          return translatedRange
+            ? cutDOMClipboard(view, { ...options, at: translatedRange })
+            : Promise.resolve(false);
+        }
+
+        const { at } = options;
+
+        if (RangeApi.isRange(at)) {
+          const translated = translateRangeBetweenViews(editor, view, at);
+
+          return translated
+            ? cutDOMClipboard(view, { ...options, at: translated })
+            : Promise.resolve(false);
+        }
+        if (SelectionApi.isNode(at)) {
+          const translatedNode = translateNodeSelectionBetweenViews(
+            editor,
+            view,
+            at
+          );
+
+          return translatedNode
+            ? cutDOMClipboard(view, { ...options, at: translatedNode })
+            : Promise.resolve(false);
+        }
+
+        for (const key of at) {
+          if (
+            !editor.read((state) => state.nodes.get(key)) ||
+            !view.read((state) => state.nodes.get(key))
+          ) {
+            return Promise.resolve(false);
+          }
+        }
+
+        return cutDOMClipboard(view, options);
+      },
       insertData: (data: DataTransfer) =>
         runClipboardInsert(data, (nextData) =>
           DOMEditor.clipboard.insertData(editor, nextData)
@@ -4166,11 +4445,24 @@ export const createDOMEditorCapability = <
         const view = dropView(
           target && 'key' in target ? reachAt(editor, target.key) : null
         );
+        const visibleTarget =
+          target &&
+          'key' in target &&
+          view &&
+          getViewLensSession(editor) !== getViewLensSession(view)
+            ? typeof editor.read === 'function' &&
+              editor.read((state) => state.nodes.get(target.key))
+              ? target
+              : null
+            : target;
+        const effectiveView = visibleTarget ? view : null;
         const painted = indicatorView ?? reachView(editor);
 
-        if (painted !== view) indicateDOMDropTarget(painted, null);
-        indicatorView = view;
-        if (view) indicateDOMDropTarget(view, target);
+        if (painted !== effectiveView) indicateDOMDropTarget(painted, null);
+        indicatorView = effectiveView;
+        if (effectiveView && visibleTarget) {
+          indicateDOMDropTarget(effectiveView, visibleTarget);
+        }
       },
       resolveTarget: (
         input: DOMDropTargetInput,
@@ -4185,9 +4477,22 @@ export const createDOMEditorCapability = <
         if (!view) return null;
         const target = resolveDOMDropTarget(view, input, options);
 
-        return target && 'point' in target
-          ? { point: inRoot(target.point, otherRoot(editor, view)) }
-          : target;
+        if (!target) return null;
+        if ('point' in target) {
+          const point = pointFor(editor, view, target.point);
+
+          return point ? { point } : null;
+        }
+        if (
+          'key' in target &&
+          getViewLensSession(editor) !== getViewLensSession(view) &&
+          (typeof editor.read !== 'function' ||
+            !editor.read((state) => state.nodes.get(target.key)))
+        ) {
+          return null;
+        }
+
+        return target;
       },
       start: (
         event: Pick<DragEvent, 'clientX' | 'clientY' | 'dataTransfer'>,
@@ -4195,14 +4500,36 @@ export const createDOMEditorCapability = <
       ) => {
         const view = reachAt(editor, options.node);
 
-        return (
-          view &&
-          startDOMDrag(
+        if (!view) return null;
+        if (getViewLensSession(editor) !== getViewLensSession(view)) {
+          const entry =
+            typeof editor.read === 'function'
+              ? editor.read((state) => state.nodes.get(options.node))
+              : undefined;
+
+          if (!entry) return null;
+
+          const key = editor.read((state) => state.key(entry[0]));
+          const viewEntry =
+            typeof view.read === 'function'
+              ? view.read((state) => state.nodes.get(key))
+              : undefined;
+
+          if (!viewEntry || !ElementApi.isElement(viewEntry[0])) return null;
+
+          return startDOMDrag(
             view,
             event,
-            options,
+            { ...options, node: viewEntry[0] },
             editor.read.view.isReadOnly() || view.read.view.isReadOnly()
-          )
+          );
+        }
+
+        return startDOMDrag(
+          view,
+          event,
+          options,
+          editor.read.view.isReadOnly() || view.read.view.isReadOnly()
         );
       },
     }),
@@ -4218,12 +4545,15 @@ export const createDOMEditorCapability = <
       const view = reachAt(editor, range);
 
       if (!view) return null;
+      const viewRange = translateRangeBetweenViews(editor, view, range);
+
+      if (!viewRange) return null;
 
       const root = DOMEditorImpl.editable(view);
 
       if (!root) return null;
 
-      const domRange = resolvePaintedDOMRange(view, range);
+      const domRange = resolvePaintedDOMRange(view, viewRange);
 
       if (!domRange) return null;
 
@@ -4233,15 +4563,16 @@ export const createDOMEditorCapability = <
 
       return createDOMGeometryKernel({ root }).rangeRect(domRange, {
         association: affinity === 'forward' ? 'forward' : 'backward',
-        fallbackPoint: resolvePaintedDOMPoint(view, range.anchor),
+        fallbackPoint: resolvePaintedDOMPoint(view, viewRange.anchor),
       });
     },
     resolveVisualPoint,
     root: () => DOMEditor.root(editor),
     textToCaret: (from) => {
       const view = reachAt(editor, from);
+      const viewFrom = view && translatePointBetweenViews(editor, view, from);
 
-      return view && readTextToCaret(view, from);
+      return view && viewFrom && readTextToCaret(view, viewFrom);
     },
     scroll: () => DOMEditor.scroll(editor),
     scrollIntoView: (target, options) =>
@@ -4281,8 +4612,21 @@ export const resolveVisualLineBoundaryPoint = (
   const view = reachAt(editor, point);
 
   if (!view) return { status: 'unsupported' };
+  const pointRoot =
+    point.root === undefined
+      ? toInternalRoot(editor.read.view.root())
+      : toInternalRoot(point.root);
+  const viewPoint = translatePointBetweenViews(editor, view, point);
+  const viewBlockPath = translatePathBetweenViews(
+    editor,
+    view,
+    options.blockPath,
+    pointRoot
+  );
+
+  if (!viewPoint || !viewBlockPath) return { status: 'unsupported' };
   const root = DOMEditor.resolveDOMNode(view, view);
-  const domPoint = DOMEditor.resolveRawDOMPoint(view, point);
+  const domPoint = DOMEditor.resolveRawDOMPoint(view, viewPoint);
 
   if (!root || !domPoint) return { status: 'unsupported' };
 
@@ -4310,7 +4654,7 @@ export const resolveVisualLineBoundaryPoint = (
     exactMatch: false,
   });
 
-  if (!rawNext || !PathApi.isAncestor(options.blockPath, rawNext.path)) {
+  if (!rawNext || !PathApi.isAncestor(viewBlockPath, rawNext.path)) {
     return { status: 'unsupported' };
   }
   if (editorVoid(view, { at: rawNext, mode: 'highest' })) {
@@ -4327,11 +4671,13 @@ export const resolveVisualLineBoundaryPoint = (
     return { status: 'unsupported' };
   }
 
-  const next = inRoot(rawNext, otherRoot(editor, view));
+  const next = pointFor(editor, view, rawNext);
+
+  if (!next) return { status: 'unsupported' };
 
   if (
-    PathApi.equals(point.path, rawNext.path) &&
-    point.offset === rawNext.offset
+    PathApi.equals(viewPoint.path, rawNext.path) &&
+    viewPoint.offset === rawNext.offset
   ) {
     return Object.freeze({ point: next, status: 'at-boundary' as const });
   }

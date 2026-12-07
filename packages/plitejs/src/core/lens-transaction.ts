@@ -48,7 +48,7 @@ import { MAIN_ROOT_KEY, toInternalRoot, toPublicRoot } from './public-root';
 import { EditorReadOnlyError } from './refusal';
 import { snapshotIndexOf } from './snapshot-index';
 import { readStateFieldFromDocumentValue } from './state-field-runtime';
-import { getLiveSelection } from './state-view';
+import { getLiveSelection, getLiveSelectionRoot } from './state-view';
 
 const EMPTY_LENS_FIELD_DOC: EditorDocumentValue = Object.freeze({
   children: Object.freeze([]),
@@ -145,6 +145,19 @@ export const wrapLensTransaction = <V extends Value>(
       { lensProjection: undefined, readSelection: undefined },
       () => getLiveSelection(owner)
     );
+  const canonicalSelectionRoot = () =>
+    withActiveScopeFrame(
+      owner,
+      { lensProjection: undefined, readSelection: undefined },
+      () => getLiveSelectionRoot(owner)
+    );
+  const mapLiveSelectionForView = (snap: LensProjectionSnapshot) => {
+    const selRoot = canonicalSelectionRoot();
+
+    return selRoot === viewRoot
+      ? session.mapSelectionToView(canonicalSelection(), selRoot, snap)
+      : null;
+  };
 
   const runInLiveLensReadFrame = <T>(fn: () => T): T => {
     const snap = liveSnap();
@@ -174,9 +187,8 @@ export const wrapLensTransaction = <V extends Value>(
         readProjection: { lane: 'stored', value: snap.document },
         readProjectionRoot: viewRoot,
         readSelection: {
-          root: viewRoot,
-          selection: () =>
-            session.mapSelectionToView(canonicalSelection(), viewRoot, snap),
+          root: canonicalSelectionRoot(),
+          selection: () => mapLiveSelectionForView(snap),
         },
       },
       fn
@@ -233,11 +245,7 @@ export const wrapLensTransaction = <V extends Value>(
   };
 
   const getActiveViewRange = (snap: LensProjectionSnapshot): Range | null => {
-    const sel = session.mapSelectionToView(
-      canonicalSelection(),
-      viewRoot,
-      snap
-    );
+    const sel = mapLiveSelectionForView(snap);
 
     if (!sel) return null;
     if (SelectionApi.isText(sel)) {
@@ -250,9 +258,10 @@ export const wrapLensTransaction = <V extends Value>(
   const clampSelectionIfHidden = () => {
     const postSnap = liveSnap();
     const liveSel = canonicalSelection();
+    const selRoot = canonicalSelectionRoot();
 
-    if (!liveSel) return;
-    const mapped = session.mapSelectionToView(liveSel, viewRoot, postSnap);
+    if (!liveSel || selRoot !== viewRoot) return;
+    const mapped = session.mapSelectionToView(liveSel, selRoot, postSnap);
 
     if (mapped) return;
     if (SelectionApi.isText(liveSel)) {
@@ -486,11 +495,7 @@ export const wrapLensTransaction = <V extends Value>(
     const activeRange = getActiveViewRange(snap);
 
     if (!activeRange) {
-      const sel = session.mapSelectionToView(
-        canonicalSelection(),
-        viewRoot,
-        snap
-      );
+      const sel = mapLiveSelectionForView(snap);
 
       if (!sel) return undefined;
       if (SelectionApi.isNode(sel)) {
@@ -2091,8 +2096,7 @@ export const wrapLensTransaction = <V extends Value>(
 
   // `tx.selection`
   wrapped.selection = Object.assign(
-    () =>
-      session.mapSelectionToView(canonicalSelection(), viewRoot, liveSnap()),
+    () => mapLiveSelectionForView(liveSnap()),
     wrapReadGroup(baseTx.selection as unknown as Record<PropertyKey, unknown>, {
       collapse: (options?: unknown) => {
         rawTx.selection.collapse(options);
@@ -2100,11 +2104,7 @@ export const wrapLensTransaction = <V extends Value>(
       },
       move: (options?: { reverse?: boolean }) => {
         const beforeSnap = liveSnap();
-        const beforeViewSel = session.mapSelectionToView(
-          canonicalSelection(),
-          viewRoot,
-          beforeSnap
-        );
+        const beforeViewSel = mapLiveSelectionForView(beforeSnap);
 
         if (!beforeViewSel) return;
         rawTx.selection.move(options);
@@ -2112,9 +2112,10 @@ export const wrapLensTransaction = <V extends Value>(
         // If canonical move stepped into a hidden block, skip to the next/previous visible block!
         const afterSnap = liveSnap();
         const afterLive = canonicalSelection();
+        const afterRoot = canonicalSelectionRoot();
 
-        if (!afterLive) return;
-        if (session.mapSelectionToView(afterLive, viewRoot, afterSnap)) return;
+        if (!afterLive || afterRoot !== viewRoot) return;
+        if (session.mapSelectionToView(afterLive, afterRoot, afterSnap)) return;
 
         const mapping = afterSnap.rootMappings.get(viewRoot);
 

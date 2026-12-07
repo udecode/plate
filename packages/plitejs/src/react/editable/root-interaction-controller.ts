@@ -197,7 +197,7 @@ export type RootInteractionController = {
   onMouseUpCapture: MouseEventHandler<HTMLElement>;
 };
 
-export const shouldRestoreMouseUpDOMSelection = ({
+const shouldRestoreMouseUpDOMSelection = ({
   currentSelection,
   replaySelection,
   sameDocument,
@@ -252,6 +252,7 @@ type PendingProjectedDrag = {
   editor: RootInteractionEditor;
   endpoint: RootInteractionDragEndpoint;
   finish: () => void;
+  ownerDocument: Document;
   /**
    * Whether the drag holds a model selection the set law settled. WebKit runs
    * its own drag selection after a cancelled mousemove, so the drag projects
@@ -330,7 +331,23 @@ const getShiftSpanFrom = ({
   return { anchor: pivot, focus: pivot };
 };
 
-let pendingProjectedDrag: PendingProjectedDrag | null = null;
+const PENDING_PROJECTED_DRAGS = new WeakMap<Document, PendingProjectedDrag>();
+
+const getPendingProjectedDrag = (
+  ownerDocument: Document
+): PendingProjectedDrag | null =>
+  PENDING_PROJECTED_DRAGS.get(ownerDocument) ?? null;
+
+const setPendingProjectedDrag = (
+  ownerDocument: Document,
+  projectedDrag: PendingProjectedDrag | null
+) => {
+  if (projectedDrag) {
+    PENDING_PROJECTED_DRAGS.set(ownerDocument, projectedDrag);
+  } else {
+    PENDING_PROJECTED_DRAGS.delete(ownerDocument);
+  }
+};
 
 const setNativeSelectionDragActive = (
   runtime: EditableDOMRuntime | undefined,
@@ -344,15 +361,17 @@ const setNativeSelectionDragActive = (
 const finishPendingProjectedDrag = (projectedDrag: PendingProjectedDrag) => {
   projectedDrag.releaseCleanup();
   projectedDrag.finish();
-  if (pendingProjectedDrag === projectedDrag) {
-    pendingProjectedDrag = null;
+  if (getPendingProjectedDrag(projectedDrag.ownerDocument) === projectedDrag) {
+    PENDING_PROJECTED_DRAGS.delete(projectedDrag.ownerDocument);
   }
 };
 
 const cancelPendingProjectedDrag = (projectedDrag: PendingProjectedDrag) => {
   projectedDrag.releaseCleanup();
-  if (pendingProjectedDrag !== projectedDrag) return;
-  pendingProjectedDrag = null;
+  if (getPendingProjectedDrag(projectedDrag.ownerDocument) !== projectedDrag) {
+    return;
+  }
+  PENDING_PROJECTED_DRAGS.delete(projectedDrag.ownerDocument);
   projectedDrag.cancel();
 };
 
@@ -363,12 +382,12 @@ const attachProjectedDragReleaseListeners = (
   const document = rootElement.ownerDocument;
   const window = document.defaultView;
   const release = () => {
-    if (pendingProjectedDrag === projectedDrag) {
+    if (getPendingProjectedDrag(document) === projectedDrag) {
       finishPendingProjectedDrag(projectedDrag);
     }
   };
   const releaseOnBlur = () => {
-    if (pendingProjectedDrag === projectedDrag) {
+    if (getPendingProjectedDrag(document) === projectedDrag) {
       finishPendingProjectedDrag(projectedDrag);
     }
   };
@@ -2329,8 +2348,12 @@ export const useRootInteractionController = ({
 
         let nativeShiftPress = false;
 
-        pendingProjectedDrag?.releaseCleanup();
-        pendingProjectedDrag?.finish();
+        const eventDocument = event.currentTarget.ownerDocument;
+        const previousProjectedDrag = getPendingProjectedDrag(eventDocument);
+
+        previousProjectedDrag?.releaseCleanup();
+        previousProjectedDrag?.finish();
+        let activeProjectedDrag: PendingProjectedDrag | null = null;
         if (projectedDragEndpoint) {
           const nextProjectedDrag: PendingProjectedDrag = {
             clientX: event.clientX,
@@ -2353,6 +2376,7 @@ export const useRootInteractionController = ({
             ),
             editor: projectedDragEditor,
             endpoint: projectedDragEndpoint,
+            ownerDocument: eventDocument,
             ownsSettledSelection: false,
             runtime: rootRuntime,
             wroteViewSelection: false,
@@ -2377,31 +2401,32 @@ export const useRootInteractionController = ({
             releaseCleanup: () => {},
           };
 
-          pendingProjectedDrag = nextProjectedDrag;
+          activeProjectedDrag = nextProjectedDrag;
+          setPendingProjectedDrag(eventDocument, nextProjectedDrag);
           ownedProjectedDragRef.current = nextProjectedDrag;
         } else {
-          pendingProjectedDrag = null;
+          setPendingProjectedDrag(eventDocument, null);
           ownedProjectedDragRef.current = null;
         }
         if (nativeSelectionOwnsInteraction && event.button === 0) {
           setNativeSelectionDragActive(rootRuntime, true);
         }
         if (
-          pendingProjectedDrag?.browserOwned &&
+          activeProjectedDrag?.browserOwned &&
           !nativeEditableMultiClick &&
           !nativeEditableSelectedTextTarget &&
           !nativeEditableModifiedClick
         ) {
-          writePliteViewSelection(pendingProjectedDrag.editor, null);
+          writePliteViewSelection(activeProjectedDrag.editor, null);
           collapseModelSelectionToProjectedDragAnchor({
-            anchor: pendingProjectedDrag.endpoint,
-            editor: pendingProjectedDrag.editor,
+            anchor: activeProjectedDrag.endpoint,
+            editor: activeProjectedDrag.editor,
           });
         }
-        if (pendingProjectedDrag) {
-          pendingProjectedDrag.releaseCleanup =
+        if (activeProjectedDrag) {
+          activeProjectedDrag.releaseCleanup =
             attachProjectedDragReleaseListeners(
-              pendingProjectedDrag,
+              activeProjectedDrag,
               event.currentTarget
             );
         }
@@ -2569,7 +2594,9 @@ export const useRootInteractionController = ({
   const onMouseMoveCapture = useCallback<MouseEventHandler<HTMLElement>>(
     (event) => {
       const pendingInteraction = pendingInteractionRef.current;
-      const projectedDrag = pendingProjectedDrag;
+      const projectedDrag = getPendingProjectedDrag(
+        event.currentTarget.ownerDocument
+      );
 
       if ((event.buttons & 1) === 0) {
         setNativeSelectionDragActive(rootRuntime, false);
@@ -2696,8 +2723,9 @@ export const useRootInteractionController = ({
       stopDragAutoScroll(pendingDragAutoScrollRef);
       setNativeSelectionDragActive(rootRuntime, false);
       const { action: pendingAction } = pendingInteraction;
-      const projectedDrag = pendingProjectedDrag;
-      pendingProjectedDrag = null;
+      const eventDocument = event.currentTarget.ownerDocument;
+      const projectedDrag = getPendingProjectedDrag(eventDocument);
+      setPendingProjectedDrag(eventDocument, null);
       if (ownedProjectedDragRef.current === projectedDrag) {
         ownedProjectedDragRef.current = null;
       }

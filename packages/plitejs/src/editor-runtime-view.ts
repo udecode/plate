@@ -760,6 +760,14 @@ const withRootRead = <T>(
       const snap = lensSession.project(baseDoc, baseSession, baseLane);
 
       const outerReadSelection = getActiveScopeFrame(editor).readSelection;
+      const canonicalSelectionRoot = withActiveScopeFrame(
+        editor,
+        {
+          lensProjection: undefined,
+          readSelection: outerReadSelection,
+        },
+        () => getCurrentSelectionRoot(editor)
+      );
 
       return withEditorDocumentProjection(
         editor,
@@ -771,20 +779,22 @@ const withRootRead = <T>(
             read
           ),
         {
-          root: viewState.root,
+          root: canonicalSelectionRoot,
           selection: () =>
-            lensSession.mapSelectionToView(
-              withActiveScopeFrame(
-                editor,
-                {
-                  lensProjection: undefined,
-                  readSelection: outerReadSelection,
-                },
-                () => getCurrentSelection(editor)
-              ),
-              viewState.root,
-              snap
-            ),
+            canonicalSelectionRoot === viewState.root
+              ? lensSession.mapSelectionToView(
+                  withActiveScopeFrame(
+                    editor,
+                    {
+                      lensProjection: undefined,
+                      readSelection: outerReadSelection,
+                    },
+                    () => getCurrentSelection(editor)
+                  ),
+                  canonicalSelectionRoot,
+                  snap
+                )
+              : null,
         },
         baseLane
       );

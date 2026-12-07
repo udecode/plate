@@ -847,6 +847,7 @@ export class EditableDOMRuntime {
         this.browserHandleRangeAnchors.current.clear();
         this.pendingDeferredCompositionWrites.clear();
         this.compositionEndListeners.clear();
+        this.domSelectionChangeListeners.clear();
         runAllRuntimeSteps([
           () => {
             this.disposeExternalTextScroll?.();
@@ -1632,6 +1633,16 @@ export class EditableDOMRuntime {
   }
 
   private disposeExternalTextScroll: (() => void) | null = null;
+
+  private readonly domSelectionChangeListeners = new Set<() => void>();
+
+  subscribeDOMSelectionChange(listener: () => void) {
+    this.domSelectionChangeListeners.add(listener);
+
+    return () => {
+      this.domSelectionChangeListeners.delete(listener);
+    };
+  }
 
   private readonly rootChangeListeners = new Set<
     (node: HTMLDivElement | null) => void
@@ -2612,6 +2623,9 @@ export class EditableDOMRuntime {
           this.claimNonMouseLongPressSelection();
           claims.observeSelection();
           this.scheduleOnDOMSelectionChange?.();
+          for (const listener of this.domSelectionChangeListeners) {
+            listener();
+          }
         },
         state: this.inputController.state,
       }

@@ -772,6 +772,11 @@ type LensCommitStream = {
   readonly projectedCommits: WeakMap<EditorCommit, EditorCommit | null>;
 };
 
+const resolveCoordinateRoot = (
+  explicitRoot: string | undefined,
+  defaultRoot: string
+) => (explicitRoot === undefined ? defaultRoot : toInternalRoot(explicitRoot));
+
 const createLensCommitStream = (): LensCommitStream => ({
   committedVersion: 0,
   lastVisibleCommitValue: null,
@@ -2257,7 +2262,7 @@ export class LensSession {
     defaultRoot: string,
     snap: LensProjectionSnapshot
   ): Point | null {
-    const root = toInternalRoot(point.root) || defaultRoot;
+    const root = resolveCoordinateRoot(point.root, defaultRoot);
     const viewPath = this.mapCanonicalPathToView(point.path, root, snap);
 
     if (!viewPath) return null;
@@ -2338,7 +2343,7 @@ export class LensSession {
 
     switch (selection.kind) {
       case 'node': {
-        const root = toInternalRoot(selection.root) || defaultRoot;
+        const root = resolveCoordinateRoot(selection.root, defaultRoot);
         const anchorPath = this.mapCanonicalPathToView(
           selection.anchorPath,
           root,
@@ -2374,7 +2379,7 @@ export class LensSession {
       }
 
       case 'grid': {
-        const root = toInternalRoot(selection.root) || defaultRoot;
+        const root = resolveCoordinateRoot(selection.root, defaultRoot);
         const anchorCellPath = this.mapCanonicalPathToView(
           selection.anchorCellPath,
           root,
@@ -2410,8 +2415,14 @@ export class LensSession {
         const mappedRanges: Range[] = [];
 
         for (const range of selection.ranges) {
-          const anchorRoot = toInternalRoot(range.anchor.root) || defaultRoot;
-          const focusRoot = toInternalRoot(range.focus.root) || defaultRoot;
+          const anchorRoot = resolveCoordinateRoot(
+            range.anchor.root,
+            defaultRoot
+          );
+          const focusRoot = resolveCoordinateRoot(
+            range.focus.root,
+            defaultRoot
+          );
 
           if (anchorRoot !== focusRoot) continue;
           const anchor = this.mapCanonicalPointToView(
@@ -2441,8 +2452,14 @@ export class LensSession {
       }
 
       case 'text': {
-        const anchorRoot = toInternalRoot(selection.anchor.root) || defaultRoot;
-        const focusRoot = toInternalRoot(selection.focus.root) || defaultRoot;
+        const anchorRoot = resolveCoordinateRoot(
+          selection.anchor.root,
+          defaultRoot
+        );
+        const focusRoot = resolveCoordinateRoot(
+          selection.focus.root,
+          defaultRoot
+        );
 
         if (anchorRoot !== focusRoot) return null;
 
@@ -2663,7 +2680,7 @@ export class LensSession {
     defaultRoot: string,
     snap: LensProjectionSnapshot
   ): Point {
-    const root = toInternalRoot(point.root) || defaultRoot;
+    const root = resolveCoordinateRoot(point.root, defaultRoot);
     const path = this.liftViewPath(point.path, 'existing', root, snap);
 
     if (this.hasTextMask() && point.path.length >= 2) {
@@ -2747,8 +2764,8 @@ export class LensSession {
     defaultRoot: string,
     snap: LensProjectionSnapshot
   ): LiftedViewRange {
-    const anchorRoot = toInternalRoot(range.anchor.root) || defaultRoot;
-    const focusRoot = toInternalRoot(range.focus.root) || defaultRoot;
+    const anchorRoot = resolveCoordinateRoot(range.anchor.root, defaultRoot);
+    const focusRoot = resolveCoordinateRoot(range.focus.root, defaultRoot);
 
     if (anchorRoot !== focusRoot) {
       throw new EditorLensError(
@@ -2847,7 +2864,7 @@ export class LensSession {
     snap: LensProjectionSnapshot
   ): EditorSelection | null {
     if (SelectionApi.isNode(target)) {
-      const root = toInternalRoot(target.root) || defaultRoot;
+      const root = resolveCoordinateRoot(target.root, defaultRoot);
       const paths: Path[] = [];
 
       for (const p of target.paths) {
@@ -2887,7 +2904,7 @@ export class LensSession {
     }
 
     if (SelectionApi.isGrid(target)) {
-      const root = toInternalRoot(target.root) || defaultRoot;
+      const root = resolveCoordinateRoot(target.root, defaultRoot);
 
       try {
         const anchorCellPath = this.liftViewPath(

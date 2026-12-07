@@ -10,16 +10,13 @@ import {
   clearEditableDOMSelection,
   type DOMPhaseScheduler,
   focusedElementOnPage,
-  isElementFocused,
   isEventInsideRoot,
-  isSelectionProbeActive,
   observeRootBoundaryEvent,
   readEditableDOMSelectionPoints,
 } from '../../dom/internal';
 import { isDOMHTMLElement } from '../../dom/utils/dom';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
-import { requestMeasure } from '../request-measure';
 import {
   type EditableDOMRuntime,
   isDOMTargetInAnotherSelectionView,
@@ -30,11 +27,7 @@ import {
 } from './input-controller';
 import { attachEditableGlobalDragLifecycleListeners } from './input-router';
 import { setEditorFocused } from './runtime-editor-api';
-import { shouldSkipSelectionScroll } from './selection-side-effect-policy';
-import {
-  isVisualViewportShrunk,
-  readObscuredEditableDOMSelectionRange,
-} from './visual-viewport-scroll';
+import { attachEditableVisualViewportResizeListener } from './visual-viewport-scroll';
 
 export const attachEditableOutsideFocusBoundaryListener = ({
   domPhaseScheduler,
@@ -230,185 +223,26 @@ export const attachEditableOutsideFocusBoundaryListener = ({
   };
 };
 
-export const attachEditableVisualViewportResizeListener = ({
+const attachRebindingGlobalDragLifecycleListeners = ({
   editor,
-  readOnly,
   rootRef,
-  scrollSelectionIntoView,
   state,
   subscribeRootChange,
   targetDocument,
 }: {
   editor: ReactRuntimeEditor;
-  readOnly: boolean;
   rootRef: RefObject<HTMLElement | null>;
-  scrollSelectionIntoView: (
-    editor: ReactRuntimeEditor,
-    domRange: DOMRange
-  ) => void;
-  state?: EditableInputControllerState;
+  state: EditableInputControllerState;
   subscribeRootChange?: (listener: () => void) => () => void;
   targetDocument: Document;
 }) => {
-  let detachCurrent: (() => void) | null = null;
-
-  const bind = (doc: Document) => {
-    const win = doc.defaultView;
-    const visualViewport = win?.visualViewport;
-
-    if (!win || !visualViewport) return () => {};
-
-    let previousHeight: number | null = null;
-    let shrinkRevealArmed = false;
-    let suppressSelfScrollUntil = 0;
-    let measureGeneration = 0;
-    let pendingCancel: (() => void) | null = null;
-
-    const scheduleRevealCheck = (
-      reason: 'resize' | 'scroll' | 'selectionchange'
-    ) => {
-      if (readOnly || shouldSkipSelectionScroll(editor)) return;
-      if (
-        reason !== 'resize' &&
-        (state?.isComposing || state?.isNativeSelectionDragActive)
-      ) {
-        return;
-      }
-
-      const rootElement = rootRef.current;
-
-      if (
-        !rootElement?.isConnected ||
-        !ReactEditor.isFocused(editor) ||
-        !isElementFocused(rootElement) ||
-        isSelectionProbeActive(rootElement)
-      ) {
-        return;
-      }
-      if (
-        reason === 'selectionchange' &&
-        !isVisualViewportShrunk(rootElement)
-      ) {
-        return;
-      }
-
-      measureGeneration += 1;
-      const generation = measureGeneration;
-
-      pendingCancel?.();
-      pendingCancel = requestMeasure(editor, {
-        key: 'mobile-visual-viewport-reveal',
-        read: () => {
-          if (generation !== measureGeneration) return null;
-          if (readOnly || shouldSkipSelectionScroll(editor)) return null;
-          if (
-            reason !== 'resize' &&
-            (state?.isComposing || state?.isNativeSelectionDragActive)
-          ) {
-            return null;
-          }
-          const liveRoot = rootRef.current;
-
-          if (
-            !liveRoot?.isConnected ||
-            liveRoot !== rootElement ||
-            !ReactEditor.isFocused(editor) ||
-            !isElementFocused(liveRoot) ||
-            isSelectionProbeActive(liveRoot)
-          ) {
-            return null;
-          }
-          if (
-            reason === 'selectionchange' &&
-            !isVisualViewportShrunk(liveRoot)
-          ) {
-            return null;
-          }
-
-          return readObscuredEditableDOMSelectionRange(liveRoot, editor);
-        },
-        write: (domRange) => {
-          pendingCancel = null;
-          if (reason === 'scroll' || reason === 'resize') {
-            shrinkRevealArmed = false;
-          }
-          if (!domRange || generation !== measureGeneration) return;
-          if (readOnly || shouldSkipSelectionScroll(editor)) return;
-          if (
-            reason !== 'resize' &&
-            (state?.isComposing || state?.isNativeSelectionDragActive)
-          ) {
-            return;
-          }
-          if (!rootRef.current?.isConnected) return;
-          shrinkRevealArmed = false;
-          suppressSelfScrollUntil = getEditableInputTimestamp() + 120;
-          scrollSelectionIntoView(editor, domRange);
-        },
-      });
-    };
-
-    const handleVisualViewportResize = () => {
-      const nextHeight = visualViewport.height;
-      const baselineHeight = previousHeight ?? win.innerHeight;
-      const shrank = nextHeight < baselineHeight - 1;
-
-      previousHeight = nextHeight;
-
-      if (!shrank) {
-        if (!rootRef.current || !isVisualViewportShrunk(rootRef.current)) {
-          shrinkRevealArmed = false;
-        }
-        return;
-      }
-
-      shrinkRevealArmed = true;
-      scheduleRevealCheck('resize');
-    };
-
-    const handleVisualViewportScroll = () => {
-      if (!shrinkRevealArmed) return;
-      if (getEditableInputTimestamp() < suppressSelfScrollUntil) return;
-      if (!rootRef.current || !isVisualViewportShrunk(rootRef.current)) {
-        shrinkRevealArmed = false;
-        return;
-      }
-      scheduleRevealCheck('scroll');
-    };
-
-    const handleSelectionChange = () => {
-      if (state) {
-        const origin = state.selectionAuthority?.origin;
-
-        if (
-          state.isProjectingSelection ||
-          origin === 'programmatic-export' ||
-          origin === 'repair-induced' ||
-          (state.selectionAuthority?.kind === 'model' &&
-            origin !== 'native-user')
-        ) {
-          return;
-        }
-      }
-      scheduleRevealCheck('selectionchange');
-    };
-
-    visualViewport.addEventListener('resize', handleVisualViewportResize);
-    visualViewport.addEventListener('scroll', handleVisualViewportScroll);
-    doc.addEventListener('selectionchange', handleSelectionChange);
-
-    return () => {
-      pendingCancel?.();
-      pendingCancel = null;
-      visualViewport.removeEventListener('resize', handleVisualViewportResize);
-      visualViewport.removeEventListener('scroll', handleVisualViewportScroll);
-      doc.removeEventListener('selectionchange', handleSelectionChange);
-    };
-  };
-
   let boundDoc = rootRef.current?.ownerDocument ?? targetDocument;
-
-  detachCurrent = bind(boundDoc);
+  let detachCurrent: (() => void) | null =
+    attachEditableGlobalDragLifecycleListeners({
+      editor,
+      state,
+      targetDocument: boundDoc,
+    });
 
   const unsubscribeRootChange = subscribeRootChange?.(() => {
     const nextDoc = rootRef.current?.ownerDocument ?? targetDocument;
@@ -416,7 +250,11 @@ export const attachEditableVisualViewportResizeListener = ({
     if (nextDoc === boundDoc) return;
     detachCurrent?.();
     boundDoc = nextDoc;
-    detachCurrent = bind(boundDoc);
+    detachCurrent = attachEditableGlobalDragLifecycleListeners({
+      editor,
+      state,
+      targetDocument: boundDoc,
+    });
   });
 
   return () => {
@@ -446,9 +284,12 @@ export const useEditableRootGlobalLifecycle = ({
       (typeof document === 'undefined' ? null : document);
     if (!targetDocument) return undefined;
     const detachGlobalDragLifecycleListeners =
-      attachEditableGlobalDragLifecycleListeners({
+      attachRebindingGlobalDragLifecycleListeners({
         editor,
+        rootRef,
         state,
+        subscribeRootChange: (listener) =>
+          runtime.subscribeRootChange(listener),
         targetDocument,
       });
     let detachOutsideFocusBoundaryListener: (() => void) | undefined;
@@ -475,6 +316,8 @@ export const useEditableRootGlobalLifecycle = ({
           state,
           subscribeRootChange: (listener) =>
             runtime.subscribeRootChange(listener),
+          subscribeSelectionChange: (listener) =>
+            runtime.subscribeDOMSelectionChange(listener),
           targetDocument,
         });
     } catch (error) {

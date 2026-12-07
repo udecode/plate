@@ -5,8 +5,11 @@ import type {
   RootKey,
   Value,
 } from '../interfaces/editor';
-import type { EditorLens } from '../interfaces/lens';
-import type { Selection } from '../interfaces/selection';
+import { type EditorLens, EditorLensError } from '../interfaces/lens';
+import type { Path } from '../interfaces/path';
+import type { Point } from '../interfaces/point';
+import type { Range } from '../interfaces/range';
+import { type Selection, SelectionApi } from '../interfaces/selection';
 import type { DocumentChange } from './change/document-change';
 import type { LensSession } from './lens-runtime';
 import { toInternalRoot } from './public-root';
@@ -84,19 +87,226 @@ export const getViewLensSession = (editor: unknown): LensSession | undefined =>
 
 /**
  * Maps a canonical selection into `view`'s lens paths, or returns it as is
- * for a view without a lens. Null when the lens hides it.
+ * for a view without a lens. Null when the selection lives on another root or
+ * the lens hides it.
  */
 export const toLensViewSelection = (
   view: Editor,
-  selection: Selection
+  selection: Selection,
+  selectionRoot?: RootKey
 ): Selection => {
   const lensSession = getViewLensSession(view);
 
+  if (!lensSession || !selection) return selection;
+
+  const viewRoot = toInternalRoot(view.read.view.root());
+  const canonicalRoot =
+    selectionRoot ?? toInternalRoot(SelectionApi.root(selection));
+
+  if (canonicalRoot !== viewRoot) return null;
+
+  return lensSession.mapSelectionToView(
+    selection,
+    canonicalRoot,
+    lensSession.projectCurrent('stored')
+  );
+};
+
+const lensDefaultRoot = (view: Editor, explicitRoot?: RootKey): RootKey =>
+  explicitRoot ?? toInternalRoot(view.read.view.root());
+
+/** Map a canonical path into `view`'s lens coordinates, or null when hidden. */
+const toLensViewPath = (
+  view: Editor,
+  path: Path,
+  root?: RootKey
+): Path | null => {
+  const lensSession = getViewLensSession(view);
+
   return lensSession
-    ? lensSession.mapSelectionToView(
-        selection,
-        toInternalRoot(view.read.view.root()),
+    ? lensSession.mapCanonicalPathToView(
+        path,
+        lensDefaultRoot(view, root),
         lensSession.projectCurrent('stored')
       )
-    : selection;
+    : path;
+};
+
+/** Lift a lens-local path from `view` to canonical coordinates, or null if outside. */
+const fromLensViewPath = (
+  view: Editor,
+  path: Path,
+  root?: RootKey
+): Path | null => {
+  const lensSession = getViewLensSession(view);
+
+  if (!lensSession) return path;
+
+  try {
+    return lensSession.liftViewPath(
+      path,
+      'existing',
+      lensDefaultRoot(view, root),
+      lensSession.projectCurrent('stored')
+    );
+  } catch (error) {
+    if (error instanceof EditorLensError) return null;
+    throw error;
+  }
+};
+
+/** Map a canonical point into `view`'s lens coordinates, or null when hidden. */
+const toLensViewPoint = (
+  view: Editor,
+  point: Point,
+  defaultRoot?: RootKey
+): Point | null => {
+  const lensSession = getViewLensSession(view);
+
+  return lensSession
+    ? lensSession.mapCanonicalPointToView(
+        point,
+        lensDefaultRoot(view, defaultRoot),
+        lensSession.projectCurrent('stored')
+      )
+    : point;
+};
+
+/** Lift a lens-local point from `view` to canonical coordinates, or null if outside. */
+const fromLensViewPoint = (
+  view: Editor,
+  point: Point,
+  defaultRoot?: RootKey
+): Point | null => {
+  const lensSession = getViewLensSession(view);
+
+  if (!lensSession) return point;
+
+  try {
+    return lensSession.liftViewPoint(
+      point,
+      lensDefaultRoot(view, defaultRoot),
+      lensSession.projectCurrent('stored')
+    );
+  } catch (error) {
+    if (error instanceof EditorLensError) return null;
+    throw error;
+  }
+};
+
+/** Map a canonical range into `view`'s lens coordinates, or null when either end is hidden. */
+const toLensViewRange = (
+  view: Editor,
+  range: Range,
+  defaultRoot?: RootKey
+): Range | null => {
+  const lensSession = getViewLensSession(view);
+
+  if (!lensSession) return range;
+
+  const snap = lensSession.projectCurrent('stored');
+  const resolvedDefaultRoot = lensDefaultRoot(view, defaultRoot);
+  const anchorRoot =
+    range.anchor.root === undefined
+      ? resolvedDefaultRoot
+      : toInternalRoot(range.anchor.root);
+  const focusRoot =
+    range.focus.root === undefined
+      ? resolvedDefaultRoot
+      : toInternalRoot(range.focus.root);
+
+  if (anchorRoot !== focusRoot) return null;
+
+  const anchor = lensSession.mapCanonicalPointToView(
+    range.anchor,
+    resolvedDefaultRoot,
+    snap
+  );
+  const focus = lensSession.mapCanonicalPointToView(
+    range.focus,
+    resolvedDefaultRoot,
+    snap
+  );
+
+  return anchor && focus ? { ...range, anchor, focus } : null;
+};
+
+/** Lift a lens-local range from `view` to canonical coordinates, or null if outside. */
+const fromLensViewRange = (
+  view: Editor,
+  range: Range,
+  defaultRoot?: RootKey
+): Range | null => {
+  const lensSession = getViewLensSession(view);
+
+  if (!lensSession) return range;
+
+  try {
+    const lifted = lensSession.liftViewRange(
+      range,
+      lensDefaultRoot(view, defaultRoot),
+      lensSession.projectCurrent('stored')
+    );
+
+    return {
+      ...range,
+      anchor: lifted.range.anchor,
+      focus: lifted.range.focus,
+    };
+  } catch (error) {
+    if (error instanceof EditorLensError) return null;
+    throw error;
+  }
+};
+
+/** Translate a path from `fromEditor`'s coordinate space into `toView`'s coordinate space. */
+export const translatePathBetweenViews = (
+  fromEditor: Editor,
+  toView: Editor,
+  path: Path,
+  root?: RootKey
+): Path | null => {
+  if (getViewLensSession(fromEditor) === getViewLensSession(toView)) {
+    return path;
+  }
+
+  const sourceRoot = lensDefaultRoot(fromEditor, root);
+  const canonical = fromLensViewPath(fromEditor, path, sourceRoot);
+
+  return canonical ? toLensViewPath(toView, canonical, sourceRoot) : null;
+};
+
+/** Translate a point from `fromEditor`'s coordinate space into `toView`'s coordinate space. */
+export const translatePointBetweenViews = (
+  fromEditor: Editor,
+  toView: Editor,
+  point: Point
+): Point | null => {
+  if (getViewLensSession(fromEditor) === getViewLensSession(toView)) {
+    return point;
+  }
+
+  const sourceRoot =
+    point.root === undefined
+      ? toInternalRoot(fromEditor.read.view.root())
+      : toInternalRoot(point.root);
+  const canonical = fromLensViewPoint(fromEditor, point, sourceRoot);
+
+  return canonical ? toLensViewPoint(toView, canonical, sourceRoot) : null;
+};
+
+/** Translate a range from `fromEditor`'s coordinate space into `toView`'s coordinate space. */
+export const translateRangeBetweenViews = (
+  fromEditor: Editor,
+  toView: Editor,
+  range: Range
+): Range | null => {
+  if (getViewLensSession(fromEditor) === getViewLensSession(toView)) {
+    return range;
+  }
+
+  const sourceRoot = toInternalRoot(fromEditor.read.view.root());
+  const canonical = fromLensViewRange(fromEditor, range, sourceRoot);
+
+  return canonical ? toLensViewRange(toView, canonical, sourceRoot) : null;
 };
