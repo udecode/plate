@@ -167,6 +167,7 @@
     "@types/react-syntax-highlighter": "15.5.13",
     "@types/unist": "^3.0.3",
     "@typescript/typescript6": "6.0.2",
+    "agentation": "^3.1.2",
     "autoprefixer": "10.4.21",
     "concurrently": "9.1.2",
     "emojibase-data": "17.0.0",
