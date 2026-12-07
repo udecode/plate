@@ -436,14 +436,11 @@ const clonePlainFast = (value: unknown, depth: number): unknown => {
     return copy;
   }
 
-  const proto = Object.getPrototypeOf(value);
-
-  if (proto !== Object.prototype && proto !== null) {
+  if (Object.getPrototypeOf(value) !== Object.prototype) {
     return CLONE_PLAIN_BAIL;
   }
 
-  const copy: Record<string, unknown> =
-    proto === null ? Object.create(null) : {};
+  const copy: Record<string, unknown> = {};
   const record = value as Record<string, unknown>;
 
   for (const key in record) {
