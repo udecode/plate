@@ -1716,52 +1716,79 @@ export const createWriter = ({
     version: number
   ) => {
     const before = record.confirmed.document;
-    const shown =
-      batch.state === 'sent' || batch.state === 'saved'
+    const batchShown = batch.state === 'sent' || batch.state === 'saved';
+    const sameLogged =
+      batchShown && logged !== null && jsonEqual(batch.change, logged.toJSON());
+    const document = logged ? logged.apply(before) : before;
+    const shown = sameLogged
+      ? document
+      : batchShown
         ? DocumentChange.fromJSON(batch.change).apply(before)
         : before;
-    const document = logged ? logged.apply(before) : before;
     const marks = superseded(record.batches, batch);
     const marked = new Map(marks.map((mark) => [mark.seq, mark]));
     const tail = record.batches.flatMap((other) =>
       other.seq === batch.seq ? [] : [marked.get(other.seq) ?? other]
     );
-    const carried = documentChangeBetween(shown, document, { isSetValued });
     const takesThisBack = (other: SavedBatch): other is UnsentBatch =>
       other.state === 'saved' && other.takesBackSeq === batch.seq;
     const roomTakeBack =
-      (batch.state === 'sent' || batch.state === 'saved') &&
-      logged &&
-      tail.some(takesThisBack)
+      batchShown && logged && tail.some(takesThisBack)
         ? takeBack(logged, before)
         : null;
-    const groups = takeBackGroups(tail);
-    const crossAs = redecidedIn(tail, groups);
-    const crossed = crossOrWithdraw(
-      tail,
-      shown,
-      document,
-      (fitting) =>
-        crossChain(carried, shown, tail, {
-          cancels: groups,
-          compiledSchema,
-          crossAs: (other, at, moved) =>
-            roomTakeBack && takesThisBack(other)
-              ? takenBackAt(
-                  other,
-                  roomTakeBack,
-                  document,
-                  moved.apply(at),
-                  isSetValued,
-                  gridSpec
-                )
-              : crossAs(other, at, moved),
-          fits: fitting,
-          gridSpec,
-          isSetValued,
-        }),
-      movedDecision
-    );
+    const carried = sameLogged
+      ? null
+      : documentChangeBetween(shown, document, { isSetValued });
+    const carriedEmpty = carried === null || carried.empty;
+    const hiddenSeqs = carriedEmpty
+      ? new Set(tail.flatMap((other) => (isShown(other) ? [] : [other.seq])))
+      : null;
+    const skipCross =
+      batchShown &&
+      hiddenSeqs !== null &&
+      roomTakeBack === null &&
+      !tail.some(
+        (other) =>
+          other.state === 'saved' &&
+          other.takesBackSeq !== undefined &&
+          hiddenSeqs.has(other.takesBackSeq)
+      );
+    let crossed: { drop: readonly number[]; put: readonly SavedBatch[] };
+
+    if (skipCross) {
+      crossed = { drop: [], put: [] };
+    } else {
+      const groups = takeBackGroups(tail);
+      const crossAs = redecidedIn(tail, groups);
+      const delta =
+        carried ?? documentChangeBetween(document, document, { isSetValued });
+
+      crossed = crossOrWithdraw(
+        tail,
+        shown,
+        document,
+        (fitting) =>
+          crossChain(delta, shown, tail, {
+            cancels: groups,
+            compiledSchema,
+            crossAs: (other, at, moved) =>
+              roomTakeBack && takesThisBack(other)
+                ? takenBackAt(
+                    other,
+                    roomTakeBack,
+                    document,
+                    moved.apply(at),
+                    isSetValued,
+                    gridSpec
+                  )
+                : crossAs(other, at, moved),
+            fits: fitting,
+            gridSpec,
+            isSetValued,
+          }),
+        movedDecision
+      );
+    }
     const entry =
       rebuild && logged
         ? rebuildOf(
