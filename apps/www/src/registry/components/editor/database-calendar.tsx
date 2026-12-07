@@ -202,9 +202,6 @@ export function DatabaseCalendar({
     <div className="space-y-2" data-database-calendar="">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1">
-          <h3 className="mr-1 text-sm font-semibold tabular-nums">
-            {MONTH_FORMAT.format(month)}
-          </h3>
           <button
             aria-label="Previous month"
             className="inline-flex size-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -232,6 +229,9 @@ export function DatabaseCalendar({
           >
             <ChevronRightIcon className="size-4" />
           </button>
+          <h3 className="ml-1 text-sm font-semibold tabular-nums">
+            {MONTH_FORMAT.format(month)}
+          </h3>
         </div>
         {candidates.length > 1 ? (
           <ViewSelect

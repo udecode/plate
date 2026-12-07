@@ -90,6 +90,12 @@
     'Segoe UI Variable Display', 'Segoe UI', 'Helvetica', 'Apple Color Emoji',
     'Arial', 'sans-serif', 'Segoe UI Emoji', 'Segoe UI Symbol',
     'Noto Color Emoji';
+
+  /* Hold the exit keyframe end state until unmount so overlays never flash back to opacity 1. */
+  --animate-out: exit var(--tw-animation-duration, var(--tw-duration, 0.15s))
+    var(--tw-ease, ease) var(--tw-animation-delay, 0s)
+    var(--tw-animation-iteration-count, 1) var(--tw-animation-direction, normal)
+    forwards;
 }
 
 :root {

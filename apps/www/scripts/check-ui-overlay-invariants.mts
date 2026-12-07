@@ -96,7 +96,31 @@ const DISCUSSION_FILES = new Set([
   'private-apps/potion/src/registry/components/editor/discussion.tsx',
 ]);
 
+const TW_ANIMATE_STYLESHEET_FILES = new Set([
+  'apps/www/src/app/globals.css',
+  'private-apps/agent/src/app/globals.css',
+  'private-apps/paper/src/styles/globals.css',
+  'private-apps/potion/src/styles/globals.css',
+]);
+
+const TOOLTIP_NO_EXIT_FADE_FILES = new Set([
+  'apps/www/src/registry/bases/base/tooltip.tsx',
+  'apps/www/src/registry/bases/radix/tooltip.tsx',
+  'apps/www/src/registry/bases/ui-sdk/toolbar.tsx',
+  'apps/www/src/registry/bases/ui-sdk/tooltip.tsx',
+  'private-apps/agent/src/registry/components/editor/toolbar.tsx',
+  'private-apps/agent/src/registry/components/editor/tooltip.tsx',
+  'private-apps/paper/src/components/ui/tooltip.tsx',
+  'private-apps/paper/src/registry/components/editor/toolbar.tsx',
+  'private-apps/paper/src/registry/components/editor/tooltip.tsx',
+  'private-apps/potion/src/components/ui/tooltip.tsx',
+  'private-apps/potion/src/registry/components/editor/toolbar.tsx',
+  'private-apps/potion/src/registry/components/editor/tooltip.tsx',
+]);
+
 const EXPORT_PADDING_CALC_RE = /calc\(\s*50%\s*-\s*350px\s*\)/u;
+const TW_ANIMATE_IMPORT_RE = /@import\s+['"]tw-animate-css['"]\s*;/u;
+const ANIMATE_OUT_DECL_RE = /--animate-out\s*:\s*([^;]+);/gu;
 
 function lineOf(sourceFile: ts.SourceFile, node: ts.Node): number {
   return (
@@ -147,6 +171,38 @@ export function checkUiOverlaySource(
   sourceText: string
 ): UiOverlayViolation[] {
   const normalized = filePath.replaceAll('\\', '/');
+
+  if (TW_ANIMATE_STYLESHEET_FILES.has(normalized)) {
+    const violations: UiOverlayViolation[] = [];
+
+    if (TW_ANIMATE_IMPORT_RE.test(sourceText)) {
+      let hasForwardsOverride = false;
+
+      for (const match of sourceText.matchAll(ANIMATE_OUT_DECL_RE)) {
+        const value = match[1] ?? '';
+
+        if (
+          /\bforwards\b/u.test(value) &&
+          !value.includes('--tw-animation-fill-mode')
+        ) {
+          hasForwardsOverride = true;
+          break;
+        }
+      }
+
+      if (!hasForwardsOverride) {
+        violations.push({
+          file: normalized,
+          fix: 'Override --animate-out inside @theme inline with explicit forwards fill-mode (not var(--tw-animation-fill-mode, forwards), whose @property initial-value is none) so closing overlays never flash back to opacity 1 before unmounting.',
+          invariant: 'animate-out-fill-mode-forwards',
+          line: 1,
+        });
+      }
+    }
+
+    return violations;
+  }
+
   const sourceFile = ts.createSourceFile(
     normalized,
     sourceText,
@@ -417,6 +473,27 @@ export function checkUiOverlaySource(
     });
   }
 
+  if (TOOLTIP_NO_EXIT_FADE_FILES.has(normalized)) {
+    const isRadix = normalized.includes('/bases/radix/');
+    const hasHidden = isRadix
+      ? sourceText.includes('data-[state=closed]:hidden')
+      : sourceText.includes('data-closed:hidden');
+    const hasAnimateNone = isRadix
+      ? sourceText.includes('data-[state=closed]:animate-none')
+      : sourceText.includes('data-closed:animate-none');
+
+    if (!hasHidden || !hasAnimateNone) {
+      violations.push({
+        file: normalized,
+        fix: isRadix
+          ? 'Add data-[state=closed]:hidden data-[state=closed]:animate-none to TooltipContent so tooltips do not fade out as empty boxes or stack.'
+          : 'Add data-closed:hidden data-closed:animate-none data-instant:animate-none to TooltipContent so tooltips do not fade out as empty boxes or stack.',
+        invariant: 'tooltip-no-exit-fade',
+        line: 1,
+      });
+    }
+  }
+
   return violations;
 }
 
@@ -473,6 +550,18 @@ export function collectGuardedUiOverlayFiles(rootDir: string): string[] {
   }
 
   for (const rel of FLOATING_RECT_HOOK_FILES) {
+    if (fs.existsSync(path.join(rootDir, rel))) {
+      files.push(rel);
+    }
+  }
+
+  for (const rel of TW_ANIMATE_STYLESHEET_FILES) {
+    if (fs.existsSync(path.join(rootDir, rel))) {
+      files.push(rel);
+    }
+  }
+
+  for (const rel of TOOLTIP_NO_EXIT_FADE_FILES) {
     if (fs.existsSync(path.join(rootDir, rel))) {
       files.push(rel);
     }
