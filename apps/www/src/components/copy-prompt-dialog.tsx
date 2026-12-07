@@ -139,7 +139,7 @@ function PromptPickerBody({
 
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground">
-          Paste into Claude Code, Codex, Cursor, or your coding agent.
+          Paste into your coding agent.
         </p>
         <Button size="sm" onClick={handleCopy} className="shrink-0 gap-1.5">
           {copied ? (
