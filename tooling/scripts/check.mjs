@@ -2805,8 +2805,8 @@ export const steps = [
       'Packed workspace tarballs match declared exports, exact runtime/type dependencies, CJS/ESM peer closures, and browser handle size budgets.',
     affected: (files) =>
       touches(
-        'apps/www/src/generated/api-reference-manifest.json',
-        'apps/www/src/generated/component-props-manifest.json',
+        'apps/www/scripts/build-api-reference.mts',
+        'apps/www/scripts/build-component-props.mts',
         'apps/www/src/generated/spec-evidence-manifest.json',
         'apps/www/src/lib/docs-markdown.ts',
         'apps/www/src/lib/docs-reference-markdown.ts',
@@ -3382,12 +3382,11 @@ export const steps = [
     run: 'pnpm --filter www api-reference:check',
     write: 'pnpm --filter www api-reference',
     invariant:
-      'Generated API reference manifest is up to date and every new public platejs export carries JSDoc.',
+      'Every new public platejs export carries JSDoc against api-reference-baseline.json and the API reference manifest builds cleanly.',
     affected: (files) =>
       touches(
         'apps/www/api-reference-baseline.json',
-        'apps/www/scripts/build-api-reference.mts',
-        'apps/www/src/generated/api-reference-manifest.json'
+        'apps/www/scripts/build-api-reference.mts'
       )(files) ||
       files.some(
         (file) =>
@@ -3402,17 +3401,17 @@ export const steps = [
     run: 'pnpm --filter www component-props:check',
     write: 'pnpm --filter www component-props',
     invariant:
-      'Generated component-props manifest matches registry component TSX signatures.',
+      'Component-props manifest builds cleanly from registry component TSX signatures.',
     affected: (files) =>
       touches(
         'apps/www/scripts/build-component-props.mts',
-        'apps/www/src/__registry__/registry-metadata.json',
-        'apps/www/src/generated/component-props-manifest.json'
+        'apps/www/src/__registry__/registry-metadata.json'
       )(files) ||
       files.some(
         (file) =>
           file.startsWith('apps/www/src/registry/') && file.endsWith('.tsx')
       ),
+    ignoredReads: ['apps/www/src/generated/component-props-manifest.json'],
     key: [],
   },
   {
@@ -3438,7 +3437,11 @@ export const steps = [
     name: 'www-docs',
     land: true,
     cores: 2,
-    holds: ['apps/www/.source'],
+    holds: [
+      'apps/www/.source',
+      'packages/plitejs/dist',
+      'packages/platejs/dist',
+    ],
     run: 'pnpm --filter www typecheck:docs',
     fix: 'Fix docs parity, broken links, or doc color reads and rerun pnpm --filter www typecheck:docs',
     invariant:
@@ -3454,7 +3457,6 @@ export const steps = [
       'apps/www/src/__registry__/registry-metadata.json',
       'apps/www/src/app/(app)/account/account-catalog.ts',
       'apps/www/src/app/cn/docs/',
-      'apps/www/src/generated/api-reference-manifest.json',
       'apps/www/src/lib/',
       'apps/www/src/registry/registry',
       'content/',
@@ -3468,7 +3470,11 @@ export const steps = [
       'tooling/scripts/private-files.mjs'
     ),
     key: [],
-    ignoredReads: ['apps/www/.source/'],
+    ignoredReads: [
+      'apps/www/.source/',
+      'apps/www/src/generated/api-reference-manifest.json',
+      'apps/www/src/generated/component-props-manifest.json',
+    ],
   },
   {
     name: 'www-registry',
@@ -3548,7 +3554,12 @@ export const steps = [
     name: 'www',
     land: true,
     cores: 2,
-    holds: ['apps/www/.source', 'apps/www/.next'],
+    holds: [
+      'apps/www/.source',
+      'apps/www/.next',
+      'packages/plitejs/dist',
+      'packages/platejs/dist',
+    ],
     run: 'pnpm --filter www typecheck:tsc',
     invariant:
       'www Next route types and public TypeScript targets compile cleanly.',
@@ -3591,6 +3602,8 @@ export const steps = [
       'apps/www/.next/',
       'apps/www/.source/',
       'apps/www/src/__registry__/create-preview/',
+      'apps/www/src/generated/api-reference-manifest.json',
+      'apps/www/src/generated/component-props-manifest.json',
     ],
     write:
       'pnpm turbo run build --filter=@platejs/cli && pnpm --filter www editor:generate && pnpm --filter www api-reference && pnpm --filter www build:registry',

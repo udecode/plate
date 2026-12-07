@@ -8,5 +8,7 @@
 *.tsbuildinfo
 src/__registry__/create-preview
 src/__registry__/overlays
+src/generated/api-reference-manifest.json
+src/generated/component-props-manifest.json
 src/registry/changelog/index.json
 src/registry/changelog/components.json

@@ -1,4 +1,10 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -671,30 +677,25 @@ function buildManifest(): ComponentPropsManifest {
 const manifest = buildManifest();
 const serialized = `${JSON.stringify(manifest, null, 2)}\n`;
 
+let existing: string | null = null;
+try {
+  existing = readFileSync(outputPath, 'utf-8');
+} catch {
+  existing = null;
+}
+
+if (existing !== serialized) {
+  mkdirSync(dirname(outputPath), { recursive: true });
+  const tempOutputPath = `${outputPath}.${process.pid}.tmp`;
+  writeFileSync(tempOutputPath, serialized, 'utf-8');
+  renameSync(tempOutputPath, outputPath);
+}
+
 if (args.has('--check')) {
-  let existing = '';
-
-  try {
-    existing = readFileSync(outputPath, 'utf-8');
-  } catch {
-    console.error(
-      `Missing ${relative(repoRoot, outputPath)}. Run pnpm --filter www component-props.`
-    );
-    process.exit(1);
-  }
-
-  if (existing !== serialized) {
-    console.error(
-      `${relative(repoRoot, outputPath)} is out of date. Run pnpm --filter www component-props.`
-    );
-    process.exit(1);
-  }
-
   console.info(
     `Component props manifest is up to date (${Object.keys(manifest.components).length} components).`
   );
 } else {
-  writeFileSync(outputPath, serialized, 'utf-8');
   console.info(
     `Wrote ${relative(repoRoot, outputPath)} (${Object.keys(manifest.components).length} components).`
   );

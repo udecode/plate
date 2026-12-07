@@ -25,3 +25,12 @@ if (
 ) {
   runPnpm(['run', 'build:registry', '--create-preview-only']);
 }
+
+if (
+  !existsSync(
+    path.join(appRoot, 'src/generated/api-reference-manifest.json')
+  ) ||
+  !existsSync(path.join(appRoot, 'src/generated/component-props-manifest.json'))
+) {
+  runPnpm(['run', 'build:manifests']);
+}

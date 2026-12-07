@@ -1,7 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import {
+  existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -256,10 +259,17 @@ const extractEntrypoint = async (
 };
 
 const main = async () => {
-  execFileSync('pnpm', ['turbo', 'run', 'build', `--filter=${packageName}`], {
-    cwd: repoRoot,
-    stdio: 'inherit',
-  });
+  if (
+    !(
+      process.env.TURBO_HASH &&
+      existsSync(join(packageDirectory, 'dist/index.d.ts'))
+    )
+  ) {
+    execFileSync('pnpm', ['turbo', 'run', 'build', `--filter=${packageName}`], {
+      cwd: repoRoot,
+      stdio: 'inherit',
+    });
+  }
 
   const tempRoot = mkdtempSync(join(tmpdir(), 'plate-api-reference-'));
   const symbols: Record<string, SymbolFact> = {};
@@ -268,7 +278,11 @@ const main = async () => {
     const packOutput = execFileSync(
       'pnpm',
       ['pack', '--pack-destination', tempRoot, '--json'],
-      { cwd: packageDirectory, encoding: 'utf-8' }
+      {
+        cwd: packageDirectory,
+        encoding: 'utf-8',
+        env: { ...process.env, PLATE_SKIP_PACKAGE_DOCS: '1' },
+      }
     );
     // pnpm prints the prepack banner to stdout ahead of the JSON.
     const packResult = JSON.parse(
@@ -379,10 +393,21 @@ const main = async () => {
     2
   )}\n`;
 
-  const check = args.has('--check');
-  const stale = check && readFileSync(outputPath, 'utf-8') !== manifest;
+  let existing: string | null = null;
+  try {
+    existing = readFileSync(outputPath, 'utf-8');
+  } catch {
+    existing = null;
+  }
 
-  if (!check) writeFileSync(outputPath, manifest);
+  if (existing !== manifest) {
+    mkdirSync(dirname(outputPath), { recursive: true });
+    const tempOutputPath = `${outputPath}.${process.pid}.tmp`;
+    writeFileSync(tempOutputPath, manifest);
+    renameSync(tempOutputPath, outputPath);
+  }
+
+  if (args.has('--manifest-only')) return;
 
   process.exitCode = enforceBaseline({
     file: baselineFile,
@@ -405,12 +430,6 @@ const main = async () => {
     newFindingsHelp: `Each public ${packageName} export needs a doc comment that says what it is for. Write it on the declaration in the package source.`,
     rules: [undocumentedRule],
   });
-
-  if (stale) {
-    throw new Error(
-      'API reference manifest is stale. Run pnpm --filter www api-reference.'
-    );
-  }
 };
 
 await main();

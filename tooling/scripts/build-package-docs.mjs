@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
   cpSync,
   existsSync,
@@ -138,18 +139,45 @@ function readRequiredManifest(relPath) {
   return JSON.parse(readFileSync(fullPath, 'utf-8'));
 }
 
+const API_REFERENCE_MANIFEST =
+  'apps/www/src/generated/api-reference-manifest.json';
+const COMPONENT_PROPS_MANIFEST =
+  'apps/www/src/generated/component-props-manifest.json';
+const REGISTRY_METADATA = 'apps/www/src/__registry__/registry-metadata.json';
+
+function ensureReferenceManifests() {
+  if (!existsSync(path.join(ROOT, API_REFERENCE_MANIFEST))) {
+    execFileSync(
+      'pnpm',
+      ['--filter', 'www', 'api-reference', '--manifest-only'],
+      { cwd: ROOT, stdio: 'inherit' }
+    );
+  }
+
+  if (!existsSync(path.join(ROOT, COMPONENT_PROPS_MANIFEST))) {
+    if (!existsSync(path.join(ROOT, REGISTRY_METADATA))) {
+      execFileSync('pnpm', ['--filter', 'www', 'build:registry'], {
+        cwd: ROOT,
+        stdio: 'inherit',
+      });
+    }
+    execFileSync('pnpm', ['--filter', 'www', 'component-props'], {
+      cwd: ROOT,
+      stdio: 'inherit',
+    });
+  }
+}
+
 function getReferenceManifests() {
   if (cachedReferenceManifests) return cachedReferenceManifests;
 
-  const api = readRequiredManifest(
-    'apps/www/src/generated/api-reference-manifest.json'
-  );
+  ensureReferenceManifests();
+
+  const api = readRequiredManifest(API_REFERENCE_MANIFEST);
 
   cachedReferenceManifests = {
     apiSymbols: Object.values(api.packages.platejs.symbols),
-    props: readRequiredManifest(
-      'apps/www/src/generated/component-props-manifest.json'
-    ),
+    props: readRequiredManifest(COMPONENT_PROPS_MANIFEST),
     spec: readRequiredManifest(
       'apps/www/src/generated/spec-evidence-manifest.json'
     ),
@@ -304,5 +332,8 @@ export function writePackageDocs(targetName = 'platejs') {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  if (process.env.PLATE_SKIP_PACKAGE_DOCS === '1') {
+    process.exit(0);
+  }
   writePackageDocs(process.argv[2] ?? 'platejs');
 }
