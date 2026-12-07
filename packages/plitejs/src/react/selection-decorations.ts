@@ -43,9 +43,9 @@ export const createPliteGridSelectionDecorationSource = (
     observe: ({ refresh }) => {
       let previousGridKey = getActiveGridKey();
 
-      if (previousGridKey) {
-        refresh({ nodeKeys: [previousGridKey] });
-      }
+      refresh({
+        nodeKeys: previousGridKey ? [previousGridKey] : [],
+      });
 
       const refreshAffectedGrids = () => {
         const nextGridKey = getActiveGridKey();
@@ -151,9 +151,7 @@ export const createPliteMultiRangeSelectionDecorationSource = (
     observe: ({ refresh }) => {
       let previousKeys = getSecondaryAnchorKeys();
 
-      if (previousKeys.size > 0) {
-        refresh({ nodeKeys: [...previousKeys] });
-      }
+      refresh({ nodeKeys: [...previousKeys] });
 
       const refreshAffectedKeys = () => {
         const nextKeys = getSecondaryAnchorKeys();

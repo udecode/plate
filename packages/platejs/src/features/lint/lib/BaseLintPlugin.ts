@@ -1681,6 +1681,9 @@ export const BaseLintPlugin = definePlugin('lint', {
       static: false,
       observe: ({ refresh }) => {
         painters.add(refresh);
+        if (!store.get('active')) {
+          refresh({ nodeKeys: [] });
+        }
 
         return () => {
           painters.delete(refresh);

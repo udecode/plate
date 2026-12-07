@@ -2657,8 +2657,31 @@ export class ChangeDraft {
     const change = replaceChildRunsChange(document, runs);
 
     this.v4Recorder.recordReplaceChildRuns(document, root, runs);
+    for (const run of runs) {
+      if (run.removeCount > 0 && run.children.length === 0) {
+        for (let i = 0; i < run.removeCount; i += 1) {
+          const childPath = [...run.path, run.index + i];
 
-    return this.applyRoot(root, 'replace', change);
+          const found = document.find(childPath);
+
+          if (found) {
+            this.recordPrefixEvent(root, 'remove', document, childPath);
+          }
+        }
+      }
+    }
+
+    const after =
+      runs.length === 1
+        ? document.withSplicedNodes(
+            runs[0].path,
+            runs[0].index,
+            runs[0].removeCount,
+            runs[0].children
+          )
+        : undefined;
+
+    return this.applyRoot(root, 'replace', change, after);
   }
 
   replaceRoot(root: string, children: readonly JsonNode[]) {

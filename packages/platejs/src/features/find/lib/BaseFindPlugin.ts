@@ -3178,6 +3178,9 @@ export const BaseFindPlugin = definePlugin('find', {
           refreshers.set(viewRoot, set);
         }
         set.add(refresher);
+        if (!search || search.failed) {
+          refresher({ nodeKeys: [] });
+        }
         return () => {
           const current = refreshers.get(viewRoot);
           if (!current) return;

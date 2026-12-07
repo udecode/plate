@@ -575,9 +575,9 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
     observe: ({ editor, refresh }) => {
       let previousTableKey = readActiveTableSelectionKey(editor);
 
-      if (previousTableKey) {
-        refresh({ nodeKeys: [previousTableKey] });
-      }
+      refresh({
+        nodeKeys: previousTableKey ? [previousTableKey] : [],
+      });
 
       const sync = () => {
         const nextTableKey = readActiveTableSelectionKey(editor);

@@ -2789,6 +2789,10 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     if (!observe || state.cleanup || destroyed || !mounted) return false;
 
     let refreshedSynchronously = false;
+    const initializedFromEmpty =
+      state.snapshot.bucketsByOutputKey.size === 0 &&
+      state.snapshot.nodeDecorationBucketsByOutputKey.size === 0 &&
+      !state.snapshot.hasStructural;
     const { observationGeneration } = state;
     const startReconcile = reconcileGeneration;
     state.faultBoundary.activate();
@@ -2798,7 +2802,13 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
         refresh: (input) => {
           const ok = flushObserverRefresh(state, input, observationGeneration);
 
-          if (ok && input.nodeKeys === 'all') {
+          if (
+            ok &&
+            (input.nodeKeys === 'all' ||
+              (initializedFromEmpty &&
+                Array.isArray(input.nodeKeys) &&
+                input.nodeKeys.length === 0))
+          ) {
             refreshedSynchronously = true;
           }
         },

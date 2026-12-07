@@ -12,9 +12,11 @@ import { nodes as getNodes } from '../editor/nodes';
 import {
   LocationApi,
   NodeApi,
+  PathApi,
   SelectionApi,
   type Location,
   type NodeSelection,
+  type Path,
   type Span,
 } from '../interfaces';
 import type { AnyEditor as Editor } from '../interfaces/editor';
@@ -26,6 +28,7 @@ import type {
   NodeMutationMethods,
   NodeRemoveNodesOptions,
 } from '../interfaces/transforms/node';
+import { getDefined } from '../internal/get-defined';
 import { refuseMemberCrossingNodes } from '../transforms-text/delete-text';
 import { matchPath } from '../utils/match-path';
 import { normalizeNodeMatch } from '../utils/node-match';
@@ -145,19 +148,63 @@ export const removeNodes = ((
     const selectionAnchor = SelectionApi.isText(selection)
       ? createScopedAnchor(editor, selection, { deletion: 'nearest' })
       : null;
-    const pathAnchors = entries.map(([, path]) =>
-      createScopedAnchor(editor, path, {
-        association: 'forward',
-        deletion: 'drop',
-      })
-    );
+    const releasedPaths = entries
+      .map(([, path]) => path)
+      .filter((path) => path.length > 0);
 
-    for (const pathAnchor of pathAnchors) {
-      const path = pathAnchor.release();
+    if (releasedPaths.length === 1) {
+      applyBuiltDocumentChange(editor, (builder, root) =>
+        builder.removeNode(root, releasedPaths[0])
+      );
+    } else if (releasedPaths.length > 1) {
+      const ordered = [...releasedPaths].sort(PathApi.compare);
+      const runs: Array<{
+        children: readonly never[];
+        index: number;
+        path: Path;
+        removeCount: number;
+      }> = [];
+      let lastKept: Path | null = null;
 
-      if (path) {
+      for (const path of ordered) {
+        if (lastKept && PathApi.isCommon(lastKept, path)) continue;
+        lastKept = path;
+
+        const parentPath = path.slice(0, -1);
+        const index = getDefined(path.at(-1));
+        const lastRun = runs.at(-1);
+
+        if (
+          lastRun &&
+          PathApi.equals(lastRun.path, parentPath) &&
+          lastRun.index + lastRun.removeCount === index
+        ) {
+          lastRun.removeCount += 1;
+        } else {
+          runs.push({
+            children: [],
+            index,
+            path: parentPath,
+            removeCount: 1,
+          });
+        }
+      }
+
+      if (runs.length === 1) {
+        const only = runs[0];
+
         applyBuiltDocumentChange(editor, (builder, root) =>
-          builder.removeNode(root, path)
+          builder.replaceChildren(
+            root,
+            only.path,
+            only.index,
+            only.removeCount,
+            []
+          )
+        );
+      } else if (runs.length > 1) {
+        applyBuiltDocumentChange(editor, (builder, root) =>
+          builder.replaceChildRuns(root, runs)
         );
       }
     }

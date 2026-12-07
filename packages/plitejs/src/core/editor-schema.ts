@@ -1326,6 +1326,31 @@ const isDeepFrozenNode = (node: Descendant): boolean => {
 // deterministic, so a later document sharing them validates only new nodes. A
 // rebound validator compiles a new schema even when its identity is equal.
 const VALIDATED_ROOT_NODES = new WeakMap<object, WeakMap<object, RootKey>>();
+const VALIDATED_OWNED_DOCUMENTS = new WeakMap<object, Set<string>>();
+const SCHEMA_HAS_CUSTOM_VALIDATOR = new WeakMap<
+  CompiledEditorSchema,
+  boolean
+>();
+
+const schemaHasCustomValidator = (
+  schema: CompiledEditorSchema | null
+): boolean => {
+  if (!schema) return false;
+  const cached = SCHEMA_HAS_CUSTOM_VALIDATOR.get(schema);
+
+  if (cached !== undefined) return cached;
+  let hasCustom = false;
+
+  for (const property of schema.properties.byId.values()) {
+    if (property.descriptor.validate !== undefined) {
+      hasCustom = true;
+      break;
+    }
+  }
+  SCHEMA_HAS_CUSTOM_VALIDATOR.set(schema, hasCustom);
+
+  return hasCustom;
+};
 const SCHEMA_COPY_MODE = new WeakMap<
   CompiledEditorSchema,
   'full' | 'none' | 'reserved-id-only'
@@ -6359,6 +6384,19 @@ export const createEditorSchema = <V extends Value = Value>(
   const assertDocument: EditorStateSchemaApi<V>['assertDocument'] = (
     input: unknown
   ): asserts input is EditorDocumentValue<V> => {
+    const validationAuthority = getValidationAuthority();
+    const canReuseValidatedOwnedDocument = !schemaHasCustomValidator(
+      getDeclarativeSchema()
+    );
+
+    if (
+      canReuseValidatedOwnedDocument &&
+      isOwnedJsonValue(input) &&
+      VALIDATED_OWNED_DOCUMENTS.get(input)?.has(validationAuthority)
+    ) {
+      return;
+    }
+
     profileCoreDuration('schema-validation-full-document-boundary', () => {
       const location = toSchemaValidationLocation('main', []);
       const rejectShape = (issue: EditorDocumentShapeIssue): never => {
@@ -6474,6 +6512,15 @@ export const createEditorSchema = <V extends Value = Value>(
       }
 
       rememberValidatedDocumentRoots(value);
+      if (canReuseValidatedOwnedDocument && isOwnedJsonValue(value)) {
+        let authorities = VALIDATED_OWNED_DOCUMENTS.get(value);
+
+        if (!authorities) {
+          authorities = new Set();
+          VALIDATED_OWNED_DOCUMENTS.set(value, authorities);
+        }
+        authorities.add(validationAuthority);
+      }
     });
   };
 

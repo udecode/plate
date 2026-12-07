@@ -1403,30 +1403,68 @@ const replaceCanonicalChildWindow = (
   const contentSpec = ElementApi.isElement(parent)
     ? schema.getElementContent(parent.type)
     : rootContent;
-  const ancestors: Element[] = [];
+  const ancestors: Element[] =
+    path.length === 1 && ElementApi.isElement(node) ? [node] : [];
 
-  for (let depth = path.length; depth > 0; depth--) {
-    const ancestor = getDescendant(rootChildren, path.slice(0, depth));
+  if (path.length > 1) {
+    for (let depth = path.length; depth > 0; depth--) {
+      const ancestor = getDescendant(rootChildren, path.slice(0, depth));
 
-    if (ancestor && ElementApi.isElement(ancestor)) ancestors.push(ancestor);
+      if (ancestor && ElementApi.isElement(ancestor)) ancestors.push(ancestor);
+    }
   }
-  const dropsFromEmptyText = schema.emptyTextDrops({
-    ancestors: ancestors.slice(1),
-    parent: ancestors[0],
-    root,
-  });
   const baselineAt = (from: number) =>
     beforeDocument
       ? { afterLength: source.length, document: beforeDocument, from, path }
       : undefined;
   const { carried } = options;
+  const kind =
+    ElementApi.isElement(parent) && contentSpec
+      ? contentKindOf(contentSpec)
+      : null;
+  const inlineContent =
+    ElementApi.isElement(parent) &&
+    (kind === null
+      ? inlineContentWithoutProgram(editor, parent, parent.children, schema)
+      : kind === 'text');
+
+  if (inlineContent && source.length === 1 && !carried) {
+    const onlyChild = source.at(0);
+
+    if (onlyChild && TextApi.isText(onlyChild) && onlyChild.text.length > 0) {
+      const selected = [onlyChild];
+      const propertyCanonical = schema.canonicalizeChildren(
+        selected,
+        root,
+        ancestors,
+        false,
+        baselineAt(0)
+      );
+
+      if (
+        (propertyCanonical === selected ||
+          (propertyCanonical.length === 1 &&
+            propertyCanonical[0] === onlyChild)) &&
+        (!contentSpec ||
+          ((!contentSpec.prefix || contentSpec.prefix.length === 0) &&
+            contentSpec.min <= 1))
+      ) {
+        return;
+      }
+    }
+  }
+
+  const dropsFromEmptyText = schema.emptyTextDrops({
+    ancestors: ancestors.slice(1),
+    parent: ancestors[0],
+    root,
+  });
   // Texts below this window's children that drop a carried value, by their
   // parent's path: only a window over that parent merges them with a text
   // the drop made equal.
-  const droppedBelow = new Map<
-    string,
-    { path: readonly number[]; window: ChildWindow }
-  >();
+  let droppedBelow:
+    | Map<string, { path: readonly number[]; window: ChildWindow }>
+    | undefined;
   const carriedFrom = (first: number) =>
     carried &&
     ((
@@ -1450,14 +1488,15 @@ const replaceCanonicalChildWindow = (
       if (drops && relative.length > 1 && typeof child.text === 'string') {
         const index = getDefined(at.at(-1));
 
+        droppedBelow ??= new Map();
         addChildWindow(droppedBelow, at.slice(0, -1), index, index + 1);
       }
 
       return drops;
     });
-  const propertyNodes = new Map<number, Descendant>();
+  let propertyNodes: Map<number, Descendant> | undefined;
   const propertyNodeAt = (index: number) => {
-    const cached = propertyNodes.get(index);
+    const cached = propertyNodes?.get(index);
 
     if (cached) return cached;
     const canonical = schema.canonicalizeChildren(
@@ -1469,19 +1508,11 @@ const replaceCanonicalChildWindow = (
       carriedFrom(index)
     )[0];
 
+    propertyNodes ??= new Map();
     propertyNodes.set(index, canonical);
 
     return canonical;
   };
-  const kind =
-    ElementApi.isElement(parent) && contentSpec
-      ? contentKindOf(contentSpec)
-      : null;
-  const inlineContent =
-    ElementApi.isElement(parent) &&
-    (kind === null
-      ? inlineContentWithoutProgram(editor, parent, parent.children, schema)
-      : kind === 'text');
   // The changed range plus two unchanged children on each side contains each
   // radius-one representation dependency. Inline content's edge context below
   // prevents the local window from behaving like the start or end of its parent.
@@ -1552,7 +1583,7 @@ const replaceCanonicalChildWindow = (
     carriedFrom(from)
   );
 
-  if (droppedBelow.size > 0) {
+  if (droppedBelow && droppedBelow.size > 0) {
     // Those windows change only their parents' children, so this window's
     // range still holds when it runs again over their result.
     for (const below of [...droppedBelow.values()].sort((left, right) =>
@@ -1630,16 +1661,23 @@ const replaceCanonicalChildWindow = (
           rebuilt: windowRebuilt,
           schema,
         });
-  const canonical = schema.canonicalizeChildren(
-    representationCanonical,
-    root,
-    ancestors,
-    false,
-    baselineAt(from)
-  );
+  const canonical =
+    representationCanonical === propertyCanonical
+      ? propertyCanonical
+      : schema.canonicalizeChildren(
+          representationCanonical,
+          root,
+          ancestors,
+          false,
+          baselineAt(from)
+        );
 
-  chainRebuiltElements(representationCanonical, canonical, windowRebuilt);
-  writeKeepingElements(draft, path, from, written, canonical, windowRebuilt);
+  if (canonical !== representationCanonical) {
+    chainRebuiltElements(representationCanonical, canonical, windowRebuilt);
+  }
+  if (canonical !== written && !sameChildren(written, canonical)) {
+    writeKeepingElements(draft, path, from, written, canonical, windowRebuilt);
+  }
 
   if (!contentSpec) return;
 

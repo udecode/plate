@@ -289,6 +289,16 @@ export const canonicalizeInlineChildren = (
     siblingBefore?: Descendant;
   }>
 ) => {
+  if (
+    before === undefined &&
+    after === undefined &&
+    children.length === 1 &&
+    TextApi.isText(children[0]) &&
+    children[0].text.length > 0
+  ) {
+    return children;
+  }
+
   const flattened = children.flatMap((child) => {
     if (TextApi.isText(child) || isInlineNode(schema, child)) return [child];
 

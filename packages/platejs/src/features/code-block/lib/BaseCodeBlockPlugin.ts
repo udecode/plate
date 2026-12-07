@@ -1043,6 +1043,9 @@ export const BaseCodeHighlightPlugin = definePlugin(PLUGINS.codeSyntax, {
     decorate: {
       observe: ({ refresh }) => {
         observers += 1;
+        if (!store.get().lowlight) {
+          refresh({ nodeKeys: [] });
+        }
         const unsubscribe = store.subscribe(() => {
           blockDecorations.clear();
           decorationsByBlock = new WeakMap();

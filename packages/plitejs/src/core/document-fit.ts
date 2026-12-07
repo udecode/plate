@@ -210,6 +210,31 @@ export type DocumentFitterDelegate<V extends Value = Value> = Pick<
   | 'fitDocumentWithSelection'
 >;
 
+const SCHEMA_HAS_CUSTOM_VALIDATOR = new WeakMap<
+  CompiledEditorSchema,
+  boolean
+>();
+
+const schemaHasCustomValidator = (
+  schema: CompiledEditorSchema | null
+): boolean => {
+  if (!schema) return false;
+  const cached = SCHEMA_HAS_CUSTOM_VALIDATOR.get(schema);
+
+  if (cached !== undefined) return cached;
+  let hasCustom = false;
+
+  for (const property of schema.properties.byId.values()) {
+    if (property.descriptor.validate !== undefined) {
+      hasCustom = true;
+      break;
+    }
+  }
+  SCHEMA_HAS_CUSTOM_VALIDATOR.set(schema, hasCustom);
+
+  return hasCustom;
+};
+
 const compileDocumentFitter = <V extends Value>(
   dependencies: DocumentFitterDependencies<V>
 ): CompiledDocumentFitter<V> => {
@@ -437,9 +462,10 @@ const compileDocumentFitter = <V extends Value>(
         getEditorDocumentShapeIssueMessage(issue)
       );
     }) as EditorDocumentValue<TValue>;
-    const uniqueInputNodes =
-      !repairCollector &&
-      placesEachDocumentNodeOnce(checkedInput.children, checkedInput.roots);
+    const uniqueInputNodes = placesEachDocumentNodeOnce(
+      checkedInput.children,
+      checkedInput.roots
+    );
     const input = uniqueInputNodes
       ? ownEditorDocument<TValue>(checkedInput, 'Editor schema document')
       : (assertEditorJsonValue(checkedInput, 'Editor schema document'),
@@ -454,14 +480,21 @@ const compileDocumentFitter = <V extends Value>(
       throw new EditorSchemaValidationError(message);
     });
 
-    if (!repairCollector && uniqueInputNodes) {
+    if (
+      uniqueInputNodes &&
+      (!repairCollector ||
+        (elementIdMode !== 'mint' && !schemaHasCustomValidator(schema)))
+    ) {
       const candidate =
-        (elementIdMode === 'raw'
+        elementIdMode === 'raw'
           ? fillMissingReservedElementIds(input)
-          : loadElementIds?.(input, elementIdMode)?.fill(input, {
+          : (loadElementIds?.(input, elementIdMode)?.fill(input, {
               omitChange: true,
-            })?.value) ?? input;
-      const reused = reuseCanonicalDocument(candidate, positions, true);
+            })?.value ?? input);
+      const reused =
+        candidate !== null
+          ? reuseCanonicalDocument(candidate, positions, true)
+          : null;
 
       if (reused) return reused;
     }
