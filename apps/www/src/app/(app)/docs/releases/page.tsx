@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 
 import releaseIndexData from '@/generated/release-index.json';
+import { createOgImageUrl } from '@/lib/og-signature';
 import { getPlateUiReleaseChangesByTag } from '@/lib/plate-ui-release-changes';
 import {
   formatReleaseDate,
@@ -16,6 +17,7 @@ import { ReleasePageContent } from './release-page-content';
 
 const title = 'Releases';
 const description = 'Latest updates and announcements.';
+const ogImage = createOgImageUrl(title, description);
 const releases = releaseIndexData as ReleaseIndexRelease[];
 const currentMajorGroups = getCurrentReleaseMajorGroups(releases);
 const olderMajorGroups = getOlderReleaseMajorGroups(releases);
@@ -25,11 +27,7 @@ const plateUiChangesByTag = getPlateUiReleaseChangesByTag();
 export const metadata: Metadata = {
   description,
   openGraph: {
-    images: [
-      {
-        url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`,
-      },
-    ],
+    images: [{ url: ogImage }],
     title,
     type: 'article',
     url: '/docs/releases',
@@ -37,11 +35,7 @@ export const metadata: Metadata = {
   title,
   twitter: {
     card: 'summary_large_image',
-    images: [
-      {
-        url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`,
-      },
-    ],
+    images: [{ url: ogImage }],
   },
 };
 

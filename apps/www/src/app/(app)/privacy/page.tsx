@@ -3,11 +3,12 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 
 import { siteConfig } from '@/config/site';
+import { createOgImageUrl } from '@/lib/og-signature';
 
 const title = 'Privacy Policy';
 const description =
   'How UDECODE SRL handles account and billing data for platejs.org, api.platejs.org and pro.platejs.org. Plate never hosts your editor and never stores your documents.';
-const ogImage = `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`;
+const ogImage = createOgImageUrl(title, description);
 
 export const metadata: Metadata = {
   alternates: {

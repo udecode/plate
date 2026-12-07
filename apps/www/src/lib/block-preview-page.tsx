@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import * as React from 'react';
 
 import { getAllBlocks } from '@/lib/blocks';
+import { createOgImageUrl } from '@/lib/og-signature';
 import { getRegistryComponent } from '@/lib/registry-component';
 import { getRegistryInstallCommand } from '@/lib/registry-install';
 import { getRegistryDefinition } from '@/lib/rehype-utils';
@@ -62,7 +63,7 @@ export async function generateBlockPreviewMetadata({
   const title = item.title?.trim() || formatBlockTitle(item.name);
   const description =
     item.description?.trim() || getRegistryInstallCommand(item.name);
-  const ogImageUrl = `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`;
+  const ogImageUrl = createOgImageUrl(title, description);
 
   return {
     description,

@@ -68,6 +68,10 @@ export type AICommandRequestBody =
     };
 
 const DEFAULT_MODEL = 'google/gemini-4-hydrogen';
+const MAX_MESSAGES = 50;
+const MAX_OUTPUT_TOKENS = 4096;
+const MAX_MODEL_ID_LENGTH = 80;
+const MODEL_ID_REGEX = /^[a-z0-9._-]+\/[a-z0-9._:-]+$/;
 
 const agentConfigSchema = z.strictObject({
   access: z.enum(['edit', 'suggest']).optional(),
@@ -262,13 +266,29 @@ const buildInlineUserPrompt = (
 };
 
 export async function POST(req: NextRequest) {
-  let body: AICommandRequestBody;
+  let rawBody: unknown;
 
   try {
-    body = (await req.json()) as AICommandRequestBody;
+    rawBody = await req.json();
   } catch {
     return NextResponse.json(
       { error: 'Invalid JSON request body.' },
+      { status: 400 }
+    );
+  }
+
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return NextResponse.json(
+      { error: 'Invalid request body.' },
+      { status: 400 }
+    );
+  }
+
+  const body = rawBody as AICommandRequestBody;
+
+  if (Array.isArray(body.messages) && body.messages.length > MAX_MESSAGES) {
+    return NextResponse.json(
+      { error: `Too many messages (maximum ${MAX_MESSAGES}).` },
       { status: 400 }
     );
   }
@@ -282,9 +302,22 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const gatewayProvider = createGateway({ apiKey });
   const requestedModel =
     typeof body.model === 'string' ? body.model.trim() : '';
+
+  if (
+    requestedModel &&
+    requestedModel !== 'auto' &&
+    (requestedModel.length > MAX_MODEL_ID_LENGTH ||
+      !MODEL_ID_REGEX.test(requestedModel))
+  ) {
+    return NextResponse.json(
+      { error: 'Invalid model identifier.' },
+      { status: 400 }
+    );
+  }
+
+  const gatewayProvider = createGateway({ apiKey });
   const modelId =
     requestedModel && requestedModel !== 'auto'
       ? requestedModel
@@ -505,6 +538,7 @@ export async function POST(req: NextRequest) {
           Boolean(agentConfig.comments),
           Boolean(agentConfig.ink)
         ),
+        maxOutputTokens: MAX_OUTPUT_TOKENS,
         messages: modelMessages,
         model: gatewayProvider(modelId),
         ...(hasTools ? { tools } : {}),
@@ -547,6 +581,7 @@ export async function POST(req: NextRequest) {
           const { partialOutputStream } = streamText({
             abortSignal: req.signal,
             instructions: TABLE_SYSTEM_PROMPT,
+            maxOutputTokens: MAX_OUTPUT_TOKENS,
             model: gatewayProvider(modelId),
             output: Output.array({ element: tableCellOutputSchema }),
             prompt: userPrompt,
@@ -584,6 +619,7 @@ export async function POST(req: NextRequest) {
           const { partialOutputStream } = streamText({
             abortSignal: req.signal,
             instructions: COMMENT_SYSTEM_PROMPT,
+            maxOutputTokens: MAX_OUTPUT_TOKENS,
             model: gatewayProvider(modelId),
             output: Output.array({ element: commentOutputSchema }),
             prompt: userPrompt,
@@ -627,6 +663,7 @@ export async function POST(req: NextRequest) {
               : intent === 'edit'
                 ? EDIT_SYSTEM_PROMPT
                 : GENERATE_SYSTEM_PROMPT,
+          maxOutputTokens: MAX_OUTPUT_TOKENS,
           model: gatewayProvider(modelId),
           prompt: userPrompt,
         });

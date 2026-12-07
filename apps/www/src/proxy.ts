@@ -69,6 +69,13 @@ export function proxy(request: NextRequest) {
   const { pathname: requestPathname } = request.nextUrl;
 
   if (requestPathname === '/dev' || requestPathname.startsWith('/dev/')) {
+    if (process.env.NODE_ENV === 'production') {
+      return new NextResponse(null, {
+        headers: { 'X-Robots-Tag': 'noindex, nofollow' },
+        status: 404,
+      });
+    }
+
     const response = NextResponse.next();
     response.headers.set('X-Robots-Tag', 'noindex, nofollow');
     return response;

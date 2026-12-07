@@ -1,30 +1,24 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
+import { createOgImageUrl } from '@/lib/og-signature';
 import { getRegistryInstallCommand } from '@/lib/registry-install';
 import { cn } from '@/lib/utils';
 import PlaygroundDemo from '@/registry/examples/playground-demo';
 
 const title = 'Playground';
 const description = getRegistryInstallCommand('editor-ai');
+const ogImage = createOgImageUrl(title, description);
 
 export const metadata: Metadata = {
   description,
   openGraph: {
-    images: [
-      {
-        url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`,
-      },
-    ],
+    images: [{ url: ogImage }],
   },
   title,
   twitter: {
     card: 'summary_large_image',
-    images: [
-      {
-        url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`,
-      },
-    ],
+    images: [{ url: ogImage }],
   },
 };
 

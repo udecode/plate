@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 
 import { siteConfig } from '@/config/site';
+import { createOgImageUrl } from '@/lib/og-signature';
 import { PRICING_TIERS } from '@/lib/pricing';
 
 import { PricingPageClient } from './pricing-page';
@@ -41,6 +42,8 @@ const pricingJsonLd = {
   url: `${siteConfig.url}/pricing`,
 };
 
+const ogImage = createOgImageUrl(title, description);
+
 export const metadata: Metadata = {
   alternates: {
     canonical: `${siteConfig.url}/pricing`,
@@ -51,11 +54,7 @@ export const metadata: Metadata = {
   description,
   openGraph: {
     description,
-    images: [
-      {
-        url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`,
-      },
-    ],
+    images: [{ url: ogImage }],
     title,
     url: `${siteConfig.url}/pricing`,
   },
@@ -63,11 +62,7 @@ export const metadata: Metadata = {
   twitter: {
     card: 'summary_large_image',
     description,
-    images: [
-      {
-        url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`,
-      },
-    ],
+    images: [{ url: ogImage }],
     title,
   },
 };

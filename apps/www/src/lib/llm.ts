@@ -73,6 +73,9 @@ export function estimateMarkdownTokens(markdown: string) {
   return Math.max(1, Math.ceil(markdown.length / 4));
 }
 
+export const MARKDOWN_CACHE_CONTROL =
+  'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800';
+
 export function getMarkdownResponseHeaders(markdown: string, docUrl: string) {
   const alternateUrl = docUrl.endsWith('.txt')
     ? docUrl
@@ -84,6 +87,7 @@ export function getMarkdownResponseHeaders(markdown: string, docUrl: string) {
   ];
 
   return {
+    'Cache-Control': MARKDOWN_CACHE_CONTROL,
     'Content-Type': 'text/markdown; charset=utf-8',
     Link: links.join(', '),
     Vary: 'Accept',

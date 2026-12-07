@@ -11,6 +11,7 @@ import { Link } from '@/components/link';
 import { Markdown } from '@/components/markdown';
 import { H2, H3, P } from '@/components/typography';
 import { getAbsoluteUrl, getExampleLLMPageMarkdown } from '@/lib/llm';
+import { createOgImageUrl } from '@/lib/og-signature';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import { basicBlocksValue } from '@/registry/examples/values/basic-blocks-value';
 import { basicMarksValue } from '@/registry/examples/values/basic-marks-value';
@@ -18,24 +19,17 @@ import { detailsValue } from '@/registry/examples/values/details-value';
 
 const title = 'Server-Side Example';
 const description = 'Server-side rendering example for Plate.';
+const ogImage = createOgImageUrl(title, description);
 
 export const metadata: Metadata = {
   description,
   openGraph: {
-    images: [
-      {
-        url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`,
-      },
-    ],
+    images: [{ url: ogImage }],
   },
   title,
   twitter: {
     card: 'summary_large_image',
-    images: [
-      {
-        url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`,
-      },
-    ],
+    images: [{ url: ogImage }],
   },
 };
 

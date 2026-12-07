@@ -3,6 +3,9 @@ import { streamText } from 'ai';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 
+const MAX_MODEL_ID_LENGTH = 80;
+const MODEL_ID_REGEX = /^[a-z0-9._-]+\/[a-z0-9._:-]+$/;
+
 const createErrorResponse = (error: unknown, aborted: boolean) => {
   if (aborted || (error instanceof Error && error.name === 'AbortError')) {
     return NextResponse.json(null, { status: 408 });
@@ -53,6 +56,18 @@ export async function POST(req: NextRequest) {
   }
 
   const rawModel = typeof body.model === 'string' ? body.model.trim() : '';
+
+  if (
+    rawModel &&
+    rawModel !== 'auto' &&
+    (rawModel.length > MAX_MODEL_ID_LENGTH || !MODEL_ID_REGEX.test(rawModel))
+  ) {
+    return NextResponse.json(
+      { error: 'Invalid model identifier.' },
+      { status: 400 }
+    );
+  }
+
   const model =
     rawModel && rawModel !== 'auto' ? rawModel : 'google/gemini-4-hydrogen';
   const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';

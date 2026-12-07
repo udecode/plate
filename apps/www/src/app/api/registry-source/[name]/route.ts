@@ -6,6 +6,7 @@ import { getRegistryMetadata } from '@/lib/registry-metadata';
 import { getRegistryItem } from '@/lib/rehype-utils';
 
 const registry = getRegistryMetadata();
+const validRegistryNames = new Set(registry.items.map(({ name }) => name));
 
 const ParamsSchema = z.object({
   name: z.string().min(1, 'Name parameter is required'),
@@ -27,17 +28,41 @@ export async function GET(
     const resolvedParams = await params;
     requestedName = resolvedParams.name ?? '';
     const { name } = ParamsSchema.parse({ name: resolvedParams.name });
+
+    if (!validRegistryNames.has(name)) {
+      return NextResponse.json(
+        { error: 'Registry item not found', files: null },
+        {
+          headers: { 'Cache-Control': 'public, s-maxage=300' },
+          status: 404,
+        }
+      );
+    }
+
     const item = await getRegistryItem(name);
 
     if (!item?.files) {
-      return NextResponse.json({ files: null });
+      return NextResponse.json(
+        { error: 'Registry item not found', files: null },
+        {
+          headers: { 'Cache-Control': 'public, s-maxage=300' },
+          status: 404,
+        }
+      );
     }
 
     const highlightedFiles = await highlightFiles(item.files);
 
-    return NextResponse.json({
-      files: highlightedFiles,
-    });
+    return NextResponse.json(
+      {
+        files: highlightedFiles,
+      },
+      {
+        headers: {
+          'Cache-Control': 'public, max-age=3600, s-maxage=86400',
+        },
+      }
+    );
   } catch (error) {
     if (error instanceof z.ZodError) {
       console.error(

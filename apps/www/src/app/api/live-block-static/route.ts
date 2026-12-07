@@ -50,6 +50,8 @@ export async function GET() {
 
   return new Response(html, {
     headers: {
+      'Cache-Control':
+        'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800',
       'Content-Type': 'text/html; charset=utf-8',
     },
   });

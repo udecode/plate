@@ -45,6 +45,7 @@ ${items}
 
   return new NextResponse(xml, {
     headers: {
+      'Cache-Control': 'public, max-age=300, s-maxage=3600',
       'Content-Type': 'application/rss+xml; charset=utf-8',
     },
   });

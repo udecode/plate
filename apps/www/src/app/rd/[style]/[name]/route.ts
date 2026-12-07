@@ -4,6 +4,13 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ name: string; style: string }> }
 ) {
+  if (process.env.NODE_ENV === 'production') {
+    return new Response('Not found', {
+      headers: { 'Cache-Control': 'public, max-age=300, s-maxage=3600' },
+      status: 404,
+    });
+  }
+
   const { name, style } = await params;
   const payload = await createRegistryResponse({
     directory: 'rd',
@@ -15,6 +22,6 @@ export async function GET(
   if (!payload) return new Response('Not found', { status: 404 });
 
   return Response.json(payload, {
-    headers: { 'Cache-Control': 'no-store' },
+    headers: { 'Cache-Control': 'public, max-age=300, s-maxage=3600' },
   });
 }

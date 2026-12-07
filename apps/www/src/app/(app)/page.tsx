@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import * as React from 'react';
 
+import { createOgImageUrl } from '@/lib/og-signature';
 import { getPlaygroundPreviewData } from '@/lib/playground-preview-data';
 
 import { HomeCapabilities } from './_components/home-capabilities';
@@ -9,7 +10,7 @@ import { HomeShowcase } from './_components/home-showcase';
 import { HomeTiers } from './_components/home-tiers';
 
 const { description, title } = HOME_HERO_COPY.en;
-const ogImage = `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`;
+const ogImage = createOgImageUrl(title, description);
 
 export const metadata: Metadata = {
   description,

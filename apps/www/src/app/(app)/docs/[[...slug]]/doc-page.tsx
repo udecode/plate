@@ -28,6 +28,7 @@ import {
   getPlateLLMPageMarkdownFromPage,
   getRegistryDocLLMPageMarkdown,
 } from '@/lib/llm';
+import { createOgImageUrl } from '@/lib/og-signature';
 import {
   getCachedDependencies,
   getCachedFileTree,
@@ -173,6 +174,8 @@ export async function generateDocMetadata(
     ({ description } = file);
   }
 
+  const ogImage = createOgImageUrl(title, description ?? '');
+
   return {
     alternates: {
       canonical: slug,
@@ -186,9 +189,7 @@ export async function generateDocMetadata(
       description,
       images: [
         {
-          url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(
-            description ?? ''
-          )}`,
+          url: ogImage,
         },
       ],
       title,
@@ -204,9 +205,7 @@ export async function generateDocMetadata(
       description,
       images: [
         {
-          url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(
-            description ?? ''
-          )}`,
+          url: ogImage,
         },
       ],
       title,

@@ -129,26 +129,8 @@ const nextConfig = (_phase: string) => {
       browserToTerminal: true,
     },
     productionBrowserSourceMaps: false,
-    // https://nextjs.org/docs/basic-features/image-optimization#domains
     images: {
-      remotePatterns: [
-        {
-          hostname: 'cdn.discordapp.com',
-          protocol: 'https',
-        },
-        {
-          hostname: 'lh3.googleusercontent.com',
-          protocol: 'https',
-        },
-        {
-          hostname: 'avatars.githubusercontent.com',
-          protocol: 'https',
-        },
-        {
-          hostname: 'images.unsplash.com',
-          protocol: 'https',
-        },
-      ],
+      unoptimized: true,
     },
     outputFileTracingExcludes: {
       '/*': [

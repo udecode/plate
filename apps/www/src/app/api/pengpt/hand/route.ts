@@ -57,12 +57,25 @@ async function loadHandModel(): Promise<Uint8Array<ArrayBuffer>> {
 }
 
 export async function GET() {
+  const r2Url = process.env.PENGPT_HAND_R2_URL?.trim();
+
+  if (r2Url) {
+    return new Response(null, {
+      headers: {
+        'Cache-Control': 'public, max-age=3600, s-maxage=86400',
+        Location: r2Url,
+      },
+      status: 302,
+    });
+  }
+
   try {
     const bytes = await loadHandModel();
 
     return new Response(bytes, {
       headers: {
-        'Cache-Control': 'public, max-age=31536000, immutable',
+        'Cache-Control':
+          'public, max-age=31536000, s-maxage=31536000, immutable',
         'Content-Length': String(bytes.byteLength),
         'Content-Type': 'application/octet-stream',
       },

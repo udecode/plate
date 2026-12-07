@@ -1,6 +1,11 @@
 import { ImageResponse } from 'next/og';
+import * as React from 'react';
 
 import { siteConfig } from '@/config/site';
+import { verifyOgSignature } from '@/lib/og-signature';
+
+const OG_CACHE_CONTROL = 'public, max-age=86400, s-maxage=31536000, immutable';
+let defaultOgImagePromise: Promise<ArrayBuffer> | null = null;
 
 async function loadAssets(): Promise<
   Array<{ data: Buffer; name: string; style: 'normal'; weight: 400 | 600 }>
@@ -67,17 +72,7 @@ function getDescriptionTypography(length: number) {
   return { fontSize: 28, lineHeight: 1.45 };
 }
 
-export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const rawTitle = normalizeText(searchParams.get('title'));
-  const title = truncateText(rawTitle || siteConfig.name, 110);
-  const rawDescription = normalizeText(searchParams.get('description'));
-  const description = rawDescription
-    ? truncateText(rawDescription, 215)
-    : rawTitle
-      ? ''
-      : truncateText(siteConfig.description, 215);
-
+async function renderOgImage(title: string, description: string) {
   const titleTypography = getTitleTypography(title.length);
   const descriptionTypography = getDescriptionTypography(description.length);
   const fonts = await loadAssets();
@@ -153,8 +148,63 @@ export async function GET(request: Request) {
     </div>,
     {
       fonts,
+      headers: {
+        'Cache-Control': OG_CACHE_CONTROL,
+      },
       height: 628,
       width: 1200,
     }
   );
+}
+
+function getDefaultOgImageBytes() {
+  defaultOgImagePromise ??= renderOgImage(
+    truncateText(siteConfig.name, 110),
+    truncateText(siteConfig.description, 215)
+  )
+    .then((response) => response.arrayBuffer())
+    .catch((error: unknown) => {
+      defaultOgImagePromise = null;
+      throw error;
+    });
+
+  return defaultOgImagePromise;
+}
+
+export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  const hasCustomParams =
+    searchParams.has('title') || searchParams.has('description');
+  const titleParam = searchParams.get('title') ?? '';
+  const descriptionParam = searchParams.get('description') ?? '';
+  const allowCustomParams =
+    hasCustomParams &&
+    (process.env.NODE_ENV !== 'production' ||
+      verifyOgSignature(titleParam, descriptionParam, searchParams.get('sig')));
+
+  const rawTitle = allowCustomParams ? normalizeText(titleParam) : '';
+  const rawDescription = allowCustomParams
+    ? normalizeText(descriptionParam)
+    : '';
+
+  if (!rawTitle && !rawDescription) {
+    const bytes = await getDefaultOgImageBytes();
+
+    return new Response(bytes, {
+      headers: {
+        'Cache-Control': OG_CACHE_CONTROL,
+        'Content-Type': 'image/png',
+      },
+      status: 200,
+    });
+  }
+
+  const title = truncateText(rawTitle || siteConfig.name, 110);
+  const description = rawDescription
+    ? truncateText(rawDescription, 215)
+    : rawTitle
+      ? ''
+      : truncateText(siteConfig.description, 215);
+
+  return renderOgImage(title, description);
 }

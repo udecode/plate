@@ -182,12 +182,31 @@ const { GET: baseGET } = createFromSource(searchSource as typeof source, {
   },
 });
 
+const MAX_SEARCH_QUERY_LENGTH = 128;
+const SEARCH_CACHE_CONTROL =
+  'public, max-age=60, s-maxage=3600, stale-while-revalidate=86400';
+
 export async function GET(request: Request) {
-  const response = await baseGET(request);
+  const url = new URL(request.url);
+  const query = url.searchParams.get('query');
+  let searchRequest = request;
+
+  if (query && query.length > MAX_SEARCH_QUERY_LENGTH) {
+    url.searchParams.set('query', query.slice(0, MAX_SEARCH_QUERY_LENGTH));
+    searchRequest = new Request(url, {
+      headers: request.headers,
+      method: request.method,
+    });
+  }
+
+  const response = await baseGET(searchRequest);
   const results = (await response.json()) as unknown;
 
   if (!Array.isArray(results)) {
-    return Response.json(results, { status: response.status });
+    return Response.json(results, {
+      headers: { 'Cache-Control': SEARCH_CACHE_CONTROL },
+      status: response.status,
+    });
   }
 
   const docsApiAnchorUrls = await getDocsApiAnchorUrls();
@@ -206,5 +225,8 @@ export async function GET(request: Request) {
     return item;
   });
 
-  return Response.json(taggedResults, { status: response.status });
+  return Response.json(taggedResults, {
+    headers: { 'Cache-Control': SEARCH_CACHE_CONTROL },
+    status: response.status,
+  });
 }

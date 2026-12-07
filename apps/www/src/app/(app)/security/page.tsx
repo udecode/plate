@@ -3,11 +3,12 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 
 import { siteConfig } from '@/config/site';
+import { createOgImageUrl } from '@/lib/og-signature';
 
 const title = 'Security';
 const description =
   'Plate security architecture, zero-hosting deployment boundary, subprocessors, offline CI verification, and vulnerability disclosure for platejs.org and api.platejs.org.';
-const ogImage = `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`;
+const ogImage = createOgImageUrl(title, description);
 
 export const metadata: Metadata = {
   alternates: {

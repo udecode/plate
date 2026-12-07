@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 
 import releaseIndexData from '@/generated/release-index.json';
+import { createOgImageUrl } from '@/lib/og-signature';
 import { getPlateUiReleaseChangesByTag } from '@/lib/plate-ui-release-changes';
 import {
   getOlderReleaseMajorGroups,
@@ -35,15 +36,12 @@ export async function generateMetadata({
 
   const title = `v${group.major} Releases`;
   const description = `Release history for Plate v${group.major}.`;
+  const ogImage = createOgImageUrl(title, description);
 
   return {
     description,
     openGraph: {
-      images: [
-        {
-          url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`,
-        },
-      ],
+      images: [{ url: ogImage }],
       title,
       type: 'article',
       url: `/docs/releases/${group.major}`,
@@ -51,11 +49,7 @@ export async function generateMetadata({
     title,
     twitter: {
       card: 'summary_large_image',
-      images: [
-        {
-          url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`,
-        },
-      ],
+      images: [{ url: ogImage }],
     },
   };
 }

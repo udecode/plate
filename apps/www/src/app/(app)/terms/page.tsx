@@ -3,11 +3,12 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 
 import { siteConfig } from '@/config/site';
+import { createOgImageUrl } from '@/lib/og-signature';
 
 const title = 'Terms of Service';
 const description =
   'Terms for Plate Pro, Plate Business, Enterprise / OEM and Founding Plus from UDECODE SRL. Flat per-org pricing, keep installed code forever, governed by Belgian law.';
-const ogImage = `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`;
+const ogImage = createOgImageUrl(title, description);
 
 export const metadata: Metadata = {
   alternates: {
