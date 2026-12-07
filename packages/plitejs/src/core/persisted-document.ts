@@ -63,7 +63,7 @@ export const parseSharedStateRegisterEntry = (
   }
 
   return {
-    value: entry.value as EditorJsonValue,
+    value: entry.value,
     writeId: entry.writeId,
   };
 };
