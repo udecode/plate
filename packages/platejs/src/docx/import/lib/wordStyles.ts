@@ -41,14 +41,10 @@ const DRAWN_ALIGNMENTS = new Map<string, DocxBlockProps['align']>([
 const UNSET_ALIGNMENTS = new Set(['left', 'start']);
 
 const UNSUPPORTED_INDENT_ATTRIBUTES = [
-  'end',
   'endChars',
-  'firstLine',
   'firstLineChars',
-  'hanging',
   'hangingChars',
   'leftChars',
-  'right',
   'rightChars',
   'startChars',
 ] as const;
@@ -69,6 +65,7 @@ export type WordDroppedFeature =
   | 'italic'
   | 'kbd'
   | 'line-height'
+  | 'paragraph-spacing'
   | 'row-height'
   | 'small-caps'
   | 'strikethrough'
@@ -175,14 +172,19 @@ const isNonZeroXmlAttr = (val: string | undefined): boolean => {
 };
 
 const readParagraphIndent = (
-  ind: XmlElement | undefined
+  ind: XmlElement | undefined,
+  isListItem: boolean
 ): Readonly<{
+  firstLineIndentPx?: number | 'unset';
+  indentEndPx?: number | 'unset';
   indentPx?: number | 'unset';
   indentUnsupportedAttrs?: Readonly<Record<string, boolean>>;
 }> => {
   if (!ind) return {};
 
   let indentPx: number | 'unset' | undefined;
+  let indentEndPx: number | 'unset' | undefined;
+  let firstLineIndentPx: number | 'unset' | undefined;
   const indentUnsupportedAttrs: Record<string, boolean> = {};
 
   for (const attr of UNSUPPORTED_INDENT_ATTRIBUTES) {
@@ -193,23 +195,78 @@ const readParagraphIndent = (
     }
   }
 
-  const rawStart = wordAttr(ind, 'start') ?? wordAttr(ind, 'left');
+  const rawEnd = wordAttr(ind, 'end') ?? wordAttr(ind, 'right');
 
-  if (rawStart !== undefined && rawStart.trim() !== '') {
-    const twips = Number(rawStart);
+  if (rawEnd !== undefined && rawEnd.trim() !== '') {
+    const twips = Number(rawEnd);
 
     if (!Number.isFinite(twips) || twips < 0) {
-      indentUnsupportedAttrs.start = true;
+      indentUnsupportedAttrs.end = true;
     } else if (twips === 0) {
-      indentPx = 'unset';
-      indentUnsupportedAttrs.start = false;
+      indentEndPx = 'unset';
+      indentUnsupportedAttrs.end = false;
     } else {
-      indentPx = twips / 15;
-      indentUnsupportedAttrs.start = false;
+      indentEndPx = twips / 15;
+      indentUnsupportedAttrs.end = false;
+    }
+  }
+
+  if (!isListItem) {
+    const rawStart = wordAttr(ind, 'start') ?? wordAttr(ind, 'left');
+
+    if (rawStart !== undefined && rawStart.trim() !== '') {
+      const twips = Number(rawStart);
+
+      if (!Number.isFinite(twips) || twips < 0) {
+        indentUnsupportedAttrs.start = true;
+      } else if (twips === 0) {
+        indentPx = 'unset';
+        indentUnsupportedAttrs.start = false;
+      } else {
+        indentPx = twips / 15;
+        indentUnsupportedAttrs.start = false;
+      }
+    }
+
+    const rawHanging = wordAttr(ind, 'hanging');
+    const rawFirstLine = wordAttr(ind, 'firstLine');
+    let parsedHanging: number | undefined;
+    let parsedFirstLine: number | undefined;
+
+    if (rawHanging !== undefined && rawHanging.trim() !== '') {
+      const twips = Number(rawHanging);
+
+      if (!Number.isFinite(twips) || twips < 0) {
+        indentUnsupportedAttrs.hanging = true;
+      } else {
+        parsedHanging = twips;
+        indentUnsupportedAttrs.hanging = false;
+      }
+    }
+
+    if (rawFirstLine !== undefined && rawFirstLine.trim() !== '') {
+      const twips = Number(rawFirstLine);
+
+      if (!Number.isFinite(twips) || twips < 0) {
+        indentUnsupportedAttrs.firstLine = true;
+      } else {
+        parsedFirstLine = twips;
+        indentUnsupportedAttrs.firstLine = false;
+      }
+    }
+
+    if (parsedHanging !== undefined && parsedHanging > 0) {
+      firstLineIndentPx = -(parsedHanging / 15);
+    } else if (parsedFirstLine !== undefined && parsedFirstLine > 0) {
+      firstLineIndentPx = parsedFirstLine / 15;
+    } else if (parsedHanging === 0 || parsedFirstLine === 0) {
+      firstLineIndentPx = 'unset';
     }
   }
 
   return {
+    ...(firstLineIndentPx !== undefined ? { firstLineIndentPx } : {}),
+    ...(indentEndPx !== undefined ? { indentEndPx } : {}),
     ...(indentPx !== undefined ? { indentPx } : {}),
     ...(Object.keys(indentUnsupportedAttrs).length > 0
       ? { indentUnsupportedAttrs }
@@ -222,27 +279,58 @@ const readParagraphLineSpacing = (
 ): Readonly<{
   lineHeight?: number;
   lineHeightUnsupported?: boolean;
+  spaceAfterPx?: number;
+  spaceBeforePx?: number;
 }> => {
   if (!spacing) return {};
+
+  let lineHeight: number | undefined;
+  let lineHeightUnsupported: boolean | undefined;
+  let spaceBeforePx: number | undefined;
+  let spaceAfterPx: number | undefined;
+
+  const rawBefore = wordAttr(spacing, 'before');
+
+  if (rawBefore !== undefined && rawBefore.trim() !== '') {
+    const twips = Number(rawBefore);
+
+    if (Number.isFinite(twips) && twips >= 0) {
+      spaceBeforePx = twips / 15;
+    }
+  }
+
+  const rawAfter = wordAttr(spacing, 'after');
+
+  if (rawAfter !== undefined && rawAfter.trim() !== '') {
+    const twips = Number(rawAfter);
+
+    if (Number.isFinite(twips) && twips >= 0) {
+      spaceAfterPx = twips / 15;
+    }
+  }
+
   const rawLine = wordAttr(spacing, 'line');
 
-  if (rawLine === undefined || rawLine.trim() === '') return {};
+  if (rawLine !== undefined && rawLine.trim() !== '') {
+    const lineRule = (wordAttr(spacing, 'lineRule') ?? 'auto')
+      .trim()
+      .toLowerCase();
+    const numeric = Number(rawLine);
 
-  const lineRule = (wordAttr(spacing, 'lineRule') ?? 'auto')
-    .trim()
-    .toLowerCase();
-  const numeric = Number(rawLine);
-
-  if (lineRule === 'auto' && Number.isFinite(numeric) && numeric > 0) {
-    return {
-      lineHeight: numeric / 240,
-      lineHeightUnsupported: false,
-    };
+    if (lineRule === 'auto' && Number.isFinite(numeric) && numeric > 0) {
+      lineHeight = numeric / 240;
+      lineHeightUnsupported = false;
+    } else {
+      lineHeight = undefined;
+      lineHeightUnsupported = true;
+    }
   }
 
   return {
-    lineHeight: undefined,
-    lineHeightUnsupported: true,
+    ...(lineHeight !== undefined ? { lineHeight } : {}),
+    ...(lineHeightUnsupported !== undefined ? { lineHeightUnsupported } : {}),
+    ...(spaceAfterPx !== undefined ? { spaceAfterPx } : {}),
+    ...(spaceBeforePx !== undefined ? { spaceBeforePx } : {}),
   };
 };
 
@@ -394,11 +482,15 @@ type PartialRunFormat = {
 type PartialParagraphFormat = {
   align?: DocxBlockProps['align'] | 'unset';
   alignUnsupported?: boolean;
+  firstLineIndentPx?: number | 'unset';
   hasBackground?: boolean;
+  indentEndPx?: number | 'unset';
   indentPx?: number | 'unset';
   indentUnsupportedAttrs?: Readonly<Record<string, boolean>>;
   lineHeight?: number;
   lineHeightUnsupported?: boolean;
+  spaceAfterPx?: number;
+  spaceBeforePx?: number;
 };
 
 const readRunPr = (
@@ -557,13 +649,15 @@ const readParagraphPr = (
   if (readWordShading(wordChild(pPr, 'shd')).kind !== 'unset') {
     result.hasBackground = true;
   }
-  if (!isListItem) {
-    const indent = readParagraphIndent(wordChild(pPr, 'ind'));
+  const indent = readParagraphIndent(wordChild(pPr, 'ind'), isListItem);
 
-    if (indent.indentPx !== undefined) result.indentPx = indent.indentPx;
-    if (indent.indentUnsupportedAttrs) {
-      result.indentUnsupportedAttrs = indent.indentUnsupportedAttrs;
-    }
+  if (indent.indentPx !== undefined) result.indentPx = indent.indentPx;
+  if (indent.indentEndPx !== undefined) result.indentEndPx = indent.indentEndPx;
+  if (indent.firstLineIndentPx !== undefined) {
+    result.firstLineIndentPx = indent.firstLineIndentPx;
+  }
+  if (indent.indentUnsupportedAttrs) {
+    result.indentUnsupportedAttrs = indent.indentUnsupportedAttrs;
   }
 
   const spacing = readParagraphLineSpacing(wordChild(pPr, 'spacing'));
@@ -575,6 +669,12 @@ const readParagraphPr = (
     result.lineHeight = undefined;
     result.lineHeightUnsupported = true;
   }
+  if (spacing.spaceBeforePx !== undefined) {
+    result.spaceBeforePx = spacing.spaceBeforePx;
+  }
+  if (spacing.spaceAfterPx !== undefined) {
+    result.spaceAfterPx = spacing.spaceAfterPx;
+  }
 
   return result;
 };
@@ -582,12 +682,16 @@ const readParagraphPr = (
 export type ResolvedParagraphStyle = Readonly<{
   align?: DocxBlockProps['align'];
   dropped: readonly WordDroppedFeature[];
+  firstLineIndentPx?: number;
   headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+  indentEndPx?: number;
   indentPx?: number;
   isBlockquote: boolean;
   isCodeBlock: boolean;
   lineHeight?: number;
   paragraphStyleId?: string;
+  spaceAfterPx?: number;
+  spaceBeforePx?: number;
   styleRunFormat: PartialRunFormat;
 }>;
 
@@ -907,7 +1011,17 @@ export const createWordStyleIndex = (
         ? { align: finalP.align }
         : {}),
       dropped,
+      ...(finalP.firstLineIndentPx !== undefined &&
+      finalP.firstLineIndentPx !== 'unset' &&
+      !isCodeBlock
+        ? { firstLineIndentPx: finalP.firstLineIndentPx }
+        : {}),
       ...(headingLevel === undefined ? {} : { headingLevel }),
+      ...(finalP.indentEndPx !== undefined &&
+      finalP.indentEndPx !== 'unset' &&
+      !isCodeBlock
+        ? { indentEndPx: finalP.indentEndPx }
+        : {}),
       ...(finalP.indentPx !== undefined &&
       finalP.indentPx !== 'unset' &&
       !isCodeBlock
@@ -919,6 +1033,12 @@ export const createWordStyleIndex = (
         ? { lineHeight: finalP.lineHeight }
         : {}),
       ...(styleId ? { paragraphStyleId: styleId } : {}),
+      ...(finalP.spaceAfterPx !== undefined && !isCodeBlock
+        ? { spaceAfterPx: finalP.spaceAfterPx }
+        : {}),
+      ...(finalP.spaceBeforePx !== undefined && !isCodeBlock
+        ? { spaceBeforePx: finalP.spaceBeforePx }
+        : {}),
       styleRunFormat: mergedStyleRun,
     };
   };

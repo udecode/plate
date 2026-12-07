@@ -4,5 +4,6 @@
 
 export * from './BaseBookmarkPlugin';
 export * from './BaseFormattingPlugin';
+export * from './BasePageFlowPlugin';
 export * from './BaseParagraphStylePlugins';
 export * from './BaseStylePlugins';

@@ -1026,7 +1026,11 @@ const compileDocxImportTarget = <V extends Value>(
             const report = makeReport();
             let claimedAlign = false;
             let claimedIndent = false;
+            let claimedIndentEnd = false;
+            let claimedFirstLineIndent = false;
             let claimedLineHeight = false;
+            let claimedSpaceBefore = false;
+            let claimedSpaceAfter = false;
             let claimedList = false;
 
             for (const decoder of propertyDecoders) {
@@ -1055,14 +1059,41 @@ const compileDocxImportTarget = <V extends Value>(
                 if (props.align !== undefined && decoded === props.align) {
                   claimedAlign = true;
                 }
-                if (props.indentPx !== undefined && decoder.key === 'indent') {
+                if (
+                  props.indentPx !== undefined &&
+                  (decoder.key === 'indent' || decoder.key === 'indentStart')
+                ) {
                   claimedIndent = true;
+                }
+                if (
+                  props.indentEndPx !== undefined &&
+                  decoder.key === 'indentEnd'
+                ) {
+                  claimedIndentEnd = true;
+                }
+                if (
+                  props.firstLineIndentPx !== undefined &&
+                  decoder.key === 'firstLineIndent'
+                ) {
+                  claimedFirstLineIndent = true;
                 }
                 if (
                   props.lineHeight !== undefined &&
                   decoder.key === 'lineHeight'
                 ) {
                   claimedLineHeight = true;
+                }
+                if (
+                  props.spaceBeforePx !== undefined &&
+                  decoder.key === 'spaceBefore'
+                ) {
+                  claimedSpaceBefore = true;
+                }
+                if (
+                  props.spaceAfterPx !== undefined &&
+                  decoder.key === 'spaceAfter'
+                ) {
+                  claimedSpaceAfter = true;
                 }
                 if (
                   props.list !== undefined &&
@@ -1081,11 +1112,21 @@ const compileDocxImportTarget = <V extends Value>(
             if (props.align !== undefined && !claimedAlign) {
               recordDroppedProp('alignment');
             }
-            if (props.indentPx !== undefined && !claimedIndent) {
+            if (
+              (props.indentPx !== undefined && !claimedIndent) ||
+              (props.indentEndPx !== undefined && !claimedIndentEnd) ||
+              (props.firstLineIndentPx !== undefined && !claimedFirstLineIndent)
+            ) {
               recordDroppedProp('indent');
             }
             if (props.lineHeight !== undefined && !claimedLineHeight) {
               recordDroppedProp('line-height');
+            }
+            if (
+              (props.spaceBeforePx !== undefined && !claimedSpaceBefore) ||
+              (props.spaceAfterPx !== undefined && !claimedSpaceAfter)
+            ) {
+              recordDroppedProp('paragraph-spacing');
             }
             if (props.list !== undefined && !claimedList) {
               recordDroppedProp('listType');

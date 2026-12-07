@@ -452,6 +452,8 @@ export class WordStyles {
     bodyFont,
     bodyFontSizeHalfPt,
     bodyLineHeight,
+    bodyMarginBottomPt,
+    bodyMarginTopPt,
     includeCommentStyles = false,
     includeFootnoteStyles = false,
     lang = DEFAULT_LANG,
@@ -459,6 +461,8 @@ export class WordStyles {
     bodyFont: string;
     bodyFontSizeHalfPt: number;
     bodyLineHeight?: number;
+    bodyMarginBottomPt?: number;
+    bodyMarginTopPt?: number;
     includeCommentStyles?: boolean;
     includeFootnoteStyles?: boolean;
     lang?: string;
@@ -680,22 +684,30 @@ export class WordStyles {
           ]),
           el('w:pPrDefault', undefined, [
             el('w:pPr', undefined, [
-              el(
-                'w:spacing',
-                typeof bodyLineHeight === 'number' &&
-                  Number.isFinite(bodyLineHeight) &&
-                  bodyLineHeight > 0
+              el('w:spacing', {
+                ...(typeof bodyMarginTopPt === 'number' &&
+                Number.isFinite(bodyMarginTopPt) &&
+                bodyMarginTopPt >= 0
+                  ? { 'w:before': String(pointToTwip(bodyMarginTopPt)) }
+                  : {}),
+                'w:after':
+                  typeof bodyMarginBottomPt === 'number' &&
+                  Number.isFinite(bodyMarginBottomPt) &&
+                  bodyMarginBottomPt >= 0
+                    ? String(pointToTwip(bodyMarginBottomPt))
+                    : '120',
+                ...(typeof bodyLineHeight === 'number' &&
+                Number.isFinite(bodyLineHeight) &&
+                bodyLineHeight > 0
                   ? {
-                      'w:after': '120',
                       'w:line': String(Math.round(bodyLineHeight * 240)),
                       'w:lineRule': 'auto',
                     }
                   : {
-                      'w:after': '120',
                       'w:line': '240',
                       'w:lineRule': 'atLeast',
-                    }
-              ),
+                    }),
+              }),
             ]),
           ]),
         ]),

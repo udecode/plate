@@ -2661,8 +2661,12 @@ export const readWordStory = (
             blockBindings.size > 0 ? [...blockBindings] : undefined;
           const eqProps: DocxImportBlockProps | undefined =
             resolved.align !== undefined ||
+            resolved.firstLineIndentPx !== undefined ||
+            resolved.indentEndPx !== undefined ||
             resolved.indentPx !== undefined ||
             resolved.lineHeight !== undefined ||
+            resolved.spaceAfterPx !== undefined ||
+            resolved.spaceBeforePx !== undefined ||
             paragraphBookmark !== undefined ||
             hasFlowProps ||
             listItem !== undefined
@@ -2671,6 +2675,12 @@ export const readWordStory = (
                   ...(paragraphBookmark !== undefined
                     ? { bookmark: paragraphBookmark }
                     : {}),
+                  ...(resolved.firstLineIndentPx === undefined
+                    ? {}
+                    : { firstLineIndentPx: resolved.firstLineIndentPx }),
+                  ...(resolved.indentEndPx === undefined
+                    ? {}
+                    : { indentEndPx: resolved.indentEndPx }),
                   ...(resolved.indentPx === undefined
                     ? {}
                     : { indentPx: resolved.indentPx }),
@@ -2679,6 +2689,12 @@ export const readWordStory = (
                     ? {}
                     : { lineHeight: resolved.lineHeight }),
                   ...(listItem ? { list: listItem } : {}),
+                  ...(resolved.spaceAfterPx === undefined
+                    ? {}
+                    : { spaceAfterPx: resolved.spaceAfterPx }),
+                  ...(resolved.spaceBeforePx === undefined
+                    ? {}
+                    : { spaceBeforePx: resolved.spaceBeforePx }),
                 }
               : undefined;
 
@@ -2749,11 +2765,21 @@ export const readWordStory = (
         if (resolved.align !== undefined) {
           dropProperty('alignment');
         }
-        if (resolved.indentPx !== undefined) {
+        if (
+          resolved.indentPx !== undefined ||
+          resolved.indentEndPx !== undefined ||
+          resolved.firstLineIndentPx !== undefined
+        ) {
           dropProperty('indent');
         }
         if (resolved.lineHeight !== undefined) {
           dropProperty('line-height');
+        }
+        if (
+          resolved.spaceBeforePx !== undefined ||
+          resolved.spaceAfterPx !== undefined
+        ) {
+          dropProperty('paragraph-spacing');
         }
 
         return [];
@@ -2762,17 +2788,33 @@ export const readWordStory = (
       const listProps: DocxImportListInfo | undefined = listItem;
       const nonListProps: DocxImportBlockProps | undefined =
         resolved.align !== undefined ||
+        resolved.firstLineIndentPx !== undefined ||
+        resolved.indentEndPx !== undefined ||
         resolved.indentPx !== undefined ||
         resolved.lineHeight !== undefined ||
+        resolved.spaceAfterPx !== undefined ||
+        resolved.spaceBeforePx !== undefined ||
         hasFlowProps
           ? {
               ...(resolved.align ? { align: resolved.align } : {}),
+              ...(resolved.firstLineIndentPx !== undefined
+                ? { firstLineIndentPx: resolved.firstLineIndentPx }
+                : {}),
+              ...(resolved.indentEndPx !== undefined
+                ? { indentEndPx: resolved.indentEndPx }
+                : {}),
               ...(resolved.indentPx !== undefined
                 ? { indentPx: resolved.indentPx }
                 : {}),
               ...flowProps,
               ...(resolved.lineHeight !== undefined
                 ? { lineHeight: resolved.lineHeight }
+                : {}),
+              ...(resolved.spaceAfterPx !== undefined
+                ? { spaceAfterPx: resolved.spaceAfterPx }
+                : {}),
+              ...(resolved.spaceBeforePx !== undefined
+                ? { spaceBeforePx: resolved.spaceBeforePx }
                 : {}),
             }
           : undefined;
@@ -4688,7 +4730,11 @@ export const readWordStory = (
             normalizeSemanticAlign(oldResolved.align) ===
               normalizeSemanticAlign(newResolved.align) &&
             oldResolved.indentPx === newResolved.indentPx &&
-            oldResolved.lineHeight === newResolved.lineHeight;
+            oldResolved.indentEndPx === newResolved.indentEndPx &&
+            oldResolved.firstLineIndentPx === newResolved.firstLineIndentPx &&
+            oldResolved.lineHeight === newResolved.lineHeight &&
+            oldResolved.spaceBeforePx === newResolved.spaceBeforePx &&
+            oldResolved.spaceAfterPx === newResolved.spaceAfterPx;
 
           if (!isSemanticNoop) {
             const revId = registerRevision(pPrChange, 'pPrChange');

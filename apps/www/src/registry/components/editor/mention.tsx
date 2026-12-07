@@ -226,7 +226,7 @@ export function MentionElement(
       element={element}
       as="span"
       className={cn(
-        'inline-block rounded-md bg-muted px-1.5 py-0.5 align-baseline font-medium text-sm',
+        'inline-block indent-0 rounded-md bg-muted px-1.5 py-0.5 align-baseline font-medium text-sm',
         hasPreview && 'cursor-pointer hover:bg-muted/80',
         inlineSuggestionVariants(),
         selected && focused && 'ring-2 ring-ring',

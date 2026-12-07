@@ -890,7 +890,6 @@
       "PaginationFrameCacheKey"
     ],
     "packages/plitejs/src/pagination/page-slicer.internal.ts": [
-      "PageBreakEntry",
       "PageSliceWork"
     ],
     "packages/plitejs/src/react/components/editable-text-blocks.tsx": [

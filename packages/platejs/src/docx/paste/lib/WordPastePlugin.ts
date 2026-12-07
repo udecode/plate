@@ -489,7 +489,7 @@ export const WordPastePlugin = definePlugin(PLUGINS.wordPaste, {
         );
         const slice = decodeHtmlDataTransfer({
           ...context,
-          data: prepared.html,
+          data: `<div data-editor-word-paste="true">${prepared.html}</div>`,
         });
 
         const leftSomethingOut = prepared.leftOut.length > 0;

@@ -2109,11 +2109,15 @@ export const buildOoxmlPackage = (
     if (effectiveStyle && effectiveStyle !== 'Normal') {
       pPrChildren.push(el('w:pStyle', { 'w:val': effectiveStyle }));
     }
-    if (block.keepNext) {
+    if (block.keepNext === true) {
       pPrChildren.push(el('w:keepNext'));
+    } else if (block.keepNext === false) {
+      pPrChildren.push(el('w:keepNext', { 'w:val': '0' }));
     }
-    if (block.keepLines) {
+    if (block.keepLines === true) {
       pPrChildren.push(el('w:keepLines'));
+    } else if (block.keepLines === false) {
+      pPrChildren.push(el('w:keepLines', { 'w:val': '0' }));
     }
     if (block.pageBreakBefore) {
       pPrChildren.push(el('w:pageBreakBefore'));
@@ -2169,19 +2173,29 @@ export const buildOoxmlPackage = (
     }
 
     const beforeSpacing =
-      preset?.marginTopPt !== undefined &&
-      preset.marginTopPt >= 0 &&
-      effectiveStyle !== 'Quote' &&
-      !effectiveStyle?.startsWith('Heading')
-        ? pointToTwip(preset.marginTopPt)
-        : undefined;
+      typeof block.spaceBeforePx === 'number' &&
+      Number.isFinite(block.spaceBeforePx) &&
+      block.spaceBeforePx >= 0
+        ? pixelToTwip(block.spaceBeforePx)
+        : preset !== styles?.body &&
+            preset?.marginTopPt !== undefined &&
+            preset.marginTopPt >= 0 &&
+            effectiveStyle !== 'Quote' &&
+            !effectiveStyle?.startsWith('Heading')
+          ? pointToTwip(preset.marginTopPt)
+          : undefined;
     const afterSpacing =
-      preset?.marginBottomPt !== undefined &&
-      preset.marginBottomPt >= 0 &&
-      effectiveStyle !== 'Quote' &&
-      !effectiveStyle?.startsWith('Heading')
-        ? pointToTwip(preset.marginBottomPt)
-        : undefined;
+      typeof block.spaceAfterPx === 'number' &&
+      Number.isFinite(block.spaceAfterPx) &&
+      block.spaceAfterPx >= 0
+        ? pixelToTwip(block.spaceAfterPx)
+        : preset !== styles?.body &&
+            preset?.marginBottomPt !== undefined &&
+            preset.marginBottomPt >= 0 &&
+            effectiveStyle !== 'Quote' &&
+            !effectiveStyle?.startsWith('Heading')
+          ? pointToTwip(preset.marginBottomPt)
+          : undefined;
     const lineSpacing =
       typeof effectiveLineHeight === 'number' &&
       Number.isFinite(effectiveLineHeight) &&
@@ -2212,19 +2226,27 @@ export const buildOoxmlPackage = (
         ? pixelToTwip(block.indentPx)
         : undefined;
     const rightIndent =
-      typeof preset?.marginRightPt === 'number' &&
-      Number.isFinite(preset.marginRightPt) &&
-      preset.marginRightPt > 0
-        ? pointToTwip(preset.marginRightPt)
-        : undefined;
+      typeof block.indentEndPx === 'number' &&
+      Number.isFinite(block.indentEndPx) &&
+      block.indentEndPx > 0
+        ? pixelToTwip(block.indentEndPx)
+        : typeof preset?.marginRightPt === 'number' &&
+            Number.isFinite(preset.marginRightPt) &&
+            preset.marginRightPt > 0
+          ? pointToTwip(preset.marginRightPt)
+          : undefined;
     const rawTextIndent = preset?.textIndentPt ?? styles?.body?.textIndentPt;
-    const firstLineIndent =
-      !listPlacement &&
-      typeof rawTextIndent === 'number' &&
-      Number.isFinite(rawTextIndent) &&
-      rawTextIndent !== 0
-        ? pointToTwip(rawTextIndent)
-        : undefined;
+    const firstLineIndent = !listPlacement
+      ? typeof block.firstLineIndentPx === 'number' &&
+        Number.isFinite(block.firstLineIndentPx) &&
+        block.firstLineIndentPx !== 0
+        ? pixelToTwip(block.firstLineIndentPx)
+        : typeof rawTextIndent === 'number' &&
+            Number.isFinite(rawTextIndent) &&
+            rawTextIndent !== 0
+          ? pointToTwip(rawTextIndent)
+          : undefined
+      : undefined;
 
     if (
       leftIndent !== undefined ||
@@ -2299,6 +2321,32 @@ export const buildOoxmlPackage = (
         ? LTR_ALIGNMENTS.get(block.previousAlign)
         : undefined;
 
+      const prevBeforeSpacing =
+        typeof block.previousSpaceBeforePx === 'number' &&
+        Number.isFinite(block.previousSpaceBeforePx) &&
+        block.previousSpaceBeforePx >= 0
+          ? pixelToTwip(block.previousSpaceBeforePx)
+          : undefined;
+      const prevAfterSpacing =
+        typeof block.previousSpaceAfterPx === 'number' &&
+        Number.isFinite(block.previousSpaceAfterPx) &&
+        block.previousSpaceAfterPx >= 0
+          ? pixelToTwip(block.previousSpaceAfterPx)
+          : undefined;
+      const prevRightIndent =
+        typeof block.previousIndentEndPx === 'number' &&
+        Number.isFinite(block.previousIndentEndPx) &&
+        block.previousIndentEndPx > 0
+          ? pixelToTwip(block.previousIndentEndPx)
+          : undefined;
+      const prevFirstLineIndent =
+        !prevListPlacement &&
+        typeof block.previousFirstLineIndentPx === 'number' &&
+        Number.isFinite(block.previousFirstLineIndentPx) &&
+        block.previousFirstLineIndentPx !== 0
+          ? pixelToTwip(block.previousFirstLineIndentPx)
+          : undefined;
+
       pPrChildren.push(
         el('w:pPrChange', revisionAttrs(block.structureRevision), [
           el('w:pPr', undefined, [
@@ -2311,14 +2359,41 @@ export const buildOoxmlPackage = (
                   el('w:numId', { 'w:val': prevListPlacement.numberingId }),
                 ])
               : null,
-            prevLineSpacing !== undefined
+            prevLineSpacing !== undefined ||
+            prevBeforeSpacing !== undefined ||
+            prevAfterSpacing !== undefined
               ? el('w:spacing', {
-                  'w:line': prevLineSpacing,
+                  ...(prevBeforeSpacing !== undefined
+                    ? { 'w:before': prevBeforeSpacing }
+                    : {}),
+                  ...(prevAfterSpacing !== undefined
+                    ? { 'w:after': prevAfterSpacing }
+                    : {}),
+                  ...(prevLineSpacing !== undefined
+                    ? { 'w:line': prevLineSpacing }
+                    : {}),
                   'w:lineRule': 'auto',
                 })
               : null,
-            prevLeftIndent !== undefined
-              ? el('w:ind', { 'w:left': prevLeftIndent })
+            prevLeftIndent !== undefined ||
+            prevRightIndent !== undefined ||
+            prevFirstLineIndent !== undefined
+              ? el('w:ind', {
+                  ...(prevFirstLineIndent !== undefined &&
+                  prevFirstLineIndent > 0
+                    ? { 'w:firstLine': prevFirstLineIndent }
+                    : {}),
+                  ...(prevFirstLineIndent !== undefined &&
+                  prevFirstLineIndent < 0
+                    ? { 'w:hanging': Math.abs(prevFirstLineIndent) }
+                    : {}),
+                  ...(prevLeftIndent !== undefined
+                    ? { 'w:left': prevLeftIndent }
+                    : {}),
+                  ...(prevRightIndent !== undefined
+                    ? { 'w:right': prevRightIndent }
+                    : {}),
+                })
               : null,
             prevWordAlign ? el('w:jc', { 'w:val': prevWordAlign }) : null,
           ]),
@@ -4772,6 +4847,8 @@ export const buildOoxmlPackage = (
     bodyFont,
     bodyFontSizeHalfPt,
     bodyLineHeight: styles?.body?.lineHeight,
+    bodyMarginBottomPt: styles?.body?.marginBottomPt,
+    bodyMarginTopPt: styles?.body?.marginTopPt,
     includeCommentStyles: compiled.comments.length > 0,
     includeFootnoteStyles: compiled.footnotes.length > 0,
     lang: DEFAULT_LANG,

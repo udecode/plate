@@ -1,5 +1,6 @@
 import {
   BaseBookmarkPlugin as PlateBaseBookmarkPlugin,
+  BasePageFlowPlugin as PlateBasePageFlowPlugin,
   BaseParagraphPlugin,
   PLUGINS,
   type DocxBlock,
@@ -13,7 +14,6 @@ import {
   definePlugin,
   property,
   schema,
-  target,
 } from 'platejs';
 import {
   type CrossRefFormat,
@@ -38,7 +38,6 @@ import {
   isInlineCaptionKind,
   isValidBookmarkSlug,
   normalizeLineNumbersConfig,
-  normalizePageFlowProps,
   parseCaptionSeqCategory,
   parseCaptionSeqInstruction,
   parseCrossRefInstruction,
@@ -337,121 +336,10 @@ export const BaseSectionBreakPlugin = definePlugin(
 );
 
 /**
- * Word-style paragraph flow controls on every block. Renders neutral
- * `data-editor-*` attributes that pagination and print CSS read.
+ * Word-style paragraph flow controls on every block. Re-exports Plate's
+ * first-party `BasePageFlowPlugin` so page-chrome and line-height share one owner.
  */
-export const BasePageFlowPlugin = definePlugin('pageFlow', {
-  inject: {
-    isBlock: true,
-    nodeProps: {
-      transformProps: ({ element }) => {
-        const flow = normalizePageFlowProps(element);
-        return {
-          ...(flow.keepWithNext ? { [KEEP_WITH_NEXT_ATTR]: 'true' } : {}),
-          ...(flow.keepLinesTogether
-            ? { [KEEP_LINES_TOGETHER_ATTR]: 'true' }
-            : {}),
-          ...(flow.pageBreakBefore ? { [PAGE_BREAK_BEFORE_ATTR]: 'true' } : {}),
-          ...(flow.widowControl === undefined
-            ? {}
-            : { [WIDOW_CONTROL_ATTR]: String(flow.widowControl) }),
-        };
-      },
-    },
-  },
-  schema: {
-    properties: {
-      keepLinesTogether: schema.elementProperty(property.boolean(), {
-        target: target.group('core:block-content'),
-        typeChange: 'preserve-if-allowed',
-      }),
-      keepWithNext: schema.elementProperty(property.boolean(), {
-        target: target.group('core:block-content'),
-        typeChange: 'preserve-if-allowed',
-      }),
-      pageBreakBefore: schema.elementProperty(property.boolean(), {
-        split: 'drop',
-        target: target.group('core:block-content'),
-        typeChange: 'preserve-if-allowed',
-      }),
-      widowControl: schema.elementProperty(property.boolean(), {
-        target: target.group('core:block-content'),
-        typeChange: 'preserve-if-allowed',
-      }),
-    },
-  },
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      docx: [
-        {
-          decode: ({ props }) => (props.keepNext ? true : undefined),
-          encode: ({ value }) => (value === true ? { keepNext: true } : null),
-          property: 'keepWithNext',
-        },
-        {
-          decode: ({ props }) => (props.keepLines ? true : undefined),
-          encode: ({ value }) => (value === true ? { keepLines: true } : null),
-          property: 'keepLinesTogether',
-        },
-        {
-          decode: ({ props }) => (props.pageBreakBefore ? true : undefined),
-          encode: ({ value }) =>
-            value === true ? { pageBreakBefore: true } : null,
-          property: 'pageBreakBefore',
-        },
-        {
-          // Word turns widow control on by default; only the opt-out is a fact.
-          decode: ({ props }) =>
-            props.widowControl === false ? false : undefined,
-          encode: ({ value }) =>
-            typeof value === 'boolean' ? { widowControl: value } : null,
-          property: 'widowControl',
-        },
-      ],
-      html: {
-        decode: ({ element, preserve }) => {
-          const read = (attr: string) => {
-            const value = element.getAttribute(attr);
-            if (value !== 'true' && value !== 'false') return undefined;
-            preserve(attr);
-            return value === 'true';
-          };
-          const keepWithNext = read(KEEP_WITH_NEXT_ATTR);
-          const keepLinesTogether = read(KEEP_LINES_TOGETHER_ATTR);
-          const pageBreakBefore = read(PAGE_BREAK_BEFORE_ATTR);
-          const widowControl = read(WIDOW_CONTROL_ATTR);
-          return {
-            ...(keepWithNext ? { keepWithNext } : {}),
-            ...(keepLinesTogether ? { keepLinesTogether } : {}),
-            ...(pageBreakBefore ? { pageBreakBefore } : {}),
-            ...(widowControl === undefined ? {} : { widowControl }),
-          };
-        },
-        encode: ({ values }) => {
-          const flow = normalizePageFlowProps(values);
-          const attributes = {
-            ...(flow.keepWithNext ? { [KEEP_WITH_NEXT_ATTR]: 'true' } : {}),
-            ...(flow.keepLinesTogether
-              ? { [KEEP_LINES_TOGETHER_ATTR]: 'true' }
-              : {}),
-            ...(flow.pageBreakBefore
-              ? { [PAGE_BREAK_BEFORE_ATTR]: 'true' }
-              : {}),
-            ...(flow.widowControl === undefined
-              ? {}
-              : { [WIDOW_CONTROL_ATTR]: String(flow.widowControl) }),
-          };
-          return Object.keys(attributes).length > 0 ? { attributes } : null;
-        },
-        match: [
-          { attributes: { [KEEP_WITH_NEXT_ATTR]: true } },
-          { attributes: { [KEEP_LINES_TOGETHER_ATTR]: true } },
-          { attributes: { [PAGE_BREAK_BEFORE_ATTR]: true } },
-          { attributes: { [WIDOW_CONTROL_ATTR]: true } },
-        ],
-      },
-    }),
-});
+export const BasePageFlowPlugin = PlateBasePageFlowPlugin;
 
 export const PAGE_CHROME_BOOKMARK_TARGET_PLUGINS = [
   BaseParagraphPlugin,

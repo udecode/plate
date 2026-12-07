@@ -297,7 +297,7 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
   return (
     <EditorElement
       {...props}
-      className="inline-block"
+      className="inline-block indent-0"
       attributes={{
         ...props.attributes,
         contentEditable: false,

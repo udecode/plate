@@ -229,6 +229,8 @@ export type CompiledParagraph = CompiledBlockCommon &
     bookmark?: string;
     children: readonly CompiledInline[];
     codeLanguage?: string;
+    firstLineIndentPx?: number;
+    indentEndPx?: number;
     indentPx?: number;
     isCodeBlock?: boolean;
     keepLines?: boolean;
@@ -240,9 +242,13 @@ export type CompiledParagraph = CompiledBlockCommon &
     paragraphBreakRevision?: ParagraphBreakRevision;
     preserveWhitespace?: boolean;
     previousAlign?: DocxBlockProps['align'];
+    previousFirstLineIndentPx?: number;
+    previousIndentEndPx?: number;
     previousIndentPx?: number;
     previousLineHeight?: number;
     previousListItem?: DocxListItem;
+    previousSpaceAfterPx?: number;
+    previousSpaceBeforePx?: number;
     previousStyle?:
       | 'HTMLPreformatted'
       | 'Heading1'
@@ -264,6 +270,8 @@ export type CompiledParagraph = CompiledBlockCommon &
       | 'Heading6'
       | 'Normal'
       | 'Quote';
+    spaceAfterPx?: number;
+    spaceBeforePx?: number;
     widowControl?: boolean;
   }>;
 
@@ -517,6 +525,8 @@ type PendingBlock =
       bookmark?: string;
       children: PendingInline[];
       codeLanguage?: string;
+      firstLineIndentPx?: number;
+      indentEndPx?: number;
       indentPx?: number;
       isCodeBlock?: boolean;
       keepLines?: boolean;
@@ -528,11 +538,17 @@ type PendingBlock =
       paragraphBreakRevision?: ParagraphBreakRevision;
       preserveWhitespace?: boolean;
       previousAlign?: DocxBlockProps['align'];
+      previousFirstLineIndentPx?: number;
+      previousIndentEndPx?: number;
       previousIndentPx?: number;
       previousLineHeight?: number;
       previousListItem?: DocxListItem;
+      previousSpaceAfterPx?: number;
+      previousSpaceBeforePx?: number;
       previousStyle?: CompiledParagraph['previousStyle'];
       reviewRun?: ReviewRun;
+      spaceAfterPx?: number;
+      spaceBeforePx?: number;
       structureRevision?: DocxRevision;
       style?: CompiledParagraph['style'];
       widowControl?: boolean;
@@ -1108,12 +1124,24 @@ const mergeBlockProps = (
     ...target,
     ...(extra.align !== undefined ? { align: extra.align } : {}),
     ...(extra.bookmark !== undefined ? { bookmark: extra.bookmark } : {}),
+    ...(extra.firstLineIndentPx !== undefined
+      ? { firstLineIndentPx: extra.firstLineIndentPx }
+      : {}),
+    ...(extra.indentEndPx !== undefined
+      ? { indentEndPx: extra.indentEndPx }
+      : {}),
     ...(extra.indentPx !== undefined ? { indentPx: extra.indentPx } : {}),
     ...(extra.keepLines !== undefined ? { keepLines: extra.keepLines } : {}),
     ...(extra.keepNext !== undefined ? { keepNext: extra.keepNext } : {}),
     ...(extra.lineHeight !== undefined ? { lineHeight: extra.lineHeight } : {}),
     ...(extra.pageBreakBefore !== undefined
       ? { pageBreakBefore: extra.pageBreakBefore }
+      : {}),
+    ...(extra.spaceAfterPx !== undefined
+      ? { spaceAfterPx: extra.spaceAfterPx }
+      : {}),
+    ...(extra.spaceBeforePx !== undefined
+      ? { spaceBeforePx: extra.spaceBeforePx }
       : {}),
     ...(extra.widowControl !== undefined
       ? { widowControl: extra.widowControl }
@@ -1961,6 +1989,12 @@ const compileStorySync = (
             ...(block.codeLanguage !== undefined
               ? { codeLanguage: block.codeLanguage }
               : {}),
+            ...(block.firstLineIndentPx !== undefined
+              ? { firstLineIndentPx: block.firstLineIndentPx }
+              : {}),
+            ...(block.indentEndPx !== undefined
+              ? { indentEndPx: block.indentEndPx }
+              : {}),
             ...(block.indentPx !== undefined
               ? { indentPx: block.indentPx }
               : {}),
@@ -1974,6 +2008,12 @@ const compileStorySync = (
             kind: 'paragraph',
             ...(block.lineHeight !== undefined
               ? { lineHeight: block.lineHeight }
+              : {}),
+            ...(block.spaceAfterPx !== undefined
+              ? { spaceAfterPx: block.spaceAfterPx }
+              : {}),
+            ...(block.spaceBeforePx !== undefined
+              ? { spaceBeforePx: block.spaceBeforePx }
               : {}),
             ...(block.namedBookmark !== undefined
               ? { namedBookmark: block.namedBookmark }
@@ -2221,6 +2261,18 @@ const compileStorySync = (
           block.namedBookmark = props.bookmark;
           appliedBookmark = true;
         }
+        if (
+          props.firstLineIndentPx !== undefined &&
+          block.firstLineIndentPx === undefined
+        ) {
+          block.firstLineIndentPx = props.firstLineIndentPx;
+        }
+        if (
+          props.indentEndPx !== undefined &&
+          block.indentEndPx === undefined
+        ) {
+          block.indentEndPx = props.indentEndPx;
+        }
         if (props.indentPx !== undefined && block.indentPx === undefined) {
           block.indentPx = props.indentPx;
         }
@@ -2240,6 +2292,18 @@ const compileStorySync = (
           block.pageBreakBefore = props.pageBreakBefore;
         }
         if (
+          props.spaceAfterPx !== undefined &&
+          block.spaceAfterPx === undefined
+        ) {
+          block.spaceAfterPx = props.spaceAfterPx;
+        }
+        if (
+          props.spaceBeforePx !== undefined &&
+          block.spaceBeforePx === undefined
+        ) {
+          block.spaceBeforePx = props.spaceBeforePx;
+        }
+        if (
           props.widowControl !== undefined &&
           block.widowControl === undefined
         ) {
@@ -2252,11 +2316,23 @@ const compileStorySync = (
           if (previousProps?.align !== undefined) {
             block.previousAlign = previousProps.align;
           }
+          if (previousProps?.firstLineIndentPx !== undefined) {
+            block.previousFirstLineIndentPx = previousProps.firstLineIndentPx;
+          }
+          if (previousProps?.indentEndPx !== undefined) {
+            block.previousIndentEndPx = previousProps.indentEndPx;
+          }
           if (previousProps?.indentPx !== undefined) {
             block.previousIndentPx = previousProps.indentPx;
           }
           if (previousProps?.lineHeight !== undefined) {
             block.previousLineHeight = previousProps.lineHeight;
+          }
+          if (previousProps?.spaceAfterPx !== undefined) {
+            block.previousSpaceAfterPx = previousProps.spaceAfterPx;
+          }
+          if (previousProps?.spaceBeforePx !== undefined) {
+            block.previousSpaceBeforePx = previousProps.spaceBeforePx;
           }
         }
       } else if (block.kind === 'blockquote' || block.kind === 'toc') {
@@ -4282,6 +4358,12 @@ const resolveBlocksAsync = async (
           ...(block.codeLanguage !== undefined
             ? { codeLanguage: block.codeLanguage }
             : {}),
+          ...(block.firstLineIndentPx !== undefined
+            ? { firstLineIndentPx: block.firstLineIndentPx }
+            : {}),
+          ...(block.indentEndPx !== undefined
+            ? { indentEndPx: block.indentEndPx }
+            : {}),
           ...(block.indentPx !== undefined ? { indentPx: block.indentPx } : {}),
           ...(block.isCodeBlock ? { isCodeBlock: true } : {}),
           ...(block.keepLines !== undefined
@@ -4291,6 +4373,12 @@ const resolveBlocksAsync = async (
           kind: 'paragraph',
           ...(block.lineHeight !== undefined
             ? { lineHeight: block.lineHeight }
+            : {}),
+          ...(block.spaceAfterPx !== undefined
+            ? { spaceAfterPx: block.spaceAfterPx }
+            : {}),
+          ...(block.spaceBeforePx !== undefined
+            ? { spaceBeforePx: block.spaceBeforePx }
             : {}),
           ...(block.namedBookmark !== undefined
             ? { namedBookmark: block.namedBookmark }

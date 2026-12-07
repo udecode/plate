@@ -335,6 +335,12 @@ export const applyListSet = (
       { at: key }
     );
 
+    if (Object.hasOwn(node, 'indentStart')) {
+      tx.nodes.unset('indentStart', { at: key });
+    }
+    if (Object.hasOwn(node, 'firstLineIndent')) {
+      tx.nodes.unset('firstLineIndent', { at: key });
+    }
     if (levels === null && Object.hasOwn(node, 'listLevels')) {
       tx.nodes.unset('listLevels', { at: key });
     }

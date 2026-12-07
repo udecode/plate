@@ -12,6 +12,7 @@ import {
   BaseFontSizePlugin,
   BaseFormattingPlugin,
   BaseLineHeightPlugin,
+  BasePageFlowPlugin,
   BaseParagraphBorderPlugin,
   BaseParagraphShadingPlugin,
   BaseTextAlignPlugin,
@@ -80,6 +81,8 @@ export const FontColorPlugin = toReactPlugin(BaseFontColorPlugin);
 export const FontFamilyPlugin = toReactPlugin(BaseFontFamilyPlugin);
 export const FontSizePlugin = toReactPlugin(BaseFontSizePlugin);
 export const LineHeightPlugin = toReactPlugin(BaseLineHeightPlugin);
+/** Block-level pagination and print flow hints (`keepWithNext`, `keepLinesTogether`, `pageBreakBefore`, `widowControl`) for React editors. */
+export const PageFlowPlugin = toReactPlugin(BasePageFlowPlugin);
 export const TextAlignPlugin = toReactPlugin(BaseTextAlignPlugin);
 
 /** Block-level paragraph borders with live adjacent-paragraph border collapse updates. */

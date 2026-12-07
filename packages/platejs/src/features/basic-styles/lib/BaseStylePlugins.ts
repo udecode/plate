@@ -31,6 +31,72 @@ const lineHeightRegex =
 const isLineHeight = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0;
 
+const isParagraphSpacing = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+const MAX_HTML_SPACING_PX = 1000;
+const CSS_SPACING_LENGTH_RE =
+  /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(px|pt|em|rem|in|cm|mm)$/i;
+
+const cssSpacingUnitToPx = (
+  amount: number,
+  unit: string
+): number | undefined => {
+  switch (unit.trim().toLowerCase()) {
+    case 'px': {
+      return amount;
+    }
+    case 'pt': {
+      return amount * (4 / 3);
+    }
+    case 'em':
+    case 'rem': {
+      return amount * 16;
+    }
+    case 'in': {
+      return amount * 96;
+    }
+    case 'cm': {
+      return (amount * 96) / 2.54;
+    }
+    case 'mm': {
+      return (amount * 96) / 25.4;
+    }
+    default: {
+      return undefined;
+    }
+  }
+};
+
+const parseHtmlSpacingPx = (styleValue: string): number | undefined => {
+  const trimmed = styleValue.trim();
+
+  if (!trimmed) return undefined;
+  if (trimmed === '0' || trimmed === '+0' || trimmed === '-0') return 0;
+
+  const parsed = CSS_SPACING_LENGTH_RE.exec(trimmed);
+
+  if (!parsed) return undefined;
+
+  const px = cssSpacingUnitToPx(Number(parsed[1]), parsed[2]);
+
+  return px !== undefined &&
+    Number.isFinite(px) &&
+    px >= 0 &&
+    px <= MAX_HTML_SPACING_PX
+    ? px
+    : undefined;
+};
+
+const HTML_SPACE_BEFORE_ATTR = 'data-editor-html-space-before';
+const HTML_SPACE_AFTER_ATTR = 'data-editor-html-space-after';
+
+/** Input for updating paragraph before/after vertical spacing in CSS pixels (`px`). */
+export type ParagraphSpacingInput = Readonly<{
+  after?: number | null;
+  before?: number | null;
+}>;
+
 const parseLineHeight = (text: string) => {
   const match = lineHeightRegex.exec(text.trim());
 
@@ -123,11 +189,23 @@ const isAlignment = (value: unknown): value is Alignment =>
 // to that default is not one the author picked, and only a span styles text.
 // A heading run carries its level's default size and color instead.
 const docsPastes = new WeakMap<Document, boolean>();
+const templateMarginPastes = new WeakMap<Document, boolean>();
 
 const markDocsPaste = ({ document }: { document: Document }) => {
   docsPastes.set(
     document,
     Boolean(document.body?.querySelector('[id^="docs-internal-guid"]'))
+  );
+};
+
+const markTemplateMarginPaste = ({ document }: { document: Document }) => {
+  markDocsPaste({ document });
+  templateMarginPastes.set(
+    document,
+    Boolean(
+      docsPastes.get(document) ||
+      document.body?.querySelector('[data-editor-word-paste="true"]')
+    )
   );
 };
 
@@ -392,13 +470,29 @@ export const BaseFontSizePlugin = definePlugin(PLUGINS.fontSize, {
   },
 });
 
-/** Enables configurable line spacing on targeted block elements. */
+/** Enables configurable line spacing and paragraph before/after spacing on targeted block elements. */
 export const BaseLineHeightPlugin = definePlugin(PLUGINS.lineHeight, {
-  contributions: [formatting.of({ block: ['lineHeight'] })],
+  contributions: [
+    formatting.of({ block: ['lineHeight', 'spaceBefore', 'spaceAfter'] }),
+  ],
   schema: ({ targetElementTypes }) => ({
     properties: {
       lineHeight: schema.elementProperty(
         property.number({ validate: isLineHeight, validationVersion: 1 }),
+        {
+          target: target.types(targetElementTypes),
+          typeChange: 'preserve-if-allowed',
+        }
+      ),
+      spaceAfter: schema.elementProperty(
+        property.number({ validate: isParagraphSpacing, validationVersion: 1 }),
+        {
+          target: target.types(targetElementTypes),
+          typeChange: 'preserve-if-allowed',
+        }
+      ),
+      spaceBefore: schema.elementProperty(
+        property.number({ validate: isParagraphSpacing, validationVersion: 1 }),
         {
           target: target.types(targetElementTypes),
           typeChange: 'preserve-if-allowed',
@@ -409,38 +503,257 @@ export const BaseLineHeightPlugin = definePlugin(PLUGINS.lineHeight, {
   targetPlugins: [BaseParagraphPlugin],
   formats: ({ defineFormats }) =>
     defineFormats({
-      docx: {
-        decode: ({ props }) =>
-          isLineHeight(props.lineHeight) ? props.lineHeight : undefined,
-        encode: ({ value }) =>
-          isLineHeight(value) ? { lineHeight: value } : null,
-      },
+      docx: [
+        {
+          decode: ({ props }) =>
+            isLineHeight(props.lineHeight) ? props.lineHeight : undefined,
+          encode: ({ value }) =>
+            isLineHeight(value) ? { lineHeight: value } : null,
+          property: 'lineHeight',
+        },
+        {
+          decode: ({ props }) =>
+            isParagraphSpacing(props.spaceBeforePx)
+              ? props.spaceBeforePx
+              : undefined,
+          encode: ({ value }) =>
+            isParagraphSpacing(value) ? { spaceBeforePx: value } : null,
+          property: 'spaceBefore',
+        },
+        {
+          decode: ({ props }) =>
+            isParagraphSpacing(props.spaceAfterPx)
+              ? props.spaceAfterPx
+              : undefined,
+          encode: ({ value }) =>
+            isParagraphSpacing(value) ? { spaceAfterPx: value } : null,
+          property: 'spaceAfter',
+        },
+      ],
       html: {
-        decode: ({ element, report }) => {
-          const text = element.style.lineHeight;
-          const value = parseLineHeight(text);
+        prepareDocument: markTemplateMarginPaste,
+        decode: ({ element, preserve, report }) => {
+          const decoded: {
+            lineHeight?: number;
+            spaceAfter?: number;
+            spaceBefore?: number;
+          } = {};
 
-          if (value === undefined) {
-            report({
-              action: 'dropped',
-              kind: 'style',
-              message: `HTML line height "${text}" is not a positive number, percent or em value; it was omitted.`,
-            });
+          const text = element.style.lineHeight;
+
+          if (text) {
+            const value = parseLineHeight(text);
+
+            if (value === undefined) {
+              report({
+                action: 'dropped',
+                kind: 'style',
+                message: `HTML line height "${text}" is not a positive number, percent or em value; it was omitted.`,
+              });
+            } else {
+              decoded.lineHeight = value;
+            }
           }
 
-          return value;
+          const isTemplatePaste = Boolean(
+            templateMarginPastes.get(element.ownerDocument)
+          );
+
+          const dataBefore = element.getAttribute(HTML_SPACE_BEFORE_ATTR);
+
+          if (dataBefore !== null) {
+            const parsed = Number(dataBefore);
+
+            if (isParagraphSpacing(parsed)) {
+              preserve(HTML_SPACE_BEFORE_ATTR);
+              decoded.spaceBefore = parsed;
+            }
+          } else if (!isTemplatePaste && element.style.marginTop) {
+            const parsed = parseHtmlSpacingPx(element.style.marginTop);
+
+            if (parsed !== undefined && parsed > 0) {
+              decoded.spaceBefore = parsed;
+            }
+          }
+
+          const dataAfter = element.getAttribute(HTML_SPACE_AFTER_ATTR);
+
+          if (dataAfter !== null) {
+            const parsed = Number(dataAfter);
+
+            if (isParagraphSpacing(parsed)) {
+              preserve(HTML_SPACE_AFTER_ATTR);
+              decoded.spaceAfter = parsed;
+            }
+          } else if (!isTemplatePaste && element.style.marginBottom) {
+            const parsed = parseHtmlSpacingPx(element.style.marginBottom);
+
+            if (parsed !== undefined && parsed > 0) {
+              decoded.spaceAfter = parsed;
+            }
+          }
+
+          return Object.keys(decoded).length > 0 ? decoded : undefined;
         },
-        encode: ({ value }) => ({ style: { lineHeight: value } }),
-        match: [{ style: { lineHeight: '*' } }],
+        encode: ({ preserve, values }) => {
+          const attributes: Record<string, string> = {};
+          const style: Record<string, number | string> = {};
+
+          if (isLineHeight(values.lineHeight)) {
+            style.lineHeight = values.lineHeight;
+            preserve('lineHeight');
+          }
+          if (isParagraphSpacing(values.spaceBefore)) {
+            attributes[HTML_SPACE_BEFORE_ATTR] = String(values.spaceBefore);
+            style.marginTop = `${values.spaceBefore}px`;
+            preserve('spaceBefore');
+          }
+          if (isParagraphSpacing(values.spaceAfter)) {
+            attributes[HTML_SPACE_AFTER_ATTR] = String(values.spaceAfter);
+            style.marginBottom = `${values.spaceAfter}px`;
+            preserve('spaceAfter');
+          }
+
+          if (
+            Object.keys(attributes).length === 0 &&
+            Object.keys(style).length === 0
+          ) {
+            return null;
+          }
+
+          return {
+            ...(Object.keys(attributes).length > 0 ? { attributes } : {}),
+            ...(Object.keys(style).length > 0 ? { style } : {}),
+          };
+        },
+        match: [
+          { attributes: { [HTML_SPACE_BEFORE_ATTR]: true } },
+          { attributes: { [HTML_SPACE_AFTER_ATTR]: true } },
+          { style: { lineHeight: '*' } },
+          { style: { marginTop: '*' } },
+          { style: { marginBottom: '*' } },
+        ],
       },
     }),
   inject: {
     isBlock: true,
     nodeProps: {
+      nodeKey: 'lineHeight',
       styleKey: 'lineHeight',
+      transformProps: ({ element, props }) => {
+        if (!element) return props;
+
+        const nextStyle: Record<string, unknown> = {
+          ...(props.style as Record<string, unknown> | undefined),
+        };
+        let changed = false;
+
+        if (isLineHeight(element.lineHeight)) {
+          nextStyle.lineHeight = element.lineHeight;
+          changed = true;
+        }
+        if (isParagraphSpacing(element.spaceBefore)) {
+          nextStyle.marginTop = `${element.spaceBefore}px`;
+          changed = true;
+        }
+        if (isParagraphSpacing(element.spaceAfter)) {
+          nextStyle.marginBottom = `${element.spaceAfter}px`;
+          changed = true;
+        }
+
+        return changed ? { ...props, style: nextStyle } : props;
+      },
     },
   },
-  update: blockStyleUpdate<number>('lineHeight'),
+  update: ({ editor, plugin, tx }) => {
+    const base = blockStyleUpdate<number>('lineHeight')({ editor, plugin, tx });
+    const composeMatch = (
+      options?: WithNodeTarget<NodeSetNodesOptions<Element>>
+    ) => {
+      const injectMatch = getInjectMatch(editor, plugin);
+      const userMatch = options?.match;
+      const root = tx.view.root();
+
+      return {
+        ...options,
+        match: (node: Node, path: Path) =>
+          ElementApi.isElement(node) &&
+          injectMatch(node) &&
+          !hasNonWritableAt(
+            editor,
+            SelectionApi.nodes([path], {
+              mode: 'block',
+              ...(root ? { root } : {}),
+            })
+          ) &&
+          (!userMatch || userMatch(node, path)),
+      };
+    };
+
+    const setSpacing = (
+      spacing: ParagraphSpacingInput,
+      options?: WithNodeTarget<NodeSetNodesOptions<Element>>
+    ): boolean => {
+      const matchOptions = composeMatch(options);
+      const entries = tx.nodes.blocks(matchOptions);
+
+      if (entries.length === 0) return false;
+
+      let changed = false;
+
+      for (const [node] of entries) {
+        if (!ElementApi.isElement(node)) continue;
+
+        const key = tx.key(node);
+
+        if (!key) continue;
+
+        const toSet: Record<string, number> = {};
+        const toUnset: string[] = [];
+
+        if (spacing.before === null) {
+          if (node.spaceBefore !== undefined) toUnset.push('spaceBefore');
+        } else if (
+          spacing.before !== undefined &&
+          isParagraphSpacing(spacing.before) &&
+          node.spaceBefore !== spacing.before
+        ) {
+          toSet.spaceBefore = spacing.before;
+        }
+
+        if (spacing.after === null) {
+          if (node.spaceAfter !== undefined) toUnset.push('spaceAfter');
+        } else if (
+          spacing.after !== undefined &&
+          isParagraphSpacing(spacing.after) &&
+          node.spaceAfter !== spacing.after
+        ) {
+          toSet.spaceAfter = spacing.after;
+        }
+
+        if (Object.keys(toSet).length > 0) {
+          tx.nodes.set(toSet, { at: key });
+          changed = true;
+        }
+        if (toUnset.length > 0) {
+          tx.nodes.unset(toUnset, { at: key });
+          changed = true;
+        }
+      }
+
+      return changed;
+    };
+
+    const clearSpacing = (
+      options?: WithNodeTarget<NodeSetNodesOptions<Element>>
+    ): boolean => setSpacing({ after: null, before: null }, options);
+
+    return {
+      ...base,
+      clearSpacing: txLocate(locateAt(0), clearSpacing),
+      setSpacing: txLocate(locateAt(1), setSpacing),
+    };
+  },
 });
 
 const HTML_ALIGNMENT_ALIASES = new Map<string, Alignment>([

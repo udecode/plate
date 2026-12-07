@@ -49,6 +49,10 @@ export type DocxBlockProps = Readonly<{
   align?: 'center' | 'end' | 'justify' | 'left' | 'right' | 'start';
   /** User-authored Word `CT_Bookmark` slug (`/^[A-Za-z][A-Za-z0-9_]{0,39}$/`, excluding `bookmark_\d+`). */
   bookmark?: string;
+  /** First-line (positive, `w:firstLine`) or hanging (negative, `w:hanging`) indentation in CSS pixels (`px`). */
+  firstLineIndentPx?: number;
+  /** Paragraph right/end indentation in CSS pixels (`px`). */
+  indentEndPx?: number;
   /** Paragraph left/start indentation in CSS pixels (`px`). */
   indentPx?: number;
   /** Keep all lines of this paragraph together on one page (`w:keepLines`). */
@@ -59,6 +63,10 @@ export type DocxBlockProps = Readonly<{
   lineHeight?: number;
   /** Force a page break immediately before this paragraph (`w:pageBreakBefore`). */
   pageBreakBefore?: boolean;
+  /** Vertical spacing after the paragraph in CSS pixels (`px`, `w:spacing/@w:after`). */
+  spaceAfterPx?: number;
+  /** Vertical spacing before the paragraph in CSS pixels (`px`, `w:spacing/@w:before`). */
+  spaceBeforePx?: number;
   /** Control widow/orphan lines (`w:widowControl`; `false` emits `w:val="0"`). */
   widowControl?: boolean;
 }>;
@@ -205,6 +213,10 @@ export type DocxBlock =
       children: readonly DocxInline[];
       /** Optional language identifier when `isCodeBlock` is true. */
       codeLanguage?: string;
+      /** First-line (positive, `w:firstLine`) or hanging (negative, `w:hanging`) indentation in CSS pixels (`px`). */
+      firstLineIndentPx?: number;
+      /** Right/end indentation in CSS pixels (`px`). */
+      indentEndPx?: number;
       /** Left/start indentation in CSS pixels (`px`). */
       indentPx?: number;
       /** Mark this paragraph as part of a fenced code block. */
@@ -222,6 +234,10 @@ export type DocxBlock =
       pageBreakBefore?: boolean;
       /** Preserve leading, trailing, and repeated spaces on runs. */
       preserveWhitespace?: boolean;
+      /** Vertical spacing after the paragraph in CSS pixels (`px`, `w:spacing/@w:after`). */
+      spaceAfterPx?: number;
+      /** Vertical spacing before the paragraph in CSS pixels (`px`, `w:spacing/@w:before`). */
+      spaceBeforePx?: number;
       /** Word built-in paragraph style name. */
       style?:
         | 'Heading1'
@@ -328,12 +344,16 @@ export type DocxImportListInfo = Readonly<{
 export type DocxImportBlockProps = Readonly<{
   align?: DocxBlockProps['align'];
   bookmark?: string;
+  firstLineIndentPx?: number;
+  indentEndPx?: number;
   indentPx?: number;
   keepLines?: boolean;
   keepNext?: boolean;
   lineHeight?: number;
   list?: DocxImportListInfo;
   pageBreakBefore?: boolean;
+  spaceAfterPx?: number;
+  spaceBeforePx?: number;
   widowControl?: boolean;
 }>;
 

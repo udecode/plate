@@ -30,11 +30,26 @@ import {
   selectsCodeBlock,
   type IndentShiftPlan,
 } from '../../../internal/plugin/indentShift';
-import { isHtmlContainerBoundary } from '../../../lib/plugins/html/htmlMatcher.internal';
+import { isTextBlockElement } from '../../../internal/plugin/pluginFormatOperation';
 import { BaseBlockquotePlugin } from '../../basic-nodes';
 import { formatting } from '../../basic-styles';
-import { cssUnitToPx, readHtmlMarginIndent } from './indentHtml.internal';
-import { isPositiveSafeInteger, toIndentLevel } from './indentLevel.internal';
+import {
+  cssUnitToPx,
+  decodeHtmlIndentProps,
+  encodeHtmlIndentProps,
+  HTML_FIRST_LINE_INDENT_ATTR,
+  HTML_INDENT_END_ATTR,
+  HTML_INDENT_START_ATTR,
+} from './indentHtml.internal';
+import {
+  clampIndentPxToMax,
+  clampToIndentMax,
+  isExactIndentStep,
+  isNonZeroIndentPx,
+  isPositiveIndentPx,
+  isPositiveSafeInteger,
+  toIndentLevel,
+} from './indentLevel.internal';
 
 /** Options for increasing, decreasing, setting, or clearing block indentation. */
 export type IndentChangeOptions = {
@@ -42,6 +57,16 @@ export type IndentChangeOptions = {
   match?: NodeMatchPredicate<Element>;
   mode?: 'all' | 'highest' | 'lowest';
 };
+
+/** Input for updating continuous paragraph indents in CSS pixels (`px`). */
+export type ParagraphIndentInput = Readonly<{
+  /** Positive for first-line indent, negative for hanging indent, `0` or `null` to clear. */
+  firstLineIndent?: number | null;
+  /** Positive for inline-end/right indent, `0` or `null` to clear. */
+  indentEnd?: number | null;
+  /** Positive for continuous inline-start/left indent (replaces discrete `indent` on non-list blocks), `0` or `null` to clear. */
+  indentStart?: number | null;
+}>;
 
 /** Configuration state for block margin indentation. */
 export type IndentPluginState = {
@@ -109,34 +134,56 @@ const isInListFamily = (
   return false;
 };
 
-const clampToIndentMax = (
-  level: number,
-  indentMax: number | null
-): number | null => {
-  if (typeof indentMax !== 'number' || !Number.isFinite(indentMax)) {
-    return level;
-  }
-
-  const max = Math.trunc(indentMax);
-
-  if (max <= 0) return null;
-
-  return Math.min(level, max);
-};
-
 const resolveOffsetPx = (offset = 24, unit = 'px'): number =>
   cssUnitToPx(offset, unit) ?? offset;
 
-/** Schema, commands, shortcuts, and HTML codec for block margin indentation. */
+/** Schema, commands, shortcuts, and HTML/DOCX codecs for discrete and continuous block indentation. */
 export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
-  contributions: [formatting.of({ block: ['indent'] })],
+  contributions: [
+    formatting.of({
+      block: ['indent', 'indentStart', 'indentEnd', 'firstLineIndent'],
+    }),
+  ],
   initialState,
   schema: ({ targetElementTypes }) => ({
     properties: {
+      firstLineIndent: schema.elementProperty(
+        property.number({
+          validate: isNonZeroIndentPx,
+          validationVersion: 1,
+        }),
+        {
+          landing: 'rebase',
+          target: target.types(targetElementTypes),
+          typeChange: 'preserve-if-allowed',
+        }
+      ),
       indent: schema.elementProperty(
         property.number({
           validate: isPositiveSafeInteger,
           validationVersion: 2,
+        }),
+        {
+          landing: 'rebase',
+          target: target.types(targetElementTypes),
+          typeChange: 'preserve-if-allowed',
+        }
+      ),
+      indentEnd: schema.elementProperty(
+        property.number({
+          validate: isPositiveIndentPx,
+          validationVersion: 1,
+        }),
+        {
+          landing: 'rebase',
+          target: target.types(targetElementTypes),
+          typeChange: 'preserve-if-allowed',
+        }
+      ),
+      indentStart: schema.elementProperty(
+        property.number({
+          validate: isPositiveIndentPx,
+          validationVersion: 1,
         }),
         {
           landing: 'rebase',
@@ -150,11 +197,47 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
   inject: {
     isBlock: true,
     nodeProps: {
+      nodeKey: 'indent',
       styleKey: 'marginInlineStart',
-      transformNodeValue: ({ store, nodeValue }) => {
+      transformNodeValue: ({ nodeValue, store }) => {
+        if (!isPositiveSafeInteger(nodeValue)) return undefined;
+
         const { offset = 24, unit = 'px' } = store.get();
 
         return Number(nodeValue) * offset + unit;
+      },
+      transformProps: ({ editor, element, props, store }) => {
+        if (!element) return props;
+
+        const { offset = 24, unit = 'px' } = store.get();
+        const nextStyle: Record<string, unknown> = {
+          ...(props.style as Record<string, unknown> | undefined),
+        };
+        let changed = false;
+
+        if (!element.listType && isPositiveIndentPx(element.indentStart)) {
+          nextStyle.marginInlineStart = `${element.indentStart}px`;
+          changed = true;
+        } else if (isPositiveSafeInteger(element.indent)) {
+          nextStyle.marginInlineStart = Number(element.indent) * offset + unit;
+          changed = true;
+        }
+
+        if (isPositiveIndentPx(element.indentEnd)) {
+          nextStyle.marginInlineEnd = `${element.indentEnd}px`;
+          changed = true;
+        }
+
+        if (
+          !element.listType &&
+          isNonZeroIndentPx(element.firstLineIndent) &&
+          isTextBlockElement(element, editor.read.schema)
+        ) {
+          nextStyle.textIndent = `${element.firstLineIndent}px`;
+          changed = true;
+        }
+
+        return changed ? { ...props, style: nextStyle } : props;
       },
     },
   },
@@ -220,7 +303,13 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
         for (const key of plan.claimed) claimed.add(key);
       }
 
-      const genericWrites: Array<{ key: NodeKey; nextIndent: number }> = [];
+      const genericWrites: Array<{
+        clearStart?: boolean;
+        key: NodeKey;
+        nextIndent: number;
+      }> = [];
+      const { offset: stepOffset = 24, unit: stepUnit = 'px' } = store.get();
+      const offsetPx = resolveOffsetPx(stepOffset, stepUnit);
 
       for (const [node, path] of unclaimed()) {
         if (!ElementApi.isElement(node)) continue;
@@ -231,6 +320,31 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
           !key ||
           hasNonWritableBlock(editor, path, root, { descendants: true })
         ) {
+          continue;
+        }
+
+        const currentIndentStart = tx.schema.getProperty(
+          node,
+          pluginSchema.properties.indentStart
+        );
+        const hasStart =
+          !isInListFamily(tx, path) && isPositiveIndentPx(currentIndentStart);
+
+        if (hasStart) {
+          if (normalizedMax !== null && normalizedMax <= 0) {
+            genericWrites.push({ clearStart: true, key, nextIndent: 0 });
+            continue;
+          }
+
+          const stepRatio = offsetPx > 0 ? currentIndentStart / offsetPx : 0;
+          const rawNext =
+            offset > 0 ? Math.floor(stepRatio) + 1 : Math.ceil(stepRatio) - 1;
+          const nextIndent = Math.max(
+            0,
+            normalizedMax !== null ? Math.min(rawNext, normalizedMax) : rawNext
+          );
+
+          genericWrites.push({ clearStart: true, key, nextIndent });
           continue;
         }
 
@@ -271,7 +385,10 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
         if (plan.apply(tx)) changed = true;
       }
 
-      for (const { key, nextIndent } of genericWrites) {
+      for (const { clearStart, key, nextIndent } of genericWrites) {
+        if (clearStart) {
+          tx.nodes.unset('indentStart', { at: key });
+        }
         if (nextIndent <= 0) {
           tx.nodes.unset('indent', { at: key });
         } else {
@@ -293,7 +410,7 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
         tx.view.root(),
         tx.selection()
       );
-      const keysToClear: NodeKey[] = [];
+      const writes: Array<{ key: NodeKey; props: string[] }> = [];
 
       for (const [node, path] of entries) {
         if (!ElementApi.isElement(node)) continue;
@@ -302,25 +419,51 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
 
         if (
           !key ||
-          hasNonWritableBlock(editor, path, root, { descendants: true }) ||
-          isInListFamily(tx, path)
+          hasNonWritableBlock(editor, path, root, { descendants: true })
         ) {
           continue;
+        }
+
+        const inList = isInListFamily(tx, path);
+        const toClear: string[] = [];
+
+        if (
+          !inList &&
+          tx.schema.getProperty(node, pluginSchema.properties.indent) !==
+            undefined
+        ) {
+          toClear.push('indent');
         }
         if (
-          tx.schema.getProperty(node, pluginSchema.properties.indent) ===
+          tx.schema.getProperty(node, pluginSchema.properties.indentStart) !==
           undefined
         ) {
-          continue;
+          toClear.push('indentStart');
+        }
+        if (
+          tx.schema.getProperty(node, pluginSchema.properties.indentEnd) !==
+          undefined
+        ) {
+          toClear.push('indentEnd');
+        }
+        if (
+          tx.schema.getProperty(
+            node,
+            pluginSchema.properties.firstLineIndent
+          ) !== undefined
+        ) {
+          toClear.push('firstLineIndent');
         }
 
-        keysToClear.push(key);
+        if (toClear.length > 0) {
+          writes.push({ key, props: toClear });
+        }
       }
 
-      if (keysToClear.length === 0) return false;
+      if (writes.length === 0) return false;
 
-      for (const key of keysToClear) {
-        tx.nodes.unset('indent', { at: key });
+      for (const { key, props } of writes) {
+        tx.nodes.unset(props, { at: key });
       }
 
       return true;
@@ -348,7 +491,7 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
         tx.view.root(),
         tx.selection()
       );
-      const keysToSet: NodeKey[] = [];
+      const keysToSet: Array<{ clearStart: boolean; key: NodeKey }> = [];
 
       for (const [node, path] of entries) {
         if (!ElementApi.isElement(node)) continue;
@@ -367,19 +510,123 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
           node,
           pluginSchema.properties.indent
         );
+        const hasStart =
+          tx.schema.getProperty(node, pluginSchema.properties.indentStart) !==
+          undefined;
 
-        if (currentIndent === clamped) continue;
+        if (currentIndent === clamped && !hasStart) continue;
 
-        keysToSet.push(key);
+        keysToSet.push({ clearStart: hasStart, key });
       }
 
       if (keysToSet.length === 0) return false;
 
-      for (const key of keysToSet) {
+      for (const { clearStart, key } of keysToSet) {
+        if (clearStart) tx.nodes.unset('indentStart', { at: key });
         tx.nodes.set({ indent: clamped }, { at: key });
       }
 
       return true;
+    };
+
+    const setParagraphIndent = (
+      values: ParagraphIndentInput,
+      options: IndentChangeOptions = {}
+    ): boolean => {
+      const entries = readEntries(options);
+
+      if (entries.length === 0) return false;
+
+      const { indentMax, offset = 24, unit = 'px' } = store.get();
+      const offsetPx = resolveOffsetPx(offset, unit);
+      const root = resolveTargetRoot(
+        options.at,
+        tx.view.root(),
+        tx.selection()
+      );
+      let changed = false;
+
+      for (const [node, path] of entries) {
+        if (!ElementApi.isElement(node)) continue;
+
+        const key = tx.key(node);
+
+        if (
+          !key ||
+          hasNonWritableBlock(editor, path, root, { descendants: true })
+        ) {
+          continue;
+        }
+
+        const inList = isInListFamily(tx, path);
+        const toSet: Record<string, number> = {};
+        const toUnset: string[] = [];
+
+        if (values.indentStart !== undefined && !inList) {
+          if (
+            values.indentStart === null ||
+            (typeof values.indentStart === 'number' &&
+              Number.isFinite(values.indentStart) &&
+              values.indentStart <= 0)
+          ) {
+            if (node.indentStart !== undefined) toUnset.push('indentStart');
+            if (node.indent !== undefined) toUnset.push('indent');
+          } else if (isPositiveIndentPx(values.indentStart)) {
+            const clamped = clampIndentPxToMax(
+              values.indentStart,
+              indentMax,
+              offsetPx
+            );
+
+            if (clamped === null) {
+              if (node.indentStart !== undefined) toUnset.push('indentStart');
+            } else if (node.indentStart !== clamped) {
+              toSet.indentStart = clamped;
+            }
+            if (node.indent !== undefined) toUnset.push('indent');
+          }
+        }
+
+        if (values.indentEnd !== undefined) {
+          if (
+            values.indentEnd === null ||
+            (typeof values.indentEnd === 'number' &&
+              Number.isFinite(values.indentEnd) &&
+              values.indentEnd <= 0)
+          ) {
+            if (node.indentEnd !== undefined) toUnset.push('indentEnd');
+          } else if (
+            isPositiveIndentPx(values.indentEnd) &&
+            node.indentEnd !== values.indentEnd
+          ) {
+            toSet.indentEnd = values.indentEnd;
+          }
+        }
+
+        if (values.firstLineIndent !== undefined && !inList) {
+          if (values.firstLineIndent === null || values.firstLineIndent === 0) {
+            if (node.firstLineIndent !== undefined) {
+              toUnset.push('firstLineIndent');
+            }
+          } else if (
+            isNonZeroIndentPx(values.firstLineIndent) &&
+            node.firstLineIndent !== values.firstLineIndent
+          ) {
+            toSet.firstLineIndent = values.firstLineIndent;
+          }
+        }
+
+        if (Object.keys(toSet).length > 0) {
+          tx.nodes.set(toSet, { at: key });
+          changed = true;
+        }
+        if (toUnset.length > 0) {
+          tx.nodes.unset(toUnset, { at: key });
+          changed = true;
+        }
+      }
+
+      return changed;
     };
 
     return {
@@ -391,124 +638,123 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
         change(1, options)
       ),
       set: txLocate(locateAt(1), set),
+      setParagraphIndent: txLocate(locateAt(1), setParagraphIndent),
     };
   },
   formats: ({ defineFormats }) =>
     defineFormats({
-      docx: {
-        decode: ({ pluginState, props }) => {
-          if (props.list) {
-            return (
-              clampToIndentMax(props.list.indent, pluginState.indentMax) ??
-              undefined
-            );
-          }
-          if (
-            typeof props.indentPx !== 'number' ||
-            !Number.isFinite(props.indentPx) ||
-            props.indentPx <= 0
-          ) {
-            return undefined;
-          }
-
-          const offsetPx = resolveOffsetPx(
-            pluginState.offset,
-            pluginState.unit
-          );
-
-          if (offsetPx <= 0) return undefined;
-
-          const level = toIndentLevel(Math.round(props.indentPx / offsetPx));
-
-          return level === undefined
-            ? undefined
-            : (clampToIndentMax(level, pluginState.indentMax) ?? undefined);
-        },
-        encode: ({ pluginState, value }) => {
-          if (!isPositiveSafeInteger(value)) return null;
-          const offsetPx = resolveOffsetPx(
-            pluginState.offset,
-            pluginState.unit
-          );
-
-          return offsetPx > 0 ? { indentPx: value * offsetPx } : null;
-        },
-      },
-      html: {
-        decode: ({ element, pluginState, preserve, registry }) => {
-          const clampDecoded = (level: number | undefined) => {
-            if (level === undefined) return undefined;
-
-            const { indentMax } = pluginState;
-
-            if (
-              element.tagName === 'LI' &&
-              registry.has(PLUGINS.list) &&
-              typeof indentMax === 'number' &&
-              Number.isFinite(indentMax) &&
-              Math.trunc(indentMax) <= 0
-            ) {
-              return level;
+      docx: [
+        {
+          decode: ({ pluginState, props }) => {
+            if (props.list) {
+              return (
+                clampToIndentMax(props.list.indent, pluginState.indentMax) ??
+                undefined
+              );
+            }
+            if (!isPositiveIndentPx(props.indentPx)) {
+              return undefined;
             }
 
-            return clampToIndentMax(level, indentMax) ?? undefined;
-          };
+            const offsetPx = resolveOffsetPx(
+              pluginState.offset,
+              pluginState.unit
+            );
 
-          const dataIndent = element.getAttribute('data-editor-html-indent');
-          const parsedDataIndent =
-            dataIndent !== null ? toIndentLevel(Number(dataIndent)) : undefined;
+            if (!isExactIndentStep(props.indentPx, offsetPx)) {
+              return undefined;
+            }
 
-          if (parsedDataIndent !== undefined) {
-            preserve('data-editor-html-indent');
+            const level = toIndentLevel(Math.round(props.indentPx / offsetPx));
 
-            return clampDecoded(parsedDataIndent);
-          }
+            return level === undefined
+              ? undefined
+              : (clampToIndentMax(level, pluginState.indentMax) ?? undefined);
+          },
+          encode: ({ node, pluginState, value }) => {
+            if (!isPositiveSafeInteger(value)) return null;
+            if (isPositiveIndentPx(node.indentStart)) return null;
+            const offsetPx = resolveOffsetPx(
+              pluginState.offset,
+              pluginState.unit
+            );
 
-          const ariaLevel = element.getAttribute('aria-level');
-          const parsedAriaLevel =
-            ariaLevel !== null ? toIndentLevel(Number(ariaLevel)) : undefined;
-
-          if (parsedAriaLevel !== undefined) {
-            return clampDecoded(parsedAriaLevel);
-          }
-
-          const marginIndent = readHtmlMarginIndent(element, pluginState);
-
-          if (marginIndent !== undefined) return clampDecoded(marginIndent);
-          if (element.tagName !== 'LI' || !registry.has(PLUGINS.list)) {
-            return undefined;
-          }
-
-          let depth = 0;
-
-          // A list inside a block container (quote, table cell, details, etc.)
-          // starts its own nesting depth.
-          for (
-            let parent = element.parentElement;
-            parent && !isHtmlContainerBoundary(parent);
-            parent = parent.parentElement
-          ) {
-            if (parent.tagName === 'UL' || parent.tagName === 'OL') depth += 1;
-          }
-
-          return clampDecoded(toIndentLevel(depth));
+            return offsetPx > 0 ? { indentPx: value * offsetPx } : null;
+          },
+          property: 'indent',
         },
-        encode: ({ pluginState, value }) => {
-          const { offset = 24, unit = 'px' } = pluginState;
+        {
+          decode: ({ pluginState, props }) => {
+            if (props.list || !isPositiveIndentPx(props.indentPx)) {
+              return undefined;
+            }
 
-          // Word and Outlook ignore margin-inline-start, so copied and
-          // serialized HTML keeps a physical margin.
-          return {
-            attributes: { 'data-editor-html-indent': value },
-            style: { marginLeft: value * offset + unit },
-          };
+            const offsetPx = resolveOffsetPx(
+              pluginState.offset,
+              pluginState.unit
+            );
+
+            if (isExactIndentStep(props.indentPx, offsetPx)) {
+              return undefined;
+            }
+
+            return (
+              clampIndentPxToMax(
+                props.indentPx,
+                pluginState.indentMax,
+                offsetPx
+              ) ?? undefined
+            );
+          },
+          encode: ({ value }) =>
+            isPositiveIndentPx(value) ? { indentPx: value } : null,
+          property: 'indentStart',
         },
+        {
+          decode: ({ props }) =>
+            isPositiveIndentPx(props.indentEndPx)
+              ? props.indentEndPx
+              : undefined,
+          encode: ({ value }) =>
+            isPositiveIndentPx(value) ? { indentEndPx: value } : null,
+          property: 'indentEnd',
+        },
+        {
+          decode: ({ props }) =>
+            !props.list && isNonZeroIndentPx(props.firstLineIndentPx)
+              ? props.firstLineIndentPx
+              : undefined,
+          encode: ({ node, value }) =>
+            !node.listType && isNonZeroIndentPx(value)
+              ? { firstLineIndentPx: value }
+              : null,
+          property: 'firstLineIndent',
+        },
+      ],
+      html: {
+        decode: ({ element, pluginState, preserve, registry }) =>
+          decodeHtmlIndentProps({
+            element,
+            hasListPlugin: registry.has(PLUGINS.list),
+            isWordPaste: Boolean(
+              element.closest('[data-editor-word-paste="true"]')
+            ),
+            pluginState,
+            preserve,
+          }),
+        encode: ({ pluginState, preserve, values }) =>
+          encodeHtmlIndentProps({ pluginState, preserve, values }),
         match: [
           { attributes: { 'aria-level': true } },
           { attributes: { 'data-editor-html-indent': true } },
+          { attributes: { [HTML_INDENT_START_ATTR]: true } },
+          { attributes: { [HTML_INDENT_END_ATTR]: true } },
+          { attributes: { [HTML_FIRST_LINE_INDENT_ATTR]: true } },
           { style: { marginInlineStart: '*' } },
+          { style: { marginInlineEnd: '*' } },
           { style: { marginLeft: '*' } },
           { style: { marginRight: '*' } },
+          { style: { textIndent: '*' } },
           { tag: 'li' },
         ],
       },
@@ -537,7 +783,7 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
 
       if (
         !blockKey ||
-        !element.indent ||
+        (!element.indent && !element.indentStart) ||
         element.listType ||
         element.type !== indentEditor.plugin(BaseParagraphPlugin).schema.type ||
         !getInjectMatch(indentEditor, plugin)(element) ||
@@ -591,7 +837,9 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
 
         if (entries.length === 0 || selectsCodeBlock(view)) return false;
 
-        if (entries.every(([element]) => !element.indent)) {
+        if (
+          entries.every(([element]) => !element.indent && !element.indentStart)
+        ) {
           const quote = view.plugin(BaseBlockquotePlugin);
           const inQuote =
             quote.installed &&
@@ -632,22 +880,51 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
           return;
         }
 
-        const { indentMax } = editor.plugin(BaseIndentPlugin).store.get();
-        const { indent } = node;
+        const {
+          indentMax,
+          offset = 24,
+          unit = 'px',
+        } = editor.plugin(BaseIndentPlugin).store.get();
+        const { firstLineIndent, indent, indentStart } = node;
+        const inList = isInListFamily(tx, path);
 
-        if (
-          typeof indentMax === 'number' &&
-          Number.isFinite(indentMax) &&
-          typeof indent === 'number'
-        ) {
+        if (inList) {
+          const toRemove: string[] = [];
+
+          if (indentStart !== undefined) toRemove.push('indentStart');
+          if (firstLineIndent !== undefined) toRemove.push('firstLineIndent');
+          if (toRemove.length > 0) {
+            tx.nodes.unset(toRemove, { at: path });
+          }
+
+          return;
+        }
+
+        if (indent !== undefined && indentStart !== undefined) {
+          tx.nodes.unset('indent', { at: path });
+        }
+
+        if (typeof indentMax === 'number' && Number.isFinite(indentMax)) {
           const max = Math.trunc(indentMax);
+          const offsetPx = resolveOffsetPx(offset, unit);
 
           if (max <= 0) {
-            if (!isInListFamily(tx, path)) {
-              tx.nodes.unset('indent', { at: path });
+            const toRemove: string[] = [];
+
+            if (typeof indent === 'number') toRemove.push('indent');
+            if (typeof indentStart === 'number') toRemove.push('indentStart');
+            if (toRemove.length > 0) tx.nodes.unset(toRemove, { at: path });
+          } else {
+            if (typeof indent === 'number' && indent > max) {
+              tx.nodes.set({ indent: max }, { at: path });
             }
-          } else if (indent > max) {
-            tx.nodes.set({ indent: max }, { at: path });
+            if (
+              typeof indentStart === 'number' &&
+              offsetPx > 0 &&
+              indentStart > max * offsetPx
+            ) {
+              tx.nodes.set({ indentStart: max * offsetPx }, { at: path });
+            }
           }
         }
       },

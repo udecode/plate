@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-paragraph-spacing-indents-keep-with-next",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-paragraph-spacing-indents-keep-with-next.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add paragraph spacing, continuous/first-line/hanging/right indents, and keep-with-next toolbar controls",
+  "targets": [
+    {
+      "name": "indent-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/indent-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "line-height-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/line-height-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "line-height-kit",
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for line-height-kit."
+        }
+      ]
+    },
+    {
+      "name": "page-chrome-kit",
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for page-chrome-kit."
+        }
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-indent-toolbar-paragraph-spacing-continuous-first-c537517d",
+      "kind": "new",
+      "summary": "Add paragraph spacing, continuous/first-line/hanging/right indents, and keep-with-next toolbar controls",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "indent-toolbar-button",
+        "line-height-toolbar-button",
+        "line-height-kit",
+        "page-chrome-kit"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-paragraph-spacing-indents-keep-with-next",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -34,9 +34,16 @@
           "materializedPropertyIds": [],
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
+            "element:firstLineIndent@72c7b9bd8dcb6acd",
             "element:indent@61aa182cc298c12d",
+            "element:indentEnd@f93647a54d434fa0",
+            "element:indentStart@08701bb318f61439",
+            "element:keepLinesTogether@64587b5e1fbd816b",
+            "element:keepWithNext@96ed96a6daa7ad05",
+            "element:pageBreakBefore@c481c9faecfd5a5e",
             "element:textAlign@871f1e8366351f0d",
             "element:url@b09f563d04864a0d",
+            "element:widowControl@4fc41fe4e4af1888",
             "element:width@d289fcde94c1475e"
           ]
         },
@@ -49,9 +56,16 @@
         ],
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
+          "element:firstLineIndent@72c7b9bd8dcb6acd",
           "element:indent@61aa182cc298c12d",
+          "element:indentEnd@f93647a54d434fa0",
+          "element:indentStart@08701bb318f61439",
+          "element:keepLinesTogether@64587b5e1fbd816b",
+          "element:keepWithNext@96ed96a6daa7ad05",
+          "element:pageBreakBefore@c481c9faecfd5a5e",
           "element:textAlign@871f1e8366351f0d",
           "element:url@b09f563d04864a0d",
+          "element:widowControl@4fc41fe4e4af1888",
           "element:width@d289fcde94c1475e"
         ],
         "slice": {
@@ -108,13 +122,20 @@
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
             "element:checked@27aba7d85c07a755",
+            "element:firstLineIndent@72c7b9bd8dcb6acd",
             "element:indent@61aa182cc298c12d",
+            "element:indentEnd@f93647a54d434fa0",
+            "element:indentStart@08701bb318f61439",
+            "element:keepLinesTogether@64587b5e1fbd816b",
+            "element:keepWithNext@96ed96a6daa7ad05",
             "element:listId@9b99fbe8f1961aa5",
             "element:listLevels@58103d60961fa48f",
             "element:listRestart@425e4199dfc7aaa3",
             "element:listStart@072d58569c0d14a0",
             "element:listStyle@afa7cbce52a39675",
-            "element:listType@4d494d054d78b110"
+            "element:listType@4d494d054d78b110",
+            "element:pageBreakBefore@c481c9faecfd5a5e",
+            "element:widowControl@4fc41fe4e4af1888"
           ]
         },
         "groups": [
@@ -126,13 +147,20 @@
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
           "element:checked@27aba7d85c07a755",
+          "element:firstLineIndent@72c7b9bd8dcb6acd",
           "element:indent@61aa182cc298c12d",
+          "element:indentEnd@f93647a54d434fa0",
+          "element:indentStart@08701bb318f61439",
+          "element:keepLinesTogether@64587b5e1fbd816b",
+          "element:keepWithNext@96ed96a6daa7ad05",
           "element:listId@9b99fbe8f1961aa5",
           "element:listLevels@58103d60961fa48f",
           "element:listRestart@425e4199dfc7aaa3",
           "element:listStart@072d58569c0d14a0",
           "element:listStyle@afa7cbce52a39675",
-          "element:listType@4d494d054d78b110"
+          "element:listType@4d494d054d78b110",
+          "element:pageBreakBefore@c481c9faecfd5a5e",
+          "element:widowControl@4fc41fe4e4af1888"
         ],
         "slice": {
           "preserveContext": false,
@@ -189,9 +217,16 @@
             "element:actions@057b045ae5c0d425",
             "element:authored@0b98e5d9806e5194",
             "element:backgroundColor@abc86032ce5e8381",
+            "element:firstLineIndent@72c7b9bd8dcb6acd",
             "element:icon@b610536939eb3f13",
             "element:indent@61aa182cc298c12d",
-            "element:variant@7ed3805aa01a6807"
+            "element:indentEnd@f93647a54d434fa0",
+            "element:indentStart@08701bb318f61439",
+            "element:keepLinesTogether@64587b5e1fbd816b",
+            "element:keepWithNext@96ed96a6daa7ad05",
+            "element:pageBreakBefore@c481c9faecfd5a5e",
+            "element:variant@7ed3805aa01a6807",
+            "element:widowControl@4fc41fe4e4af1888"
           ]
         },
         "groups": [
@@ -204,9 +239,16 @@
           "element:actions@057b045ae5c0d425",
           "element:authored@0b98e5d9806e5194",
           "element:backgroundColor@abc86032ce5e8381",
+          "element:firstLineIndent@72c7b9bd8dcb6acd",
           "element:icon@b610536939eb3f13",
           "element:indent@61aa182cc298c12d",
-          "element:variant@7ed3805aa01a6807"
+          "element:indentEnd@f93647a54d434fa0",
+          "element:indentStart@08701bb318f61439",
+          "element:keepLinesTogether@64587b5e1fbd816b",
+          "element:keepWithNext@96ed96a6daa7ad05",
+          "element:pageBreakBefore@c481c9faecfd5a5e",
+          "element:variant@7ed3805aa01a6807",
+          "element:widowControl@4fc41fe4e4af1888"
         ],
         "slice": {
           "preserveContext": false,
@@ -244,7 +286,12 @@
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
             "element:checked@27aba7d85c07a755",
+            "element:firstLineIndent@72c7b9bd8dcb6acd",
             "element:indent@61aa182cc298c12d",
+            "element:indentEnd@f93647a54d434fa0",
+            "element:indentStart@08701bb318f61439",
+            "element:keepLinesTogether@64587b5e1fbd816b",
+            "element:keepWithNext@96ed96a6daa7ad05",
             "element:language@f075c3fe4239c09c",
             "element:listId@9b99fbe8f1961aa5",
             "element:listLevels@58103d60961fa48f",
@@ -252,7 +299,9 @@
             "element:listStart@072d58569c0d14a0",
             "element:listStyle@afa7cbce52a39675",
             "element:listType@4d494d054d78b110",
-            "element:meta@3876fc6602e1797d"
+            "element:meta@3876fc6602e1797d",
+            "element:pageBreakBefore@c481c9faecfd5a5e",
+            "element:widowControl@4fc41fe4e4af1888"
           ]
         },
         "groups": [
@@ -265,7 +314,12 @@
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
           "element:checked@27aba7d85c07a755",
+          "element:firstLineIndent@72c7b9bd8dcb6acd",
           "element:indent@61aa182cc298c12d",
+          "element:indentEnd@f93647a54d434fa0",
+          "element:indentStart@08701bb318f61439",
+          "element:keepLinesTogether@64587b5e1fbd816b",
+          "element:keepWithNext@96ed96a6daa7ad05",
           "element:language@f075c3fe4239c09c",
           "element:listId@9b99fbe8f1961aa5",
           "element:listLevels@58103d60961fa48f",
@@ -273,7 +327,9 @@
           "element:listStart@072d58569c0d14a0",
           "element:listStyle@afa7cbce52a39675",
           "element:listType@4d494d054d78b110",
-          "element:meta@3876fc6602e1797d"
+          "element:meta@3876fc6602e1797d",
+          "element:pageBreakBefore@c481c9faecfd5a5e",
+          "element:widowControl@4fc41fe4e4af1888"
         ],
         "slice": {
           "preserveContext": true,
@@ -378,7 +434,14 @@
           "materializedPropertyIds": [],
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
-            "element:indent@61aa182cc298c12d"
+            "element:firstLineIndent@72c7b9bd8dcb6acd",
+            "element:indent@61aa182cc298c12d",
+            "element:indentEnd@f93647a54d434fa0",
+            "element:indentStart@08701bb318f61439",
+            "element:keepLinesTogether@64587b5e1fbd816b",
+            "element:keepWithNext@96ed96a6daa7ad05",
+            "element:pageBreakBefore@c481c9faecfd5a5e",
+            "element:widowControl@4fc41fe4e4af1888"
           ]
         },
         "groups": [
@@ -389,7 +452,14 @@
         ],
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
-          "element:indent@61aa182cc298c12d"
+          "element:firstLineIndent@72c7b9bd8dcb6acd",
+          "element:indent@61aa182cc298c12d",
+          "element:indentEnd@f93647a54d434fa0",
+          "element:indentStart@08701bb318f61439",
+          "element:keepLinesTogether@64587b5e1fbd816b",
+          "element:keepWithNext@96ed96a6daa7ad05",
+          "element:pageBreakBefore@c481c9faecfd5a5e",
+          "element:widowControl@4fc41fe4e4af1888"
         ],
         "slice": {
           "preserveContext": false,
@@ -527,13 +597,20 @@
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
             "element:checked@27aba7d85c07a755",
+            "element:firstLineIndent@72c7b9bd8dcb6acd",
             "element:indent@61aa182cc298c12d",
+            "element:indentEnd@f93647a54d434fa0",
+            "element:indentStart@08701bb318f61439",
+            "element:keepLinesTogether@64587b5e1fbd816b",
+            "element:keepWithNext@96ed96a6daa7ad05",
             "element:listId@9b99fbe8f1961aa5",
             "element:listLevels@58103d60961fa48f",
             "element:listRestart@425e4199dfc7aaa3",
             "element:listStart@072d58569c0d14a0",
             "element:listStyle@afa7cbce52a39675",
-            "element:listType@4d494d054d78b110"
+            "element:listType@4d494d054d78b110",
+            "element:pageBreakBefore@c481c9faecfd5a5e",
+            "element:widowControl@4fc41fe4e4af1888"
           ]
         },
         "groups": [
@@ -545,13 +622,20 @@
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
           "element:checked@27aba7d85c07a755",
+          "element:firstLineIndent@72c7b9bd8dcb6acd",
           "element:indent@61aa182cc298c12d",
+          "element:indentEnd@f93647a54d434fa0",
+          "element:indentStart@08701bb318f61439",
+          "element:keepLinesTogether@64587b5e1fbd816b",
+          "element:keepWithNext@96ed96a6daa7ad05",
           "element:listId@9b99fbe8f1961aa5",
           "element:listLevels@58103d60961fa48f",
           "element:listRestart@425e4199dfc7aaa3",
           "element:listStart@072d58569c0d14a0",
           "element:listStyle@afa7cbce52a39675",
-          "element:listType@4d494d054d78b110"
+          "element:listType@4d494d054d78b110",
+          "element:pageBreakBefore@c481c9faecfd5a5e",
+          "element:widowControl@4fc41fe4e4af1888"
         ],
         "slice": {
           "preserveContext": false,
@@ -588,8 +672,15 @@
           ],
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
+            "element:firstLineIndent@72c7b9bd8dcb6acd",
             "element:indent@61aa182cc298c12d",
-            "element:latex@6c61d1f3c8305dce"
+            "element:indentEnd@f93647a54d434fa0",
+            "element:indentStart@08701bb318f61439",
+            "element:keepLinesTogether@64587b5e1fbd816b",
+            "element:keepWithNext@96ed96a6daa7ad05",
+            "element:latex@6c61d1f3c8305dce",
+            "element:pageBreakBefore@c481c9faecfd5a5e",
+            "element:widowControl@4fc41fe4e4af1888"
           ]
         },
         "groups": [
@@ -600,8 +691,15 @@
         ],
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
+          "element:firstLineIndent@72c7b9bd8dcb6acd",
           "element:indent@61aa182cc298c12d",
-          "element:latex@6c61d1f3c8305dce"
+          "element:indentEnd@f93647a54d434fa0",
+          "element:indentStart@08701bb318f61439",
+          "element:keepLinesTogether@64587b5e1fbd816b",
+          "element:keepWithNext@96ed96a6daa7ad05",
+          "element:latex@6c61d1f3c8305dce",
+          "element:pageBreakBefore@c481c9faecfd5a5e",
+          "element:widowControl@4fc41fe4e4af1888"
         ],
         "slice": {
           "preserveContext": false,
@@ -642,9 +740,16 @@
           "materializedPropertyIds": [],
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
+            "element:firstLineIndent@72c7b9bd8dcb6acd",
             "element:indent@61aa182cc298c12d",
+            "element:indentEnd@f93647a54d434fa0",
+            "element:indentStart@08701bb318f61439",
+            "element:keepLinesTogether@64587b5e1fbd816b",
+            "element:keepWithNext@96ed96a6daa7ad05",
             "element:name@1069a658ff703b9d",
+            "element:pageBreakBefore@c481c9faecfd5a5e",
             "element:url@88fa4e556f36a1b7",
+            "element:widowControl@4fc41fe4e4af1888",
             "element:width@b3737226e8fe3a6e"
           ]
         },
@@ -657,9 +762,16 @@
         ],
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
+          "element:firstLineIndent@72c7b9bd8dcb6acd",
           "element:indent@61aa182cc298c12d",
+          "element:indentEnd@f93647a54d434fa0",
+          "element:indentStart@08701bb318f61439",
+          "element:keepLinesTogether@64587b5e1fbd816b",
+          "element:keepWithNext@96ed96a6daa7ad05",
           "element:name@1069a658ff703b9d",
+          "element:pageBreakBefore@c481c9faecfd5a5e",
           "element:url@88fa4e556f36a1b7",
+          "element:widowControl@4fc41fe4e4af1888",
           "element:width@b3737226e8fe3a6e"
         ],
         "slice": {
@@ -715,7 +827,11 @@
           "materializedPropertyIds": [],
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
-            "element:ref@3b0dc884d77d0966"
+            "element:keepLinesTogether@64587b5e1fbd816b",
+            "element:keepWithNext@96ed96a6daa7ad05",
+            "element:pageBreakBefore@c481c9faecfd5a5e",
+            "element:ref@3b0dc884d77d0966",
+            "element:widowControl@4fc41fe4e4af1888"
           ]
         },
         "groups": [
@@ -726,7 +842,11 @@
         ],
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
-          "element:ref@3b0dc884d77d0966"
+          "element:keepLinesTogether@64587b5e1fbd816b",
+          "element:keepWithNext@96ed96a6daa7ad05",
+          "element:pageBreakBefore@c481c9faecfd5a5e",
+          "element:ref@3b0dc884d77d0966",
+          "element:widowControl@4fc41fe4e4af1888"
         ],
         "slice": {
           "preserveContext": false,
@@ -814,7 +934,12 @@
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
             "element:checked@27aba7d85c07a755",
+            "element:firstLineIndent@72c7b9bd8dcb6acd",
             "element:indent@61aa182cc298c12d",
+            "element:indentEnd@f93647a54d434fa0",
+            "element:indentStart@08701bb318f61439",
+            "element:keepLinesTogether@64587b5e1fbd816b",
+            "element:keepWithNext@96ed96a6daa7ad05",
             "element:level@94a59f5f3986e008",
             "element:lineHeight@6366f6699ad903fe",
             "element:listId@9b99fbe8f1961aa5",
@@ -823,7 +948,11 @@
             "element:listStart@072d58569c0d14a0",
             "element:listStyle@afa7cbce52a39675",
             "element:listType@4d494d054d78b110",
-            "element:textAlign@871f1e8366351f0d"
+            "element:pageBreakBefore@c481c9faecfd5a5e",
+            "element:spaceAfter@1928e4a05a108d87",
+            "element:spaceBefore@3e6f60cc4119ef22",
+            "element:textAlign@871f1e8366351f0d",
+            "element:widowControl@4fc41fe4e4af1888"
           ]
         },
         "groups": [
@@ -836,7 +965,12 @@
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
           "element:checked@27aba7d85c07a755",
+          "element:firstLineIndent@72c7b9bd8dcb6acd",
           "element:indent@61aa182cc298c12d",
+          "element:indentEnd@f93647a54d434fa0",
+          "element:indentStart@08701bb318f61439",
+          "element:keepLinesTogether@64587b5e1fbd816b",
+          "element:keepWithNext@96ed96a6daa7ad05",
           "element:level@94a59f5f3986e008",
           "element:lineHeight@6366f6699ad903fe",
           "element:listId@9b99fbe8f1961aa5",
@@ -845,7 +979,11 @@
           "element:listStart@072d58569c0d14a0",
           "element:listStyle@afa7cbce52a39675",
           "element:listType@4d494d054d78b110",
-          "element:textAlign@871f1e8366351f0d"
+          "element:pageBreakBefore@c481c9faecfd5a5e",
+          "element:spaceAfter@1928e4a05a108d87",
+          "element:spaceBefore@3e6f60cc4119ef22",
+          "element:textAlign@871f1e8366351f0d",
+          "element:widowControl@4fc41fe4e4af1888"
         ],
         "slice": {
           "preserveContext": false,
@@ -880,7 +1018,14 @@
           "materializedPropertyIds": [],
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
-            "element:indent@61aa182cc298c12d"
+            "element:firstLineIndent@72c7b9bd8dcb6acd",
+            "element:indent@61aa182cc298c12d",
+            "element:indentEnd@f93647a54d434fa0",
+            "element:indentStart@08701bb318f61439",
+            "element:keepLinesTogether@64587b5e1fbd816b",
+            "element:keepWithNext@96ed96a6daa7ad05",
+            "element:pageBreakBefore@c481c9faecfd5a5e",
+            "element:widowControl@4fc41fe4e4af1888"
           ]
         },
         "groups": [
@@ -891,7 +1036,14 @@
         ],
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
-          "element:indent@61aa182cc298c12d"
+          "element:firstLineIndent@72c7b9bd8dcb6acd",
+          "element:indent@61aa182cc298c12d",
+          "element:indentEnd@f93647a54d434fa0",
+          "element:indentStart@08701bb318f61439",
+          "element:keepLinesTogether@64587b5e1fbd816b",
+          "element:keepWithNext@96ed96a6daa7ad05",
+          "element:pageBreakBefore@c481c9faecfd5a5e",
+          "element:widowControl@4fc41fe4e4af1888"
         ],
         "slice": {
           "preserveContext": false,
@@ -935,7 +1087,12 @@
             "element:authored@0b98e5d9806e5194",
             "element:checked@27aba7d85c07a755",
             "element:crop@7de2160d5de7caa5",
+            "element:firstLineIndent@72c7b9bd8dcb6acd",
             "element:indent@61aa182cc298c12d",
+            "element:indentEnd@f93647a54d434fa0",
+            "element:indentStart@08701bb318f61439",
+            "element:keepLinesTogether@64587b5e1fbd816b",
+            "element:keepWithNext@96ed96a6daa7ad05",
             "element:listId@9b99fbe8f1961aa5",
             "element:listLevels@58103d60961fa48f",
             "element:listRestart@425e4199dfc7aaa3",
@@ -944,9 +1101,11 @@
             "element:listType@4d494d054d78b110",
             "element:naturalHeight@e20ef9fcaa621321",
             "element:naturalWidth@b685fe279997758e",
+            "element:pageBreakBefore@c481c9faecfd5a5e",
             "element:textAlign@871f1e8366351f0d",
             "element:title@d5a05c180883db8d",
             "element:url@c30b8cbe3fb07184",
+            "element:widowControl@4fc41fe4e4af1888",
             "element:width@3d370e3647a01043",
             "element:wrap@351110943a98556b",
             "element:wrapMargin@eaef5a95d1c639d9"
@@ -964,7 +1123,12 @@
           "element:authored@0b98e5d9806e5194",
           "element:checked@27aba7d85c07a755",
           "element:crop@7de2160d5de7caa5",
+          "element:firstLineIndent@72c7b9bd8dcb6acd",
           "element:indent@61aa182cc298c12d",
+          "element:indentEnd@f93647a54d434fa0",
+          "element:indentStart@08701bb318f61439",
+          "element:keepLinesTogether@64587b5e1fbd816b",
+          "element:keepWithNext@96ed96a6daa7ad05",
           "element:listId@9b99fbe8f1961aa5",
           "element:listLevels@58103d60961fa48f",
           "element:listRestart@425e4199dfc7aaa3",
@@ -973,9 +1137,11 @@
           "element:listType@4d494d054d78b110",
           "element:naturalHeight@e20ef9fcaa621321",
           "element:naturalWidth@b685fe279997758e",
+          "element:pageBreakBefore@c481c9faecfd5a5e",
           "element:textAlign@871f1e8366351f0d",
           "element:title@d5a05c180883db8d",
           "element:url@c30b8cbe3fb07184",
+          "element:widowControl@4fc41fe4e4af1888",
           "element:width@3d370e3647a01043",
           "element:wrap@351110943a98556b",
           "element:wrapMargin@eaef5a95d1c639d9"
@@ -1113,11 +1279,18 @@
           "materializedPropertyIds": [],
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
+            "element:firstLineIndent@72c7b9bd8dcb6acd",
             "element:indent@61aa182cc298c12d",
+            "element:indentEnd@f93647a54d434fa0",
+            "element:indentStart@08701bb318f61439",
+            "element:keepLinesTogether@64587b5e1fbd816b",
+            "element:keepWithNext@96ed96a6daa7ad05",
+            "element:pageBreakBefore@c481c9faecfd5a5e",
             "element:provider@84a11c95e1d74472",
             "element:sourceUrl@2bfb15bcfacea42d",
             "element:textAlign@871f1e8366351f0d",
             "element:url@d3baa48b6dc124c6",
+            "element:widowControl@4fc41fe4e4af1888",
             "element:width@9adf5c8c51056453"
           ]
         },
@@ -1130,11 +1303,18 @@
         ],
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
+          "element:firstLineIndent@72c7b9bd8dcb6acd",
           "element:indent@61aa182cc298c12d",
+          "element:indentEnd@f93647a54d434fa0",
+          "element:indentStart@08701bb318f61439",
+          "element:keepLinesTogether@64587b5e1fbd816b",
+          "element:keepWithNext@96ed96a6daa7ad05",
+          "element:pageBreakBefore@c481c9faecfd5a5e",
           "element:provider@84a11c95e1d74472",
           "element:sourceUrl@2bfb15bcfacea42d",
           "element:textAlign@871f1e8366351f0d",
           "element:url@d3baa48b6dc124c6",
+          "element:widowControl@4fc41fe4e4af1888",
           "element:width@9adf5c8c51056453"
         ],
         "slice": {
@@ -1224,7 +1404,12 @@
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
             "element:checked@27aba7d85c07a755",
+            "element:firstLineIndent@72c7b9bd8dcb6acd",
             "element:indent@61aa182cc298c12d",
+            "element:indentEnd@f93647a54d434fa0",
+            "element:indentStart@08701bb318f61439",
+            "element:keepLinesTogether@64587b5e1fbd816b",
+            "element:keepWithNext@96ed96a6daa7ad05",
             "element:lineHeight@6366f6699ad903fe",
             "element:listId@9b99fbe8f1961aa5",
             "element:listLevels@58103d60961fa48f",
@@ -1232,7 +1417,11 @@
             "element:listStart@072d58569c0d14a0",
             "element:listStyle@afa7cbce52a39675",
             "element:listType@4d494d054d78b110",
-            "element:textAlign@871f1e8366351f0d"
+            "element:pageBreakBefore@c481c9faecfd5a5e",
+            "element:spaceAfter@1928e4a05a108d87",
+            "element:spaceBefore@3e6f60cc4119ef22",
+            "element:textAlign@871f1e8366351f0d",
+            "element:widowControl@4fc41fe4e4af1888"
           ]
         },
         "groups": [
@@ -1245,7 +1434,12 @@
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
           "element:checked@27aba7d85c07a755",
+          "element:firstLineIndent@72c7b9bd8dcb6acd",
           "element:indent@61aa182cc298c12d",
+          "element:indentEnd@f93647a54d434fa0",
+          "element:indentStart@08701bb318f61439",
+          "element:keepLinesTogether@64587b5e1fbd816b",
+          "element:keepWithNext@96ed96a6daa7ad05",
           "element:lineHeight@6366f6699ad903fe",
           "element:listId@9b99fbe8f1961aa5",
           "element:listLevels@58103d60961fa48f",
@@ -1253,7 +1447,11 @@
           "element:listStart@072d58569c0d14a0",
           "element:listStyle@afa7cbce52a39675",
           "element:listType@4d494d054d78b110",
-          "element:textAlign@871f1e8366351f0d"
+          "element:pageBreakBefore@c481c9faecfd5a5e",
+          "element:spaceAfter@1928e4a05a108d87",
+          "element:spaceBefore@3e6f60cc4119ef22",
+          "element:textAlign@871f1e8366351f0d",
+          "element:widowControl@4fc41fe4e4af1888"
         ],
         "slice": {
           "preserveContext": false,
@@ -1353,11 +1551,15 @@
             "element:borderStyle@9770f1a5a4483949",
             "element:columnWidths@ee103944498d7d99",
             "element:density@08e6e37a56164028",
+            "element:keepLinesTogether@64587b5e1fbd816b",
+            "element:keepWithNext@96ed96a6daa7ad05",
             "element:layout@a84eb6d1f34e1d2a",
             "element:marginLeft@da82a82a76b6f0f1",
+            "element:pageBreakBefore@c481c9faecfd5a5e",
             "element:stickyColumn@852433c30ede711b",
             "element:stickyHeader@e7963bf723803a6a",
-            "element:striped@64c91a2f0762daa9"
+            "element:striped@64c91a2f0762daa9",
+            "element:widowControl@4fc41fe4e4af1888"
           ]
         },
         "groups": [
@@ -1371,11 +1573,15 @@
           "element:borderStyle@9770f1a5a4483949",
           "element:columnWidths@ee103944498d7d99",
           "element:density@08e6e37a56164028",
+          "element:keepLinesTogether@64587b5e1fbd816b",
+          "element:keepWithNext@96ed96a6daa7ad05",
           "element:layout@a84eb6d1f34e1d2a",
           "element:marginLeft@da82a82a76b6f0f1",
+          "element:pageBreakBefore@c481c9faecfd5a5e",
           "element:stickyColumn@852433c30ede711b",
           "element:stickyHeader@e7963bf723803a6a",
-          "element:striped@64c91a2f0762daa9"
+          "element:striped@64c91a2f0762daa9",
+          "element:widowControl@4fc41fe4e4af1888"
         ],
         "slice": {
           "preserveContext": false,
@@ -1570,7 +1776,14 @@
           "materializedPropertyIds": [],
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
-            "element:indent@61aa182cc298c12d"
+            "element:firstLineIndent@72c7b9bd8dcb6acd",
+            "element:indent@61aa182cc298c12d",
+            "element:indentEnd@f93647a54d434fa0",
+            "element:indentStart@08701bb318f61439",
+            "element:keepLinesTogether@64587b5e1fbd816b",
+            "element:keepWithNext@96ed96a6daa7ad05",
+            "element:pageBreakBefore@c481c9faecfd5a5e",
+            "element:widowControl@4fc41fe4e4af1888"
           ]
         },
         "groups": [
@@ -1581,7 +1794,14 @@
         ],
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
-          "element:indent@61aa182cc298c12d"
+          "element:firstLineIndent@72c7b9bd8dcb6acd",
+          "element:indent@61aa182cc298c12d",
+          "element:indentEnd@f93647a54d434fa0",
+          "element:indentStart@08701bb318f61439",
+          "element:keepLinesTogether@64587b5e1fbd816b",
+          "element:keepWithNext@96ed96a6daa7ad05",
+          "element:pageBreakBefore@c481c9faecfd5a5e",
+          "element:widowControl@4fc41fe4e4af1888"
         ],
         "slice": {
           "preserveContext": false,
@@ -1617,7 +1837,12 @@
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
             "element:checked@27aba7d85c07a755",
+            "element:firstLineIndent@72c7b9bd8dcb6acd",
             "element:indent@61aa182cc298c12d",
+            "element:indentEnd@f93647a54d434fa0",
+            "element:indentStart@08701bb318f61439",
+            "element:keepLinesTogether@64587b5e1fbd816b",
+            "element:keepWithNext@96ed96a6daa7ad05",
             "element:kind@e3c848dee20896b9",
             "element:listId@9b99fbe8f1961aa5",
             "element:listLevels@58103d60961fa48f",
@@ -1625,7 +1850,9 @@
             "element:listStart@072d58569c0d14a0",
             "element:listStyle@afa7cbce52a39675",
             "element:listType@4d494d054d78b110",
-            "element:textAlign@871f1e8366351f0d"
+            "element:pageBreakBefore@c481c9faecfd5a5e",
+            "element:textAlign@871f1e8366351f0d",
+            "element:widowControl@4fc41fe4e4af1888"
           ]
         },
         "groups": [
@@ -1637,7 +1864,12 @@
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
           "element:checked@27aba7d85c07a755",
+          "element:firstLineIndent@72c7b9bd8dcb6acd",
           "element:indent@61aa182cc298c12d",
+          "element:indentEnd@f93647a54d434fa0",
+          "element:indentStart@08701bb318f61439",
+          "element:keepLinesTogether@64587b5e1fbd816b",
+          "element:keepWithNext@96ed96a6daa7ad05",
           "element:kind@e3c848dee20896b9",
           "element:listId@9b99fbe8f1961aa5",
           "element:listLevels@58103d60961fa48f",
@@ -1645,7 +1877,9 @@
           "element:listStart@072d58569c0d14a0",
           "element:listStyle@afa7cbce52a39675",
           "element:listType@4d494d054d78b110",
-          "element:textAlign@871f1e8366351f0d"
+          "element:pageBreakBefore@c481c9faecfd5a5e",
+          "element:textAlign@871f1e8366351f0d",
+          "element:widowControl@4fc41fe4e4af1888"
         ],
         "slice": {
           "preserveContext": false,
@@ -1686,11 +1920,18 @@
           "materializedPropertyIds": [],
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
+            "element:firstLineIndent@72c7b9bd8dcb6acd",
             "element:indent@61aa182cc298c12d",
+            "element:indentEnd@f93647a54d434fa0",
+            "element:indentStart@08701bb318f61439",
+            "element:keepLinesTogether@64587b5e1fbd816b",
+            "element:keepWithNext@96ed96a6daa7ad05",
+            "element:pageBreakBefore@c481c9faecfd5a5e",
             "element:provider@82a92be778594f8a",
             "element:sourceUrl@edd27c91da0ff1df",
             "element:textAlign@871f1e8366351f0d",
             "element:url@184e5cc6a37c6e0e",
+            "element:widowControl@4fc41fe4e4af1888",
             "element:width@cf5e67ed73c5a82d"
           ]
         },
@@ -1703,11 +1944,18 @@
         ],
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
+          "element:firstLineIndent@72c7b9bd8dcb6acd",
           "element:indent@61aa182cc298c12d",
+          "element:indentEnd@f93647a54d434fa0",
+          "element:indentStart@08701bb318f61439",
+          "element:keepLinesTogether@64587b5e1fbd816b",
+          "element:keepWithNext@96ed96a6daa7ad05",
+          "element:pageBreakBefore@c481c9faecfd5a5e",
           "element:provider@82a92be778594f8a",
           "element:sourceUrl@edd27c91da0ff1df",
           "element:textAlign@871f1e8366351f0d",
           "element:url@184e5cc6a37c6e0e",
+          "element:widowControl@4fc41fe4e4af1888",
           "element:width@cf5e67ed73c5a82d"
         ],
         "slice": {
@@ -1862,10 +2110,10 @@
       ]
     ]
   },
-  "fingerprint": "fnv1a64:bdf969998d2e8624",
+  "fingerprint": "fnv1a64:89b8b1f9c2c06bed",
   "formatVersion": 2,
   "identity": {
-    "fingerprint": "fnv1a64:bdf969998d2e8624",
+    "fingerprint": "fnv1a64:89b8b1f9c2c06bed",
     "kind": "derived"
   },
   "primaryRoot": {
@@ -2234,6 +2482,49 @@
       },
       {
         "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:firstLineIndent@72c7b9bd8dcb6acd",
+        "key": "firstLineIndent",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "landing": "rebase",
+          "split": "preserve",
+          "typeChange": "preserve-if-allowed"
+        },
+        "merge": "replace",
+        "owner": "indent",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "kind": "types",
+          "types": [
+            "audio",
+            "blockquote",
+            "callout",
+            "codeBlock",
+            "columnGroup",
+            "details",
+            "equation",
+            "file",
+            "heading",
+            "horizontalRule",
+            "image",
+            "mediaEmbed",
+            "paragraph",
+            "toc",
+            "upload",
+            "video"
+          ]
+        }
+      },
+      {
+        "descriptor": {
           "default": false,
           "kind": "boolean",
           "omitDefault": true,
@@ -2347,6 +2638,140 @@
             "upload",
             "video"
           ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:indentEnd@f93647a54d434fa0",
+        "key": "indentEnd",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "landing": "rebase",
+          "split": "preserve",
+          "typeChange": "preserve-if-allowed"
+        },
+        "merge": "replace",
+        "owner": "indent",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "kind": "types",
+          "types": [
+            "audio",
+            "blockquote",
+            "callout",
+            "codeBlock",
+            "columnGroup",
+            "details",
+            "equation",
+            "file",
+            "heading",
+            "horizontalRule",
+            "image",
+            "mediaEmbed",
+            "paragraph",
+            "toc",
+            "upload",
+            "video"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:indentStart@08701bb318f61439",
+        "key": "indentStart",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "landing": "rebase",
+          "split": "preserve",
+          "typeChange": "preserve-if-allowed"
+        },
+        "merge": "replace",
+        "owner": "indent",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "kind": "types",
+          "types": [
+            "audio",
+            "blockquote",
+            "callout",
+            "codeBlock",
+            "columnGroup",
+            "details",
+            "equation",
+            "file",
+            "heading",
+            "horizontalRule",
+            "image",
+            "mediaEmbed",
+            "paragraph",
+            "toc",
+            "upload",
+            "video"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:keepLinesTogether@64587b5e1fbd816b",
+        "key": "keepLinesTogether",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "split": "preserve",
+          "typeChange": "preserve-if-allowed"
+        },
+        "merge": "replace",
+        "owner": "pageFlow",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "group": "core:block-content",
+          "kind": "group"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:keepWithNext@96ed96a6daa7ad05",
+        "key": "keepWithNext",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "split": "preserve",
+          "typeChange": "preserve-if-allowed"
+        },
+        "merge": "replace",
+        "owner": "pageFlow",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "group": "core:block-content",
+          "kind": "group"
         }
       },
       {
@@ -2915,6 +3340,30 @@
       },
       {
         "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:pageBreakBefore@c481c9faecfd5a5e",
+        "key": "pageBreakBefore",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "split": "drop",
+          "typeChange": "preserve-if-allowed"
+        },
+        "merge": "replace",
+        "owner": "pageFlow",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "group": "core:block-content",
+          "kind": "group"
+        }
+      },
+      {
+        "descriptor": {
           "kind": "string",
           "omitDefault": false,
           "required": false
@@ -3109,6 +3558,62 @@
         "target": {
           "kind": "type",
           "type": "video"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:spaceAfter@1928e4a05a108d87",
+        "key": "spaceAfter",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "split": "preserve",
+          "typeChange": "preserve-if-allowed"
+        },
+        "merge": "replace",
+        "owner": "lineHeight",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "kind": "types",
+          "types": [
+            "heading",
+            "paragraph"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:spaceBefore@3e6f60cc4119ef22",
+        "key": "spaceBefore",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "split": "preserve",
+          "typeChange": "preserve-if-allowed"
+        },
+        "merge": "replace",
+        "owner": "lineHeight",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "kind": "types",
+          "types": [
+            "heading",
+            "paragraph"
+          ]
         }
       },
       {
@@ -3501,6 +4006,30 @@
         "target": {
           "kind": "type",
           "type": "tableCell"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:widowControl@4fc41fe4e4af1888",
+        "key": "widowControl",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "split": "preserve",
+          "typeChange": "preserve-if-allowed"
+        },
+        "merge": "replace",
+        "owner": "pageFlow",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "group": "core:block-content",
+          "kind": "group"
         }
       },
       {

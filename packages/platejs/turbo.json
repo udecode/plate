@@ -7616,8 +7616,7 @@
         "source-hash:partition:markdown",
         "source-hash:partition:media",
         "source-hash:partition:mention",
-        "source-hash:partition:standard-code-block",
-        "source-hash:partition:standard-link",
+        "source-hash:partition:root",
         "source-hash:partition:static",
         "source-hash:test-harness"
       ],

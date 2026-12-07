@@ -48,6 +48,7 @@ export const PLUGINS = {
   mediaEmbed: 'mediaEmbed',
   mention: 'mention',
   override: 'override',
+  pageFlow: 'pageFlow',
   paragraph: 'paragraph',
   paragraphBorder: 'paragraphBorder',
   paragraphShading: 'paragraphShading',

@@ -65,6 +65,7 @@ import {
   DEFAULT_PAGE_SETTINGS,
   flowHintsFromFlags,
   normalizePageMargins,
+  type PageBreakEntry,
   pageContentStart,
   type PageSliceState,
   pageTopOffset,
@@ -362,7 +363,81 @@ const BASE_PAGINATION_CSS = `@media screen {
   [data-editor-paged-id] table[data-editor-repeat-header-rows] > thead {
     display: table-header-group !important;
   }
+  [data-editor-keep-with-next="true"] {
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+  [data-editor-keep-lines-together="true"] {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  [data-editor-page-break-before="true"] {
+    break-before: page !important;
+    page-break-before: always !important;
+  }
+  [data-editor-widow-control="false"] {
+    orphans: 1 !important;
+    widows: 1 !important;
+  }
 }`;
+
+const measureNaturalGapAcrossBreak = (
+  editable: HTMLElement,
+  el: HTMLElement,
+  prevEl: HTMLElement | undefined,
+  rawGap: number,
+  existingBreak: PageBreakEntry,
+  zoom: number
+): number => {
+  const view = el.ownerDocument.defaultView;
+
+  if (!view || !prevEl) return rawGap - existingBreak.extraPush;
+
+  const beforeMargin = Number.parseFloat(view.getComputedStyle(el).marginTop);
+  const wasMeasuring = editable.hasAttribute(
+    'data-editor-pagination-measuring'
+  );
+
+  if (!wasMeasuring) {
+    editable.setAttribute('data-editor-pagination-measuring', 'true');
+  }
+  try {
+    const afterMargin = Number.parseFloat(view.getComputedStyle(el).marginTop);
+    const rectGap =
+      (el.getBoundingClientRect().top - prevEl.getBoundingClientRect().bottom) /
+      zoom;
+
+    if (Math.abs(rectGap - rawGap) > 0.5) {
+      return rectGap;
+    }
+
+    if (
+      Number.isFinite(beforeMargin) &&
+      Number.isFinite(afterMargin) &&
+      Math.abs(afterMargin - beforeMargin) > 0.5
+    ) {
+      const prevBottomPx =
+        (Number.parseFloat(view.getComputedStyle(prevEl).marginBottom) || 0) /
+        zoom;
+
+      return Math.max(afterMargin / zoom, prevBottomPx);
+    }
+
+    if (el.style.marginTop || prevEl.style.marginBottom) {
+      const topPx = (Number.parseFloat(el.style.marginTop) || 0) / zoom;
+      const prevBottomPx =
+        (Number.parseFloat(prevEl.style.marginBottom) || 0) / zoom;
+
+      return Math.max(topPx, prevBottomPx);
+    }
+
+    return rawGap - existingBreak.extraPush;
+  } finally {
+    if (!wasMeasuring) {
+      editable.removeAttribute('data-editor-pagination-measuring');
+    }
+  }
+};
 
 const supportsAdoptedStyleSheets = (root: Node): root is StyleRoot => {
   if (typeof CSSStyleSheet === 'undefined') return false;
@@ -2020,7 +2095,14 @@ export function PaginationSurface({
                     ? prev.breaksByKey.get(prev.keys[idx] ?? '')
                     : undefined;
                   const naturalMargin = existingBreak
-                    ? rawGap - existingBreak.extraPush
+                    ? measureNaturalGapAcrossBreak(
+                        editable,
+                        el,
+                        prevEl,
+                        rawGap,
+                        existingBreak,
+                        zoom
+                      )
                     : rawGap;
 
                   if (
@@ -2046,7 +2128,14 @@ export function PaginationSurface({
                     ? prev.breaksByKey.get(nextKey)
                     : undefined;
                   const naturalNextMargin = existingNextBreak
-                    ? rawGap - existingNextBreak.extraPush
+                    ? measureNaturalGapAcrossBreak(
+                        editable,
+                        nextEl,
+                        el,
+                        rawGap,
+                        existingNextBreak,
+                        zoom
+                      )
                     : rawGap;
 
                   if (
@@ -2157,10 +2246,21 @@ export function PaginationSurface({
                   targetEl.hasAttribute('data-editor-page-gap')
                     ? prev.breaksByKey.get(key)
                     : undefined;
+                const prevTargetEl = editable.children[i - 1];
 
-                collapsedMarginTop = existingBreak
-                  ? rawGap - existingBreak.extraPush
-                  : rawGap;
+                collapsedMarginTop =
+                  existingBreak &&
+                  targetEl instanceof HTMLElement &&
+                  prevTargetEl instanceof HTMLElement
+                    ? measureNaturalGapAcrossBreak(
+                        editable,
+                        targetEl,
+                        prevTargetEl,
+                        rawGap,
+                        existingBreak,
+                        zoom
+                      )
+                    : rawGap;
               }
             }
 
@@ -2395,9 +2495,17 @@ export function PaginationSurface({
                 const existingBreak = el.hasAttribute('data-editor-page-gap')
                   ? prev?.breaksByKey.get(key)
                   : undefined;
+                const prevEl = prevKey ? blockByKey.get(prevKey) : undefined;
 
                 collapsedMarginTop = existingBreak
-                  ? rawGap - existingBreak.extraPush
+                  ? measureNaturalGapAcrossBreak(
+                      editable,
+                      el,
+                      prevEl,
+                      rawGap,
+                      existingBreak,
+                      zoom
+                    )
                   : rawGap;
               }
             }
@@ -2592,10 +2700,19 @@ export function PaginationSurface({
           const existingBreak = blockEl?.hasAttribute('data-editor-page-gap')
             ? prev?.breaksByKey.get(key)
             : undefined;
+          const prevBlockEl = elements[i - 1];
 
-          collapsedMarginTop = existingBreak
-            ? rawGap - existingBreak.extraPush
-            : rawGap;
+          collapsedMarginTop =
+            existingBreak && blockEl
+              ? measureNaturalGapAcrossBreak(
+                  editable,
+                  blockEl,
+                  prevBlockEl,
+                  rawGap,
+                  existingBreak,
+                  zoom
+                )
+              : rawGap;
         }
 
         const flowHints = blockEl ? readBlockFlowHints(blockEl) : {};
