@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-workspace-ai-incognito-retry-governance",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-workspace-ai-incognito-retry-governance.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Incognito thread isolation, tool override enforcement, message retry/edit/create-page actions, grounded citation cards, and inline memory confirmation in WorkspaceAiDrawer",
+  "targets": [
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-workspace-ai-drawer-incognito-thread-isolation-tool-1d55cf00",
+      "kind": "new",
+      "summary": "Add Incognito thread isolation, tool override enforcement, message retry/edit/create-page actions, grounded citation cards, and inline memory confirmation in WorkspaceAiDrawer",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["workspace-ai-drawer"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-workspace-ai-incognito-retry-governance",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

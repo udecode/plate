@@ -7,14 +7,18 @@ import {
   ArrowDownToLineIcon,
   ArrowLeftIcon,
   ArrowUpIcon,
+  ArrowUpRightIcon,
   AtSignIcon,
   CalendarIcon,
   CheckIcon,
   ClockIcon,
   ChevronDownIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
   ChevronsRightIcon,
   CopyIcon,
+  EyeOffIcon,
+  FilePlus2Icon,
   FileTextIcon,
   GitForkIcon,
   GlobeIcon,
@@ -34,6 +38,7 @@ import {
   PinOffIcon,
   PlayIcon,
   PlusIcon,
+  RotateCcwIcon,
   ScrollTextIcon,
   SearchIcon,
   SettingsIcon,
@@ -126,6 +131,7 @@ import {
   applyMemoryAction,
   isMemoryInScope,
   MemoryPanel,
+  type MemoryPanelAction,
   ThreadBranchTree,
 } from '@/registry/components/editor/agent-memory';
 import {
@@ -159,11 +165,29 @@ import {
 
 export type WorkspaceAiEdit = AIEditPatch;
 
-/** A page an answer drew on, shown as a clickable source pill. */
+/**
+ * A page or web source an answer drew on, shown as a source card. Web sources
+ * set `kind: 'web'` or an `http(s)` `url`; `snippet` is the grounded excerpt.
+ */
 export type WorkspaceAiCitation = Readonly<{
+  blockId?: string;
+  kind?: 'page' | 'web';
   pageId: string;
   snippet?: string;
   title: string;
+  url?: string;
+}>;
+
+/**
+ * A workspace tool call the agent paused for approval, such as `create_page`
+ * under an Ask rule. The host runs it through `onResolveToolProposal`.
+ */
+export type WorkspaceAiToolProposal = Readonly<{
+  args: Readonly<Record<string, unknown>>;
+  id: string;
+  label: string;
+  summary?: string;
+  toolName: string;
 }>;
 
 /** One step the agent took, shown in the reply's collapsed trace. */
@@ -193,6 +217,12 @@ export interface WorkspaceAiReply {
   readonly citations?: readonly WorkspaceAiCitation[];
   readonly deliveryCeiling?: 'edit' | 'suggest';
   readonly edits?: readonly WorkspaceAiEdit[];
+  /** The approval mode the server enforced; `always-ask` stages every edit. */
+  readonly effectiveApprovalMode?: WorkspaceAiApprovalMode;
+  /** Tool calls paused for approval, rendered as Approve / Skip cards. */
+  readonly pendingTools?: readonly WorkspaceAiToolProposal[];
+  /** Memories the agent suggested, rendered as Confirm / Dismiss cards. */
+  readonly proposedMemories?: readonly AgentMemoryEntry[];
   readonly reason?: string;
   readonly text: string;
   readonly tools?: readonly WorkspaceAiToolActivity[];
@@ -257,6 +287,8 @@ export interface WorkspaceAiRequest {
   readonly attachments?: readonly WorkspaceAiAttachment[];
   readonly blocks?: readonly EditorReadBlock[];
   readonly context: WorkspaceAiCompiledContext;
+  /** Set for Incognito turns: hosts must not save the chat or any memory. */
+  readonly incognito?: boolean;
   /** Active memories in scope; empty while Incognito is on. */
   readonly memories?: readonly AgentMemoryEntry[];
   /** Earlier turns of the active branch, oldest first. */
@@ -274,6 +306,8 @@ export interface WorkspaceAiRequest {
   readonly signal?: AbortSignal;
   readonly source: 'chat' | 'task';
   readonly threadId?: string;
+  /** Per-tool approval rules from Workspace tools, by tool name or alias. */
+  readonly toolOverrides?: Readonly<Record<string, ToolGovernanceDecision>>;
   readonly webSearch?: boolean;
 }
 
@@ -302,6 +336,8 @@ type Outcome =
     }
   | { kind: 'blocked'; reason: string }
   | {
+      /** Set when an Ask rule on `propose_edits` paused the edits. */
+      askedByToolPolicy?: boolean;
       deliveryCeiling?: 'edit' | 'suggest';
       edits: readonly WorkspaceAiEdit[];
       kind: 'pending';
@@ -309,16 +345,29 @@ type Outcome =
       reason?: string;
     };
 
+type ToolProposalState = Readonly<{
+  detail?: string;
+  pageId?: string;
+  status: 'approved' | 'blocked' | 'running' | 'skipped';
+}>;
+
 type AiMessage = {
   /** Markdown of each block an edit targets, captured when the reply landed. */
   blocks: Readonly<Record<string, string>>;
   citations: readonly WorkspaceAiCitation[];
   context: string;
+  /** The page "Create page" made from this reply. */
+  createdPage?: Readonly<{ pageId: string; title: string }>;
+  effectiveApprovalMode?: WorkspaceAiApprovalMode;
   id: string;
   outcome: Outcome;
+  pendingTools?: readonly WorkspaceAiToolProposal[];
+  proposedMemories?: readonly AgentMemoryEntry[];
   role: 'ai';
   status: 'done' | 'stopped' | 'streaming';
   text: string;
+  /** What happened to each of `pendingTools`, by proposal id. */
+  toolResults?: Readonly<Record<string, ToolProposalState>>;
   tools: readonly WorkspaceAiToolActivity[];
   trace: readonly WorkspaceAiTraceStep[];
 };
@@ -338,6 +387,8 @@ export type WorkspaceAiThread = {
   archivedAtMs?: number | null;
   branches: readonly ThreadBranchNode[];
   id: string;
+  /** Set for Incognito chats, which hosts must never save. */
+  incognito?: boolean;
   messagesByBranch: Readonly<Record<string, readonly Message[]>>;
   /** Set while the chat is pinned to the top of the list. */
   pinnedAtMs?: number | null;
@@ -592,6 +643,98 @@ export const buildWorkspaceAiSystemInstructions = ({
   return sections.join('\n\n');
 };
 
+/**
+ * Aliases each workspace tool answers to in `toolOverrides`, so a rule set on
+ * `editor_edit` or `workspace.propose_edits` also governs `propose_edits`.
+ */
+const WORKSPACE_TOOL_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  create_database: ['workspace.create_database'],
+  create_page: ['workspace.create_page'],
+  propose_edits: ['editor_edit', 'workspace.propose_edits'],
+  propose_memory: ['workspace.propose_memory'],
+  read_page: ['editor_read', 'workspace.read_page'],
+  search_workspace: ['workspace.search_workspace'],
+  update_database_rows: ['workspace.update_database_rows'],
+  web_search: ['workspace.web_search', 'perplexity_search'],
+};
+
+/** The strictest rule set on a tool or any of its aliases, or `null` for none. */
+const resolveToolOverride = (
+  overrides: Readonly<Record<string, ToolGovernanceDecision>> | undefined,
+  toolName: string
+): ToolGovernanceDecision | null => {
+  let decision: ToolGovernanceDecision | null = null;
+
+  for (const key of [toolName, ...(WORKSPACE_TOOL_ALIASES[toolName] ?? [])]) {
+    const value = overrides?.[key];
+
+    if (value === 'deny') return 'deny';
+    if (value === 'always-ask') decision = 'always-ask';
+    else if (value === 'auto' && decision === null) decision = 'auto';
+  }
+
+  return decision;
+};
+
+const WORKSPACE_TOOLS = [
+  {
+    description: 'Propose tracked or direct edits to a page.',
+    label: 'Edit pages',
+    name: 'propose_edits',
+    risk: 'Write',
+  },
+  {
+    description: 'Read a page, its blocks, and embedded databases.',
+    label: 'Read pages',
+    name: 'read_page',
+    risk: 'Read',
+  },
+  {
+    description: 'Search pages and databases by title or content.',
+    label: 'Search workspace',
+    name: 'search_workspace',
+    risk: 'Read',
+  },
+  {
+    description: 'Create a new page from Markdown.',
+    label: 'Create pages',
+    name: 'create_page',
+    risk: 'Write',
+  },
+  {
+    description: 'Create a database with typed properties and rows.',
+    label: 'Create databases',
+    name: 'create_database',
+    risk: 'Write',
+  },
+  {
+    description: 'Add or update rows in a database.',
+    label: 'Update database rows',
+    name: 'update_database_rows',
+    risk: 'Write',
+  },
+  {
+    description: 'Suggest a memory you confirm before it is used.',
+    label: 'Suggest memories',
+    name: 'propose_memory',
+    risk: 'Write',
+  },
+  {
+    description: 'Search the web and cite the sources.',
+    label: 'Web search',
+    name: 'web_search',
+    risk: 'Web',
+  },
+] as const;
+
+const TOOL_RULE_OPTIONS: ReadonlyArray<
+  Readonly<{ label: string; value: ToolGovernanceDecision }>
+> = [
+  { label: 'Auto', value: 'auto' },
+  { label: 'Ask', value: 'always-ask' },
+  { label: 'Deny', value: 'deny' },
+];
+
 /** The built-in skill and policy the drawer uses without `automations`. */
 export const createDefaultWorkspaceAutomations = (): WorkspaceAiAutomations => {
   const pageBriefBase = {
@@ -650,6 +793,8 @@ const newId = () => crypto.randomUUID().replaceAll('-', '');
 export const createWorkspaceAiThread = (
   scope: Readonly<{
     id?: string;
+    /** Marks an Incognito chat, which hosts must never save. */
+    incognito?: boolean;
     ownerId: string;
     tenantId: string;
     title?: string | null;
@@ -660,6 +805,7 @@ export const createWorkspaceAiThread = (
   const nowMs = Date.now();
 
   return {
+    ...(scope.incognito ? { incognito: true } : {}),
     activeBranchId: branchId,
     branches: [
       {
@@ -1065,6 +1211,15 @@ function EditProposalCard({
         <span className="min-w-0 flex-1 truncate">
           Proposed {plural(pending.edits.length, 'change')}
         </span>
+        {pending.askedByToolPolicy && (
+          <span
+            className="shrink-0 rounded-md border border-border/80 px-1.5 py-px text-xs font-medium text-muted-foreground"
+            data-workspace-ai-tool-policy="always-ask"
+            title="propose_edits is set to Ask in Workspace tools"
+          >
+            Tool policy: Ask
+          </span>
+        )}
         <ShowChangesButton
           onToggle={() => setShowChanges((current) => !current)}
           pressed={showChanges}
@@ -1676,33 +1831,403 @@ function ContextPageToggles({
   );
 }
 
+const TOOL_PROPOSAL_BADGES: Readonly<
+  Record<ToolProposalState['status'] | 'pending', string>
+> = {
+  approved: 'Approved',
+  blocked: 'Blocked',
+  pending: 'Approval required',
+  running: 'Running…',
+  skipped: 'Skipped',
+};
+
+function ToolProposalCard({
+  denied,
+  onOpenPage,
+  onResolve,
+  proposal,
+  state,
+}: {
+  denied: boolean;
+  onOpenPage?: (pageId: string) => void;
+  onResolve?: (decision: 'approve' | 'skip') => void;
+  proposal: WorkspaceAiToolProposal;
+  state?: ToolProposalState;
+}) {
+  const status = state?.status ?? (denied ? 'blocked' : 'pending');
+  const detail =
+    state?.detail ??
+    (denied && !state
+      ? `${proposal.toolName} is set to Deny in Workspace tools.`
+      : undefined);
+
+  return (
+    <div
+      className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border/80 bg-background px-2.5 py-2"
+      data-state={status}
+      data-workspace-ai-tool-proposal={proposal.id}
+    >
+      <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium">
+        <SettingsIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate">{proposal.label}</span>
+        <span
+          className={cn(
+            'shrink-0 rounded-md border px-1.5 py-px text-xs font-medium',
+            status === 'approved'
+              ? 'border-emerald-500/30 text-emerald-700 dark:text-emerald-400'
+              : status === 'pending'
+                ? 'border-amber-500/30 text-amber-700 dark:text-amber-400'
+                : 'border-border/80 text-muted-foreground'
+          )}
+          data-workspace-ai-tool-status={status}
+        >
+          {TOOL_PROPOSAL_BADGES[status]}
+        </span>
+      </div>
+      <code className="truncate text-xs text-muted-foreground">
+        {proposal.toolName}
+      </code>
+      {proposal.summary && (
+        <p className="line-clamp-3 text-xs break-words text-foreground/90">
+          {proposal.summary}
+        </p>
+      )}
+      {detail && (
+        <p className="text-xs text-muted-foreground" role="status">
+          {detail}
+        </p>
+      )}
+      {(status === 'pending' || (status === 'approved' && state?.pageId)) && (
+        <div className="flex items-center justify-end gap-1.5">
+          {status === 'pending' ? (
+            <>
+              <Button
+                data-workspace-ai-tool-skip=""
+                onClick={() => onResolve?.('skip')}
+                size="xs"
+                variant="ghost"
+              >
+                Skip
+              </Button>
+              <Button
+                data-workspace-ai-tool-approve=""
+                disabled={!onResolve}
+                onClick={() => onResolve?.('approve')}
+                size="xs"
+              >
+                <CheckIcon />
+                Approve
+              </Button>
+            </>
+          ) : (
+            onOpenPage &&
+            state?.pageId && (
+              <Button
+                data-workspace-ai-tool-open-page=""
+                onClick={() => state.pageId && onOpenPage(state.pageId)}
+                size="xs"
+                variant="outline"
+              >
+                <ArrowUpRightIcon />
+                Open page
+              </Button>
+            )
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MemoryProposalCard({
+  entry,
+  live,
+  onAction,
+  onManage,
+}: {
+  entry: AgentMemoryEntry;
+  live?: AgentMemoryEntry;
+  onAction: (type: 'confirm' | 'reject') => void;
+  onManage: () => void;
+}) {
+  const state =
+    live?.status === 'pending_confirm'
+      ? 'pending'
+      : live?.status === 'active'
+        ? 'saved'
+        : 'dismissed';
+
+  return (
+    <div
+      className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border/80 bg-muted/30 px-2.5 py-2"
+      data-state={state}
+      data-workspace-ai-memory-proposal={entry.id}
+    >
+      <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium">
+        <LightbulbIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate">Suggested memory</span>
+        <span className="shrink-0 rounded-md border border-border/80 px-1.5 py-px text-xs text-muted-foreground">
+          {entry.scope === 'global' ? 'Global' : 'Workspace'}
+        </span>
+      </div>
+      <p
+        className={cn(
+          'text-xs break-words',
+          state === 'dismissed'
+            ? 'text-muted-foreground line-through'
+            : 'text-foreground/90'
+        )}
+      >
+        {live?.content ?? entry.content}
+      </p>
+      <div className="flex min-w-0 items-center justify-end gap-1.5">
+        {state === 'pending' && (
+          <>
+            <Button
+              data-workspace-ai-memory-dismiss=""
+              onClick={() => onAction('reject')}
+              size="xs"
+              variant="ghost"
+            >
+              Dismiss
+            </Button>
+            <Button
+              data-workspace-ai-memory-confirm=""
+              onClick={() => onAction('confirm')}
+              size="xs"
+            >
+              <CheckIcon />
+              Confirm
+            </Button>
+          </>
+        )}
+        {state === 'saved' && (
+          <>
+            <span className="me-auto inline-flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400">
+              <CheckIcon className="size-3.5" />
+              Saved to memory
+            </span>
+            <Button
+              data-workspace-ai-memory-manage=""
+              onClick={onManage}
+              size="xs"
+              variant="ghost"
+            >
+              Manage
+            </Button>
+          </>
+        )}
+        {state === 'dismissed' && (
+          <span className="me-auto text-xs text-muted-foreground">
+            Dismissed
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const HTTP_URL = /^https?:\/\//i;
+
+const citationUrl = (citation: WorkspaceAiCitation) =>
+  citation.url ?? (HTTP_URL.test(citation.pageId) ? citation.pageId : null);
+
+const hostnameOf = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return null;
+  }
+};
+
+const MAX_SHOWN_CITATIONS = 3;
+
+function CitationList({
+  citations,
+  onOpenPage,
+}: {
+  citations: readonly WorkspaceAiCitation[];
+  onOpenPage?: (pageId: string) => void;
+}) {
+  const [expanded, setExpanded] = React.useState(false);
+  const shown = expanded ? citations : citations.slice(0, MAX_SHOWN_CITATIONS);
+  const hidden = citations.length - shown.length;
+
+  return (
+    <div
+      className="flex min-w-0 flex-col gap-1.5"
+      data-slot="workspace-ai-citations"
+    >
+      {shown.map((citation) => {
+        const url = citationUrl(citation);
+        const web = citation.kind === 'web' || (!citation.kind && url !== null);
+        const host = web && url ? hostnameOf(url) : null;
+
+        return (
+          <button
+            className="flex w-full min-w-0 flex-col gap-0.5 rounded-lg border border-border/80 bg-muted/30 px-2.5 py-1.5 text-start hover:bg-muted/60"
+            data-kind={web ? 'web' : 'page'}
+            data-workspace-ai-citation={citation.pageId}
+            key={`${citation.pageId}:${citation.blockId ?? ''}`}
+            onClick={() =>
+              onOpenPage?.(web ? (url ?? citation.pageId) : citation.pageId)
+            }
+            type="button"
+          >
+            <span className="flex w-full min-w-0 items-center gap-1.5 text-xs text-foreground">
+              {web ? (
+                <GlobeIcon className="size-3 shrink-0 text-muted-foreground" />
+              ) : (
+                <FileTextIcon className="size-3 shrink-0 text-muted-foreground" />
+              )}
+              <span className="min-w-0 flex-1 truncate font-medium">
+                {citation.title}
+              </span>
+              {host && (
+                <span
+                  className="max-w-[45%] shrink-0 truncate rounded-sm bg-muted px-1 text-xs text-muted-foreground"
+                  data-workspace-ai-citation-host=""
+                >
+                  {host}
+                </span>
+              )}
+            </span>
+            {citation.snippet && (
+              <span
+                className="line-clamp-2 text-xs text-muted-foreground"
+                data-workspace-ai-citation-snippet=""
+              >
+                {citation.snippet}
+              </span>
+            )}
+          </button>
+        );
+      })}
+      {(hidden > 0 || expanded) && citations.length > MAX_SHOWN_CITATIONS && (
+        <button
+          aria-expanded={expanded}
+          className="w-fit rounded-md px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+          data-workspace-ai-citations-toggle=""
+          onClick={() => setExpanded(!expanded)}
+          type="button"
+        >
+          {expanded ? 'Show fewer' : `+${hidden} more`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The first Markdown heading, or else the prompt, as a short page title. */
+const replyTitle = (markdown: string, prompt?: string) => {
+  const heading = /^#{1,6}\s+(.+?)\s*#*\s*$/m.exec(markdown)?.[1];
+  const source = (heading ?? prompt ?? '').replaceAll(/[*_`]/g, '').trim();
+
+  return source ? clip(source, 80) : 'AI reply';
+};
+
+function UserPromptEditor({
+  defaultValue,
+  onCancel,
+  onSubmit,
+}: {
+  defaultValue: string;
+  onCancel: () => void;
+  onSubmit: (text: string) => void;
+}) {
+  const [value, setValue] = React.useState(defaultValue);
+  const submit = () => {
+    if (value.trim()) onSubmit(value);
+  };
+
+  return (
+    <div
+      className="flex w-full min-w-0 flex-col gap-1.5"
+      data-workspace-ai-edit-prompt-form=""
+    >
+      <Textarea
+        aria-label="Edit prompt"
+        autoFocus
+        className="max-h-60 min-h-16 resize-none text-base md:text-sm"
+        onChange={(event) => setValue(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+            event.preventDefault();
+            submit();
+          } else if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            onCancel();
+          }
+        }}
+        value={value}
+      />
+      <div className="flex justify-end gap-1.5">
+        <Button onClick={onCancel} size="xs" variant="ghost">
+          Cancel
+        </Button>
+        <Button
+          data-workspace-ai-edit-prompt-submit=""
+          disabled={!value.trim()}
+          onClick={submit}
+          size="xs"
+        >
+          Save & run
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function AssistantMessage({
   activePageId,
   agentId,
+  busy,
   copy,
+  creatingPage,
   editor,
   isLatestAppliedForPage,
   markdownEditor,
+  memories,
   message,
   onCopy,
+  onCreatePage,
   onInsert,
+  onManageMemory,
+  onMemoryAction,
   onOpenPage,
   onResolve,
+  onResolveTool,
+  onRetry,
+  toolDenied,
 }: {
   activePageId: string;
   agentId: string;
+  busy: boolean;
   copy: Readonly<{ id: string; ok: boolean }> | null;
+  creatingPage: boolean;
   editor: Editor | null;
   isLatestAppliedForPage: boolean;
   markdownEditor: ReturnType<typeof useCreateEditor>;
+  memories: readonly AgentMemoryEntry[];
   message: AiMessage;
   onCopy: () => void;
+  onCreatePage?: () => void;
   onInsert?: () => void;
+  onManageMemory: () => void;
+  onMemoryAction: (memoryId: string, type: 'confirm' | 'reject') => void;
   onOpenPage?: (pageId: string) => void;
   onResolve: (
     pending: Extract<Outcome, { kind: 'pending' }>,
     approve: boolean
   ) => void;
+  onResolveTool?: (
+    proposal: WorkspaceAiToolProposal,
+    decision: 'approve' | 'skip'
+  ) => void;
+  onRetry?: () => void;
+  toolDenied: (toolName: string) => boolean;
 }) {
   const { outcome } = message;
   const copyState = copy?.id === message.id ? copy : null;
@@ -1764,25 +2289,31 @@ function AssistantMessage({
         </span>
       )}
       {message.citations.length > 0 && (
-        <div
-          className="flex flex-wrap gap-1"
-          data-slot="workspace-ai-citations"
-        >
-          {message.citations.map((citation) => (
-            <button
-              className="inline-flex max-w-full items-center gap-1 rounded-full border border-border/80 bg-background px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-              data-workspace-ai-citation={citation.pageId}
-              key={citation.pageId}
-              onClick={() => onOpenPage?.(citation.pageId)}
-              title={citation.snippet}
-              type="button"
-            >
-              <FileTextIcon className="size-3 shrink-0" />
-              <span className="truncate">{citation.title}</span>
-            </button>
-          ))}
-        </div>
+        <CitationList citations={message.citations} onOpenPage={onOpenPage} />
       )}
+      {message.pendingTools?.map((proposal) => (
+        <ToolProposalCard
+          denied={toolDenied(proposal.toolName)}
+          key={proposal.id}
+          onOpenPage={onOpenPage}
+          onResolve={
+            onResolveTool
+              ? (decision) => onResolveTool(proposal, decision)
+              : undefined
+          }
+          proposal={proposal}
+          state={message.toolResults?.[proposal.id]}
+        />
+      ))}
+      {message.proposedMemories?.map((entry) => (
+        <MemoryProposalCard
+          entry={entry}
+          key={entry.id}
+          live={memories.find((memory) => memory.id === entry.id)}
+          onAction={(type) => onMemoryAction(entry.id, type)}
+          onManage={onManageMemory}
+        />
+      ))}
       {outcome.kind === 'applied' && (
         <AppliedEditSummary
           activePageId={activePageId}
@@ -1806,19 +2337,21 @@ function AssistantMessage({
           pending={outcome}
         />
       )}
-      {!streaming && message.text && (
-        <div className="-ms-1.5 flex items-center gap-0.5 text-muted-foreground">
-          <Button
-            className="text-muted-foreground"
-            data-workspace-ai-copy=""
-            onClick={onCopy}
-            size="xs"
-            variant="ghost"
-          >
-            {copyState?.ok ? <CheckIcon /> : <CopyIcon />}
-            {copyState ? (copyState.ok ? 'Copied' : 'Copy failed') : 'Copy'}
-          </Button>
-          {onInsert && (
+      {!streaming && (message.text || onRetry) && (
+        <div className="-ms-1.5 flex min-w-0 flex-wrap items-center gap-0.5 text-muted-foreground">
+          {message.text && (
+            <Button
+              className="text-muted-foreground"
+              data-workspace-ai-copy=""
+              onClick={onCopy}
+              size="xs"
+              variant="ghost"
+            >
+              {copyState?.ok ? <CheckIcon /> : <CopyIcon />}
+              {copyState ? (copyState.ok ? 'Copied' : 'Copy failed') : 'Copy'}
+            </Button>
+          )}
+          {message.text && onInsert && (
             <Button
               className="text-muted-foreground"
               data-workspace-ai-insert=""
@@ -1828,6 +2361,56 @@ function AssistantMessage({
             >
               <ArrowDownToLineIcon />
               Insert into page
+            </Button>
+          )}
+          {message.text &&
+            (message.createdPage
+              ? onOpenPage && (
+                  <Button
+                    className="text-muted-foreground"
+                    data-workspace-ai-open-created-page={
+                      message.createdPage.pageId
+                    }
+                    onClick={() =>
+                      message.createdPage &&
+                      onOpenPage(message.createdPage.pageId)
+                    }
+                    size="xs"
+                    title={message.createdPage.title}
+                    variant="ghost"
+                  >
+                    <ArrowUpRightIcon />
+                    Open page
+                  </Button>
+                )
+              : onCreatePage && (
+                  <Button
+                    className="text-muted-foreground"
+                    data-workspace-ai-create-page=""
+                    disabled={creatingPage}
+                    onClick={onCreatePage}
+                    size="xs"
+                    variant="ghost"
+                  >
+                    {creatingPage ? (
+                      <Loader2Icon className="animate-spin" />
+                    ) : (
+                      <FilePlus2Icon />
+                    )}
+                    {creatingPage ? 'Creating…' : 'Create page'}
+                  </Button>
+                ))}
+          {onRetry && (
+            <Button
+              className="text-muted-foreground"
+              data-workspace-ai-retry=""
+              disabled={busy}
+              onClick={onRetry}
+              size="xs"
+              variant="ghost"
+            >
+              <RotateCcwIcon />
+              Retry
             </Button>
           )}
         </div>
@@ -2311,6 +2894,12 @@ export function AgentAccessSettingsPanel({
   );
 }
 
+const EDITS_DENIED =
+  'Page edits are blocked by tool permissions (propose_edits: Deny).';
+
+const threadHasMessages = (thread: Thread) =>
+  Object.values(thread.messagesByBranch).some((list) => list.length > 0);
+
 const clampDelivery = (
   requested: 'edit' | 'suggest',
   ceiling?: 'edit' | 'suggest'
@@ -2346,6 +2935,7 @@ export function WorkspaceAiDrawer({
   editor,
   embedded = false,
   hideActivePageChip = false,
+  incognito: incognitoProp,
   layoutMode = 'sidebar',
   members,
   memories: memoriesProp,
@@ -2354,7 +2944,9 @@ export function WorkspaceAiDrawer({
   onActiveThreadIdChange,
   onApprovalModeChange,
   onCopyThreadLink,
+  onCreatePage,
   onDeleteThread,
+  onIncognitoChange,
   onInsertText,
   onLayoutModeChange,
   onMemoriesChange,
@@ -2362,6 +2954,7 @@ export function WorkspaceAiDrawer({
   onOpenChange,
   onOpenPage,
   onPendingAskHandled,
+  onResolveToolProposal,
   onSearchOpenChange,
   onShareThread,
   onSkillsChange,
@@ -2413,6 +3006,11 @@ export function WorkspaceAiDrawer({
   embedded?: boolean;
   /** Hides the active page chip, such as when `activePageId` is not a real page. */
   hideActivePageChip?: boolean;
+  /**
+   * Controls Incognito; pair with `onIncognitoChange`. Incognito turns run in
+   * a thread marked `incognito`, which hosts must never save.
+   */
+  incognito?: boolean;
   /** How the host shows the drawer; `fullscreen` centers the chat column. */
   layoutMode?: WorkspaceAiLayoutMode;
   members: Readonly<Record<string, WorkspaceAiMember>>;
@@ -2425,8 +3023,16 @@ export function WorkspaceAiDrawer({
   onApprovalModeChange?: (mode: WorkspaceAiApprovalMode) => void;
   /** Replaces the default copy, which puts the page URL with `?chat=<id>` on the clipboard. */
   onCopyThreadLink?: (threadId: string) => void;
+  /** Shows "Create page" on replies; resolves with the new page to open. */
+  onCreatePage?: (
+    payload: Readonly<{ markdown: string; title: string }>
+  ) =>
+    | Promise<Readonly<{ pageId: string; title?: string }> | void>
+    | Readonly<{ pageId: string; title?: string }>
+    | void;
   /** Called after the drawer drops a deleted chat from `threads`. */
   onDeleteThread?: (threadId: string) => void;
+  onIncognitoChange?: (incognito: boolean) => void;
   /** Replaces the default "Insert into page", which adds paragraphs below the selection. */
   onInsertText?: (text: string) => void;
   /** Shows the layout switcher; the host moves the drawer. */
@@ -2437,6 +3043,15 @@ export function WorkspaceAiDrawer({
   onOpenPage?: (pageId: string) => void;
   /** Called once the drawer has taken `pendingAsk`, so the host can clear it. */
   onPendingAskHandled?: (id: number) => void;
+  /** Runs an approved `pendingTools` call, or records a skipped one. */
+  onResolveToolProposal?: (
+    proposal: WorkspaceAiToolProposal,
+    decision: 'approve' | 'skip'
+  ) => Promise<Readonly<{
+    detail?: string;
+    ok: boolean;
+    pageId?: string;
+  }> | void> | void;
   onSearchOpenChange: (open: boolean) => void;
   /** Replaces the header's share button action; defaults to copying the chat link. */
   onShareThread?: (threadId: string) => void;
@@ -2525,7 +3140,14 @@ export function WorkspaceAiDrawer({
   const [runsToday, setRunsToday] = React.useState<Record<string, number>>({});
   const [uncontrolledMemories, setUncontrolledMemories] =
     React.useState(defaultMemories);
-  const [incognito, setIncognito] = React.useState(defaultIncognito);
+  const [uncontrolledIncognito, setUncontrolledIncognito] =
+    React.useState(defaultIncognito);
+  const [editingMessageId, setEditingMessageId] = React.useState<string | null>(
+    null
+  );
+  const [creatingPageId, setCreatingPageId] = React.useState<string | null>(
+    null
+  );
   const [defaultAutomations] = React.useState<WorkspaceAiAutomations>(
     createDefaultWorkspaceAutomations
   );
@@ -2655,16 +3277,27 @@ export function WorkspaceAiDrawer({
     onActiveThreadIdChange?.(next);
   };
   const memories = memoriesProp ?? uncontrolledMemories;
+  // Memory suggestions land after awaits, so merges build on the newest list.
+  const memoriesRef = React.useRef(memories);
+
+  React.useLayoutEffect(() => {
+    memoriesRef.current = memories;
+  }, [memories]);
+
   const setMemories = (next: readonly AgentMemoryEntry[]) => {
+    memoriesRef.current = next;
     if (memoriesProp === undefined) setUncontrolledMemories(next);
     onMemoriesChange?.(next);
   };
+  const incognito = incognitoProp ?? uncontrolledIncognito;
   const busy = pendingThreadId !== null;
   const activeThread =
     threads.find((thread) => thread.id === activeThreadId) ??
     threads.find((thread) => !thread.archivedAtMs) ??
     threads[0];
   const messages = activeThread ? branchMessages(activeThread) : [];
+  // Turns in an Incognito chat stay ephemeral even after the toggle flips.
+  const ephemeral = incognito || Boolean(activeThread?.incognito);
   const activeModel = models.find((option) => option.id === model);
 
   const agentAccess = (pageId: string) =>
@@ -2737,7 +3370,7 @@ export function WorkspaceAiDrawer({
       onToggle: (id: string) => setSkillIds(toggleId(skillIds, id)),
     },
   ];
-  const scopedMemories = incognito
+  const scopedMemories = ephemeral
     ? EMPTY_MEMORIES
     : memories.filter(
         (memory) =>
@@ -2790,6 +3423,9 @@ export function WorkspaceAiDrawer({
     tasks: automationConfig.tasks,
     toolOverrides: automationConfig.toolOverrides,
   });
+  const toolDecision = (toolName: string) =>
+    resolveToolOverride(automations.toolOverrides, toolName);
+  const webSearchDenied = toolDecision('web_search') === 'deny';
   const studioSkill =
     automations.skills.find((skill) => skill.id === studioSkillId) ??
     automations.skills[0];
@@ -2864,9 +3500,14 @@ export function WorkspaceAiDrawer({
     target: Editor,
     replyMeta?: Readonly<{
       deliveryCeiling?: 'edit' | 'suggest';
+      effectiveApprovalMode?: WorkspaceAiApprovalMode;
       reason?: string;
     }>
   ): Outcome => {
+    const editRule = toolDecision('propose_edits');
+
+    if (editRule === 'deny') return { kind: 'blocked', reason: EDITS_DENIED };
+
     const resolution = resolveWorkspaceApproval(
       access,
       pageId,
@@ -2891,8 +3532,20 @@ export function WorkspaceAiDrawer({
 
     const targetMounted =
       target === editorRef.current && pageId === activePageIdRef.current;
+    const askedByToolPolicy = editRule === 'always-ask';
+    // An Auto rule skips the approval mode's pause, but never a policy's.
+    const autoResolution =
+      editRule === 'auto'
+        ? resolveWorkspaceApproval(access, pageId, 'auto', policy)
+        : resolution;
+    const requiresPreToolApproval =
+      askedByToolPolicy ||
+      replyMeta?.effectiveApprovalMode === 'always-ask' ||
+      !autoResolution.allowed ||
+      autoResolution.capability === 'read-only' ||
+      autoResolution.requiresPreToolApproval;
 
-    if (resolution.requiresPreToolApproval || !targetMounted) {
+    if (requiresPreToolApproval || !targetMounted) {
       if (targetMounted) {
         const session = createAIEditPatchSession(target, {
           access: effectiveMode,
@@ -2909,6 +3562,7 @@ export function WorkspaceAiDrawer({
       }
 
       return {
+        ...(askedByToolPolicy ? { askedByToolPolicy } : {}),
         ...(replyMeta?.deliveryCeiling
           ? { deliveryCeiling: replyMeta.deliveryCeiling }
           : {}),
@@ -2980,21 +3634,49 @@ export function WorkspaceAiDrawer({
     objectUrlsRef.current.delete(attachment.previewUrl);
   };
 
-  const send = async (raw: string, extraPageIds: readonly string[] = []) => {
+  /**
+   * Sends one turn. `base` with `branchId` re-runs a prompt: that branch is
+   * reset to `base` before the turn, and the composer is left alone.
+   */
+  const send = async (
+    raw: string,
+    options: Readonly<{
+      base?: readonly Message[];
+      branchId?: string;
+      pageIds?: readonly string[];
+    }> = {}
+  ) => {
     const query = raw.trim();
 
     if (!query || busy) return;
 
-    const chat = activeThread ?? createWorkspaceAiThread({ ownerId, tenantId });
+    const rerun = options.base !== undefined;
+    const current = activeThread;
+    // Incognito turns never land in a saved chat: a chat with messages hands
+    // the turn to a fresh Incognito one.
+    const fresh =
+      !current ||
+      (incognito &&
+        !current.incognito &&
+        (options.base ?? branchMessages(current)).length > 0);
+    const chat = fresh
+      ? createWorkspaceAiThread({ incognito, ownerId, tenantId })
+      : current;
 
-    if (!activeThread) {
-      setThreads((current) => [chat, ...current]);
+    if (fresh) {
+      setThreads((list) => [chat, ...list]);
       setActiveThreadId(chat.id);
+    } else if (incognito && !chat.incognito) {
+      updateThread(chat.id, (thread) => ({ ...thread, incognito: true }));
     }
 
+    const ephemeralTurn = incognito || Boolean(chat.incognito);
     const threadId = chat.id;
-    const branchId = chat.activeBranchId;
-    const history = branchMessages(chat).flatMap((message) =>
+    const branchId = fresh
+      ? chat.activeBranchId
+      : (options.branchId ?? chat.activeBranchId);
+    const prior = options.base ?? (fresh ? [] : branchMessages(chat, branchId));
+    const history = prior.flatMap((message) =>
       message.text.trim()
         ? [
             {
@@ -3008,11 +3690,12 @@ export function WorkspaceAiDrawer({
         : []
     );
     const pageId = activeAttached ? activePageId : null;
-    const attached = dedupe([...attachedPageIds, ...extraPageIds]).filter(
-      (id) => id !== pageId
-    );
+    const attached = dedupe([
+      ...attachedPageIds,
+      ...(options.pageIds ?? []),
+    ]).filter((id) => id !== pageId);
     const target = editor;
-    const sentAttachments = attachments;
+    const sentAttachments = rerun ? [] : attachments;
     const messageId = newId();
     const controller = new AbortController();
     const patch = (update: (message: AiMessage) => AiMessage) =>
@@ -3020,16 +3703,18 @@ export function WorkspaceAiDrawer({
     let streamed = '';
 
     runRef.current = { branchId, controller, messageId, threadId };
-    setAttachedPageIds(attached);
-    setAttachments([]);
-    setDraft('');
-    setMention(null);
+    if (!rerun) {
+      setAttachedPageIds(attached);
+      setAttachments([]);
+      setDraft('');
+      setMention(null);
+    }
     updateThread(threadId, (thread) => ({
       ...thread,
       messagesByBranch: {
         ...thread.messagesByBranch,
         [branchId]: [
-          ...branchMessages(thread, branchId),
+          ...(options.base ?? branchMessages(thread, branchId)),
           {
             attachments: sentAttachments.map(({ id, name }) => ({ id, name })),
             id: newId(),
@@ -3128,7 +3813,8 @@ export function WorkspaceAiDrawer({
               }
             : {}),
           context,
-          memories: scopedMemories,
+          incognito: ephemeralTurn,
+          memories: ephemeralTurn ? EMPTY_MEMORIES : scopedMemories,
           messages: history,
           model,
           onStream,
@@ -3137,7 +3823,8 @@ export function WorkspaceAiDrawer({
           signal: controller.signal,
           source: 'chat',
           threadId,
-          webSearch,
+          toolOverrides: automations.toolOverrides,
+          webSearch: webSearch && !webSearchDenied,
         }),
         onStream,
         controller.signal
@@ -3154,6 +3841,7 @@ export function WorkspaceAiDrawer({
           pageId && target
             ? applyOrBlock(messageId, pageId, edits, target, {
                 deliveryCeiling: reply.deliveryCeiling,
+                effectiveApprovalMode: reply.effectiveApprovalMode,
                 reason: reply.reason,
               })
             : {
@@ -3164,6 +3852,15 @@ export function WorkspaceAiDrawer({
               };
       }
 
+      // Incognito turns never keep memories, even ones a host suggests.
+      const proposedMemories = ephemeralTurn
+        ? []
+        : (reply.proposedMemories ?? []);
+      const known = new Set(memoriesRef.current.map((memory) => memory.id));
+      const unseen = proposedMemories.filter((entry) => !known.has(entry.id));
+
+      if (unseen.length > 0) setMemories([...unseen, ...memoriesRef.current]);
+
       patch((message) => ({
         ...message,
         blocks: Object.fromEntries(
@@ -3172,7 +3869,14 @@ export function WorkspaceAiDrawer({
             .map((block) => [block.id, block.markdown])
         ),
         citations: reply.citations ?? [],
+        ...(reply.effectiveApprovalMode
+          ? { effectiveApprovalMode: reply.effectiveApprovalMode }
+          : {}),
         outcome,
+        ...(reply.pendingTools && reply.pendingTools.length > 0
+          ? { pendingTools: reply.pendingTools }
+          : {}),
+        ...(proposedMemories.length > 0 ? { proposedMemories } : {}),
         status: 'done',
         text: reply.text || streamed || message.text,
         tools: (reply.tools ?? []).reduce(upsertTool, message.tools),
@@ -3226,7 +3930,7 @@ export function WorkspaceAiDrawer({
   const sendPendingAsk = React.useEffectEvent(
     (ask: NonNullable<typeof pendingAsk>) => {
       onPendingAskHandled?.(ask.id);
-      void send(ask.query, ask.pageIds ?? []);
+      void send(ask.query, { pageIds: ask.pageIds });
     }
   );
 
@@ -3251,13 +3955,19 @@ export function WorkspaceAiDrawer({
     const stagedEntry = stagedSessionsRef.current.get(messageId);
     let outcome: Outcome;
 
+    const discardStaged = () => {
+      if (!stagedEntry) return;
+      stagedEntry.session.discard();
+      stagedEntry.session.dispose();
+      stagedSessionsRef.current.delete(messageId);
+    };
+
     if (!approve) {
-      if (stagedEntry) {
-        stagedEntry.session.discard();
-        stagedEntry.session.dispose();
-        stagedSessionsRef.current.delete(messageId);
-      }
+      discardStaged();
       outcome = { kind: 'blocked', reason: 'Skipped.' };
+    } else if (toolDecision('propose_edits') === 'deny') {
+      discardStaged();
+      outcome = { kind: 'blocked', reason: EDITS_DENIED };
     } else {
       const resolution = resolveWorkspaceApproval(
         access,
@@ -3267,11 +3977,7 @@ export function WorkspaceAiDrawer({
       );
 
       if (!resolution.allowed || resolution.capability === 'read-only') {
-        if (stagedEntry) {
-          stagedEntry.session.discard();
-          stagedEntry.session.dispose();
-          stagedSessionsRef.current.delete(messageId);
-        }
+        discardStaged();
         outcome = {
           kind: 'blocked',
           reason: resolution.allowed
@@ -3326,18 +4032,63 @@ export function WorkspaceAiDrawer({
     }));
   };
 
-  const newChat = () => {
-    setView('chat');
-    setThreadsOpen(false);
-    if (messages.length === 0) return;
+  /** Opens a fresh chat; an Incognito chat being left is dropped for good. */
+  const replaceActiveThread = (nextIncognito: boolean) => {
+    const left = activeThread?.incognito ? activeThread.id : null;
+    const thread = createWorkspaceAiThread({
+      incognito: nextIncognito,
+      ownerId,
+      tenantId,
+    });
 
-    const thread = createWorkspaceAiThread({ ownerId, tenantId });
-
-    setThreads((current) => [thread, ...current]);
+    if (left && runRef.current?.threadId === left) stop();
+    setThreads((current) => [
+      thread,
+      ...current.filter((item) => item.id !== left),
+    ]);
     setActiveThreadId(thread.id);
   };
 
+  /** Marks an empty chat to match `next`, or opens a fresh one. */
+  const setIncognito = (next: boolean) => {
+    if (incognitoProp === undefined) setUncontrolledIncognito(next);
+    onIncognitoChange?.(next);
+    if (!activeThread || Boolean(activeThread.incognito) === next) return;
+    if (threadHasMessages(activeThread)) {
+      replaceActiveThread(next);
+
+      return;
+    }
+
+    updateThread(activeThread.id, ({ incognito: _incognito, ...thread }) =>
+      next ? { ...thread, incognito: true } : thread
+    );
+  };
+
+  const newChat = () => {
+    setView('chat');
+    setThreadsOpen(false);
+    if (!activeThread || threadHasMessages(activeThread)) {
+      replaceActiveThread(incognito);
+    } else if (Boolean(activeThread.incognito) !== incognito) {
+      setIncognito(incognito);
+    }
+  };
+
   const selectThread = (threadId: string) => {
+    if (threadId !== activeThread?.id) {
+      const left = activeThread?.incognito ? activeThread.id : null;
+
+      if (left && runRef.current?.threadId === left) stop();
+      if (left) {
+        setThreads((current) => current.filter((item) => item.id !== left));
+      }
+      // Saved chats are never Incognito, so opening one leaves Incognito.
+      if (incognito) {
+        if (incognitoProp === undefined) setUncontrolledIncognito(false);
+        onIncognitoChange?.(false);
+      }
+    }
     setActiveThreadId(threadId);
     setThreadsOpen(false);
     setView('chat');
@@ -3356,7 +4107,7 @@ export function WorkspaceAiDrawer({
       return;
     }
 
-    const thread = createWorkspaceAiThread({ ownerId, tenantId });
+    const thread = createWorkspaceAiThread({ incognito, ownerId, tenantId });
 
     setThreads((current) => [thread, ...current]);
     setActiveThreadId(thread.id);
@@ -3420,43 +4171,195 @@ export function WorkspaceAiDrawer({
     else void copyThreadLink(threadId);
   };
 
-  const forkBranch = () => {
-    const parent = activeThread?.branches.find(
-      (branch) => branch.id === activeThread.activeBranchId
-    );
-    const last = messages.at(-1);
+  /** Forks the open branch after `fromMessageId` holding `seed`, then opens it. */
+  const forkActiveBranch = (
+    fromMessageId: string,
+    seed: readonly Message[],
+    onForked: (branchId: string) => void
+  ) => {
+    if (!activeThread) return;
 
-    if (!activeThread || !parent || !last) return;
+    const fork: { result?: ReturnType<typeof forkThreadBranch> } = {};
 
-    const result = forkThreadBranch(activeThread.branches, {
-      artifactState: { kind: 'none' },
-      branchId: `${activeThread.id}-branch-${activeThread.branches.length + 1}`,
-      forkedFromMessageId: last.id,
-      incognito,
-      label: `Branch ${activeThread.branches.length}`,
-      nowMs: Date.now(),
-      ownerId: parent.ownerId,
-      parentBranchId: parent.id,
-      projectId: parent.projectId,
-      tenantId: parent.tenantId,
-      threadId: activeThread.id,
+    updateThread(activeThread.id, (thread) => {
+      const parent = thread.branches.find(
+        (branch) => branch.id === thread.activeBranchId
+      );
+
+      if (!parent) return thread;
+
+      const result = forkThreadBranch(thread.branches, {
+        artifactState: { kind: 'none' },
+        branchId: `${thread.id}-branch-${thread.branches.length + 1}`,
+        forkedFromMessageId: fromMessageId,
+        incognito: ephemeral,
+        label: `Branch ${thread.branches.length}`,
+        nowMs: Date.now(),
+        ownerId: parent.ownerId,
+        parentBranchId: parent.id,
+        projectId: parent.projectId,
+        tenantId: parent.tenantId,
+        threadId: thread.id,
+      });
+
+      fork.result = result;
+
+      return result.ok
+        ? {
+            ...thread,
+            activeBranchId: result.branch.id,
+            branches: result.branches,
+            messagesByBranch: {
+              ...thread.messagesByBranch,
+              [result.branch.id]: seed,
+            },
+          }
+        : thread;
     });
 
-    if (!result.ok) {
-      setForkError(result.reason);
+    if (!fork.result) return;
+    if (!fork.result.ok) {
+      setForkError(fork.result.reason);
+
       return;
     }
     setForkError(null);
-    updateThread(activeThread.id, (thread) => ({
-      ...thread,
-      activeBranchId: result.branch.id,
-      branches: result.branches,
-      messagesByBranch: {
-        ...thread.messagesByBranch,
-        [result.branch.id]: branchMessages(thread),
-      },
-    }));
-    setThreadsOpen(false);
+    onForked(fork.result.branch.id);
+  };
+
+  const forkBranch = () => {
+    const last = messages.at(-1);
+
+    if (last) forkActiveBranch(last.id, messages, () => setThreadsOpen(false));
+  };
+
+  /**
+   * Runs `text` in place of the prompt at `userIndex`. Saved chats keep the
+   * earlier answer on its own branch; the first prompt and Incognito chats
+   * replace it.
+   */
+  const rerun = (userIndex: number, text: string) => {
+    const previous = messages[userIndex - 1];
+    const base = messages.slice(0, userIndex);
+
+    if (!activeThread || busy) return;
+
+    setEditingMessageId(null);
+
+    const run = (branchId: string) => void send(text, { base, branchId });
+
+    if (!ephemeral && previous) forkActiveBranch(previous.id, base, run);
+    else run(activeThread.activeBranchId);
+  };
+
+  /** Re-runs the prompt before the reply at `index`. */
+  const retry = (index: number) => {
+    const userIndex = messages.findLastIndex(
+      (message, messageIndex) => messageIndex < index && message.role === 'user'
+    );
+    const prompt = messages[userIndex];
+
+    if (prompt?.role === 'user') rerun(userIndex, prompt.text);
+  };
+
+  const runMemoryAction = (action: MemoryPanelAction) =>
+    setMemories(
+      applyMemoryAction(memoriesRef.current, action, {
+        nowMs: Date.now(),
+        ownerId,
+        ...(activeThread
+          ? {
+              sourceLabel: activeThread.title ?? 'New chat',
+              sourceThreadId: activeThread.id,
+            }
+          : {}),
+        tenantId,
+      })
+    );
+
+  const resolveToolProposal = async (
+    messageId: string,
+    proposal: WorkspaceAiToolProposal,
+    decision: 'approve' | 'skip'
+  ) => {
+    if (!activeThread) return;
+
+    const threadId = activeThread.id;
+    const branchId = activeThread.activeBranchId;
+    const record = (state: ToolProposalState) =>
+      patchAiMessage(threadId, branchId, messageId, (message) => ({
+        ...message,
+        toolResults: { ...message.toolResults, [proposal.id]: state },
+      }));
+
+    if (decision === 'skip') {
+      record({ status: 'skipped' });
+      void onResolveToolProposal?.(proposal, 'skip');
+
+      return;
+    }
+    if (toolDecision(proposal.toolName) === 'deny') {
+      record({
+        detail: `${proposal.toolName} is set to Deny in Workspace tools.`,
+        status: 'blocked',
+      });
+
+      return;
+    }
+    if (!onResolveToolProposal) {
+      record({ detail: 'This workspace cannot run tools.', status: 'blocked' });
+
+      return;
+    }
+
+    record({ status: 'running' });
+    try {
+      const result = await onResolveToolProposal(proposal, 'approve');
+
+      record(
+        result && !result.ok
+          ? {
+              detail: result.detail ?? 'The tool did not run.',
+              status: 'blocked',
+            }
+          : {
+              ...(result?.detail ? { detail: result.detail } : {}),
+              ...(result?.pageId ? { pageId: result.pageId } : {}),
+              status: 'approved',
+            }
+      );
+    } catch {
+      record({
+        detail: 'The tool could not run. Try again.',
+        status: 'blocked',
+      });
+    }
+  };
+
+  const createPageFromReply = async (message: AiMessage, title: string) => {
+    if (!activeThread || !onCreatePage || creatingPageId) return;
+
+    const threadId = activeThread.id;
+    const branchId = activeThread.activeBranchId;
+
+    setCreatingPageId(message.id);
+    try {
+      const created = await onCreatePage({ markdown: message.text, title });
+
+      if (created) {
+        patchAiMessage(threadId, branchId, message.id, (current) => ({
+          ...current,
+          createdPage: {
+            pageId: created.pageId,
+            title: created.title ?? title,
+          },
+        }));
+      }
+    } catch {
+      // The host reports the failure; the button stays so the user can retry.
+    } finally {
+      setCreatingPageId(null);
+    }
   };
 
   const copyText = async (messageId: string, text: string) => {
@@ -3701,7 +4604,7 @@ export function WorkspaceAiDrawer({
       onAsk={(query, matchedPageIds) => {
         setOpen(true);
         setView('chat');
-        void send(query, matchedPageIds);
+        void send(query, { pageIds: matchedPageIds });
       }}
       onOpenChange={onSearchOpenChange}
       onOpenPage={onOpenPage}
@@ -3731,17 +4634,32 @@ export function WorkspaceAiDrawer({
     );
   }
 
-  const archivedThreads = threads.filter((thread) => thread.archivedAtMs);
+  // Incognito chats are never saved, so they stay out of the chat history.
+  const savedThreads = threads.filter((thread) => !thread.incognito);
+  const archivedThreads = savedThreads.filter((thread) => thread.archivedAtMs);
   const threadQueryText = threadQuery.trim().toLowerCase();
   const matchesQuery = (thread: Thread) =>
     (thread.title ?? 'New chat').toLowerCase().includes(threadQueryText);
   const threadGroups = groupThreads(
-    threads.filter((thread) => !thread.archivedAtMs && matchesQuery(thread)),
+    savedThreads.filter(
+      (thread) => !thread.archivedAtMs && matchesQuery(thread)
+    ),
     listNowMs
   );
   const shownArchived = archivedThreads.filter(matchesQuery);
-  // An empty chat is not saved yet, so it has no link to share or state to keep.
-  const threadSaved = messages.length > 0;
+  const hasMessages = messages.length > 0;
+  // An empty or Incognito chat is not saved, so it has no link or state to keep.
+  const threadSaved = hasMessages && !activeThread?.incognito;
+  const branchIndex =
+    activeThread?.branches.findIndex(
+      (branch) => branch.id === activeThread.activeBranchId
+    ) ?? -1;
+  const selectBranch = (branchId: string) =>
+    activeThread &&
+    updateThread(activeThread.id, (thread) => ({
+      ...thread,
+      activeBranchId: branchId,
+    }));
   const linkCopy =
     activeThread && copy?.id === `link:${activeThread.id}` ? copy : null;
   const branches =
@@ -3961,12 +4879,9 @@ export function WorkspaceAiDrawer({
                           activeBranchId={activeThread.activeBranchId}
                           branches={branches}
                           className="mt-1 border-t border-border/60 px-1 pt-2"
-                          incognito={incognito}
+                          incognito={ephemeral}
                           onSelectBranch={(branchId) => {
-                            updateThread(activeThread.id, (thread) => ({
-                              ...thread,
-                              activeBranchId: branchId,
-                            }));
+                            selectBranch(branchId);
                             setThreadsOpen(false);
                           }}
                         />
@@ -3988,10 +4903,10 @@ export function WorkspaceAiDrawer({
                       <button
                         className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-sm hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
                         data-workspace-ai-fork-branch=""
-                        disabled={messages.length === 0 || busy || incognito}
+                        disabled={!hasMessages || busy || ephemeral}
                         onClick={forkBranch}
                         title={
-                          incognito
+                          ephemeral
                             ? 'Branches are not saved in Incognito'
                             : undefined
                         }
@@ -4160,11 +5075,21 @@ export function WorkspaceAiDrawer({
               <DropdownMenuItem
                 className="text-destructive focus:text-destructive [&_svg]:text-current!"
                 data-workspace-ai-thread-action="delete"
-                disabled={!threadSaved}
+                disabled={!hasMessages}
                 onSelect={() => activeThread && deleteThread(activeThread.id)}
               >
                 <Trash2Icon />
                 Delete
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                data-state={incognito ? 'on' : 'off'}
+                data-workspace-ai-thread-action="incognito"
+                onSelect={() => setIncognito(!incognito)}
+              >
+                <EyeOffIcon />
+                <span className="flex-1">Incognito chat</span>
+                {incognito && <CheckIcon className="ms-auto" />}
               </DropdownMenuItem>
               {onLayoutModeChange && (
                 <>
@@ -4266,21 +5191,7 @@ export function WorkspaceAiDrawer({
             className="min-w-0"
             incognito={incognito}
             memories={memories}
-            onAction={(action) =>
-              setMemories(
-                applyMemoryAction(memories, action, {
-                  nowMs: Date.now(),
-                  ownerId,
-                  ...(activeThread
-                    ? {
-                        sourceLabel: activeThread.title ?? 'New chat',
-                        sourceThreadId: activeThread.id,
-                      }
-                    : {}),
-                  tenantId,
-                })
-              )
-            }
+            onAction={runMemoryAction}
             ownerId={ownerId}
             projectId={null}
             tenantId={tenantId}
@@ -4293,6 +5204,85 @@ export function WorkspaceAiDrawer({
           className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-3"
           data-workspace-ai-view="skills"
         >
+          <section
+            className="flex flex-col gap-2 rounded-lg border border-border/80 p-3"
+            data-workspace-ai-tool-permissions=""
+          >
+            <div className="flex items-center gap-1.5">
+              <ShieldCheckIcon
+                aria-hidden
+                className="size-4 shrink-0 text-muted-foreground"
+              />
+              <h3 className="text-sm font-semibold">Tool permissions</h3>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Control whether Workspace AI runs each tool automatically, asks
+              first, or blocks it.
+            </p>
+            <ul className="flex flex-col divide-y divide-border/70">
+              {WORKSPACE_TOOLS.map((tool) => {
+                const current =
+                  resolveToolOverride(automations.toolOverrides, tool.name) ??
+                  'auto';
+
+                return (
+                  <li
+                    className="flex items-center justify-between gap-2 py-2 first:pt-1 last:pb-0"
+                    data-workspace-ai-tool-rule={tool.name}
+                    key={tool.name}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-medium text-foreground">
+                        {tool.label}
+                      </span>
+                      <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                        <code className="truncate font-mono">{tool.name}</code>
+                        <span aria-hidden>·</span>
+                        <span className="shrink-0">{tool.risk}</span>
+                      </span>
+                    </span>
+                    <div
+                      aria-label={`${tool.label} approval rule`}
+                      className="inline-flex shrink-0 items-center rounded-md border border-border/80 bg-muted/40 p-0.5"
+                      role="radiogroup"
+                    >
+                      {TOOL_RULE_OPTIONS.map((option) => {
+                        const active = current === option.value;
+
+                        return (
+                          <button
+                            aria-checked={active}
+                            className={cn(
+                              'rounded-xs px-2 py-0.5 text-[11px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                              active
+                                ? option.value === 'deny'
+                                  ? 'bg-destructive/15 text-destructive'
+                                  : option.value === 'always-ask'
+                                    ? 'bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                                    : 'bg-primary text-primary-foreground'
+                                : 'text-muted-foreground hover:text-foreground'
+                            )}
+                            data-tool-rule-option={option.value}
+                            key={option.value}
+                            onClick={() =>
+                              automations.setToolOverride(
+                                tool.name,
+                                option.value
+                              )
+                            }
+                            role="radio"
+                            type="button"
+                          >
+                            {option.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
           {automations.skills.length > 1 && studioSkill && (
             <MenuSelect
               aria-label="Skill"
@@ -4448,6 +5438,76 @@ export function WorkspaceAiDrawer({
 
       {view === 'chat' && (
         <>
+          {ephemeral && (
+            <div
+              className="flex min-w-0 shrink-0 items-center gap-2 border-b border-border/60 bg-muted/40 py-1 ps-3 pe-1.5 text-xs text-muted-foreground"
+              data-workspace-ai-incognito-banner=""
+              role="status"
+            >
+              <EyeOffIcon className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1">
+                Incognito chat — turns aren't saved to history or memory.
+              </span>
+              <Button
+                className="extend-touch-target h-6 shrink-0 px-2 text-xs"
+                data-workspace-ai-incognito-exit=""
+                onClick={() => setIncognito(false)}
+                size="xs"
+                variant="ghost"
+              >
+                Exit
+              </Button>
+            </div>
+          )}
+          {activeThread && activeThread.branches.length > 1 && (
+            <div
+              className="flex min-w-0 shrink-0 items-center gap-1 border-b border-border/60 py-1 ps-3 pe-1.5 text-xs text-muted-foreground"
+              data-workspace-ai-branch-switcher=""
+            >
+              <GitForkIcon className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">
+                {activeThread.branches[branchIndex]?.label ?? 'Branch'}
+              </span>
+              <Button
+                aria-label="Previous branch"
+                className="extend-touch-target size-6 text-muted-foreground"
+                data-workspace-ai-branch-prev=""
+                disabled={busy || branchIndex <= 0}
+                onClick={() => {
+                  const previous = activeThread.branches[branchIndex - 1];
+
+                  if (previous) selectBranch(previous.id);
+                }}
+                size="icon-sm"
+                variant="ghost"
+              >
+                <ChevronLeftIcon />
+              </Button>
+              <span
+                className="shrink-0 tabular-nums"
+                data-workspace-ai-branch-position=""
+              >
+                {branchIndex + 1} / {activeThread.branches.length}
+              </span>
+              <Button
+                aria-label="Next branch"
+                className="extend-touch-target size-6 text-muted-foreground"
+                data-workspace-ai-branch-next=""
+                disabled={
+                  busy || branchIndex >= activeThread.branches.length - 1
+                }
+                onClick={() => {
+                  const next = activeThread.branches[branchIndex + 1];
+
+                  if (next) selectBranch(next.id);
+                }}
+                size="icon-sm"
+                variant="ghost"
+              >
+                <ChevronRightIcon />
+              </Button>
+            </div>
+          )}
           <div
             className={cn(
               'flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-4',
@@ -4492,16 +5552,27 @@ export function WorkspaceAiDrawer({
                 </div>
               </div>
             ) : (
-              messages.map((message) =>
+              messages.map((message, index) =>
                 message.role === 'user' ? (
                   <div
-                    className="ms-10 flex min-w-0 flex-col items-end gap-1 self-end"
+                    className={cn(
+                      'group/user flex min-w-0 flex-col items-end gap-1 self-end',
+                      editingMessageId === message.id ? 'w-full' : 'ms-10'
+                    )}
                     data-workspace-ai-message="user"
                     key={message.id}
                   >
-                    <div className="max-w-full rounded-2xl bg-muted px-3.5 py-2 text-sm break-words whitespace-pre-wrap text-foreground">
-                      {message.text}
-                    </div>
+                    {editingMessageId === message.id ? (
+                      <UserPromptEditor
+                        defaultValue={message.text}
+                        onCancel={() => setEditingMessageId(null)}
+                        onSubmit={(text) => rerun(index, text)}
+                      />
+                    ) : (
+                      <div className="max-w-full rounded-2xl bg-muted px-3.5 py-2 text-sm break-words whitespace-pre-wrap text-foreground">
+                        {message.text}
+                      </div>
+                    )}
                     {message.attachments.length > 0 && (
                       <div className="flex max-w-full flex-wrap justify-end gap-1">
                         {message.attachments.map((attachment) => (
@@ -4517,12 +5588,49 @@ export function WorkspaceAiDrawer({
                         ))}
                       </div>
                     )}
+                    {editingMessageId !== message.id && (
+                      <div className="-me-1.5 flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within/user:opacity-100 group-hover/user:opacity-100 [@media(pointer:coarse)]:opacity-100">
+                        <Button
+                          className="text-muted-foreground"
+                          data-workspace-ai-user-copy=""
+                          onClick={() =>
+                            void copyText(message.id, message.text)
+                          }
+                          size="xs"
+                          variant="ghost"
+                        >
+                          {copy?.id === message.id && copy.ok ? (
+                            <CheckIcon />
+                          ) : (
+                            <CopyIcon />
+                          )}
+                          {copy?.id === message.id
+                            ? copy.ok
+                              ? 'Copied'
+                              : 'Copy failed'
+                            : 'Copy'}
+                        </Button>
+                        <Button
+                          className="text-muted-foreground"
+                          data-workspace-ai-edit-prompt=""
+                          disabled={busy}
+                          onClick={() => setEditingMessageId(message.id)}
+                          size="xs"
+                          variant="ghost"
+                        >
+                          <PencilIcon />
+                          Edit prompt
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <AssistantMessage
                     activePageId={activePageId}
                     agentId={access.agentId}
+                    busy={busy}
                     copy={copy}
+                    creatingPage={creatingPageId === message.id}
                     editor={editor}
                     isLatestAppliedForPage={
                       message.outcome.kind === 'applied' &&
@@ -4535,12 +5643,31 @@ export function WorkspaceAiDrawer({
                     }
                     key={message.id}
                     markdownEditor={markdownEditor}
+                    memories={memories}
                     message={message}
                     onCopy={() => void copyText(message.id, message.text)}
+                    onCreatePage={
+                      onCreatePage
+                        ? () => {
+                            const prompt = messages
+                              .slice(0, index)
+                              .findLast((item) => item.role === 'user')?.text;
+
+                            void createPageFromReply(
+                              message,
+                              replyTitle(message.text, prompt)
+                            );
+                          }
+                        : undefined
+                    }
                     onInsert={
                       onInsertText || editor
                         ? () => insertText(message.text)
                         : undefined
+                    }
+                    onManageMemory={() => openView('memory')}
+                    onMemoryAction={(memoryId, type) =>
+                      runMemoryAction({ memoryId, type })
                     }
                     onOpenPage={onOpenPage}
                     onResolve={(pending, approve) =>
@@ -4553,6 +5680,18 @@ export function WorkspaceAiDrawer({
                         approve
                       )
                     }
+                    onResolveTool={(proposal, decision) =>
+                      void resolveToolProposal(message.id, proposal, decision)
+                    }
+                    onRetry={
+                      message.status !== 'streaming' &&
+                      messages
+                        .slice(0, index)
+                        .some((item) => item.role === 'user')
+                        ? () => retry(index)
+                        : undefined
+                    }
+                    toolDenied={(toolName) => toolDecision(toolName) === 'deny'}
                   />
                 )
               )
@@ -4575,6 +5714,15 @@ export function WorkspaceAiDrawer({
                 data-workspace-ai-clamp=""
               >
                 {capability.reason}
+              </p>
+            )}
+            {forkError && !threadsOpen && (
+              <p
+                className="rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive"
+                data-workspace-ai-fork-error=""
+                role="alert"
+              >
+                {forkError}
               </p>
             )}
             <input
@@ -4748,7 +5896,7 @@ export function WorkspaceAiDrawer({
                     <MiddleTruncate title="">{attachment.name}</MiddleTruncate>
                   </PageChip>
                 ))}
-                {webSearch && (
+                {webSearch && !webSearchDenied && (
                   <PageChip
                     data-workspace-ai-web-search-pill=""
                     icon={
@@ -4957,14 +6105,41 @@ export function WorkspaceAiDrawer({
                           <span className="flex-1">Mention a page</span>
                           <ChevronRightIcon className="size-3.5 text-muted-foreground" />
                         </button>
-                        <div className="flex items-center gap-2 rounded-sm px-2 py-1.5">
-                          <GlobeIcon className="size-4 text-muted-foreground" />
-                          <span className="flex-1">Web search</span>
+                        <div
+                          className={cn(
+                            'flex items-center gap-2 rounded-sm px-2 py-1.5',
+                            webSearchDenied && 'text-muted-foreground'
+                          )}
+                        >
+                          <GlobeIcon className="size-4 shrink-0 text-muted-foreground" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block">Web search</span>
+                            {webSearchDenied && (
+                              <span
+                                className="block text-xs"
+                                data-workspace-ai-web-search-denied=""
+                              >
+                                Blocked by tool permissions
+                              </span>
+                            )}
+                          </span>
                           <Switch
                             aria-label="Web search"
-                            checked={webSearch}
+                            checked={webSearch && !webSearchDenied}
                             data-workspace-ai-web-search=""
+                            disabled={webSearchDenied}
                             onCheckedChange={setWebSearch}
+                            size="sm"
+                          />
+                        </div>
+                        <div className="flex items-center gap-2 rounded-sm px-2 py-1.5">
+                          <EyeOffIcon className="size-4 shrink-0 text-muted-foreground" />
+                          <span className="min-w-0 flex-1">Incognito chat</span>
+                          <Switch
+                            aria-label="Incognito chat"
+                            checked={incognito}
+                            data-workspace-ai-incognito-toggle=""
+                            onCheckedChange={setIncognito}
                             size="sm"
                           />
                         </div>
