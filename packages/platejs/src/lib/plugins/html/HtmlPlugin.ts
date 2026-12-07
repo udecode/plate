@@ -77,6 +77,7 @@ import type {
   HtmlWarningDiagnostic,
 } from './htmlTypes';
 import { collapseWhiteSpace } from './htmlWhitespace.internal';
+import { prepareNotionClipboardHtml } from './notionClipboard.internal';
 
 export type { HtmlApi } from './htmlTypes';
 
@@ -184,6 +185,7 @@ const decodeHtmlTransferWithArtifact = (
       return null;
     }
     restoreAppleConvertedSpaces(root);
+    prepareNotionClipboardHtml(root, context.snapshot);
     const result = decodeMaterializedHtmlWithEditor(
       artifact.editor,
       'slice',
@@ -223,6 +225,7 @@ const decodeHtmlTransferWithArtifact = (
   const targetDocument = createBrowserHtmlDocument();
   const root = materializeHtmlAst(parsed.ast, targetDocument);
   restoreAppleConvertedSpaces(root);
+  prepareNotionClipboardHtml(root, context.snapshot);
   const result = decodeMaterializedHtmlWithEditor(
     artifact.editor,
     'slice',

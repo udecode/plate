@@ -736,7 +736,6 @@
     "packages/platejs/src/dom/plite-dom.internal.ts": [
       "ContainerFrame",
       "DataTransferDiagnostic",
-      "DataTransferSnapshot",
       "DOMRange",
       "KeyboardEventLike",
       "ScrollMargin"

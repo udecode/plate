@@ -408,6 +408,70 @@ const findLeadingCheckboxInput = (item: HTMLElement): HTMLElement | null => {
   return null;
 };
 
+const TASK_TEXT_MARKER_RE =
+  /^[\s\u00A0]*\[([ xX])\](?:[ \t\u00A0]+|(?=[ \t\r\n\u00A0]*$))/;
+
+const isListBlockBoundary = (node: globalThis.Node) =>
+  node.nodeType === node.ELEMENT_NODE &&
+  /^(UL|OL|BR|P|DIV|BLOCKQUOTE|PRE|TABLE|DETAILS|ASIDE|HR|H[1-6])$/u.test(
+    (node as HTMLElement).tagName
+  );
+
+const findLeadingTaskTextNode = (item: HTMLElement): globalThis.Text | null => {
+  let current: globalThis.Element = item;
+
+  for (let depth = 0; depth < 3; depth += 1) {
+    const first = findFirstSignificantChild(current);
+
+    if (!first) return null;
+    if (first.nodeType === first.TEXT_NODE) return first as globalThis.Text;
+    if (
+      first.nodeType === first.ELEMENT_NODE &&
+      /^(P|DIV|SPAN)$/u.test((first as HTMLElement).tagName)
+    ) {
+      current = first as HTMLElement;
+      continue;
+    }
+
+    return null;
+  }
+
+  return null;
+};
+
+const extractLeadingTextTaskMarker = (item: HTMLElement): boolean | null => {
+  if (item.parentElement?.tagName !== 'UL') return null;
+  const textNode = findLeadingTaskTextNode(item);
+
+  if (!textNode) return null;
+  const text = textNode.textContent ?? '';
+  const match = TASK_TEXT_MARKER_RE.exec(text);
+
+  if (!match) return null;
+
+  const remainder = text.slice(match[0].length);
+  const hadTrailingSpace = /[ \t\u00A0]$/.test(match[0]);
+
+  if (!hadTrailingSpace) {
+    let sibling = textNode.nextSibling;
+
+    while (sibling && isWhitespaceTextNode(sibling)) {
+      sibling = sibling.nextSibling;
+    }
+    if (sibling && !isListBlockBoundary(sibling)) return null;
+  }
+
+  const trimmedRemainder = hadTrailingSpace ? remainder : remainder.trimStart();
+
+  if (trimmedRemainder.length > 0) {
+    textNode.textContent = trimmedRemainder;
+  } else {
+    textNode.remove();
+  }
+
+  return match[1].toLowerCase() === 'x';
+};
+
 const normalizeExternalTaskListItems = (body: HTMLElement) => {
   for (const item of Array.from(body.querySelectorAll<HTMLElement>('li'))) {
     if (
@@ -458,6 +522,14 @@ const normalizeExternalTaskListItems = (body: HTMLElement) => {
     if (dataChecked === 'true' || dataChecked === 'false') {
       item.setAttribute('data-editor-html-list-type', 'task');
       item.setAttribute('data-editor-html-checked', dataChecked);
+      continue;
+    }
+
+    const textChecked = extractLeadingTextTaskMarker(item);
+
+    if (textChecked !== null) {
+      item.setAttribute('data-editor-html-list-type', 'task');
+      item.setAttribute('data-editor-html-checked', String(textChecked));
     }
   }
 };

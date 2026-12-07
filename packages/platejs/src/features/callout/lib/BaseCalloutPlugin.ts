@@ -32,6 +32,7 @@ import {
   getMarkdownParagraphType,
   groupMarkdownInlineRuns,
 } from '../../../internal/plugin/markdownParagraph';
+import { prepareCalloutHtmlDocument } from './calloutHtml.internal';
 
 const GFM_ALERT_VARIANTS = new Set([
   'caution',
@@ -379,80 +380,7 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
         },
       },
       html: {
-        prepareDocument: ({ document }) => {
-          const isEmojiLikeIcon = (text: string) => {
-            const trimmed = text.trim();
-
-            if (!trimmed || trimmed.length > 8) return false;
-            return /\p{Extended_Pictographic}/u.test(trimmed);
-          };
-
-          for (const aside of [...document.body.querySelectorAll('aside')]) {
-            if (aside.hasAttribute('data-editor-html-callout')) continue;
-            aside.setAttribute('data-editor-html-callout', 'true');
-
-            const significant = [...aside.childNodes].filter(
-              (node) =>
-                node.nodeType !== node.TEXT_NODE ||
-                Boolean(node.textContent?.trim())
-            );
-            const first = significant[0];
-
-            if (
-              first &&
-              first.nodeType === first.ELEMENT_NODE &&
-              significant.length > 1
-            ) {
-              const firstEl = first as HTMLElement;
-              const text = (firstEl.textContent ?? '').trim();
-
-              if (
-                (firstEl.classList.contains('icon') &&
-                  text.length > 0 &&
-                  text.length <= 8) ||
-                isEmojiLikeIcon(text)
-              ) {
-                aside.setAttribute('data-editor-html-callout-icon', text);
-                firstEl.remove();
-              }
-            }
-          }
-
-          const alertVariants = [
-            'note',
-            'tip',
-            'important',
-            'warning',
-            'caution',
-          ] as const;
-
-          for (const alert of [
-            ...document.body.querySelectorAll('div.markdown-alert'),
-          ]) {
-            if (alert.hasAttribute('data-editor-html-callout')) continue;
-            const variant = alertVariants.find((name) =>
-              alert.classList.contains(`markdown-alert-${name}`)
-            );
-
-            alert.setAttribute('data-editor-html-callout', 'true');
-            if (variant) {
-              alert.setAttribute('data-editor-html-callout-variant', variant);
-            }
-
-            const title = alert.querySelector(
-              ':scope > p.markdown-alert-title'
-            );
-
-            if (
-              title &&
-              variant &&
-              (title.textContent ?? '').trim().toLowerCase() === variant &&
-              alert.children.length > 1
-            ) {
-              title.remove();
-            }
-          }
-        },
+        prepareDocument: prepareCalloutHtmlDocument,
         decode: ({ element, preserve }) => {
           preserve(
             'data-editor-html-callout',
