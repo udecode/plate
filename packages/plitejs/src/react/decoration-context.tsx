@@ -35,12 +35,16 @@ export type PliteDecorationStore = Readonly<{
     nodeKey: NodeKey
   ) => TextStructuralDecorations<ReactNode>;
   getVersion: () => number;
+  hasNonRootWidgetStructuralDecorations?: () => boolean;
   hasReplacedRange: (range: Range) => boolean;
   hasSources: () => boolean;
   hasStructuralDecorations: () => boolean;
   hasTextStructuralDecoration: (nodeKey: NodeKey) => boolean;
   registerSource: (source: DecorationSource<unknown, ReactNode>) => () => void;
   subscribe: (
+    listener: (changedNodeKeys: readonly NodeKey[]) => void
+  ) => () => void;
+  subscribeAllNodeDecorations?: (
     listener: (changedNodeKeys: readonly NodeKey[]) => void
   ) => () => void;
   subscribeBlockContainer: (

@@ -1,0 +1,725 @@
+import type {
+  Element as ElementNode,
+  NodeKey,
+  Path,
+  Text as TextNode,
+} from '../..';
+import { markDOMSyncMutationTarget } from '../../dom/internal';
+import type {
+  NativeDOMElementSpec,
+  NativeDOMLeafSpec,
+} from '../../internal/dom-text-sync';
+import type { useDecorationManager } from '../decoration-context';
+import type {
+  DecorationAttributes,
+  DecorationSlice,
+} from '../decoration-source';
+import { getDOMTextSyncCapability } from '../dom-text-sync';
+import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
+import { readPathByNodeKey } from '../editable/runtime-live-state';
+import { getTextBlockDirection } from '../editable/text-direction';
+import type { useEditorContext } from '../hooks/use-editor-context';
+import {
+  type NativeNodeBinder,
+  recordDrawnBlockDirection,
+} from '../hooks/use-plite-node-ref';
+import { clearNodeDecorationsFromElement } from '../node-decoration-host';
+import { extractTextMarks } from './editable-block-flow-probe';
+import {
+  type EditableTextFlowEntry,
+  type EditableTextFlowHostState,
+  runTextFlowReconcile,
+  syncTextFlowHostInputs,
+} from './editable-text-flow';
+
+const UNITLESS_STYLE_PROPS = new Set([
+  'animationIterationCount',
+  'columnCount',
+  'columns',
+  'flex',
+  'flexGrow',
+  'flexShrink',
+  'fontWeight',
+  'lineClamp',
+  'lineHeight',
+  'opacity',
+  'order',
+  'orphans',
+  'scale',
+  'tabSize',
+  'widows',
+  'zIndex',
+  'zoom',
+]);
+
+export const EMPTY_DECORATION_SLICES: readonly DecorationSlice[] =
+  Object.freeze([]);
+
+export type BlockFlowRenderers = Readonly<{
+  onFallbackToReact: () => void;
+  renderElement?: unknown;
+  renderLeaf?: unknown;
+  renderText?: unknown;
+}>;
+
+export const applyStyleObject = (
+  element: HTMLElement,
+  style: Readonly<Record<string, string | number | undefined>>
+) => {
+  for (const key of Object.keys(style)) {
+    const value = style[key];
+
+    if (value === undefined) continue;
+    const cssValue =
+      typeof value === 'number' && !UNITLESS_STYLE_PROPS.has(key)
+        ? `${value}px`
+        : String(value);
+
+    (element.style as unknown as Record<string, string>)[key] = cssValue;
+  }
+};
+
+const applyDecorationAttributes = (
+  element: HTMLElement,
+  attributes: DecorationAttributes
+) => {
+  for (const key of Object.keys(attributes)) {
+    const value = (attributes as Record<string, unknown>)[key];
+
+    if (value === undefined || value === null || value === false) continue;
+    if (key === 'className' && typeof value === 'string') {
+      element.className = value;
+    } else if (key === 'style' && typeof value === 'object') {
+      applyStyleObject(
+        element,
+        value as Record<string, string | number | undefined>
+      );
+    } else if (
+      typeof value === 'string' ||
+      typeof value === 'number' ||
+      typeof value === 'boolean'
+    ) {
+      element.setAttribute(key, value === true ? '' : String(value));
+    }
+  }
+};
+
+export const applyElementSpec = (
+  element: HTMLElement,
+  spec: NativeDOMElementSpec
+) => {
+  if (spec.className) element.className = spec.className;
+  if (spec.style) applyStyleObject(element, spec.style);
+  if (spec.attrs) {
+    for (const key of Object.keys(spec.attrs)) {
+      element.setAttribute(key, spec.attrs[key]);
+    }
+  }
+};
+
+export type AppliedRenderedAttrs = {
+  attrNames: string[];
+  hadClassName: boolean;
+  styleKeys: string[];
+};
+
+export const syncElementRenderedAttributes = (
+  element: HTMLElement,
+  baseSpec: NativeDOMElementSpec,
+  previous: AppliedRenderedAttrs | null,
+  nextAttrs: Readonly<Record<string, unknown>> | null
+): AppliedRenderedAttrs | null => {
+  if (previous) {
+    for (const attrName of previous.attrNames) {
+      const baseVal = baseSpec.attrs?.[attrName];
+
+      if (baseVal !== undefined) {
+        element.setAttribute(attrName, baseVal);
+      } else {
+        element.removeAttribute(attrName);
+      }
+    }
+    if (previous.hadClassName) {
+      if (baseSpec.className) {
+        element.className = baseSpec.className;
+      } else {
+        element.removeAttribute('class');
+      }
+    }
+    for (const styleKey of previous.styleKeys) {
+      const baseStyleVal = baseSpec.style?.[styleKey];
+
+      if (baseStyleVal !== undefined) {
+        const cssValue =
+          typeof baseStyleVal === 'number' &&
+          !UNITLESS_STYLE_PROPS.has(styleKey)
+            ? `${baseStyleVal}px`
+            : String(baseStyleVal);
+
+        (element.style as unknown as Record<string, string>)[styleKey] =
+          cssValue;
+      } else {
+        (element.style as unknown as Record<string, string>)[styleKey] = '';
+      }
+    }
+  }
+
+  if (!nextAttrs) return null;
+
+  const keys = Object.keys(nextAttrs);
+
+  if (keys.length === 0) return null;
+
+  const applied: AppliedRenderedAttrs = {
+    attrNames: [],
+    hadClassName: false,
+    styleKeys: [],
+  };
+
+  for (const key of keys) {
+    const val = nextAttrs[key];
+
+    if (val === undefined || val === null || val === false) continue;
+    if (key === 'className' && typeof val === 'string') {
+      if (val.length > 0) {
+        element.className = baseSpec.className
+          ? `${baseSpec.className} ${val}`
+          : val;
+        applied.hadClassName = true;
+      }
+      continue;
+    }
+    if (key === 'style' && typeof val === 'object' && !Array.isArray(val)) {
+      const styleObj = val as Record<string, string | number | undefined>;
+
+      for (const styleKey of Object.keys(styleObj)) {
+        const styleVal = styleObj[styleKey];
+
+        if (styleVal === undefined) continue;
+        const cssValue =
+          typeof styleVal === 'number' && !UNITLESS_STYLE_PROPS.has(styleKey)
+            ? `${styleVal}px`
+            : String(styleVal);
+
+        (element.style as unknown as Record<string, string>)[styleKey] =
+          cssValue;
+        applied.styleKeys.push(styleKey);
+      }
+      continue;
+    }
+    if (
+      typeof val === 'string' ||
+      typeof val === 'number' ||
+      typeof val === 'boolean'
+    ) {
+      element.setAttribute(key, val === true ? '' : String(val));
+      applied.attrNames.push(key);
+    }
+  }
+
+  return applied.attrNames.length > 0 ||
+    applied.hadClassName ||
+    applied.styleKeys.length > 0
+    ? applied
+    : null;
+};
+
+export const specsEqual = (
+  left: NativeDOMElementSpec,
+  right: NativeDOMElementSpec
+): boolean => {
+  if (left === right) return true;
+  if (left.tag !== right.tag || left.className !== right.className) {
+    return false;
+  }
+  if (
+    (left.wrapperTags?.length ?? 0) !== (right.wrapperTags?.length ?? 0) ||
+    (left.wrapperTags &&
+      right.wrapperTags &&
+      left.wrapperTags.some((t, i) => t !== right.wrapperTags?.[i]))
+  ) {
+    return false;
+  }
+  const wrapperCount = left.wrapperTags?.length ?? 0;
+
+  for (let w = 0; w < wrapperCount; w += 1) {
+    if (left.wrapperClassNames?.[w] !== right.wrapperClassNames?.[w]) {
+      return false;
+    }
+    const lwAttrs = left.wrapperAttrs?.[w];
+    const rwAttrs = right.wrapperAttrs?.[w];
+    const lwAttrKeys = lwAttrs ? Object.keys(lwAttrs) : null;
+    const rwAttrKeys = rwAttrs ? Object.keys(rwAttrs) : null;
+
+    if ((lwAttrKeys?.length ?? 0) !== (rwAttrKeys?.length ?? 0)) return false;
+    if (lwAttrKeys && lwAttrs && rwAttrs) {
+      for (const k of lwAttrKeys) {
+        if (lwAttrs[k] !== rwAttrs[k]) return false;
+      }
+    }
+    const lwStyle = left.wrapperStyles?.[w];
+    const rwStyle = right.wrapperStyles?.[w];
+    const lwStyleKeys = lwStyle ? Object.keys(lwStyle) : null;
+    const rwStyleKeys = rwStyle ? Object.keys(rwStyle) : null;
+
+    if ((lwStyleKeys?.length ?? 0) !== (rwStyleKeys?.length ?? 0)) return false;
+    if (lwStyleKeys && lwStyle && rwStyle) {
+      for (const k of lwStyleKeys) {
+        if (lwStyle[k] !== rwStyle[k]) return false;
+      }
+    }
+  }
+  const leftAttrKeys = left.attrs ? Object.keys(left.attrs) : null;
+  const rightAttrKeys = right.attrs ? Object.keys(right.attrs) : null;
+
+  if ((leftAttrKeys?.length ?? 0) !== (rightAttrKeys?.length ?? 0)) {
+    return false;
+  }
+  if (leftAttrKeys && left.attrs && right.attrs) {
+    for (const k of leftAttrKeys) {
+      if (left.attrs[k] !== right.attrs[k]) return false;
+    }
+  }
+  const leftStyleKeys = left.style ? Object.keys(left.style) : null;
+  const rightStyleKeys = right.style ? Object.keys(right.style) : null;
+
+  if ((leftStyleKeys?.length ?? 0) !== (rightStyleKeys?.length ?? 0)) {
+    return false;
+  }
+  if (leftStyleKeys && left.style && right.style) {
+    for (const k of leftStyleKeys) {
+      if (left.style[k] !== right.style[k]) return false;
+    }
+  }
+
+  return true;
+};
+
+export type NativeTextFlowRecord = {
+  dom: HTMLSpanElement;
+  entries: EditableTextFlowEntry[];
+  host: EditableTextFlowHostState;
+  parentElement: NativeElementRecord;
+};
+
+export type NativeTextLeafRecord = {
+  dom: HTMLSpanElement;
+  fastTextNode: globalThis.Text | null;
+  isLast: boolean;
+  isSingleChild: boolean;
+  kind: 'text-leaf';
+  node: TextNode;
+  nodeKey: NodeKey;
+  ownRenderRevision: number;
+  parentElement: NativeElementRecord | null;
+  parentIsInline: boolean;
+  path: Path;
+  pathAttr: string;
+  pathDotKey: string;
+};
+
+export type NativeElementRecord = {
+  appliedRenderedAttrs: AppliedRenderedAttrs | null;
+  children: NativeChildRecord[];
+  contentHost: HTMLElement;
+  dir: 'ltr' | 'rtl' | undefined;
+  dom: HTMLElement;
+  hasNodeDecorations: boolean;
+  isInline: boolean;
+  isLast: boolean;
+  isSingleChild: boolean;
+  kind: 'element';
+  node: ElementNode;
+  nodeKey: NodeKey;
+  ownRenderRevision: number;
+  parentElement: NativeElementRecord | null;
+  path: Path;
+  pathAttr: string;
+  pathDotKey: string;
+  spec: NativeDOMElementSpec;
+  textFlow: NativeTextFlowRecord | null;
+};
+
+export type NativeChildRecord = NativeElementRecord | NativeTextLeafRecord;
+
+const buildTextSegments = (
+  text: string,
+  decorations: readonly DecorationSlice[]
+): Array<
+  Readonly<{
+    decorations: readonly DecorationSlice[];
+    end: number;
+    start: number;
+  }>
+> => {
+  if (decorations.length === 0) {
+    return [
+      { decorations: EMPTY_DECORATION_SLICES, end: text.length, start: 0 },
+    ];
+  }
+  const points = new Set<number>([0, text.length]);
+
+  for (const slice of decorations) {
+    const start = Math.max(0, Math.min(text.length, slice.start));
+    const end = Math.max(0, Math.min(text.length, slice.end));
+
+    if (end > start) {
+      points.add(start);
+      points.add(end);
+    }
+  }
+  const sorted = [...points].sort((a, b) => a - b);
+  const result: Array<
+    Readonly<{
+      decorations: readonly DecorationSlice[];
+      end: number;
+      start: number;
+    }>
+  > = [];
+
+  for (let i = 0; i < sorted.length - 1; i += 1) {
+    const start = sorted[i];
+    const end = sorted[i + 1];
+    const active: DecorationSlice[] = [];
+
+    for (const slice of decorations) {
+      if (slice.start <= start && slice.end >= end) {
+        active.push(slice);
+      }
+    }
+    result.push({ decorations: active, end, start });
+  }
+
+  return result;
+};
+
+export const getTailAnchor = (rootEl: HTMLDivElement): ChildNode | null => {
+  let cursor = rootEl.lastChild;
+  let anchor: ChildNode | null = null;
+
+  while (cursor) {
+    if (
+      cursor.nodeType === 1 &&
+      (cursor as Element).hasAttribute('data-editor-root-chrome-ignore')
+    ) {
+      anchor = cursor;
+      cursor = cursor.previousSibling;
+      continue;
+    }
+
+    break;
+  }
+
+  return anchor;
+};
+
+export const syncElementDirection = (
+  editor: ReturnType<typeof useEditorContext>,
+  rec: NativeElementRecord,
+  element: ElementNode
+) => {
+  if (rec.isInline) return;
+  const dir = getTextBlockDirection(editor, element);
+
+  recordDrawnBlockDirection(editor, rec.nodeKey, dir);
+  if (rec.spec.attrs && 'dir' in rec.spec.attrs) return;
+  if (rec.dir !== dir) {
+    rec.dir = dir;
+    if (dir) {
+      rec.dom.setAttribute('dir', dir);
+    } else {
+      rec.dom.removeAttribute('dir');
+    }
+  }
+};
+
+export const populateTextSpan = (
+  doc: Document,
+  renderers: BlockFlowRenderers,
+  span: HTMLSpanElement,
+  textNode: TextNode,
+  leafSpec: NativeDOMLeafSpec,
+  decorations: readonly DecorationSlice[],
+  isLast: boolean,
+  isSingleChild: boolean,
+  parentIsInline: boolean,
+  isConnected: boolean
+): globalThis.Text | null => {
+  if (isConnected) {
+    markDOMSyncMutationTarget(span, 'childList');
+  }
+  span.textContent = '';
+
+  const { text } = textNode;
+  const marks = extractTextMarks(textNode);
+  const { renderLeaf: curRenderLeaf, renderText: curRenderText } = renderers;
+  const domSync = getDOMTextSyncCapability({
+    decorations,
+    hasText: text.length > 0,
+    marks,
+    renderLeaf: curRenderLeaf,
+    renderText: curRenderText,
+  });
+
+  if (isConnected) {
+    markDOMSyncMutationTarget(span, 'attributes', 'data-editor-dom-sync');
+    markDOMSyncMutationTarget(
+      span,
+      'attributes',
+      'data-editor-dom-sync-reason'
+    );
+  }
+  if (domSync.enabled) {
+    span.setAttribute('data-editor-dom-sync', 'true');
+    span.removeAttribute('data-editor-dom-sync-reason');
+  } else {
+    span.removeAttribute('data-editor-dom-sync');
+    if (domSync.reason) {
+      span.setAttribute('data-editor-dom-sync-reason', domSync.reason);
+    }
+  }
+
+  if (text.length === 0) {
+    const leafSpan = doc.createElement('span');
+
+    leafSpan.setAttribute('data-editor-leaf', 'true');
+    if (leafSpec.className) leafSpan.className = leafSpec.className;
+    if (leafSpec.style) applyStyleObject(leafSpan, leafSpec.style);
+    if (leafSpec.attrs) {
+      for (const k of Object.keys(leafSpec.attrs)) {
+        leafSpan.setAttribute(k, leafSpec.attrs[k]);
+      }
+    }
+
+    let host: HTMLElement = leafSpan;
+
+    for (let t = 0; t < leafSpec.tags.length; t += 1) {
+      const markEl = doc.createElement(leafSpec.tags[t]);
+      const tagCls = leafSpec.tagClassNames?.[t];
+
+      if (tagCls) markEl.className = tagCls;
+      host.appendChild(markEl);
+      host = markEl;
+    }
+
+    const isBlockLineBreak = isSingleChild && !parentIsInline;
+    const zw = doc.createElement('span');
+
+    zw.setAttribute('data-editor-zero-width', isBlockLineBreak ? 'n' : 'z');
+    zw.setAttribute('data-editor-length', '0');
+    zw.appendChild(doc.createTextNode('\uFEFF'));
+    if (isBlockLineBreak) {
+      zw.appendChild(doc.createElement('br'));
+    }
+    host.appendChild(zw);
+    span.appendChild(leafSpan);
+
+    return null;
+  }
+
+  const isPlainSingle =
+    leafSpec.tags.length === 0 &&
+    !leafSpec.className &&
+    !leafSpec.style &&
+    !leafSpec.attrs &&
+    decorations.length === 0 &&
+    !(isLast && text.endsWith('\n'));
+
+  if (isPlainSingle) {
+    const leafSpan = doc.createElement('span');
+
+    leafSpan.setAttribute('data-editor-leaf', 'true');
+    leafSpan.setAttribute('data-editor-string', 'true');
+    const tn = doc.createTextNode(text);
+
+    leafSpan.appendChild(tn);
+    span.appendChild(leafSpan);
+
+    return tn;
+  }
+
+  const segments = buildTextSegments(text, decorations);
+  const hasMultiSegments = segments.length > 1 || decorations.length > 0;
+
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i];
+    const segText = text.slice(seg.start, seg.end);
+    const trailingNewline =
+      isLast && i === segments.length - 1 && segText.endsWith('\n');
+    const displayedText = trailingNewline ? `${segText}\n` : segText;
+
+    const leafSpan = doc.createElement('span');
+
+    leafSpan.setAttribute('data-editor-leaf', 'true');
+    if (hasMultiSegments) {
+      leafSpan.setAttribute('data-editor-leaf-start', String(seg.start));
+      leafSpan.setAttribute('data-editor-leaf-end', String(seg.end));
+    }
+    if (leafSpec.className) leafSpan.className = leafSpec.className;
+    if (leafSpec.style) applyStyleObject(leafSpan, leafSpec.style);
+    if (leafSpec.attrs) {
+      for (const k of Object.keys(leafSpec.attrs)) {
+        leafSpan.setAttribute(k, leafSpec.attrs[k]);
+      }
+    }
+
+    let host: HTMLElement = leafSpan;
+
+    for (let t = 0; t < leafSpec.tags.length; t += 1) {
+      const markEl = doc.createElement(leafSpec.tags[t]);
+      const tagCls = leafSpec.tagClassNames?.[t];
+
+      if (tagCls) markEl.className = tagCls;
+      host.appendChild(markEl);
+      host = markEl;
+    }
+
+    for (const dec of seg.decorations) {
+      const decSpan = doc.createElement('span');
+
+      applyDecorationAttributes(decSpan, dec.attributes);
+      host.appendChild(decSpan);
+      host = decSpan;
+    }
+
+    const stringSpan = doc.createElement('span');
+
+    stringSpan.setAttribute('data-editor-string', 'true');
+    if (trailingNewline) {
+      stringSpan.setAttribute('data-editor-length', String(segText.length));
+    }
+    stringSpan.appendChild(doc.createTextNode(displayedText));
+    host.appendChild(stringSpan);
+    span.appendChild(leafSpan);
+  }
+
+  return null;
+};
+
+export const disposeTextFlowRecord = (
+  textFlowByNodeKey: Map<NodeKey, NativeTextFlowRecord>,
+  tf: NativeTextFlowRecord
+) => {
+  for (const entry of tf.entries) {
+    if (textFlowByNodeKey.get(entry.nodeKey) === tf) {
+      textFlowByNodeKey.delete(entry.nodeKey);
+    }
+  }
+  tf.host.bindRoot(null);
+};
+
+export type SubtreeUnbindContext = Readonly<{
+  binder: NativeNodeBinder;
+  editableRuntime: EditableDOMRuntime | null;
+  elementRecordsByKey: Map<NodeKey, NativeElementRecord>;
+  textFlowByNodeKey: Map<NodeKey, NativeTextFlowRecord>;
+  textLeafRecordsByKey: Map<NodeKey, NativeTextLeafRecord>;
+}>;
+
+export const unbindBlockFlowSubtree = (
+  ctx: SubtreeUnbindContext,
+  rec: NativeChildRecord
+) => {
+  if (rec.kind === 'element') {
+    if (rec.textFlow) {
+      disposeTextFlowRecord(ctx.textFlowByNodeKey, rec.textFlow);
+      rec.textFlow = null;
+    }
+    for (const child of rec.children) {
+      unbindBlockFlowSubtree(ctx, child);
+    }
+    if (rec.hasNodeDecorations) {
+      clearNodeDecorationsFromElement(rec.dom);
+    }
+    ctx.binder.unbind(rec.dom, rec.node, rec.pathDotKey, rec.nodeKey);
+    ctx.editableRuntime?.renderContract.noteBind(rec.nodeKey);
+    ctx.elementRecordsByKey.delete(rec.nodeKey);
+  } else {
+    ctx.binder.unbind(rec.dom, rec.node, rec.pathDotKey, rec.nodeKey);
+    ctx.editableRuntime?.renderContract.noteBind(rec.nodeKey);
+    ctx.textLeafRecordsByKey.delete(rec.nodeKey);
+  }
+};
+
+export const sameDrawnChildKeys = (
+  rec: NativeElementRecord,
+  expectedKeys: readonly NodeKey[]
+): boolean => {
+  if (rec.textFlow) {
+    if (rec.textFlow.entries.length !== expectedKeys.length) return false;
+    for (let i = 0; i < expectedKeys.length; i += 1) {
+      if (rec.textFlow.entries[i].nodeKey !== expectedKeys[i]) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+  if (rec.children.length !== expectedKeys.length) return false;
+  for (let i = 0; i < expectedKeys.length; i += 1) {
+    if (rec.children[i].nodeKey !== expectedKeys[i]) return false;
+  }
+
+  return true;
+};
+
+export const shiftBlockFlowSubtreePaths = (
+  ctx: Readonly<{
+    binder: NativeNodeBinder;
+    decorationStore: ReturnType<typeof useDecorationManager>;
+    editableRuntime: EditableDOMRuntime | null;
+    editor: ReturnType<typeof useEditorContext>;
+  }>,
+  rec: NativeChildRecord,
+  nextPath: Path,
+  nextPathAttr: string,
+  nextPathDotKey: string
+) => {
+  if (readPathByNodeKey(ctx.editor, rec.nodeKey) === null) {
+    ctx.binder.unbind(rec.dom, rec.node, rec.pathDotKey, rec.nodeKey);
+
+    return;
+  }
+  ctx.binder.update(
+    rec.dom,
+    rec.node,
+    rec.node,
+    nextPath,
+    nextPathAttr,
+    rec.pathAttr,
+    rec.pathDotKey,
+    nextPathDotKey,
+    rec.nodeKey
+  );
+  rec.path = nextPath;
+  rec.pathAttr = nextPathAttr;
+  rec.pathDotKey = nextPathDotKey;
+
+  if (rec.kind === 'element') {
+    if (rec.textFlow) {
+      const nextEntries = rec.textFlow.entries.map((entry, idx) => ({
+        ...entry,
+        path: [...nextPath, idx] as Path,
+      }));
+
+      rec.textFlow.entries = nextEntries;
+      syncTextFlowHostInputs(
+        rec.textFlow.host,
+        ctx.editor,
+        ctx.decorationStore,
+        ctx.editableRuntime,
+        nextEntries
+      );
+      runTextFlowReconcile(rec.textFlow.host, false);
+    }
+    for (let i = 0; i < rec.children.length; i += 1) {
+      shiftBlockFlowSubtreePaths(
+        ctx,
+        rec.children[i],
+        [...nextPath, i] as Path,
+        `${nextPathAttr},${i}`,
+        `${nextPathDotKey}.${i}`
+      );
+    }
+  }
+};

@@ -13,6 +13,7 @@ import {
   type JsonNode,
 } from './change/tokens';
 import { gridSchemaSpecOf, type GridSchemaSpec } from './change/v4/grid';
+import { isStructurallyImmutable } from './clone';
 import type { CompiledEditorSchema } from './schema-compiler';
 
 type GridSelectionCellEntry = Readonly<{
@@ -224,7 +225,7 @@ const compileGridSelectionLayout = (
     slotAt: (row: number, col: number) => slots.get(`${row},${col}`) ?? null,
   });
 
-  if (Object.isFrozen(gridNode)) {
+  if (isStructurallyImmutable(gridNode)) {
     schemaCache.set(gridNode, layout);
   }
 

@@ -30,6 +30,18 @@ const pluginDescriptorMetadata = new WeakMap<
   PluginDescriptorMetadata
 >();
 const pluginSchemaFamilies = new WeakMap<object, object>();
+const staticPluginStages = new WeakSet<ErasedPluginCallable>();
+
+export const markStaticPluginStage = <T extends ErasedPluginCallable>(
+  stage: T
+): T => {
+  staticPluginStages.add(stage);
+
+  return stage;
+};
+
+export const isStaticPluginStage = (stage: ErasedPluginCallable): boolean =>
+  staticPluginStages.has(stage);
 const htmlMappingSchemaFamilies = new WeakMap<
   (...args: never[]) => unknown,
   Readonly<{
@@ -405,14 +417,34 @@ const isDeepFrozenDataValue = (
   });
 };
 
-export const freezePluginDescriptorValue = <T>(value: T): T =>
-  typeof value === 'function' ||
-  (value !== null &&
-    typeof value === 'object' &&
+const frozenDescriptorValues = new WeakSet<object>();
+
+export const freezePluginDescriptorValue = <T>(value: T): T => {
+  if (
+    value === null ||
+    typeof value === 'function' ||
+    typeof value !== 'object' ||
+    frozenDescriptorValues.has(value)
+  ) {
+    return value;
+  }
+  if (
     typeof Reflect.get(value, 'name') === 'string' &&
-    isDeepFrozenDataValue(value))
-    ? value
-    : cloneFrozenPluginDescriptor(value);
+    isDeepFrozenDataValue(value)
+  ) {
+    frozenDescriptorValues.add(value);
+
+    return value;
+  }
+
+  const cloned = cloneFrozenPluginDescriptor(value);
+
+  if (cloned !== null && typeof cloned === 'object') {
+    frozenDescriptorValues.add(cloned);
+  }
+
+  return cloned;
+};
 
 function lockPluginSchema(value: object) {
   const descriptor = Object.getOwnPropertyDescriptor(value, 'schema');
@@ -462,12 +494,16 @@ const isPlainMergeObject = (
 const mergePluginLayer = (
   target: Record<PropertyKey, unknown>,
   source: Record<PropertyKey, unknown>,
-  opaqueHostResources: WeakSet<object>,
+  getOpaqueHostResources: () => WeakSet<object>,
   topLevel: boolean
 ): Record<PropertyKey, unknown> => {
+  const keys = Object.keys(source);
+
+  if (keys.length === 0) return target;
+
   const result = { ...target };
 
-  for (const key of Object.keys(source)) {
+  for (const key of keys) {
     const srcValue = source[key];
 
     if (srcValue === undefined) {
@@ -477,10 +513,6 @@ const mergePluginLayer = (
 
     const objValue = result[key];
 
-    if (isObjectReference(srcValue) && opaqueHostResources.has(srcValue)) {
-      result[key] = srcValue;
-      continue;
-    }
     if (Array.isArray(srcValue)) {
       result[key] = srcValue;
       continue;
@@ -499,10 +531,14 @@ const mergePluginLayer = (
       isPlainMergeObject(objValue) &&
       !isNominalPluginDescriptor(objValue)
     ) {
+      if (getOpaqueHostResources().has(srcValue)) {
+        result[key] = srcValue;
+        continue;
+      }
       result[key] = mergePluginLayer(
         objValue,
         srcValue,
-        opaqueHostResources,
+        getOpaqueHostResources,
         false
       );
       continue;
@@ -536,12 +572,18 @@ export function mergePlugins<T>(basePlugin: T, ...sourcePlugins: unknown[]): T {
     }
   }
 
-  const opaqueHostResources = new WeakSet<object>();
+  let opaqueHostResources: WeakSet<object> | undefined;
+  const getOpaqueHostResources = () => {
+    if (!opaqueHostResources) {
+      opaqueHostResources = new WeakSet<object>();
+      collectOpaquePluginHostResources(basePlugin, opaqueHostResources);
+      for (const src of sourcePlugins) {
+        collectOpaquePluginHostResources(src, opaqueHostResources);
+      }
+    }
 
-  collectOpaquePluginHostResources(basePlugin, opaqueHostResources);
-  for (const src of sourcePlugins) {
-    collectOpaquePluginHostResources(src, opaqueHostResources);
-  }
+    return opaqueHostResources;
+  };
 
   let merged: Record<PropertyKey, unknown> =
     basePlugin && typeof basePlugin === 'object'
@@ -553,7 +595,7 @@ export function mergePlugins<T>(basePlugin: T, ...sourcePlugins: unknown[]): T {
       merged = mergePluginLayer(
         merged,
         src as Record<PropertyKey, unknown>,
-        opaqueHostResources,
+        getOpaqueHostResources,
         true
       );
     }

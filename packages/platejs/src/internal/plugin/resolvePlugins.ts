@@ -20,7 +20,12 @@ import {
   setLazyPluginStore,
   snapshotPluginState,
 } from './pluginStore';
-import { resolveAndSortPlugins } from './resolvePluginGraph';
+import {
+  isStaticResolvedPluginList,
+  resolveAndSortPlugins,
+} from './resolvePluginGraph';
+
+const SNAPSHOTTED_STATIC_PLUGIN_LISTS = new WeakSet<object>();
 
 export {
   collectPlatePluginSourceCandidates,
@@ -99,11 +104,20 @@ export const resolvePlugins = (
     updateMethods: Object.freeze(Object.create(null)),
   });
   const resolvedPlugins = resolveAndSortPlugins(editor, sources);
-  const snapshotState = createPluginStateSnapshot();
 
-  resolvedPlugins.forEach((plugin) => {
-    plugin.initialState = snapshotState(plugin.initialState);
-  });
+  if (
+    !isStaticResolvedPluginList(resolvedPlugins) ||
+    !SNAPSHOTTED_STATIC_PLUGIN_LISTS.has(resolvedPlugins)
+  ) {
+    const snapshotState = createPluginStateSnapshot();
+
+    resolvedPlugins.forEach((plugin) => {
+      plugin.initialState = snapshotState(plugin.initialState);
+    });
+    if (isStaticResolvedPluginList(resolvedPlugins)) {
+      SNAPSHOTTED_STATIC_PLUGIN_LISTS.add(resolvedPlugins);
+    }
+  }
 
   applyPluginsToEditor(editor, resolvedPlugins);
 

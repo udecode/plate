@@ -9,6 +9,7 @@ import {
 import { mergePlateRenderedAttributes } from '../../internal/mergePlateRenderedAttributes';
 import {
   getCompiledPlateModelBinding,
+  getCompiledPlatePlugin,
   getCompiledPlatePluginByType,
   getPlateRuntime,
 } from '../../internal/plugin/compilePlateModel';
@@ -22,6 +23,7 @@ import {
   mergeNodeAttributes,
 } from '../../internal/plugin/mergeNodeAttributes.internal';
 import { pipeInjectNodeProps } from '../../internal/plugin/pipeInjectNodeProps';
+import { pluginInjectNodeProps } from '../../internal/plugin/pluginInjectNodeProps';
 import { getPluginNodeClass } from '../../internal/plugin/pluginNodeClass.internal';
 import type { RenderElementProps } from '../../lib';
 import { renderFallbackContentRoots } from '../../static/utils/fallbackContentRoots.internal';
@@ -35,6 +37,7 @@ import {
 import { usePlateRenderContext } from '../internal/plate-context';
 import { useEditorContext } from '../internal/plite-components';
 import {
+  type PlateRenderedAttributeStore,
   getElementNodeKey,
   usePlateRenderedAttributes,
 } from '../internal/rendered-attributes';
@@ -46,6 +49,14 @@ import {
   useElementProvider,
 } from '../stores/element/useElementStore';
 import { getRenderNodeProps } from './getRenderNodeProps.internal';
+import {
+  extractPlainElementAttributes,
+  isCandidatePurePlateComponent,
+  isCandidatePureWrapFactory,
+  probePlateElementComponent,
+  probePlateWrapNodeChildren,
+  type ProbedElementTemplate,
+} from './nativeTemplateProbe.internal';
 import {
   AfterNodeChildren,
   getResolvedRenderSlots,
@@ -438,7 +449,8 @@ function DefaultElementWithPath({
 /** @see {@link RenderElement} */
 export const pipeRenderElement = (
   modelEditor: Editor,
-  renderElementProp?: InternalRenderElement
+  renderElementProp?: InternalRenderElement,
+  renderedAttributeStore?: PlateRenderedAttributeStore
 ): InternalRenderElement => {
   const plateRuntime = getPlateRuntime(modelEditor);
   const hasNodeWrappers = plateRuntime.pluginCache.slots.wrapNode.length > 0;
@@ -600,7 +612,286 @@ export const pipeRenderElement = (
   };
 
   if (!renderElementProp) {
-    return setElementFactoryRendererCapability(renderDirect);
+    const injectElementPlugins = hasInjected
+      ? plateRuntime.pluginCache.inject.nodeProps.element
+          .map(
+            (name) =>
+              getCompiledPlatePlugin(modelEditor, name) as unknown as
+                | AnyResolvedPlugin
+                | undefined
+          )
+          .filter((plugin): plugin is AnyResolvedPlugin => Boolean(plugin))
+      : [];
+    const emptyAttrs: Record<string, unknown> = {};
+    const canAttemptNative = (): boolean => {
+      if (hasNodeWrappers || hasAfterNodeChildren) return false;
+      const paraEntry = resolveElementEntry('paragraph');
+
+      if (!paraEntry || paraEntry.fastKind === 'intrinsic') return true;
+
+      return (
+        paraEntry.fastKind === 'plugin' &&
+        (paraEntry.plugin.component === undefined ||
+          typeof paraEntry.plugin.component === 'string' ||
+          isCandidatePurePlateComponent(paraEntry.plugin.component))
+      );
+    };
+    const resolveNativeElement = (
+      element: Element,
+      context: Readonly<{
+        editor?: unknown;
+        isInline: boolean;
+        isVoid: boolean;
+      }>
+    ): ProbedElementTemplate | null => {
+      if (context.isVoid || hasNodeWrappers || hasAfterNodeChildren) {
+        return null;
+      }
+      const activeEditor =
+        (context.editor as Editor | undefined) ?? modelEditor;
+
+      let extraAttributes: Record<string, unknown> | undefined;
+
+      if (hasInjected) {
+        for (const plugin of injectElementPlugins) {
+          const injectedProps = pluginInjectNodeProps(modelEditor, plugin, {
+            attributes: emptyAttrs,
+            element,
+          });
+
+          if (!injectedProps) continue;
+          extraAttributes = extraAttributes
+            ? mergeNodeAttributes(
+                extraAttributes,
+                injectedProps as Record<string, unknown>
+              )
+            : { ...(injectedProps as Record<string, unknown>) };
+        }
+      }
+
+      let extraWrapperTags: string[] | undefined;
+      let extraWrapperClassNames: Array<string | undefined> | undefined;
+      let extraWrapperAttrs:
+        | Array<Readonly<Record<string, string>> | undefined>
+        | undefined;
+      let extraWrapperStyles:
+        | Array<
+            Readonly<Record<string, string | number | undefined>> | undefined
+          >
+        | undefined;
+
+      if (hasBelowNodeWrappers) {
+        const belowSlots = getResolvedRenderSlots(modelEditor).wrapNodeChildren;
+
+        for (const slot of belowSlots) {
+          if (
+            slot.plugin.editOnly === true ||
+            (typeof slot.plugin.editOnly === 'object' &&
+              slot.plugin.editOnly !== null &&
+              slot.plugin.editOnly.slots) ||
+            !isCandidatePureWrapFactory(slot.renderBelow)
+          ) {
+            return null;
+          }
+
+          let wrapFn: unknown;
+
+          try {
+            wrapFn = slot.renderBelow({
+              ...(slot.context as any),
+              attributes: extraAttributes ?? emptyAttrs,
+              element,
+            });
+          } catch {
+            return null;
+          }
+
+          if (!wrapFn) continue;
+
+          const probedWrapper = probePlateWrapNodeChildren(wrapFn, {
+            ...(slot.context as any),
+            editor: activeEditor,
+            element,
+          });
+
+          if (!probedWrapper) return null;
+          extraWrapperTags ??= [];
+          extraWrapperClassNames ??= [];
+          extraWrapperAttrs ??= [];
+          extraWrapperStyles ??= [];
+          extraWrapperTags.push(...probedWrapper.wrapperTags);
+          extraWrapperClassNames.push(...probedWrapper.wrapperClassNames);
+          extraWrapperAttrs.push(...probedWrapper.wrapperAttrs);
+          extraWrapperStyles.push(...probedWrapper.wrapperStyles);
+        }
+      }
+
+      const attachExtraWrappers = (
+        base: ProbedElementTemplate
+      ): ProbedElementTemplate => {
+        if (!extraWrapperTags) return base;
+
+        const baseLen = base.wrapperTags?.length ?? 0;
+        const baseTags = base.wrapperTags ? [...base.wrapperTags] : [];
+        const baseCls: Array<string | undefined> = base.wrapperClassNames
+          ? [...base.wrapperClassNames]
+          : new Array(baseLen).fill(undefined);
+        const baseAttrs: Array<Readonly<Record<string, string>> | undefined> =
+          base.wrapperAttrs
+            ? [...base.wrapperAttrs]
+            : new Array(baseLen).fill(undefined);
+        const baseStyles: Array<
+          Readonly<Record<string, string | number | undefined>> | undefined
+        > = base.wrapperStyles
+          ? [...base.wrapperStyles]
+          : new Array(baseLen).fill(undefined);
+
+        return {
+          ...base,
+          wrapperAttrs: [...baseAttrs, ...(extraWrapperAttrs ?? [])],
+          wrapperClassNames: [...baseCls, ...(extraWrapperClassNames ?? [])],
+          wrapperStyles: [...baseStyles, ...(extraWrapperStyles ?? [])],
+          wrapperTags: [...baseTags, ...extraWrapperTags],
+        };
+      };
+
+      const entry = resolveElementEntry(element.type);
+
+      if (!entry) {
+        const plainExtra = extraAttributes
+          ? extractPlainElementAttributes(
+              finalizeNodeAttributes(extraAttributes)
+            )
+          : undefined;
+
+        if (extraAttributes && !plainExtra) return null;
+
+        return attachExtraWrappers({
+          attrs: plainExtra?.attrs,
+          className: plainExtra?.className,
+          style: plainExtra?.style,
+          tag: context.isInline ? 'span' : 'div',
+        });
+      }
+
+      const pluginClass = getPluginNodeClass(entry.plugin.name) || undefined;
+
+      if (
+        entry.plugin.editOnly === true ||
+        (typeof entry.plugin.editOnly === 'object' &&
+          entry.plugin.editOnly !== null &&
+          entry.plugin.editOnly.render)
+      ) {
+        return null;
+      }
+
+      if (entry.fastKind === 'intrinsic') {
+        const tag = entry.tag ?? (context.isInline ? 'span' : 'div');
+
+        if (isHtmlVoidElementTag(tag)) return null;
+        const plainExtra = extraAttributes
+          ? extractPlainElementAttributes(
+              finalizeNodeAttributes(extraAttributes)
+            )
+          : undefined;
+
+        if (extraAttributes && !plainExtra) return null;
+        const mergedClass =
+          pluginClass && plainExtra?.className
+            ? `${pluginClass} ${plainExtra.className}`
+            : (plainExtra?.className ?? pluginClass);
+
+        return attachExtraWrappers({
+          attrs: plainExtra?.attrs,
+          className: mergedClass,
+          style: plainExtra?.style,
+          tag,
+        });
+      }
+      if (
+        entry.fastKind === 'plugin' &&
+        entry.plugin.rules.selection?.affinity !== 'directional'
+      ) {
+        if (entry.plugin.render.attributes) {
+          const renderAttrsSource = entry.plugin.render.attributes;
+          const renderAttrs =
+            typeof renderAttrsSource === 'function'
+              ? renderAttrsSource({
+                  ...(entry.pluginContext as any),
+                  element,
+                })
+              : renderAttrsSource;
+
+          if (renderAttrs && typeof renderAttrs === 'object') {
+            extraAttributes = extraAttributes
+              ? mergeNodeAttributes(
+                  extraAttributes,
+                  renderAttrs as Record<string, unknown>
+                )
+              : { ...(renderAttrs as Record<string, unknown>) };
+          }
+        }
+
+        const finalizedExtra = extraAttributes
+          ? finalizeNodeAttributes(extraAttributes)
+          : undefined;
+
+        if (finalizedExtra && !extractPlainElementAttributes(finalizedExtra)) {
+          return null;
+        }
+
+        if (typeof entry.plugin.component === 'function') {
+          const probed = probePlateElementComponent(
+            entry.plugin.component,
+            element,
+            pluginClass,
+            finalizedExtra
+          );
+
+          return probed ? attachExtraWrappers(probed) : null;
+        }
+        if (
+          entry.plugin.component === undefined ||
+          typeof entry.plugin.component === 'string'
+        ) {
+          const tag =
+            typeof entry.plugin.component === 'string'
+              ? entry.plugin.component
+              : context.isInline
+                ? 'span'
+                : 'div';
+
+          if (isHtmlVoidElementTag(tag)) return null;
+          const plainExtra = finalizedExtra
+            ? extractPlainElementAttributes(finalizedExtra)
+            : undefined;
+          const mergedClass =
+            pluginClass && plainExtra?.className
+              ? `${pluginClass} ${plainExtra.className}`
+              : (plainExtra?.className ?? pluginClass);
+
+          return attachExtraWrappers({
+            attrs: plainExtra?.attrs,
+            className: mergedClass,
+            style: plainExtra?.style,
+            tag,
+          });
+        }
+      }
+
+      return null;
+    };
+
+    return setElementFactoryRendererCapability(renderDirect, {
+      canAttempt: canAttemptNative,
+      getNodeRenderedAttributes: renderedAttributeStore
+        ? (nodeKey) => renderedAttributeStore.getNodeSnapshot(nodeKey)
+        : undefined,
+      resolveElement: resolveNativeElement,
+      subscribeNodeRenderedAttributes: renderedAttributeStore
+        ? (listener) => renderedAttributeStore.subscribeAll(listener)
+        : undefined,
+    });
   }
 
   const RenderCustomElement = ({ props }: { props: RenderElementProps }) => {

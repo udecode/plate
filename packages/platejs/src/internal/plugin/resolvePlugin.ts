@@ -15,6 +15,7 @@ import { DebugPlugin } from '../../lib/plugins/debug/DebugPlugin';
 import {
   getPluginDescriptorMetadata,
   isNominalPluginDescriptor,
+  isStaticPluginStage,
   mergePlugins,
   registerHtmlMappingSchemaFamilies,
   setPluginDescriptorMetadata,
@@ -378,7 +379,8 @@ const applyStage = (
     defineFormats: unknown;
     plugin: Readonly<{ name: string }>;
     schema?: unknown;
-  }>
+  }>,
+  onSchemaFormatRead?: () => void
 ) => {
   assertNoPrepareDocument(contribution);
   const isRawPliteDescriptor = Boolean(
@@ -566,14 +568,22 @@ const applyStage = (
     }
   }
   if (formats !== undefined) {
+    const formatContext = onSchemaFormatRead
+      ? Object.freeze({
+          defineFormats: pluginContext.defineFormats,
+          get schema() {
+            onSchemaFormatRead();
+
+            return pluginContext.schema;
+          },
+        })
+      : Object.freeze({
+          defineFormats: pluginContext.defineFormats,
+          schema: pluginContext.schema,
+        });
     const resolvedFormats =
       typeof formats === 'function'
-        ? Reflect.apply(formats, undefined, [
-            Object.freeze({
-              defineFormats: pluginContext.defineFormats,
-              schema: pluginContext.schema,
-            }),
-          ])
+        ? Reflect.apply(formats, undefined, [formatContext])
         : formats;
 
     applyFormats(next, resolvedFormats);
@@ -629,6 +639,28 @@ export const reapplyResolvedPluginConfigurations = <P extends AnyBasePlugin>(
   return finalizeResolvedPlugin(editor, configured);
 };
 
+const STATIC_RESOLVED_PLUGIN_CACHE = new WeakMap<
+  object,
+  Readonly<{
+    configurations: readonly ResolvedPluginConfiguration[];
+    plugin: AnyBasePlugin;
+  }>
+>();
+
+export const isStaticPluginDescriptor = (
+  descriptor: AnyBasePlugin
+): boolean => {
+  if (!Object.isFrozen(descriptor) || !isNominalPluginDescriptor(descriptor)) {
+    return false;
+  }
+  const metadata = getPluginDescriptorMetadata(descriptor);
+
+  return (
+    metadata.stages.every(isStaticPluginStage) &&
+    metadata.configurationLayers.every((layer) => layer.kind !== 'context')
+  );
+};
+
 export const resolvePluginWithConfigurations = <P extends AnyBasePlugin>(
   editor: Editor,
   descriptor: P
@@ -636,6 +668,19 @@ export const resolvePluginWithConfigurations = <P extends AnyBasePlugin>(
   configurations: readonly ResolvedPluginConfiguration[];
   plugin: P;
 }> => {
+  const isStatic = isStaticPluginDescriptor(descriptor);
+
+  if (isStatic) {
+    const cached = STATIC_RESOLVED_PLUGIN_CACHE.get(descriptor);
+
+    if (cached) {
+      return cached as Readonly<{
+        configurations: readonly ResolvedPluginConfiguration[];
+        plugin: P;
+      }>;
+    }
+  }
+
   assertNoPrepareDocument(descriptor);
   let plugin = mergePlugins({}, descriptor) as P;
   const descriptorMetadata = getPluginDescriptorMetadata(plugin);
@@ -675,6 +720,12 @@ export const resolvePluginWithConfigurations = <P extends AnyBasePlugin>(
   }
 
   const stages = [...getPluginDescriptorMetadata(plugin).stages];
+  let touchedSchemaInFormat = false;
+  const onSchemaFormatRead = isStatic
+    ? () => {
+        touchedSchemaInFormat = true;
+      }
+    : undefined;
 
   for (const stage of stages) {
     plugin = withResolvingPlatePlugin(editor, plugin, () => {
@@ -687,15 +738,27 @@ export const resolvePluginWithConfigurations = <P extends AnyBasePlugin>(
         );
       }
 
-      return applyStage(editor, plugin, contribution, context) as P;
+      return applyStage(
+        editor,
+        plugin,
+        contribution,
+        context,
+        onSchemaFormatRead
+      ) as P;
     });
   }
   plugin = reapplyResolvedPluginConfigurations(editor, plugin, configurations);
 
-  return Object.freeze({
+  const result = Object.freeze({
     configurations: Object.freeze(configurations),
     plugin,
   });
+
+  if (isStatic && !touchedSchemaInFormat) {
+    STATIC_RESOLVED_PLUGIN_CACHE.set(descriptor, result);
+  }
+
+  return result;
 };
 
 const validatePlugin = (

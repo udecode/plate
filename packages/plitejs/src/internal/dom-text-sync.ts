@@ -1,8 +1,47 @@
-import type { Text } from '..';
+import type { Element, NodeKey, Text } from '..';
 
 /** Marks of the text a renderer capability resolver is asked about. */
 export type DOMTextSyncRendererCapabilityContext = Readonly<{
   marks: Omit<Text, 'text'>;
+}>;
+
+/** Pure host DOM template for a stateless element renderer. */
+export type NativeDOMElementSpec = Readonly<{
+  attrs?: Readonly<Record<string, string>>;
+  className?: string;
+  style?: Readonly<Record<string, string | number | undefined>>;
+  tag: string;
+  wrapperAttrs?: ReadonlyArray<Readonly<Record<string, string>> | undefined>;
+  wrapperClassNames?: ReadonlyArray<string | undefined>;
+  wrapperStyles?: ReadonlyArray<
+    Readonly<Record<string, string | number | undefined>> | undefined
+  >;
+  wrapperTags?: readonly string[];
+}>;
+
+/** Pure host DOM template for a stateless leaf renderer. */
+export type NativeDOMLeafSpec = Readonly<{
+  attrs?: Readonly<Record<string, string>>;
+  className?: string;
+  style?: Readonly<Record<string, string | number | undefined>>;
+  tagClassNames?: ReadonlyArray<string | undefined>;
+  tags: readonly string[];
+}>;
+
+/** Optional native DOM template resolver attached to an element-factory renderer. */
+export type NativeRendererTemplateResolver = Readonly<{
+  canAttempt?: () => boolean;
+  getNodeRenderedAttributes?: (
+    nodeKey: NodeKey
+  ) => Readonly<Record<string, unknown>> | null;
+  resolveElement?: (
+    element: Element,
+    context: Readonly<{ editor?: unknown; isInline: boolean; isVoid: boolean }>
+  ) => NativeDOMElementSpec | null;
+  resolveLeaf?: (marks: Omit<Text, 'text'>) => NativeDOMLeafSpec | null;
+  subscribeNodeRenderedAttributes?: (
+    listener: (changedNodeKeys: readonly NodeKey[]) => void
+  ) => () => void;
 }>;
 
 const DOM_TEXT_SYNC_RENDERER_CAPABILITY = Symbol.for(
@@ -13,6 +52,9 @@ const RETAINED_TEXT_FLOW_RENDERER_CAPABILITY = Symbol.for(
 );
 const ELEMENT_FACTORY_RENDERER_CAPABILITY = Symbol.for(
   'editor-runtime.element-factory-renderer-capability'
+);
+const NATIVE_RENDERER_TEMPLATE_CAPABILITY = Symbol.for(
+  'editor-runtime.native-renderer-template-capability'
 );
 
 const defineRendererCapability =
@@ -78,15 +120,36 @@ export const canSkipRendererForRetainedTextFlow = (
  * element renderer wrapper component.
  */
 export const setElementFactoryRendererCapability = <TRenderer extends object>(
-  renderer: TRenderer
-): TRenderer =>
+  renderer: TRenderer,
+  nativeTemplate?: NativeRendererTemplateResolver
+): TRenderer => {
   Object.defineProperty(renderer, ELEMENT_FACTORY_RENDERER_CAPABILITY, {
     configurable: false,
     enumerable: false,
     value: true,
     writable: false,
   });
+  if (nativeTemplate) {
+    Object.defineProperty(renderer, NATIVE_RENDERER_TEMPLATE_CAPABILITY, {
+      configurable: false,
+      enumerable: false,
+      value: nativeTemplate,
+      writable: false,
+    });
+  }
+
+  return renderer;
+};
 
 export const isElementFactoryRenderer = (renderer: unknown): boolean =>
   typeof renderer === 'function' &&
   Reflect.get(renderer, ELEMENT_FACTORY_RENDERER_CAPABILITY) === true;
+
+export const getNativeRendererTemplateResolver = (
+  renderer: unknown
+): NativeRendererTemplateResolver | null =>
+  typeof renderer === 'function'
+    ? ((Reflect.get(renderer, NATIVE_RENDERER_TEMPLATE_CAPABILITY) as
+        | NativeRendererTemplateResolver
+        | undefined) ?? null)
+    : null;

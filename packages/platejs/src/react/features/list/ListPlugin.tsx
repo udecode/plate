@@ -21,6 +21,7 @@ import {
   readListRevisions,
   syncListRootIndex,
 } from '../../../features/list/lib/listIndex.internal';
+import { getPlateRuntimeOwner } from '../../../internal/plugin/plateRuntime';
 import { toReactPlugin } from '../../core';
 import { useEditorContext } from '../../internal/plite-components';
 import { useEditorSelector } from '../../stores/plate/useEditorSelector';
@@ -96,8 +97,9 @@ const rewriteMountedLists = (
 // the lists mounted in this view, content roots it renders included. Wrappers
 // render their first number with `read.ordinal`; a renumber then writes
 // `start` instead of rendering items.
-function ListNumberWriter({ editor }: { editor: Editor }) {
+function ListNumberWriter() {
   const view = useEditorContext();
+  const editor = getPlateRuntimeOwner(view) as Editor;
   const root = view.read.view.root() ?? 'main';
   const { commit: lastCommit, preview } = useEditorSelector(
     view,
@@ -213,6 +215,7 @@ function ListNumberWriter({ editor }: { editor: Editor }) {
 /** Enables support for indented lists with React-specific features. */
 export const ListPlugin = toReactPlugin(BaseListPlugin, {
   slots: {
+    afterEditable: ListNumberWriter,
     wrapNodeChildren: (props) => {
       const { listStyle, listType } = props.element;
 
@@ -244,8 +247,4 @@ export const ListPlugin = toReactPlugin(BaseListPlugin, {
       };
     },
   },
-}).extend(({ editor }) => ({
-  slots: {
-    afterEditable: () => <ListNumberWriter editor={editor} />,
-  },
-}));
+});

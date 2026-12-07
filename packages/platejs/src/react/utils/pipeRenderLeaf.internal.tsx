@@ -32,6 +32,7 @@ import {
   HARD_AFFINITY_SPACER_STYLE,
   isActiveHardAffinityBoundary,
 } from './hardAffinityBoundary.internal';
+import { probePlateLeafComponent } from './nativeTemplateProbe.internal';
 import { type RenderLeaf, pluginRenderLeaf } from './pluginRenderLeaf.internal';
 
 /** @see {@link RenderLeaf} */
@@ -40,6 +41,10 @@ export const pipeRenderLeaf = (
   renderLeafProp?: RuntimeEditableProps['renderLeaf']
 ): RuntimeEditableProps['renderLeaf'] => {
   const complexRenderLeafEntries: Array<{
+    className?: string;
+    component?: unknown;
+    hasEditOnly: boolean;
+    hasRenderAttributes: boolean;
     key: string;
     requiresModelTextSync: boolean;
     renderLeaf: RenderLeaf;
@@ -102,6 +107,10 @@ export const pipeRenderLeaf = (
         renderLeafEntryByKey.set(leafKey, true);
       } else {
         const entry = {
+          className: getPluginNodeClass(plugin.name) || undefined,
+          component: typeof component === 'function' ? component : undefined,
+          hasEditOnly: Boolean(plugin.editOnly),
+          hasRenderAttributes: Boolean(plugin.render.attributes),
           key: leafKey,
           requiresModelTextSync: Boolean(
             (component && typeof component !== 'string') ||
@@ -149,7 +158,10 @@ export const pipeRenderLeaf = (
           () => true
         ),
         () => true
-      )
+      ),
+      {
+        resolveLeaf: () => ({ tags: [] }),
+      }
     );
   }
 
@@ -300,6 +312,37 @@ export const pipeRenderLeaf = (
     ) &&
     !leafAttributeEntries.some(({ key }) => isMarkActive(marks, key));
 
+  const resolveNativeLeaf = (marks: Record<string, unknown>) => {
+    if (!canUsePlainOuterLeaf) return null;
+    const tags: string[] = [];
+    const tagClassNames: Array<string | undefined> = [];
+
+    for (const entry of renderLeafEntries) {
+      if (!isMarkActive(marks, entry.key)) continue;
+      if (entry.editOnly || entry.selectionAffinity === 'hard') return null;
+      tags.push(entry.tag);
+      tagClassNames.push(entry.className || undefined);
+    }
+
+    for (const entry of complexRenderLeafEntries) {
+      if (!isMarkActive(marks, entry.key)) continue;
+      if (entry.hasEditOnly || entry.hasRenderAttributes || !entry.component) {
+        return null;
+      }
+      const probed = probePlateLeafComponent(
+        entry.component,
+        marks,
+        entry.className
+      );
+
+      if (!probed) return null;
+      tags.push(probed.tag);
+      tagClassNames.push(probed.className);
+    }
+
+    return { tagClassNames, tags };
+  };
+
   return setElementFactoryRendererCapability(
     setRetainedTextFlowRendererCapability(
       setDOMTextSyncRendererCapability(
@@ -308,6 +351,10 @@ export const pipeRenderLeaf = (
       ),
       ({ marks }) =>
         Object.keys(marks).length === 0 && resolveDOMTextSync({ marks })
-    )
+    ),
+    {
+      canAttempt: () => canUsePlainOuterLeaf,
+      resolveLeaf: resolveNativeLeaf,
+    }
   );
 };

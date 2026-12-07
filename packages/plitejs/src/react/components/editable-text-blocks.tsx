@@ -168,6 +168,10 @@ import {
   type EditableKeyDownHandler,
 } from './editable';
 import {
+  EditableBlockFlow,
+  canAttemptNativeBlockFlow,
+} from './editable-block-flow';
+import {
   isEditableTextNode,
   readEditableDescendantBinding,
 } from './editable-descendant-binding';
@@ -2531,9 +2535,19 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
   } | null>(null);
   const selectedViewportPaths = useSelectionPaths(viewportPlan != null);
   const topLevelNodeKeys = useRootNodeKeys();
+  const nativeFlowRootChangeRef = React.useRef<
+    ((node: HTMLDivElement | null) => void) | null
+  >(null);
+  const registerNativeFlowRootChange = React.useCallback(
+    (handler: ((node: HTMLDivElement | null) => void) | null) => {
+      nativeFlowRootChangeRef.current = handler;
+    },
+    []
+  );
   const editableRootRef = React.useCallback(
     (node: HTMLDivElement | null) => {
       inactiveSelectionEditableRef.current = node;
+      nativeFlowRootChangeRef.current?.(node);
 
       if (typeof forwardedRef === 'function') {
         forwardedRef(node);
@@ -2838,7 +2852,63 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
           );
         })
       : [];
-  const renderedNodes = viewportPlan ? (
+  const hydrated = useRootHydrated();
+  const canRenderImperativeTextFlow = useImperativeTextFlow();
+  const decorationStore = useDecorationManager();
+  const subscribeStructuralPresence = React.useCallback(
+    (listener: () => void) =>
+      decorationStore
+        ? decorationStore.subscribeStructuralPresence(listener)
+        : subscribeNoStructural(),
+    [decorationStore]
+  );
+  const getStructuralPresenceSnapshot = React.useCallback(
+    () =>
+      decorationStore?.hasNonRootWidgetStructuralDecorations?.() ??
+      decorationStore?.hasStructuralDecorations() ??
+      false,
+    [decorationStore]
+  );
+  const hasStructuralDecorations = React.useSyncExternalStore(
+    decorationStore ? subscribeStructuralPresence : subscribeNoStructural,
+    decorationStore ? getStructuralPresenceSnapshot : getNoStructural,
+    decorationStore ? getStructuralPresenceSnapshot : getNoStructural
+  );
+  const nativeScope = React.useMemo(() => ({ editor }), [editor]);
+  const [fallbackScope, setFallbackScope] = React.useState<object | null>(null);
+  const handleNativeBlockFlowFallback = React.useCallback(() => {
+    setFallbackScope(nativeScope);
+  }, [nativeScope]);
+  const hasActiveCompositionLease = Boolean(
+    getMountedEditableDOMRuntime(editor)?.compositionLease?.held
+  );
+  const useNativeBlockFlow =
+    hydrated &&
+    canRenderImperativeTextFlow &&
+    !viewportPlan &&
+    rootBlockIndex.foldByStartKey.size === 0 &&
+    (!hasStructuralDecorations || hasActiveCompositionLease) &&
+    fallbackScope !== nativeScope &&
+    canAttemptNativeBlockFlow({
+      placeholder,
+      renderElement,
+      renderLeaf,
+      renderPlaceholder,
+      renderText,
+      renderVoid,
+    });
+
+  const renderedNodes = useNativeBlockFlow ? (
+    <EditableBlockFlow
+      editableRootRef={inactiveSelectionEditableRef}
+      onFallbackToReact={handleNativeBlockFlowFallback}
+      registerRootChange={registerNativeFlowRootChange}
+      renderElement={renderElement}
+      renderLeaf={renderLeaf}
+      renderText={renderText}
+      rootBlockWidgets={rootBlockIndex.widgetsByTargetKey}
+    />
+  ) : viewportPlan ? (
     viewportPlan.coordinateSpace === 'flow' ? (
       <div
         data-editor-virtualized-viewport="true"

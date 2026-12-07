@@ -40,6 +40,7 @@ import { decodeCompiledHtml, prepareHtmlDocument } from './htmlDecode.internal';
 import {
   COMPILED_PLATE_HTML,
   COMPILED_PLATE_HTML_BY_SCHEMA,
+  type CompiledHtmlRule,
   type CompiledPlateHtmlArtifact,
   HTML_FORMAT,
   HTML_HOST_KEY,
@@ -300,14 +301,24 @@ export const decodeHtmlDataTransfer = (context: DataTransferDecodeContext) => {
   );
 };
 
+type CompiledHtmlPlan = Readonly<{
+  matcherIndex: ReturnType<typeof compileMatcherIndex>;
+  plugins: readonly AnyBasePlugin[];
+  prepareDocument: readonly CompiledHtmlRule[];
+  rules: readonly CompiledHtmlRule[];
+  serializerIndex: ReturnType<typeof compileSerializerIndex>;
+}>;
+
+const COMPILED_HTML_PLAN_CACHE = new WeakMap<
+  object,
+  Map<string, CompiledHtmlPlan[]>
+>();
+
 export const compilePlateHtmlFormat = (
   editor: Editor,
   model: CompiledPlateModel,
   plugins: readonly AnyBasePlugin[]
 ): DataTransferFormat => {
-  const pluginsByName = new Map(
-    plugins.map((plugin) => [plugin.name, plugin] as const)
-  );
   const schemaApi = editor.read((state) => state.schema);
   const rootContent =
     getCompiledEditorSchemaFromApi(schemaApi)?.primaryRoot?.content;
@@ -316,45 +327,81 @@ export const compilePlateHtmlFormat = (
     (rootContent?.defaultPlan?.kind === 'element'
       ? rootContent.defaultPlan.type
       : null);
-  const rules = Object.freeze(
-    plugins
-      .flatMap((plugin) =>
-        getPluginDescriptorMetadata(plugin).htmlMappingContributions.flatMap(
-          ({ factory, targetPlugin }) =>
-            compileRule(
-              editor,
-              model,
-              pluginsByName,
-              plugin,
-              targetPlugin,
-              factory,
-              defaultBlockType
-            ) ?? []
+  const cacheKey = defaultBlockType ?? '';
+  const byBlockType = COMPILED_HTML_PLAN_CACHE.get(model.bindings);
+  const cachedPlans = byBlockType?.get(cacheKey);
+  let plan = cachedPlans?.find(
+    (entry) =>
+      entry.plugins.length === plugins.length &&
+      entry.plugins.every((plugin, index) => plugin === plugins[index])
+  );
+
+  if (!plan) {
+    const pluginsByName = new Map(
+      plugins.map((plugin) => [plugin.name, plugin] as const)
+    );
+    const rules = Object.freeze(
+      plugins
+        .flatMap((plugin) =>
+          getPluginDescriptorMetadata(plugin).htmlMappingContributions.flatMap(
+            ({ factory, targetPlugin }) =>
+              compileRule(
+                editor,
+                model,
+                pluginsByName,
+                plugin,
+                targetPlugin,
+                factory,
+                defaultBlockType
+              ) ?? []
+          )
         )
-      )
-      .sort(compareRules)
-  );
+        .sort(compareRules)
+    );
 
-  assertStaticConflicts(rules);
-  const matcherIndex = compileMatcherIndex(rules);
-  const serializerIndex = compileSerializerIndex(model, rules);
-  const prepareDocument = Object.freeze(
-    rules.filter((rule) => rule.declaration.prepareDocument)
-  );
-  const preparedOwners = new Set<string>();
+    assertStaticConflicts(rules);
+    const matcherIndex = compileMatcherIndex(rules);
+    const serializerIndex = compileSerializerIndex(model, rules);
+    const prepareDocument = Object.freeze(
+      rules.filter((rule) => rule.declaration.prepareDocument)
+    );
+    const preparedOwners = new Set<string>();
 
-  prepareDocument.forEach((rule) => {
-    if (preparedOwners.has(rule.owner)) {
-      throw new Error(
-        `Plate HTML format owner "${rule.owner}" may declare prepareDocument once.`
-      );
+    prepareDocument.forEach((rule) => {
+      if (preparedOwners.has(rule.owner)) {
+        throw new Error(
+          `Plate HTML format owner "${rule.owner}" may declare prepareDocument once.`
+        );
+      }
+      preparedOwners.add(rule.owner);
+    });
+
+    const htmlPlugin = pluginsByName.get(HTML_PLUGIN_NAME);
+
+    if (!htmlPlugin) throw new Error('Plate HTML plugin is not installed.');
+    plan = Object.freeze({
+      matcherIndex,
+      plugins,
+      prepareDocument,
+      rules,
+      serializerIndex,
+    });
+    let nextByBlockType = byBlockType;
+
+    if (!nextByBlockType) {
+      nextByBlockType = new Map();
+      COMPILED_HTML_PLAN_CACHE.set(model.bindings, nextByBlockType);
     }
-    preparedOwners.add(rule.owner);
-  });
+    const list = nextByBlockType.get(cacheKey);
 
-  const htmlPlugin = pluginsByName.get(HTML_PLUGIN_NAME);
+    if (list) {
+      if (list.length < 8) list.push(plan);
+    } else {
+      nextByBlockType.set(cacheKey, [plan]);
+    }
+  }
 
-  if (!htmlPlugin) throw new Error('Plate HTML plugin is not installed.');
+  const { matcherIndex, prepareDocument, rules, serializerIndex } = plan;
   const artifact = Object.freeze({
     editor,
     getFormatContext: createPluginFormatOperationContext(

@@ -146,6 +146,7 @@ export type PliteDecorationManager<
     nodeKey: NodeKey
   ) => TextStructuralDecorations<TWidget>;
   getVersion: () => number;
+  hasNonRootWidgetStructuralDecorations?: () => boolean;
   hasReplacedRange: (range: Range) => boolean;
   hasSources: () => boolean;
   hasStructuralDecorations: () => boolean;
@@ -158,6 +159,9 @@ export type PliteDecorationManager<
   ) => void;
   setSources: (sources: ReadonlyArray<DecorationSource<E, TWidget>>) => void;
   subscribe: (
+    listener: (changedNodeKeys: readonly NodeKey[]) => void
+  ) => () => void;
+  subscribeAllNodeDecorations?: (
     listener: (changedNodeKeys: readonly NodeKey[]) => void
   ) => () => void;
   subscribeOwnerSources: (listener: () => void) => () => void;
@@ -907,6 +911,9 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
   const structuralPresenceListeners = new Set<() => void>();
   const ownerSourcesListeners = new Set<() => void>();
   const listeners = new Set<(changedNodeKeys: readonly NodeKey[]) => void>();
+  const allNodeDecorationListeners = new Set<
+    (changedNodeKeys: readonly NodeKey[]) => void
+  >();
   const mergedByNodeKey = new Map<NodeKey, readonly DecorationSlice[]>();
   const mergedNodeDecorationsByNodeKey = new Map<
     NodeKey,
@@ -2599,6 +2606,11 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     }
     metrics.wakeCount += toWake.size;
     toWake.forEach((listener) => listener());
+    if (allNodeDecorationListeners.size > 0) {
+      const frozenChanged = Object.freeze(changed);
+
+      allNodeDecorationListeners.forEach((listener) => listener(frozenChanged));
+    }
   };
 
   const publishMergedBuckets = (
@@ -3624,6 +3636,30 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
 
       return false;
     },
+    hasNonRootWidgetStructuralDecorations: () => {
+      if (!arbitratedStructural.hasAnyStructural) return false;
+      if (
+        arbitratedStructural.structuralTextKeys.size > 0 ||
+        arbitratedStructural.blockFolds.length > 0 ||
+        arbitratedStructural.inlineReplaceRanges.length > 0
+      ) {
+        return true;
+      }
+      for (const [
+        containerKey,
+        container,
+      ] of arbitratedStructural.blockByContainerKey) {
+        if (container.folds.length > 0) return true;
+        if (
+          containerKey !== ROOT_CONTAINER_KEY &&
+          container.widgetsByTargetKey.size > 0
+        ) {
+          return true;
+        }
+      }
+
+      return false;
+    },
     hasSources: () => sourceStates.length > 0,
     hasStructuralDecorations: () => arbitratedStructural.hasAnyStructural,
     hasTextStructuralDecoration: (nodeKey) =>
@@ -3888,6 +3924,14 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
         if (containerListeners.size === 0) {
           blockListenersByContainerKey.delete(containerKey);
         }
+      };
+    },
+    subscribeAllNodeDecorations(listener) {
+      if (destroyed) return () => {};
+      allNodeDecorationListeners.add(listener);
+
+      return () => {
+        allNodeDecorationListeners.delete(listener);
       };
     },
     subscribeNodeDecorations(nodeKey, listener) {

@@ -362,15 +362,19 @@ export const withStoredNodeKeyBatch = <T>(
 
   const editorNodeKeys = getEditorNodeKeys(editor);
   const prefix = getLiveNodeKeyPrefix(editor);
-  let next = NEXT_NODE_KEY.get(editor) ?? 0;
+  const previousNext = NEXT_NODE_KEY.get(editor);
+  const isFreshEditor = previousNext === undefined;
+  let next = previousNext ?? 0;
 
   try {
     return run((node) => {
-      const existing = editorNodeKeys.get(node);
+      if (!isFreshEditor) {
+        const existing = editorNodeKeys.get(node);
 
-      if (existing) {
-        NODE_OWNERS.set(node, editor);
-        return existing;
+        if (existing) {
+          NODE_OWNERS.set(node, editor);
+          return existing;
+        }
       }
 
       const nodeKey = `${prefix}${next}` as NodeKey;

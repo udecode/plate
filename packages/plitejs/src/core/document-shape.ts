@@ -25,6 +25,7 @@ import {
   getEditorJsonArrayItems,
   getEditorJsonRecordEntries,
   isEditorJsonValue,
+  isUniqueOwnedList,
   snapshotEditorJsonValue,
 } from './value-codec';
 
@@ -264,6 +265,12 @@ export const deduplicateDocumentNodes = (
   children: Descendant[];
   roots: Record<string, Descendant[]>;
 }> => {
+  if (Object.keys(named).length === 0 && isUniqueOwnedList(children)) {
+    return {
+      children,
+      roots: Object.freeze({ [MAIN_ROOT_KEY]: children }),
+    };
+  }
   const placed = new Set<Descendant>();
   const place = (node: Descendant): Descendant => {
     if (placed.has(node)) {

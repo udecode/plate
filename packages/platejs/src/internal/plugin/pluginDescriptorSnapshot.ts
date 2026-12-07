@@ -366,10 +366,25 @@ export const snapshotPlatePluginSources = (
   return result;
 };
 
+const PUBLISHED_DESCRIPTORS_CACHE = new WeakMap<
+  readonly AnyBasePlugin[],
+  WeakMap<object, readonly AnyBasePlugin[]>
+>();
+
 export const publishPlatePluginDescriptors = (
   pluginList: readonly AnyBasePlugin[],
   model: CompiledPlateModel
 ): readonly AnyBasePlugin[] => {
+  const canCache = Object.isFrozen(pluginList);
+
+  if (canCache) {
+    const cached = PUBLISHED_DESCRIPTORS_CACHE.get(pluginList)?.get(
+      model.bindings
+    );
+
+    if (cached) return cached;
+  }
+
   const publishedByName = new Map<string, AnyBasePlugin>();
 
   pluginList.forEach((plugin) => {
@@ -471,5 +486,17 @@ export const publishPlatePluginDescriptors = (
 
   publishedPluginList.forEach(Object.freeze);
 
-  return Object.freeze(publishedPluginList);
+  const frozenList = Object.freeze(publishedPluginList);
+
+  if (canCache) {
+    let byBindings = PUBLISHED_DESCRIPTORS_CACHE.get(pluginList);
+
+    if (!byBindings) {
+      byBindings = new WeakMap();
+      PUBLISHED_DESCRIPTORS_CACHE.set(pluginList, byBindings);
+    }
+    byBindings.set(model.bindings, frozenList);
+  }
+
+  return frozenList;
 };

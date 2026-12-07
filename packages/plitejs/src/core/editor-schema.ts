@@ -6695,7 +6695,7 @@ export const createEditorSchema = <V extends Value = Value>(
       root: string,
       path: readonly number[]
     ) => {
-      if (!Object.isFrozen(node)) {
+      if (!isStructurallyImmutable(node)) {
         throw new EditorSchemaValidationError(
           `Changed editor node at ${root}:[${path}] must be immutable.`
         );
@@ -6955,7 +6955,7 @@ export const createEditorSchema = <V extends Value = Value>(
         path: readonly number[],
         ancestors: readonly Element[]
       ): void => {
-        if (!Object.isFrozen(node)) {
+        if (!isStructurallyImmutable(node)) {
           throw new EditorSchemaValidationError(
             `Changed editor node at ${root}:[${path}] must be immutable.`
           );

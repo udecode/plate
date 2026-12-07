@@ -68,9 +68,13 @@ export interface InternalEditorSelectorOptions<T = unknown> {
 }
 
 export type EditorSelectorContextValue = {
+  addCommitListener?: (callback: Callback) => () => void;
   addEventListener: (
     callback: Callback,
     options?: InternalEditorSelectorOptions
+  ) => () => void;
+  addInvalidationListener?: (
+    callback: (nodeKeys: readonly NodeKey[]) => void
   ) => () => void;
   flushDeferred: () => void;
   invalidate: (nodeKeys: readonly NodeKey[]) => void;
@@ -361,7 +365,11 @@ const collectBucket = (
 };
 
 export function useEditorSelectorContext() {
+  const commitListeners = useRef(new Set<Callback>());
   const eventListeners = useRef(new Set<Callback>());
+  const invalidationListeners = useRef(
+    new Set<(nodeKeys: readonly NodeKey[]) => void>()
+  );
   const runtimeEventListeners = useRef(new Map<NodeKey, ListenerBucket>());
   const runtimeRenderEventListeners = useRef(
     new Map<NodeKey, ListenerBucket>()
@@ -415,6 +423,11 @@ export function useEditorSelectorContext() {
       collectInvalidated(nodeKeys).forEach((listener) => {
         listener();
       });
+      if (invalidationListeners.current.size > 0 && nodeKeys.length > 0) {
+        invalidationListeners.current.forEach((listener) => {
+          listener(nodeKeys);
+        });
+      }
 
       if (deferredEventListeners.current.size > 0) {
         scheduleDeferredFlush();
@@ -423,12 +436,36 @@ export function useEditorSelectorContext() {
     [collectInvalidated, scheduleDeferredFlush]
   );
 
+  const addCommitListener = useCallback((callback: Callback) => {
+    commitListeners.current.add(callback);
+
+    return () => {
+      commitListeners.current.delete(callback);
+    };
+  }, []);
+
+  const addInvalidationListener = useCallback(
+    (callback: (nodeKeys: readonly NodeKey[]) => void) => {
+      invalidationListeners.current.add(callback);
+
+      return () => {
+        invalidationListeners.current.delete(callback);
+      };
+    },
+    []
+  );
+
   const onChange = useCallback(
     (
       change?: EditorCommit,
       invalidatedNodeKeys: readonly NodeKey[] = [],
       root?: NamedRootKey
     ) => {
+      if (commitListeners.current.size > 0) {
+        commitListeners.current.forEach((listener) => {
+          listener(change);
+        });
+      }
       eventListeners.current.forEach((listener) => {
         listener(change);
       });
@@ -665,11 +702,19 @@ export function useEditorSelectorContext() {
 
   const selectorContext = useMemo(
     () => ({
+      addCommitListener,
       addEventListener,
+      addInvalidationListener,
       flushDeferred,
       invalidate,
     }),
-    [addEventListener, flushDeferred, invalidate]
+    [
+      addCommitListener,
+      addEventListener,
+      addInvalidationListener,
+      flushDeferred,
+      invalidate,
+    ]
   );
 
   return { selectorContext, onChange };

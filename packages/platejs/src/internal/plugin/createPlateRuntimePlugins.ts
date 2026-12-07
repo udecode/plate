@@ -63,11 +63,24 @@ const flatChangeLifecycleKeys = ['nodeChange', 'textChange'] as const;
 export const isApiRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+const UPDATE_METHODS_CACHE = new WeakMap<
+  readonly AnyBasePlugin[],
+  WeakMap<object, Readonly<Record<string, readonly string[]>>>
+>();
+
 const inspectPluginUpdateMethods = (
   editor: Editor,
   pluginList: readonly AnyBasePlugin[],
   model: CompiledPlateModel
 ) => {
+  const canCache = Object.isFrozen(pluginList);
+
+  if (canCache) {
+    const cached = UPDATE_METHODS_CACHE.get(pluginList)?.get(model.bindings);
+
+    if (cached) return cached;
+  }
+
   const probe: unknown = new Proxy(() => probe, {
     apply: () => probe,
     get: () => probe,
@@ -121,7 +134,19 @@ const inspectPluginUpdateMethods = (
     updateMethods[plugin.name] = Object.freeze([...names]);
   });
 
-  return Object.freeze(updateMethods);
+  const frozenUpdateMethods = Object.freeze(updateMethods);
+
+  if (canCache) {
+    let byBindings = UPDATE_METHODS_CACHE.get(pluginList);
+
+    if (!byBindings) {
+      byBindings = new WeakMap();
+      UPDATE_METHODS_CACHE.set(pluginList, byBindings);
+    }
+    byBindings.set(model.bindings, frozenUpdateMethods);
+  }
+
+  return frozenUpdateMethods;
 };
 
 const resolvePluginCapability = (
@@ -225,10 +250,10 @@ export const createPlateRuntimePlugins = (
       RuntimePluginDefinitionInput<Editor>['dependencies']
     >;
     const on = createPluginLifecycleHandlers(editor, plugin);
-    const pluginContext = createPluginContext(editor, plugin);
+    let ownPluginContext: ReturnType<typeof createPluginContext> | undefined;
     const getRuntimePluginContext = (targetEditor: Editor) =>
       targetEditor === editor
-        ? pluginContext
+        ? (ownPluginContext ??= createPluginContext(editor, plugin))
         : withPluginViewStore(
             createPluginContext(targetEditor, plugin),
             targetEditor,

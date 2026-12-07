@@ -20,6 +20,7 @@ import type { ProjectionLane } from '../utils/node-keys';
 import type { NodeList } from './change/document-index';
 import { visitRootNames } from './change/lazy-root';
 import type { JsonNode } from './change/tokens';
+import { isStructurallyImmutable } from './clone';
 import { getEditorRuntimeOwner } from './editor-runtime';
 import { ownedRootsOf } from './element-owned-root-index';
 import { topologyHolding } from './identity-owner';
@@ -149,7 +150,7 @@ export const fingerprintEditorDocumentValue = (
     ...(hasRoots ? { roots: value.roots } : {}),
   });
 
-  if (Object.isFrozen(value)) {
+  if (isStructurallyImmutable(value)) {
     DOCUMENT_REVISIONS.set(value, revision);
   }
 

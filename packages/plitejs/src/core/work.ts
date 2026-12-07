@@ -374,8 +374,11 @@ export const coreWork: CoreWork = {
   v4PointMapIndexedNodes: 0,
 };
 
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+
 /** @internal */
 export const countCoreWork = (kind: keyof CoreWork, amount = 1) => {
+  if (IS_PRODUCTION) return;
   coreWork[kind] += amount;
 };
 

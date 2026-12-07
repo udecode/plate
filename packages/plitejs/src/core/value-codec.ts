@@ -359,12 +359,19 @@ export const cloneEditorJsonValue = <T>(value: T): T => cloneValue(value);
  *
  * @internal
  */
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+const UNIQUE_OWNED_LISTS = new WeakSet<object>();
+
+export const isUniqueOwnedList = (value: unknown): boolean =>
+  value !== null && typeof value === 'object' && UNIQUE_OWNED_LISTS.has(value);
+
 export const snapshotEditorJsonValue = <T>(
   value: T,
   label: string,
   options?: Readonly<{ detach?: boolean }>
 ): T => {
   const detach = options?.detach === true;
+  let reusedOwned = false;
   const invalid: () => never = () => {
     throw new Error(`${label} must encode to JSON-compatible data.`);
   };
@@ -388,7 +395,11 @@ export const snapshotEditorJsonValue = <T>(
       case 'object': {
         const owned: boolean = !detach && isOwnedJsonValue(input);
 
-        if (owned) return input;
+        if (owned) {
+          reusedOwned = true;
+
+          return input;
+        }
         const nextSeen =
           seen ?? (depth > 8 ? new WeakSet<object>() : undefined);
 
@@ -401,36 +412,81 @@ export const snapshotEditorJsonValue = <T>(
           if (Array.isArray(input)) {
             if (!isArrayPrototype(Object.getPrototypeOf(input))) invalid();
             const len = input.length;
-            const keys = Reflect.ownKeys(input);
-
-            if (
-              keys.length !== len + 1 ||
-              (keys[len] !== 'length' && !keys.includes('length'))
-            ) {
-              invalid();
-            }
-
             const out = new Array<unknown>(len);
 
-            for (let index = 0; index < len; index += 1) {
-              const descriptor = Object.getOwnPropertyDescriptor(input, index);
+            if (IS_PRODUCTION) {
+              for (let index = 0; index < len; index += 1) {
+                const item = input[index];
+
+                if (item === undefined) invalid();
+                out[index] = clone(item, nextSeen, depth + 1);
+              }
+            } else {
+              const keys = Reflect.ownKeys(input);
 
               if (
-                !descriptor?.enumerable ||
-                !Object.hasOwn(descriptor, 'value')
+                keys.length !== len + 1 ||
+                (keys[len] !== 'length' && !keys.includes('length'))
               ) {
                 invalid();
               }
-              out[index] = clone(descriptor.value, nextSeen, depth + 1);
+              for (let index = 0; index < len; index += 1) {
+                const descriptor = Object.getOwnPropertyDescriptor(
+                  input,
+                  index
+                );
+
+                if (
+                  !descriptor?.enumerable ||
+                  !Object.hasOwn(descriptor, 'value')
+                ) {
+                  invalid();
+                }
+                out[index] = clone(descriptor.value, nextSeen, depth + 1);
+              }
+            }
+
+            const result = freezeOwnedJsonValue(out);
+
+            if (!reusedOwned) UNIQUE_OWNED_LISTS.add(result);
+
+            return result;
+          }
+
+          const proto = Object.getPrototypeOf(input);
+
+          if (!isObjectPrototype(proto)) invalid();
+          const out: Record<string, unknown> = {};
+          const lazyFields = LAZY_JSON_FIELDS.get(input);
+
+          if (
+            IS_PRODUCTION &&
+            proto === Object.prototype &&
+            !lazyFields &&
+            !lazyRootOf(input, 'children')
+          ) {
+            const record = input as Record<string, unknown>;
+
+            for (const key in record) {
+              if (!Object.hasOwn(record, key)) continue;
+              const cloned = clone(record[key], nextSeen, depth + 1);
+
+              if (key === '__proto__') {
+                Object.defineProperty(out, key, {
+                  configurable: true,
+                  enumerable: true,
+                  value: cloned,
+                  writable: true,
+                });
+              } else {
+                out[key] = cloned;
+              }
             }
 
             return freezeOwnedJsonValue(out);
           }
 
-          if (!isObjectPrototype(Object.getPrototypeOf(input))) invalid();
           const keys = Reflect.ownKeys(input);
-          const out: Record<string, unknown> = {};
-          const lazyFields = LAZY_JSON_FIELDS.get(input);
 
           for (const key of keys) {
             if (typeof key !== 'string') invalid();

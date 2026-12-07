@@ -1,0 +1,763 @@
+import React, { useContext } from 'react';
+import { createPortal } from 'react-dom';
+
+import type { Descendant, NodeKey, Path, Text as TextNode } from '../..';
+import { getEditorRuntime } from '../../core/editor-runtime';
+import { readSnapshotRootNodeKeys } from '../../core/snapshot-index';
+import {
+  IS_NODE_MAP_DIRTY,
+  NODE_TO_INDEX,
+  NODE_TO_PARENT,
+  markDOMSyncMutationTarget,
+} from '../../dom/internal';
+import {
+  getNativeRendererTemplateResolver,
+  type NativeDOMElementSpec,
+  type NativeDOMLeafSpec,
+} from '../../internal/dom-text-sync';
+import { useDecorationManager } from '../decoration-context';
+import type { ContainerBlockDecorations } from '../decoration-source';
+import {
+  subscribeEditorViewState,
+  toInternalRoot,
+} from '../editable/runtime-editor-api';
+import { readNodeByKey } from '../editable/runtime-live-state';
+import { EditableDOMRuntimeContext } from '../hooks/use-claim-editable-dom-commit';
+import { useEditorContext } from '../hooks/use-editor-context';
+import { useRequiredEditorSelectorContext } from '../hooks/use-editor-selector';
+import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
+import {
+  createNativeNodeBinder,
+  type NativeNodeBinder,
+} from '../hooks/use-plite-node-ref';
+import {
+  applyNodeDecorationsToElement,
+  clearNodeDecorationsFromElement,
+} from '../node-decoration-host';
+import { toPublicRootOption } from '../root-key';
+import { BlockWidgetHost } from './decoration-widget-host';
+import {
+  EMPTY_DECORATION_SLICES,
+  getTailAnchor,
+  type NativeChildRecord,
+  type NativeElementRecord,
+  type NativeTextFlowRecord,
+  type NativeTextLeafRecord,
+  populateTextSpan,
+  syncElementDirection,
+  syncElementRenderedAttributes,
+} from './editable-block-flow-dom';
+import { isTextDescendant } from './editable-block-flow-probe';
+import { createBlockFlowReconciler } from './editable-block-flow-reconcile';
+import { scheduleImperativeTextFlowReconcile } from './editable-text-flow';
+
+export { canAttemptNativeBlockFlow } from './editable-block-flow-probe';
+
+type RootBlockWidgetsMap =
+  ContainerBlockDecorations<React.ReactNode>['widgetsByTargetKey'];
+type RootBlockWidgetEntry =
+  ContainerBlockDecorations<React.ReactNode>['widgetsByTargetKey'] extends ReadonlyMap<
+    NodeKey,
+    Readonly<{ before: ReadonlyArray<infer TWidget> }>
+  >
+    ? TWidget
+    : never;
+
+const attachBlockFlowCommitListener = (
+  editor: ReturnType<typeof useEditorContext>,
+  selectorContext: ReturnType<typeof useRequiredEditorSelectorContext>,
+  listener: (
+    commit:
+      | Parameters<
+          Parameters<ReturnType<typeof getEditorRuntime>['subscribe']>[0]
+        >[0]
+      | undefined,
+    snapshot: Parameters<
+      Parameters<ReturnType<typeof getEditorRuntime>['subscribe']>[0]
+    >[1]
+  ) => void
+) =>
+  selectorContext.addCommitListener
+    ? selectorContext.addCommitListener((commit) => {
+        listener(
+          commit,
+          editor.read((state) => state.runtime.snapshot())
+        );
+      })
+    : getEditorRuntime(editor).subscribe(listener);
+
+const attachBlockFlowDecorationListener = (
+  decorationStore: ReturnType<typeof useDecorationManager>,
+  listener: (changedNodeKeys: readonly NodeKey[]) => void
+) => decorationStore?.subscribe(listener);
+
+export const EditableBlockFlow = ({
+  editableRootRef,
+  onFallbackToReact,
+  registerRootChange,
+  renderElement,
+  renderLeaf,
+  renderText,
+  rootBlockWidgets,
+}: Readonly<{
+  editableRootRef: React.RefObject<HTMLDivElement | null>;
+  onFallbackToReact: () => void;
+  registerRootChange: (
+    handler: ((node: HTMLDivElement | null) => void) | null
+  ) => void;
+  renderElement?: unknown;
+  renderLeaf?: unknown;
+  renderText?: unknown;
+  rootBlockWidgets?: RootBlockWidgetsMap;
+}>) => {
+  const editor = useEditorContext();
+  const editableRuntime = useContext(EditableDOMRuntimeContext);
+  const decorationStore = useDecorationManager();
+  const selectorContext = useRequiredEditorSelectorContext();
+  const [commitTick, setCommitTick] = React.useState(0);
+  const [widgetPortals, setWidgetPortals] = React.useState<
+    Array<
+      Readonly<{
+        container: HTMLDivElement;
+        widget: RootBlockWidgetEntry;
+      }>
+    >
+  >([]);
+
+  const renderersRef = React.useRef({
+    onFallbackToReact,
+    renderElement,
+    renderLeaf,
+    renderText,
+  });
+  const reconcileRef = React.useRef<(() => void) | null>(null);
+  const syncWidgetsRef = React.useRef<
+    ((widgets: RootBlockWidgetsMap | undefined) => void) | null
+  >(null);
+  const rootBlockWidgetsRef = React.useRef(rootBlockWidgets);
+
+  useIsomorphicLayoutEffect(() => {
+    renderersRef.current = {
+      onFallbackToReact,
+      renderElement,
+      renderLeaf,
+      renderText,
+    };
+  }, [onFallbackToReact, renderElement, renderLeaf, renderText]);
+
+  useIsomorphicLayoutEffect(() => {
+    rootBlockWidgetsRef.current = rootBlockWidgets;
+    syncWidgetsRef.current?.(rootBlockWidgets);
+  }, [rootBlockWidgets]);
+
+  useIsomorphicLayoutEffect(() => {
+    let activeRoot: HTMLDivElement | null = null;
+    let activeCleanup: (() => void) | null = null;
+
+    const detach = () => {
+      const cleanup = activeCleanup;
+
+      activeCleanup = null;
+      activeRoot = null;
+      reconcileRef.current = null;
+      syncWidgetsRef.current = null;
+      cleanup?.();
+    };
+
+    const mountOnRoot = (rootEl: HTMLDivElement | null) => {
+      if (!rootEl || rootEl === activeRoot) return;
+      detach();
+      activeRoot = rootEl;
+
+      const doc = rootEl.ownerDocument;
+      const binder: NativeNodeBinder = createNativeNodeBinder(editor);
+      const rootKey = toInternalRoot(editor.read((state) => state.view.root()));
+      const publicRoot = toPublicRootOption(rootKey);
+      const initialRenderers = renderersRef.current;
+      const elementTemplateResolver = getNativeRendererTemplateResolver(
+        initialRenderers.renderElement
+      );
+      const getNodeRenderedAttributes =
+        elementTemplateResolver?.getNodeRenderedAttributes ?? null;
+      const subscribeNodeRenderedAttributes =
+        elementTemplateResolver?.subscribeNodeRenderedAttributes ?? null;
+      const elementSpecCache = new Map<string, NativeDOMElementSpec | null>();
+      const leafSpecCache = new Map<string, NativeDOMLeafSpec | null>();
+      const elementRecordsByKey = new Map<NodeKey, NativeElementRecord>();
+      const textLeafRecordsByKey = new Map<NodeKey, NativeTextLeafRecord>();
+      const textFlowByNodeKey = new Map<NodeKey, NativeTextFlowRecord>();
+      let topRecords: NativeChildRecord[] = [];
+      let disposed = false;
+      let fellBack = false;
+      let pendingSchemaChanged = false;
+      let pendingForceKeys: Set<NodeKey> | null = null;
+
+      const reconciler = createBlockFlowReconciler({
+        binder,
+        decorationStore,
+        doc,
+        editableRuntime,
+        editor,
+        elementRecordsByKey,
+        elementSpecCache,
+        getNodeRenderedAttributes,
+        leafSpecCache,
+        renderersRef,
+        textFlowByNodeKey,
+        textLeafRecordsByKey,
+      });
+
+      const widgetContainers = new Map<string, HTMLDivElement>();
+      const clearWidgetContainers = () => {
+        if (widgetContainers.size === 0) return;
+        for (const container of widgetContainers.values()) {
+          if (container.parentNode === rootEl) {
+            markDOMSyncMutationTarget(rootEl, 'childList');
+            container.remove();
+          }
+        }
+        widgetContainers.clear();
+        setWidgetPortals([]);
+      };
+
+      const hasBlockingStructuralDecorations = () =>
+        decorationStore?.hasNonRootWidgetStructuralDecorations?.() ??
+        decorationStore?.hasStructuralDecorations() ??
+        false;
+
+      const syncRootBlockWidgets = (
+        widgetsByTargetKey: RootBlockWidgetsMap | undefined
+      ) => {
+        if (disposed || fellBack) return;
+        if (!widgetsByTargetKey || widgetsByTargetKey.size === 0) {
+          clearWidgetContainers();
+
+          return;
+        }
+        const nextPortals: Array<
+          Readonly<{
+            container: HTMLDivElement;
+            widget: RootBlockWidgetEntry;
+          }>
+        > = [];
+        const keepIds = new Set<string>();
+
+        for (const [targetKey, widgets] of widgetsByTargetKey) {
+          const targetRec = elementRecordsByKey.get(targetKey);
+
+          if (!targetRec || targetRec.dom.parentNode !== rootEl) continue;
+          for (const widget of widgets.before) {
+            const id = `b:${targetKey}:${widget.identity}`;
+
+            keepIds.add(id);
+            let host = widgetContainers.get(id);
+
+            if (!host) {
+              host = doc.createElement('div');
+              host.style.display = 'contents';
+              host.setAttribute('data-editor-root-chrome-ignore', 'true');
+              widgetContainers.set(id, host);
+            }
+            if (host.nextSibling !== targetRec.dom) {
+              markDOMSyncMutationTarget(rootEl, 'childList');
+              targetRec.dom.before(host);
+            }
+            nextPortals.push({ container: host, widget });
+          }
+          for (const widget of widgets.after) {
+            const id = `a:${targetKey}:${widget.identity}`;
+
+            keepIds.add(id);
+            let host = widgetContainers.get(id);
+
+            if (!host) {
+              host = doc.createElement('div');
+              host.style.display = 'contents';
+              host.setAttribute('data-editor-root-chrome-ignore', 'true');
+              widgetContainers.set(id, host);
+            }
+            if (host.previousSibling !== targetRec.dom) {
+              markDOMSyncMutationTarget(rootEl, 'childList');
+              targetRec.dom.after(host);
+            }
+            nextPortals.push({ container: host, widget });
+          }
+        }
+        for (const [id, container] of widgetContainers) {
+          if (!keepIds.has(id)) {
+            if (container.parentNode === rootEl) {
+              markDOMSyncMutationTarget(rootEl, 'childList');
+              container.remove();
+            }
+            widgetContainers.delete(id);
+          }
+        }
+        setWidgetPortals(nextPortals);
+      };
+      syncWidgetsRef.current = syncRootBlockWidgets;
+
+      const cleanupAll = () => {
+        clearWidgetContainers();
+        for (const rec of topRecords) {
+          reconciler.unbindSubtree(rec);
+          if (rec.dom.parentNode === rootEl) {
+            markDOMSyncMutationTarget(rootEl, 'childList');
+            rec.dom.remove();
+          }
+        }
+        topRecords = [];
+        elementRecordsByKey.clear();
+        textLeafRecordsByKey.clear();
+        textFlowByNodeKey.clear();
+      };
+
+      const triggerFallback = () => {
+        if (fellBack || disposed) return;
+        fellBack = true;
+        cleanupAll();
+        renderersRef.current.onFallbackToReact();
+      };
+
+      const deferFallbackAfterComposition = () => {
+        if (editableRuntime?.compositionLease?.held) {
+          rootEl.addEventListener(
+            'compositionend',
+            () => {
+              queueMicrotask(() => {
+                if (
+                  !disposed &&
+                  !fellBack &&
+                  hasBlockingStructuralDecorations()
+                ) {
+                  triggerFallback();
+                }
+              });
+            },
+            { once: true }
+          );
+
+          return true;
+        }
+
+        return false;
+      };
+
+      const reconcileFromCurrentSnapshot = () => {
+        if (disposed || fellBack) return;
+        const schemaChanged = pendingSchemaChanged;
+        const forceKeys = pendingForceKeys;
+
+        pendingSchemaChanged = false;
+        pendingForceKeys = null;
+
+        if (schemaChanged) {
+          elementSpecCache.clear();
+        }
+        if (hasBlockingStructuralDecorations()) {
+          if (deferFallbackAfterComposition()) return;
+          triggerFallback();
+
+          return;
+        }
+
+        const snapshot = editor.read((state) => state.runtime.snapshot());
+        let expandedForceKeys: Set<NodeKey> | null = null;
+
+        if (forceKeys && forceKeys.size > 0) {
+          expandedForceKeys = new Set<NodeKey>(forceKeys);
+          for (const key of forceKeys) {
+            const p = snapshot.index.pathOf(key);
+
+            if (!p) continue;
+            for (let len = 1; len < p.length; len += 1) {
+              const ancKey = snapshot.index.keyAt(p.slice(0, len));
+
+              if (ancKey) expandedForceKeys.add(ancKey);
+            }
+          }
+        }
+        reconciler.resetBoundAnyDuringReconcile();
+        const nextRootKeys = readSnapshotRootNodeKeys(snapshot.index);
+        const updated = reconciler.reconcileChildren(
+          editor,
+          rootEl,
+          topRecords,
+          snapshot.children,
+          [],
+          '',
+          '',
+          null,
+          snapshot.index,
+          nextRootKeys,
+          getTailAnchor(rootEl),
+          schemaChanged,
+          expandedForceKeys
+        );
+
+        if (!updated) {
+          triggerFallback();
+
+          return;
+        }
+        topRecords = updated;
+        syncRootBlockWidgets(rootBlockWidgetsRef.current);
+        IS_NODE_MAP_DIRTY.set(editor, false);
+        editableRuntime?.claimReactCommit();
+        if (reconciler.consumeBoundAnyDuringReconcile()) {
+          editableRuntime?.requestSelectionExportAfterDOMCommit();
+        }
+      };
+
+      reconcileRef.current = reconcileFromCurrentSnapshot;
+
+      const initialSnapshot = editor.read((state) => state.runtime.snapshot());
+      const initialChildren = initialSnapshot.children;
+      const initialRootKeys = readSnapshotRootNodeKeys(initialSnapshot.index);
+      const fragment = doc.createDocumentFragment();
+      const initialBuilt: NativeChildRecord[] = [];
+      let mountOk = true;
+      const runInitialBuild = () => {
+        reconciler.setInBatchedInitialMount(true);
+        try {
+          for (let i = 0; i < initialChildren.length; i += 1) {
+            const child = initialChildren[i];
+            const childPath = [i] as Path;
+            const childKey = initialRootKeys
+              ? initialRootKeys[i]
+              : initialSnapshot.index.keyAt(childPath);
+
+            if (!childKey) {
+              mountOk = false;
+              break;
+            }
+            NODE_TO_INDEX.set(child, i);
+            NODE_TO_PARENT.set(child, editor);
+
+            const rec = reconciler.buildRecord(
+              child,
+              childKey,
+              childPath,
+              String(i),
+              String(i),
+              i === initialChildren.length - 1,
+              initialChildren.length === 1,
+              null,
+              initialSnapshot.index
+            );
+
+            if (!rec) {
+              mountOk = false;
+              break;
+            }
+            initialBuilt.push(rec);
+            fragment.appendChild(rec.dom);
+          }
+        } finally {
+          reconciler.setInBatchedInitialMount(false);
+        }
+      };
+
+      if (editableRuntime) {
+        editableRuntime.runOwnedDOMMutation('scheduler', runInitialBuild);
+      } else {
+        runInitialBuild();
+      }
+
+      if (!mountOk) {
+        for (const rec of initialBuilt) reconciler.unbindSubtree(rec);
+        triggerFallback();
+
+        return;
+      }
+
+      topRecords = initialBuilt;
+      markDOMSyncMutationTarget(rootEl, 'childList');
+      const initialTailAnchor = getTailAnchor(rootEl);
+
+      if (initialTailAnchor) initialTailAnchor.before(fragment);
+      else rootEl.append(fragment);
+      syncRootBlockWidgets(rootBlockWidgetsRef.current);
+      IS_NODE_MAP_DIRTY.set(editor, false);
+      editableRuntime?.claimReactCommit();
+
+      const updateAncestorDirectionFromSnapshot = (
+        parentEl: NativeElementRecord | null,
+        snapshotChildren: readonly Descendant[]
+      ) => {
+        if (!parentEl || parentEl.isInline) return;
+        let cur: Descendant | undefined = snapshotChildren[parentEl.path[0]];
+
+        for (
+          let d = 1;
+          d < parentEl.path.length && cur && !isTextDescendant(cur);
+          d += 1
+        ) {
+          cur = cur.children[parentEl.path[d]];
+        }
+        if (cur && !isTextDescendant(cur)) {
+          syncElementDirection(editor, parentEl, cur);
+        }
+      };
+
+      const requestReactReconcile = (
+        schemaChanged: boolean,
+        invalidatedKeys?: readonly NodeKey[]
+      ) => {
+        if (schemaChanged) pendingSchemaChanged = true;
+        if (invalidatedKeys && invalidatedKeys.length > 0) {
+          pendingForceKeys ??= new Set();
+          for (const k of invalidatedKeys) pendingForceKeys.add(k);
+        }
+        setCommitTick((n) => n + 1);
+      };
+
+      const unsubscribeEditor = attachBlockFlowCommitListener(
+        editor,
+        selectorContext,
+        (commit, snapshot) => {
+          if (disposed || fellBack) return;
+          if (!commit) {
+            requestReactReconcile(false);
+
+            return;
+          }
+          const schemaChanged = commit.changed.hasAny('configuration');
+          const rootOrderChanged = commit.changed.has('root-order', publicRoot);
+
+          if (
+            !schemaChanged &&
+            !rootOrderChanged &&
+            !commit.changed.hasAny('document')
+          ) {
+            IS_NODE_MAP_DIRTY.set(editor, false);
+
+            return;
+          }
+
+          const isPureTextCommit =
+            !schemaChanged &&
+            commit.changed.has('text', publicRoot) &&
+            !commit.changed.has('structure', publicRoot) &&
+            !commit.changed.has('properties', publicRoot) &&
+            !commit.changed.has('root-order', publicRoot);
+
+          if (isPureTextCommit) {
+            const textKeys = commit.changed.nodeKeys('text', publicRoot);
+            let allInTextFlow = textKeys.length > 0;
+            const touchedFlows = new Set<NativeTextFlowRecord>();
+
+            for (const key of textKeys) {
+              const tf = textFlowByNodeKey.get(key);
+
+              if (!tf) {
+                allInTextFlow = false;
+                break;
+              }
+              const nextPath = snapshot.index.pathOf(key);
+
+              if (!nextPath) {
+                allInTextFlow = false;
+                break;
+              }
+              let cur: Descendant | undefined = snapshot.children[nextPath[0]];
+
+              for (
+                let d = 1;
+                d < nextPath.length && cur && !isTextDescendant(cur);
+                d += 1
+              ) {
+                cur = cur.children[nextPath[d]];
+              }
+              if (!cur || !isTextDescendant(cur) || cur.text.length === 0) {
+                allInTextFlow = false;
+                break;
+              }
+              touchedFlows.add(tf);
+            }
+
+            if (allInTextFlow) {
+              for (const tf of touchedFlows) {
+                updateAncestorDirectionFromSnapshot(
+                  tf.parentElement,
+                  snapshot.children
+                );
+                scheduleImperativeTextFlowReconcile(tf.host, false, true);
+              }
+              IS_NODE_MAP_DIRTY.set(editor, false);
+
+              return;
+            }
+          }
+
+          requestReactReconcile(schemaChanged);
+        }
+      );
+
+      const unsubscribeInvalidations =
+        selectorContext.addInvalidationListener?.((nodeKeys) => {
+          if (disposed || fellBack) return;
+          requestReactReconcile(false, nodeKeys);
+        });
+
+      const unsubscribeViewState = subscribeEditorViewState(editor, () => {
+        if (disposed || fellBack) return;
+        requestReactReconcile(false);
+      });
+
+      const unsubscribeMarkDecorations = attachBlockFlowDecorationListener(
+        decorationStore,
+        (changedNodeKeys) => {
+          if (disposed || fellBack) return;
+          if (hasBlockingStructuralDecorations()) {
+            if (deferFallbackAfterComposition()) return;
+            triggerFallback();
+
+            return;
+          }
+          const touchedFlows = new Set<NativeTextFlowRecord>();
+
+          for (const key of changedNodeKeys) {
+            const tf = textFlowByNodeKey.get(key);
+
+            if (tf) {
+              touchedFlows.add(tf);
+              continue;
+            }
+
+            const rec = textLeafRecordsByKey.get(key);
+
+            if (!rec) continue;
+            const applyDecoration = () => {
+              if (disposed || fellBack) return;
+              const live = readNodeByKey(editor, key).node;
+              const liveText =
+                live && 'text' in live && typeof live.text === 'string'
+                  ? (live as TextNode)
+                  : rec.node;
+              const leafSpec = reconciler.resolveLeafSpec(liveText);
+
+              if (!leafSpec) {
+                triggerFallback();
+
+                return;
+              }
+              const decorations =
+                decorationStore?.getNodeSnapshot(key) ??
+                EMPTY_DECORATION_SLICES;
+
+              rec.node = liveText;
+              rec.fastTextNode = populateTextSpan(
+                doc,
+                renderersRef.current,
+                rec.dom,
+                liveText,
+                leafSpec,
+                decorations,
+                rec.isLast,
+                rec.isSingleChild,
+                rec.parentIsInline,
+                true
+              );
+            };
+
+            if (
+              !editableRuntime?.deferCompositionDOMWrite(
+                rec.dom,
+                applyDecoration
+              )
+            ) {
+              applyDecoration();
+            }
+          }
+
+          for (const tf of touchedFlows) {
+            scheduleImperativeTextFlowReconcile(tf.host, true);
+          }
+        }
+      );
+
+      const unsubscribeNodeDecorations =
+        decorationStore?.subscribeAllNodeDecorations?.((changedNodeKeys) => {
+          if (disposed || fellBack) return;
+          for (const key of changedNodeKeys) {
+            const rec = elementRecordsByKey.get(key);
+
+            if (!rec) continue;
+            const nextDecs = decorationStore.getNodeDecorationsSnapshot(key);
+
+            if (nextDecs.length > 0) {
+              applyNodeDecorationsToElement(rec.dom, nextDecs);
+              rec.hasNodeDecorations = true;
+            } else if (rec.hasNodeDecorations) {
+              clearNodeDecorationsFromElement(rec.dom);
+              rec.hasNodeDecorations = false;
+            }
+          }
+        });
+
+      const unsubscribeRenderedAttributes = subscribeNodeRenderedAttributes?.(
+        (changedNodeKeys) => {
+          if (disposed || fellBack || !getNodeRenderedAttributes) return;
+          for (const key of changedNodeKeys) {
+            const rec = elementRecordsByKey.get(key);
+
+            if (!rec) continue;
+            rec.appliedRenderedAttrs = syncElementRenderedAttributes(
+              rec.dom,
+              rec.spec,
+              rec.appliedRenderedAttrs,
+              getNodeRenderedAttributes(key)
+            );
+          }
+        }
+      );
+
+      activeCleanup = () => {
+        disposed = true;
+        unsubscribeEditor();
+        unsubscribeInvalidations?.();
+        unsubscribeViewState();
+        unsubscribeMarkDecorations?.();
+        unsubscribeNodeDecorations?.();
+        unsubscribeRenderedAttributes?.();
+        cleanupAll();
+      };
+    };
+
+    registerRootChange(mountOnRoot);
+    if (editableRootRef.current) {
+      mountOnRoot(editableRootRef.current);
+    }
+
+    return () => {
+      registerRootChange(null);
+      detach();
+    };
+  }, [
+    decorationStore,
+    editableRootRef,
+    editableRuntime,
+    editor,
+    registerRootChange,
+    selectorContext,
+  ]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (commitTick > 0) {
+      reconcileRef.current?.();
+    }
+  }, [commitTick]);
+
+  if (widgetPortals.length === 0) return null;
+
+  return (
+    <>
+      {widgetPortals.map(({ container, widget }) =>
+        createPortal(
+          <BlockWidgetHost key={`bw:${widget.identity}`} widget={widget} />,
+          container
+        )
+      )}
+    </>
+  );
+};

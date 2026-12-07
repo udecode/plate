@@ -363,10 +363,10 @@ export const createContentSliceFromFragment = <V extends Value>(
   assertOpenDepths(openStart, openEnd);
 
   if (
-    !content.every((node) => Object.isFrozen(node)) ||
+    !content.every((node) => isStructurallyImmutable(node)) ||
     (roots &&
       Object.values(roots).some((children) =>
-        children.some((node) => !Object.isFrozen(node))
+        children.some((node) => !isStructurallyImmutable(node))
       ))
   ) {
     return snapshot<V>({

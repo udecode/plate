@@ -51,6 +51,7 @@ import {
   type V4RecordStep,
   type V4Step,
 } from './change/v4/types';
+import { isStructurallyImmutable } from './clone';
 import { createDetachedEditorSchema } from './editor-schema';
 import { getCompiledEditorSchema } from './plugin-registry';
 import {
@@ -1682,7 +1683,7 @@ const getDocumentNodeIndex = (doc: JsonEditorValue): DocumentNodeIndex => {
   }
   const index: DocumentNodeIndex = { nodes, rootChildren };
 
-  if (Object.isFrozen(doc)) {
+  if (isStructurallyImmutable(doc)) {
     NODE_INDEX_CACHE.set(doc, index);
   }
 

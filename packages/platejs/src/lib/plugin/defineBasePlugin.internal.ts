@@ -6,6 +6,7 @@ import {
   getPluginDescriptorMetadata,
   isConfiguredPluginDescriptor,
   isNominalPluginDescriptor,
+  markStaticPluginStage,
   mergePlugins,
   setPluginDescriptorMetadata,
 } from '../../internal/utils/mergePlugins';
@@ -270,30 +271,39 @@ const createInitialStage = (definition: PluginRecord) => {
     return [];
   }
 
-  return [
-    (context: AnyBasePluginContext) => ({
-      ...(api !== undefined
-        ? {
-            api,
-          }
-        : {}),
-      ...(dataTransferFormats !== undefined
-        ? {
-            dataTransferFormats,
-          }
-        : {}),
-      ...(formats !== undefined ? { formats } : {}),
-      ...(contextualInitialState
-        ? {
-            initialState: Reflect.apply(contextualInitialState, undefined, [
-              context,
-            ]),
-          }
-        : {}),
-      ...(read !== undefined ? { read } : {}),
-      ...(update !== undefined ? { update } : {}),
-    }),
-  ] as const;
+  const stage = (context: AnyBasePluginContext) => ({
+    ...(api !== undefined
+      ? {
+          api,
+        }
+      : {}),
+    ...(dataTransferFormats !== undefined
+      ? {
+          dataTransferFormats,
+        }
+      : {}),
+    ...(formats !== undefined ? { formats } : {}),
+    ...(contextualInitialState
+      ? {
+          initialState: Reflect.apply(contextualInitialState, undefined, [
+            context,
+          ]),
+        }
+      : {}),
+    ...(read !== undefined ? { read } : {}),
+    ...(update !== undefined ? { update } : {}),
+  });
+
+  if (
+    api === undefined &&
+    contextualInitialState === undefined &&
+    read === undefined &&
+    update === undefined
+  ) {
+    markStaticPluginStage(stage);
+  }
+
+  return [stage] as const;
 };
 
 const attachPluginMethods = (
@@ -401,11 +411,21 @@ const attachPluginMethods = (
       if (!isRawPliteDescriptor(input)) assertExtendObject(input);
 
       const contribution = freezePluginDescriptorValue(input);
+      const staticStage = () => contribution;
+
+      if (
+        !isRawPliteDescriptor(contribution) &&
+        contribution.api === undefined &&
+        contribution.read === undefined &&
+        contribution.update === undefined
+      ) {
+        markStaticPluginStage(staticStage);
+      }
 
       setPluginDescriptorMetadata(next, {
         ...metadata,
         sourceReferences: Object.freeze([...metadata.sourceReferences, plugin]),
-        stages: [...metadata.stages, () => contribution],
+        stages: [...metadata.stages, staticStage],
       });
     }
 

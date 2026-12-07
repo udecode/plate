@@ -30,6 +30,9 @@ export type PlateRenderedAttributeStore = Readonly<{
     sourceOrder: number,
     entries: readonly ViewElementAttributeEntry[]
   ) => void;
+  subscribeAll: (
+    listener: (changedNodeKeys: readonly NodeKey[]) => void
+  ) => () => void;
   subscribeNodeKey: (nodeKey: NodeKey, listener: () => void) => () => void;
 }>;
 
@@ -96,6 +99,9 @@ type PlateRenderedAttributeSource = Readonly<{
 
 export const createPlateRenderedAttributeStore =
   (): PlateRenderedAttributeStore => {
+    const allListeners = new Set<
+      (changedNodeKeys: readonly NodeKey[]) => void
+    >();
     const listenersByNodeKey = new Map<NodeKey, Set<() => void>>();
     const mergedByNodeKey = new Map<NodeKey, ViewElementAttributes>();
     const sources = new Map<string, PlateRenderedAttributeSource>();
@@ -188,6 +194,9 @@ export const createPlateRenderedAttributeStore =
       });
       metrics.wakeCount += listeners.size;
       listeners.forEach((listener) => listener());
+      if (changed.length > 0 && allListeners.size > 0) {
+        allListeners.forEach((listener) => listener(changed));
+      }
     };
 
     return {
@@ -200,6 +209,13 @@ export const createPlateRenderedAttributeStore =
       getNodeSnapshot: (nodeKey) =>
         mergedByNodeKey.get(nodeKey) ?? EMPTY_RENDERED_ATTRIBUTES,
       replaceSource,
+      subscribeAll(listener) {
+        allListeners.add(listener);
+
+        return () => {
+          allListeners.delete(listener);
+        };
+      },
       subscribeNodeKey(nodeKey, listener) {
         const listeners = listenersByNodeKey.get(nodeKey) ?? new Set();
 

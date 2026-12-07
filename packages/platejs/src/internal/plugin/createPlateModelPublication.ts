@@ -272,7 +272,7 @@ const isGenericElementToggleEligible = (
 };
 
 const PUBLISHED_SCHEMA_HANDLES_CACHE = new WeakMap<
-  CompiledPlateModel,
+  CompiledPlateModel['bindings'],
   WeakMap<
     NonNullable<ReturnType<typeof getCompiledEditorSchemaFromApi>>,
     CompiledPlateModel
@@ -283,11 +283,11 @@ const getOrPublishCompiledSchemaHandles = (
   model: CompiledPlateModel,
   compiledSchema: NonNullable<ReturnType<typeof getCompiledEditorSchemaFromApi>>
 ): CompiledPlateModel => {
-  let bySchema = PUBLISHED_SCHEMA_HANDLES_CACHE.get(model);
+  let bySchema = PUBLISHED_SCHEMA_HANDLES_CACHE.get(model.bindings);
 
   if (!bySchema) {
     bySchema = new WeakMap();
-    PUBLISHED_SCHEMA_HANDLES_CACHE.set(model, bySchema);
+    PUBLISHED_SCHEMA_HANDLES_CACHE.set(model.bindings, bySchema);
   }
 
   let published = bySchema.get(compiledSchema);
@@ -297,8 +297,29 @@ const getOrPublishCompiledSchemaHandles = (
     bySchema.set(compiledSchema, published);
   }
 
-  return published;
+  return published.revision === model.revision
+    ? published
+    : Object.freeze({
+        ...published,
+        revision: model.revision,
+      });
 };
+
+type CachedStaticPublicationCore = Readonly<{
+  genericElementToggles: readonly string[];
+  inputRules: PlateModelPublication['inputRules'];
+  pluginCache: PlatePluginCache;
+  plugins: Readonly<Record<string, AnyBasePlugin>>;
+  publishedUpdateMethods: Readonly<Record<string, readonly string[]>>;
+}>;
+
+const STATIC_PUBLICATION_CORE_CACHE = new WeakMap<
+  readonly AnyBasePlugin[],
+  WeakMap<
+    NonNullable<ReturnType<typeof getCompiledEditorSchemaFromApi>>,
+    WeakMap<object, CachedStaticPublicationCore>
+  >
+>();
 
 /** Compile the Plate runtime projection published by the schema plugin. */
 export const createPlateModelPublication = (
@@ -328,294 +349,331 @@ export const createPlateModelPublication = (
   const publishedPluginList =
     existingPublishedPluginList ??
     publishPlatePluginDescriptors(pluginList, publishedModel);
-  const genericElementToggles = Object.freeze(
-    publishedPluginList.flatMap((plugin) => {
-      const elementType = publishedModel.byName[plugin.name]?.elementType;
 
-      return elementType &&
-        !updateMethods[plugin.name]?.includes('toggle') &&
-        isGenericElementToggleEligible(compiledSchema, elementType)
-        ? [plugin.name]
-        : [];
-    })
-  );
-  const publishedUpdateMethods = Object.freeze(
-    Object.fromEntries(
-      publishedPluginList.map((plugin) => {
-        const methods = new Set(updateMethods[plugin.name]);
+  let core = STATIC_PUBLICATION_CORE_CACHE.get(publishedPluginList)
+    ?.get(compiledSchema)
+    ?.get(updateMethods);
+
+  if (!core) {
+    const genericElementToggles = Object.freeze(
+      publishedPluginList.flatMap((plugin) => {
         const elementType = publishedModel.byName[plugin.name]?.elementType;
 
-        if (
-          elementType &&
+        return elementType &&
+          !updateMethods[plugin.name]?.includes('toggle') &&
           isGenericElementToggleEligible(compiledSchema, elementType)
-        ) {
-          methods.add('toggle');
-        }
-
-        return [plugin.name, Object.freeze([...methods])] as const;
+          ? [plugin.name]
+          : [];
       })
-    )
-  );
-  const plugins: Record<string, AnyBasePlugin> = Object.create(null);
+    );
+    const publishedUpdateMethods = Object.freeze(
+      Object.fromEntries(
+        publishedPluginList.map((plugin) => {
+          const methods = new Set(updateMethods[plugin.name]);
+          const elementType = publishedModel.byName[plugin.name]?.elementType;
 
-  publishedPluginList.forEach((plugin) => {
-    plugins[plugin.name] = plugin;
-  });
+          if (
+            elementType &&
+            isGenericElementToggleEligible(compiledSchema, elementType)
+          ) {
+            methods.add('toggle');
+          }
 
-  const leafAttributeMarks: string[] = [];
-  const leafRenderers: string[] = [];
-  const textAttributeMarks: string[] = [];
-  const textRenderers: string[] = [];
-  publishedModel.bindings.forEach((binding) => {
-    const plugin = plugins[binding.name];
+          return [plugin.name, Object.freeze([...methods])] as const;
+        })
+      )
+    );
+    const plugins: Record<string, AnyBasePlugin> = Object.create(null);
 
-    if (binding.kind === 'none' || !plugin) return;
-    if (binding.kind !== 'mark') return;
-    if (binding.markPlacement === 'leaf' || plugin.render.mark?.leafComponent) {
-      leafRenderers.push(binding.name);
-    }
-    if (binding.markPlacement === 'text') {
-      textRenderers.push(binding.name);
-    }
-    if (plugin.render.mark?.leafAttributes) {
-      leafAttributeMarks.push(binding.name);
-    }
-    if (plugin.render.mark?.textAttributes) {
-      textAttributeMarks.push(binding.name);
-    }
-  });
+    publishedPluginList.forEach((plugin) => {
+      plugins[plugin.name] = plugin;
+    });
 
-  const blockTypes = compiledSchema.elements.groups.get('block');
-  const containerTypes = publishedModel.bindings.flatMap((binding) => {
-    if (binding.kind !== 'element' || !blockTypes) return [];
+    const leafAttributeMarks: string[] = [];
+    const leafRenderers: string[] = [];
+    const textAttributeMarks: string[] = [];
+    const textRenderers: string[] = [];
+    publishedModel.bindings.forEach((binding) => {
+      const plugin = plugins[binding.name];
 
-    const childTypes = compiledSchema.elements.byType.get(
-      binding.elementType ?? failInvariant('Expected value to be defined')
-    )?.content?.allowedElementTypes;
-
-    if (!childTypes) return [];
-
-    for (const childType of childTypes) {
-      if (blockTypes.has(childType)) {
-        return [
-          binding.elementType ?? failInvariant('Expected value to be defined'),
-        ];
-      }
-    }
-
-    return [];
-  });
-  const pluginCache = createMutablePlatePluginCache();
-
-  let contentAttributes = EMPTY_RENDERED_ATTRIBUTES;
-  let readOnlyContentAttributes = EMPTY_RENDERED_ATTRIBUTES;
-
-  pluginCache.node.containerTypes.push(...containerTypes);
-  pluginCache.node.leafAttributeMarks.push(...leafAttributeMarks);
-  pluginCache.node.leafRenderers.push(...leafRenderers);
-  pluginCache.node.textAttributeMarks.push(...textAttributeMarks);
-  pluginCache.node.textRenderers.push(...textRenderers);
-
-  publishedPluginList.forEach((plugin) => {
-    if (plugin.render.contentAttributes != null) {
+      if (binding.kind === 'none' || !plugin) return;
+      if (binding.kind !== 'mark') return;
       if (
-        typeof plugin.render.contentAttributes !== 'object' ||
-        Array.isArray(plugin.render.contentAttributes)
+        binding.markPlacement === 'leaf' ||
+        plugin.render.mark?.leafComponent
       ) {
-        throw new Error(
-          'Content attributes must be a static attribute object.'
-        );
+        leafRenderers.push(binding.name);
       }
-      for (const name of Object.keys(plugin.render.contentAttributes)) {
+      if (binding.markPlacement === 'text') {
+        textRenderers.push(binding.name);
+      }
+      if (plugin.render.mark?.leafAttributes) {
+        leafAttributeMarks.push(binding.name);
+      }
+      if (plugin.render.mark?.textAttributes) {
+        textAttributeMarks.push(binding.name);
+      }
+    });
+
+    const blockTypes = compiledSchema.elements.groups.get('block');
+    const containerTypes = publishedModel.bindings.flatMap((binding) => {
+      if (binding.kind !== 'element' || !blockTypes) return [];
+
+      const childTypes = compiledSchema.elements.byType.get(
+        binding.elementType ?? failInvariant('Expected value to be defined')
+      )?.content?.allowedElementTypes;
+
+      if (!childTypes) return [];
+
+      for (const childType of childTypes) {
+        if (blockTypes.has(childType)) {
+          return [
+            binding.elementType ??
+              failInvariant('Expected value to be defined'),
+          ];
+        }
+      }
+
+      return [];
+    });
+    const pluginCache = createMutablePlatePluginCache();
+
+    let contentAttributes = EMPTY_RENDERED_ATTRIBUTES;
+    let readOnlyContentAttributes = EMPTY_RENDERED_ATTRIBUTES;
+
+    pluginCache.node.containerTypes.push(...containerTypes);
+    pluginCache.node.leafAttributeMarks.push(...leafAttributeMarks);
+    pluginCache.node.leafRenderers.push(...leafRenderers);
+    pluginCache.node.textAttributeMarks.push(...textAttributeMarks);
+    pluginCache.node.textRenderers.push(...textRenderers);
+
+    publishedPluginList.forEach((plugin) => {
+      if (plugin.render.contentAttributes != null) {
         if (
-          name === 'placeholder' ||
-          name === 'data-editor' ||
-          name === 'data-editor-node' ||
-          name === 'data-editor-root' ||
-          name === 'data-editor-format-painter' ||
-          name === 'data-editor-viewport-selection' ||
-          name === 'data-readonly' ||
-          name === 'aria-disabled' ||
-          name === 'aria-multiline' ||
-          name === 'aria-readonly'
+          typeof plugin.render.contentAttributes !== 'object' ||
+          Array.isArray(plugin.render.contentAttributes)
         ) {
           throw new Error(
-            `Content attribute "${name}" is reserved by the editor.`
+            'Content attributes must be a static attribute object.'
+          );
+        }
+        for (const name of Object.keys(plugin.render.contentAttributes)) {
+          if (
+            name === 'placeholder' ||
+            name === 'data-editor' ||
+            name === 'data-editor-node' ||
+            name === 'data-editor-root' ||
+            name === 'data-editor-format-painter' ||
+            name === 'data-editor-viewport-selection' ||
+            name === 'data-readonly' ||
+            name === 'aria-disabled' ||
+            name === 'aria-multiline' ||
+            name === 'aria-readonly'
+          ) {
+            throw new Error(
+              `Content attribute "${name}" is reserved by the editor.`
+            );
+          }
+        }
+        const attributes = clonePlateRenderedAttributes(
+          plugin.render.contentAttributes
+        );
+        contentAttributes = mergePlateRenderedAttributes(
+          contentAttributes,
+          attributes
+        );
+        if (!isEditOnly(true, plugin, 'render')) {
+          readOnlyContentAttributes = mergePlateRenderedAttributes(
+            readOnlyContentAttributes,
+            attributes
           );
         }
       }
-      const attributes = clonePlateRenderedAttributes(
-        plugin.render.contentAttributes
+      if (plugin.inject.nodeProps) {
+        if (!plugin.inject.isLeaf) {
+          pluginCache.inject.nodeProps.element.push(plugin.name);
+        }
+        if (
+          !plugin.inject.isBlock &&
+          !plugin.inject.isElement &&
+          plugin.targetPlugins.length === 0
+        ) {
+          pluginCache.inject.nodeProps.text.push(plugin.name);
+        }
+      }
+      if (plugin.slots.wrapContent) {
+        pluginCache.slots.wrapContent.push(plugin.name);
+      }
+      if (plugin.slots.wrapNode) {
+        pluginCache.slots.wrapNode.push(plugin.name);
+      }
+      if (plugin.slots.wrapRoot) {
+        pluginCache.slots.wrapRoot.push(plugin.name);
+      }
+      if (plugin.slots.afterContainer) {
+        pluginCache.slots.afterContainer.push(plugin.name);
+      }
+      if (plugin.slots.afterEditable) {
+        pluginCache.slots.afterEditable.push(plugin.name);
+      }
+      if (plugin.slots.beforeContainer) {
+        pluginCache.slots.beforeContainer.push(plugin.name);
+      }
+      if (plugin.slots.beforeEditable) {
+        pluginCache.slots.beforeEditable.push(plugin.name);
+      }
+      if (plugin.slots.caret) {
+        pluginCache.slots.caret.push(plugin.name);
+      }
+      if (plugin.slots.wrapNodeChildren) {
+        pluginCache.slots.wrapNodeChildren.push(plugin.name);
+      }
+      if (plugin.slots.afterNodeChildren) {
+        pluginCache.slots.afterNodeChildren.push(plugin.name);
+      }
+      for (const key of STRUCTURAL_RULE_KEYS) {
+        const [family, action] = key.split('.') as [
+          keyof typeof plugin.rules,
+          string,
+        ];
+        const familyRules = plugin.rules[family] as
+          | Record<string, unknown>
+          | undefined;
+
+        if (typeof familyRules?.[action] === 'function') {
+          pluginCache.rules[key].push(plugin.name);
+        }
+      }
+      assertEmptyLineEndExitOwned(
+        compiledSchema,
+        plugin,
+        publishedModel.byName[plugin.name]?.elementType
       );
-      contentAttributes = mergePlateRenderedAttributes(
-        contentAttributes,
-        attributes
-      );
-      if (!isEditOnly(true, plugin, 'render')) {
-        readOnlyContentAttributes = mergePlateRenderedAttributes(
-          readOnlyContentAttributes,
-          attributes
-        );
+      if (plugin.decorate) pluginCache.decorate.push(plugin.name);
+      if (plugin.render.useViewElementAttributes) {
+        pluginCache.useViewElementAttributes.push(plugin.name);
+      }
+      if (plugin.on) {
+        if (plugin.on.pointerSelectionEnd) {
+          pluginCache.on.pointerSelectionEnd.push(plugin.name);
+        }
+
+        for (const [handlerName, handler] of Object.entries(plugin.on)) {
+          if (typeof handler !== 'function') continue;
+
+          const handlerProp = DOM_HANDLER_PROP_BY_NAME.get(handlerName);
+          if (!handlerProp) continue;
+
+          const owners = pluginCache.on.dom[handlerProp] ?? [];
+          owners.push(plugin.name);
+          pluginCache.on.dom[handlerProp] = owners;
+        }
+      }
+    });
+
+    const freezeList = <T>(value: T[]) => Object.freeze(value);
+    const frozenDomHandlers: Partial<
+      Record<DOMHandlerProp, readonly string[]>
+    > = Object.create(null);
+
+    for (const [handlerProp, owners] of Object.entries(
+      pluginCache.on.dom
+    ) as Array<[DOMHandlerProp, string[] | undefined]>) {
+      if (owners && owners.length > 0) {
+        frozenDomHandlers[handlerProp] = freezeList(owners);
       }
     }
-    if (plugin.inject.nodeProps) {
-      if (!plugin.inject.isLeaf) {
-        pluginCache.inject.nodeProps.element.push(plugin.name);
-      }
-      if (
-        !plugin.inject.isBlock &&
-        !plugin.inject.isElement &&
-        plugin.targetPlugins.length === 0
-      ) {
-        pluginCache.inject.nodeProps.text.push(plugin.name);
-      }
-    }
-    if (plugin.slots.wrapContent) {
-      pluginCache.slots.wrapContent.push(plugin.name);
-    }
-    if (plugin.slots.wrapNode) {
-      pluginCache.slots.wrapNode.push(plugin.name);
-    }
-    if (plugin.slots.wrapRoot) {
-      pluginCache.slots.wrapRoot.push(plugin.name);
-    }
-    if (plugin.slots.afterContainer) {
-      pluginCache.slots.afterContainer.push(plugin.name);
-    }
-    if (plugin.slots.afterEditable) {
-      pluginCache.slots.afterEditable.push(plugin.name);
-    }
-    if (plugin.slots.beforeContainer) {
-      pluginCache.slots.beforeContainer.push(plugin.name);
-    }
-    if (plugin.slots.beforeEditable) {
-      pluginCache.slots.beforeEditable.push(plugin.name);
-    }
-    if (plugin.slots.caret) {
-      pluginCache.slots.caret.push(plugin.name);
-    }
-    if (plugin.slots.wrapNodeChildren) {
-      pluginCache.slots.wrapNodeChildren.push(plugin.name);
-    }
-    if (plugin.slots.afterNodeChildren) {
-      pluginCache.slots.afterNodeChildren.push(plugin.name);
-    }
-    for (const key of STRUCTURAL_RULE_KEYS) {
-      const [family, action] = key.split('.') as [
-        keyof typeof plugin.rules,
-        string,
-      ];
-      const familyRules = plugin.rules[family] as
-        | Record<string, unknown>
-        | undefined;
 
-      if (typeof familyRules?.[action] === 'function') {
-        pluginCache.rules[key].push(plugin.name);
-      }
+    const publishedPluginCache: PlatePluginCache = Object.freeze({
+      contentAttributes: Object.freeze({
+        editable: snapshotApiValue(contentAttributes),
+        readOnly: snapshotApiValue(readOnlyContentAttributes),
+      }),
+      decorate: freezeList(pluginCache.decorate),
+      on: Object.freeze({
+        dom: Object.freeze(frozenDomHandlers),
+        pointerSelectionEnd: freezeList(pluginCache.on.pointerSelectionEnd),
+      }),
+      inject: Object.freeze({
+        nodeProps: Object.freeze({
+          element: freezeList(pluginCache.inject.nodeProps.element),
+          text: freezeList(pluginCache.inject.nodeProps.text),
+        }),
+      }),
+      node: Object.freeze({
+        containerTypes: freezeList(containerTypes),
+        leafAttributeMarks: freezeList(leafAttributeMarks),
+        leafRenderers: freezeList(leafRenderers),
+        textAttributeMarks: freezeList(textAttributeMarks),
+        textRenderers: freezeList(textRenderers),
+      }),
+      slots: Object.freeze({
+        afterContainer: freezeList(pluginCache.slots.afterContainer),
+        afterEditable: freezeList(pluginCache.slots.afterEditable),
+        afterNodeChildren: freezeList(pluginCache.slots.afterNodeChildren),
+        beforeContainer: freezeList(pluginCache.slots.beforeContainer),
+        beforeEditable: freezeList(pluginCache.slots.beforeEditable),
+        caret: freezeList(pluginCache.slots.caret),
+        wrapContent: freezeList(pluginCache.slots.wrapContent),
+        wrapNode: freezeList(pluginCache.slots.wrapNode),
+        wrapNodeChildren: freezeList(pluginCache.slots.wrapNodeChildren),
+        wrapRoot: freezeList(pluginCache.slots.wrapRoot),
+      }),
+      rules: Object.freeze(
+        Object.fromEntries(
+          STRUCTURAL_RULE_KEYS.map((key) => [
+            key,
+            freezeList(pluginCache.rules[key]),
+          ])
+        )
+      ) as PlatePluginCache['rules'],
+      useViewElementAttributes: freezeList(
+        pluginCache.useViewElementAttributes
+      ),
+    });
+
+    core = Object.freeze({
+      genericElementToggles,
+      inputRules: snapshotApiValue(createPluginInputRules(publishedPluginList)),
+      pluginCache: publishedPluginCache,
+      plugins: Object.freeze(plugins),
+      publishedUpdateMethods,
+    });
+
+    let bySchema = STATIC_PUBLICATION_CORE_CACHE.get(publishedPluginList);
+
+    if (!bySchema) {
+      bySchema = new WeakMap();
+      STATIC_PUBLICATION_CORE_CACHE.set(publishedPluginList, bySchema);
     }
-    assertEmptyLineEndExitOwned(
-      compiledSchema,
-      plugin,
-      publishedModel.byName[plugin.name]?.elementType
-    );
-    if (plugin.decorate) pluginCache.decorate.push(plugin.name);
-    if (plugin.render.useViewElementAttributes) {
-      pluginCache.useViewElementAttributes.push(plugin.name);
+    let byUpdate = bySchema.get(compiledSchema);
+
+    if (!byUpdate) {
+      byUpdate = new WeakMap();
+      bySchema.set(compiledSchema, byUpdate);
     }
-    if (plugin.on) {
-      if (plugin.on.pointerSelectionEnd) {
-        pluginCache.on.pointerSelectionEnd.push(plugin.name);
-      }
-
-      for (const [handlerName, handler] of Object.entries(plugin.on)) {
-        if (typeof handler !== 'function') continue;
-
-        const handlerProp = DOM_HANDLER_PROP_BY_NAME.get(handlerName);
-        if (!handlerProp) continue;
-
-        const owners = pluginCache.on.dom[handlerProp] ?? [];
-        owners.push(plugin.name);
-        pluginCache.on.dom[handlerProp] = owners;
-      }
-    }
-  });
-
-  const freezeList = <T>(value: T[]) => Object.freeze(value);
-  const frozenDomHandlers: Partial<Record<DOMHandlerProp, readonly string[]>> =
-    Object.create(null);
-
-  for (const [handlerProp, owners] of Object.entries(
-    pluginCache.on.dom
-  ) as Array<[DOMHandlerProp, string[] | undefined]>) {
-    if (owners && owners.length > 0) {
-      frozenDomHandlers[handlerProp] = freezeList(owners);
-    }
+    byUpdate.set(updateMethods, core);
   }
 
-  const publishedPluginCache: PlatePluginCache = Object.freeze({
-    contentAttributes: Object.freeze({
-      editable: snapshotApiValue(contentAttributes),
-      readOnly: snapshotApiValue(readOnlyContentAttributes),
-    }),
-    decorate: freezeList(pluginCache.decorate),
-    on: Object.freeze({
-      dom: Object.freeze(frozenDomHandlers),
-      pointerSelectionEnd: freezeList(pluginCache.on.pointerSelectionEnd),
-    }),
-    inject: Object.freeze({
-      nodeProps: Object.freeze({
-        element: freezeList(pluginCache.inject.nodeProps.element),
-        text: freezeList(pluginCache.inject.nodeProps.text),
-      }),
-    }),
-    node: Object.freeze({
-      containerTypes: freezeList(containerTypes),
-      leafAttributeMarks: freezeList(leafAttributeMarks),
-      leafRenderers: freezeList(leafRenderers),
-      textAttributeMarks: freezeList(textAttributeMarks),
-      textRenderers: freezeList(textRenderers),
-    }),
-    slots: Object.freeze({
-      afterContainer: freezeList(pluginCache.slots.afterContainer),
-      afterEditable: freezeList(pluginCache.slots.afterEditable),
-      afterNodeChildren: freezeList(pluginCache.slots.afterNodeChildren),
-      beforeContainer: freezeList(pluginCache.slots.beforeContainer),
-      beforeEditable: freezeList(pluginCache.slots.beforeEditable),
-      caret: freezeList(pluginCache.slots.caret),
-      wrapContent: freezeList(pluginCache.slots.wrapContent),
-      wrapNode: freezeList(pluginCache.slots.wrapNode),
-      wrapNodeChildren: freezeList(pluginCache.slots.wrapNodeChildren),
-      wrapRoot: freezeList(pluginCache.slots.wrapRoot),
-    }),
-    rules: Object.freeze(
-      Object.fromEntries(
-        STRUCTURAL_RULE_KEYS.map((key) => [
-          key,
-          freezeList(pluginCache.rules[key]),
-        ])
-      )
-    ) as PlatePluginCache['rules'],
-    useViewElementAttributes: freezeList(pluginCache.useViewElementAttributes),
-  });
   const shortcutRuntime = snapshotApiValue(
     createPluginShortcuts(
       publishedPluginList,
       shortcutApiByPlugin,
-      publishedUpdateMethods
+      core.publishedUpdateMethods
     )
   );
 
   return Object.freeze({
     apiByPlugin,
     applicationSchema,
-    genericElementToggles,
+    genericElementToggles: core.genericElementToggles,
     identity,
-    inputRules: snapshotApiValue(createPluginInputRules(publishedPluginList)),
+    inputRules: core.inputRules,
     model: publishedModel,
-    pluginCache: publishedPluginCache,
+    pluginCache: core.pluginCache,
     pluginInputs,
-    pluginList: Object.freeze(publishedPluginList),
-    plugins: Object.freeze(plugins),
+    pluginList: publishedPluginList,
+    plugins: core.plugins,
     shortcutTable: shortcutRuntime.shortcutTable,
     shortcuts: shortcutRuntime.shortcuts,
     updateMethods,

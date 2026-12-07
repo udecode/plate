@@ -869,7 +869,7 @@ export const encodeNodes = (nodes: readonly JsonNode[]) => {
     const from = position;
     const kind: NodeKind = isTextNode(node) ? 'text' : 'element';
     const openIndex = tokens.length;
-    let immutable = Object.isFrozen(node);
+    let immutable = isStructurallyImmutable(node);
 
     tokens.push(openToken(kind, nodeProps(node)));
     position += 1;

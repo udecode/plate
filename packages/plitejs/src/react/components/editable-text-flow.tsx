@@ -1390,6 +1390,68 @@ const reconcileTextFlow = ({
   requireDOMMatch: boolean;
   state: TextFlowDOMState;
 }) => {
+  if (
+    process.env.NODE_ENV === 'production' &&
+    state.records.length === 0 &&
+    entries.length === 1 &&
+    !root.isConnected
+  ) {
+    const entry = entries[0];
+    const decorations = buckets[0];
+
+    if (
+      (!decorations || decorations.length === 0) &&
+      entry.node.text.length > 0 &&
+      !(entry.isLast && entry.node.text.endsWith('\n'))
+    ) {
+      const { text } = entry.node;
+      const segment = createPlainSegmentRecord(root.ownerDocument, text);
+      const { textNode } = segment;
+
+      root.setAttribute('data-editor-node', 'text');
+      root.setAttribute('data-editor-text-flow-host', 'true');
+      root.setAttribute('data-editor-dom-sync', 'true');
+      root.setAttribute('data-editor-node-key', entry.nodeKey);
+      root.setAttribute('data-editor-path', entry.path.join(','));
+      root.setAttribute('data-editor-string', 'true');
+      root.appendChild(textNode);
+
+      const binding =
+        state.binding?.node === root
+          ? state.binding
+          : createPliteNodeFlowRootBinding({
+              editor,
+              node: root,
+              onBindChange,
+            });
+
+      state.binding = binding;
+      binding.bind(entry.nodeKey, entry.node);
+
+      const record: TextDOMRecord = {
+        bound: true,
+        decorationIndexByIdentity: null,
+        decorations: [],
+        isLast: entry.isLast,
+        node: entry.node,
+        nodeKey: entry.nodeKey,
+        path: entry.path,
+        segments: [segment],
+        shiftAfterSegment: -1,
+        shiftDelta: 0,
+        text,
+      };
+
+      setDOMTextFlowRecordIndex(root, record);
+      state.records = [record];
+      state.rootNodes = [textNode];
+      state.rebuildCount += 1;
+      state.reconcileCount += 1;
+
+      return true;
+    }
+  }
+
   const reconcileStartedAt = globalThis.performance?.now() ?? 0;
   const paint = readDOMTextFlowPaint(root);
   const rootPaintDirty = state.records.some(
@@ -1788,7 +1850,7 @@ const reconcileTextFlow = ({
   return requiresSelectionExport;
 };
 
-type EditableTextFlowHostState = {
+export type EditableTextFlowHostState = {
   claimedKeys: NodeKey[] | null;
   claimedRuntime: EditableDOMRuntime | null;
   decorationManager: PliteDecorationStore | null;
@@ -1799,6 +1861,8 @@ type EditableTextFlowHostState = {
   requireDOMMatch: boolean;
   root: HTMLSpanElement | null;
   state: TextFlowDOMState;
+  cancelScheduledReconcile?: () => void;
+  scheduledRevision?: number;
 };
 
 const createEmptyTextFlowDOMState = (): TextFlowDOMState => ({
@@ -1857,14 +1921,16 @@ const disposeTextFlowHostState = (host: EditableTextFlowHostState) => {
   host.state = createEmptyTextFlowDOMState();
 };
 
-const runTextFlowReconcile = (
+export const runTextFlowReconcile = (
   host: EditableTextFlowHostState,
-  useDirectEntries: boolean
+  useDirectEntries: boolean,
+  skipOwnedWrapper = false
 ): void => {
   const { decorationManager, editableRuntime, editor, root } = host;
 
   if (!root) return;
   if (
+    !skipOwnedWrapper &&
     editableRuntime?.deferCompositionDOMWrite(root, () =>
       runTextFlowReconcile(host, false)
     )
@@ -1915,16 +1981,17 @@ const runTextFlowReconcile = (
       root,
       state: host.state,
     });
-  const requiresSelectionExport = editableRuntime
-    ? editableRuntime.runOwnedDOMMutation('scheduler', runReconcile)
-    : runReconcile();
+  const requiresSelectionExport =
+    !skipOwnedWrapper && editableRuntime
+      ? editableRuntime.runOwnedDOMMutation('scheduler', runReconcile)
+      : runReconcile();
 
-  if (requiresSelectionExport) {
+  if (!skipOwnedWrapper && requiresSelectionExport) {
     editableRuntime?.requestSelectionExportAfterDOMCommit();
   }
 };
 
-const createEditableTextFlowHost = (
+export const createEditableTextFlowHost = (
   editor: EditorContextValue,
   decorationManager: PliteDecorationStore | null,
   editableRuntime: EditableDOMRuntime | null,
@@ -1943,6 +2010,9 @@ const createEditableTextFlowHost = (
       if (node) {
         acquireTextFlowNativeClaims(host, host.editableRuntime, host.entries);
       } else {
+        host.cancelScheduledReconcile?.();
+        host.cancelScheduledReconcile = undefined;
+        host.scheduledRevision = (host.scheduledRevision ?? 0) + 1;
         host.editableRuntime?.importUnreadPressBeforeUnmount(null);
         releaseTextFlowNativeClaims(host);
         disposeTextFlowHostState(host);
@@ -1956,7 +2026,7 @@ const createEditableTextFlowHost = (
   return host;
 };
 
-const syncTextFlowHostInputs = (
+export const syncTextFlowHostInputs = (
   host: EditableTextFlowHostState,
   editor: EditorContextValue,
   decorationManager: PliteDecorationStore | null,
@@ -1967,6 +2037,97 @@ const syncTextFlowHostInputs = (
   host.decorationManager = decorationManager;
   host.editableRuntime = editableRuntime;
   host.entries = entries;
+  if (host.root) {
+    acquireTextFlowNativeClaims(host, editableRuntime, entries);
+  }
+};
+
+export const scheduleImperativeTextFlowReconcile = (
+  host: EditableTextFlowHostState,
+  isDecorationChange: boolean,
+  sync = false
+): void => {
+  const { editableRuntime, editor, entries, root } = host;
+
+  if (!root) return;
+
+  const isDeferred =
+    !!editableRuntime &&
+    shouldDeferTextFlowReconcileForNativeInput({
+      activeIntent: editableRuntime.inputController.state.activeIntent,
+      pendingNativeTextInputRepairPathKey:
+        editableRuntime.inputController.state
+          .pendingNativeTextInputRepairPathKey,
+      receivedUserInput: editableRuntime.receivedUserInput.current,
+    });
+
+  if ((isDecorationChange || sync) && !isDeferred) {
+    host.scheduledRevision = (host.scheduledRevision ?? 0) + 1;
+    host.cancelScheduledReconcile?.();
+    host.cancelScheduledReconcile = undefined;
+    runTextFlowReconcile(host, false);
+
+    return;
+  }
+
+  const nextRevision = (host.scheduledRevision ?? 0) + 1;
+
+  host.scheduledRevision = nextRevision;
+  const run = () => {
+    if (host.root === root && host.scheduledRevision === nextRevision) {
+      runTextFlowReconcile(host, false);
+    }
+  };
+
+  host.cancelScheduledReconcile?.();
+  host.cancelScheduledReconcile = undefined;
+
+  if (!isDecorationChange) {
+    let inserted = false;
+    const shown = host.state.records.every(({ nodeKey, text }) => {
+      const { node } = readNodeByKey(editor, nodeKey);
+
+      if (!node || !NodeApi.isText(node)) return false;
+      if (node.text === text) return true;
+      inserted = true;
+
+      return (
+        !!getPureTextInsertion(text, node.text) &&
+        resolveDOMTextFlowRecordDOMText(root, nodeKey) === node.text
+      );
+    });
+
+    if (shown && inserted) {
+      host.requireDOMMatch = true;
+      run();
+
+      return;
+    }
+  }
+
+  if (isDeferred && editableRuntime) {
+    host.requireDOMMatch = true;
+    recordPliteReactRender({
+      id: 'text-flow-schedule-after-native-input',
+      kind: 'runtime-time',
+    });
+    host.cancelScheduledReconcile = editableRuntime.domPhaseScheduler.schedule(
+      'dom-write',
+      'retained-text-flow-after-native-input',
+      run,
+      {
+        key: `retained-text-flow:${entries[0]?.nodeKey}`,
+      }
+    );
+
+    return;
+  }
+
+  recordPliteReactRender({
+    id: 'text-flow-schedule-microtask',
+    kind: 'runtime-time',
+  });
+  queueMicrotask(run);
 };
 
 const EditableTextFlowCore = ({

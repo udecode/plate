@@ -244,11 +244,14 @@ function EditorContentBranch<TExtra extends object>({
   const pointerSelectionEndListeners = pluginCache.on.pointerSelectionEnd;
   const contentAttributes =
     pluginCache.contentAttributes[plateReadOnly ? 'readOnly' : 'editable'];
+  const [renderedAttributeStore] = React.useState(
+    createPlateRenderedAttributeStore
+  );
   const renderElement = React.useMemo(() => {
     void modelRevision;
 
-    return pipeRenderElement(editor);
-  }, [editor, modelRevision]);
+    return pipeRenderElement(editor, undefined, renderedAttributeStore);
+  }, [editor, modelRevision, renderedAttributeStore]);
   const renderLeaf = React.useMemo(() => {
     void modelRevision;
 
@@ -411,9 +414,6 @@ function EditorContentBranch<TExtra extends object>({
     };
   }, [contentAttributes, disabled, editableInput, pipedProps, plateReadOnly]);
 
-  const [renderedAttributeStore] = React.useState(
-    createPlateRenderedAttributeStore
-  );
   const children = editor.read.children();
 
   // Don't render if editor is not ready (e.g., async value still loading)

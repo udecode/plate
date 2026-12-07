@@ -675,6 +675,8 @@ export class EditableDOMRuntime {
 
   private cancelSelectionExportFrameTask: (() => void) | null = null;
 
+  private isSchedulerConnected = false;
+
   private cancelSelectionExportMicrotask: (() => void) | null = null;
 
   private selectionExportAfterDOMCommitReceipt = 0;
@@ -1320,6 +1322,7 @@ export class EditableDOMRuntime {
       this.disconnectVerticalGoalOwner();
       throw error;
     }
+    this.isSchedulerConnected = true;
 
     return () => {
       this.destroy();
@@ -1327,6 +1330,7 @@ export class EditableDOMRuntime {
   }
 
   destroy() {
+    this.isSchedulerConnected = false;
     supersedeEditableFocusRequests(this.editorValue);
     this.rootRuntime.destroy();
   }
@@ -1526,6 +1530,9 @@ export class EditableDOMRuntime {
     this.selectionExportAfterDOMCommitReceipt = getPlacementGeneration(
       this.editorValue
     );
+    if (!this.isSchedulerConnected) {
+      return;
+    }
     if (!this.cancelSelectionExportMicrotask) {
       this.cancelSelectionExportMicrotask = this.domPhaseScheduler.schedule(
         'selection-repair',

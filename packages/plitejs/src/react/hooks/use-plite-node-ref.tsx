@@ -1385,3 +1385,155 @@ export const usePliteNodeKeyDOMValue = (nodeKey: NodeKey | null) => {
 
   return hydrated ? nodeKey : getNodeKeyDOMValue(nodeKey);
 };
+
+export type NativeNodeBinder = Readonly<{
+  bind: (
+    element: HTMLElement,
+    editorNode: Descendant,
+    path: Path,
+    pathAttr: string,
+    pathDotKey: string,
+    nodeKey: NodeKey
+  ) => void;
+  unbind: (
+    element: HTMLElement,
+    editorNode: Descendant,
+    pathDotKey: string,
+    nodeKey: NodeKey
+  ) => void;
+  update: (
+    element: HTMLElement,
+    prevNode: Descendant,
+    nextNode: Descendant,
+    path: Path,
+    pathAttr: string,
+    prevPathAttr: string,
+    prevPathDotKey: string,
+    nextPathDotKey: string,
+    nodeKey: NodeKey
+  ) => void;
+}>;
+
+export const createNativeNodeBinder = (editor: Editor): NativeNodeBinder => {
+  let keyToElement = EDITOR_TO_KEY_TO_ELEMENT.get(editor);
+
+  if (!keyToElement) {
+    keyToElement = new WeakMap();
+    EDITOR_TO_KEY_TO_ELEMENT.set(editor, keyToElement);
+  }
+  const pathElementMap = getPathElementMap(editor);
+  const runtimeElementMap = getNodeKeyElementMap(editor);
+
+  return {
+    bind(element, editorNode, path, pathAttr, pathDotKey, nodeKey) {
+      const key = getOrCreateDOMNodeKey(editor, nodeKey, editorNode);
+
+      keyToElement.set(key, element);
+      NODE_TO_ELEMENT.set(editorNode, element);
+      ELEMENT_TO_NODE.set(element, editorNode);
+      if (!isTextNode(editorNode)) {
+        ELEMENT_TO_RENDER_BIND.set(element, { node: editorNode });
+      }
+      ELEMENT_TO_EDITOR.set(element, editor);
+      ELEMENT_TO_PATH.set(element, path);
+      element.setAttribute('data-editor-path', pathAttr);
+      element.setAttribute('data-editor-node-key', nodeKey);
+
+      let pathSet = pathElementMap.get(pathDotKey);
+
+      if (!pathSet) {
+        pathSet = new Set();
+        pathElementMap.set(pathDotKey, pathSet);
+      }
+      pathSet.add(element);
+
+      let keySet = runtimeElementMap.get(nodeKey);
+
+      if (!keySet) {
+        keySet = new Set();
+        runtimeElementMap.set(nodeKey, keySet);
+      }
+      keySet.add(element);
+    },
+    unbind(element, editorNode, pathDotKey, nodeKey) {
+      const key = getOrCreateDOMNodeKey(editor, nodeKey, editorNode);
+
+      if (keyToElement.get(key) === element) {
+        keyToElement.delete(key);
+      }
+      if (NODE_TO_ELEMENT.get(editorNode) === element) {
+        NODE_TO_ELEMENT.delete(editorNode);
+      }
+      if (ELEMENT_TO_NODE.get(element) === editorNode) {
+        ELEMENT_TO_NODE.delete(element);
+      }
+      if (ELEMENT_TO_EDITOR.get(element) === editor) {
+        ELEMENT_TO_EDITOR.delete(element);
+      }
+      ELEMENT_TO_RENDER_BIND.delete(element);
+      ELEMENT_TO_PATH.delete(element);
+
+      const pathSet = pathElementMap.get(pathDotKey);
+
+      if (pathSet) {
+        pathSet.delete(element);
+        if (pathSet.size === 0) pathElementMap.delete(pathDotKey);
+      }
+
+      const keySet = runtimeElementMap.get(nodeKey);
+
+      if (keySet) {
+        keySet.delete(element);
+        if (keySet.size === 0) runtimeElementMap.delete(nodeKey);
+      }
+    },
+    update(
+      element,
+      prevNode,
+      nextNode,
+      path,
+      pathAttr,
+      prevPathAttr,
+      prevPathDotKey,
+      nextPathDotKey,
+      nodeKey
+    ) {
+      if (prevNode !== nextNode) {
+        if (NODE_TO_ELEMENT.get(prevNode) === element) {
+          NODE_TO_ELEMENT.delete(prevNode);
+        }
+        const key = getOrCreateDOMNodeKey(editor, nodeKey, nextNode);
+
+        keyToElement.set(key, element);
+        NODE_TO_ELEMENT.set(nextNode, element);
+        ELEMENT_TO_NODE.set(element, nextNode);
+        if (!isTextNode(nextNode)) {
+          ELEMENT_TO_RENDER_BIND.set(element, { node: nextNode });
+        }
+      }
+
+      if (prevPathAttr !== pathAttr) {
+        const oldSet = pathElementMap.get(prevPathDotKey);
+
+        if (oldSet) {
+          oldSet.delete(element);
+          if (oldSet.size === 0) pathElementMap.delete(prevPathDotKey);
+        }
+
+        ELEMENT_TO_PATH.set(element, path);
+        let nextSet = pathElementMap.get(nextPathDotKey);
+
+        if (!nextSet) {
+          nextSet = new Set();
+          pathElementMap.set(nextPathDotKey, nextSet);
+        }
+        nextSet.add(element);
+
+        if (element.getAttribute('data-editor-path') !== pathAttr) {
+          markDOMSyncMutationTarget(element, 'attributes', 'data-editor-path');
+          element.setAttribute('data-editor-path', pathAttr);
+        }
+      }
+    },
+  };
+};

@@ -20,6 +20,7 @@ import {
 } from './pluginDescriptorSnapshot';
 import {
   inheritResolvedPluginCapabilities,
+  isStaticPluginDescriptor,
   reapplyResolvedPluginConfigurations,
   type ResolvedPluginConfiguration,
   resolvePluginWithConfigurations,
@@ -721,12 +722,50 @@ const resolveAndSortPluginsCandidate = (
   return ordered;
 };
 
+const STATIC_RESOLVED_GRAPHS = new WeakMap<object, BasePlugins>();
+const STATIC_PLUGIN_LISTS = new WeakSet<object>();
+
+export const isStaticResolvedPluginList = (value: object): boolean =>
+  STATIC_PLUGIN_LISTS.has(value);
+
 export const resolveAndSortPlugins = (
   editor: Editor,
   sources: PlatePluginSourceInput
-): BasePlugins =>
-  withCompiledPlatePluginCandidate(
-    editor,
-    collectPlatePluginSourceCandidates(sources),
-    () => resolveAndSortPluginsCandidate(editor, sources)
+): BasePlugins => {
+  const cacheableSource =
+    !Array.isArray(sources) && typeof sources === 'object' && sources !== null
+      ? sources
+      : null;
+
+  if (cacheableSource) {
+    const cached = STATIC_RESOLVED_GRAPHS.get(cacheableSource);
+
+    if (cached) {
+      for (const plugin of cached) {
+        setCompiledPlatePluginCandidate(editor, plugin);
+      }
+
+      return cached;
+    }
+  }
+
+  const candidates = collectPlatePluginSourceCandidates(sources);
+  const allStatic =
+    cacheableSource !== null &&
+    candidates.every((candidate) => isStaticPluginDescriptor(candidate));
+
+  const ordered = withCompiledPlatePluginCandidate(editor, candidates, () =>
+    resolveAndSortPluginsCandidate(editor, sources)
   );
+
+  if (allStatic && cacheableSource) {
+    const frozen = Object.freeze(ordered) as BasePlugins;
+
+    STATIC_PLUGIN_LISTS.add(frozen);
+    STATIC_RESOLVED_GRAPHS.set(cacheableSource, frozen);
+
+    return frozen;
+  }
+
+  return ordered;
+};
