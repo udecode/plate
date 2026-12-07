@@ -131,7 +131,7 @@ function TodoMarker(
 
   return (
     <div
-      className="absolute -start-6 top-1 flex select-none"
+      className="absolute -start-6 top-1 flex h-[1lh] items-center select-none"
       contentEditable={false}
     >
       <Checkbox

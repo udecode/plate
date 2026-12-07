@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-fix-task-list-checkbox-alignment",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-fix-task-list-checkbox-alignment.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Align task list checkboxes to the first text line across document and slide font sizes",
+  "targets": [
+    {
+      "name": "block-list",
+      "files": ["apps/www/src/registry/components/editor/block-list.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-list-static",
+      "files": [
+        "apps/www/src/registry/components/editor/block-list-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-block-list-align-task-checkboxes-first-f3e9b92a",
+      "kind": "fix",
+      "summary": "Align task list checkboxes to the first text line across document and slide font sizes",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["block-list", "block-list-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-fix-task-list-checkbox-alignment",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
