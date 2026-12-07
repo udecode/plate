@@ -53,6 +53,18 @@ const DROPDOWN_DISABLED_CLOSE_FILES = new Set([
   'private-apps/potion/src/registry/components/editor/dropdown-menu.tsx',
 ]);
 
+const MENU_CLOSE_FOCUS_FILES = new Set([
+  'apps/www/src/registry/components/editor/menu-close-focus.tsx',
+  'private-apps/agent/src/registry/components/editor/menu-close-focus.tsx',
+  'private-apps/paper/src/registry/components/editor/menu-close-focus.tsx',
+  'private-apps/potion/src/registry/components/editor/menu-close-focus.tsx',
+]);
+
+const RADIX_CLOSE_FOCUS_FILES = new Set([
+  'apps/www/src/registry/bases/radix/context-menu.tsx',
+  'apps/www/src/registry/bases/radix/dropdown-menu.tsx',
+]);
+
 const UI_SDK_PORTALED_MENU_TAGS = new Set([
   'ShadcnContextMenuContent',
   'ShadcnContextMenuSubContent',
@@ -218,6 +230,7 @@ export function checkUiOverlaySource(
   let callsUseFloatingToolbarYielded = false;
   let callsResolveOverlayPortalContainer = false;
   let callsUseMenuTriggerDisabled = false;
+  let callsHandleRadixMenuCloseAutoFocus = false;
   let resolvesDialogPortalInTooltip = false;
 
   const visit = (node: ts.Node) => {
@@ -302,6 +315,26 @@ export function checkUiOverlaySource(
         node.expression.text === 'useMenuTriggerDisabled'
       ) {
         callsUseMenuTriggerDisabled = true;
+      }
+
+      if (
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === 'handleRadixMenuCloseAutoFocus'
+      ) {
+        callsHandleRadixMenuCloseAutoFocus = true;
+      }
+
+      if (
+        MENU_CLOSE_FOCUS_FILES.has(normalized) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === 'contains'
+      ) {
+        violations.push({
+          file: normalized,
+          fix: 'Use shadow-aware containsInTree(...) instead of raw DOM .contains(...) so Shadow DOM portaled menus never misread focus containment.',
+          invariant: 'menu-close-focus-shadow-safe-containment',
+          line: lineOf(sourceFile, node),
+        });
       }
 
       if (
@@ -469,6 +502,18 @@ export function checkUiOverlaySource(
       file: normalized,
       fix: 'Call useMenuTriggerDisabled(root, resolvedDisabled) inside DropdownMenuTrigger so open toolbar menus auto-close when read-only or disabled state activates.',
       invariant: 'dropdown-trigger-disabled-close',
+      line: 1,
+    });
+  }
+
+  if (
+    RADIX_CLOSE_FOCUS_FILES.has(normalized) &&
+    !callsHandleRadixMenuCloseAutoFocus
+  ) {
+    violations.push({
+      file: normalized,
+      fix: 'Route Radix onCloseAutoFocus through handleRadixMenuCloseAutoFocus from menu-close-focus.tsx instead of duplicating takeFinalFocus and focusClaimed inline.',
+      invariant: 'unified-radix-menu-close-focus',
       line: 1,
     });
   }

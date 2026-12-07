@@ -8,13 +8,7 @@ import {
   focusedElementOnPage,
   isInactivePageFocus,
 } from '../../dom/plugin/dom-root-runtime';
-import {
-  CHROME_ARIA_WIDGET_SELECTOR,
-  CHROME_LINK_SELECTOR,
-  closestShadowAware,
-  containsShadowAware,
-  FOREIGN_CONTENTEDITABLE_SELECTOR,
-} from '../../dom/utils/dom';
+import { closestShadowAware } from '../../dom/utils/dom';
 import { getPliteNodePathFromDOMElement } from '../hooks/use-plite-node-ref';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { writePliteViewSelection } from '../view-selection';
@@ -92,8 +86,6 @@ export const resolveEditableClickTarget = (
   }
 };
 
-const NON_SELECTABLE_CHROME_SELECTOR = `${CHROME_ARIA_WIDGET_SELECTOR}, ${CHROME_LINK_SELECTOR}, ${FOREIGN_CONTENTEDITABLE_SELECTOR}, [role="application"], [role="toolbar"], [data-editor-content-root-slot]`;
-
 export const isNonSelectableControlOrChrome = (
   target: EventTarget | null,
   editorElement?: HTMLElement | null
@@ -107,21 +99,16 @@ export const isNonSelectableControlOrChrome = (
 
   if (!root) return false;
 
-  const { kind } = classifyEditableTarget(root, target);
+  const classified = classifyEditableTarget(root, target);
 
-  if (
-    kind === 'outside' ||
-    kind === 'external-text' ||
-    kind === 'nested-editor' ||
-    kind === 'control' ||
-    kind === 'chrome-ignore'
-  ) {
-    return true;
-  }
-
-  const excluded = closestShadowAware(element, NON_SELECTABLE_CHROME_SELECTOR);
-
-  return !!excluded && excluded !== root && containsShadowAware(root, excluded);
+  return (
+    classified.kind === 'outside' ||
+    classified.kind === 'external-text' ||
+    classified.kind === 'nested-editor' ||
+    classified.kind === 'control' ||
+    classified.kind === 'chrome-ignore' ||
+    (classified.kind === 'chrome' && classified.selectable === false)
+  );
 };
 
 export const resolveEditableVoidClickTarget = (

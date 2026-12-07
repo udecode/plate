@@ -41,13 +41,47 @@ export function isFocusEvent(event: Event): boolean {
   );
 }
 
+function getDeepActiveElement(
+  doc: Document | null | undefined
+): Element | null {
+  let active = doc?.activeElement ?? null;
+
+  while (active?.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+
+  return active;
+}
+
+function containsInTree(
+  container: Node | null | undefined,
+  node: Node | null | undefined
+): boolean {
+  if (!container || !node) return false;
+
+  let current: Node | null = node;
+
+  while (current) {
+    if (current === container) return true;
+    if (current.parentNode) {
+      current = current.parentNode;
+    } else if (current.nodeType === 11 && 'host' in current) {
+      current = (current as ShadowRoot).host;
+    } else {
+      return false;
+    }
+  }
+
+  return false;
+}
+
 export function isOwnMenuEvent(
   container: Element,
   target: EventTarget | null
 ): boolean {
   const element = resolveEventElement(target);
 
-  return !!element && container.contains(element);
+  return !!element && containsInTree(container, element);
 }
 
 export function isInteractiveMenuTarget(
@@ -57,13 +91,13 @@ export function isInteractiveMenuTarget(
 ): boolean {
   const element = resolveEventElement(target);
 
-  if (!element || !container.contains(element)) return false;
+  if (!element || !containsInTree(container, element)) return false;
 
   const match = element.closest(
     includeLabel ? EDITABLE_OR_LABEL_SELECTOR : EDITABLE_CONTROL_SELECTOR
   );
 
-  return !!match && container.contains(match);
+  return !!match && containsInTree(container, match);
 }
 
 export type FinalFocus = false | (() => void);
@@ -463,6 +497,79 @@ export function handleMenuKeepEditorFocusMouseDown(
   onMouseDown?.(event as React.MouseEvent<HTMLDivElement>);
 }
 
+function resolveMenuCloseFocus({
+  activeInsideMenu,
+  doc,
+  event,
+  finalFocusRef,
+  onFinalFocus,
+  shouldCheckClaimed,
+  trigger,
+}: {
+  activeInsideMenu: boolean;
+  doc?: Document;
+  event?: Event;
+  finalFocusRef: FinalFocusRef;
+  onFinalFocus?: (event: Event) => void;
+  shouldCheckClaimed: boolean;
+  trigger: HTMLElement | null;
+}) {
+  const finalFocus = takeFinalFocus(finalFocusRef);
+
+  if (finalFocus) {
+    event?.preventDefault();
+    finalFocus();
+
+    return false;
+  }
+
+  if (
+    finalFocus === false ||
+    (shouldCheckClaimed && !activeInsideMenu && focusClaimed(trigger, doc))
+  ) {
+    event?.preventDefault();
+
+    return false;
+  }
+
+  if (onFinalFocus) {
+    const closeEvent =
+      event ?? new Event('closeAutoFocus', { cancelable: true });
+    onFinalFocus(closeEvent);
+
+    return !closeEvent.defaultPrevented;
+  }
+
+  return true;
+}
+
+export function handleRadixMenuCloseAutoFocus({
+  doc,
+  event,
+  finalFocusRef,
+  onFinalFocus,
+  shouldCheckClaimed,
+  trigger,
+}: {
+  doc?: Document;
+  event: Event;
+  finalFocusRef: FinalFocusRef;
+  onFinalFocus?: (event: Event) => void;
+  shouldCheckClaimed: boolean;
+  trigger: HTMLElement | null;
+}) {
+  // FocusScope calls this from a timer after the content unmounts, so focus is never still inside the menu here.
+  resolveMenuCloseFocus({
+    activeInsideMenu: false,
+    doc,
+    event,
+    finalFocusRef,
+    onFinalFocus,
+    shouldCheckClaimed,
+    trigger,
+  });
+}
+
 export function resolveBaseMenuFinalFocus({
   doc,
   finalFocusRef,
@@ -478,29 +585,19 @@ export function resolveBaseMenuFinalFocus({
   shouldCheckClaimed: boolean;
   trigger: HTMLElement | null;
 }) {
-  const finalFocus = takeFinalFocus(finalFocusRef);
   const inside = focusInsideRef.current;
 
   focusInsideRef.current = false;
-  if (finalFocus) {
-    finalFocus();
 
-    return false;
-  }
   // Base UI skips its moved-focus check when finalFocus is a function, so the adapter makes that check itself.
-  if (
-    finalFocus === false ||
-    (shouldCheckClaimed && !inside && focusClaimed(trigger, doc))
-  ) {
-    return false;
-  }
-  if (onFinalFocus) {
-    const event = new Event('closeAutoFocus', { cancelable: true });
-    onFinalFocus(event);
-
-    return !event.defaultPrevented;
-  }
-  return true;
+  return resolveMenuCloseFocus({
+    activeInsideMenu: inside,
+    doc,
+    finalFocusRef,
+    onFinalFocus,
+    shouldCheckClaimed,
+    trigger,
+  });
 }
 
 export function runUiSdkMenuCloseFocus({
@@ -518,37 +615,18 @@ export function runUiSdkMenuCloseFocus({
   shouldCheckClaimed: boolean;
   trigger: HTMLElement | null;
 }) {
-  const finalFocus = takeFinalFocus(finalFocusRef);
-
-  if (finalFocus) {
-    finalFocus();
-
-    return;
-  }
-
   const ownerDoc = doc ?? trigger?.ownerDocument;
-  const activeInsideKeptContent =
-    !!content?.isConnected &&
-    !!ownerDoc?.activeElement &&
-    content.contains(ownerDoc.activeElement);
+  const active = getDeepActiveElement(ownerDoc);
+  const shouldFocusTrigger = resolveMenuCloseFocus({
+    activeInsideMenu: !!content?.isConnected && containsInTree(content, active),
+    doc: ownerDoc,
+    finalFocusRef,
+    onFinalFocus,
+    shouldCheckClaimed,
+    trigger,
+  });
 
-  if (
-    finalFocus === false ||
-    (shouldCheckClaimed &&
-      !activeInsideKeptContent &&
-      focusClaimed(trigger, ownerDoc))
-  ) {
-    return;
-  }
-
-  if (onFinalFocus) {
-    const event = new Event('closeAutoFocus', { cancelable: true });
-    onFinalFocus(event);
-
-    if (event.defaultPrevented) return;
-  }
-
-  if (trigger?.isConnected) {
+  if (shouldFocusTrigger && trigger?.isConnected) {
     trigger.focus({ preventScroll: true });
   }
 }
@@ -604,7 +682,7 @@ export function outsideFinalFocus(
     !!owner &&
     (path.length > 0
       ? path.includes(owner)
-      : !!targetElement && owner.contains(targetElement));
+      : !!targetElement && containsInTree(owner, targetElement));
 
   if (ownPress) return undefined;
 
@@ -619,13 +697,11 @@ export function focusClaimed(trigger: HTMLElement | null, doc?: Document) {
 
   if (!ownerDoc) return false;
 
-  let active = ownerDoc.activeElement;
+  const active = getDeepActiveElement(ownerDoc);
 
-  while (active?.shadowRoot?.activeElement) {
-    active = active.shadowRoot.activeElement;
-  }
-
-  return !!active && active !== ownerDoc.body && !trigger?.contains(active);
+  return (
+    !!active && active !== ownerDoc.body && !containsInTree(trigger, active)
+  );
 }
 
 export function takeFinalFocus(finalFocusRef: FinalFocusRef) {
@@ -646,7 +722,7 @@ export function handBackFocus(event: React.FocusEvent<HTMLElement>) {
     !fromElement ||
     (view && !(fromElement instanceof view.HTMLElement)) ||
     typeof (fromElement as HTMLElement).focus !== 'function' ||
-    event.currentTarget.contains(fromElement)
+    containsInTree(event.currentTarget, fromElement)
   ) {
     return false;
   }

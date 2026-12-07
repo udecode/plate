@@ -18,9 +18,8 @@ import {
   type FinalFocus,
   FinalFocusContext,
   type FinalFocusRef,
-  focusClaimed,
+  handleRadixMenuCloseAutoFocus,
   outsideFinalFocus,
-  takeFinalFocus,
 } from '@/registry/components/editor/menu-close-focus';
 
 export {
@@ -217,23 +216,14 @@ export function ContextMenuContent({
           }
         }}
         onCloseAutoFocus={(event) => {
-          const finalFocus = takeFinalFocus(finalFocusRef);
-
-          if (finalFocus) {
-            event.preventDefault();
-            finalFocus();
-
-            return;
-          }
-          if (
-            finalFocus === false ||
-            focusClaimed(null, ownerDocumentRef.current)
-          ) {
-            event.preventDefault();
-
-            return;
-          }
-          onFinalFocus?.(event);
+          handleRadixMenuCloseAutoFocus({
+            doc: ownerDocumentRef.current,
+            event,
+            finalFocusRef,
+            onFinalFocus,
+            shouldCheckClaimed: true,
+            trigger: null,
+          });
         }}
         onPointerDownCapture={(event) => {
           openingPress?.end();

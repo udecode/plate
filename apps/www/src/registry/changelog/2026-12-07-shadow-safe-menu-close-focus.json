@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-07-shadow-safe-menu-close-focus",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-07-shadow-safe-menu-close-focus.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-07",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Restore menu trigger focus inside Shadow DOM portals and unify Radix close-focus handling",
+  "targets": [
+    {
+      "name": "menu-close-focus",
+      "files": ["apps/www/src/registry/components/editor/menu-close-focus.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-dropdown-menu",
+      "files": [
+        "apps/www/src/registry/bases/base/dropdown-menu.tsx",
+        "apps/www/src/registry/bases/radix/dropdown-menu.tsx",
+        "apps/www/src/registry/bases/ui-sdk/dropdown-menu.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-context-menu",
+      "files": [
+        "apps/www/src/registry/bases/base/context-menu.tsx",
+        "apps/www/src/registry/bases/radix/context-menu.tsx",
+        "apps/www/src/registry/bases/ui-sdk/context-menu.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-07-menu-close-focus-restore-trigger-inside-shadow-85e96cf4",
+      "kind": "fix",
+      "summary": "Restore menu trigger focus inside Shadow DOM portals and unify Radix close-focus handling",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "menu-close-focus",
+        "editor-dropdown-menu",
+        "editor-context-menu"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-07",
+          "entry": "2026-12-07-shadow-safe-menu-close-focus",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

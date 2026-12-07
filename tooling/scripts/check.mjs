@@ -1171,10 +1171,10 @@ export const steps = [
       'packages/platejs/dist',
     ],
     private: true,
-    run: 'PLATE_WWW_SKIP_REGISTRY_BUILD=1 pnpm --filter www exec node scripts/run-www-browser.mjs chromium,firefox --fully-parallel --workers=4 tests/browser/regressions/ui-action-focus-continuity.spec.ts',
-    fix: 'Fix editor/composer/slot focus restoration in the failing UI control and rerun pnpm check www-focus-browser',
+    run: 'PLATE_WWW_SKIP_REGISTRY_BUILD=1 pnpm --filter www exec node scripts/run-www-browser.mjs chromium,firefox --fully-parallel --workers=4 tests/browser/regressions/ui-action-focus-continuity.spec.ts tests/browser/tabbable.spec.ts',
+    fix: 'Fix editor/composer/slot/tabbable focus restoration in the failing UI control and rerun pnpm check www-focus-browser',
     invariant:
-      'Activating editor-coupled controls (version-history Restore, discussion reply Submit, upload Cancel, Plite linting Apply first fix) preserves live focus across Chromium and Firefox without dropping to document.body.',
+      'Activating editor-coupled controls (version-history Restore, discussion reply Submit, upload Cancel, Plite linting Apply first fix) and TabbableKit list/void Tab traversal preserves live focus across Chromium and Firefox without dropping to document.body.',
     optIn: '--browser',
     affected: touches(
       'apps/www/playwright.config.ts',
@@ -1182,10 +1182,14 @@ export const steps = [
       'apps/www/src/app/(app)/examples/plite/_examples/linting.tsx',
       'apps/www/src/registry/components/editor/comment.tsx',
       'apps/www/src/registry/components/editor/discussion.tsx',
+      'apps/www/src/registry/components/editor/tabbable.tsx',
       'apps/www/src/registry/components/editor/upload.tsx',
+      'apps/www/src/registry/examples/tabbable-demo.tsx',
       'apps/www/src/registry/examples/version-history-demo.tsx',
       'apps/www/tests/browser/global-setup.ts',
-      'apps/www/tests/browser/regressions/ui-action-focus-continuity.spec.ts'
+      'apps/www/tests/browser/regressions/ui-action-focus-continuity.spec.ts',
+      'apps/www/tests/browser/tabbable.spec.ts',
+      'packages/platejs/src/tabbable/'
     ),
     key: [],
   },

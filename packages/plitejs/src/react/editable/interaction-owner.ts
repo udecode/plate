@@ -15,7 +15,8 @@ import {
   readEditableDOMSelectionPoints,
 } from '../../dom/plugin/dom-root-runtime';
 import {
-  CHROME_ARIA_WIDGET_SELECTOR,
+  CHROME_INTERACTIVE_CONTROL_SELECTOR,
+  CHROME_LINK_SELECTOR,
   closestShadowAware,
   containsShadowAware,
   FOREIGN_CONTENTEDITABLE_SELECTOR,
@@ -227,22 +228,70 @@ export type EditableTarget =
     }>
   | Readonly<{ kind: 'nested-editor'; nested: NestedEditable }>
   | Readonly<{ element: Element; kind: 'control' }>
-  | Readonly<{ element: HTMLElement; kind: 'chrome-ignore' }>
-  | Readonly<{ element: HTMLElement; kind: 'chrome' }>
+  | Readonly<{ element: Element; kind: 'chrome-ignore' }>
+  | Readonly<{ element: Element; kind: 'chrome'; selectable?: boolean }>
   | Readonly<{ element: Element; kind: 'editor' }>;
+
+export type ClassifyEditableTargetOptions = Readonly<{
+  surface?: 'chrome' | 'editable';
+}>;
+
+const findNonNodeFocusChromeControl = (
+  root: Element,
+  element: Element,
+  withinElement: (owner: Element | null | undefined) => owner is Element,
+  { requireChromeAncestor = false } = {}
+): Element | null => {
+  const control = findInteractiveMatch(
+    element,
+    CHROME_INTERACTIVE_CONTROL_SELECTOR,
+    withinElement
+  );
+
+  if (!control) return null;
+
+  if (requireChromeAncestor) {
+    const controlChrome = closestShadowAware(
+      control,
+      '[contenteditable="false" i]'
+    );
+
+    if (!withinElement(controlChrome)) return null;
+  }
+
+  const nodeFocus = isDOMHTMLElement(root)
+    ? findDOMRootRuntime(root)?.nodeSelectionFocus()
+    : null;
+
+  if (
+    control === nodeFocus ||
+    (nodeFocus && containsShadowAware(nodeFocus, control))
+  ) {
+    return null;
+  }
+
+  return control;
+};
 
 /** Registration, not a spoofable DOM attribute, grants foreign input ownership. */
 export const classifyEditableTarget = (
   root: Element | null,
-  target: EventTarget | null
+  target: EventTarget | null,
+  options?: ClassifyEditableTargetOptions
 ): EditableTarget => {
   if (!root || !target || !('nodeType' in target)) {
     return { kind: 'outside' };
   }
 
+  const surface = options?.surface ?? 'editable';
   const external = getExternalTextHostOwner(target);
 
-  if (external?.owner.root() === root) {
+  if (
+    external &&
+    (surface === 'chrome'
+      ? containsShadowAware(root, external.host)
+      : external.owner.root() === root)
+  ) {
     return {
       host: external.host,
       kind: 'external-text',
@@ -285,18 +334,16 @@ export const classifyEditableTarget = (
     return { element: nativeControl, kind: 'control' };
   }
 
+  const isNonEditableSurface =
+    surface === 'chrome' ||
+    root.getAttribute('contenteditable')?.toLowerCase() === 'false';
+
   const foreignEditable = closestShadowAware(
     element,
     FOREIGN_CONTENTEDITABLE_SELECTOR
   );
   if (withinElement(foreignEditable)) {
-    const enclosingChrome = closestShadowAware(
-      foreignEditable,
-      '[contenteditable="false" i]'
-    );
-    if (within(enclosingChrome)) {
-      return { element: foreignEditable, kind: 'control' };
-    }
+    return { element: foreignEditable, kind: 'control' };
   }
 
   const chromeIgnore = closestShadowAware(
@@ -309,23 +356,14 @@ export const classifyEditableTarget = (
       chromeIgnore.hasAttribute('data-editor-decoration-replace');
 
     if (isDecorationHost) {
-      const ariaWidget = findInteractiveMatch(
+      const chromeControl = findNonNodeFocusChromeControl(
+        root,
         element,
-        CHROME_ARIA_WIDGET_SELECTOR,
         withinElement
       );
 
-      if (ariaWidget) {
-        const nodeFocus = isDOMHTMLElement(root)
-          ? findDOMRootRuntime(root)?.nodeSelectionFocus()
-          : null;
-
-        if (
-          ariaWidget !== nodeFocus &&
-          (!nodeFocus || !containsShadowAware(nodeFocus, ariaWidget))
-        ) {
-          return { element: ariaWidget, kind: 'control' };
-        }
+      if (chromeControl) {
+        return { element: chromeControl, kind: 'control' };
       }
       // Passive clicks on non-interactive inline replace chips route through
       // normal chrome snapping so caret moves to the nearest chip edge.
@@ -340,27 +378,60 @@ export const classifyEditableTarget = (
     return { element: chromeIgnore, kind: 'chrome-ignore' };
   }
 
-  const chrome = closestShadowAware(element, '[contenteditable="false" i]');
-  if (within(chrome)) {
-    const ariaWidget = findInteractiveMatch(
+  if (surface === 'editable') {
+    const contentRootSlot = closestShadowAware(
       element,
-      CHROME_ARIA_WIDGET_SELECTOR,
+      '[data-editor-content-root-slot]'
+    );
+    if (withinElement(contentRootSlot)) {
+      return { element: contentRootSlot, kind: 'chrome-ignore' };
+    }
+  }
+
+  if (isNonEditableSurface) {
+    const chromeControl = findNonNodeFocusChromeControl(
+      root,
+      element,
       withinElement
     );
-    if (ariaWidget) {
-      const nodeFocus = isDOMHTMLElement(root)
-        ? findDOMRootRuntime(root)?.nodeSelectionFocus()
-        : null;
-      const widgetChrome = closestShadowAware(
-        ariaWidget,
+    if (chromeControl) {
+      return { element: chromeControl, kind: 'control' };
+    }
+
+    const chromeLink = findInteractiveMatch(
+      element,
+      CHROME_LINK_SELECTOR,
+      withinElement
+    );
+    if (chromeLink) {
+      return { element: chromeLink, kind: 'chrome', selectable: false };
+    }
+  }
+
+  const chrome = closestShadowAware(element, '[contenteditable="false" i]');
+  if (within(chrome)) {
+    const chromeControl = findNonNodeFocusChromeControl(
+      root,
+      element,
+      withinElement,
+      { requireChromeAncestor: true }
+    );
+    if (chromeControl) {
+      return { element: chromeControl, kind: 'control' };
+    }
+
+    const chromeLink = findInteractiveMatch(
+      element,
+      CHROME_LINK_SELECTOR,
+      withinElement
+    );
+    if (chromeLink) {
+      const linkChrome = closestShadowAware(
+        chromeLink,
         '[contenteditable="false" i]'
       );
-      if (
-        withinElement(widgetChrome) &&
-        ariaWidget !== nodeFocus &&
-        (!nodeFocus || !containsShadowAware(nodeFocus, ariaWidget))
-      ) {
-        return { element: ariaWidget, kind: 'control' };
+      if (withinElement(linkChrome)) {
+        return { element: chromeLink, kind: 'chrome', selectable: false };
       }
     }
 

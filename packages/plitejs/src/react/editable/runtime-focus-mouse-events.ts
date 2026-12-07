@@ -19,7 +19,6 @@ import {
 import { getSelection, isDOMNode } from '../../dom';
 import type { DOMPhaseScheduler } from '../../dom/internal';
 import {
-  getEventTargetInRoot,
   isElementFocused,
   isSelectionOwnedByEditable,
 } from '../../dom/plugin/dom-root-runtime';
@@ -71,11 +70,6 @@ const hasDOMCaretIn = (element: HTMLElement) =>
     element,
     getSelection(element.getRootNode() as Document | ShadowRoot)
   );
-
-const getEditableEventTarget = (
-  event: FocusEvent<HTMLDivElement> | MouseEvent<HTMLDivElement>
-) =>
-  getEventTargetInRoot(event.currentTarget, event.nativeEvent) ?? event.target;
 
 const CONTROL_FALLBACK_BLUR_EVENTS = [
   'mouseup',
@@ -135,6 +129,7 @@ export const useRuntimeFocusMouseEvents = ({
   trace: EditableEventRuntime['trace'];
 }) => {
   const nativePointerFocusRef = useRef(false);
+  const lastPointerFocusEventRef = useRef<globalThis.MouseEvent | null>(null);
   const externalMouseGestureRef = useRef(false);
   const interactiveControlMouseDownRef = useRef<globalThis.MouseEvent | null>(
     null
@@ -183,9 +178,16 @@ export const useRuntimeFocusMouseEvents = ({
 
   const markNativePointerFocus = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
+      if (
+        event.nativeEvent &&
+        lastPointerFocusEventRef.current === event.nativeEvent
+      ) {
+        return;
+      }
+      lastPointerFocusEventRef.current = event.nativeEvent ?? null;
       const interactive = isInteractiveEditableTarget(
         editor,
-        getEditableEventTarget(event),
+        resolveEditableEventTarget(event).target,
         event.currentTarget
       );
       nativePointerFocusRef.current = !interactive;
@@ -199,6 +201,7 @@ export const useRuntimeFocusMouseEvents = ({
         () => {
           nativePointerFocusRef.current = false;
           interactiveControlMouseDownRef.current = null;
+          lastPointerFocusEventRef.current = null;
         },
         { timing: 'timeout' }
       );
@@ -226,7 +229,8 @@ export const useRuntimeFocusMouseEvents = ({
         ownership: decision.ownership,
         target: event.target,
       });
-      if (getEditableEventTarget(event) === event.currentTarget) {
+      const { target: blurTarget } = resolveEditableEventTarget(event);
+      if (blurTarget === event.currentTarget) {
         findMountedEditableDOMRuntime(
           event.currentTarget
         )?.externalText.clearRootFocusHold();
@@ -239,7 +243,7 @@ export const useRuntimeFocusMouseEvents = ({
 
       const blurKind = classifyEditorEditableTarget(
         editor,
-        getEditableEventTarget(event),
+        blurTarget,
         event.currentTarget
       ).kind;
 
@@ -269,8 +273,6 @@ export const useRuntimeFocusMouseEvents = ({
         state,
       });
       flushSharedEditorFocusedState(editor);
-
-      const { target: blurTarget } = resolveEditableEventTarget(event);
 
       if (
         !readOnly &&
@@ -317,7 +319,7 @@ export const useRuntimeFocusMouseEvents = ({
           ownership: decision.ownership,
           target: event.target,
         });
-        const eventTarget = getEditableEventTarget(event);
+        const eventTarget = resolveEditableEventTarget(event).target;
         const focusTarget = classifyEditorEditableTarget(
           editor,
           eventTarget,
@@ -390,7 +392,7 @@ export const useRuntimeFocusMouseEvents = ({
 
         if (handled) {
           clearControlFallbackBlur();
-          if (eventTarget === editorElement) {
+          if (editorElement && eventTarget === editorElement) {
             findMountedEditableDOMRuntime(
               editorElement
             )?.externalText.holdRootFocus();
@@ -399,6 +401,7 @@ export const useRuntimeFocusMouseEvents = ({
 
         if (
           handled &&
+          editorElement &&
           eventTarget === editorElement &&
           !nativePointerFocusRef.current
         ) {
@@ -550,7 +553,7 @@ export const useRuntimeFocusMouseEvents = ({
 
       clearVerticalGoal();
       markNativePointerFocus(event);
-      const target = getEditableEventTarget(event);
+      const { target } = resolveEditableEventTarget(event);
       const interactiveTarget = isInteractiveEditableTarget(
         editor,
         target,
@@ -618,7 +621,7 @@ export const useRuntimeFocusMouseEvents = ({
       if (
         !isInteractiveEditableTarget(
           editor,
-          getEditableEventTarget(event),
+          resolveEditableEventTarget(event).target,
           event.currentTarget
         )
       ) {
@@ -669,7 +672,7 @@ export const useRuntimeFocusMouseEvents = ({
       if (
         isInteractiveEditableTarget(
           editor,
-          getEditableEventTarget(event),
+          resolveEditableEventTarget(event).target,
           event.currentTarget
         )
       ) {

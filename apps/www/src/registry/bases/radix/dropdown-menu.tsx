@@ -17,15 +17,14 @@ import {
   armMenuItemFinalFocus,
   type FinalFocus,
   FinalFocusContext,
-  focusClaimed,
   getChildDisabled,
   handleMenuKeepEditorFocusCapture,
   handleMenuKeepEditorFocusMouseDown,
+  handleRadixMenuCloseAutoFocus,
   isFocusEvent,
   MenuPopupHold,
   MenuRootContext,
   outsideFinalFocus,
-  takeFinalFocus,
   useMenuRoot,
   useMenuTriggerDisabled,
 } from '@/registry/components/editor/menu-close-focus';
@@ -240,24 +239,13 @@ export function DropdownMenuContent({
           }
         }}
         onCloseAutoFocus={(event) => {
-          const finalFocus = takeFinalFocus(finalFocusRef);
-
-          if (finalFocus) {
-            event.preventDefault();
-            finalFocus();
-
-            return;
-          }
-          // FocusScope calls this from a timer after the content unmounts, so focus is never still inside the menu here.
-          if (
-            finalFocus === false ||
-            (root && focusClaimed(root.focusTriggerRef.current))
-          ) {
-            event.preventDefault();
-
-            return;
-          }
-          onFinalFocus?.(event);
+          handleRadixMenuCloseAutoFocus({
+            event,
+            finalFocusRef,
+            onFinalFocus,
+            shouldCheckClaimed: !!root,
+            trigger: root?.focusTriggerRef.current ?? null,
+          });
         }}
       >
         {root && <MenuPopupHold root={root} />}

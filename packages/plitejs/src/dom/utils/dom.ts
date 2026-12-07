@@ -488,7 +488,7 @@ export const NATIVE_INTERACTIVE_CONTROL_SELECTOR =
 export const CHROME_LINK_SELECTOR =
   'a[href]:not([data-editor-inline="true"]), [role="link"]:not([data-editor-inline="true"])';
 
-export const CHROME_ARIA_WIDGET_SELECTOR = [
+const CHROME_ARIA_WIDGET_SELECTOR = [
   'label',
   'summary',
   '[role="checkbox"]',
@@ -512,6 +512,8 @@ export const CHROME_ARIA_WIDGET_SELECTOR = [
   '[role="textbox"]:not([data-editor="true"])',
   '[role="treeitem"]',
 ].join(', ');
+
+export const CHROME_INTERACTIVE_CONTROL_SELECTOR = `${CHROME_ARIA_WIDGET_SELECTOR}, [role="application"], [role="toolbar"]`;
 
 /**
  * @returns `true` if `otherNode` is before `node` in the document; otherwise, `false`.

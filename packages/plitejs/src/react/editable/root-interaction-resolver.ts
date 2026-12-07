@@ -1,28 +1,15 @@
 import type { Range } from '../..';
 import { resolveDOMTargetView } from '../../dom/internal';
 import {
-  CHROME_ARIA_WIDGET_SELECTOR,
-  CHROME_LINK_SELECTOR,
   closestShadowAware,
   containsShadowAware,
-  FOREIGN_CONTENTEDITABLE_SELECTOR,
   isDOMElement,
   isDOMHTMLElement,
   isDOMNode,
-  NATIVE_INTERACTIVE_CONTROL_SELECTOR,
 } from '../../dom/utils/dom';
 import { MAIN_ROOT_KEY } from '../root-key';
-import { getExternalTextHostOwner } from './interaction-owner';
+import { classifyEditableTarget } from './interaction-owner';
 
-const INTERACTIVE_CHROME_TARGET = [
-  NATIVE_INTERACTIVE_CONTROL_SELECTOR,
-  CHROME_ARIA_WIDGET_SELECTOR,
-  CHROME_LINK_SELECTOR,
-  '[role="application"]',
-  '[role="toolbar"]',
-  FOREIGN_CONTENTEDITABLE_SELECTOR,
-  '[data-editor-root-chrome-ignore="true"]',
-].join(', ');
 const NATIVE_EDITABLE_TARGET =
   '[data-editor-string], [data-editor-zero-width], [data-editor-leaf], [data-editor-node="text"], [data-editor-node="element"]';
 const EDITABLE_ROOT_TARGET = '[data-editor="true"]';
@@ -141,31 +128,29 @@ export const resolveRootInteractionTarget = ({
     return { kind: 'external' };
   }
 
-  const external = getExternalTextHostOwner(target);
+  const isEditableRoot = isCurrentTargetEditableRoot(currentTarget);
+  const classified = classifyEditableTarget(currentTarget, target, {
+    surface: isEditableRoot ? 'editable' : 'chrome',
+  });
 
-  if (external && containsShadowAware(currentTarget, external.host)) {
-    return { kind: 'interactive-descendant', target: element };
+  if (classified.kind === 'outside') {
+    return { kind: 'external' };
   }
 
-  const editableRoot = findEditableRootTarget(currentTarget, element);
-
-  if (
-    !isCurrentTargetEditableRoot(currentTarget) &&
-    editableRoot &&
-    editableRoot !== currentTarget
-  ) {
+  if (classified.kind === 'nested-editor') {
     if (
+      !isEditableRoot &&
       isSameRootChromeEditableSurface({
         control,
         currentTarget,
-        editableRoot,
+        editableRoot: classified.nested.element,
         target: element,
       })
     ) {
       return {
-        editableRoot,
+        editableRoot: classified.nested.element,
         kind: 'editable-root',
-        target: editableRoot,
+        target: classified.nested.element,
       };
     }
 
@@ -173,42 +158,26 @@ export const resolveRootInteractionTarget = ({
   }
 
   if (
-    isCurrentTargetEditableRoot(currentTarget) &&
-    editableRoot &&
-    editableRoot !== currentTarget
+    classified.kind === 'external-text' ||
+    classified.kind === 'control' ||
+    classified.kind === 'chrome-ignore' ||
+    (classified.kind === 'chrome' && classified.selectable === false)
   ) {
     return { kind: 'interactive-descendant', target: element };
   }
 
-  if (hasClosestWithin(currentTarget, element, INTERACTIVE_CHROME_TARGET)) {
+  if (
+    isEditableRoot &&
+    classified.kind === 'chrome' &&
+    !closestShadowAware(element, '[data-editor-void="true"]') &&
+    !classified.element.hasAttribute('data-editor-node')
+  ) {
     return { kind: 'interactive-descendant', target: element };
   }
 
-  if (isCurrentTargetEditableRoot(currentTarget)) {
-    if (
-      hasClosestWithin(
-        currentTarget,
-        element,
-        '[data-editor-content-root-slot]'
-      )
-    ) {
-      return { kind: 'interactive-descendant', target: element };
-    }
-
-    const nonEditableHost = closestShadowAware(element, '[contenteditable]');
-
-    if (
-      nonEditableHost &&
-      nonEditableHost !== currentTarget &&
-      containsShadowAware(currentTarget, nonEditableHost) &&
-      nonEditableHost.getAttribute('contenteditable')?.toLowerCase() ===
-        'false' &&
-      !closestShadowAware(element, '[data-editor-void="true"]') &&
-      !nonEditableHost.hasAttribute('data-editor-node')
-    ) {
-      return { kind: 'interactive-descendant', target: element };
-    }
-  }
+  const editableRoot = isEditableRoot
+    ? currentTarget
+    : findEditableRootTarget(currentTarget, element);
 
   if (hasClosestWithin(currentTarget, element, NATIVE_EDITABLE_TARGET)) {
     return {
