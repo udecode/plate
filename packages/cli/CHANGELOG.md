@@ -1,5 +1,16 @@
 # @platejs/cli
 
+## 54.0.0-beta.31
+
+### Patch Changes
+
+- [`191c444`](https://github.com/udecode/plate/commit/191c444cbddb8f8cda1f0a0f977e6554f02f415e) by [@zbeyens](https://github.com/zbeyens) – Externalize prebuilt `platejs` and `plitejs` ESM entrypoints during `plate generate` and `plate migrate run` instead of rebundling them
+
+- [`d034e80`](https://github.com/udecode/plate/commit/d034e8032c95dcd2108bd8da68c1f0134057a6c3) by [@zbeyens](https://github.com/zbeyens) – Speed up `plate generate` by scoping its TypeScript project root files to ambient declarations and the target editor entry.
+
+- [`cbdeeb7`](https://github.com/udecode/plate/commit/cbdeeb7b7de22f2a069ed86fcf9b8e2d892ddb71) by [@zbeyens](https://github.com/zbeyens) –
+  - Update `plitejs/dom` migration diagnostics for `writeDOMSelection` removal and the editable-scoped DOM selection helpers.
+
 ## 54.0.0-beta.30
 
 ### Patch Changes

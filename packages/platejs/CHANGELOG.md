@@ -1,5 +1,39 @@
 # platejs
 
+## 54.0.0-beta.31
+
+### Patch Changes
+
+- [`0203ca1`](https://github.com/udecode/plate/commit/0203ca11c0e7dc8695b3a433bed19c610b388bee) by [@zbeyens](https://github.com/zbeyens) – Cancel pending debounced `CopilotPlugin` auto-triggers when typing or selection moves before the debounce delay elapses.
+
+- [`0d5e594`](https://github.com/udecode/plate/commit/0d5e594361412b8acb346cc97e37428ca23132d0) by [@zbeyens](https://github.com/zbeyens) – Add edge-safe `platejs/deck`, `platejs/emailpress`, `platejs/template`, `platejs/citations`, and `platejs/e2ee-vault` headless subpaths for slide deck projection, EmailPress web/email/RSS compilation, freeze-time template compilation and batch mail-merge, BibTeX/CSL citations, and sovereign E2EE vault recovery/pairing/escrow/archives.
+
+- [`604882f`](https://github.com/udecode/plate/commit/604882fab7dddd58bed4da65e90defee132247ac) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add edge-safe `platejs/database/records`, `platejs/database/automations`, and `platejs/explainer` subpaths for formula evaluation, relational workspaces, table I/O, portals, AI autofill/linked views, row automations, and live explainer diagrams
+
+- [`cd77177`](https://github.com/udecode/plate/commit/cd7717784f2312a26da7c7f460df12116ead6e5a) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add edge-safe `platejs/workspace/migrator`, `platejs/workspace/gitsync`, `platejs/workspace/supertags`, `platejs/workspace/synced-block`, `platejs/workspace/branch-inbox`, and `platejs/workspace/document-tabs` subpaths for workspace migration, GitSync, supertags, synced blocks, branch review inbox, and document tabs
+
+- [`8ade6e1`](https://github.com/udecode/plate/commit/8ade6e19370cf363df0a635efe62cc28fd6b67d2) by [@zbeyens](https://github.com/zbeyens) – Speed up large-table row and column edits and large-document mounts by batching structural table mutations and trimming per-element React context and proxy overhead
+
+- [`1268f0f`](https://github.com/udecode/plate/commit/1268f0f44ce34f1472ed87d1889103e00c9498ec) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Re-export chunked document sync and skeleton hydration APIs (`extractDocumentSkeleton`, `workspace.openSkeleton`, `useDocumentSkeleton`, `createWorkspaceSocketCodec`, and `WorkspaceQueryStore` `storeBlocks`) from `platejs/sync*` and `platejs/workspace*`
+  - Re-export chunked E2EE snapshot helpers (`sealChunkedEncryptedSnapshot`, `openChunkedEncryptedSnapshot`, `createChunkedSnapshotAssembler`, `maxSnapshotPlaintextChunkBytes`) from `platejs/sync/local` and sparse virtualized viewport APIs (`createSparseHeightMapViewport`, `useSparseHeightMapViewport`, `VirtualizedEditorContent` `heightHint`/`onViewportRangeChange`) from `platejs/react/virtualized`
+
+- [`9f839db`](https://github.com/udecode/plate/commit/9f839dbff20980c65d0942d6edd77d9667d8771f) by [@zbeyens](https://github.com/zbeyens) – Ignore continuation table header mirrors and support `<thead>` to `<tbody>` page-break boundaries in `useTableControls`.
+
+- [`cbdeeb7`](https://github.com/udecode/plate/commit/cbdeeb7b7de22f2a069ed86fcf9b8e2d892ddb71) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix Shadow DOM table clipboard range matching and enforce editable-scoped DOM selection writes and clears across node selection, tables, and board clipboard bridges.
+  - Preserve accurate caret placement when collapsing details blocks on lens and authored-preview views.
+
+- [`0e53d17`](https://github.com/udecode/plate/commit/0e53d17736cbe7302d1dc7fd5fe3970ff231d141) by [@zbeyens](https://github.com/zbeyens) – Delete an empty paragraph adjacent to a table on Backspace or Delete and move the caret into the facing cell, while preserving a sole `TrailingBlockPlugin` trailing paragraph without extra undo or suggestion churn.
+
+- [`04f3d8b`](https://github.com/udecode/plate/commit/04f3d8b28500b130851b347b97fd5800f3261456) by [@zbeyens](https://github.com/zbeyens) – Cache compiled plugin blueprints, schema declarations, and runtime validation bindings across editor instances, replace Proxy-wrapped frozen collections with native Map/Set subclasses, lazy-initialize plugin stores, and slim table row drag handle rendering.
+
 ## 54.0.0-beta.30
 
 ### Patch Changes
