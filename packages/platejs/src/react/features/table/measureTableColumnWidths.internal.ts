@@ -39,7 +39,7 @@ export const measureTableColumnWidths = (
     }
   }
 
-  const widths = new Array<number | undefined>(columnCount);
+  const widths = Array.from<number | undefined>({ length: columnCount });
   const rows = getContentTableRows(table);
   const occupied: boolean[][] = [];
 

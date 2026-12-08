@@ -747,29 +747,37 @@ function useTablePageSlices(
   return slices;
 }
 
+type InitialTablePointer = Readonly<{
+  buttons: number;
+  clientX: number;
+  clientY: number;
+  pointerType: string;
+  target: Element;
+}>;
+
 function TableControls({
-  children,
   controlColumnWidth,
   deferColumnResize,
   element,
-  fitContent,
   hasStoredColumnWidths,
+  initialPointer,
   tableNodeKey,
   tableRef,
+  wrapperEl,
   wrapperRef,
   onMenuOpenChange,
   onResize,
   onResizeEnd,
   onResizeStart,
 }: {
-  children: React.ReactNode;
   controlColumnWidth: number;
   deferColumnResize: boolean;
   element: EditorElementProps<typeof TablePlugin>['element'];
-  fitContent: boolean;
   hasStoredColumnWidths: boolean;
+  initialPointer: InitialTablePointer | null;
   tableNodeKey: NodeKey;
   tableRef: React.RefObject<HTMLTableElement | null>;
+  wrapperEl: HTMLDivElement;
   wrapperRef: React.RefObject<HTMLDivElement | null>;
   onMenuOpenChange: (open: boolean) => void;
   onResize: (resize: TableResize) => void;
@@ -946,16 +954,73 @@ function TableControls({
   const extendRowProps = controls.getExtendBarProps('row');
   const extendColProps = controls.getExtendBarProps('column');
   const pageSlices = useTablePageSlices(tableRef, wrapperRef);
+  const wrapperPropsRef = React.useRef(controls.wrapperProps);
+
+  React.useLayoutEffect(() => {
+    wrapperPropsRef.current = controls.wrapperProps;
+  });
+
+  React.useEffect(() => {
+    const handlePointerDownCapture = (event: PointerEvent) => {
+      wrapperPropsRef.current.onPointerDownCapture?.(
+        event as unknown as React.PointerEvent<HTMLDivElement>
+      );
+    };
+    const handlePointerEnter = (event: PointerEvent) => {
+      wrapperPropsRef.current.onPointerEnter?.(
+        event as unknown as React.PointerEvent<HTMLDivElement>
+      );
+    };
+    const handlePointerLeave = (event: PointerEvent) => {
+      wrapperPropsRef.current.onPointerLeave?.(
+        event as unknown as React.PointerEvent<HTMLDivElement>
+      );
+    };
+    const handlePointerMove = (event: PointerEvent) => {
+      wrapperPropsRef.current.onPointerMove?.(
+        event as unknown as React.PointerEvent<HTMLDivElement>
+      );
+    };
+    const handlePointerUp = (event: PointerEvent) => {
+      wrapperPropsRef.current.onPointerUp?.(
+        event as unknown as React.PointerEvent<HTMLDivElement>
+      );
+    };
+
+    wrapperEl.addEventListener('pointerdown', handlePointerDownCapture, {
+      capture: true,
+    });
+    wrapperEl.addEventListener('pointerenter', handlePointerEnter);
+    wrapperEl.addEventListener('pointerleave', handlePointerLeave);
+    wrapperEl.addEventListener('pointermove', handlePointerMove, {
+      passive: true,
+    });
+    wrapperEl.addEventListener('pointerup', handlePointerUp);
+
+    return () => {
+      wrapperEl.removeEventListener('pointerdown', handlePointerDownCapture, {
+        capture: true,
+      });
+      wrapperEl.removeEventListener('pointerenter', handlePointerEnter);
+      wrapperEl.removeEventListener('pointerleave', handlePointerLeave);
+      wrapperEl.removeEventListener('pointermove', handlePointerMove);
+      wrapperEl.removeEventListener('pointerup', handlePointerUp);
+      wrapperEl.removeAttribute('data-table-hovered');
+    };
+  }, [wrapperEl]);
+
+  React.useEffect(() => {
+    if (!initialPointer || !wrapperEl.contains(initialPointer.target)) return;
+    wrapperPropsRef.current.onPointerEnter?.(
+      initialPointer as unknown as React.PointerEvent<HTMLDivElement>
+    );
+    wrapperPropsRef.current.onPointerMove?.(
+      initialPointer as unknown as React.PointerEvent<HTMLDivElement>
+    );
+  }, [initialPointer, wrapperEl]);
 
   return (
-    <div
-      ref={wrapperRef}
-      {...controls.wrapperProps}
-      className={cn(
-        'group/table relative [&:active:not(:has([data-table-resize-handle]:active))_[data-table-resize-handle]]:cursor-text [&:is(:hover,[data-table-hovered])>[data-table-extend-bar]]:opacity-100 [&:is(:hover,[data-table-hovered])>[data-table-overlay]_:is([data-table-column-handle],[data-table-insert-line])]:opacity-100',
-        children === null ? 'h-full w-full' : fitContent ? 'w-fit' : 'w-full'
-      )}
-    >
+    <div className="relative h-full w-full">
       <div
         {...controls.dragIndicatorProps}
         className={cn(
@@ -964,6 +1029,7 @@ function TableControls({
         )}
         contentEditable={false}
         data-editor-root-chrome-ignore="true"
+        data-table-drag-indicator="true"
       >
         {pageSlices.length > 1 &&
           pageSlices.map((slice) => (
@@ -994,7 +1060,6 @@ function TableControls({
             />
           ))}
       </div>
-      {children}
       {!controls.authoredPreview && !controls.gridLocked && (
         <>
           {!lockState.tableLocked && (
@@ -3052,12 +3117,12 @@ function RowDragHandle({
   );
 }
 
-const CELL_PASSIVE_BASE_CLASS = `relative box-border h-full overflow-visible border-none px-3 py-2 align-top before:pointer-events-none before:inset-0 before:size-full before:absolute before:box-border before:select-none before:content-[''] group-data-[editor-page-break-start=true]/row:before:border-t group-data-[editor-page-break-start=true]/row:before:border-t-border ${CELL_SELECTION_OUTLINE_CLASS}`;
-const CELL_PASSIVE_NORMAL_CLASS = `${CELL_PASSIVE_BASE_CLASS} bg-background before:border-b before:border-b-border before:border-e before:border-e-border ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
-const CELL_PASSIVE_HEADER_CLASS = `${CELL_PASSIVE_BASE_CLASS} bg-muted/50 text-start font-medium *:m-0 before:border-b before:border-b-border before:border-e before:border-e-border ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
+const CELL_PASSIVE_BASE_CLASS = `relative box-border h-full overflow-visible border-none px-3 py-2 before:pointer-events-none before:inset-0 before:size-full before:absolute before:box-border before:select-none before:content-[''] group-data-[editor-page-break-start=true]/row:before:border-t group-data-[editor-page-break-start=true]/row:before:border-t-border ${CELL_SELECTION_OUTLINE_CLASS}`;
+const CELL_PASSIVE_NORMAL_CLASS = `${CELL_PASSIVE_BASE_CLASS} align-top bg-background before:border-b before:border-b-border before:border-e before:border-e-border ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
+const CELL_PASSIVE_HEADER_CLASS = `${CELL_PASSIVE_BASE_CLASS} align-top bg-muted/50 text-start font-medium *:m-0 before:border-b before:border-b-border before:border-e before:border-e-border ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
 
 const TABLE_PASSIVE_CONTAINER_BASE_CLASS =
-  'overflow-x-auto -ms-4 pe-7 pt-5 pb-7 data-[table-density=compact]:[&_:is(td,th)]:px-2.5 data-[table-density=compact]:[&_:is(td,th)]:py-1 data-[table-density=compact]:[&_:is(td,th)]:text-[13px] data-[table-striped=true]:[&_tbody_tr:not([data-editor-page-gap-row=true]):nth-child(even)_td:not([style*="--cellBackground"])]:bg-muted/30 data-[table-sticky-header=true]:max-h-[480px] data-[table-sticky-header=true]:overflow-y-auto data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:max-h-none data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:overflow-y-visible data-[table-sticky-header=true]:print:max-h-none data-[table-sticky-header=true]:print:overflow-y-visible data-[table-sticky-header=true]:[&_th]:sticky data-[table-sticky-header=true]:[&_th]:top-0 data-[table-sticky-header=true]:[&_th]:z-30 data-[table-sticky-header=true]:[&_th]:bg-muted data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:[&_th]:static data-[table-sticky-header=true]:print:[&_th]:static data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:sticky data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:start-0 data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:z-25 data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:shadow-[inset_-1px_0_0_var(--border)] data-[table-sticky-column=true]:rtl:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:shadow-[inset_1px_0_0_var(--border)] data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>td:first-child:not([style*="--cellBackground"])]:bg-background data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>th:first-child:not([style*="--cellBackground"])]:bg-muted data-[table-border-style=none]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=none]:[&_:is(td,th)]:group-hover/table:before:border-border/40 data-[table-border-style=none]:[&_:is(td,th)]:group-hover/table:before:border-dashed data-[table-border-style=horizontal]:[&_:is(td,th)]:before:border-x-transparent data-[table-border-style=outer]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=outer]:[&_table]:border data-[table-border-style=outer]:[&_table]:border-border data-[table-block-selected=true]:[&_:is(td,th)[data-editor-node-key]]:before:z-10 data-[table-block-selected=true]:[&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint) data-[table-expanded-selection=true]:[&_*::selection]:bg-transparent data-[multi-row-selection=true]:[&_.editor-row-drag-handle:not([aria-expanded=true])]:hidden';
+  'overflow-x-auto -ms-4 pe-7 pt-5 pb-7 data-[table-density=compact]:[&_:is(td,th)]:px-2.5 data-[table-density=compact]:[&_:is(td,th)]:py-1 data-[table-density=compact]:[&_:is(td,th)]:text-[13px] data-[table-striped=true]:[&_tbody_tr:not([data-editor-page-gap-row=true]):nth-child(even)_td:not([style*="--cellBackground"])]:bg-muted/30 data-[table-sticky-header=true]:max-h-[480px] data-[table-sticky-header=true]:overflow-y-auto data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:max-h-none data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:overflow-y-visible data-[table-sticky-header=true]:print:max-h-none data-[table-sticky-header=true]:print:overflow-y-visible data-[table-sticky-header=true]:[&_th]:sticky data-[table-sticky-header=true]:[&_th]:top-0 data-[table-sticky-header=true]:[&_th]:z-30 data-[table-sticky-header=true]:[&_th]:bg-muted data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:[&_th]:static data-[table-sticky-header=true]:print:[&_th]:static data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:sticky data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:start-0 data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:z-25 data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:shadow-[inset_-1px_0_0_var(--border)] data-[table-sticky-column=true]:rtl:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:shadow-[inset_1px_0_0_var(--border)] data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>td:first-child:not([style*="--cellBackground"])]:bg-background data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>th:first-child:not([style*="--cellBackground"])]:bg-muted data-[table-border-style=none]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=none]:[&_:is(td,th)]:group-hover/table:before:border-border/40 data-[table-border-style=none]:[&_:is(td,th)]:group-hover/table:before:border-dashed data-[table-border-style=horizontal]:[&_:is(td,th)]:before:border-x-transparent data-[table-border-style=outer]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=outer]:[&_table]:border data-[table-border-style=outer]:[&_table]:border-border data-[table-block-selected=true]:[&_:is(td,th)[data-editor-node-key]]:before:z-10 data-[table-block-selected=true]:[&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint) data-[editor-selection-mode~=node]:[&_:is(td,th)[data-editor-node-key]]:before:z-10 data-[editor-selection-mode~=node]:[&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint) data-[table-expanded-selection=true]:[&_*::selection]:bg-transparent data-[multi-row-selection=true]:[&_.editor-row-drag-handle:not([aria-expanded=true])]:hidden';
 
 export function TableElement(
   props: EditorElementProps<typeof TablePlugin> & {
@@ -3081,7 +3146,7 @@ export function TableElement(
         : undefined;
   const tableWrapper = (
     <div
-      className="group/table relative w-full ps-4 [&:hover_[data-table-extend-bar]]:opacity-100 [&:hover_[data-table-overlay]_:is([data-table-column-handle],[data-table-insert-line])]:opacity-100"
+      className="group/table relative w-full ps-4 [&:active:not(:has([data-table-resize-handle]:active))_[data-table-resize-handle]]:cursor-text [&:is(:hover,[data-table-hovered])_[data-table-extend-bar]]:opacity-100 [&:is(:hover,[data-table-hovered])_[data-table-overlay]_:is([data-table-column-handle],[data-table-insert-line])]:opacity-100"
       data-table-wrapper="true"
     >
       <table
@@ -3178,7 +3243,7 @@ function buildPassiveCellClassName(
       ? 'align-middle'
       : verticalAlign === 'bottom'
         ? 'align-bottom'
-        : false,
+        : 'align-top',
     !hideBottom &&
       (borders?.bottom
         ? 'before:border-b! before:border-b-border!'
@@ -3319,11 +3384,13 @@ function syncPassiveTableColumnWidths(
 
 function ActivePassiveTableControls({
   initialHoveredRowKey,
+  initialPointer,
   tableEl,
   tableNodeKey,
   wrapperEl,
 }: {
   initialHoveredRowKey: NodeKey | null;
+  initialPointer: InitialTablePointer | null;
   tableEl: HTMLTableElement;
   tableNodeKey: NodeKey;
   wrapperEl: HTMLDivElement;
@@ -3515,15 +3582,6 @@ function ActivePassiveTableControls({
       (width) => typeof width === 'number' && width > 0
     )
   );
-  const hasAllExplicitWidths =
-    resolvedWidths.length > 0 &&
-    resolvedWidths.every(
-      (_, index) =>
-        defaultTableWidth !== null ||
-        (typeof element.columnWidths?.[index] === 'number' &&
-          element.columnWidths[index] > 0)
-    );
-  const expanded = element.layout === 'wide' || element.layout === 'full';
   const deferColumnResize =
     resolvedWidths.length * (element.children?.length ?? 0) >
     TABLE_DEFERRED_COLUMN_RESIZE_CELL_COUNT;
@@ -3574,7 +3632,7 @@ function ActivePassiveTableControls({
 
   const overlayContent = (
     <div
-      className="pointer-events-none absolute inset-0 z-40"
+      className="pointer-events-none absolute inset-0"
       contentEditable={false}
       data-editor-root-chrome-ignore="true"
     >
@@ -3582,10 +3640,11 @@ function ActivePassiveTableControls({
         controlColumnWidth={0}
         deferColumnResize={deferColumnResize}
         element={element}
-        fitContent={hasAllExplicitWidths && !expanded}
         hasStoredColumnWidths={hasStoredColumnWidths}
+        initialPointer={initialPointer}
         tableNodeKey={tableNodeKey}
         tableRef={tableRef}
+        wrapperEl={wrapperEl}
         wrapperRef={wrapperRef}
         onMenuOpenChange={setColumnMenuOpen}
         onResize={(resize) => {
@@ -3613,9 +3672,7 @@ function ActivePassiveTableControls({
         onResizeStart={() => {
           setIsResizing(true);
         }}
-      >
-        {null}
-      </TableControls>
+      />
       {activeRowElement && activeRowKey && (
         <div
           ref={rowHandleSlotRef}
@@ -3816,6 +3873,7 @@ export function TableActiveOverlay() {
   );
   const [hovered, setHovered] = React.useState<{
     initialHoveredRowKey: NodeKey | null;
+    initialPointer: InitialTablePointer | null;
     tableNodeKey: NodeKey;
   } | null>(null);
   const selectedLive = usePassiveTableDom(editor, selectedTableKey);
@@ -3936,10 +3994,18 @@ export function TableActiveOverlay() {
           ? (rowEl.getAttribute('data-editor-node-key') as NodeKey | null)
           : null;
 
+      const initialPointer: InitialTablePointer = {
+        buttons: event.buttons,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        pointerType: event.pointerType,
+        target,
+      };
+
       setHovered((prev) =>
         prev?.tableNodeKey === tableNodeKey
           ? prev
-          : { initialHoveredRowKey, tableNodeKey }
+          : { initialHoveredRowKey, initialPointer, tableNodeKey }
       );
     };
 
@@ -3968,6 +4034,7 @@ export function TableActiveOverlay() {
     hovered && hoveredDom
       ? {
           initialHoveredRowKey: hovered.initialHoveredRowKey,
+          initialPointer: hovered.initialPointer,
           tableEl: hoveredDom.tableEl,
           tableNodeKey: hoveredDom.tableNodeKey,
           wrapperEl: hoveredDom.wrapperEl,
@@ -3975,6 +4042,7 @@ export function TableActiveOverlay() {
       : selectedLive
         ? {
             initialHoveredRowKey: null,
+            initialPointer: null,
             tableEl: selectedLive.tableEl,
             tableNodeKey: selectedLive.tableNodeKey,
             wrapperEl: selectedLive.wrapperEl,
@@ -3989,6 +4057,7 @@ export function TableActiveOverlay() {
         <ActivePassiveTableControls
           key={active.tableNodeKey}
           initialHoveredRowKey={active.initialHoveredRowKey}
+          initialPointer={active.initialPointer}
           tableEl={active.tableEl}
           tableNodeKey={active.tableNodeKey}
           wrapperEl={active.wrapperEl}

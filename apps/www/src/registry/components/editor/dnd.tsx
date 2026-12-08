@@ -2658,7 +2658,7 @@ function Gutter({
       {...props}
       className={cn(
         'editor-gutterLeft',
-        'pointer-events-none absolute end-full top-0 z-50 flex h-full w-[22px] select-none opacity-0 hover:opacity-100 print:hidden',
+        'pointer-events-none absolute end-full top-0 z-50 flex h-full w-[22px] select-none opacity-0 hover:opacity-100 data-dnd-inside-cell:z-35 print:hidden',
         'focus-within:opacity-100',
         className
       )}
