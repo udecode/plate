@@ -2502,6 +2502,54 @@ const extractV4BetweenCore = (
     rootName: string,
     parentPath: readonly number[]
   ) => {
+    const findDeadDirectChildAncestor = (
+      loc: NonNullable<ReturnType<typeof state.idMap.get>>
+    ): Readonly<{ id: string; index: number }> | null => {
+      if (loc.root !== rootName) return null;
+      let cur = loc;
+
+      while (cur.parent !== null) {
+        const curParentId = elementIdOf(cur.parent);
+
+        if (curParentId === null || curParentId === parentId) return null;
+        const parentLoc = state.idMap.get(curParentId);
+
+        if (!parentLoc) return null;
+        if (
+          parentId === null
+            ? parentLoc.parent === null
+            : parentLoc.parent !== null &&
+              elementIdOf(parentLoc.parent) === parentId
+        ) {
+          return !afterIds.has(curParentId)
+            ? { id: curParentId, index: parentLoc.index }
+            : null;
+        }
+        cur = parentLoc;
+      }
+
+      return null;
+    };
+
+    const deferredDeadContainerIds = new Set<string>();
+    const pruneEmptiedDeadContainers = (extraDeadId: string | null) => {
+      const candidates = new Set(deferredDeadContainerIds);
+
+      if (extraDeadId !== null) candidates.add(extraDeadId);
+      for (const deadId of candidates) {
+        const deadLoc = state.idMap.get(deadId);
+
+        if (!deadLoc) {
+          deferredDeadContainerIds.delete(deadId);
+          continue;
+        }
+        if (!hasSurvivingDescendant(deadLoc.node)) {
+          emit({ id: deadId, op: 'remove_node' });
+          deferredDeadContainerIds.delete(deadId);
+        }
+      }
+    };
+
     for (
       let targetIndex = 0;
       targetIndex < targetNodes.length;
@@ -2530,26 +2578,42 @@ const extractV4BetweenCore = (
         existing = undefined;
       }
 
+      let rescuedDeadId: string | null = null;
+
       if (!existing) {
+        const insertIndex = targetIndex + deferredDeadContainerIds.size;
         const stripped = stripLiveDescendants(targetNode, state.idMap);
 
         emit({
           node: stripped,
           op: 'insert_node',
-          to: containerPlace(targetIndex),
+          to: containerPlace(insertIndex),
         });
       } else {
+        const deadAncestor = findDeadDirectChildAncestor(existing);
+
+        if (deadAncestor !== null) {
+          rescuedDeadId = deadAncestor.id;
+          if (
+            deadAncestor.index ===
+            targetIndex + deferredDeadContainerIds.size
+          ) {
+            deferredDeadContainerIds.add(deadAncestor.id);
+          }
+        }
+
+        const insertIndex = targetIndex + deferredDeadContainerIds.size;
         const sameParent =
           existing.root === rootName &&
           (existing.parent === null
             ? parentId === null
             : existing.parent.id === parentId);
 
-        if (!sameParent || existing.index !== targetIndex) {
+        if (!sameParent || existing.index !== insertIndex) {
           emit({
             id: targetId,
             op: 'move_node',
-            to: containerPlace(targetIndex),
+            to: containerPlace(insertIndex),
           });
         }
       }
@@ -2678,6 +2742,8 @@ const extractV4BetweenCore = (
           path
         );
       }
+
+      pruneEmptiedDeadContainers(rescuedDeadId);
     }
 
     // Remove any trailing dead elements left in this container.
