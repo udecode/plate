@@ -282,6 +282,7 @@ const PUBLISHED_SCHEMA_HANDLES_CACHE = new WeakMap<
   CompiledPlateModel['bindings'],
   WeakMap<object, WeakMap<object, CompiledPlateModel>>
 >();
+const CACHED_SCHEMA_HANDLES_REVISION = Object.freeze({});
 
 const getOrPublishCompiledSchemaHandles = (
   model: CompiledPlateModel,
@@ -304,16 +305,19 @@ const getOrPublishCompiledSchemaHandles = (
   let published = byProperties.get(compiledSchema.properties);
 
   if (!published) {
-    published = publishCompiledSchemaHandles(model, compiledSchema);
+    const built = publishCompiledSchemaHandles(model, compiledSchema);
+
+    published = Object.freeze({
+      ...built,
+      revision: CACHED_SCHEMA_HANDLES_REVISION,
+    });
     byProperties.set(compiledSchema.properties, published);
   }
 
-  return published.revision === model.revision
-    ? published
-    : Object.freeze({
-        ...published,
-        revision: model.revision,
-      });
+  return Object.freeze({
+    ...published,
+    revision: model.revision,
+  });
 };
 
 type ShortcutRuntimeValue = ReturnType<typeof createPluginShortcuts>;

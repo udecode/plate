@@ -9,6 +9,7 @@ import type {
   PluginReadContext,
   EditorDocumentValue,
   EditorSchemaDocumentValue,
+  EditorTransactionChangeHandler,
   PluginInput,
   PluginReconfigureOptions,
   EditorStateField,
@@ -70,6 +71,7 @@ import {
   normalizePluginInput,
   PluginPublicationError,
   type PluginRecord,
+  type PluginRuntimeDefinition,
   type PluginState,
   reportPluginLifecycleError,
 } from './plugin-definition';
@@ -111,7 +113,12 @@ import {
   getPluginRegistry,
   getRegistryContributions,
   isPluginPublicationActive,
+  type EditorStateGroupFactory,
+  type EditorTxGroupFactory,
+  type PluginCommitListener,
+  type PluginNodeChangeListener,
   type PluginRegistry,
+  type PluginTextChangeListener,
   type PublishedConfiguredPluginRegistry,
   publishConfiguredPluginRegistry,
   runWithCandidatePluginRegistry,
@@ -172,13 +179,184 @@ const rejectMigratedDocument = (issue: EditorRecordIssue): never => {
   return rejectEditorRecord('Schema migration result')(issue);
 };
 
+const createStatelessCommitListener =
+  <TEditor extends Editor>(
+    onCommit: NonNullable<
+      NonNullable<PluginDefinitionInput<TEditor>['on']>['commit']
+    >,
+    pluginName: string
+  ): PluginCommitListener<TEditor> =>
+  (commit, activeEditor) => {
+    if (!activeEditor) return;
+    runEditorObserver(
+      activeEditor,
+      'commit-listener',
+      () =>
+        onCommit({
+          commit,
+          editor: activeEditor,
+          snapshot: getEditorCommitSnapshot(
+            commit,
+            getEditorRuntimeRoot(activeEditor)
+          ),
+        }),
+      pluginName
+    );
+  };
+
+const createBoundCommitListener =
+  <TEditor extends Editor>(
+    editor: TEditor,
+    onCommit: NonNullable<
+      NonNullable<PluginDefinitionInput<TEditor>['on']>['commit']
+    >,
+    pluginName: string
+  ): PluginCommitListener<TEditor> =>
+  (commit) =>
+    runEditorObserver(
+      editor,
+      'commit-listener',
+      () =>
+        onCommit({
+          commit,
+          editor,
+          snapshot: getEditorCommitSnapshot(
+            commit,
+            getEditorRuntimeRoot(editor)
+          ),
+        }),
+      pluginName
+    );
+
+const createStatelessNodeChangeListener =
+  <TEditor extends Editor>(
+    onNodeChange: NonNullable<
+      NonNullable<PluginDefinitionInput<TEditor>['on']>['nodeChange']
+    >,
+    pluginName: string
+  ): PluginNodeChangeListener<TEditor> =>
+  (context, activeEditor) => {
+    if (!activeEditor) return;
+    runEditorObserver(
+      activeEditor,
+      'node-change-listener',
+      () => onNodeChange({ ...context, editor: activeEditor }),
+      pluginName
+    );
+  };
+
+const createBoundNodeChangeListener =
+  <TEditor extends Editor>(
+    editor: TEditor,
+    onNodeChange: NonNullable<
+      NonNullable<PluginDefinitionInput<TEditor>['on']>['nodeChange']
+    >,
+    pluginName: string
+  ): PluginNodeChangeListener<TEditor> =>
+  (context) =>
+    runEditorObserver(
+      editor,
+      'node-change-listener',
+      () => onNodeChange({ ...context, editor }),
+      pluginName
+    );
+
+const createStatelessTextChangeListener =
+  <TEditor extends Editor>(
+    onTextChange: NonNullable<
+      NonNullable<PluginDefinitionInput<TEditor>['on']>['textChange']
+    >,
+    pluginName: string
+  ): PluginTextChangeListener<TEditor> =>
+  (context, activeEditor) => {
+    if (!activeEditor) return;
+    runEditorObserver(
+      activeEditor,
+      'text-change-listener',
+      () => onTextChange({ ...context, editor: activeEditor }),
+      pluginName
+    );
+  };
+
+const createBoundTextChangeListener =
+  <TEditor extends Editor>(
+    editor: TEditor,
+    onTextChange: NonNullable<
+      NonNullable<PluginDefinitionInput<TEditor>['on']>['textChange']
+    >,
+    pluginName: string
+  ): PluginTextChangeListener<TEditor> =>
+  (context) =>
+    runEditorObserver(
+      editor,
+      'text-change-listener',
+      () => onTextChange({ ...context, editor }),
+      pluginName
+    );
+
+const createStatelessTransactionChangeListener =
+  <TEditor extends Editor>(
+    onTransactionChange: NonNullable<
+      NonNullable<PluginDefinitionInput<TEditor>['on']>['transactionChange']
+    >
+  ): EditorTransactionChangeHandler<TEditor> =>
+  (context) =>
+    onTransactionChange(context);
+
+const createBoundTransactionChangeListener =
+  <TEditor extends Editor>(
+    editor: TEditor,
+    onTransactionChange: NonNullable<
+      NonNullable<PluginDefinitionInput<TEditor>['on']>['transactionChange']
+    >
+  ): EditorTransactionChangeHandler<TEditor> =>
+  (context) =>
+    onTransactionChange({
+      ...context,
+      editor,
+    });
+
+const createReadGroupFactory = <TEditor extends Editor>(
+  readSlot: NonNullable<PluginDefinitionInput<TEditor>['read']>
+): EditorStateGroupFactory<TEditor> => {
+  const isLazyRead =
+    Reflect.get(readSlot, Symbol.for('editor.plugin.lazyRead')) === true;
+  const factory: EditorStateGroupFactory<TEditor> = (state, readEditor) =>
+    readSlot({ editor: readEditor, state });
+
+  return isLazyRead
+    ? Object.defineProperty(factory, Symbol.for('editor.plugin.lazyRead'), {
+        value: true,
+      })
+    : factory;
+};
+
+const createTxGroupFactory =
+  <TEditor extends Editor>(
+    updateSlot: NonNullable<PluginDefinitionInput<TEditor>['update']>
+  ): EditorTxGroupFactory<TEditor> =>
+  (tx, updateEditor, context) =>
+    updateSlot({
+      context: Object.freeze({
+        afterCommit(handler) {
+          context.afterCommit(({ commit, snapshot }) => {
+            handler({
+              commit,
+              editor: updateEditor,
+              snapshot,
+            });
+          });
+        },
+      }),
+      editor: updateEditor,
+      tx,
+    });
+
 const registerPluginSlots = <TEditor extends Editor>(
-  editor: TEditor,
-  record: PluginRecord,
-  registry: PluginRegistry<TEditor>,
-  stateless = false
+  boundEditor: TEditor | null,
+  plugin: PluginRuntimeDefinition,
+  registry: PluginRegistry<TEditor>
 ) => {
-  const { definition: plugin } = record;
   const cleanups: Array<() => void> = [];
   const registerSlots = (slots: PluginDefinitionInput<TEditor>) => {
     assertNoUnsupportedSlots(plugin);
@@ -254,139 +432,79 @@ const registerPluginSlots = <TEditor extends Editor>(
     }
 
     if (slots.on?.commit) {
-      const onCommit = slots.on.commit;
-
       cleanups.push(
         registerCommitListenerInRegistry(
           registry,
-          stateless
-            ? (commit, activeEditor) => {
-                const targetEditor = activeEditor ?? editor;
-
-                runEditorObserver(
-                  targetEditor,
-                  'commit-listener',
-                  () =>
-                    onCommit({
-                      commit,
-                      editor: targetEditor,
-                      snapshot: getEditorCommitSnapshot(
-                        commit,
-                        getEditorRuntimeRoot(targetEditor)
-                      ),
-                    }),
-                  plugin.name
-                );
-              }
-            : (commit) =>
-                runEditorObserver(
-                  editor,
-                  'commit-listener',
-                  () =>
-                    onCommit({
-                      commit,
-                      editor,
-                      snapshot: getEditorCommitSnapshot(
-                        commit,
-                        getEditorRuntimeRoot(editor)
-                      ),
-                    }),
-                  plugin.name
-                )
+          boundEditor === null
+            ? createStatelessCommitListener(slots.on.commit, plugin.name)
+            : createBoundCommitListener(
+                boundEditor,
+                slots.on.commit,
+                plugin.name
+              )
         )
       );
     }
 
     if (slots.on?.nodeChange) {
-      const onNodeChange = slots.on.nodeChange;
-
       cleanups.push(
         registerNodeChangeListenerInRegistry(
           registry,
-          stateless
-            ? (context, activeEditor) => {
-                const targetEditor = activeEditor ?? editor;
-
-                runEditorObserver(
-                  targetEditor,
-                  'node-change-listener',
-                  () => onNodeChange({ ...context, editor: targetEditor }),
-                  plugin.name
-                );
-              }
-            : (context) =>
-                runEditorObserver(
-                  editor,
-                  'node-change-listener',
-                  () => onNodeChange({ ...context, editor }),
-                  plugin.name
-                )
+          boundEditor === null
+            ? createStatelessNodeChangeListener(
+                slots.on.nodeChange,
+                plugin.name
+              )
+            : createBoundNodeChangeListener(
+                boundEditor,
+                slots.on.nodeChange,
+                plugin.name
+              )
         )
       );
     }
 
     if (slots.on?.textChange) {
-      const onTextChange = slots.on.textChange;
-
       cleanups.push(
         registerTextChangeListenerInRegistry(
           registry,
-          stateless
-            ? (context, activeEditor) => {
-                const targetEditor = activeEditor ?? editor;
-
-                runEditorObserver(
-                  targetEditor,
-                  'text-change-listener',
-                  () => onTextChange({ ...context, editor: targetEditor }),
-                  plugin.name
-                );
-              }
-            : (context) =>
-                runEditorObserver(
-                  editor,
-                  'text-change-listener',
-                  () => onTextChange({ ...context, editor }),
-                  plugin.name
-                )
+          boundEditor === null
+            ? createStatelessTextChangeListener(
+                slots.on.textChange,
+                plugin.name
+              )
+            : createBoundTextChangeListener(
+                boundEditor,
+                slots.on.textChange,
+                plugin.name
+              )
         )
       );
     }
 
     if (slots.on?.transactionChange) {
-      const onTransactionChange = slots.on.transactionChange;
-
       cleanups.push(
         registerTransactionChangeListenerInRegistry(
           registry,
-          stateless
-            ? (context) => onTransactionChange(context)
-            : (context) =>
-                onTransactionChange({
-                  ...context,
-                  editor,
-                })
+          boundEditor === null
+            ? createStatelessTransactionChangeListener(
+                slots.on.transactionChange
+              )
+            : createBoundTransactionChangeListener(
+                boundEditor,
+                slots.on.transactionChange
+              )
         )
       );
     }
 
     if (slots.read) {
-      const readSlot = slots.read;
-      const isLazyRead =
-        Reflect.get(readSlot, Symbol.for('editor.plugin.lazyRead')) === true;
-
       cleanups.push(
         registerStateGroupInRegistry(
           registry,
           plugin.name,
           plugin.name,
-          isLazyRead
-            ? Object.defineProperty(
-                (state, readEditor) => readSlot({ editor: readEditor, state }),
-                Symbol.for('editor.plugin.lazyRead'),
-                { value: true }
-              )
-            : (state, readEditor) => readSlot({ editor: readEditor, state })
+          createReadGroupFactory(slots.read)
         )
       );
     }
@@ -397,22 +515,7 @@ const registerPluginSlots = <TEditor extends Editor>(
           registry,
           plugin.name,
           plugin.name,
-          (tx, updateEditor, context) =>
-            getDefined(slots.update)({
-              context: Object.freeze({
-                afterCommit(handler) {
-                  context.afterCommit(({ commit, snapshot }) => {
-                    handler({
-                      commit,
-                      editor: updateEditor,
-                      snapshot,
-                    });
-                  });
-                },
-              }),
-              editor: updateEditor,
-              tx,
-            })
+          createTxGroupFactory(slots.update)
         )
       );
     }
@@ -732,10 +835,9 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
         dependencyOrder.push(record.descriptor);
         cleanups.push(
           ...registerPluginSlots(
-            record.editor as TEditor,
-            record,
-            registry,
-            canUseInitialBlueprint
+            canUseInitialBlueprint ? null : (record.editor as TEditor),
+            record.definition,
+            registry
           )
         );
       }

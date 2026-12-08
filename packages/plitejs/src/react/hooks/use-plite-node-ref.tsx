@@ -43,6 +43,7 @@ import {
   EDITOR_TO_RUNTIME_ID_TO_KEY,
   EDITOR_TO_RUNTIME_ID_TO_ELEMENTS,
   ELEMENT_TO_EDITOR,
+  NODE_TO_KEY,
 } from '../../dom/utils/weak-maps';
 import type { PliteDecorationStore } from '../decoration-context';
 import {
@@ -1261,21 +1262,37 @@ const bindPliteNodeElement = ({
   return () => {
     cleanupNodeKeyElement();
 
+    const ownsElement = ELEMENT_TO_EDITOR.get(element) === editor;
+    const currentNode = ELEMENT_TO_NODE.get(element);
+
     if (keyToElement.get(key) === element) {
       keyToElement.delete(key);
+    }
+    if (ownsElement && currentNode && currentNode !== editorNode) {
+      const currentKey = NODE_TO_KEY.get(currentNode);
+
+      if (currentKey && keyToElement.get(currentKey) === element) {
+        keyToElement.delete(currentKey);
+      }
+      if (NODE_TO_ELEMENT.get(currentNode) === element) {
+        NODE_TO_ELEMENT.delete(currentNode);
+      }
     }
 
     if (NODE_TO_ELEMENT.get(editorNode) === element) {
       NODE_TO_ELEMENT.delete(editorNode);
     }
 
-    if (ELEMENT_TO_NODE.get(element) === editorNode) {
+    if (ownsElement || currentNode === editorNode) {
       ELEMENT_TO_NODE.delete(element);
     }
-    if (ELEMENT_TO_EDITOR.get(element) === editor) {
+    if (ownsElement) {
       ELEMENT_TO_EDITOR.delete(element);
-    }
-    if (renderBind && ELEMENT_TO_RENDER_BIND.get(element) === renderBind) {
+      ELEMENT_TO_RENDER_BIND.delete(element);
+    } else if (
+      renderBind &&
+      ELEMENT_TO_RENDER_BIND.get(element) === renderBind
+    ) {
       ELEMENT_TO_RENDER_BIND.delete(element);
     }
 

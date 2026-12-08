@@ -42,12 +42,12 @@ import { isProposeOnlyEditor } from './view-presentation';
 
 export { isDefinedStateField, isStateFieldEffect };
 
-type EditorStateGroupFactory<TEditor extends Editor> = (
+export type EditorStateGroupFactory<TEditor extends Editor> = (
   state: EditorStateView<ValueOf<TEditor>, PluginsOf<TEditor>>,
   editor: TEditor
 ) => unknown;
 
-type EditorTxGroupFactory<TEditor extends Editor> = (
+export type EditorTxGroupFactory<TEditor extends Editor> = (
   tx: EditorUpdateTransaction<ValueOf<TEditor>, PluginsOf<TEditor>>,
   editor: TEditor,
   context: EditorUpdateContext<TEditor>
@@ -88,17 +88,17 @@ export type CompiledReadRegistry = Readonly<{
   revision: number;
 }>;
 
-type PluginCommitListener<TEditor extends Editor = Editor> = (
+export type PluginCommitListener<TEditor extends Editor = Editor> = (
   commit: EditorCommit<ValueOf<TEditor>>,
   activeEditor?: TEditor
 ) => void;
 
-type PluginNodeChangeListener<TEditor extends Editor = Editor> = (
+export type PluginNodeChangeListener<TEditor extends Editor = Editor> = (
   context: EditorNodeChangeContext<TEditor>,
   activeEditor?: TEditor
 ) => void;
 
-type PluginTextChangeListener<TEditor extends Editor = Editor> = (
+export type PluginTextChangeListener<TEditor extends Editor = Editor> = (
   context: EditorTextChangeContext<TEditor>,
   activeEditor?: TEditor
 ) => void;
