@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.36
+
+### Patch Changes
+
+- [`628fbf4`](https://github.com/udecode/plate/commit/628fbf4f4f92f91a1d6611e0eecfd75058d8fb95) by [@zbeyens](https://github.com/zbeyens) – Re-export `DEFAULT_PAGE_SETTINGS`, `definePageSettingsIndex`, `GridContainerDOMProps`, `GridRowDOMProps`, `GridViewportJumpEvent`, `VirtualizedViewportJumpEvent`, and `announceViewportJump` across `platejs/pagination` and `platejs/react/virtualized`, and add O(K) `projectPageSettingsFromSectionBreaks`, `resolveEffectivePageSectionsFromBreaks`, and `collectPageChromePrintStoryRootKeys` helpers to `platejs/page-chrome`
+
 ## 54.0.0-beta.35
 
 ### Patch Changes

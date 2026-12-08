@@ -1,5 +1,23 @@
 # plite
 
+## 54.0.0-beta.36
+
+### Patch Changes
+
+- [`0d2b7f4`](https://github.com/udecode/plate/commit/0d2b7f491d941eabfdde9b43003a5688025a7e33) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix Android `beforeinput` handling in Suggestion mode across word, line, paragraph, and multi-line edits so deletions and breaks do not leave stale DOM text
+  - Fix Android deletions on non-DOM-synced text leaves and uncancelable autocorrect replacements so the DOM stays in sync with the document model
+  - Fix canceled Android structural edits to clear pending selection timers and strip placeholder characters cleanly
+
+- [`628fbf4`](https://github.com/udecode/plate/commit/628fbf4f4f92f91a1d6611e0eecfd75058d8fb95) by [@zbeyens](https://github.com/zbeyens) – Add W3C ARIA 1.3 absolute logical indices (`getGridProps`, `getRowProps`, span-origin `getCellProps`, and role-strict `feed`/`list` block-flow `aria-posinset`/`aria-setsize`), formatter-driven coalesced `announceViewportJump` live-region speech on `VirtualizedEditorContent` and `useGridWindow`, and `definePageSettingsIndex` + `EditorIndex` `PageSettingsSource` support in `plitejs/pagination`
+
+- [`e22672b`](https://github.com/udecode/plate/commit/e22672bfe049b8ea02112fa4ea91f1d57e2278c3) by [@zbeyens](https://github.com/zbeyens) –
+  - Speed up multi-step updates (`tx.blocks.set`, `tx.blocks.toggle`, `tx.nodes.replace`, `tx.nodes.wrap`, and `tx.nodes.unwrap`) by composing pending changes lazily via balanced reduction instead of eagerly on every step
+  - Isolate throwing `subscribeNodeChange`, `subscribeTextChange`, and read-only view subscribers through `lifecycleErrorSink` so remaining listeners still run
+  - Seal `editor.can` dry runs against `tx.plugins.reconfigure`, `DocumentView` writes, and live un-staged speculative lane mutations, and keep `tx.value` read-only inside plugin corrections
+  - Preserve outer command-frame state on nested checks and normalize all four selection kinds in named-root `tx.value.replace`
+
 ## 54.0.0-beta.35
 
 ### Patch Changes
