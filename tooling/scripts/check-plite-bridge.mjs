@@ -276,7 +276,18 @@ function findDeadBridgeBindings(rootDir, names) {
     'apps/plite',
     'benchmarks',
   ];
-  const skip = new Set(['dist', 'node_modules', '.next', '__registry__']);
+  const skip = new Set([
+    'dist',
+    'node_modules',
+    '.next',
+    'out',
+    '__registry__',
+    '.turbo',
+    '.tmp',
+    'tmp',
+    'test-results',
+    'playwright-report',
+  ]);
   const stack = scanDirs
     .map((rel) => path.join(rootDir, rel))
     .filter((dir) => existsSync(dir));

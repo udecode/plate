@@ -3147,6 +3147,7 @@ export const steps = [
       files.some(
         (file) =>
           file === 'tooling/scripts/check-selection-writes.mjs' ||
+          /^packages\/(?!test\/)[^/]+\/package\.json$/u.test(file) ||
           (/^packages\/(?!test\/)[^/]+\/src\/.+\.[cm]?[jt]sx?$/u.test(file) &&
             !/(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\./u.test(file))
       ),
@@ -3644,9 +3645,6 @@ export const steps = [
       'apps/www/src/__registry__/',
       'apps/www/src/generated/api-reference-manifest.json',
       'apps/www/src/generated/component-props-manifest.json',
-      'apps/www/src/generated/docs-search-index-en.json',
-      'apps/www/src/generated/docs-search-index-cn.json',
-      'apps/www/src/generated/docs-search-api-anchors.json',
     ],
   },
   {
