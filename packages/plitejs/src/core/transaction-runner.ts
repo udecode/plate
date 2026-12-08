@@ -2803,7 +2803,9 @@ const normalizeDraftCaretSelection = (
   selection: SettledCaret['selection'],
   root: string
 ): SettledCaret['selection'] =>
-  selection ? normalizeSelectionRoot(selection, root) : selection;
+  selection && !SelectionApi.isText(selection)
+    ? normalizeSelectionRoot(selection, root)
+    : selection;
 
 export const storeCaret = (editor: Editor, caret: SettledCaret) => {
   const context = getTransactionSpecContext(editor);
