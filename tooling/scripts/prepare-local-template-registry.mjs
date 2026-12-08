@@ -2,6 +2,9 @@
 
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { resolveReleaseChannel } from './release-channel.mjs';
 
 const [sourceDir, targetDir] = process.argv.slice(2);
 
@@ -12,6 +15,13 @@ if (!sourceDir || !targetDir) {
   process.exit(1);
 }
 
+const repoRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../..'
+);
+const activeChannel = resolveReleaseChannel(repoRoot);
+const platePackageSpec =
+  activeChannel.platePackage !== 'platejs' ? activeChannel.platePackage : null;
 const sourcePath = path.resolve(sourceDir);
 const targetPath = path.resolve(targetDir);
 const PLATE_REGISTRY_NAMESPACE = '@plate/';
@@ -43,6 +53,12 @@ function rewriteRegistryDependencies(value) {
     return;
   }
 
+  if (platePackageSpec && Array.isArray(value.dependencies)) {
+    value.dependencies = value.dependencies.map((dependency) =>
+      dependency === 'platejs' ? platePackageSpec : dependency
+    );
+  }
+
   if (Array.isArray(value.registryDependencies)) {
     value.registryDependencies = value.registryDependencies.map((dependency) =>
       toLocalDependency(dependency)
@@ -67,7 +83,8 @@ function toLocalDependency(dependency) {
     if (
       (url.hostname === 'localhost' ||
         url.hostname === '127.0.0.1' ||
-        url.hostname === 'platejs.org') &&
+        url.hostname === 'platejs.org' ||
+        url.hostname === 'beta.platejs.org') &&
       url.pathname.endsWith('.json')
     ) {
       return path.basename(url.pathname);

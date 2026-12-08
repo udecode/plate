@@ -45,7 +45,7 @@ import {
   BaseHorizontalRulePlugin,
   BaseListPlugin,
   BaseParagraphPlugin,
-  type Element as PlateElement,
+  type Element as EditorElement,
   ElementApi,
   type PluginTransaction,
   type Path,
@@ -137,7 +137,7 @@ export type SlashMenuItem = {
    * The block an `onClick` insert places later, such as media a URL dialog
    * asks for. The menu dry-runs it to disable the item.
    */
-  block?: (editor: Editor) => PlateElement | undefined;
+  block?: (editor: Editor) => EditorElement | undefined;
   /** Optional dry-run probe for parameterized `onRun` items. */
   canRun?: (editor: Editor, tx: CanTransaction) => boolean | void;
   description?: string;
@@ -300,7 +300,7 @@ const readLocalRasterImage = (
 const mediaUrlBlock = (
   editor: Editor,
   plugin: MediaUrlTarget
-): PlateElement => ({
+): EditorElement => ({
   children: [{ text: '' }],
   type: editor.plugin(plugin).schema.type,
   url: 'https://platejs.org/',
@@ -486,7 +486,7 @@ export const applyToggleHeading = (
   if (block?.[0].type === summaryType) {
     if (block[0].level === level) return false;
 
-    tx.nodes.set({ level } as Partial<PlateElement>, { at: block[1] });
+    tx.nodes.set({ level } as Partial<EditorElement>, { at: block[1] });
 
     return true;
   }
@@ -527,7 +527,7 @@ export const applyToggleHeading = (
     return false;
   }
 
-  tx.nodes.set({ level } as Partial<PlateElement>, { at: summaryPath });
+  tx.nodes.set({ level } as Partial<EditorElement>, { at: summaryPath });
 
   return true;
 };
@@ -1376,7 +1376,7 @@ const SLASH_RUN_REFUSED = new Error('slash-run-refused');
 
 const isBlockEmptyAfterDelete = (
   editor: Editor,
-  block: PlateElement,
+  block: EditorElement,
   blockPath: Path,
   matchRange?: Range | null
 ) => {

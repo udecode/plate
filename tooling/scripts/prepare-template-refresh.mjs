@@ -1,9 +1,19 @@
 #!/usr/bin/env node
 
 import { realpathSync } from 'node:fs';
-import { access, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { RELEASE_CHANNELS } from './release-channel.mjs';
+
+const REPO_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../..'
+);
+const DEFAULT_REGISTRY_STYLE = 'ui-sdk-nova';
+const LEGACY_REGISTRY_STYLES = new Set(['default', 'new-york', 'new-york-v4']);
+const EXPECTED_PLATE_REGISTRY_URL = RELEASE_CHANNELS.ga.registryUrl;
 
 const ALLOWED_SCOPED_PACKAGES = new Set(['@platejs/test', '@platejs/cli']);
 const DEPENDENCY_SECTIONS = [
@@ -66,10 +76,11 @@ async function prepareTemplateRefresh(templateDir) {
   const sourceDir = path.join(templateDir, 'src');
   const packageJson = JSON.parse(await readFile(packageJsonPath, 'utf-8'));
   const dependencyNames = removeRetiredDependencies(packageJson);
+  await syncPlateDependencyVersion(packageJson);
   const sourceFiles = await removeGeneratedSources(templateDir);
 
+  await syncComponentsConfig(templateDir);
   await syncTooltipProvider(templateDir);
-  await removeTemporaryBiomeOverrides(path.join(templateDir, 'biome.jsonc'));
 
   for (const staleSourcePath of STALE_SOURCE_PATHS) {
     if (await removeFileIfExists(path.join(templateDir, staleSourcePath))) {
@@ -147,29 +158,6 @@ async function removeFileIfExists(filePath) {
   }
 }
 
-async function removeTemporaryBiomeOverrides(biomeConfigPath) {
-  let source;
-
-  try {
-    source = await readFile(biomeConfigPath, 'utf-8');
-  } catch (error) {
-    if (error?.code === 'ENOENT') return false;
-
-    throw error;
-  }
-
-  const normalizedSource = source.replace(
-    /^\s*"noBarrelFile":\s*"off"[^\n]*\n/m,
-    ''
-  );
-
-  if (normalizedSource === source) return false;
-
-  await writeFile(biomeConfigPath, normalizedSource);
-
-  return true;
-}
-
 function containsRetiredPackageReference(source) {
   const packageSpecifiers = source.matchAll(/['"]([^'"]+)['"]/g);
 
@@ -218,6 +206,7 @@ async function listFiles(directory) {
 }
 
 async function finalizeTemplateRefresh(templateDir) {
+  await syncComponentsConfig(templateDir);
   await syncTooltipProvider(templateDir);
 
   const packageJson = JSON.parse(
@@ -297,19 +286,18 @@ async function syncTooltipProvider(templateDir) {
     throw error;
   }
 
-  let hasTooltip = true;
+  let hasTooltipProvider = false;
 
   try {
-    await access(tooltipPath);
+    const tooltipSource = await readFile(tooltipPath, 'utf-8');
+    hasTooltipProvider = /\bTooltipProvider\b/.test(tooltipSource);
   } catch (error) {
     if (error?.code !== 'ENOENT') throw error;
-
-    hasTooltip = false;
   }
 
   let nextLayoutSource = layoutSource;
 
-  if (hasTooltip) {
+  if (hasTooltipProvider) {
     if (!nextLayoutSource.includes(tooltipImport)) {
       nextLayoutSource = nextLayoutSource.replace(
         "import localFont from 'next/font/local';",
@@ -372,4 +360,53 @@ function removeRetiredDependencies(packageJson) {
   }
 
   return removedDependencyNames;
+}
+
+async function syncPlateDependencyVersion(packageJson) {
+  const platePkgPath = path.join(REPO_ROOT, 'packages/platejs/package.json');
+  const platePkg = JSON.parse(await readFile(platePkgPath, 'utf-8'));
+  const targetVersion = platePkg?.version;
+
+  if (typeof targetVersion !== 'string' || !targetVersion.trim()) return;
+
+  packageJson.dependencies ??= {};
+  packageJson.dependencies.platejs = `^${targetVersion}`;
+}
+
+async function syncComponentsConfig(templateDir) {
+  const componentsPath = path.join(templateDir, 'components.json');
+  let raw;
+
+  try {
+    raw = await readFile(componentsPath, 'utf-8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return false;
+
+    throw error;
+  }
+
+  const parsed = JSON.parse(raw);
+  let changed = false;
+
+  if (!parsed.style || LEGACY_REGISTRY_STYLES.has(parsed.style)) {
+    parsed.style = DEFAULT_REGISTRY_STYLE;
+    changed = true;
+  }
+
+  const registries =
+    parsed.registries && typeof parsed.registries === 'object'
+      ? parsed.registries
+      : {};
+
+  if (registries['@plate'] !== EXPECTED_PLATE_REGISTRY_URL) {
+    registries['@plate'] = EXPECTED_PLATE_REGISTRY_URL;
+    parsed.registries = registries;
+    changed = true;
+  }
+
+  if (!changed) return false;
+
+  await writeFile(componentsPath, `${JSON.stringify(parsed, null, 2)}\n`);
+
+  return true;
 }

@@ -1,0 +1,60 @@
+'use client';
+import { Redo2Icon, Undo2Icon } from 'lucide-react';
+import { type UseEditorHistoryOptions, useEditorHistory } from 'platejs/react';
+import type * as React from 'react';
+import { ToolbarButton } from '@/components/editor/toolbar';
+import { useShortcutProps } from '@/hooks/use-shortcut-props';
+
+// The editable's history keys, as Plite's `Hotkeys.isRedo` / `isUndo` match them.
+const REDO_KEYS = { apple: 'cmd+shift+z', other: ['ctrl+y', 'ctrl+shift+z'] };
+const UNDO_KEYS = 'mod+z';
+
+export function RedoToolbarButton({
+  editor,
+  focusPolicy,
+  root,
+  ...props
+}: React.ComponentProps<typeof ToolbarButton> & UseEditorHistoryOptions) {
+  const { canRedo, pending, redo } = useEditorHistory(
+    editor ? { editor, focusPolicy } : { focusPolicy, root }
+  );
+  const buttonProps = { tooltip: 'Redo', ...props };
+  const shortcutProps = useShortcutProps(buttonProps, REDO_KEYS);
+
+  return (
+    <ToolbarButton
+      {...buttonProps}
+      {...shortcutProps}
+      aria-busy={pending === 'redo'}
+      disabled={!canRedo}
+      onClick={redo}
+    >
+      <Redo2Icon className="[&:dir(rtl)]:-scale-x-100" />
+    </ToolbarButton>
+  );
+}
+
+export function UndoToolbarButton({
+  editor,
+  focusPolicy,
+  root,
+  ...props
+}: React.ComponentProps<typeof ToolbarButton> & UseEditorHistoryOptions) {
+  const { canUndo, pending, undo } = useEditorHistory(
+    editor ? { editor, focusPolicy } : { focusPolicy, root }
+  );
+  const buttonProps = { tooltip: 'Undo', ...props };
+  const shortcutProps = useShortcutProps(buttonProps, UNDO_KEYS);
+
+  return (
+    <ToolbarButton
+      {...buttonProps}
+      {...shortcutProps}
+      aria-busy={pending === 'undo'}
+      disabled={!canUndo}
+      onClick={undo}
+    >
+      <Undo2Icon className="[&:dir(rtl)]:-scale-x-100" />
+    </ToolbarButton>
+  );
+}

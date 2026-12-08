@@ -1,0 +1,364 @@
+'use client';
+import { ChevronDownIcon, IndentIcon, OutdentIcon } from 'lucide-react';
+import { ElementApi } from 'platejs';
+import {
+  IndentPlugin,
+  useEditor,
+  useEditorReadOnly,
+  useEditorSelector,
+} from 'platejs/react';
+import * as React from 'react';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from '@/components/editor/dropdown-menu';
+import {
+  ToolbarButton,
+  ToolbarSplitButton,
+  ToolbarSplitButtonPrimary,
+  ToolbarSplitButtonSecondary,
+} from '@/components/editor/toolbar';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+
+type SpecialIndentMode = 'first-line' | 'hanging' | 'none';
+
+const PX_PER_PT = 4 / 3;
+const DEFAULT_SPECIAL_INDENT_PT = '36';
+
+const pxToPtDisplay = (px: number | undefined): string => {
+  if (px === undefined || !Number.isFinite(px) || px === 0) return '';
+  const pt = Math.round((Math.abs(px) / PX_PER_PT) * 10) / 10;
+
+  return String(pt);
+};
+
+const parseNonNegativePtToPx = (raw: string): number | null | undefined => {
+  const trimmed = raw.trim();
+
+  if (trimmed === '') return null;
+  const pt = Number(trimmed);
+
+  if (!Number.isFinite(pt) || pt < 0) return;
+  if (pt === 0) return 0;
+
+  return Math.round(pt * PX_PER_PT * 100) / 100;
+};
+
+export function IndentToolbarButton(
+  props: React.ComponentProps<typeof ToolbarSplitButtonPrimary>
+) {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const indent = editor.plugin(IndentPlugin);
+  const leftInputId = React.useId();
+  const rightInputId = React.useId();
+  const specialInputId = React.useId();
+
+  const [open, setOpen] = React.useState(false);
+  const [draftLeft, setDraftLeft] = React.useState('');
+  const [draftRight, setDraftRight] = React.useState('');
+  const [specialMode, setSpecialMode] =
+    React.useState<SpecialIndentMode>('none');
+  const [draftSpecial, setDraftSpecial] = React.useState('');
+
+  const indentSnapshot = useEditorSelector(
+    (current) => {
+      const blocks = current.read.selection()
+        ? current.read.nodes.blocks({ mode: 'lowest' })
+        : [];
+      const first = blocks[0]?.[0];
+
+      if (!first || !ElementApi.isElement(first)) {
+        return {
+          firstLineIndent: undefined as number | undefined,
+          indentEnd: undefined as number | undefined,
+          indentStartPx: undefined as number | undefined,
+          isList: false,
+        };
+      }
+
+      const { offset = 24 } = current.plugin(IndentPlugin).store.get();
+      const isList = Boolean(first.listType);
+      const indentStartPx =
+        !isList && typeof first.indentStart === 'number'
+          ? first.indentStart
+          : !isList && typeof first.indent === 'number'
+            ? first.indent * offset
+            : undefined;
+      const indentEnd =
+        typeof first.indentEnd === 'number' ? first.indentEnd : undefined;
+      const firstLineIndent =
+        !isList && typeof first.firstLineIndent === 'number'
+          ? first.firstLineIndent
+          : undefined;
+
+      return { firstLineIndent, indentEnd, indentStartPx, isList };
+    },
+    { dependsOn: ['document', 'selection'] }
+  );
+
+  if (!indent.installed) return null;
+
+  const isDisabled = Boolean(props.disabled || readOnly);
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (nextOpen) {
+      setDraftLeft(pxToPtDisplay(indentSnapshot.indentStartPx));
+      setDraftRight(pxToPtDisplay(indentSnapshot.indentEnd));
+      if (
+        indentSnapshot.firstLineIndent !== undefined &&
+        indentSnapshot.firstLineIndent > 0
+      ) {
+        setSpecialMode('first-line');
+        setDraftSpecial(pxToPtDisplay(indentSnapshot.firstLineIndent));
+      } else if (
+        indentSnapshot.firstLineIndent !== undefined &&
+        indentSnapshot.firstLineIndent < 0
+      ) {
+        setSpecialMode('hanging');
+        setDraftSpecial(pxToPtDisplay(indentSnapshot.firstLineIndent));
+      } else {
+        setSpecialMode('none');
+        setDraftSpecial('');
+      }
+    }
+  };
+
+  const handleApply = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (editor.read.view.isReadOnly()) return;
+
+    const startPx = parseNonNegativePtToPx(draftLeft);
+    const endPx = parseNonNegativePtToPx(draftRight);
+
+    if (startPx === undefined || endPx === undefined) return;
+
+    let firstLinePx: number | null = null;
+
+    if (specialMode !== 'none') {
+      const magnitude = parseNonNegativePtToPx(draftSpecial);
+
+      if (magnitude === undefined) return;
+      if (magnitude && magnitude > 0) {
+        firstLinePx = specialMode === 'hanging' ? -magnitude : magnitude;
+      }
+    }
+
+    editor.plugin(IndentPlugin).update.setParagraphIndent({
+      ...(indentSnapshot.isList
+        ? {}
+        : { firstLineIndent: firstLinePx, indentStart: startPx }),
+      indentEnd: endPx,
+    });
+    setOpen(false);
+    editor.api.dom.focus();
+  };
+
+  const handleReset = () => {
+    if (editor.read.view.isReadOnly()) return;
+
+    editor.plugin(IndentPlugin).update.clear();
+    setDraftLeft('');
+    setDraftRight('');
+    setSpecialMode('none');
+    setDraftSpecial('');
+    setOpen(false);
+    editor.api.dom.focus();
+  };
+
+  return (
+    <ToolbarSplitButton pressed={open}>
+      <ToolbarSplitButtonPrimary
+        {...props}
+        aria-label={props['aria-label'] ?? 'Indent'}
+        disabled={isDisabled}
+        title={props.title ?? 'Indent'}
+        onClick={() => {
+          if (readOnly) return;
+
+          indent.update.increase();
+          editor.api.dom.focus();
+        }}
+      >
+        <IndentIcon className="[&:dir(rtl)]:-scale-x-100" />
+      </ToolbarSplitButtonPrimary>
+
+      <DropdownMenu open={open} onOpenChange={handleOpenChange} modal={false}>
+        <DropdownMenuTrigger disabled={isDisabled}>
+          <ToolbarSplitButtonSecondary
+            aria-label="Indentation options"
+            disabled={isDisabled}
+            title="Indentation options"
+          >
+            <ChevronDownIcon className="size-3.5 text-muted-foreground" />
+          </ToolbarSplitButtonSecondary>
+        </DropdownMenuTrigger>
+
+        <DropdownMenuContent
+          align="start"
+          className="w-64 p-3"
+          onFinalFocus={(event) => {
+            event.preventDefault();
+            editor.api.dom.focus();
+          }}
+        >
+          <form className="flex flex-col gap-2.5" onSubmit={handleApply}>
+            <div className="font-medium text-muted-foreground text-xs">
+              Indentation options (pt)
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="flex flex-col gap-1">
+                <label
+                  className="text-muted-foreground text-xs"
+                  htmlFor={leftInputId}
+                >
+                  Left
+                </label>
+                <Input
+                  id={leftInputId}
+                  className="h-7 px-2 text-xs"
+                  disabled={indentSnapshot.isList}
+                  min={0}
+                  placeholder="0"
+                  step="any"
+                  type="number"
+                  value={draftLeft}
+                  onChange={(event) => setDraftLeft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Escape') event.stopPropagation();
+                  }}
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label
+                  className="text-muted-foreground text-xs"
+                  htmlFor={rightInputId}
+                >
+                  Right
+                </label>
+                <Input
+                  id={rightInputId}
+                  className="h-7 px-2 text-xs"
+                  min={0}
+                  placeholder="0"
+                  step="any"
+                  type="number"
+                  value={draftRight}
+                  onChange={(event) => setDraftRight(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Escape') event.stopPropagation();
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <div className="text-muted-foreground text-xs">Special</div>
+              <div
+                aria-label="Special indent"
+                className="grid grid-cols-3 gap-1"
+                role="group"
+              >
+                {(
+                  [
+                    ['none', 'None'],
+                    ['first-line', 'First line'],
+                    ['hanging', 'Hanging'],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <Button
+                    key={mode}
+                    aria-pressed={specialMode === mode}
+                    className="h-7 px-1.5 text-xs"
+                    disabled={indentSnapshot.isList}
+                    size="xs"
+                    type="button"
+                    variant={specialMode === mode ? 'secondary' : 'ghost'}
+                    onClick={() => {
+                      setSpecialMode(mode);
+                      if (mode === 'none') {
+                        setDraftSpecial('');
+                      } else if (!draftSpecial) {
+                        setDraftSpecial(DEFAULT_SPECIAL_INDENT_PT);
+                      }
+                    }}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+              {specialMode !== 'none' && (
+                <div className="flex items-center gap-2 pt-0.5">
+                  <label
+                    className="text-muted-foreground text-xs"
+                    htmlFor={specialInputId}
+                  >
+                    By (pt)
+                  </label>
+                  <Input
+                    id={specialInputId}
+                    className="h-7 flex-1 px-2 text-xs"
+                    disabled={indentSnapshot.isList}
+                    min={0}
+                    placeholder={DEFAULT_SPECIAL_INDENT_PT}
+                    step="any"
+                    type="number"
+                    value={draftSpecial}
+                    onChange={(event) => setDraftSpecial(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Escape') event.stopPropagation();
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-1.5 pt-0.5">
+              <Button
+                size="xs"
+                type="button"
+                variant="ghost"
+                onClick={handleReset}
+              >
+                Reset
+              </Button>
+              <Button size="xs" type="submit" variant="secondary">
+                Apply
+              </Button>
+            </div>
+          </form>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </ToolbarSplitButton>
+  );
+}
+
+export function OutdentToolbarButton(
+  props: React.ComponentProps<typeof ToolbarButton>
+) {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const indent = editor.plugin(IndentPlugin);
+
+  if (!indent.installed) return null;
+
+  return (
+    <ToolbarButton
+      {...props}
+      disabled={props.disabled || readOnly}
+      tooltip="Outdent"
+      onClick={() => {
+        if (readOnly) return;
+
+        indent.update.decrease();
+        editor.api.dom.focus();
+      }}
+    >
+      <OutdentIcon className="[&:dir(rtl)]:-scale-x-100" />
+    </ToolbarButton>
+  );
+}

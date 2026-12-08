@@ -1,0 +1,481 @@
+'use client';
+
+import * as CalendarPrimitive from '@ui-sdk/react/calendar';
+import { cn } from 'cn';
+import {
+  AlarmClockIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+} from 'lucide-react';
+import { formatDateValue, parseCanonicalDateValue } from 'platejs/date';
+import { DatePlugin } from 'platejs/date/react';
+import {
+  EditorElement,
+  type EditorElementProps,
+  useEditorReadOnly,
+} from 'platejs/react';
+import * as React from 'react';
+import { Button, buttonVariants } from '@/components/ui/button';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
+import {
+  type DateReminderValue,
+  formatDateChipLabel,
+  formatDateReminderValue,
+  isReminderPastDue,
+  parseDateReminderValue,
+  REMINDER_PRESETS,
+  type ReminderPreset,
+  TIME_OPTIONS,
+} from '@/lib/date-reminder';
+import { inlineSuggestionVariants } from '@/lib/inline-suggestion';
+
+// Without a time, only day-based reminders make sense.
+const DAY_REMINDER_PRESETS = new Set<ReminderPreset>(['on-day', '1d']);
+const DEFAULT_TIME = '09:00';
+
+function DateReminderControls({
+  value,
+  onChange,
+}: {
+  value: DateReminderValue;
+  onChange: (next: DateReminderValue) => void;
+}) {
+  const timeSwitchId = React.useId();
+  const presets = value.time
+    ? REMINDER_PRESETS
+    : REMINDER_PRESETS.filter((preset) =>
+        DAY_REMINDER_PRESETS.has(preset.value)
+      );
+
+  return (
+    <div className="flex flex-col gap-2 border-t px-3 py-2.5 text-sm">
+      <div className="flex h-7 items-center justify-between gap-2">
+        <label className="text-muted-foreground" htmlFor={timeSwitchId}>
+          Include time
+        </label>
+        <Switch
+          checked={value.time !== undefined}
+          id={timeSwitchId}
+          size="sm"
+          onCheckedChange={(checked) => {
+            onChange({
+              ...value,
+              remind:
+                !checked &&
+                value.remind &&
+                !DAY_REMINDER_PRESETS.has(value.remind)
+                  ? 'on-day'
+                  : value.remind,
+              time: checked ? (value.time ?? DEFAULT_TIME) : undefined,
+            });
+          }}
+        />
+      </div>
+      {value.time ? (
+        <div className="flex h-7 items-center justify-between gap-2">
+          <span className="text-muted-foreground">Time</span>
+          <Select
+            value={value.time}
+            onValueChange={(time) => {
+              if (typeof time === 'string') onChange({ ...value, time });
+            }}
+          >
+            <SelectTrigger
+              aria-label="Time"
+              className="h-7 gap-1 px-2 data-[size=sm]:h-7 [&_svg]:size-3.5"
+              size="sm"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="max-h-60">
+              {TIME_OPTIONS.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      ) : null}
+      <div className="flex h-7 items-center justify-between gap-2">
+        <span className="text-muted-foreground">Remind</span>
+        <Select
+          value={value.remind ?? 'none'}
+          onValueChange={(remind) => {
+            if (typeof remind !== 'string') return;
+
+            onChange({
+              ...value,
+              remind:
+                remind === 'none' ? undefined : (remind as ReminderPreset),
+            });
+          }}
+        >
+          <SelectTrigger
+            aria-label="Remind"
+            className="h-7 gap-1 px-2 data-[size=sm]:h-7 [&_svg]:size-3.5"
+            size="sm"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="none">None</SelectItem>
+            {presets.map((preset) => (
+              <SelectItem key={preset.value} value={preset.value}>
+                {preset.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      {value.remind ? (
+        <Button
+          className="h-7 justify-start px-2 text-muted-foreground"
+          size="sm"
+          variant="ghost"
+          onClick={() => onChange({ ...value, remind: undefined })}
+        >
+          Clear reminder
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function DateCalendarDropdown({
+  controller,
+  kind,
+}: {
+  controller: CalendarPrimitive.CalendarController;
+  kind: 'month' | 'year';
+}) {
+  const CalendarSelect =
+    kind === 'month'
+      ? CalendarPrimitive.CalendarMonthSelect
+      : CalendarPrimitive.CalendarYearSelect;
+
+  return (
+    <CalendarSelect
+      render={(_props, state) => (
+        <Select
+          disabled={state.disabled}
+          value={String(state.value)}
+          onValueChange={(nextValue) => {
+            if (nextValue == null) return;
+
+            const [year, month] = controller.getMonth().split('-');
+
+            controller.setMonth(
+              kind === 'month'
+                ? `${year}-${nextValue.padStart(2, '0')}`
+                : `${nextValue}-${month}`,
+              { reason: 'select-change' }
+            );
+          }}
+        >
+          <SelectTrigger
+            aria-label={kind === 'month' ? 'Month' : 'Year'}
+            className="h-7 gap-1 px-2 font-medium data-[size=sm]:h-7 [&_svg]:size-3.5"
+            size="sm"
+          >
+            <SelectValue>
+              {state.options.find((option) => option.value === state.value)
+                ?.label ?? state.value}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent className="max-h-60">
+            {state.options.map((option) => (
+              <SelectItem
+                key={option.value}
+                disabled={option.disabled}
+                value={String(option.value)}
+              >
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+    />
+  );
+}
+
+export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
+  const { editor, element } = props;
+  const readOnly = useEditorReadOnly();
+  const openRef = React.useRef(false);
+  const openAtPointerDownRef = React.useRef(false);
+  const pickedRef = React.useRef(false);
+  const [open, setOpen] = React.useState(false);
+  const [calendarController] = React.useState(() =>
+    CalendarPrimitive.createCalendarController()
+  );
+  const parsed = parseDateReminderValue(element.value);
+  const selectedIso = parsed?.date ?? null;
+  const selectedDate = selectedIso
+    ? parseCanonicalDateValue(selectedIso)
+    : undefined;
+  const year = new Date().getFullYear();
+  const selectedYear = selectedDate?.getFullYear() ?? year;
+  const minIso = `${Math.min(year - 100, selectedYear)}-01-01`;
+  const maxIso = `${Math.max(year + 100, selectedYear)}-12-31`;
+
+  const setOpenState = React.useCallback((nextOpen: boolean) => {
+    openRef.current = nextOpen;
+    setOpen(nextOpen);
+  }, []);
+
+  React.useEffect(() => {
+    if (!open) return;
+
+    const view =
+      editor.api.dom.resolveWindow() ??
+      (typeof window === 'undefined' ? null : window);
+
+    if (!view) return;
+
+    const frame = view.requestAnimationFrame(() => {
+      calendarController.focus();
+    });
+
+    return () => view.cancelAnimationFrame(frame);
+  }, [calendarController, editor, open]);
+
+  const confirmDate = React.useCallback(
+    (day: string) => {
+      const point = editor.read.points.after(element);
+      const value = formatDateReminderValue({
+        ...parseDateReminderValue(element.value),
+        date: day,
+      });
+
+      // Move the selection before saving, so undoing the save
+      // keeps the caret outside the chip.
+      if (point) editor.update.selection.set(point);
+      if (value !== element.value) {
+        editor.update.nodes.set({ value }, { at: element });
+      }
+      pickedRef.current = true;
+      setOpenState(false);
+    },
+    [editor, element, setOpenState]
+  );
+
+  const reminder = parsed?.remind !== undefined;
+  const className = cn(
+    'w-fit rounded-sm px-1',
+    reminder
+      ? cn(
+          'inline-flex items-center gap-1',
+          isReminderPastDue(element.value)
+            ? 'bg-destructive/10 text-destructive'
+            : 'bg-blue-500/10 text-blue-700 hover:bg-blue-500/15 dark:bg-blue-500/15 dark:text-blue-400'
+        )
+      : 'bg-muted text-muted-foreground',
+    inlineSuggestionVariants({ on: 'parent' })
+  );
+  const label = (
+    <>
+      {reminder ? <AlarmClockIcon className="size-3.5 shrink-0" /> : null}
+      {formatDateChipLabel(element.value)}
+    </>
+  );
+
+  return (
+    <EditorElement
+      {...props}
+      className="inline-block indent-0"
+      attributes={{
+        ...props.attributes,
+        contentEditable: false,
+      }}
+    >
+      {readOnly ? (
+        <span className={className}>{label}</span>
+      ) : (
+        <Popover open={open} onOpenChange={setOpenState}>
+          <PopoverTrigger
+            className={cn('cursor-pointer', className)}
+            contentEditable={false}
+            draggable={!open}
+            onClick={(event) => {
+              const beganOpen =
+                event.detail === 0
+                  ? openRef.current
+                  : openAtPointerDownRef.current;
+
+              if (beganOpen) return;
+
+              event.preventDefault();
+              pickedRef.current = false;
+              setOpenState(true);
+            }}
+            onFocus={() => {
+              if (!pickedRef.current) return;
+
+              // The popover returns focus to the chip on close; after a
+              // picked day, hand typing back to the caret after the date.
+              pickedRef.current = false;
+              editor.api.dom.focus();
+            }}
+            onPointerDown={() => {
+              openAtPointerDownRef.current = openRef.current;
+            }}
+            type="button"
+          >
+            {label}
+          </PopoverTrigger>
+          <PopoverContent
+            className="w-72 p-0"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 border-b px-3 py-2 text-sm">
+              <span className="truncate font-medium">
+                {parsed
+                  ? formatDateChipLabel(element.value, { relative: false })
+                  : element.value}
+              </span>
+              <Button
+                className="h-7 px-2"
+                size="sm"
+                variant="ghost"
+                onClick={() => confirmDate(formatDateValue(new Date()))}
+              >
+                Today
+              </Button>
+            </div>
+            <CalendarPrimitive.Calendar
+              className="group/calendar w-full bg-transparent p-3 [--cell-radius:var(--radius-md)] [--cell-size:--spacing(8)]"
+              controller={calendarController}
+              deselectable={false}
+              max={maxIso}
+              min={minIso}
+              mode="single"
+              showOutsideDays
+              value={selectedIso}
+              onValueChange={(nextValue) => {
+                if (typeof nextValue === 'string') {
+                  confirmDate(nextValue);
+                }
+              }}
+            >
+              <div className="relative flex flex-col gap-4">
+                <div className="pointer-events-none absolute inset-x-0 top-0 flex w-full items-center justify-between gap-1">
+                  <CalendarPrimitive.CalendarPrevious
+                    className={cn(
+                      buttonVariants({ variant: 'ghost' }),
+                      'pointer-events-auto z-10 size-(--cell-size) select-none p-0 data-disabled:opacity-50'
+                    )}
+                  >
+                    <ChevronLeftIcon className="size-4 rtl:rotate-180" />
+                  </CalendarPrimitive.CalendarPrevious>
+                  <CalendarPrimitive.CalendarNext
+                    className={cn(
+                      buttonVariants({ variant: 'ghost' }),
+                      'pointer-events-auto z-10 size-(--cell-size) select-none p-0 data-disabled:opacity-50'
+                    )}
+                  >
+                    <ChevronRightIcon className="size-4 rtl:rotate-180" />
+                  </CalendarPrimitive.CalendarNext>
+                </div>
+
+                <CalendarPrimitive.CalendarGrid className="w-full border-collapse">
+                  <caption className="mb-3">
+                    <div className="flex h-(--cell-size) w-full items-center justify-center gap-1.5 px-(--cell-size)">
+                      <DateCalendarDropdown
+                        controller={calendarController}
+                        kind="month"
+                      />
+                      <DateCalendarDropdown
+                        controller={calendarController}
+                        kind="year"
+                      />
+                    </div>
+                  </caption>
+                  <CalendarPrimitive.CalendarWeekdays className="[&>tr]:flex">
+                    {(index) => (
+                      <CalendarPrimitive.CalendarWeekday
+                        className="flex-1 select-none rounded-(--cell-radius) font-normal text-[0.8rem] text-muted-foreground"
+                        index={index}
+                      >
+                        {(state) => state.label.slice(0, 2)}
+                      </CalendarPrimitive.CalendarWeekday>
+                    )}
+                  </CalendarPrimitive.CalendarWeekdays>
+                  <CalendarPrimitive.CalendarWeeks className="[&>tr>td]:flex-1 [&>tr]:mt-2 [&>tr]:flex [&>tr]:w-full">
+                    {(cell) => (
+                      <CalendarPrimitive.CalendarDay
+                        className={cn(
+                          'group/day relative aspect-square h-full w-full select-none rounded-(--cell-radius) p-0 text-center outline-none',
+                          'data-today:rounded-(--cell-radius) data-today:bg-muted data-today:text-foreground',
+                          'data-outside:text-muted-foreground',
+                          'data-disabled:text-muted-foreground data-disabled:opacity-50'
+                        )}
+                        value={cell.date}
+                        onClick={() => {
+                          if (cell.date === selectedIso) {
+                            confirmDate(cell.date);
+                          }
+                        }}
+                        onKeyDown={(event) => {
+                          if (
+                            cell.date === selectedIso &&
+                            (event.key === 'Enter' || event.key === ' ')
+                          ) {
+                            event.preventDefault();
+                            confirmDate(cell.date);
+                          }
+                        }}
+                      >
+                        {(state) => (
+                          <span
+                            className={cn(
+                              buttonVariants({
+                                size: 'icon',
+                                variant: 'ghost',
+                              }),
+                              'relative isolate z-10 flex aspect-square size-auto w-full min-w-(--cell-size) flex-col border-0 font-normal leading-none group-focus-visible/day:z-10 group-focus-visible/day:ring-[3px] group-focus-visible/day:ring-ring/50 data-[selected-single=true]:bg-primary data-[selected-single=true]:text-primary-foreground data-[selected-single=true]:hover:bg-primary/90 data-[selected-single=true]:hover:text-primary-foreground'
+                            )}
+                            data-selected-single={state.selected}
+                          >
+                            {state.label}
+                          </span>
+                        )}
+                      </CalendarPrimitive.CalendarDay>
+                    )}
+                  </CalendarPrimitive.CalendarWeeks>
+                </CalendarPrimitive.CalendarGrid>
+              </div>
+            </CalendarPrimitive.Calendar>
+            {parsed ? (
+              <DateReminderControls
+                value={parsed}
+                onChange={(next) => {
+                  editor.update.nodes.set(
+                    { value: formatDateReminderValue(next) },
+                    { at: element }
+                  );
+                }}
+              />
+            ) : null}
+          </PopoverContent>
+        </Popover>
+      )}
+      {props.children}
+    </EditorElement>
+  );
+}
+
+export const DateKit = [DatePlugin.configure({ component: DateElement })];

@@ -1,0 +1,2755 @@
+'use client';
+
+import { cn } from 'cn';
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  Columns2Icon,
+  CopyIcon,
+  GripVertical,
+  Link2Icon,
+  LockIcon,
+  LockOpenIcon,
+  PlusIcon,
+  ScissorsIcon,
+  SlidersHorizontalIcon,
+  Trash2Icon,
+} from 'lucide-react';
+import { type Element, ElementApi, type NodeKey, SelectionApi } from 'platejs';
+import { BaseCalloutPlugin } from 'platejs/callout';
+import {
+  BaseDndPlugin,
+  BLOCK_LINK_KEYS,
+  countBlocksText,
+  type DndBlockActions,
+  DUPLICATE_BLOCK_KEYS,
+} from 'platejs/dnd';
+import {
+  type ActiveEdgeDrop,
+  DndPlugin as BaseReactDndPlugin,
+  copyBlockLink as copyNativeBlockLink,
+  DndExternalDropProvider,
+  DndTableSelectionProvider,
+  type ExternalDropEdge,
+  type ExternalDropHandler,
+  readDndGutterTop,
+  setExternalDragGhost as setNativeExternalDragGhost,
+  startNativeBlockDrag,
+  useDndDropIndicator,
+  useDndTableCellSelection,
+} from 'platejs/dnd/react';
+import { BaseLockPlugin } from 'platejs/lock';
+import {
+  type Editor,
+  useEditor,
+  useEditorSelector,
+  type WrapRootProps,
+} from 'platejs/react';
+import { BaseTablePlugin } from 'platejs/table';
+import * as React from 'react';
+import { createPortal } from 'react-dom';
+import { toast } from 'sonner';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from '@/components/editor/dropdown-menu';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/editor/tooltip';
+import { Avatar, AvatarImage } from '@/components/ui/avatar';
+import {
+  type ShortcutKeys,
+  useFormatShortcut,
+} from '@/hooks/use-shortcut-props';
+
+export type { ExternalDropEdge, ExternalDropHandler };
+export { BLOCK_LINK_KEYS, DndExternalDropProvider, DUPLICATE_BLOCK_KEYS };
+
+const COMPACT_DRAG_TYPES = new Set([
+  'aiBlock',
+  'audio',
+  'board',
+  'callout',
+  'codeBlock',
+  'columnGroup',
+  'database',
+  'details',
+  'file',
+  'image',
+  'mediaEmbed',
+  'syncedBlock',
+  'table',
+  'video',
+]);
+
+const BLOCK_TYPE_LABELS: Record<string, string> = {
+  aiBlock: 'AI block',
+  codeBlock: 'Code block',
+  columnGroup: 'Columns',
+  details: 'Toggle',
+  horizontalRule: 'Divider',
+  mediaEmbed: 'Embed',
+  paragraph: 'Text',
+  syncedBlock: 'Synced block',
+  toc: 'Table of contents',
+};
+
+const LIST_TYPE_LABELS: Record<string, string> = {
+  bulleted: 'Bulleted list',
+  numbered: 'Numbered list',
+  task: 'To-do list',
+};
+
+/** A block's type as the block menu names it, such as `Heading 2`. */
+export const formatBlockTypeLabel = (element: Element) => {
+  const { level, listType, type } = element;
+
+  if (typeof listType === 'string' && LIST_TYPE_LABELS[listType]) {
+    return LIST_TYPE_LABELS[listType];
+  }
+  if (type === 'heading' && typeof level === 'number') {
+    return `Heading ${level}`;
+  }
+
+  const words = type
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .toLowerCase();
+
+  return (
+    BLOCK_TYPE_LABELS[type] ?? words.charAt(0).toUpperCase() + words.slice(1)
+  );
+};
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+const createGlyph = (document: Document, paths: readonly string[]) => {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+
+  svg.setAttribute('class', 'shrink-0 text-muted-foreground');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '14');
+
+  for (const d of paths) {
+    const path = document.createElementNS(SVG_NS, 'path');
+
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+
+  return svg;
+};
+
+const createCompactDragCard = (
+  document: Document,
+  { label, snippet }: { label: string; snippet: string }
+) => {
+  const card = document.createElement('div');
+  const title = document.createElement('div');
+  const text = document.createElement('span');
+
+  card.className =
+    'flex max-w-[260px] flex-col gap-0.5 rounded-lg border border-border/80 bg-popover px-3 py-2 text-popover-foreground shadow-md';
+  card.style.cssText =
+    'position:fixed;top:-1000px;left:-1000px;pointer-events:none;';
+  card.inert = true;
+  card.setAttribute('aria-hidden', 'true');
+  card.setAttribute('data-compact-drag-preview', '');
+  title.className = 'flex min-w-0 items-center gap-2 font-medium text-sm';
+  text.className = 'min-w-0 truncate';
+  text.textContent = label;
+  title.append(
+    createGlyph(document, ['M17 6H3', 'M21 12H3', 'M15 18H3']),
+    text
+  );
+  card.append(title);
+
+  if (snippet) {
+    const line = document.createElement('div');
+
+    line.className = 'min-w-0 truncate text-muted-foreground text-xs';
+    line.textContent = snippet;
+    card.append(line);
+  }
+
+  return card;
+};
+
+/**
+ * Start a native block drag from a handle and use the dragged blocks as the
+ * drag image, held at the pointer's offset from the first block. Tall or heavy
+ * blocks, such as tables and media, drag as a compact card instead.
+ */
+export const startBlockDrag = (
+  editor: Editor,
+  event: React.DragEvent,
+  element: Element
+) => {
+  startNativeBlockDrag(editor, event, element, {
+    compactTypes: COMPACT_DRAG_TYPES,
+    createCompactPreview: ({ count, document, element: dragged, snippet }) =>
+      createCompactDragCard(document, {
+        label: count > 1 ? `${count} blocks` : formatBlockTypeLabel(dragged),
+        snippet,
+      }),
+    createOverflowBadge: ({ document, overflow }) => {
+      const more = document.createElement('div');
+
+      more.className =
+        'mt-1 inline-flex rounded-full bg-muted px-2 py-0.5 font-medium text-muted-foreground text-xs';
+      more.textContent = `+${overflow} more`;
+
+      return more;
+    },
+  });
+};
+
+/**
+ * Use a compact pill, an icon and a label, as the drag image instead of the
+ * browser's snapshot of the dragged row.
+ */
+export const setExternalDragGhost = (
+  event: React.DragEvent | DragEvent,
+  { icon, label }: { icon?: string | null; label: string }
+) => {
+  setNativeExternalDragGhost(event, {
+    icon,
+    label,
+    render: ({ document, icon: glyphIcon, label: textLabel }) => {
+      const ghost = document.createElement('div');
+
+      ghost.className =
+        'inline-flex max-w-[220px] items-center gap-2 rounded-lg border border-border/80 bg-popover px-2.5 py-1.5 font-medium text-popover-foreground text-sm shadow-md';
+      ghost.style.cssText =
+        'position:fixed;top:-1000px;left:-1000px;pointer-events:none;';
+      ghost.inert = true;
+      ghost.setAttribute('aria-hidden', 'true');
+
+      const glyph = glyphIcon?.trim();
+
+      if (glyph) {
+        const emoji = document.createElement('span');
+
+        emoji.className = 'shrink-0 leading-none';
+        emoji.textContent = glyph;
+        ghost.append(emoji);
+      } else {
+        ghost.append(
+          createGlyph(document, [
+            'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z',
+            'M14 2v6h6M8 13h8M8 17h5',
+          ])
+        );
+      }
+
+      const text = document.createElement('span');
+
+      text.className = 'min-w-0 truncate';
+      text.textContent = textLabel;
+      ghost.append(text);
+
+      return ghost;
+    },
+  });
+};
+
+type HandleAction = {
+  disabled?: boolean;
+  icon: React.ReactNode;
+  /** A bound hotkey, printed for the current platform. */
+  keys?: ShortcutKeys;
+  label: string;
+  run: () => void;
+  shortcut?: string;
+};
+
+/**
+ * Optional page facts for the block menus. The app knows who edited the page
+ * and how its blocks are linked; the editor does not.
+ */
+export type BlockMenuMetadata = {
+  editedAt?: Date | number | string | null;
+  editedBy?: { avatarUrl?: string | null; name: string } | null;
+  /** The URL that opens the page at a block. Returns null when it has none. */
+  getBlockUrl?: (blockId: string) => string | null;
+};
+
+const BlockMenuMetadataContext = React.createContext<BlockMenuMetadata | null>(
+  null
+);
+
+/** Provides page facts to the block menus of the editor around it. */
+export function BlockMenuMetadataProvider({
+  children,
+  value,
+}: {
+  children: React.ReactNode;
+  value: BlockMenuMetadata;
+}) {
+  const editor = useEditor();
+  const { getBlockUrl } = value;
+
+  // The copy link shortcut runs outside React, so it reads the per-view store.
+  React.useEffect(() => {
+    const dnd = editor.plugin(BaseReactDndPlugin);
+
+    if (!dnd.installed) return;
+    const next = getBlockUrl ?? null;
+
+    dnd.viewStore.set({ getBlockUrl: next });
+
+    return () => {
+      if (dnd.viewStore.get('getBlockUrl') === next) {
+        dnd.viewStore.set({ getBlockUrl: null });
+      }
+    };
+  }, [editor, getBlockUrl]);
+
+  return (
+    <BlockMenuMetadataContext value={value}>
+      {children}
+    </BlockMenuMetadataContext>
+  );
+}
+
+export function useBlockMenuMetadata() {
+  return React.useContext(BlockMenuMetadataContext);
+}
+
+const fallbackHashBlockUrl = (blockId: string, win: Window) => {
+  const { origin, pathname, search } = win.location;
+
+  return `${origin}${pathname}${search}#${encodeURIComponent(blockId)}`;
+};
+
+/** Copies a URL that opens the page at `element`, and toasts the result. */
+export const copyBlockLink = (editor: Editor, element: Element) =>
+  copyNativeBlockLink(editor, element, {
+    fallbackUrl: fallbackHashBlockUrl,
+    onResult: ({ copied }) => {
+      if (copied) toast.success('Block link copied');
+      else toast.error('Could not copy block link');
+    },
+  });
+
+const readMenuBlocks = (editor: Editor) => {
+  const dnd = editor.plugin(BaseDndPlugin);
+
+  if (dnd.installed) return dnd.read.menuBlocks();
+  if (editor.read.selection.nodeMode()) return editor.read.selection.nodes();
+  if (!editor.read.selection()) return [];
+
+  return editor.read.nodes.blocks({ mode: 'highest' });
+};
+
+/** The selected block's type above the menu items, such as `Heading 1`. */
+export function BlockMenuHeader() {
+  const query = useBlockMenuQuery();
+  const label = useEditorSelector((editor) => {
+    const blocks = readMenuBlocks(editor);
+    const node = blocks[0]?.[0];
+
+    if (blocks.length > 1) return `${blocks.length} blocks`;
+
+    return ElementApi.isElement(node) ? formatBlockTypeLabel(node) : null;
+  });
+
+  if (query || !label) return null;
+
+  return (
+    <div
+      className="select-none truncate px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs"
+      data-slot="block-menu-header"
+    >
+      {label}
+    </div>
+  );
+}
+
+const countLabel = (count: number, noun: string) =>
+  `${count.toLocaleString()} ${noun}${count === 1 ? '' : 's'}`;
+
+const startOfDay = (date: Date) =>
+  new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+
+const formatEditedAt = (value: Date | number | string) => {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) return null;
+
+  const days = Math.round(
+    (startOfDay(new Date()) - startOfDay(date)) / 86_400_000
+  );
+  const time = date.toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+
+  if (days === 0) return `Today at ${time}`;
+  if (days === 1) return `Yesterday at ${time}`;
+
+  return date.toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+};
+
+/**
+ * Who last edited the page, when, and the selected blocks' word and character
+ * counts, below the menu items.
+ */
+export function BlockMenuFooter() {
+  const query = useBlockMenuQuery();
+  const metadata = useBlockMenuMetadata();
+  const counts = useEditorSelector((editor) => {
+    const { characters, words } = countBlocksText(readMenuBlocks(editor));
+
+    return `${countLabel(words, 'word')}, ${countLabel(characters, 'character')}`;
+  });
+
+  if (query) return null;
+
+  const editedBy = metadata?.editedBy;
+  const editedAt = metadata?.editedAt
+    ? formatEditedAt(metadata.editedAt)
+    : null;
+
+  return (
+    <div
+      className="-mx-1 mt-1 flex shrink-0 select-none flex-col gap-0.5 border-border/60 border-t px-3 pt-1.5 pb-1 text-muted-foreground text-xs tabular-nums"
+      data-slot="block-menu-footer"
+    >
+      {editedBy ? (
+        <>
+          <p className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0">Last edited by </span>
+            {editedBy.avatarUrl && (
+              <Avatar className="size-4 shrink-0">
+                <AvatarImage alt="" src={editedBy.avatarUrl} />
+              </Avatar>
+            )}
+            <span className="truncate font-medium text-foreground/80">
+              {editedBy.name}
+            </span>
+          </p>
+          {editedAt && <p>{editedAt}</p>}
+        </>
+      ) : (
+        editedAt && <p>Last edited {editedAt}</p>
+      )}
+      <p>{counts}</p>
+    </div>
+  );
+}
+
+/**
+ * Extra items for the block handle menu, placed among its core actions.
+ * `BlockMenuKit` provides them when installed, so `DndKit` alone still opens a
+ * complete menu.
+ */
+export type BlockHandleMenuExtension = {
+  /** Before Cut, such as Suggest edits. */
+  end?: React.ReactNode;
+  /** Inside Layout after the moves, such as Align and Indent. */
+  layout?: React.ReactNode;
+  /** Quick actions between Copy link and Delete, such as Comment and Ask AI. */
+  quickActions?: React.ReactNode;
+  /** Before Layout, such as Turn into and Color. */
+  start?: React.ReactNode;
+};
+
+export const BlockHandleMenuContext =
+  React.createContext<BlockHandleMenuExtension | null>(null);
+
+const BlockMenuQueryContext = React.createContext('');
+
+/** The block menu's search query, trimmed and lowercased. */
+export function useBlockMenuQuery() {
+  return React.useContext(BlockMenuQueryContext);
+}
+
+/** Whether any of `terms` matches the block menu's search query. */
+export function useBlockMenuMatch(...terms: readonly string[]) {
+  const query = useBlockMenuQuery();
+
+  return !query || terms.some((term) => term.toLowerCase().includes(query));
+}
+
+const firstMenuItem = (from: HTMLElement) =>
+  from
+    .closest('[role=menu]')
+    ?.querySelector<HTMLElement>(
+      '[role^=menuitem]:not([data-disabled]):not([aria-disabled=true])'
+    );
+
+/**
+ * A search field over a block menu's items. Items call `useBlockMenuMatch` to
+ * hide themselves; Enter runs the first match.
+ */
+export function BlockMenuSearch({
+  children,
+  footer,
+}: {
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+}) {
+  const [query, setQuery] = React.useState('');
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const normalizedQuery = query.trim().toLowerCase();
+
+  React.useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      inputRef.current?.focus({ preventScroll: true });
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  return (
+    <BlockMenuQueryContext value={normalizedQuery}>
+      <div className="shrink-0 px-1 pt-0.5 pb-1" data-slot="block-menu-search">
+        <input
+          ref={inputRef}
+          aria-label="Search actions"
+          className="h-7 w-full rounded-md border border-border/80 bg-muted/40 px-2 text-sm outline-none placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 [@media(pointer:coarse)]:text-base"
+          placeholder="Search actions..."
+          type="text"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === 'ArrowDown') {
+              event.preventDefault();
+              firstMenuItem(event.currentTarget)?.focus();
+            } else if (event.key === 'Enter') {
+              event.preventDefault();
+              firstMenuItem(event.currentTarget)?.click();
+            } else if (event.key !== 'Escape' && event.key !== 'Tab') {
+              event.stopPropagation();
+            }
+          }}
+        />
+      </div>
+      <div
+        className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain"
+        data-slot="block-menu-list"
+      >
+        {children}
+        <p className="hidden px-2 py-1.5 text-muted-foreground text-sm [[data-slot=block-menu-list]:not(:has([role^=menuitem]))>&]:block">
+          No actions
+        </p>
+      </div>
+      {footer}
+    </BlockMenuQueryContext>
+  );
+}
+
+function HandleActionItem({
+  action: { disabled, icon, keys, label, run, shortcut },
+}: {
+  action: HandleAction;
+}) {
+  const editor = useEditor();
+  const hotkey = useFormatShortcut()(keys);
+  const visible = useBlockMenuMatch(label);
+
+  if (!visible) return null;
+
+  const hint = hotkey?.label ?? shortcut;
+
+  return (
+    <DropdownMenuItem
+      aria-keyshortcuts={hotkey?.ariaKeyShortcuts}
+      disabled={disabled}
+      finalFocus={() => editor.api.dom.focus()}
+      onSelect={run}
+    >
+      {icon}
+      {label}
+      {hint && (
+        <DropdownMenuShortcut aria-hidden="true">{hint}</DropdownMenuShortcut>
+      )}
+    </DropdownMenuItem>
+  );
+}
+
+/** Separates block menu sections while no search filters them. */
+export function BlockMenuSeparator() {
+  return useBlockMenuQuery() ? null : (
+    <DropdownMenuSeparator className="mx-0" />
+  );
+}
+
+/**
+ * The menu primitives the block menu quick actions and Layout submenu render
+ * with: the handle menu's dropdown by default, or the context menu's.
+ */
+export type BlockMenuParts = {
+  Item: React.ComponentType<{
+    'aria-keyshortcuts'?: string;
+    children: React.ReactNode;
+    className?: string;
+    disabled?: boolean;
+    finalFocus?: () => void;
+    onSelect?: () => void;
+    variant?: 'default' | 'destructive';
+  }>;
+  Shortcut: React.ComponentType<{ children: React.ReactNode }>;
+  Sub: React.ComponentType<{ children: React.ReactNode }>;
+  SubContent: React.ComponentType<{
+    children: React.ReactNode;
+    className?: string;
+  }>;
+  SubTrigger: React.ComponentType<{
+    children: React.ReactNode;
+    disabled?: boolean;
+  }>;
+};
+
+const dropdownParts: BlockMenuParts = {
+  Item: DropdownMenuItem,
+  Shortcut: DropdownMenuShortcut,
+  Sub: DropdownMenuSub,
+  SubContent: DropdownMenuSubContent,
+  SubTrigger: DropdownMenuSubTrigger,
+};
+
+/**
+ * The row of `BlockMenuQuickAction` tiles under the block menu header. While
+ * the search filters, its actions render as labeled rows instead.
+ */
+export function BlockMenuQuickActions({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const query = useBlockMenuQuery();
+
+  if (query) return children;
+
+  return (
+    <TooltipProvider>
+      <div
+        aria-label="Quick actions"
+        className="flex gap-0.5 px-1 pb-1"
+        data-slot="block-menu-quick-actions"
+        role="group"
+      >
+        {children}
+      </div>
+    </TooltipProvider>
+  );
+}
+
+/**
+ * One quick action: an icon tile whose tooltip names it and its hotkey, or a
+ * row labeled `searchLabel` while the search filters.
+ */
+export function BlockMenuQuickAction({
+  disabled,
+  finalFocus,
+  icon,
+  keys,
+  label,
+  onSelect,
+  parts: { Item, Shortcut } = dropdownParts,
+  searchLabel = label,
+  shortcut,
+  variant,
+}: {
+  disabled?: boolean;
+  /** Runs after the menu closes, such as to move focus into a popover. */
+  finalFocus?: () => void;
+  icon: React.ReactNode;
+  /** A bound hotkey, printed for the current platform. */
+  keys?: ShortcutKeys;
+  label: string;
+  onSelect?: () => void;
+  parts?: BlockMenuParts;
+  searchLabel?: string;
+  shortcut?: string;
+  variant?: 'default' | 'destructive';
+}) {
+  const query = useBlockMenuQuery();
+  const hotkey = useFormatShortcut()(keys);
+  const visible = useBlockMenuMatch(label, searchLabel);
+
+  if (!visible) return null;
+
+  const hint = hotkey?.label ?? shortcut;
+
+  if (query) {
+    return (
+      <Item
+        aria-keyshortcuts={hotkey?.ariaKeyShortcuts}
+        disabled={disabled}
+        finalFocus={finalFocus}
+        variant={variant}
+        onSelect={onSelect}
+      >
+        {icon}
+        {searchLabel}
+        {hint && <Shortcut aria-hidden="true">{hint}</Shortcut>}
+      </Item>
+    );
+  }
+
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className="flex flex-1" />}>
+        <Item
+          aria-keyshortcuts={hotkey?.ariaKeyShortcuts}
+          aria-label={label}
+          className={cn(
+            'flex h-8! w-full flex-1 items-center justify-center rounded-md px-0! py-0! text-muted-foreground hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground [@media(pointer:coarse)]:h-9!',
+            variant === 'destructive' &&
+              'hover:bg-destructive/10 hover:text-destructive focus:bg-destructive/10 focus:text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive'
+          )}
+          data-quick-action=""
+          disabled={disabled}
+          finalFocus={finalFocus}
+          variant={variant}
+          onSelect={onSelect}
+        >
+          {icon}
+        </Item>
+      </TooltipTrigger>
+      <TooltipContent className="animate-none! transition-none!">
+        {label}
+        {hint && <span className="ms-2 opacity-60">{hint}</span>}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/**
+ * The Layout submenu: moves, then any alignment, indent and numbering items.
+ * While the search filters, its items render flat in the list instead.
+ */
+export function BlockMenuLayout({
+  children,
+  parts: { Sub, SubContent, SubTrigger } = dropdownParts,
+}: {
+  children: React.ReactNode;
+  parts?: BlockMenuParts;
+}) {
+  const query = useBlockMenuQuery();
+
+  if (query) return children;
+
+  return (
+    <Sub>
+      <SubTrigger>
+        <SlidersHorizontalIcon />
+        Layout
+      </SubTrigger>
+      <SubContent className="w-52 animate-none! rounded-xl border border-border/80 p-1 shadow-md transition-none! data-[state=closed]:animate-none! data-[state=open]:animate-none! data-closed:animate-none! data-open:animate-none! [&_[role^=menuitem]]:h-7 [&_[role^=menuitem]]:gap-2 [&_[role^=menuitem]]:py-0 [&_svg:not([class*=size-])]:size-4">
+        {children}
+      </SubContent>
+    </Sub>
+  );
+}
+
+/**
+ * A drag handle's actions. The handle opens it on click, which a drag never
+ * fires, so the anchor stays out of pointer events.
+ */
+const NO_ACTIONS: readonly HandleAction[] = [];
+
+export function HandleActionsMenu({
+  actions = NO_ACTIONS,
+  children,
+  className,
+  footer,
+  onOpenChange,
+  open,
+  rtl,
+  style,
+  triggerRef,
+}: {
+  actions?: readonly HandleAction[];
+  children?: React.ReactNode;
+  className?: string;
+  footer?: React.ReactNode;
+  onOpenChange: (open: boolean) => void;
+  open: boolean;
+  rtl: boolean;
+  style?: React.CSSProperties;
+  triggerRef?: React.RefObject<HTMLElement | null>;
+}) {
+  const editor = useEditor();
+
+  return (
+    <DropdownMenu
+      modal={false}
+      open={open}
+      triggerRef={triggerRef}
+      onOpenChange={onOpenChange}
+    >
+      <DropdownMenuTrigger tabIndex={-1}>
+        <span
+          aria-hidden
+          className={cn('pointer-events-none absolute', className)}
+          style={style}
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        className="flex max-h-[min(78dvh,640px)] w-[256px] max-w-[calc(100vw-16px)] animate-none! flex-col overflow-hidden rounded-xl border border-border/80 p-1 shadow-md transition-none! data-[state=closed]:animate-none! data-[state=open]:animate-none! data-closed:animate-none! data-open:animate-none! [&_[role^=menuitem]]:h-7 [&_[role^=menuitem]]:py-0 [&_svg:not([class*=size-])]:size-4"
+        data-editor-keep-selection-visible=""
+        side={rtl ? 'right' : 'left'}
+        onFinalFocus={(event) => {
+          event.preventDefault();
+          editor.api.dom.focus();
+        }}
+      >
+        <BlockMenuSearch footer={footer}>
+          <HandleActionItems actions={actions} />
+          {children}
+        </BlockMenuSearch>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** Renders handle actions, each hidden while the menu search skips it. */
+export function HandleActionItems({
+  actions,
+}: {
+  actions: readonly HandleAction[];
+}) {
+  return actions.map((action) => (
+    <HandleActionItem key={action.label} action={action} />
+  ));
+}
+
+// A slash plugin opens on typed input only, so the new block gets a real
+// beforeinput once the editor holds focus.
+const typeSlash = (editor: Editor) => {
+  const editorRoot = editor.api.dom.root();
+  const win = editor.api.dom.resolveWindow() as
+    | (Window & typeof globalThis)
+    | null;
+  const active = win?.document.activeElement ?? null;
+
+  if (
+    !editorRoot ||
+    !win ||
+    !active ||
+    !(active instanceof win.HTMLElement) ||
+    !active.isContentEditable ||
+    active.closest('[data-editor-root]') !== editorRoot
+  ) {
+    return;
+  }
+
+  active.dispatchEvent(
+    new win.InputEvent('beforeinput', {
+      bubbles: true,
+      cancelable: true,
+      data: '/',
+      inputType: 'insertText',
+    })
+  );
+};
+
+const addBlockBelow = (editor: Editor, element: Element) => {
+  let slash = false;
+
+  if (
+    !editor.plugin(BaseDndPlugin).api.insertBlockBelow(element, {
+      onInsert: ({ hasPlugin }) => {
+        slash = hasPlugin('slashCommand');
+      },
+    })
+  ) {
+    return;
+  }
+
+  editor.api.dom.focus();
+
+  if (slash) requestAnimationFrame(() => typeSlash(editor));
+};
+
+type HandleMenuState = DndBlockActions & { rtl: boolean };
+
+const HOVER_CLOSE_GRACE_MS = 175;
+const EMPTY_NODE_KEYS: readonly NodeKey[] = [];
+
+const ADD_BLOCK_ICON = <PlusIcon className="size-4" />;
+const DRAG_HANDLE_ICON = <GripVertical />;
+const LOCK_HANDLE_ICON = <LockIcon />;
+
+const DND_BLOCK_STYLES = `
+[data-editor="true"] {
+  --node-selection-tint: color-mix(in oklab, var(--foreground) 7%, transparent);
+}
+.dark [data-editor="true"] {
+  --node-selection-tint: color-mix(in oklab, var(--foreground) 12%, transparent);
+}
+[data-editor="true"] [data-editor-node="element"][data-editor-dragging] {
+  opacity: 0.5;
+}
+[data-editor="true"] [data-editor-node="element"]:is([data-actions-open], [data-gutter-active]) {
+  border-radius: var(--radius-md);
+  background-color: color-mix(in oklab, var(--accent) 70%, transparent);
+  outline: 1px solid color-mix(in oklab, var(--ring) 50%, transparent);
+  outline-offset: 2px;
+}
+[data-editor="true"] [data-editor-node="element"][data-block-link-target] {
+  border-radius: var(--radius-md);
+  background-color: color-mix(in oklab, var(--primary) 12%, transparent);
+  outline: 1px solid color-mix(in oklab, var(--primary) 40%, transparent);
+  outline-offset: 2px;
+}
+[data-editor="true"] [data-editor-node="element"][data-actions-open] {
+  --node-selection-tint: transparent;
+}
+`;
+
+const isBlockDraggable = (
+  editor: Editor,
+  element: Element,
+  path: readonly number[]
+): boolean => {
+  if (
+    !editor
+      .plugin(BaseDndPlugin)
+      .read.isDraggable(element, { depth: path.length })
+  ) {
+    return false;
+  }
+
+  // First block inside a callout shares the emoji row, so hovering it
+  // should activate the callout's outer handle instead of overlapping
+  // the emoji.
+  if (path.length > 1 && path.at(-1) === 0) {
+    const callout = editor.plugin(BaseCalloutPlugin);
+    const parent = editor.read.nodes.parent(element)?.[0];
+
+    if (
+      callout.installed &&
+      ElementApi.isElement(parent) &&
+      parent.type === callout.schema.type
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const findBlockElement = (
+  editable: HTMLElement | null,
+  nodeKey: NodeKey
+): HTMLElement | null => {
+  if (!editable) return null;
+
+  const escapedKey = CSS.escape(nodeKey);
+  const match = editable.querySelector<HTMLElement>(
+    `[data-editor-node="element"][data-editor-node-key="${escapedKey}"]`
+  );
+
+  if (!match || match.closest('[data-editor="true"]') !== editable) {
+    return null;
+  }
+
+  return match;
+};
+
+let markerMeasureContext: CanvasRenderingContext2D | null | undefined;
+
+const measureMarkerTextWidth = (
+  doc: Document,
+  text: string,
+  font: string
+): number => {
+  if (markerMeasureContext === undefined) {
+    markerMeasureContext = doc.createElement('canvas').getContext('2d');
+  }
+  if (!markerMeasureContext) return 0;
+
+  markerMeasureContext.font = font;
+
+  return markerMeasureContext.measureText(text).width;
+};
+
+const toAlphabeticMarker = (ordinal: number, upper: boolean): string => {
+  if (ordinal <= 0) return String(ordinal);
+
+  let n = Math.trunc(ordinal);
+  let out = '';
+
+  while (n > 0) {
+    n -= 1;
+    out = String.fromCharCode((upper ? 65 : 97) + (n % 26)) + out;
+    n = Math.floor(n / 26);
+  }
+
+  return out;
+};
+
+const toRomanMarker = (ordinal: number, upper: boolean): string => {
+  if (ordinal <= 0 || ordinal >= 4000) return String(ordinal);
+
+  const numerals: ReadonlyArray<readonly [number, string]> = [
+    [1000, 'm'],
+    [900, 'cm'],
+    [500, 'd'],
+    [400, 'cd'],
+    [100, 'c'],
+    [90, 'xc'],
+    [50, 'l'],
+    [40, 'xl'],
+    [10, 'x'],
+    [9, 'ix'],
+    [5, 'v'],
+    [4, 'iv'],
+    [1, 'i'],
+  ];
+  let n = Math.trunc(ordinal);
+  let out = '';
+
+  for (const [value, glyph] of numerals) {
+    while (n >= value) {
+      out += glyph;
+      n -= value;
+    }
+  }
+
+  return upper ? out.toUpperCase() : out;
+};
+
+const parseQuotedCssString = (value: string): string | null => {
+  const trimmed = value.trim();
+
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).replace(/\\(.)/g, '$1');
+  }
+
+  return null;
+};
+
+const readListMarkerOverhang = (
+  blockEl: HTMLElement,
+  blockRect: DOMRect,
+  blockStyle: CSSStyleDeclaration,
+  isRtl: boolean,
+  scaleX: number
+): number => {
+  const win = blockEl.ownerDocument.defaultView;
+
+  if (!win) return 0;
+
+  let markerHost: HTMLElement | null = null;
+  let markerStyle: CSSStyleDeclaration | null = null;
+  let listContainer: HTMLElement | null = null;
+
+  if (blockStyle.display === 'list-item') {
+    markerHost = blockEl;
+    markerStyle = blockStyle;
+    listContainer = blockEl;
+  } else {
+    const directList = blockEl.querySelector<HTMLElement>(
+      ':scope > ol, :scope > ul'
+    );
+    const directItem = directList?.querySelector<HTMLElement>(':scope > li');
+
+    if (directList && directItem) {
+      markerHost = directItem;
+      markerStyle = win.getComputedStyle(directItem);
+      listContainer = directList;
+    }
+  }
+
+  if (
+    !markerHost ||
+    !markerStyle ||
+    !listContainer ||
+    markerStyle.display !== 'list-item' ||
+    markerStyle.listStylePosition === 'inside' ||
+    markerStyle.listStyleType === 'none'
+  ) {
+    return 0;
+  }
+
+  const fontSize = Number.parseFloat(markerStyle.fontSize) || 16;
+  const { listStyleType } = markerStyle;
+  const customLabel =
+    listContainer.getAttribute('data-list-marker') ??
+    parseQuotedCssString(listStyleType);
+
+  let markerWidthCss: number;
+
+  if (customLabel !== null) {
+    const text = customLabel.endsWith(' ') ? customLabel : `${customLabel} `;
+
+    markerWidthCss =
+      measureMarkerTextWidth(blockEl.ownerDocument, text, markerStyle.font) +
+      Math.ceil(fontSize * 0.45);
+  } else if (
+    listStyleType === 'disc' ||
+    listStyleType === 'circle' ||
+    listStyleType === 'square' ||
+    listStyleType === 'disclosure-open' ||
+    listStyleType === 'disclosure-closed'
+  ) {
+    markerWidthCss = Math.ceil(fontSize * 1.25);
+  } else {
+    const startAttr = listContainer.getAttribute('start');
+    const ordinal = startAttr ? Number.parseInt(startAttr, 10) : 1;
+    const safeOrdinal = Number.isFinite(ordinal) ? ordinal : 1;
+    let formatted: string;
+
+    switch (listStyleType) {
+      case 'decimal-leading-zero': {
+        formatted = `${String(safeOrdinal).padStart(2, '0')}.`;
+        break;
+      }
+      case 'lower-alpha':
+      case 'lower-latin': {
+        formatted = `${toAlphabeticMarker(safeOrdinal, false)}.`;
+        break;
+      }
+      case 'upper-alpha':
+      case 'upper-latin': {
+        formatted = `${toAlphabeticMarker(safeOrdinal, true)}.`;
+        break;
+      }
+      case 'lower-roman': {
+        formatted = `${toRomanMarker(safeOrdinal, false)}.`;
+        break;
+      }
+      case 'upper-roman': {
+        formatted = `${toRomanMarker(safeOrdinal, true)}.`;
+        break;
+      }
+      default: {
+        formatted = `${safeOrdinal}.`;
+        break;
+      }
+    }
+
+    markerWidthCss =
+      measureMarkerTextWidth(
+        blockEl.ownerDocument,
+        formatted,
+        markerStyle.font
+      ) + Math.ceil(fontSize * 0.55);
+  }
+
+  if (markerHost === blockEl) return markerWidthCss;
+
+  const hostRect = markerHost.getBoundingClientRect();
+  const hostInsetCss = isRtl
+    ? (blockRect.right - hostRect.right) / (scaleX || 1)
+    : (hostRect.left - blockRect.left) / (scaleX || 1);
+
+  return Math.max(0, markerWidthCss - hostInsetCss);
+};
+
+const readLeadingChromeOverhang = (
+  blockEl: HTMLElement,
+  blockRect: DOMRect,
+  isRtl: boolean,
+  scaleX: number
+): number => {
+  let overhang = 0;
+
+  for (const chrome of blockEl.querySelectorAll<HTMLElement>(
+    '[contenteditable="false"]'
+  )) {
+    if (
+      chrome.hasAttribute('data-editor-root-chrome-ignore') ||
+      chrome.hasAttribute('data-table-overlay') ||
+      chrome.closest('[data-editor-node="element"]') !== blockEl
+    ) {
+      continue;
+    }
+
+    const rect = chrome.getBoundingClientRect();
+
+    if (rect.width === 0 || rect.height === 0) continue;
+
+    const delta = isRtl
+      ? (rect.right - blockRect.right) / (scaleX || 1)
+      : (blockRect.left - rect.left) / (scaleX || 1);
+
+    if (delta > overhang) overhang = delta;
+  }
+
+  return overhang;
+};
+
+// Anchors the delegated gutter outside the block's positive inline-start
+// margin, hanging first-line indent, outside CSS ::marker, and leading
+// non-editable chrome (todo checkboxes, toggle chevrons) so the handle aligns
+// with the document rail without overlapping markers.
+const readBlockLeadingOffsetCss = (
+  blockEl: HTMLElement,
+  blockRect: DOMRect,
+  blockStyle: CSSStyleDeclaration | undefined,
+  isRtl: boolean,
+  isTable: boolean,
+  scaleX: number
+): number => {
+  if (!blockStyle) return 0;
+
+  const marginStart = Math.max(
+    0,
+    Number.parseFloat(isRtl ? blockStyle.marginRight : blockStyle.marginLeft) ||
+      0
+  );
+  const textIndent = Number.parseFloat(blockStyle.textIndent) || 0;
+  const borderStart =
+    Number.parseFloat(
+      isRtl ? blockStyle.borderRightWidth : blockStyle.borderLeftWidth
+    ) || 0;
+  const paddingStart =
+    Number.parseFloat(
+      isRtl ? blockStyle.paddingRight : blockStyle.paddingLeft
+    ) || 0;
+  const hangingOverhang =
+    textIndent < 0 ? Math.max(0, -textIndent - borderStart - paddingStart) : 0;
+
+  if (isTable) {
+    // Table blocks with controls already shift their border-box via `-ms-4`.
+    return Math.max(marginStart, hangingOverhang);
+  }
+
+  const markerOverhang = readListMarkerOverhang(
+    blockEl,
+    blockRect,
+    blockStyle,
+    isRtl,
+    scaleX
+  );
+  const chromeOverhang = readLeadingChromeOverhang(
+    blockEl,
+    blockRect,
+    isRtl,
+    scaleX
+  );
+
+  return Math.max(marginStart, hangingOverhang, markerOverhang, chromeOverhang);
+};
+
+const resolveDraggableFromTarget = (
+  editor: Editor,
+  editable: HTMLElement,
+  target: EventTarget | null
+): {
+  blockEl: HTMLElement;
+  element: Element;
+  nodeKey: NodeKey;
+  path: readonly number[];
+} | null => {
+  const startNode =
+    target instanceof HTMLElement
+      ? target
+      : target instanceof Node
+        ? target.parentElement
+        : null;
+
+  if (!startNode || !editable.contains(startNode)) return null;
+
+  let current: HTMLElement | null = startNode.closest<HTMLElement>(
+    '[data-editor-node="element"]'
+  );
+
+  while (current && editable.contains(current)) {
+    if (current.closest('[data-editor="true"]') !== editable) return null;
+
+    const nodeKey = current.getAttribute(
+      'data-editor-node-key'
+    ) as NodeKey | null;
+
+    if (nodeKey) {
+      const entry = editor.read.nodes.get(nodeKey);
+
+      if (
+        entry &&
+        ElementApi.isElement(entry[0]) &&
+        isBlockDraggable(editor, entry[0], entry[1])
+      ) {
+        return {
+          blockEl: current,
+          element: entry[0],
+          nodeKey,
+          path: entry[1],
+        };
+      }
+    }
+
+    current =
+      current.parentElement?.closest<HTMLElement>(
+        '[data-editor-node="element"]'
+      ) ?? null;
+  }
+
+  return null;
+};
+
+const collectOwnLockedKeys = (editor: Editor): readonly NodeKey[] => {
+  if (!editor.plugin(BaseLockPlugin).installed) return EMPTY_NODE_KEYS;
+
+  const keys: NodeKey[] = [];
+  const visit = (nodes: readonly unknown[], parentPath: number[]) => {
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+
+      if (!ElementApi.isElement(node)) continue;
+
+      const path = [...parentPath, i];
+
+      if (node.locked === true && isBlockDraggable(editor, node, path)) {
+        const key = editor.key(node);
+
+        if (key) keys.push(key);
+      }
+
+      if (Array.isArray(node.children) && node.children.length > 0) {
+        visit(node.children, path);
+      }
+    }
+  };
+
+  visit(editor.read.children(), []);
+
+  return keys.length > 0 ? keys : EMPTY_NODE_KEYS;
+};
+
+const resolveSelectionDraggableKey = (editor: Editor): NodeKey | null => {
+  if (editor.read.selection.nodeMode()) return null;
+
+  const selection = editor.read.selection();
+
+  if (!selection || SelectionApi.isNode(selection)) return null;
+
+  const anchorPath = selection.anchor.path;
+
+  for (let depth = anchorPath.length - 1; depth >= 1; depth--) {
+    const path = anchorPath.slice(0, depth);
+    const node = editor.read.nodes.get(path)?.[0];
+
+    if (ElementApi.isElement(node) && isBlockDraggable(editor, node, path)) {
+      return editor.key(node) ?? null;
+    }
+  }
+
+  return null;
+};
+
+const sameNodeKeys = (left: readonly NodeKey[], right: readonly NodeKey[]) =>
+  left.length === right.length &&
+  left.every((key, index) => key === right[index]);
+
+type DndActiveMenu = Readonly<{
+  blockEl: HTMLElement | null;
+  editor: Editor;
+  element: Element;
+  menu: HandleMenuState;
+  menuExtension: BlockHandleMenuExtension | null;
+  nodeKey: NodeKey;
+}>;
+
+type DndOverlayStateValue = Readonly<{
+  activeMenu: DndActiveMenu | null;
+  editableRef: React.RefObject<HTMLDivElement | null>;
+  hasTableCellSelection: boolean;
+  hoveredKey: NodeKey | null;
+  lockedKeys: readonly NodeKey[];
+  nodeSelectedKeys: readonly NodeKey[];
+  onGutterButtonActive: (nodeKey: NodeKey, active: boolean) => void;
+  onGutterPointerEnter: (nodeKey: NodeKey) => void;
+  onGutterPointerLeave: (
+    nodeKey: NodeKey,
+    relatedTarget: EventTarget | null
+  ) => void;
+  onMenuOpenChange: (open: boolean) => void;
+  openMenu: (
+    event: React.MouseEvent<HTMLButtonElement>,
+    editor: Editor,
+    element: Element,
+    nodeKey: NodeKey,
+    menuExtension: BlockHandleMenuExtension | null
+  ) => void;
+  touchSelectedKey: NodeKey | null;
+}>;
+
+const DndOverlayStateContext = React.createContext<DndOverlayStateValue | null>(
+  null
+);
+
+function HandleActionsMenuContent({
+  editor,
+  element,
+  handleRef,
+  menu,
+  menuExtension: explicitMenuExtension,
+  onOpenChange,
+  open,
+}: {
+  editor: Editor;
+  element: Element;
+  handleRef: React.RefObject<HTMLButtonElement | null>;
+  menu: HandleMenuState;
+  menuExtension?: BlockHandleMenuExtension | null;
+  onOpenChange: (open: boolean) => void;
+  open: boolean;
+}) {
+  const contextMenuExtension = React.useContext(BlockHandleMenuContext);
+  const menuExtension = explicitMenuExtension ?? contextMenuExtension;
+  const dnd = editor.plugin(BaseDndPlugin);
+  const nodes = () => editor.read.transfer.nodes({ node: element });
+  const blockSelection = () => dnd.read.blockSelection(element);
+  const move = (to: 'next' | 'previous', announce: string) => {
+    editor.api.transfer.move({ announce, nodes: nodes(), to });
+  };
+  const setLocked = (locked: boolean) => {
+    const keys = nodes();
+
+    editor.update((tx) => {
+      const lock = tx.plugin(BaseLockPlugin);
+
+      for (const key of keys) {
+        if (locked) lock.lock({ at: key });
+        else lock.unlock({ at: key });
+      }
+    });
+  };
+  const besideActions: HandleAction[] = menu.beside.map(
+    ({ direction, to }) => ({
+      icon: <Columns2Icon />,
+      label:
+        direction === 'previous' ? 'Move beside previous' : 'Move beside next',
+      run: () => {
+        editor.api.transfer.move({
+          announce: 'Moved beside',
+          nodes: menu.keys,
+          to,
+        });
+      },
+    })
+  );
+  const lockAction: HandleAction[] = editor.plugin(BaseLockPlugin).installed
+    ? [
+        menu.lockState === 'own'
+          ? {
+              icon: <LockOpenIcon />,
+              label: 'Unlock block',
+              run: () => setLocked(false),
+            }
+          : menu.lockState === 'inherited'
+            ? {
+                disabled: true,
+                icon: <LockIcon />,
+                label: 'Locked by parent',
+                run: () => {},
+              }
+            : {
+                icon: <LockIcon />,
+                label: 'Lock block',
+                run: () => setLocked(true),
+              },
+      ]
+    : [];
+
+  return (
+    <HandleActionsMenu
+      className="start-0 top-(--editor-gutter-top) h-6 w-4.5"
+      footer={<BlockMenuFooter />}
+      open={open}
+      rtl={menu.rtl}
+      triggerRef={handleRef}
+      onOpenChange={onOpenChange}
+    >
+      <BlockMenuHeader />
+      <BlockMenuQuickActions>
+        <BlockMenuQuickAction
+          disabled={!menu.canDuplicate}
+          icon={<CopyIcon />}
+          keys={DUPLICATE_BLOCK_KEYS}
+          label="Duplicate"
+          onSelect={() => {
+            const at = blockSelection();
+
+            if (at) {
+              editor.update((tx) => {
+                tx.blocks.duplicate({ at });
+              });
+            }
+          }}
+        />
+        <BlockMenuQuickAction
+          icon={<Link2Icon />}
+          keys={BLOCK_LINK_KEYS}
+          label="Copy link"
+          searchLabel="Copy link to block"
+          onSelect={() => {
+            void copyBlockLink(editor, element);
+          }}
+        />
+        {menuExtension?.quickActions}
+        <BlockMenuQuickAction
+          disabled={!menu.canRemove}
+          icon={<Trash2Icon />}
+          label="Delete"
+          shortcut="Del"
+          variant="destructive"
+          onSelect={() => {
+            const at = blockSelection();
+
+            if (at) editor.update.nodes.remove({ at });
+          }}
+        />
+      </BlockMenuQuickActions>
+      <BlockMenuSeparator />
+      {menuExtension?.start}
+      <BlockMenuLayout>
+        <HandleActionItems
+          actions={[
+            {
+              disabled: !menu.canMoveUp,
+              icon: <ArrowUpIcon />,
+              label: 'Move up',
+              run: () => move('previous', 'Moved up'),
+            },
+            {
+              disabled: !menu.canMoveDown,
+              icon: <ArrowDownIcon />,
+              label: 'Move down',
+              run: () => move('next', 'Moved down'),
+            },
+            ...besideActions,
+          ]}
+        />
+        {menuExtension?.layout}
+      </BlockMenuLayout>
+      <BlockMenuSeparator />
+      {menuExtension?.end}
+      <HandleActionItems
+        actions={[
+          {
+            disabled: !menu.canRemove,
+            icon: <ScissorsIcon />,
+            label: 'Cut',
+            run: () => {
+              void editor.api.dom.clipboard.cut({ at: nodes() });
+            },
+          },
+          ...lockAction,
+        ]}
+      />
+    </HandleActionsMenu>
+  );
+}
+
+function DndBlockGutterOverlay({
+  activeMenu,
+  editableRef,
+  isHovered,
+  isNodeSelected,
+  isTouchSelected,
+  nodeKey,
+  onGutterButtonActive,
+  onGutterPointerEnter,
+  onGutterPointerLeave,
+  onMenuOpenChange,
+  openMenu,
+  ownLocked,
+}: {
+  activeMenu: DndActiveMenu | null;
+  editableRef: React.RefObject<HTMLDivElement | null>;
+  isHovered: boolean;
+  isNodeSelected: boolean;
+  isTouchSelected: boolean;
+  nodeKey: NodeKey;
+  onGutterButtonActive: (nodeKey: NodeKey, active: boolean) => void;
+  onGutterPointerEnter: (nodeKey: NodeKey) => void;
+  onGutterPointerLeave: (
+    nodeKey: NodeKey,
+    relatedTarget: EventTarget | null
+  ) => void;
+  onMenuOpenChange: (open: boolean) => void;
+  openMenu: DndOverlayStateValue['openMenu'];
+  ownLocked: boolean;
+}) {
+  const editor = useEditor();
+  const menuExtension = React.useContext(BlockHandleMenuContext);
+  const gutterRef = React.useRef<HTMLDivElement>(null);
+  const handleRef = React.useRef<HTMLButtonElement>(null);
+  const [tooltipOpen, setTooltipOpen] = React.useState(false);
+
+  const entry = useEditorSelector(
+    editor,
+    (innerEditor) => {
+      const found = innerEditor.read.nodes.get(nodeKey);
+
+      if (!found || !ElementApi.isElement(found[0])) return null;
+
+      return { element: found[0], path: found[1] };
+    },
+    {
+      equalityFn: (left, right) =>
+        left === right ||
+        (left !== null &&
+          right !== null &&
+          left.element === right.element &&
+          left.path.length === right.path.length &&
+          left.path.every((segment, index) => segment === right.path[index])),
+    }
+  );
+
+  const element = entry?.element ?? null;
+  const path = entry?.path ?? null;
+  const topLevel = path?.length === 1;
+  const table = editor.plugin(BaseTablePlugin);
+  const isTable =
+    element !== null && table.installed && element.type === table.schema.type;
+  const actionsOpen = activeMenu?.nodeKey === nodeKey;
+
+  React.useLayoutEffect(() => {
+    const gutterEl = gutterRef.current;
+    const editable = editableRef.current;
+
+    if (!gutterEl || !editable || !element) return;
+
+    const syncPosition = () => {
+      const blockEl = findBlockElement(editable, nodeKey);
+
+      if (!blockEl) {
+        gutterEl.style.visibility = 'hidden';
+        return;
+      }
+
+      const insideCell = blockEl.closest('td,th') !== null;
+      const gutterWidth = insideCell ? 12 : 22;
+
+      gutterEl.style.width = `${gutterWidth}px`;
+      gutterEl.toggleAttribute('data-dnd-inside-cell', insideCell);
+
+      const offsetParent = gutterEl.offsetParent as HTMLElement | null;
+      const blockRect = blockEl.getBoundingClientRect();
+      const win = blockEl.ownerDocument.defaultView;
+      const blockStyle = win?.getComputedStyle(blockEl);
+      const isRtl = (blockStyle?.direction ?? 'ltr') === 'rtl';
+      const nextDir = isRtl ? 'rtl' : 'ltr';
+
+      if (gutterEl.dir !== nextDir) {
+        gutterEl.dir = nextDir;
+      }
+
+      if (offsetParent) {
+        const parentRect = offsetParent.getBoundingClientRect();
+        const scaleX =
+          offsetParent.offsetWidth > 0
+            ? parentRect.width / offsetParent.offsetWidth
+            : 1;
+        const scaleY =
+          offsetParent.offsetHeight > 0
+            ? parentRect.height / offsetParent.offsetHeight
+            : 1;
+        const leadingOffset = readBlockLeadingOffsetCss(
+          blockEl,
+          blockRect,
+          blockStyle,
+          isRtl,
+          isTable,
+          scaleX || 1
+        );
+        const left = isRtl
+          ? (blockRect.right - parentRect.left) / (scaleX || 1) +
+            offsetParent.scrollLeft -
+            offsetParent.clientLeft +
+            leadingOffset
+          : (blockRect.left - parentRect.left) / (scaleX || 1) +
+            offsetParent.scrollLeft -
+            offsetParent.clientLeft -
+            gutterWidth -
+            leadingOffset;
+        const top =
+          (blockRect.top - parentRect.top) / (scaleY || 1) +
+          offsetParent.scrollTop -
+          offsetParent.clientTop;
+        const height = blockRect.height / (scaleY || 1);
+
+        gutterEl.style.left = `${left}px`;
+        gutterEl.style.top = `${top}px`;
+        gutterEl.style.height = `${height}px`;
+      } else {
+        const leadingOffset = readBlockLeadingOffsetCss(
+          blockEl,
+          blockRect,
+          blockStyle,
+          isRtl,
+          isTable,
+          1
+        );
+
+        gutterEl.style.left = isRtl
+          ? `${blockRect.right + leadingOffset}px`
+          : `${blockRect.left - gutterWidth - leadingOffset}px`;
+        gutterEl.style.top = `${blockRect.top}px`;
+        gutterEl.style.height = `${blockRect.height}px`;
+      }
+
+      const gutterTop = readDndGutterTop(editor, element, blockEl);
+
+      if (gutterTop !== null) {
+        gutterEl.style.setProperty(
+          '--editor-gutter-top',
+          `${Math.round(gutterTop)}px`
+        );
+      }
+
+      gutterEl.style.visibility = '';
+    };
+
+    syncPosition();
+
+    const blockEl = findBlockElement(editable, nodeKey);
+    const win = editable.ownerDocument.defaultView;
+    const resizeObserver =
+      typeof ResizeObserver === 'function'
+        ? new ResizeObserver(syncPosition)
+        : null;
+
+    if (resizeObserver) {
+      resizeObserver.observe(editable);
+      if (blockEl) resizeObserver.observe(blockEl);
+    }
+
+    const mutationObserver =
+      typeof MutationObserver === 'function' && blockEl
+        ? new MutationObserver(syncPosition)
+        : null;
+
+    if (mutationObserver && blockEl) {
+      mutationObserver.observe(blockEl, {
+        attributeFilter: ['data-list-marker', 'dir', 'start', 'style'],
+        attributes: true,
+        subtree: true,
+      });
+      mutationObserver.observe(editable, {
+        attributeFilter: ['dir'],
+        attributes: true,
+      });
+    }
+
+    win?.addEventListener('resize', syncPosition);
+    editable.addEventListener('scroll', syncPosition, true);
+
+    return () => {
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+      win?.removeEventListener('resize', syncPosition);
+      editable.removeEventListener('scroll', syncPosition, true);
+    };
+  }, [editableRef, editor, element, isTable, nodeKey, path]);
+
+  if (!element || !path) return null;
+
+  const handleButton = (
+    <button
+      ref={handleRef}
+      aria-expanded={actionsOpen}
+      aria-haspopup="menu"
+      aria-label={ownLocked ? 'Locked block actions' : 'Drag block'}
+      className={cn(
+        'pointer-events-auto absolute start-0 top-(--editor-gutter-top) flex h-6 in-data-dnd-inside-cell:w-3 w-4.5 cursor-grab items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground',
+        ownLocked && 'text-muted-foreground/70 [&_svg]:size-3.5'
+      )}
+      data-editor-prevent-deselect
+      data-editor-selectable
+      draggable
+      type="button"
+      onBlur={() => onGutterButtonActive(nodeKey, false)}
+      onClick={(event) => {
+        openMenu(event, editor, element, nodeKey, menuExtension);
+      }}
+      onContextMenu={(event) => {
+        editor.plugin(BaseDndPlugin).api.selectBlocks(element);
+
+        const editable = editableRef.current;
+        const contextTarget = editable?.parentElement;
+
+        if (!contextTarget || event.defaultPrevented) return;
+
+        const win = event.currentTarget.ownerDocument.defaultView;
+        const MouseEventCtor = win?.MouseEvent ?? MouseEvent;
+        const forwarded = new MouseEventCtor('contextmenu', {
+          bubbles: true,
+          button: event.button,
+          cancelable: true,
+          clientX: event.clientX,
+          clientY: event.clientY,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+          shiftKey: event.shiftKey,
+        });
+
+        if (!contextTarget.dispatchEvent(forwarded)) {
+          event.preventDefault();
+        }
+      }}
+      onDragStart={(event) => startBlockDrag(editor, event, element)}
+      onFocus={() => onGutterButtonActive(nodeKey, true)}
+      onPointerEnter={() => onGutterButtonActive(nodeKey, true)}
+      onPointerLeave={() => onGutterButtonActive(nodeKey, false)}
+    >
+      {ownLocked ? LOCK_HANDLE_ICON : DRAG_HANDLE_ICON}
+    </button>
+  );
+
+  return (
+    <Gutter
+      ref={gutterRef}
+      className={cn(
+        'start-auto end-auto',
+        (isHovered || actionsOpen || ownLocked) && 'flex! opacity-100',
+        isNodeSelected && 'flex!',
+        isTouchSelected &&
+          '[@media(hover:none)]:flex! [@media(hover:none)]:opacity-100'
+      )}
+      data-dnd-gutter-for={nodeKey}
+      data-locked={ownLocked ? 'true' : undefined}
+      onPointerEnter={() => onGutterPointerEnter(nodeKey)}
+      onPointerLeave={(event) =>
+        onGutterPointerLeave(nodeKey, event.relatedTarget)
+      }
+    >
+      {topLevel && (
+        <button
+          aria-label="Add block below"
+          className={cn(
+            'pointer-events-auto absolute end-full top-(--editor-gutter-top) hidden h-6 w-4.5 cursor-pointer items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground sm:flex [@media(hover:none)]:hidden',
+            ownLocked && !isHovered && 'opacity-0 focus-visible:opacity-100'
+          )}
+          data-editor-prevent-deselect
+          data-editor-selectable
+          type="button"
+          onBlur={() => onGutterButtonActive(nodeKey, false)}
+          onClick={() => addBlockBelow(editor, element)}
+          onFocus={() => onGutterButtonActive(nodeKey, true)}
+          onPointerEnter={() => onGutterButtonActive(nodeKey, true)}
+          onPointerLeave={() => onGutterButtonActive(nodeKey, false)}
+        >
+          {ADD_BLOCK_ICON}
+        </button>
+      )}
+      <Tooltip open={tooltipOpen} onOpenChange={setTooltipOpen}>
+        <TooltipTrigger render={handleButton} />
+        <TooltipContent>
+          {ownLocked
+            ? 'Locked block, Option/Alt-drag to copy, click for actions'
+            : 'Drag to move, click for actions'}
+        </TooltipContent>
+      </Tooltip>
+      {actionsOpen && activeMenu && (
+        <HandleActionsMenuContent
+          editor={activeMenu.editor}
+          element={activeMenu.element}
+          handleRef={handleRef}
+          menu={activeMenu.menu}
+          menuExtension={activeMenu.menuExtension}
+          open
+          onOpenChange={onMenuOpenChange}
+        />
+      )}
+    </Gutter>
+  );
+}
+
+type SharedHashHub = {
+  listeners: Set<() => void>;
+  onHashChange: () => void;
+};
+
+const SHARED_HASH_HUBS = new WeakMap<Window, SharedHashHub>();
+
+const subscribeSharedHashChange = (
+  win: Window,
+  listener: () => void
+): (() => void) => {
+  let hub = SHARED_HASH_HUBS.get(win);
+
+  if (!hub) {
+    const listeners = new Set<() => void>();
+    const onHashChange = () => {
+      for (const callback of listeners) callback();
+    };
+
+    win.addEventListener('hashchange', onHashChange);
+    hub = { listeners, onHashChange };
+    SHARED_HASH_HUBS.set(win, hub);
+  }
+  hub.listeners.add(listener);
+
+  return () => {
+    const activeHub = SHARED_HASH_HUBS.get(win);
+
+    if (!activeHub) return;
+    activeHub.listeners.delete(listener);
+    if (activeHub.listeners.size === 0) {
+      win.removeEventListener('hashchange', activeHub.onHashChange);
+      SHARED_HASH_HUBS.delete(win);
+    }
+  };
+};
+
+type SharedHoverNoneHub = {
+  listeners: Set<(matches: boolean) => void>;
+  media: MediaQueryList;
+  onChange: (event: MediaQueryListEvent) => void;
+};
+
+const SHARED_HOVER_NONE_HUBS = new WeakMap<Window, SharedHoverNoneHub>();
+
+const subscribeSharedHoverNone = (
+  win: Window,
+  onMatch: () => void
+): (() => void) => {
+  if (typeof win.matchMedia !== 'function') return () => {};
+
+  let hub = SHARED_HOVER_NONE_HUBS.get(win);
+
+  if (!hub) {
+    const media = win.matchMedia('(hover: none)');
+    const listeners = new Set<(matches: boolean) => void>();
+    const onChange = (event: MediaQueryListEvent) => {
+      for (const callback of listeners) callback(event.matches);
+    };
+
+    media.addEventListener?.('change', onChange);
+    hub = { listeners, media, onChange };
+    SHARED_HOVER_NONE_HUBS.set(win, hub);
+  }
+
+  if (hub.media.matches) onMatch();
+
+  const listener = (matches: boolean) => {
+    if (matches) onMatch();
+  };
+
+  hub.listeners.add(listener);
+
+  return () => {
+    const activeHub = SHARED_HOVER_NONE_HUBS.get(win);
+
+    if (!activeHub) return;
+    activeHub.listeners.delete(listener);
+    if (activeHub.listeners.size === 0) {
+      activeHub.media.removeEventListener?.('change', activeHub.onChange);
+      SHARED_HOVER_NONE_HUBS.delete(win);
+    }
+  };
+};
+
+type SharedDndStyleEntry = {
+  count: number;
+  element: HTMLStyleElement;
+};
+
+const SHARED_DND_STYLES = new WeakMap<Document, SharedDndStyleEntry>();
+
+const retainSharedDndStyles = (doc: Document): (() => void) => {
+  let entry = SHARED_DND_STYLES.get(doc);
+
+  if (!entry) {
+    const element = doc.createElement('style');
+
+    element.setAttribute('data-dnd-styles', '');
+    element.textContent = DND_BLOCK_STYLES;
+    (doc.head ?? doc.documentElement)?.append(element);
+    entry = { count: 0, element };
+    SHARED_DND_STYLES.set(doc, entry);
+  }
+  entry.count += 1;
+
+  return () => {
+    const active = SHARED_DND_STYLES.get(doc);
+
+    if (!active) return;
+    active.count -= 1;
+    if (active.count <= 0) {
+      active.element.remove();
+      SHARED_DND_STYLES.delete(doc);
+    }
+  };
+};
+
+const isInsideActiveGutter = (
+  node: EventTarget | null,
+  key: NodeKey
+): boolean => {
+  if (!(node instanceof Node)) return false;
+  const el = node instanceof HTMLElement ? node : node.parentElement;
+
+  return el?.closest(`[data-dnd-gutter-for="${CSS.escape(key)}"]`) !== null;
+};
+
+function DndOverlayProvider({
+  children,
+  editableRef,
+}: {
+  children: React.ReactNode;
+  editableRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  const editor = useEditor();
+  const hasTableCellSelection = useDndTableCellSelection();
+  const [activeMenu, setActiveMenu] = React.useState<DndActiveMenu | null>(
+    null
+  );
+  const [hoveredKey, setHoveredKey] = React.useState<NodeKey | null>(null);
+  const [touchActive, setTouchActive] = React.useState(false);
+
+  const hoveredKeyRef = React.useRef<NodeKey | null>(null);
+  const hoveredElRef = React.useRef<HTMLElement | null>(null);
+  const closeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+  const actionsOpenKeyRef = React.useRef<NodeKey | null>(null);
+
+  const nodeSelectedKeys = useEditorSelector(
+    (innerEditor) => {
+      if (!innerEditor.read.selection.nodeMode()) {
+        return EMPTY_NODE_KEYS;
+      }
+
+      const keys: NodeKey[] = [];
+
+      for (const [node, path] of innerEditor.read.selection.nodes()) {
+        if (
+          !ElementApi.isElement(node) ||
+          !isBlockDraggable(innerEditor, node, path)
+        ) {
+          continue;
+        }
+
+        const key = innerEditor.key(node);
+
+        if (key) keys.push(key);
+      }
+
+      return keys.length > 0 ? keys : EMPTY_NODE_KEYS;
+    },
+    { dependsOn: 'selection', equalityFn: sameNodeKeys }
+  );
+
+  const lockedKeys = useEditorSelector(collectOwnLockedKeys, {
+    dependsOn: 'document',
+    equalityFn: sameNodeKeys,
+  });
+
+  const touchSelectedKey = useEditorSelector(
+    (innerEditor) =>
+      touchActive ? resolveSelectionDraggableKey(innerEditor) : null,
+    { dependsOn: 'selection' }
+  );
+
+  React.useEffect(() => {
+    const win =
+      editableRef.current?.ownerDocument.defaultView ?? globalThis.window;
+
+    if (!win) return;
+
+    return subscribeSharedHoverNone(win, () => setTouchActive(true));
+  }, [editableRef]);
+
+  React.useLayoutEffect(() => {
+    const editable = editableRef.current;
+
+    if (!editable || nodeSelectedKeys.length === 0) return;
+
+    const marked: HTMLElement[] = [];
+
+    for (const key of nodeSelectedKeys) {
+      const targetEl = findBlockElement(editable, key);
+
+      if (!targetEl) continue;
+      targetEl.setAttribute('data-node-selected-gutter', '');
+      marked.push(targetEl);
+    }
+
+    return () => {
+      for (const el of marked) {
+        el.removeAttribute('data-node-selected-gutter');
+      }
+    };
+  }, [editableRef, nodeSelectedKeys]);
+
+  React.useLayoutEffect(() => {
+    const editable = editableRef.current;
+
+    if (!editable || lockedKeys.length === 0) return;
+
+    const marked: HTMLElement[] = [];
+
+    for (const key of lockedKeys) {
+      const targetEl = findBlockElement(editable, key);
+
+      if (!targetEl) continue;
+      targetEl.setAttribute('data-locked', 'true');
+      marked.push(targetEl);
+    }
+
+    return () => {
+      for (const el of marked) {
+        el.removeAttribute('data-locked');
+      }
+    };
+  }, [editableRef, lockedKeys]);
+
+  React.useLayoutEffect(() => {
+    const blockEl = activeMenu?.blockEl;
+
+    if (!blockEl) return;
+    blockEl.setAttribute('data-actions-open', '');
+
+    return () => {
+      blockEl.removeAttribute('data-actions-open');
+    };
+  }, [activeMenu]);
+
+  const cancelCloseTimer = React.useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    hoveredElRef.current?.removeAttribute('data-hover-grace');
+  }, []);
+
+  const clearHoverImmediate = React.useCallback(() => {
+    cancelCloseTimer();
+    const prev = hoveredElRef.current;
+
+    if (prev) {
+      prev.removeAttribute('data-hovered');
+      prev.removeAttribute('data-hover-grace');
+      prev.removeAttribute('data-gutter-active');
+      hoveredElRef.current = null;
+    }
+    hoveredKeyRef.current = null;
+    setHoveredKey(null);
+  }, [cancelCloseTimer]);
+
+  const scheduleHoverClose = React.useCallback(
+    (key: NodeKey, blockEl: HTMLElement) => {
+      if (hoveredKeyRef.current !== key || actionsOpenKeyRef.current === key) {
+        return;
+      }
+      cancelCloseTimer();
+      blockEl.setAttribute('data-hover-grace', '');
+      closeTimerRef.current = setTimeout(() => {
+        closeTimerRef.current = null;
+        if (
+          hoveredKeyRef.current !== key ||
+          actionsOpenKeyRef.current === key
+        ) {
+          return;
+        }
+        hoveredKeyRef.current = null;
+        hoveredElRef.current = null;
+        blockEl.removeAttribute('data-hovered');
+        blockEl.removeAttribute('data-hover-grace');
+        blockEl.removeAttribute('data-gutter-active');
+        setHoveredKey(null);
+      }, HOVER_CLOSE_GRACE_MS);
+    },
+    [cancelCloseTimer]
+  );
+
+  React.useEffect(() => cancelCloseTimer, [cancelCloseTimer]);
+
+  const onEditablePointerOver = React.useEffectEvent(
+    (editable: HTMLElement, event: PointerEvent) => {
+      const target = resolveDraggableFromTarget(editor, editable, event.target);
+
+      if (!target) return;
+
+      cancelCloseTimer();
+
+      const previous = hoveredElRef.current;
+
+      if (previous && previous !== target.blockEl) {
+        previous.removeAttribute('data-hovered');
+        previous.removeAttribute('data-hover-grace');
+        previous.removeAttribute('data-gutter-active');
+      }
+
+      hoveredElRef.current = target.blockEl;
+      hoveredKeyRef.current = target.nodeKey;
+      target.blockEl.setAttribute('data-hovered', '');
+      setHoveredKey((current) =>
+        current === target.nodeKey ? current : target.nodeKey
+      );
+    }
+  );
+
+  const onEditablePointerOut = React.useEffectEvent((event: PointerEvent) => {
+    const key = hoveredKeyRef.current;
+    const blockEl = hoveredElRef.current;
+
+    if (!key || !blockEl) return;
+
+    const related = event.relatedTarget;
+
+    if (related instanceof Node && blockEl.contains(related)) return;
+    if (isInsideActiveGutter(related, key)) return;
+
+    scheduleHoverClose(key, blockEl);
+  });
+
+  const onEditablePointerLeaveCapture = React.useEffectEvent(
+    (editable: HTMLElement, event: PointerEvent) => {
+      const key = hoveredKeyRef.current;
+      const blockEl = hoveredElRef.current;
+
+      if (!key || !blockEl) return;
+      if (event.target !== blockEl && event.target !== editable) return;
+      if (isInsideActiveGutter(event.relatedTarget, key)) return;
+
+      scheduleHoverClose(key, blockEl);
+    }
+  );
+
+  const onEditablePointerDown = React.useEffectEvent((event: PointerEvent) => {
+    if (event.pointerType === 'touch') {
+      setTouchActive(true);
+    }
+  });
+
+  const onEditableCleanup = React.useEffectEvent(() => {
+    clearHoverImmediate();
+  });
+
+  React.useEffect(() => {
+    const editable = editableRef.current;
+
+    if (!editable) return;
+
+    const handlePointerOver = (event: PointerEvent) =>
+      onEditablePointerOver(editable, event);
+    const handlePointerOut = (event: PointerEvent) =>
+      onEditablePointerOut(event);
+    const handlePointerLeaveCapture = (event: PointerEvent) =>
+      onEditablePointerLeaveCapture(editable, event);
+    const handlePointerDown = (event: PointerEvent) =>
+      onEditablePointerDown(event);
+
+    editable.addEventListener('pointerover', handlePointerOver);
+    editable.addEventListener('pointerout', handlePointerOut);
+    editable.addEventListener('pointerleave', handlePointerLeaveCapture, true);
+    editable.addEventListener('pointerdown', handlePointerDown);
+
+    return () => {
+      editable.removeEventListener('pointerover', handlePointerOver);
+      editable.removeEventListener('pointerout', handlePointerOut);
+      editable.removeEventListener(
+        'pointerleave',
+        handlePointerLeaveCapture,
+        true
+      );
+      editable.removeEventListener('pointerdown', handlePointerDown);
+      onEditableCleanup();
+    };
+  }, [editableRef]);
+
+  React.useEffect(() => {
+    if (!hoveredKey) return;
+
+    const doc = editableRef.current?.ownerDocument;
+
+    if (!doc) return;
+
+    // Keep hover alive while the pointer crosses the indent/marker corridor
+    // between an indented block and its rail-aligned gutter controls.
+    const handlePointerMove = (event: PointerEvent) => {
+      if (closeTimerRef.current === null) return;
+
+      const key = hoveredKeyRef.current;
+      const blockEl = hoveredElRef.current;
+
+      if (!key || !blockEl) return;
+
+      const gutterEl = doc.querySelector<HTMLElement>(
+        `[data-dnd-gutter-for="${CSS.escape(key)}"]`
+      );
+
+      if (!gutterEl) return;
+
+      const blockRect = blockEl.getBoundingClientRect();
+      const gutterRect = gutterEl.getBoundingClientRect();
+      const addButtonWing = 20;
+      const minX = Math.min(gutterRect.left - addButtonWing, blockRect.left);
+      const maxX = Math.max(gutterRect.right + addButtonWing, blockRect.right);
+      const minY = Math.min(gutterRect.top, blockRect.top) - 2;
+      const maxY = Math.max(gutterRect.bottom, blockRect.bottom) + 2;
+
+      if (
+        event.clientX >= minX &&
+        event.clientX <= maxX &&
+        event.clientY >= minY &&
+        event.clientY <= maxY
+      ) {
+        scheduleHoverClose(key, blockEl);
+      }
+    };
+
+    doc.addEventListener('pointermove', handlePointerMove, { passive: true });
+
+    return () => {
+      doc.removeEventListener('pointermove', handlePointerMove);
+    };
+  }, [editableRef, hoveredKey, scheduleHoverClose]);
+
+  const handleMenuOpenChange = React.useCallback((open: boolean) => {
+    if (!open) {
+      actionsOpenKeyRef.current = null;
+      setActiveMenu(null);
+    }
+  }, []);
+
+  const onGutterButtonActive = React.useCallback(
+    (nodeKey: NodeKey, active: boolean) => {
+      const blockEl =
+        hoveredKeyRef.current === nodeKey
+          ? hoveredElRef.current
+          : findBlockElement(editableRef.current, nodeKey);
+
+      blockEl?.toggleAttribute('data-gutter-active', active);
+    },
+    [editableRef]
+  );
+
+  const onGutterPointerEnter = React.useCallback(
+    (nodeKey: NodeKey) => {
+      if (hoveredKeyRef.current === nodeKey) {
+        cancelCloseTimer();
+      }
+    },
+    [cancelCloseTimer]
+  );
+
+  const onGutterPointerLeave = React.useCallback(
+    (nodeKey: NodeKey, relatedTarget: EventTarget | null) => {
+      const blockEl = hoveredElRef.current;
+
+      if (hoveredKeyRef.current !== nodeKey || !blockEl) return;
+      if (relatedTarget instanceof Node && blockEl.contains(relatedTarget)) {
+        return;
+      }
+
+      scheduleHoverClose(nodeKey, blockEl);
+    },
+    [scheduleHoverClose]
+  );
+
+  const openMenu = React.useCallback<DndOverlayStateValue['openMenu']>(
+    (event, targetEditor, element, nodeKey, menuExtension) => {
+      const dnd = targetEditor.plugin(BaseDndPlugin);
+
+      dnd.api.selectBlocks(element);
+      const actions = dnd.read.blockActions(element);
+      const buttonEl = event.currentTarget;
+      const blockEl = findBlockElement(editableRef.current, nodeKey);
+
+      actionsOpenKeyRef.current = nodeKey;
+      cancelCloseTimer();
+      setActiveMenu({
+        blockEl,
+        editor: targetEditor,
+        element,
+        menu: {
+          ...actions,
+          rtl:
+            buttonEl.ownerDocument.defaultView?.getComputedStyle(buttonEl)
+              .direction === 'rtl',
+        },
+        menuExtension,
+        nodeKey,
+      });
+    },
+    [cancelCloseTimer, editableRef]
+  );
+
+  const stateValue = React.useMemo<DndOverlayStateValue>(
+    () => ({
+      activeMenu,
+      editableRef,
+      hasTableCellSelection,
+      hoveredKey,
+      lockedKeys,
+      nodeSelectedKeys,
+      onGutterButtonActive,
+      onGutterPointerEnter,
+      onGutterPointerLeave,
+      onMenuOpenChange: handleMenuOpenChange,
+      openMenu,
+      touchSelectedKey,
+    }),
+    [
+      activeMenu,
+      editableRef,
+      handleMenuOpenChange,
+      hasTableCellSelection,
+      hoveredKey,
+      lockedKeys,
+      nodeSelectedKeys,
+      onGutterButtonActive,
+      onGutterPointerEnter,
+      onGutterPointerLeave,
+      openMenu,
+      touchSelectedKey,
+    ]
+  );
+
+  return (
+    <DndOverlayStateContext value={stateValue}>
+      {children}
+    </DndOverlayStateContext>
+  );
+}
+
+const BLOCK_LINK_HIGHLIGHT_MS = 2200;
+
+const decodeBlockHash = (hash: string): string | null => {
+  const raw = hash.startsWith('#') ? hash.slice(1) : hash;
+
+  if (!raw) return null;
+
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+};
+
+const findBlockKeyForHash = (
+  editor: Editor,
+  hashId: string
+): NodeKey | null => {
+  const byId = editor.read.nodes.byId(hashId);
+
+  if (byId) return byId.key;
+
+  const byKey = editor.read.nodes.get(hashId as NodeKey)?.[0];
+
+  return ElementApi.isElement(byKey) ? (editor.key(byKey) ?? null) : null;
+};
+
+function DndBlockHashTarget({
+  editor,
+  hashId,
+}: {
+  editor: Editor;
+  hashId: string;
+}) {
+  const appliedRef = React.useRef<NodeKey | null>(null);
+  const matchedKey = useEditorSelector(editor, (innerEditor) =>
+    findBlockKeyForHash(innerEditor, hashId)
+  );
+
+  React.useEffect(() => {
+    if (!matchedKey || appliedRef.current === matchedKey) return;
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let highlighted: HTMLElement | null = null;
+    const frame = requestAnimationFrame(() => {
+      const root = editor.api.dom.root();
+
+      if (!root) return;
+
+      const escapedKey = CSS.escape(matchedKey);
+      const targetEl = root.querySelector<HTMLElement>(
+        `[data-editor-node-key="${escapedKey}"]`
+      );
+
+      if (!targetEl) return;
+
+      appliedRef.current = matchedKey;
+      targetEl.scrollIntoView({ block: 'center' });
+      targetEl.setAttribute('data-block-link-target', '');
+      highlighted = targetEl;
+      timer = setTimeout(() => {
+        highlighted?.removeAttribute('data-block-link-target');
+        highlighted = null;
+      }, BLOCK_LINK_HIGHLIGHT_MS);
+    });
+
+    return () => {
+      cancelAnimationFrame(frame);
+      if (timer !== null) clearTimeout(timer);
+      highlighted?.removeAttribute('data-block-link-target');
+    };
+  }, [editor, matchedKey]);
+
+  return null;
+}
+
+function DndBlockHashNavigator({ editor }: { editor: Editor }) {
+  const [hashState, setHashState] = React.useState<{
+    id: string | null;
+    seq: number;
+  }>(() => {
+    const win = editor.api.dom.resolveWindow() ?? globalThis.window;
+
+    return {
+      id: win ? decodeBlockHash(win.location.hash) : null,
+      seq: 0,
+    };
+  });
+
+  React.useEffect(() => {
+    const win = editor.api.dom.resolveWindow() ?? globalThis.window;
+
+    if (!win) return;
+
+    const onHashChange = () => {
+      setHashState((current) => ({
+        id: decodeBlockHash(win.location.hash),
+        seq: current.seq + 1,
+      }));
+    };
+
+    return subscribeSharedHashChange(win, onHashChange);
+  }, [editor]);
+
+  if (!hashState.id) return null;
+
+  return (
+    <DndBlockHashTarget
+      key={`${hashState.seq}:${hashState.id}`}
+      editor={editor}
+      hashId={hashState.id}
+    />
+  );
+}
+
+function DndAfterEditable(): React.ReactElement | null {
+  const editor = useEditor();
+  const overlayState = React.useContext(DndOverlayStateContext);
+
+  React.useEffect(() => {
+    const doc =
+      overlayState?.editableRef.current?.ownerDocument ??
+      editor.api.dom.resolveWindow()?.document ??
+      globalThis.document;
+
+    if (!doc) return;
+
+    return retainSharedDndStyles(doc);
+  }, [editor, overlayState?.editableRef]);
+
+  const visibleKeys: NodeKey[] = [];
+  const lockedSet =
+    overlayState && overlayState.lockedKeys.length > 0
+      ? new Set(overlayState.lockedKeys)
+      : null;
+  const nodeSelectedSet =
+    overlayState && overlayState.nodeSelectedKeys.length > 0
+      ? new Set(overlayState.nodeSelectedKeys)
+      : null;
+
+  if (overlayState && !overlayState.hasTableCellSelection) {
+    const pushUnique = (key: NodeKey | null | undefined) => {
+      if (key && !visibleKeys.includes(key)) {
+        visibleKeys.push(key);
+      }
+    };
+
+    pushUnique(overlayState.hoveredKey);
+    pushUnique(overlayState.activeMenu?.nodeKey);
+    pushUnique(overlayState.touchSelectedKey);
+
+    for (const key of overlayState.nodeSelectedKeys) {
+      pushUnique(key);
+    }
+    for (const key of overlayState.lockedKeys) {
+      pushUnique(key);
+    }
+  }
+
+  return (
+    <>
+      <DndBlockHashNavigator editor={editor} />
+      <DropIndicator />
+      {overlayState &&
+        visibleKeys.map((nodeKey) => (
+          <DndBlockGutterOverlay
+            key={nodeKey}
+            activeMenu={overlayState.activeMenu}
+            editableRef={overlayState.editableRef}
+            isHovered={overlayState.hoveredKey === nodeKey}
+            isNodeSelected={nodeSelectedSet?.has(nodeKey) ?? false}
+            isTouchSelected={overlayState.touchSelectedKey === nodeKey}
+            nodeKey={nodeKey}
+            ownLocked={lockedSet?.has(nodeKey) ?? false}
+            onGutterButtonActive={overlayState.onGutterButtonActive}
+            onGutterPointerEnter={overlayState.onGutterPointerEnter}
+            onGutterPointerLeave={overlayState.onGutterPointerLeave}
+            onMenuOpenChange={overlayState.onMenuOpenChange}
+            openMenu={overlayState.openMenu}
+          />
+        ))}
+    </>
+  );
+}
+
+function Gutter({
+  children,
+  className,
+  ...props
+}: React.ComponentProps<'div'>) {
+  return (
+    <div
+      {...props}
+      className={cn(
+        'editor-gutterLeft',
+        'pointer-events-none absolute end-full top-0 z-50 flex h-full w-[22px] select-none opacity-0 hover:opacity-100 print:hidden',
+        'focus-within:opacity-100',
+        className
+      )}
+      contentEditable={false}
+      data-editor-selectable
+    >
+      {children}
+    </div>
+  );
+}
+
+function ExternalEdgeDropOverlay({
+  edgeDrop: { label = 'Open beside', rect, side },
+}: {
+  edgeDrop: ActiveEdgeDrop;
+}) {
+  const width = Math.min(168, Math.max(136, Math.round(rect.width * 0.18)));
+  const left =
+    side === 'left' ? rect.left + 12 : rect.left + rect.width - 12 - width;
+
+  return (
+    <div
+      aria-hidden
+      className="motion-safe:fade-in-0 motion-safe:zoom-in-95 pointer-events-none fixed top-0 z-50 flex items-center justify-center rounded-xl border-2 border-editor-primary/60 border-dashed bg-editor-primary/8 backdrop-blur-[2px] [left:0] motion-safe:animate-in print:hidden"
+      data-external-edge-drop={side}
+      style={{
+        height: Math.max(0, rect.height - 24),
+        transform: `translate(${left}px, ${rect.top + 12}px)`,
+        width,
+      }}
+    >
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-editor-primary/30 bg-background/95 px-3 py-1.5 font-medium text-foreground text-xs shadow-sm">
+        <Columns2Icon className="size-3.5 text-foreground" />
+        {label}
+      </span>
+    </div>
+  );
+}
+
+function DropIndicator(): React.ReactElement | null {
+  const { active, activeEdgeDrop, indicator, win } = useDndDropIndicator();
+
+  if (!active || !win) return null;
+  if (activeEdgeDrop) {
+    return createPortal(
+      <ExternalEdgeDropOverlay edgeDrop={activeEdgeDrop} />,
+      win.document.body
+    );
+  }
+  if (!indicator) return null;
+
+  const { axis, line } = indicator;
+
+  return createPortal(
+    <div
+      aria-hidden
+      className="pointer-events-none fixed top-0 z-50 rounded-full bg-editor-primary/50 [left:0] print:hidden"
+      data-drop-indicator={axis}
+      style={
+        axis === 'y'
+          ? {
+              height: 2,
+              transform: `translate(${line.x}px, ${line.y - 1}px)`,
+              width: line.width,
+            }
+          : {
+              height: line.height,
+              transform: `translate(${line.x - 1}px, ${line.y}px)`,
+              width: 2,
+            }
+      }
+    >
+      <div
+        className={cn(
+          'absolute size-2 rounded-full border-2 border-editor-primary bg-background',
+          axis === 'y'
+            ? '-start-1 top-1/2 -translate-y-1/2'
+            : '-top-1 left-1/2 -translate-x-1/2'
+        )}
+        data-drop-indicator-terminal
+      />
+    </div>,
+    win.document.body
+  );
+}
+
+function DndRoot({ children, editableRef }: WrapRootProps) {
+  return (
+    <TooltipProvider>
+      <DndTableSelectionProvider>
+        <DndOverlayProvider editableRef={editableRef}>
+          {children}
+        </DndOverlayProvider>
+      </DndTableSelectionProvider>
+    </TooltipProvider>
+  );
+}
+
+/**
+ * Block handles, the drop indicator, the keyboard block move and drops from
+ * outside the editor (see `DndExternalDropProvider`).
+ */
+export const DndPlugin = BaseReactDndPlugin.extend({
+  shortcuts: {
+    copyBlockLink: {
+      keys: [BLOCK_LINK_KEYS.apple, BLOCK_LINK_KEYS.other],
+      handler: ({ editor }) => {
+        const block = readMenuBlocks(editor)[0]?.[0];
+
+        if (!ElementApi.isElement(block)) return false;
+
+        void copyBlockLink(editor, block);
+
+        return true;
+      },
+    },
+  },
+  slots: {
+    afterEditable: DndAfterEditable,
+    wrapRoot: DndRoot,
+  },
+});
+
+export const DndKit = [DndPlugin];

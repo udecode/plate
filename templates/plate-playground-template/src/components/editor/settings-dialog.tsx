@@ -2,7 +2,7 @@
 
 /* DEMO ONLY, DO NOT USE IN PRODUCTION */
 
-import { CopilotPlugin } from '@platejs/ai/react';
+import { cn } from 'cn';
 import {
   Check,
   ChevronsUpDown,
@@ -10,12 +10,8 @@ import {
   Eye,
   EyeOff,
   Settings,
-  Wand2Icon,
 } from 'lucide-react';
-import { useEditorRef } from 'platejs/react';
 import * as React from 'react';
-
-import { Button } from '@/components/ui/button';
 import {
   Command,
   CommandEmpty,
@@ -23,7 +19,9 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
-} from '@/components/ui/command';
+} from '@/components/editor/command';
+import { PlateAiIcon } from '@/components/editor/plate-ai-icon';
+import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -38,9 +36,12 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
-import { cn } from '@/lib/utils';
-
-import { aiChatPlugin } from './plugins/ai-kit';
+import {
+  DEFAULT_GATEWAY_MODEL,
+  getAIConfig,
+  resolveAiGatewayModelId,
+  setAIConfig,
+} from './ai-config';
 
 type Model = {
   label: string;
@@ -69,8 +70,11 @@ export const models: Model[] = [
   { label: 'O4 Mini', value: 'openai/o4-mini' },
 
   // Google Models
-  { label: 'Gemini 2.0 Flash', value: 'google/gemini-2.0-flash' },
-  { label: 'Gemini 2.0 Flash Lite', value: 'google/gemini-2.0-flash-lite' },
+  { label: 'Gemini 4 Neon', value: 'google/gemini-4-neon' },
+  { label: 'Gemini 4 Hydrogen', value: 'google/gemini-4-hydrogen' },
+  { label: 'Gemini 3.8 Flash', value: 'google/gemini-3.8-flash' },
+  { label: 'Gemini 3.7 Flash', value: 'google/gemini-3.7-flash' },
+  { label: 'Gemini 3.5 Flash Lite', value: 'google/gemini-3.5-flash-lite' },
   { label: 'Gemini 2.5 Flash', value: 'google/gemini-2.5-flash' },
   {
     label: 'Gemini 2.5 Flash Image Preview',
@@ -78,6 +82,8 @@ export const models: Model[] = [
   },
   { label: 'Gemini 2.5 Flash Lite', value: 'google/gemini-2.5-flash-lite' },
   { label: 'Gemini 2.5 Pro', value: 'google/gemini-2.5-pro' },
+  { label: 'Gemini 2.0 Flash', value: 'google/gemini-2.0-flash' },
+  { label: 'Gemini 2.0 Flash Lite', value: 'google/gemini-2.0-flash-lite' },
   { label: 'Gemma 2 9B', value: 'google/gemma-2-9b' },
 
   // Alibaba Models
@@ -214,46 +220,48 @@ export const models: Model[] = [
   { label: 'GLM 4.5V', value: 'zai/glm-4.5v' },
 ];
 
-export function SettingsDialog() {
-  const editor = useEditorRef();
+const DEFAULT_MODEL =
+  models.find((m) => m.value === DEFAULT_GATEWAY_MODEL) ?? models[0];
 
-  const [tempModel, setTempModel] = React.useState(models[7]);
-  const [tempKeys, setTempKeys] = React.useState<Record<string, string>>({
-    aiGatewayApiKey: '',
-    uploadthing: '',
-  });
+export const AI_SETTINGS_OPEN_EVENT = 'editor-ai-settings-open';
+
+export function SettingsDialog({
+  trigger,
+}: {
+  trigger?: React.ReactElement;
+} = {}) {
+  const [tempModel, setTempModel] = React.useState(
+    () =>
+      models.find(
+        (m) => m.value === resolveAiGatewayModelId(getAIConfig().model)
+      ) ?? DEFAULT_MODEL
+  );
+  const [tempKeys, setTempKeys] = React.useState<Record<string, string>>(
+    () => ({ aiGatewayApiKey: getAIConfig().apiKey })
+  );
   const [showKey, setShowKey] = React.useState<Record<string, boolean>>({});
   const [open, setOpen] = React.useState(false);
   const [openModel, setOpenModel] = React.useState(false);
 
+  React.useEffect(() => {
+    const onOpen = () => setOpen(true);
+
+    window.addEventListener(AI_SETTINGS_OPEN_EVENT, onOpen);
+
+    return () => {
+      window.removeEventListener(AI_SETTINGS_OPEN_EVENT, onOpen);
+    };
+  }, []);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    // Update AI chat options
-    const chatOptions = editor.getOptions(aiChatPlugin).chatOptions ?? {};
-
-    editor.setOption(aiChatPlugin, 'chatOptions', {
-      ...chatOptions,
-      body: {
-        ...chatOptions.body,
-        apiKey: tempKeys.aiGatewayApiKey,
-        model: tempModel.value,
-      },
+    setAIConfig({
+      apiKey: tempKeys.aiGatewayApiKey,
+      model: tempModel.value,
     });
 
     setOpen(false);
-
-    // Update AI complete options
-    const completeOptions =
-      editor.getOptions(CopilotPlugin).completeOptions ?? {};
-    editor.setOption(CopilotPlugin, 'completeOptions', {
-      ...completeOptions,
-      body: {
-        ...completeOptions.body,
-        apiKey: tempKeys.aiGatewayApiKey,
-        model: tempModel.value,
-      },
-    });
   };
 
   const toggleKeyVisibility = (key: string) => {
@@ -261,53 +269,52 @@ export function SettingsDialog() {
   };
 
   const renderApiKeyInput = (service: string, label: string) => (
-    <div className="group relative">
+    <div className="relative focus-within:[&>div>label]:pointer-events-none focus-within:[&>div>label]:top-0 focus-within:[&>div>label]:cursor-default focus-within:[&>div>label]:font-medium focus-within:[&>div>label]:text-foreground focus-within:[&>div>label]:text-xs">
       <div className="flex items-center justify-between">
         <label
-          className="absolute top-1/2 block -translate-y-1/2 cursor-text px-1 text-muted-foreground/70 text-sm transition-all group-focus-within:pointer-events-none group-focus-within:top-0 group-focus-within:cursor-default group-focus-within:font-medium group-focus-within:text-foreground group-focus-within:text-xs has-[+input:not(:placeholder-shown)]:pointer-events-none has-[+input:not(:placeholder-shown)]:top-0 has-[+input:not(:placeholder-shown)]:cursor-default has-[+input:not(:placeholder-shown)]:font-medium has-[+input:not(:placeholder-shown)]:text-foreground has-[+input:not(:placeholder-shown)]:text-xs"
+          className="absolute top-1/2 block -translate-y-1/2 cursor-text px-1 text-muted-foreground/70 text-sm transition-[top,font-size,color] has-[+input:not(:placeholder-shown)]:pointer-events-none has-[+input:not(:placeholder-shown)]:top-0 has-[+input:not(:placeholder-shown)]:cursor-default has-[+input:not(:placeholder-shown)]:font-medium has-[+input:not(:placeholder-shown)]:text-foreground has-[+input:not(:placeholder-shown)]:text-xs"
           htmlFor={label}
         >
           <span className="inline-flex bg-background px-2">{label}</span>
         </label>
         <Button
-          asChild
-          className="absolute top-0 right-[28px] h-full"
           size="icon"
           variant="ghost"
+          className="absolute end-[28px] top-0 h-full"
+          render={
+            <a
+              aria-label={`Get ${label}`}
+              className="flex items-center"
+              href="https://vercel.com/docs/ai-gateway"
+              rel="noopener noreferrer"
+              target="_blank"
+            />
+          }
         >
-          <a
-            className="flex items-center"
-            href={
-              service === 'aiGatewayApiKey'
-                ? 'https://vercel.com/docs/ai-gateway'
-                : 'https://uploadthing.com/dashboard'
-            }
-            rel="noopener noreferrer"
-            target="_blank"
-          >
-            <ExternalLinkIcon className="size-4" />
-            <span className="sr-only">Get {label}</span>
-          </a>
+          <ExternalLinkIcon className="size-4" />
+          <span className="sr-only">Get {label}</span>
         </Button>
       </div>
 
       <Input
-        className="pr-10"
-        data-1p-ignore
         id={label}
-        onChange={(e) =>
-          setTempKeys((prev) => ({ ...prev, [service]: e.target.value }))
-        }
-        placeholder=""
-        type={showKey[service] ? 'text' : 'password'}
+        className="pe-10"
         value={tempKeys[service]}
+        onChange={(e) => {
+          setTempKeys((prev) => ({ ...prev, [service]: e.target.value }));
+        }}
+        placeholder=""
+        data-1p-ignore
+        type={showKey[service] ? 'text' : 'password'}
       />
       <Button
-        className="absolute top-0 right-0 h-full"
-        onClick={() => toggleKeyVisibility(service)}
         size="icon"
-        type="button"
         variant="ghost"
+        className="absolute end-0 top-0 h-full"
+        onClick={() => {
+          toggleKeyVisibility(service);
+        }}
+        type="button"
       >
         {showKey[service] ? (
           <EyeOff className="size-4" />
@@ -322,20 +329,24 @@ export function SettingsDialog() {
   );
 
   return (
-    <Dialog onOpenChange={setOpen} open={open}>
-      <DialogTrigger asChild>
-        <Button
-          className={cn(
-            'group fixed right-4 bottom-4 z-50 size-10 overflow-hidden',
-            'rounded-full shadow-md hover:shadow-lg'
-          )}
-          size="icon"
-          variant="default"
-          // data-block-hide
-        >
-          <Settings className="size-4" />
-        </Button>
-      </DialogTrigger>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger
+        render={
+          trigger ?? (
+            <Button
+              aria-label="AI Settings"
+              size="icon"
+              variant="default"
+              className={cn(
+                'group fixed end-4 bottom-4 z-50 size-10 overflow-hidden',
+                'rounded-full shadow-md hover:shadow-lg print:hidden'
+              )}
+            >
+              <Settings className="size-4" />
+            </Button>
+          )
+        }
+      />
       <DialogContent>
         <DialogHeader>
           <DialogTitle className="text-xl">Settings</DialogTitle>
@@ -348,8 +359,8 @@ export function SettingsDialog() {
           {/* AI Settings Group */}
           <div className="space-y-4">
             <div className="flex items-center gap-2">
-              <div className="size-8 rounded-full bg-purple-100 p-2 dark:bg-purple-900">
-                <Wand2Icon className="size-4 text-purple-600 dark:text-purple-400" />
+              <div className="flex size-8 items-center justify-center rounded-full bg-muted text-foreground">
+                <PlateAiIcon className="size-4" />
               </div>
               <h4 className="font-semibold">AI</h4>
             </div>
@@ -357,27 +368,34 @@ export function SettingsDialog() {
             <div className="space-y-4">
               {renderApiKeyInput('aiGatewayApiKey', 'AI Gateway API Key')}
 
-              <div className="group relative">
+              <div className="relative">
                 <label
-                  className="absolute start-1 top-0 z-10 block -translate-y-1/2 bg-background px-2 font-medium text-foreground text-xs group-has-disabled:opacity-50"
+                  className="absolute start-1 top-0 z-10 block -translate-y-1/2 bg-background px-2 font-medium text-foreground text-xs"
                   htmlFor="select-model"
                 >
                   Model
                 </label>
-                <Popover onOpenChange={setOpenModel} open={openModel}>
-                  <PopoverTrigger asChild id="select-model">
-                    <Button
-                      aria-expanded={openModel}
-                      className="w-full justify-between"
-                      role="combobox"
-                      size="lg"
-                      variant="outline"
-                    >
-                      <code>{tempModel.label}</code>
-                      <ChevronsUpDown className="ml-2 size-4 shrink-0 opacity-50" />
-                    </Button>
+                <Popover open={openModel} onOpenChange={setOpenModel}>
+                  <PopoverTrigger
+                    id="select-model"
+                    render={
+                      <Button
+                        size="lg"
+                        variant="outline"
+                        className="w-full justify-between"
+                        aria-controls="settings-model-options"
+                        aria-expanded={openModel}
+                        role="combobox"
+                      />
+                    }
+                  >
+                    <code>{tempModel.label}</code>
+                    <ChevronsUpDown className="ms-2 size-4 shrink-0 opacity-50" />
                   </PopoverTrigger>
-                  <PopoverContent className="w-full p-0">
+                  <PopoverContent
+                    className="w-full p-0"
+                    id="settings-model-options"
+                  >
                     <Command>
                       <CommandInput placeholder="Search model..." />
                       <CommandEmpty>No model found.</CommandEmpty>
@@ -386,21 +404,18 @@ export function SettingsDialog() {
                           {models.map((m) => (
                             <CommandItem
                               key={m.value}
+                              keywords={[m.value, m.label]}
+                              label={m.label}
+                              value={m.value}
                               onSelect={() => {
                                 setTempModel(m);
                                 setOpenModel(false);
                               }}
-                              value={m.value}
                             >
-                              <Check
-                                className={cn(
-                                  'mr-2 size-4',
-                                  tempModel.value === m.value
-                                    ? 'opacity-100'
-                                    : 'opacity-0'
-                                )}
-                              />
-                              <code>{m.label}</code>
+                              <code className="truncate">{m.label}</code>
+                              {tempModel.value === m.value && (
+                                <Check className="ms-auto size-4 shrink-0" />
+                              )}
                             </CommandItem>
                           ))}
                         </CommandGroup>
@@ -412,21 +427,7 @@ export function SettingsDialog() {
             </div>
           </div>
 
-          {/* Upload Settings Group */}
-          {/* <div className="space-y-4">
-            <div className="flex items-center gap-2">
-              <div className="size-8 rounded-full bg-red-100 p-2 dark:bg-red-900">
-                <Upload className="size-4 text-red-600 dark:text-red-400" />
-              </div>
-              <h4 className="font-semibold">Upload</h4>
-            </div>
-
-            <div className="space-y-4">
-              {renderApiKeyInput('uploadthing', 'Uploadthing API key')}
-            </div>
-          </div> */}
-
-          <Button className="w-full" size="lg" type="submit">
+          <Button size="lg" className="w-full" type="submit">
             Save changes
           </Button>
         </form>

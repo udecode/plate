@@ -10,6 +10,13 @@
       "quoteStyle": "single"
     }
   },
+  "assist": {
+    "actions": {
+      "source": {
+        "useSortedAttributes": "off"
+      }
+    }
+  },
   "files": {
     "includes": [
       "!!node_modules",
@@ -33,6 +40,7 @@
             "ignoreRestSiblings": true
           }
         },
+        "noUnusedFunctionParameters": "off", // registry callbacks
         "useImageSize": "off", // className
         "noNestedComponentDefinitions": "off" // shadcn
       },
@@ -51,7 +59,8 @@
         "useAwait": "off", // chill
         "noDocumentCookie": "off", // shadcn
         "noBitwiseOperators": "off", // chill
-        "noConfusingVoidType": "off" // false +
+        "noConfusingVoidType": "off", // false +
+        "useIterableCallbackReturn": "off" // listener callbacks
       },
       "style": {
         "noNestedTernary": "off", // chill
@@ -59,6 +68,8 @@
         "useDefaultSwitchClause": "off", // chill
         "useBlockStatements": "off", // chill
         "useFilenamingConvention": "off", // chill
+        "noExportedImports": "off", // plugin re-exports
+        "useConsistentArrayType": "off", // Plate uses Array<T> for complex types
         "useConsistentTypeDefinitions": {
           "level": "error",
           "options": {
@@ -68,6 +79,7 @@
       },
       "complexity": {
         "useSimplifiedLogicExpression": "off", // false +
+        "useOptionalChain": "off", // chill
         "noExcessiveCognitiveComplexity": "off", // chill
         "noForEach": "off", // chill
         "noVoid": "off", // chill,
@@ -82,15 +94,20 @@
         "noStaticElementInteractions": "off",
         "useMediaCaption": "off",
         "useKeyWithMouseEvents": "off",
-        "useAriaPropsSupportedByRole": "off"
+        "useAriaPropsSupportedByRole": "off",
+        "useAriaPropsForRole": "off",
+        "useAnchorContent": "off",
+        "noAriaHiddenOnFocusable": "off"
       },
       "security": {
         "noDangerouslySetInnerHtml": "off" // shadcn
       },
       "performance": {
+        "noBarrelFile": "off", // plugin re-exports
+        "noDelete": "off", // chill
         "noNamespaceImport": "off", // shadcn
         "noImgElement": "off", // agnostic
-        "noBarrelFile": "off" // tmp
+        "useTopLevelRegex": "off" // highlight/editor helpers
       }
     }
   }

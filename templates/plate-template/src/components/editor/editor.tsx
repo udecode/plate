@@ -1,0 +1,194 @@
+'use client';
+
+import type { VariantProps } from 'class-variance-authority';
+import { cva } from 'class-variance-authority';
+import { cn } from 'cn';
+import {
+  EditorContainer as EditorContainerPrimitive,
+  EditorContent,
+  type EditorContentProps,
+  EditorPreview,
+  type EditorPreviewProps,
+  NodeSelectionDrag,
+  NodeSelectionHighlight,
+  useEditor,
+  useEditorScrollElement,
+} from 'platejs/react';
+import * as React from 'react';
+
+const editorContainerVariants = cva(
+  'relative isolate w-full cursor-text select-text overflow-y-auto focus-visible:outline-none print:overflow-visible',
+  {
+    defaultVariants: {
+      variant: 'default',
+    },
+    variants: {
+      variant: {
+        comment: cn(
+          'flex flex-wrap justify-between gap-1 px-1 py-0.5 text-base md:text-sm',
+          'rounded-md border-0 bg-transparent outline-none',
+          'has-aria-disabled:border-input has-aria-disabled:bg-muted'
+        ),
+        default: 'min-h-0 flex-1',
+        select: cn(
+          'group rounded-md border border-input ring-offset-background focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2',
+          'has-data-readonly:w-fit has-data-readonly:cursor-default has-data-readonly:border-transparent has-data-readonly:focus-within:[box-shadow:none]'
+        ),
+      },
+    },
+  }
+);
+
+export function EditorFrame({
+  className,
+  ...props
+}: React.ComponentProps<'div'>) {
+  return (
+    <div
+      className={cn(
+        'relative flex h-full max-h-full min-h-0 w-full min-w-0 flex-col print:h-auto print:max-h-none',
+        className
+      )}
+      data-slot="editor-frame"
+      {...props}
+    />
+  );
+}
+
+export function EditorContainer({
+  className,
+  variant,
+  ...props
+}: React.ComponentProps<'div'> & VariantProps<typeof editorContainerVariants>) {
+  return (
+    <EditorContainerPrimitive
+      className={cn(
+        'ignore-click-outside/toolbar',
+        editorContainerVariants({ variant }),
+        className
+      )}
+      data-slot="editor-container"
+      {...props}
+    />
+  );
+}
+
+const editorVariants = cva(
+  cn(
+    'group/editor ignore-click-outside/toolbar',
+    'relative w-full cursor-text select-text overflow-x-hidden whitespace-break-spaces break-words',
+    'rounded-md caret-editor-primary ring-offset-background selection:bg-editor-primary/25 focus-visible:outline-none',
+    '**:data-editor-placeholder:!top-1/2 placeholder:text-muted-foreground/80 **:data-editor-drop-cursor:z-20 **:data-editor-inactive-selection-caret:z-20 **:data-editor-inactive-selection-caret:w-0.5 **:data-editor-placeholder:-translate-y-1/2 **:data-editor-drop-cursor:rounded-full **:data-editor-drop-cursor:bg-editor-primary **:data-editor-inactive-selection-caret:bg-editor-primary **:data-editor-inactive-selection:bg-editor-primary/20 **:data-editor-placeholder:text-muted-foreground/80 **:data-editor-placeholder:opacity-100! dark:**:data-editor-inactive-selection:bg-editor-primary/25 print:**:data-editor-placeholder:hidden',
+    '[print-color-adjust:exact] [&_strong]:font-bold',
+    '[--node-selection-tint:color-mix(in_oklab,var(--editor-primary,_var(--primary))_16%,transparent)] dark:[--node-selection-tint:color-mix(in_oklab,var(--editor-primary,_var(--primary))_22%,transparent)]'
+  ),
+  {
+    defaultVariants: {
+      variant: 'default',
+    },
+    variants: {
+      disabled: {
+        true: 'cursor-not-allowed opacity-50',
+      },
+      focused: {
+        true: 'ring-2 ring-ring ring-offset-2',
+      },
+      variant: {
+        ai: 'w-full px-0 text-base md:text-sm',
+        aiChat:
+          'max-h-[min(70vh,320px)] w-full overflow-y-auto px-3 py-2 text-base md:text-sm',
+        comment: cn(
+          'rounded-none border-none bg-transparent text-base md:text-sm'
+        ),
+        default:
+          'size-full ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] pt-4 pb-72 text-base print:pb-0',
+        demo: 'size-full ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] pt-4 pb-72 text-base print:pb-0',
+        fullWidth:
+          'size-full ps-[clamp(24px,15%,96px)] pe-[clamp(52px,15%,96px)] pt-4 pb-72 text-base print:pb-0',
+        none: '',
+        select: 'px-3 py-2 text-base data-readonly:w-fit',
+      },
+    },
+  }
+);
+
+export function Editor({
+  className,
+  disabled,
+  focused,
+  variant,
+  ref,
+  ...props
+}: (EditorContentProps & VariantProps<typeof editorVariants>) & {
+  ref?: React.Ref<HTMLDivElement>;
+}) {
+  const scrollElement = useEditorScrollElement(useEditor());
+
+  return (
+    <>
+      <EditorContent
+        ref={ref}
+        className={cn(
+          editorVariants({
+            disabled,
+            focused,
+            variant,
+          }),
+          className
+        )}
+        data-variant={variant ?? 'default'}
+        disabled={disabled}
+        disableDefaultStyles
+        {...props}
+      />
+      <NodeSelectionHighlight className="z-1 bg-(--node-selection-tint) print:hidden" />
+      <NodeSelectionDrag
+        className="z-50 border border-editor-primary/25 bg-editor-primary/15 print:hidden"
+        container={scrollElement}
+      />
+    </>
+  );
+}
+
+export type EditorAction = 'ai' | 'comment' | 'suggestion';
+
+const EditorActionGuardContext = React.createContext<
+  ((action: EditorAction) => boolean) | null
+>(null);
+
+/**
+ * Lets the host intercept editor actions, such as opening a sign-in dialog
+ * before a signed-out viewer comments. `guard` returns `false` to block.
+ */
+export function EditorActionGuardProvider({
+  children,
+  guard,
+}: {
+  children: React.ReactNode;
+  guard: (action: EditorAction) => boolean;
+}) {
+  return (
+    <EditorActionGuardContext.Provider value={guard}>
+      {children}
+    </EditorActionGuardContext.Provider>
+  );
+}
+
+/** The host's action guard, or `null` when no provider is mounted. */
+export function useEditorActionGuard() {
+  return React.useContext(EditorActionGuardContext);
+}
+
+export function EditorView({
+  className,
+  variant,
+  ...props
+}: EditorPreviewProps<unknown> & VariantProps<typeof editorVariants>) {
+  return (
+    <EditorPreview
+      {...props}
+      className={cn(editorVariants({ variant }), className)}
+      data-variant={variant ?? 'default'}
+    />
+  );
+}

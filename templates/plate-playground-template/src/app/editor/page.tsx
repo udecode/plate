@@ -1,11 +1,11 @@
 import { Toaster } from 'sonner';
 
-import { PlateEditor } from '@/components/editor/plate-editor';
+import { RichTextEditor } from '@/components/editor/rich-text-editor';
 
 export default function Page() {
   return (
-    <div className="h-screen w-full">
-      <PlateEditor />
+    <div className="h-dvh w-full">
+      <RichTextEditor />
 
       <Toaster />
     </div>

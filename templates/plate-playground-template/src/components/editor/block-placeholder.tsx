@@ -1,0 +1,51 @@
+'use client';
+
+import { ElementApi } from 'platejs';
+import { BlockPlaceholderPlugin } from 'platejs/react';
+
+export const BlockPlaceholderKit = [
+  BlockPlaceholderPlugin.configure({
+    initialState: {
+      className:
+        'before:pointer-events-none before:absolute before:text-muted-foreground/80 before:content-[attr(placeholder)] print:before:hidden',
+      placeholder: ({ editor, node, path, type }) => {
+        if (
+          path.length > 1 &&
+          editor.read.nodes.above({
+            at: path,
+            match: (ancestor) =>
+              ElementApi.isElement(ancestor) && ancestor.type === 'tableCell',
+          })
+        ) {
+          return;
+        }
+        if (type === 'heading') {
+          return `Heading ${typeof node.level === 'number' ? node.level : 1}`;
+        }
+        if (type === 'summary') {
+          return typeof node.level === 'number'
+            ? `Toggle heading ${node.level}`
+            : 'Toggle';
+        }
+        if (type !== 'paragraph') return;
+        if (node.listType === 'task') return 'To-do';
+        if (typeof node.listType === 'string') return 'List';
+        if (path.length === 1) return 'Type something...';
+
+        const parent = editor.read.nodes.parent(path)?.[0];
+
+        if (!ElementApi.isElement(parent)) return;
+        if (parent.type === 'blockquote') return 'Quote';
+        if (
+          parent.type === 'callout' ||
+          parent.type === 'column' ||
+          parent.type === 'details'
+        ) {
+          return 'Type something...';
+        }
+
+        return;
+      },
+    },
+  }),
+];

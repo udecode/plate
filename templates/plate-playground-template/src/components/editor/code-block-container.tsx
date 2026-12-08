@@ -1,0 +1,597 @@
+'use client';
+
+import { cn } from 'cn';
+import { DiffMatchPatch, DiffOp } from 'diff-match-patch-ts';
+import {
+  BracesIcon,
+  Check,
+  CheckIcon,
+  CopyIcon,
+  TriangleAlertIcon,
+  WrapTextIcon,
+} from 'lucide-react';
+import { CodeBlockRules, type Element, ElementApi, NodeApi } from 'platejs';
+import {
+  CodeBlockPlugin,
+  type Editor,
+  EditorElement,
+  type EditorElementProps,
+  useEditorReadOnly,
+  useEditorSelector,
+} from 'platejs/react';
+import * as React from 'react';
+import {
+  type CodeBlockLanguageOption,
+  codeBlockLanguages,
+  codeSyntaxClassName,
+  findCodeBlockLanguage,
+  getCodeBlockLanguageLabel,
+  getCodeBlockTitle,
+  matchesCodeBlockLanguageQuery,
+  resolveCodeBlockLanguage,
+} from '@/components/editor/code-block-languages';
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/components/editor/command';
+import {
+  FloatingPopover,
+  FloatingPopoverContent,
+  FloatingPopoverTrigger,
+} from '@/components/editor/floating-popover';
+import { MiddleTruncate } from '@/components/editor/middle-truncate';
+import { Button } from '@/components/ui/button';
+
+/** What a wrapper such as `withDiagrams` adds to either code-block variant. */
+export type CodeBlockAddon = Readonly<{
+  languageOptions?: readonly CodeBlockLanguageOption[];
+  toolbar?: React.ReactNode;
+  wrapSource?: (source: React.ReactNode) => React.ReactNode;
+}>;
+
+export type CodeBlockElementProps = EditorElementProps<
+  typeof CodeBlockPlugin
+> & {
+  addon?: CodeBlockAddon;
+  /** Whether long lines wrap when the block first renders. Each block toggles its own wrap afterwards. */
+  defaultLineWrap?: boolean;
+  showLanguageLabel?: boolean;
+};
+
+/** What `createCodeBlockPlugin` takes: `CodeBlockElement`, `CodeBlockCodeMirrorElement` or a wrapped one. */
+export type CodeBlockComponent = (
+  props: CodeBlockElementProps
+) => React.ReactElement;
+
+type CodeBlockContainerProps = {
+  children: React.ReactNode;
+  elementProps: EditorElementProps<typeof CodeBlockPlugin>;
+  addon?: CodeBlockAddon;
+  languageOptions?: readonly CodeBlockLanguageOption[];
+  lineWrap?: boolean;
+  onLineWrapChange?: (wrapped: boolean) => void;
+  showLanguageLabel?: boolean;
+};
+
+const hasAuthoredPlugin = (editor: Editor): boolean =>
+  editor.read((state) => 'authored' in state);
+
+export function CodeBlockContainer(props: CodeBlockContainerProps) {
+  const [authoredInstalled] = React.useState(() =>
+    hasAuthoredPlugin(props.elementProps.editor)
+  );
+
+  if (authoredInstalled) {
+    return <AuthoredCodeBlockContainer {...props} />;
+  }
+
+  return <StandardCodeBlockContainer {...props} />;
+}
+
+function StandardCodeBlockContainer(props: CodeBlockContainerProps) {
+  const readOnly = useEditorReadOnly();
+
+  return <CodeBlockContainerBody {...props} canEdit={!readOnly} />;
+}
+
+function AuthoredCodeBlockContainer(props: CodeBlockContainerProps) {
+  const { editor, element } = props.elementProps;
+  const nodeKey = editor.key(element);
+  const canEdit = useEditorSelector(
+    (current) => canEditCodeBlock(current, element),
+    { dependsOn: ['readOnly', 'authored', { nodeKey }] }
+  );
+
+  return <CodeBlockContainerBody {...props} canEdit={canEdit} />;
+}
+
+function CodeBlockContainerBody({
+  addon,
+  canEdit,
+  children,
+  elementProps,
+  languageOptions = codeBlockLanguages,
+  lineWrap = false,
+  onLineWrapChange,
+  showLanguageLabel = true,
+}: CodeBlockContainerProps & { canEdit: boolean }) {
+  const { editor, element, attributes, plugin, ref, slots } = elementProps;
+  const addedOptions = addon?.languageOptions;
+  const options = React.useMemo(
+    () =>
+      addedOptions
+        ? [
+            ...languageOptions,
+            ...addedOptions.filter(
+              (added) =>
+                !languageOptions.some((own) => own.value === added.value)
+            ),
+          ]
+        : languageOptions,
+    [addedOptions, languageOptions]
+  );
+  const title = getCodeBlockTitle(element.meta);
+  const controls = (
+    <>
+      {addon?.toolbar}
+
+      {canEdit &&
+        element.language === 'json' &&
+        element.children.length === 1 && (
+          <Button
+            size="icon"
+            variant="ghost"
+            className="size-6 text-xs"
+            onClick={() => formatJsonCodeBlock(editor, element)}
+            title="Format code"
+          >
+            <BracesIcon className="!size-3.5 text-muted-foreground" />
+          </Button>
+        )}
+
+      {onLineWrapChange && (
+        <CodeBlockWrapButton
+          lineWrap={lineWrap}
+          onLineWrapChange={onLineWrapChange}
+        />
+      )}
+
+      <CodeBlockCombobox
+        canEdit={canEdit}
+        editor={editor}
+        element={element}
+        languageOptions={options}
+        showLanguageLabel={showLanguageLabel}
+      />
+
+      <CodeBlockCopyButton editor={editor} element={element} />
+    </>
+  );
+
+  return (
+    <EditorElement
+      className={cn('py-1', codeSyntaxClassName)}
+      attributes={{ ...attributes, dir: 'ltr' }}
+      element={element}
+      plugin={plugin}
+      ref={ref}
+      slots={slots}
+    >
+      <div
+        className="group/code-block relative rounded-md bg-muted/50"
+        data-code-block-header={title ? '' : undefined}
+      >
+        {title && (
+          <div
+            className="flex select-none items-center justify-between gap-2 border-border/60 border-b px-4 py-1.5"
+            contentEditable={false}
+            data-slot="code-block-header"
+          >
+            <MiddleTruncate className="font-mono text-muted-foreground text-xs">
+              {title}
+            </MiddleTruncate>
+            <div className="flex shrink-0 items-center gap-0.5 print:hidden">
+              {controls}
+            </div>
+          </div>
+        )}
+
+        {addon?.wrapSource ? addon.wrapSource(children) : children}
+
+        {!title && (
+          <div
+            className="absolute end-1 top-1 z-10 flex select-none items-center gap-0.5 print:hidden"
+            contentEditable={false}
+          >
+            {controls}
+          </div>
+        )}
+      </div>
+    </EditorElement>
+  );
+}
+
+const canEditCodeBlock = (
+  editor: Editor,
+  element: Element,
+  path?: readonly number[] | null
+) => {
+  if (editor.read.view.isReadOnly()) return false;
+  if (!hasAuthoredPlugin(editor)) return true;
+
+  const resolvedPath = path ?? editor.read.nodes.path(element);
+  if (!resolvedPath) return false;
+
+  const probeLanguage =
+    element.language === 'plaintext' ? 'javascript' : 'plaintext';
+
+  return editor.can((tx) => {
+    tx.nodes.set({ language: probeLanguage }, { at: resolvedPath });
+  });
+};
+
+export function formatJsonCodeBlock(editor: Editor, element: Element) {
+  const blockPath = editor.read.nodes.path(element);
+
+  if (!blockPath || !canEditCodeBlock(editor, element, blockPath)) return;
+
+  const block = editor.read.nodes.get(blockPath)?.[0];
+
+  if (
+    block !== element ||
+    !ElementApi.isElement(block) ||
+    block.type !== editor.plugin(CodeBlockPlugin).schema.type ||
+    block.language !== 'json' ||
+    block.children.length !== 1
+  ) {
+    return;
+  }
+
+  const [child] = block.children;
+
+  if (!NodeApi.isText(child)) return;
+
+  const { text } = child;
+  let formatted: string;
+
+  try {
+    formatted = JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return;
+  }
+
+  if (formatted === text) return;
+
+  const diff = new DiffMatchPatch().diff_main(text, formatted, false);
+  const edits: Array<{ end: number; start: number; text: string }> = [];
+  let oldOffset = 0;
+  let start: number | null = null;
+  let replacement = '';
+
+  for (const [operation, value] of diff) {
+    if (operation === DiffOp.Equal) {
+      if (start !== null) {
+        edits.push({ start, end: oldOffset, text: replacement });
+        start = null;
+        replacement = '';
+      }
+      oldOffset += value.length;
+    } else if (operation === DiffOp.Delete) {
+      start ??= oldOffset;
+      oldOffset += value.length;
+    } else {
+      start ??= oldOffset;
+      replacement += value;
+    }
+  }
+
+  if (start !== null) {
+    edits.push({ start, end: oldOffset, text: replacement });
+  }
+
+  editor.update((tx) => {
+    for (const edit of edits.reverse()) {
+      const at = {
+        anchor: { path: [...blockPath, 0], offset: edit.start },
+        focus: { path: [...blockPath, 0], offset: edit.end },
+      };
+
+      if (edit.text) {
+        tx.text.insert(edit.text, { at });
+      } else {
+        tx.text.delete({ at });
+      }
+    }
+  });
+}
+
+function CodeBlockWrapButton({
+  lineWrap,
+  onLineWrapChange,
+}: {
+  lineWrap: boolean;
+  onLineWrapChange: (wrapped: boolean) => void;
+}) {
+  const label = lineWrap ? 'Disable line wrap' : 'Wrap lines';
+
+  return (
+    <Button
+      size="icon"
+      variant="ghost"
+      className={cn(
+        'size-6 text-muted-foreground',
+        lineWrap && 'bg-accent text-accent-foreground'
+      )}
+      aria-label={label}
+      aria-pressed={lineWrap}
+      onClick={() => onLineWrapChange(!lineWrap)}
+      title={label}
+    >
+      <WrapTextIcon className="!size-3.5" />
+    </Button>
+  );
+}
+
+function CodeBlockCopyButton({
+  editor,
+  element,
+}: {
+  editor: Editor;
+  element: Element;
+}) {
+  return (
+    <CopyButton
+      size="icon"
+      variant="ghost"
+      className="size-6 gap-1 text-muted-foreground text-xs"
+      value={() => {
+        const path = editor.read.nodes.path(element);
+
+        return path ? editor.read.text.string(path, { content: true }) : '';
+      }}
+    />
+  );
+}
+
+function CodeBlockCombobox({
+  canEdit,
+  editor,
+  element,
+  languageOptions,
+  showLanguageLabel,
+}: {
+  canEdit: boolean;
+  editor: Editor;
+  element: Element;
+  languageOptions: readonly CodeBlockLanguageOption[];
+  showLanguageLabel: boolean;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const [searchValue, setSearchValue] = React.useState('');
+  const listId = React.useId();
+  const value =
+    (typeof element.language === 'string' ? element.language : undefined) ||
+    'plaintext';
+
+  if (!canEdit) {
+    if (!showLanguageLabel) return null;
+
+    return (
+      <CodeBlockLanguageLabel
+        languageOptions={languageOptions}
+        lang={
+          typeof element.language === 'string' ? element.language : undefined
+        }
+      />
+    );
+  }
+
+  const label =
+    getCodeBlockLanguageLabel(value, languageOptions) ?? 'Plain Text';
+
+  if (!open) {
+    return (
+      <Button
+        size="sm"
+        variant="ghost"
+        className="h-6 select-none justify-between gap-1 px-2 text-muted-foreground text-xs"
+        aria-controls={listId}
+        aria-expanded={false}
+        onClick={() => setOpen(true)}
+        role="combobox"
+      >
+        {label}
+      </Button>
+    );
+  }
+
+  const activeValue = findCodeBlockLanguage(value, languageOptions)?.value;
+  const items = languageOptions.filter((language) =>
+    matchesCodeBlockLanguageQuery(language, searchValue)
+  );
+
+  return (
+    <FloatingPopover
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        if (!nextOpen) setSearchValue('');
+      }}
+    >
+      <FloatingPopoverTrigger>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-6 select-none justify-between gap-1 px-2 text-muted-foreground text-xs"
+          aria-controls={listId}
+          aria-expanded={open}
+          role="combobox"
+        >
+          {label}
+        </Button>
+      </FloatingPopoverTrigger>
+      <FloatingPopoverContent className="w-[200px] p-0" id={listId}>
+        <Command
+          filter={false}
+          query={searchValue}
+          onQueryChange={setSearchValue}
+        >
+          <CommandInput
+            className="h-9"
+            placeholder="Search language..."
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || event.nativeEvent.isComposing) {
+                return;
+              }
+              event.preventDefault();
+              event.stopPropagation();
+              setSearchValue('');
+              setOpen(false);
+            }}
+          />
+          <CommandEmpty>No language found.</CommandEmpty>
+
+          <CommandList className="max-h-[344px] overflow-y-auto">
+            <CommandGroup>
+              {items.map((language) => (
+                <CommandItem
+                  key={language.value}
+                  className="cursor-pointer"
+                  label={language.label}
+                  value={language.value}
+                  onSelect={() => {
+                    const path = editor.read.nodes.path(element);
+
+                    if (!path) return;
+
+                    editor
+                      .plugin(CodeBlockPlugin)
+                      .update.set({ language: language.value }, { at: path });
+                    setSearchValue('');
+                    setOpen(false);
+                  }}
+                >
+                  <span className="truncate">{language.label}</span>
+                  {activeValue === language.value && (
+                    <Check className="ms-auto size-4 shrink-0" />
+                  )}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </FloatingPopoverContent>
+    </FloatingPopover>
+  );
+}
+
+function CodeBlockLanguageLabel({
+  languageOptions,
+  lang,
+}: {
+  languageOptions: readonly CodeBlockLanguageOption[];
+  lang?: string | null;
+}) {
+  const label = getCodeBlockLanguageLabel(lang, languageOptions);
+
+  if (!label) return null;
+
+  return (
+    <span className="flex h-6 select-none items-center px-2 text-muted-foreground text-xs">
+      {label}
+    </span>
+  );
+}
+
+function CopiedResetTimer({ onReset }: { onReset: () => void }) {
+  React.useEffect(() => {
+    const timeout = setTimeout(onReset, 2000);
+
+    return () => {
+      clearTimeout(timeout);
+    };
+  }, [onReset]);
+
+  return null;
+}
+
+function CopyButton({
+  value,
+  ...props
+}: { value: (() => string) | string } & Omit<
+  React.ComponentProps<typeof Button>,
+  'value'
+>) {
+  const [status, setStatus] = React.useState<
+    'idle' | 'copying' | 'copied' | 'failed'
+  >('idle');
+
+  return (
+    <Button
+      disabled={status === 'copying'}
+      onClick={async () => {
+        if (!navigator.clipboard?.writeText) {
+          setStatus('failed');
+          return;
+        }
+        setStatus('copying');
+        try {
+          await navigator.clipboard.writeText(
+            typeof value === 'function' ? value() : value
+          );
+          setStatus('copied');
+        } catch {
+          setStatus('failed');
+        }
+      }}
+      title={status === 'failed' ? 'Copy failed. Try again.' : 'Copy'}
+      {...props}
+    >
+      {status === 'copied' && (
+        <CopiedResetTimer onReset={() => setStatus('idle')} />
+      )}
+      <span
+        className="sr-only"
+        role={status === 'failed' ? 'alert' : undefined}
+      >
+        {status === 'failed' ? 'Copy failed. Try again.' : 'Copy'}
+      </span>
+      {status === 'copied' ? (
+        <CheckIcon className="size-3!" />
+      ) : status === 'failed' ? (
+        <TriangleAlertIcon className="size-3! text-destructive" />
+      ) : (
+        <CopyIcon className="size-3!" />
+      )}
+    </Button>
+  );
+}
+
+export const createCodeBlockPlugin = (
+  component: CodeBlockComponent,
+  options?: {
+    normalizeLanguage?: (language: string) => string | undefined;
+  }
+) => {
+  const normalizeLanguage =
+    options?.normalizeLanguage ?? resolveCodeBlockLanguage;
+
+  return CodeBlockPlugin.configure({
+    component,
+    inputRules: [
+      CodeBlockRules.markdown({
+        normalizeLanguage,
+        on: 'space',
+      }),
+      CodeBlockRules.markdown({
+        normalizeLanguage,
+        on: 'break',
+      }),
+    ],
+    shortcuts: { toggle: { keys: 'mod+alt+digit8' } },
+  });
+};
