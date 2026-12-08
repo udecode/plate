@@ -19,6 +19,7 @@ import {
   above as editorAbove,
   type AnyEditor as Editor,
   hasPath as editorHasPath,
+  void as editorVoid,
 } from '../interfaces/editor';
 import { type Element, ElementApi } from '../interfaces/element';
 import { NodeApi } from '../interfaces/node';
@@ -36,6 +37,39 @@ import {
   refusesReadOnlyWrite,
 } from './element-read-only';
 import { node as editorNode } from './node';
+
+const resolveFallbackSelectionAtPath = (
+  editor: Editor,
+  path: Path,
+  edge: 'end' | 'start',
+  root: string
+): ReturnType<typeof SelectionApi.text> | NodeSelection | null => {
+  const point = readPoint(editor, path, { edge });
+
+  if (!point) return null;
+
+  const voidEntry = editorVoid(editor, {
+    at: point,
+    mode: 'highest',
+  });
+
+  if (voidEntry) {
+    const [voidNode, voidPath] = voidEntry;
+
+    if (getEditorStateView(editor).nodes.isSelectable(voidNode)) {
+      return SelectionApi.nodes([voidPath], {
+        mode: 'block',
+        ...(root !== 'main' ? { root } : {}),
+      });
+    }
+
+    return null;
+  }
+
+  const rootedPoint = root !== 'main' ? { ...point, root } : point;
+
+  return SelectionApi.text({ anchor: rootedPoint, focus: rootedPoint });
+};
 
 export const refusesGridStructureNodeSelection = (
   editor: Editor,
@@ -59,7 +93,7 @@ export const deleteNodeSelection = (
   editor: Editor,
   tx: {
     setSelection: (
-      selection: ReturnType<typeof SelectionApi.text> | null
+      selection: ReturnType<typeof SelectionApi.text> | NodeSelection | null
     ) => void;
   },
   selection: NodeSelection,
@@ -130,12 +164,17 @@ export const deleteNodeSelection = (
     previousAnchor?.release();
     nextAnchor?.release();
 
+    let fallbackSelection:
+      | ReturnType<typeof SelectionApi.text>
+      | NodeSelection
+      | null = null;
+
     if (!fallbackPoint) {
-      const parentPath = PathApi.parent(firstPath);
-      const containerPath =
-        parentPath.length > 0 && NodeApi.has(editor, parentPath)
-          ? parentPath
-          : [];
+      let containerPath = PathApi.parent(firstPath);
+
+      while (containerPath.length > 0 && !NodeApi.has(editor, containerPath)) {
+        containerPath = PathApi.parent(containerPath);
+      }
       const containerNode =
         containerPath.length > 0 ? NodeApi.get(editor, containerPath) : null;
       const containerChildren =
@@ -167,10 +206,50 @@ export const deleteNodeSelection = (
               builder.insertNode(targetRoot, [...containerPath, index], node)
             );
           }
-          fallbackPoint =
-            readPoint(editor, [...containerPath, 0], { edge: 'start' }) ?? null;
+
+          fallbackSelection = resolveFallbackSelectionAtPath(
+            editor,
+            [...containerPath, 0],
+            'start',
+            root
+          );
         }
       }
+
+      if (!fallbackPoint && !fallbackSelection && containerPath.length > 0) {
+        let probe = containerPath;
+
+        while (probe.length > 0 && !fallbackSelection) {
+          const prevCandidate = PathApi.hasPrevious(probe)
+            ? resolveFallbackSelectionAtPath(
+                editor,
+                PathApi.previous(probe),
+                'end',
+                root
+              )
+            : null;
+          const nextCandidate = editorHasPath(editor, PathApi.next(probe))
+            ? resolveFallbackSelectionAtPath(
+                editor,
+                PathApi.next(probe),
+                'start',
+                root
+              )
+            : null;
+          const ordered =
+            direction === 'backward'
+              ? [prevCandidate, nextCandidate]
+              : [nextCandidate, prevCandidate];
+
+          fallbackSelection = ordered.find(Boolean) ?? null;
+          probe = PathApi.parent(probe);
+        }
+      }
+    }
+
+    if (fallbackSelection) {
+      tx.setSelection(fallbackSelection);
+      return;
     }
 
     const rootedFallbackPoint =

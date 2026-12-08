@@ -455,6 +455,7 @@ const runSplitNodes = (
         let position =
           height === 0 ? splitPoint.offset : splitPoint.path[depth];
         let didSplitDescendant = false;
+        let preservedStartTextProps: Record<string, unknown> | null = null;
 
         profileCoreDuration('split-nodes-levels-loop', () => {
           for (const [node, path] of editorLevels(editor, {
@@ -484,6 +485,23 @@ const runSplitNodes = (
                   (!targetWasPath &&
                     isInlineStartSplit(editor, node, splitPoint, path))))
             ) {
+              if (
+                always &&
+                NodeApi.isText(node) &&
+                isTextStartSplit(node, splitPoint, path)
+              ) {
+                const preserved = getEditorSchema(
+                  editor
+                ).textPropertiesForSplitAt(
+                  node,
+                  path,
+                  getActiveUpdateRoot(editor) ?? 'main'
+                );
+
+                if (Object.keys(preserved).length > 0) {
+                  preservedStartTextProps = preserved;
+                }
+              }
               split = false;
             } else if (
               didSplitDescendant ||
@@ -520,6 +538,29 @@ const runSplitNodes = (
                   )
                 )
               );
+
+              if (
+                preservedStartTextProps &&
+                position === 0 &&
+                NodeApi.isElement(node)
+              ) {
+                const emptyText = { ...preservedStartTextProps, text: '' };
+                const activeRoot = getActiveUpdateRoot(editor) ?? 'main';
+
+                if (
+                  getEditorSchema(editor).canContain(node, emptyText) &&
+                  getEditorSchema(editor).canPlaceAtPath(
+                    [...path, 0],
+                    [emptyText],
+                    { root: activeRoot }
+                  )
+                ) {
+                  applyBuiltDocumentChange(editor, (builder, root) =>
+                    builder.insertNode(root, [...path, 0], emptyText)
+                  );
+                }
+                preservedStartTextProps = null;
+              }
               didSplitDescendant = true;
               rightHighestPath = PathApi.next(path);
             }

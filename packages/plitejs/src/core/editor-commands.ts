@@ -756,7 +756,13 @@ export const editorCommands: EditorCommands = Object.freeze({
 
       const selection = state.selection();
 
-      if (!selection || !RangeApi.isCollapsed(selection)) return false;
+      if (
+        !selection ||
+        !RangeApi.isRange(selection) ||
+        !RangeApi.isCollapsed(selection)
+      ) {
+        return false;
+      }
 
       const activeEditor = getActiveCommandEditor();
 

@@ -284,50 +284,52 @@ export const applyDeleteSlice = (
         { targetRoot }
       );
 
-      refuseCrossing(getSetSite(editor), selection, targetRoot);
-      if (refusesReadOnlyWrite(editor, selection)) {
-        return;
-      }
+      withEditorUpdateRootScope(editor, targetRoot, () => {
+        refuseCrossing(getSetSite(editor), selection, targetRoot);
+        if (refusesReadOnlyWrite(editor, selection)) {
+          return;
+        }
 
-      const activeTx = getActiveEditorTransaction(editor);
-      const state = activeTx ? getEditorStateView(editor) : null;
-      const landingTarget =
-        at !== undefined && !SelectionApi.isNode(at) ? at : selection;
-      const landing =
-        activeTx && state
-          ? readWholeBlockLanding(state, landingTarget, {
-              root: targetRoot,
-              tripleClicked: null,
-            })
-          : null;
+        const activeTx = getActiveEditorTransaction(editor);
+        const state = activeTx ? getEditorStateView(editor) : null;
+        const landingTarget =
+          at !== undefined && !SelectionApi.isNode(at) ? at : selection;
+        const landing =
+          activeTx && state
+            ? readWholeBlockLanding(state, landingTarget, {
+                root: targetRoot,
+                tripleClicked: null,
+              })
+            : null;
 
-      if (
-        activeTx &&
-        state &&
-        landing &&
-        (landing.keeps !== 'default' || !landing.whole) &&
-        canApplyRawWholeBlockLanding(
-          editor,
-          state,
-          selection,
-          landing.blocks,
-          targetRoot
-        )
-      ) {
-        writeWholeBlockLanding(activeTx, landing, {
+        if (
+          activeTx &&
+          state &&
+          landing &&
+          (landing.keeps !== 'default' || !landing.whole) &&
+          canApplyRawWholeBlockLanding(
+            editor,
+            state,
+            selection,
+            landing.blocks,
+            targetRoot
+          )
+        ) {
+          writeWholeBlockLanding(activeTx, landing, {
+            at: selection,
+            direction,
+            preservesSelection,
+          });
+          return;
+        }
+
+        if (!preservesSelection) {
+          tx.setSelection(SelectionApi.text(selection));
+        }
+        deleteText(editor, {
           at: selection,
-          direction,
-          preservesSelection,
+          reverse: direction === 'backward',
         });
-        return;
-      }
-
-      if (!preservesSelection) {
-        tx.setSelection(SelectionApi.text(selection));
-      }
-      deleteText(editor, {
-        at: selection,
-        reverse: direction === 'backward',
       });
     }
   });

@@ -103,7 +103,12 @@ const refusesReadOnlyWriteInCurrentRoot = (
   }
 
   if (RangeApi.isRange(at) && RangeApi.isExpanded(at)) {
-    if (editorIsInline(editor, readOnly[0])) return true;
+    if (
+      editorIsInline(editor, readOnly[0]) ||
+      isReadOnlyGridCellOrRow(editor, readOnly[0])
+    ) {
+      return true;
+    }
 
     const [start, end] = RangeApi.edges(at);
     const blockStart = editorPoint(editor, readOnly[1], { edge: 'start' });
@@ -204,6 +209,21 @@ export const isWritableMarkLeaf = (
   return (
     (key === undefined || schema.isTextPropertyAllowedAt(key, path, root)) &&
     (!schema.isVoid(parentNode) || schema.isMarkableVoid(parentNode))
+  );
+};
+
+export const isMarkableVoidLeaf = (
+  editor: AnyEditor,
+  path: Path,
+  root: RootKey
+): boolean => {
+  const [parentNode] = withEditorRootChildren(editor, root, () =>
+    editorParent(editor, path)
+  );
+
+  return (
+    NodeApi.isElement(parentNode) &&
+    getEditorSchema(editor).isMarkableVoid(parentNode)
   );
 };
 

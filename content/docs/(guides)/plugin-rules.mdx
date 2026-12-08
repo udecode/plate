@@ -21,6 +21,7 @@ Plugin rules use specific action names to define behavior:
 - **`'lift'`**: Lifts the current block out of the nearest matching ancestor container, changing one structural level at a time.
 - **`'deleteExit'`**: Deletes backward, then exits as `'exit'` does.
 - **`'lineBreak'`**: Inserts a line break (`\n`) instead of splitting the block.
+- **`'none'`**: Suppresses the default action and leaves the document unchanged (`rules.break.default` and `rules.break.empty`).
 
 ### `default`
 
@@ -52,7 +53,7 @@ After pressing `Backspace`:
 Converts the current block to a default paragraph while preserving content. Custom properties are removed.
 
 ```tsx
-<h3 listStyle="disc">
+<h3 listStyleType="disc">
   |
 </h3>
 ```
@@ -370,7 +371,7 @@ const plugins = [
     rules: {
       delete: {
         start: ({ node }) =>
-          node.listStyle ? 'reset' : undefined,
+          node.listStyleType ? 'reset' : undefined,
       },
     },
   }),
@@ -379,7 +380,7 @@ const plugins = [
 
 Before pressing `Backspace` at start of list item:
 ```tsx
-<p listStyle="disc">
+<p listStyleType="disc">
   |List item content
 </p>
 ```
@@ -534,7 +535,7 @@ After (cell content merged, structure preserved):
 ```
 
 <Callout>
-Plate's default is `true` since the default block (paragraph) is first-class, while Plate plugins are likely used to define other node behaviors that shouldn't automatically remove empty predecessors.
+Plate's default for custom plugins is `false` so structured blocks keep their containers on merge, while `ParagraphPlugin` and `HeadingPlugin` explicitly set `removeEmpty: true`.
 </Callout>
 
 ## `rules.normalize`

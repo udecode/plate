@@ -3,7 +3,10 @@ import { jsonEqual } from '../core/change/json';
 import { refuseTextWriteInStruck } from '../core/content-landing';
 import { getEditorSchema } from '../core/editor-runtime';
 import { holdsOneText } from '../core/editor-schema';
-import { hasReadOnlyOwnerRoot } from '../core/non-writable';
+import {
+  hasReadOnlyAncestorOrOwner,
+  hasReadOnlyOwnerRoot,
+} from '../core/non-writable';
 import { joinKeepsPrefixOccupant } from '../core/prefix-occupant-join';
 import {
   applyBuiltDocumentChange,
@@ -2620,13 +2623,16 @@ export const deleteText: TextMutationMethods['delete'] = (
   }
 
   inRemovalRoot(editor, options.at, (tx, site) => {
+    const activeRoot = site.root ?? getEditorUpdateRoot(editor);
+
     if (
       !options.voids &&
-      (hasReadOnlyOwnerRoot(editor, site.root ?? getEditorUpdateRoot(editor)) ||
-        (!LocationApi.isPath(site.at) &&
-          (RangeApi.isRange(site.at) && RangeApi.isExpanded(site.at)
+      (hasReadOnlyOwnerRoot(editor, activeRoot) ||
+        (LocationApi.isPath(site.at)
+          ? hasReadOnlyAncestorOrOwner(editor, site.at, activeRoot)
+          : RangeApi.isRange(site.at) && RangeApi.isExpanded(site.at)
             ? refusesReadOnlyWrite(editor, site.at)
-            : hasEdgeInReadOnlyInline(editor, site.at))))
+            : hasEdgeInReadOnlyInline(editor, site.at)))
     ) {
       return null;
     }

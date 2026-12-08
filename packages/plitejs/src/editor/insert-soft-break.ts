@@ -1,13 +1,11 @@
-import { landTextWriteOutsideStruck } from '../core/content-landing';
 import {
   getActiveEditorTransaction,
-  getChildList,
   getCurrentMarks,
   getEditorStateView,
-  getEditorUpdateRoot,
   runEditorTransaction,
   setCurrentMarks,
   setTypedMarks,
+  withEditorUpdateRootScope,
 } from '../core/public-state';
 import {
   canApplyRawWholeBlockLanding,
@@ -19,10 +17,11 @@ import {
   getSelection as editorGetSelection,
 } from '../interfaces/editor';
 import { RangeApi } from '../interfaces/range';
-import { SelectionApi } from '../interfaces/selection';
 import { withoutTypedMarks } from '../transforms-text/insert-text';
-import { breakAtSelectedBlockVoid } from './block-void-break';
-import { refusesReadOnlyWrite } from './element-read-only';
+import {
+  breakAtSelectedBlockVoid,
+  prepareBreakTarget,
+} from './block-void-break';
 import { applyInsertTextCommand } from './insert-text';
 
 export const applyInsertSoftBreak: EditorStaticApi['insertSoftBreak'] = (
@@ -34,56 +33,48 @@ export const applyInsertSoftBreak: EditorStaticApi['insertSoftBreak'] = (
     return;
   }
 
-  const landed =
-    selection &&
-    landTextWriteOutsideStruck(editor, selection, getChildList(editor));
+  const { landed, refused, root } = prepareBreakTarget(editor, selection);
 
-  if (landed && refusesReadOnlyWrite(editor, landed)) {
+  if (refused) {
     return;
   }
 
-  if (landed && landed !== selection) {
-    runEditorTransaction(editor, (tx) => {
-      tx.setSelection(SelectionApi.text(landed));
-    });
-  }
+  withEditorUpdateRootScope(editor, root, () => {
+    if (landed && breakAtSelectedBlockVoid(editor)) {
+      return;
+    }
 
-  if (landed && breakAtSelectedBlockVoid(editor)) {
-    return;
-  }
+    if (landed && RangeApi.isExpanded(landed)) {
+      runEditorTransaction(editor, () => {
+        const activeTx = getActiveEditorTransaction(editor);
+        const state = activeTx ? getEditorStateView(editor) : null;
+        const over =
+          activeTx && state ? readRangeLanding(state, landed, root) : null;
 
-  if (landed && RangeApi.isExpanded(landed)) {
-    runEditorTransaction(editor, () => {
-      const activeTx = getActiveEditorTransaction(editor);
-      const state = activeTx ? getEditorStateView(editor) : null;
-      const targetRoot =
-        landed.anchor.root ?? landed.focus.root ?? getEditorUpdateRoot(editor);
-      const over =
-        activeTx && state ? readRangeLanding(state, landed, targetRoot) : null;
+        if (
+          activeTx &&
+          state &&
+          over &&
+          canApplyRawWholeBlockLanding(
+            editor,
+            state,
+            landed,
+            over.landing.blocks,
+            over.root
+          )
+        ) {
+          writeWholeBlockLanding(activeTx, over.landing, {
+            at: landed,
+            direction: 'backward',
+          });
+        }
+      });
+    }
 
-      if (
-        activeTx &&
-        state &&
-        over &&
-        canApplyRawWholeBlockLanding(
-          editor,
-          state,
-          landed,
-          over.landing.blocks,
-          over.root
-        )
-      ) {
-        writeWholeBlockLanding(activeTx, over.landing, {
-          at: landed,
-          direction: 'backward',
-        });
-      }
-    });
-  }
+    const explicit = getCurrentMarks(editor);
 
-  const explicit = getCurrentMarks(editor);
-
-  if (explicit) setCurrentMarks(editor, withoutTypedMarks(editor, explicit));
-  setTypedMarks(editor, null);
-  applyInsertTextCommand(editor, '\n');
+    if (explicit) setCurrentMarks(editor, withoutTypedMarks(editor, explicit));
+    setTypedMarks(editor, null);
+    applyInsertTextCommand(editor, '\n');
+  });
 };

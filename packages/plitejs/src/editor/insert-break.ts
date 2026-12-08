@@ -1,6 +1,5 @@
 import { authoredDocumentCapabilityPoint } from '../core/authored-document-capability';
 import { dispatchCommand } from '../core/command-registry';
-import { landTextWriteOutsideStruck } from '../core/content-landing';
 import { editorCommands } from '../core/editor-commands';
 import { getEditorRuntimeOwner, getEditorSchema } from '../core/editor-runtime';
 import { getPluginContributions } from '../core/plugin-registry';
@@ -8,10 +7,9 @@ import {
   applyBuiltDocumentChange,
   getActiveEditorTransaction,
   getActiveUpdateRoot,
-  getChildList,
   getEditorStateView,
-  getEditorUpdateRoot,
   runEditorTransaction,
+  withEditorUpdateRootScope,
 } from '../core/public-state';
 import { textPropertiesEqual } from '../core/value-codec';
 import {
@@ -38,8 +36,10 @@ import { select } from '../transforms-selection/select';
 import { deleteText } from '../transforms-text/delete-text';
 import { withoutTypedMarks } from '../transforms-text/insert-text';
 import { above } from './above';
-import { breakAtSelectedBlockVoid } from './block-void-break';
-import { refusesReadOnlyWrite } from './element-read-only';
+import {
+  breakAtSelectedBlockVoid,
+  prepareBreakTarget,
+} from './block-void-break';
 import { startEmptyRoot } from './insert-default-child';
 
 const getNextSoftBreakRange = (
@@ -124,6 +124,13 @@ const tryInsertBreakAtBlockStart = (
     return false;
   }
 
+  const [anchorLeaf] = editorLeaf(editor, selection.anchor);
+  const preservedTextProps = schema.textPropertiesForSplitAt(
+    anchorLeaf,
+    selection.anchor.path,
+    root
+  );
+  const emptyText = { ...preservedTextProps, text: '' };
   const { id: _id, ...splitProps } = schema.elementPropertiesForSplitAt(
     block,
     blockPath,
@@ -132,7 +139,7 @@ const tryInsertBreakAtBlockStart = (
   const placedAbove = schema.placeElementAt(
     {
       ...splitProps,
-      children: [{ text: '' }],
+      children: [emptyText],
       type: block.type,
     },
     { at: blockPath, root }
@@ -151,7 +158,7 @@ const tryInsertBreakAtBlockStart = (
   ) as Record<string, unknown>;
   const aboveBlock = {
     ...aboveProps,
-    children: [{ text: '' }],
+    children: [emptyText],
     type: placedAbove.type,
   };
   const nextAnchorPath = [
@@ -189,96 +196,97 @@ export const applyInsertBreak: EditorStaticApi['insertBreak'] = (editor) => {
   // Node selections may be disjoint, so they have no truthful break target.
   if (selection && !RangeApi.isRange(selection)) return;
 
-  const landed =
-    selection &&
-    landTextWriteOutsideStruck(editor, selection, getChildList(editor));
+  const { landed, refused, root } = prepareBreakTarget(
+    editor,
+    selection,
+    (candidate) => dividesTextCell(editor, candidate)
+  );
 
-  if (
-    landed &&
-    (refusesReadOnlyWrite(editor, landed) || dividesTextCell(editor, landed))
-  ) {
+  if (refused) {
     return;
   }
 
-  if (landed && landed !== selection) {
-    runEditorTransaction(editor, (tx) => {
-      tx.setSelection(SelectionApi.text(landed));
-    });
-  }
+  withEditorUpdateRootScope(editor, root, () => {
+    const softBreakRange = getNextSoftBreakRange(editor);
 
-  const softBreakRange = getNextSoftBreakRange(editor);
-
-  if (softBreakRange) {
-    deleteText(editor, { at: softBreakRange, hanging: true });
-  }
-
-  if (selection && breakAtSelectedBlockVoid(editor)) {
-    return;
-  }
-
-  // Canonical form drops formatting from the new line's empty text, so the
-  // caret carries the formatting typing continues with.
-  runEditorTransaction(editor, (tx) => {
-    if (landed && RangeApi.isExpanded(landed)) {
-      const activeTx = getActiveEditorTransaction(editor);
-      const state = activeTx ? getEditorStateView(editor) : null;
-      const targetRoot =
-        landed.anchor.root ?? landed.focus.root ?? getEditorUpdateRoot(editor);
-      const over =
-        activeTx && state ? readRangeLanding(state, landed, targetRoot) : null;
-
-      if (
-        activeTx &&
-        state &&
-        over &&
-        canApplyRawWholeBlockLanding(
-          editor,
-          state,
-          landed,
-          over.landing.blocks,
-          over.root
-        )
-      ) {
-        writeWholeBlockLanding(activeTx, over.landing, {
-          at: landed,
-          direction: 'backward',
-        });
-      }
+    if (softBreakRange) {
+      deleteText(editor, { at: softBreakRange, hanging: true });
     }
 
-    const marks = withoutTypedMarks(editor, tx.marks ?? tx.getSelectionMarks());
-
-    if (tryInsertBreakAtBlockStart(editor)) return;
-
-    splitNodes(editor, { always: true });
-
-    const caret = tx.getModelSelection();
-
-    if (!marks || !SelectionApi.isText(caret) || !RangeApi.isCollapsed(caret)) {
+    if (selection && breakAtSelectedBlockVoid(editor)) {
       return;
     }
 
-    const { path } = caret.anchor;
-    const text = NodeApi.get(editor, path);
+    // Canonical form drops formatting from the new line's empty text, so the
+    // caret carries the formatting typing continues with.
+    runEditorTransaction(editor, (tx) => {
+      if (landed && RangeApi.isExpanded(landed)) {
+        const activeTx = getActiveEditorTransaction(editor);
+        const state = activeTx ? getEditorStateView(editor) : null;
+        const over =
+          activeTx && state ? readRangeLanding(state, landed, root) : null;
 
-    if (!NodeApi.isText(text) || text.text !== '') return;
+        if (
+          activeTx &&
+          state &&
+          over &&
+          canApplyRawWholeBlockLanding(
+            editor,
+            state,
+            landed,
+            over.landing.blocks,
+            over.root
+          )
+        ) {
+          writeWholeBlockLanding(activeTx, over.landing, {
+            at: landed,
+            direction: 'backward',
+          });
+        }
+      }
 
-    const schema = getEditorSchema(editor);
-    const root = getActiveUpdateRoot(editor) ?? 'main';
-    const preserved = schema.textPropertiesForSplitAt(
-      { ...marks, text: '' },
-      path,
-      root
-    );
-    const caretMarks = Object.keys(preserved).reduce(
-      (properties, key) =>
-        schema.canonicalizeTextPropertiesAt(properties, path, root, key),
-      { ...NodeApi.extractProps(text), ...preserved }
-    );
+      const marks = withoutTypedMarks(
+        editor,
+        tx.marks ?? tx.getSelectionMarks()
+      );
 
-    if (!textPropertiesEqual(text, { ...caretMarks, text: '' })) {
-      tx.setMarks(caretMarks);
-    }
+      if (tryInsertBreakAtBlockStart(editor)) return;
+
+      splitNodes(editor, { always: true });
+
+      const caret = tx.getModelSelection();
+
+      if (
+        !marks ||
+        !SelectionApi.isText(caret) ||
+        !RangeApi.isCollapsed(caret)
+      ) {
+        return;
+      }
+
+      const { path } = caret.anchor;
+      const text = NodeApi.get(editor, path);
+
+      if (!NodeApi.isText(text) || text.text !== '') return;
+
+      const schema = getEditorSchema(editor);
+      const caretRoot =
+        caret.anchor.root ?? getActiveUpdateRoot(editor) ?? root;
+      const preserved = schema.textPropertiesForSplitAt(
+        { ...marks, text: '' },
+        path,
+        caretRoot
+      );
+      const caretMarks = Object.keys(preserved).reduce(
+        (properties, key) =>
+          schema.canonicalizeTextPropertiesAt(properties, path, caretRoot, key),
+        { ...NodeApi.extractProps(text), ...preserved }
+      );
+
+      if (!textPropertiesEqual(text, { ...caretMarks, text: '' })) {
+        tx.setMarks(caretMarks);
+      }
+    });
   });
 };
 

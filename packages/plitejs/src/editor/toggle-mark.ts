@@ -5,6 +5,7 @@ import {
   readEditor,
   runEditorTransaction,
   withEditorRootChildren,
+  withEditorUpdateRootScope,
   withTransactionSpecDraftRead,
 } from '../core/public-state';
 import type { AnyEditor as Editor } from '../interfaces/editor';
@@ -43,13 +44,20 @@ export const applyToggleMark = (
           readEditor(editor, (state) =>
             state.selection
               .ranges()
-              .flatMap((range) =>
-                state.nodes.toArray({
+              .flatMap((range) => {
+                if (
+                  SelectionApi.isMultiRange(selection) &&
+                  RangeApi.isCollapsed(range)
+                ) {
+                  return [];
+                }
+
+                return state.nodes.toArray({
                   at: range,
                   match: NodeApi.isText,
                   voids: true,
-                })
-              )
+                });
+              })
               .filter(([, path]) => isWritableMarkLeaf(editor, path, root, key))
           )
         )
@@ -138,7 +146,9 @@ export const applyToggleMark = (
       }
       canonicalPath = firstPath;
     } else {
-      const [, currentPath] = editorNode(editor, selection);
+      const [, currentPath] = withEditorUpdateRootScope(editor, root, () =>
+        editorNode(editor, selection)
+      );
 
       if (!isWritableMarkLeaf(editor, currentPath, root, key)) return;
       if (!marks) {

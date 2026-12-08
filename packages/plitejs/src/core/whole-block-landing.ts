@@ -34,6 +34,7 @@ import {
   getActiveEditorTransaction,
   getChildList,
   getEditorStateView,
+  withEditorRootChildren,
 } from './public-state';
 import { toCompiledNodeContext } from './schema-compiler';
 import { defineUpdateAnnotation } from './transaction-values';
@@ -115,7 +116,7 @@ export const readLandingRange = (
     return null;
   }
   if (SelectionApi.isMultiRange(target)) {
-    return target.ranges[target.primaryIndex];
+    return target.ranges.length === 1 ? target.ranges[0] : null;
   }
 
   return resolveLandingRange(state, target) ?? null;
@@ -254,7 +255,9 @@ export const canApplyRawWholeBlockLanding = (
     }
   }
 
-  const document = getChildList(editor);
+  const document = withEditorRootChildren(editor, root, () =>
+    getChildList(editor)
+  );
 
   if (
     [firstPath, lastPath, range.anchor.path, range.focus.path].some(

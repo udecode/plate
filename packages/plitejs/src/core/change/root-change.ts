@@ -7245,48 +7245,47 @@ export const replaceChildrenChange = (
   index: number,
   removeCount: number,
   newChildren: readonly JsonNode[]
-) => {
-  const removed =
-    path.length === 0
-      ? document.nodes.slice(index, index + removeCount)
-      : (() => {
-          const parent = document.node(path);
-
-          if (!isElementNode(parent)) {
-            throw new Error(`Node at [${path}] is not an element.`);
-          }
-
-          return parent.children.slice(index, index + removeCount);
-        })();
-
-  if (
-    removed.length === newChildren.length &&
-    removed.every((node, childIndex) =>
-      jsonEqual(node, newChildren[childIndex])
-    )
-  ) {
-    return RootChange.empty(document.length);
-  }
-
-  return RootChange.create(document, {
-    from: document.childPosition(path, index),
-    insert: PreparedTokenSlice.fromNodes(newChildren),
-    to: document.childPosition(path, index + removed.length),
-  });
-};
+) =>
+  replaceChildRunsChange(document, [
+    { children: newChildren, index, path, removeCount },
+  ]);
 
 export const replaceChildRunsChange = (
   document: DocumentIndex,
   runs: readonly ChildRun[]
-) =>
-  RootChange.create(
-    document,
-    runs.map(({ children, index, path, removeCount }) => ({
+) => {
+  const patches = [];
+
+  for (const { children, index, path, removeCount } of runs) {
+    const parent = path.length === 0 ? null : document.node(path);
+
+    if (parent && !isElementNode(parent)) {
+      throw new Error(`Node at [${path}] is not an element.`);
+    }
+
+    const removed = (parent ? parent.children : document.nodes).slice(
+      index,
+      index + removeCount
+    );
+
+    if (
+      removed.length === children.length &&
+      removed.every((node, i) => jsonEqual(node, children[i]))
+    ) {
+      continue;
+    }
+
+    patches.push({
       from: document.childPosition(path, index),
       insert: PreparedTokenSlice.fromNodes(children),
-      to: document.childPosition(path, index + removeCount),
-    }))
-  );
+      to: document.childPosition(path, index + removed.length),
+    });
+  }
+
+  return patches.length === 0
+    ? RootChange.empty(document.length)
+    : RootChange.create(document, patches);
+};
 
 export type ChildRun = Readonly<{
   children: readonly JsonNode[];
