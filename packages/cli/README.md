@@ -25,7 +25,7 @@ npm install -D @platejs/cli
 
 ### `plate generate [entries...]`
 
-Generate exact TypeScript types and schema contracts for one or more editor modules (defaults to `src/editor.ts`).
+Generate exact TypeScript types and schema contracts for one or more editor modules (defaults to `src/editor.ts`). Each target module must export a single nonempty Plate plugin tuple (not an `editor` instance).
 
 ```bash
 npx @platejs/cli generate src/editor.ts

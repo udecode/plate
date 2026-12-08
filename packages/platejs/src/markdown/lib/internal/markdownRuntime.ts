@@ -1,8 +1,6 @@
 import { dequal } from 'dequal';
 import type { Root } from 'mdast';
-import remarkParse from 'remark-parse';
-import remarkStringify from 'remark-stringify';
-import { type Processor, type Plugin as UnifiedPlugin, unified } from 'unified';
+import type { Processor, Plugin as UnifiedPlugin } from 'unified';
 
 import type {
   Editor,
@@ -57,6 +55,7 @@ import {
   getRegisteredMarkdownMappings,
   registerMarkdownMappings,
 } from './markdownMappings';
+import { getMarkdownPeers } from './markdownPeers';
 import { remarkResolveMarkdownReferences } from './markdownReferences';
 import { type MarkdownReader, readMathSafely } from './markdownSafety';
 import {
@@ -372,6 +371,7 @@ const isKnownLocalEmojiTransformer = (
   if (!isRemarkEmojiAttacher(attacher)) return false;
 
   try {
+    const { remarkParse, unified } = getMarkdownPeers();
     const processor = unified()
       .use(remarkParse)
       .use(attacher as UnifiedPlugin<unknown[], Root, Root>, ...parameters)
@@ -531,6 +531,7 @@ const buildMarkdownParser = (
     }
   };
 
+  const { remarkParse, unified } = getMarkdownPeers();
   const processor = unified()
     .use(remarkParse)
     .use(remarkSeparateEscapes)
@@ -638,9 +639,18 @@ export const hasOnlyKnownLocalRemarkPlugins = (
 export const supportsBareAutolinks = (runtime: MarkdownRuntime): boolean =>
   getCachedParserEntry(runtime).supportsBareAutolinks;
 
-const COMMONMARK = unified().use(remarkParse).freeze();
-export const readCommonMark: MarkdownReader = (source) =>
-  COMMONMARK.parse(source);
+const buildCommonMarkParser = () => {
+  const { remarkParse, unified } = getMarkdownPeers();
+
+  return unified().use(remarkParse).freeze();
+};
+
+let commonMarkParser: ReturnType<typeof buildCommonMarkParser> | null = null;
+export const readCommonMark: MarkdownReader = (source) => {
+  commonMarkParser ??= buildCommonMarkParser();
+
+  return commonMarkParser.parse(source);
+};
 
 type ToMarkdownUnsafePattern = Readonly<{
   after?: string;
@@ -727,6 +737,7 @@ const isParseOnlyEmojiPlugin = (
   if (!isRemarkEmojiAttacher(attacher)) return false;
 
   try {
+    const { remarkParse, unified } = getMarkdownPeers();
     const processor = unified().use(remarkParse).use([plugin]).freeze();
 
     if (
@@ -818,6 +829,7 @@ const buildMarkdownStringifier = (
   remarkStringifyOptions: SerializeMdContext['remarkStringifyOptions'],
   unwritable?: MarkdownWriterExtension
 ) => {
+  const { remarkStringify, unified } = getMarkdownPeers();
   const processor = unified()
     .use(remarkMarkdownTagWriter)
     .use(wikilinks ? [remarkMarkdownWikilinkWriter] : [])

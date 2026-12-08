@@ -40,7 +40,7 @@ editor.update((tx) => {
 });
 ```
 
-Use `defineEditorSchema`, `element`, `schema`, and `property` for declarative document grammar and property laws. Use `definePlugin` and `defineStateField` for state groups, transaction groups, corrections, commit listeners, and mounted runtime APIs.
+Use `defineEditorSchema`, `schema`, `property`, and `target` for declarative document grammar and property laws. Use `definePlugin` and `defineStateField` for state groups, transaction groups, corrections, commit listeners, and mounted runtime APIs.
 
 Declared schemas reject unknown vocabulary by default. Set `unknown: 'preserve'` only when the application intentionally carries undeclared elements and properties; an unknown element must also be admitted by its parent's compiled content grammar.
 
@@ -85,6 +85,6 @@ Advanced library code can install descriptor-based read middleware and grouped t
 
 Pure data helpers live on namespaces such as `ElementApi`, `LocationApi`, `NodeApi`, `PathApi`, `PointApi`, `RangeApi`, `SelectionApi`, and `TextApi`. Inside a live editor, prefer `editor.read.<group>.<method>()` for one-shot reads, grouped `state.*` reads for custom read logic, `editor.update.<group>.<method>()` for one-shot writes, and grouped `tx.*` writes for composed commands. Plugin `read` factories return callable method trees built once per configuration; methods read live state when invoked.
 
-DOM, React, history, hyperscript, pagination, diff, and testing APIs live on explicit `plitejs/*` subpaths. There is no public `/internal` entrypoint.
+Authored, compiler, diff, DOM, history, hyperscript, pagination, React, sync, testing, timeline, and workspace APIs live on explicit `plitejs/*` subpaths (`plitejs/authored`, `plitejs/compiler`, `plitejs/diff`, `plitejs/dom`, `plitejs/history`, `plitejs/hyperscript`, `plitejs/pagination`, `plitejs/pagination/react`, `plitejs/react`, `plitejs/react/virtualized`, `plitejs/sync`, `plitejs/sync/local`, `plitejs/sync/server`, `plitejs/sync/cloudflare`, `plitejs/sync/postgres`, `plitejs/sync/react`, `plitejs/testing`, `plitejs/timeline`, `plitejs/workspace`, `plitejs/workspace/blobs`, `plitejs/workspace/query`, `plitejs/workspace/server`, `plitejs/workspace/react`). `/internal` is not public API.
 
 Build anchored overlays directly on `editor.anchor`, `commit.changed.anchors()`, and `DecorationSource`.

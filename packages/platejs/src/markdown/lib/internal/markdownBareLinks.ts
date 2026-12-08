@@ -8,11 +8,11 @@ import type {
   Root,
   TableCell,
 } from 'mdast';
-import remarkStringify from 'remark-stringify';
-import { type Processor, type Plugin as UnifiedPlugin, unified } from 'unified';
+import type { Processor, Plugin as UnifiedPlugin } from 'unified';
 
 import { isBareAutolinkLiteral } from '../../../internal/utils/urlPolicy';
 import { joinMarkdownTexts } from './markdownIntrinsics';
+import { getMarkdownPeers } from './markdownPeers';
 
 type LinkHandleState = {
   handlers: Record<string, unknown>;
@@ -41,6 +41,7 @@ const MAX_CANDIDATES_PER_CONTAINER = 512;
 const EMPTY_BARE_LINKS: ReadonlySet<Link> = new Set();
 
 const captureDefaultLinkHandler = (): LinkHandle => {
+  const { remarkStringify, unified } = getMarkdownPeers();
   let captured: LinkHandle | undefined;
 
   unified()

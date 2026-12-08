@@ -7404,6 +7404,7 @@
         "$TURBO_ROOT$/packages/platejs/src/features/table/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/markdown/index.ts",
+        "$TURBO_ROOT$/packages/platejs/src/markdown/lib/internal/markdownPeers.ts",
         "$TURBO_ROOT$/packages/platejs/src/markdown/lib/internal/markdownStream.ts",
         "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
