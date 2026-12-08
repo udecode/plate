@@ -1,17 +1,128 @@
 import type { Node, Path, NodeKey, Value } from '../..';
 import { getEditorRuntime } from '../../core/editor-runtime';
 import type { AnyEditor } from '../../interfaces/editor';
-import { isDOMElement } from '../utils/dom';
+import { closestShadowAware } from '../../internal/shadow-dom';
+import { containsShadowAware, isDOMElement } from '../utils/dom';
 import {
   EDITOR_TO_ELEMENT,
   EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS,
   EDITOR_TO_RUNTIME_ID_TO_ELEMENTS,
+  ELEMENT_TO_EDITOR,
 } from '../utils/weak-maps';
 import type { DOMEditor } from './dom-editor';
 import { getPliteTextHostBounds } from './dom-geometry';
 import { resolveMountedEditorDOMRoot } from './dom-root-runtime';
 
 const escapeDOMAttrValue = (value: string) => value.replace(/["\\]/g, '\\$&');
+
+export const registerRuntimeNodeElement = (
+  editor: AnyEditor,
+  nodeKey: NodeKey,
+  element: HTMLElement
+) => {
+  const owner = getEditorRuntime(editor);
+  let runtimeMap = EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(owner);
+
+  if (!runtimeMap) {
+    runtimeMap = new Map<NodeKey, Set<HTMLElement>>();
+    EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.set(owner, runtimeMap);
+  }
+
+  let elements = runtimeMap.get(nodeKey);
+
+  if (!elements) {
+    elements = new Set<HTMLElement>();
+    runtimeMap.set(nodeKey, elements);
+  }
+  elements.add(element);
+
+  return () => {
+    elements.delete(element);
+
+    if (elements.size === 0) {
+      runtimeMap.delete(nodeKey);
+    }
+  };
+};
+
+export const unregisterRuntimeNodeElement = (
+  editor: AnyEditor,
+  nodeKey: NodeKey,
+  element?: HTMLElement
+) => {
+  const runtimeMap = EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(
+    getEditorRuntime(editor)
+  );
+
+  if (!runtimeMap) return;
+  if (!element) {
+    runtimeMap.delete(nodeKey);
+    return;
+  }
+
+  const elements = runtimeMap.get(nodeKey);
+
+  if (!elements) return;
+  elements.delete(element);
+  if (elements.size === 0) {
+    runtimeMap.delete(nodeKey);
+  }
+};
+
+const isOwnedRegisteredElement = (
+  editor: AnyEditor,
+  editorElement: HTMLElement,
+  element: HTMLElement
+) => {
+  if (!element.isConnected || !containsShadowAware(editorElement, element)) {
+    return false;
+  }
+
+  const ownerEditor = ELEMENT_TO_EDITOR.get(element);
+
+  if (ownerEditor !== undefined && ownerEditor !== editor) {
+    return false;
+  }
+
+  const closestEditable = closestShadowAware(element, '[data-editor="true"]');
+
+  return (
+    closestEditable === null ||
+    closestEditable === editorElement ||
+    !containsShadowAware(editorElement, closestEditable)
+  );
+};
+
+export const findRegisteredDOMNode = (
+  editor: AnyEditor,
+  nodeKey: NodeKey,
+  editorElement: HTMLElement
+): HTMLElement | null => {
+  const owner = getEditorRuntime(editor);
+  const runtimeElements =
+    EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(owner)?.get(nodeKey);
+
+  if (runtimeElements) {
+    for (const element of runtimeElements) {
+      if (isOwnedRegisteredElement(editor, editorElement, element)) {
+        return element;
+      }
+    }
+  }
+
+  const flowElements =
+    EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS.get(owner)?.get(nodeKey);
+
+  if (flowElements) {
+    for (const element of flowElements) {
+      if (isOwnedRegisteredElement(editor, editorElement, element)) {
+        return element;
+      }
+    }
+  }
+
+  return null;
+};
 
 const getPliteDOMRuntimePath = <V extends Value>(
   editor: DOMEditor<V>,

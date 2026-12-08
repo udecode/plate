@@ -38,7 +38,6 @@ import {
   getActiveEditorTransaction,
   getEditorViewState,
   getNodeTargetRoot,
-  resolveEditorNodeKeyForNode,
   setEditorFocused,
   withUpdateTagContext,
 } from '../../core/public-state';
@@ -92,7 +91,6 @@ import {
   pageOf,
 } from '../utils/dom';
 import { isAndroidDOMHost, isGeckoDOMHost } from '../utils/environment';
-import { Key } from '../utils/key';
 import {
   type DOMSelectionPoints,
   getDOMRangeSelectionPoints,
@@ -106,13 +104,9 @@ import {
   EDITOR_TO_DOM_FALLBACK_SCROLL,
   EDITOR_TO_DOM_ROOT,
   EDITOR_TO_DOM_SCROLL,
-  EDITOR_TO_KEY_TO_ELEMENT,
-  EDITOR_TO_RUNTIME_ID_TO_KEY,
   EDITOR_TO_WINDOW,
   ELEMENT_TO_NODE,
   IS_NODE_MAP_DIRTY,
-  NODE_TO_ELEMENT,
-  NODE_TO_KEY,
   resolveLastEditorWindow,
 } from '../utils/weak-maps';
 import {
@@ -148,6 +142,7 @@ import {
 } from './dom-geometry';
 import {
   findMountedDOMNodeByPath,
+  findRegisteredDOMNode,
   resolveMountedDOMPath,
   resolvePliteNodePath,
   toMountedDOMNodeByPath,
@@ -848,30 +843,6 @@ export interface DOMEditorInterface {
   ) => Range | null;
 }
 
-const cachePliteDOMNode = (
-  editor: DOMEditor<any>,
-  node: Descendant,
-  domNode: HTMLElement,
-  nodeKey?: NodeKey | null
-) => {
-  const key = nodeKey
-    ? getOrCreateDOMNodeKey(editor, nodeKey, node)
-    : resolveDOMNodeKey(editor, node);
-
-  if (!key) return domNode;
-  const keyToElement = EDITOR_TO_KEY_TO_ELEMENT.get(editor) ?? new WeakMap();
-
-  if (!EDITOR_TO_KEY_TO_ELEMENT.has(editor)) {
-    EDITOR_TO_KEY_TO_ELEMENT.set(editor, keyToElement);
-  }
-
-  keyToElement.set(key, domNode);
-  ELEMENT_TO_NODE.set(domNode, node);
-  NODE_TO_ELEMENT.set(node, domNode);
-
-  return domNode;
-};
-
 export const hasPointPath = (editor: EditorType, point: Point) =>
   point.root === undefined
     ? editorHasPath(editor, point.path)
@@ -881,7 +852,7 @@ const isMountedEditorDOMNode = (
   editor: DOMEditor<any>,
   domNode: HTMLElement
 ) => {
-  const editorElement = DOMEditor.editable(editor);
+  const editorElement = DOMEditorImpl.editable(editor);
 
   return (
     editorElement?.isConnected === true &&
@@ -975,7 +946,7 @@ const resolvePointNearCoordinates = (
   const targetRuntime = isDOMNode(target) ? findDOMRootRuntime(target) : null;
   const root =
     (targetRuntime?.editor === editor ? targetRuntime.rootRef.current : null) ??
-    DOMEditor.resolveDOMNode(editor, editor);
+    DOMEditorImpl.editable(editor);
 
   if (!root) return null;
 
@@ -1001,7 +972,7 @@ const resolvePointNearCoordinates = (
     createDOMGeometryKernel({ root }).pointAtCoordinates({ x, y });
 
   return result
-    ? DOMEditor.resolvePoint(editor, [result.point[0], result.point[1]], {
+    ? DOMEditorImpl.resolvePoint(editor, [result.point[0], result.point[1]], {
         exactMatch: false,
       })
     : null;
@@ -1259,57 +1230,6 @@ export const subscribeEditorDOMScope = (
   };
 };
 
-/**
- * Reuse one DOM key for a node's editor-scoped node key.
- *
- * @internal
- */
-export const getOrCreateDOMNodeKey = (
-  editor: DOMEditor<any>,
-  nodeKey: NodeKey,
-  node: Descendant
-) => {
-  const runtimeKeys =
-    EDITOR_TO_RUNTIME_ID_TO_KEY.get(editor) ?? new Map<NodeKey, Key>();
-  let key = runtimeKeys.get(nodeKey);
-
-  if (!key) {
-    key = new Key();
-    runtimeKeys.set(nodeKey, key);
-    EDITOR_TO_RUNTIME_ID_TO_KEY.set(editor, runtimeKeys);
-  }
-
-  NODE_TO_KEY.set(node, key);
-
-  return key;
-};
-
-const resolveDOMNodeKey = (editor: DOMEditor<any>, node: Descendant) => {
-  const nodeKey = resolveEditorNodeKeyForNode(editor, node);
-
-  return nodeKey ? getOrCreateDOMNodeKey(editor, nodeKey, node) : null;
-};
-
-const findCachedDOMNode = (
-  editor: DOMEditor<any>,
-  node: Descendant,
-  readNodeKey = () => resolveEditorNodeKeyForNode(editor, node)
-) => {
-  const mappedNode = NODE_TO_ELEMENT.get(node);
-
-  if (mappedNode && isMountedEditorDOMNode(editor, mappedNode)) {
-    return mappedNode;
-  }
-
-  const nodeKey = readNodeKey();
-  const key = nodeKey
-    ? EDITOR_TO_RUNTIME_ID_TO_KEY.get(editor)?.get(nodeKey)
-    : undefined;
-  const domNode = key ? EDITOR_TO_KEY_TO_ELEMENT.get(editor)?.get(key) : null;
-
-  return domNode && isMountedEditorDOMNode(editor, domNode) ? domNode : null;
-};
-
 const findUncachedDOMNode = (editor: DOMEditor<any>, node: Descendant) => {
   const domNode = toMountedDOMNodeByPath(editor, node);
 
@@ -1337,11 +1257,15 @@ export const findDOMPointElementInRoot = (
     ? { path: point.path, offset: 0 }
     : point;
   const [node] = entry;
+  const editorElement = DOMEditorImpl.editable(editor);
+  const nodeKey = editorElement?.isConnected
+    ? editorGetNodeKey(editor, point.path)
+    : null;
   const nodeElement =
-    DOMEditor.editable(editor)?.isConnected === true
-      ? (findCachedDOMNode(editor, node, () =>
-          editorGetNodeKey(editor, point.path)
-        ) ?? findUncachedDOMNode(editor, node))
+    editorElement?.isConnected === true
+      ? ((nodeKey
+          ? findRegisteredDOMNode(editor, nodeKey, editorElement)
+          : null) ?? findUncachedDOMNode(editor, node))
       : null;
   const bounds = nodeElement ? getPliteTextHostBounds(nodeElement) : null;
   const partialText =
@@ -1381,7 +1305,8 @@ export const resolveDOMPointInRoot = (
 
   const { node, point: resolvedPoint } = found;
   const nodeKey = editorGetNodeKey(editor, resolvedPoint.path) ?? undefined;
-  const el = cachePliteDOMNode(editor, node, found.element, nodeKey);
+  const el = found.element;
+  ELEMENT_TO_NODE.set(el, node);
 
   if (
     checkPageText &&
@@ -1594,7 +1519,7 @@ const readTextToCaret = (editor: DOMEditor<any>, from: Point) => {
     return null;
   }
 
-  const root = DOMEditor.root(editor);
+  const root = DOMEditorImpl.root(editor);
   const start = root ? resolveDOMPointInRoot(editor, from, root) : null;
 
   if (!root || !start) return null;
@@ -1759,9 +1684,9 @@ const isTargetInsideVoid = <
   editor: DOMEditor<V, TPlugins>,
   target: EventTarget | null
 ): boolean => {
-  if (!DOMEditor.hasTarget(editor, target)) return false;
+  if (!DOMEditorImpl.hasTarget(editor, target)) return false;
 
-  const editorNode = DOMEditor.resolveNode(editor, target);
+  const editorNode = DOMEditorImpl.resolveNode(editor, target);
 
   return (
     !!editorNode &&
@@ -1775,9 +1700,9 @@ const DOMEditorImpl: DOMEditorInterface = {
     supersedeFocusRequest(editor);
     setEditorFocused(editor, false, { sync: false });
 
-    const el = DOMEditor.editable(editor);
+    const el = DOMEditorImpl.editable(editor);
     clearPageFocusRequestOwner(editor, el);
-    const root = DOMEditor.resolveDocumentOrShadowRoot(editor);
+    const root = DOMEditorImpl.resolveDocumentOrShadowRoot(editor);
 
     if (el && root) {
       const focusElement =
@@ -1830,7 +1755,7 @@ const DOMEditorImpl: DOMEditorInterface = {
   },
 
   resolveDocumentOrShadowRoot: (editor) => {
-    const el = DOMEditor.editable(editor);
+    const el = DOMEditorImpl.editable(editor);
 
     if (!el) return null;
     const root = el.getRootNode() as Document | ShadowRoot;
@@ -1868,15 +1793,15 @@ const DOMEditorImpl: DOMEditorInterface = {
       isDOMNode(target) &&
       (() => {
         try {
-          return DOMEditor.hasDOMNode(editor, target);
+          return DOMEditorImpl.hasDOMNode(editor, target);
         } catch {
           return false;
         }
       })();
     const node = isDOMNode(target)
-      ? DOMEditor.resolveNode(editor, target)
+      ? DOMEditorImpl.resolveNode(editor, target)
       : null;
-    const path = node ? DOMEditor.resolvePath(editor, node) : null;
+    const path = node ? DOMEditorImpl.resolvePath(editor, node) : null;
 
     if (!targetIsOwned && (!node || !path)) {
       return null;
@@ -1886,7 +1811,7 @@ const DOMEditorImpl: DOMEditorInterface = {
       node,
       path,
       resolveDOMNode: (targetNode) =>
-        DOMEditor.resolveDOMNode(editor, targetNode),
+        DOMEditorImpl.resolveDOMNode(editor, targetNode),
       target,
       x,
       y,
@@ -1906,7 +1831,7 @@ const DOMEditorImpl: DOMEditorInterface = {
       const blockFragmentRange = resolveBlockFragmentDropRange(editor, {
         path,
         resolveDOMNode: (targetNode) =>
-          DOMEditor.resolveDOMNode(editor, targetNode),
+          DOMEditorImpl.resolveDOMNode(editor, targetNode),
         y,
       });
 
@@ -1929,8 +1854,8 @@ const DOMEditorImpl: DOMEditorInterface = {
 
     // Return if no dom node is associated with the editor, which means the editor is not yet mounted
     // or has been unmounted. This can happen especially, while retrying to focus the editor.
-    const el = DOMEditor.editable(editor);
-    const root = DOMEditor.resolveDocumentOrShadowRoot(editor);
+    const el = DOMEditorImpl.editable(editor);
+    const root = DOMEditorImpl.resolveDocumentOrShadowRoot(editor);
 
     if (!el || !root) {
       return;
@@ -1953,7 +1878,7 @@ const DOMEditorImpl: DOMEditorInterface = {
         () => {
           cancelRetry();
           if (superseded() || placedSince(editor, generation)) return;
-          DOMEditor.focus(editor, { retries: retries - 1 });
+          DOMEditorImpl.focus(editor, { retries: retries - 1 });
         },
         {
           delay: 10,
@@ -1996,7 +1921,7 @@ const DOMEditorImpl: DOMEditorInterface = {
         ? reachAt(editor, projectedSelection)
         : null;
       const targetEditable =
-        (view && view !== editor ? DOMEditor.editable(view) : null) ?? el;
+        (view && view !== editor ? DOMEditorImpl.editable(view) : null) ?? el;
       const targetRuntime = findDOMRootRuntime(targetEditable);
 
       if (targetRuntime?.isSelectionHeld()) return;
@@ -2045,7 +1970,7 @@ const DOMEditorImpl: DOMEditorInterface = {
     const settleFocus = () => {
       if (superseded()) return;
 
-      const liveElement = DOMEditor.editable(editor);
+      const liveElement = DOMEditorImpl.editable(editor);
 
       if (liveElement !== el || !el.isConnected || el.getRootNode() !== root) {
         return;
@@ -2195,7 +2120,7 @@ const DOMEditorImpl: DOMEditorInterface = {
 
   hasDOMNode: (editor, target, options = {}) => {
     const { editable = false } = options;
-    const editorEl = DOMEditor.editable(editor);
+    const editorEl = DOMEditorImpl.editable(editor);
     if (!editorEl) return false;
     let targetEl: HTMLElement | null | undefined;
 
@@ -2246,14 +2171,14 @@ const DOMEditorImpl: DOMEditorInterface = {
 
   hasEditableTarget: (editor, target): target is DOMNode =>
     isDOMNode(target) &&
-    DOMEditor.hasDOMNode(editor, target, { editable: true }),
+    DOMEditorImpl.hasDOMNode(editor, target, { editable: true }),
 
   hasSelectableTarget: (editor, target) =>
     DOMEditor.hasEditableTarget(editor, target) ||
     isTargetInsideVoid(editor, target),
 
   hasTarget: (editor, target): target is DOMNode =>
-    isDOMNode(target) && DOMEditor.hasDOMNode(editor, target),
+    isDOMNode(target) && DOMEditorImpl.hasDOMNode(editor, target),
 
   clipboard: {
     insertData: (editor, data) => insertDOMData(editor, data),
@@ -2280,8 +2205,9 @@ const DOMEditorImpl: DOMEditorInterface = {
     isTargetInsideVoid(editor, target),
 
   resolveDOMNode: (editor, nodeOrKey) => {
-    if (nodeOrKey === editor) return DOMEditor.editable(editor);
-    if (DOMEditor.editable(editor)?.isConnected !== true) return null;
+    const editorElement = DOMEditorImpl.editable(editor);
+    if (nodeOrKey === editor) return editorElement;
+    if (editorElement?.isConnected !== true) return null;
     let node: Node;
 
     if (typeof nodeOrKey === 'string') {
@@ -2296,20 +2222,16 @@ const DOMEditorImpl: DOMEditorInterface = {
       });
 
       if (!entry) return null;
-      const key = EDITOR_TO_RUNTIME_ID_TO_KEY.get(editor)?.get(nodeKey);
-      const domNode = key
-        ? EDITOR_TO_KEY_TO_ELEMENT.get(editor)?.get(key)
-        : undefined;
-
-      if (domNode && isMountedEditorDOMNode(editor, domNode)) return domNode;
+      const registered = findRegisteredDOMNode(editor, nodeKey, editorElement);
+      if (registered) return registered;
       node = entry[0];
       if (NodeApi.isEditor(node)) return null;
 
       const mounted = findMountedDOMNodeByPath(editor, entry[1]);
 
-      return mounted && isMountedEditorDOMNode(editor, mounted)
-        ? cachePliteDOMNode(editor, node, mounted, nodeKey)
-        : null;
+      if (!mounted || !isMountedEditorDOMNode(editor, mounted)) return null;
+      ELEMENT_TO_NODE.set(mounted, node);
+      return mounted;
     }
     node = nodeOrKey;
     if (NodeApi.isEditor(node)) return null;
@@ -2324,18 +2246,18 @@ const DOMEditorImpl: DOMEditorInterface = {
 
     if (!resolved) return null;
 
-    const domKey = EDITOR_TO_RUNTIME_ID_TO_KEY.get(editor)?.get(resolved.key);
-    const cached = domKey
-      ? EDITOR_TO_KEY_TO_ELEMENT.get(editor)?.get(domKey)
-      : undefined;
-
-    if (cached && isMountedEditorDOMNode(editor, cached)) return cached;
+    const registered = findRegisteredDOMNode(
+      editor,
+      resolved.key,
+      editorElement
+    );
+    if (registered) return registered;
 
     const mounted = findMountedDOMNodeByPath(editor, resolved.path);
 
-    return mounted && isMountedEditorDOMNode(editor, mounted)
-      ? cachePliteDOMNode(editor, node, mounted, resolved.key)
-      : null;
+    if (!mounted || !isMountedEditorDOMNode(editor, mounted)) return null;
+    ELEMENT_TO_NODE.set(mounted, node);
+    return mounted;
   },
 
   resolveRawDOMPoint: (editor, point) => resolveDOMPointInRoot(editor, point),
@@ -2343,7 +2265,7 @@ const DOMEditorImpl: DOMEditorInterface = {
   resolveRawDOMRange: (editor, range) => resolveDOMRangeInRoot(editor, range),
 
   resolveRangeRect: (editor, range) => {
-    const root = DOMEditor.resolveDOMNode(editor, editor);
+    const root = DOMEditorImpl.editable(editor);
 
     if (!root) return null;
 
@@ -2353,7 +2275,7 @@ const DOMEditorImpl: DOMEditorInterface = {
       DOMEditor.resolveRawDOMRange(editor, range),
       {
         association: affinity === 'forward' ? 'forward' : 'backward',
-        fallbackPoint: DOMEditor.resolveRawDOMPoint(editor, range.anchor),
+        fallbackPoint: DOMEditorImpl.resolveRawDOMPoint(editor, range.anchor),
       }
     );
   },
@@ -2361,14 +2283,16 @@ const DOMEditorImpl: DOMEditorInterface = {
   root: (editor) => {
     const mountedRoot = resolveMountedEditorDOMRoot(editor);
     return mountedRoot === undefined
-      ? (EDITOR_TO_DOM_ROOT.get(editor) ?? DOMEditor.editable(editor) ?? null)
+      ? (EDITOR_TO_DOM_ROOT.get(editor) ??
+          DOMEditorImpl.editable(editor) ??
+          null)
       : mountedRoot;
   },
 
   scroll: (editor) =>
     getRegisteredScrollElement(editor) ??
-    DOMEditor.root(editor) ??
-    DOMEditor.editable(editor) ??
+    DOMEditorImpl.root(editor) ??
+    DOMEditorImpl.editable(editor) ??
     null,
 
   scrollIntoView: (editor, target, options = { scrollMode: 'if-needed' }) => {
@@ -2821,12 +2745,7 @@ const DOMEditorImpl: DOMEditorInterface = {
       if (!mountedNode) return null;
       if (mountedNode === node) return node;
 
-      cachePliteDOMNode(
-        editor,
-        mountedNode,
-        domEl as HTMLElement,
-        editorGetNodeKey(editor, mountedPath)
-      );
+      ELEMENT_TO_NODE.set(domEl as HTMLElement, mountedNode);
 
       return mountedNode;
     }
@@ -3254,7 +3173,7 @@ const DOMEditorImpl: DOMEditorInterface = {
       if (node && DOMEditorImpl.hasDOMNode(editor, node, { editable: true })) {
         const editorNode = DOMEditorImpl.resolveNode(editor, node);
         const nodePath = editorNode
-          ? DOMEditor.resolvePath(editor, editorNode)
+          ? DOMEditorImpl.resolvePath(editor, editorNode)
           : null;
 
         if (!nodePath) {
@@ -3287,7 +3206,7 @@ const DOMEditorImpl: DOMEditorInterface = {
     const mountedPath = resolveMountedDOMPath(editor, textNode as HTMLElement);
     const editorNode = DOMEditorImpl.resolveNode(editor, textNode);
     const resolvedPath = editorNode
-      ? DOMEditor.resolvePath(editor, editorNode)
+      ? DOMEditorImpl.resolvePath(editor, editorNode)
       : null;
     const path = mountedPath ?? resolvedPath;
     const pointNode = path
@@ -3318,7 +3237,7 @@ const DOMEditorImpl: DOMEditorInterface = {
   ): Range | null => {
     const endpoints = extractDOMRangeEndpoints(
       domRange,
-      DOMEditor.editable(editor) ?? DOMEditor.root(editor)
+      DOMEditorImpl.editable(editor) ?? DOMEditorImpl.root(editor)
     );
 
     if (!endpoints) return null;
@@ -3623,7 +3542,11 @@ const resolveDOMRangeEndpointsInView = (
   return range;
 };
 
-const reachView = (editor: EditorType) => resolveDOMReach(editor) ?? editor;
+const isMountedRoot = (editor: EditorType): boolean =>
+  hasMountedDOMRoot(editor);
+
+const reachView = (editor: EditorType) =>
+  isMountedRoot(editor) ? editor : (resolveDOMReach(editor) ?? editor);
 
 const exportCrossViewSlice = (
   fromEditor: EditorType,
@@ -3872,6 +3795,10 @@ export const DOMEditor: DOMEditorInterface = {
   },
   deselect: DOMEditorImpl.deselect,
   editable: (editor, root) => {
+    if (root === undefined && isMountedRoot(editor)) {
+      return DOMEditorImpl.editable(editor);
+    }
+
     const view =
       root === undefined
         ? reachView(editor)
@@ -3882,6 +3809,10 @@ export const DOMEditor: DOMEditorInterface = {
   resolveDocumentOrShadowRoot: (editor) =>
     DOMEditorImpl.resolveDocumentOrShadowRoot(reachView(editor)),
   resolveEventRange: (editor, event) => {
+    if (isMountedRoot(editor)) {
+      return DOMEditorImpl.resolveEventRange(editor, event);
+    }
+
     const view = reachNode(
       editor,
       isDOMNode(event.target) ? event.target : null
@@ -3897,19 +3828,35 @@ export const DOMEditor: DOMEditorInterface = {
   },
   resolveWindow: (editor) => DOMEditorImpl.resolveWindow(reachView(editor)),
   hasDOMNode: (editor, target, options) =>
-    DOMEditorImpl.hasDOMNode(reachTarget(editor, target), target, options),
+    DOMEditorImpl.hasDOMNode(
+      isMountedRoot(editor) ? editor : reachTarget(editor, target),
+      target,
+      options
+    ),
   hasEditableTarget: (editor, target): target is DOMNode =>
-    DOMEditorImpl.hasEditableTarget(reachTarget(editor, target), target),
+    DOMEditorImpl.hasEditableTarget(
+      isMountedRoot(editor) ? editor : reachTarget(editor, target),
+      target
+    ),
   hasSelectableTarget: (editor, target) =>
-    DOMEditorImpl.hasSelectableTarget(reachTarget(editor, target), target),
+    DOMEditorImpl.hasSelectableTarget(
+      isMountedRoot(editor) ? editor : reachTarget(editor, target),
+      target
+    ),
   hasTarget: (editor, target): target is DOMNode =>
-    DOMEditorImpl.hasTarget(reachTarget(editor, target), target),
+    DOMEditorImpl.hasTarget(
+      isMountedRoot(editor) ? editor : reachTarget(editor, target),
+      target
+    ),
   clipboard: {
     ...DOMEditorImpl.clipboard,
     writeSelection: (editor, data) => {
       const view = reachView(editor);
 
-      if (getViewLensSession(editor) === getViewLensSession(view)) {
+      if (
+        view === editor ||
+        getViewLensSession(editor) === getViewLensSession(view)
+      ) {
         DOMEditorImpl.clipboard.writeSelection(view, data);
         return;
       }
@@ -3929,16 +3876,21 @@ export const DOMEditor: DOMEditorInterface = {
   },
   isComposing: (editor) => DOMEditorImpl.isComposing(reachView(editor)),
   isFocused: (editor) => DOMEditorImpl.isFocused(reachView(editor)),
-  isReadOnly: (editor) =>
-    DOMEditorImpl.isReadOnly(editor) ||
-    DOMEditorImpl.isReadOnly(reachView(editor)),
+  isReadOnly: (editor) => {
+    if (DOMEditorImpl.isReadOnly(editor)) return true;
+    const view = reachView(editor);
+    return view !== editor && DOMEditorImpl.isReadOnly(view);
+  },
   isTargetInsideNonReadonlyVoid: (editor, target) =>
     !DOMEditorImpl.isReadOnly(editor) &&
     DOMEditorImpl.isTargetInsideNonReadonlyVoid(
-      reachTarget(editor, target),
+      isMountedRoot(editor) ? editor : reachTarget(editor, target),
       target
     ),
   resolveDOMNode: (editor, nodeOrKey) => {
+    if (isMountedRoot(editor)) {
+      return DOMEditorImpl.resolveDOMNode(editor, nodeOrKey);
+    }
     if (nodeOrKey === editor) {
       const view = reachView(editor);
 
@@ -3948,7 +3900,10 @@ export const DOMEditor: DOMEditorInterface = {
     const view = reachAt(editor, nodeOrKey);
 
     if (!view) return null;
-    if (getViewLensSession(editor) !== getViewLensSession(view)) {
+    if (
+      view !== editor &&
+      getViewLensSession(editor) !== getViewLensSession(view)
+    ) {
       if (typeof nodeOrKey === 'string') {
         const visible =
           typeof editor.read === 'function' &&
@@ -3973,6 +3928,10 @@ export const DOMEditor: DOMEditorInterface = {
     return DOMEditorImpl.resolveDOMNode(view, nodeOrKey);
   },
   resolveRawDOMPoint: (editor, point) => {
+    if (isMountedRoot(editor) && point.root === undefined) {
+      return DOMEditorImpl.resolveRawDOMPoint(editor, point);
+    }
+
     const view = reachAt(editor, point);
     const viewPoint = view && translatePointBetweenViews(editor, view, point);
 
@@ -3981,6 +3940,14 @@ export const DOMEditor: DOMEditorInterface = {
     );
   },
   resolveRawDOMRange: (editor, range) => {
+    if (
+      isMountedRoot(editor) &&
+      range.anchor.root === undefined &&
+      range.focus.root === undefined
+    ) {
+      return DOMEditorImpl.resolveRawDOMRange(editor, range);
+    }
+
     const view = reachAt(editor, range);
     const viewRange = view && translateRangeBetweenViews(editor, view, range);
 
@@ -3990,23 +3957,43 @@ export const DOMEditor: DOMEditorInterface = {
   },
   resolvePath: DOMEditorImpl.resolvePath,
   resolveRangeRect: (editor, range) => {
+    if (
+      isMountedRoot(editor) &&
+      range.anchor.root === undefined &&
+      range.focus.root === undefined
+    ) {
+      return DOMEditorImpl.resolveRangeRect(editor, range);
+    }
+
     const view = reachAt(editor, range);
     const viewRange = view && translateRangeBetweenViews(editor, view, range);
 
     return view && viewRange && DOMEditorImpl.resolveRangeRect(view, viewRange);
   },
   root: (editor) => DOMEditorImpl.root(reachView(editor)),
-  scroll: (editor) =>
-    getRegisteredScrollElement(editor) ??
-    DOMEditorImpl.scroll(reachView(editor)),
+  scroll: (editor) => {
+    if (isMountedRoot(editor)) {
+      return DOMEditorImpl.scroll(editor);
+    }
+
+    return (
+      getRegisteredScrollElement(editor) ??
+      DOMEditorImpl.scroll(reachView(editor))
+    );
+  },
   scrollIntoView: DOMEditorImpl.scrollIntoView,
   resolveNode: (editor, domNode) => {
+    if (isMountedRoot(editor)) {
+      return DOMEditorImpl.resolveNode(editor, domNode);
+    }
+
     const view = reachNode(editor, domNode);
     const node = view && DOMEditorImpl.resolveNode(view, domNode);
 
     if (
       !node ||
       !view ||
+      view === editor ||
       getViewLensSession(editor) === getViewLensSession(view)
     ) {
       return node;
@@ -4027,7 +4014,7 @@ export const DOMEditor: DOMEditorInterface = {
       : null;
   },
   resolvePoint: (editor, domPoint, options) => {
-    if (hasMountedDOMRoot(editor)) {
+    if (isMountedRoot(editor)) {
       return DOMEditorImpl.resolvePoint(editor, domPoint, options);
     }
 
@@ -4046,15 +4033,16 @@ export const DOMEditor: DOMEditorInterface = {
     );
   },
   resolveRange: (editor, domRange, options) => {
+    if (isMountedRoot(editor)) {
+      return DOMEditorImpl.resolveRange(editor, domRange, options);
+    }
+
     const endpoints = extractDOMRangeEndpoints(
       domRange,
       DOMEditor.editable(editor) ?? DOMEditor.root(editor)
     );
 
     if (!endpoints) return null;
-    if (hasMountedDOMRoot(editor)) {
-      return resolveDOMRangeEndpointsInView(editor, endpoints, options);
-    }
 
     const anchorNode = resolveEffectiveDOMPointNode(
       [endpoints.anchorNode, endpoints.anchorOffset],
@@ -4249,8 +4237,8 @@ export const createDOMEditorCapability = <
     const viewPoint = translatePointBetweenViews(editor, view, point);
 
     if (!viewPoint) return null;
-    const root = DOMEditor.resolveDOMNode(view, view);
-    const domPoint = DOMEditor.resolveRawDOMPoint(view, viewPoint);
+    const root = DOMEditorImpl.editable(view);
+    const domPoint = DOMEditorImpl.resolveRawDOMPoint(view, viewPoint);
 
     if (!root || !domPoint) return null;
 

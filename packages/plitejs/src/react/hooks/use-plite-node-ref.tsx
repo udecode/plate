@@ -11,21 +11,18 @@ import type {
 import { NodeApi } from '../..';
 import { isDOMElement } from '../../dom';
 import {
-  EDITOR_TO_KEY_TO_ELEMENT,
   ELEMENT_TO_NODE,
-  getOrCreateDOMNodeKey,
   findDOMRootRuntime,
   findEditorDOMRootRuntime,
   markDOMSyncMutationTarget,
-  NODE_TO_ELEMENT,
+  registerRuntimeNodeElement,
+  unregisterRuntimeNodeElement,
 } from '../../dom/internal';
 import { isDOMHTMLElement } from '../../dom/utils/dom';
 import {
   EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS,
-  EDITOR_TO_RUNTIME_ID_TO_KEY,
   EDITOR_TO_RUNTIME_ID_TO_ELEMENTS,
   ELEMENT_TO_EDITOR,
-  NODE_TO_KEY,
 } from '../../dom/utils/weak-maps';
 import type { PliteDecorationStore } from '../decoration-context';
 import {
@@ -99,39 +96,6 @@ const recordDOMTextSyncProfile = (id: string) => {
     id,
     kind: 'dom-text-sync',
   });
-};
-
-const getNodeKeyElementMap = (editor: Editor) => {
-  const owner = getEditorRuntime(editor);
-  const existing = EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(owner);
-
-  if (existing) {
-    return existing;
-  }
-
-  const next = new Map<NodeKey, Set<HTMLElement>>();
-  EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.set(owner, next);
-  return next;
-};
-
-const bindNodeKeyElement = (
-  editor: Editor,
-  nodeKey: NodeKey,
-  element: HTMLElement
-) => {
-  const runtimeElementMap = getNodeKeyElementMap(editor);
-  const elements = runtimeElementMap.get(nodeKey) ?? new Set<HTMLElement>();
-
-  elements.add(element);
-  runtimeElementMap.set(nodeKey, elements);
-
-  return () => {
-    elements.delete(element);
-
-    if (elements.size === 0) {
-      runtimeElementMap.delete(nodeKey);
-    }
-  };
 };
 
 const syncPliteElementNodeKey = (element: HTMLElement, nodeKey: NodeKey) => {
@@ -608,15 +572,6 @@ const bindPliteNodeElement = ({
   if (!editorNode) {
     return null;
   }
-  const key = getOrCreateDOMNodeKey(editor, nodeKey, editorNode);
-  const keyToElement = EDITOR_TO_KEY_TO_ELEMENT.get(editor) ?? new WeakMap();
-
-  if (!EDITOR_TO_KEY_TO_ELEMENT.has(editor)) {
-    EDITOR_TO_KEY_TO_ELEMENT.set(editor, keyToElement);
-  }
-
-  keyToElement.set(key, element);
-  NODE_TO_ELEMENT.set(editorNode, element);
   ELEMENT_TO_NODE.set(element, editorNode);
   const renderBind =
     providedEditorNode && !isTextNode(providedEditorNode)
@@ -627,31 +582,17 @@ const bindPliteNodeElement = ({
   }
   ELEMENT_TO_EDITOR.set(element, editor);
   syncPliteElementNodeKey(element, nodeKey);
-  const cleanupNodeKeyElement = bindNodeKeyElement(editor, nodeKey, element);
+  const cleanupNodeKeyElement = registerRuntimeNodeElement(
+    editor,
+    nodeKey,
+    element
+  );
 
   return () => {
     cleanupNodeKeyElement();
 
     const ownsElement = ELEMENT_TO_EDITOR.get(element) === editor;
     const currentNode = ELEMENT_TO_NODE.get(element);
-
-    if (keyToElement.get(key) === element) {
-      keyToElement.delete(key);
-    }
-    if (ownsElement && currentNode && currentNode !== editorNode) {
-      const currentKey = NODE_TO_KEY.get(currentNode);
-
-      if (currentKey && keyToElement.get(currentKey) === element) {
-        keyToElement.delete(currentKey);
-      }
-      if (NODE_TO_ELEMENT.get(currentNode) === element) {
-        NODE_TO_ELEMENT.delete(currentNode);
-      }
-    }
-
-    if (NODE_TO_ELEMENT.get(editorNode) === element) {
-      NODE_TO_ELEMENT.delete(editorNode);
-    }
 
     if (ownsElement || currentNode === editorNode) {
       ELEMENT_TO_NODE.delete(element);
@@ -682,10 +623,6 @@ export const createPliteNodeFlowRootBinding = ({
   node: HTMLElement;
   onBindChange?: (nodeKey: NodeKey) => void;
 }) => {
-  const keyToElement = EDITOR_TO_KEY_TO_ELEMENT.get(editor) ?? new WeakMap();
-  if (!EDITOR_TO_KEY_TO_ELEMENT.has(editor)) {
-    EDITOR_TO_KEY_TO_ELEMENT.set(editor, keyToElement);
-  }
   const owner = getEditorRuntime(editor);
   const flowElements =
     EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS.get(owner) ??
@@ -697,9 +634,7 @@ export const createPliteNodeFlowRootBinding = ({
 
   let boundCount = 0;
 
-  const bind = (nodeKey: NodeKey, editorNode: Descendant) => {
-    const key = getOrCreateDOMNodeKey(editor, nodeKey, editorNode);
-    keyToElement.set(key, node);
+  const bind = (nodeKey: NodeKey, _editorNode: Descendant) => {
     ELEMENT_TO_EDITOR.set(node, editor);
     const elements = flowElements.get(nodeKey) ?? new Set<HTMLElement>();
     if (!elements.has(node)) {
@@ -707,7 +642,6 @@ export const createPliteNodeFlowRootBinding = ({
     }
     elements.add(node);
     flowElements.set(nodeKey, elements);
-    NODE_TO_ELEMENT.set(editorNode, node);
     onBindChange?.(nodeKey);
   };
 
@@ -727,10 +661,6 @@ export const createPliteNodeFlowRootBinding = ({
     },
     node,
     release(nodeKey: NodeKey, editorNode: Descendant) {
-      const key = EDITOR_TO_RUNTIME_ID_TO_KEY.get(editor)?.get(nodeKey);
-      if (key && keyToElement.get(key) === node) {
-        keyToElement.delete(key);
-      }
       const elements = flowElements.get(nodeKey);
       if (elements?.delete(node)) {
         boundCount = Math.max(0, boundCount - 1);
@@ -743,9 +673,6 @@ export const createPliteNodeFlowRootBinding = ({
         ELEMENT_TO_NODE.delete(node);
       } else if (ELEMENT_TO_NODE.get(node) === editorNode) {
         ELEMENT_TO_NODE.delete(node);
-      }
-      if (NODE_TO_ELEMENT.get(editorNode) === node) {
-        NODE_TO_ELEMENT.delete(editorNode);
       }
       onBindChange?.(nodeKey);
     },
@@ -1070,11 +997,6 @@ const syncPliteNodeRefStateAfterRender = (
   ) {
     // Update node weak-maps in place without removing/re-adding DOM attributes
     // or wiping applied NodeDecorations when the same element host re-renders.
-    const previousNode = current.boundEditorNode;
-
-    if (previousNode && NODE_TO_ELEMENT.get(previousNode) === element) {
-      NODE_TO_ELEMENT.delete(previousNode);
-    }
     const livePath = providedPath ?? editorGetPathByNodeKey(editor, nodeKey);
     const nextNode =
       providedEditorNode ??
@@ -1089,11 +1011,6 @@ const syncPliteNodeRefStateAfterRender = (
         : null);
 
     if (nextNode) {
-      const key = getOrCreateDOMNodeKey(editor, nodeKey, nextNode);
-      const keyToElement = EDITOR_TO_KEY_TO_ELEMENT.get(editor);
-
-      keyToElement?.set(key, element);
-      NODE_TO_ELEMENT.set(nextNode, element);
       ELEMENT_TO_NODE.set(element, nextNode);
       if (!isTextNode(nextNode)) {
         ELEMENT_TO_RENDER_BIND.set(element, { node: nextNode });
@@ -1247,77 +1164,35 @@ export type NativeNodeBinder = Readonly<{
   ) => void;
 }>;
 
-export const createNativeNodeBinder = (editor: Editor): NativeNodeBinder => {
-  let keyToElement = EDITOR_TO_KEY_TO_ELEMENT.get(editor);
-
-  if (!keyToElement) {
-    keyToElement = new WeakMap();
-    EDITOR_TO_KEY_TO_ELEMENT.set(editor, keyToElement);
-  }
-  const runtimeElementMap = getNodeKeyElementMap(editor);
-
-  return {
-    bind(element, editorNode, nodeKey) {
-      const key = getOrCreateDOMNodeKey(editor, nodeKey, editorNode);
-
-      keyToElement.set(key, element);
-      NODE_TO_ELEMENT.set(editorNode, element);
-      ELEMENT_TO_NODE.set(element, editorNode);
-      if (!isTextNode(editorNode)) {
-        ELEMENT_TO_RENDER_BIND.set(element, { node: editorNode });
+export const createNativeNodeBinder = (editor: Editor): NativeNodeBinder => ({
+  bind(element, editorNode, nodeKey) {
+    ELEMENT_TO_NODE.set(element, editorNode);
+    if (!isTextNode(editorNode)) {
+      ELEMENT_TO_RENDER_BIND.set(element, { node: editorNode });
+    }
+    ELEMENT_TO_EDITOR.set(element, editor);
+    element.setAttribute('data-editor-node-key', nodeKey);
+    registerRuntimeNodeElement(editor, nodeKey, element);
+  },
+  unbind(element, editorNode, nodeKey) {
+    if (ELEMENT_TO_NODE.get(element) === editorNode) {
+      ELEMENT_TO_NODE.delete(element);
+    }
+    if (ELEMENT_TO_EDITOR.get(element) === editor) {
+      ELEMENT_TO_EDITOR.delete(element);
+    }
+    ELEMENT_TO_RENDER_BIND.delete(element);
+    unregisterRuntimeNodeElement(editor, nodeKey, element);
+  },
+  update(element, prevNode, nextNode) {
+    if (prevNode !== nextNode) {
+      ELEMENT_TO_NODE.set(element, nextNode);
+      if (!isTextNode(nextNode)) {
+        ELEMENT_TO_RENDER_BIND.set(element, { node: nextNode });
       }
-      ELEMENT_TO_EDITOR.set(element, editor);
-      element.setAttribute('data-editor-node-key', nodeKey);
-
-      let keySet = runtimeElementMap.get(nodeKey);
-
-      if (!keySet) {
-        keySet = new Set();
-        runtimeElementMap.set(nodeKey, keySet);
-      }
-      keySet.add(element);
-    },
-    unbind(element, editorNode, nodeKey) {
-      const key = getOrCreateDOMNodeKey(editor, nodeKey, editorNode);
-
-      if (keyToElement.get(key) === element) {
-        keyToElement.delete(key);
-      }
-      if (NODE_TO_ELEMENT.get(editorNode) === element) {
-        NODE_TO_ELEMENT.delete(editorNode);
-      }
-      if (ELEMENT_TO_NODE.get(element) === editorNode) {
-        ELEMENT_TO_NODE.delete(element);
-      }
-      if (ELEMENT_TO_EDITOR.get(element) === editor) {
-        ELEMENT_TO_EDITOR.delete(element);
-      }
-      ELEMENT_TO_RENDER_BIND.delete(element);
-
-      const keySet = runtimeElementMap.get(nodeKey);
-
-      if (keySet) {
-        keySet.delete(element);
-        if (keySet.size === 0) runtimeElementMap.delete(nodeKey);
-      }
-    },
-    update(element, prevNode, nextNode, nodeKey) {
-      if (prevNode !== nextNode) {
-        if (NODE_TO_ELEMENT.get(prevNode) === element) {
-          NODE_TO_ELEMENT.delete(prevNode);
-        }
-        const key = getOrCreateDOMNodeKey(editor, nodeKey, nextNode);
-
-        keyToElement.set(key, element);
-        NODE_TO_ELEMENT.set(nextNode, element);
-        ELEMENT_TO_NODE.set(element, nextNode);
-        if (!isTextNode(nextNode)) {
-          ELEMENT_TO_RENDER_BIND.set(element, { node: nextNode });
-        }
-      }
-    },
-  };
-};
+    }
+  },
+});
 
 export const findDirectRootChildForNodeKey = (
   editor: Editor,

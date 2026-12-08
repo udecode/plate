@@ -24,7 +24,6 @@ import {
   ELEMENT_TO_NODE,
   focusedElementOnPage,
   getPliteTextHostStrings,
-  NODE_TO_ELEMENT,
   resolveDOMTextFlowEntry,
   resolveDOMTextFlowInsertTarget,
   resolveDOMTextFlowRecordDOMText,
@@ -964,7 +963,6 @@ export const useEditableRootRef = ({
         runtime.clearLatestElementIfMatches(prevRoot);
 
         EDITOR_TO_ELEMENT.delete(editor);
-        NODE_TO_ELEMENT.delete(editor);
         setEditorDOMEditableElement(editor, null);
         setEditorDOMRootElement(editor, null);
       } else {
@@ -975,7 +973,6 @@ export const useEditableRootRef = ({
           EDITOR_TO_WINDOW.set(editor, editorWindow);
         }
         EDITOR_TO_ELEMENT.set(editor, node);
-        NODE_TO_ELEMENT.set(editor, node);
         ELEMENT_TO_NODE.set(node, editor);
         setEditorDOMRootElement(editor, node);
         setEditorDOMEditableElement(editor, node);

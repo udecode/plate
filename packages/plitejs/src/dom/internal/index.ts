@@ -26,7 +26,6 @@ export {
   createDOMEditorCapability,
   DOMEditor,
   getEditorDOMHostScrollElement,
-  getOrCreateDOMNodeKey,
   hasPointPath,
   isTrackedMutation,
   resolveVisualLineBoundaryPoint,
@@ -37,6 +36,10 @@ export {
   setEditorDOMScrollElement,
   subscribeEditorDOMScope,
 } from '../plugin/dom-editor';
+export {
+  registerRuntimeNodeElement,
+  unregisterRuntimeNodeElement,
+} from '../plugin/dom-node-path';
 export {
   caretShowsPointOffTextFlowCharacters,
   createDOMGeometryKernel,
@@ -168,7 +171,6 @@ export {
 export {
   EDITOR_TO_ELEMENT,
   EDITOR_TO_DOM_ROOT,
-  EDITOR_TO_KEY_TO_ELEMENT,
   EDITOR_TO_PENDING_INSERTION_MARKS,
   EDITOR_TO_PLACEHOLDER_ELEMENT,
   EDITOR_TO_USER_MARKS,
@@ -176,5 +178,4 @@ export {
   EDITOR_TO_WINDOW,
   ELEMENT_TO_NODE,
   IS_NODE_MAP_DIRTY,
-  NODE_TO_ELEMENT,
 } from '../utils/weak-maps';

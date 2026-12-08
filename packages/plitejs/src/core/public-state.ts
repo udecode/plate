@@ -229,7 +229,6 @@ export {
   loadOpenedRecords,
   readElementPropertyWrites,
   readPoint,
-  resolveEditorNodeKeyForNode,
   resolveLocationRoot,
   resolveNodeTargetLocation,
   retainTransactionSnapshotIndex,

@@ -35,7 +35,6 @@ import {
   isGeckoDOMHost,
   isWebKitDOMHost,
   IS_NODE_MAP_DIRTY,
-  NODE_TO_ELEMENT,
   readEditableDOMSelectionEndpoints,
   TRIPLE_CLICK,
 } from '../../dom/internal';
@@ -43,7 +42,10 @@ import {
   isSelectableDOMSelection,
   supersedeFocusRequest,
 } from '../../dom/plugin/dom-editor';
-import { resolvePliteNodePath } from '../../dom/plugin/dom-node-path';
+import {
+  findRegisteredDOMNode,
+  resolvePliteNodePath,
+} from '../../dom/plugin/dom-node-path';
 import {
   canWriteDOMSelection,
   clearEditableDOMSelection,
@@ -1379,10 +1381,7 @@ export const useEditableSelectionReconciler = ({
     if (rootRef.current && editorWindow) {
       EDITOR_TO_WINDOW.set(editor, editorWindow);
       EDITOR_TO_ELEMENT.set(editor, rootRef.current);
-      NODE_TO_ELEMENT.set(editor, rootRef.current);
       ELEMENT_TO_NODE.set(rootRef.current, editor);
-    } else {
-      NODE_TO_ELEMENT.delete(editor);
     }
 
     // Make sure the DOM selection state is in sync.
@@ -1477,21 +1476,34 @@ export const useEditableSelectionReconciler = ({
     } | null = null;
 
     if (viewportBackedSelection && selection && RangeApi.isRange(selection)) {
-      const snapshot = editor.read((s) => s.runtime.snapshot());
-      const curVersion = snapshot.version;
-      const anchorBlock =
-        selection.anchor.path.length > 0
-          ? snapshot.children[selection.anchor.path[0]]
-          : null;
-      const focusBlock =
-        selection.focus.path.length > 0
-          ? snapshot.children[selection.focus.path[0]]
-          : null;
+      const { anchorBlockKey, curVersion, focusBlockKey } = editor.read(
+        (s) => ({
+          anchorBlockKey:
+            selection.anchor.path.length > 0
+              ? s.key([selection.anchor.path[0]])
+              : null,
+          curVersion: s.runtime.snapshot().version,
+          focusBlockKey:
+            selection.focus.path.length > 0
+              ? s.key([selection.focus.path[0]])
+              : null,
+        })
+      );
       const anchorMounted = Boolean(
-        anchorBlock && NODE_TO_ELEMENT.get(anchorBlock)?.isConnected
+        anchorBlockKey &&
+        findRegisteredDOMNode(
+          editor,
+          anchorBlockKey,
+          editorElementForActiveTarget
+        )
       );
       const focusMounted = Boolean(
-        focusBlock && NODE_TO_ELEMENT.get(focusBlock)?.isConnected
+        focusBlockKey &&
+        findRegisteredDOMNode(
+          editor,
+          focusBlockKey,
+          editorElementForActiveTarget
+        )
       );
       const prev = lastViewportSyncRef.current;
 

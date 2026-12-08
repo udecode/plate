@@ -8,7 +8,6 @@ import {
 import { readMountedRootViewEditors } from '../../core/root-target';
 import { DEFAULT_CLIPBOARD_FORMAT_KEY } from '../../internal/clipboard-format-key';
 import {
-  EDITOR_TO_KEY_TO_ELEMENT,
   EDITOR_TO_USER_MARKS,
   EDITOR_TO_USER_SELECTION,
   IS_NODE_MAP_DIRTY,
@@ -104,7 +103,6 @@ function createDomPlugin(options: DOMEditorOptions): DOMPlugin {
       const { editor } = context;
       const previousActivation = DOM_ACTIVATION.get(editor);
       const previousClipboardFormatKey = getDOMClipboardFormatKey(editor);
-      const previousElements = EDITOR_TO_KEY_TO_ELEMENT.get(editor);
       const activation = {};
 
       DOM_ACTIVATION.set(editor, activation);
@@ -118,26 +116,17 @@ function createDomPlugin(options: DOMEditorOptions): DOMPlugin {
             DOM_ACTIVATION.delete(editor);
           }
           setDOMClipboardFormatKey(editor, previousClipboardFormatKey);
-          if (previousElements) {
-            EDITOR_TO_KEY_TO_ELEMENT.set(editor, previousElements);
-          } else {
-            EDITOR_TO_KEY_TO_ELEMENT.delete(editor);
-          }
           return;
         }
 
         DOM_ACTIVATION.delete(editor);
         destroyEditorDOMPhaseSchedulerFallback(editor);
         clearDOMClipboardFormatKey(editor);
-        EDITOR_TO_KEY_TO_ELEMENT.delete(editor);
       });
       setDOMClipboardFormatKey(
         editor,
         options.clipboardFormatKey ?? DEFAULT_CLIPBOARD_FORMAT_KEY
       );
-      if (!EDITOR_TO_KEY_TO_ELEMENT.has(editor)) {
-        EDITOR_TO_KEY_TO_ELEMENT.set(editor, new WeakMap());
-      }
     },
     api: createApi,
     commands: ({ around }) => [

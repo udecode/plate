@@ -1944,8 +1944,7 @@ const currentRootIndex = (owner: Editor, root: string): SnapshotIndex => {
     : getCurrentRootSnapshot(owner, root).index;
 };
 
-/** @internal */
-export const resolveEditorNodeKeyForNode = (
+const resolveEditorNodeKeyForNode = (
   editor: Editor,
   node: Descendant
 ): NodeKey | null => {

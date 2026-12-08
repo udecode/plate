@@ -7,7 +7,6 @@ import type {
   NodeKey,
   Text,
 } from '../..';
-import type { Key } from './key';
 
 type AnyPluginEditor = Editor<any, any>;
 
@@ -48,12 +47,6 @@ export const EDITOR_TO_PLACEHOLDER_ELEMENT = new WeakMap<
 >();
 export const ELEMENT_TO_NODE = new WeakMap<HTMLElement, Node>();
 export const ELEMENT_TO_EDITOR = new WeakMap<HTMLElement, AnyPluginEditor>();
-export const NODE_TO_ELEMENT = new WeakMap<Node, HTMLElement>();
-export const NODE_TO_KEY = new WeakMap<Node, Key>();
-export const EDITOR_TO_RUNTIME_ID_TO_KEY = new WeakMap<
-  AnyPluginEditor,
-  Map<NodeKey, Key>
->();
 export const EDITOR_TO_RUNTIME_ID_TO_ELEMENTS = new WeakMap<
   object,
   Map<NodeKey, Set<HTMLElement>>
@@ -61,10 +54,6 @@ export const EDITOR_TO_RUNTIME_ID_TO_ELEMENTS = new WeakMap<
 export const EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS = new WeakMap<
   object,
   Map<NodeKey, Set<HTMLElement>>
->();
-export const EDITOR_TO_KEY_TO_ELEMENT = new WeakMap<
-  AnyPluginEditor,
-  WeakMap<Key, HTMLElement>
 >();
 
 /**
