@@ -6,7 +6,12 @@ import {
   withValueRecords,
 } from '../../record-store';
 import { cloneJson, jsonEqual, type JsonRecord } from '../json';
-import { copyRoot, copyRoots, visitRootNames } from '../lazy-root';
+import {
+  copyRoot,
+  copyRoots,
+  hasRootNames,
+  visitRootNames,
+} from '../lazy-root';
 import {
   isElementNode,
   isTextNode,
@@ -786,7 +791,7 @@ export const finalizeMutableV4State = (
   }
 
   if (!namedRootDirty) {
-    if (source.roots !== undefined) {
+    if (source.roots !== undefined && hasRootNames(source.roots)) {
       out.roots = Object.isFrozen(source.roots)
         ? source.roots
         : copyRoots({}, source.roots);
