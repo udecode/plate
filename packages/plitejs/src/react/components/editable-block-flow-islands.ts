@@ -100,6 +100,32 @@ export const resolveTextStructuralPortalKeys = ({
   return portalKeys;
 };
 
+const clearNativeElementChildren = (
+  rec: NativeElementRecord,
+  unbindSubtree: (child: NativeChildRecord) => void,
+  markMutation: boolean
+): boolean => {
+  if (rec.children.length === 0) return false;
+
+  for (const oldChild of rec.children) {
+    unbindSubtree(oldChild);
+    // Nested React islands unmount via their portal container; detaching them here breaks React's removeChildFromContainer.
+    if (
+      oldChild.kind !== 'react-island' &&
+      oldChild.dom &&
+      oldChild.dom.parentNode === rec.contentHost
+    ) {
+      if (markMutation) {
+        markDOMSyncMutationTarget(rec.contentHost, 'childList');
+      }
+      oldChild.dom.remove();
+    }
+  }
+  rec.children = [];
+
+  return true;
+};
+
 export const mountOrUpdateTextStructuralPortal = ({
   disposeTextFlowRecord,
   doc,
@@ -128,17 +154,7 @@ export const mountOrUpdateTextStructuralPortal = ({
     }
     mutated = true;
   }
-  if (rec.children.length > 0) {
-    for (const oldChild of rec.children) {
-      unbindSubtree(oldChild);
-      if (oldChild.dom && oldChild.dom.parentNode === rec.contentHost) {
-        if (markMutation) {
-          markDOMSyncMutationTarget(rec.contentHost, 'childList');
-        }
-        oldChild.dom.remove();
-      }
-    }
-    rec.children = [];
+  if (clearNativeElementChildren(rec, unbindSubtree, markMutation)) {
     mutated = true;
   }
   if (!rec.portalHost) {
@@ -409,15 +425,7 @@ export const reconcileElementTextFlow = ({
 }>): { mutated: boolean; ok: boolean } => {
   let mutated = false;
 
-  if (rec.children.length > 0) {
-    for (const oldChild of rec.children) {
-      unbindSubtree(oldChild);
-      if (oldChild.dom && oldChild.dom.parentNode === rec.contentHost) {
-        markDOMSyncMutationTarget(rec.contentHost, 'childList');
-        oldChild.dom.remove();
-      }
-    }
-    rec.children = [];
+  if (clearNativeElementChildren(rec, unbindSubtree, true)) {
     mutated = true;
   }
 

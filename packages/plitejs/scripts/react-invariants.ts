@@ -62,7 +62,7 @@ const { act } = React;
 const { createRoot } = await import('react-dom/client');
 const { renderToStaticMarkup } = await import('react-dom/server');
 
-const { createEditor, createEditorView, TextApi } =
+const { createEditor, createEditorView, definePlugin, TextApi } =
   await import('../src/index');
 const { setEditorFocused, setEditorReadOnly } =
   await import('../src/core/public-state');
@@ -290,6 +290,7 @@ const mountIntoContainer = (element: React.ReactNode) => {
 
 const witnesses = {
   blockFlowCompositionVerified: false,
+  blockFlowNestedIslandTransitionsVerified: false,
   blockFlowSelectionExportVerified: false,
   focusRerenderVerified: false,
   focusRequestOwnerVerified: false,
@@ -1541,6 +1542,156 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
       }
     },
   },
+  {
+    id: 'block-flow-nested-island-transitions',
+    run: async () => {
+      const chipPlugin = definePlugin('chip', {
+        schema: {
+          elements: {
+            chip: {
+              void: 'inline',
+            },
+          },
+        },
+      });
+      const editor = createEditor({
+        initialValue: [
+          {
+            children: [
+              { text: 'Read ' },
+              { children: [{ text: '' }], type: 'chip' },
+              { text: ' ' },
+            ],
+            type: 'paragraph',
+          },
+        ],
+        plugins: [chipPlugin],
+      });
+
+      let showGhostWidget = false;
+      let refreshDecorations:
+        | ((input?: { full?: boolean; nodeKeys?: 'all' }) => void)
+        | null = null;
+      const source = {
+        id: 'nested-island-ghost-source',
+        observe: ({ refresh }: { refresh: typeof refreshDecorations }) => {
+          refreshDecorations = refresh;
+
+          return () => {
+            refreshDecorations = null;
+          };
+        },
+        read: ({ entry: [node, path] }: { entry: [unknown, number[]] }) => {
+          if (
+            showGhostWidget &&
+            path.length === 2 &&
+            path[0] === 0 &&
+            path[1] === 2 &&
+            TextApi.isText(node)
+          ) {
+            return [
+              {
+                at: { offset: node.text.length, path },
+                key: 'nested-island-ghost',
+                kind: 'widget' as const,
+                render: () =>
+                  React.createElement(
+                    'span',
+                    { 'data-testid': 'nested-island-ghost' },
+                    'next'
+                  ),
+              },
+            ];
+          }
+
+          return [];
+        },
+      };
+
+      const flushTimers = () =>
+        new Promise<void>((resolve) => {
+          domWindow.setTimeout(resolve, 10);
+        });
+
+      const mounted = mountIntoContainer(
+        React.createElement(
+          EditorRoot,
+          { decorations: [source as never], editor },
+          React.createElement(EditorContent, {
+            'aria-label': 'Nested island transitions',
+          })
+        )
+      );
+
+      try {
+        const editable = mounted.container.querySelector('[contenteditable]');
+
+        assert.ok(editable, 'Expected mounted editable root');
+        const p0 = editable.querySelector('[data-editor-node="element"]');
+
+        assert.ok(p0, 'Expected paragraph 0 element');
+        assert.ok(
+          p0.querySelector('[data-editor-void="true"]'),
+          'Expected nested inline island chip to mount inside paragraph 0'
+        );
+
+        // 1. Nested inline island -> text structural portal -> nested inline island.
+        await act(async () => {
+          showGhostWidget = true;
+          refreshDecorations?.({ nodeKeys: 'all' });
+          await flushTimers();
+        });
+        assert.ok(
+          p0.querySelector('[data-editor-structural-portal="true"]'),
+          'Expected structural portal to mount over paragraph with nested island'
+        );
+        assert.ok(
+          p0.querySelector('[data-testid="nested-island-ghost"]'),
+          'Expected inline ghost widget to render inside structural portal'
+        );
+        assert.ok(
+          p0.querySelector('[data-editor-void="true"]'),
+          'Expected nested chip to remain rendered inside structural portal'
+        );
+
+        await act(async () => {
+          showGhostWidget = false;
+          refreshDecorations?.({ nodeKeys: 'all' });
+          await flushTimers();
+        });
+        assert.equal(
+          p0.querySelector('[data-editor-structural-portal="true"]'),
+          null,
+          'Expected structural portal to unmount when inline widget clears'
+        );
+        assert.ok(
+          p0.querySelector('[data-editor-void="true"]'),
+          'Expected nested inline island chip to remount after structural portal clears'
+        );
+
+        // 2. Nested inline island -> pure retained text-flow (remove inline void chip).
+        await act(async () => {
+          editor.update((tx) => {
+            tx.nodes.remove({ at: [0, 1] });
+          });
+          await Promise.resolve();
+        });
+        assert.equal(
+          p0.querySelector('[data-editor-void="true"]'),
+          null,
+          'Expected nested island chip to unmount cleanly when transitioning to text-flow'
+        );
+        assert.ok(
+          p0.querySelector('[data-editor-text-flow="true"]'),
+          'Expected paragraph 0 to transition cleanly to retained text-flow'
+        );
+
+        witnesses.blockFlowNestedIslandTransitionsVerified = true;
+      } finally {
+        mounted.unmount();
+      }
+    },
+  },
 ];
 
 // Non-vacuous calibration: prove every invariant assertion fails on a violation.
@@ -1608,7 +1759,7 @@ for (const entry of cases) {
 }
 
 if (!selectedCase) {
-  assertReached('casesRun', casesRun >= 8, `casesRun=${casesRun}`);
+  assertReached('casesRun', casesRun >= 9, `casesRun=${casesRun}`);
   assertReached(
     'ssrNestedDepthVerified',
     witnesses.ssrNestedDepthVerified >= 16,
@@ -1642,6 +1793,10 @@ if (!selectedCase) {
   assertReached(
     'blockFlowCompositionVerified',
     witnesses.blockFlowCompositionVerified
+  );
+  assertReached(
+    'blockFlowNestedIslandTransitionsVerified',
+    witnesses.blockFlowNestedIslandTransitionsVerified
   );
   assertReached(
     'virtualizedBlockFlowVerified',
