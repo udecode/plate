@@ -229,12 +229,15 @@ const runKillCriterionShrinkLaw = async (seed: number) => {
     network: ReturnType<typeof createSimNetwork>;
   };
 
-  const makeScenario = (plantBug: boolean) => ({
+  let appliedSteps = 0;
+
+  const makeScenario = (plantBug: boolean, countSteps = false) => ({
     apply: async (
       world: World,
       step: Step,
       ctx: Readonly<{ reach: (tag: string) => void }>
     ) => {
+      if (countSteps) appliedSteps += 1;
       if (step.kind === 'alice') {
         world.alice.update((tx) => {
           tx.text.insert(step.text, { at: { offset: 0, path: [0, 0] } });
@@ -286,6 +289,7 @@ const runKillCriterionShrinkLaw = async (seed: number) => {
           clock,
           editor: () => makeEditor('init'),
           storage,
+          unload: 'host',
         })
       );
       const alice = makeEditor('init', [
@@ -344,16 +348,17 @@ const runKillCriterionShrinkLaw = async (seed: number) => {
         ],
       }),
     ],
+    shrink: { maxEvaluations: 80 },
     steps: 200,
   });
 
   const startedAt = performance.now();
-  const bugged = makeScenario(true);
+  const bugged = makeScenario(true, true);
   const result = await runSimulation(bugged, {
     seeds: [seed],
-    shrink: { maxAttempts: 80 },
   });
   const elapsedMs = performance.now() - startedAt;
+  const shrinkAppliedSteps = appliedSteps;
 
   if (result.ok || result.failures.length !== 1) {
     throw new Error(
@@ -372,9 +377,17 @@ const runKillCriterionShrinkLaw = async (seed: number) => {
       `SIM-SHRINK-01: expected shrunk trace <= 4 steps from 200 steps, got ${failure.shrunkTrace.steps.length}.`
     );
   }
-  if (elapsedMs >= 5000) {
+  if (!failure.shrink) {
+    throw new Error('SIM-SHRINK-01: expected shrink work-count stats.');
+  }
+  if (failure.shrink.evaluations > 60) {
     throw new Error(
-      `SIM-SHRINK-01: 200-step replay + shrink exceeded 5000 ms kill criterion (${Math.round(elapsedMs)} ms).`
+      `SIM-SHRINK-01: 200-step shrink exceeded 60-evaluation work budget (${failure.shrink.evaluations} evaluations).`
+    );
+  }
+  if (shrinkAppliedSteps > 1500) {
+    throw new Error(
+      `SIM-SHRINK-01: 200-step replay + shrink exceeded 1500-step work budget (${shrinkAppliedSteps} applied steps).`
     );
   }
 
@@ -436,7 +449,9 @@ const runKillCriterionShrinkLaw = async (seed: number) => {
   }
 
   return {
+    appliedSteps: shrinkAppliedSteps,
     elapsedMs: Math.round(elapsedMs),
+    evaluations: failure.shrink.evaluations,
     shrunkSteps: failure.shrunkTrace.steps.length,
   };
 };
@@ -1108,7 +1123,7 @@ const main = async () => {
   await runVirtualClockAndStorageFaultLaw(BASE_SEED);
 
   console.log(
-    `[sim-harness-invariants] PASS (${LIGHT ? 'light' : 'full'}, seeds=${seeds.length}, 200-step shrink -> ${shrinkStats.shrunkSteps} steps in ${shrinkStats.elapsedMs}ms)`
+    `[sim-harness-invariants] PASS (${LIGHT ? 'light' : 'full'}, seeds=${seeds.length}, 200-step shrink -> ${shrinkStats.shrunkSteps} steps, evals=${shrinkStats.evaluations}, appliedSteps=${shrinkStats.appliedSteps}, ${shrinkStats.elapsedMs}ms)`
   );
 };
 

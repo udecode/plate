@@ -95,16 +95,22 @@ export const shrinkCounterexample = async <TStep>(
   let currentIndices = Array.from({ length: originalSteps }, (_, i) => i);
 
   // 1. Optional tail truncation at reported failing step index.
+  let tailPinnedAtStepIndex = false;
+
   if (
     options.stepIndex !== undefined &&
     Number.isInteger(options.stepIndex) &&
-    options.stepIndex >= 0 &&
-    options.stepIndex + 1 < currentIndices.length
+    options.stepIndex >= 0
   ) {
-    const truncated = currentIndices.slice(0, options.stepIndex + 1);
+    if (options.stepIndex + 1 < currentIndices.length) {
+      const truncated = currentIndices.slice(0, options.stepIndex + 1);
 
-    if (await evalByIndices(truncated)) {
-      currentIndices = truncated;
+      if (await evalByIndices(truncated)) {
+        currentIndices = truncated;
+        tailPinnedAtStepIndex = true;
+      }
+    } else if (options.stepIndex + 1 === currentIndices.length) {
+      tailPinnedAtStepIndex = true;
     }
   }
 
@@ -120,8 +126,8 @@ export const shrinkCounterexample = async <TStep>(
 
   const hasBudget = () => evaluations < maxEvaluations;
 
-  // 3. O(log N) binary prefix reduction.
-  if (currentIndices.length > 2 && hasBudget()) {
+  // 3. O(log N) binary prefix reduction (skipped when stepIndex already pins the tail).
+  if (!tailPinnedAtStepIndex && currentIndices.length > 2 && hasBudget()) {
     let low = 1;
     let high = currentIndices.length;
 
