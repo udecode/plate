@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   appendFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -242,10 +243,20 @@ const releaseReclaimDir = (reclaimDir, token) => {
   rmSync(reclaimDir, { force: true, recursive: true });
 };
 
+const publishExclusiveFile = (dir, filename, content) => {
+  const tmp = join(dir, `.tmp.${process.pid}.${randomUUID().slice(0, 8)}`);
+  writeFileSync(tmp, content);
+  try {
+    linkSync(tmp, join(dir, filename));
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+};
+
 // Serializes lock recovery and release. Never steals reclaimDir from a live PID
 // so a paused releaser can never wake up after a timeout and delete a takeover
-// owner's lockDir; dead PIDs (!pidAlive) and abandoned empty reclaim dirs past
-// STALE_RECLAIM_AGE_MS recover cleanly via O_EXCL.
+// owner's lockDir; dead PIDs (!pidAlive) elect one recoverer via linkSync
+// O_EXCL monotonic rounds (never unlinking another contender's live claim).
 const acquireReclaimDir = (reclaimDir, nowMs) => {
   const token = randomUUID();
   const payload = makeOwnerPayload(nowMs, token);
@@ -258,7 +269,7 @@ const acquireReclaimDir = (reclaimDir, nowMs) => {
   }
   if (created) {
     try {
-      writeFileSync(join(reclaimDir, OWNER_FILE), payload, { flag: 'wx' });
+      publishExclusiveFile(reclaimDir, OWNER_FILE, payload);
       return token;
     } catch {
       // Another contender reclaimed or removed reclaimDir before we published.
@@ -268,28 +279,32 @@ const acquireReclaimDir = (reclaimDir, nowMs) => {
   const owner = readReclaimOwner(reclaimDir);
   if (owner) {
     if (pidAlive(owner.pid)) return null;
-    // Dead reclaim holder can never resume; elect one recoverer via O_EXCL on
-    // its dead token and take over reclaimDir in place without vacating it.
-    const claim = join(reclaimDir, `.takeover-${owner.token}`);
-    try {
-      writeFileSync(claim, `${process.pid}\n`, { flag: 'wx' });
-    } catch (error) {
-      if (error?.code === 'EEXIST') {
-        // Recover an abandoned takeover claim if the elected recoverer died
-        // before replacing owner.json.
+    let wonRound = -1;
+    for (let round = 0; round < 32; round += 1) {
+      const claimName = `.takeover-${owner.token}-${round}`;
+      try {
+        publishExclusiveFile(reclaimDir, claimName, `${process.pid}\n`);
+        wonRound = round;
+        break;
+      } catch (error) {
+        if (error?.code !== 'EEXIST') return null;
         try {
-          const claimPid = Number(readFileSync(claim, 'utf-8').trim());
-          const abandoned =
-            Number.isInteger(claimPid) && claimPid > 0
-              ? !pidAlive(claimPid)
-              : nowMs - statSync(claim).mtimeMs > STALE_RECLAIM_AGE_MS;
-          if (abandoned) rmSync(claim, { force: true });
+          const claimPid = Number(
+            readFileSync(join(reclaimDir, claimName), 'utf-8').trim()
+          );
+          if (
+            Number.isInteger(claimPid) &&
+            claimPid > 0 &&
+            pidAlive(claimPid)
+          ) {
+            return null;
+          }
         } catch {
-          // Claim vanished or became unreadable mid-check.
+          return null;
         }
       }
-      return null;
     }
+    if (wonRound < 0) return null;
     try {
       const current = readReclaimOwner(reclaimDir);
       if (!current || current.token !== owner.token || pidAlive(current.pid)) {
@@ -301,17 +316,21 @@ const acquireReclaimDir = (reclaimDir, nowMs) => {
       );
       writeFileSync(tmp, payload);
       renameSync(tmp, join(reclaimDir, OWNER_FILE));
-      return readReclaimOwner(reclaimDir)?.token === token ? token : null;
+      if (readReclaimOwner(reclaimDir)?.token !== token) return null;
+      for (let r = 0; r <= wonRound; r += 1) {
+        rmSync(join(reclaimDir, `.takeover-${owner.token}-${r}`), {
+          force: true,
+        });
+      }
+      return token;
     } catch {
       return null;
-    } finally {
-      rmSync(claim, { force: true });
     }
   }
   const mtimeMs = readLockMtimeMs(reclaimDir);
   if (Number.isFinite(mtimeMs) && nowMs - mtimeMs > STALE_RECLAIM_AGE_MS) {
     try {
-      writeFileSync(join(reclaimDir, OWNER_FILE), payload, { flag: 'wx' });
+      publishExclusiveFile(reclaimDir, OWNER_FILE, payload);
       return token;
     } catch {
       return null;
@@ -366,10 +385,10 @@ export const tryAcquireLockDir = (lockDir, { nowMs, staleMs = null } = {}) => {
       const token = randomUUID();
       let published = false;
       try {
-        writeFileSync(
-          join(lockDir, OWNER_FILE),
-          makeOwnerPayload(currentNowMs, token),
-          { flag: 'wx' }
+        publishExclusiveFile(
+          lockDir,
+          OWNER_FILE,
+          makeOwnerPayload(currentNowMs, token)
         );
         published = true;
         writePidFile(lockDir);
@@ -414,9 +433,9 @@ export const tryAcquireLockDir = (lockDir, { nowMs, staleMs = null } = {}) => {
       const token = randomUUID();
       const payload = makeOwnerPayload(currentNowMs, token);
       if (!current.owner) {
-        // Dead orphan with no owner.json yet: race the original creator via O_EXCL.
+        // Dead orphan with no owner.json yet: race the original creator via linkSync O_EXCL.
         try {
-          writeFileSync(join(lockDir, OWNER_FILE), payload, { flag: 'wx' });
+          publishExclusiveFile(lockDir, OWNER_FILE, payload);
         } catch (error) {
           if (error?.code === 'EEXIST') {
             const holder = readLockOwner(lockDir)?.pid ?? null;
