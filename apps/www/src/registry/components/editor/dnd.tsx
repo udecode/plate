@@ -16,6 +16,7 @@ import {
   Trash2Icon,
 } from 'lucide-react';
 import { type Element, type NodeKey, ElementApi, SelectionApi } from 'platejs';
+import { BaseCalloutPlugin } from 'platejs/callout';
 import {
   BaseDndPlugin,
   BLOCK_LINK_KEYS,
@@ -943,9 +944,14 @@ const isBlockDraggable = (
   // should activate the callout's outer handle instead of overlapping
   // the emoji.
   if (path.length > 1 && path.at(-1) === 0) {
+    const callout = editor.plugin(BaseCalloutPlugin);
     const parent = editor.read.nodes.parent(element)?.[0];
 
-    if (ElementApi.isElement(parent) && parent.type === 'callout') {
+    if (
+      callout.installed &&
+      ElementApi.isElement(parent) &&
+      parent.type === callout.schema.type
+    ) {
       return false;
     }
   }

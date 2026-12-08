@@ -151,12 +151,12 @@ function firstLineExtent(container: HTMLElement) {
         line = { bottom: rect.bottom, top: rect.top };
         continue;
       }
-      // Under a tight line height, the text boxes of adjacent lines can
-      // overlap by a pixel or two.
-      if (
-        Math.min(line.bottom, rect.bottom) - Math.max(line.top, rect.top) <=
-        2
-      ) {
+      // Under a tight line height (e.g. text-4xl), glyph boxes of adjacent
+      // lines can overlap by several pixels, so require >50% vertical overlap.
+      const overlap =
+        Math.min(line.bottom, rect.bottom) - Math.max(line.top, rect.top);
+
+      if (overlap <= Math.min(line.bottom - line.top, rect.height) * 0.5) {
         return line;
       }
 

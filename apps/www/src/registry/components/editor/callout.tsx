@@ -213,6 +213,124 @@ const slugifyActionId = (label: string, existing: readonly CalloutAction[]) => {
   return `${base}-${Date.now().toString(36)}`;
 };
 
+const CALLOUT_ICON_SLOT_CLASS = cn(
+  'mt-1 flex h-[1lh] w-[1.5em] shrink-0 items-center justify-center',
+  'group-has-[[data-slot=callout-body]>h1:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>h1:first-child]/callout-row:h-10',
+  'group-has-[[data-slot=callout-body]>h2:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>h2:first-child]/callout-row:h-8',
+  'group-has-[[data-slot=callout-body]>h3:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>h3:first-child]/callout-row:h-7',
+  'group-has-[[data-slot=callout-body]>h4:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>h4:first-child]/callout-row:h-7',
+  'group-has-[[data-slot=callout-body]>h5:first-child]/callout-row:mt-0',
+  'group-has-[[data-slot=callout-body]>h6:first-child]/callout-row:mt-0'
+);
+
+function firstLineExtent(container: HTMLElement) {
+  const range = container.ownerDocument.createRange();
+  const walker = container.ownerDocument.createTreeWalker(
+    container,
+    NodeFilter.SHOW_TEXT
+  );
+  let line: { bottom: number; top: number } | undefined;
+
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.textContent?.trim()) continue;
+
+    const chrome = node.parentElement?.closest(
+      '[contenteditable="false"], [data-editor-prevent-deserialization]'
+    );
+
+    if (chrome && container.contains(chrome)) continue;
+
+    range.selectNodeContents(node);
+
+    for (const rect of range.getClientRects()) {
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      if (!line) {
+        line = { bottom: rect.bottom, top: rect.top };
+        continue;
+      }
+      const overlap =
+        Math.min(line.bottom, rect.bottom) - Math.max(line.top, rect.top);
+
+      if (overlap <= Math.min(line.bottom - line.top, rect.height) * 0.5) {
+        return line;
+      }
+
+      line.top = Math.min(line.top, rect.top);
+      line.bottom = Math.max(line.bottom, rect.bottom);
+    }
+  }
+
+  return line;
+}
+
+function alignCalloutIcon(body: HTMLDivElement, icon: HTMLDivElement) {
+  const firstBlock = body.firstElementChild;
+  const line =
+    firstBlock instanceof HTMLElement ? firstLineExtent(firstBlock) : undefined;
+
+  if (!line) {
+    icon.style.marginTop = '';
+    return;
+  }
+
+  const bodyRect = body.getBoundingClientRect();
+  const scale =
+    bodyRect.height > 0 && body.offsetHeight > 0
+      ? bodyRect.height / body.offsetHeight
+      : 1;
+  const firstLineCenterY =
+    ((line.top + line.bottom) / 2 - bodyRect.top) / scale;
+  const iconHeight = icon.offsetHeight;
+
+  icon.style.marginTop =
+    iconHeight > 0 ? `${Math.max(0, firstLineCenterY - iconHeight / 2)}px` : '';
+}
+
+/**
+ * Centers the callout icon on child 0's first text line when child 0 is a
+ * heading or carries a custom font-size mark, while respecting CSS transforms.
+ */
+function useCalloutFirstLineAlign(
+  firstChild: CalloutNode['children'][number] | undefined
+) {
+  const bodyRef = React.useRef<HTMLDivElement>(null);
+  const iconRef = React.useRef<HTMLDivElement>(null);
+  const firstChildType =
+    firstChild && 'type' in firstChild ? String(firstChild.type) : '';
+  const firstChildLevel =
+    firstChild && 'level' in firstChild && typeof firstChild.level === 'number'
+      ? firstChild.level
+      : 0;
+
+  React.useLayoutEffect(() => {
+    const body = bodyRef.current;
+    const icon = iconRef.current;
+
+    if (!body || !icon) return undefined;
+
+    alignCalloutIcon(body, icon);
+
+    if (typeof ResizeObserver === 'undefined') return undefined;
+
+    const observer = new ResizeObserver(() => alignCalloutIcon(body, icon));
+
+    observer.observe(body);
+
+    return () => observer.disconnect();
+  }, []);
+
+  React.useLayoutEffect(() => {
+    const body = bodyRef.current;
+    const icon = iconRef.current;
+
+    if (!body || !icon) return;
+
+    alignCalloutIcon(body, icon);
+  }, [firstChildLevel, firstChildType]);
+
+  return { bodyRef, iconRef };
+}
+
 export function CalloutElement(
   props: EditorElementProps<typeof CalloutPlugin>
 ) {
@@ -221,6 +339,7 @@ export function CalloutElement(
   const actionCtx = React.useContext(CalloutActionContext);
   const hideAuthorChrome = readOnly || actionCtx?.mode === 'run';
   const [addingAction, setAddingAction] = React.useState(false);
+  const { bodyRef, iconRef } = useCalloutFirstLineAlign(element.children[0]);
   const variant = element.variant
     ? VARIANT_BY_NAME.get(element.variant)
     : undefined;
@@ -241,8 +360,8 @@ export function CalloutElement(
         'data-editor-open-context-menu': true,
       }}
     >
-      <div className="flex w-full items-start gap-[0.625em]">
-        <div className="mt-1 flex h-[1lh] shrink-0 items-center justify-center">
+      <div className="group/callout-row flex w-full items-start gap-[0.625em]">
+        <div ref={iconRef} className={CALLOUT_ICON_SLOT_CLASS}>
           <CalloutIconPickerButton
             editor={editor}
             element={element}
@@ -256,19 +375,28 @@ export function CalloutElement(
             !hideAuthorChrome && 'pe-6'
           )}
         >
-          {props.children}
+          <div
+            ref={bodyRef}
+            data-slot="callout-body"
+            className="[&>*:first-child]:mt-0"
+          >
+            {props.children}
+          </div>
 
-          {(actions.length > 0 || addingAction) && (
-            <CalloutActionsSection
-              actionCtx={actionCtx}
-              actions={actions}
-              addingAction={addingAction}
-              editor={editor}
-              element={element}
-              hideAuthorChrome={hideAuthorChrome}
-              setAddingAction={setAddingAction}
-            />
-          )}
+          {/* Stable non-editable mount boundary so Plite's DOM integrity observer never reverts React action-section mounts. */}
+          <div contentEditable={false}>
+            {(actions.length > 0 || addingAction) && (
+              <CalloutActionsSection
+                actionCtx={actionCtx}
+                actions={actions}
+                addingAction={addingAction}
+                editor={editor}
+                element={element}
+                hideAuthorChrome={hideAuthorChrome}
+                setAddingAction={setAddingAction}
+              />
+            )}
+          </div>
         </div>
       </div>
 
@@ -302,9 +430,9 @@ function CalloutIconPickerButton({
     <Button
       aria-label="Choose callout icon"
       disabled={hideAuthorChrome}
-      size="icon-sm"
+      size="icon"
       variant="ghost"
-      className="size-[1.5em] shrink-0 p-0 text-[1.125em] leading-none select-none hover:bg-muted-foreground/15 disabled:opacity-100"
+      className="size-[1.5em] shrink-0 p-0 text-[1em] leading-none select-none hover:bg-muted-foreground/15 disabled:opacity-100"
       style={{ fontFamily: EMOJI_FONT_FAMILY }}
       contentEditable={false}
       onClick={
@@ -313,7 +441,7 @@ function CalloutIconPickerButton({
     >
       <span
         aria-hidden="true"
-        className="inline-flex items-center justify-center leading-none"
+        className="inline-flex items-center justify-center text-[1.125em] leading-none"
       >
         {element.icon || (variant ? variant.icon : '💡')}
       </span>
@@ -353,12 +481,37 @@ function CalloutActionsSection({
   hideAuthorChrome: boolean;
   setAddingAction: (value: boolean) => void;
 }) {
+  const sectionRef = React.useRef<HTMLDivElement>(null);
   const [draftLabel, setDraftLabel] = React.useState('');
   const [draftKind, setDraftKind] = React.useState('workflow');
   const [draftConfirm, setDraftConfirm] = React.useState('');
   const [pendingConfirmId, setPendingConfirmId] = React.useState<string | null>(
     null
   );
+
+  const restoreActionFocus = (actionId: string) => {
+    if (!hideAuthorChrome) {
+      editor.api.dom.focus();
+      return;
+    }
+
+    const section = sectionRef.current;
+    if (!section) return;
+
+    const escaped =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(actionId)
+        : actionId.replaceAll('"', '\\"');
+    const actionBtn = section.querySelector<HTMLButtonElement>(
+      `[data-action-id="${escaped}"] button:not(:disabled)`
+    );
+
+    if (actionBtn) {
+      actionBtn.focus();
+    } else {
+      section.focus();
+    }
+  };
   const calloutId = element.id ?? '';
   const pendingConfirmAction = pendingConfirmId
     ? actions.find((item) => item.id === pendingConfirmId)
@@ -405,6 +558,7 @@ function CalloutActionsSection({
     setDraftLabel('');
     setDraftConfirm('');
     setAddingAction(false);
+    editor.api.dom.focus();
   };
 
   const handleInvoke = (action: CalloutAction) => {
@@ -428,14 +582,17 @@ function CalloutActionsSection({
     if (runtime?.disabled || runtime?.status === 'running') return;
 
     setPendingConfirmId(null);
+    restoreActionFocus(action.id);
     void actionCtx.onAction({ action, calloutId, element });
   };
 
   return (
     <div
-      className="mt-3 flex flex-col gap-2 select-none"
+      ref={sectionRef}
+      className="mt-3 flex flex-col gap-2 outline-none select-none"
       contentEditable={false}
       data-slot="callout-actions"
+      tabIndex={-1}
     >
       {actions.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
@@ -504,6 +661,7 @@ function CalloutActionsSection({
                       commitActions(
                         actions.filter((item) => item.id !== action.id)
                       );
+                      editor.api.dom.focus();
                     }}
                     onMouseDown={(event) => {
                       event.preventDefault();
@@ -558,7 +716,11 @@ function CalloutActionsSection({
               type="button"
               variant="ghost"
               className="h-6 px-2 text-xs"
-              onClick={() => setPendingConfirmId(null)}
+              onClick={() => {
+                const actionId = pendingConfirmAction.id;
+                setPendingConfirmId(null);
+                restoreActionFocus(actionId);
+              }}
             >
               Cancel
             </Button>
@@ -612,7 +774,10 @@ function CalloutActionsSection({
               type="button"
               variant="ghost"
               className="h-7 px-2 text-xs"
-              onClick={() => setAddingAction(false)}
+              onClick={() => {
+                setAddingAction(false);
+                editor.api.dom.focus();
+              }}
             >
               Cancel
             </Button>

@@ -99,9 +99,17 @@ export function CalloutElementStatic({
         backgroundColor: element.backgroundColor,
       }}
     >
-      <div className="flex w-full items-start gap-[0.625em]">
+      <div className="group/callout-row flex w-full items-start gap-[0.625em]">
         <div
-          className="mt-1 flex h-[1lh] w-[1.5em] shrink-0 items-center justify-center select-none"
+          className={cn(
+            'mt-1 flex h-[1lh] w-[1.5em] shrink-0 items-center justify-center select-none',
+            'group-has-[[data-slot=callout-body]>h1:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>h1:first-child]/callout-row:h-10',
+            'group-has-[[data-slot=callout-body]>h2:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>h2:first-child]/callout-row:h-8',
+            'group-has-[[data-slot=callout-body]>h3:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>h3:first-child]/callout-row:h-7',
+            'group-has-[[data-slot=callout-body]>h4:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>h4:first-child]/callout-row:h-7',
+            'group-has-[[data-slot=callout-body]>h5:first-child]/callout-row:mt-0',
+            'group-has-[[data-slot=callout-body]>h6:first-child]/callout-row:mt-0'
+          )}
           data-editor-prevent-deserialization
         >
           <span
@@ -115,7 +123,9 @@ export function CalloutElementStatic({
           </span>
         </div>
         <div className="not-prose min-w-0 flex-1">
-          {children}
+          <div className="[&>*:first-child]:mt-0" data-slot="callout-body">
+            {children}
+          </div>
           {element.actions && element.actions.length > 0 && (
             <div
               className="mt-3 flex flex-wrap items-center gap-2"

@@ -49,6 +49,11 @@ import {
 } from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
 import { blockRelease } from '../../../internal/plugin/blockRelease';
+import {
+  resolveContainerToggleBlocks,
+  resolveContainerWrapBlocks,
+  resolveOuterContainers,
+} from '../../../internal/plugin/containerBlocks';
 import { insertionAnchor } from '../../../internal/plugin/insertionAnchor';
 import { groupMarkdownInlineRuns } from '../../../internal/plugin/markdownParagraph';
 import { BaseHeadingPlugin, type HeadingLevel } from '../../basic-nodes';
@@ -869,49 +874,7 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
       const unwrapDetails = ({
         at,
       }: { at?: Location | NodeSelection } = {}): boolean => {
-        const selected = at === undefined ? tx.selection.nodes() : [];
-        const target = at ?? tx.selection();
-        let sources: ReturnType<typeof tx.nodes.toArray>;
-
-        if (SelectionApi.isNode(at) || selected.length > 0) {
-          sources = SelectionApi.isNode(at)
-            ? tx.nodes.toArray({ at })
-            : [...selected];
-        } else if (PathApi.isPath(target)) {
-          const entry = tx.nodes.get(target);
-          sources = entry ? [entry] : [];
-        } else {
-          sources = target
-            ? tx.nodes.blocks({ at: target, mode: 'lowest' })
-            : [];
-        }
-        const keyAt = (path: Path) => tx.key(path);
-        const detailsPaths = new Map<NodeKey, Path>();
-
-        for (const [node, path] of sources) {
-          if (!ElementApi.isElement(node)) continue;
-
-          const entry = ElementApi.isElementType(node, type)
-            ? tx.nodes.get(path, { type: plugin })
-            : tx.nodes.above({ at: path, type });
-          const key = entry && keyAt(entry[1]);
-
-          if (entry && key) detailsPaths.set(key, entry[1]);
-        }
-
-        let outer: Path | undefined;
-        const targets = [...detailsPaths]
-          .toSorted(
-            ([, left], [, right]) =>
-              PathApi.compare(left, right) || left.length - right.length
-          )
-          .filter(([, path]) => {
-            if (outer && PathApi.isAncestor(outer, path)) return false;
-
-            outer = path;
-
-            return true;
-          });
+        const targets = resolveOuterContainers(tx, type, at);
 
         if (targets.length === 0) return false;
 
@@ -1004,7 +967,7 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
         let changed = false;
 
         for (const [key, path] of targets.toReversed()) {
-          if (releaseDetails(editor, tx, key, keyAt([...path, 0]) ?? null)) {
+          if (releaseDetails(editor, tx, key, tx.key([...path, 0]) ?? null)) {
             changed = true;
           }
         }
@@ -1012,70 +975,10 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
         return changed;
       };
 
-      const resolveWrapBlocks = (at?: Location | NodeSelection) => {
-        if (PathApi.isPath(at)) {
-          const entry = tx.nodes.get(at);
-
-          return entry &&
-            ElementApi.isElement(entry[0]) &&
-            tx.schema.isBlock(entry[0])
-            ? [[entry[0], entry[1]] as const]
-            : [];
-        }
-
-        if (
-          SelectionApi.isNode(at) ||
-          (at === undefined && tx.selection.nodes().length > 0)
-        ) {
-          return [...tx.nodes.blocks({ at, mode: 'highest' })].toSorted(
-            ([, left], [, right]) => PathApi.compare(left, right)
-          );
-        }
-
-        const lowest = tx.nodes.blocks({ at, mode: 'lowest' });
-
-        if (lowest.length === 0) return [];
-
-        let common = PathApi.parent(lowest[0][1]);
-
-        for (let i = 1; i < lowest.length; i++) {
-          common = PathApi.common(common, PathApi.parent(lowest[i][1]));
-        }
-
-        const depth = common.length + 1;
-        const byPath = new Map<
-          string,
-          readonly [(typeof lowest)[number][0], Path]
-        >();
-
-        for (const [, path] of lowest) {
-          const liftedPath = path.slice(0, depth);
-          const id = liftedPath.join(',');
-
-          if (byPath.has(id)) continue;
-
-          const entry = tx.nodes.get(liftedPath);
-
-          if (
-            !entry ||
-            !ElementApi.isElement(entry[0]) ||
-            !tx.schema.isBlock(entry[0])
-          ) {
-            return [];
-          }
-
-          byPath.set(id, [entry[0], entry[1]] as const);
-        }
-
-        return [...byPath.values()].toSorted(([, left], [, right]) =>
-          PathApi.compare(left, right)
-        );
-      };
-
       const wrapDetails = ({
         at,
       }: { at?: Location | NodeSelection } = {}): boolean => {
-        const blocks = resolveWrapBlocks(at);
+        const blocks = resolveContainerWrapBlocks(tx, at);
         const first = blocks[0];
 
         if (!first) return false;
@@ -1225,24 +1128,7 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
       const toggleDetails = ({
         at,
       }: { at?: Location | NodeSelection } = {}): boolean => {
-        let entries: ReadonlyArray<readonly [Readonly<{ type: string }>, Path]>;
-
-        if (PathApi.isPath(at)) {
-          const entry = tx.nodes.get(at);
-          entries =
-            entry &&
-            ElementApi.isElement(entry[0]) &&
-            tx.schema.isBlock(entry[0])
-              ? [[entry[0], entry[1]]]
-              : [];
-        } else if (
-          SelectionApi.isNode(at) ||
-          (at === undefined && tx.selection.nodes().length > 0)
-        ) {
-          entries = tx.nodes.blocks({ at, mode: 'highest' });
-        } else {
-          entries = tx.nodes.blocks({ at });
-        }
+        const entries = resolveContainerToggleBlocks(tx, at);
 
         if (entries.length === 0) return false;
 
