@@ -1,5 +1,40 @@
 # platejs
 
+## 54.0.0-beta.35
+
+### Patch Changes
+
+- [`c21e62c`](https://github.com/udecode/plate/commit/c21e62ca30cbcca47f46ef4606c1ed21a3ce54ff) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `platejs/calc` subpath for range-compressed incremental calculation graphs with exact-decimal reducer hooks, cycle recovery, and editor/workspace/query bridges.
+  - Export `PN-Counter` and `OR-Set` CRDT aggregate helpers, `property.counter()`, and commutative `increment` deltas on record-set fields from `platejs`.
+
+- [`5c64aac`](https://github.com/udecode/plate/commit/5c64aac773df370b0b1ac7fbed64ef04897121b0) by [@zbeyens](https://github.com/zbeyens) – Add `platejs/interchange` mirror, delegate Plate URL and CSS safety to `platejs/interchange`, and preserve numbered list continuity when importing DOCX review bindings.
+
+- [`51b18f7`](https://github.com/udecode/plate/commit/51b18f7410ffe7798c3adf818c1a546796ec18a3) by [@zbeyens](https://github.com/zbeyens) – Align `parseCommentSyncPayload` with canonical comment thread and anchor validation, converge live `storage: 'crdt'` anchors on remote thread-record updates, cache content revisions during local CRDT anchor refreshes, and avoid premature active-thread notifications on refused CRDT creates.
+
+- [`ac664c9`](https://github.com/udecode/plate/commit/ac664c997f7d472fde4a911ae7ee1b570f1e61d4) by [@zbeyens](https://github.com/zbeyens) – Mirror `plitejs/testing/sim`, `createSimRng`, `shrinkCounterexample`, `SyncClock`, and `createMemoryLocks` across `platejs/testing/sim`, `platejs/testing`, and `platejs/sync`
+
+- [`ed3e411`](https://github.com/udecode/plate/commit/ed3e41126b4fa4e49490a029e624c609629f45c4) by [@zbeyens](https://github.com/zbeyens) – Re-export `plitejs/diagnostics` at `platejs/diagnostics` and workspace diagnostic helpers at `platejs/workspace` and `platejs/workspace/react`, and back `BaseLintPlugin` (`platejs/lint`) with `platejs/diagnostics`.
+
+- [`f0b458f`](https://github.com/udecode/plate/commit/f0b458fbf0118bbf7621795b131b9e628fe16726) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Added `resolvePageNumberDisplay`, `compilePageChromeBrowserPrintCss`, and `PageChromeNumbering` exports to `platejs/page-chrome` for `startAt`, `showOnFirstPage`, and browser `@media print` running headers, footers, and page counters.
+  - Added DOCX `<w:pgNumType w:start="..." />` import and export round-trip support for `pageNumbering.startAt`.
+  - Re-exported `PageNumbering` and `PageNumberPosition` from `platejs/pagination`.
+
+- [`0d7134d`](https://github.com/udecode/plate/commit/0d7134d73ff6deb4e16ad1f4d96318200175e865) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Export `did:key` Ed25519 signing, C2PA-shaped `CommitProvenance`, attenuated `CapabilityToken` chains, audience-signed `CapabilityInvocation` proofs, convergent revocations, `SyncGrant.scope`, `createCapabilityAuthorizer`, and `HashChainDigest` audit chain APIs from `platejs/sync/local` and `platejs/sync/server`.
+
+- [`fec2a7b`](https://github.com/udecode/plate/commit/fec2a7b8d5ae9ce8811e94b424c184322e081685) by [@zbeyens](https://github.com/zbeyens) – Support 1x1 table cell subdivision (`table.update.split({ rows, columns })`) in Suggestion mode
+
+  - Enable `table.read.canSplit({ rows, columns })` and `table.update.split({ rows, columns })` while proposing, recording one `'split'` grid suggestion that preserves shown column widths and matches Editing on accept and restores cleanly on reject
+
+- [`aa25d2e`](https://github.com/udecode/plate/commit/aa25d2e94f6bfd930d9d6f54a19903057bac0d34) by [@zbeyens](https://github.com/zbeyens) – Filter pending deleted suggestions when exporting `GridCellSelection` slices in `BaseTablePlugin` and decorate block, expanded, and multi-row table selection attributes in `TablePlugin`.
+
+- [`adea77a`](https://github.com/udecode/plate/commit/adea77a5789b7b61d165fcdcad3895b9506fa1e6) by [@zbeyens](https://github.com/zbeyens) – Expose collaborative viewport, spotlight, follow, and soft reservation sync APIs and React hooks (`platejs/sync`, `platejs/sync/server`, `platejs/sync/react`), deterministic `MutationBudget` guards on `platejs`, and opt-in `budget` and `respectReservations` controls on `createSyncServerAgent` (`platejs/ai`)
+
 ## 54.0.0-beta.34
 
 ### Patch Changes

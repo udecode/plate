@@ -1,5 +1,62 @@
 # plite
 
+## 54.0.0-beta.35
+
+### Patch Changes
+
+- [`c21e62c`](https://github.com/udecode/plate/commit/c21e62ca30cbcca47f46ef4606c1ed21a3ce54ff) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `plitejs/calc` subpath with `createCalcGraph`, `analyzeCalcDependencies`, `calcNodeKey`, range/field-set reducers (`createSumReducer`, `createCountReducer`, `createMinReducer`, `createMaxReducer`, `createNumberArithmetic`), and editor/workspace/query bridges (`connectEditorCalc`, `connectWorkspaceCalc`, `connectWorkspaceQueryCalc`).
+  - Add `PN-Counter` (`createPNCounter`, `addPNCounter`, `mergePNCounter`, `readPNCounter`) and writer-max `OR-Set` (`createORSet`, `addORSet`, `removeORSet`, `mergeORSet`, `hasORSet`, `readORSet`, `observeORSetAdds`, `observeRecordSetRemovals`) CRDT aggregates, plus `property.counter()` and commutative `increment` deltas on record-set fields with add-wins `OR-Set` convergence across local oplog merges.
+
+- [`5c64aac`](https://github.com/udecode/plate/commit/5c64aac773df370b0b1ac7fbed64ef04897121b0) by [@zbeyens](https://github.com/zbeyens) – Add DOM-free `plitejs/interchange` entrypoint (`InterchangeTree`, pure-TS allowlist sanitizer, HTML fragment codec, URL/CSS safety policy, and prioritized bidirectional Upcast/Downcast pipeline), plus headless `captureTextQuoteAnchorInNodes`, `relocateTextQuoteAnchorInNodes`, and `translateContentSliceWithSchemaLens`.
+
+- [`0e19bb3`](https://github.com/udecode/plate/commit/0e19bb339771051e12993aee1a0fd111af6ce4f7) by [@zbeyens](https://github.com/zbeyens) – Fix row ordering, coalesced updates, structural text portals, RTL direction sync, and deferred composition updates across flat and virtualized block-flow views
+
+- [`ac664c9`](https://github.com/udecode/plate/commit/ac664c997f7d472fde4a911ae7ee1b570f1e61d4) by [@zbeyens](https://github.com/zbeyens) – Add deterministic simulation and counterexample-shrinking primitives: export `createSimRng` and `shrinkCounterexample` from `plitejs/testing`, add `plitejs/testing/sim` (`createSimClock`, `createSimNetwork`, `createSimStorage`, `createSimSyncStorage`, `runSimulation`, `replaySimulation`, `convergenceOracle`, `projectionNonInterferenceOracle`, `noSilentLossOracle`), and add `SyncClock` injection across `SyncServer`, `createMultiTabCoordinator`, `localSync`, and `createMemoryLocks` in `plitejs/sync`
+
+- [`ed3e411`](https://github.com/udecode/plate/commit/ed3e41126b4fa4e49490a029e624c609629f45c4) by [@zbeyens](https://github.com/zbeyens) – Add incremental multi-owner diagnostics and transactional quick-fix actions (`plitejs/diagnostics`, `plitejs/workspace`, `plitejs/workspace/react`), including `(owner, docId)`-namespaced `createDiagnosticStore`, `createDiagnosticsPlugin` with dirty-block incremental analysis and `#22` resilient-anchor resolution, synchronous `applyDiagnosticAction` / `applyDiagnosticActions`, `connectWorkspaceDiagnostics`, atomic multi-doc `applyWorkspaceDiagnosticActions` (including `intent: 'propose'`), `createMultiBufferDiagnosticDecorationSource`, `locateMultiBufferDiagnostic`, and `useWorkspaceProblems`.
+
+- [`aa25d2e`](https://github.com/udecode/plate/commit/aa25d2e94f6bfd930d9d6f54a19903057bac0d34) by [@zbeyens](https://github.com/zbeyens) – Unify model-only selection handling for `GridCellSelection` across `beforeinput`, keyboard, clipboard, focus, and keyup paths, and reconcile native pagination row-gap spacers for zero-hook table rows.
+
+- [`f3df8e0`](https://github.com/udecode/plate/commit/f3df8e05451be6b1f5934b29a87f71b85f4550f6) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix target classification, model undo/redo, and drag/drop resolution for owned `contentEditable` wrappers, nested editors, child-root focus targets, uppercase `contenteditable="FALSE"`, and Shadow DOM text drops.
+  - Deliver synchronous `useEditorFocused()` updates across all programmatic focus and blur transitions without duplicate notifications, failed-focus oscillation, or cross-pane blur bleed.
+  - Prevent detached-root fallback listener leaks and stale cross-document observers across root swaps and unmount cleanup.
+
+- [`03056bc`](https://github.com/udecode/plate/commit/03056bc0dcb45b55ee2201da11e3e1d71ee939ac) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Converge virtualized `PaginationSurface` `scrollToPath` jumps onto measured blocks without scroll oscillation or scroll-anchor jitter, and keep paged virtualization bound to its enclosing view root when focus enters nested roots.
+
+- [`f0b458f`](https://github.com/udecode/plate/commit/f0b458fbf0118bbf7621795b131b9e628fe16726) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Added `pageNumbering` (`position`, `showOnFirstPage`, `startAt`) support and codec validation on `PageSettings` and `PageSectionSettings`.
+  - Measured rendered page header and footer bands in `PaginationSurface` and fed clamped excess height back into effective top and bottom page margins without mutating base page settings.
+
+- [`4d79d7e`](https://github.com/udecode/plate/commit/4d79d7e1cf775b3308db15e961f207af001ec8e1) by [@zbeyens](https://github.com/zbeyens) – Preserve paired `move` tokens on authored insertion marks when compacting or nesting suggestions
+
+- [`82d6090`](https://github.com/udecode/plate/commit/82d6090b437cf17f89ee03aacfecb33b89900587) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix named-root normalization for `MultiRangeSelection` and `GridCellSelection` across updates and stored carets
+  - Fix `state.marks()` to return common marks for `MultiRangeSelection` and `GridCellSelection`
+  - Fix selection mapping and history replay to strip insertion marks when a collapsed text selection expands
+  - Fix cross-root isolation in built-in selection decorations and virtualized grid cell extraction, row-major ordering in windowed grid selection, virtualized DOM selection reconciliation on endpoint shifts, and Firefox multi-range native selection clearing
+
+- [`0d7134d`](https://github.com/udecode/plate/commit/0d7134d73ff6deb4e16ad1f4d96318200175e865) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add WebCrypto `did:key` Ed25519 commit signatures, C2PA-shaped `CommitProvenance` assertions, and verifiable `OplogAuditChain` exports to `plitejs/sync/local`.
+  - Add attenuated offline-verifiable `CapabilityToken` chains (`pcap1.`), audience-signed `CapabilityInvocation` proofs (`pcapi1.`), convergent `CapabilityRevocation` records, declarative `SyncGrant.scope` lens compilation, `createCapabilityAuthorizer`, `SyncServerOptions.isGrantRevoked`, and `createSyncAuditChain` (`HashChainDigest`) across `plitejs/sync/local` and `plitejs/sync/server`.
+  - Fix `SyncClient` snapshot installation for lens-projected mutable record sets that omit internal `record-meta` entries.
+
+- [`fec2a7b`](https://github.com/udecode/plate/commit/fec2a7b8d5ae9ce8811e94b424c184322e081685) by [@zbeyens](https://github.com/zbeyens) – Support 1x1 grid cell subdivision review and preserve `split: 'drop'` content properties when rejecting splits in Suggestion mode
+
+  - Admit stored-rectangular whole-row and whole-table cell subdivisions (including column-width subdivisions) as single `'split'` grid changes in `plitejs/authored`
+  - Fix undo and redo of accepted or rejected grid structural changes when cloned rows settle element ids or read active transaction verdicts
+  - Preserve `split: 'drop'` content properties such as `listStart` and `listRestart` when rejecting a split at the start of an element
+
+- [`adea77a`](https://github.com/udecode/plate/commit/adea77a5789b7b61d165fcdcad3895b9506fa1e6) by [@zbeyens](https://github.com/zbeyens) – Add collaborative viewport, spotlight, and follow presence (`setPresenceViewport`, `setPresenceFollow`, `SyncStatus.peer`, `useSyncRemoteViewport*`, `useSyncRemoteSpotlightIds`, `useSyncRemoteFollowerIds`), TTL-leased soft block/range reservations on `SyncServer.setPresence` with opt-in `respectReservations` and `useSyncRemoteReservation*` hooks, and deterministic per-turn `MutationBudget` guards (`maxBytes`, `maxOps`, `maxTouchedBlocks`) on `SpeculativeLane` and `SyncServer`
+
 ## 54.0.0-beta.34
 
 ### Patch Changes
