@@ -26,7 +26,8 @@
     "../src/history/**/*",
     "../src/hyperscript/**/*",
     "../src/interchange/**/*",
-    "../src/timeline/**/*"
+    "../src/timeline/**/*",
+    "../src/worker/**/*"
   ],
   "references": [
     {
@@ -52,6 +53,9 @@
     },
     {
       "path": "../../plitejs/tsconfig.entrypoints/timeline.json"
+    },
+    {
+      "path": "../../plitejs/tsconfig.entrypoints/worker.json"
     }
   ]
 }

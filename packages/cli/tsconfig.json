@@ -141,6 +141,7 @@
       "platejs/toc/react": ["../platejs/src/react/features/toc/index.ts"],
       "platejs/upload": ["../platejs/src/features/upload/index.ts"],
       "platejs/upload/react": ["../platejs/src/react/features/upload/index.ts"],
+      "platejs/worker": ["../platejs/src/worker/index.ts"],
       "platejs/workspace": ["../platejs/src/workspace/index.ts"],
       "platejs/workspace/blobs": ["../platejs/src/workspace/blobs/index.ts"],
       "platejs/workspace/branch-inbox": [
@@ -188,6 +189,7 @@
       "plitejs/testing": ["../plitejs/src/testing/index.ts"],
       "plitejs/testing/sim": ["../plitejs/src/testing/sim/index.ts"],
       "plitejs/timeline": ["../plitejs/src/timeline/index.ts"],
+      "plitejs/worker": ["../plitejs/src/worker/index.ts"],
       "plitejs/workspace": ["../plitejs/src/workspace/index.ts"],
       "plitejs/workspace/blobs": ["../plitejs/src/workspace/blobs/index.ts"],
       "plitejs/workspace/query": ["../plitejs/src/workspace/query/index.ts"],

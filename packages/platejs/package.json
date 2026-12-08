@@ -569,6 +569,11 @@
       "import": "./dist/timeline/index.js",
       "default": "./dist/timeline/index.js"
     },
+    "./worker": {
+      "types": "./dist/worker/index.d.ts",
+      "import": "./dist/worker/index.js",
+      "default": "./dist/worker/index.js"
+    },
     "./toc": {
       "types": "./dist/features/toc/index.d.ts",
       "import": "./dist/features/toc/index.js",

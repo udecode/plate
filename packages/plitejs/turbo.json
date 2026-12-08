@@ -39,6 +39,7 @@
         "lint:partition:testing",
         "lint:partition:testing-sim",
         "lint:partition:timeline",
+        "lint:partition:worker",
         "lint:partition:workspace"
       ],
       "inputs": [
@@ -104,6 +105,7 @@
         "!src/testing/sim/**",
         "!src/interchange/**",
         "!src/timeline/**",
+        "!src/worker/**",
         "!src/workspace/**",
         "!src/workspace/blobs/**",
         "!src/workspace/query/**",
@@ -185,6 +187,9 @@
         "!test/timeline/**",
         "!test/timeline.*",
         "!test/timeline-*",
+        "!test/worker/**",
+        "!test/worker.*",
+        "!test/worker-*",
         "!test/workspace/**",
         "!test/workspace.*",
         "!test/workspace-*",
@@ -384,6 +389,18 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "lint:partition:worker": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/worker/**",
+        "test/worker/**",
+        "test/worker.*",
+        "test/worker-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "lint:partition:workspace": {
       "cache": true,
       "dependsOn": ["source-hash:lint-harness"],
@@ -498,6 +515,7 @@
         "!src/testing/sim/**",
         "!src/interchange/**",
         "!src/timeline/**",
+        "!src/worker/**",
         "!src/workspace/**",
         "!src/workspace/blobs/**",
         "!src/workspace/query/**",
@@ -688,6 +706,19 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:worker": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:sync", "source-hash:tsconfig"],
+      "inputs": [
+        "src/worker/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:workspace": {
       "cache": true,
       "dependsOn": [
@@ -771,6 +802,7 @@
         "test:partition:testing",
         "test:partition:testing-sim",
         "test:partition:timeline",
+        "test:partition:worker",
         "test:partition:workspace"
       ],
       "inputs": [
@@ -893,6 +925,7 @@
         "!src/testing/sim/**",
         "!src/interchange/**",
         "!src/timeline/**",
+        "!src/worker/**",
         "!src/workspace/**",
         "!src/workspace/blobs/**",
         "!src/workspace/query/**",
@@ -974,6 +1007,9 @@
         "!test/timeline/**",
         "!test/timeline.*",
         "!test/timeline-*",
+        "!test/worker/**",
+        "!test/worker.*",
+        "!test/worker-*",
         "!test/workspace/**",
         "!test/workspace.*",
         "!test/workspace-*",
@@ -1202,6 +1238,7 @@
         "source-hash:partition:pagination",
         "source-hash:partition:react-virtualized",
         "source-hash:partition:testing",
+        "source-hash:partition:worker",
         "source-hash:partition:workspace",
         "source-hash:test-harness"
       ],
@@ -1406,6 +1443,31 @@
         "test/timeline/**",
         "test/timeline.*",
         "test/timeline-*",
+        "$TURBO_ROOT$/packages/plitejs/test/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLITE_*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:worker": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:testing-sim",
+        "source-hash:partition:worker",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/worker/**",
+        "test/worker/**",
+        "test/worker.*",
+        "test/worker-*",
         "$TURBO_ROOT$/packages/plitejs/test/tsconfig.json"
       ],
       "env": [

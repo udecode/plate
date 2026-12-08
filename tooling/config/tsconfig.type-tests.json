@@ -234,6 +234,7 @@
       "platejs/upload/react": [
         "../../packages/platejs/src/react/features/upload/index.ts"
       ],
+      "platejs/worker": ["../../packages/platejs/src/worker/index.ts"],
       "platejs/workspace": ["../../packages/platejs/src/workspace/index.ts"],
       "platejs/workspace/blobs": [
         "../../packages/platejs/src/workspace/blobs/index.ts"
@@ -307,6 +308,7 @@
         "../../packages/plitejs/src/testing/sim/index.ts"
       ],
       "plitejs/timeline": ["../../packages/plitejs/src/timeline/index.ts"],
+      "plitejs/worker": ["../../packages/plitejs/src/worker/index.ts"],
       "plitejs/workspace": ["../../packages/plitejs/src/workspace/index.ts"],
       "plitejs/workspace/blobs": [
         "../../packages/plitejs/src/workspace/blobs/index.ts"

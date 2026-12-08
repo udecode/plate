@@ -189,6 +189,7 @@ const platePliteBridgePatterns = [
   'packages/platejs/src/testing/index.ts',
   'packages/platejs/src/testing/sim/index.ts',
   'packages/platejs/src/timeline/index.ts',
+  'packages/platejs/src/worker/index.ts',
   'packages/platejs/src/workspace/index.ts',
   'packages/platejs/src/workspace/blobs/index.ts',
   'packages/platejs/src/workspace/query/index.ts',

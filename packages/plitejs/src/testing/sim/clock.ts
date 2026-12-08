@@ -101,6 +101,9 @@ export const createSimClock = (
         (candidate.scopeId !== 0 && killedScopes.has(candidate.scopeId))
       ) {
         timers.splice(index, 1);
+        if (bestIndex > index) {
+          bestIndex -= 1;
+        }
         continue;
       }
       if (candidate.dueAt > upToMs) continue;

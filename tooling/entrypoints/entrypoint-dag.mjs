@@ -424,6 +424,7 @@ export const entrypointDags = {
         directory('diagnostics', [], ['plitejs/diagnostics'])
       ),
       timeline: headless(directory('timeline', [], ['plitejs/timeline'])),
+      worker: headless(directory('worker', [], ['plitejs/worker'])),
       html: client(
         directory('html', ['core'], [], {
           runtimeProof: 'plate-plugin-client',
@@ -625,6 +626,7 @@ export const entrypointDags = {
         'hyperscript',
         'interchange',
         'timeline',
+        'worker',
       ],
       pagination: ['pagination'],
       'pagination-react': ['pagination/react'],
@@ -796,6 +798,7 @@ export const entrypointDags = {
       ),
       interchange: headless(directory('interchange', ['root'])),
       timeline: headless(directory('timeline', ['root'])),
+      worker: headless(directory('worker', ['root', 'sync-wire'])),
       workspace: headless(
         directory('workspace', ['root', 'sync-wire', 'diagnostics'])
       ),
@@ -850,6 +853,7 @@ export const entrypointDags = {
       testing: ['hyperscript', 'testing-core', 'testing'],
       'testing-sim': ['testing/sim'],
       timeline: ['timeline'],
+      worker: ['worker'],
       workspace: [
         'workspace',
         'workspace/blobs',

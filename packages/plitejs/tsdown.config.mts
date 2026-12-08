@@ -27,6 +27,7 @@ export default defineDirectPackageConfig(
       'testing/index': 'src/testing/index.ts',
       'testing/sim/index': 'src/testing/sim/index.ts',
       'timeline/index': 'src/timeline/index.ts',
+      'worker/index': 'src/worker/index.ts',
       'workspace/index': 'src/workspace/index.ts',
       'workspace/blobs/index': 'src/workspace/blobs/index.ts',
       'workspace/query/index': 'src/workspace/query/index.ts',
@@ -98,6 +99,10 @@ export default defineDirectPackageConfig(
       },
       {
         entry: 'dist/timeline/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/worker/index.js',
         forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
       },
       {

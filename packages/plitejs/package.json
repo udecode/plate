@@ -152,6 +152,11 @@
       "import": "./dist/timeline/index.js",
       "default": "./dist/timeline/index.js"
     },
+    "./worker": {
+      "types": "./dist/worker/index.d.ts",
+      "import": "./dist/worker/index.js",
+      "default": "./dist/worker/index.js"
+    },
     "./workspace": {
       "types": "./dist/workspace/index.d.ts",
       "import": "./dist/workspace/index.js",
@@ -203,6 +208,7 @@
     "lint:partition:testing": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs testing",
     "lint:partition:testing-sim": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs testing-sim",
     "lint:partition:timeline": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs timeline",
+    "lint:partition:worker": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs worker",
     "lint:partition:workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs workspace",
     "prepack": "node ../../tooling/scripts/build-package-docs.mjs plitejs",
     "test": "node ../../tooling/scripts/run-entrypoint-package-task.mjs plitejs test",
@@ -222,6 +228,7 @@
     "test:partition:testing": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs testing",
     "test:partition:testing-sim": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs testing-sim",
     "test:partition:timeline": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs timeline",
+    "test:partition:worker": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs worker",
     "test:partition:workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs workspace",
     "test:react": "vitest run --config ./vitest.config.mjs",
     "test:workers": "vitest run --config ./vitest.config.workers.mjs",

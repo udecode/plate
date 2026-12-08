@@ -24,6 +24,7 @@ export const PLITEJS_TEST_SHARDS = Object.freeze([
       'testing',
       'testing-sim',
       'timeline',
+      'worker',
       'workspace',
     ],
   }),

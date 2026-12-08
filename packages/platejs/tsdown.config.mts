@@ -107,6 +107,7 @@ export const plateAdditionalEntries = [
   'src/testing/index.ts',
   'src/testing/sim/index.ts',
   'src/timeline/index.ts',
+  'src/worker/index.ts',
   'src/workspace/index.ts',
   'src/workspace/blobs/index.ts',
   'src/workspace/branch-inbox/index.ts',
@@ -205,6 +206,10 @@ export default createPlatePackageConfig({
     },
     {
       entry: 'dist/timeline/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/worker/index.js',
       forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
     },
     {

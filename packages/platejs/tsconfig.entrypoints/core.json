@@ -58,6 +58,7 @@
     "../src/calc/**/*",
     "../src/diagnostics/**/*",
     "../src/timeline/**/*",
+    "../src/worker/**/*",
     "../src/html/**/*",
     "../src/html/server/**/*",
     "../src/hyperscript/**/*",

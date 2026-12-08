@@ -587,6 +587,7 @@
         "!src/calc/**",
         "!src/diagnostics/**",
         "!src/timeline/**",
+        "!src/worker/**",
         "!src/html/**",
         "!src/html/server/**",
         "!src/hyperscript/**",
@@ -817,6 +818,9 @@
         "!test/timeline/**",
         "!test/timeline.*",
         "!test/timeline-*",
+        "!test/worker/**",
+        "!test/worker.*",
+        "!test/worker-*",
         "!test/html/**",
         "!test/html.*",
         "!test/html-*",
@@ -1769,6 +1773,7 @@
         "src/hyperscript/**",
         "src/interchange/**",
         "src/timeline/**",
+        "src/worker/**",
         "test/calc/**",
         "test/calc.*",
         "test/calc-*",
@@ -1792,7 +1797,10 @@
         "test/interchange-*",
         "test/timeline/**",
         "test/timeline.*",
-        "test/timeline-*"
+        "test/timeline-*",
+        "test/worker/**",
+        "test/worker.*",
+        "test/worker-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -2122,6 +2130,9 @@
         "!test/timeline/**",
         "!test/timeline.*",
         "!test/timeline-*",
+        "!test/worker/**",
+        "!test/worker.*",
+        "!test/worker-*",
         "!test/html/**",
         "!test/html.*",
         "!test/html-*",
@@ -3431,6 +3442,7 @@
         "!src/calc/**",
         "!src/diagnostics/**",
         "!src/timeline/**",
+        "!src/worker/**",
         "!src/html/**",
         "!src/html/server/**",
         "!src/hyperscript/**",
@@ -4357,11 +4369,10 @@
       "dependsOn": [
         "plitejs#source-hash:partition:calc",
         "plitejs#source-hash:partition:diagnostics",
-        "plitejs#source-hash:partition:dom",
         "plitejs#source-hash:partition:history",
         "plitejs#source-hash:partition:interchange",
         "plitejs#source-hash:partition:testing",
-        "plitejs#source-hash:partition:timeline",
+        "plitejs#source-hash:partition:worker",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -4373,6 +4384,7 @@
         "src/hyperscript/**",
         "src/interchange/**",
         "src/timeline/**",
+        "src/worker/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -4710,11 +4722,7 @@
     },
     "source-hash:partition:static": {
       "cache": true,
-      "dependsOn": [
-        "plitejs#source-hash:partition:react",
-        "source-hash:partition:authored",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:authored", "source-hash:tsconfig"],
       "inputs": [
         "src/static/**",
         "!src/**/*.spec.*",
@@ -4727,11 +4735,7 @@
     },
     "source-hash:partition:sync": {
       "cache": true,
-      "dependsOn": [
-        "plitejs#source-hash:partition:sync",
-        "source-hash:partition:core",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
       "inputs": [
         "src/sync/**",
         "!src/sync/local/**",
@@ -4765,11 +4769,7 @@
     },
     "source-hash:partition:sync-local": {
       "cache": true,
-      "dependsOn": [
-        "plitejs#source-hash:partition:sync",
-        "source-hash:partition:core",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
       "inputs": [
         "src/sync/local/**",
         "!src/**/*.spec.*",
@@ -6051,6 +6051,7 @@
         "!src/calc/**",
         "!src/diagnostics/**",
         "!src/timeline/**",
+        "!src/worker/**",
         "!src/html/**",
         "!src/html/server/**",
         "!src/hyperscript/**",
@@ -6281,6 +6282,9 @@
         "!test/timeline/**",
         "!test/timeline.*",
         "!test/timeline-*",
+        "!test/worker/**",
+        "!test/worker.*",
+        "!test/worker-*",
         "!test/html/**",
         "!test/html.*",
         "!test/html-*",
@@ -7849,6 +7853,7 @@
         "src/hyperscript/**",
         "src/interchange/**",
         "src/timeline/**",
+        "src/worker/**",
         "test/calc/**",
         "test/calc.*",
         "test/calc-*",
@@ -7873,6 +7878,9 @@
         "test/timeline/**",
         "test/timeline.*",
         "test/timeline-*",
+        "test/worker/**",
+        "test/worker.*",
+        "test/worker-*",
         "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
         "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
@@ -8264,6 +8272,9 @@
         "!test/timeline/**",
         "!test/timeline.*",
         "!test/timeline-*",
+        "!test/worker/**",
+        "!test/worker.*",
+        "!test/worker-*",
         "!test/html/**",
         "!test/html.*",
         "!test/html-*",

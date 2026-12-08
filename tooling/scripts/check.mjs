@@ -2485,6 +2485,22 @@ export const steps = [
     key: [],
   },
   {
+    name: 'worker-transport-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:worker-transport-invariants',
+    light: 'pnpm check:worker-transport-invariants --light',
+    invariant:
+      'RemoteEditorHost and RemoteEditorClient preserve exact canonicalDocumentDigest convergence across multi-client concurrent edits, PN-Counter/OR-Set/history:retain reject rollbacks, single-publication ack-before-followup-delta ordering, zero mirror rollback on uncontested 16ms typing, rebased-write #26 IME ComposingGate quarantine and overflow watermarked resync, #31 diagnostic decoration streaming with optimistic range mapping, #23 4-arm selection mirroring, causal call() watermarks, read-only RPC guards, untrusted wire isolation, >=3x main-thread work cut, and >=10x mobile bridge wire-byte cut.',
+    fix: 'Fix packages/plitejs/src/worker/; debug with pnpm check:worker-transport-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/worker-transport-invariants.ts',
+      'packages/plitejs/src/worker/',
+      'packages/platejs/src/worker/'
+    ),
+    key: [],
+  },
+  {
     name: 'calc-invariants',
     cores: 2,
     private: true,
