@@ -28,6 +28,7 @@ import {
 } from '@/lib/registry-install';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
+import { isAppPreview } from '@/previews';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
 import type { Block } from './blocks-catalog';
@@ -269,22 +270,24 @@ export function BlockPreviewFrame({
             </Button>
           </div>
 
-          <Button
-            className="extend-touch-target h-8 min-w-0 shrink gap-1.5 px-2 shadow-none has-[>svg]:px-2"
-            size="sm"
-            title={getRegistryInstallCommand(block.slug)}
-            type="button"
-            variant="outline"
-            onClick={() =>
-              copyToClipboard(getRegistryClipboardInstallCommand(block.slug))
-            }
-          >
-            {isCopied ? <Check /> : <Terminal />}
-            <span className="hidden min-w-0 truncate font-mono text-xs md:inline">
-              {getRegistryInstallCommand(block.slug)}
-            </span>
-            <span className="sr-only md:hidden">{copy.copyInstall}</span>
-          </Button>
+          {!isAppPreview(block.slug) && (
+            <Button
+              className="extend-touch-target h-8 min-w-0 shrink gap-1.5 px-2 shadow-none has-[>svg]:px-2"
+              size="sm"
+              title={getRegistryInstallCommand(block.slug)}
+              type="button"
+              variant="outline"
+              onClick={() =>
+                copyToClipboard(getRegistryClipboardInstallCommand(block.slug))
+              }
+            >
+              {isCopied ? <Check /> : <Terminal />}
+              <span className="hidden min-w-0 truncate font-mono text-xs md:inline">
+                {getRegistryInstallCommand(block.slug)}
+              </span>
+              <span className="sr-only md:hidden">{copy.copyInstall}</span>
+            </Button>
+          )}
         </div>
       </div>
 

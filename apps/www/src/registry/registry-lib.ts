@@ -50,4 +50,17 @@ export const registryLib: Registry['items'] = [
     name: 'date-reminder',
     type: 'registry:lib',
   },
+  {
+    dependencies: [],
+    description:
+      'Spoken editorial feedback clause parser, word timing helper, and fuzzy span matcher.',
+    files: [
+      {
+        path: 'lib/spoken-feedback.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'spoken-feedback',
+    type: 'registry:lib',
+  },
 ];

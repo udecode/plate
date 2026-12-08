@@ -285,12 +285,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Agent Chat',
     meta: {
       docs: [{ route: '/docs/ai', title: 'AI' }],
-      examples: [
-        'ai-demo',
-        'ink-steer-chat-demo',
-        'chat-table-morph-demo',
-        'element-pick-composer-demo',
-      ],
+      examples: ['ai-demo'],
       label: 'New',
     },
   },
@@ -308,7 +303,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Agent Trace Drawer',
     meta: {
       docs: [{ route: '/docs/sync', title: 'Sync' }],
-      examples: ['collaboration-demo', 'chat-table-morph-demo'],
+      examples: ['collaboration-demo'],
       label: 'New',
     },
   },
@@ -478,12 +473,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Board',
     meta: {
       docs: [{ route: '/docs/board' }],
-      examples: [
-        'board-demo',
-        'board-page-demo',
-        'board-fairies-demo',
-        'sketch-to-block-demo',
-      ],
+      examples: ['board-demo', 'board-page-demo', 'sketch-to-block-demo'],
     },
   },
   {
@@ -503,7 +493,6 @@ export const registryFeatures: Registry['items'] = [
         'ink-gestures-demo',
         'blackout-redaction-demo',
         'sketch-to-block-demo',
-        'ink-steer-chat-demo',
       ],
     },
     name: 'ink',
@@ -1434,14 +1423,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Suggestions',
     meta: {
       docs: [{ route: '/docs/suggestion' }],
-      examples: [
-        'discussion-demo',
-        'suggestion-demo',
-        'voice-suggestions-demo',
-        'mobile-diff-demo',
-        'tone-morph-demo',
-        'voice-ledger-demo',
-      ],
+      examples: ['discussion-demo', 'suggestion-demo', 'mobile-diff-demo'],
     },
   },
   {
@@ -1498,13 +1480,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Table',
     meta: {
       docs: [{ route: '/docs/table' }],
-      examples: [
-        'table-demo',
-        'records-demo',
-        'row-automations-demo',
-        'screenshot-to-table-demo',
-        'voice-ledger-demo',
-      ],
+      examples: ['table-demo', 'records-demo', 'row-automations-demo'],
     },
   },
   {
@@ -1533,12 +1509,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Records & Ledger',
     meta: {
       docs: [{ route: '/docs/table' }],
-      examples: [
-        'records-demo',
-        'screenshot-to-table-demo',
-        'voice-ledger-demo',
-        'chat-table-morph-demo',
-      ],
+      examples: ['records-demo'],
     },
   },
   {
@@ -1847,7 +1818,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Artifact UX',
     meta: {
       docs: [{ route: '/docs/ai' }],
-      examples: ['chat-doc-artifact-demo', 'element-pick-composer-demo'],
+      examples: ['chat-doc-artifact-demo'],
     },
   },
   {

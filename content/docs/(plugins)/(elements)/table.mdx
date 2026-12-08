@@ -224,7 +224,13 @@ Add [`TableToolbarButton`](/docs/components/table-toolbar-button) to your [Toolb
 
 Set `initialState.allowCellSpanEditing` to `false` to disable both operations. Existing spans can still be displayed and pasted.
 
-<ComponentPreview name="table-nomerge-demo" caption="Add or delete rows and columns in a table configured with cell merging disabled." />
+```tsx
+import { TablePlugin } from 'platejs/table/react';
+
+const NoMergeTablePlugin = TablePlugin.configure({
+  initialState: { allowCellSpanEditing: false },
+});
+```
 
 ## Editing behavior
 

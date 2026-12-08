@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { highlightFiles } from '@/lib/highlight-code';
 import { getRegistryMetadata } from '@/lib/registry-metadata';
 import { getRegistryItem } from '@/lib/rehype-utils';
+import { getAllAppPreviewNames, isAppPreview } from '@/previews';
+import { readAppPreviewFiles } from '@/previews/source';
 
 const registry = getRegistryMetadata();
 const validRegistryNames = new Set(registry.items.map(({ name }) => name));
@@ -13,9 +15,10 @@ const ParamsSchema = z.object({
 });
 
 export function generateStaticParams() {
-  return registry.items.map(({ name }) => ({
-    name,
-  }));
+  return [
+    ...registry.items.map(({ name }) => ({ name })),
+    ...getAllAppPreviewNames().map((name) => ({ name })),
+  ];
 }
 
 export async function GET(
@@ -29,7 +32,7 @@ export async function GET(
     requestedName = resolvedParams.name ?? '';
     const { name } = ParamsSchema.parse({ name: resolvedParams.name });
 
-    if (!validRegistryNames.has(name)) {
+    if (!validRegistryNames.has(name) && !isAppPreview(name)) {
       return NextResponse.json(
         { error: 'Registry item not found', files: null },
         {
@@ -39,9 +42,14 @@ export async function GET(
       );
     }
 
-    const item = await getRegistryItem(name);
+    const item = validRegistryNames.has(name)
+      ? await getRegistryItem(name)
+      : null;
+    const files = validRegistryNames.has(name)
+      ? item?.files
+      : await readAppPreviewFiles(name);
 
-    if (!item?.files) {
+    if (!files) {
       return NextResponse.json(
         { error: 'Registry item not found', files: null },
         {
@@ -51,7 +59,7 @@ export async function GET(
       );
     }
 
-    const highlightedFiles = await highlightFiles(item.files);
+    const highlightedFiles = await highlightFiles(files);
 
     return NextResponse.json(
       {

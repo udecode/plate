@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-08-host-viral-previews-outside-registry",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-08-host-viral-previews-outside-registry.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-08",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "wiring",
+  "summary": "Move 12 app-hosted viral previews out of public registry distribution and extract spoken-feedback helper",
+  "targets": [
+    {
+      "name": "spoken-feedback",
+      "files": ["apps/www/src/registry/lib/spoken-feedback.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "meeting-notes-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/meeting-notes-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/meeting-notes-workspace.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-08-spoken-feedback-move-12-app-hosted-035ceb77",
+      "kind": "wiring",
+      "summary": "Move 12 app-hosted viral previews out of public registry distribution and extract spoken-feedback helper",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["spoken-feedback", "meeting-notes-workspace"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-08",
+          "entry": "2026-12-08-host-viral-previews-outside-registry",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -19,18 +19,27 @@
   "targets": [
     {
       "name": "artifact-fork-remix",
-      "files": [
-        "apps/www/src/registry/components/editor/artifact-fork-remix-engine.ts",
-        "apps/www/src/registry/components/editor/artifact-fork-remix.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for artifact-fork-remix."
+        }
+      ]
     },
     {
       "name": "artifact-fork-remix-demo",
-      "files": ["apps/www/src/registry/examples/artifact-fork-remix-demo.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for artifact-fork-remix-demo."
+        }
+      ]
     }
   ],
   "entries": [

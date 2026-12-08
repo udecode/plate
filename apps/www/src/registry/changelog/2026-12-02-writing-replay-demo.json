@@ -19,18 +19,27 @@
   "targets": [
     {
       "name": "writing-replay",
-      "files": [
-        "apps/www/src/registry/components/editor/writing-replay-engine.ts",
-        "apps/www/src/registry/components/editor/writing-replay.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for writing-replay."
+        }
+      ]
     },
     {
       "name": "writing-replay-demo",
-      "files": ["apps/www/src/registry/examples/writing-replay-demo.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for writing-replay-demo."
+        }
+      ]
     }
   ],
   "entries": [

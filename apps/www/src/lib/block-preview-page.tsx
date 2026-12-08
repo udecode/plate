@@ -8,6 +8,7 @@ import { getRegistryComponent } from '@/lib/registry-component';
 import { getRegistryInstallCommand } from '@/lib/registry-install';
 import { getRegistryDefinition } from '@/lib/rehype-utils';
 import { cn } from '@/lib/utils';
+import { getAppPreview } from '@/previews';
 
 const BLOCK_TITLE_TOKENS: Record<string, string> = {
   ai: 'AI',
@@ -55,14 +56,18 @@ export async function generateBlockPreviewMetadata({
   const { name } = await params;
 
   const item = getRegistryDefinition(name);
+  const preview = item ? undefined : getAppPreview(name);
 
-  if (!item) {
+  if (!item && !preview) {
     return {};
   }
 
-  const title = item.title?.trim() || formatBlockTitle(item.name);
+  const title =
+    (item?.title ?? preview?.title)?.trim() ||
+    formatBlockTitle(item?.name ?? preview?.name ?? name);
   const description =
-    item.description?.trim() || getRegistryInstallCommand(item.name);
+    (item?.description ?? preview?.description)?.trim() ||
+    getRegistryInstallCommand(item?.name ?? name);
   const ogImageUrl = createOgImageUrl(title, description);
 
   return {
@@ -105,18 +110,22 @@ export async function BlockPreviewPage({
 }) {
   const { name } = await params;
   const item = getRegistryDefinition(name);
-  const Component = getRegistryComponent(name);
+  const preview = item ? undefined : getAppPreview(name);
+  const Component = item ? getRegistryComponent(name) : preview?.component;
 
-  if (!item || !Component) {
+  if ((!item && !preview) || !Component) {
     notFound();
   }
+
+  const containerClassName =
+    item?.meta?.containerClassName ?? preview?.containerClassName;
 
   return (
     <div
       data-block-preview=""
       className={cn(
         'themes-wrapper bg-background **:data-block-hide:hidden',
-        item.meta?.containerClassName ?? 'h-dvh w-full [&>div]:h-full!'
+        containerClassName ?? 'h-dvh w-full [&>div]:h-full!'
       )}
     >
       <React.Suspense fallback={null}>

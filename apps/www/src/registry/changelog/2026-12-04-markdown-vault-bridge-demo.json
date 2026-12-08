@@ -19,20 +19,27 @@
   "targets": [
     {
       "name": "markdown-vault-bridge",
-      "files": [
-        "apps/www/src/registry/components/editor/markdown-vault-bridge.tsx",
-        "apps/www/src/registry/examples/values/markdown-vault-bridge-value.ts"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for markdown-vault-bridge."
+        }
+      ]
     },
     {
       "name": "markdown-vault-bridge-demo",
-      "files": [
-        "apps/www/src/registry/examples/markdown-vault-bridge-demo.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for markdown-vault-bridge-demo."
+        }
+      ]
     }
   ],
   "entries": [

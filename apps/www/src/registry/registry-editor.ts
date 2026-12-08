@@ -455,7 +455,6 @@ export const editorComponents: Registry['items'] = [
       examples: [
         'prompt-editor-demo',
         'context-chips-demo',
-        'element-pick-composer-demo',
         'agent-composer-demo',
       ],
     },
@@ -749,76 +748,6 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'Continuous tone and length morph slider: scrub from Short to Casual to Legal as inline red/green AuthoredPlugin word diffs morph live, with one-tap accept, reject, undo, and optional Chrome Rewriter API.',
-    files: [
-      {
-        path: 'components/editor/tone-morph-engine.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/tone-morph.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: {
-      docs: [{ route: '/docs/suggestion', title: 'Suggestion' }],
-      examples: ['tone-morph-demo'],
-      label: 'New',
-    },
-    name: 'tone-morph',
-    title: 'Tone & Length Morph',
-    type: 'registry:component',
-  },
-  {
-    description:
-      'Screenshot-to-table intake: drop a receipt, whiteboard, or invoice photo onto a doc to scan it and stream a calculated LedgerTableKit table row by row with OWASP CWE-1236 safe CSV export and optional BYOK vision extraction.',
-    files: [
-      {
-        path: 'components/editor/screenshot-to-table-engine.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/screenshot-to-table.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: {
-      docs: [{ route: '/docs/table', title: 'Table' }],
-      examples: ['screenshot-to-table-demo'],
-      label: 'New',
-    },
-    name: 'screenshot-to-table',
-    registryDependencies: ['@plate/records'],
-    title: 'Screenshot-to-Table',
-    type: 'registry:component',
-  },
-  {
-    description:
-      'Voice-to-ledger fill: hold Space or tap a spoken take to parse messy spoken expenses and inventory into calculated LedgerTableKit rows, streamed cell by cell as tracked suggestions with inline row review.',
-    files: [
-      {
-        path: 'components/editor/voice-ledger-engine.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/voice-ledger.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: {
-      docs: [
-        { route: '/docs/table', title: 'Table' },
-        { route: '/docs/suggestion', title: 'Suggestions' },
-      ],
-      examples: ['voice-ledger-demo'],
-      label: 'New',
-    },
-    name: 'voice-ledger',
-    title: 'Voice-to-Ledger',
-    type: 'registry:component',
-  },
-  {
-    description:
       'CSP-safe Generative UI Live Blocks and Data-Bound Explainers rendered from sanitized json-render specs over copied shadcn components, with two-way Records bindings, Slider/Chart/Diagram/Formula primitives, Collaborative vs Personal CRDT state, SpecStream streaming, and zero-JS RSC static export.',
     files: [
       {
@@ -874,107 +803,6 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'Ink-over-response steering inside an AI chat: scratch out a bloated plan section or circle an embedded upgrade card with red ink, then send to land scoped word-level tracked diffs only on the marked spots.',
-    files: [
-      {
-        path: 'components/editor/ink-steer-chat-engine.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/ink-steer-chat.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: {
-      docs: [
-        { route: '/docs/ink', title: 'Ink' },
-        { route: '/docs/ai', title: 'AI' },
-        { route: '/docs/suggestion', title: 'Suggestions' },
-      ],
-      examples: ['ink-steer-chat-demo'],
-      label: 'New',
-    },
-    name: 'ink-steer-chat',
-    title: 'Ink Steer Chat',
-    type: 'registry:component',
-  },
-  {
-    description:
-      'AI chat answers as live calculated tables: an inline trace pill (Thought 3s · 2 tools) expands into tool steps, the assistant drops an editable ledger with exact-decimal formulas, and the card morphs into a Timeline or Chart that recalculates on every cell edit.',
-    files: [
-      {
-        path: 'components/editor/chat-table-morph-engine.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/chat-table-morph.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: {
-      docs: [
-        { route: '/docs/ai', title: 'AI' },
-        { route: '/docs/table', title: 'Table' },
-      ],
-      examples: ['chat-table-morph-demo'],
-      label: 'New',
-    },
-    name: 'chat-table-morph',
-    title: 'Chat Table Morph',
-    type: 'registry:component',
-  },
-  {
-    description:
-      'Click-to-inspect composer: turn on Inspect, click any element of a live component preview to drop it into PromptEditor as a chip, and prompts compile into closed, validated prop patches that pulse on the preview with before/after diffs. Zero-token inspector edits share one undo stack with prompts, and version pills, preview pins and Share & Remix ride along.',
-    files: [
-      {
-        path: 'components/editor/element-pick-composer-engine.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/element-pick-composer.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: {
-      docs: [
-        { route: '/docs/ai', title: 'AI' },
-        { route: '/docs/prompt-editor', title: 'Prompt Editor' },
-      ],
-      examples: ['element-pick-composer-demo'],
-      label: 'New',
-    },
-    name: 'element-pick-composer',
-    title: 'Element Pick Composer',
-    type: 'registry:component',
-  },
-  {
-    description:
-      'Physical card and direct-mail studio with tactile 3D front/inside/back folding, live multiplayer group signing and vector ink pad, AI/voice inside-letter tracked diffs, 1-of-250 CSV mail merge, bleed/crop-mark preflight, and 300 DPI print-ready PDF export.',
-    files: [
-      {
-        path: 'components/editor/card-studio-engine.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/card-studio.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: {
-      docs: [
-        { route: '/docs/suggestion', title: 'Suggestion' },
-        { route: '/docs/ink', title: 'Ink' },
-      ],
-      examples: ['card-studio-demo'],
-      label: 'New',
-    },
-    name: 'card-studio',
-    title: 'Physical Card Studio',
-    type: 'registry:component',
-  },
-  {
-    description:
       'Live editable 700-page flippable book studio over one Plate PaginationPlugin document: verso/recto spread with 3D corner-drag page turns, physical page-stack scrubber across 61 chapters, full-book search, inline tracked-diff rewrites with live cross-book reflow, and continuous scroll toggle.',
     files: [
       {
@@ -992,62 +820,6 @@ export const editorComponents: Registry['items'] = [
     },
     name: 'book-studio',
     title: 'Live Book Studio',
-    type: 'registry:component',
-  },
-  {
-    description:
-      'Forkable artifact card beside a chat: scrub and bookmark revisions, flash tracked word diffs between any two versions, share a redacted #fork= link that strips internal notes, and remix any revision into an editable local copy.',
-    files: [
-      {
-        path: 'components/editor/artifact-fork-remix-engine.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/artifact-fork-remix.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: {
-      docs: [
-        { route: '/docs/diff', title: 'Diff' },
-        { route: '/docs/suggestion', title: 'Suggestion' },
-      ],
-      examples: ['artifact-fork-remix-demo'],
-      label: 'New',
-    },
-    name: 'artifact-fork-remix',
-    title: 'Artifact Fork & Remix',
-    type: 'registry:component',
-  },
-  {
-    description:
-      'Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.',
-    files: [
-      {
-        path: 'components/editor/voice-suggestions-engine.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/voice-suggestions.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: {
-      docs: [
-        { route: '/docs/suggestion', title: 'Suggestions' },
-        { route: '/docs/comment', title: 'Comments' },
-        { route: '/docs/board', title: 'Board' },
-      ],
-      examples: ['voice-suggestions-demo'],
-      label: 'New',
-    },
-    name: 'voice-suggestions',
-    registryDependencies: [
-      '@plate/board',
-      '@plate/discussion',
-      '@plate/suggestion',
-    ],
-    title: 'Voice Suggestions',
     type: 'registry:component',
   },
   {
@@ -1093,32 +865,6 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'Animated agent fairies that drop onto a Plate board sticky cluster to organize notes into frames, wire bound arrows, and stream a tracked summary block live.',
-    files: [
-      {
-        path: 'components/editor/board-fairies-engine.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/board-fairies.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: {
-      docs: [
-        { route: '/docs/board', title: 'Board' },
-        { route: '/docs/suggestion', title: 'Suggestions' },
-      ],
-      examples: ['board-fairies-demo'],
-      label: 'New',
-    },
-    name: 'board-fairies',
-    registryDependencies: ['@plate/suggestion'],
-    title: 'Board Fairies',
-    type: 'registry:component',
-  },
-  {
-    description:
       'Ephemeral / cursor chat speech bubbles and keyword-triggered emoji particle bursts synchronized over Plate native sync presence.',
     files: [
       {
@@ -1137,28 +883,6 @@ export const editorComponents: Registry['items'] = [
     },
     name: 'cursor-chat',
     title: 'Cursor Chat',
-    type: 'registry:component',
-  },
-  {
-    description:
-      'Timeline scrubber and tamper-evident HMAC-SHA256 authorship receipt player that separates typed human prose from pasted bursts and AI-generated blocks.',
-    files: [
-      {
-        path: 'components/editor/writing-replay-engine.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/writing-replay.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: {
-      docs: [{ route: '/docs/suggestion', title: 'Suggestions' }],
-      examples: ['writing-replay-demo'],
-      label: 'New',
-    },
-    name: 'writing-replay',
-    title: 'Writing Replay',
     type: 'registry:component',
   },
   {
@@ -1373,28 +1097,6 @@ export const editorComponents: Registry['items'] = [
     },
     name: 'local-sync-status',
     title: 'Local Sync Status Bar',
-    type: 'registry:component',
-  },
-  {
-    description:
-      'Markdown vault workspace that edits real .md files in Plate: wikilinks and embeds resolve across notes, a fail-closed CloudSafe pill guards private frontmatter, and external agent edits 3-way merge on reconcile while clashes land in a non-destructive .conflict sidecar.',
-    files: [
-      {
-        path: 'components/editor/markdown-vault-bridge.tsx',
-        type: 'registry:component',
-      },
-      {
-        path: 'examples/values/markdown-vault-bridge-value.ts',
-        type: 'registry:example',
-      },
-    ],
-    meta: {
-      docs: [{ route: '/docs/markdown', title: 'Markdown' }],
-      examples: ['markdown-vault-bridge-demo'],
-      label: 'New',
-    },
-    name: 'markdown-vault-bridge',
-    title: 'Markdown Vault Bridge',
     type: 'registry:component',
   },
   {

@@ -49,12 +49,15 @@
     },
     {
       "name": "card-studio",
-      "files": [
-        "apps/www/src/registry/components/editor/card-studio-engine.ts",
-        "apps/www/src/registry/components/editor/card-studio.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for card-studio."
+        }
+      ]
     },
     {
       "name": "board",
@@ -68,12 +71,15 @@
     },
     {
       "name": "board-fairies",
-      "files": [
-        "apps/www/src/registry/components/editor/board-fairies-engine.ts",
-        "apps/www/src/registry/components/editor/board-fairies.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for board-fairies."
+        }
+      ]
     },
     {
       "name": "block-menu",
@@ -110,12 +116,15 @@
     },
     {
       "name": "artifact-fork-remix",
-      "files": [
-        "apps/www/src/registry/components/editor/artifact-fork-remix-engine.ts",
-        "apps/www/src/registry/components/editor/artifact-fork-remix.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for artifact-fork-remix."
+        }
+      ]
     }
   ],
   "entries": [

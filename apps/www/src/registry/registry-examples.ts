@@ -571,23 +571,6 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
-    dependencies: [
-      'remark-emoji',
-      'remark-cjk-friendly',
-      'remark-cjk-friendly-gfm-strikethrough',
-      'remark-gfm',
-      'remark-math',
-    ],
-    files: [
-      {
-        path: 'examples/markdown-to-editor-demo.tsx',
-        type: 'registry:example',
-      },
-    ],
-    name: 'markdown-to-editor-demo',
-    type: 'registry:example',
-  },
-  {
     files: [
       {
         path: 'examples/markdown-streaming-demo.tsx',
@@ -636,22 +619,6 @@ export const examples: Registry['items'] = [
     },
     name: 'local-sync-demo',
     title: 'Local Sync & E2EE',
-    type: 'registry:example',
-  },
-  {
-    description:
-      'Edit a three-note Markdown vault in Plate beside the raw .md file: flip private frontmatter to trip CloudSafe, let an external agent edit disk and 3-way merge it, then force a clash that saves a non-destructive .conflict sidecar.',
-    files: [
-      {
-        path: 'examples/markdown-vault-bridge-demo.tsx',
-        type: 'registry:example',
-      },
-    ],
-    meta: {
-      docs: [{ route: '/docs/markdown', title: 'Markdown' }],
-    },
-    name: 'markdown-vault-bridge-demo',
-    title: 'Markdown Vault Bridge',
     type: 'registry:example',
   },
   {
@@ -970,20 +937,6 @@ export const examples: Registry['items'] = [
 export const demoExamples: Registry['items'] = (
   [
     {
-      files: [
-        {
-          path: 'examples/table-nomerge-demo.tsx',
-          type: 'registry:example',
-        },
-        {
-          path: 'examples/values/table-value.tsx',
-          type: 'registry:example',
-        },
-      ],
-      name: 'table-nomerge-demo',
-      type: 'registry:example',
-    },
-    {
       description:
         'A whiteboard with a note, a shape, an arrow, a frame and a pen line, and a second board to paste into.',
       files: [
@@ -1132,76 +1085,6 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Scrub a continuous thumb slider from Short to Casual to Legal as inline red/green tracked word diffs morph live around your prose, then accept or reject in one tap.',
-      files: [
-        {
-          path: 'examples/tone-morph-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/suggestion',
-            title: 'Suggestion',
-          },
-        ],
-      },
-      name: 'tone-morph-demo',
-      title: 'Tone & length morph slider',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Drop a receipt, whiteboard, or invoice photo onto a doc and watch a calculated Plate ledger table stream in row by row with live formulas and OWASP-safe CSV export.',
-      files: [
-        {
-          path: 'examples/screenshot-to-table-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/table',
-            title: 'Table',
-          },
-        ],
-      },
-      name: 'screenshot-to-table-demo',
-      title: 'Screenshot-to-table',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Hold Space or tap a spoken take to fill a calculated Plate ledger cell by cell, with every row proposed as a tracked suggestion you accept or reject inline.',
-      files: [
-        {
-          path: 'examples/voice-ledger-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/table',
-            title: 'Table',
-          },
-          {
-            route: '/docs/suggestion',
-            title: 'Suggestion',
-          },
-        ],
-      },
-      name: 'voice-ledger-demo',
-      title: 'Voice-to-ledger fill',
-      type: 'registry:example',
-    },
-    {
-      description:
         'Live slide deck presenter over structured headings, two-column layouts, collapsible speaker notes, and isolated whiteboard frames.',
       files: [
         {
@@ -1251,36 +1134,6 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Record voice notes pinned to any document block or board frame and convert spoken feedback into anchored tracked suggestions with synced transcripts.',
-      files: [
-        {
-          path: 'examples/voice-suggestions-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/suggestion',
-            title: 'Suggestions',
-          },
-          {
-            route: '/docs/comment',
-            title: 'Comments',
-          },
-          {
-            route: '/docs/board',
-            title: 'Board',
-          },
-        ],
-      },
-      name: 'voice-suggestions-demo',
-      title: 'Voice-to-suggestions',
-      type: 'registry:example',
-    },
-    {
-      description:
         'Review multi-hunk tracked suggestions in portrait mobile view by swiping right to accept and left to reject with one thumb.',
       files: [
         {
@@ -1320,32 +1173,6 @@ export const demoExamples: Registry['items'] = (
       },
       name: 'mobile-webview-bridge-demo',
       title: 'Mobile WebView Bridge',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Drop animated agent fairies onto a Plate board sticky cluster and watch their expressive cursors cluster notes into frames, draw bound arrows, and draft a summary block live.',
-      files: [
-        {
-          path: 'examples/board-fairies-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/board',
-            title: 'Board',
-          },
-          {
-            route: '/docs/suggestion',
-            title: 'Suggestions',
-          },
-        ],
-      },
-      name: 'board-fairies-demo',
-      title: 'Board fairies',
       type: 'registry:example',
     },
     {
@@ -1436,115 +1263,6 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Scratch out a bloated AI plan section or circle an embedded upgrade card with red ink directly inside chat, then tap Steer to stream scoped word-level tracked diffs only on the marked spots.',
-      files: [
-        {
-          path: 'examples/ink-steer-chat-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/ink',
-            title: 'Ink',
-          },
-          {
-            route: '/docs/ai',
-            title: 'AI',
-          },
-          {
-            route: '/docs/suggestion',
-            title: 'Suggestions',
-          },
-        ],
-      },
-      name: 'ink-steer-chat-demo',
-      title: 'Ink steer chat',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Ask an AI chat to audit the Q4 roadmap: a trace pill ticks through two tools, then a live calculated budget table drops into chat and morphs into a Timeline or Chart that recalculates on every cell edit.',
-      files: [
-        {
-          path: 'examples/chat-table-morph-demo.tsx',
-          type: 'registry:example',
-        },
-        { path: 'examples/sector-preset-picker.tsx', type: 'registry:example' },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/ai',
-            title: 'AI',
-          },
-          {
-            route: '/docs/table',
-            title: 'Table',
-          },
-        ],
-      },
-      name: 'chat-table-morph-demo',
-      title: 'Chat table morph',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Tweak a Pro Plan pricing card from chat: turn on Inspect, click the Upgrade button to drop it into the composer as a chip, ask for pill + emerald, and watch the validated prop patch pulse onto the live preview with a before/after diff and one-step undo.',
-      files: [
-        {
-          path: 'examples/element-pick-composer-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/ai',
-            title: 'AI',
-          },
-          {
-            route: '/docs/prompt-editor',
-            title: 'Prompt Editor',
-          },
-        ],
-      },
-      name: 'element-pick-composer-demo',
-      title: 'Element pick composer',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Design, fold, and mail a physical card in 3D: unfold from front cover to a live Plate inside spread with multiplayer group signing and an ink pad, rewrite or translate the inside letter with inline AI/voice diffs, step through 250 CSV mail-merge recipients, toggle 3 mm bleed and crop marks, and download a 300 DPI print-ready PDF.',
-      files: [
-        {
-          path: 'examples/card-studio-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/suggestion',
-            title: 'Suggestion',
-          },
-          {
-            route: '/docs/ink',
-            title: 'Ink',
-          },
-        ],
-      },
-      name: 'card-studio-demo',
-      title: 'Physical card studio',
-      type: 'registry:example',
-    },
-    {
-      description:
         'Flip and edit all 61 chapters of Pride and Prejudice in one live paginated Plate document: drag page corners in 3D, fan through 700+ pages with the physical fore-edge scrubber, search the entire novel, and run tracked-diff rewrites that reflow downstream pages live.',
       files: [
         {
@@ -1571,32 +1289,6 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Open a shared launch brief beside the chat that wrote it: scrub v1 to v3, bookmark the version that mattered, flash word diffs between any two revisions, share a link that strips the internal note, and remix any version into your own editable copy.',
-      files: [
-        {
-          path: 'examples/artifact-fork-remix-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/diff',
-            title: 'Diff',
-          },
-          {
-            route: '/docs/suggestion',
-            title: 'Suggestion',
-          },
-        ],
-      },
-      name: 'artifact-fork-remix-demo',
-      title: 'Artifact fork & remix',
-      type: 'registry:example',
-    },
-    {
-      description:
         'A launch-day war room where two teammates share one synced doc and sticky board: press / for a speech bubble on your live caret, or trigger a live reaction that bursts emoji from a teammate cursor.',
       files: [
         {
@@ -1614,28 +1306,6 @@ export const demoExamples: Registry['items'] = (
       },
       name: 'cursor-chat-demo',
       title: 'Cursor chat & emote burst',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Scrub a signed authorship timeline to watch typed human prose separate cleanly from clipboard paste bursts and streamed AI blocks with live HMAC-SHA256 verification.',
-      files: [
-        {
-          path: 'examples/writing-replay-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/suggestion',
-            title: 'Suggestions',
-          },
-        ],
-      },
-      name: 'writing-replay-demo',
-      title: 'Writing replay',
       type: 'registry:example',
     },
     {

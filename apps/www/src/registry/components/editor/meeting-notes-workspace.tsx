@@ -47,12 +47,12 @@ import {
 } from '@/registry/components/editor/meeting-notes-workspace-static';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
+import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 import {
   type VoiceTarget,
   findSpokenSpanInText,
   parseSpokenFeedback,
-} from '@/registry/components/editor/voice-suggestions-engine';
-import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
+} from '@/registry/lib/spoken-feedback';
 
 type MeetingCitationContextValue = Readonly<{
   activeSegmentId: string | null;

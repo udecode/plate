@@ -19,21 +19,27 @@
   "targets": [
     {
       "name": "chat-table-morph",
-      "files": [
-        "apps/www/src/registry/components/editor/chat-table-morph-engine.ts",
-        "apps/www/src/registry/components/editor/chat-table-morph.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for chat-table-morph."
+        }
+      ]
     },
     {
       "name": "chat-table-morph-demo",
-      "files": [
-        "apps/www/src/registry/examples/chat-table-morph-demo.tsx",
-        "apps/www/src/registry/examples/sector-preset-picker.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for chat-table-morph-demo."
+        }
+      ]
     }
   ],
   "entries": [

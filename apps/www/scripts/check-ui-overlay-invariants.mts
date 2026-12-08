@@ -97,9 +97,7 @@ const HTML_EXPORT_CALLER_FILES = new Set([
   'apps/www/src/registry/blocks/html-export/page.tsx',
   'apps/www/src/registry/components/editor/export-toolbar-button.tsx',
   'private-apps/paper/src/components/navbar/export-dialog.tsx',
-  'private-apps/paper/src/registry/components/editor/export-toolbar-button.tsx',
   'private-apps/space/src/components/navbar/export-dialog.tsx',
-  'private-apps/space/src/registry/components/editor/export-toolbar-button.tsx',
 ]);
 
 const DISCUSSION_FILES = new Set([

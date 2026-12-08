@@ -19,18 +19,27 @@
   "targets": [
     {
       "name": "board-fairies",
-      "files": [
-        "apps/www/src/registry/components/editor/board-fairies-engine.ts",
-        "apps/www/src/registry/components/editor/board-fairies.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for board-fairies."
+        }
+      ]
     },
     {
       "name": "board-fairies-demo",
-      "files": ["apps/www/src/registry/examples/board-fairies-demo.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for board-fairies-demo."
+        }
+      ]
     }
   ],
   "entries": [
