@@ -2419,6 +2419,27 @@ const projectViewCommit = <V extends Value>(
   return projected;
 };
 
+export const projectLiveEditorViewCommit = <V extends Value>(
+  editor: Editor<V>,
+  sourceChange: EditorCommit<V>
+): EditorCommit<V> | null => {
+  const runtime = hasEditorRuntime(editor) ? getEditorRuntime(editor) : null;
+  const viewState = runtime ? VIEW_STATES.get(runtime) : undefined;
+
+  if (!viewState) return sourceChange;
+  if (viewState.document) return null;
+  if (!viewState.lensSession) {
+    return getAuthoredViewCommit(editor, sourceChange);
+  }
+
+  const owner = getEditorRuntimeOwner(editor) as Editor<V>;
+
+  return (
+    projectViewCommit(owner, viewState, () => editor, sourceChange)?.commit ??
+    null
+  );
+};
+
 export type ProjectedEditorViewCommit<V extends Value = Value> = {
   commit: EditorCommit<V>;
   getBeforeSnapshot: () => EditorSnapshot<V>;
