@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-08-page-ruler",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-08-page-ruler.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-08",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add interactive horizontal page ruler for dragging page margins and paragraph indents",
+  "targets": [
+    {
+      "name": "page-ruler",
+      "files": ["apps/www/src/registry/components/editor/page-ruler.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "pagination-demo",
+      "files": [
+        "apps/www/src/registry/examples/pagination-demo.tsx",
+        "apps/www/src/registry/examples/values/pagination-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-08-page-ruler-interactive-horizontal-dragging-margins-1173b19c",
+      "kind": "new",
+      "summary": "Add interactive horizontal page ruler for dragging page margins and paragraph indents",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-ruler", "pagination-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-08",
+          "entry": "2026-12-08-page-ruler",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

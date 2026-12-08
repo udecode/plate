@@ -2243,6 +2243,23 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
+      'Interactive horizontal page ruler subscribing to usePageLayout() for dragging page margins and paragraph indents (coupled left + first-line, independent first-line, and right) with live guide lines, in/cm snap units, and single-step undo.',
+    files: [
+      {
+        path: 'components/editor/page-ruler.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/pagination', title: 'Pagination' }],
+      examples: ['pagination-demo'],
+    },
+    name: 'page-ruler',
+    title: 'Page Ruler',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Word-grade page chrome: editable first-page, odd/even and per-section headers and footers, section breaks with landscape pages and legal line numbers, auto-numbered captions, live cross-references, a list of figures and tables, watermarks, and Pageless width presets.',
     files: [
       {

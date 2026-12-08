@@ -25,6 +25,7 @@ import { DndKit } from '@/registry/components/editor/dnd';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { LinkKit } from '@/registry/components/editor/link';
 import { ListKit } from '@/registry/components/editor/list';
+import { PageRuler } from '@/registry/components/editor/page-ruler';
 import { TableKit } from '@/registry/components/editor/table';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 import {
@@ -211,6 +212,7 @@ function ProposalWorkspace() {
           </Button>
         </div>
       </div>
+      <PageRuler scrollContainerRef={canvasRef} zoom={effectiveZoom} />
       <EditorContainer
         className={
           paged
