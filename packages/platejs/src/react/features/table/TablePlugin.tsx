@@ -1,5 +1,5 @@
 import {
-  type Descendant,
+  type EditorCoreUpdateTransaction,
   ElementApi,
   type NodeDecoration,
   type NodeKey,
@@ -290,31 +290,11 @@ const pickVerticalTargetByCaretX = (
 };
 
 const findOutsideTablePoint = (
-  tx: {
-    children: () => readonly Descendant[];
-    root: (name: string) => readonly Descendant[];
-  },
+  tx: Pick<EditorCoreUpdateTransaction, 'points'>,
   view: TableSelectionView,
   reverse: boolean
-) => {
-  const rootNode = {
-    children: view.root === undefined ? tx.children() : tx.root(view.root),
-    type: '__table_root__',
-  };
-  const texts = [...NodeApi.texts(rootNode)];
-  const nextTablePath = PathApi.next(view.tablePath);
-  const text = reverse
-    ? texts.reverse().find(([, path]) => PathApi.isBefore(path, view.tablePath))
-    : texts.find(([, path]) => !PathApi.isBefore(path, nextTablePath));
-
-  if (!text) return undefined;
-
-  return {
-    offset: reverse ? text[0].text.length : 0,
-    path: text[1],
-    ...(view.root === undefined ? {} : { root: view.root }),
-  };
-};
+) =>
+  reverse ? tx.points.before(view.tableKey) : tx.points.after(view.tableKey);
 
 const moveTableSelection = (
   editor: Editor,

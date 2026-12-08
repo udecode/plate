@@ -4,6 +4,7 @@ import type {
   Descendant,
   EditorCoreUpdateTransaction,
   Element,
+  NamedRootKey,
   Path,
   NodeInsertOptions,
   Range,
@@ -22,17 +23,10 @@ import {
 import { setSpan } from './tableCellHtml';
 
 type MutableDescendant = MutableElement | Text;
-type TableMutationTransaction = Omit<
-  Pick<EditorCoreUpdateTransaction, 'nodes' | 'selection'>,
-  'nodes'
-> & {
-  nodes: Omit<EditorCoreUpdateTransaction['nodes'], 'insert'> & {
-    insert: <TNode extends Descendant>(
-      nodes: TNode | readonly TNode[],
-      options?: NodeInsertOptions
-    ) => void;
-  };
-};
+export type TableMutationTransaction = Pick<
+  EditorCoreUpdateTransaction,
+  'nodes' | 'selection'
+>;
 type MutableElement = {
   children: MutableDescendant[];
   type: string;
@@ -81,7 +75,7 @@ export type TableOperation =
   | Readonly<{
       kind: 'insert-node';
       node: Element;
-      options?: Omit<NodeInsertOptions, 'at' | 'select'>;
+      options?: Omit<NodeInsertOptions, 'at' | 'select' | 'split'>;
       path: Path;
     }>
   | Readonly<{
@@ -217,7 +211,7 @@ type MutableOperation =
   | {
       kind: 'insert-node';
       node: Element;
-      options?: Omit<NodeInsertOptions, 'at' | 'select'>;
+      options?: Omit<NodeInsertOptions, 'at' | 'select' | 'split'>;
       path: Path;
     }
   | {
@@ -1366,10 +1360,15 @@ const samePathPrefix = (
   return true;
 };
 
+type TableMutationApplyOptions = Readonly<{
+  root?: NamedRootKey;
+}>;
+
 const tryBatchRowCellOperations = (
   tx: TableMutationTransaction,
   operations: readonly TableOperation[],
-  startIndex: number
+  startIndex: number,
+  root?: NamedRootKey
 ): number => {
   const first = operations[startIndex];
 
@@ -1405,7 +1404,10 @@ const tryBatchRowCellOperations = (
 
   if (count < 2) return 0;
 
-  const tableEntry = tx.nodes.get(tablePath, { match: ElementApi.isElement });
+  const tableEntry = tx.nodes.get(
+    root === undefined ? tablePath : { offset: 0, path: tablePath, root },
+    { match: ElementApi.isElement }
+  );
   const table = tableEntry?.[0];
 
   if (!table || !ElementApi.isElement(table)) return 0;
@@ -1437,25 +1439,45 @@ const tryBatchRowCellOperations = (
     }
   }
 
+  if (mutatedRowChildren.size === 1) {
+    const [[rowIndex, cells]] = mutatedRowChildren;
+    const rowPath = [...tablePath, rowIndex];
+
+    tx.nodes.replaceChildren(
+      cells,
+      root === undefined ? { at: rowPath } : { at: rowPath, root }
+    );
+
+    return count;
+  }
+
   for (const [rowIndex, cells] of mutatedRowChildren) {
     const row = nextRows[rowIndex] as Element;
 
     nextRows[rowIndex] = { ...row, children: cells };
   }
 
-  tx.nodes.replaceChildren(nextRows, { at: tablePath });
+  tx.nodes.replaceChildren(
+    nextRows,
+    root === undefined ? { at: tablePath } : { at: tablePath, root }
+  );
 
   return count;
 };
 
-export const applyTableMutationPlan = (
+export const applyTableOperations = (
   tx: TableMutationTransaction,
-  plan: TableMutationPlan
+  operations: readonly TableOperation[],
+  options?: TableMutationApplyOptions
 ) => {
-  const { operations } = plan;
+  const root = options?.root;
+  const withRoot = <T extends Record<string, unknown>>(
+    value: T
+  ): T & { root?: NamedRootKey } =>
+    root === undefined ? value : { ...value, root };
 
   for (let index = 0; index < operations.length; index += 1) {
-    const batched = tryBatchRowCellOperations(tx, operations, index);
+    const batched = tryBatchRowCellOperations(tx, operations, index, root);
 
     if (batched > 0) {
       index += batched - 1;
@@ -1466,42 +1488,60 @@ export const applyTableMutationPlan = (
 
     switch (operation.kind) {
       case 'insert-node': {
-        tx.nodes.insert(operation.node, {
-          ...operation.options,
-          at: operation.path,
-        });
+        tx.nodes.insert(
+          operation.node,
+          withRoot({
+            ...operation.options,
+            at: operation.path,
+          })
+        );
         break;
       }
       case 'move-node': {
-        tx.nodes.move({ at: operation.path, to: operation.to });
+        tx.nodes.move(withRoot({ at: operation.path, to: operation.to }));
         break;
       }
       case 'remove-node':
       case 'remove-table': {
-        tx.nodes.remove({ at: operation.path });
+        tx.nodes.remove(withRoot({ at: operation.path }));
         break;
       }
       case 'replace-children': {
-        tx.nodes.replaceChildren(operation.children, {
-          at: operation.path,
-        });
+        tx.nodes.replaceChildren(
+          operation.children,
+          withRoot({ at: operation.path })
+        );
         break;
       }
       case 'set-node': {
-        tx.nodes.set(operation.properties, { at: operation.path });
+        tx.nodes.set(operation.properties, withRoot({ at: operation.path }));
         break;
       }
       case 'unset-node': {
-        tx.nodes.unset(operation.keys, { at: operation.path });
+        tx.nodes.unset(operation.keys, withRoot({ at: operation.path }));
         break;
       }
     }
   }
+};
+
+export const applyTableMutationPlan = (
+  tx: TableMutationTransaction,
+  plan: TableMutationPlan,
+  options?: TableMutationApplyOptions
+) => {
+  applyTableOperations(tx, plan.operations, options);
 
   if (plan.selection) {
-    const table = tx.nodes.get(plan.selection.tablePath, {
-      match: ElementApi.isElement,
-    })?.[0];
+    const root = options?.root;
+    const table = tx.nodes.get(
+      root === undefined
+        ? plan.selection.tablePath
+        : { offset: 0, path: plan.selection.tablePath, root },
+      {
+        match: ElementApi.isElement,
+      }
+    )?.[0];
     const selection =
       table && ElementApi.isElement(table)
         ? selectionForTableTargets(
