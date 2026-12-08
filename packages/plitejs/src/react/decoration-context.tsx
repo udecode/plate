@@ -9,7 +9,6 @@ import {
   type DecorationSource,
   EMPTY_CONTAINER_BLOCK_DECORATIONS,
   EMPTY_TEXT_STRUCTURAL_DECORATIONS,
-  type PliteDecorationManagerMetrics,
   type ResolvedAtomicInterval,
   type ResolvedBlockFold,
   type TextStructuralDecorations,
@@ -25,7 +24,6 @@ export type PliteDecorationStore = Readonly<{
     containerKey: DecorationContainerKey
   ) => ContainerBlockDecorations<ReactNode>;
   getBlockFolds: () => ReadonlyArray<ResolvedBlockFold<ReactNode>>;
-  getMetrics?: () => PliteDecorationManagerMetrics;
   getNodeDecorationsSnapshot: (
     nodeKey: NodeKey
   ) => readonly CompiledNodeDecoration[];
@@ -50,7 +48,6 @@ export type PliteDecorationStore = Readonly<{
   hasTextStructuralDecoration: (nodeKey: NodeKey) => boolean;
   registerMutationBatcher?: (batcher: (run: () => void) => void) => () => void;
   registerSource: (source: DecorationSource<unknown, ReactNode>) => () => void;
-  setVisibleNodeKeys?: (keys: ReadonlySet<NodeKey> | null) => void;
   subscribe: (
     listener: (changedNodeKeys: readonly NodeKey[]) => void
   ) => () => void;

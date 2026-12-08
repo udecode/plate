@@ -78,7 +78,6 @@ export const createSearchDecorationSource = <TEditor extends Editor = Editor>(
 
   return Object.freeze({
     id: sourceId,
-    locality: 'block',
     observe: ({ editor: view, refresh }) => {
       const viewport = options?.viewport;
 
