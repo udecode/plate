@@ -27,7 +27,13 @@ import {
 } from '../../../internal/plugin/indentShift';
 import { BaseBlockquotePlugin } from '../../basic-nodes';
 import { BaseIndentPlugin } from '../../indent';
-import { getListFamilies, shiftListFamilyMember } from './listFamily.internal';
+import {
+  getEditorListScheme,
+  getListFamilies,
+  rootedNodeReader,
+  shiftListFamilyMember,
+} from './listFamily.internal';
+import { planMovedListStyles } from './listIdentity.internal';
 import { isListItem, LIST_FIELDS, listItemDepth } from './listIndex.internal';
 
 export const handleListTab = (editor: Editor) => {
@@ -110,6 +116,8 @@ export const handleListUntab = (editor: Editor) => {
 
       // A lifted root item takes its family out of the quote, each member one
       // level shallower, so the family keeps its shape.
+      const scheme = getEditorListScheme(editor);
+
       for (const family of liftedFamilies.toReversed()) {
         const [head, ...members] = family;
 
@@ -122,12 +130,31 @@ export const handleListUntab = (editor: Editor) => {
             hasNonWritableBlock(editor, path, root, { descendants: true })
           ) ||
           (quotePath !== undefined &&
-            hasNonWritableBlock(editor, quotePath, root, { descendants: true }))
+            hasNonWritableBlock(editor, quotePath, root))
         ) {
           continue;
         }
+        const styles =
+          members.length > 0
+            ? planMovedListStyles(
+                rootedNodeReader(tx, root),
+                members,
+                -1,
+                scheme
+              )
+            : undefined;
+
         for (const member of members.toReversed()) {
           shiftListFamilyMember(tx, member, -1);
+          const level = styles?.get(member.node);
+
+          if (level) {
+            if (level.style === undefined) {
+              tx.nodes.unset('listStyle', { at: member.key });
+            } else {
+              tx.nodes.set({ listStyle: level.style }, { at: member.key });
+            }
+          }
           tx.nodes.lift({ at: member.key });
         }
         if (isListItem(head.node)) {
@@ -264,11 +291,17 @@ export const handleListDeleteBackward = (
         .next().done === true);
 
   if (!isAtBlockStart) return next();
-  if (hasNonWritableBlock(editor, nodeEntry[1], root)) return next();
+  if (hasNonWritableBlock(editor, nodeEntry[1], root, { descendants: true })) {
+    return next();
+  }
 
   const [family] = getListFamilies(state, [nodeEntry], root);
 
-  if (family?.some(({ path }) => hasNonWritableBlock(editor, path, root))) {
+  if (
+    family?.some(({ path }) =>
+      hasNonWritableBlock(editor, path, root, { descendants: true })
+    )
+  ) {
     return false;
   }
 
@@ -301,11 +334,19 @@ export const handleListInsertBreak = (
   const isExpanded = state.selection.isExpanded();
 
   if (!isExpanded && state.nodes.isEmpty(startEntry[0])) {
-    if (hasNonWritableBlock(editor, startEntry[1], root)) return next();
+    if (
+      hasNonWritableBlock(editor, startEntry[1], root, { descendants: true })
+    ) {
+      return next();
+    }
 
     const [family] = getListFamilies(state, [startEntry], root);
 
-    if (family?.some(({ path }) => hasNonWritableBlock(editor, path, root))) {
+    if (
+      family?.some(({ path }) =>
+        hasNonWritableBlock(editor, path, root, { descendants: true })
+      )
+    ) {
       return false;
     }
 

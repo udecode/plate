@@ -31,29 +31,6 @@ export type ListStyleScheme = Readonly<{
   numbered?: readonly ListStyle[];
 }>;
 
-/** Built-in multi-level list preset identifiers. */
-export type ListPresetId =
-  | 'bulletArrow'
-  | 'bulletDash'
-  | 'bulletDefault'
-  | 'bulletDiamond'
-  | 'bulletHollow'
-  | 'bulletSquare'
-  | 'decimalAlphaRoman'
-  | 'decimalOutline'
-  | 'parenAlphaRoman'
-  | 'romanAlphaDecimal'
-  | 'upperAlpha'
-  | 'zeroAlphaRoman';
-
-/** Built-in multi-level list preset definition. */
-export type ListPreset = Readonly<{
-  id: ListPresetId;
-  levels: ListLevels;
-  preview: readonly [string, string, string];
-  type: Exclude<ListType, 'task'>;
-}>;
-
 /** Resolved visual marker for a list item. */
 export type ListMarker = Readonly<{
   /** CSS `list-style-type` value ready for rendering (CSS keyword or quoted `<string>` marker). */
@@ -73,174 +50,45 @@ export type AncestorValue = Readonly<{
   ordinal: number;
 }>;
 
-/**
- * Builds a 1-based `ListLevels` map across depths `1..depthCount` (default `9`),
- * either by cycling `levels` or by invoking `levels(depth)` for each depth.
- */
-export const createListLevels = (
-  levels: readonly ListLevel[] | ((depth: number) => ListLevel),
-  { depthCount = 9 }: Readonly<{ depthCount?: number }> = {}
-): ListLevels => {
-  const result: Record<string, ListLevel> = {};
+export const DEFAULT_LIST_STYLE_SCHEME: ListStyleScheme = Object.freeze({
+  bulleted: Object.freeze(['disc'] as readonly ListStyle[]),
+  numbered: Object.freeze(['decimal'] as readonly ListStyle[]),
+});
 
-  for (let depth = 1; depth <= depthCount; depth += 1) {
-    const entry =
-      typeof levels === 'function'
-        ? levels(depth)
-        : levels.length > 0
-          ? levels[(depth - 1) % levels.length]
-          : undefined;
+const BULLET_ONLY_STYLES = new Set<string>(['disc', 'circle', 'square']);
+const NUMBERED_ONLY_STYLES = new Set<string>([
+  'decimal',
+  'decimal-leading-zero',
+  'lower-alpha',
+  'lower-alpha-bracket-end',
+  'lower-roman',
+  'upper-alpha',
+  'upper-alpha-bracket-end',
+  'upper-roman',
+]);
+const LEVEL_PLACEHOLDER_RE = /%[1-9]\d*/;
 
-    if (entry && Object.keys(entry).length > 0) {
-      result[String(depth)] = entry;
-    }
-  }
+export const isCompatibleLevelStyle = (
+  type: ListType,
+  style: string | undefined
+): style is ListStyle => {
+  if (!style) return false;
+  if (type === 'numbered') return !BULLET_ONLY_STYLES.has(style);
+  if (type === 'bulleted') return !NUMBERED_ONLY_STYLES.has(style);
 
-  return result;
+  return false;
 };
 
-/** Built-in default per-depth style schemes for `BaseListPlugin` configuration. */
-export const LIST_STYLE_SCHEMES = {
-  /** Cycles `1. -> a. -> i.` for numbered lists and `• -> ◦ -> ▪` for bulleted lists. */
-  classic: {
-    bulleted: ['disc', 'circle', 'square'] as readonly ListStyle[],
-    numbered: ['decimal', 'lower-alpha', 'lower-roman'] as readonly ListStyle[],
-  },
-  /** Keeps `'decimal'` and `'disc'` flat across all depths. */
-  flat: {
-    bulleted: ['disc'] as readonly ListStyle[],
-    numbered: ['decimal'] as readonly ListStyle[],
-  },
-} as const satisfies Readonly<Record<string, ListStyleScheme>>;
+export const isCompatibleLevelLabel = (
+  type: ListType,
+  label: string | undefined
+): label is string => {
+  if (typeof label !== 'string' || label.length === 0) return false;
+  if (type === 'numbered') return LEVEL_PLACEHOLDER_RE.test(label);
+  if (type === 'bulleted') return !LEVEL_PLACEHOLDER_RE.test(label);
 
-const parenCycle = ['decimal', 'lower-alpha', 'lower-roman'] as const;
-
-/** Built-in multi-level presets for numbered and bulleted lists. */
-export const LIST_PRESETS = {
-  bulletArrow: {
-    id: 'bulletArrow',
-    levels: createListLevels([
-      { label: '▸', style: 'disc' },
-      { style: 'circle' },
-      { style: 'square' },
-    ]),
-    preview: ['▸', '◦', '▪'],
-    type: 'bulleted',
-  },
-  bulletDash: {
-    id: 'bulletDash',
-    levels: createListLevels([
-      { label: '–', style: 'disc' },
-      { style: 'circle' },
-      { style: 'square' },
-    ]),
-    preview: ['–', '◦', '▪'],
-    type: 'bulleted',
-  },
-  bulletDefault: {
-    id: 'bulletDefault',
-    levels: createListLevels([
-      { style: 'disc' },
-      { style: 'circle' },
-      { style: 'square' },
-    ]),
-    preview: ['•', '◦', '▪'],
-    type: 'bulleted',
-  },
-  bulletDiamond: {
-    id: 'bulletDiamond',
-    levels: createListLevels([
-      { label: '❖', style: 'disc' },
-      { label: '➢', style: 'circle' },
-      { style: 'square' },
-    ]),
-    preview: ['❖', '➢', '▪'],
-    type: 'bulleted',
-  },
-  bulletHollow: {
-    id: 'bulletHollow',
-    levels: createListLevels([
-      { style: 'circle' },
-      { style: 'square' },
-      { style: 'disc' },
-    ]),
-    preview: ['◦', '▪', '•'],
-    type: 'bulleted',
-  },
-  bulletSquare: {
-    id: 'bulletSquare',
-    levels: createListLevels([
-      { style: 'square' },
-      { style: 'circle' },
-      { style: 'disc' },
-    ]),
-    preview: ['▪', '◦', '•'],
-    type: 'bulleted',
-  },
-  decimalAlphaRoman: {
-    id: 'decimalAlphaRoman',
-    levels: createListLevels([
-      { style: 'decimal' },
-      { style: 'lower-alpha' },
-      { style: 'lower-roman' },
-    ]),
-    preview: ['1.', 'a.', 'i.'],
-    type: 'numbered',
-  },
-  decimalOutline: {
-    id: 'decimalOutline',
-    levels: createListLevels((depth) => {
-      const tokens = Array.from({ length: depth }, (_, i) => `%${i + 1}`).join(
-        '.'
-      );
-
-      return depth === 1
-        ? { style: 'decimal' }
-        : { label: `${tokens}.`, style: 'decimal' };
-    }),
-    preview: ['1.', '1.1.', '1.1.1.'],
-    type: 'numbered',
-  },
-  parenAlphaRoman: {
-    id: 'parenAlphaRoman',
-    levels: createListLevels((depth) => ({
-      label: `%${depth})`,
-      style: parenCycle[(depth - 1) % parenCycle.length],
-    })),
-    preview: ['1)', 'a)', 'i)'],
-    type: 'numbered',
-  },
-  romanAlphaDecimal: {
-    id: 'romanAlphaDecimal',
-    levels: createListLevels([
-      { style: 'upper-roman' },
-      { style: 'upper-alpha' },
-      { style: 'decimal' },
-    ]),
-    preview: ['I.', 'A.', '1.'],
-    type: 'numbered',
-  },
-  upperAlpha: {
-    id: 'upperAlpha',
-    levels: createListLevels([
-      { style: 'upper-alpha' },
-      { style: 'lower-alpha' },
-      { style: 'lower-roman' },
-    ]),
-    preview: ['A.', 'a.', 'i.'],
-    type: 'numbered',
-  },
-  zeroAlphaRoman: {
-    id: 'zeroAlphaRoman',
-    levels: createListLevels([
-      { style: 'decimal-leading-zero' },
-      { style: 'lower-alpha' },
-      { style: 'lower-roman' },
-    ]),
-    preview: ['01.', 'a.', 'i.'],
-    type: 'numbered',
-  },
-} as const satisfies Readonly<Record<ListPresetId, ListPreset>>;
+  return false;
+};
 
 const ROMAN_NUMERALS: ReadonlyArray<readonly [number, string]> = [
   [1000, 'm'],
@@ -291,8 +139,7 @@ const formatRomanOrdinal = (ordinal: number): string => {
   return result;
 };
 
-/** Formats a numeric list ordinal according to its CSS `ListStyle`. */
-export const formatListOrdinal = (
+const formatListOrdinal = (
   ordinal: number,
   style: ListStyle | undefined = 'decimal'
 ): string => {
@@ -369,25 +216,6 @@ export const listItemDepth = (node: Element) =>
 export const listDepth = (node: Element) =>
   isListItem(node) ? listItemDepth(node) : Number(node.indent ?? 0);
 
-export const normalizeListStyle = (
-  type: ListType,
-  style: ListStyle | undefined
-) =>
-  (type === 'bulleted' && style === 'disc') ||
-  (type === 'numbered' && style === 'decimal') ||
-  type === 'task'
-    ? undefined
-    : style;
-
-export const getElementListStyle = (element: Element): string | undefined => {
-  const style =
-    typeof element.listStyle === 'string' ? element.listStyle : undefined;
-
-  return isListType(element.listType)
-    ? normalizeListStyle(element.listType, style)
-    : style;
-};
-
 export const resolveDefaultListStyle = (
   type: ListType,
   depth: number,
@@ -405,7 +233,7 @@ export const resolveDefaultListStyle = (
   return cycle[index] || fallback;
 };
 
-export const resolveElementListStyle = (
+const resolveInheritedListStyle = (
   element: Element,
   scheme?: ListStyleScheme
 ): ListStyle | undefined => {
@@ -413,6 +241,67 @@ export const resolveElementListStyle = (
   if (element.listType === 'task') return 'none';
 
   const depth = Math.max(1, listItemDepth(element));
+  const rawLevelStyle = isListLevels(element.listLevels)
+    ? element.listLevels[String(depth)]?.style
+    : undefined;
+  const levelStyle = isCompatibleLevelStyle(element.listType, rawLevelStyle)
+    ? rawLevelStyle
+    : undefined;
+
+  return levelStyle ?? resolveDefaultListStyle(element.listType, depth, scheme);
+};
+
+export const normalizeListStyle = (
+  type: ListType,
+  style: ListStyle | undefined,
+  inheritedStyle?: ListStyle
+) => {
+  if (type === 'task') return undefined;
+
+  const baseline = inheritedStyle ?? (type === 'numbered' ? 'decimal' : 'disc');
+
+  return style === baseline ? undefined : style;
+};
+
+export const getElementListStyle = (
+  element: Element,
+  scheme?: ListStyleScheme
+): string | undefined => {
+  const style =
+    typeof element.listStyle === 'string' && element.listStyle.length > 0
+      ? element.listStyle
+      : undefined;
+
+  if (!isListType(element.listType)) return style;
+  if (element.listType === 'task') return undefined;
+  if (!style) return undefined;
+
+  const depth = Math.max(1, listItemDepth(element));
+  const levelRule = isListLevels(element.listLevels)
+    ? element.listLevels[String(depth)]
+    : undefined;
+
+  if (
+    element.listType === 'bulleted' &&
+    isCompatibleLevelLabel('bulleted', levelRule?.label)
+  ) {
+    return style;
+  }
+
+  return normalizeListStyle(
+    element.listType,
+    style,
+    resolveInheritedListStyle(element, scheme)
+  );
+};
+
+export const resolveElementListStyle = (
+  element: Element,
+  scheme?: ListStyleScheme
+): ListStyle | undefined => {
+  if (!isListType(element.listType)) return undefined;
+  if (element.listType === 'task') return 'none';
+
   const explicit =
     typeof element.listStyle === 'string' && element.listStyle.length > 0
       ? element.listStyle
@@ -420,11 +309,7 @@ export const resolveElementListStyle = (
 
   if (explicit) return explicit;
 
-  const levelStyle = isListLevels(element.listLevels)
-    ? element.listLevels[String(depth)]?.style
-    : undefined;
-
-  return levelStyle ?? resolveDefaultListStyle(element.listType, depth, scheme);
+  return resolveInheritedListStyle(element, scheme);
 };
 
 const expandListLabel = (
@@ -452,11 +337,15 @@ const expandListLabel = (
 
     const ancestor = ancestors?.get(refDepth);
     const refOrdinal = ancestor?.ordinal ?? levels?.[rawDepth]?.start ?? 1;
+    const rawLevelStyle = levels?.[rawDepth]?.style;
+    const refLevelStyle = isCompatibleLevelStyle('numbered', rawLevelStyle)
+      ? rawLevelStyle
+      : undefined;
     const refStyle =
       (ancestor?.element
         ? resolveElementListStyle(ancestor.element, scheme)
         : undefined) ??
-      levels?.[rawDepth]?.style ??
+      refLevelStyle ??
       resolveDefaultListStyle('numbered', refDepth, scheme);
 
     return formatListOrdinal(refOrdinal, refStyle);
@@ -491,16 +380,16 @@ export const buildListMarker = (
     typeof element.listStyle === 'string' && element.listStyle.length > 0
       ? element.listStyle
       : undefined;
+  const levelStyle = isCompatibleLevelStyle(type, levelRule?.style)
+    ? levelRule.style
+    : undefined;
   const style =
-    explicitStyle ??
-    levelRule?.style ??
-    resolveDefaultListStyle(type, depth, scheme);
+    explicitStyle ?? levelStyle ?? resolveDefaultListStyle(type, depth, scheme);
 
   if (type === 'bulleted') {
     const customLabel =
       explicitStyle === undefined &&
-      typeof levelRule?.label === 'string' &&
-      levelRule.label.length > 0
+      isCompatibleLevelLabel('bulleted', levelRule?.label)
         ? levelRule.label
         : undefined;
 
@@ -526,9 +415,7 @@ export const buildListMarker = (
 
   const template = levelRule?.label;
   const hasCustomTemplate =
-    typeof template === 'string' &&
-    template.length > 0 &&
-    template !== `%${depth}.`;
+    isCompatibleLevelLabel('numbered', template) && template !== `%${depth}.`;
   const label = hasCustomTemplate
     ? expandListLabel(template, {
         ancestors,
@@ -547,4 +434,62 @@ export const buildListMarker = (
     style,
     type,
   };
+};
+
+/** Rebases pasted `listLevels` keys, `%N` label tokens, and `restartAfter` by `levelOffset`. */
+export const rebaseListLevels = (
+  levels: ListLevels,
+  levelOffset: number
+): ListLevels | undefined => {
+  const rebased: Record<string, ListLevel> = {};
+
+  for (const [level, rule] of Object.entries(levels)) {
+    const landed = Number(level) + levelOffset;
+
+    if (landed < 1) continue;
+
+    let rebasedLabel = rule.label;
+
+    if (typeof rule.label === 'string' && /%[1-9]\d*/.test(rule.label)) {
+      let invalidRef = false;
+
+      rebasedLabel = rule.label.replaceAll(
+        /%([1-9]\d*)/g,
+        (_match, rawRef: string) => {
+          const shifted = Number(rawRef) + levelOffset;
+
+          if (shifted < 1) {
+            invalidRef = true;
+
+            return '';
+          }
+
+          return `%${shifted}`;
+        }
+      );
+      if (invalidRef) rebasedLabel = undefined;
+    }
+
+    const {
+      label: _oldLabel,
+      restartAfter: oldRestartAfter,
+      ...restRule
+    } = rule;
+    const rebasedRestartAfter =
+      oldRestartAfter === undefined
+        ? undefined
+        : oldRestartAfter === 0
+          ? 0
+          : Math.max(0, oldRestartAfter + levelOffset);
+
+    rebased[landed] = {
+      ...restRule,
+      ...(rebasedLabel !== undefined ? { label: rebasedLabel } : {}),
+      ...(rebasedRestartAfter !== undefined
+        ? { restartAfter: rebasedRestartAfter }
+        : {}),
+    };
+  }
+
+  return Object.keys(rebased).length > 0 ? rebased : undefined;
 };

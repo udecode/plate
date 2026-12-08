@@ -385,7 +385,10 @@ const toListLevels = (levels: ReadonlyMap<number, WordLevel>) => {
       continue;
     }
 
-    if (index > 0 && STYLE_BY_FORMAT[level.format] !== undefined) {
+    if (
+      (index > 0 && STYLE_BY_FORMAT[level.format] !== undefined) ||
+      (level.label !== undefined && level.label !== `%${index + 1}.`)
+    ) {
       hasDeeperFormat = true;
     }
   }

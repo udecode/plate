@@ -784,13 +784,13 @@ const ProcedureBlockList: ListWrapper = (props) => {
     const isTask = listType === 'task';
     const isNumbered = listType === 'numbered';
     const InnerList = isNumbered ? 'ol' : 'ul';
-    const listStart = isNumbered
-      ? innerProps.editor.plugin(ListPlugin).read.ordinal(innerProps.element)
-      : undefined;
+    const list = innerProps.editor.plugin(ListPlugin);
+    const marker = list.read.marker(innerProps.element);
+    const listStart = isNumbered ? marker?.ordinal : undefined;
     const markerStyle =
       isNumbered && listStart === undefined
         ? 'none'
-        : (listStyle ?? (isNumbered ? 'decimal' : 'none'));
+        : (marker?.cssStyle ?? listStyle ?? (isNumbered ? 'decimal' : 'none'));
     const stepId = innerProps.element.id ?? '';
     const checked = ctx?.run.steps[stepId]?.checked === true;
     const isStop = Boolean(ctx?.rules?.stopStepIds?.includes(stepId));
@@ -801,6 +801,7 @@ const ProcedureBlockList: ListWrapper = (props) => {
     return (
       <InnerList
         className="relative m-0 p-0"
+        data-list-marker={marker?.label}
         start={isNumbered ? listStart : undefined}
         style={{ listStyleType: markerStyle }}
       >
@@ -827,7 +828,7 @@ const ProcedureBlockList: ListWrapper = (props) => {
         >
           {isTask && (
             <div
-              className="absolute -start-6 top-1 flex items-center select-none"
+              className="absolute -start-6 top-0 flex h-[1lh] items-center select-none has-[+.py-1]:top-1"
               contentEditable={false}
             >
               <Checkbox
@@ -1162,15 +1163,22 @@ export function ProcedureRunView({
               nodeKey: 'listType',
               query: ({ nodeProps }) =>
                 nodeProps.element?.listType === 'bulleted',
-              transformProps: ({ element, props }) => ({
-                ...props,
-                role: 'listitem',
-                style: {
-                  ...props.style,
-                  display: 'list-item',
-                  listStyleType: element?.listStyle,
-                },
-              }),
+              transformProps: ({ editor, element, props }) => {
+                const marker = element
+                  ? editor.plugin(ListPlugin).read.marker(element)
+                  : undefined;
+
+                return {
+                  ...props,
+                  'data-list-marker': marker?.label,
+                  role: 'listitem',
+                  style: {
+                    ...props.style,
+                    display: 'list-item',
+                    listStyleType: marker?.cssStyle ?? element?.listStyle,
+                  },
+                };
+              },
             },
           },
           slots: { wrapNodeChildren: ProcedureBlockList },

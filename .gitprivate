@@ -95,6 +95,7 @@ vitest.config.*
 /packages/platejs/scripts/plugin-invariants*
 /packages/platejs/scripts/root-lock-invariants*
 /packages/platejs/scripts/styles-invariants*
+/packages/platejs/scripts/list-invariants*
 /packages/plitejs/scripts/tsconfig.json
 /apps/*/src/app/dev/
 /apps/www/src/app/api/dev/

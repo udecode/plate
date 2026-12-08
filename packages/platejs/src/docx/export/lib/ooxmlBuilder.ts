@@ -1,6 +1,10 @@
 import { dequal } from 'dequal';
 import { nanoid } from 'nanoid';
 
+import {
+  isCompatibleLevelLabel,
+  isCompatibleLevelStyle,
+} from '../../../features/list/lib/listIndex.internal';
 import type {
   DocxBorder,
   DocxRunMarks,
@@ -405,7 +409,10 @@ const toWordNumFmt = (style: string | undefined): string => {
   }
 };
 
-const toWordLvlText = (style: string | undefined, level: number): string => {
+export const toWordLvlText = (
+  style: string | undefined,
+  level: number
+): string => {
   switch (style) {
     case 'upper-alpha-bracket-end':
     case 'lower-alpha-bracket-end':
@@ -422,6 +429,7 @@ const toWordLvlText = (style: string | undefined, level: number): string => {
 };
 
 type PlateListDefinition = Readonly<{
+  explicitStyles: Map<number, string>;
   firstKindByLevel: Map<number, 'ol' | 'ul'>;
   rules: ReadonlyMap<number, LevelRules>;
   styles: Map<number, string | undefined>;
@@ -483,6 +491,7 @@ class DocxNumberingRegistry {
   ): PlateListNumbering {
     this.lastId += 1;
     const definition: PlateListDefinition = {
+      explicitStyles: new Map(),
       firstKindByLevel: new Map(),
       rules: toWordLevelRules(levels),
       styles: new Map(),
@@ -537,10 +546,16 @@ class DocxNumberingRegistry {
       listState = other;
     }
 
-    const { firstKindByLevel, rules, styles } = listState.definition;
+    const { explicitStyles, firstKindByLevel, rules, styles } =
+      listState.definition;
 
     if (!firstKindByLevel.has(level)) firstKindByLevel.set(level, type);
-    if (!styles.has(level)) styles.set(level, marker.style);
+    if (!styles.has(level)) {
+      styles.set(level, marker.style);
+      if (marker.explicitStyle !== undefined) {
+        explicitStyles.set(level, marker.explicitStyle);
+      }
+    }
     for (
       let deeper = level + 1;
       deeper < listState.counters.length;
@@ -589,6 +604,9 @@ class DocxNumberingRegistry {
 
     listState.definition.firstKindByLevel.set(level, type);
     listState.definition.styles.set(level, marker.style);
+    if (marker.explicitStyle !== undefined) {
+      listState.definition.explicitStyles.set(level, marker.explicitStyle);
+    }
     let numberingId = listState.definitionId;
 
     if (type === 'ol' && marker.kind === 'numbered' && marker.number !== 1) {
@@ -614,23 +632,31 @@ class DocxNumberingRegistry {
 
       for (let level = 0; level < 9; level += 1) {
         const levelType = plateList?.firstKindByLevel.get(level) ?? type;
+        const listKind = levelType === 'ol' ? 'numbered' : 'bulleted';
         const rules = plateList?.rules.get(level);
+        const explicitStyle = plateList?.explicitStyles.get(level);
         const observedStyle = plateList?.styles.get(level);
-        const style =
-          levelType === 'ol'
-            ? rules?.style &&
-              (observedStyle === undefined || observedStyle === 'decimal')
-              ? rules.style
-              : (observedStyle ?? rules?.style)
-            : rules?.style &&
-                (observedStyle === undefined || observedStyle === 'disc')
-              ? rules.style
-              : observedStyle !== undefined && observedStyle !== 'disc'
-                ? observedStyle
-                : rules?.style;
+        const compatibleRuleStyle = isCompatibleLevelStyle(
+          listKind,
+          rules?.style
+        )
+          ? rules?.style
+          : undefined;
+        const compatibleRuleLabel = isCompatibleLevelLabel(
+          listKind,
+          rules?.label
+        )
+          ? rules?.label
+          : undefined;
+        const style = explicitStyle ?? compatibleRuleStyle ?? observedStyle;
         const bulletMarker =
           levelType === 'ul'
-            ? (marker ?? toWordBullet(style, rules?.label, level))
+            ? (marker ??
+              toWordBullet(
+                style,
+                explicitStyle !== undefined ? undefined : compatibleRuleLabel,
+                level
+              ))
             : undefined;
         const indent = listTextIndent(level);
 
@@ -646,7 +672,7 @@ class DocxNumberingRegistry {
             el('w:lvlText', {
               'w:val':
                 levelType === 'ol'
-                  ? (rules?.label ?? toWordLvlText(style, level))
+                  ? (compatibleRuleLabel ?? toWordLvlText(style, level))
                   : (bulletMarker?.text ?? getBulletChar(level)),
             }),
             el('w:lvlJc', { 'w:val': 'left' }),

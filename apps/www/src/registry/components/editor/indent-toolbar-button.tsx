@@ -70,10 +70,14 @@ export function IndentToolbarButton(
       const blocks = current.read.selection()
         ? current.read.nodes.blocks({ mode: 'lowest' })
         : [];
-      const first = blocks[0]?.[0];
+      const elementBlocks = blocks
+        .map(([node]) => node)
+        .filter((node) => ElementApi.isElement(node));
+      const first = elementBlocks[0];
 
-      if (!first || !ElementApi.isElement(first)) {
+      if (!first) {
         return {
+          canClear: false,
           firstLineIndent: undefined as number | undefined,
           indentEnd: undefined as number | undefined,
           indentStartPx: undefined as number | undefined,
@@ -82,21 +86,28 @@ export function IndentToolbarButton(
       }
 
       const { offset = 24 } = current.plugin(IndentPlugin).store.get();
-      const isList = Boolean(first.listType);
+      const isList = elementBlocks.every((block) => Boolean(block.listType));
+      const sample = elementBlocks.find((block) => !block.listType) ?? first;
       const indentStartPx =
-        !isList && typeof first.indentStart === 'number'
-          ? first.indentStart
-          : !isList && typeof first.indent === 'number'
-            ? first.indent * offset
+        !isList && typeof sample.indentStart === 'number'
+          ? sample.indentStart
+          : !isList && typeof sample.indent === 'number'
+            ? sample.indent * offset
             : undefined;
       const indentEnd =
         typeof first.indentEnd === 'number' ? first.indentEnd : undefined;
       const firstLineIndent =
-        !isList && typeof first.firstLineIndent === 'number'
-          ? first.firstLineIndent
+        !isList && typeof sample.firstLineIndent === 'number'
+          ? sample.firstLineIndent
           : undefined;
+      const canClear =
+        open &&
+        !readOnly &&
+        current.can((tx) => {
+          tx.plugin(IndentPlugin).clear();
+        });
 
-      return { firstLineIndent, indentEnd, indentStartPx, isList };
+      return { canClear, firstLineIndent, indentEnd, indentStartPx, isList };
     },
     { dependsOn: ['document', 'selection'] }
   );
@@ -179,7 +190,7 @@ export function IndentToolbarButton(
         disabled={isDisabled}
         title={props.title ?? 'Indent'}
         onClick={() => {
-          if (readOnly) return;
+          if (editor.read.view.isReadOnly()) return;
 
           indent.update.increase();
           editor.api.dom.focus();
@@ -321,6 +332,7 @@ export function IndentToolbarButton(
 
             <div className="flex items-center justify-end gap-1.5 pt-0.5">
               <Button
+                disabled={!indentSnapshot.canClear}
                 size="xs"
                 type="button"
                 variant="ghost"
@@ -354,7 +366,7 @@ export function OutdentToolbarButton(
       disabled={props.disabled || readOnly}
       tooltip="Outdent"
       onClick={() => {
-        if (readOnly) return;
+        if (editor.read.view.isReadOnly()) return;
 
         indent.update.decrease();
         editor.api.dom.focus();

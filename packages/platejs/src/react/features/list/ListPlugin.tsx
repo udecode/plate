@@ -38,65 +38,112 @@ const LIST_RENUMBER_DEPENDENCIES = [
 const KEYED_WRITE_LIMIT = 1024;
 
 const applyMarker = (
-  list: HTMLOListElement | null | undefined,
+  target: HTMLElement | null | undefined,
   marker: ListMarker | undefined
 ) => {
-  if (!list || !marker) return;
-  if (marker.ordinal !== undefined && list.start !== marker.ordinal) {
-    list.start = marker.ordinal;
+  if (!target || !marker) return;
+  if (
+    target.tagName === 'OL' &&
+    marker.ordinal !== undefined &&
+    (target as HTMLOListElement).start !== marker.ordinal
+  ) {
+    (target as HTMLOListElement).start = marker.ordinal;
   }
   if (marker.label !== undefined) {
-    if (list.dataset.listMarker !== marker.label) {
-      list.dataset.listMarker = marker.label;
+    if (target.dataset.listMarker !== marker.label) {
+      target.dataset.listMarker = marker.label;
     }
-    if (list.style.listStyleType !== marker.cssStyle) {
-      list.style.listStyleType = marker.cssStyle;
-    }
-  } else if (list.dataset.listMarker !== undefined) {
-    delete list.dataset.listMarker;
-    if (list.style.listStyleType !== marker.cssStyle) {
-      list.style.listStyleType = marker.cssStyle;
-    }
+  } else if (target.dataset.listMarker !== undefined) {
+    delete target.dataset.listMarker;
+  }
+  if (target.style.listStyleType !== marker.cssStyle) {
+    target.style.listStyleType = marker.cssStyle;
   }
 };
 
-const getDefaultLevelStyles = (editor: Editor): ListStyleScheme | undefined => {
-  const list = editor.plugin(BaseListPlugin);
+const findOwnListMarkerTarget = (
+  host: HTMLElement | null | undefined,
+  listType?: ListMarker['type']
+): HTMLElement | null => {
+  if (!host) return null;
+  if (listType !== 'numbered' && host.style.display === 'list-item') {
+    return host;
+  }
 
-  return list.installed ? list.store.get().defaultLevelStyles : undefined;
+  const selector =
+    listType === 'numbered' ? 'ol' : listType === 'bulleted' ? 'ul' : 'ol, ul';
+  const first = host.querySelector<HTMLElement>(selector);
+
+  if (!first) return null;
+  if (first.closest('[data-editor-node-key]') === host) return first;
+
+  for (const candidate of host.querySelectorAll<HTMLElement>(selector)) {
+    if (candidate.closest('[data-editor-node-key]') === host) return candidate;
+  }
+
+  return null;
+};
+
+const useDefaultLevelStyles = (editor: Editor): ListStyleScheme | undefined => {
+  const list = editor.plugin(BaseListPlugin);
+  const subscribe = React.useCallback(
+    (listener: () => void) =>
+      list.installed ? list.store.subscribe(listener) : () => {},
+    [list]
+  );
+
+  return React.useSyncExternalStore(
+    subscribe,
+    () => (list.installed ? list.store.get().defaultLevelStyles : undefined),
+    () => (list.installed ? list.store.get().defaultLevelStyles : undefined)
+  );
 };
 
 const writeHost = (
   editor: Editor,
   host: HTMLElement,
   scheme: ListStyleScheme | undefined
-) =>
-  applyMarker(
-    host.querySelector('ol'),
-    readListMarkerByKey(
-      editor,
-      undefined,
-      host.dataset.editorNodeKey as NodeKey,
-      scheme
-    )
+) => {
+  const marker = readListMarkerByKey(
+    editor,
+    undefined,
+    host.dataset.editorNodeKey as NodeKey,
+    scheme
   );
+
+  if (!marker) return;
+  applyMarker(findOwnListMarkerTarget(host, marker.type), marker);
+};
 
 const rewriteMountedLists = (
   editor: Editor,
   content: HTMLElement,
   scheme: ListStyleScheme | undefined
 ) => {
-  for (const list of content.querySelectorAll('ol')) {
+  const seen = new Set<HTMLElement>();
+
+  for (const list of content.querySelectorAll<HTMLElement>('ol, ul')) {
     const host = list.closest<HTMLElement>('[data-editor-node-key]');
 
-    if (host?.querySelector('ol') === list) writeHost(editor, host, scheme);
+    if (!host || seen.has(host) || findOwnListMarkerTarget(host) !== list) {
+      continue;
+    }
+    seen.add(host);
+    writeHost(editor, host, scheme);
+  }
+  for (const host of content.querySelectorAll<HTMLElement>(
+    '[data-editor-node-key][style*="list-item"]'
+  )) {
+    if (seen.has(host) || host.style.display !== 'list-item') continue;
+    seen.add(host);
+    writeHost(editor, host, scheme);
   }
 };
 
 // After each React commit that can move a number, set the changed numbers on
 // the lists mounted in this view, content roots it renders included. Wrappers
-// render their first number with `read.ordinal`; a renumber then writes
-// `start` instead of rendering items.
+// render their first marker with `read.marker`; a renumber then writes
+// `start`, `listStyleType`, and `data-list-marker` instead of re-rendering items.
 function ListNumberWriter() {
   const view = useEditorContext();
   const editor = getPlateRuntimeOwner(view) as Editor;
@@ -112,21 +159,26 @@ function ListNumberWriter() {
       equalityFn: (a, b) => a.commit === b.commit && a.preview === b.preview,
     }
   );
+  const scheme = useDefaultLevelStyles(view);
   const written = React.useRef<Map<RootKey, number> | undefined>(undefined);
   const writtenPreview = React.useRef(preview);
+  const writtenScheme = React.useRef(scheme);
   const writtenView = React.useRef(view);
 
   React.useLayoutEffect(() => {
     if (writtenView.current !== view) {
       written.current = undefined;
       writtenPreview.current = preview;
+      writtenScheme.current = scheme;
       writtenView.current = view;
     }
     if (isDocumentView(view)) return;
 
     const previewChanged = writtenPreview.current !== preview;
+    const schemeChanged = writtenScheme.current !== scheme;
 
     writtenPreview.current = preview;
+    writtenScheme.current = scheme;
 
     if (previewChanged || (!written.current && preview !== undefined)) {
       const { isContent, snapshot } = view.read((state) => ({
@@ -155,12 +207,11 @@ function ListNumberWriter() {
     const content = dom.root();
     const previous = written.current;
     const revisions = readListRevisions(view);
-    const scheme = getDefaultLevelStyles(view);
 
     if (!content) return;
 
     written.current = revisions;
-    if (previewChanged) {
+    if (previewChanged || schemeChanged) {
       rewriteMountedLists(view, content, scheme);
 
       return;
@@ -194,9 +245,12 @@ function ListNumberWriter() {
       return;
     }
     for (const key of own) {
+      const marker = readListMarkerByKey(view, root, key, scheme);
+
+      if (!marker) continue;
       applyMarker(
-        dom.resolveDOMNode(key)?.querySelector('ol'),
-        readListMarkerByKey(view, root, key, scheme)
+        findOwnListMarkerTarget(dom.resolveDOMNode(key), marker.type),
+        marker
       );
     }
     if (other.length === 0) return;
@@ -207,7 +261,7 @@ function ListNumberWriter() {
     )) {
       writeHost(view, host, scheme);
     }
-  }, [editor, lastCommit, preview, root, view]);
+  }, [editor, lastCommit, preview, root, scheme, view]);
 
   return null;
 }

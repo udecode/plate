@@ -25,6 +25,12 @@ import {
   type NativeAuthoredDocumentCapability,
   type RuntimePluginReference,
 } from '../../../facade';
+import { BaseListPlugin, type ListStyleScheme } from '../../../features/list';
+import {
+  isCompatibleLevelLabel,
+  isListLevels,
+  resolveElementListStyle,
+} from '../../../features/list/lib/listIndex.internal';
 import { BaseTablePlugin, type TableElement } from '../../../features/table';
 import type { TableWidthState } from '../../../features/table/lib/internal/widths';
 import {
@@ -79,6 +85,7 @@ import {
   buildOoxmlEntries,
   buildOoxmlPackage,
   toWordLevelRules,
+  toWordLvlText,
   type Margins,
   type PageSize,
 } from './ooxmlBuilder';
@@ -255,6 +262,25 @@ const getCompiledElementType = (
       (binding) => binding.name === pluginName
     )?.elementType ?? undefined
   );
+};
+
+const getListStyleScheme = (
+  editor: Editor,
+  detached: boolean
+): ListStyleScheme | undefined => {
+  const runtime = getPlateRuntime(editor);
+  const plugin = runtime.plugins[BaseListPlugin.name];
+
+  if (!plugin || plugin.enabled === false) return undefined;
+  if (!detached) {
+    const portal = editor.plugin(BaseListPlugin);
+
+    if (portal.installed) return portal.store.get().defaultLevelStyles;
+  }
+
+  return (
+    plugin.initialState as { defaultLevelStyles?: ListStyleScheme } | undefined
+  )?.defaultLevelStyles;
 };
 
 const getTableWidthState = (
@@ -924,11 +950,12 @@ const canShareListWithOtherKind = (node: Element) =>
 
 const listDiagnostics = (
   document: EditorDocumentValue,
-  renderedRoots?: ReadonlySet<string>
+  renderedRoots?: ReadonlySet<string>,
+  defaultLevelStyles?: ListStyleScheme
 ): readonly DocxDiagnostic[] => {
   const diagnostics: DocxDiagnostic[] = [];
   const collectRoot = (nodes: readonly Descendant[], root?: string) => {
-    const styles = new Map<string, unknown>();
+    const styles = new Map<string, string>();
     const kinds = new Map<string, string>();
     const rules = new Map<string, string>();
     const firstLevels = new Map<string, unknown>();
@@ -978,7 +1005,7 @@ const listDiagnostics = (
               );
             }
           }
-          if (isNumberedOrTask(node)) {
+          if (isNumberedOrTask(node) || listId.length > 0) {
             if (!firstLevels.has(listId)) {
               firstLevels.set(listId, node.listLevels);
             }
@@ -992,6 +1019,7 @@ const listDiagnostics = (
               );
             }
             if (
+              isNumberedOrTask(node) &&
               typeof node.listStart === 'number' &&
               node.listStart !==
                 (toWordLevelRules(firstLevels.get(listId)).get(indent - 1)
@@ -1004,12 +1032,33 @@ const listDiagnostics = (
               );
             }
           }
-          if (numbered) {
-            const style = node.listStyle ?? 'decimal';
+          if (numbered || node.listType === 'bulleted') {
+            const resolvedStyle =
+              resolveElementListStyle(node, defaultLevelStyles) ??
+              (numbered ? 'decimal' : 'disc');
+            const levelRule = isListLevels(node.listLevels)
+              ? node.listLevels[String(Math.max(1, indent))]
+              : undefined;
+            const explicitStyle =
+              typeof node.listStyle === 'string' && node.listStyle.length > 0
+                ? node.listStyle
+                : undefined;
+            const effectiveLabel =
+              node.listType === 'bulleted' &&
+              explicitStyle === undefined &&
+              isCompatibleLevelLabel('bulleted', levelRule?.label)
+                ? levelRule.label
+                : numbered
+                  ? isCompatibleLevelLabel('numbered', levelRule?.label)
+                    ? levelRule.label
+                    : toWordLvlText(resolvedStyle, Math.max(1, indent) - 1)
+                  : '';
+            const markerLevel = `${listId}:${node.listType}:${indent}`;
+            const markerSignature = `${node.listType}:${resolvedStyle}:${effectiveLabel}`;
 
-            if (!styles.has(level)) {
-              styles.set(level, style);
-            } else if (styles.get(level) !== style) {
+            if (!styles.has(markerLevel)) {
+              styles.set(markerLevel, markerSignature);
+            } else if (styles.get(markerLevel) !== markerSignature) {
               warn(
                 'list-marker',
                 path,
@@ -1393,7 +1442,11 @@ const prepareSyncDocxExport = (
     ...metadata,
     ...authorResolver.diagnostics(),
     ...sectionBreakReviewDiagnostics,
-    ...listDiagnostics(capture.document, pending.renderedRoots),
+    ...listDiagnostics(
+      capture.document,
+      pending.renderedRoots,
+      getListStyleScheme(editor, captureContext.detached)
+    ),
     ...pending.quoteDiagnostics,
     ...snapshot.diagnostics,
     ...capture.diagnostics,

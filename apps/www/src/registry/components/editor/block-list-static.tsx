@@ -8,15 +8,16 @@ import {
 import { BaseDetailsPlugin } from 'platejs/details';
 import { BaseImagePlugin } from 'platejs/media';
 import type { RenderStaticNodeWrapper } from 'platejs/static';
+import { BaseUploadPlugin } from 'platejs/upload';
 import * as React from 'react';
 
 type ListWrapper = RenderStaticNodeWrapper<typeof BaseListPlugin>;
 
-// Toggles and images draw no wrapped children, so their bullets keep the
-// marker on the block itself.
+// Toggles, images, and uploads draw no wrapped children, so their bullets keep
+// the marker on the block itself.
 export const drawsBulletOnRoot = (editor: Editor, element: Element) =>
   element.listType === 'bulleted' &&
-  [BaseDetailsPlugin, BaseImagePlugin].some((descriptor) => {
+  [BaseDetailsPlugin, BaseImagePlugin, BaseUploadPlugin].some((descriptor) => {
     const plugin = editor.plugin(descriptor);
 
     return plugin.installed && element.type === plugin.schema.type;
@@ -31,13 +32,8 @@ export const BlockListStatic: ListWrapper = (props) => {
 
   return function BlockListStaticWrapper(innerProps) {
     const list = innerProps.editor.plugin(BaseListPlugin);
-    const marker = list.read.marker?.(innerProps.path);
-    const listStart =
-      listType === 'numbered'
-        ? marker
-          ? marker.ordinal
-          : list.read.ordinal(innerProps.path)
-        : undefined;
+    const marker = list.read.marker(innerProps.path);
+    const listStart = listType === 'numbered' ? marker?.ordinal : undefined;
 
     return (
       <List
@@ -131,7 +127,7 @@ function TodoMarkerStatic(
   const checked = props.element.checked === true;
 
   return (
-    <div className="absolute -start-6 top-1 flex h-[1lh] items-center select-none">
+    <div className="absolute -start-6 top-0 flex h-[1lh] items-center select-none has-[+.py-1]:top-1">
       <button
         aria-checked={checked}
         aria-label={checked ? 'Completed task' : 'Incomplete task'}
@@ -140,11 +136,15 @@ function TodoMarkerStatic(
           props.className
         )}
         data-checked={checked || undefined}
+        data-slot="checkbox"
         data-state={checked ? 'checked' : 'unchecked'}
         role="checkbox"
         type="button"
       >
-        <div className="cn-checkbox-indicator grid place-content-center text-current">
+        <div
+          className="cn-checkbox-indicator grid place-content-center text-current"
+          data-slot="checkbox-indicator"
+        >
           {checked && (
             <svg
               aria-hidden="true"

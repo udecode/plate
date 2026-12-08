@@ -751,13 +751,17 @@ export const serializeHtmlDocumentWithState = (
   const removals: HtmlDiagnostic[] = [];
   const operationKey = Object.freeze({});
   const readRoots = new Set<RootKey>();
+  const slice = ContentSlice.closed(outputDocument.children);
   const data = encodeCompiledHtml(
     editor,
-    ContentSlice.closed(outputDocument.children),
+    slice,
     artifact.serializerIndex,
     state,
     {
-      document: outputDocument,
+      document: {
+        ...outputDocument,
+        children: slice.content as Value,
+      },
       getFormatContext: artifact.getFormatContext,
       onLoss: (loss) => losses.push(loss),
       onUnsafe: (removal) =>

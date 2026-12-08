@@ -11,7 +11,11 @@ import {
   landListContent,
   withFreshContainedLists,
 } from './listIdentity.internal';
-import { isListItem, LIST_FIELDS } from './listIndex.internal';
+import {
+  isListItem,
+  LIST_FIELDS,
+  type ListStyleScheme,
+} from './listIndex.internal';
 
 const peelOpenWrappers = (slice: ContentSlice) => {
   let content: readonly Descendant[] = slice.content;
@@ -63,7 +67,12 @@ export const landListPaste = (
   {
     headingType,
     paragraphType,
-  }: Readonly<{ headingType: string | undefined; paragraphType: string }>
+    scheme,
+  }: Readonly<{
+    headingType: string | undefined;
+    paragraphType: string;
+    scheme?: ListStyleScheme;
+  }>
 ): SliceLanding => {
   const { slice } = landed;
 
@@ -83,7 +92,7 @@ export const landListPaste = (
     state,
     blocks,
     { block: target.block?.[0], kind: 'kept' },
-    { headingType, placement }
+    { headingType, placement, scheme }
   );
   const fallback =
     kept === blocks
@@ -110,7 +119,7 @@ export const landListPaste = (
         state,
         blocks,
         { kind: 'line', line: [line, path] },
-        { headingType, placement }
+        { headingType, placement, scheme }
       );
   const [head, ...rest] = content;
   const openStart = slice.openStart - wrappers.length;

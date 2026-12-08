@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-08-fix-list-checkbox-alignment-and-presets",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-08-fix-list-checkbox-alignment-and-presets.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-08",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix task checkbox alignment, static list markers, and toolbar list preset state",
+  "targets": [
+    {
+      "name": "block-list",
+      "files": ["apps/www/src/registry/components/editor/block-list.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-list-static",
+      "files": [
+        "apps/www/src/registry/components/editor/block-list-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "list-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/list-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "indent-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/indent-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-menu",
+      "files": ["apps/www/src/registry/components/editor/block-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "procedure-runner",
+      "files": ["apps/www/src/registry/components/editor/procedure-runner.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-08-block-list-fix-task-checkbox-alignment-9161e0b1",
+      "kind": "fix",
+      "summary": "Fix task checkbox alignment across paragraph, heading, blockquote, and deck typography, move list preset tables into `list-toolbar-button`, fix static list markers and toolbar state gating, and unify the `Continue previous numbering` label.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "block-list",
+        "block-list-static",
+        "list-toolbar-button",
+        "indent-toolbar-button",
+        "block-menu",
+        "procedure-runner"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-08",
+          "entry": "2026-12-08-fix-list-checkbox-alignment-and-presets",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

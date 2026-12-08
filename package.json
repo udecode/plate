@@ -50,6 +50,7 @@
     "check:plugin-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/plugin-invariants.ts",
     "check:root-lock-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/root-lock-invariants.ts",
     "check:styles-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/styles-invariants.ts",
+    "check:list-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/list-invariants.ts",
     "check:styles-toolbar-invariants": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/styles-toolbar-invariants.tsx",
     "check:ui-focus-invariants": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/ui-focus-invariants.tsx",
     "check:callout-ui-invariants": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/callout-ui-invariants.tsx",

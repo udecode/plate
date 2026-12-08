@@ -2,13 +2,7 @@
 
 import { cn } from 'cn';
 import { List, ListOrdered, ListTodoIcon } from 'lucide-react';
-import {
-  LIST_PRESETS,
-  type ListLevels,
-  type ListPreset,
-  type ListPresetId,
-  type ListType,
-} from 'platejs';
+import type { ListLevel, ListLevels, ListStyle, ListType } from 'platejs';
 import {
   type Editor,
   ListPlugin,
@@ -37,38 +31,215 @@ import {
   ToolbarSplitButtonSecondary,
 } from '@/registry/components/editor/toolbar';
 
+type ListPresetId =
+  | 'bulletArrow'
+  | 'bulletDash'
+  | 'bulletDefault'
+  | 'bulletDiamond'
+  | 'bulletHollow'
+  | 'bulletSquare'
+  | 'decimalAlphaRoman'
+  | 'decimalOutline'
+  | 'parenAlphaRoman'
+  | 'romanAlphaDecimal'
+  | 'upperAlpha'
+  | 'zeroAlphaRoman';
+
+type ListPreset = Readonly<{
+  id: ListPresetId;
+  label: string;
+  levels: ListLevels;
+  preview: readonly [string, string, string];
+  type: Exclude<ListType, 'task'>;
+}>;
+
 const PREVIEW_TIERS = ['level-1', 'level-2', 'level-3'] as const;
+const PAREN_CYCLE: readonly ListStyle[] = [
+  'decimal',
+  'lower-alpha',
+  'lower-roman',
+];
+
+const createPresetLevels = (
+  levels: readonly ListLevel[] | ((depth: number) => ListLevel)
+): ListLevels => {
+  const result: Record<string, ListLevel> = {};
+
+  for (let depth = 1; depth <= 9; depth += 1) {
+    const entry =
+      typeof levels === 'function'
+        ? levels(depth)
+        : levels[(depth - 1) % levels.length];
+
+    if (entry && Object.keys(entry).length > 0) {
+      result[String(depth)] = entry;
+    }
+  }
+
+  return result;
+};
+
 const BULLETED_PRESETS: readonly ListPreset[] = [
-  LIST_PRESETS.bulletDefault,
-  LIST_PRESETS.bulletHollow,
-  LIST_PRESETS.bulletSquare,
-  LIST_PRESETS.bulletDiamond,
-  LIST_PRESETS.bulletArrow,
-  LIST_PRESETS.bulletDash,
+  {
+    id: 'bulletDefault',
+    label: 'Disc, circle, square bullets',
+    levels: createPresetLevels([
+      { style: 'disc' },
+      { style: 'circle' },
+      { style: 'square' },
+    ]),
+    preview: ['•', '◦', '▪'],
+    type: 'bulleted',
+  },
+  {
+    id: 'bulletHollow',
+    label: 'Circle, square, disc bullets',
+    levels: createPresetLevels([
+      { style: 'circle' },
+      { style: 'square' },
+      { style: 'disc' },
+    ]),
+    preview: ['◦', '▪', '•'],
+    type: 'bulleted',
+  },
+  {
+    id: 'bulletSquare',
+    label: 'Square, circle, disc bullets',
+    levels: createPresetLevels([
+      { style: 'square' },
+      { style: 'circle' },
+      { style: 'disc' },
+    ]),
+    preview: ['▪', '◦', '•'],
+    type: 'bulleted',
+  },
+  {
+    id: 'bulletDiamond',
+    label: 'Diamond, arrow, square bullets',
+    levels: createPresetLevels([
+      { label: '❖', style: 'disc' },
+      { label: '➢', style: 'circle' },
+      { style: 'square' },
+    ]),
+    preview: ['❖', '➢', '▪'],
+    type: 'bulleted',
+  },
+  {
+    id: 'bulletArrow',
+    label: 'Arrow, circle, square bullets',
+    levels: createPresetLevels([
+      { label: '▸', style: 'disc' },
+      { style: 'circle' },
+      { style: 'square' },
+    ]),
+    preview: ['▸', '◦', '▪'],
+    type: 'bulleted',
+  },
+  {
+    id: 'bulletDash',
+    label: 'Dash, circle, square bullets',
+    levels: createPresetLevels([
+      { label: '–', style: 'disc' },
+      { style: 'circle' },
+      { style: 'square' },
+    ]),
+    preview: ['–', '◦', '▪'],
+    type: 'bulleted',
+  },
 ];
 
 const NUMBERED_PRESETS: readonly ListPreset[] = [
-  LIST_PRESETS.decimalAlphaRoman,
-  LIST_PRESETS.parenAlphaRoman,
-  LIST_PRESETS.decimalOutline,
-  LIST_PRESETS.upperAlpha,
-  LIST_PRESETS.romanAlphaDecimal,
-  LIST_PRESETS.zeroAlphaRoman,
+  {
+    id: 'decimalAlphaRoman',
+    label: '1. a. i. numbered list',
+    levels: createPresetLevels([
+      { style: 'decimal' },
+      { style: 'lower-alpha' },
+      { style: 'lower-roman' },
+    ]),
+    preview: ['1.', 'a.', 'i.'],
+    type: 'numbered',
+  },
+  {
+    id: 'parenAlphaRoman',
+    label: '1) a) i) numbered list',
+    levels: createPresetLevels((depth) => ({
+      label: `%${depth})`,
+      style: PAREN_CYCLE[(depth - 1) % PAREN_CYCLE.length],
+    })),
+    preview: ['1)', 'a)', 'i)'],
+    type: 'numbered',
+  },
+  {
+    id: 'decimalOutline',
+    label: '1. 1.1. 1.1.1. decimal outline',
+    levels: createPresetLevels((depth) => {
+      const tokens = Array.from({ length: depth }, (_, i) => `%${i + 1}`).join(
+        '.'
+      );
+
+      return depth === 1
+        ? { style: 'decimal' }
+        : { label: `${tokens}.`, style: 'decimal' };
+    }),
+    preview: ['1.', '1.1.', '1.1.1.'],
+    type: 'numbered',
+  },
+  {
+    id: 'upperAlpha',
+    label: 'A. a. i. numbered list',
+    levels: createPresetLevels([
+      { style: 'upper-alpha' },
+      { style: 'lower-alpha' },
+      { style: 'lower-roman' },
+    ]),
+    preview: ['A.', 'a.', 'i.'],
+    type: 'numbered',
+  },
+  {
+    id: 'romanAlphaDecimal',
+    label: 'I. A. 1. numbered list',
+    levels: createPresetLevels([
+      { style: 'upper-roman' },
+      { style: 'upper-alpha' },
+      { style: 'decimal' },
+    ]),
+    preview: ['I.', 'A.', '1.'],
+    type: 'numbered',
+  },
+  {
+    id: 'zeroAlphaRoman',
+    label: '01. a. i. numbered list',
+    levels: createPresetLevels([
+      { style: 'decimal-leading-zero' },
+      { style: 'lower-alpha' },
+      { style: 'lower-roman' },
+    ]),
+    preview: ['01.', 'a.', 'i.'],
+    type: 'numbered',
+  },
 ];
 
-const PRESET_LABELS: Readonly<Record<ListPresetId, string>> = {
-  bulletArrow: 'Arrow, circle, square bullets',
-  bulletDash: 'Dash, circle, square bullets',
-  bulletDefault: 'Disc, circle, square bullets',
-  bulletDiamond: 'Diamond, arrow, square bullets',
-  bulletHollow: 'Circle, square, disc bullets',
-  bulletSquare: 'Square, circle, disc bullets',
-  decimalAlphaRoman: '1. a. i. numbered list',
-  decimalOutline: '1. 1.1. 1.1.1. decimal outline',
-  parenAlphaRoman: '1) a) i) numbered list',
-  romanAlphaDecimal: 'I. A. 1. numbered list',
-  upperAlpha: 'A. a. i. numbered list',
-  zeroAlphaRoman: '01. a. i. numbered list',
+const matchesPresetLevels = (
+  levels: ListLevels | undefined,
+  presetLevels: ListLevels
+): boolean => {
+  if (!levels) return false;
+
+  for (let depth = 1; depth <= 3; depth += 1) {
+    const key = String(depth);
+    const actual = levels[key];
+    const expected = presetLevels[key];
+
+    if (
+      (actual?.style ?? undefined) !== (expected?.style ?? undefined) ||
+      (actual?.label ?? undefined) !== (expected?.label ?? undefined)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
 };
 
 const readSharedListStyle = (editor: Editor, type: ListType) => {
@@ -79,10 +250,13 @@ const readSharedListStyle = (editor: Editor, type: ListType) => {
     editor.read.nodes.blocks({ mode: 'lowest' }).map(([node]) => {
       if (node.listType !== type) return '';
 
-      return (
-        list.read.marker(node)?.style ??
-        (type === 'numbered' ? 'decimal' : 'disc')
-      );
+      const marker = list.read.marker(node);
+
+      // Custom bullet glyphs (such as ❖ or ▸) leave the standard disc/circle/square
+      // radio group unselected so clicking Default resets back to disc.
+      if (type === 'bulleted' && marker?.label !== undefined) return '';
+
+      return marker?.style ?? (type === 'numbered' ? 'decimal' : 'disc');
     })
   );
   const [style = ''] = styles;
@@ -97,15 +271,32 @@ const readActivePresetId = (
 ): ListPresetId | undefined => {
   if (!editor.read.selection()) return undefined;
 
-  const [entry] = editor.read.nodes.blocks({ mode: 'lowest' });
-  const node = entry?.[0];
+  const blocks = editor.read.nodes.blocks({ mode: 'lowest' });
 
-  if (!node || node.listType !== type || !node.listLevels) return undefined;
+  if (blocks.length === 0) return undefined;
 
-  const serialized = JSON.stringify(node.listLevels);
+  const presetIds = new Set<ListPresetId | undefined>();
 
-  return presets.find((preset) => JSON.stringify(preset.levels) === serialized)
-    ?.id;
+  for (const [node] of blocks) {
+    if (
+      node.listType !== type ||
+      !node.listLevels ||
+      (typeof node.listStyle === 'string' && node.listStyle.length > 0)
+    ) {
+      return undefined;
+    }
+
+    const matched = presets.find((preset) =>
+      matchesPresetLevels(node.listLevels as ListLevels, preset.levels)
+    )?.id;
+
+    presetIds.add(matched);
+    if (presetIds.size > 1) return undefined;
+  }
+
+  const [only] = presetIds;
+
+  return only;
 };
 
 const parseLabelAffixes = (
@@ -128,10 +319,12 @@ const readActiveNumberedAffixes = (editor: Editor) => {
     return { core: '%1', depth: 1, prefix: '', suffix: '.' };
   }
 
-  const [entry] = editor.read.nodes.blocks({ mode: 'lowest' });
+  const entry = editor.read.nodes
+    .blocks({ mode: 'lowest' })
+    .find(([block]) => block.listType === 'numbered');
   const node = entry?.[0];
 
-  if (!node || node.listType !== 'numbered') {
+  if (!node) {
     return { core: '%1', depth: 1, prefix: '', suffix: '.' };
   }
 
@@ -144,6 +337,8 @@ const readActiveNumberedAffixes = (editor: Editor) => {
     depth,
   };
 };
+
+const sanitizeAffix = (value: string) => value.replaceAll(/%(?=[1-9]\d*)/g, '');
 
 function ListPresetGrid({
   activePresetId,
@@ -170,7 +365,7 @@ function ListPresetGrid({
           return (
             <button
               key={preset.id}
-              aria-label={PRESET_LABELS[preset.id]}
+              aria-label={preset.label}
               aria-pressed={active}
               className={cn(
                 'flex flex-col gap-1 rounded-md border px-1.5 py-1.5 text-left text-[10px] leading-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
@@ -288,6 +483,7 @@ export function BulletedListToolbarButton() {
                 type: 'bulleted',
               });
               setOpen(false);
+              editor.api.dom.focus();
             }}
           />
           <DropdownMenuSeparator />
@@ -302,19 +498,19 @@ export function BulletedListToolbarButton() {
               });
             }}
           >
-            <DropdownMenuRadioItem value="disc">
+            <DropdownMenuRadioItem disabled={readOnly} value="disc">
               <div className="flex items-center gap-2">
                 <div className="size-2 rounded-full border border-current bg-current" />
                 Default
               </div>
             </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="circle">
+            <DropdownMenuRadioItem disabled={readOnly} value="circle">
               <div className="flex items-center gap-2">
                 <div className="size-2 rounded-full border border-current" />
                 Circle
               </div>
             </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="square">
+            <DropdownMenuRadioItem disabled={readOnly} value="square">
               <div className="flex items-center gap-2">
                 <div className="size-2 border border-current bg-current" />
                 Square
@@ -334,6 +530,10 @@ export function NumberedListToolbarButton() {
   const [start, setStart] = React.useState('');
   const [prefix, setPrefix] = React.useState('');
   const [suffix, setSuffix] = React.useState('.');
+  const [initialAffixes, setInitialAffixes] = React.useState({
+    prefix: '',
+    suffix: '.',
+  });
   const startId = React.useId();
   const prefixId = React.useId();
   const suffixId = React.useId();
@@ -362,8 +562,34 @@ export function NumberedListToolbarButton() {
     { dependsOn: ['document', 'selection'] }
   );
   const numberingDisabled = !pressed || readOnly;
+  const canRestart = useEditorSelector(
+    (current) =>
+      open &&
+      !readOnly &&
+      pressed &&
+      current.can((tx) => {
+        tx.plugin(ListPlugin).restart();
+      }),
+    { dependsOn: ['document', 'selection'] }
+  );
+  const canContinue = useEditorSelector(
+    (current) =>
+      open &&
+      !readOnly &&
+      pressed &&
+      current.can((tx) => {
+        tx.plugin(ListPlugin).continue();
+      }),
+    { dependsOn: ['document', 'selection'] }
+  );
 
   if (!installed) return null;
+
+  const parsedStart = start.trim() === '' ? Number.NaN : Number(start);
+  const canApplyStart = !numberingDisabled && Number.isSafeInteger(parsedStart);
+  const canSaveAffixes =
+    !numberingDisabled &&
+    (prefix !== initialAffixes.prefix || suffix !== initialAffixes.suffix);
 
   return (
     <ToolbarSplitButton pressed={open}>
@@ -394,6 +620,10 @@ export function NumberedListToolbarButton() {
 
             setPrefix(affixes.prefix);
             setSuffix(affixes.suffix);
+            setInitialAffixes({
+              prefix: affixes.prefix,
+              suffix: affixes.suffix,
+            });
           }
         }}
         modal={false}
@@ -428,6 +658,7 @@ export function NumberedListToolbarButton() {
                 type: 'numbered',
               });
               setOpen(false);
+              editor.api.dom.focus();
             }}
           />
           <DropdownMenuSeparator />
@@ -442,29 +673,32 @@ export function NumberedListToolbarButton() {
               });
             }}
           >
-            <DropdownMenuRadioItem value="decimal">
+            <DropdownMenuRadioItem disabled={readOnly} value="decimal">
               Decimal (1, 2, 3)
             </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="decimal-leading-zero">
+            <DropdownMenuRadioItem
+              disabled={readOnly}
+              value="decimal-leading-zero"
+            >
               Decimal Leading Zero (01, 02, 03)
             </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="lower-alpha">
+            <DropdownMenuRadioItem disabled={readOnly} value="lower-alpha">
               Lower Alpha (a, b, c)
             </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="upper-alpha">
+            <DropdownMenuRadioItem disabled={readOnly} value="upper-alpha">
               Upper Alpha (A, B, C)
             </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="lower-roman">
+            <DropdownMenuRadioItem disabled={readOnly} value="lower-roman">
               Lower Roman (i, ii, iii)
             </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="upper-roman">
+            <DropdownMenuRadioItem disabled={readOnly} value="upper-roman">
               Upper Roman (I, II, III)
             </DropdownMenuRadioItem>
           </DropdownMenuRadioGroup>
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
             <DropdownMenuItem
-              disabled={numberingDisabled}
+              disabled={!canRestart}
               onSelect={() => {
                 if (editor.read.view.isReadOnly()) return;
 
@@ -474,7 +708,7 @@ export function NumberedListToolbarButton() {
               Restart numbering
             </DropdownMenuItem>
             <DropdownMenuItem
-              disabled={numberingDisabled}
+              disabled={!canContinue}
               onSelect={() => {
                 if (editor.read.view.isReadOnly()) return;
 
@@ -490,19 +724,11 @@ export function NumberedListToolbarButton() {
             onSubmit={(event) => {
               event.preventDefault();
 
-              const value = Number(start);
+              if (editor.read.view.isReadOnly() || !canApplyStart) return;
 
-              if (
-                editor.read.view.isReadOnly() ||
-                numberingDisabled ||
-                start.trim() === '' ||
-                !Number.isSafeInteger(value)
-              ) {
-                return;
-              }
-
-              editor.plugin(ListPlugin).update.restart({ start: value });
+              editor.plugin(ListPlugin).update.restart({ start: parsedStart });
               setOpen(false);
+              editor.api.dom.focus();
             }}
           >
             <label htmlFor={startId}>Start at</label>
@@ -524,7 +750,7 @@ export function NumberedListToolbarButton() {
               }}
             />
             <Button
-              disabled={numberingDisabled}
+              disabled={!canApplyStart}
               size="xs"
               type="submit"
               variant="secondary"
@@ -538,18 +764,20 @@ export function NumberedListToolbarButton() {
             onSubmit={(event) => {
               event.preventDefault();
 
-              if (editor.read.view.isReadOnly() || numberingDisabled) return;
+              if (editor.read.view.isReadOnly() || !canSaveAffixes) return;
 
-              const [entry] = editor.read.nodes.blocks({ mode: 'lowest' });
+              const entry = editor.read.nodes
+                .blocks({ mode: 'lowest' })
+                .find(([block]) => block.listType === 'numbered');
               const node = entry?.[0];
 
-              if (!node || node.listType !== 'numbered') return;
+              if (!node) return;
 
               const { core, depth } = readActiveNumberedAffixes(editor);
               const existing =
                 (node.listLevels as ListLevels | undefined) ?? {};
               const depthKey = String(depth);
-              const nextLabel = `${prefix}${core}${suffix}`;
+              const nextLabel = `${sanitizeAffix(prefix)}${core}${sanitizeAffix(suffix)}`;
               const currentLevel = existing[depthKey] ?? {};
               const { label: _previousLabel, ...restLevel } = currentLevel;
               const nextLevel =
@@ -571,6 +799,7 @@ export function NumberedListToolbarButton() {
                 type: 'numbered',
               });
               setOpen(false);
+              editor.api.dom.focus();
             }}
           >
             <div className="font-medium text-muted-foreground">
@@ -612,7 +841,7 @@ export function NumberedListToolbarButton() {
                 }}
               />
               <Button
-                disabled={numberingDisabled}
+                disabled={!canSaveAffixes}
                 size="xs"
                 type="submit"
                 variant="secondary"

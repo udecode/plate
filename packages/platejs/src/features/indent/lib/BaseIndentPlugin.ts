@@ -19,16 +19,18 @@ import {
   type NodeMatchPredicate,
   type NodeSelection,
   type Path,
-  type PluginTransaction,
 } from '../../../core';
 import { getActiveCommandEditor, projectEditorView } from '../../../facade';
 import {
   getIndentShiftContributors,
   hasNonWritableBlock,
+  isListFamilyMember,
+  readRootedSiblings,
   resolveTargetRoot,
   rootedBlockSelection,
   selectsCodeBlock,
   type IndentShiftPlan,
+  type RootedNodeState,
 } from '../../../internal/plugin/indentShift';
 import { isTextBlockElement } from '../../../internal/plugin/pluginFormatOperation';
 import type { Editor } from '../../../lib/editor';
@@ -93,46 +95,21 @@ const initialState: IndentPluginState = {
   unit: 'px',
 };
 
-const indentDepthOf = (node: Element) =>
-  isPositiveSafeInteger(node.indent) ? node.indent : node.listType ? 1 : 0;
-
 // Protects list items and continuation blocks nested under a list head so
 // `indent.set` / `indent.clear` cannot orphan list structure.
 const isInListFamily = (
-  tx: Pick<PluginTransaction, 'nodes'>,
-  path: Path
+  tx: RootedNodeState,
+  path: Path,
+  root: string | undefined
 ): boolean => {
   const index = path.at(-1);
 
   if (index === undefined) return false;
 
-  const parentPath = PathApi.parent(path);
-  const targetNode = tx.nodes.get(path)?.[0];
-
-  if (!ElementApi.isElement(targetNode)) return false;
-  if (targetNode.listType) return true;
-
-  const targetDepth = indentDepthOf(targetNode);
-
-  if (targetDepth <= 0) return false;
-
-  let minDepth = targetDepth;
-
-  for (let i = index - 1; i >= 0; i -= 1) {
-    const sibling = tx.nodes.get([...parentPath, i])?.[0];
-
-    if (!ElementApi.isElement(sibling)) return false;
-
-    const depth = indentDepthOf(sibling);
-
-    if (depth < minDepth) {
-      if (sibling.listType) return true;
-      minDepth = depth;
-      if (minDepth <= 0) return false;
-    }
-  }
-
-  return false;
+  return isListFamilyMember(
+    readRootedSiblings(tx, PathApi.parent(path), root),
+    index
+  );
 };
 
 const resolveOffsetPx = (offset = 24, unit = 'px'): number =>
@@ -329,7 +306,8 @@ const BaseIndentPluginCore = definePlugin(PLUGINS.indent, {
           pluginSchema.properties.indentStart
         );
         const hasStart =
-          !isInListFamily(tx, path) && isPositiveIndentPx(currentIndentStart);
+          !isInListFamily(tx, path, root) &&
+          isPositiveIndentPx(currentIndentStart);
 
         if (hasStart) {
           if (normalizedMax !== null && normalizedMax <= 0) {
@@ -354,7 +332,7 @@ const BaseIndentPluginCore = definePlugin(PLUGINS.indent, {
         );
 
         if (normalizedMax !== null && normalizedMax <= 0) {
-          if (currentIndent > 0 && !isInListFamily(tx, path)) {
+          if (currentIndent > 0 && !isInListFamily(tx, path, root)) {
             genericWrites.push({ key, nextIndent: 0 });
           }
           continue;
@@ -425,7 +403,7 @@ const BaseIndentPluginCore = definePlugin(PLUGINS.indent, {
           continue;
         }
 
-        const inList = isInListFamily(tx, path);
+        const inList = isInListFamily(tx, path, root);
         const toClear: string[] = [];
 
         if (
@@ -502,7 +480,7 @@ const BaseIndentPluginCore = definePlugin(PLUGINS.indent, {
         if (
           !key ||
           hasNonWritableBlock(editor, path, root, { descendants: true }) ||
-          isInListFamily(tx, path)
+          isInListFamily(tx, path, root)
         ) {
           continue;
         }
@@ -545,7 +523,11 @@ const BaseIndentPluginCore = definePlugin(PLUGINS.indent, {
         tx.view.root(),
         tx.selection()
       );
-      let changed = false;
+      const plannedWrites: Array<{
+        key: NodeKey;
+        toSet: Record<string, number>;
+        toUnset: string[];
+      }> = [];
 
       for (const [node, path] of entries) {
         if (!ElementApi.isElement(node)) continue;
@@ -559,20 +541,21 @@ const BaseIndentPluginCore = definePlugin(PLUGINS.indent, {
           continue;
         }
 
-        const inList = isInListFamily(tx, path);
+        const inList = isInListFamily(tx, path, root);
         const toSet: Record<string, number> = {};
         const toUnset: string[] = [];
 
-        if (values.indentStart !== undefined && !inList) {
-          if (
+        if (values.indentStart !== undefined) {
+          const isClear =
             values.indentStart === null ||
             (typeof values.indentStart === 'number' &&
               Number.isFinite(values.indentStart) &&
-              values.indentStart <= 0)
-          ) {
+              values.indentStart <= 0);
+
+          if (isClear) {
             if (node.indentStart !== undefined) toUnset.push('indentStart');
-            if (node.indent !== undefined) toUnset.push('indent');
-          } else if (isPositiveIndentPx(values.indentStart)) {
+            if (!inList && node.indent !== undefined) toUnset.push('indent');
+          } else if (!inList && isPositiveIndentPx(values.indentStart)) {
             const clamped = clampIndentPxToMax(
               values.indentStart,
               indentMax,
@@ -604,12 +587,13 @@ const BaseIndentPluginCore = definePlugin(PLUGINS.indent, {
           }
         }
 
-        if (values.firstLineIndent !== undefined && !inList) {
+        if (values.firstLineIndent !== undefined) {
           if (values.firstLineIndent === null || values.firstLineIndent === 0) {
             if (node.firstLineIndent !== undefined) {
               toUnset.push('firstLineIndent');
             }
           } else if (
+            !inList &&
             isNonZeroIndentPx(values.firstLineIndent) &&
             node.firstLineIndent !== values.firstLineIndent
           ) {
@@ -617,17 +601,23 @@ const BaseIndentPluginCore = definePlugin(PLUGINS.indent, {
           }
         }
 
-        if (Object.keys(toSet).length > 0) {
-          tx.nodes.set(toSet, { at: key });
-          changed = true;
-        }
-        if (toUnset.length > 0) {
-          tx.nodes.unset(toUnset, { at: key });
-          changed = true;
+        if (Object.keys(toSet).length > 0 || toUnset.length > 0) {
+          plannedWrites.push({ key, toSet, toUnset });
         }
       }
 
-      return changed;
+      if (plannedWrites.length === 0) return false;
+
+      for (const { key, toSet, toUnset } of plannedWrites) {
+        if (Object.keys(toSet).length > 0) {
+          tx.nodes.set(toSet, { at: key });
+        }
+        if (toUnset.length > 0) {
+          tx.nodes.unset(toUnset, { at: key });
+        }
+      }
+
+      return true;
     };
 
     return {
@@ -793,7 +783,7 @@ const BaseIndentPluginCore = definePlugin(PLUGINS.indent, {
           indentEditor.plugin(BaseIndentPlugin)
         )(element) ||
         !state.points.isStart(selection.anchor, blockKey) ||
-        hasNonWritableBlock(indentEditor, path, root)
+        hasNonWritableBlock(indentEditor, path, root, { descendants: true })
       ) {
         return false;
       }
@@ -895,7 +885,7 @@ export const BaseIndentPlugin = BaseIndentPluginCore.extend({
           return;
         }
         if (
-          hasNonWritableBlock(editor, path, editor.read.view.root(), {
+          hasNonWritableBlock(editor, path, undefined, {
             descendants: true,
           })
         ) {
@@ -907,7 +897,7 @@ export const BaseIndentPlugin = BaseIndentPluginCore.extend({
           offset = 24,
           unit = 'px',
         } = editor.plugin(BaseIndentPluginCore).store.get();
-        const inList = isInListFamily(tx, path);
+        const inList = isInListFamily(tx, path, undefined);
 
         if (inList) {
           const toRemove: string[] = [];

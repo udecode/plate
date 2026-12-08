@@ -1,5 +1,16 @@
 import { failInvariant } from '../../../internal/failInvariant';
+import {
+  collectRemovedCompoundSeeds,
+  compoundReferencedAncestors,
+  hasCompoundLevelLabel,
+  notifyCompoundDescendants,
+  readCompoundAncestorEntries,
+  type CompoundLaneOps,
+  type CompoundSeed,
+} from './listCompound.internal';
 import type { ListLevels } from './listIndex.internal';
+
+export { hasCompoundLevelLabel };
 
 export const DEFAULT_LIST_ID = '';
 
@@ -10,6 +21,7 @@ export type ListFacts = Readonly<{
   numbered: boolean;
   restart: number | undefined;
   start: number | undefined;
+  style?: string | undefined;
 }>;
 
 export type ListEntry<TKey> = {
@@ -25,9 +37,9 @@ export type EntryOrder<TKey> = (
 
 type Chunk<TKey> = Array<ListEntry<TKey>>;
 
-type ChunkedLane<TKey> = Array<Chunk<TKey>>;
+export type ChunkedLane<TKey> = Array<Chunk<TKey>>;
 
-type Cursor = { chunk: number; index: number };
+export type Cursor = { chunk: number; index: number };
 
 type Closer<TKey> = {
   cursor: Cursor | null;
@@ -36,23 +48,53 @@ type Closer<TKey> = {
 };
 
 export type ListLanes<TKey> = {
+  compound: Map<number, ChunkedLane<TKey>>;
   compoundCount: number;
+  compoundRefs: Map<number, Map<number, number>>;
+  customRestartCount: number;
   items: Map<number, ChunkedLane<TKey>>;
   numbered: Map<number, ChunkedLane<TKey>>;
   size: number;
 };
 
-export const hasCompoundLevelLabel = (facts: ListFacts): boolean => {
-  if (!facts.numbered || !facts.levels) return false;
-  const label = facts.levels[String(facts.level)]?.label;
+const hasCustomRestartAfter = (facts: ListFacts): boolean => {
+  if (!facts.levels) return false;
 
-  if (typeof label !== 'string' || label.length === 0) return false;
-
-  for (const match of label.matchAll(/%([1-9]\d*)/g)) {
-    if (Number(match[1]) < facts.level) return true;
+  for (const rule of Object.values(facts.levels)) {
+    if (rule.restartAfter !== undefined) return true;
   }
 
   return false;
+};
+
+const trackFactsMeta = <TKey>(
+  lanes: ListLanes<TKey>,
+  facts: ListFacts,
+  delta: 1 | -1
+) => {
+  const refs = compoundReferencedAncestors(facts);
+
+  if (refs.length > 0) {
+    lanes.compoundCount += delta;
+    let byAncestor = lanes.compoundRefs.get(facts.level);
+
+    if (!byAncestor && delta > 0) {
+      byAncestor = new Map();
+      lanes.compoundRefs.set(facts.level, byAncestor);
+    }
+    if (byAncestor) {
+      for (const ref of refs) {
+        const next = (byAncestor.get(ref) ?? 0) + delta;
+
+        if (next <= 0) byAncestor.delete(ref);
+        else byAncestor.set(ref, next);
+      }
+      if (byAncestor.size === 0) lanes.compoundRefs.delete(facts.level);
+    }
+  }
+  if (hasCustomRestartAfter(facts)) {
+    lanes.customRestartCount += delta;
+  }
 };
 
 const CHUNK_LIMIT = 128;
@@ -61,7 +103,12 @@ const GALLOP_AFTER = 4;
 
 const rebuildsInOnePass = (changed: number, size: number) => changed * 8 > size;
 
-export const numberingMetrics = { compares: 0, moved: 0, visited: 0 };
+export const numberingMetrics = {
+  compares: 0,
+  compoundVisited: 0,
+  moved: 0,
+  visited: 0,
+};
 
 const compare = <TKey>(
   order: EntryOrder<TKey>,
@@ -76,7 +123,7 @@ const compare = <TKey>(
 const lastOf = <T>(items: readonly T[]) =>
   items.at(-1) ?? failInvariant('A lane or chunk is empty.');
 
-const restartLimit = (facts: ListFacts) => {
+export const restartLimit = (facts: ListFacts) => {
   const restartAfter = facts.levels?.[facts.level]?.restartAfter;
 
   return restartAfter === 0
@@ -90,7 +137,7 @@ const ordinalOf = (facts: ListFacts, previous: number | undefined) =>
     ? (facts.start ?? facts.levels?.[facts.level]?.start ?? 1)
     : previous + 1);
 
-const latestAtOrAbove = (
+export const latestAtOrAbove = (
   ancestors: ReadonlyArray<{ index: number; level: number }>,
   limit: number
 ) => {
@@ -369,10 +416,14 @@ const firstAfterInNumberedLanes = <TKey>(
 export const createLanes = <TKey>(
   inDocumentOrder: Iterable<ListEntry<TKey>>
 ): ListLanes<TKey> => {
+  const compound = new Map<number, Chunk<TKey>>();
   const items = new Map<number, Chunk<TKey>>();
   const numbered = new Map<number, Chunk<TKey>>();
   const lanes: ListLanes<TKey> = {
+    compound: new Map(),
     compoundCount: 0,
+    compoundRefs: new Map(),
+    customRestartCount: 0,
     items: new Map(),
     numbered: new Map(),
     size: 0,
@@ -386,9 +437,13 @@ export const createLanes = <TKey>(
 
   for (const entry of inDocumentOrder) {
     lanes.size += 1;
-    if (hasCompoundLevelLabel(entry.facts)) lanes.compoundCount += 1;
+    trackFactsMeta(lanes, entry.facts, 1);
     append(items, entry);
     if (entry.facts.numbered) append(numbered, entry);
+    if (hasCompoundLevelLabel(entry.facts)) append(compound, entry);
+  }
+  for (const [level, entries] of compound) {
+    lanes.compound.set(level, chunked(entries));
   }
   for (const [level, entries] of items) {
     lanes.items.set(level, chunked(entries));
@@ -408,7 +463,7 @@ const placeEntry = <TKey>(
   const { level, numbered } = entry.facts;
 
   lanes.size += 1;
-  if (hasCompoundLevelLabel(entry.facts)) lanes.compoundCount += 1;
+  trackFactsMeta(lanes, entry.facts, 1);
   insert(laneOf(lanes.items, level), entry, order);
 
   const seeds = firstAfterInNumberedLanes(lanes, entry, level + 1, order);
@@ -419,6 +474,9 @@ const placeEntry = <TKey>(
 
     seeds.push(entry);
     if (advance(lane, cursor)) seeds.push(at(lane, cursor));
+  }
+  if (hasCompoundLevelLabel(entry.facts)) {
+    insert(laneOf(lanes.compound, level), entry, order);
   }
 
   return seeds;
@@ -499,9 +557,12 @@ const removeEntry = <TKey>(
   const { level, numbered } = placedWith;
 
   lanes.size -= 1;
-  if (hasCompoundLevelLabel(placedWith)) lanes.compoundCount -= 1;
+  trackFactsMeta(lanes, placedWith, -1);
   remove(lanes.items, entry, level, placedIn);
   if (numbered) remove(lanes.numbered, entry, level, placedIn);
+  if (hasCompoundLevelLabel(placedWith)) {
+    remove(lanes.compound, entry, level, placedIn);
+  }
 
   return firstAfterInNumberedLanes(
     lanes,
@@ -670,114 +731,48 @@ const gallopMerge = <TKey>(
   return merged;
 };
 
-const notifyCompoundDescendants = <TKey>(
+const compoundOps = <TKey>(): CompoundLaneOps<TKey> => ({
+  advance,
+  at,
+  before,
+  compare,
+  lastOf,
+  lowerBound,
+  onCompoundVisited: () => {
+    numberingMetrics.compoundVisited += 1;
+  },
+  restartLimit,
+});
+
+const stayedInPlace = <TKey>(
   lanes: ListLanes<TKey>,
-  changed: ReadonlyArray<ListEntry<TKey>>,
+  entry: ListEntry<TKey>,
+  placedIn: EntryOrder<TKey>,
   order: EntryOrder<TKey>,
-  onChange: (entry: ListEntry<TKey>) => void
-) => {
-  if (lanes.compoundCount <= 0 || changed.length === 0) return;
+  removed: ReadonlyMap<ListEntry<TKey>, ListFacts>
+): boolean => {
+  const oldFacts = removed.get(entry);
 
-  const notified = new Set<ListEntry<TKey>>(changed);
-
-  for (const ancestor of changed) {
-    if (!ancestor.facts.numbered) continue;
-
-    const ancestorLevel = ancestor.facts.level;
-    const token = `%${ancestorLevel}`;
-    let boundary: ListEntry<TKey> | undefined;
-
-    for (const [itemLevel, itemLane] of lanes.items) {
-      if (itemLevel > ancestorLevel) continue;
-
-      const cursor = lowerBound(itemLane, ancestor, order);
-
-      if (!cursor) continue;
-
-      const first = at(itemLane, cursor);
-      const candidate =
-        first === ancestor
-          ? advance(itemLane, cursor)
-            ? at(itemLane, cursor)
-            : undefined
-          : first;
-
-      if (candidate && (!boundary || compare(order, candidate, boundary) < 0)) {
-        boundary = candidate;
-      }
-    }
-
-    for (const [deeperLevel, deeperLane] of lanes.numbered) {
-      if (deeperLevel <= ancestorLevel) continue;
-
-      const cursor = lowerBound(deeperLane, ancestor, order);
-
-      if (!cursor) continue;
-
-      do {
-        const entry = at(deeperLane, cursor);
-
-        if (boundary && compare(order, entry, boundary) >= 0) break;
-        const label = entry.facts.levels?.[String(deeperLevel)]?.label;
-
-        if (label?.includes(token) && !notified.has(entry)) {
-          notified.add(entry);
-          onChange(entry);
-        }
-      } while (advance(deeperLane, cursor));
-    }
-  }
+  return (
+    oldFacts !== undefined &&
+    oldFacts.level === entry.facts.level &&
+    sitsBetweenAnchors(
+      lanes,
+      entry,
+      placedIn,
+      order,
+      (candidate) => !removed.has(candidate),
+      8
+    )
+  );
 };
 
 export const readAncestorEntries = <TKey>(
   lanes: ListLanes<TKey>,
   entry: ListEntry<TKey>,
   order: EntryOrder<TKey>
-): ReadonlyMap<number, ListEntry<TKey>> => {
-  const result = new Map<number, ListEntry<TKey>>();
-  const { level } = entry.facts;
-
-  for (const [ancestorLevel, lane] of lanes.numbered) {
-    if (ancestorLevel >= level || lane.length === 0) continue;
-
-    const cursor = lowerBound(lane, entry, order);
-    const candidate = cursor ? before(lane, cursor) : lastOf(lastOf(lane));
-
-    if (!candidate || candidate.ordinal === undefined) continue;
-
-    const limit = restartLimit({
-      ...candidate.facts,
-      level: ancestorLevel,
-      levels: entry.facts.levels ?? candidate.facts.levels,
-    });
-    let closed = false;
-
-    for (const [closerLevel, closerLane] of lanes.items) {
-      if (closerLevel > limit || closerLevel >= ancestorLevel) continue;
-
-      const closerCursor = lowerBound(closerLane, candidate, order);
-
-      if (!closerCursor) continue;
-
-      const first = at(closerLane, closerCursor);
-      const closer =
-        first === candidate
-          ? advance(closerLane, closerCursor)
-            ? at(closerLane, closerCursor)
-            : undefined
-          : first;
-
-      if (closer && compare(order, closer, entry) < 0) {
-        closed = true;
-        break;
-      }
-    }
-
-    if (!closed) result.set(ancestorLevel, candidate);
-  }
-
-  return result;
-};
+): ReadonlyMap<number, ListEntry<TKey>> =>
+  readCompoundAncestorEntries(lanes, entry, order, compoundOps());
 
 const moveEntries = <TKey>(
   lanes: ListLanes<TKey>,
@@ -788,12 +783,44 @@ const moveEntries = <TKey>(
   onChange: (entry: ListEntry<TKey>) => void
 ) => {
   const seeds = new Set<ListEntry<TKey>>();
-  const changed: Array<ListEntry<TKey>> = [];
-  const trackChange = (entry: ListEntry<TKey>) => {
-    if (lanes.compoundCount > 0) changed.push(entry);
+  const notified = new Set<ListEntry<TKey>>();
+  const compoundTriggers = new Set<ListEntry<TKey>>();
+  const closerTriggers = new Set<ListEntry<TKey>>();
+  const removedCompoundSeeds = new Map<number, Array<CompoundSeed<TKey>>>();
+  const inPlaceEntries = new Set<ListEntry<TKey>>();
+
+  if (
+    lanes.compoundCount > 0 ||
+    placed.some((e) => hasCompoundLevelLabel(e.facts))
+  ) {
+    for (const entry of placed) {
+      if (stayedInPlace(lanes, entry, placedIn, order, removed)) {
+        inPlaceEntries.add(entry);
+      } else {
+        closerTriggers.add(entry);
+      }
+    }
+  }
+  const emitChange = (entry: ListEntry<TKey>) => {
+    if (notified.has(entry)) return;
+    notified.add(entry);
     onChange(entry);
   };
+  const trackChange = (entry: ListEntry<TKey>) => {
+    if (lanes.compoundCount > 0) compoundTriggers.add(entry);
+    emitChange(entry);
+  };
 
+  const ops = compoundOps<TKey>();
+
+  collectRemovedCompoundSeeds(
+    lanes,
+    removed,
+    placedIn,
+    removedCompoundSeeds,
+    inPlaceEntries,
+    ops
+  );
   for (const [entry, facts] of removed) {
     seeds.delete(entry);
     for (const seed of removeEntry(lanes, entry, facts, placedIn)) {
@@ -804,7 +831,24 @@ const moveEntries = <TKey>(
     for (const seed of placeEntry(lanes, entry, order)) seeds.add(seed);
   }
   recountLanes(lanes, seeds, order, trackChange);
-  notifyCompoundDescendants(lanes, changed, order, onChange);
+
+  for (const entry of placed) {
+    // Re-placed entries whose ordinal held still need writer updates when their
+    // style, levels, or compound ancestry changed, and they still trigger
+    // deeper compound descendants.
+    emitChange(entry);
+    if (lanes.compoundCount > 0) compoundTriggers.add(entry);
+  }
+
+  notifyCompoundDescendants(
+    lanes,
+    [...compoundTriggers],
+    closerTriggers,
+    removedCompoundSeeds,
+    order,
+    emitChange,
+    ops
+  );
 
   return lanes;
 };
@@ -813,6 +857,7 @@ const rebuildLanes = <TKey>(
   lanes: ListLanes<TKey>,
   removed: ReadonlyMap<ListEntry<TKey>, ListFacts>,
   placed: ReadonlyArray<ListEntry<TKey>>,
+  placedIn: EntryOrder<TKey>,
   order: EntryOrder<TKey>,
   onChange: (entry: ListEntry<TKey>) => void
 ) => {
@@ -832,25 +877,72 @@ const rebuildLanes = <TKey>(
       order
     );
     const numbered = items.filter((entry) => entry.facts.numbered);
+    const compound = numbered.filter((entry) =>
+      hasCompoundLevelLabel(entry.facts)
+    );
 
     numberingMetrics.moved += items.length;
     rebuilt.size += items.length;
-    for (const item of numbered) {
-      if (hasCompoundLevelLabel(item.facts)) rebuilt.compoundCount += 1;
+    for (const item of items) {
+      trackFactsMeta(rebuilt, item.facts, 1);
     }
     if (items.length > 0) rebuilt.items.set(level, chunked(items));
     if (numbered.length > 0) rebuilt.numbered.set(level, chunked(numbered));
+    if (compound.length > 0) rebuilt.compound.set(level, chunked(compound));
   }
-  const changed: Array<ListEntry<TKey>> = [];
-  const trackChange = (entry: ListEntry<TKey>) => {
-    if (rebuilt.compoundCount > 0) changed.push(entry);
+
+  const removedCompoundSeeds = new Map<number, Array<CompoundSeed<TKey>>>();
+  const inPlaceEntries = new Set<ListEntry<TKey>>();
+  const closerTriggers = new Set<ListEntry<TKey>>();
+
+  const ops = compoundOps<TKey>();
+
+  if (rebuilt.compoundCount > 0) {
+    for (const entry of placed) {
+      if (stayedInPlace(lanes, entry, placedIn, order, removed)) {
+        inPlaceEntries.add(entry);
+      } else {
+        closerTriggers.add(entry);
+      }
+    }
+    collectRemovedCompoundSeeds(
+      lanes,
+      removed,
+      placedIn,
+      removedCompoundSeeds,
+      inPlaceEntries,
+      ops
+    );
+  }
+
+  const notified = new Set<ListEntry<TKey>>();
+  const compoundTriggers = new Set<ListEntry<TKey>>();
+  const emitChange = (entry: ListEntry<TKey>) => {
+    if (notified.has(entry)) return;
+    notified.add(entry);
     onChange(entry);
+  };
+  const trackChange = (entry: ListEntry<TKey>) => {
+    if (rebuilt.compoundCount > 0) compoundTriggers.add(entry);
+    emitChange(entry);
   };
 
   for (const level of rebuilt.numbered.keys()) {
     walkLane(rebuilt, level, { chunk: 0, index: 0 }, order, trackChange, false);
   }
-  notifyCompoundDescendants(rebuilt, changed, order, onChange);
+  for (const entry of placed) {
+    emitChange(entry);
+    if (rebuilt.compoundCount > 0) compoundTriggers.add(entry);
+  }
+  notifyCompoundDescendants(
+    rebuilt,
+    [...compoundTriggers],
+    closerTriggers,
+    removedCompoundSeeds,
+    order,
+    emitChange,
+    ops
+  );
 
   return rebuilt;
 };
@@ -864,5 +956,5 @@ export const changeLanes = <TKey>(
   onChange: (entry: ListEntry<TKey>) => void
 ): ListLanes<TKey> =>
   rebuildsInOnePass(removed.size + placed.length, lanes.size)
-    ? rebuildLanes(lanes, removed, placed, order, onChange)
+    ? rebuildLanes(lanes, removed, placed, placedIn, order, onChange)
     : moveEntries(lanes, removed, placed, placedIn, order, onChange);

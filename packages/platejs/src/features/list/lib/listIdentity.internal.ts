@@ -19,9 +19,10 @@ import {
   listItemDepth,
   isListItem,
   isListLevels,
-  type ListLevel,
   type ListLevels,
+  type ListStyleScheme,
 } from './listIndex.internal';
+import { rebaseListLevels } from './listSchemes.internal';
 
 export type NodeReader = {
   nodes: {
@@ -100,10 +101,11 @@ const compatible = (
   style: string | undefined,
   heading: boolean,
   headingType: string | undefined,
-  matchStyle = true
+  matchStyle = true,
+  scheme?: ListStyleScheme
 ) =>
   candidate.listType === listType &&
-  (!matchStyle || getElementListStyle(candidate) === style) &&
+  (!matchStyle || getElementListStyle(candidate, scheme) === style) &&
   (headingType !== undefined && candidate.type === headingType) === heading;
 
 export const siblingWalkMetrics = { visited: 0 };
@@ -148,7 +150,10 @@ const findJoiningListItem = (
   state: NodeReader,
   path: Path,
   next: ListJoinTarget,
-  { walk = 'both' }: Readonly<{ walk?: 'both' | 'previous' }> = {}
+  {
+    scheme,
+    walk = 'both',
+  }: Readonly<{ scheme?: ListStyleScheme; walk?: 'both' | 'previous' }> = {}
 ): Element | undefined => {
   const { depth, heading, headingType, listType, matchStyle, style } = next;
   let parent: Element | undefined;
@@ -163,7 +168,15 @@ const findJoiningListItem = (
     }
 
     return isListItem(sibling) &&
-      compatible(sibling, listType, style, heading, headingType, matchStyle)
+      compatible(
+        sibling,
+        listType,
+        style,
+        heading,
+        headingType,
+        matchStyle,
+        scheme
+      )
       ? sibling
       : ('stop' as const);
   };
@@ -187,25 +200,39 @@ const newListIdentity = (): ListIdentity => ({
 export const resolveListIdentity = (
   state: NodeReader,
   path: Path,
-  next: ListJoinTarget
+  next: ListJoinTarget,
+  scheme?: ListStyleScheme
 ): ListIdentity => {
-  const joined = findJoiningListItem(state, path, next);
+  const joined = findJoiningListItem(state, path, next, { scheme });
 
-  return joined ? identityOf(joined) : newListIdentity();
+  if (!joined) return newListIdentity();
+
+  const { listId, listLevels } = identityOf(joined);
+
+  return {
+    listId,
+    listLevels: joined.listType === next.listType ? listLevels : undefined,
+  };
 };
 
 export const joinInsertedListItem = (
   tx: Pick<EditorUpdateTransaction, 'nodes'>,
   [node, path]: NodeEntry<Element>,
-  headingType: string | undefined
+  headingType: string | undefined,
+  scheme?: ListStyleScheme
 ) => {
-  const { listId, listLevels } = resolveListIdentity(tx, path, {
-    depth: listItemDepth(node),
-    heading: headingType !== undefined && node.type === headingType,
-    headingType,
-    listType: node.listType as ListType,
-    style: getElementListStyle(node),
-  });
+  const { listId, listLevels } = resolveListIdentity(
+    tx,
+    path,
+    {
+      depth: listItemDepth(node),
+      heading: headingType !== undefined && node.type === headingType,
+      headingType,
+      listType: node.listType as ListType,
+      style: getElementListStyle(node, scheme),
+    },
+    scheme
+  );
 
   if (listId !== undefined) {
     tx.nodes.set(
@@ -229,7 +256,8 @@ type LevelStyle = Readonly<{ style: string | undefined }>;
 export const planMovedListStyles = (
   state: NodeReader,
   moved: ReadonlyArray<Readonly<{ node: Element; path: Path }>>,
-  offset: 1 | -1
+  offset: 1 | -1,
+  scheme?: ListStyleScheme
 ) => {
   const moving = new Set(moved.map(({ node }) => node));
   const planned = new Map<Element, LevelStyle | null>();
@@ -274,12 +302,12 @@ export const planMovedListStyles = (
     const level = found
       ? moving.has(found.source)
         ? (planned.get(found.source) ?? null)
-        : { style: getElementListStyle(found.source) }
+        : { style: getElementListStyle(found.source, scheme) }
       : null;
 
     planned.set(node, level);
 
-    if (level && level.style !== getElementListStyle(node)) {
+    if (level && level.style !== getElementListStyle(node, scheme)) {
       changes.set(node, level);
     }
   }
@@ -306,9 +334,11 @@ export const landListContent = <N extends Descendant>(
   {
     headingType,
     placement,
+    scheme,
   }: Readonly<{
     headingType: string | undefined;
     placement: 'land' | 'move' | 'paste';
+    scheme?: ListStyleScheme;
   }>
 ): ReadonlyArray<Element | N> => {
   const sourceOf = (node: Element) =>
@@ -342,7 +372,7 @@ export const landListContent = <N extends Descendant>(
 
   if (first) {
     const listType = first.listType as ListType;
-    const style = getElementListStyle(first);
+    const style = getElementListStyle(first, scheme);
     const heading = headingType !== undefined && first.type === headingType;
 
     anchor =
@@ -358,11 +388,19 @@ export const landListContent = <N extends Descendant>(
               listType,
               style,
             },
-            { walk: 'previous' }
+            { scheme, walk: 'previous' }
           )
         : into &&
             isListItem(into) &&
-            compatible(into, listType, style, heading, headingType, land)
+            compatible(
+              into,
+              listType,
+              style,
+              heading,
+              headingType,
+              land,
+              scheme
+            )
           ? into
           : undefined;
   }
@@ -435,29 +473,13 @@ export const landListContent = <N extends Descendant>(
           : { listId: fresh.get(source), listLevels };
     const levelOffset =
       depth.indent === undefined ? 0 : depth.indent - listItemDepth(node);
-    let landedLevels = levels;
-
-    if (
+    const landedLevels =
       !(joined && source === joinedSource) &&
       !move &&
       levelOffset !== 0 &&
       isListLevels(levels)
-    ) {
-      const rebased: Record<string, ListLevel> = {};
-
-      for (const [level, rule] of Object.entries(levels)) {
-        const landed = Number(level) + levelOffset;
-
-        if (landed < 1) continue;
-        rebased[landed] = {
-          ...rule,
-          ...(rule.restartAfter
-            ? { restartAfter: Math.max(0, rule.restartAfter + levelOffset) }
-            : {}),
-        };
-      }
-      landedLevels = rebased;
-    }
+        ? rebaseListLevels(levels, levelOffset)
+        : levels;
     const style =
       !land &&
       joined &&
@@ -541,7 +563,13 @@ export const adoptListBlocks = (
   state: Pick<EditorCoreStateView, 'nodes' | 'view'>,
   { edge, from, intent, payload, target: [, targetPath] }: TransferAdoptInput,
   patches: readonly TransferPatch[],
-  { headingType }: Readonly<{ headingType: string | undefined }>
+  {
+    headingType,
+    scheme,
+  }: Readonly<{
+    headingType: string | undefined;
+    scheme?: ListStyleScheme;
+  }>
 ): readonly TransferPatch[] => {
   const move = intent === 'move';
   const moving = new Set<Descendant>(move ? payload.nodes : []);
@@ -606,7 +634,8 @@ export const adoptListBlocks = (
       undefined,
       headingType !== undefined && node.type === headingType,
       headingType,
-      false
+      false,
+      scheme
     );
   const siblings = state.nodes.children(targetPath.slice(0, -1));
   const gap = (targetPath.at(-1) as number) + (edge === 'after' ? 1 : 0);
@@ -711,7 +740,7 @@ export const adoptListBlocks = (
       at: path,
       properties: {
         listId,
-        listLevels,
+        ...(node.listType === anchor.listType ? { listLevels } : {}),
         ...(listItemDepth(node) === listItemDepth(anchor) &&
         node.listType === anchor.listType
           ? { listStyle: anchor.listStyle }
@@ -781,12 +810,65 @@ export const getListRunSiblings = (
   return run;
 };
 
-export const findContinuedItem = (
+/**
+ * Collects the contiguous multi-depth run of id-less items sharing `node.listType`
+ * around `[node, path]`. Stops at non-list blocks, items with an explicit `listId`,
+ * or items of another kind at the same or shallower depth.
+ */
+export const getContiguousIdlessListRun = (
   state: NodeReader,
   [node, path]: NodeEntry<Element>
+): Array<NodeEntry<Element>> => {
+  const sourceType = node.listType;
+  const parentPath = PathApi.parent(path);
+  const siblings = state.nodes.children(parentPath);
+  const startIndex = path.at(-1) ?? 0;
+  const isUnnamed = (candidate: Element) =>
+    isListItem(candidate) &&
+    (typeof candidate.listId !== 'string' || candidate.listId.length === 0);
+  const matches = (candidate: Element) =>
+    isUnnamed(candidate) && candidate.listType === sourceType;
+
+  let first = startIndex;
+
+  while (first > 0) {
+    const prev = siblings[first - 1];
+
+    if (!ElementApi.isElement(prev) || !isUnnamed(prev)) break;
+    if (!matches(prev) && listItemDepth(prev) <= listItemDepth(node)) break;
+    first -= 1;
+  }
+
+  let last = startIndex;
+
+  while (last + 1 < siblings.length) {
+    const next = siblings[last + 1];
+
+    if (!ElementApi.isElement(next) || !isUnnamed(next)) break;
+    if (!matches(next) && listItemDepth(next) <= listItemDepth(node)) break;
+    last += 1;
+  }
+
+  const run: Array<NodeEntry<Element>> = [];
+
+  for (let i = first; i <= last; i += 1) {
+    const sibling = siblings[i];
+
+    if (ElementApi.isElement(sibling) && matches(sibling)) {
+      run.push([sibling, [...parentPath, i]]);
+    }
+  }
+
+  return run;
+};
+
+export const findContinuedItem = (
+  state: NodeReader,
+  [node, path]: NodeEntry<Element>,
+  scheme?: ListStyleScheme
 ) => {
   const depth = listItemDepth(node);
-  const style = getElementListStyle(node);
+  const style = getElementListStyle(node, scheme);
 
   return walkSiblings(state, path, 'previous', (candidate) => {
     if (!isListItem(candidate)) return 'skip';
@@ -798,7 +880,7 @@ export const findContinuedItem = (
     return candidateDepth === depth &&
       candidate.listType === 'numbered' &&
       candidate.type === node.type &&
-      getElementListStyle(candidate) === style
+      getElementListStyle(candidate, scheme) === style
       ? candidate
       : 'skip';
   });
@@ -831,12 +913,13 @@ type ListPosition = Readonly<{
 export const readListPosition = (
   children: readonly Descendant[],
   target: Element,
-  headingType: string | undefined
+  headingType: string | undefined,
+  scheme?: ListStyleScheme
 ): ListPosition | undefined => {
   const id = target.listId;
   const depth = listItemDepth(target);
   const heading = headingType !== undefined && target.type === headingType;
-  const style = getElementListStyle(target);
+  const style = getElementListStyle(target, scheme);
   const items: Array<NodeEntry<Element>> = [];
   let previousCompatible: NodeEntry<Element> | undefined;
   let index = -1;
@@ -853,7 +936,15 @@ export const readListPosition = (
         } else if (
           index < 0 &&
           listItemDepth(node) === depth &&
-          compatible(node, 'numbered', style, heading, headingType)
+          compatible(
+            node,
+            'numbered',
+            style,
+            heading,
+            headingType,
+            true,
+            scheme
+          )
         ) {
           previousCompatible = [node, path];
         }

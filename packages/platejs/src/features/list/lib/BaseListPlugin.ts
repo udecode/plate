@@ -44,6 +44,7 @@ import {
 } from './listCommands.internal';
 import {
   deeperRunEnd,
+  getEditorListScheme,
   getListFamilies,
   isListFamilyMember,
   planListIndentShift,
@@ -56,14 +57,11 @@ import {
 import { adoptListBlocks, joinInsertedListItem } from './listIdentity.internal';
 import {
   applyListCommit,
-  createListLevels,
-  formatListOrdinal,
+  DEFAULT_LIST_STYLE_SCHEME,
   getHeadingType,
   isListItem,
   isListLevels,
   isListOrdinal,
-  LIST_PRESETS,
-  LIST_STYLE_SCHEMES,
   LIST_TYPES,
   listItemDepth,
   readListMarker,
@@ -72,8 +70,6 @@ import {
   type ListLevel,
   type ListLevels,
   type ListMarker,
-  type ListPreset,
-  type ListPresetId,
   type ListStyleScheme,
 } from './listIndex.internal';
 import {
@@ -90,20 +86,7 @@ import {
 import { landListPaste } from './listPaste.internal';
 import { createListRules } from './listRules.internal';
 
-export {
-  createListLevels,
-  formatListOrdinal,
-  LIST_PRESETS,
-  LIST_STYLE_SCHEMES,
-};
-export type {
-  ListLevel,
-  ListLevels,
-  ListMarker,
-  ListPreset,
-  ListPresetId,
-  ListStyleScheme,
-};
+export type { ListLevel, ListLevels, ListMarker, ListStyleScheme };
 
 /** Configuration state for `BaseListPlugin`. */
 export type ListPluginState = {
@@ -115,7 +98,7 @@ export type ListPluginState = {
 };
 
 const initialListState: ListPluginState = {
-  defaultLevelStyles: LIST_STYLE_SCHEMES.flat,
+  defaultLevelStyles: DEFAULT_LIST_STYLE_SCHEME,
 };
 
 /** Canonical list kind stored on `element.listType`. */
@@ -453,7 +436,9 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
 
         const entry = tx.nodes.get(element, { match: ElementApi.isElement });
 
-        if (entry) joinInsertedListItem(tx, entry, getHeadingType(editor));
+        if (entry) {
+          joinInsertedListItem(tx, entry, getHeadingType(editor), scheme());
+        }
 
         return true;
       };
@@ -513,6 +498,7 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
           ? landListPaste(state, input, next(), {
               headingType: getHeadingType(editor),
               paragraphType: editor.plugin(BaseParagraphPlugin).schema.type,
+              scheme: getEditorListScheme(editor),
             })
           : next();
       }),
@@ -522,6 +508,7 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
         return editor
           ? adoptListBlocks(state, input, next(), {
               headingType: getHeadingType(editor),
+              scheme: getEditorListScheme(editor),
             })
           : next();
       }),
@@ -613,6 +600,12 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
             Object.hasOwn(node, 'listStyle')
           ) {
             tx.nodes.unset('listStyle', { at: path });
+          }
+          if (
+            (node.listType === undefined || node.listType === 'task') &&
+            Object.hasOwn(node, 'listLevels')
+          ) {
+            tx.nodes.unset('listLevels', { at: path });
           }
         },
       },

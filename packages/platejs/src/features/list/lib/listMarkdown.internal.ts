@@ -15,6 +15,7 @@ import { createListId } from './listIdentity.internal';
 import {
   getDocumentListMarker,
   getDocumentListOrdinal,
+  type ListStyleScheme,
 } from './listIndex.internal';
 
 export const ownsMarkdownListType = (
@@ -43,11 +44,13 @@ export const encodeListPlainText = ({
   children,
   document,
   node,
+  pluginState,
   root,
 }: {
   children: string;
   document: EditorDocumentValue;
   node: Element;
+  pluginState?: Readonly<{ defaultLevelStyles?: ListStyleScheme }>;
   root: RootKey;
 }) => {
   if (!node.listType) return undefined;
@@ -55,13 +58,15 @@ export const encodeListPlainText = ({
   const indent =
     'indent' in node && typeof node.indent === 'number' ? node.indent : 1;
   const depth = Math.max(0, indent - 1);
+  const scheme = pluginState?.defaultLevelStyles;
+  const resolved = getDocumentListMarker(document, root, node, scheme);
   const marker =
     node.listType === 'task'
       ? `- [${node.checked ? 'x' : ' '}]`
       : node.listType === 'numbered'
-        ? (getDocumentListMarker(document, root, node)?.label ??
+        ? (resolved?.label ??
           `${getDocumentListOrdinal(document, root, node)}.`)
-        : '-';
+        : (resolved?.label ?? '-');
 
   return `${'  '.repeat(depth)}${marker} ${children}`;
 };
@@ -208,8 +213,9 @@ export const decodeListMarkdown = <TChild extends MdastListChild>(
     const items: Element[] = [];
     const ordered = Boolean(list.ordered);
     const start = list.start ?? 1;
+    let pendingStart = ordered && start !== 1 ? start : undefined;
 
-    list.children.forEach((listItem, index) => {
+    list.children.forEach((listItem) => {
       const { checked } = listItem;
       const task = typeof checked === 'boolean';
       const listType = task ? 'task' : ordered ? 'numbered' : 'bulleted';
@@ -220,16 +226,17 @@ export const decodeListMarkdown = <TChild extends MdastListChild>(
       const [head = { children: [{ text: '' }], type }, ...continuation] =
         first && !opensWithList ? toBlocks(decode([first])) : [];
 
-      items.push(
-        toItem(head, indent, {
-          ...(task ? { checked } : {}),
-          listId,
-          listType,
-          ...(ordered && start !== 1 && index === 0
-            ? { listStart: start }
-            : {}),
-        })
-      );
+      const built = toItem(head, indent, {
+        ...(task ? { checked } : {}),
+        listId,
+        listType,
+        ...(pendingStart !== undefined ? { listStart: pendingStart } : {}),
+      });
+
+      if (pendingStart !== undefined && built.listType !== undefined) {
+        pendingStart = undefined;
+      }
+      items.push(built);
       continuation.forEach((block) => {
         items.push(withAllowedProperties(block, { indent: indent + 1 }));
       });

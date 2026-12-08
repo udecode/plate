@@ -28,12 +28,14 @@ import {
   createLanes,
   DEFAULT_LIST_ID,
   hasCompoundLevelLabel,
+  latestAtOrAbove,
   type EntryOrder,
   type ListEntry,
   type ListFacts,
   type ListLanes,
   numberingMetrics,
   readAncestorEntries,
+  restartLimit,
   sitsBetweenAnchors,
 } from './listNumbering.internal';
 import {
@@ -48,15 +50,14 @@ import {
 } from './listSchemes.internal';
 
 export {
-  createListLevels,
-  formatListOrdinal,
+  DEFAULT_LIST_STYLE_SCHEME,
   getElementListStyle,
+  isCompatibleLevelLabel,
+  isCompatibleLevelStyle,
   isListItem,
   isListLevels,
   isListOrdinal,
   isListType,
-  LIST_PRESETS,
-  LIST_STYLE_SCHEMES,
   LIST_TYPES,
   listDepth,
   listItemDepth,
@@ -66,8 +67,6 @@ export {
   type ListLevel,
   type ListLevels,
   type ListMarker,
-  type ListPreset,
-  type ListPresetId,
   type ListStyleScheme,
 } from './listSchemes.internal';
 
@@ -108,6 +107,10 @@ const readListFacts = (element: Element): ListFacts | undefined => {
       ? element.listRestart
       : undefined,
     start: isListOrdinal(element.listStart) ? element.listStart : undefined,
+    style:
+      typeof element.listStyle === 'string' && element.listStyle.length > 0
+        ? element.listStyle
+        : undefined,
   };
 };
 
@@ -117,7 +120,8 @@ const sameFacts = (left: ListFacts, right: ListFacts) =>
   left.levels === right.levels &&
   left.numbered === right.numbered &&
   left.restart === right.restart &&
-  left.start === right.start;
+  left.start === right.start &&
+  left.style === right.style;
 
 const nodeAt = (children: readonly Descendant[], path: Path) => {
   let node: Descendant | undefined;
@@ -738,16 +742,27 @@ export const readListMarkerByKey = (
 
   if (root !== undefined) {
     const index = roots?.get(root);
+    const fromIndex = index ? readFrom(index) : undefined;
 
-    return index ? readFrom(index) : undefined;
+    if (fromIndex) return fromIndex;
+  } else {
+    for (const index of roots?.values() ?? []) {
+      const marker = readFrom(index);
+
+      if (marker) return marker;
+    }
   }
-  for (const index of roots?.values() ?? []) {
-    const marker = readFrom(index);
 
-    if (marker) return marker;
+  // Fallback for bullet-only roots that have not built a numbered list index.
+  const entry = editor.read((state) =>
+    state.nodes.get(key, { match: ElementApi.isElement })
+  );
+
+  if (!entry || !isListItem(entry[0]) || entry[0].listType === 'numbered') {
+    return undefined;
   }
 
-  return undefined;
+  return buildListMarker(entry[0], undefined, undefined, scheme);
 };
 
 type DetachedListCount = Readonly<{
@@ -797,41 +812,64 @@ const countDetached = (
     const needsAncestors = list.some((entry) =>
       hasCompoundLevelLabel(entry.facts)
     );
-    const active = needsAncestors
-      ? new Map<number, AncestorValue>()
+    const lastNumbered = needsAncestors
+      ? new Map<
+          number,
+          Readonly<{ entry: ListEntry<Element>; index: number }>
+        >()
       : undefined;
+    const ancestorStack: Array<{ index: number; level: number }> = [];
 
-    for (const entry of list) {
-      if (active) {
-        for (const level of [...active.keys()]) {
-          if (level > entry.facts.level) {
-            const restartAfter =
-              entry.facts.levels?.[String(level)]?.restartAfter;
-            const limit =
-              restartAfter === 0
-                ? Number.NEGATIVE_INFINITY
-                : Math.min(level - 1, restartAfter ?? level - 1);
+    list.forEach((entry, index) => {
+      if (entry.ordinal !== undefined) {
+        let ancestors: Map<number, AncestorValue> | undefined;
 
-            if (entry.facts.level <= limit) active.delete(level);
+        if (lastNumbered && hasCompoundLevelLabel(entry.facts)) {
+          ancestors = new Map<number, AncestorValue>();
+          for (const [ancestorLevel, candidate] of lastNumbered) {
+            if (
+              ancestorLevel >= entry.facts.level ||
+              candidate.entry.ordinal === undefined
+            ) {
+              continue;
+            }
+
+            const limit = restartLimit({
+              ...candidate.entry.facts,
+              level: ancestorLevel,
+              levels: entry.facts.levels ?? candidate.entry.facts.levels,
+            });
+            const closed =
+              latestAtOrAbove(
+                ancestorStack,
+                Math.min(ancestorLevel - 1, limit)
+              ) > candidate.index;
+
+            if (!closed) {
+              ancestors.set(ancestorLevel, {
+                element: candidate.entry.key,
+                ordinal: candidate.entry.ordinal,
+              });
+            }
           }
         }
-      }
-      if (entry.ordinal !== undefined) {
-        const ancestors =
-          active && hasCompoundLevelLabel(entry.facts)
-            ? new Map(active)
-            : undefined;
 
         values.set(entry.key, {
-          ...(ancestors ? { ancestors } : {}),
+          ...(ancestors && ancestors.size > 0 ? { ancestors } : {}),
           ordinal: entry.ordinal,
         });
-        active?.set(entry.facts.level, {
-          element: entry.key,
-          ordinal: entry.ordinal,
-        });
+        lastNumbered?.set(entry.facts.level, { entry, index });
       }
-    }
+      if (needsAncestors) {
+        while (
+          (ancestorStack.at(-1)?.level ?? Number.NEGATIVE_INFINITY) >=
+          entry.facts.level
+        ) {
+          ancestorStack.pop();
+        }
+        ancestorStack.push({ index, level: entry.facts.level });
+      }
+    });
   }
 
   return values;

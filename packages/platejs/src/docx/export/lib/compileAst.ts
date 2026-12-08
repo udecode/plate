@@ -22,8 +22,15 @@ import {
   withDocumentViewRead,
   withEditorDocumentProjection,
 } from '../../../facade';
-import { BaseListPlugin, type ListElement } from '../../../features/list';
-import { getDocumentListOrdinal } from '../../../features/list/lib/listIndex.internal';
+import {
+  BaseListPlugin,
+  type ListElement,
+  type ListStyleScheme,
+} from '../../../features/list';
+import {
+  getDocumentListOrdinal,
+  resolveElementListStyle,
+} from '../../../features/list/lib/listIndex.internal';
 import { getPlateNodeMappingContributions } from '../../../internal/plugin/collectPlateNodeMappings';
 import {
   getCompiledPlateModel,
@@ -88,8 +95,9 @@ export type DocxListItem = Readonly<{
   levels?: ListElement['listLevels'];
   list: Readonly<{ id: string; root: string; story: string }>;
   marker:
-    | Readonly<{ kind: 'bulleted'; style: string }>
+    | Readonly<{ explicitStyle?: string; kind: 'bulleted'; style: string }>
     | Readonly<{
+        explicitStyle?: string;
         kind: 'numbered';
         number: number;
         restart: boolean;
@@ -1034,7 +1042,8 @@ const listItemOf = (
   listInstalled: boolean,
   ordinal: () => number,
   element: Element,
-  list: DocxListItem['list']
+  list: DocxListItem['list'],
+  defaultLevelStyles?: ListStyleScheme
 ): DocxListItem | undefined => {
   if (!listInstalled) return undefined;
   const listElement = element as ListElement;
@@ -1043,22 +1052,35 @@ const listItemOf = (
     levels: listElement.listLevels,
     list,
   };
+  const explicitStyle =
+    typeof listElement.listStyle === 'string' &&
+    listElement.listStyle.length > 0
+      ? listElement.listStyle
+      : undefined;
 
   switch (listElement.listType) {
     case 'bulleted': {
       return {
         ...base,
-        marker: { kind: 'bulleted', style: listElement.listStyle ?? 'disc' },
+        marker: {
+          ...(explicitStyle !== undefined ? { explicitStyle } : {}),
+          kind: 'bulleted',
+          style:
+            resolveElementListStyle(listElement, defaultLevelStyles) ?? 'disc',
+        },
       };
     }
     case 'numbered': {
       return {
         ...base,
         marker: {
+          ...(explicitStyle !== undefined ? { explicitStyle } : {}),
           kind: 'numbered',
           number: ordinal(),
           restart: listElement.listRestart !== undefined,
-          style: listElement.listStyle ?? 'decimal',
+          style:
+            resolveElementListStyle(listElement, defaultLevelStyles) ??
+            'decimal',
         },
       };
     }
@@ -1283,6 +1305,20 @@ const compileStorySync = (
   const listInstalled =
     runtime.plugins[BaseListPlugin.name] !== undefined &&
     runtime.plugins[BaseListPlugin.name].enabled !== false;
+  const defaultLevelStyles: ListStyleScheme | undefined = (() => {
+    if (!listInstalled) return undefined;
+    if (!detachedSchema) {
+      const portal = editor.plugin(BaseListPlugin);
+
+      if (portal.installed) return portal.store.get().defaultLevelStyles;
+    }
+
+    return (
+      runtime.plugins[BaseListPlugin.name]?.initialState as
+        | { defaultLevelStyles?: ListStyleScheme }
+        | undefined
+    )?.defaultLevelStyles;
+  })();
 
   const storyRuntime: DocxStoryRuntime = (() => {
     const operationKey = {};
@@ -2816,7 +2852,8 @@ const compileStorySync = (
         id: typeof element.listId === 'string' ? element.listId : '',
         root,
         story: storyName,
-      }
+      },
+      defaultLevelStyles
     );
     const elementTargetKey = reviewTargetKey(root, 'element', path);
     const structureRevision = review?.structuresByTarget.get(elementTargetKey);
@@ -2852,7 +2889,8 @@ const compileStorySync = (
           id: typeof prevElement.listId === 'string' ? prevElement.listId : '',
           root,
           story: storyName,
-        }
+        },
+        defaultLevelStyles
       );
       if (structureKind === 'wrap' && element.type === 'blockquote') {
         previousStyle = 'Normal';

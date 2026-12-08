@@ -11,12 +11,16 @@ import { createListId } from './listIdentity.internal';
 import {
   getDocumentListMarker,
   getDocumentListOrdinal,
+  isCompatibleLevelLabel,
+  isCompatibleLevelStyle,
   isListLevels,
   isListOrdinal,
   isListType,
   type LIST_FIELDS,
   listItemDepth,
   normalizeListStyle,
+  resolveDefaultListStyle,
+  type ListStyleScheme,
 } from './listIndex.internal';
 
 const isHtmlList = (node: globalThis.Node) =>
@@ -115,12 +119,15 @@ const readListLevels = (value: string | undefined) => {
 
 export const decodeListHtmlProperties = ({
   element,
+  pluginState,
   preserve,
 }: {
   element: HTMLElement;
+  pluginState?: Readonly<{ defaultLevelStyles?: ListStyleScheme }>;
   preserve: (...attributes: readonly string[]) => void;
 }) => {
   const listParent = element.closest('ul, ol') as HTMLElement | null;
+  const scheme = pluginState?.defaultLevelStyles;
   const readNumber = (value: null | string | undefined) => {
     if (!value) return undefined;
     const parsed = Number(value);
@@ -151,30 +158,14 @@ export const decodeListHtmlProperties = ({
   const encodedIndent = readNumber(
     element.getAttribute('data-editor-html-indent')
   );
-  const levelStyle =
-    encodedIndent !== undefined
-      ? listLevels?.[String(encodedIndent)]?.style
-      : undefined;
+  const depth =
+    encodedIndent ?? (listParent ? getHtmlListDepth(listParent) : 1);
+  const levelRule = listLevels?.[String(Math.max(1, depth))];
   const isCustomCssMarker =
     cssListStyle !== undefined &&
     (cssListStyle === 'none' ||
       cssListStyle.startsWith('"') ||
       cssListStyle.startsWith("'"));
-  const inheritedCssStyle =
-    isCustomCssMarker ||
-    (encodedListType &&
-      !rawListStyle &&
-      levelStyle !== undefined &&
-      cssListStyle === levelStyle)
-      ? undefined
-      : cssListStyle;
-  const listStyle = rawListStyle || inheritedCssStyle || undefined;
-  const standaloneListType = listParent
-    ? undefined
-    : listStyle === undefined ||
-        BULLETED_LIST_STYLES.some((style) => style === listStyle)
-      ? 'bulleted'
-      : 'numbered';
   const listType = encodedListType
     ? encodedListType
     : checked !== undefined
@@ -183,10 +174,41 @@ export const decodeListHtmlProperties = ({
         ? 'numbered'
         : listParent?.tagName === 'UL'
           ? 'bulleted'
-          : standaloneListType;
+          : listParent
+            ? undefined
+            : (rawListStyle ||
+                  (!isCustomCssMarker ? cssListStyle : undefined)) ===
+                  undefined ||
+                BULLETED_LIST_STYLES.some(
+                  (style) =>
+                    style ===
+                    (rawListStyle ||
+                      (!isCustomCssMarker ? cssListStyle : undefined))
+                )
+              ? 'bulleted'
+              : 'numbered';
+  const levelStyle =
+    listType && isCompatibleLevelStyle(listType, levelRule?.style)
+      ? levelRule?.style
+      : undefined;
+  const inheritedDefaultStyle = listType
+    ? (levelStyle ?? resolveDefaultListStyle(listType, depth, scheme))
+    : undefined;
+  const inheritedCssStyle =
+    isCustomCssMarker ||
+    (encodedListType &&
+      !rawListStyle &&
+      inheritedDefaultStyle !== undefined &&
+      cssListStyle === inheritedDefaultStyle)
+      ? undefined
+      : cssListStyle;
+  const listStyle = rawListStyle || inheritedCssStyle || undefined;
+  const keepExplicitOverBulletLabel =
+    listType === 'bulleted' &&
+    isCompatibleLevelLabel('bulleted', levelRule?.label);
   const normalizedListStyle =
-    listType && (!listLevels || levelStyle === undefined)
-      ? normalizeListStyle(listType, listStyle)
+    listType && !rawListStyle && !keepExplicitOverBulletLabel
+      ? normalizeListStyle(listType, listStyle, inheritedDefaultStyle)
       : listStyle;
   const listId = element.getAttribute('data-editor-html-list-id');
 
@@ -439,6 +461,29 @@ const findLeadingTaskTextNode = (item: HTMLElement): globalThis.Text | null => {
   return null;
 };
 
+const findLeadingInlineTextNode = (
+  node: globalThis.Node
+): globalThis.Text | null => {
+  let current: globalThis.Node | null = node;
+
+  while (current) {
+    if (current.nodeType === current.TEXT_NODE) {
+      return current as globalThis.Text;
+    }
+    if (
+      current.nodeType === current.ELEMENT_NODE &&
+      !isListBlockBoundary(current)
+    ) {
+      current = current.firstChild;
+      continue;
+    }
+
+    return null;
+  }
+
+  return null;
+};
+
 const extractLeadingTextTaskMarker = (item: HTMLElement): boolean | null => {
   if (item.parentElement?.tagName !== 'UL') return null;
   const textNode = findLeadingTaskTextNode(item);
@@ -453,12 +498,40 @@ const extractLeadingTextTaskMarker = (item: HTMLElement): boolean | null => {
   const hadTrailingSpace = /[ \t\u00A0]$/.test(match[0]);
 
   if (!hadTrailingSpace) {
-    let sibling = textNode.nextSibling;
+    // Walk up through any inline wrappers (e.g. <span>[ ]</span><strong>NoSpace</strong>)
+    // to check whether non-boundary content immediately follows without whitespace.
+    let current: globalThis.Node | null = textNode;
 
-    while (sibling && isWhitespaceTextNode(sibling)) {
-      sibling = sibling.nextSibling;
+    while (current && current !== item) {
+      let sibling = current.nextSibling;
+
+      if (sibling) {
+        const leadingText = findLeadingInlineTextNode(sibling);
+
+        if (
+          leadingText &&
+          /^[ \t\r\n\u00A0]/.test(leadingText.textContent ?? '')
+        ) {
+          if (isWhitespaceTextNode(leadingText)) {
+            leadingText.remove();
+          } else {
+            leadingText.textContent = (leadingText.textContent ?? '').replace(
+              /^[ \t\r\n\u00A0]+/,
+              ''
+            );
+          }
+          break;
+        }
+        while (sibling && isWhitespaceTextNode(sibling)) {
+          sibling = sibling.nextSibling;
+        }
+        if (sibling) {
+          if (!isListBlockBoundary(sibling)) return null;
+          break;
+        }
+      }
+      current = current.parentNode;
     }
-    if (sibling && !isListBlockBoundary(sibling)) return null;
   }
 
   const trimmedRemainder = hadTrailingSpace ? remainder : remainder.trimStart();
@@ -598,41 +671,58 @@ export const encodeListHtml = <TContent>({
   content,
   document,
   node,
+  pluginState,
   preserve,
   root,
 }: {
   content: TContent;
   document: EditorDocumentValue;
   node: Element;
+  pluginState?: Readonly<{ defaultLevelStyles?: ListStyleScheme }>;
   preserve: (...keys: ReadonlyArray<(typeof LIST_FIELDS)[number]>) => void;
   root: RootKey;
 }) => {
-  preserve(
-    'checked',
-    'listId',
-    'listLevels',
-    'listRestart',
-    'listStart',
-    'listStyle',
-    'listType'
-  );
+  preserve('checked', 'listLevels', 'listRestart', 'listStart', 'listType');
   const checked = typeof node.checked === 'boolean' ? node.checked : undefined;
+  const listId =
+    typeof node.listId === 'string' && node.listId.length > 0
+      ? node.listId
+      : undefined;
   const listRestart = isListOrdinal(node.listRestart)
     ? node.listRestart
     : undefined;
   const listStart = isListOrdinal(node.listStart) ? node.listStart : undefined;
   const listStyle =
-    typeof node.listStyle === 'string' ? node.listStyle : undefined;
+    typeof node.listStyle === 'string' && node.listStyle.length > 0
+      ? node.listStyle
+      : undefined;
+
+  if (listId !== undefined) preserve('listId');
+  if (listStyle !== undefined) preserve('listStyle');
+
   const listType = isListType(node.listType) ? node.listType : undefined;
+  const scheme = pluginState?.defaultLevelStyles;
   const ordinal = getDocumentListOrdinal(document, root, node);
+  const resolvedMarker = listType
+    ? getDocumentListMarker(document, root, node, scheme)
+    : undefined;
   const levelRule = isListLevels(node.listLevels)
     ? node.listLevels[String(Math.max(1, listItemDepth(node)))]
     : undefined;
-  const resolvedMarker =
-    listStyle === undefined && (levelRule?.style || levelRule?.label)
-      ? getDocumentListMarker(document, root, node)
-      : undefined;
-  const htmlListStyleType = listStyle ?? resolvedMarker?.cssStyle;
+  const defaultFlatStyle =
+    listType === 'numbered'
+      ? 'decimal'
+      : listType === 'bulleted'
+        ? 'disc'
+        : 'none';
+  const htmlListStyleType =
+    resolvedMarker &&
+    (listStyle !== undefined ||
+      resolvedMarker.label !== undefined ||
+      levelRule?.style !== undefined ||
+      resolvedMarker.cssStyle !== defaultFlatStyle)
+      ? resolvedMarker.cssStyle
+      : listStyle;
 
   return {
     attributes: {
@@ -650,8 +740,7 @@ export const encodeListHtml = <TContent>({
             typeof node.indent === 'number' ? node.indent : undefined,
           // An empty id marks the root's default list, so a paste keeps
           // those items in one list instead of regrouping them by element.
-          'data-editor-html-list-id':
-            typeof node.listId === 'string' ? node.listId : '',
+          'data-editor-html-list-id': listId ?? '',
           'data-editor-html-list-levels': isListLevels(node.listLevels)
             ? JSON.stringify(node.listLevels)
             : undefined,

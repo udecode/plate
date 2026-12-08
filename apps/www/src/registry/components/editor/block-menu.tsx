@@ -831,7 +831,9 @@ function LayoutItems({
               Restart numbering
             </Item>
           </MenuMatch>
-          <MenuMatch terms={['Continue numbering']}>
+          <MenuMatch
+            terms={['Continue previous numbering', 'Continue numbering']}
+          >
             <Item
               disabled={!state.can.continueNumbering}
               onSelect={() => {
@@ -843,7 +845,7 @@ function LayoutItems({
               }}
             >
               <ListOrderedIcon />
-              Continue numbering
+              Continue previous numbering
             </Item>
           </MenuMatch>
         </>

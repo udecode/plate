@@ -20,11 +20,12 @@ List turns supported blocks into flat list items. Kind, marker style, list ident
 - listType is bulleted, numbered, or task.
 - listStyle optionally selects a CSS marker.
 - listId names the list an item belongs to. A list counts on past other blocks, and two lists can interleave.
-- listLevels holds a list's per-level start and restart rules, as Word stores them.
+- listLevels holds a list's per-level start, restart, style, and label rules, as Word stores them.
+- defaultLevelStyles configures editor-wide default bullet and number styles per nesting depth via `ListStyleScheme`.
 - listStart applies when the item opens its level; listRestart forces the item's number.
 - checked belongs to task items. Press `Mod+Enter` to toggle a task, and `Enter` at the end of a checked task starts an unchecked task.
-- Display ordinals are derived without rewriting following nodes.
-- Restart numbering and Continue numbering commands.
+- Display ordinals and compound outline labels (`1.1.`, `1.1.1.`) are derived without rewriting following nodes.
+- Restart numbering and Continue previous numbering commands.
 - Markdown rules cover bullets, numbers, and tasks.
 
 </PackageInfo>
@@ -86,7 +87,26 @@ const value = [
 ];
 ~~~
 
-The third block does not store 5. Plate derives it with `editor.plugin(ListPlugin).read.ordinal(at)`, where `at` is the item's path, node or key; a static renderer that already knows the path passes it.
+The third block does not store 5. Plate derives its marker with `editor.plugin(ListPlugin).read.marker(at)` (or numeric count alone with `read.ordinal(at)`), where `at` is the item's path, node, or key; a static renderer that already knows the path passes it.
+
+### Level styles and compound markers
+
+Configure default per-depth styles on `ListPlugin` (or `BaseListPlugin`) with `initialState.defaultLevelStyles`:
+
+~~~ts
+import { ListPlugin } from 'platejs/react';
+
+ListPlugin.configure({
+  initialState: {
+    defaultLevelStyles: {
+      bulleted: ['disc', 'circle', 'square'],
+      numbered: ['decimal', 'lower-alpha', 'lower-roman'],
+    },
+  },
+});
+~~~
+
+Marker resolution checks explicit `listStyle` on the item first, then `listLevels[depth].style` and `listLevels[depth].label`, then `defaultLevelStyles`. A `label` template such as `'%1.%2.'` expands `%N` tokens from active ancestor ordinals without writing derived text into the document.
 
 ### Numbering
 
@@ -114,6 +134,13 @@ const indent = editor.plugin(IndentPlugin);
 
 list.update.set({ type: 'bulleted', style: 'square' });
 list.update.set({ type: 'numbered', style: null });
+list.update.set({
+  levels: {
+    1: { label: '%1.', style: 'decimal' },
+    2: { label: '%1.%2.', style: 'decimal' },
+  },
+  type: 'numbered',
+});
 list.update.set({ type: 'task', checked: true });
 
 list.update.toggle({ type: 'bulleted' });
@@ -135,9 +162,12 @@ list.read.isActive({ style: 'upper-roman', type: 'numbered' });
 
 `set` applies list semantics without toggling an existing list off. Omitting `style`
 preserves an item's current `listStyle` when it already has the same `listType`,
-and `style: null` resets to the default marker. For tasks, `checked` sets the
-task state explicitly. Passing an explicit `at` updates only that target without
-expanding to sibling items in the run.
+and `style: null` resets to the default marker. Passing `levels` applies a plain
+`ListLevels` record across matching `(listId, listType)` members (splitting into a
+fresh `listId` when peers are locked or have another kind, and scoping id-less runs
+to the contiguous list run); passing `levels: null` clears `listLevels`. For tasks,
+`checked` sets the task state explicitly. Passing an explicit `at` updates only that
+target without expanding to sibling items in the run.
 
 `toggle` sets or removes a list kind on matching writable blocks; it removes the
 list only when every targeted block already has that `type`.
@@ -187,7 +217,7 @@ nothing once its text no longer fits.
 
 ## HTML and Markdown
 
-HTML ul and ol tags map to listType. Explicit CSS list-style-type maps to listStyle. Plate HTML names each item's list with `data-list-id` and its level rules with `data-list-levels`. Each paste or parse gives every source list a fresh id, so a pasted list never joins an unrelated list that shares its id. The first top-level pasted list joins the target list when their kind and heading role match. Its root items take the target marker style. Copied siblings land at the target item's depth, and children keep their depth relative to a copied parent. A list-led paste of multiple blocks or a closed slice keeps the first item's type in an empty paragraph or heading, including inside a quote, table cell or column when the schema allows it. An empty line below a compatible list continues that list. The empty target's own start and restart take precedence over copied values. A list that lives only inside a pasted table keeps its own id. In other HTML, each ul or ol is one list. An ol whose start continues the previous ol at its depth joins it, and the first nested list under an item joins that item's list. Word HTML keeps Word's list identity. A list drawn inside its block, such as `<h2><ol data-list-id="…"><li>…</li></ol></h2>` from the static kit, reads back as that block with its list fields, and an item's own `data-list-style` wins over its list's marker.
+HTML ul and ol tags map to listType. Explicit CSS list-style-type maps to listStyle. Plate HTML names each item's list with `data-editor-html-list-id` and its level rules with `data-editor-html-list-levels`. Each paste or parse gives every source list a fresh id, so a pasted list never joins an unrelated list that shares its id. The first top-level pasted list joins the target list when their kind and heading role match. Its root items take the target marker style. Copied siblings land at the target item's depth, and children keep their depth relative to a copied parent. A list-led paste of multiple blocks or a closed slice keeps the first item's type in an empty paragraph or heading, including inside a quote, table cell or column when the schema allows it. An empty line below a compatible list continues that list. The empty target's own start and restart take precedence over copied values. A list that lives only inside a pasted table keeps its own id. In other HTML, each ul or ol is one list. An ol whose start continues the previous ol at its depth joins it, and the first nested list under an item joins that item's list. Word HTML keeps Word's list identity. A list drawn inside its block, such as `<h2><ol data-editor-html-list-id="…"><li>…</li></ol></h2>` from the static kit, reads back as that block with its list fields, and an item's own `data-editor-html-list-style` wins over its list's marker.
 
 A custom object whose body lives in a separate content root needs a whole-object copy to preserve that body. Copying only its caption can omit the body; that partial copy does not guarantee the object type or list numbering.
 
@@ -235,9 +265,11 @@ The parse reports either change, so `lossPolicy: 'reject'` refuses it.
 | --- | --- |
 | `ListType` | Type union `'bulleted' \| 'numbered' \| 'task'`. |
 | `ListStyle` | Type union for CSS `list-style-type` markers. |
-| `ListLevel` / `ListLevels` | Per-level start and restart rule types for Word-compatible lists. |
+| `ListLevel` / `ListLevels` | Per-level `start`, `restartAfter`, `style`, and `label` rule types for multi-level and Word-compatible lists. |
+| `ListStyleScheme` | Editor-wide `defaultLevelStyles` configuration with `bulleted` and `numbered` style arrays. |
+| `ListMarker` | Resolved marker object returned by `read.marker(at)` (`type`, `style`, `cssStyle`, optional `ordinal`, optional `label`). |
 | `ListDefinition` | Typed list-definition interface. |
-| `update.set(options)` | Apply list kind, optional `style` (`null` resets), or task `checked` state without toggling off. |
+| `update.set(options)` | Apply list kind, optional `style` (`null` resets), optional `levels` (`null` clears), or task `checked` state without toggling off. |
 | `update.toggle(options)` | Toggle a list kind on or off for matching writable blocks. |
 | `update.restart(options?)` | Force the selected numbered item's number; `start` defaults to 1. |
 | `update.continue(options?)` | Remove the selected item's restart, or join the list to the previous one from its first item. |
@@ -245,6 +277,7 @@ The parse reports either change, so `lossPolicy: 'reject'` refuses it.
 | `update.insert(input, options?)` | Insert a list item with owned construction and placement. |
 | `update.upsert(input, options?)` | Insert or replace an empty block with a list item unless the target already matches `input.type`. |
 | `read.isActive(options)` | Check whether the current selection contains a list item matching `type` and optional `style`. |
+| `read.marker(at)` | Derive an item's resolved `ListMarker` (style, CSS style, ordinal, and expanded compound label). |
 | `read.ordinal(at)` | Derive a numbered item's display ordinal, or `undefined` when `at` is not a numbered item in the editor's root. |
 
 ## Verified behavior
