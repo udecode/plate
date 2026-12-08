@@ -290,6 +290,7 @@ const mountIntoContainer = (element: React.ReactNode) => {
 
 const witnesses = {
   blockFlowCompositionVerified: false,
+  blockFlowIslandUnmountClaimVerified: false,
   blockFlowNestedIslandTransitionsVerified: false,
   blockFlowSelectionExportVerified: false,
   focusRerenderVerified: false,
@@ -1763,6 +1764,83 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
       }
     },
   },
+  {
+    id: 'block-flow-island-unmount-claim',
+    run: async () => {
+      const editor = createEditor({
+        initialValue: [{ children: [{ text: '' }], type: 'paragraph' }],
+      });
+      const renderComposer = (readOnly: boolean) =>
+        React.createElement(
+          EditorRoot,
+          { editor, readOnly },
+          React.createElement(EditorContent, {
+            placeholder: 'Write a reply...',
+          })
+        );
+      const mounted = mountIntoContainer(renderComposer(false));
+
+      try {
+        await act(async () => {
+          await Promise.resolve();
+        });
+        const editable = mounted.container.querySelector(
+          '[data-editor="true"]'
+        );
+
+        assert.ok(editable, 'Expected editable root to mount');
+        assert.equal(editable.children.length, 1);
+
+        await act(async () => {
+          editor.update((tx) => {
+            tx.selection.set({
+              anchor: { offset: 0, path: [0, 0] },
+              focus: { offset: 0, path: [0, 0] },
+            });
+            tx.text.insert('F10 focus check');
+          });
+          await Promise.resolve();
+        });
+        assert.equal(editable.children.length, 1);
+        assert.equal(editable.textContent, 'F10 focus check');
+
+        // Schema recheck promotes the placeholder-backed root island to a native
+        // block and unmounts the island via EditableBlockFlow local state; the
+        // commit must be claimed so DOMIntegrityObserver does not re-insert it.
+        await act(async () => {
+          mounted.root.render(renderComposer(true));
+          await Promise.resolve();
+        });
+        assert.equal(
+          editable.children.length,
+          1,
+          `Expected 1 root block after promoting root island on readOnly=true, got ${editable.children.length}`
+        );
+        assert.equal(editable.textContent, 'F10 focus check');
+
+        await act(async () => {
+          editor.update((tx) => {
+            tx.value.replace({
+              children: [{ children: [{ text: '' }], type: 'paragraph' }],
+              selection: null,
+            });
+          });
+          mounted.root.render(renderComposer(false));
+          await Promise.resolve();
+        });
+        assert.equal(
+          editable.children.length,
+          1,
+          `Expected 1 root block after reset and readOnly=false, got ${editable.children.length}`
+        );
+        assert.equal(editable.textContent, 'Write a reply...');
+
+        witnesses.blockFlowIslandUnmountClaimVerified = true;
+      } finally {
+        mounted.unmount();
+      }
+    },
+  },
 ];
 
 // Non-vacuous calibration: prove every invariant assertion fails on a violation.
@@ -1830,7 +1908,7 @@ for (const entry of cases) {
 }
 
 if (!selectedCase) {
-  assertReached('casesRun', casesRun >= 9, `casesRun=${casesRun}`);
+  assertReached('casesRun', casesRun >= 10, `casesRun=${casesRun}`);
   assertReached(
     'ssrNestedDepthVerified',
     witnesses.ssrNestedDepthVerified >= 16,
@@ -1868,6 +1946,10 @@ if (!selectedCase) {
   assertReached(
     'blockFlowNestedIslandTransitionsVerified',
     witnesses.blockFlowNestedIslandTransitionsVerified
+  );
+  assertReached(
+    'blockFlowIslandUnmountClaimVerified',
+    witnesses.blockFlowIslandUnmountClaimVerified
   );
   assertReached(
     'virtualizedBlockFlowVerified',

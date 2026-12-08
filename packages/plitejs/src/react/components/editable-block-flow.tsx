@@ -108,6 +108,8 @@ export const EditableBlockFlow = ({
   useClaimEditableDOMCommit();
   const decorationStore = useDecorationManager();
   const selectorContext = useRequiredEditorSelectorContext();
+
+  useClaimEditableDOMCommit();
   const [commitTick, setCommitTick] = React.useState(0);
   const [rootIslands, setRootIslands] = React.useState<
     readonly RootIslandEntry[]
