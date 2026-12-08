@@ -139,7 +139,9 @@ vitest.config.*
 /tooling/scripts/check-bill-security.*
 /tooling/scripts/check-declaration-consumer.*
 /tooling/scripts/check-land-speed.*
+/tooling/scripts/check-prose-budget.*
 /tooling/scripts/land-speed-baseline.json
+/tooling/scripts/prose-budget-baseline.json
 /tooling/scripts/check-plite.*
 /tooling/scripts/check-plite-docs.*
 /tooling/scripts/check-plite-release-artifacts.test.mjs
