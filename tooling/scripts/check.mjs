@@ -2522,7 +2522,7 @@ export const steps = [
     cores: 4,
     private: true,
     run: 'pnpm check:table-grid',
-    light: true,
+    light: 'pnpm check:table-grid --light',
     invariant:
       'Every table grid command keeps exact slot coverage and routes cell content per the Table editing spec.',
     fix: "Fix packages/platejs/src/features/table/; debug with pnpm check:table-grid --case='<id>' and shrink baseline with --lower",
