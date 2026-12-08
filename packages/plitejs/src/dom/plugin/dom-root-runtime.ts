@@ -1217,6 +1217,246 @@ const isSlottedIntoShadowRoot = (
   return false;
 };
 
+type BoundarySubscriber = {
+  active: boolean;
+  filter: 'all' | 'inside' | 'outside';
+  listener: (event: Event, info: RootBoundaryEventInfo) => void;
+  order: number;
+  root: HTMLElement;
+};
+
+type SharedBoundaryHub = {
+  dispatch: (event: Event) => void;
+  insideByRoot: Map<HTMLElement, Set<BoundarySubscriber>>;
+  ordered: Set<BoundarySubscriber>;
+  outsideOrAll: Set<BoundarySubscriber>;
+};
+
+let nextBoundarySubscriberOrder = 0;
+
+const SHARED_BOUNDARY_HUBS = new WeakMap<
+  EventTarget,
+  Map<string, SharedBoundaryHub>
+>();
+
+const runWithImmediateStopTracking = (
+  event: Event,
+  trackStop: boolean,
+  invoke: (isStopped: () => boolean) => void
+) => {
+  if (!trackStop) {
+    invoke(() => false);
+
+    return;
+  }
+
+  let immediateStopped = false;
+  const ownDescriptor = Object.getOwnPropertyDescriptor(
+    event,
+    'stopImmediatePropagation'
+  );
+  const original = Reflect.get(event, 'stopImmediatePropagation');
+
+  Object.defineProperty(event, 'stopImmediatePropagation', {
+    configurable: true,
+    value() {
+      immediateStopped = true;
+      Reflect.apply(original, event, []);
+    },
+    writable: true,
+  });
+
+  try {
+    invoke(() => immediateStopped);
+  } finally {
+    if (ownDescriptor) {
+      Object.defineProperty(event, 'stopImmediatePropagation', ownDescriptor);
+    } else {
+      Reflect.deleteProperty(event, 'stopImmediatePropagation');
+    }
+  }
+};
+
+const reportHubError = (error: unknown) => {
+  queueMicrotask(() => {
+    throw error;
+  });
+};
+
+const isShadowRootLike = (node: Node): node is ShadowRoot =>
+  node.nodeType === 11 && 'host' in node;
+
+const subscribeSharedBoundaryEvent = (
+  target: EventTarget,
+  type: string,
+  capture: boolean,
+  subscriber: BoundarySubscriber
+): (() => void) => {
+  let byKey = SHARED_BOUNDARY_HUBS.get(target);
+
+  if (!byKey) {
+    byKey = new Map();
+    SHARED_BOUNDARY_HUBS.set(target, byKey);
+  }
+
+  const key = `${type}:${capture ? '1' : '0'}`;
+  let hub = byKey.get(key);
+
+  if (!hub) {
+    const insideByRoot = new Map<HTMLElement, Set<BoundarySubscriber>>();
+    const ordered = new Set<BoundarySubscriber>();
+    const outsideOrAll = new Set<BoundarySubscriber>();
+
+    const dispatch = (event: Event) => {
+      if (ordered.size === 0) return;
+
+      const path =
+        typeof event.composedPath === 'function' ? event.composedPath() : [];
+
+      if (outsideOrAll.size === 0) {
+        const matched: BoundarySubscriber[] = [];
+        const seen = new Set<BoundarySubscriber>();
+        const eventTarget = path[0] ?? event.target;
+
+        if (path.length > 0) {
+          for (const node of path) {
+            const set = insideByRoot.get(node as HTMLElement);
+
+            if (set) {
+              for (const sub of set) {
+                if (!seen.has(sub)) {
+                  seen.add(sub);
+                  matched.push(sub);
+                }
+              }
+            }
+          }
+        }
+        if (
+          isDOMNode(event.target) &&
+          (path.length === 0 || !path.includes(event.target))
+        ) {
+          let cursor: Node | null = event.target;
+
+          while (cursor) {
+            const set = insideByRoot.get(cursor as HTMLElement);
+
+            if (set) {
+              for (const sub of set) {
+                if (!seen.has(sub)) {
+                  seen.add(sub);
+                  matched.push(sub);
+                }
+              }
+            }
+            const nextParent: Node | null = cursor.parentNode;
+
+            cursor =
+              nextParent ?? (isShadowRootLike(cursor) ? cursor.host : null);
+          }
+        }
+
+        if (matched.length === 0) return;
+        if (matched.length > 1) {
+          matched.sort((a, b) => a.order - b.order);
+        }
+
+        runWithImmediateStopTracking(event, matched.length > 1, (isStopped) => {
+          for (const sub of matched) {
+            if (isStopped()) break;
+
+            if (!sub.active) continue;
+            try {
+              sub.listener(event, { inRoot: true, target: eventTarget });
+            } catch (error) {
+              if (matched.length === 1) throw error;
+              reportHubError(error);
+            }
+          }
+        });
+
+        return;
+      }
+
+      const pathSet =
+        path.length > 0 && ordered.size > 1 ? new Set(path) : null;
+      const domTarget = isDOMNode(event.target) ? event.target : null;
+      const targetRootNode = domTarget ? domTarget.getRootNode() : null;
+      const snapshot = [...ordered];
+
+      runWithImmediateStopTracking(event, snapshot.length > 1, (isStopped) => {
+        for (const sub of snapshot) {
+          if (isStopped()) break;
+
+          if (!sub.active) continue;
+          const inPath = pathSet
+            ? pathSet.has(sub.root)
+            : path.length > 0 && path.includes(sub.root);
+          const inRoot =
+            inPath ||
+            (domTarget !== null &&
+              (targetRootNode === sub.root.getRootNode()
+                ? sub.root.contains(domTarget)
+                : containsShadowAware(sub.root, domTarget)));
+
+          if (sub.filter === 'inside' && !inRoot) continue;
+          if (sub.filter === 'outside' && inRoot) continue;
+
+          const resolvedTarget = inRoot
+            ? (path[0] ?? event.target)
+            : event.target;
+
+          try {
+            sub.listener(event, { inRoot, target: resolvedTarget });
+          } catch (error) {
+            if (snapshot.length === 1) throw error;
+            reportHubError(error);
+          }
+        }
+      });
+    };
+
+    hub = { dispatch, insideByRoot, ordered, outsideOrAll };
+    target.addEventListener(type, dispatch, capture);
+    byKey.set(key, hub);
+  }
+
+  hub.ordered.add(subscriber);
+  if (subscriber.filter === 'inside') {
+    let byRoot = hub.insideByRoot.get(subscriber.root);
+
+    if (!byRoot) {
+      byRoot = new Set();
+      hub.insideByRoot.set(subscriber.root, byRoot);
+    }
+    byRoot.add(subscriber);
+  } else {
+    hub.outsideOrAll.add(subscriber);
+  }
+
+  return () => {
+    if (!subscriber.active) return;
+    subscriber.active = false;
+    hub.ordered.delete(subscriber);
+    if (subscriber.filter === 'inside') {
+      const byRoot = hub.insideByRoot.get(subscriber.root);
+
+      if (byRoot) {
+        byRoot.delete(subscriber);
+        if (byRoot.size === 0) {
+          hub.insideByRoot.delete(subscriber.root);
+        }
+      }
+    } else {
+      hub.outsideOrAll.delete(subscriber);
+    }
+    if (hub.ordered.size === 0 && byKey.get(key) === hub) {
+      target.removeEventListener(type, hub.dispatch, capture);
+      byKey.delete(key);
+    }
+  };
+};
+
 export const observeRootBoundaryEvent = <K extends keyof DocumentEventMap>(
   root: HTMLElement,
   type: K,
@@ -1237,53 +1477,33 @@ export const observeRootBoundaryEvent = <K extends keyof DocumentEventMap>(
   const closedRoots = allShadowRoots.filter(
     (shadowRoot) => shadowRoot.mode === 'closed'
   );
-  const emit = (event: Event, inRoot: boolean, target: EventTarget | null) => {
-    if (filter === 'inside' && !inRoot) return;
-    if (filter === 'outside' && inRoot) return;
-    listener(event as DocumentEventMap[K], { inRoot, target });
-  };
 
   if (filter === 'inside') {
     const insideTarget: EventTarget = allShadowRoots[0] ?? outerTarget;
-    const handleInner = (event: Event) => {
-      const path =
-        typeof event.composedPath === 'function' ? event.composedPath() : [];
 
-      if (
-        !path.includes(root) &&
-        !(isDOMNode(event.target) && containsShadowAware(root, event.target))
-      ) {
-        return;
-      }
-
-      emit(event, true, path[0] ?? event.target);
-    };
-
-    insideTarget.addEventListener(type, handleInner, capture);
-
-    return () => {
-      insideTarget.removeEventListener(type, handleInner, capture);
-    };
+    return subscribeSharedBoundaryEvent(insideTarget, type, capture, {
+      active: true,
+      filter: 'inside',
+      listener: listener as (event: Event, info: RootBoundaryEventInfo) => void,
+      order: (nextBoundarySubscriberOrder += 1),
+      root,
+    });
   }
 
   if (closedRoots.length === 0) {
-    const handleOuter = (event: Event) => {
-      const path =
-        typeof event.composedPath === 'function' ? event.composedPath() : [];
-      const inRoot =
-        path.includes(root) ||
-        (isDOMNode(event.target) && containsShadowAware(root, event.target));
-      const target = inRoot ? (path[0] ?? event.target) : event.target;
-
-      emit(event, inRoot, target);
-    };
-
-    outerTarget.addEventListener(type, handleOuter, capture);
-
-    return () => {
-      outerTarget.removeEventListener(type, handleOuter, capture);
-    };
+    return subscribeSharedBoundaryEvent(outerTarget, type, capture, {
+      active: true,
+      filter,
+      listener: listener as (event: Event, info: RootBoundaryEventInfo) => void,
+      order: (nextBoundarySubscriberOrder += 1),
+      root,
+    });
   }
+
+  const emit = (event: Event, inRoot: boolean, target: EventTarget | null) => {
+    if (filter === 'outside' && inRoot) return;
+    listener(event as DocumentEventMap[K], { inRoot, target });
+  };
 
   const innermostRoot = allShadowRoots[0];
 

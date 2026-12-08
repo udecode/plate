@@ -1814,20 +1814,24 @@ type InitialScopedEntriesStructuralTemplate = Readonly<{
   order: number;
   requiredBy: ReadonlySet<string>;
   slotOwners: ReadonlySet<string>;
+  staticTemplate?: InitialScopedRecordTemplate;
 }>;
 
 type InitialScopedEntriesStructuralPlan = Readonly<{
+  allConflictRefs: ReadonlySet<PluginReference>;
   blueprintsByBase: WeakMap<object, InitialRegistryBlueprint>;
   entryChecks: ReadonlyArray<
     Readonly<{
-      conflictNames: readonly string[];
-      dependencyNames: readonly string[];
+      conflicts: readonly PluginReference[];
+      dependencies: readonly PluginReference[];
       name: string;
+      requiredRefs: readonly PluginReference[];
       sourcesLength: number;
     }>
   >;
   nextOrder: number;
   orderedTemplates: readonly InitialScopedEntriesStructuralTemplate[];
+  staticDescriptors: ReadonlySet<PluginReference>;
 }>;
 
 type InitialScopedEntriesTrieNode = {
@@ -1854,6 +1858,8 @@ const matchesStructuralScopedEntriesPlan = (
 ): boolean => {
   if (plan.entryChecks.length !== compiledEntries.length) return false;
 
+  const { allConflictRefs, staticDescriptors } = plan;
+
   for (let i = 0; i < compiledEntries.length; i += 1) {
     const check = plan.entryChecks[i];
     const entry = compiledEntries[i];
@@ -1869,18 +1875,40 @@ const matchesStructuralScopedEntriesPlan = (
       return false;
     }
 
+    if (
+      allConflictRefs.size > 0 &&
+      (allConflictRefs.has(entry.descriptor) ||
+        entry.sources.some((source) => allConflictRefs.has(source)))
+    ) {
+      return false;
+    }
+
+    if (
+      staticDescriptors.size > 0 &&
+      (staticDescriptors.has(entry.descriptor) ||
+        entry.sources.some((source) => staticDescriptors.has(source)))
+    ) {
+      return false;
+    }
+
+    for (const required of check.requiredRefs) {
+      if (entry.descriptor !== required && !entry.sources.includes(required)) {
+        return false;
+      }
+    }
+
     const deps = entry.definition.dependencies ?? [];
 
-    if (deps.length !== check.dependencyNames.length) return false;
+    if (deps.length !== check.dependencies.length) return false;
     for (let d = 0; d < deps.length; d += 1) {
-      if (deps[d].name !== check.dependencyNames[d]) return false;
+      if (deps[d] !== check.dependencies[d]) return false;
     }
 
     const conflicts = entry.definition.conflicts ?? [];
 
-    if (conflicts.length !== check.conflictNames.length) return false;
+    if (conflicts.length !== check.conflicts.length) return false;
     for (let c = 0; c < conflicts.length; c += 1) {
-      if (conflicts[c].name !== check.conflictNames[c]) return false;
+      if (conflicts[c] !== check.conflicts[c]) return false;
     }
   }
 
@@ -2008,21 +2036,42 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
 
       for (let i = 0; i < structuralPlan.orderedTemplates.length; i += 1) {
         const template = structuralPlan.orderedTemplates[i];
-        const entry = compiledEntries[template.entryIndex];
-        const record: PluginRecord = {
-          activation: null,
-          api: null,
-          createPortal: entry.createPortal,
-          definition: entry.definition,
-          descriptor: entry.descriptor,
-          editor: configurationEditor,
-          explicit: template.explicit,
-          order: template.order,
-          requiredBy: template.requiredBy,
-          slotOwners: template.slotOwners,
-          sources: entry.sources,
-          stamp: allocatePluginRecordStamp(),
-        };
+        const { staticTemplate } = template;
+        let record: PluginRecord;
+
+        if (staticTemplate) {
+          record = {
+            activation: null,
+            api: null,
+            createPortal: staticTemplate.createPortal,
+            definition: staticTemplate.definition,
+            descriptor: staticTemplate.descriptor,
+            editor: configurationEditor,
+            explicit: staticTemplate.explicit,
+            order: staticTemplate.order,
+            requiredBy: staticTemplate.requiredBy,
+            slotOwners: staticTemplate.slotOwners,
+            sources: staticTemplate.sources,
+            stamp: allocatePluginRecordStamp(),
+          };
+        } else {
+          const entry = getDefined(compiledEntries[template.entryIndex]);
+
+          record = {
+            activation: null,
+            api: null,
+            createPortal: entry.createPortal,
+            definition: entry.definition,
+            descriptor: entry.descriptor,
+            editor: configurationEditor,
+            explicit: template.explicit,
+            order: template.order,
+            requiredBy: template.requiredBy,
+            slotOwners: template.slotOwners,
+            sources: entry.sources,
+            stamp: allocatePluginRecordStamp(),
+          };
+        }
 
         nextRecords.set(template.name, record);
         installedRecords[i] = record;
@@ -2374,38 +2423,106 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
       );
     }
 
-    if (
-      structuralTrieNode &&
-      orderedForCache.length === compiledEntries.length
-    ) {
+    if (structuralTrieNode) {
+      const seenExplicitNames = new Set<string>();
       const indexByDescriptor = new Map<PluginReference, number>();
+      let uniqueExplicitNames = true;
 
       for (let i = 0; i < compiledEntries.length; i += 1) {
-        indexByDescriptor.set(compiledEntries[i].descriptor, i);
+        const { descriptor } = compiledEntries[i];
+
+        if (seenExplicitNames.has(descriptor.name)) {
+          uniqueExplicitNames = false;
+          break;
+        }
+        seenExplicitNames.add(descriptor.name);
+        indexByDescriptor.set(descriptor, i);
       }
+
       const mappedTemplates: InitialScopedEntriesStructuralTemplate[] = [];
-      let allDirect = true;
+      const staticDescriptors = new Set<PluginReference>();
+      let allDirect = uniqueExplicitNames;
 
-      for (const record of orderedForCache) {
-        const entryIndex = indexByDescriptor.get(record.descriptor);
+      if (allDirect) {
+        for (const record of orderedForCache) {
+          const entryIndex = indexByDescriptor.get(record.descriptor);
 
-        if (entryIndex === undefined) {
+          if (entryIndex !== undefined) {
+            mappedTemplates.push(
+              Object.freeze({
+                entryIndex,
+                explicit: record.explicit,
+                name: record.descriptor.name,
+                order: record.order,
+                requiredBy: record.requiredBy,
+                slotOwners: record.slotOwners,
+              })
+            );
+            continue;
+          }
+          if (
+            !seenExplicitNames.has(record.descriptor.name) &&
+            getPluginCompartmentOwner(record.descriptor) === undefined &&
+            getPluginCompartmentInput(record.descriptor) === undefined
+          ) {
+            staticDescriptors.add(record.descriptor);
+            mappedTemplates.push(
+              Object.freeze({
+                entryIndex: -1,
+                explicit: record.explicit,
+                name: record.descriptor.name,
+                order: record.order,
+                requiredBy: record.requiredBy,
+                slotOwners: record.slotOwners,
+                staticTemplate: Object.freeze({
+                  createPortal: record.createPortal,
+                  definition: record.definition,
+                  descriptor: record.descriptor,
+                  explicit: record.explicit,
+                  name: record.descriptor.name,
+                  order: record.order,
+                  requiredBy: record.requiredBy,
+                  slotOwners: record.slotOwners,
+                  sources: record.sources,
+                }),
+              })
+            );
+            continue;
+          }
           allDirect = false;
           break;
         }
-        mappedTemplates.push(
-          Object.freeze({
-            entryIndex,
-            explicit: record.explicit,
-            name: record.descriptor.name,
-            order: record.order,
-            requiredBy: record.requiredBy,
-            slotOwners: record.slotOwners,
-          })
-        );
       }
 
       if (allDirect) {
+        const allConflictRefs = new Set<PluginReference>();
+        const requiredRefsByEntry = compiledEntries.map(
+          () => new Set<PluginReference>()
+        );
+        const entryIndexByRef = new Map<PluginReference, number>();
+
+        for (let i = 0; i < compiledEntries.length; i += 1) {
+          const entry = compiledEntries[i];
+
+          entryIndexByRef.set(entry.descriptor, i);
+          for (const source of entry.sources) {
+            entryIndexByRef.set(source, i);
+          }
+        }
+
+        for (const record of orderedForCache) {
+          for (const conflict of record.definition.conflicts ?? []) {
+            allConflictRefs.add(conflict);
+          }
+          for (const dependency of record.definition.dependencies ?? []) {
+            const targetIndex = entryIndexByRef.get(dependency);
+
+            if (targetIndex !== undefined) {
+              requiredRefsByEntry[targetIndex].add(dependency);
+            }
+          }
+        }
+
         const blueprintsByBase = new WeakMap<
           object,
           InitialRegistryBlueprint
@@ -2418,23 +2535,26 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
           );
         }
         structuralTrieNode.value = Object.freeze({
+          allConflictRefs,
           blueprintsByBase,
           entryChecks: Object.freeze(
-            compiledEntries.map((entry) =>
+            compiledEntries.map((entry, index) =>
               Object.freeze({
-                conflictNames: Object.freeze(
-                  (entry.definition.conflicts ?? []).map((c) => c.name)
-                ),
-                dependencyNames: Object.freeze(
-                  (entry.definition.dependencies ?? []).map((d) => d.name)
-                ),
+                conflicts: Object.freeze([
+                  ...(entry.definition.conflicts ?? []),
+                ]),
+                dependencies: Object.freeze([
+                  ...(entry.definition.dependencies ?? []),
+                ]),
                 name: entry.descriptor.name,
+                requiredRefs: Object.freeze([...requiredRefsByEntry[index]]),
                 sourcesLength: entry.sources.length,
               })
             )
           ),
           nextOrder,
           orderedTemplates: Object.freeze(mappedTemplates),
+          staticDescriptors,
         });
       }
     }

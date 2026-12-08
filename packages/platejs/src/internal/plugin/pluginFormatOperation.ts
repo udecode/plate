@@ -11,6 +11,7 @@ import {
   type RootKey,
   type Value,
 } from '../../facade';
+import type { Editor } from '../../lib/editor';
 import type {
   AnyBasePlugin,
   PluginFormatContext,
@@ -25,6 +26,7 @@ import {
 } from '../utils/mergePlugins';
 import type { CompiledPlateModel } from './compilePlateModel';
 import { getPluginStore } from './pluginStore';
+import { registerPlateStateViewEditor } from './stateViewEditor.internal';
 
 const nodeAt = (
   nodes: readonly Descendant[],
@@ -204,6 +206,8 @@ export const createPluginFormatOperationContext = (
         getVocabulary: state.schema.getVocabulary,
         property: state.schema.property,
       }) satisfies PluginFormatSchemaView;
+
+      registerPlateStateViewEditor(schema, editor as unknown as Editor);
 
       contexts = new Map(
         plugins.map((candidate) => [

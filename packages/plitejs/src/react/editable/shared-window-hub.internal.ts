@@ -36,8 +36,18 @@ export const subscribeSharedTargetEvent = <TEvent extends Event = Event>(
     const nextListeners = new Set<HubListener>();
     const dispatch = (event: Event) => {
       if (nextListeners.size === 0) return;
-      for (const fn of [...nextListeners]) {
-        if (nextListeners.has(fn)) fn(event);
+      const snapshot = [...nextListeners];
+
+      for (const fn of snapshot) {
+        if (!nextListeners.has(fn)) continue;
+        try {
+          fn(event);
+        } catch (error) {
+          if (snapshot.length === 1) throw error;
+          queueMicrotask(() => {
+            throw error;
+          });
+        }
       }
     };
 

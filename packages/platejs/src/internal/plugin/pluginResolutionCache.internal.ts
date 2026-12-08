@@ -27,7 +27,7 @@ export const STATIC_PREFIX_PLUGIN_CACHE = new WeakMap<
   }>
 >();
 
-const RENDER_ONLY_CONFIG_KEYS = new Set<PropertyKey>([
+export const RENDER_ONLY_CONFIG_KEYS = new Set<PropertyKey>([
   'component',
   'decorate',
   'render',
@@ -101,6 +101,24 @@ const hasMatchingBaseDescriptor = (
   );
 };
 
+export const getRenderOnlyStaticBaseDescriptor = (
+  descriptor: AnyBasePlugin
+): AnyBasePlugin | undefined => {
+  const descriptorMeta = getPluginDescriptorMetadata(descriptor);
+  const baseDescriptor = descriptorMeta.baseDescriptor as
+    | AnyBasePlugin
+    | undefined;
+
+  if (
+    !baseDescriptor ||
+    !hasMatchingBaseDescriptor(descriptor, baseDescriptor)
+  ) {
+    return undefined;
+  }
+
+  return baseDescriptor;
+};
+
 export const tryResolveRenderOnlyConfiguredPlugin = <P extends AnyBasePlugin>(
   editor: Editor,
   descriptor: P,
@@ -164,7 +182,10 @@ export const tryResolveRenderOnlyConfiguredPlugin = <P extends AnyBasePlugin>(
 
   setPluginDescriptorMetadata(configured, {
     ...configuredMeta,
-    sourceReferences: descriptorMeta.sourceReferences,
+    sourceReferences: Object.freeze([
+      ...descriptorMeta.sourceReferences,
+      baseResolved.plugin,
+    ]),
   });
   markRenderOnlyBasePlugin(configured, baseResolved.plugin);
   const result = Object.freeze({

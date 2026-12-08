@@ -877,6 +877,24 @@ export const resolvePluginWithConfigurations = <P extends AnyBasePlugin>(
   });
 
   if (isStatic && !touchedSchemaInFormat) {
+    if (plugin.override && typeof plugin.override === 'object') {
+      const frozenOverride: Record<string, unknown> = Object.create(null);
+      let cloned = false;
+
+      for (const targetName of Object.keys(plugin.override)) {
+        const patch = plugin.override[targetName];
+
+        if (patch && typeof patch === 'object' && !Object.isFrozen(patch)) {
+          frozenOverride[targetName] = Object.freeze({ ...patch });
+          cloned = true;
+        } else {
+          frozenOverride[targetName] = patch;
+        }
+      }
+      if (cloned) {
+        Reflect.set(plugin, 'override', Object.freeze(frozenOverride));
+      }
+    }
     STATIC_RESOLVED_PLUGIN_CACHE.set(descriptor, result);
   }
 

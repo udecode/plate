@@ -11,10 +11,7 @@ import {
 } from '../utils/mergePlugins';
 import type { CompiledPlateModel } from './compilePlateModel';
 import { snapshotPluginState } from './pluginStore';
-import {
-  getRenderOnlyBasePlugin,
-  markRenderOnlyBasePlugin,
-} from './resolvePlugin';
+import { getRenderOnlyBasePlugin } from './resolvePlugin';
 
 type PluginDescriptorSnapshotContext = Readonly<{
   name: string;
@@ -451,6 +448,13 @@ const PUBLISHED_SINGLE_PLUGIN_CACHE = new WeakMap<
   CachedSinglePublishedPlugin[]
 >();
 
+const PUBLISHED_RENDER_BASE_CACHE = new WeakMap<
+  AnyBasePlugin,
+  CachedSinglePublishedPlugin[]
+>();
+
+const RENDER_ONLY_OMITTED = Symbol('renderOnlyOmitted');
+
 export const publishPlatePluginDescriptors = (
   pluginList: readonly AnyBasePlugin[],
   model: CompiledPlateModel
@@ -562,21 +566,26 @@ export const publishPlatePluginDescriptors = (
     source: AnyBasePlugin,
     propertyKey: string | null | undefined
   ): AnyBasePlugin | undefined => {
-    const candidates = PUBLISHED_SINGLE_PLUGIN_CACHE.get(source);
+    for (const cache of [
+      PUBLISHED_SINGLE_PLUGIN_CACHE,
+      PUBLISHED_RENDER_BASE_CACHE,
+    ]) {
+      const candidates = cache.get(source);
 
-    if (!candidates) return undefined;
-    for (const candidate of candidates) {
-      if (
-        !candidate.hasSelfRef &&
-        candidate.propertyKey === propertyKey &&
-        candidate.referencedEntries.every(
-          ([refName, refPublished]) =>
-            (refPublished === undefined && !publishedByName.has(refName)) ||
-            (reusedNames.has(refName) &&
-              publishedByName.get(refName) === refPublished)
-        )
-      ) {
-        return candidate.published;
+      if (!candidates) continue;
+      for (const candidate of candidates) {
+        if (
+          !candidate.hasSelfRef &&
+          candidate.propertyKey === propertyKey &&
+          candidate.referencedEntries.every(
+            ([refName, refPublished]) =>
+              (refPublished === undefined && !publishedByName.has(refName)) ||
+              (reusedNames.has(refName) &&
+                publishedByName.get(refName) === refPublished)
+          )
+        ) {
+          return candidate.published;
+        }
       }
     }
 
@@ -625,7 +634,8 @@ export const publishPlatePluginDescriptors = (
               if (!baseDesc) continue;
               if (
                 RENDER_ONLY_SNAPSHOT_KEYS.has(key) &&
-                Reflect.get(plugin, key) !== Reflect.get(renderBase, key)
+                (Reflect.get(plugin, key) !== Reflect.get(renderBase, key) ||
+                  baseDesc.value === RENDER_ONLY_OMITTED)
               ) {
                 const rawValue = Reflect.get(plugin, key);
                 const nextValue =
@@ -661,7 +671,6 @@ export const publishPlatePluginDescriptors = (
               }
             }
             Object.freeze(published);
-            markRenderOnlyBasePlugin(published, renderBase);
 
             return;
           }
@@ -787,16 +796,68 @@ export const publishPlatePluginDescriptors = (
 
     Object.freeze(published);
 
-    if (renderBase) {
-      markRenderOnlyBasePlugin(published, renderBase);
-    }
-
     const entry: CachedSinglePublishedPlugin = Object.freeze({
       hasSelfRef,
       propertyKey: model.byName[plugin.name]?.propertyKey,
       published,
       referencedEntries: Object.freeze([...trackedRefs.entries()]),
     });
+
+    if (renderBase) {
+      const pluginKeys = Reflect.ownKeys(plugin);
+      const baseKeys = Reflect.ownKeys(renderBase);
+      let onlyRenderKeysDiffer = pluginKeys.length === baseKeys.length;
+
+      if (onlyRenderKeysDiffer) {
+        for (const key of pluginKeys) {
+          if (
+            !RENDER_ONLY_SNAPSHOT_KEYS.has(key) &&
+            Reflect.get(plugin, key) !== Reflect.get(renderBase, key)
+          ) {
+            onlyRenderKeysDiffer = false;
+            break;
+          }
+        }
+      }
+
+      if (onlyRenderKeysDiffer) {
+        const template = brandPluginDescriptor({} as AnyBasePlugin, renderBase);
+
+        for (const key of Reflect.ownKeys(published)) {
+          const desc = Object.getOwnPropertyDescriptor(published, key);
+
+          if (!desc) continue;
+          const value =
+            RENDER_ONLY_SNAPSHOT_KEYS.has(key) &&
+            Reflect.get(plugin, key) !== Reflect.get(renderBase, key)
+              ? RENDER_ONLY_OMITTED
+              : desc.value;
+
+          if (desc.enumerable && key !== '__proto__') {
+            (template as unknown as Record<PropertyKey, unknown>)[key] = value;
+          } else {
+            Object.defineProperty(template, key, {
+              enumerable: desc.enumerable,
+              value,
+            });
+          }
+        }
+        Object.freeze(template);
+        const templateEntry: CachedSinglePublishedPlugin = Object.freeze({
+          hasSelfRef,
+          propertyKey: model.byName[plugin.name]?.propertyKey,
+          published: template,
+          referencedEntries: entry.referencedEntries,
+        });
+        const renderList = PUBLISHED_RENDER_BASE_CACHE.get(renderBase);
+
+        if (renderList) {
+          if (renderList.length < 4) renderList.push(templateEntry);
+        } else {
+          PUBLISHED_RENDER_BASE_CACHE.set(renderBase, [templateEntry]);
+        }
+      }
+    }
     const list = PUBLISHED_SINGLE_PLUGIN_CACHE.get(plugin);
 
     if (list) {

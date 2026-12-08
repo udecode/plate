@@ -24,6 +24,7 @@ import {
   resolveTextParseLimits,
 } from '../../../internal/plugin/conversionLaws';
 import { createPluginFormatOperationContext } from '../../../internal/plugin/pluginFormatOperation';
+import { getRenderOnlyBasePlugin } from '../../../internal/plugin/pluginResolutionCache.internal';
 import { getPluginDescriptorMetadata } from '../../../internal/utils/mergePlugins';
 import type { Editor } from '../../editor';
 import { withProjectedFormatEditor } from '../../editor/withPlite';
@@ -354,8 +355,9 @@ export const compilePlateHtmlFormat = (
 
   for (const plugin of plugins) {
     if (plugin.name === HTML_PLUGIN_NAME) hasHtmlPlugin = true;
-    const contributions =
-      getPluginDescriptorMetadata(plugin).htmlMappingContributions;
+    const contributions = getPluginDescriptorMetadata(
+      getRenderOnlyBasePlugin(plugin) ?? plugin
+    ).htmlMappingContributions;
 
     if (contributions.length === 0) continue;
     let { children } = trieNode;
@@ -378,11 +380,14 @@ export const compilePlateHtmlFormat = (
     : undefined;
 
   if (!plan) {
+    const canonicalPlugins = plugins.map(
+      (plugin) => getRenderOnlyBasePlugin(plugin) ?? plugin
+    );
     const pluginsByName = new Map(
-      plugins.map((plugin) => [plugin.name, plugin] as const)
+      canonicalPlugins.map((plugin) => [plugin.name, plugin] as const)
     );
     const rules = Object.freeze(
-      plugins
+      canonicalPlugins
         .flatMap((plugin) =>
           getPluginDescriptorMetadata(plugin).htmlMappingContributions.flatMap(
             ({ factory, targetPlugin }) =>

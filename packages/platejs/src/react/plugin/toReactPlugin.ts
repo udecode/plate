@@ -1,4 +1,8 @@
-import { isRuntimePlugin, type RuntimePluginReference } from '../../facade';
+import {
+  isRuntimePlugin,
+  type RuntimePluginReference,
+  setPluginPortalFactory,
+} from '../../facade';
 import {
   brandPluginDescriptor,
   freezePluginDescriptorValue,
@@ -15,6 +19,7 @@ import type {
   PluginReference,
 } from '../../lib';
 import { assertNoPrepareDocument } from '../../lib/plugin/assertNoPrepareDocument.internal';
+import { createPlatePluginPortal } from '../../lib/plugin/createPluginContext.internal';
 import {
   assertAllowedPluginKeys,
   PLATE_PLUGIN_EXTEND_KEYS,
@@ -281,7 +286,8 @@ const callBaseMethod = (
 const wrapPlatePlugin = (
   basePlugin: AnyBasePlugin,
   binding: PlateBinding = {},
-  sourcePlugin?: AnyBasePlugin
+  sourcePlugin?: AnyBasePlugin,
+  configuredFrom?: AnyBasePlugin
 ): AnyBasePlugin => {
   const plugin = brandPluginDescriptor(
     { ...basePlugin, ...binding },
@@ -293,6 +299,7 @@ const wrapPlatePlugin = (
 
     setPluginDescriptorMetadata(plugin, {
       ...metadata,
+      ...(configuredFrom ? { baseDescriptor: configuredFrom } : {}),
       sourceReferences: Object.freeze([
         ...metadata.sourceReferences,
         sourcePlugin,
@@ -329,7 +336,7 @@ const wrapPlatePlugin = (
       normalizedInput
     );
 
-    return wrapPlatePlugin(nextBasePlugin, binding, plugin);
+    return wrapPlatePlugin(nextBasePlugin, binding, plugin, plugin);
   });
 
   Reflect.set(plugin, 'extend', (input: unknown) => {
@@ -368,6 +375,7 @@ const wrapPlatePlugin = (
   });
 
   Object.freeze(plugin);
+  setPluginPortalFactory(plugin, createPlatePluginPortal);
 
   return plugin;
 };

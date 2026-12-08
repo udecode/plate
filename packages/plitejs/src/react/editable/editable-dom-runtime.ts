@@ -87,7 +87,10 @@ import type {
   ResolvedBlockFold,
 } from '../decoration-source';
 import { readHistoryStepUndoRange } from '../history-step-views';
-import type { AndroidInputManager } from '../hooks/android-input-manager/android-input-manager';
+import {
+  type AndroidInputManager,
+  createAndroidInputManager,
+} from '../hooks/android-input-manager/android-input-manager';
 import {
   focusSelectionTarget,
   hasExpandedViewSelection,
@@ -110,6 +113,7 @@ import { isSelectionViewportBacked } from '../viewport-commands';
 import {
   type AndroidCompositionEndReason,
   finishAndroidComposition,
+  setAndroidCompositionLineRebuild,
 } from './android-composition';
 import { expandAtomicRangeForEdit } from './atomic-range-navigation';
 import { isElementDrawn } from './caret-engine';
@@ -167,6 +171,7 @@ import {
   toInternalRoot,
 } from './runtime-editor-api';
 import { readRuntimeText } from './runtime-live-state';
+import type { RuntimeSelectionChangeHandler } from './runtime-selection-engine';
 import { importUnreadPressCaret } from './runtime-selection-engine';
 import {
   readRuntimeSelection,
@@ -552,6 +557,13 @@ type EditableDOMRuntimeUpdate = {
   readOnly: boolean;
 };
 
+type EditableAndroidEngineBridge = Readonly<{
+  forceRender?: () => void;
+  onDOMSelectionChange: RuntimeSelectionChangeHandler;
+  rebuildLine: (lineKey: NodeKey) => void;
+  scheduleOnDOMSelectionChange: RuntimeSelectionChangeHandler;
+}>;
+
 /** Private imperative owner for one mounted editable root. */
 export class EditableDOMRuntime {
   readonly externalText = new ExternalTextRuntime(this);
@@ -559,7 +571,12 @@ export class EditableDOMRuntime {
   readonly renderContract = new RenderContractMonitor(this);
   readonly androidInputManagerRef: MutableCell<
     AndroidInputManager | null | undefined
-  > = { current: undefined };
+  > = { current: null };
+
+  private androidBridge: EditableAndroidEngineBridge | null = null;
+  private androidEngineActive = false;
+  private disposeAndroidHostFacts: (() => void) | null = null;
+  private stopAndroidCommits: (() => void) | null = null;
 
   readonly browserHandleNextId: MutableCell<number> = { current: 0 };
 
@@ -728,7 +745,7 @@ export class EditableDOMRuntime {
       },
       beforeRootTeardown: () => {
         runAllRuntimeSteps([
-          () => this.androidInputManagerRef.current?.prepareDOMTeardown(),
+          () => this.teardownAndroidEngine(),
           () => this.resetSchedulerBackedInputState(),
           () => this.detachNativeInputListeners(),
           () => this.clearModelSelectionDOMPreference(),
@@ -1363,6 +1380,10 @@ export class EditableDOMRuntime {
       throw error;
     }
     this.isSchedulerConnected = true;
+    this.disposeAndroidHostFacts = this.subscribeHostFacts(() => {
+      this.syncAndroidEngine();
+    });
+    this.syncAndroidEngine();
 
     return () => {
       this.destroy();
@@ -1371,11 +1392,101 @@ export class EditableDOMRuntime {
 
   destroy() {
     this.isSchedulerConnected = false;
+    this.disposeAndroidHostFacts?.();
+    this.disposeAndroidHostFacts = null;
     this.imperativeRootCommitHandler = null;
     this.disposeDecorationMutationBatcher?.();
     this.disposeDecorationMutationBatcher = null;
     supersedeEditableFocusRequests(this.editorValue);
-    this.rootRuntime.destroy();
+    try {
+      this.teardownAndroidEngine();
+    } finally {
+      this.rootRuntime.destroy();
+    }
+  }
+
+  updateAndroidBridge(bridge: EditableAndroidEngineBridge) {
+    this.androidBridge = bridge;
+    if (this.isSchedulerConnected && !this.androidEngineActive) {
+      this.syncAndroidEngine();
+    }
+  }
+
+  private syncAndroidEngine() {
+    if (
+      !this.isSchedulerConnected ||
+      !this.isAndroidHost ||
+      !this.androidBridge
+    ) {
+      this.teardownAndroidEngine();
+      return;
+    }
+
+    if (this.androidEngineActive) {
+      return;
+    }
+
+    const forwardSelectionChange = (
+      read: () => RuntimeSelectionChangeHandler | undefined
+    ): RuntimeSelectionChangeHandler =>
+      Object.assign(() => read()?.(), {
+        cancel: () => read()?.cancel(),
+        flush: () => read()?.flush(),
+      });
+
+    const manager = createAndroidInputManager({
+      editor: this.editorValue,
+      forceRender: () => this.androidBridge?.forceRender?.(),
+      inputController: this.inputController,
+      onDOMSelectionChange: forwardSelectionChange(
+        () => this.androidBridge?.onDOMSelectionChange
+      ),
+      rebuildLine: (lineKey) => this.androidBridge?.rebuildLine(lineKey),
+      receivedUserInput: this.receivedUserInput,
+      runPaste: this.runPaste,
+      scheduleOnDOMSelectionChange: forwardSelectionChange(
+        () => this.androidBridge?.scheduleOnDOMSelectionChange
+      ),
+      scheduleTask: this.domPhaseScheduler.schedule,
+    });
+
+    this.androidEngineActive = true;
+    this.publishAndroidInputManager(manager);
+    this.stopAndroidCommits = this.editorValue.subscribeCommit(
+      manager.handleCommit
+    );
+    setAndroidCompositionLineRebuild(
+      this.inputController,
+      (lineKey) => this.androidBridge?.rebuildLine(lineKey),
+      (callback) => this.runOwnedDOMMutation('composition', callback)
+    );
+    queueMicrotask(() => {
+      if (this.androidInputManagerRef.current === manager) {
+        manager.flush();
+      }
+    });
+  }
+
+  private teardownAndroidEngine() {
+    if (!this.androidEngineActive) return;
+
+    const manager = this.androidInputManagerRef.current ?? null;
+    const stopCommits = this.stopAndroidCommits;
+
+    this.androidEngineActive = false;
+    this.stopAndroidCommits = null;
+
+    try {
+      this.finishAndroidComposition('teardown');
+    } finally {
+      setAndroidCompositionLineRebuild(this.inputController, null);
+      try {
+        manager?.prepareDOMTeardown();
+      } finally {
+        stopCommits?.();
+        this.clearAndroidInputManager(manager);
+      }
+    }
   }
 
   hasMountedUnretainedDecorationNodeKey(nodeKeys: readonly NodeKey[]) {

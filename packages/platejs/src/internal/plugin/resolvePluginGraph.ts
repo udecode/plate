@@ -9,6 +9,7 @@ import {
   setPluginDescriptorMetadata,
 } from '../utils/mergePlugins';
 import {
+  getCandidateApplicationElementType,
   setCompiledPlatePluginCandidate,
   withCompiledPlatePluginCandidate,
 } from './compilePlateModel';
@@ -18,6 +19,14 @@ import {
   normalizePlatePluginSources,
   type PlatePluginSourceInput,
 } from './pluginDescriptorSnapshot';
+import {
+  buildGraphTemplate,
+  lookupGraphTrieNode,
+} from './pluginGraphTemplateCache.internal';
+import {
+  RENDER_ONLY_CONFIG_KEYS,
+  STATIC_RESOLVED_PLUGIN_CACHE,
+} from './pluginResolutionCache.internal';
 import {
   getRenderOnlyBasePlugin,
   inheritResolvedPluginCapabilities,
@@ -342,7 +351,10 @@ const applyWeakPluginOverrides = (
       );
       assertStaticPluginTopology(node.descriptor, node.resolved);
 
-      if (node.resolved.enabled === node.baseResolved.enabled) {
+      if (
+        node.resolved.enabled === node.baseResolved.enabled &&
+        Reflect.ownKeys(patch).every((key) => RENDER_ONLY_CONFIG_KEYS.has(key))
+      ) {
         markRenderOnlyBasePlugin(
           node.resolved,
           getRenderOnlyBasePlugin(node.baseResolved) ?? node.baseResolved
@@ -490,7 +502,8 @@ const mergeDuplicateRootOrigins = (
 
 const resolveAndSortPluginsCandidate = (
   editor: Editor,
-  sourceInput: PlatePluginSourceInput
+  sourceInput: PlatePluginSourceInput,
+  staticNodeNames?: Set<string>
 ): BasePlugins => {
   const sources = normalizePlatePluginSources(sourceInput);
   const sourceIndexByDescriptor = new WeakMap<object, number>();
@@ -835,6 +848,17 @@ const resolveAndSortPluginsCandidate = (
     setCompiledPlatePluginCandidate(editor, plugin);
   });
 
+  if (staticNodeNames) {
+    enabledNodes.forEach((node) => {
+      if (
+        isStaticPluginDescriptor(node.descriptor) &&
+        STATIC_RESOLVED_PLUGIN_CACHE.has(node.descriptor)
+      ) {
+        staticNodeNames.add(node.resolved.name);
+      }
+    });
+  }
+
   return ordered;
 };
 
@@ -865,22 +889,85 @@ export const resolveAndSortPlugins = (
     }
   }
 
+  const normalized = normalizePlatePluginSources(sources);
   const candidates = collectPlatePluginSourceCandidates(sources);
+  const hasApplicationElementTypeOverrides = candidates.some(
+    (candidate) =>
+      getCandidateApplicationElementType(editor, candidate) !== undefined
+  );
+  const trieNode = hasApplicationElementTypeOverrides
+    ? null
+    : lookupGraphTrieNode(normalized.baseCore, normalized.user);
+
+  if (trieNode?.template) {
+    const { slots } = trieNode.template;
+    const ordered = new Array<AnyBasePlugin>(slots.length);
+    let templateValid = true;
+
+    withCompiledPlatePluginCandidate(editor, candidates, () => {
+      for (let i = 0; i < slots.length; i += 1) {
+        const slot = slots[i];
+
+        if (slot.kind === 'static') {
+          ordered[i] = slot.plugin;
+          setCompiledPlatePluginCandidate(editor, slot.plugin);
+          continue;
+        }
+        const descriptor =
+          slot.role === 'user'
+            ? normalized.user[slot.inputIndex]
+            : normalized.baseCore[slot.inputIndex];
+        const resolved = resolvePluginWithConfigurations(editor, descriptor);
+
+        assertStaticPluginTopology(descriptor, resolved.plugin);
+        if (
+          slot.kind === 'dynamic' &&
+          (resolved.plugin.enabled === false ||
+            resolved.plugin.conflicts.length > 0 ||
+            Reflect.ownKeys(resolved.plugin.override).length > 0)
+        ) {
+          templateValid = false;
+          break;
+        }
+        ordered[i] = resolved.plugin;
+        setCompiledPlatePluginCandidate(editor, resolved.plugin);
+      }
+    });
+
+    if (templateValid) {
+      return ordered;
+    }
+  }
+
   const allStatic =
     cacheableSource !== null &&
+    !hasApplicationElementTypeOverrides &&
     candidates.every((candidate) => isStaticPluginDescriptor(candidate));
 
+  const staticNodeNames = new Set<string>();
   const ordered = withCompiledPlatePluginCandidate(editor, candidates, () =>
-    resolveAndSortPluginsCandidate(editor, sources)
+    resolveAndSortPluginsCandidate(editor, sources, staticNodeNames)
   );
 
-  if (allStatic && cacheableSource) {
+  if (
+    allStatic &&
+    cacheableSource &&
+    ordered.every((plugin) => staticNodeNames.has(plugin.name))
+  ) {
     const frozen = Object.freeze(ordered) as BasePlugins;
 
     STATIC_PLUGIN_LISTS.add(frozen);
     STATIC_RESOLVED_GRAPHS.set(cacheableSource, frozen);
 
     return frozen;
+  }
+
+  if (trieNode && !trieNode.template) {
+    const template = buildGraphTemplate(normalized, ordered, staticNodeNames);
+
+    if (template) {
+      trieNode.template = template;
+    }
   }
 
   return ordered;

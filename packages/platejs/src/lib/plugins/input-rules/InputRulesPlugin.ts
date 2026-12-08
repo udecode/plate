@@ -22,7 +22,7 @@ import {
 } from '../../../facade';
 import { getPlateRuntime } from '../../../internal/plugin/compilePlateModel';
 import { getPlateStateViewEditor } from '../../../internal/plugin/stateViewEditor.internal';
-import { definePlugin } from '../../plugin';
+import { type AnyBasePlugin, definePlugin } from '../../plugin';
 import { createPlatePluginPortal } from '../../plugin/createPluginContext.internal';
 import { DOMPlugin } from '../dom/DOMPlugin';
 import { isPlainTextPasteTarget } from '../dom/isPlainTextPasteTarget.internal';
@@ -565,12 +565,16 @@ export const InputRulesPlugin = definePlugin('inputRules', {
         | { apply: NonNullable<Rule['apply']>; match: unknown; rule: Rule }
         | undefined;
 
+      const livePlugins = getPlateRuntime(editor).plugins;
+      const resolveLivePlugin = (rulePlugin: AnyBasePlugin) =>
+        livePlugins[rulePlugin.name] ?? rulePlugin;
+
       for (const rule of rules) {
         const { apply } = rule;
 
         if (!apply) continue;
 
-        context.plugin = rule.plugin;
+        context.plugin = resolveLivePlugin(rule.plugin);
 
         const match = resolveRule(rule, context);
 
@@ -583,7 +587,10 @@ export const InputRulesPlugin = definePlugin('inputRules', {
       let following: { match: unknown; rule: FollowUpRule } | undefined;
 
       for (const rule of followUpRulesOf(rules)) {
-        const match = resolveRule(rule, { ...context, plugin: rule.plugin });
+        const match = resolveRule(rule, {
+          ...context,
+          plugin: resolveLivePlugin(rule.plugin),
+        });
 
         if (match === undefined) continue;
         if (isThenable(match)) {
@@ -677,7 +684,7 @@ export const InputRulesPlugin = definePlugin('inputRules', {
             ...context,
             decline: createInputRuleDecline,
             next: ruleNext,
-            plugin: accepted.rule.plugin,
+            plugin: resolveLivePlugin(accepted.rule.plugin),
             tx,
           },
           accepted.match
@@ -718,9 +725,10 @@ export const InputRulesPlugin = definePlugin('inputRules', {
       if (!firstRule || isInputRuleVetoed(editor, state)) return next();
 
       const selectionContext = createSelectionContext({ editor, state });
+      const livePlugins = getPlateRuntime(editor).plugins;
       const context = {
         cause: 'insertBreak',
-        plugin: firstRule.plugin,
+        plugin: livePlugins[firstRule.plugin.name] ?? firstRule.plugin,
         ...selectionContext,
       } satisfies InsertBreakInputRuleReadContext;
       let accepted:
@@ -732,7 +740,7 @@ export const InputRulesPlugin = definePlugin('inputRules', {
         | undefined;
 
       for (const rule of rules) {
-        context.plugin = rule.plugin;
+        context.plugin = livePlugins[rule.plugin.name] ?? rule.plugin;
 
         const { enabled } = rule;
 
@@ -813,7 +821,9 @@ export const InputRulesPlugin = definePlugin('inputRules', {
       const context = {
         cause: 'insertText',
         options: input.options,
-        plugin: firstRule.plugin,
+        plugin:
+          getPlateRuntime(editor).plugins[firstRule.plugin.name] ??
+          firstRule.plugin,
         text: input.text,
         ...selectionContext,
       } satisfies InsertTextInputRuleReadContext;
@@ -824,9 +834,10 @@ export const InputRulesPlugin = definePlugin('inputRules', {
             rule: (typeof rules)[number];
           }
         | undefined;
+      const livePlugins = getPlateRuntime(editor).plugins;
 
       for (const rule of rules) {
-        context.plugin = rule.plugin;
+        context.plugin = livePlugins[rule.plugin.name] ?? rule.plugin;
 
         const { enabled } = rule;
 

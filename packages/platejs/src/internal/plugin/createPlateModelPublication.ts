@@ -326,7 +326,7 @@ type CachedStaticPublicationCore = Readonly<{
   genericElementToggles: readonly string[];
   inputRules: PlateModelPublication['inputRules'];
   pluginCache: PlatePluginCache;
-  plugins: Readonly<Record<string, AnyBasePlugin>>;
+  plugins: Readonly<Record<string, AnyBasePlugin>> | null;
   publishedUpdateMethods: Readonly<Record<string, readonly string[]>>;
   shortcutRuntimeByApiSig: Map<string, ShortcutRuntimeValue>;
 }>;
@@ -404,30 +404,33 @@ const isSameRenderCoreMetadata = (
   plugin.editOnly === base.editOnly &&
   plugin.targetPlugins.length === base.targetPlugins.length;
 
-const getPublicationCorePluginKey = (plugin: AnyBasePlugin): object => {
-  const renderBase = getRenderOnlyBasePlugin(plugin);
+const getPublicationCorePluginKey = (
+  sourcePlugin: AnyBasePlugin,
+  publishedPlugin: AnyBasePlugin
+): object => {
+  const renderBase = getRenderOnlyBasePlugin(sourcePlugin);
 
-  if (renderBase && isSameRenderCoreMetadata(plugin, renderBase)) {
+  if (renderBase && isSameRenderCoreMetadata(sourcePlugin, renderBase)) {
     return renderBase;
   }
 
   if (
-    (!plugin.inputRules || plugin.inputRules.length === 0) &&
-    hasNoOwnKeys(plugin.shortcuts) &&
-    hasNoOwnKeys(plugin.slots) &&
-    hasNoOwnKeys(plugin.rules) &&
-    hasNoOwnKeys(plugin.on) &&
-    !plugin.inject.nodeProps &&
-    plugin.render.contentAttributes == null &&
-    !plugin.render.mark &&
-    !plugin.render.useViewElementAttributes
+    (!publishedPlugin.inputRules || publishedPlugin.inputRules.length === 0) &&
+    hasNoOwnKeys(publishedPlugin.shortcuts) &&
+    hasNoOwnKeys(publishedPlugin.slots) &&
+    hasNoOwnKeys(publishedPlugin.rules) &&
+    hasNoOwnKeys(publishedPlugin.on) &&
+    !publishedPlugin.inject.nodeProps &&
+    publishedPlugin.render.contentAttributes == null &&
+    !publishedPlugin.render.mark &&
+    !publishedPlugin.render.useViewElementAttributes
   ) {
     return getMinimalPublicationToken(
-      `${plugin.name}:${plugin.decorate ? '1' : '0'}`
+      `${publishedPlugin.name}:${publishedPlugin.decorate ? '1' : '0'}`
     );
   }
 
-  return plugin;
+  return sourcePlugin;
 };
 
 const STATIC_PUBLICATION_CORE_CACHE = new WeakMap<
@@ -474,8 +477,11 @@ export const createPlateModelPublication = (
   if (!core) {
     let node = PUBLICATION_CORE_TRIE_ROOT;
 
-    for (const plugin of publishedPluginList) {
-      const key = getPublicationCorePluginKey(plugin);
+    for (let i = 0; i < publishedPluginList.length; i += 1) {
+      const key = getPublicationCorePluginKey(
+        pluginList[i],
+        publishedPluginList[i]
+      );
       let { children } = node;
 
       if (!children) {
@@ -775,16 +781,31 @@ export const createPlateModelPublication = (
       ),
     });
 
+    const hasRenderOnlyOverrides = pluginList.some(
+      (plugin) => getRenderOnlyBasePlugin(plugin) !== undefined
+    );
+    const inputRuleSourcePlugins = hasRenderOnlyOverrides
+      ? publishedPluginList.map(
+          (published, index) =>
+            getRenderOnlyBasePlugin(pluginList[index]) ?? published
+        )
+      : publishedPluginList;
+    const cachedPluginsMap = hasRenderOnlyOverrides
+      ? null
+      : Object.freeze(plugins);
+
     core = Object.freeze({
       genericElementToggles,
-      inputRules: snapshotApiValue(createPluginInputRules(publishedPluginList)),
+      inputRules: snapshotApiValue(
+        createPluginInputRules(inputRuleSourcePlugins)
+      ),
       pluginCache: publishedPluginCache,
-      plugins: Object.freeze(plugins),
+      plugins: cachedPluginsMap,
       publishedUpdateMethods,
       shortcutRuntimeByApiSig: new Map(),
     });
 
-    coreExactMatch = true;
+    coreExactMatch = !hasRenderOnlyOverrides;
     let byElements = STATIC_PUBLICATION_CORE_CACHE.get(publishedPluginList);
 
     if (!byElements) {
@@ -830,7 +851,7 @@ export const createPlateModelPublication = (
 
   let publishedPluginsMap = core.plugins;
 
-  if (!coreExactMatch) {
+  if (!coreExactMatch || !publishedPluginsMap) {
     const nextPlugins: Record<string, AnyBasePlugin> = Object.create(null);
 
     for (const plugin of publishedPluginList) {

@@ -1,4 +1,4 @@
-import { isRuntimePlugin } from '../../facade';
+import { isRuntimePlugin, setPluginPortalFactory } from '../../facade';
 import { isFunction } from '../../internal/utils/isFunction';
 import {
   brandPluginDescriptor,
@@ -12,6 +12,7 @@ import {
 } from '../../internal/utils/mergePlugins';
 import { assertNoPrepareDocument } from './assertNoPrepareDocument.internal';
 import type { AnyBasePlugin, AnyBasePluginContext } from './BasePlugin';
+import { createPlatePluginPortal } from './createPluginContext.internal';
 import type { PluginReference } from './PluginDefinition';
 
 const PLUGIN_NAME_PATTERN = /^[a-z][A-Za-z0-9]*$/;
@@ -422,9 +423,13 @@ const attachPluginMethods = (
     return recreate(next);
   });
 
-  return Object.freeze(
+  const branded = Object.freeze(
     brandPluginDescriptor(plugin, familySource)
   ) as MutableBasePlugin;
+
+  setPluginPortalFactory(branded, createPlatePluginPortal);
+
+  return branded;
 };
 
 const defineBasePluginRuntime = (definition: unknown): MutableBasePlugin => {

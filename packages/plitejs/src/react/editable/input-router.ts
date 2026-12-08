@@ -873,12 +873,22 @@ export const attachEditableGlobalDragLifecycleListeners = ({
     state.isDraggingInternally = false;
     clearDragSession(targetDocument);
   };
-  targetDocument.addEventListener('dragend', stoppedDragging);
-  targetDocument.addEventListener('drop', stoppedDragging);
+  const detachDragEnd = subscribeSharedTargetEvent(
+    targetDocument,
+    'dragend',
+    stoppedDragging,
+    false
+  );
+  const detachDrop = subscribeSharedTargetEvent(
+    targetDocument,
+    'drop',
+    stoppedDragging,
+    false
+  );
 
   return () => {
-    targetDocument.removeEventListener('dragend', stoppedDragging);
-    targetDocument.removeEventListener('drop', stoppedDragging);
+    detachDragEnd();
+    detachDrop();
     clearDragSession(targetDocument, editor);
     publishDropIndicator(editor, null);
   };

@@ -171,9 +171,6 @@
     "packages/plitejs/src/react/editable/runtime-selection-engine.ts": [
       "SELECTION_IMPORT_THROTTLE"
     ],
-    "packages/plitejs/src/react/hooks/android-input-manager/use-android-input-manager.ts": [
-      "useAndroidInputManagerForEditor"
-    ],
     "packages/plitejs/src/react/hooks/use-editable-clip.tsx": [
       "createEditableClip"
     ],

@@ -35,6 +35,9 @@ import {
   canReplaceContainers,
   readBlockReleases,
 } from '../../../internal/plugin/blockRelease';
+import { getCompiledPlateModel } from '../../../internal/plugin/compilePlateModel';
+import { getPlateRuntimeOwner } from '../../../internal/plugin/plateRuntime';
+import { getPluginStore } from '../../../internal/plugin/pluginStore';
 import { getPlateStateViewEditor } from '../../../internal/plugin/stateViewEditor.internal';
 import { readVSCodeLanguage } from '../../../internal/utils/vscodeClipboard';
 import { MATHML_FIRST_CHILD_DRAWN } from '../../../lib/plugins/html/htmlLimits.internal';
@@ -971,368 +974,403 @@ export type CodeHighlightPluginState = {
   lowlight: CodeHighlightLowlight | null;
 };
 
-export const BaseCodeHighlightPlugin = definePlugin(PLUGINS.codeSyntax, {
-  dependencies: [BaseCodeBlockPlugin],
-  initialState: (): CodeHighlightPluginState => ({
-    defaultLanguage: null,
-    lowlight: null,
-  }),
-}).extend(({ editor, store }) => {
-  const blockDecorations = new Map<string, CodeHighlightCache>();
-  // Documents rendered one after another share unchanged blocks, so their
-  // highlighting is found by block identity without a key lookup.
-  let decorationsByBlock = new WeakMap<object, CodeHighlightCache>();
-  // Every node's decoration read checks the code block type, and resolving a
-  // portal costs more than the rest of that check; the portal stays live.
-  const resolveCodeBlock = () => editor.plugin(BaseCodeBlockPlugin);
-  let codeBlock: ReturnType<typeof resolveCodeBlock> | undefined;
-  let nextSyntaxKey = 0;
-  let observers = 0;
-  const parseNodes = (
-    nodes: HighlightNode[],
-    className: string[] = [],
-    result: Array<{ classes: string[]; text: string }> = []
-  ) => {
-    for (const node of nodes) {
-      if (node.type === 'element') {
-        const nodeClassName = node.properties?.className;
-        const classes = [
-          ...className,
-          ...(Array.isArray(nodeClassName)
-            ? nodeClassName.map(String)
-            : typeof nodeClassName === 'string'
-              ? [nodeClassName]
-              : []),
-        ];
+type CodeHighlightEditorCache = {
+  blockDecorations: Map<string, CodeHighlightCache>;
+  decorationsByBlock: WeakMap<object, CodeHighlightCache>;
+  nextSyntaxKey: number;
+  observers: number;
+};
 
-        parseNodes(node.children ?? [], classes, result);
-      } else if (node.type === 'text' && typeof node.value === 'string') {
-        result.push({ classes: className, text: node.value });
-      }
+const CODE_HIGHLIGHT_CACHES = new WeakMap<object, CodeHighlightEditorCache>();
+
+const getCodeHighlightCache = (store: object): CodeHighlightEditorCache => {
+  let cache = CODE_HIGHLIGHT_CACHES.get(store);
+
+  if (!cache) {
+    cache = {
+      blockDecorations: new Map(),
+      decorationsByBlock: new WeakMap(),
+      nextSyntaxKey: 0,
+      observers: 0,
+    };
+    CODE_HIGHLIGHT_CACHES.set(store, cache);
+  }
+
+  return cache;
+};
+
+const parseHighlightNodes = (
+  nodes: HighlightNode[],
+  className: string[] = [],
+  result: Array<{ classes: string[]; text: string }> = []
+) => {
+  for (const node of nodes) {
+    if (node.type === 'element') {
+      const nodeClassName = node.properties?.className;
+      const classes = [
+        ...className,
+        ...(Array.isArray(nodeClassName)
+          ? nodeClassName.map(String)
+          : typeof nodeClassName === 'string'
+            ? [nodeClassName]
+            : []),
+      ];
+
+      parseHighlightNodes(node.children ?? [], classes, result);
+    } else if (node.type === 'text' && typeof node.value === 'string') {
+      result.push({ classes: className, text: node.value });
     }
-    return result;
-  };
+  }
 
-  return {
-    decorate: {
-      observe: ({ refresh }) => {
-        observers += 1;
-        if (!store.get().lowlight) {
-          refresh({ nodeKeys: [] });
+  return result;
+};
+
+const INITIAL_CODE_HIGHLIGHT_STATE: CodeHighlightPluginState = Object.freeze({
+  defaultLanguage: null,
+  lowlight: null,
+});
+
+export const BaseCodeHighlightPlugin = definePlugin(PLUGINS.codeSyntax, {
+  decorate: {
+    observe: ({ editor, refresh }) => {
+      const owner = getPlateRuntimeOwner(editor) as unknown as Editor;
+      const pluginStore =
+        getPluginStore(owner, PLUGINS.codeSyntax) ??
+        editor.plugin(BaseCodeHighlightPlugin).store;
+      const cache = getCodeHighlightCache(pluginStore);
+      const { store } = editor.plugin(BaseCodeHighlightPlugin);
+
+      cache.observers += 1;
+      if (!store.get().lowlight) {
+        refresh({ nodeKeys: [] });
+      }
+      const unsubscribe = store.subscribe(() => {
+        cache.blockDecorations.clear();
+        cache.decorationsByBlock = new WeakMap();
+        refresh({ nodeKeys: 'all' });
+      });
+
+      return () => {
+        unsubscribe();
+        cache.observers -= 1;
+        if (cache.observers === 0) {
+          cache.blockDecorations.clear();
+          cache.decorationsByBlock = new WeakMap();
         }
-        const unsubscribe = store.subscribe(() => {
-          blockDecorations.clear();
-          decorationsByBlock = new WeakMap();
-          refresh({ nodeKeys: 'all' });
-        });
+      };
+    },
+    // Reads the code block itself: its decorations cover its text, and a
+    // change to that text invalidates the block too.
+    read: ({
+      editor: view,
+      entry: [block, blockPath],
+    }): readonly CodeBlockDecoration[] => {
+      if (!ElementApi.isElement(block)) return [];
+      const owner = getPlateRuntimeOwner(view) as unknown as Editor;
+      const codeBlockType =
+        getCompiledPlateModel(owner).byName[PLUGINS.codeBlock]?.elementType;
 
-        return () => {
-          unsubscribe();
-          observers -= 1;
-          if (observers === 0) {
-            blockDecorations.clear();
-            decorationsByBlock = new WeakMap();
-          }
-        };
-      },
-      // Reads the code block itself: its decorations cover its text, and a
-      // change to that text invalidates the block too.
-      read: ({
-        editor: view,
-        entry: [block, blockPath],
-      }): readonly CodeBlockDecoration[] => {
-        if (!ElementApi.isElement(block)) return [];
-        codeBlock ??= resolveCodeBlock();
-        if (block.type !== codeBlock.schema.type) return [];
-        const { defaultLanguage, lowlight } = store.get();
+      if (!codeBlockType || block.type !== codeBlockType) return [];
+      const pluginStore = getPluginStore(owner, PLUGINS.codeSyntax);
 
-        if (!lowlight) return [];
-        const language =
-          (typeof block.language === 'string' ? block.language : undefined) ||
-          defaultLanguage;
-        const atBlockPath = (cached: CodeHighlightCache) => {
-          const cachedPath = cached.decorations[0]?.range.anchor.path;
+      if (!pluginStore) return [];
+      const { defaultLanguage, lowlight } =
+        pluginStore.public.get() as CodeHighlightPluginState;
 
-          if (cachedPath && !PathApi.isParent(blockPath, cachedPath)) {
-            const leafPaths = new Map<number, readonly number[]>();
-            const resolveLeafPath = (leafIndex: number) => {
-              let path = leafPaths.get(leafIndex);
+      if (!lowlight) return [];
+      const cache = getCodeHighlightCache(pluginStore);
+      const language =
+        (typeof block.language === 'string' ? block.language : undefined) ||
+        defaultLanguage;
+      const atBlockPath = (cached: CodeHighlightCache) => {
+        const cachedPath = cached.decorations[0]?.range.anchor.path;
 
-              if (!path) {
-                path = Object.freeze([...blockPath, leafIndex]);
-                leafPaths.set(leafIndex, path);
-              }
+        if (cachedPath && !PathApi.isParent(blockPath, cachedPath)) {
+          const leafPaths = new Map<number, readonly number[]>();
+          const resolveLeafPath = (leafIndex: number) => {
+            let path = leafPaths.get(leafIndex);
 
-              return path;
-            };
-
-            cached.decorations = Object.freeze(
-              cached.decorations.map((decoration) =>
-                Object.freeze({
-                  ...decoration,
-                  range: Object.freeze({
-                    anchor: Object.freeze({
-                      ...decoration.range.anchor,
-                      path: resolveLeafPath(
-                        decoration.range.anchor.path.at(-1) ?? 0
-                      ),
-                    }),
-                    focus: Object.freeze({
-                      ...decoration.range.focus,
-                      path: resolveLeafPath(
-                        decoration.range.focus.path.at(-1) ?? 0
-                      ),
-                    }),
-                  }),
-                })
-              )
-            );
-          }
-
-          return cached.decorations;
-        };
-        const sameBlock = decorationsByBlock.get(block);
-
-        if (
-          sameBlock?.language === language &&
-          sameBlock.lowlight === lowlight
-        ) {
-          return atBlockPath(sameBlock);
-        }
-
-        const text = NodeApi.string(block);
-        const leafLengths = getLeafLengths(block);
-        // A key follows a block across the live editor's edits. Nodes of a
-        // document view get new keys, and resolving one indexes the whole
-        // document, so there only identity finds a block's highlighting.
-        const blockKey = isDocumentView(view)
-          ? ''
-          : (view.key(blockPath) ?? '');
-        const previous = blockKey ? blockDecorations.get(blockKey) : undefined;
-
-        if (
-          previous?.language === language &&
-          previous.text === text &&
-          previous.lowlight === lowlight &&
-          sameLeafLengths(previous.leafLengths, leafLengths)
-        ) {
-          decorationsByBlock.set(block, previous);
-
-          return atBlockPath(previous);
-        }
-
-        let highlighted: HighlightResult;
-        let warning: CodeHighlightWarning | undefined;
-
-        try {
-          if (!language || language === 'plaintext') {
-            highlighted = { children: [], type: 'root' };
-          } else highlighted = lowlight.highlight(language, text);
-        } catch (error) {
-          const languageName = language ?? 'unknown';
-
-          warning =
-            language && lowlight.registered(language)
-              ? { error, kind: 'highlight', language: languageName }
-              : { kind: 'missing-language', language: languageName };
-          highlighted = { children: [], type: 'root' };
-        }
-
-        const decorations: CodeBlockDecoration[] = [];
-        const attributesByClass = new Map<
-          string,
-          CodeBlockDecoration['attributes']
-        >();
-        const singleLeaf = leafLengths.length <= 1;
-        const textPath = Object.freeze([...blockPath, 0]);
-        const leafPaths = singleLeaf
-          ? [textPath]
-          : leafLengths.map((_, index) => Object.freeze([...blockPath, index]));
-        const previousTokens =
-          singleLeaf && (previous?.leafLengths.length ?? 0) <= 1
-            ? (previous?.decorations ?? [])
-            : [];
-        let retainedPrefix = 0;
-        let matchingPrefix = singleLeaf;
-        let start = 0;
-        let leafIndex = 0;
-        let leafStart = 0;
-
-        for (const token of parseNodes(highlighted.children)) {
-          const end = start + token.text.length;
-
-          if (end > start && token.classes.length > 0) {
-            const className = token.classes.join(' ');
-            let attributes = attributesByClass.get(className);
-
-            if (!attributes) {
-              attributes =
-                previous?.attributes.get(className) ??
-                Object.freeze({ className, 'data-code-block-syntax': '' });
-              attributesByClass.set(className, attributes);
+            if (!path) {
+              path = Object.freeze([...blockPath, leafIndex]);
+              leafPaths.set(leafIndex, path);
             }
-            if (singleLeaf) {
-              const before = previousTokens[decorations.length];
 
-              if (
-                matchingPrefix &&
-                before &&
-                before.attributes === attributes &&
-                before.range.anchor.offset === start &&
-                before.range.focus.offset === end &&
-                PathApi.equals(before.range.anchor.path, textPath)
-              ) {
-                decorations.push(before);
-                retainedPrefix += 1;
-              } else {
-                matchingPrefix = false;
+            return path;
+          };
+
+          cached.decorations = Object.freeze(
+            cached.decorations.map((decoration) =>
+              Object.freeze({
+                ...decoration,
+                range: Object.freeze({
+                  anchor: Object.freeze({
+                    ...decoration.range.anchor,
+                    path: resolveLeafPath(
+                      decoration.range.anchor.path.at(-1) ?? 0
+                    ),
+                  }),
+                  focus: Object.freeze({
+                    ...decoration.range.focus,
+                    path: resolveLeafPath(
+                      decoration.range.focus.path.at(-1) ?? 0
+                    ),
+                  }),
+                }),
+              })
+            )
+          );
+        }
+
+        return cached.decorations;
+      };
+      const sameBlock = cache.decorationsByBlock.get(block);
+
+      if (sameBlock?.language === language && sameBlock.lowlight === lowlight) {
+        return atBlockPath(sameBlock);
+      }
+
+      const text = NodeApi.string(block);
+      const leafLengths = getLeafLengths(block);
+      // A key follows a block across the live editor's edits. Nodes of a
+      // document view get new keys, and resolving one indexes the whole
+      // document, so there only identity finds a block's highlighting.
+      const blockKey = isDocumentView(view) ? '' : (view.key(blockPath) ?? '');
+      const previous = blockKey
+        ? cache.blockDecorations.get(blockKey)
+        : undefined;
+
+      if (
+        previous?.language === language &&
+        previous.text === text &&
+        previous.lowlight === lowlight &&
+        sameLeafLengths(previous.leafLengths, leafLengths)
+      ) {
+        cache.decorationsByBlock.set(block, previous);
+
+        return atBlockPath(previous);
+      }
+
+      let highlighted: HighlightResult;
+      let warning: CodeHighlightWarning | undefined;
+
+      try {
+        if (!language || language === 'plaintext') {
+          highlighted = { children: [], type: 'root' };
+        } else highlighted = lowlight.highlight(language, text);
+      } catch (error) {
+        const languageName = language ?? 'unknown';
+
+        warning =
+          language && lowlight.registered(language)
+            ? { error, kind: 'highlight', language: languageName }
+            : { kind: 'missing-language', language: languageName };
+        highlighted = { children: [], type: 'root' };
+      }
+
+      const decorations: CodeBlockDecoration[] = [];
+      const attributesByClass = new Map<
+        string,
+        CodeBlockDecoration['attributes']
+      >();
+      const singleLeaf = leafLengths.length <= 1;
+      const textPath = Object.freeze([...blockPath, 0]);
+      const leafPaths = singleLeaf
+        ? [textPath]
+        : leafLengths.map((_, index) => Object.freeze([...blockPath, index]));
+      const previousTokens =
+        singleLeaf && (previous?.leafLengths.length ?? 0) <= 1
+          ? (previous?.decorations ?? [])
+          : [];
+      let retainedPrefix = 0;
+      let matchingPrefix = singleLeaf;
+      let start = 0;
+      let leafIndex = 0;
+      let leafStart = 0;
+
+      for (const token of parseHighlightNodes(highlighted.children)) {
+        const end = start + token.text.length;
+
+        if (end > start && token.classes.length > 0) {
+          const className = token.classes.join(' ');
+          let attributes = attributesByClass.get(className);
+
+          if (!attributes) {
+            attributes =
+              previous?.attributes.get(className) ??
+              Object.freeze({ className, 'data-code-block-syntax': '' });
+            attributesByClass.set(className, attributes);
+          }
+          if (singleLeaf) {
+            const before = previousTokens[decorations.length];
+
+            if (
+              matchingPrefix &&
+              before &&
+              before.attributes === attributes &&
+              before.range.anchor.offset === start &&
+              before.range.focus.offset === end &&
+              PathApi.equals(before.range.anchor.path, textPath)
+            ) {
+              decorations.push(before);
+              retainedPrefix += 1;
+            } else {
+              matchingPrefix = false;
+              decorations.push({
+                attributes,
+                key: '',
+                range: {
+                  anchor: { offset: start, path: textPath },
+                  focus: { offset: end, path: textPath },
+                },
+              });
+            }
+          } else {
+            while (
+              leafIndex < leafLengths.length - 1 &&
+              leafStart + leafLengths[leafIndex] <= start
+            ) {
+              leafStart += leafLengths[leafIndex];
+              leafIndex += 1;
+            }
+
+            let cursor = start;
+            let spanLeaf = leafIndex;
+            let spanLeafStart = leafStart;
+
+            while (cursor < end && spanLeaf < leafLengths.length) {
+              const spanLeafEnd = spanLeafStart + leafLengths[spanLeaf];
+              const sliceEnd = Math.min(end, spanLeafEnd);
+
+              if (sliceEnd > cursor) {
+                const path = leafPaths[spanLeaf];
+
                 decorations.push({
                   attributes,
                   key: '',
                   range: {
-                    anchor: { offset: start, path: textPath },
-                    focus: { offset: end, path: textPath },
+                    anchor: { offset: cursor - spanLeafStart, path },
+                    focus: { offset: sliceEnd - spanLeafStart, path },
                   },
                 });
               }
-            } else {
-              while (
-                leafIndex < leafLengths.length - 1 &&
-                leafStart + leafLengths[leafIndex] <= start
-              ) {
-                leafStart += leafLengths[leafIndex];
-                leafIndex += 1;
-              }
 
-              let cursor = start;
-              let spanLeaf = leafIndex;
-              let spanLeafStart = leafStart;
-
-              while (cursor < end && spanLeaf < leafLengths.length) {
-                const spanLeafEnd = spanLeafStart + leafLengths[spanLeaf];
-                const sliceEnd = Math.min(end, spanLeafEnd);
-
-                if (sliceEnd > cursor) {
-                  const path = leafPaths[spanLeaf];
-
-                  decorations.push({
-                    attributes,
-                    key: '',
-                    range: {
-                      anchor: { offset: cursor - spanLeafStart, path },
-                      focus: { offset: sliceEnd - spanLeafStart, path },
-                    },
-                  });
-                }
-
-                cursor = sliceEnd;
-                if (cursor >= spanLeafEnd) {
-                  spanLeafStart = spanLeafEnd;
-                  spanLeaf += 1;
-                }
+              cursor = sliceEnd;
+              if (cursor >= spanLeafEnd) {
+                spanLeafStart = spanLeafEnd;
+                spanLeaf += 1;
               }
             }
           }
-          start = end;
         }
+        start = end;
+      }
 
-        const delta = text.length - (previous?.text.length ?? 0);
-        let beforeEnd = previousTokens.length;
-        let afterEnd = decorations.length;
+      const delta = text.length - (previous?.text.length ?? 0);
+      let beforeEnd = previousTokens.length;
+      let afterEnd = decorations.length;
 
-        if (singleLeaf) {
-          while (beforeEnd > retainedPrefix && afterEnd > retainedPrefix) {
-            const before = previousTokens[beforeEnd - 1];
-            const after = decorations[afterEnd - 1];
+      if (singleLeaf) {
+        while (beforeEnd > retainedPrefix && afterEnd > retainedPrefix) {
+          const before = previousTokens[beforeEnd - 1];
+          const after = decorations[afterEnd - 1];
 
-            if (
-              before.attributes !== after.attributes ||
-              before.range.anchor.offset + delta !==
-                after.range.anchor.offset ||
-              before.range.focus.offset + delta !== after.range.focus.offset
-            ) {
-              break;
-            }
-            decorations[afterEnd - 1] =
-              delta === 0 && PathApi.equals(before.range.anchor.path, textPath)
-                ? before
-                : { ...after, key: before.key };
-            beforeEnd -= 1;
-            afterEnd -= 1;
+          if (
+            before.attributes !== after.attributes ||
+            before.range.anchor.offset + delta !== after.range.anchor.offset ||
+            before.range.focus.offset + delta !== after.range.focus.offset
+          ) {
+            break;
           }
+          decorations[afterEnd - 1] =
+            delta === 0 && PathApi.equals(before.range.anchor.path, textPath)
+              ? before
+              : { ...after, key: before.key };
+          beforeEnd -= 1;
+          afterEnd -= 1;
         }
-        for (let index = retainedPrefix; index < afterEnd; index++) {
-          decorations[index] = {
-            ...decorations[index],
-            key: `${blockKey}:${nextSyntaxKey}`,
-          };
-          nextSyntaxKey += 1;
-        }
-        for (let index = retainedPrefix; index < decorations.length; index++) {
-          const decoration = decorations[index];
-
-          if (Object.isFrozen(decoration)) continue;
-          Object.freeze(decoration.range.anchor);
-          Object.freeze(decoration.range.focus);
-          Object.freeze(decoration.range);
-          Object.freeze(decoration);
-        }
-        Object.freeze(decorations);
-        const cache = {
-          attributes: attributesByClass,
-          decorations,
-          language,
-          leafLengths,
-          lowlight,
-          text,
+      }
+      for (let index = retainedPrefix; index < afterEnd; index++) {
+        decorations[index] = {
+          ...decorations[index],
+          key: `${blockKey}:${cache.nextSyntaxKey}`,
         };
+        cache.nextSyntaxKey += 1;
+      }
+      for (let index = retainedPrefix; index < decorations.length; index++) {
+        const decoration = decorations[index];
 
-        if (blockKey) blockDecorations.set(blockKey, cache);
-        decorationsByBlock.set(block, cache);
+        if (Object.isFrozen(decoration)) continue;
+        Object.freeze(decoration.range.anchor);
+        Object.freeze(decoration.range.focus);
+        Object.freeze(decoration.range);
+        Object.freeze(decoration);
+      }
+      Object.freeze(decorations);
+      const nextCache = {
+        attributes: attributesByClass,
+        decorations,
+        language,
+        leafLengths,
+        lowlight,
+        text,
+      };
 
-        if (warning?.kind === 'highlight') {
-          editor
-            .plugin(DebugPlugin)
-            .api.warn(
-              `Could not highlight with Highlight.js for language "${warning.language}". Falling back to plaintext`,
-              'CODE_HIGHLIGHT',
-              warning.error
-            );
-        } else if (warning) {
-          editor
-            .plugin(DebugPlugin)
-            .api.warn(
-              `Language "${warning.language}" is not registered. Falling back to plaintext`
-            );
-        }
-        return decorations;
-      },
+      if (blockKey) cache.blockDecorations.set(blockKey, nextCache);
+      cache.decorationsByBlock.set(block, nextCache);
+
+      if (warning?.kind === 'highlight') {
+        view
+          .plugin(DebugPlugin)
+          .api.warn(
+            `Could not highlight with Highlight.js for language "${warning.language}". Falling back to plaintext`,
+            'CODE_HIGHLIGHT',
+            warning.error
+          );
+      } else if (warning) {
+        view
+          .plugin(DebugPlugin)
+          .api.warn(
+            `Language "${warning.language}" is not registered. Falling back to plaintext`
+          );
+      }
+
+      return decorations;
     },
-    on: {
-      commit({ commit }) {
-        if (blockDecorations.size === 0) return;
-        const structure =
-          commit.changed.hasAny('structure') ||
-          commit.changed.hasAny('replace');
+  },
+  dependencies: [BaseCodeBlockPlugin],
+  initialState: INITIAL_CODE_HIGHLIGHT_STATE,
+  on: {
+    commit({ commit, editor }) {
+      const owner = getPlateRuntimeOwner(editor) as unknown as Editor;
+      const pluginStore = getPluginStore(owner, PLUGINS.codeSyntax);
+      const cache = pluginStore
+        ? CODE_HIGHLIGHT_CACHES.get(pluginStore)
+        : undefined;
 
-        if (!structure && !commit.changed.hasAny('properties')) return;
-        const codeBlockType = editor.plugin(BaseCodeBlockPlugin).schema.type;
-        const keys = new Set([
-          ...commit.changed.nodeKeysAll('node'),
-          ...(structure ? commit.changed.nodeKeysAll('presence') : []),
-        ]);
+      if (!cache || cache.blockDecorations.size === 0) return;
+      const structure =
+        commit.changed.hasAny('structure') || commit.changed.hasAny('replace');
 
-        for (const key of keys) {
-          if (!blockDecorations.has(key)) continue;
-          const entry = editor.read.nodes.get(key);
+      if (!structure && !commit.changed.hasAny('properties')) return;
+      const codeBlockType =
+        getCompiledPlateModel(owner).byName[PLUGINS.codeBlock]?.elementType;
 
-          if (!entry || !ElementApi.isElementType(entry[0], codeBlockType)) {
-            blockDecorations.delete(key);
-          }
+      if (!codeBlockType) return;
+      const keys = new Set([
+        ...commit.changed.nodeKeysAll('node'),
+        ...(structure ? commit.changed.nodeKeysAll('presence') : []),
+      ]);
+
+      for (const key of keys) {
+        if (!cache.blockDecorations.has(key)) continue;
+        const entry = editor.read.nodes.get(key);
+
+        if (!entry || !ElementApi.isElementType(entry[0], codeBlockType)) {
+          cache.blockDecorations.delete(key);
         }
-      },
+      }
     },
-  };
+  },
 });
 
 export type CodeBlockDefinition = DefinitionOf<typeof BaseCodeBlockPlugin>;
