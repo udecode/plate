@@ -9,7 +9,12 @@ import { type EditorLens, EditorLensError } from '../interfaces/lens';
 import type { Path } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
 import type { Range } from '../interfaces/range';
-import { type Selection, SelectionApi } from '../interfaces/selection';
+import {
+  type EditorSelection,
+  type NodeSelection,
+  type Selection,
+  SelectionApi,
+} from '../interfaces/selection';
 import type { DocumentChange } from './change/document-change';
 import type { LensSession } from './lens-runtime';
 import { toInternalRoot } from './public-root';
@@ -309,4 +314,128 @@ export const translateRangeBetweenViews = (
   const canonical = fromLensViewRange(fromEditor, range, sourceRoot);
 
   return canonical ? toLensViewRange(toView, canonical, sourceRoot) : null;
+};
+
+const translateNodeSelectionBetweenViews = (
+  fromEditor: Editor,
+  toView: Editor,
+  selection: NodeSelection
+): NodeSelection | null => {
+  const root =
+    selection.root === undefined
+      ? toInternalRoot(fromEditor.read.view.root())
+      : toInternalRoot(selection.root);
+  const paths: Path[] = [];
+
+  for (const path of selection.paths) {
+    const mapped = translatePathBetweenViews(fromEditor, toView, path, root);
+
+    if (!mapped) return null;
+    paths.push(mapped);
+  }
+
+  const anchorPath = translatePathBetweenViews(
+    fromEditor,
+    toView,
+    selection.anchorPath,
+    root
+  );
+  const focusPath = translatePathBetweenViews(
+    fromEditor,
+    toView,
+    selection.focusPath,
+    root
+  );
+  const firstPath = paths[0];
+
+  if (!anchorPath || !focusPath || !firstPath) return null;
+
+  return SelectionApi.nodes([firstPath, ...paths.slice(1)], {
+    anchorPath,
+    focusPath,
+    mode: selection.mode,
+    ...(selection.root !== undefined ? { root: selection.root } : {}),
+  });
+};
+
+/**
+ * Translate any 4-arm `EditorSelection` or `Range` from `fromEditor`'s
+ * coordinate space into `toView`'s coordinate space, failing closed when any
+ * selected node, cell, or range endpoint is hidden in `toView`.
+ */
+export const translateSelectionBetweenViews = (
+  fromEditor: Editor,
+  toView: Editor,
+  selection: EditorSelection | Range
+): EditorSelection | Range | null => {
+  if (getViewLensSession(fromEditor) === getViewLensSession(toView)) {
+    return selection;
+  }
+
+  if (SelectionApi.isNode(selection)) {
+    return translateNodeSelectionBetweenViews(fromEditor, toView, selection);
+  }
+
+  if (SelectionApi.isGrid(selection)) {
+    const grid = fromEditor.read.selection.grid(selection);
+
+    if (!grid) return null;
+
+    const root =
+      selection.root === undefined
+        ? toInternalRoot(fromEditor.read.view.root())
+        : toInternalRoot(selection.root);
+    const anchorCellPath = translatePathBetweenViews(
+      fromEditor,
+      toView,
+      selection.anchorCellPath,
+      root
+    );
+    const focusCellPath = translatePathBetweenViews(
+      fromEditor,
+      toView,
+      selection.focusCellPath,
+      root
+    );
+
+    if (!anchorCellPath || !focusCellPath) return null;
+
+    for (const cellPath of grid.cellPaths) {
+      if (!translatePathBetweenViews(fromEditor, toView, cellPath, root)) {
+        return null;
+      }
+    }
+
+    const translated = SelectionApi.grid({
+      anchorCellPath,
+      focusCellPath,
+      ...(selection.root !== undefined ? { root: selection.root } : {}),
+    });
+    const targetGrid = toView.read.selection.grid(translated);
+
+    if (!targetGrid || targetGrid.cellPaths.length !== grid.cellPaths.length) {
+      return null;
+    }
+
+    return translated;
+  }
+
+  if (SelectionApi.isMultiRange(selection)) {
+    const mappedRanges: Range[] = [];
+
+    for (const range of selection.ranges) {
+      const mapped = translateRangeBetweenViews(fromEditor, toView, range);
+
+      if (!mapped) return null;
+      mappedRanges.push(mapped);
+    }
+
+    if (mappedRanges.length < 2) return null;
+
+    return SelectionApi.multiRange(mappedRanges as [Range, Range, ...Range[]], {
+      primaryIndex: Math.min(selection.primaryIndex, mappedRanges.length - 1),
+    });
+  }
+
+  return translateRangeBetweenViews(fromEditor, toView, selection);
 };

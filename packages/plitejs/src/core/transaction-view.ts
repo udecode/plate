@@ -208,6 +208,7 @@ import {
 } from './record-store';
 import { readRootEntries } from './root-entries';
 import { hasSlotCarryHosts, querySlotCarryHosts } from './root-target';
+import { normalizeSelectionRoot } from './selection-helpers';
 import { assertSelectionSupported } from './selection-protocol';
 import { defineSemanticUpdateMethod } from './semantic-update-method';
 import {
@@ -2791,19 +2792,49 @@ export const getUpdateView = <
               let selectionRoot: string | null = null;
 
               if (currentSelection) {
-                if (SelectionApi.isNode(currentSelection)) {
-                  const candidate =
-                    currentSelection.root ?? currentSelectionRoot;
+                switch (currentSelection.kind) {
+                  case 'node':
+                  case 'grid': {
+                    const candidate =
+                      currentSelection.root ?? currentSelectionRoot;
 
-                  if (rootRemap.has(candidate)) selectionRoot = candidate;
-                } else if (RangeApi.isRange(currentSelection)) {
-                  const anchorRoot =
-                    currentSelection.anchor.root ?? currentSelectionRoot;
-                  const focusRoot =
-                    currentSelection.focus.root ?? currentSelectionRoot;
+                    if (rootRemap.has(candidate)) selectionRoot = candidate;
+                    break;
+                  }
 
-                  if (anchorRoot === focusRoot && rootRemap.has(anchorRoot)) {
-                    selectionRoot = anchorRoot;
+                  case 'multi-range': {
+                    const firstRange = currentSelection.ranges[0];
+                    const candidate =
+                      firstRange.anchor.root ?? currentSelectionRoot;
+                    const allSameRoot = currentSelection.ranges.every(
+                      (range) =>
+                        (range.anchor.root ?? currentSelectionRoot) ===
+                          candidate &&
+                        (range.focus.root ?? currentSelectionRoot) === candidate
+                    );
+
+                    if (allSameRoot && rootRemap.has(candidate)) {
+                      selectionRoot = candidate;
+                    }
+                    break;
+                  }
+
+                  case 'text': {
+                    const anchorRoot =
+                      currentSelection.anchor.root ?? currentSelectionRoot;
+                    const focusRoot =
+                      currentSelection.focus.root ?? currentSelectionRoot;
+
+                    if (anchorRoot === focusRoot && rootRemap.has(anchorRoot)) {
+                      selectionRoot = anchorRoot;
+                    }
+                    break;
+                  }
+
+                  default: {
+                    const _exhaustive: never = currentSelection;
+
+                    void _exhaustive;
                   }
                 }
               }
@@ -2946,91 +2977,133 @@ export const getUpdateView = <
                 const nextRoot = rootRemap.get(selectionRoot);
 
                 if (nextRoot && (hostDecision === 'carry' || !hasOtherHolder)) {
-                  if (SelectionApi.isNode(currentSelection)) {
-                    const pathsValid = withEditorRootChildren(
-                      editor,
-                      nextRoot,
-                      () =>
-                        currentSelection.paths.every((targetPath) =>
-                          Boolean(state.nodes.get(targetPath))
-                        )
+                  const isRangeValidInNextRoot = (range: {
+                    anchor: { offset: number; path: Path };
+                    focus: { offset: number; path: Path };
+                  }) => {
+                    const anchorEntry = state.nodes.get(range.anchor.path);
+                    const focusEntry = state.nodes.get(range.focus.path);
+
+                    return (
+                      !!anchorEntry &&
+                      !!focusEntry &&
+                      NodeApi.isText(anchorEntry[0]) &&
+                      NodeApi.isText(focusEntry[0]) &&
+                      range.anchor.offset >= 0 &&
+                      range.anchor.offset <= anchorEntry[0].text.length &&
+                      range.focus.offset >= 0 &&
+                      range.focus.offset <= focusEntry[0].text.length
                     );
+                  };
 
-                    if (pathsValid) {
-                      tx.selection.set(
-                        SelectionApi.nodes(
-                          currentSelection.paths,
-                          currentSelection.anchorPath &&
-                            currentSelection.focusPath
-                            ? {
-                                anchorPath: currentSelection.anchorPath,
-                                focusPath: currentSelection.focusPath,
-                                mode: currentSelection.mode,
-                                root: nextRoot,
-                              }
-                            : {
-                                mode: currentSelection.mode,
-                                root: nextRoot,
-                              }
-                        )
-                      );
-                    }
-                  } else if (RangeApi.isRange(currentSelection)) {
-                    const nextRange = {
-                      anchor: { ...currentSelection.anchor, root: nextRoot },
-                      focus: { ...currentSelection.focus, root: nextRoot },
-                    };
-                    const rangeValid = withEditorRootChildren(
-                      editor,
-                      nextRoot,
-                      () => {
-                        const anchorEntry = state.nodes.get(
-                          nextRange.anchor.path
-                        );
-                        const focusEntry = state.nodes.get(
-                          nextRange.focus.path
-                        );
-
-                        return (
-                          !!anchorEntry &&
-                          !!focusEntry &&
-                          NodeApi.isText(anchorEntry[0]) &&
-                          NodeApi.isText(focusEntry[0]) &&
-                          nextRange.anchor.offset >= 0 &&
-                          nextRange.anchor.offset <=
-                            anchorEntry[0].text.length &&
-                          nextRange.focus.offset >= 0 &&
-                          nextRange.focus.offset <= focusEntry[0].text.length
-                        );
-                      }
-                    );
-
-                    if (rangeValid) {
-                      const marks = SelectionApi.isText(currentSelection)
-                        ? currentSelection.marks
-                        : undefined;
-
-                      tx.selection.set(
-                        SelectionApi.isText(currentSelection)
-                          ? { ...currentSelection, ...nextRange }
-                          : nextRange
-                      );
-                      if (marks) {
-                        setCurrentMarks(editor, marks);
-                      }
-                    } else {
-                      const fallbackStart = withEditorRootChildren(
+                  switch (currentSelection.kind) {
+                    case 'node': {
+                      const pathsValid = withEditorRootChildren(
                         editor,
                         nextRoot,
-                        () => state.points.start([])
+                        () =>
+                          currentSelection.paths.every((targetPath) =>
+                            Boolean(state.nodes.get(targetPath))
+                          )
                       );
 
-                      if (fallbackStart) {
-                        tx.selection.set({
-                          anchor: { ...fallbackStart, root: nextRoot },
-                          focus: { ...fallbackStart, root: nextRoot },
-                        });
+                      if (pathsValid) {
+                        tx.selection.set(
+                          normalizeSelectionRoot(currentSelection, nextRoot)
+                        );
                       }
+                      break;
+                    }
+
+                    case 'grid': {
+                      const gridValid = withEditorRootChildren(
+                        editor,
+                        nextRoot,
+                        () =>
+                          Boolean(
+                            state.nodes.get(currentSelection.anchorCellPath)
+                          ) &&
+                          Boolean(
+                            state.nodes.get(currentSelection.focusCellPath)
+                          )
+                      );
+
+                      if (gridValid) {
+                        tx.selection.set(
+                          normalizeSelectionRoot(currentSelection, nextRoot)
+                        );
+                      }
+                      break;
+                    }
+
+                    case 'multi-range': {
+                      const allValid = withEditorRootChildren(
+                        editor,
+                        nextRoot,
+                        () =>
+                          currentSelection.ranges.every((range) =>
+                            isRangeValidInNextRoot(range)
+                          )
+                      );
+
+                      if (allValid) {
+                        tx.selection.set(
+                          normalizeSelectionRoot(currentSelection, nextRoot)
+                        );
+                      } else {
+                        const fallbackStart = withEditorRootChildren(
+                          editor,
+                          nextRoot,
+                          () => state.points.start([])
+                        );
+
+                        if (fallbackStart) {
+                          tx.selection.set({
+                            anchor: { ...fallbackStart, root: nextRoot },
+                            focus: { ...fallbackStart, root: nextRoot },
+                          });
+                        }
+                      }
+                      break;
+                    }
+
+                    case 'text': {
+                      const rangeValid = withEditorRootChildren(
+                        editor,
+                        nextRoot,
+                        () => isRangeValidInNextRoot(currentSelection)
+                      );
+
+                      if (rangeValid) {
+                        const { marks } = currentSelection;
+
+                        tx.selection.set(
+                          normalizeSelectionRoot(currentSelection, nextRoot)
+                        );
+                        if (marks) {
+                          setCurrentMarks(editor, marks);
+                        }
+                      } else {
+                        const fallbackStart = withEditorRootChildren(
+                          editor,
+                          nextRoot,
+                          () => state.points.start([])
+                        );
+
+                        if (fallbackStart) {
+                          tx.selection.set({
+                            anchor: { ...fallbackStart, root: nextRoot },
+                            focus: { ...fallbackStart, root: nextRoot },
+                          });
+                        }
+                      }
+                      break;
+                    }
+
+                    default: {
+                      const _exhaustive: never = currentSelection;
+
+                      void _exhaustive;
                     }
                   }
                 }

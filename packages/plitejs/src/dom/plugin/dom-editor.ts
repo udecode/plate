@@ -5,7 +5,6 @@ import {
   type Node,
   NodeApi,
   type EditorSelection,
-  type NodeSelection,
   type Path,
   PathApi,
   PointApi,
@@ -15,7 +14,6 @@ import {
   type RootKey,
   type NodeKey,
   type SelectionAssociation,
-  SelectionApi,
   TextApi,
   type Value,
 } from '../..';
@@ -29,6 +27,7 @@ import {
   translatePathBetweenViews,
   translatePointBetweenViews,
   translateRangeBetweenViews,
+  translateSelectionBetweenViews,
 } from '../../core/lens-host';
 import {
   getPublicExplicitLocationRoot,
@@ -3879,121 +3878,6 @@ const rangeFor = (
         focus: inRoot(translated.focus, root),
       }
     : translated;
-};
-
-const translateNodeSelectionBetweenViews = (
-  fromEditor: EditorType,
-  toView: EditorType,
-  selection: NodeSelection
-): NodeSelection | null => {
-  const root =
-    selection.root === undefined
-      ? toInternalRoot(fromEditor.read.view.root())
-      : toInternalRoot(selection.root);
-  const paths: Path[] = [];
-
-  for (const path of selection.paths) {
-    const mapped = translatePathBetweenViews(fromEditor, toView, path, root);
-
-    if (!mapped) return null;
-    paths.push(mapped);
-  }
-
-  const anchorPath = translatePathBetweenViews(
-    fromEditor,
-    toView,
-    selection.anchorPath,
-    root
-  );
-  const focusPath = translatePathBetweenViews(
-    fromEditor,
-    toView,
-    selection.focusPath,
-    root
-  );
-  const firstPath = paths[0];
-
-  if (!anchorPath || !focusPath || !firstPath) return null;
-
-  return SelectionApi.nodes([firstPath, ...paths.slice(1)], {
-    anchorPath,
-    focusPath,
-    mode: selection.mode,
-    ...(selection.root !== undefined ? { root: selection.root } : {}),
-  });
-};
-
-const translateSelectionBetweenViews = (
-  fromEditor: EditorType,
-  toView: EditorType,
-  selection: EditorSelection | Range
-): EditorSelection | Range | null => {
-  if (SelectionApi.isNode(selection)) {
-    return translateNodeSelectionBetweenViews(fromEditor, toView, selection);
-  }
-
-  if (SelectionApi.isGrid(selection)) {
-    const grid = fromEditor.read.selection.grid(selection);
-
-    if (!grid) return null;
-
-    const root =
-      selection.root === undefined
-        ? toInternalRoot(fromEditor.read.view.root())
-        : toInternalRoot(selection.root);
-    const anchorCellPath = translatePathBetweenViews(
-      fromEditor,
-      toView,
-      selection.anchorCellPath,
-      root
-    );
-    const focusCellPath = translatePathBetweenViews(
-      fromEditor,
-      toView,
-      selection.focusCellPath,
-      root
-    );
-
-    if (!anchorCellPath || !focusCellPath) return null;
-
-    for (const cellPath of grid.cellPaths) {
-      if (!translatePathBetweenViews(fromEditor, toView, cellPath, root)) {
-        return null;
-      }
-    }
-
-    const translated = SelectionApi.grid({
-      anchorCellPath,
-      focusCellPath,
-      ...(selection.root !== undefined ? { root: selection.root } : {}),
-    });
-    const targetGrid = toView.read.selection.grid(translated);
-
-    if (!targetGrid || targetGrid.cellPaths.length !== grid.cellPaths.length) {
-      return null;
-    }
-
-    return translated;
-  }
-
-  if (SelectionApi.isMultiRange(selection)) {
-    const mappedRanges: Range[] = [];
-
-    for (const range of selection.ranges) {
-      const mapped = translateRangeBetweenViews(fromEditor, toView, range);
-
-      if (!mapped) return null;
-      mappedRanges.push(mapped);
-    }
-
-    if (mappedRanges.length < 2) return null;
-
-    return SelectionApi.multiRange(mappedRanges as [Range, Range, ...Range[]], {
-      primaryIndex: Math.min(selection.primaryIndex, mappedRanges.length - 1),
-    });
-  }
-
-  return translateRangeBetweenViews(fromEditor, toView, selection);
 };
 
 /** DOM translation, selection, focus, and clipboard operations for an editor. */

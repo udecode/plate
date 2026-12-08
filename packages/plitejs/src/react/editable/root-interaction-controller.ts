@@ -95,6 +95,7 @@ import {
 import {
   closestFlatTree,
   findElementInFlatSubtree,
+  findElementsInFlatSubtree,
   getContentRootOwnerFromTarget,
   getEditableRootFromTarget,
 } from './content-root-owner-target';
@@ -155,9 +156,9 @@ const NATIVE_EDITABLE_TEXT_TARGET =
   '[data-editor-string], [data-editor-zero-width], [data-editor-leaf], [data-editor-node="text"]';
 
 const isInlineElementTextFlowHost = (host: HTMLElement) =>
-  host
-    .closest('[data-editor-node="element"]')
-    ?.matches('[data-editor-inline="true"]') === true;
+  closestShadowAware(host, '[data-editor-node="element"]')?.matches(
+    '[data-editor-inline="true"]'
+  ) === true;
 
 export type RootInteractionEditor = ReactRuntimeEditor &
   PliteFocusableEditor & {
@@ -284,9 +285,10 @@ const isEditableTextBlock = (target: Element): target is HTMLElement =>
   isDOMHTMLElement(target) &&
   target.isContentEditable &&
   !target.matches('[data-editor-void="true"]') &&
-  target
-    .querySelector('[data-editor-node="text"]')
-    ?.closest('[data-editor-node="element"]') === target;
+  closestFlatTree(
+    findElementInFlatSubtree(target, '[data-editor-node="text"]'),
+    '[data-editor-node="element"]'
+  ) === target;
 
 const TOUCH_SELECTION_SLOP_X = 4;
 const TOUCH_SELECTION_SLOP_Y = 12;
@@ -575,7 +577,7 @@ const isDOMPointInPressedEditable = (
   [node]: readonly [Node, number]
 ) =>
   node.isConnected &&
-  editableRoot.contains(node) &&
+  containsShadowAware(editableRoot, node) &&
   !findNestedEditable(editableRoot, node);
 
 const anchorDragAtHeldSelection = (
@@ -979,12 +981,12 @@ const getEditableRootChromeCoordinatePlacement = ({
   const findCurrentTargetEditableRoot = () =>
     event.currentTarget.matches('[data-editor="true"]')
       ? event.currentTarget
-      : ([
-          ...event.currentTarget.querySelectorAll<HTMLElement>(
-            '[data-editor="true"]'
-          ),
-        ].find(
-          (candidate) => isDOMHTMLElement(candidate) && isControlView(candidate)
+      : (findElementsInFlatSubtree(
+          event.currentTarget,
+          '[data-editor="true"]'
+        ).find(
+          (candidate): candidate is HTMLElement =>
+            isDOMHTMLElement(candidate) && isControlView(candidate)
         ) ?? null);
   let mountedEditableRoot: HTMLElement | null = null;
 
@@ -1028,12 +1030,16 @@ const resolveCoordinatePlacementTarget = ({
   placement: NonNullable<PliteStringCoordinatePlacement>;
   textFlowPressPoint?: DOMGeometryPoint | null;
 }) => {
-  const textFlowHost =
+  const rawTextFlowHost =
     placement.offset == null
-      ? placement.string.closest<HTMLElement>(
+      ? closestShadowAware(
+          placement.string,
           '[data-editor-text-flow-host="true"]'
         )
       : null;
+  const textFlowHost = isDOMHTMLElement(rawTextFlowHost)
+    ? rawTextFlowHost
+    : null;
   const textFlowPoint =
     textFlowPressPoint ??
     (textFlowHost
@@ -1210,10 +1216,11 @@ const resolveInteractionEditable = (
   }
 
   if (!current.matches('[data-editor="true"]')) {
-    const ownedDescendants = [
-      ...current.querySelectorAll<HTMLElement>('[data-editor="true"]'),
-    ].filter(
-      (candidate) =>
+    const ownedDescendants = findElementsInFlatSubtree(
+      current,
+      '[data-editor="true"]'
+    ).filter(
+      (candidate): candidate is HTMLElement =>
         isDOMHTMLElement(candidate) &&
         belongsToInteractionEditor(editor, candidate)
     );
@@ -1980,9 +1987,12 @@ export const useRootInteractionController = ({
           event.detail <= 1 &&
           !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) &&
           !pressOnExpandedSelection &&
-          !target.target.closest('[data-editor-zero-width]') &&
+          !closestShadowAware(target.target, '[data-editor-zero-width]') &&
           !isTapOnTextBlock(event, target.target)
-            ? target.target.closest('[data-editor-text-flow-host="true"]')
+            ? closestShadowAware(
+                target.target,
+                '[data-editor-text-flow-host="true"]'
+              )
             : null;
         const textFlowPressHost = isDOMHTMLElement(rawTextFlowPressHost)
           ? rawTextFlowPressHost
@@ -2018,11 +2028,13 @@ export const useRootInteractionController = ({
           target.kind === 'native-editable' &&
           (isTapOnTextBlock(event, target.target) ||
             nativeEditableTextBlockHit ||
-            target.target.closest(NATIVE_EDITABLE_TEXT_TARGET) !== null);
+            closestShadowAware(target.target, NATIVE_EDITABLE_TEXT_TARGET) !==
+              null);
         const nativeEditableTextTarget =
           nativeEditableTextHit ||
           (target.kind === 'native-editable' &&
-            target.target.closest(
+            closestShadowAware(
+              target.target,
               '[data-editor-inline="true"][data-editor-node="element"]'
             ) !== null);
         const nativeEditableMultiClick =
@@ -2039,7 +2051,8 @@ export const useRootInteractionController = ({
           !nativeEditableModifiedClick &&
           hasExpandedDOMSelectionInTarget(event.currentTarget);
         const nativeEditableTableCellTarget =
-          nativeEditableTextTarget && Boolean(target.target.closest('td, th'));
+          nativeEditableTextTarget &&
+          Boolean(closestShadowAware(target.target, 'td, th'));
         const nativeSelectionOwnsInteraction =
           nativeEditableTextTarget &&
           !modelOwnsExpandedSelectionReplacementClick &&
@@ -2878,7 +2891,7 @@ export const useRootInteractionController = ({
         });
         const nativeEditableTextTarget =
           target.kind === 'native-editable' &&
-          !!target.target.closest(NATIVE_EDITABLE_TEXT_TARGET);
+          !!closestShadowAware(target.target, NATIVE_EDITABLE_TEXT_TARGET);
 
         if (!disabled && !readPliteViewSelection(editor)) {
           const expandedSelectionImport = importExpandedDOMSelection();

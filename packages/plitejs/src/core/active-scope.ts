@@ -56,6 +56,7 @@ export type ActiveLensProjection = Readonly<{
   readRecords: unknown;
   session: object;
   sessionRecords: unknown;
+  snapshot?: unknown;
   subscribeDirty?: (listener: () => void) => () => void;
 }>;
 

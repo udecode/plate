@@ -64,7 +64,11 @@ import {
   isEditorLensView,
   registerViewLensSession,
 } from './core/lens-host';
-import type { ActiveLensDraftScope, LensSession } from './core/lens-runtime';
+import type {
+  ActiveLensDraftScope,
+  LensProjectionSnapshot,
+  LensSession,
+} from './core/lens-runtime';
 import {
   getBranchAuthor,
   registerViewAuthorHost,
@@ -702,6 +706,31 @@ const createViewApiTable = (
   root: valuePolicy(() => toPublicRoot(state.root)),
 });
 
+const projectLiveLensSnapshot = (
+  editor: Editor,
+  viewState: ViewState,
+  lensSession: LensSession
+) =>
+  withAuthoredViewRead(editor, viewState.editor ?? editor, () => {
+    const baseProjection = getReadProjection(editor);
+    const baseLane = baseProjection
+      ? getReadProjectionLane(editor)
+      : ('stored' as const);
+    const baseDoc =
+      baseProjection ??
+      withActiveScopeFrame(
+        editor,
+        { lensProjection: undefined, readProjection: undefined },
+        () => getEditorDocumentValue(editor)
+      );
+    const baseSession = getEditorSessionRecords(editor);
+
+    return {
+      baseLane,
+      snap: lensSession.project(baseDoc, baseSession, baseLane),
+    };
+  });
+
 const withRootRead = <T>(
   editor: Editor,
   viewState: ViewState,
@@ -746,19 +775,11 @@ const withRootRead = <T>(
     }
 
     return withAuthoredViewRead(editor, viewState.editor ?? editor, () => {
-      const baseProjection = getReadProjection(editor);
-      const baseLane = baseProjection
-        ? getReadProjectionLane(editor)
-        : 'stored';
-      const baseDoc =
-        baseProjection ??
-        withActiveScopeFrame(
-          editor,
-          { lensProjection: undefined, readProjection: undefined },
-          () => getEditorDocumentValue(editor)
-        );
-      const baseSession = getEditorSessionRecords(editor);
-      const snap = lensSession.project(baseDoc, baseSession, baseLane);
+      const { baseLane, snap } = projectLiveLensSnapshot(
+        editor,
+        viewState,
+        lensSession
+      );
 
       const outerReadSelection = getActiveScopeFrame(editor).readSelection;
       const canonicalSelectionRoot = withActiveScopeFrame(
@@ -1493,21 +1514,26 @@ const withViewReadState = <V extends Value>(
     () => scopedState
   );
 
-  const readLensSnap = () => {
+  const readLensSnap = (): LensProjectionSnapshot => {
     if (!lensSession) {
       throw new Error('Expected active lens session.');
     }
 
-    return lensSession.project(
-      viewDocument ??
-        withActiveScopeFrame(
-          editor,
-          { lensProjection: undefined, readProjection: undefined },
-          () => getEditorDocumentValue(editor)
-        ),
-      viewDocument ? EMPTY_RECORD_STORE : getEditorSessionRecords(editor),
-      viewDocument ? 'document' : 'stored'
-    );
+    if (viewDocument) {
+      return lensSession.project(viewDocument, EMPTY_RECORD_STORE, 'document');
+    }
+
+    const activeLens = getActiveScopeFrame(editor).lensProjection;
+
+    if (
+      activeLens &&
+      activeLens.session === lensSession &&
+      activeLens.snapshot
+    ) {
+      return activeLens.snapshot as LensProjectionSnapshot;
+    }
+
+    return projectLiveLensSnapshot(editor, viewState, lensSession).snap;
   };
 
   const readStateTable: ViewGroupTable<EditorCoreReadState<V>, 'schema'> = {
@@ -1547,30 +1573,42 @@ const withViewReadState = <V extends Value>(
     nodes: createNodesReadTable<V>(editor, viewState, true),
     persisted: lensSession
       ? valuePolicy((options?: Readonly<{ selection?: boolean }>) => {
-          const snap = readLensSnap();
           const schemaId =
             viewState.documentSchema ?? editor.read.schema.identity();
 
-          if (!options?.selection) {
+          if (viewDocument) {
+            const snap = readLensSnap();
+
+            if (!options?.selection) {
+              return Object.freeze({
+                document: snap.document,
+                schema: schemaId,
+              }) as unknown as PersistedDocument<ReadValue<V>>;
+            }
+
             return Object.freeze({
               document: snap.document,
               schema: schemaId,
+              selection: null,
             }) as unknown as PersistedDocument<ReadValue<V>>;
           }
 
-          const selection = viewDocument
-            ? null
-            : lensSession.mapSelectionToView(
-                getCurrentSelection(editor),
-                getCurrentSelectionRoot(editor),
-                snap
-              );
+          return withRootRead(editor, viewState, () => {
+            const snap = readLensSnap();
 
-          return Object.freeze({
-            document: snap.document,
-            schema: schemaId,
-            selection,
-          }) as unknown as PersistedDocument<ReadValue<V>>;
+            if (!options?.selection) {
+              return Object.freeze({
+                document: snap.document,
+                schema: schemaId,
+              }) as unknown as PersistedDocument<ReadValue<V>>;
+            }
+
+            return Object.freeze({
+              document: snap.document,
+              schema: schemaId,
+              selection: getCurrentSelection(editor),
+            }) as unknown as PersistedDocument<ReadValue<V>>;
+          });
         })
       : viewDocument
         ? valuePolicy(
@@ -2551,6 +2589,110 @@ const withViewUpdateContext = <V extends Value>(
     },
   });
 
+const cloneLensDraftScope = (
+  source: ActiveLensDraftScope
+): ActiveLensDraftScope => {
+  const authorizedRecordCreates = new Map<string, Map<string, Set<string>>>();
+
+  for (const [setName, creates] of source.authorizedRecordCreates) {
+    const clonedSet = new Map<string, Set<string>>();
+
+    for (const [id, fields] of creates) {
+      clonedSet.set(id, new Set(fields));
+    }
+    authorizedRecordCreates.set(setName, clonedSet);
+  }
+
+  const authorizedRecordDrops = new Map<string, Set<string>>();
+
+  for (const [setName, drops] of source.authorizedRecordDrops) {
+    authorizedRecordDrops.set(setName, new Set(drops));
+  }
+
+  return {
+    authorizedRecordCreates,
+    authorizedRecordDrops,
+    beforeDoc: source.beforeDoc,
+    beforeSessionRecords: source.beforeSessionRecords,
+    beforeSnapshot: source.beforeSnapshot,
+    liftedChangeBypass: source.liftedChangeBypass,
+    pinnedSubtrees: new Map(source.pinnedSubtrees),
+    session: source.session,
+  };
+};
+
+const withLensDraftScope = <V extends Value, T>(
+  editor: Editor<V>,
+  viewState: ViewState,
+  dryRun: boolean,
+  runInner: () => T
+): T => {
+  if (!viewState.lensSession) return runInner();
+
+  const runUnprojected = () =>
+    withActiveScopeFrame(
+      editor,
+      {
+        lensProjection: undefined,
+        readProjection: undefined,
+        readProjectionRoot: undefined,
+        readSelection: undefined,
+      },
+      runInner
+    );
+
+  const ownerStore = getOwnerStore(editor);
+  const prevDraft = ownerStore.draft.activeLensDraft as
+    | ActiveLensDraftScope
+    | undefined;
+
+  if (!dryRun && prevDraft && prevDraft.session === viewState.lensSession) {
+    return runUnprojected();
+  }
+
+  let draftScope: ActiveLensDraftScope;
+
+  if (dryRun && prevDraft && prevDraft.session === viewState.lensSession) {
+    draftScope = cloneLensDraftScope(prevDraft);
+  } else {
+    const beforeDoc = withActiveScopeFrame(
+      editor,
+      { lensProjection: undefined, readProjection: undefined },
+      () => getEditorDocumentValue(editor)
+    );
+    const beforeSessionRecords = getEditorSessionRecords(editor);
+    const beforeSnapshot = viewState.lensSession.project(
+      beforeDoc,
+      beforeSessionRecords,
+      'stored'
+    );
+
+    draftScope = {
+      authorizedRecordCreates: new Map(),
+      authorizedRecordDrops: new Map(),
+      beforeDoc,
+      beforeSessionRecords,
+      beforeSnapshot,
+      liftedChangeBypass: false,
+      pinnedSubtrees: new Map(),
+      session: viewState.lensSession,
+    };
+  }
+
+  ownerStore.draft.activeLensDraft = draftScope;
+  try {
+    const result = runUnprojected();
+
+    if (!dryRun && prevDraft) {
+      mergeLensDraftAuthorizations(prevDraft, draftScope);
+    }
+
+    return result;
+  } finally {
+    ownerStore.draft.activeLensDraft = prevDraft;
+  }
+};
+
 const mergeLensDraftAuthorizations = (
   target: ActiveLensDraftScope,
   source: ActiveLensDraftScope
@@ -2653,63 +2795,7 @@ const createViewRuntime = <V extends Value>(
             }
           );
 
-        const runUnprojected = () =>
-          withActiveScopeFrame(
-            editor,
-            {
-              lensProjection: undefined,
-              readProjection: undefined,
-              readProjectionRoot: undefined,
-              readSelection: undefined,
-            },
-            runInner
-          );
-
-        if (!viewState.lensSession) return runInner();
-
-        const ownerStore = getOwnerStore(editor);
-        const prevDraft = ownerStore.draft.activeLensDraft as
-          | ActiveLensDraftScope
-          | undefined;
-
-        if (prevDraft && prevDraft.session === viewState.lensSession) {
-          return runUnprojected();
-        }
-
-        const beforeDoc = withActiveScopeFrame(
-          editor,
-          { lensProjection: undefined, readProjection: undefined },
-          () => getEditorDocumentValue(editor)
-        );
-        const beforeSessionRecords = getEditorSessionRecords(editor);
-        const beforeSnapshot = viewState.lensSession.project(
-          beforeDoc,
-          beforeSessionRecords,
-          'stored'
-        );
-        const draftScope: ActiveLensDraftScope = {
-          authorizedRecordCreates: new Map(),
-          authorizedRecordDrops: new Map(),
-          beforeDoc,
-          beforeSessionRecords,
-          beforeSnapshot,
-          liftedChangeBypass: false,
-          pinnedSubtrees: new Map(),
-          session: viewState.lensSession,
-        };
-
-        ownerStore.draft.activeLensDraft = draftScope;
-        try {
-          const result = runUnprojected();
-
-          if (prevDraft) {
-            mergeLensDraftAuthorizations(prevDraft, draftScope);
-          }
-
-          return result;
-        } finally {
-          ownerStore.draft.activeLensDraft = prevDraft;
-        }
+        return withLensDraftScope(editor, viewState, true, runInner);
       };
       const activeView = getViewEditor() ?? editor;
       const targetRuntime = getViewEditor()
@@ -2961,63 +3047,7 @@ const createViewRuntime = <V extends Value>(
             )
           );
 
-        const runUnprojected = () =>
-          withActiveScopeFrame(
-            editor,
-            {
-              lensProjection: undefined,
-              readProjection: undefined,
-              readProjectionRoot: undefined,
-              readSelection: undefined,
-            },
-            runInner
-          );
-
-        if (!viewState.lensSession) return runInner();
-
-        const ownerStore = getOwnerStore(editor);
-        const prevDraft = ownerStore.draft.activeLensDraft as
-          | ActiveLensDraftScope
-          | undefined;
-
-        if (prevDraft && prevDraft.session === viewState.lensSession) {
-          return runUnprojected();
-        }
-
-        const beforeDoc = withActiveScopeFrame(
-          editor,
-          { lensProjection: undefined, readProjection: undefined },
-          () => getEditorDocumentValue(editor)
-        );
-        const beforeSessionRecords = getEditorSessionRecords(editor);
-        const beforeSnapshot = viewState.lensSession.project(
-          beforeDoc,
-          beforeSessionRecords,
-          'stored'
-        );
-        const draftScope: ActiveLensDraftScope = {
-          authorizedRecordCreates: new Map(),
-          authorizedRecordDrops: new Map(),
-          beforeDoc,
-          beforeSessionRecords,
-          beforeSnapshot,
-          liftedChangeBypass: false,
-          pinnedSubtrees: new Map(),
-          session: viewState.lensSession,
-        };
-
-        ownerStore.draft.activeLensDraft = draftScope;
-        try {
-          const result = runUnprojected();
-
-          if (prevDraft) {
-            mergeLensDraftAuthorizations(prevDraft, draftScope);
-          }
-
-          return result;
-        } finally {
-          ownerStore.draft.activeLensDraft = prevDraft;
-        }
+        return withLensDraftScope(editor, viewState, false, runInner);
       };
       const targetRuntime = getViewEditor()
         ? getTargetRuntime(getDefined(getViewEditor()))

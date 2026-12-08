@@ -94,12 +94,14 @@ import {
   collectProtectedSlices,
   isTextBearingChildren,
   mapCanonicalOffsetToView,
+  mapCanonicalRangeToView,
   mapViewOffsetToCanonical,
   projectChildrenWithTextMask,
   streamOffsetToChildPoint,
   streamOffsetToInlineChildIndex,
   verifyProtectedTextSlicesPreserved,
 } from './lens-text-mask';
+import { runEditorObserver } from './lifecycle-error';
 import {
   getEditorSessionRecords,
   isInTransaction,
@@ -819,7 +821,7 @@ export class LensSession {
 
         if (projected) {
           for (const cb of [...this.dirtyListeners]) {
-            cb();
+            runEditorObserver(this.owner, 'commit-listener', cb);
           }
         }
       });
@@ -2203,6 +2205,7 @@ export class LensSession {
       readRecords: toIndexRecordsApi(snap.recordsApi),
       session: this,
       sessionRecords: snap.sessionRecords,
+      snapshot: snap,
       subscribeDirty: (listener: () => void) => this.subscribeDirty(listener),
     });
   }
@@ -2257,7 +2260,100 @@ export class LensSession {
 
     if (viewIdx === undefined) return null;
 
-    return [viewIdx, ...canonicalPath.slice(baseLen + 1)];
+    const canonicalTail = canonicalPath.slice(baseLen + 1);
+
+    if (!this.hasTextMask() || canonicalTail.length === 0) {
+      return [viewIdx, ...canonicalTail];
+    }
+
+    const canonicalRootChildren = rootChildrenOfDoc(snap.baseDoc, root);
+    const projectedRootChildren = mapping.projectedChildren;
+
+    if (!canonicalRootChildren || !projectedRootChildren) {
+      return [viewIdx, ...canonicalTail];
+    }
+
+    let projNode: Descendant | undefined = projectedRootChildren[viewIdx];
+    let canonNode: Descendant | undefined = DocumentIndex.fromValue(
+      canonicalRootChildren
+    ).node([...mapping.basePath, childIdx]) as Descendant | undefined;
+    const mappedTail: number[] = [];
+
+    for (const cChildIdx of canonicalTail) {
+      if (
+        !projNode ||
+        !ElementApi.isElement(projNode) ||
+        !canonNode ||
+        !ElementApi.isElement(canonNode)
+      ) {
+        mappedTail.push(cChildIdx);
+        projNode = undefined;
+        canonNode = undefined;
+        continue;
+      }
+
+      const stack =
+        snap.maskedElementRefs.get(projNode) ??
+        (typeof (canonNode as Readonly<{ id?: unknown }>).id === 'string'
+          ? snap.elementTextMasks.get(
+              (canonNode as Readonly<{ id: string }>).id
+            )
+          : undefined);
+      const nextCanon: Descendant | undefined = canonNode.children[cChildIdx];
+
+      if (
+        stack &&
+        stack.length > 0 &&
+        nextCanon &&
+        ElementApi.isElement(nextCanon)
+      ) {
+        const nextId = (nextCanon as Readonly<{ id?: unknown }>).id;
+        let matchedIdx = -1;
+
+        if (typeof nextId === 'string' && nextId.length > 0) {
+          matchedIdx = projNode.children.findIndex(
+            (c) =>
+              ElementApi.isElement(c) &&
+              (c as Readonly<{ id?: unknown }>).id === nextId
+          );
+          if (matchedIdx === -1) return null;
+        } else {
+          const cOff = childPointToStreamOffset(
+            canonNode.children,
+            cChildIdx,
+            0
+          );
+
+          if (cOff === null) return null;
+          const intervals = mapCanonicalRangeToView(stack, cOff, cOff + 1);
+
+          if (
+            intervals.length !== 1 ||
+            intervals[0][1] - intervals[0][0] !== 1
+          ) {
+            return null;
+          }
+          const vInlineIdx = streamOffsetToInlineChildIndex(
+            projNode.children,
+            intervals[0][0]
+          );
+
+          if (vInlineIdx === null) return null;
+          matchedIdx = vInlineIdx;
+        }
+
+        mappedTail.push(matchedIdx);
+        projNode = projNode.children[matchedIdx];
+        canonNode = nextCanon;
+        continue;
+      }
+
+      mappedTail.push(cChildIdx);
+      projNode = projNode.children[cChildIdx];
+      canonNode = nextCanon;
+    }
+
+    return [viewIdx, ...mappedTail];
   }
 
   mapCanonicalPointToView(
@@ -2270,7 +2366,7 @@ export class LensSession {
 
     if (!viewPath) return null;
 
-    if (snap.elementTextMasks.size > 0 && viewPath.length >= 2) {
+    if (this.hasTextMask() && viewPath.length >= 2) {
       const mapping = snap.rootMappings.get(root);
       const parentCanonicalPath = point.path.slice(0, -1);
       const parentViewPath = viewPath.slice(0, -1);

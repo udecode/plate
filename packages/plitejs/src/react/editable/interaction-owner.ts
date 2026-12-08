@@ -211,6 +211,17 @@ export type ClassifyEditableTargetOptions = Readonly<{
   surface?: 'chrome' | 'editable';
 }>;
 
+export const isNonSelectableClassifiedTarget = (
+  classified: EditableTarget
+): boolean =>
+  classified.kind === 'outside' ||
+  classified.kind === 'external-text' ||
+  classified.kind === 'nested-editor' ||
+  classified.kind === 'control' ||
+  classified.kind === 'chrome-ignore' ||
+  ((classified.kind === 'chrome' || classified.kind === 'editor') &&
+    classified.selectable === false);
+
 const findNonNodeFocusChromeControl = (
   root: Element,
   element: Element,

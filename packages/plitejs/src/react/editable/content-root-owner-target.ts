@@ -23,10 +23,12 @@ export const closestFlatTree = (
   return null;
 };
 
-export const findElementInFlatSubtree = (
+export const findElementsInFlatSubtree = (
   root: Element,
-  selector: string
-): Element | null => {
+  selector: string,
+  limit = Number.POSITIVE_INFINITY
+): Element[] => {
+  const matches: Element[] = [];
   const stack: Array<Element | ShadowRoot> = [root];
   const seen = new Set<Element | ShadowRoot>();
 
@@ -41,7 +43,8 @@ export const findElementInFlatSubtree = (
       isDOMElement(current) &&
       current.matches(selector)
     ) {
-      return current;
+      matches.push(current);
+      if (matches.length >= limit) return matches;
     }
 
     if (
@@ -74,8 +77,13 @@ export const findElementInFlatSubtree = (
     }
   }
 
-  return null;
+  return matches;
 };
+
+export const findElementInFlatSubtree = (
+  root: Element,
+  selector: string
+): Element | null => findElementsInFlatSubtree(root, selector, 1)[0] ?? null;
 
 export const getEditableRootFromTarget = (
   target: EventTarget | null

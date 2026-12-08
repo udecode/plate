@@ -750,64 +750,66 @@ export const wrapLensTransaction = <V extends Value>(
     return (mapping?.projectedChildren ?? Object.freeze([])) as ReadValue<V>;
   };
 
-  wrapped.value = Object.assign(
-    () => liveSnap().document as unknown as EditorDocumentValue<ReadValue<V>>,
-    {
-      replace: (input: SnapshotInput<V>) => {
-        assertBlocksWritableHere();
-        const snap = liveSnap();
-        const mapping = snap.rootMappings.get(viewRoot);
+  const valueRead = () =>
+    liveSnap().document as unknown as EditorDocumentValue<ReadValue<V>>;
 
-        if (!mapping || mapping.missingSubtree) {
-          throw new EditorLensError(
-            'subtree-missing',
-            'Focused subtree container is missing.'
-          );
-        }
-        if (mapping.hiddenIndices.length > 0) {
-          throw new EditorLensError(
-            'non-interference',
-            'Cannot replace the entire root of a lens with hidden blocks.'
-          );
-        }
-        if (mapping.viewToCanonical.length > 0) {
-          session.assertBlocksRemovable(
-            mapping.viewToCanonical,
+  wrapped.value = Object.hasOwn(viewTx.value, 'replace')
+    ? Object.assign(valueRead, {
+        replace: (input: SnapshotInput<V>) => {
+          assertBlocksWritableHere();
+          const snap = liveSnap();
+          const mapping = snap.rootMappings.get(viewRoot);
+
+          if (!mapping || mapping.missingSubtree) {
+            throw new EditorLensError(
+              'subtree-missing',
+              'Focused subtree container is missing.'
+            );
+          }
+          if (mapping.hiddenIndices.length > 0) {
+            throw new EditorLensError(
+              'non-interference',
+              'Cannot replace the entire root of a lens with hidden blocks.'
+            );
+          }
+          if (mapping.viewToCanonical.length > 0) {
+            session.assertBlocksRemovable(
+              mapping.viewToCanonical,
+              viewRoot,
+              snap
+            );
+          }
+          const rawChildren = Array.isArray(input)
+            ? (input as readonly Descendant[])
+            : typeof input === 'object' &&
+                input !== null &&
+                'children' in input &&
+                Array.isArray((input as { children?: unknown }).children)
+              ? (input as { children: readonly Descendant[] }).children
+              : [];
+          const prepared = session.prepareInsertedBlocks(
+            rawChildren,
             viewRoot,
             snap
           );
-        }
-        const rawChildren = Array.isArray(input)
-          ? (input as readonly Descendant[])
-          : typeof input === 'object' &&
-              input !== null &&
-              'children' in input &&
-              Array.isArray((input as { children?: unknown }).children)
-            ? (input as { children: readonly Descendant[] }).children
-            : [];
-        const prepared = session.prepareInsertedBlocks(
-          rawChildren,
-          viewRoot,
-          snap
-        );
 
-        if (mapping.basePath.length > 0) {
-          rawTx.nodes.replaceChildren(prepared, {
-            at: mapping.basePath,
-          });
-          return;
-        }
-        const preparedInput = Array.isArray(input)
-          ? (prepared as unknown as SnapshotInput<V>)
-          : ({
-              ...(input as Record<string, unknown>),
-              children: prepared,
-            } as unknown as SnapshotInput<V>);
+          if (mapping.basePath.length > 0) {
+            rawTx.nodes.replaceChildren(prepared, {
+              at: mapping.basePath,
+            });
+            return;
+          }
+          const preparedInput = Array.isArray(input)
+            ? (prepared as unknown as SnapshotInput<V>)
+            : ({
+                ...(input as Record<string, unknown>),
+                children: prepared,
+              } as unknown as SnapshotInput<V>);
 
-        viewTx.value.replace(preparedInput);
-      },
-    }
-  );
+          viewTx.value.replace(preparedInput);
+        },
+      })
+    : valueRead;
 
   // `tx.plugins.reconfigure` blocked on lens views
   if (Object.hasOwn(viewTx, 'plugins')) {
@@ -954,12 +956,41 @@ export const wrapLensTransaction = <V extends Value>(
                 ? liftedAt.anchor.path
                 : undefined;
         } else {
-          const activeRange = getActiveViewRange(snap);
+          const activeSelection = mapLiveSelectionForView(snap);
 
-          if (activeRange) {
-            const lifted = session.liftViewRange(activeRange, viewRoot, snap);
+          if (activeSelection) {
+            if (SelectionApi.isText(activeSelection)) {
+              const lifted = session.liftViewRange(
+                {
+                  anchor: activeSelection.anchor,
+                  focus: activeSelection.focus,
+                },
+                viewRoot,
+                snap
+              );
 
-            canonicalTargetPath = lifted.range.anchor.path;
+              canonicalTargetPath = lifted.range.anchor.path;
+            } else if (SelectionApi.isNode(activeSelection)) {
+              canonicalTargetPath = session.liftViewPath(
+                activeSelection.anchorPath,
+                'existing',
+                viewRoot,
+                snap
+              );
+            } else if (SelectionApi.isGrid(activeSelection)) {
+              canonicalTargetPath = session.liftViewPath(
+                activeSelection.anchorCellPath,
+                'existing',
+                viewRoot,
+                snap
+              );
+            } else if (SelectionApi.isMultiRange(activeSelection)) {
+              const primary =
+                activeSelection.ranges[activeSelection.primaryIndex];
+              const lifted = session.liftViewRange(primary, viewRoot, snap);
+
+              canonicalTargetPath = lifted.range.anchor.path;
+            }
           }
         }
 
@@ -2225,22 +2256,75 @@ export const wrapLensTransaction = <V extends Value>(
         const snap = liveSnap();
         const propsObj =
           typeof props === 'object' && props !== null
-            ? (props as { offset?: number; path?: Path })
+            ? (props as Partial<Point>)
             : undefined;
-        const liftedProps =
-          propsObj?.path !== undefined
-            ? {
-                ...propsObj,
-                path: session.liftViewPath(
-                  propsObj.path,
-                  'existing',
-                  viewRoot,
-                  snap
-                ),
-              }
-            : props;
 
-        rawTx.selection.setPoint(liftedProps, options);
+        if (
+          propsObj?.root !== undefined &&
+          !session.isRootAllowedInSnapshot(toInternalRoot(propsObj.root), snap)
+        ) {
+          throw new EditorLensError(
+            'hidden-target',
+            `Cannot set selection point in hidden root "${propsObj.root}".`
+          );
+        }
+
+        const activeViewSel = mapLiveSelectionForView(snap);
+
+        if (!activeViewSel || !SelectionApi.isText(activeViewSel)) {
+          return;
+        }
+
+        const rawEdge =
+          typeof options === 'object' &&
+          options !== null &&
+          'edge' in options &&
+          typeof (options as { edge?: unknown }).edge === 'string'
+            ? (
+                options as {
+                  edge: 'anchor' | 'both' | 'end' | 'focus' | 'start';
+                }
+              ).edge
+            : 'both';
+        const resolvedEdge =
+          rawEdge === 'start'
+            ? RangeApi.isBackward(activeViewSel)
+              ? 'focus'
+              : 'anchor'
+            : rawEdge === 'end'
+              ? RangeApi.isBackward(activeViewSel)
+                ? 'anchor'
+                : 'focus'
+              : rawEdge;
+
+        const liveCanonSel = canonicalSelection();
+        const canonicalTextSel =
+          liveCanonSel && SelectionApi.isText(liveCanonSel)
+            ? liveCanonSel
+            : null;
+        const liftedAnchor =
+          resolvedEdge === 'both' || resolvedEdge === 'anchor'
+            ? session.liftViewPoint(
+                { ...activeViewSel.anchor, ...propsObj },
+                viewRoot,
+                snap
+              )
+            : (canonicalTextSel?.anchor ??
+              session.liftViewPoint(activeViewSel.anchor, viewRoot, snap));
+        const liftedFocus =
+          resolvedEdge === 'both' || resolvedEdge === 'focus'
+            ? session.liftViewPoint(
+                { ...activeViewSel.focus, ...propsObj },
+                viewRoot,
+                snap
+              )
+            : (canonicalTextSel?.focus ??
+              session.liftViewPoint(activeViewSel.focus, viewRoot, snap));
+
+        baseTx.selection.set({
+          anchor: liftedAnchor,
+          focus: liftedFocus,
+        });
       },
     })
   );

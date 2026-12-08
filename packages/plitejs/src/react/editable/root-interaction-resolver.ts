@@ -8,7 +8,10 @@ import {
   isDOMNode,
 } from '../../dom/utils/dom';
 import { MAIN_ROOT_KEY } from '../root-key';
-import { classifyEditableTarget } from './interaction-owner';
+import {
+  classifyEditableTarget,
+  isNonSelectableClassifiedTarget,
+} from './interaction-owner';
 
 const NATIVE_EDITABLE_TARGET =
   '[data-editor-string], [data-editor-zero-width], [data-editor-leaf], [data-editor-node="text"], [data-editor-node="element"]';
@@ -157,13 +160,7 @@ export const resolveRootInteractionTarget = ({
     return { kind: 'interactive-descendant', target: element };
   }
 
-  if (
-    classified.kind === 'external-text' ||
-    classified.kind === 'control' ||
-    classified.kind === 'chrome-ignore' ||
-    ((classified.kind === 'chrome' || classified.kind === 'editor') &&
-      classified.selectable === false)
-  ) {
+  if (isNonSelectableClassifiedTarget(classified)) {
     return { kind: 'interactive-descendant', target: element };
   }
 

@@ -23,7 +23,7 @@ import { setEditableSelectionOrigin } from './input-state';
 import {
   classifyEditableTarget,
   classifyEditorEditableTarget,
-  type EditableTarget,
+  isNonSelectableClassifiedTarget,
 } from './interaction-owner';
 import { eventTargetToElement } from './root-interaction-resolver';
 import {
@@ -91,15 +91,6 @@ export const resolveEditableClickTarget = (
     return null;
   }
 };
-
-const isNonSelectableClassifiedTarget = (classified: EditableTarget): boolean =>
-  classified.kind === 'outside' ||
-  classified.kind === 'external-text' ||
-  classified.kind === 'nested-editor' ||
-  classified.kind === 'control' ||
-  classified.kind === 'chrome-ignore' ||
-  ((classified.kind === 'chrome' || classified.kind === 'editor') &&
-    classified.selectable === false);
 
 export const isNonSelectableControlOrChrome = (
   target: EventTarget | null,

@@ -3,7 +3,8 @@ import { type Element, ElementApi } from '../interfaces/element';
 import type { EditorLens } from '../interfaces/lens';
 import type { Descendant } from '../interfaces/node';
 import { getEditorRuntimeOwner } from './editor-runtime';
-import { type LensProjectionSnapshot, LensSession } from './lens-runtime';
+import { getLensRuntimeHost } from './lens-host';
+import type { LensProjectionSnapshot } from './lens-runtime';
 import {
   mapCanonicalRangeToView,
   mapViewRangeToCanonical,
@@ -83,7 +84,7 @@ export const verifyLensWritableBlock = (
   if (!located) return null;
 
   const owner = getEditorRuntimeOwner(editor);
-  const session = new LensSession(owner, lens);
+  const session = getLensRuntimeHost().lensSessionOf(owner, lens);
 
   try {
     session.assertBlocksWritable([located.canonicalIndex], located.root, snap);
