@@ -1,9 +1,12 @@
-import type {
-  Descendant,
-  Element as ElementNode,
-  NodeKey,
-  Path,
-  Text as TextNode,
+import type React from 'react';
+
+import {
+  type Descendant,
+  type Element as ElementNode,
+  type NodeKey,
+  type Path,
+  PathApi,
+  type Text as TextNode,
 } from '../..';
 import {
   NODE_TO_INDEX,
@@ -11,17 +14,185 @@ import {
   markDOMSyncMutationTarget,
 } from '../../dom/internal';
 import type { useDecorationManager } from '../decoration-context';
+import type { ContainerBlockDecorations } from '../decoration-source';
 import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
 import type { useEditorContext } from '../hooks/use-editor-context';
 import type {
+  NativeChildRecord,
   NativeElementRecord,
   NativeTextFlowRecord,
 } from './editable-block-flow-dom';
+import { isTextDescendant } from './editable-block-flow-probe';
 import {
   createEditableTextFlowHost,
   type EditableTextFlowEntry,
   runTextFlowReconcile,
+  syncTextFlowHostInputs,
 } from './editable-text-flow';
+
+export type RootBlockWidgetsMap =
+  ContainerBlockDecorations<React.ReactNode>['widgetsByTargetKey'];
+type RootBlockWidgetEntry =
+  ContainerBlockDecorations<React.ReactNode>['widgetsByTargetKey'] extends ReadonlyMap<
+    NodeKey,
+    Readonly<{ before: ReadonlyArray<infer TWidget> }>
+  >
+    ? TWidget
+    : never;
+
+export type RootBlockWidgetPortal = Readonly<{
+  container: HTMLDivElement;
+  widget: RootBlockWidgetEntry;
+}>;
+
+export type NativeTextPortalEntry = Readonly<{
+  childKeys: readonly NodeKey[];
+  container: HTMLSpanElement;
+  elementKey: NodeKey;
+}>;
+
+export const resolveTextStructuralPortalKeys = ({
+  canUseReactIslands,
+  decorationStore,
+  drawnChildren,
+  element,
+  heldChildKeys,
+  parentPath,
+  snapshotIndex,
+}: Readonly<{
+  canUseReactIslands: boolean;
+  decorationStore: ReturnType<typeof useDecorationManager>;
+  drawnChildren: readonly Descendant[];
+  element: ElementNode;
+  heldChildKeys: readonly NodeKey[] | null;
+  parentPath: Path;
+  snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>;
+}>): NodeKey[] | null => {
+  if (!canUseReactIslands || !decorationStore?.hasStructuralDecorations()) {
+    return null;
+  }
+
+  let hasStructural = false;
+
+  for (let i = 0; i < drawnChildren.length; i += 1) {
+    if (!isTextDescendant(drawnChildren[i])) continue;
+    const childKey = heldChildKeys
+      ? heldChildKeys[i]
+      : snapshotIndex.keyAt([...parentPath, i]);
+
+    if (childKey && decorationStore.hasTextStructuralDecoration(childKey)) {
+      hasStructural = true;
+      break;
+    }
+  }
+  if (!hasStructural) return null;
+
+  const portalKeys = new Array<NodeKey>(drawnChildren.length);
+
+  for (let i = 0; i < drawnChildren.length; i += 1) {
+    const child = drawnChildren[i];
+    const childKey = heldChildKeys
+      ? heldChildKeys[i]
+      : snapshotIndex.keyAt([...parentPath, i]);
+
+    if (!childKey) return null;
+    if (element.children[i] === child) {
+      NODE_TO_INDEX.set(child, i);
+      NODE_TO_PARENT.set(child, element);
+    }
+    portalKeys[i] = childKey;
+  }
+
+  return portalKeys;
+};
+
+export const mountOrUpdateTextStructuralPortal = ({
+  disposeTextFlowRecord,
+  doc,
+  markMutation,
+  portalKeys,
+  rec,
+  unbindSubtree,
+}: Readonly<{
+  disposeTextFlowRecord: (tf: NativeTextFlowRecord) => void;
+  doc: Document;
+  markMutation: boolean;
+  portalKeys: readonly NodeKey[];
+  rec: NativeElementRecord;
+  unbindSubtree: (child: NativeChildRecord) => void;
+}>): boolean => {
+  let mutated = false;
+
+  if (rec.textFlow) {
+    const oldTf = rec.textFlow;
+
+    rec.textFlow = null;
+    disposeTextFlowRecord(oldTf);
+    if (oldTf.dom.parentNode === rec.contentHost) {
+      if (markMutation) markDOMSyncMutationTarget(rec.contentHost, 'childList');
+      oldTf.dom.remove();
+    }
+    mutated = true;
+  }
+  if (rec.children.length > 0) {
+    for (const oldChild of rec.children) {
+      unbindSubtree(oldChild);
+      if (oldChild.dom && oldChild.dom.parentNode === rec.contentHost) {
+        if (markMutation) {
+          markDOMSyncMutationTarget(rec.contentHost, 'childList');
+        }
+        oldChild.dom.remove();
+      }
+    }
+    rec.children = [];
+    mutated = true;
+  }
+  if (!rec.portalHost) {
+    const portalHost = doc.createElement('span');
+
+    portalHost.style.display = 'contents';
+    portalHost.setAttribute('data-editor-structural-portal', 'true');
+    if (markMutation) markDOMSyncMutationTarget(rec.contentHost, 'childList');
+    rec.contentHost.appendChild(portalHost);
+    rec.portalHost = portalHost;
+    mutated = true;
+  }
+  rec.portalChildKeys = portalKeys;
+
+  return mutated;
+};
+
+export const collectActiveTextPortals = (
+  elementRecordsByKey: ReadonlyMap<NodeKey, NativeElementRecord>,
+  prev: readonly NativeTextPortalEntry[]
+): NativeTextPortalEntry[] | null => {
+  const next: NativeTextPortalEntry[] = [];
+
+  for (const rec of elementRecordsByKey.values()) {
+    if (rec.portalHost && rec.portalChildKeys) {
+      next.push({
+        childKeys: rec.portalChildKeys,
+        container: rec.portalHost,
+        elementKey: rec.nodeKey,
+      });
+    }
+  }
+  if (next.length !== prev.length) return next;
+  for (let i = 0; i < next.length; i += 1) {
+    const left = prev[i];
+    const right = next[i];
+
+    if (
+      left.elementKey !== right.elementKey ||
+      left.container !== right.container ||
+      !sameNodeKeyList(left.childKeys, right.childKeys)
+    ) {
+      return next;
+    }
+  }
+
+  return null;
+};
 
 export const mountBlockFlowTextFlow = ({
   decorationStore,
@@ -166,6 +337,220 @@ export const sameNodeKeyList = (
   }
 
   return true;
+};
+
+export const reconcileElementTextFlow = ({
+  decorationStore,
+  disposeTextFlowRecord,
+  doc,
+  drawnChildren,
+  editableRuntime,
+  editor,
+  forceCheckSchema,
+  heldChildKeys,
+  nextElement,
+  rec,
+  snapshotIndex,
+  textFlowByNodeKey,
+  unbindSubtree,
+}: Readonly<{
+  decorationStore: ReturnType<typeof useDecorationManager>;
+  disposeTextFlowRecord: (tf: NativeTextFlowRecord) => void;
+  doc: Document;
+  drawnChildren: readonly Descendant[];
+  editableRuntime: EditableDOMRuntime | null;
+  editor: ReturnType<typeof useEditorContext>;
+  forceCheckSchema: boolean;
+  heldChildKeys: readonly NodeKey[] | null;
+  nextElement: ElementNode;
+  rec: NativeElementRecord;
+  snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>;
+  textFlowByNodeKey: Map<NodeKey, NativeTextFlowRecord>;
+  unbindSubtree: (child: NativeChildRecord) => void;
+}>): { mutated: boolean; ok: boolean } => {
+  let mutated = false;
+
+  if (rec.children.length > 0) {
+    for (const oldChild of rec.children) {
+      unbindSubtree(oldChild);
+      if (oldChild.dom && oldChild.dom.parentNode === rec.contentHost) {
+        markDOMSyncMutationTarget(rec.contentHost, 'childList');
+        oldChild.dom.remove();
+      }
+    }
+    rec.children = [];
+    mutated = true;
+  }
+
+  const nextEntries: EditableTextFlowEntry[] = [];
+
+  for (let i = 0; i < drawnChildren.length; i += 1) {
+    const child = drawnChildren[i] as TextNode;
+    const childPath = [...rec.path, i] as Path;
+    const childKey = heldChildKeys
+      ? heldChildKeys[i]
+      : snapshotIndex.keyAt(childPath);
+
+    if (!childKey) return { mutated, ok: false };
+    if (nextElement.children[i] === child) {
+      NODE_TO_INDEX.set(child, i);
+      NODE_TO_PARENT.set(child, nextElement);
+    }
+    nextEntries.push({
+      isLast: i === drawnChildren.length - 1,
+      node: child,
+      nodeKey: childKey,
+      path: childPath,
+    });
+  }
+
+  if (rec.textFlow) {
+    const sameFlowWindow =
+      rec.textFlow.entries.length === nextEntries.length &&
+      rec.textFlow.entries[0]?.nodeKey === nextEntries[0]?.nodeKey &&
+      rec.textFlow.entries.at(-1)?.nodeKey === nextEntries.at(-1)?.nodeKey;
+
+    if (sameFlowWindow) {
+      const unchangedEntries =
+        !forceCheckSchema &&
+        rec.textFlow.entries.every((oldEntry, idx) => {
+          const nextEntry = nextEntries[idx];
+
+          return (
+            oldEntry.node === nextEntry.node &&
+            oldEntry.nodeKey === nextEntry.nodeKey &&
+            oldEntry.isLast === nextEntry.isLast &&
+            PathApi.equals(oldEntry.path, nextEntry.path)
+          );
+        });
+
+      if (unchangedEntries) {
+        return { mutated, ok: true };
+      }
+
+      for (const oldEntry of rec.textFlow.entries) {
+        if (textFlowByNodeKey.get(oldEntry.nodeKey) === rec.textFlow) {
+          textFlowByNodeKey.delete(oldEntry.nodeKey);
+        }
+      }
+      rec.textFlow.entries = nextEntries;
+      for (const nextEntry of nextEntries) {
+        textFlowByNodeKey.set(nextEntry.nodeKey, rec.textFlow);
+      }
+      syncTextFlowHostInputs(
+        rec.textFlow.host,
+        editor,
+        decorationStore,
+        editableRuntime,
+        nextEntries
+      );
+      runTextFlowReconcile(rec.textFlow.host, true);
+
+      return { mutated, ok: true };
+    }
+
+    const oldTf = rec.textFlow;
+
+    rec.textFlow = null;
+    disposeTextFlowRecord(oldTf);
+    if (oldTf.dom.parentNode === rec.contentHost) {
+      markDOMSyncMutationTarget(rec.contentHost, 'childList');
+      oldTf.dom.remove();
+    }
+    mutated = true;
+  }
+
+  markDOMSyncMutationTarget(rec.contentHost, 'childList');
+
+  return {
+    mutated,
+    ok: mountBlockFlowTextFlow({
+      decorationStore,
+      doc,
+      drawnChildren,
+      editableRuntime,
+      editor,
+      element: nextElement,
+      heldChildKeys,
+      inBatchedInitialMount: false,
+      rec,
+      snapshotIndex,
+      textFlowByNodeKey,
+    }),
+  };
+};
+
+export const syncRootBlockWidgetContainers = ({
+  doc,
+  elementRecordsByKey,
+  islandRecordsByKey,
+  rootEl,
+  widgetContainers,
+  widgetsByTargetKey,
+}: Readonly<{
+  doc: Document;
+  elementRecordsByKey: ReadonlyMap<NodeKey, NativeElementRecord>;
+  islandRecordsByKey: ReadonlyMap<NodeKey, NativeReactIslandRecord>;
+  rootEl: HTMLDivElement;
+  widgetContainers: Map<string, HTMLDivElement>;
+  widgetsByTargetKey: RootBlockWidgetsMap;
+}>): RootBlockWidgetPortal[] => {
+  const nextPortals: RootBlockWidgetPortal[] = [];
+  const keepIds = new Set<string>();
+
+  for (const [targetKey, widgets] of widgetsByTargetKey) {
+    const targetRec =
+      elementRecordsByKey.get(targetKey) ?? islandRecordsByKey.get(targetKey);
+
+    if (!targetRec?.dom || targetRec.dom.parentNode !== rootEl) continue;
+    for (const widget of widgets.before) {
+      const id = `b:${targetKey}:${widget.identity}`;
+
+      keepIds.add(id);
+      let host = widgetContainers.get(id);
+
+      if (!host) {
+        host = doc.createElement('div');
+        host.style.display = 'contents';
+        host.setAttribute('data-editor-root-chrome-ignore', 'true');
+        widgetContainers.set(id, host);
+      }
+      if (host.nextSibling !== targetRec.dom) {
+        markDOMSyncMutationTarget(rootEl, 'childList');
+        targetRec.dom.before(host);
+      }
+      nextPortals.push({ container: host, widget });
+    }
+    for (const widget of widgets.after) {
+      const id = `a:${targetKey}:${widget.identity}`;
+
+      keepIds.add(id);
+      let host = widgetContainers.get(id);
+
+      if (!host) {
+        host = doc.createElement('div');
+        host.style.display = 'contents';
+        host.setAttribute('data-editor-root-chrome-ignore', 'true');
+        widgetContainers.set(id, host);
+      }
+      if (host.previousSibling !== targetRec.dom) {
+        markDOMSyncMutationTarget(rootEl, 'childList');
+        targetRec.dom.after(host);
+      }
+      nextPortals.push({ container: host, widget });
+    }
+  }
+  for (const [id, container] of widgetContainers) {
+    if (!keepIds.has(id)) {
+      if (container.parentNode === rootEl) {
+        markDOMSyncMutationTarget(rootEl, 'childList');
+        container.remove();
+      }
+      widgetContainers.delete(id);
+    }
+  }
+
+  return nextPortals;
 };
 
 export const mountInitialNativeRunsAroundIslands = (

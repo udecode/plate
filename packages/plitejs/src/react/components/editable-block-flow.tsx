@@ -16,7 +16,6 @@ import {
   type NativeDOMLeafSpec,
 } from '../../internal/dom-text-sync';
 import { useDecorationManager } from '../decoration-context';
-import type { ContainerBlockDecorations } from '../decoration-source';
 import {
   subscribeEditorViewState,
   toInternalRoot,
@@ -51,27 +50,22 @@ import {
   syncElementRenderedAttributes,
 } from './editable-block-flow-dom';
 import {
+  collectActiveTextPortals,
   collectIslandKeys,
   createReactIslandRecord,
   mountInitialNativeRunsAroundIslands,
   type NativeReactIslandRecord,
+  type NativeTextPortalEntry,
+  type RootBlockWidgetPortal,
+  type RootBlockWidgetsMap,
   sameNodeKeyList,
+  syncRootBlockWidgetContainers,
 } from './editable-block-flow-islands';
 import { isTextDescendant } from './editable-block-flow-probe';
 import { createBlockFlowReconciler } from './editable-block-flow-reconcile';
 import { scheduleImperativeTextFlowReconcile } from './editable-text-flow';
 
 export { canAttemptNativeBlockFlow } from './editable-block-flow-probe';
-
-type RootBlockWidgetsMap =
-  ContainerBlockDecorations<React.ReactNode>['widgetsByTargetKey'];
-type RootBlockWidgetEntry =
-  ContainerBlockDecorations<React.ReactNode>['widgetsByTargetKey'] extends ReadonlyMap<
-    NodeKey,
-    Readonly<{ before: ReadonlyArray<infer TWidget> }>
-  >
-    ? TWidget
-    : never;
 
 const attachBlockFlowCommitListener = (
   editor: ReturnType<typeof useEditorContext>,
@@ -131,13 +125,11 @@ export const EditableBlockFlow = ({
     readonly NodeKey[]
   >([]);
   const [islandSyncTick, setIslandSyncTick] = React.useState(0);
+  const [textPortals, setTextPortals] = React.useState<NativeTextPortalEntry[]>(
+    []
+  );
   const [widgetPortals, setWidgetPortals] = React.useState<
-    Array<
-      Readonly<{
-        container: HTMLDivElement;
-        widget: RootBlockWidgetEntry;
-      }>
-    >
+    RootBlockWidgetPortal[]
   >([]);
 
   const renderersRef = React.useRef({
@@ -274,9 +266,33 @@ export const EditableBlockFlow = ({
       };
 
       const hasBlockingStructuralDecorations = () =>
-        decorationStore?.hasNonRootWidgetStructuralDecorations?.() ??
+        decorationStore?.hasNonRootWidgetStructuralDecorations?.({
+          allowTextStructural: canUseReactIslands,
+        }) ??
         decorationStore?.hasStructuralDecorations() ??
         false;
+
+      let activeTextPortals: NativeTextPortalEntry[] = [];
+
+      const syncTextPortals = () => {
+        if (
+          disposed ||
+          fellBack ||
+          (activeTextPortals.length === 0 &&
+            !decorationStore?.hasStructuralDecorations())
+        ) {
+          return;
+        }
+        const nextPortals = collectActiveTextPortals(
+          elementRecordsByKey,
+          activeTextPortals
+        );
+
+        if (nextPortals) {
+          activeTextPortals = nextPortals;
+          setTextPortals(nextPortals);
+        }
+      };
 
       const syncRootBlockWidgets = (
         widgetsByTargetKey: RootBlockWidgetsMap | undefined
@@ -287,67 +303,16 @@ export const EditableBlockFlow = ({
 
           return;
         }
-        const nextPortals: Array<
-          Readonly<{
-            container: HTMLDivElement;
-            widget: RootBlockWidgetEntry;
-          }>
-        > = [];
-        const keepIds = new Set<string>();
-
-        for (const [targetKey, widgets] of widgetsByTargetKey) {
-          const targetRec =
-            elementRecordsByKey.get(targetKey) ??
-            islandRecordsByKey.get(targetKey);
-
-          if (!targetRec?.dom || targetRec.dom.parentNode !== rootEl) continue;
-          for (const widget of widgets.before) {
-            const id = `b:${targetKey}:${widget.identity}`;
-
-            keepIds.add(id);
-            let host = widgetContainers.get(id);
-
-            if (!host) {
-              host = doc.createElement('div');
-              host.style.display = 'contents';
-              host.setAttribute('data-editor-root-chrome-ignore', 'true');
-              widgetContainers.set(id, host);
-            }
-            if (host.nextSibling !== targetRec.dom) {
-              markDOMSyncMutationTarget(rootEl, 'childList');
-              targetRec.dom.before(host);
-            }
-            nextPortals.push({ container: host, widget });
-          }
-          for (const widget of widgets.after) {
-            const id = `a:${targetKey}:${widget.identity}`;
-
-            keepIds.add(id);
-            let host = widgetContainers.get(id);
-
-            if (!host) {
-              host = doc.createElement('div');
-              host.style.display = 'contents';
-              host.setAttribute('data-editor-root-chrome-ignore', 'true');
-              widgetContainers.set(id, host);
-            }
-            if (host.previousSibling !== targetRec.dom) {
-              markDOMSyncMutationTarget(rootEl, 'childList');
-              targetRec.dom.after(host);
-            }
-            nextPortals.push({ container: host, widget });
-          }
-        }
-        for (const [id, container] of widgetContainers) {
-          if (!keepIds.has(id)) {
-            if (container.parentNode === rootEl) {
-              markDOMSyncMutationTarget(rootEl, 'childList');
-              container.remove();
-            }
-            widgetContainers.delete(id);
-          }
-        }
-        setWidgetPortals(nextPortals);
+        setWidgetPortals(
+          syncRootBlockWidgetContainers({
+            doc,
+            elementRecordsByKey,
+            islandRecordsByKey,
+            rootEl,
+            widgetContainers,
+            widgetsByTargetKey,
+          })
+        );
       };
       syncWidgetsRef.current = syncRootBlockWidgets;
 
@@ -375,6 +340,10 @@ export const EditableBlockFlow = ({
           if (activeIslandKeys.length > 0) {
             activeIslandKeys = [];
             setReactIslandKeys([]);
+          }
+          if (activeTextPortals.length > 0) {
+            activeTextPortals = [];
+            setTextPortals([]);
           }
         });
       };
@@ -477,9 +446,11 @@ export const EditableBlockFlow = ({
           activeIslandKeys = nextIslandKeys;
           setReactIslandKeys(nextIslandKeys);
           setIslandSyncTick((n) => n + 1);
+          syncTextPortals();
 
           return;
         }
+        syncTextPortals();
         runOwned(() => syncRootBlockWidgets(rootBlockWidgetsRef.current));
         IS_NODE_MAP_DIRTY.set(editor, false);
         editableRuntime?.claimReactCommit();
@@ -622,6 +593,7 @@ export const EditableBlockFlow = ({
         activeIslandKeys = initialIslandKeys;
         setReactIslandKeys(initialIslandKeys);
         setIslandSyncTick((n) => n + 1);
+        syncTextPortals();
       } else {
         const fragment = doc.createDocumentFragment();
 
@@ -636,6 +608,7 @@ export const EditableBlockFlow = ({
           else rootEl.append(fragment);
           syncRootBlockWidgets(rootBlockWidgetsRef.current);
         });
+        syncTextPortals();
         IS_NODE_MAP_DIRTY.set(editor, false);
         editableRuntime?.claimReactCommit();
       }
@@ -687,7 +660,7 @@ export const EditableBlockFlow = ({
           if (
             !schemaChanged &&
             !rootOrderChanged &&
-            !commit.changed.hasAny('document')
+            !commit.changed.has('document', publicRoot)
           ) {
             IS_NODE_MAP_DIRTY.set(editor, false);
 
@@ -787,10 +760,44 @@ export const EditableBlockFlow = ({
           requestReactReconcile(false, nodeKeys);
         });
 
-      const unsubscribeViewState = subscribeEditorViewState(editor, () => {
-        if (disposed || fellBack) return;
-        requestReactReconcile(true);
-      });
+      const unsubscribeViewState = subscribeEditorViewState(
+        editor,
+        (change) => {
+          if (disposed || fellBack) return;
+          requestReactReconcile(
+            change === 'readOnly' ||
+              change === 'authored' ||
+              change === 'admission'
+          );
+        }
+      );
+
+      const unsubscribeStructuralPresence =
+        decorationStore?.subscribeStructuralPresence(() => {
+          if (disposed || fellBack) return;
+          if (hasBlockingStructuralDecorations()) {
+            if (deferFallbackAfterComposition()) return;
+            triggerFallback();
+
+            return;
+          }
+          if (!canUseReactIslands) return;
+          const forceList: NodeKey[] = [];
+
+          for (const entry of activeTextPortals) {
+            forceList.push(entry.elementKey);
+          }
+          const structuralTextKeys = decorationStore.getStructuralTextKeys?.();
+
+          if (structuralTextKeys) {
+            for (const key of structuralTextKeys) {
+              forceList.push(key);
+            }
+          }
+          if (forceList.length > 0) {
+            requestReactReconcile(false, forceList);
+          }
+        });
 
       const unsubscribeMarkDecorations = attachBlockFlowDecorationListener(
         decorationStore,
@@ -917,6 +924,7 @@ export const EditableBlockFlow = ({
         unsubscribeEditor();
         unsubscribeInvalidations?.();
         unsubscribeViewState();
+        unsubscribeStructuralPresence?.();
         unsubscribeMarkDecorations?.();
         unsubscribeNodeDecorations?.();
         unsubscribeRenderedAttributes?.();
@@ -954,12 +962,26 @@ export const EditableBlockFlow = ({
     }
   }, [islandSyncTick]);
 
-  if (reactIslandKeys.length === 0 && widgetPortals.length === 0) return null;
+  if (
+    reactIslandKeys.length === 0 &&
+    textPortals.length === 0 &&
+    widgetPortals.length === 0
+  ) {
+    return null;
+  }
 
   return (
     <>
       {renderReactBlock &&
         reactIslandKeys.map((nodeKey) => renderReactBlock(nodeKey))}
+      {renderReactBlock &&
+        textPortals.map(({ childKeys, container, elementKey }) =>
+          createPortal(
+            childKeys.map((childKey) => renderReactBlock(childKey)),
+            container,
+            `tp:${elementKey}`
+          )
+        )}
       {widgetPortals.map(({ container, widget }) =>
         createPortal(
           <BlockWidgetHost key={`bw:${widget.identity}`} widget={widget} />,

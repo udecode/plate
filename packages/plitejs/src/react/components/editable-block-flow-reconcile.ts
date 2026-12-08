@@ -1,13 +1,6 @@
 import type React from 'react';
 
-import {
-  type Descendant,
-  type Element as ElementNode,
-  type NodeKey,
-  type Path,
-  PathApi,
-  type Text as TextNode,
-} from '../..';
+import type { Descendant, Element as ElementNode, NodeKey, Path } from '../..';
 import {
   NODE_TO_INDEX,
   NODE_TO_PARENT,
@@ -51,18 +44,16 @@ import {
 import {
   createReactIslandRecord,
   mountBlockFlowTextFlow,
+  mountOrUpdateTextStructuralPortal,
   type NativeReactIslandRecord,
+  reconcileElementTextFlow,
+  resolveTextStructuralPortalKeys,
 } from './editable-block-flow-islands';
 import {
   createBlockFlowSpecResolver,
   extractTextMarks,
   isTextDescendant,
 } from './editable-block-flow-probe';
-import {
-  type EditableTextFlowEntry,
-  runTextFlowReconcile,
-  syncTextFlowHostInputs,
-} from './editable-text-flow';
 
 export type BlockFlowReconcilerContext = Readonly<{
   binder: NativeNodeBinder;
@@ -269,6 +260,8 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       path,
       pathAttr,
       pathDotKey,
+      portalChildKeys: null,
+      portalHost: null,
       spec,
       textFlow: null,
     };
@@ -301,8 +294,26 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       editableRuntime?.compositionLease?.heldChildren(nodeKey) ?? null;
     const drawnChildren = held?.children ?? node.children;
     const heldChildKeys = held?.childKeys ?? null;
+    const portalKeys = resolveTextStructuralPortalKeys({
+      canUseReactIslands,
+      decorationStore,
+      drawnChildren,
+      element: node,
+      heldChildKeys,
+      parentPath: path,
+      snapshotIndex,
+    });
 
-    if (canElementUseRetainedTextFlow(drawnChildren)) {
+    if (portalKeys) {
+      mountOrUpdateTextStructuralPortal({
+        disposeTextFlowRecord,
+        doc,
+        markMutation: false,
+        portalKeys,
+        rec,
+        unbindSubtree,
+      });
+    } else if (canElementUseRetainedTextFlow(drawnChildren)) {
       if (
         !mountTextFlowOnElement(
           rec,
@@ -390,108 +401,65 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       return true;
     }
 
+    const portalKeys = resolveTextStructuralPortalKeys({
+      canUseReactIslands,
+      decorationStore,
+      drawnChildren,
+      element: nextElement,
+      heldChildKeys,
+      parentPath: rec.path,
+      snapshotIndex,
+    });
+
+    if (portalKeys) {
+      if (
+        mountOrUpdateTextStructuralPortal({
+          disposeTextFlowRecord,
+          doc,
+          markMutation: true,
+          portalKeys,
+          rec,
+          unbindSubtree,
+        })
+      ) {
+        needsSelectionExport = true;
+      }
+
+      return true;
+    }
+
+    if (rec.portalHost) {
+      if (rec.portalHost.parentNode === rec.contentHost) {
+        markDOMSyncMutationTarget(rec.contentHost, 'childList');
+        rec.portalHost.remove();
+      }
+      rec.portalHost = null;
+      rec.portalChildKeys = null;
+      needsSelectionExport = true;
+    }
+
     const wantsTextFlow = canElementUseRetainedTextFlow(drawnChildren);
 
     if (wantsTextFlow) {
-      if (rec.children.length > 0) {
-        for (const oldChild of rec.children) {
-          unbindSubtree(oldChild);
-          if (oldChild.dom && oldChild.dom.parentNode === rec.contentHost) {
-            markDOMSyncMutationTarget(rec.contentHost, 'childList');
-            oldChild.dom.remove();
-          }
-        }
-        rec.children = [];
-        needsSelectionExport = true;
-      }
-
-      const nextEntries: EditableTextFlowEntry[] = [];
-
-      for (let i = 0; i < drawnChildren.length; i += 1) {
-        const child = drawnChildren[i] as TextNode;
-        const childPath = [...rec.path, i] as Path;
-        const childKey = heldChildKeys
-          ? heldChildKeys[i]
-          : snapshotIndex.keyAt(childPath);
-
-        if (!childKey) return false;
-        if (nextElement.children[i] === child) {
-          NODE_TO_INDEX.set(child, i);
-          NODE_TO_PARENT.set(child, nextElement);
-        }
-        nextEntries.push({
-          isLast: i === drawnChildren.length - 1,
-          node: child,
-          nodeKey: childKey,
-          path: childPath,
-        });
-      }
-
-      if (rec.textFlow) {
-        const sameFlowWindow =
-          rec.textFlow.entries.length === nextEntries.length &&
-          rec.textFlow.entries[0]?.nodeKey === nextEntries[0]?.nodeKey &&
-          rec.textFlow.entries.at(-1)?.nodeKey === nextEntries.at(-1)?.nodeKey;
-
-        if (sameFlowWindow) {
-          const unchangedEntries =
-            !forceCheckSchema &&
-            rec.textFlow.entries.every((oldEntry, idx) => {
-              const nextEntry = nextEntries[idx];
-
-              return (
-                oldEntry.node === nextEntry.node &&
-                oldEntry.nodeKey === nextEntry.nodeKey &&
-                oldEntry.isLast === nextEntry.isLast &&
-                PathApi.equals(oldEntry.path, nextEntry.path)
-              );
-            });
-
-          if (unchangedEntries) {
-            return true;
-          }
-
-          for (const oldEntry of rec.textFlow.entries) {
-            if (textFlowByNodeKey.get(oldEntry.nodeKey) === rec.textFlow) {
-              textFlowByNodeKey.delete(oldEntry.nodeKey);
-            }
-          }
-          rec.textFlow.entries = nextEntries;
-          for (const nextEntry of nextEntries) {
-            textFlowByNodeKey.set(nextEntry.nodeKey, rec.textFlow);
-          }
-          syncTextFlowHostInputs(
-            rec.textFlow.host,
-            editor,
-            decorationStore,
-            editableRuntime,
-            nextEntries
-          );
-          runTextFlowReconcile(rec.textFlow.host, true);
-
-          return true;
-        }
-
-        const oldTf = rec.textFlow;
-
-        rec.textFlow = null;
-        disposeTextFlowRecord(oldTf);
-        if (oldTf.dom.parentNode === rec.contentHost) {
-          markDOMSyncMutationTarget(rec.contentHost, 'childList');
-          oldTf.dom.remove();
-        }
-        needsSelectionExport = true;
-      }
-
-      markDOMSyncMutationTarget(rec.contentHost, 'childList');
-
-      return mountTextFlowOnElement(
-        rec,
-        nextElement,
+      const flowResult = reconcileElementTextFlow({
+        decorationStore,
+        disposeTextFlowRecord,
+        doc,
         drawnChildren,
+        editableRuntime,
+        editor,
+        forceCheckSchema,
         heldChildKeys,
-        snapshotIndex
-      );
+        nextElement,
+        rec,
+        snapshotIndex,
+        textFlowByNodeKey,
+        unbindSubtree,
+      });
+
+      if (flowResult.mutated) needsSelectionExport = true;
+
+      return flowResult.ok;
     }
 
     if (rec.textFlow) {

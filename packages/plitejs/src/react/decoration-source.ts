@@ -142,11 +142,14 @@ export type PliteDecorationManager<
   ) => readonly CompiledNodeDecoration[];
   getNodeSnapshot: (nodeKey: NodeKey) => readonly DecorationSlice[];
   getOwnerSources: () => ReadonlyArray<DecorationSource<E, TWidget>> | null;
+  getStructuralTextKeys?: () => ReadonlySet<NodeKey>;
   getTextStructuralSnapshot: (
     nodeKey: NodeKey
   ) => TextStructuralDecorations<TWidget>;
   getVersion: () => number;
-  hasNonRootWidgetStructuralDecorations?: () => boolean;
+  hasNonRootWidgetStructuralDecorations?: (
+    options?: Readonly<{ allowTextStructural?: boolean }>
+  ) => boolean;
   hasReplacedRange: (range: Range) => boolean;
   hasSources: () => boolean;
   hasStructuralDecorations: () => boolean;
@@ -3705,12 +3708,16 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
 
       return false;
     },
-    hasNonRootWidgetStructuralDecorations: () => {
+    getStructuralTextKeys: () => arbitratedStructural.structuralTextKeys,
+    hasNonRootWidgetStructuralDecorations: (options) => {
       if (!arbitratedStructural.hasAnyStructural) return false;
+      if (arbitratedStructural.blockFolds.length > 0) {
+        return true;
+      }
       if (
-        arbitratedStructural.structuralTextKeys.size > 0 ||
-        arbitratedStructural.blockFolds.length > 0 ||
-        arbitratedStructural.inlineReplaceRanges.length > 0
+        !options?.allowTextStructural &&
+        (arbitratedStructural.structuralTextKeys.size > 0 ||
+          arbitratedStructural.inlineReplaceRanges.length > 0)
       ) {
         return true;
       }

@@ -6915,7 +6915,8 @@ export const setNodesChange = (
     }>
   >,
   isSetValued: DocumentSetPropertyResolver = () => false,
-  root: string | null = null
+  root: string | null = null,
+  preserveNull = false
 ) => {
   const changes = updates.flatMap(
     ({ newProperties, path, properties }): RootChangeSection[] => {
@@ -6928,11 +6929,8 @@ export const setNodesChange = (
       }
 
       for (const [key, value] of Object.entries(newProperties)) {
-        if (value === null) {
-          delete next[key];
-        } else {
-          next[key] = value;
-        }
+        if (value === null && !preserveNull) delete next[key];
+        else next[key] = value;
       }
 
       const modifications = semanticPropertyModifications(

@@ -357,6 +357,8 @@ export type NativeElementRecord = {
   path: Path;
   pathAttr: string;
   pathDotKey: string;
+  portalChildKeys: readonly NodeKey[] | null;
+  portalHost: HTMLSpanElement | null;
   spec: NativeDOMElementSpec;
   textFlow: NativeTextFlowRecord | null;
 };
@@ -655,6 +657,14 @@ export const unbindBlockFlowSubtree = (
       disposeTextFlowRecord(ctx.textFlowByNodeKey, rec.textFlow);
       rec.textFlow = null;
     }
+    if (rec.portalHost) {
+      if (rec.portalHost.parentNode) {
+        markDOMSyncMutationTarget(rec.portalHost.parentNode, 'childList');
+        rec.portalHost.remove();
+      }
+      rec.portalHost = null;
+      rec.portalChildKeys = null;
+    }
     for (const child of rec.children) {
       unbindBlockFlowSubtree(ctx, child);
     }
@@ -675,6 +685,14 @@ export const sameDrawnChildKeys = (
   rec: NativeElementRecord,
   expectedKeys: readonly NodeKey[]
 ): boolean => {
+  if (rec.portalChildKeys) {
+    if (rec.portalChildKeys.length !== expectedKeys.length) return false;
+    for (let i = 0; i < expectedKeys.length; i += 1) {
+      if (rec.portalChildKeys[i] !== expectedKeys[i]) return false;
+    }
+
+    return true;
+  }
   if (rec.textFlow) {
     if (rec.textFlow.entries.length !== expectedKeys.length) return false;
     for (let i = 0; i < expectedKeys.length; i += 1) {

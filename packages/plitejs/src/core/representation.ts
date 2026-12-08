@@ -861,12 +861,6 @@ type ChildWindow = {
   to: number;
 };
 
-type PendingPropertyUpdate = Readonly<{
-  newProperties: JsonRecord;
-  path: readonly number[];
-  properties: JsonRecord;
-}>;
-
 type CanonicalRootDraft = {
   /** The change from the pass's input to the document before `pending`. */
   composed: RootChange;
@@ -875,18 +869,27 @@ type CanonicalRootDraft = {
   pending: RootChange[];
   /** Batched property-only updates across disjoint sibling windows at one depth. */
   pendingNodeUpdates: Array<{ path: readonly number[]; props: JsonRecord }>;
-  pendingPropertyUpdates: PendingPropertyUpdate[];
 };
 
 const flushDraftPropertyUpdates = (draft: CanonicalRootDraft) => {
-  if (draft.pendingPropertyUpdates.length === 0) return;
+  if (draft.pendingNodeUpdates.length === 0) return;
 
-  const updates = draft.pendingPropertyUpdates;
   const nodeUpdates = draft.pendingNodeUpdates;
 
-  draft.pendingPropertyUpdates = [];
   draft.pendingNodeUpdates = [];
-  draft.pending.push(setNodesChange(draft.document, updates));
+  draft.pending.push(
+    setNodesChange(
+      draft.document,
+      nodeUpdates.map(({ path, props }) => ({
+        newProperties: props,
+        path,
+        properties: nodeProps(draft.document.node(path)),
+      })),
+      undefined,
+      null,
+      true
+    )
+  );
   draft.document = draft.document.withNodeUpdates(nodeUpdates);
 };
 
@@ -1262,13 +1265,11 @@ const collectPropertyOnlyUpdates = (
 ): {
   nodeUpdates: Array<{ path: readonly number[]; props: JsonRecord }>;
   touchesText: boolean;
-  updates: PendingPropertyUpdate[];
 } | null => {
   if (current.length === 0 || current.length !== propertyCanonical.length) {
     return null;
   }
 
-  const updates: PendingPropertyUpdate[] = [];
   const nodeUpdates: Array<{ path: readonly number[]; props: JsonRecord }> = [];
   let touchesText = false;
 
@@ -1291,11 +1292,6 @@ const collectPropertyOnlyUpdates = (
 
       if (!jsonEqual(beforeProps, afterProps)) {
         touchesText = true;
-        updates.push({
-          newProperties: afterProps,
-          path: nodePath,
-          properties: beforeProps,
-        });
         nodeUpdates.push({ path: nodePath, props: afterProps });
       }
 
@@ -1310,11 +1306,6 @@ const collectPropertyOnlyUpdates = (
       const afterProps = nodeProps(afterNode);
 
       if (!jsonEqual(beforeProps, afterProps)) {
-        updates.push({
-          newProperties: afterProps,
-          path: nodePath,
-          properties: beforeProps,
-        });
         nodeUpdates.push({ path: nodePath, props: afterProps });
       }
 
@@ -1343,7 +1334,7 @@ const collectPropertyOnlyUpdates = (
     }
   }
 
-  return { nodeUpdates, touchesText, updates };
+  return { nodeUpdates, touchesText };
 };
 
 const writePropertiesFirst = (
@@ -1364,8 +1355,7 @@ const writePropertiesFirst = (
   );
 
   if (collected) {
-    if (collected.updates.length > 0) {
-      for (const u of collected.updates) draft.pendingPropertyUpdates.push(u);
+    if (collected.nodeUpdates.length > 0) {
       for (const n of collected.nodeUpdates) draft.pendingNodeUpdates.push(n);
       if (!deferElementOnly || collected.touchesText) {
         flushDraftPropertyUpdates(draft);
@@ -2146,7 +2136,6 @@ export const constructCanonicalDocumentChange = (
       document,
       pending: [],
       pendingNodeUpdates: [],
-      pendingPropertyUpdates: [],
     };
     const rootChange = getInternalDocumentRootChange(change, root);
     const beforeDocument = options.before

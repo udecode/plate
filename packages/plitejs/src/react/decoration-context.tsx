@@ -31,11 +31,14 @@ export type PliteDecorationStore = Readonly<{
   getOwnerSources: () => ReadonlyArray<
     DecorationSource<unknown, ReactNode>
   > | null;
+  getStructuralTextKeys?: () => ReadonlySet<NodeKey>;
   getTextStructuralSnapshot: (
     nodeKey: NodeKey
   ) => TextStructuralDecorations<ReactNode>;
   getVersion: () => number;
-  hasNonRootWidgetStructuralDecorations?: () => boolean;
+  hasNonRootWidgetStructuralDecorations?: (
+    options?: Readonly<{ allowTextStructural?: boolean }>
+  ) => boolean;
   hasReplacedRange: (range: Range) => boolean;
   hasSources: () => boolean;
   hasStructuralDecorations: () => boolean;

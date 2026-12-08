@@ -2866,7 +2866,9 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
   );
   const getStructuralPresenceSnapshot = React.useCallback(
     () =>
-      decorationStore?.hasNonRootWidgetStructuralDecorations?.() ??
+      decorationStore?.hasNonRootWidgetStructuralDecorations?.({
+        allowTextStructural: true,
+      }) ??
       decorationStore?.hasStructuralDecorations() ??
       false,
     [decorationStore]
