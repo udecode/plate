@@ -39,6 +39,9 @@ export const useEditableDOMHostFact = <T>(
 export const useClaimEditableDOMCommit = () => {
   const runtime = useContext(EditableDOMRuntimeContext);
 
+  useInsertionEffect(() => {
+    runtime?.claimReactCommit();
+  });
   useIsomorphicLayoutEffect(() => {
     runtime?.claimReactCommit();
   });

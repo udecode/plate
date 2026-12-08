@@ -9,7 +9,6 @@ import type {
 import { ROOT_CONTAINER_KEY } from '../decoration-structural';
 import {
   useClaimEditableDOMCommit,
-  useClaimEditableDOMInsertionCommit,
   useEditableDOMRuntime,
 } from '../hooks/use-claim-editable-dom-commit';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
@@ -101,7 +100,6 @@ export const BlockFoldHost = ({
   const coverage = useEditableDOMRuntime()?.domCoverage;
 
   useClaimEditableDOMCommit();
-  useClaimEditableDOMInsertionCommit();
 
   useIsomorphicLayoutEffect(() => {
     if (!coverage || fold.coveredPaths.length === 0) return undefined;

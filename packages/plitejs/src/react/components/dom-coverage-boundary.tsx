@@ -16,7 +16,6 @@ import {
 } from '../editable/runtime-editor-api';
 import {
   useClaimEditableDOMCommit,
-  useClaimEditableDOMInsertionCommit,
   useEditableDOMRuntime,
 } from '../hooks/use-claim-editable-dom-commit';
 import { useEditorContext } from '../hooks/use-editor-context';
@@ -61,7 +60,6 @@ export const DOMCoverageBoundaryRange = ({
   const ownerNodeKey = owner?.nodeKey ?? null;
 
   useClaimEditableDOMCommit();
-  useClaimEditableDOMInsertionCommit();
 
   const anchorPath = ownerPath ? [...ownerPath, from] : null;
   const focusPath = ownerPath ? [...ownerPath, to] : null;
@@ -176,7 +174,6 @@ export const DOMCoverageSelfBoundary = ({
   const ownerNodeKey = owner?.nodeKey ?? null;
 
   useClaimEditableDOMCommit();
-  useClaimEditableDOMInsertionCommit();
 
   const boundary =
     ownerPath && ownerNodeKey

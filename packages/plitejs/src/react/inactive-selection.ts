@@ -47,14 +47,19 @@ const getPliteDocumentFocusCoordinator = (
 
   let activeStore: PliteInactiveSelectionStore | null = null;
   let pendingStore: PliteInactiveSelectionStore | null = null;
+  let pendingFocusOutVersion = 0;
   // Safari on Mac does not focus a clicked button, so the blur that press
   // causes names no destination; the press itself names the marked control.
   let pressingMarkedControl = false;
   let registrations = 0;
+  const cancelPendingFocusOut = () => {
+    pendingFocusOutVersion += 1;
+  };
   const keepsSelectionVisibleAfterBlur = (relatedTarget: EventTarget | null) =>
     keepsPliteSelectionVisible(relatedTarget) ||
     (relatedTarget === null && pressingMarkedControl);
   const clear = () => {
+    cancelPendingFocusOut();
     const store = activeStore;
 
     activeStore = null;
@@ -62,6 +67,7 @@ const getPliteDocumentFocusCoordinator = (
     store?.setVisible(false);
   };
   const activate = (store: PliteInactiveSelectionStore) => {
+    cancelPendingFocusOut();
     const previousStore = activeStore;
 
     activeStore = store;
@@ -70,6 +76,7 @@ const getPliteDocumentFocusCoordinator = (
     store.setVisible(true);
   };
   const defer = (store: PliteInactiveSelectionStore) => {
+    cancelPendingFocusOut();
     const previousStore = activeStore;
 
     activeStore = null;
@@ -87,11 +94,31 @@ const getPliteDocumentFocusCoordinator = (
     }
 
     if (pendingStore) activate(pendingStore);
+    else cancelPendingFocusOut();
   };
   const onFocusOut = (event: FocusEvent) => {
     if (keepsSelectionVisibleAfterBlur(event.relatedTarget)) return;
 
-    if (activeStore) defer(activeStore);
+    const store = activeStore;
+
+    if (!store) return;
+    if (event.relatedTarget !== null) {
+      defer(store);
+
+      return;
+    }
+
+    // Removing a focused menu mid-React-commit fires `focusout` synchronously
+    // inside `removeChild` with `relatedTarget === null`. Deferring to a
+    // microtask lets the commit claim its DOM mutations before the decoration
+    // batcher flushes the integrity observer.
+    pendingFocusOutVersion += 1;
+    const version = pendingFocusOutVersion;
+
+    queueMicrotask(() => {
+      if (pendingFocusOutVersion !== version) return;
+      if (activeStore === store) defer(store);
+    });
   };
   const onPointerDown = (event: PointerEvent) => {
     pressingMarkedControl = false;
@@ -168,7 +195,10 @@ const getPliteDocumentFocusCoordinator = (
     },
     setVisible(store: PliteInactiveSelectionStore, visible: boolean) {
       if (!visible) {
-        if (activeStore === store) activeStore = null;
+        if (activeStore === store) {
+          cancelPendingFocusOut();
+          activeStore = null;
+        }
         if (pendingStore === store) pendingStore = null;
         store.setVisible(false);
 

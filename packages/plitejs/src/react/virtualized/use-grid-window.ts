@@ -14,7 +14,6 @@ import {
 import { createGridViewportJumpController } from '../editable/viewport-a11y.internal';
 import {
   useClaimEditableDOMCommit,
-  useClaimEditableDOMInsertionCommit,
   useEditableDOMRuntime,
 } from '../hooks/use-claim-editable-dom-commit';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
@@ -109,7 +108,6 @@ export const useGridWindow = (
   const isInsideEditableRuntime = editableRuntime !== null;
 
   useClaimEditableDOMCommit();
-  useClaimEditableDOMInsertionCommit(isInsideEditableRuntime);
   const gridId = React.useId();
   const boundaryPrefix = `grid-window:${gridId}`;
 
