@@ -254,6 +254,8 @@ export const setPliteInactiveSelectionVisible = (
   visible: boolean
 ) => getPliteDocumentFocusCoordinator(document).setVisible(store, visible);
 
+const DECORATION_SOURCE_IDLE_CHECK = Symbol.for('editor.decoration.idleCheck');
+
 export const createPliteInactiveSelectionDecorationSource = (
   editor: ReactRuntimeEditor<any>,
   store: PliteInactiveSelectionStore,
@@ -270,6 +272,7 @@ export const createPliteInactiveSelectionDecorationSource = (
   };
 
   return Object.freeze({
+    [DECORATION_SOURCE_IDLE_CHECK]: () => !store.getSnapshot(),
     id,
     observe: ({ refresh }) => {
       let previousInputKey = getInputKey();

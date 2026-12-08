@@ -727,11 +727,28 @@ export const OverridePlugin = definePlugin('override', {}).extend({
         if (!ElementApi.isElement(node) || typeof node.type !== 'string') {
           return;
         }
+        if (
+          getPlateRuntime(editor).pluginCache.rules['normalize.removeEmpty']
+            .length === 0 &&
+          getCompiledPlatePluginByType(editor, node.type)?.rules.normalize
+            ?.removeEmpty === undefined
+        ) {
+          return;
+        }
 
-        const text = NodeApi.string(node);
+        const hasNonEmptyText = (target: Descendant): boolean => {
+          if (!ElementApi.isElement(target)) {
+            return target.text.length > 0;
+          }
+          for (const child of target.children) {
+            if (hasNonEmptyText(child)) return true;
+          }
+
+          return false;
+        };
 
         if (
-          text.length === 0 &&
+          !hasNonEmptyText(node) &&
           !hasAtomicOrRootContent(node, tx.schema) &&
           !hasNonWritableAt(editor, path) &&
           resolveOverrideStructuralRule(

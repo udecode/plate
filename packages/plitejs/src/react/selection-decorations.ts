@@ -20,6 +20,7 @@ const EMPTY_DECORATIONS: ReadonlyArray<Decoration<ReactNode>> = Object.freeze(
   []
 );
 const DEFAULT_MULTI_RANGE_CARET_RENDER = (): ReactNode => null;
+const DECORATION_SOURCE_IDLE_CHECK = Symbol.for('editor.decoration.idleCheck');
 
 /**
  * Built-in `#5` `NodeDecoration` source painting default grid selection state
@@ -44,6 +45,11 @@ export const createPliteGridSelectionDecorationSource = (
   };
 
   return Object.freeze({
+    [DECORATION_SOURCE_IDLE_CHECK]: () => {
+      const selection = readRuntimeSelection(editor);
+
+      return !selection || !SelectionApi.isGrid(selection);
+    },
     id,
     observe: ({ refresh }) => {
       let previousGridKey = getActiveGridKey();
@@ -198,6 +204,11 @@ export const createPliteMultiRangeSelectionDecorationSource = (
   };
 
   return Object.freeze({
+    [DECORATION_SOURCE_IDLE_CHECK]: () => {
+      const selection = readRuntimeSelection(editor);
+
+      return !selection || !SelectionApi.isMultiRange(selection);
+    },
     id,
     observe: ({ refresh }) => {
       let previousKeys = getSecondaryAnchorKeys();

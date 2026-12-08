@@ -330,13 +330,45 @@ export const setNodes = ((
     }
 
     const updates: SetNodeUpdate[] = [];
+    const directSinglePath =
+      PathApi.isPath(at) && !optionMatch && !options.type && !marks;
+    let nodeEntries: Iterable<readonly [Node, Path]>;
 
-    for (const [node, path] of getNodes(editor, {
-      at,
-      match,
-      mode,
-      voids,
-    })) {
+    if (directSinglePath) {
+      const targetPath = at as Path;
+
+      if (targetPath.length === 0) {
+        nodeEntries = [];
+      } else {
+        let blockedByVoidAncestor = false;
+
+        if (!voids && targetPath.length > 1) {
+          const ancestorPath: number[] = [];
+
+          for (let depth = 0; depth < targetPath.length - 1; depth += 1) {
+            ancestorPath.push(targetPath[depth]);
+            const [ancestor] = editorNode(editor, ancestorPath);
+
+            if (NodeApi.isElement(ancestor) && schema.isVoid(ancestor)) {
+              blockedByVoidAncestor = true;
+              break;
+            }
+          }
+        }
+        nodeEntries = blockedByVoidAncestor
+          ? []
+          : [[editorNode(editor, targetPath)[0], targetPath]];
+      }
+    } else {
+      nodeEntries = getNodes(editor, {
+        at,
+        match,
+        mode,
+        voids,
+      });
+    }
+
+    for (const [node, path] of nodeEntries) {
       const properties: Record<string, unknown> = {};
       const newProperties: Record<string, unknown> = {};
 

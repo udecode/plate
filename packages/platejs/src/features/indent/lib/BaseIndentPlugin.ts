@@ -880,6 +880,15 @@ export const BaseIndentPlugin = BaseIndentPluginCore.extend({
         const [node, path] = entry;
 
         if (!ElementApi.isElement(node)) return;
+        const { firstLineIndent, indent, indentStart } = node;
+
+        if (
+          indent === undefined &&
+          indentStart === undefined &&
+          firstLineIndent === undefined
+        ) {
+          return;
+        }
         if (
           !getInjectMatch(editor, editor.plugin(BaseIndentPluginCore))(node)
         ) {
@@ -898,7 +907,6 @@ export const BaseIndentPlugin = BaseIndentPluginCore.extend({
           offset = 24,
           unit = 'px',
         } = editor.plugin(BaseIndentPluginCore).store.get();
-        const { firstLineIndent, indent, indentStart } = node;
         const inList = isInListFamily(tx, path);
 
         if (inList) {

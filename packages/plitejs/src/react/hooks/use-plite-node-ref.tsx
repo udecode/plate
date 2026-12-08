@@ -217,9 +217,29 @@ const syncPliteElementPath = ({
   }
 };
 
+type RowChildShiftBand = Readonly<{
+  bLen: number;
+  beforeGrandchildKeyAt: (index: number) => NodeKey | null;
+  delta: number;
+  prefixLen: number;
+  suffixBeforeStart: number;
+}>;
+
+type ContainerChildShiftBand = Readonly<{
+  bLen: number;
+  beforeChildKeyAt: (index: number) => NodeKey | null;
+  childDelta: number;
+  getRowBand: (childIndex: number) => RowChildShiftBand | null;
+  isSameChildKeyAt: (childIndex: number, nodeKey: NodeKey) => boolean;
+  prefixLen: number;
+  rootIndex: number;
+  suffixBeforeStart: number;
+}>;
+
 type RootShiftBand = Readonly<{
   bLen: number;
   beforeRootKeyAt: (index: number) => NodeKey | null;
+  childBand: ContainerChildShiftBand | null;
   prefixLen: number;
   rootDelta: number;
   suffixBeforeStart: number;
@@ -234,16 +254,177 @@ const computeRootShiftBand = <V extends Value>(
   if (!commit || !snapshot) return null;
 
   const internalRoot = root ?? 'main';
-  const band = getEditorCommitRootShiftBand(commit, internalRoot);
-
-  if (!band) return null;
-
+  let band = getEditorCommitRootShiftBand(commit, internalRoot);
   const beforeSnapshot = getEditorCommitSnapshot(
     commit,
     internalRoot,
     'before'
   );
+
+  if (!band) {
+    if (
+      beforeSnapshot.children.length === 1 &&
+      snapshot.children.length === 1 &&
+      beforeSnapshot.index.keyAt([0]) === snapshot.index.keyAt([0])
+    ) {
+      band = {
+        bLen: 1,
+        prefixLen: 0,
+        rootDelta: 0,
+        suffixBeforeStart: 1,
+      };
+    } else {
+      return null;
+    }
+  }
+
   let beforeRootKeys: readonly NodeKey[] | null | undefined;
+  let childBand: ContainerChildShiftBand | null = null;
+
+  if (band.rootDelta === 0 && band.suffixBeforeStart - band.prefixLen === 1) {
+    const singleRootIndex = band.prefixLen;
+    const beforeRootNode = beforeSnapshot.children[singleRootIndex];
+    const afterRootNode = snapshot.children[singleRootIndex];
+
+    if (
+      beforeRootNode &&
+      afterRootNode &&
+      NodeApi.isElement(beforeRootNode) &&
+      NodeApi.isElement(afterRootNode) &&
+      beforeSnapshot.index.keyAt([singleRootIndex]) ===
+        snapshot.index.keyAt([singleRootIndex])
+    ) {
+      const beforeChildren = beforeRootNode.children;
+      const afterChildren = afterRootNode.children;
+      const bLen = beforeChildren.length;
+      const aLen = afterChildren.length;
+      const minLen = Math.min(bLen, aLen);
+      let childPrefix = 0;
+
+      while (
+        childPrefix < minLen &&
+        beforeChildren[childPrefix] === afterChildren[childPrefix]
+      ) {
+        childPrefix += 1;
+      }
+
+      let childSuffix = 0;
+      const maxSuffix = minLen - childPrefix;
+
+      while (
+        childSuffix < maxSuffix &&
+        beforeChildren[bLen - 1 - childSuffix] ===
+          afterChildren[aLen - 1 - childSuffix]
+      ) {
+        childSuffix += 1;
+      }
+
+      const canUsePerRowBands = bLen === aLen && bLen > 0;
+
+      if (childPrefix > 0 || childSuffix > 0 || canUsePerRowBands) {
+        const rowBandCache = new Map<number, RowChildShiftBand | null>();
+        const sameChildKeyCache = new Map<number, NodeKey | null>();
+
+        const isSameChildKeyAt = (
+          childIndex: number,
+          nodeKey: NodeKey
+        ): boolean => {
+          let cached = sameChildKeyCache.get(childIndex);
+
+          if (cached === undefined) {
+            const beforeKey = beforeSnapshot.index.keyAt([
+              singleRootIndex,
+              childIndex,
+            ]);
+            const afterKey = snapshot.index.keyAt([
+              singleRootIndex,
+              childIndex,
+            ]);
+
+            cached =
+              beforeKey !== null && beforeKey === afterKey ? beforeKey : null;
+            sameChildKeyCache.set(childIndex, cached);
+          }
+
+          return cached !== null && cached === nodeKey;
+        };
+
+        const getRowBand = (childIndex: number): RowChildShiftBand | null => {
+          if (!canUsePerRowBands) return null;
+          const cached = rowBandCache.get(childIndex);
+
+          if (cached !== undefined) return cached;
+
+          const beforeRow = beforeChildren[childIndex];
+          const afterRow = afterChildren[childIndex];
+          let computed: RowChildShiftBand | null = null;
+
+          if (
+            beforeRow &&
+            afterRow &&
+            NodeApi.isElement(beforeRow) &&
+            NodeApi.isElement(afterRow) &&
+            beforeSnapshot.index.keyAt([singleRootIndex, childIndex]) ===
+              snapshot.index.keyAt([singleRootIndex, childIndex])
+          ) {
+            const bRowLen = beforeRow.children.length;
+            const aRowLen = afterRow.children.length;
+            const rowMin = Math.min(bRowLen, aRowLen);
+            let rowPrefix = 0;
+
+            while (
+              rowPrefix < rowMin &&
+              beforeRow.children[rowPrefix] === afterRow.children[rowPrefix]
+            ) {
+              rowPrefix += 1;
+            }
+
+            let rowSuffix = 0;
+            const maxRowSuffix = rowMin - rowPrefix;
+
+            while (
+              rowSuffix < maxRowSuffix &&
+              beforeRow.children[bRowLen - 1 - rowSuffix] ===
+                afterRow.children[aRowLen - 1 - rowSuffix]
+            ) {
+              rowSuffix += 1;
+            }
+
+            if (rowPrefix > 0 || rowSuffix > 0) {
+              computed = {
+                bLen: bRowLen,
+                beforeGrandchildKeyAt: (index) =>
+                  beforeSnapshot.index.keyAt([
+                    singleRootIndex,
+                    childIndex,
+                    index,
+                  ]),
+                delta: aRowLen - bRowLen,
+                prefixLen: rowPrefix,
+                suffixBeforeStart: bRowLen - rowSuffix,
+              };
+            }
+          }
+
+          rowBandCache.set(childIndex, computed);
+
+          return computed;
+        };
+
+        childBand = {
+          bLen,
+          beforeChildKeyAt: (index) =>
+            beforeSnapshot.index.keyAt([singleRootIndex, index]),
+          childDelta: aLen - bLen,
+          getRowBand,
+          isSameChildKeyAt,
+          prefixLen: childPrefix,
+          rootIndex: singleRootIndex,
+          suffixBeforeStart: bLen - childSuffix,
+        };
+      }
+    }
+  }
 
   return {
     ...band,
@@ -262,6 +443,7 @@ const computeRootShiftBand = <V extends Value>(
         ? (beforeRootKeys[index] ?? null)
         : beforeSnapshot.index.keyAt([index]);
     },
+    childBand,
   };
 };
 
@@ -276,6 +458,102 @@ const shiftPathByBand = (
     return 'unknown';
   }
   if (rootIndex >= band.prefixLen && rootIndex < band.suffixBeforeStart) {
+    const { childBand } = band;
+
+    if (
+      childBand &&
+      rootIndex === childBand.rootIndex &&
+      prevPath.length >= 2
+    ) {
+      const childIndex = prevPath[1];
+
+      if (childIndex < 0 || childIndex >= childBand.bLen) {
+        return 'unknown';
+      }
+      if (
+        childIndex >= childBand.prefixLen &&
+        childIndex < childBand.suffixBeforeStart
+      ) {
+        if (prevPath.length === 2) {
+          return childBand.isSameChildKeyAt(childIndex, nodeKey)
+            ? 'unchanged'
+            : 'unknown';
+        }
+        const rowBand = childBand.getRowBand(childIndex);
+
+        if (!rowBand) return 'unknown';
+
+        const grandchildIndex = prevPath[2];
+
+        if (grandchildIndex < 0 || grandchildIndex >= rowBand.bLen) {
+          return 'unknown';
+        }
+        if (
+          grandchildIndex >= rowBand.prefixLen &&
+          grandchildIndex < rowBand.suffixBeforeStart
+        ) {
+          return 'unknown';
+        }
+        if (
+          prevPath.length === 3 &&
+          rowBand.beforeGrandchildKeyAt(grandchildIndex) !== nodeKey
+        ) {
+          return 'unknown';
+        }
+        if (grandchildIndex < rowBand.prefixLen || rowBand.delta === 0) {
+          return 'unchanged';
+        }
+
+        const nextGrandchild = grandchildIndex + rowBand.delta;
+
+        if (prevPath.length === 3) {
+          return [rootIndex, childIndex, nextGrandchild] as Path;
+        }
+        if (prevPath.length === 4) {
+          return [rootIndex, childIndex, nextGrandchild, prevPath[3]] as Path;
+        }
+        if (prevPath.length === 5) {
+          return [
+            rootIndex,
+            childIndex,
+            nextGrandchild,
+            prevPath[3],
+            prevPath[4],
+          ] as Path;
+        }
+
+        return [
+          rootIndex,
+          childIndex,
+          nextGrandchild,
+          ...prevPath.slice(3),
+        ] as Path;
+      }
+      if (
+        prevPath.length === 2 &&
+        childBand.beforeChildKeyAt(childIndex) !== nodeKey
+      ) {
+        return 'unknown';
+      }
+      if (childIndex < childBand.prefixLen || childBand.childDelta === 0) {
+        return 'unchanged';
+      }
+
+      const nextChildIndex = childIndex + childBand.childDelta;
+
+      if (prevPath.length === 2) {
+        return [rootIndex, nextChildIndex] as Path;
+      }
+      if (prevPath.length === 3) {
+        return [rootIndex, nextChildIndex, prevPath[2]] as Path;
+      }
+      if (prevPath.length === 4) {
+        return [rootIndex, nextChildIndex, prevPath[2], prevPath[3]] as Path;
+      }
+
+      return [rootIndex, nextChildIndex, ...prevPath.slice(2)] as Path;
+    }
+
     return 'unknown';
   }
   if (prevPath.length === 1 && band.beforeRootKeyAt(rootIndex) !== nodeKey) {

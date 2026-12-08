@@ -153,9 +153,6 @@ export const pushActiveScopeFrame = (
         }
       }
     }
-    if (currentStack.length === 0) {
-      ACTIVE_SCOPE_STACK.delete(owner);
-    }
   };
 };
 
@@ -165,6 +162,26 @@ export const withActiveScopeFrame = <T>(
   patch: Partial<ActiveScopeFrame>,
   fn: () => T
 ): T => {
+  const owner = getEditorRuntimeOwner(editor);
+  const stack = ACTIVE_SCOPE_STACK.get(owner);
+  const previous = stack?.at(-1)?.frame ?? EMPTY_ACTIVE_SCOPE_FRAME;
+  let changed = false;
+
+  for (const key in patch) {
+    if (
+      !Object.is(
+        previous[key as keyof ActiveScopeFrame],
+        patch[key as keyof ActiveScopeFrame]
+      )
+    ) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) {
+    return fn();
+  }
+
   const restore = pushActiveScopeFrame(editor, patch);
 
   try {

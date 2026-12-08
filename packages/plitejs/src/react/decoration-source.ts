@@ -301,9 +301,18 @@ const createDecorationSourceFaultBoundary = (
   };
 };
 
+const DECORATION_SOURCE_IDLE_CHECK = Symbol.for('editor.decoration.idleCheck');
+
+const isIdleDecorationSource = (definition: object): boolean => {
+  const check = Reflect.get(definition, DECORATION_SOURCE_IDLE_CHECK);
+
+  return typeof check === 'function' && check() === true;
+};
+
 type DecorationSourceState<E, TWidget = ReactNode> = {
   cleanup: (() => void) | null;
   definition: DecorationSource<E, TWidget>;
+  dormant: boolean;
   faultBoundary: ReturnType<typeof createDecorationSourceFaultBoundary>;
   generation: number;
   observationGeneration: number;
@@ -2884,14 +2893,26 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       const cleanup = observe({
         editor,
         refresh: (input) => {
+          const isEmptyRefresh =
+            Array.isArray(input.nodeKeys) && input.nodeKeys.length === 0;
+
+          if (!isEmptyRefresh) {
+            state.dormant = false;
+          }
           const ok = flushObserverRefresh(state, input, observationGeneration);
 
           if (
             ok &&
+            isEmptyRefresh &&
+            !stateHasActiveDecorations(state.snapshot)
+          ) {
+            state.dormant = true;
+          }
+
+          if (
+            ok &&
             (input.nodeKeys === 'all' ||
-              (initializedFromEmpty &&
-                Array.isArray(input.nodeKeys) &&
-                input.nodeKeys.length === 0))
+              (initializedFromEmpty && isEmptyRefresh))
           ) {
             refreshedSynchronously = true;
           }
@@ -2965,6 +2986,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     const state: DecorationSourceState<E, TWidget> = {
       cleanup: null,
       definition,
+      dormant: false,
       faultBoundary: createDecorationSourceFaultBoundary({
         id: definition.id,
       }),
@@ -3757,6 +3779,21 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
               return;
             }
 
+            let activeStates: Array<DecorationSourceState<E, TWidget>> | null =
+              null;
+
+            for (const state of sourceStates) {
+              if (
+                stateHasActiveDecorations(state.snapshot) ||
+                (!state.dormant && !isIdleDecorationSource(state.definition))
+              ) {
+                (activeStates ??= []).push(state);
+              }
+            }
+            if (!activeStates) {
+              return;
+            }
+
             let contentInputKeys = getCommitDecorationContentKeys(
               change,
               readerPublicRoot
@@ -3850,7 +3887,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
               return cachedFullInputKeys;
             };
 
-            for (const state of sourceStates) {
+            for (const state of activeStates) {
               let baseInputKeys = contentInputKeys;
 
               if (!state.definition.observe) {
