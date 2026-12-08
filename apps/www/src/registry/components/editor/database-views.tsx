@@ -1,6 +1,12 @@
 'use client';
 
-import { ChevronRightIcon, PlusIcon } from 'lucide-react';
+import {
+  ChevronRightIcon,
+  CopyIcon,
+  ExternalLinkIcon,
+  PlusIcon,
+  Trash2Icon,
+} from 'lucide-react';
 import {
   type Cell,
   type DatabaseEdit,
@@ -14,7 +20,13 @@ import {
   readCell,
   type ValueProperty,
 } from 'platejs/database';
-import { type ReactNode, useLayoutEffect, useState } from 'react';
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   Select,
@@ -24,6 +36,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
+import { FloatingPopoverContent } from '@/registry/components/editor/floating-popover';
 
 import { CommitInput, OPTION_DOT_CLASSES, OptionTag } from './database-cell';
 
@@ -150,8 +163,113 @@ export type LayoutProps = {
   view: DatabaseView;
   groupBy?: GroupableProperty | null;
   onAddRow?: AddRow;
+  onPinRows?: (rowIds: readonly string[]) => void;
   pendingNewRowId?: string | null;
 };
+
+export const ROW_MENU_ITEM_CLASS =
+  'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-accent [&_svg]:size-4';
+
+export function moveMenuFocusByArrow(event: KeyboardEvent<HTMLElement>) {
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+
+  const items = [
+    ...event.currentTarget.querySelectorAll<HTMLElement>(
+      'input, button:not(:disabled):not([data-arrow-skip])'
+    ),
+  ];
+  const index = items.indexOf(event.target as HTMLElement);
+  const next = items[index + (event.key === 'ArrowDown' ? 1 : -1)];
+
+  if (index === -1 || !next) return;
+
+  event.preventDefault();
+  next.focus();
+}
+
+export function RowActionsMenuContent({
+  onArchive,
+  onDuplicate,
+  onOpenChange,
+  onReturnFocus,
+  openPage,
+  row,
+}: {
+  onArchive: () => void;
+  onDuplicate: () => void;
+  onOpenChange: (open: boolean) => void;
+  openPage: (pageId: string) => void;
+  row: DatabaseRow;
+  onReturnFocus?: () => void;
+}) {
+  const skipReturnFocusRef = useRef(false);
+
+  return (
+    <FloatingPopoverContent
+      align="start"
+      className="w-44 p-1"
+      onFinalFocus={
+        onReturnFocus
+          ? (event) => {
+              event.preventDefault();
+              if (skipReturnFocusRef.current) {
+                skipReturnFocusRef.current = false;
+
+                return;
+              }
+              onReturnFocus();
+            }
+          : undefined
+      }
+      onKeyDownCapture={moveMenuFocusByArrow}
+      role="menu"
+    >
+      {row.canOpen && (
+        <button
+          className={ROW_MENU_ITEM_CLASS}
+          onClick={() => {
+            skipReturnFocusRef.current = true;
+            onOpenChange(false);
+            openPage(row.id);
+          }}
+          role="menuitem"
+          type="button"
+        >
+          <ExternalLinkIcon />
+          Open
+        </button>
+      )}
+      <button
+        className={ROW_MENU_ITEM_CLASS}
+        onClick={() => {
+          onOpenChange(false);
+          onDuplicate();
+        }}
+        role="menuitem"
+        type="button"
+      >
+        <CopyIcon />
+        Duplicate
+      </button>
+      <div className="my-1 border-t border-border" />
+      <button
+        className={cn(
+          ROW_MENU_ITEM_CLASS,
+          'text-destructive hover:text-destructive'
+        )}
+        onClick={() => {
+          onOpenChange(false);
+          onArchive();
+        }}
+        role="menuitem"
+        type="button"
+      >
+        <Trash2Icon />
+        Move to Trash
+      </button>
+    </FloatingPopoverContent>
+  );
+}
 
 /** Row title that opens the page, or an inline input while renaming. */
 export function RowTitle({

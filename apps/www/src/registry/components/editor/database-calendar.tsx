@@ -1,6 +1,11 @@
 'use client';
 
-import { ChevronLeftIcon, ChevronRightIcon, PlusIcon } from 'lucide-react';
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  MoreHorizontalIcon,
+  PlusIcon,
+} from 'lucide-react';
 import {
   type DatabaseProperties,
   type DatabaseRow,
@@ -8,7 +13,7 @@ import {
   readCell,
   type ViewConfigPatch,
 } from 'platejs/database';
-import { useState } from 'react';
+import { type MouseEvent as ReactMouseEvent, useRef, useState } from 'react';
 
 import {
   Popover,
@@ -16,6 +21,10 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
+import {
+  FloatingPopover,
+  FloatingPopoverAnchor,
+} from '@/registry/components/editor/floating-popover';
 
 import { OPTION_DOT_CLASSES } from './database-cell';
 import {
@@ -26,6 +35,7 @@ import {
   NO_MOTION,
   parseDayKey,
   resolveDateProperty,
+  RowActionsMenuContent,
   rowDay,
   RowTitle,
   usePendingTitleEdit,
@@ -58,12 +68,66 @@ export function rowAccent(
     : null;
 }
 
+type RowMenuAnchor = {
+  contextElement?: Element;
+  getBoundingClientRect: () => DOMRectReadOnly;
+};
+
+type RowMenuState = {
+  anchor: RowMenuAnchor;
+  rowId: string;
+  trigger: 'button' | 'context';
+  triggerEl: HTMLElement | null;
+};
+
+function pointAnchor(
+  x: number,
+  y: number,
+  contextElement: Element
+): RowMenuAnchor {
+  const rect: DOMRectReadOnly = {
+    bottom: y,
+    height: 0,
+    left: x,
+    right: x,
+    toJSON: () => ({}),
+    top: y,
+    width: 0,
+    x,
+    y,
+  };
+
+  return {
+    contextElement,
+    getBoundingClientRect: () => rect,
+  };
+}
+
+function elementAnchor(element: HTMLElement): RowMenuAnchor {
+  let lastRect = element.getBoundingClientRect();
+
+  return {
+    contextElement: element,
+    getBoundingClientRect: () => {
+      if (element.isConnected) {
+        lastRect = element.getBoundingClientRect();
+      }
+
+      return lastRect;
+    },
+  };
+}
+
 function EventChip({
   accent,
   edit,
   editing = false,
+  menuOpen = false,
   onDone,
   onOpen,
+  onOpenContextMenu,
+  onOpenKeyboardMenu,
+  onToggleMenu,
   row,
 }: {
   accent: OptionColor | null;
@@ -71,7 +135,11 @@ function EventChip({
   row: DatabaseRow;
   edit?: LayoutProps['edit'];
   editing?: boolean;
+  menuOpen?: boolean;
   onDone?: () => void;
+  onOpenContextMenu?: (event: ReactMouseEvent<HTMLElement>) => void;
+  onOpenKeyboardMenu?: (target: HTMLElement) => void;
+  onToggleMenu?: (button: HTMLButtonElement) => void;
 }) {
   if (edit && editing) {
     return (
@@ -96,24 +164,80 @@ function EventChip({
   }
 
   return (
-    <button
-      className="flex w-full min-w-0 items-center gap-1 rounded bg-muted px-1 py-0.5 text-left text-xs leading-4 text-foreground transition-colors hover:bg-accent disabled:cursor-default sm:text-xs"
-      disabled={!row.canOpen}
-      onClick={onOpen}
-      title={row.title || 'Untitled'}
-      type="button"
+    <div
+      className="group/chip relative flex w-full min-w-0 items-center"
+      data-calendar-entry={row.id}
+      onContextMenu={
+        onOpenContextMenu
+          ? (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onOpenContextMenu(event);
+            }
+          : undefined
+      }
     >
-      <span
-        aria-hidden="true"
+      <button
         className={cn(
-          'size-1.5 shrink-0 rounded-full',
-          accent ? OPTION_DOT_CLASSES[accent] : 'bg-muted-foreground/40'
+          'flex w-full min-w-0 items-center gap-1 rounded bg-muted px-1 py-0.5 text-left text-xs leading-4 text-foreground transition-colors group-hover/chip:bg-accent hover:bg-accent disabled:cursor-default sm:text-xs',
+          menuOpen && 'bg-accent',
+          onToggleMenu &&
+            (menuOpen
+              ? 'pr-5'
+              : 'group-hover/chip:pr-5 group-focus-within/chip:pr-5 [@media(hover:none)]:pr-5')
         )}
-      />
-      <span className={cn('truncate', !row.title && 'text-muted-foreground')}>
-        {row.title || 'Untitled'}
-      </span>
-    </button>
+        disabled={!row.canOpen}
+        onClick={onOpen}
+        onKeyDown={
+          onOpenKeyboardMenu
+            ? (event) => {
+                if (
+                  (event.shiftKey && event.key === 'F10') ||
+                  event.key === 'ContextMenu'
+                ) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onOpenKeyboardMenu(event.currentTarget);
+                }
+              }
+            : undefined
+        }
+        title={row.title || 'Untitled'}
+        type="button"
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            'size-1.5 shrink-0 rounded-full',
+            accent ? OPTION_DOT_CLASSES[accent] : 'bg-muted-foreground/40'
+          )}
+        />
+        <span className={cn('truncate', !row.title && 'text-muted-foreground')}>
+          {row.title || 'Untitled'}
+        </span>
+      </button>
+      {onToggleMenu && (
+        <button
+          aria-expanded={menuOpen}
+          aria-haspopup="menu"
+          aria-label={`Row actions for ${row.title || 'Untitled'}`}
+          className={cn(
+            'absolute top-1/2 right-0.5 inline-flex size-4 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-background/80 hover:text-foreground',
+            menuOpen
+              ? 'opacity-100'
+              : 'pointer-events-none opacity-0 group-hover/chip:pointer-events-auto group-hover/chip:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-60'
+          )}
+          data-calendar-row-actions={row.id}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleMenu(event.currentTarget);
+          }}
+          type="button"
+        >
+          <MoreHorizontalIcon className="size-3" />
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -124,6 +248,7 @@ export function DatabaseCalendar({
   onAddRow,
   onClearQuery,
   onPatchConfig,
+  onPinRows,
   openPage,
   pendingNewRowId,
   rows,
@@ -137,6 +262,77 @@ export function DatabaseCalendar({
   const [undatedOpen, setUndatedOpen] = useState(false);
   const [editingId, setEditingId] = usePendingTitleEdit(pendingNewRowId, rows);
   const [revealedEditId, setRevealedEditId] = useState<string | null>(null);
+  const [rowMenu, setRowMenu] = useState<RowMenuState | null>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const activeMenuRow = rowMenu
+    ? (rows.find((row) => row.id === rowMenu.rowId) ?? null)
+    : null;
+  const activeRowMenu =
+    edit && rowMenu && activeMenuRow
+      ? { ...rowMenu, row: activeMenuRow }
+      : null;
+
+  const duplicateRow = async (rowId: string) => {
+    if (!edit) return;
+
+    const created = await edit.duplicateRows([rowId]);
+
+    if (created.length > 0) onPinRows?.(created);
+  };
+
+  const openContextMenu = (
+    row: DatabaseRow,
+    event: ReactMouseEvent<HTMLElement>
+  ) => {
+    returnFocusRef.current =
+      event.currentTarget.querySelector<HTMLElement>('button') ??
+      event.currentTarget;
+    setRowMenu({
+      anchor: pointAnchor(event.clientX, event.clientY, event.currentTarget),
+      rowId: row.id,
+      trigger: 'context',
+      triggerEl: null,
+    });
+  };
+
+  const openKeyboardMenu = (row: DatabaseRow, target: HTMLElement) => {
+    returnFocusRef.current = target;
+    setRowMenu({
+      anchor: elementAnchor(target),
+      rowId: row.id,
+      trigger: 'context',
+      triggerEl: null,
+    });
+  };
+
+  const toggleButtonMenu = (row: DatabaseRow, button: HTMLButtonElement) => {
+    if (activeRowMenu?.rowId === row.id && activeRowMenu.trigger === 'button') {
+      setRowMenu(null);
+
+      return;
+    }
+
+    returnFocusRef.current = button;
+    setRowMenu({
+      anchor: elementAnchor(button),
+      rowId: row.id,
+      trigger: 'button',
+      triggerEl: button,
+    });
+  };
+
+  const chipMenuProps = (row: DatabaseRow) =>
+    edit
+      ? {
+          menuOpen: activeRowMenu?.rowId === row.id,
+          onOpenContextMenu: (event: ReactMouseEvent<HTMLElement>) =>
+            openContextMenu(row, event),
+          onOpenKeyboardMenu: (target: HTMLElement) =>
+            openKeyboardMenu(row, target),
+          onToggleMenu: (button: HTMLButtonElement) =>
+            toggleButtonMenu(row, button),
+        }
+      : {};
   const candidates = dateProperties(database.properties);
   const dateProperty = resolveDateProperty(database.properties, view);
   const canCreateOnDay = Boolean(onAddRow && dateProperty?.type === 'date');
@@ -325,6 +521,7 @@ export function DatabaseCalendar({
                     onDone={() => setEditingId(null)}
                     onOpen={() => openPage(row.id)}
                     row={row}
+                    {...chipMenuProps(row)}
                   />
                 ))}
                 {events.length > MAX_CHIPS && (
@@ -351,6 +548,7 @@ export function DatabaseCalendar({
                           key={row.id}
                           onOpen={() => openPage(row.id)}
                           row={row}
+                          {...chipMenuProps(row)}
                         />
                       ))}
                     </PopoverContent>
@@ -390,11 +588,46 @@ export function DatabaseCalendar({
                   onDone={() => setEditingId(null)}
                   onOpen={() => openPage(row.id)}
                   row={row}
+                  {...chipMenuProps(row)}
                 />
               ))}
             </div>
           )}
         </div>
+      )}
+
+      {edit && (
+        <FloatingPopover
+          insideElement={activeRowMenu?.triggerEl ?? null}
+          onOpenChange={(open) => {
+            if (!open) setRowMenu(null);
+          }}
+          open={activeRowMenu !== null}
+        >
+          <FloatingPopoverAnchor element={activeRowMenu?.anchor ?? null} />
+          {activeRowMenu && (
+            <RowActionsMenuContent
+              onArchive={() => {
+                void edit.archiveRows([activeRowMenu.row.id]);
+              }}
+              onDuplicate={() => {
+                void duplicateRow(activeRowMenu.row.id);
+              }}
+              onOpenChange={(open) => {
+                if (!open) setRowMenu(null);
+              }}
+              onReturnFocus={() => {
+                const target = returnFocusRef.current;
+
+                if (target?.isConnected) {
+                  target.focus({ preventScroll: true });
+                }
+              }}
+              openPage={openPage}
+              row={activeRowMenu.row}
+            />
+          )}
+        </FloatingPopover>
       )}
     </div>
   );

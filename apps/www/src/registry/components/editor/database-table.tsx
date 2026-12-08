@@ -8,7 +8,6 @@ import {
   CheckIcon,
   ChevronDownIcon,
   CopyIcon,
-  ExternalLinkIcon,
   EyeOffIcon,
   GripVerticalIcon,
   ListFilterIcon,
@@ -112,7 +111,13 @@ import {
   OptionTag,
   PROPERTY_TYPES,
 } from './database-cell';
-import { GroupHeader, useCollapsedGroups } from './database-views';
+import {
+  GroupHeader,
+  moveMenuFocusByArrow,
+  ROW_MENU_ITEM_CLASS,
+  RowActionsMenuContent,
+  useCollapsedGroups,
+} from './database-views';
 
 export { CommitInput, OptionTag };
 
@@ -126,22 +131,7 @@ const focusRing =
 const inputClassName =
   'w-full min-w-0 select-text bg-transparent outline-none placeholder:text-muted-foreground';
 
-function moveFocusByArrow(event: KeyboardEvent<HTMLElement>) {
-  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-
-  const items = [
-    ...event.currentTarget.querySelectorAll<HTMLElement>(
-      'input, button:not(:disabled):not([data-arrow-skip])'
-    ),
-  ];
-  const index = items.indexOf(event.target as HTMLElement);
-  const next = items[index + (event.key === 'ArrowDown' ? 1 : -1)];
-
-  if (index === -1 || !next) return;
-
-  event.preventDefault();
-  next.focus();
-}
+const moveFocusByArrow = moveMenuFocusByArrow;
 
 export function selectedOptions(property: SelectProperty, row: DatabaseRow) {
   const view = readCell(property, row.cells[property.id]);
@@ -604,8 +594,7 @@ function PropertyHeader({
   );
 }
 
-const itemClassName =
-  'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-accent [&_svg]:size-4';
+const itemClassName = ROW_MENU_ITEM_CLASS;
 
 function PropertyMenu({
   autofill,
@@ -1188,7 +1177,6 @@ function RowActionsMenu({
   openPage: (pageId: string) => void;
   row: DatabaseRow;
 }) {
-  const skipReturnFocusRef = useRef(false);
   const [anchorEl, setAnchorEl] = useState<HTMLButtonElement | null>(null);
 
   return (
@@ -1222,65 +1210,14 @@ function RowActionsMenu({
       >
         <GripVerticalIcon className="size-3.5" />
       </button>
-      <FloatingPopoverContent
-        align="start"
-        className="w-44 p-1"
-        onFinalFocus={(event) => {
-          event.preventDefault();
-          if (skipReturnFocusRef.current) {
-            skipReturnFocusRef.current = false;
-
-            return;
-          }
-          onReturnFocus();
-        }}
-        onKeyDownCapture={moveFocusByArrow}
-        role="menu"
-      >
-        {row.canOpen && (
-          <button
-            className={itemClassName}
-            onClick={() => {
-              skipReturnFocusRef.current = true;
-              onOpenChange(false);
-              openPage(row.id);
-            }}
-            role="menuitem"
-            type="button"
-          >
-            <ExternalLinkIcon />
-            Open
-          </button>
-        )}
-        <button
-          className={itemClassName}
-          onClick={() => {
-            onOpenChange(false);
-            onDuplicate();
-          }}
-          role="menuitem"
-          type="button"
-        >
-          <CopyIcon />
-          Duplicate
-        </button>
-        <div className="my-1 border-t border-border" />
-        <button
-          className={cn(
-            itemClassName,
-            'text-destructive hover:text-destructive'
-          )}
-          onClick={() => {
-            onOpenChange(false);
-            onArchive();
-          }}
-          role="menuitem"
-          type="button"
-        >
-          <Trash2Icon />
-          Move to Trash
-        </button>
-      </FloatingPopoverContent>
+      <RowActionsMenuContent
+        onArchive={onArchive}
+        onDuplicate={onDuplicate}
+        onOpenChange={onOpenChange}
+        onReturnFocus={onReturnFocus}
+        openPage={openPage}
+        row={row}
+      />
     </FloatingPopover>
   );
 }

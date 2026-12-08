@@ -500,6 +500,7 @@ export function DatabaseElement(
                 hasActiveQuery,
                 onAddRow: edit ? addNewRow : undefined,
                 onClearQuery: clearQuery,
+                onPinRows: pinRows,
                 openPage: data.openPage,
                 pendingNewRowId,
                 rows: viewRows,
