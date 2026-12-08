@@ -3,10 +3,8 @@ import componentPropsData from '@/generated/component-props-manifest.json';
 import specEvidenceData from '@/generated/spec-evidence-manifest.json';
 
 import {
-  type ApiReferenceManifest,
   type ApiReferenceQuery,
   type ApiReferenceSymbol,
-  type ComponentPropsManifest,
   type ExtractedComponentExport,
   type SpecEvidenceDomain,
   type SpecEvidenceManifest,
@@ -29,11 +27,11 @@ export type {
 } from './docs-reference-markdown';
 export { getApiSymbolFlags };
 
-const apiManifest = apiReferenceData as ApiReferenceManifest;
-const componentManifest = componentPropsData as ComponentPropsManifest;
 const specManifest = specEvidenceData as SpecEvidenceManifest;
 
-const ALL_API_SYMBOLS = Object.values(apiManifest.packages.platejs.symbols);
+const ALL_API_SYMBOLS = Object.values(
+  apiReferenceData.packages.platejs.symbols
+);
 
 export function queryApiReferenceSymbols(
   query: ApiReferenceQuery
@@ -48,7 +46,7 @@ export function renderApiReferenceMarkdown(query: ApiReferenceQuery): string {
 export function getComponentPropsExports(
   name: string
 ): ExtractedComponentExport[] {
-  return componentManifest.components[name] ?? [];
+  return componentPropsData.components[name] ?? [];
 }
 
 export function renderComponentPropsMarkdown(name: string): string {

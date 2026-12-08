@@ -187,14 +187,8 @@ export const steps = [
     name: 'www',
     land: true,
     cores: 2,
-    holds: [
-      'apps/www/.registry-build',
-      'apps/www/.source',
-      'apps/www/.next',
-      'packages/plitejs/dist',
-      'packages/platejs/dist',
-    ],
-    run: 'pnpm --filter www typecheck:tsc',
+    holds: ['apps/www/.registry-build', 'apps/www/.source', 'apps/www/.next'],
+    run: 'pnpm --filter www typecheck:tsc && node apps/www/scripts/tsbuildinfo-cache.mjs save',
     invariant:
       'www Next route types and public TypeScript targets compile cleanly.',
     affected: (files) =>
@@ -249,11 +243,8 @@ export const steps = [
       'apps/www/.source/',
       'apps/www/public/r/',
       'apps/www/src/__registry__/',
-      'apps/www/src/generated/api-reference-manifest.json',
-      'apps/www/src/generated/component-props-manifest.json',
-      'apps/www/src/generated/docs-search-index-en.json',
-      'apps/www/src/generated/docs-search-index-cn.json',
-      'apps/www/src/generated/docs-search-api-anchors.json',
+      'apps/www/tsconfig.typecheck.tsbuildinfo',
+      'apps/www/tsconfig.package-integration.tsbuildinfo',
     ],
     write:
       'pnpm turbo run build --filter=@platejs/cli && pnpm --filter www editor:generate && pnpm --filter www api-reference && pnpm --filter www build:registry',
