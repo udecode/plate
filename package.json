@@ -190,6 +190,7 @@
     "test:plite:full": "pnpm test:plite && pnpm test:plite:browser",
     "test:types": "tsc -p tooling/config/tsconfig.type-tests.json --noEmit",
     "test:watch": "bun tooling/scripts/test-suite.mjs --watch",
+    "tour": "node tooling/scripts/ceo/tour-map.mjs studio --open",
     "translate": "ts-node tooling/scripts/translate.mjs",
     "triage": "node tooling/scripts/triage.mjs",
     "typecheck": "node tooling/scripts/typecheck.mjs",
