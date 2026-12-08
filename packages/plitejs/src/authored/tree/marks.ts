@@ -211,7 +211,10 @@ export type SplitGave = Readonly<Record<string, GaveWrite>>;
 
 /** @internal */
 export const isContextInsertion = (mark: AuthoredMark) =>
-  mark.kind === 'insert' && mark.follows === undefined;
+  mark.kind === 'insert' &&
+  mark.follows === undefined &&
+  mark.move === undefined &&
+  mark.seq === undefined;
 
 export const isStructureChange = (mark: AuthoredMark) =>
   mark.kind === 'join' ||

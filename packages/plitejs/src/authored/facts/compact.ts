@@ -182,6 +182,8 @@ export const compactClaims = <V extends Value>(
       ],
       carried
     );
+    if (members.length === 0) return withRestsOn(node, null);
+
     const inner = getDefined(members.at(-1));
     const { ctx, records } = contextFor(facts, members.slice(0, -1));
 
