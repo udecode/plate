@@ -820,10 +820,13 @@ const checkDialectMarksEscapingInvariants = (): void => {
   );
 
   // A dialect handler and literal escaping compose, which is the documented recipe.
+  // Italic needs its own delimiter, because bold on `*` with the default italic
+  // `*` is the collision the delimiter check rejects.
   const slackBold: Handle = (node, _parent, state, info) =>
     `*${state.containerPhrasing(node, { ...info, after: '*', before: '*' })}*`;
   const slackBoldText = serialize([{ bold: true, text: 'a*b' }], {
     remarkStringifyOptions: {
+      emphasis: '_',
       handlers: { strong: slackBold },
       marksEscaping: 'literal',
     } as never,
@@ -873,12 +876,86 @@ const checkDialectMarksEscapingInvariants = (): void => {
   assertReached('dialect-marks-escaping:modes', true);
 };
 
+// 6. Dialect delimiter conflicts: two marks on one delimiter fail at configuration
+const checkDialectDelimiterConflictInvariants = (): void => {
+  const dialectPlugins = [...BRIDGE_PLUGINS, BaseBoldPlugin];
+  const createWith = (remarkStringifyOptions: unknown) =>
+    createEditor({
+      initialValue: {
+        children: [{ children: [{ text: '' }], type: 'paragraph' }],
+      },
+      plugins: [
+        MarkdownPlugin.configure({
+          initialState: { remarkStringifyOptions: remarkStringifyOptions as never },
+        }),
+        ...dialectPlugins.filter((plugin) => plugin !== MarkdownPlugin),
+      ],
+    });
+
+  const starStrong: Handle = (node, _parent, state, info) =>
+    `*${state.containerPhrasing(node, { ...info, after: '*', before: '*' })}*`;
+  const underscoreStrong: Handle = (node, _parent, state, info) =>
+    `_${state.containerPhrasing(node, { ...info, after: '_', before: '_' })}_`;
+
+  const conflictMessage = (options: unknown): string => {
+    try {
+      createWith(options);
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+
+    throw new Error(
+      `dialect-delimiter-conflict: expected a throw for ${JSON.stringify(Object.keys(options as object))}, but the editor was created`
+    );
+  };
+
+  // A handler delimiter is invisible to the options, so it must be rendered to be seen.
+  const starMessage = conflictMessage({ handlers: { strong: starStrong } });
+
+  assert(
+    starMessage.includes('strong') && starMessage.includes('emphasis'),
+    `dialect-delimiter-conflict: the message must name both marks, got ${JSON.stringify(starMessage)}`
+  );
+
+  const underscoreMessage = conflictMessage({
+    emphasis: '_',
+    handlers: { strong: underscoreStrong },
+  });
+
+  assert(
+    underscoreMessage.includes('strong') && underscoreMessage.includes('emphasis'),
+    `dialect-delimiter-conflict: the underscore collision must name both marks, got ${JSON.stringify(underscoreMessage)}`
+  );
+
+  // Configurations this repository ships and the Slack recipe must still build.
+  const accepted: unknown[] = [
+    {},
+    { strong: '*', emphasis: '_' },
+    { strong: '*', emphasis: '*' },
+    { emphasis: '_', handlers: { strong: starStrong } },
+  ];
+
+  for (const options of accepted) {
+    try {
+      createWith(options);
+    } catch (error) {
+      throw new Error(
+        `dialect-delimiter-conflict: rejected a valid configuration ${JSON.stringify(options)}: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error }
+      );
+    }
+  }
+
+  assertReached('dialect-delimiter-conflict:named-marks', true);
+};
+
 const main = async (): Promise<void> => {
   checkWikilinkDialectInvariants();
   checkSpanPreservationInvariants();
   await checkThreeWayBridgeInvariants();
   await checkAuthorityAndCloudSafeInvariants();
   checkDialectMarksEscapingInvariants();
+  checkDialectDelimiterConflictInvariants();
 
   console.log(
     `[markdown-bridge-invariants] PASS (${isLight ? 'light' : 'full'}, seed=${SEED})`

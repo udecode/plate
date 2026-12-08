@@ -36,11 +36,8 @@ import {
   isBareLinkWriterExtension,
   remarkBareLinkWriter,
 } from './markdownBareLinks';
-import {
-  createMarkdownModelLocator,
-  createMarkdownSourceLocation,
-  MarkdownDiagnostics,
-} from './markdownDiagnostics';
+import { createMarkdownModelLocator, createMarkdownSourceLocation, MarkdownDiagnostics } from './markdownDiagnostics';
+import { assertDialectDelimiters } from './markdownDialectRules';
 import type { MarkdownSerializeDocumentValue } from './markdownDocument';
 import { remarkFootnoteDefinitionWriter } from './markdownFootnoteWriter';
 import { BYTE_ORDER_MARK } from './markdownFrontmatter';
@@ -272,6 +269,10 @@ export const getMergedOptionsSerialize = (
   let locate: ReturnType<typeof createMarkdownModelLocator> | undefined;
   const plain =
     options.plainMarks ?? (plainMarks ? [...plainMarks] : plainMarks);
+  const remarkStringifyOptions =
+    options.remarkStringifyOptions ?? getCachedRemarkStringifyOptions(runtime);
+
+  assertDialectDelimiters(remarkStringifyOptions);
 
   return {
     ...createConversionContext(runtime),
@@ -285,9 +286,7 @@ export const getMergedOptionsSerialize = (
     preserveEmptyParagraphs: options.preserveEmptyParagraphs,
     readRoots,
     remarkPlugins: getCachedRemarkPlugins(runtime),
-    remarkStringifyOptions:
-      options.remarkStringifyOptions ??
-      getCachedRemarkStringifyOptions(runtime),
+    remarkStringifyOptions,
     report: diagnostics.report,
     spread: options.spread,
     state: runtime.state,

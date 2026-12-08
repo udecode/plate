@@ -50,6 +50,7 @@ import {
   serializeMarkdownSliceWithRuntime,
   serializeMarkdownWithRuntime,
 } from './internal/markdownSerialize';
+import { assertDialectDelimiters } from './internal/markdownDialectRules';
 import { createMarkdownStream } from './internal/markdownStream';
 import type { MdRootContent } from './mdast';
 import type {
@@ -467,7 +468,10 @@ export const MarkdownPlugin = definePlugin(PLUGINS.markdown, {
       remarkStringifyOptions: null,
     }) as MarkdownPluginState,
   validate: ({ editor }) => {
-    prepareMarkdownRuntime(editor, editor.plugin(MarkdownPlugin).store.get());
+    const runtime = editor.plugin(MarkdownPlugin).store.get();
+
+    assertDialectDelimiters(runtime.remarkStringifyOptions);
+    prepareMarkdownRuntime(editor, runtime);
   },
 }).extend(({ editor, store }) => ({
   api: ({ editor: context }): MarkdownApi => ({
