@@ -1,4 +1,5 @@
 import {
+  use,
   useCallback,
   useContext,
   useMemo,
@@ -20,7 +21,11 @@ import {
 } from '../../core/selector-dependencies';
 import { createEditorSelectorStore } from '../../core/selector-store';
 import type { AnyEditor } from '../../interfaces/editor';
-import { ElementContext, PliteContentRootContext } from '../context';
+import {
+  ElementContext,
+  ElementNodeKeyContext,
+  PliteContentRootContext,
+} from '../context';
 import {
   getPathByNodeKey as editorGetPathByNodeKey,
   hasPath as editorHasPath,
@@ -84,13 +89,15 @@ export const useElementSelected = ({
 }: UseElementSelectedOptions = {}): boolean => {
   const editor = useEditorContext();
   const { owner } = useContext(PliteContentRootContext);
-  const context = useContext(ElementContext);
-  const element = context?.element ?? null;
-  const contextNodeKey = context?.nodeKey ?? null;
+  const contextNodeKey = useContext(ElementNodeKeyContext);
+  const fallbackContext = contextNodeKey === null ? use(ElementContext) : null;
+  const element = fallbackContext?.element ?? null;
+  const resolvedContextNodeKey =
+    contextNodeKey ?? fallbackContext?.nodeKey ?? null;
   const explicitNodeKey = typeof at === 'string' ? at : null;
   const explicitPath = Array.isArray(at) ? at : null;
   const watchedNodeKey =
-    explicitNodeKey ?? (explicitPath ? null : contextNodeKey);
+    explicitNodeKey ?? (explicitPath ? null : resolvedContextNodeKey);
 
   const resolvePath = useCallback(
     (current: ReactRuntimeEditor) => {

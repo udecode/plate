@@ -18,6 +18,7 @@ import {
   registerRuntimeNodeElement,
   unregisterRuntimeNodeElement,
 } from '../../dom/internal';
+import { notifyRuntimeNodeElementRegistered } from '../../dom/plugin/dom-node-path';
 import { isDOMHTMLElement } from '../../dom/utils/dom';
 import {
   EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS,
@@ -642,6 +643,7 @@ export const createPliteNodeFlowRootBinding = ({
     }
     elements.add(node);
     flowElements.set(nodeKey, elements);
+    notifyRuntimeNodeElementRegistered(editor, nodeKey, node);
     onBindChange?.(nodeKey);
   };
 

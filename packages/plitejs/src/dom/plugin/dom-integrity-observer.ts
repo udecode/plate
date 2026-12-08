@@ -141,6 +141,7 @@ const isInsideOwnedRoot = (
 const PAGINATION_VIEW_ATTRIBUTES = new Set([
   'data-editor-column-break-before',
   'data-editor-column-span',
+  'data-editor-focused',
   'data-editor-grid-cell',
   'data-editor-grid-cell-editing',
   'data-editor-grid-virtualized',
@@ -150,6 +151,8 @@ const PAGINATION_VIEW_ATTRIBUTES = new Set([
   'data-editor-paged',
   'data-editor-paged-id',
   'data-editor-pagination-measuring',
+  'data-editor-selected',
+  'data-editor-selection-mode',
 ]);
 
 const isRootChromeNode = (node: Node) => {

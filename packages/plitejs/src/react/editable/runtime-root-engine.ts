@@ -56,6 +56,7 @@ import { useEditableEventRuntime } from './runtime-event-engine';
 import { useRuntimeKernelTraceEngine } from './runtime-kernel-trace';
 import { useRuntimeRepairEngine } from './runtime-repair-engine';
 import { useEditableRootGlobalLifecycle } from './runtime-root-lifecycle';
+import { useEditableRootSelectionAttributes } from './runtime-root-selection-attributes';
 import { useEditableRootSelectionExport } from './runtime-root-selection-export';
 import { useEditableRootSelectionImport } from './runtime-root-selection-import';
 import { useEditableRootRuntimeState } from './runtime-root-state';
@@ -300,6 +301,9 @@ export const useEditableRootRuntime = ({
   useEditableRootSelectionExport({
     runtime,
     syncDOMSelectionToEditor,
+  });
+  useEditableRootSelectionAttributes({
+    runtime,
   });
 
   const repairRuntime = useRuntimeRepairEngine({
