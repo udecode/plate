@@ -4,7 +4,7 @@
     "shadcn": {
       "source": "shadcn/ui",
       "sourceType": "github",
-      "computedHash": "9a289f38f408c62d6b9df766dfccadc94455ca9d32dbc7f8380272033b5745bc"
+      "computedHash": "9ee4741b419baa8f193a0d8c32fe5bb14ddd7ef9ed65505f9c5f11eae2ea0e9a"
     },
     "vercel-composition-patterns": {
       "source": "vercel-labs/agent-skills",
