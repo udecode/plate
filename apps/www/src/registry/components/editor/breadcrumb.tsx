@@ -6,8 +6,6 @@ import {
   type EditorElementProps,
   EditorElement,
   toReactPlugin,
-  useEditorFocused,
-  useElementSelected,
   usePluginStore,
 } from 'platejs/react';
 import * as React from 'react';
@@ -103,18 +101,17 @@ export function BreadcrumbBlockElement(
 ) {
   const context = React.useContext(BreadcrumbBlockContext);
   const stateItems = usePluginStore(BreadcrumbBlockPlugin, 'items');
-  const selected = useElementSelected({ mode: 'object' });
-  const focused = useEditorFocused();
   const items = context?.items ?? stateItems ?? EMPTY_ITEMS;
 
   return (
-    <EditorElement {...props} className="py-1" data-slot="breadcrumb">
+    <EditorElement
+      {...props}
+      className="group/selected py-1"
+      data-slot="breadcrumb"
+    >
       <nav
         aria-label="Breadcrumb"
-        className={cn(
-          'flex flex-wrap items-center gap-0.5 rounded-md text-sm text-muted-foreground',
-          selected && focused && 'ring-2 ring-ring ring-offset-2'
-        )}
+        className="flex flex-wrap items-center gap-0.5 rounded-md text-sm text-muted-foreground in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-ring in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-offset-2"
         contentEditable={false}
       >
         {items.length === 0 ? (

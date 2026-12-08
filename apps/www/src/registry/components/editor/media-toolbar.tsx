@@ -1,10 +1,10 @@
 'use client';
 
 import { Link, Trash2Icon } from 'lucide-react';
-import { PLUGINS } from 'platejs';
+import { type Element, type NodeKey, PLUGINS, SelectionApi } from 'platejs';
 import { useIsLocked } from 'platejs/lock/react';
 import type { MediaPlugin } from 'platejs/media/react';
-import { useEditor, useElement, usePath } from 'platejs/react';
+import { type Editor, useEditor, useElement, usePath } from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
 
@@ -190,19 +190,139 @@ function MediaToolbarContent({
   );
 }
 
-export function MediaToolbar({
-  actions,
-  children,
-  disabled = false,
-  footer,
-  inlineEdit,
-  keepOpen = false,
-  onPreview,
-  override,
-  placement = 'bottom',
-  plugin,
-  selected,
-}: {
+type ObjectSelectionHub = {
+  listeners: Map<NodeKey, Set<() => void>>;
+  selectedKeys: Set<NodeKey>;
+  stopCommit: (() => void) | null;
+};
+
+const objectSelectionHubs = new WeakMap<Editor, ObjectSelectionHub>();
+const EMPTY_KEY_SET: ReadonlySet<NodeKey> = new Set();
+
+function readObjectSelectedKeys(editor: Editor): ReadonlySet<NodeKey> {
+  const selection = editor.read.selection.value();
+
+  if (
+    !selection ||
+    !SelectionApi.isNode(selection) ||
+    selection.mode !== 'object'
+  ) {
+    return EMPTY_KEY_SET;
+  }
+
+  const keys = new Set<NodeKey>();
+
+  for (const path of selection.paths) {
+    const key = editor.key(path);
+    if (key) keys.add(key);
+  }
+
+  return keys;
+}
+
+function getObjectSelectionHub(editor: Editor): ObjectSelectionHub {
+  let hub = objectSelectionHubs.get(editor);
+
+  if (!hub) {
+    hub = {
+      listeners: new Map(),
+      selectedKeys: new Set(readObjectSelectedKeys(editor)),
+      stopCommit: null,
+    };
+    objectSelectionHubs.set(editor, hub);
+  }
+
+  return hub;
+}
+
+/** O(1) editor-level object-selection subscription shared by all mounted media blocks. */
+export function useObjectSelected(element: Element, skip = false): boolean {
+  const editor = useEditor();
+
+  const subscribe = React.useCallback(
+    (listener: () => void) => {
+      if (skip) return () => {};
+
+      const entry = editor.read.nodes.get(element);
+      const key = entry ? editor.key(entry[0]) : null;
+
+      if (!key) return () => {};
+
+      const hub = getObjectSelectionHub(editor);
+      let keyListeners = hub.listeners.get(key);
+
+      if (!keyListeners) {
+        keyListeners = new Set();
+        hub.listeners.set(key, keyListeners);
+      }
+
+      keyListeners.add(listener);
+
+      if (!hub.stopCommit) {
+        hub.selectedKeys = new Set(readObjectSelectedKeys(editor));
+        hub.stopCommit = editor.subscribeCommit(({ changed }) => {
+          if (!changed.has('selection') && !changed.has('structure')) return;
+
+          const nextKeys = readObjectSelectedKeys(editor);
+
+          if (hub.selectedKeys.size === 0 && nextKeys.size === 0) return;
+
+          const affected: NodeKey[] = [];
+
+          for (const prevKey of hub.selectedKeys) {
+            if (!nextKeys.has(prevKey)) affected.push(prevKey);
+          }
+
+          for (const nextKey of nextKeys) {
+            if (!hub.selectedKeys.has(nextKey)) affected.push(nextKey);
+          }
+
+          hub.selectedKeys =
+            nextKeys.size === 0 ? new Set() : new Set(nextKeys);
+
+          for (const affectedKey of affected) {
+            const set = hub.listeners.get(affectedKey);
+            if (!set) continue;
+            for (const notify of set) notify();
+          }
+        });
+      }
+
+      return () => {
+        const set = hub.listeners.get(key);
+        if (set) {
+          set.delete(listener);
+          if (set.size === 0) hub.listeners.delete(key);
+        }
+
+        if (hub.listeners.size === 0 && hub.stopCommit) {
+          hub.stopCommit();
+          hub.stopCommit = null;
+        }
+      };
+    },
+    [editor, element, skip]
+  );
+
+  const getSnapshot = React.useCallback(() => {
+    if (skip) return false;
+
+    const entry = editor.read.nodes.get(element);
+    const key = entry ? editor.key(entry[0]) : null;
+
+    if (!key) return false;
+
+    const hub = objectSelectionHubs.get(editor);
+
+    if (hub?.stopCommit) return hub.selectedKeys.has(key);
+
+    return readObjectSelectedKeys(editor).has(key);
+  }, [editor, element, skip]);
+
+  return React.useSyncExternalStore(subscribe, getSnapshot, () => false);
+}
+
+type MediaToolbarProps = {
   actions?: React.ReactNode;
   children: React.ReactElement;
   disabled?: boolean;
@@ -221,22 +341,40 @@ export function MediaToolbar({
   plugin: MediaPlugin;
   /** `top` keeps the toolbar off the block below a short media node. */
   placement?: 'bottom' | 'top';
+  selected?: boolean;
+};
+
+function ActiveMediaToolbar({
+  actions,
+  element,
+  footer,
+  inlineEdit,
+  keepOpen = false,
+  onPreview,
+  override,
+  placement = 'bottom',
+  plugin,
+  selected,
+}: Omit<MediaToolbarProps, 'children' | 'disabled' | 'selected'> & {
+  element: Element;
   selected: boolean;
 }) {
+  const editor = useEditor();
   const path = usePath();
   const locked = useIsLocked(path);
   // Hold the media bar open while focus sits inside its inline inputs or while
   // an active edit overlay (such as crop handles) keeps it pinned.
   const { barRef: contentRef, open } = useFloatingToolbarVisibility({
-    active: selected && !disabled && !locked,
+    active: selected && !locked,
     focusMode: 'focusedLast',
     holdOnBarFocusWhenYielded: true,
     holdOpen: keepOpen,
   });
+  const anchor = open ? editor.api.dom.resolveDOMNode(element) : null;
 
   return (
-    <FloatingPopover open={open} modal={false}>
-      <FloatingPopoverAnchor element={children} />
+    <FloatingPopover open={open && anchor !== null} modal={false}>
+      <FloatingPopoverAnchor element={anchor} />
 
       <FloatingPopoverContent
         ref={contentRef}
@@ -260,5 +398,43 @@ export function MediaToolbar({
         ) : null}
       </FloatingPopoverContent>
     </FloatingPopover>
+  );
+}
+
+export function MediaToolbar({
+  actions,
+  children,
+  disabled = false,
+  footer,
+  inlineEdit,
+  keepOpen = false,
+  onPreview,
+  override,
+  placement = 'bottom',
+  plugin,
+  selected,
+}: MediaToolbarProps) {
+  const element = useElement(plugin);
+  const objectSelected = useObjectSelected(element, selected !== undefined);
+  const isSelected = selected ?? objectSelected;
+
+  return (
+    <>
+      {children}
+      {(isSelected || keepOpen) && !disabled ? (
+        <ActiveMediaToolbar
+          actions={actions}
+          element={element}
+          footer={footer}
+          inlineEdit={inlineEdit}
+          keepOpen={keepOpen}
+          onPreview={onPreview}
+          override={override}
+          placement={placement}
+          plugin={plugin}
+          selected={isSelected}
+        />
+      ) : null}
+    </>
   );
 }

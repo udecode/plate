@@ -12,9 +12,7 @@ import {
   EditorElement,
   toReactPlugin,
   useEditor,
-  useEditorFocused,
   useEditorReadOnly,
-  useElementSelected,
   usePath,
 } from 'platejs/react';
 import * as React from 'react';
@@ -57,8 +55,6 @@ export function DropdownChipElement(
   const { element } = props;
   const editor = useEditor();
   const path = usePath();
-  const selected = useElementSelected();
-  const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
   const mounted = useMounted();
   const presets = React.useContext(DropdownChipPresetContext);
@@ -84,7 +80,7 @@ export function DropdownChipElement(
         'data-slot': 'dropdown-chip',
         'data-tone': tone,
       }}
-      className="inline-block align-baseline select-none"
+      className="group/selected inline-block align-baseline select-none"
     >
       {mounted && IS_APPLE ? props.children : null}
       <DropdownMenu modal={false}>
@@ -94,8 +90,7 @@ export function DropdownChipElement(
             className={cn(
               dropdownPillClassName,
               DROPDOWN_TONE_CLASSES[tone],
-              'cursor-pointer transition-[filter] outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default',
-              selected && focused && 'ring-2 ring-ring'
+              'cursor-pointer transition-[filter] outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default in-data-[editor-focused=true]:group-data-[editor-selected=true]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selected=true]/selected:ring-ring'
             )}
             data-slot="dropdown-chip-pill"
             disabled={!canPick}

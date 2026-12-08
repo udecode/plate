@@ -22,7 +22,6 @@ import {
   EditorElement,
   useEditor,
   useEditorReadOnly,
-  useElementSelected,
   usePath,
   usePluginStore,
   type EditorElementProps,
@@ -179,7 +178,6 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
   const { element } = props;
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const selected = useElementSelected({ mode: 'text' });
   const nodeKey = usePath((path) => editor.key(path));
   if (!nodeKey) {
     throw new Error('File upload element requires a live node key.');
@@ -371,7 +369,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
     'cursor-pointer rounded-md bg-background/85 px-2 py-1 text-xs font-medium text-foreground shadow-xs ring-1 ring-border backdrop-blur-sm transition-colors hover:bg-background disabled:cursor-not-allowed disabled:opacity-50';
 
   return (
-    <EditorElement className="relative my-1" {...props}>
+    <EditorElement className="group/selected relative my-1" {...props}>
       <div
         ref={slotRef}
         className="relative"
@@ -428,10 +426,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
         )}
 
         {!showEmbedForm && failed && currentFile && !isImage && (
-          <div
-            className="flex w-full items-center justify-between gap-3 rounded-md bg-muted p-3 text-start select-none data-[selected=true]:bg-primary/10"
-            data-selected={selected}
-          >
+          <div className="flex w-full items-center justify-between gap-3 rounded-md bg-muted p-3 text-start select-none group-data-[editor-selection-mode~=text]/selected:bg-primary/10">
             <div className="flex min-w-0 items-center">
               <div className="relative me-3 flex shrink-0 text-muted-foreground/80 [&_svg]:size-6">
                 {currentContent.icon}
@@ -490,11 +485,10 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
         {!showEmbedForm && (!failed || !currentFile) && !showImagePreview && (
           <div
             className={cn(
-              'flex w-full select-none items-center gap-2 rounded-md bg-muted pe-2 transition-colors data-[selected=true]:bg-primary/10',
+              'flex w-full select-none items-center gap-2 rounded-md bg-muted pe-2 transition-colors group-data-[editor-selection-mode~=text]/selected:bg-primary/10',
               !loading && !disabled && canPick && 'hover:bg-primary/10',
               (disabled || !canPick) && !loading && 'opacity-60'
             )}
-            data-selected={selected}
           >
             <div className="flex min-w-0 flex-1 flex-col">
               <button

@@ -7,9 +7,7 @@ import { MediaEmbedPlugin } from 'platejs/media/react';
 import {
   EditorElement,
   useEditor,
-  useEditorFocused,
   useEditorReadOnly,
-  useElementSelected,
   usePath,
   type EditorElementProps,
 } from 'platejs/react';
@@ -34,14 +32,15 @@ import {
   ResizeHandle,
 } from './resize-handle';
 
+const OBJECT_SELECTED_RING =
+  'in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-ring in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-offset-2';
+
 export function MediaEmbedElement(
   props: EditorElementProps<typeof MediaEmbedPlugin>
 ) {
   const path = usePath();
   const locked = useIsLocked(path);
-  const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
-  const selected = useElementSelected({ mode: 'object' });
   const textAlign = getMediaTextAlign(props.element);
   const { sourceUrl, url } = props.element;
   const embed = React.useMemo(
@@ -75,8 +74,8 @@ export function MediaEmbedElement(
   );
 
   return (
-    <MediaToolbar plugin={MediaEmbedPlugin} selected={selected}>
-      <EditorElement {...props} className="py-2.5">
+    <MediaToolbar plugin={MediaEmbedPlugin}>
+      <EditorElement {...props} className="group/selected py-2.5">
         <figure className="relative m-0 w-full cursor-default hover:[&_.editor-media-resize-handle]:after:opacity-100">
           <div contentEditable={false}>
             <Resizable
@@ -110,7 +109,7 @@ export function MediaEmbedElement(
                       title="youtube"
                       wrapperClass={cn(
                         'rounded-sm',
-                        focused && selected && 'ring-2 ring-ring ring-offset-2',
+                        OBJECT_SELECTED_RING,
                         'relative block cursor-pointer bg-black bg-center bg-cover [contain:content]',
                         '[&.lyt-activated]:before:absolute [&.lyt-activated]:before:top-0 [&.lyt-activated]:before:h-[60px] [&.lyt-activated]:before:w-full [&.lyt-activated]:before:bg-top [&.lyt-activated]:before:bg-repeat-x [&.lyt-activated]:before:pb-[50px] [&.lyt-activated]:before:[transition:all_0.2s_cubic-bezier(0,_0,_0.2,_1)]',
                         '[&.lyt-activated]:before:bg-[url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAADGCAYAAAAT+OqFAAAAdklEQVQoz42QQQ7AIAgEF/T/D+kbq/RWAlnQyyazA4aoAB4FsBSA/bFjuF1EOL7VbrIrBuusmrt4ZZORfb6ehbWdnRHEIiITaEUKa5EJqUakRSaEYBJSCY2dEstQY7AuxahwXFrvZmWl2rh4JZ07z9dLtesfNj5q0FU3A5ObbwAAAABJRU5ErkJggg==)]',
@@ -137,7 +136,7 @@ export function MediaEmbedElement(
                     <iframe
                       className={cn(
                         'absolute top-0 start-0 size-full rounded-sm border-0',
-                        focused && selected && 'ring-2 ring-ring ring-offset-2'
+                        OBJECT_SELECTED_RING
                       )}
                       referrerPolicy="strict-origin-when-cross-origin"
                       // oxlint-disable-next-line react/iframe-missing-sandbox -- [P0 behavior-boundary] External media providers need scripts and their own origin for playback; the remaining sandbox capabilities stay explicit.
@@ -152,7 +151,7 @@ export function MediaEmbedElement(
                 <a
                   className={cn(
                     'flex items-center gap-2 rounded-sm border bg-muted px-3 py-2 text-sm hover:bg-accent',
-                    focused && selected && 'ring-2 ring-ring ring-offset-2'
+                    OBJECT_SELECTED_RING
                   )}
                   href={generic.href}
                   rel="noopener noreferrer"
@@ -177,7 +176,7 @@ export function MediaEmbedElement(
                   <iframe
                     className={cn(
                       'absolute top-0 start-0 size-full rounded-sm border-0',
-                      focused && selected && 'ring-2 ring-ring ring-offset-2'
+                      OBJECT_SELECTED_RING
                     )}
                     referrerPolicy="strict-origin-when-cross-origin"
                     // An unknown page runs without its origin, so it cannot
@@ -195,8 +194,7 @@ export function MediaEmbedElement(
                   className={cn(
                     '[&_.react-tweet-theme]:my-0',
                     !readOnly &&
-                      selected &&
-                      '[&_.react-tweet-theme]:ring-2 [&_.react-tweet-theme]:ring-ring [&_.react-tweet-theme]:ring-offset-2'
+                      'group-data-[editor-selection-mode~=object]/selected:[&_.react-tweet-theme]:ring-2 group-data-[editor-selection-mode~=object]/selected:[&_.react-tweet-theme]:ring-ring group-data-[editor-selection-mode~=object]/selected:[&_.react-tweet-theme]:ring-offset-2'
                   )}
                 >
                   <Tweet id={embed.id} />

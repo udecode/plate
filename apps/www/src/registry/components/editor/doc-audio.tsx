@@ -50,7 +50,6 @@ import {
   toReactPlugin,
   useEditor,
   useEditorReadOnly,
-  useElementSelected,
   usePluginStore,
 } from 'platejs/react';
 import * as React from 'react';
@@ -342,7 +341,6 @@ export function AudioButtonElement(
   props: EditorElementProps<typeof AudioButtonPlugin>
 ) {
   const editor = useEditor();
-  const selected = useElementSelected();
   const playbackStatus = usePluginStore(DocAudioPlugin, 'status');
   const requestPlay = usePluginStore(DocAudioPlugin, 'requestPlay');
   const sanitized = sanitizeAudioButtonProps(props.element);
@@ -364,13 +362,12 @@ export function AudioButtonElement(
     <EditorElement
       {...props}
       as="span"
-      className="mx-0.5 inline-flex align-baseline"
+      className="group/selected mx-0.5 inline-flex align-baseline"
       data-slot="audio-button"
     >
       <button
         className={cn(
-          'inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-background px-2.5 py-0.5 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-accent',
-          selected && 'ring-2 ring-ring ring-offset-1',
+          'inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-background px-2.5 py-0.5 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-accent group-data-[editor-selected=true]/selected:ring-2 group-data-[editor-selected=true]/selected:ring-ring group-data-[editor-selected=true]/selected:ring-offset-1',
           isPlayingThis &&
             'border-amber-500/60 bg-amber-50 text-amber-950 dark:bg-amber-950/40 dark:text-amber-100'
         )}

@@ -9,7 +9,13 @@ import {
   ClockIcon,
   FilePlus2Icon,
 } from 'lucide-react';
-import { type PluginTransaction, IS_APPLE, RangeApi } from 'platejs';
+import {
+  type NodeKey,
+  type PluginTransaction,
+  IS_APPLE,
+  RangeApi,
+  SelectionApi,
+} from 'platejs';
 import { formatDateValue } from 'platejs/date';
 import { DatePlugin } from 'platejs/date/react';
 import { MentionPlugin } from 'platejs/mention/react';
@@ -19,9 +25,7 @@ import {
   type EditorElementProps,
   EditorElement,
   useEditor,
-  useEditorFocused,
   useEditorReadOnly,
-  useElementSelected,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -79,6 +83,96 @@ type AsyncPreviewState =
   | { status: 'loading' }
   | { content: React.ReactNode; status: 'ready' };
 
+type MentionPreviewEntry = {
+  close: () => void;
+  element: EditorElementProps<typeof MentionPlugin>['element'];
+  isOpen: () => boolean;
+  toggle: () => void;
+};
+
+type MentionPreviewRegistry = {
+  entries: Map<NodeKey, MentionPreviewEntry>;
+  teardown: (() => void) | null;
+};
+
+const mentionPreviewRegistries = new WeakMap<Editor, MentionPreviewRegistry>();
+
+function registerMentionPreview(
+  editor: Editor,
+  key: NodeKey,
+  entry: MentionPreviewEntry
+) {
+  let registry = mentionPreviewRegistries.get(editor);
+
+  if (!registry) {
+    registry = { entries: new Map(), teardown: null };
+    mentionPreviewRegistries.set(editor, registry);
+  }
+
+  registry.entries.set(key, entry);
+
+  if (!registry.teardown) {
+    const root = editor.api.dom.root();
+
+    if (root) {
+      const currentRegistry = registry;
+      const handleKeyDown = (event: KeyboardEvent) => {
+        if (event.isComposing) return;
+
+        if (event.key === 'Escape') {
+          for (const candidate of currentRegistry.entries.values()) {
+            if (candidate.isOpen()) {
+              event.preventDefault();
+              event.stopPropagation();
+              candidate.close();
+              return;
+            }
+          }
+          return;
+        }
+
+        if (!event.altKey || event.key !== 'Enter') return;
+        if (!editor.api.dom.isFocused()) return;
+
+        const selection = editor.read.selection.value();
+
+        if (
+          !selection ||
+          SelectionApi.isNode(selection) ||
+          SelectionApi.isGrid(selection)
+        ) {
+          return;
+        }
+
+        for (const candidate of currentRegistry.entries.values()) {
+          const path = editor.read.nodes.path(candidate.element);
+
+          if (path && editor.read.selection.intersects(path)) {
+            event.preventDefault();
+            event.stopPropagation();
+            candidate.toggle();
+            return;
+          }
+        }
+      };
+
+      root.addEventListener('keydown', handleKeyDown, true);
+      registry.teardown = () => {
+        root.removeEventListener('keydown', handleKeyDown, true);
+      };
+    }
+  }
+
+  return () => {
+    registry.entries.delete(key);
+
+    if (registry.entries.size === 0 && registry.teardown) {
+      registry.teardown();
+      registry.teardown = null;
+    }
+  };
+}
+
 export function MentionElement(
   props: EditorElementProps<typeof MentionPlugin> & {
     /** Optional async preview loader with abort and stale-result protection. */
@@ -97,8 +191,6 @@ export function MentionElement(
   const { element, loadPreview, prefix, renderPreview, ...elementProps } =
     props;
   const editor = useEditor();
-  const selected = useElementSelected({ mode: 'text' });
-  const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
   const mounted = useMounted();
   const label = element.label ?? element.ref;
@@ -114,9 +206,11 @@ export function MentionElement(
   });
   const requestIdRef = React.useRef(0);
   const loadPreviewRef = React.useRef(loadPreview);
+  const previewOpenRef = React.useRef(previewOpen);
 
   React.useLayoutEffect(() => {
     loadPreviewRef.current = loadPreview;
+    previewOpenRef.current = previewOpen;
   });
 
   const closePreview = React.useCallback(() => {
@@ -129,43 +223,29 @@ export function MentionElement(
   }, [chipEl, editor]);
 
   const onClosePreview = React.useEffectEvent(closePreview);
+  const onTogglePreview = React.useEffectEvent(() => {
+    if (previewOpenRef.current) {
+      closePreview();
+    } else {
+      setPreviewOpen(true);
+    }
+  });
 
   // Keyboard toggle (`Alt+Enter`) when selected and `Escape` dismiss while preview is open.
   React.useEffect(() => {
-    if (!hasPreview || (!previewOpen && (!selected || !focused))) {
-      return undefined;
-    }
+    if (!hasPreview) return undefined;
 
-    const root = editor.api.dom.root();
+    const entry = editor.read.nodes.get(element);
 
-    if (!root) return undefined;
+    if (!entry) return undefined;
 
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
-      if (previewOpen && event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onClosePreview();
-
-        return;
-      }
-      if (selected && focused && event.altKey && event.key === 'Enter') {
-        event.preventDefault();
-        event.stopPropagation();
-        if (previewOpen) {
-          onClosePreview();
-        } else {
-          setPreviewOpen(true);
-        }
-      }
-    };
-
-    root.addEventListener('keydown', handleKeyDown, true);
-
-    return () => {
-      root.removeEventListener('keydown', handleKeyDown, true);
-    };
-  }, [editor, focused, hasPreview, previewOpen, selected]);
+    return registerMentionPreview(editor, editor.key(entry[0]), {
+      close: () => onClosePreview(),
+      element,
+      isOpen: () => previewOpenRef.current,
+      toggle: () => onTogglePreview(),
+    });
+  }, [editor, element, hasPreview]);
 
   // Abort in-flight async preview requests on close, unmount, or ref change
   // and guard against A -> B -> A stale responses via monotonic request id.
@@ -226,10 +306,9 @@ export function MentionElement(
       element={element}
       as="span"
       className={cn(
-        'inline-block indent-0 rounded-md bg-muted px-1.5 py-0.5 align-baseline font-medium text-sm',
+        'inline-block indent-0 rounded-md bg-muted px-1.5 py-0.5 align-baseline font-medium text-sm in-data-[editor-focused=true]:data-[editor-selection-mode~=text]:ring-2 in-data-[editor-focused=true]:data-[editor-selection-mode~=text]:ring-ring',
         hasPreview && 'cursor-pointer hover:bg-muted/80',
         inlineSuggestionVariants(),
-        selected && focused && 'ring-2 ring-ring',
         leaf.bold === true && 'font-bold',
         leaf.italic === true && 'italic',
         hasUnderline && hasStrikethrough

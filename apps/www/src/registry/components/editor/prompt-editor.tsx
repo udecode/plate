@@ -50,7 +50,6 @@ import {
   useCreateEditor,
   useEditor,
   useEditorReadOnly,
-  useElementSelected,
   usePluginStore,
 } from 'platejs/react';
 import * as React from 'react';
@@ -780,7 +779,6 @@ const PromptCitePlugin = definePlugin(PROMPT_CITE_TYPE, {
 function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const selected = useElementSelected();
   const runtime = React.useContext(PromptEditorRuntimeContext);
   const [chipElement, setChipElement] = React.useState<HTMLSpanElement | null>(
     null
@@ -890,13 +888,12 @@ function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
     <EditorElement
       {...props}
       as="span"
-      className="mx-0.5 inline-block align-baseline"
+      className="group/selected mx-0.5 inline-block align-baseline"
     >
       <span
         ref={setChipElement}
         className={cn(
-          'inline-flex max-w-64 items-center gap-1 rounded-md border bg-muted/60 py-0.5 ps-1.5 pe-0.5 align-baseline text-xs font-medium text-foreground select-none',
-          selected && 'ring-2 ring-ring',
+          'inline-flex max-w-64 items-center gap-1 rounded-md border bg-muted/60 py-0.5 ps-1.5 pe-0.5 align-baseline text-xs font-medium text-foreground select-none group-data-[editor-selected=true]/selected:ring-2 group-data-[editor-selected=true]/selected:ring-ring',
           cite.comment && 'border-primary/35 bg-primary/10'
         )}
         contentEditable={false}

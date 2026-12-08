@@ -5,9 +5,7 @@ import {
   type HorizontalRulePlugin,
   type EditorElementProps,
   EditorElement,
-  useEditorFocused,
   useEditorReadOnly,
-  useElementSelected,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -15,20 +13,17 @@ export function HrElement(
   props: EditorElementProps<typeof HorizontalRulePlugin>
 ) {
   const readOnly = useEditorReadOnly();
-  const selected = useElementSelected({ mode: 'text' });
-  const focused = useEditorFocused();
 
   return (
-    <EditorElement {...props}>
+    <EditorElement {...props} className="group/selected">
       <div
         className={cn('py-3', !readOnly && 'group cursor-pointer')}
         contentEditable={false}
       >
         <hr
           className={cn(
-            'h-0.5 rounded-sm border-none bg-border bg-clip-content transition-colors',
-            !readOnly && 'group-hover:bg-muted-foreground/40',
-            selected && focused && 'ring-2 ring-ring ring-offset-2'
+            'h-0.5 rounded-sm border-none bg-border bg-clip-content transition-colors in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/selected:ring-ring in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/selected:ring-offset-2',
+            !readOnly && 'group-hover:bg-muted-foreground/40'
           )}
         />
       </div>

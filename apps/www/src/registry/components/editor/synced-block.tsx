@@ -25,7 +25,6 @@ import {
   toReactPlugin,
   useEditor,
   useEditorSelector,
-  useElementSelected,
   usePath,
   usePluginStore,
 } from 'platejs/react';
@@ -730,7 +729,6 @@ export function SyncedBlockElement(
 ) {
   const editor = useEditor();
   const path = usePath();
-  const selected = useElementSelected();
   const workspace = useSyncedBlockWorkspace();
   const visitedRoots = React.useContext(LiveRootStackContext);
 
@@ -832,7 +830,7 @@ export function SyncedBlockElement(
         })
       : existingHosts;
   const otherHostCount = Math.max(0, hosts.length - 1);
-  const showToolbar = selected || copying || hostsOpen || accessOpen;
+  const showToolbar = copying || hostsOpen || accessOpen;
 
   const handleCopyAndSync = async () => {
     if (copying || typeof bodyKey !== 'string') return;
@@ -878,9 +876,9 @@ export function SyncedBlockElement(
         status === 'ready' && [
           'group/synced-block relative rounded-lg border transition-colors',
           isStructured ? 'p-1.5' : 'px-3.5 py-2.5',
-          selected || hostsOpen || accessOpen
+          hostsOpen || accessOpen
             ? 'border-destructive/65 bg-destructive/[0.02]'
-            : 'border-border/80 focus-within:border-destructive/65 hover:border-destructive/45',
+            : 'border-border/80 focus-within:border-destructive/65 hover:border-destructive/45 data-[editor-selected=true]:border-destructive/65 data-[editor-selected=true]:bg-destructive/[0.02]',
         ]
       )}
       data-slot="synced-block"
@@ -925,7 +923,7 @@ export function SyncedBlockElement(
               'mb-1.5 flex flex-wrap items-center justify-between gap-1 px-1 text-xs text-muted-foreground transition-opacity select-none',
               showToolbar
                 ? 'opacity-100'
-                : 'opacity-70 group-focus-within/synced-block:opacity-100 group-hover/synced-block:opacity-100'
+                : 'opacity-70 group-focus-within/synced-block:opacity-100 group-hover/synced-block:opacity-100 group-data-[editor-selected=true]/synced-block:opacity-100'
             )}
             contentEditable={false}
             data-editor-root-chrome-ignore="true"

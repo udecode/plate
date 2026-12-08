@@ -2,7 +2,7 @@
 
 import { Listbox, ListboxItem } from '@ui-sdk/react/listbox';
 import { cn } from 'cn';
-import { NodeApi, PathApi, type Element, type Path } from 'platejs';
+import { NodeApi, type Element, type Path } from 'platejs';
 import {
   FootnotePlugin,
   FootnoteDefinitionPlugin,
@@ -14,10 +14,8 @@ import {
   type EditorElementProps,
   EditorElement,
   useEditor,
-  useEditorFocused,
   useEditorReadOnly,
   useEditorSelector,
-  useElementSelected,
   usePath,
 } from 'platejs/react';
 import * as React from 'react';
@@ -154,8 +152,6 @@ export function FootnoteReferenceElement(
   const path = usePath();
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const focused = useEditorFocused();
-  const selected = useElementSelected({ mode: 'text' });
   const footnote = editor.plugin(FootnotePlugin);
   const ref = element.ref ?? '';
   const [anchor, setAnchor] = React.useState<HTMLButtonElement | null>(null);
@@ -189,20 +185,6 @@ export function FootnoteReferenceElement(
   const locked = useEditorSelector(
     (current) => open && !readOnly && isPathLocked(current, path),
     { dependsOn: ['document', 'state'] }
-  );
-  const isSelectionInsideAtom = useEditorSelector(
-    (current) => {
-      const selection = current.read.selection();
-
-      if (!path || !selection) return false;
-
-      return (
-        PathApi.equals(selection.anchor.path, path.concat([0])) &&
-        PathApi.equals(selection.focus.path, path.concat([0])) &&
-        selection.anchor.offset === selection.focus.offset
-      );
-    },
-    { dependsOn: 'selection' }
   );
 
   React.useEffect(() => () => clearTimeout(hoverTimer.current), [readOnly]);
@@ -280,8 +262,7 @@ export function FootnoteReferenceElement(
               className={cn(
                 'cursor-pointer rounded-xs px-0.5 font-medium text-foreground text-xs underline decoration-foreground/40 underline-offset-2 hover:bg-accent hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 group-data-[nav-target=true]/footnote-ref:bg-highlight/30',
                 'data-[state=unresolved]:border data-[state=unresolved]:border-amber-500/60 data-[state=unresolved]:border-dashed data-[state=unresolved]:bg-amber-500/10 data-[state=unresolved]:text-amber-800 dark:data-[state=unresolved]:text-amber-300',
-                ((selected && focused) || isSelectionInsideAtom) &&
-                  'ring-2 ring-ring ring-offset-1'
+                'in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/footnote-ref:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/footnote-ref:ring-ring in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/footnote-ref:ring-offset-1 group-data-[editor-selection-mode~=collapsed]/footnote-ref:ring-2 group-data-[editor-selection-mode~=collapsed]/footnote-ref:ring-ring group-data-[editor-selection-mode~=collapsed]/footnote-ref:ring-offset-1'
               )}
               onClick={(event) => {
                 event.preventDefault();

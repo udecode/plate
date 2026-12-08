@@ -28,10 +28,8 @@ import {
   useCreateEditor,
   useEditor,
   useEditorContainerRef,
-  useEditorFocused,
   useEditorReadOnly,
   useEditorSelector,
-  useElementSelected,
   usePluginStore,
 } from 'platejs/react';
 import * as React from 'react';
@@ -606,17 +604,14 @@ export const SelectTagPlugin = TagPlugin.extend(
 
 export function TagElement(props: EditorElementProps<typeof TagPlugin>) {
   const { editor, element } = props;
-  const selected = useElementSelected({ mode: 'text' });
-  const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
 
   const badge = (
     <span
       className={cn(
-        'inline-flex shrink-0 items-center gap-1 break-normal rounded-full border px-2.5 py-0.5 align-middle font-semibold text-sm transition-colors focus:outline-none',
+        'inline-flex shrink-0 items-center gap-1 break-normal rounded-full border px-2.5 py-0.5 align-middle font-semibold text-sm transition-colors focus:outline-none in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/selected:ring-ring in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/selected:ring-offset-0',
         'border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/60',
-        !readOnly && 'pr-1.5',
-        selected && focused && 'ring-2 ring-ring ring-offset-0'
+        !readOnly && 'pr-1.5'
       )}
     >
       <span>{element.value}</span>
@@ -659,7 +654,7 @@ export function TagElement(props: EditorElementProps<typeof TagPlugin>) {
   return (
     <EditorElement
       {...props}
-      className="m-0.5 inline-flex cursor-pointer select-none"
+      className="group/selected m-0.5 inline-flex cursor-pointer select-none"
       attributes={{
         ...props.attributes,
         'data-tag-id': element.id,

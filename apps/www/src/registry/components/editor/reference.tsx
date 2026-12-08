@@ -15,10 +15,8 @@ import {
   EditorElement,
   toReactPlugin,
   useEditor,
-  useEditorFocused,
   useEditorReadOnly,
   useEditorSelector,
-  useElementSelected,
   usePath,
 } from 'platejs/react';
 import {
@@ -482,8 +480,6 @@ export function ReferenceElement(
   const { element } = props;
   const editor = useEditor();
   const path = usePath();
-  const selected = useElementSelected({ mode: 'text' });
-  const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
   const mounted = useMounted();
   const workspace = React.useContext(ReferenceWorkspaceContext);
@@ -801,7 +797,10 @@ export function ReferenceElement(
     <EditorElement
       {...props}
       as="span"
-      className={cn('inline-block align-baseline', inlineSuggestionVariants())}
+      className={cn(
+        'group/selected inline-block align-baseline',
+        inlineSuggestionVariants()
+      )}
       attributes={{
         ...props.attributes,
         contentEditable: false,
@@ -828,11 +827,10 @@ export function ReferenceElement(
               aria-expanded={open}
               aria-haspopup="dialog"
               className={cn(
-                'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 align-baseline font-medium text-sm transition-colors',
+                'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 align-baseline font-medium text-sm transition-colors in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/selected:ring-ring',
                 isDrifted
                   ? 'border-amber-500/60 bg-amber-500/10 text-amber-900 dark:text-amber-200'
                   : 'border-border bg-muted/70 text-foreground hover:bg-muted',
-                selected && focused && 'ring-2 ring-ring',
                 leaf.bold === true && 'font-bold',
                 leaf.italic === true && 'italic',
                 hasUnderline && hasStrikethrough

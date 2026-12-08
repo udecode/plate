@@ -61,7 +61,6 @@ import {
   useEditorIndex,
   useEditorReadOnly,
   useEditorSelector,
-  useElementSelected,
   useModelEditor,
   usePath,
   usePluginStore,
@@ -1394,28 +1393,19 @@ export function SectionBreakElement(
 ) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const selected = useElementSelected();
   const currentRoot = useEditorSelector((e) => e.read.view.root() ?? 'main');
   const path = usePath();
   const { element } = props;
   const lineNumbers = element.lineNumbers ?? DEFAULT_LINE_NUMBERS_CONFIG;
 
   return (
-    <EditorElement {...props} className="my-6">
+    <EditorElement {...props} className="group/selected my-6">
       <div
-        className={cn(
-          'flex items-center gap-2 text-[11px] font-medium text-muted-foreground',
-          selected && 'text-foreground'
-        )}
+        className="flex items-center gap-2 text-[11px] font-medium text-muted-foreground group-data-[editor-selected=true]/selected:text-foreground"
         contentEditable={false}
         data-slot="section-break"
       >
-        <span
-          className={cn(
-            'h-px flex-1 border-t border-dashed',
-            selected && 'border-primary'
-          )}
-        />
+        <span className="h-px flex-1 border-t border-dashed group-data-[editor-selected=true]/selected:border-primary" />
         <span className="rounded-full border bg-background px-2.5 py-0.5 tracking-wide uppercase">
           Section break · {describeSectionBreak(element)}
         </span>
@@ -1463,12 +1453,7 @@ export function SectionBreakElement(
             </Button>
           </span>
         )}
-        <span
-          className={cn(
-            'h-px flex-1 border-t border-dashed',
-            selected && 'border-primary'
-          )}
-        />
+        <span className="h-px flex-1 border-t border-dashed group-data-[editor-selected=true]/selected:border-primary" />
       </div>
       {props.children}
     </EditorElement>
@@ -1530,7 +1515,6 @@ export function CrossRefElement(
   props: EditorElementProps<typeof CrossRefPlugin>
 ) {
   const { element } = props;
-  const selected = useElementSelected();
   const label = useEditorSelector(
     (e) => {
       const target = readPageChromeIndex(e.read.value().children).bookmarksById[
@@ -1548,14 +1532,14 @@ export function CrossRefElement(
       {...props}
       as="span"
       attributes={{ ...props.attributes, 'data-slot': 'cross-ref' }}
+      className="group/selected"
     >
       <button
         className={cn(
-          'mx-px inline-flex items-center gap-1 rounded px-1 align-baseline text-[0.92em] font-medium transition-colors',
+          'mx-px inline-flex items-center gap-1 rounded px-1 align-baseline text-[0.92em] font-medium transition-colors group-data-[editor-selected=true]/selected:ring-2 group-data-[editor-selected=true]/selected:ring-ring',
           label
             ? 'bg-primary/15 text-foreground hover:bg-primary/25'
-            : 'border border-dashed border-amber-500/70 bg-amber-500/10 text-amber-800 dark:text-amber-300',
-          selected && 'ring-2 ring-ring'
+            : 'border border-dashed border-amber-500/70 bg-amber-500/10 text-amber-800 dark:text-amber-300'
         )}
         contentEditable={false}
         title={label ? `Go to ${label}` : `Missing target: ${element.targetId}`}

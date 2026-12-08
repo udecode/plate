@@ -11,7 +11,6 @@ import {
   useEditorEditableElement,
   useEditorScrollElement,
   useEditorSelector,
-  useElementSelected,
 } from 'platejs/react';
 import type { Heading } from 'platejs/toc';
 import { TocPlugin } from 'platejs/toc/react';
@@ -100,7 +99,6 @@ export function TocElement({
   topOffset?: number;
 }) {
   const editor = useEditor();
-  const selected = useElementSelected({ mode: 'text' });
   const headingList = useEditorSelector(
     (innerEditor) => innerEditor.plugin(TocPlugin).read.headings(),
     { dependsOn: 'document', equalityFn: sameHeadingList }
@@ -112,12 +110,11 @@ export function TocElement({
       : 1;
 
   return (
-    <EditorElement {...props} className="mb-1 p-0">
+    <EditorElement {...props} className="group/selected mb-1 p-0">
       <nav
         aria-label="Table of contents"
-        className="rounded-sm data-[selected=true]:bg-primary/10"
+        className="rounded-sm group-data-[editor-selection-mode~=text]/selected:bg-primary/10"
         contentEditable={false}
-        data-selected={selected}
       >
         {headingList.length > 0 ? (
           headingList.map((item) => (

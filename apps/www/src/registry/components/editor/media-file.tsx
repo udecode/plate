@@ -7,9 +7,7 @@ import {
   type EditorElementProps,
   EditorElement,
   useEditor,
-  useEditorFocused,
   useEditorReadOnly,
-  useElementSelected,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -19,9 +17,7 @@ import { MiddleTruncate } from './middle-truncate';
 
 export function FileElement(props: EditorElementProps<typeof FilePlugin>) {
   const editor = useEditor();
-  const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
-  const selected = useElementSelected({ mode: 'object' });
 
   return (
     <MediaToolbar
@@ -29,17 +25,13 @@ export function FileElement(props: EditorElementProps<typeof FilePlugin>) {
         window.open(props.element.url, '_blank', 'noopener,noreferrer');
       }}
       plugin={FilePlugin}
-      selected={selected}
       placement="top"
     >
-      <EditorElement {...props} className="rounded-sm">
+      <EditorElement {...props} className="group/selected rounded-sm">
         <figure className="group relative m-0 [&>figcaption]:text-start">
           <div className="py-1" contentEditable={false}>
             <a
-              className={cn(
-                'flex cursor-pointer items-center rounded px-0.5 py-[3px] hover:bg-muted',
-                focused && selected && 'ring-2 ring-ring ring-offset-2'
-              )}
+              className="flex cursor-pointer items-center rounded px-0.5 py-[3px] hover:bg-muted in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-ring in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-offset-2"
               download={props.element.name}
               href={props.element.url}
               rel="noopener noreferrer"

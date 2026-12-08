@@ -26,7 +26,6 @@ import {
   EditorElement,
   toReactPlugin,
   useEditor,
-  useElementSelected,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -155,7 +154,6 @@ export const BentoCardPlugin = toReactPlugin(BaseBentoCardPlugin).extend({
 
 function PaywallElement(props: EditorElementProps<typeof BasePaywallPlugin>) {
   const editor = useEditor();
-  const selected = useElementSelected();
   const [editing, setEditing] = React.useState(false);
   const { body, ctaLabel, ctaUrl, heading, minTier } = props.element;
 
@@ -168,12 +166,9 @@ function PaywallElement(props: EditorElementProps<typeof BasePaywallPlugin>) {
   };
 
   return (
-    <EditorElement {...props} className="my-5">
+    <EditorElement {...props} className="group/selected my-5">
       <div
-        className={cn(
-          'rounded-xl border border-dashed border-amber-500/60 bg-amber-500/5 px-5 py-4 transition-colors',
-          selected && 'ring-2 ring-amber-500/40'
-        )}
+        className="rounded-xl border border-dashed border-amber-500/60 bg-amber-500/5 px-5 py-4 transition-colors group-data-[editor-selected=true]/selected:ring-2 group-data-[editor-selected=true]/selected:ring-amber-500/40"
         contentEditable={false}
         data-slot="paywall-divider"
       >
@@ -247,7 +242,6 @@ function CtaButtonElement(
   props: EditorElementProps<typeof BaseCtaButtonPlugin>
 ) {
   const editor = useEditor();
-  const selected = useElementSelected();
   const [editing, setEditing] = React.useState(false);
   const { align, label, url, variant } = props.element;
 
@@ -271,12 +265,9 @@ function CtaButtonElement(
   });
 
   return (
-    <EditorElement {...props} className="my-4">
+    <EditorElement {...props} className="group/selected my-4">
       <div
-        className={cn(
-          'rounded-lg p-1 transition-colors',
-          selected && 'ring-2 ring-primary/30'
-        )}
+        className="rounded-lg p-1 transition-colors group-data-[editor-selected=true]/selected:ring-2 group-data-[editor-selected=true]/selected:ring-primary/30"
         contentEditable={false}
         data-slot="cta-button-block"
       >

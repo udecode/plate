@@ -21,8 +21,6 @@ import {
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
-  useElement,
-  useElementSelected,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -120,8 +118,6 @@ export function ColumnElement({
   ...props
 }: EditorElementProps<typeof ColumnItemPlugin>) {
   const readOnly = useEditorReadOnly();
-  const selected = useElementSelected();
-  const nodeSelected = useElementSelected({ mode: 'node' });
   const partner = useEditorSelector((current) =>
     readResizePartner(current, element)
   );
@@ -142,7 +138,7 @@ export function ColumnElement({
             '-translate-y-1/2 absolute inset-x-0 top-2 z-50 mx-auto w-fit print:hidden',
             'pointer-events-auto flex items-center',
             'editor-column-drag-handle opacity-0 transition-opacity',
-            selected && '[@media(hover:none)]:opacity-100'
+            'group-has-[>[data-editor-selected=true]]/column:[@media(hover:none)]:opacity-100'
           )}
         >
           <ColumnDragHandle element={element} />
@@ -157,7 +153,7 @@ export function ColumnElement({
           'data-node-selection-highlight': 'self',
         }}
         element={element}
-        className="h-full pt-2"
+        className="group/column-node h-full pt-2"
       >
         <div
           className={cn(
@@ -165,8 +161,7 @@ export function ColumnElement({
             !readOnly &&
               'rounded-lg border-border border-dashed print:border-transparent',
             '[[data-editor-dragging]>&]:opacity-50',
-            nodeSelected &&
-              'before:pointer-events-none before:absolute before:inset-0 before:z-1 before:rounded-[inherit] before:bg-(--node-selection-tint)'
+            'group-data-[editor-selection-mode~=node]/column-node:before:pointer-events-none group-data-[editor-selection-mode~=node]/column-node:before:absolute group-data-[editor-selection-mode~=node]/column-node:before:inset-0 group-data-[editor-selection-mode~=node]/column-node:before:z-1 group-data-[editor-selection-mode~=node]/column-node:before:rounded-[inherit] group-data-[editor-selection-mode~=node]/column-node:before:bg-(--node-selection-tint)'
           )}
         >
           {children}
@@ -511,11 +506,9 @@ export function ColumnGroupElement(
 ) {
   return (
     <EditorElement className="mb-2" {...props}>
-      <ColumnFloatingToolbar>
-        <div className="flex size-full flex-col gap-4 rounded sm:flex-row">
-          {props.children}
-        </div>
-      </ColumnFloatingToolbar>
+      <div className="flex size-full flex-col gap-4 rounded sm:flex-row">
+        {props.children}
+      </div>
     </EditorElement>
   );
 }
@@ -561,20 +554,39 @@ const readActivePreset = (editor: Editor, at: Path) => {
   );
 };
 
-function ColumnFloatingToolbar({ children }: { children: React.ReactElement }) {
-  const element = useElement(ColumnGroupPlugin);
-  const selected = useElementSelected();
-  const isCollapsed = useEditorSelector((innerEditor) =>
-    innerEditor.read.selection.isCollapsed()
+function ColumnFloatingToolbarOverlay() {
+  const editor = useEditor();
+  const activeGroup = useEditorSelector(
+    (current) => {
+      if (!current.read.selection.isCollapsed()) return null;
+
+      const entry = current.read.nodes.above({ type: BaseColumnGroupPlugin });
+
+      if (!entry) return null;
+
+      const [element] = entry;
+
+      return { element, key: current.key(element) };
+    },
+    {
+      dependsOn: ['selection', 'structure'],
+      equalityFn: (a, b) => a?.key === b?.key && a?.element === b?.element,
+    }
   );
   const { barRef, open } = useFloatingToolbarVisibility({
-    active: selected && isCollapsed,
+    active: activeGroup !== null,
     focusMode: 'focusedLast',
   });
+  const anchor =
+    open && activeGroup
+      ? editor.api.dom.resolveDOMNode(activeGroup.element)
+      : null;
+
+  if (!activeGroup || !anchor) return null;
 
   return (
     <FloatingPopover open={open} modal={false}>
-      <FloatingPopoverAnchor element={children} />
+      <FloatingPopoverAnchor element={anchor} />
       <FloatingPopoverContent
         ref={barRef}
         className="w-auto p-1 print:hidden"
@@ -585,7 +597,9 @@ function ColumnFloatingToolbar({ children }: { children: React.ReactElement }) {
         side="top"
         sideOffset={10}
       >
-        {open && <ColumnFloatingToolbarControls element={element} />}
+        {open && (
+          <ColumnFloatingToolbarControls element={activeGroup.element} />
+        )}
       </FloatingPopoverContent>
     </FloatingPopover>
   );
@@ -845,6 +859,9 @@ const REMOVED_GROUP_STATE = {
 };
 
 export const ColumnKit = [
-  ColumnGroupPlugin.configure({ component: ColumnGroupElement }),
+  ColumnGroupPlugin.configure({
+    component: ColumnGroupElement,
+    slots: { afterEditable: ColumnFloatingToolbarOverlay },
+  }),
   ColumnItemPlugin.configure({ component: ColumnElement }),
 ];

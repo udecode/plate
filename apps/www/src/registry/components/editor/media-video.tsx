@@ -6,10 +6,8 @@ import { VideoPlugin } from 'platejs/media/react';
 import {
   EditorElement,
   useEditor,
-  useEditorFocused,
   useEditorReadOnly,
   useEditorRootElement,
-  useElementSelected,
   usePath,
   type EditorElementProps,
 } from 'platejs/react';
@@ -35,9 +33,7 @@ import {
 export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
   const path = usePath();
   const locked = useIsLocked(path);
-  const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
-  const selected = useElementSelected({ mode: 'object' });
   const { provider, sourceUrl, url: unsafeUrl } = props.element;
   const textAlign = getMediaTextAlign(props.element);
   const embed = React.useMemo(
@@ -74,18 +70,12 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
             }
       }
       plugin={VideoPlugin}
-      selected={selected}
     >
-      <EditorElement {...props} className="py-2.5">
+      <EditorElement {...props} className="group/selected py-2.5">
         <figure className="relative m-0 cursor-default hover:[&_.editor-media-resize-handle]:after:opacity-100">
           <div contentEditable={false}>
             <Resizable
-              className={cn(
-                focused &&
-                  selected &&
-                  'rounded-sm ring-2 ring-ring ring-offset-2',
-                '[[data-editor-dragging]_&]:opacity-50'
-              )}
+              className="in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:rounded-sm in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-ring in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-offset-2 [[data-editor-dragging]_&]:opacity-50"
               align={textAlign}
               maxWidth="100%"
               minWidth={100}

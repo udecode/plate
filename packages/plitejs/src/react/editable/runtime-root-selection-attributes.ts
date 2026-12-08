@@ -32,6 +32,7 @@ import {
 } from '../view-selection';
 import type { EditableDOMRuntime } from './editable-dom-runtime';
 import {
+  getEditorLiveNode,
   getEditorRuntime,
   getSnapshot as getEditorSnapshot,
   subscribeSharedEditorViewState,
@@ -69,21 +70,6 @@ const isElementNode = (
     Array.isArray((node as { children?: unknown }).children)
   );
 
-const nodeAtPath = (
-  children: readonly Descendant[],
-  path: Path
-): Descendant | null => {
-  if (path.length === 0) return null;
-  let current: Descendant | undefined = children[path[0]];
-
-  for (let i = 1; i < path.length; i += 1) {
-    if (!isElementNode(current)) return null;
-    current = current.children[path[i]];
-  }
-
-  return current ?? null;
-};
-
 const mergeMode = (
   current: string | null | undefined,
   next: string | null
@@ -115,7 +101,7 @@ const setMode = (
 };
 
 const markAncestors = (
-  children: readonly Descendant[],
+  editor: EditableDOMRuntime['editor'],
   index: SnapshotKeyIndex,
   path: Path,
   maxDepth: number,
@@ -125,7 +111,7 @@ const markAncestors = (
   for (let depth = 1; depth <= maxDepth; depth += 1) {
     const ancestorPath =
       depth === path.length ? path : (path.slice(0, depth) as Path);
-    const node = nodeAtPath(children, ancestorPath);
+    const node = getEditorLiveNode(editor, ancestorPath);
 
     if (!isElementNode(node)) continue;
     setMode(out, index.keyAt(ancestorPath), mode);
@@ -189,7 +175,7 @@ const collectAllDescendantElements = (
 
 const collectMountedElementsInRange = (
   owner: object,
-  children: readonly Descendant[],
+  editor: EditableDOMRuntime['editor'],
   index: SnapshotKeyIndex,
   startPath: Path,
   endPath: Path,
@@ -208,7 +194,7 @@ const collectMountedElementsInRange = (
       ) {
         continue;
       }
-      if (!isElementNode(nodeAtPath(children, path))) continue;
+      if (!isElementNode(getEditorLiveNode(editor, path))) continue;
       setMode(out, key, mode);
     }
   };
@@ -219,7 +205,7 @@ const collectMountedElementsInRange = (
 
 const collectRangeElements = (
   owner: object,
-  children: readonly Descendant[],
+  editor: EditableDOMRuntime['editor'],
   index: SnapshotKeyIndex,
   range: Range,
   mode: string | null,
@@ -228,14 +214,7 @@ const collectRangeElements = (
   const [start, end] = RangeApi.edges(range);
 
   if (PathApi.equals(start.path, end.path)) {
-    markAncestors(
-      children,
-      index,
-      start.path,
-      start.path.length - 1,
-      mode,
-      out
-    );
+    markAncestors(editor, index, start.path, start.path.length - 1, mode, out);
     return;
   }
 
@@ -243,18 +222,11 @@ const collectRangeElements = (
   const endTop = end.path[0] ?? startTop;
 
   if (endTop - startTop > LARGE_RANGE_TOP_LEVEL_SPAN) {
-    markAncestors(
-      children,
-      index,
-      start.path,
-      start.path.length - 1,
-      mode,
-      out
-    );
-    markAncestors(children, index, end.path, end.path.length - 1, mode, out);
+    markAncestors(editor, index, start.path, start.path.length - 1, mode, out);
+    markAncestors(editor, index, end.path, end.path.length - 1, mode, out);
     collectMountedElementsInRange(
       owner,
-      children,
+      editor,
       index,
       start.path,
       end.path,
@@ -264,14 +236,12 @@ const collectRangeElements = (
     return;
   }
 
-  const lastTop = Math.min(endTop, children.length - 1);
-
-  for (let i = Math.max(0, startTop); i <= lastTop; i += 1) {
-    const child = children[i];
-
-    if (!isElementNode(child)) continue;
-
+  for (let i = Math.max(0, startTop); i <= endTop; i += 1) {
     const childPath = [i] as Path;
+    const child = getEditorLiveNode(editor, childPath);
+
+    if (!child) break;
+    if (!isElementNode(child)) continue;
 
     setMode(out, index.keyAt(childPath), mode);
 
@@ -369,7 +339,7 @@ export const useEditableRootSelectionAttributes = ({
 
     const collectNextSelectionModes = (out: Map<NodeKey, string | null>) => {
       const snapshot = getEditorSnapshot(editor);
-      const { children, index } = snapshot;
+      const { index } = snapshot;
       const selection = readRuntimeSelection(editor);
 
       if (selection) {
@@ -378,7 +348,7 @@ export const useEditableRootSelectionAttributes = ({
             ? MODE_TEXT_COLLAPSED
             : MODE_TEXT;
 
-          collectRangeElements(owner, children, index, selection, mode, out);
+          collectRangeElements(owner, editor, index, selection, mode, out);
           return;
         }
         if (SelectionApi.isMultiRange(selection)) {
@@ -389,7 +359,7 @@ export const useEditableRootSelectionAttributes = ({
               : MODE_TEXT;
 
           for (const range of selection.ranges) {
-            collectRangeElements(owner, children, index, range, mode, out);
+            collectRangeElements(owner, editor, index, range, mode, out);
           }
           return;
         }
@@ -398,11 +368,11 @@ export const useEditableRootSelectionAttributes = ({
             selection.mode === 'object' ? MODE_NODE_OBJECT : MODE_NODE;
 
           for (const path of selection.paths) {
-            const node = nodeAtPath(children, path);
+            const node = getEditorLiveNode(editor, path);
 
             if (!node || !isElementNode(node)) continue;
             setMode(out, index.keyAt(path), directMode);
-            markAncestors(children, index, path, path.length - 1, null, out);
+            markAncestors(editor, index, path, path.length - 1, null, out);
             collectAllDescendantElements(index, node, path, null, out);
           }
           return;
@@ -411,7 +381,7 @@ export const useEditableRootSelectionAttributes = ({
         const ranges = editor.read.selection.ranges();
 
         for (const range of ranges) {
-          collectRangeElements(owner, children, index, range, null, out);
+          collectRangeElements(owner, editor, index, range, null, out);
         }
         return;
       }
@@ -423,7 +393,7 @@ export const useEditableRootSelectionAttributes = ({
       const ownerKey = contentRootOwner
         ? getPliteViewBoundaryOwnerKey(contentRootOwner)
         : null;
-      const roots = { [rootKey]: children };
+      const roots = { [rootKey]: snapshot.children };
       const mode = isPliteViewSelectionCollapsed(projected)
         ? MODE_TEXT_COLLAPSED
         : MODE_TEXT;
@@ -446,7 +416,7 @@ export const useEditableRootSelectionAttributes = ({
         if (!anchor || !focus) continue;
         collectRangeElements(
           owner,
-          children,
+          editor,
           index,
           { anchor, focus },
           mode,

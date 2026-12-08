@@ -42,11 +42,7 @@ import {
 } from 'platejs/ai/research';
 import { AuthoredPlugin } from 'platejs/authored';
 import { formatCitationCluster } from 'platejs/citations';
-import {
-  type EditorElementProps,
-  EditorElement,
-  useElementSelected,
-} from 'platejs/react';
+import { type EditorElementProps, EditorElement } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -161,7 +157,6 @@ export function DeepResearchCitationElement(
   props: EditorElementProps<typeof BaseCitationPlugin>
 ) {
   const { element } = props;
-  const selected = useElementSelected();
   const { index, style } = useCitationWorkspace();
   const { evidencesByKey, invalidatedKeys, sourcesByKey } =
     useDeepResearchSources();
@@ -218,19 +213,18 @@ export function DeepResearchCitationElement(
     <EditorElement
       {...props}
       as="span"
-      className="inline"
+      className="group/selected inline"
       data-slot="deep-research-citation"
     >
       {props.children}
       <span
         className={cn(
-          'mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[0.8125em] font-medium transition-colors select-none',
+          'mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[0.8125em] font-medium transition-colors select-none group-data-[editor-selected=true]/selected:ring-2 group-data-[editor-selected=true]/selected:ring-ring',
           isWarning
             ? 'border border-dashed border-amber-500/80 bg-amber-500/12 text-amber-800 hover:bg-amber-500/20 dark:text-amber-300'
             : isVerified
               ? 'border border-emerald-500/35 bg-emerald-500/10 text-emerald-800 hover:bg-emerald-500/20 dark:text-emerald-300'
-              : 'border border-border/60 bg-secondary text-secondary-foreground hover:bg-accent',
-          selected && 'ring-2 ring-ring'
+              : 'border border-border/60 bg-secondary text-secondary-foreground hover:bg-accent'
         )}
         contentEditable={false}
         data-citation-keys={keys.join(',')}

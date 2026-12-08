@@ -1,14 +1,11 @@
 'use client';
 
-import { cn } from 'cn';
 import { AudioPlugin } from 'platejs/media/react';
 import {
   type EditorElementProps,
   EditorElement,
   useEditor,
-  useEditorFocused,
   useEditorReadOnly,
-  useElementSelected,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -21,9 +18,7 @@ import { MediaToolbar } from './media-toolbar';
 
 export function AudioElement(props: EditorElementProps<typeof AudioPlugin>) {
   const editor = useEditor();
-  const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
-  const selected = useElementSelected({ mode: 'object' });
   const textAlign = getMediaTextAlign(props.element);
   const inert = isInertRemoteMedia(
     editor,
@@ -42,18 +37,12 @@ export function AudioElement(props: EditorElementProps<typeof AudioPlugin>) {
             }
       }
       plugin={AudioPlugin}
-      selected={selected}
       placement="top"
     >
-      <EditorElement {...props}>
+      <EditorElement {...props} className="group/selected">
         <figure className="group relative cursor-default [&>figcaption]:min-h-20">
           <div className="py-1" contentEditable={false}>
-            <div
-              className={cn(
-                'rounded-full',
-                focused && selected && 'ring-2 ring-ring ring-offset-2'
-              )}
-            >
+            <div className="rounded-full in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-ring in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-offset-2">
               {inert ? (
                 <PendingRemoteMediaCard
                   label="Pending audio"

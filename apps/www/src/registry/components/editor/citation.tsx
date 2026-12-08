@@ -35,7 +35,6 @@ import {
   useEditorIndex,
   useEditorReadOnly,
   useEditorSelector,
-  useElementSelected,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -208,7 +207,6 @@ export function CitationElement(
   const { element } = props;
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const selected = useElementSelected();
   const { index, style } = useCitationWorkspace();
 
   const [open, setOpen] = React.useState(false);
@@ -307,15 +305,19 @@ export function CitationElement(
   const isWarning = formatted.hasUnresolved || formatted.hasCollision;
 
   return (
-    <EditorElement {...props} as="span" className="inline" data-slot="citation">
+    <EditorElement
+      {...props}
+      as="span"
+      className="group/selected inline"
+      data-slot="citation"
+    >
       {props.children}
       <span
         className={cn(
-          'mx-0.5 inline-flex cursor-pointer items-baseline gap-1 rounded px-1.5 py-0.5 text-[0.875em] font-medium transition-colors select-none',
+          'mx-0.5 inline-flex cursor-pointer items-baseline gap-1 rounded px-1.5 py-0.5 text-[0.875em] font-medium transition-colors select-none group-data-[editor-selected=true]/selected:ring-2 group-data-[editor-selected=true]/selected:ring-ring',
           isWarning
             ? 'border border-dashed border-amber-500/80 bg-amber-500/10 text-amber-800 hover:bg-amber-500/20 dark:text-amber-300'
-            : 'border border-border/60 bg-secondary text-secondary-foreground hover:bg-accent hover:text-accent-foreground',
-          selected && 'ring-2 ring-ring'
+            : 'border border-border/60 bg-secondary text-secondary-foreground hover:bg-accent hover:text-accent-foreground'
         )}
         contentEditable={false}
         data-citation-keys={keys.join(',')}

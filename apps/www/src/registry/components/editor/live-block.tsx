@@ -52,7 +52,6 @@ import {
   toReactPlugin,
   useEditorReadOnly,
   useEditorSelector,
-  useElementSelected,
   usePath,
 } from 'platejs/react';
 import * as React from 'react';
@@ -1471,7 +1470,6 @@ export function LiveBlockElement(
   const path = usePath();
   const readOnly = useEditorReadOnly();
   const locked = useIsLocked(path);
-  const selected = useElementSelected({ mode: 'node' });
   const proposing = useEditorSelector(
     (current) => {
       const authored = current.plugin(AuthoredPlugin);
@@ -1586,12 +1584,11 @@ export function LiveBlockElement(
   const title = spec?.title || element.title || 'Live block';
 
   return (
-    <EditorElement {...props} className="my-3">
+    <EditorElement {...props} className="group/selected my-3">
       <div
         aria-disabled={pending || undefined}
         className={cn(
-          'group/live-block rounded-xl border bg-card text-card-foreground shadow-xs transition-shadow',
-          selected && 'ring-2 ring-ring/40',
+          'group/live-block rounded-xl border bg-card text-card-foreground shadow-xs transition-shadow group-data-[editor-selection-mode~=node]/selected:ring-2 group-data-[editor-selection-mode~=node]/selected:ring-ring/40',
           pending && 'pointer-events-none opacity-80'
         )}
         contentEditable={false}

@@ -16,9 +16,7 @@ import { ImagePlugin } from 'platejs/media/react';
 import {
   EditorElement,
   useEditor,
-  useEditorFocused,
   useEditorReadOnly,
-  useElementSelected,
   usePath,
   useViewStore,
   type EditorElementProps,
@@ -34,7 +32,7 @@ import {
   PendingRemoteMediaCard,
 } from './inert-remote-media';
 import { MediaPreviewPlugin } from './media-preview-dialog';
-import { MediaToolbar } from './media-toolbar';
+import { MediaToolbar, useObjectSelected } from './media-toolbar';
 import {
   mediaResizeHandleVariants,
   Resizable,
@@ -48,6 +46,8 @@ const EMPTY_CROP: ImageCrop = { bottom: 0, left: 0, right: 0, top: 0 };
 const DEFAULT_FOCUS: ImageFocus = { x: 50, y: 50 };
 const MIN_CROP_VISIBLE = 10;
 const MIN_IMAGE_WIDTH = 92;
+const OBJECT_SELECTED_RING =
+  'in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-ring in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-offset-2';
 
 const hasCustomFocus = (focus: ImageFocus | undefined): focus is ImageFocus =>
   focus !== undefined &&
@@ -307,8 +307,7 @@ function ImageElementView({
   const path = usePath();
   const locked = useIsLocked(path);
   const readOnly = useEditorReadOnly();
-  const focused = useEditorFocused();
-  const selected = useElementSelected({ mode: 'object' });
+  const selected = useObjectSelected(props.element);
   const textAlign = getMediaTextAlign(props.element);
   const editor = useEditor();
   const [cropping, setCropping] = React.useState(false);
@@ -710,7 +709,7 @@ function ImageElementView({
           <div
             className={cn(
               'relative w-full overflow-hidden rounded-sm',
-              focused && selected && 'ring-2 ring-ring ring-offset-2',
+              OBJECT_SELECTED_RING,
               '[[data-editor-dragging]_&]:opacity-50'
             )}
             data-cropped="true"
@@ -746,7 +745,7 @@ function ImageElementView({
         <div
           className={cn(
             'relative w-full overflow-hidden rounded-sm',
-            focused && selected && 'ring-2 ring-ring ring-offset-2',
+            OBJECT_SELECTED_RING,
             '[[data-editor-dragging]_&]:opacity-50'
           )}
           data-cropped="true"
@@ -781,7 +780,7 @@ function ImageElementView({
         className={cn(
           'block h-auto w-full max-w-full cursor-pointer object-cover px-0',
           'rounded-sm',
-          focused && selected && 'ring-2 ring-ring ring-offset-2',
+          OBJECT_SELECTED_RING,
           '[[data-editor-dragging]_&]:opacity-50'
         )}
         alt={props.element.alt}
@@ -1021,7 +1020,7 @@ function ImageElementView({
             ? { 'data-image-wrap': wrap }
             : { 'data-image-block': '' }),
         }}
-        className={isWrapped ? 'py-1' : 'py-2.5'}
+        className={cn('group/selected', isWrapped ? 'py-1' : 'py-2.5')}
         style={wrapStyle}
       >
         {isWrapped && (

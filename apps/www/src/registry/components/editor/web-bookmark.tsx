@@ -15,7 +15,6 @@ import {
   toReactPlugin,
   useEditor,
   useEditorReadOnly,
-  useElementSelected,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -281,14 +280,14 @@ export function WebBookmarkElement(
   const { element } = props;
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const selected = useElementSelected({ mode: 'object' });
-  const touched = useElementSelected();
   const loadBookmark = useLoadBookmark();
   const url = sanitizeBookmarkUrl(element.url);
   // A bookmark inserted from the slash menu is selected on its first render.
-  const [createOpen, setCreateOpen] = React.useState(
-    () => !url && !readOnly && (selected || touched)
-  );
+  const [createOpen, setCreateOpen] = React.useState(() => {
+    if (url || readOnly) return false;
+    const path = editor.read.nodes.path(element);
+    return path ? editor.read.selection.intersects(path) : false;
+  });
   const [editOpen, setEditOpen] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
   const [failed, setFailed] = React.useState<{
@@ -366,11 +365,16 @@ export function WebBookmarkElement(
   );
 
   return (
-    <EditorElement {...props} className="py-1" data-slot="web-bookmark">
+    <EditorElement
+      {...props}
+      className="group/selected py-1"
+      data-slot="web-bookmark"
+    >
       <div
         className={cn(
           'group/bookmark relative rounded-[10px]',
-          selected && !readOnly && 'ring-2 ring-ring ring-offset-2'
+          !readOnly &&
+            'group-data-[editor-selection-mode~=object]/selected:ring-2 group-data-[editor-selection-mode~=object]/selected:ring-ring group-data-[editor-selection-mode~=object]/selected:ring-offset-2'
         )}
         contentEditable={false}
       >
@@ -387,8 +391,8 @@ export function WebBookmarkElement(
           card
         )}
         <div
-          className="absolute top-2 right-2 flex items-center gap-0.5 rounded-md border bg-popover p-0.5 opacity-0 shadow-sm transition-opacity group-focus-within/bookmark:opacity-100 group-hover/bookmark:opacity-100 data-[visible=true]:opacity-100 [@media(pointer:coarse)]:opacity-100"
-          data-visible={selected || editOpen || undefined}
+          className="absolute top-2 right-2 flex items-center gap-0.5 rounded-md border bg-popover p-0.5 opacity-0 shadow-sm transition-opacity group-focus-within/bookmark:opacity-100 group-hover/bookmark:opacity-100 group-data-[editor-selection-mode~=object]/selected:opacity-100 data-[visible=true]:opacity-100 [@media(pointer:coarse)]:opacity-100"
+          data-visible={editOpen || undefined}
         >
           <button
             aria-label="Open link"

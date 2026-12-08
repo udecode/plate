@@ -37,10 +37,8 @@ import {
   EditorElement,
   toReactPlugin,
   useEditor,
-  useEditorFocused,
   useEditorReadOnly,
   useEditorSelector,
-  useElementSelected,
   usePath,
 } from 'platejs/react';
 import {
@@ -965,8 +963,6 @@ export function SmartChipElement(
   const { element } = props;
   const editor = useEditor();
   const path = usePath();
-  const selected = useElementSelected();
-  const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
   const mounted = useMounted();
   const context = React.useContext(SmartChipContext);
@@ -1340,16 +1336,15 @@ export function SmartChipElement(
         as="span"
         attributes={{ ...attributes, draggable: !readOnly }}
         className={cn(
-          'my-1 align-top select-none',
+          'group/selected my-1 align-top select-none',
           appearance === 'embed' ? 'flex w-full' : 'inline-flex max-w-full'
         )}
       >
         {mounted && IS_APPLE ? props.children : null}
         <span
           className={cn(
-            'flex min-w-0 flex-col gap-2.5 rounded-lg border bg-card p-3 text-xs text-card-foreground shadow-xs',
-            appearance === 'embed' ? 'w-full' : 'w-80 max-w-full',
-            selected && focused && 'ring-2 ring-ring'
+            'flex min-w-0 flex-col gap-2.5 rounded-lg border bg-card p-3 text-xs text-card-foreground shadow-xs in-data-[editor-focused=true]:group-data-[editor-selected=true]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selected=true]/selected:ring-ring',
+            appearance === 'embed' ? 'w-full' : 'w-80 max-w-full'
           )}
           data-appearance={appearance}
           data-slot="smart-chip-card"
@@ -1370,8 +1365,7 @@ export function SmartChipElement(
       aria-expanded={open}
       aria-haspopup="dialog"
       className={cn(
-        'inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-border bg-muted/60 px-1.5 py-0.5 align-baseline text-xs leading-tight text-foreground transition-colors hover:bg-muted',
-        selected && focused && 'ring-2 ring-ring',
+        'inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-border bg-muted/60 px-1.5 py-0.5 align-baseline text-xs leading-tight text-foreground transition-colors hover:bg-muted in-data-[editor-focused=true]:group-data-[editor-selected=true]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selected=true]/selected:ring-ring',
         leaf.bold === true && 'font-bold',
         leaf.italic === true && 'italic',
         hasUnderline && hasStrikethrough
@@ -1468,7 +1462,7 @@ export function SmartChipElement(
       {...props}
       as="span"
       attributes={{ ...attributes, draggable: !readOnly && !open }}
-      className="inline-block align-baseline select-none"
+      className="group/selected inline-block align-baseline select-none"
     >
       {mounted && IS_APPLE ? props.children : null}
       <FloatingPopover
