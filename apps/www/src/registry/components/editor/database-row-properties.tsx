@@ -135,7 +135,7 @@ export function DatabaseRowProperties({
             <span className="truncate">{property.name}</span>
             {property.ai?.autoUpdate && (
               <span
-                className="shrink-0 rounded-sm border border-primary/30 px-1 text-xs leading-4 font-medium text-primary"
+                className="shrink-0 rounded-sm border border-amber-500/40 px-1 text-xs leading-4 font-medium text-amber-700 dark:border-primary/30 dark:text-primary"
                 data-autofill-auto-update="on"
                 title="AI fills this property again when the page changes"
               >

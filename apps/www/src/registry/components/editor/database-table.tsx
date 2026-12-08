@@ -571,7 +571,9 @@ function PropertyHeader({
       {edit && onRunAutofill ? (
         <AutofillButton
           busy={autofill.isRunning(property.id)}
-          className={autoUpdate ? 'text-primary' : undefined}
+          className={
+            autoUpdate ? 'text-amber-700 dark:text-primary' : undefined
+          }
           label={`${
             autoUpdate ? 'Auto-updates on page edits · ' : ''
           }Run AI autofill for ${property.name}`}
@@ -586,7 +588,9 @@ function PropertyHeader({
           }
           className={cn(
             'size-3.5 shrink-0',
-            autoUpdate ? 'text-primary' : 'text-muted-foreground'
+            autoUpdate
+              ? 'text-amber-700 dark:text-primary'
+              : 'text-muted-foreground'
           )}
         />
       )}
