@@ -9,6 +9,7 @@ import type {
   EditorCommandPlace,
   EditorCommandRegistration,
   EditorCommandResult,
+  EditorStateView,
   Editor,
 } from '../interfaces/editor';
 
@@ -293,3 +294,46 @@ export const getCommandRegistrationRuntime = <
 
   return runtime;
 };
+
+export type CommandFanoutEvaluation = Readonly<{
+  materialHandlers: readonly string[];
+  nativeEquivalent: boolean;
+  result: EditorCommandResult;
+}>;
+
+export type CommandFanoutContext<
+  Input,
+  TEditor extends BaseEditor<any, any>,
+> = Readonly<{
+  editor: TEditor;
+  evaluate: (nextInput: Input) => CommandFanoutEvaluation;
+  input: Input;
+  state: EditorStateView<any, any>;
+}>;
+
+const COMMAND_FANOUTS = new WeakMap<
+  EditorCommand<any, any>,
+  (
+    context: CommandFanoutContext<any, any>
+  ) => CommandFanoutEvaluation | undefined
+>();
+
+export const registerCommandFanout = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
+  command: EditorCommand<Input, TEditor>,
+  fanout: (
+    context: CommandFanoutContext<Input, TEditor>
+  ) => CommandFanoutEvaluation | undefined
+) => {
+  COMMAND_FANOUTS.set(command, fanout);
+};
+
+export const getCommandFanout = <Input, TEditor extends BaseEditor<any, any>>(
+  command: EditorCommand<Input, TEditor>
+):
+  | ((
+      context: CommandFanoutContext<Input, TEditor>
+    ) => CommandFanoutEvaluation | undefined)
+  | undefined => COMMAND_FANOUTS.get(command);

@@ -52,14 +52,12 @@ import {
 import type { TextUnit } from '../types/types';
 import {
   defineCommand,
+  registerCommandFanout,
   registerCommandInputNormalizer,
   registerImplicitTargetCommand,
 } from './command-definition';
 import { refusesTextStartInStruck, removesAtPlace } from './command-frame';
-import {
-  getActiveCommandEditor,
-  registerCommandFanout,
-} from './command-registry';
+import { getActiveCommandEditor } from './command-registry';
 import {
   recordLocatedDestination,
   resolveComposedTextInsertAt,
