@@ -7,7 +7,7 @@ const TEST_FILE = /\.(?:spec|test)\.[cm]?[jt]sx?$/u;
 // `plitejs:test:partition:core: `.
 const TASK_PREFIX = /^((@?[\w.-]+(?:\/[\w.-]+)?):[\w-]+(?::[\w-]+)*): /u;
 
-export const failureKey = ({ file, test }) => `${file ?? '?'} › ${test}`;
+const failureKey = ({ file, test }) => `${file ?? '?'} › ${test}`;
 export const failureFile = (key) => {
   const file = key.slice(0, key.indexOf(' › '));
   return file === '?' ? null : file;

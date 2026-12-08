@@ -683,7 +683,7 @@ const AGENT_TOOLING = /^\.(?:agents|claude)\//u;
  * test runner. A scan of all of them keeps what it learned in the clone's git
  * directory, so the next one parses and resolves only what changed.
  */
-export const crossingImports = async (root, only) => {
+const crossingImports = async (root, only) => {
   if (!existsSync(path.join(root, PRIVATE_LIST))) return [];
   const graph = await import('./import-graph.mjs');
   const files = repoFiles(root, { untracked: true });

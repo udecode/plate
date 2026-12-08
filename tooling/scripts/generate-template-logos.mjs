@@ -45,7 +45,7 @@ const loadSharp = () => {
   return nextRequire('sharp');
 };
 
-export const buildAdaptiveFaviconSvg =
+const buildAdaptiveFaviconSvg =
   () => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
   <style>
     .bg { fill: #111111; }
@@ -66,7 +66,7 @@ export const buildAdaptiveFaviconSvg =
 </svg>
 `;
 
-export const buildBadgeSvg = (size, { opaque = false, scale = 0.88 } = {}) => {
+const buildBadgeSvg = (size, { opaque = false, scale = 0.88 } = {}) => {
   const offset = (24 * (1 - scale)) / 2;
   const ring = opaque
     ? ''

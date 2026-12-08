@@ -117,7 +117,7 @@ export const runsScript = (script, ...paths) => {
   };
 };
 export const TEST = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
-export const BUILD_CONFIG = /(?:^|\/)(?:package|turbo|tsconfig[\w.-]*)\.json$/u;
+const BUILD_CONFIG = /(?:^|\/)(?:package|turbo|tsconfig[\w.-]*)\.json$/u;
 export const saveRuntimeImports = () => {
   runtimeImports?.save();
 };
@@ -427,7 +427,7 @@ export const lockfileReach = (pairs) => {
 // ci-workflow.test.mjs lists tooling/scripts to find check scripts that no
 // step runs, and plite-browser-shards.test.mjs lists apps/plite/tests/plite-browser
 // to verify shard coverage, so both reach those folders without naming each file.
-export const CHECK_SCRIPT = /^tooling\/scripts\/(?:check-.*|.*-check)\.mjs$/u;
+const CHECK_SCRIPT = /^tooling\/scripts\/(?:check-.*|.*-check)\.mjs$/u;
 const PLITE_BROWSER_SPEC =
   /^apps\/plite\/tests\/plite-browser\/.*\.(?:spec|test)\.tsx?$/u;
 

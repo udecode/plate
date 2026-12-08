@@ -21,8 +21,8 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const DEFAULT_DOCS_DIR = 'content/docs';
-export const DEFAULT_MANIFEST_PATH = 'tooling/cn-sync-manifest.json';
+const DEFAULT_DOCS_DIR = 'content/docs';
+const DEFAULT_MANIFEST_PATH = 'tooling/cn-sync-manifest.json';
 
 const PROTECTED_JSX_TAGS = new Set([
   'ApiReference',
@@ -36,7 +36,7 @@ const PROTECTED_JSX_TAGS = new Set([
 const FLASH_INPUT_USD_PER_M = 0.15;
 const FLASH_OUTPUT_USD_PER_M = 0.6;
 
-export function normalizeLf(text) {
+function normalizeLf(text) {
   return String(text ?? '').replace(/\r\n/g, '\n');
 }
 
@@ -51,7 +51,7 @@ export function toCnPath(enRelPath) {
   return `${enRelPath.slice(0, -'.mdx'.length)}.cn.mdx`;
 }
 
-export function collectEnglishDocs(root, { docsDir = DEFAULT_DOCS_DIR } = {}) {
+function collectEnglishDocs(root, { docsDir = DEFAULT_DOCS_DIR } = {}) {
   const baseDir = path.join(root, docsDir);
   if (!existsSync(baseDir)) return [];
   const results = [];
@@ -96,11 +96,7 @@ export function readManifest(root, manifestPath = DEFAULT_MANIFEST_PATH) {
   }
 }
 
-export function writeManifest(
-  root,
-  manifest,
-  manifestPath = DEFAULT_MANIFEST_PATH
-) {
+function writeManifest(root, manifest, manifestPath = DEFAULT_MANIFEST_PATH) {
   const full = path.join(root, manifestPath);
   mkdirSync(path.dirname(full), { recursive: true });
   const sortedEntries = Object.fromEntries(
@@ -455,7 +451,7 @@ function stripOuterFence(text) {
   return m ? m[1] : trimmed;
 }
 
-export async function translateProtectedMdx(
+async function translateProtectedMdx(
   protectedText,
   providerConfig,
   { fetchImpl = globalThis.fetch } = {}

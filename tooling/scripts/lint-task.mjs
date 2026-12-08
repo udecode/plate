@@ -62,7 +62,7 @@ export function findCommentSlopInDiff(diffText) {
   return findings;
 }
 
-export function checkAddedCommentSlop(repoRoot, filePaths) {
+function checkAddedCommentSlop(repoRoot, filePaths) {
   const codePaths = filePaths
     .map((filePath) => relative(repoRoot, resolve(repoRoot, filePath)))
     .filter((relPath) => CODE_FILE_RE.test(relPath));
