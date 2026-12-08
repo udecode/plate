@@ -72,6 +72,7 @@ export type FloatingDiscussionItem =
 
 export const FLOATING_DISCUSSION_PENDING_ID = 'floating-discussion-pending';
 export const FLOATING_DISCUSSION_EXPANDED_WIDTH = 288;
+export const FLOATING_DISCUSSION_MIN_EXPANDED_WIDTH = 248;
 export const FLOATING_DISCUSSION_MINIMAL_WIDTH = 56;
 export const FLOATING_DISCUSSION_DEFAULT_GAP = 12;
 export const FLOATING_DISCUSSION_DEFAULT_ANCHOR_OFFSET = 30;
@@ -89,14 +90,20 @@ const MIN_MINIMAL_PAGED_GAP = 12;
 export function computeFloatingDiscussionPositions(
   anchors: readonly FloatingDiscussionCardAnchor[],
   gapPx = FLOATING_DISCUSSION_DEFAULT_GAP,
-  options?: Readonly<{ clampTop?: boolean; preserveOrder?: boolean }>
+  options?: Readonly<{
+    clampTop?: boolean;
+    /** Lowest top a card may take, such as below a control over the column. */
+    minTop?: number;
+    preserveOrder?: boolean;
+  }>
 ): FloatingDiscussionCardPosition[] {
   if (anchors.length === 0) return [];
 
+  const minTop = Math.max(0, options?.minTop ?? 0);
   const sorted = options?.preserveOrder
     ? anchors
     : [...anchors].sort((a, b) => a.anchorTop - b.anchorTop);
-  const tops = sorted.map((card) => Math.max(0, card.anchorTop));
+  const tops = sorted.map((card) => Math.max(minTop, card.anchorTop));
   const activeIdx = sorted.findIndex((card) => card.isActive);
 
   if (activeIdx !== -1) {
@@ -118,8 +125,8 @@ export function computeFloatingDiscussionPositions(
 
   const clampTop = options?.clampTop ?? true;
 
-  if (clampTop && tops.length > 0 && tops[0] < 0) {
-    tops[0] = 0;
+  if (clampTop && tops.length > 0 && tops[0] < minTop) {
+    tops[0] = minTop;
     for (let i = 1; i < sorted.length; i += 1) {
       const prevBottom = tops[i - 1] + sorted[i - 1].cardHeight + gapPx;
       tops[i] = Math.max(tops[i], prevBottom);
@@ -164,15 +171,22 @@ export function resolveFloatingDiscussionColumn(
       return { density, left: null, visible: false, width: 0 };
     }
     const availableRight = metrics.containerClientWidth - metrics.sheetRightPx;
-    const minMargin = width + pagedGap;
-    if (availableRight < minMargin) {
+    const minWidth =
+      density === 'minimal' ? width : FLOATING_DISCUSSION_MIN_EXPANDED_WIDTH;
+    if (availableRight < minWidth + pagedGap) {
       return { density, left: null, visible: false, width: 0 };
     }
     return {
       density,
       left: Math.round(metrics.sheetRightPx + pagedGap),
       visible: true,
-      width,
+      width:
+        density === 'minimal'
+          ? width
+          : Math.min(
+              width,
+              Math.max(minWidth, Math.floor(availableRight - pagedGap - 8))
+            ),
     };
   }
 
@@ -531,6 +545,26 @@ export type ReadFloatingDiscussionItemsOptions = Readonly<{
   visibleThreadIds?: readonly string[];
 }>;
 
+const compareSinglePoint = (a: Range['anchor'], b: Range['anchor']): number => {
+  const rootA = a.root ?? '';
+  const rootB = b.root ?? '';
+  if (rootA !== rootB) return rootA < rootB ? -1 : 1;
+  const len = Math.min(a.path.length, b.path.length);
+  for (let i = 0; i < len; i += 1) {
+    const diff = a.path[i] - b.path[i];
+    if (diff !== 0) return diff;
+  }
+  if (a.path.length !== b.path.length) {
+    return a.path.length - b.path.length;
+  }
+  return a.offset - b.offset;
+};
+
+const rangeStart = (range: Range): Range['anchor'] =>
+  compareSinglePoint(range.anchor, range.focus) <= 0
+    ? range.anchor
+    : range.focus;
+
 /**
  * Collects unresolved margin discussion cards in canonical document order:
  * visible range comments, split-group-aware authored suggestion groups with
@@ -697,7 +731,14 @@ export function readFloatingDiscussionItems(
                 .viewBlocks({ groupId: group.id })
                 .find((block) => block.ranges.length > 0)?.ranges[0]
             : undefined);
-        if (group && range && !groups.has(group.id)) {
+        if (!group || !range) continue;
+        // A group's card anchors at its earliest change, whatever order the
+        // changes are listed in.
+        const existing = groups.get(group.id);
+        if (
+          !existing ||
+          compareSinglePoint(rangeStart(range), rangeStart(existing.range)) < 0
+        ) {
           groups.set(group.id, { group, range });
         }
       }
@@ -726,29 +767,6 @@ export function readFloatingDiscussionItems(
       range: pendingRange,
     });
   }
-
-  const compareSinglePoint = (
-    a: Range['anchor'],
-    b: Range['anchor']
-  ): number => {
-    const rootA = a.root ?? '';
-    const rootB = b.root ?? '';
-    if (rootA !== rootB) return rootA < rootB ? -1 : 1;
-    const len = Math.min(a.path.length, b.path.length);
-    for (let i = 0; i < len; i += 1) {
-      const diff = a.path[i] - b.path[i];
-      if (diff !== 0) return diff;
-    }
-    if (a.path.length !== b.path.length) {
-      return a.path.length - b.path.length;
-    }
-    return a.offset - b.offset;
-  };
-
-  const rangeStart = (range: Range): Range['anchor'] =>
-    compareSinglePoint(range.anchor, range.focus) <= 0
-      ? range.anchor
-      : range.focus;
 
   return items
     .map((item, index) => ({ index, item }))

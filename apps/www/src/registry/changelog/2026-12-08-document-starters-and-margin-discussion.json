@@ -1,0 +1,123 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-08-document-starters-and-margin-discussion",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-08-document-starters-and-margin-discussion.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-08",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add blank-document starter chips and keep margin discussion cards visible beside paged sheets",
+  "targets": [
+    {
+      "name": "document-starter-pills",
+      "files": [
+        "apps/www/src/registry/components/editor/document-starter-pills.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-discussion",
+      "files": [
+        "apps/www/src/registry/components/editor/floating-discussion-layout.ts",
+        "apps/www/src/registry/components/editor/floating-discussion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion-review-bar",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-review-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-ruler",
+      "files": ["apps/www/src/registry/components/editor/page-ruler.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-08-document-starter-pills-blank-chips-keep-margin-20324684",
+      "kind": "new",
+      "summary": "Add starter chips for a blank document that hide on the first typed character and return when the document is blank again.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["document-starter-pills"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-08",
+          "entry": "2026-12-08-document-starters-and-margin-discussion",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-08-floating-discussion-paged-margin-order-2f61c0d4",
+      "kind": "fix",
+      "summary": "Shift a paged sheet left to fit the card column, narrow cards to the available margin, anchor multi-change suggestions at their earliest change, and keep cards below the page edge and the Find button.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["floating-discussion"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-08",
+          "entry": "2026-12-08-document-starters-and-margin-discussion",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-08-suggestion-review-bar-author-counts-9a3e51b7",
+      "kind": "behavior",
+      "summary": "Show each author's pending suggestion count in the author filter and enlarge controls on touch screens.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["suggestion-review-bar"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-08",
+          "entry": "2026-12-08-document-starters-and-margin-discussion",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-08-page-ruler-follow-shifted-sheet-4c7d2e90",
+      "kind": "fix",
+      "summary": "Keep the ruler aligned when the paged sheet moves without resizing.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-ruler"],
+      "source": {
+        "line": 26,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-08",
+          "entry": "2026-12-08-document-starters-and-margin-discussion",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

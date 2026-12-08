@@ -397,6 +397,9 @@ const subscribeRulerObservers = ({
   if (observer) {
     if (bar) observer.observe(bar);
     if (editable) observer.observe(editable);
+    // The paged shell can narrow without resizing the sheet, such as when the
+    // floating discussion column makes room, which still moves the page.
+    if (editable?.parentElement) observer.observe(editable.parentElement);
     if (scrollContainer) observer.observe(scrollContainer);
   }
 

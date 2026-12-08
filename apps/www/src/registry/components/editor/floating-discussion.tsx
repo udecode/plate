@@ -40,6 +40,8 @@ import {
 import {
   buildFloatingDiscussionHoverRule,
   computeFloatingDiscussionPositions,
+  FLOATING_DISCUSSION_EXPANDED_WIDTH,
+  FLOATING_DISCUSSION_MIN_EXPANDED_WIDTH,
   FLOATING_DISCUSSION_PENDING_ID,
   type FloatingDiscussionItem,
   measureFloatingDiscussionAnchorTops,
@@ -51,6 +53,8 @@ import {
 const MARGIN_GAP = 32;
 const MIN_MARGIN_GAP = 16;
 const MIN_MARGIN_WIDTH = 256;
+const PAGED_GAP = 16;
+const PAGED_MIN_TOP = 12;
 const PENDING_ID = FLOATING_DISCUSSION_PENDING_ID;
 
 type RuntimeEditor = ReturnType<typeof useEditor>;
@@ -111,11 +115,12 @@ const readItems = (
     commentsPlugin: BaseCommentsPlugin,
     includeSuggestions: suggestions,
     visibleThreadIds: openThreadIds,
-  }).toSorted((left, right) =>
-    compareDiscussionOrder(
-      itemOrderKey(editor, left),
-      itemOrderKey(editor, right)
-    )
+  }).toSorted(
+    (left, right) =>
+      compareDiscussionOrder(
+        itemOrderKey(editor, left),
+        itemOrderKey(editor, right)
+      ) || left.id.localeCompare(right.id)
   );
 
 /**
@@ -170,7 +175,7 @@ type MarginColumn = Readonly<{ left: number; width: number }>;
 const useMarginColumn = (
   editor: RuntimeEditor,
   editableRef: EditableSiblingProps['editableRef'],
-  reserved: boolean
+  reserved: number | boolean
 ) => {
   const [column, setColumn] = React.useState<MarginColumn | null>(null);
 
@@ -195,18 +200,16 @@ const useMarginColumn = (
           );
 
           if (editable.hasAttribute('data-editor-paged')) {
-            const offsetParent =
-              editable.offsetParent instanceof HTMLElement
-                ? editable.offsetParent
-                : container;
+            // The column sits in the editor container, beside the paged shell,
+            // so the sheet is measured from the container's edge.
             const zoom = resolveFloatingDiscussionZoom(editable);
-            const sheetRightPx = offsetParent
+            const sheetRightPx = container
               ? (editable.getBoundingClientRect().right -
-                  offsetParent.getBoundingClientRect().left) /
+                  container.getBoundingClientRect().left) /
                 zoom
               : undefined;
             const pagedLayout = resolveFloatingDiscussionColumn({
-              containerClientWidth: offsetParent?.clientWidth,
+              containerClientWidth: container?.clientWidth,
               editableOffsetLeft: editable.offsetLeft,
               editableOffsetWidth: editable.offsetWidth,
               editablePaddingRight: paddingRight,
@@ -270,22 +273,28 @@ const useMarginColumn = (
       observer.disconnect();
       attrObserver.disconnect();
     };
-    // A reserved margin changes the padding before the observer hears it, so
-    // the column is measured again in the same frame.
+    // A reserved margin moves the page before the observer hears it, so the
+    // column is measured again in the same frame.
   }, [editor, editableRef, reserved]);
 
   return column;
 };
 
+type MarginReservation = Readonly<{ pageless: boolean; pagedPx: number }>;
+
+const NO_RESERVATION: MarginReservation = { pageless: false, pagedPx: 0 };
+
 /**
- * Whether the page is wide enough to make room for the column: a desktop
- * window and a page that is not full width.
+ * How the page can make room for the column. A pageless page narrows its text
+ * on a desktop window. A paged sheet moves left by `pagedPx` when its centered
+ * margins are too narrow for the cards but the container fits both.
  */
-const useCanReserveMargin = (
+const useMarginReservation = (
   editor: RuntimeEditor,
   editableRef: EditableSiblingProps['editableRef']
 ) => {
-  const [canReserve, setCanReserve] = React.useState(false);
+  const [reservation, setReservation] =
+    React.useState<MarginReservation>(NO_RESERVATION);
 
   React.useLayoutEffect(() => {
     const editable = editableRef.current;
@@ -293,20 +302,55 @@ const useCanReserveMargin = (
 
     if (!editable || !view) return undefined;
 
+    const container = editable.closest<HTMLElement>(
+      '[data-slot="editor-container"]'
+    );
     const key = {};
     let cancel: (() => void) | null = null;
     const schedule = () => {
       cancel?.();
       cancel = requestMeasure(editor, {
         key,
-        read: () =>
-          view.innerWidth >= 1200 &&
-          editable.clientWidth >= 900 &&
-          editable.dataset.variant !== 'fullWidth' &&
-          !editable.hasAttribute('data-editor-paged'),
+        read: (): MarginReservation => {
+          if (!editable.hasAttribute('data-editor-paged')) {
+            return {
+              pageless:
+                view.innerWidth >= 1200 &&
+                editable.clientWidth >= 900 &&
+                editable.dataset.variant !== 'fullWidth',
+              pagedPx: 0,
+            };
+          }
+          if (!container) return NO_RESERVATION;
+
+          // Both widths ignore zoom transforms, so they share one scale.
+          const spare = container.clientWidth - editable.offsetWidth;
+          const fullRight = FLOATING_DISCUSSION_EXPANDED_WIDTH + PAGED_GAP + 8;
+
+          if (
+            spare < FLOATING_DISCUSSION_MIN_EXPANDED_WIDTH + PAGED_GAP * 2 ||
+            spare / 2 >= fullRight
+          ) {
+            return NO_RESERVATION;
+          }
+
+          // Shift the sheet just enough for full-width cards, keeping a
+          // PAGED_GAP gutter on its left.
+          return {
+            pageless: false,
+            pagedPx: Math.round(
+              Math.min(fullRight * 2 - spare, spare - PAGED_GAP * 2)
+            ),
+          };
+        },
         write: (next) => {
           cancel = null;
-          setCanReserve(next);
+          setReservation((current) =>
+            current.pageless === next.pageless &&
+            current.pagedPx === next.pagedPx
+              ? current
+              : next
+          );
         },
       });
     };
@@ -314,6 +358,7 @@ const useCanReserveMargin = (
     const attrObserver = new view.MutationObserver(schedule);
 
     observer.observe(editable);
+    if (container) observer.observe(container);
     attrObserver.observe(editable, {
       attributeFilter: ['data-editor-paged'],
       attributes: true,
@@ -329,7 +374,37 @@ const useCanReserveMargin = (
     };
   }, [editor, editableRef]);
 
-  return canReserve;
+  return reservation;
+};
+
+/**
+ * The lowest top a card may take: clear of the page edge on a paged sheet and
+ * below a Find button over the column in the same container.
+ */
+const readColumnMinTop = (
+  column: HTMLElement,
+  editable: HTMLElement | null
+) => {
+  let minTop = editable?.hasAttribute('data-editor-paged') ? PAGED_MIN_TOP : 0;
+  const scope =
+    column.offsetParent instanceof HTMLElement ? column.offsetParent : null;
+  const findButton = scope?.querySelector('[data-slot="find-button"]');
+
+  if (findButton) {
+    const columnRect = column.getBoundingClientRect();
+    const findRect = findButton.getBoundingClientRect();
+    const zoom = editable ? resolveFloatingDiscussionZoom(editable) : 1;
+
+    if (
+      findRect.left < columnRect.right &&
+      findRect.right > columnRect.left &&
+      findRect.bottom > columnRect.top
+    ) {
+      minTop = Math.max(minTop, (findRect.bottom - columnRect.top) / zoom + 8);
+    }
+  }
+
+  return minTop;
 };
 
 /** Flashes the top-level block where a card's text starts, as the outline does. */
@@ -431,6 +506,7 @@ function FloatingColumn({
   const [tops, setTops] = React.useState<ReadonlyMap<string, number>>(
     () => new Map()
   );
+  const [columnHeight, setColumnHeight] = React.useState(0);
   const observerRef = React.useRef<ResizeObserver | null>(null);
   // The editor focuses only on its first autoFocus, so each new comment gets
   // a fresh composer, mounted with focus once its card sits at the selection.
@@ -471,6 +547,7 @@ function FloatingColumn({
           const columnElement = columnRef.current;
           if (!columnElement) return null;
 
+          const editable = editableRef.current;
           const anchorTops = measureFloatingDiscussionAnchorTops(
             editor,
             items,
@@ -478,7 +555,7 @@ function FloatingColumn({
               anchorOffsetPx: 16,
               authoredPlugin: suggestions ? AuthoredPlugin : undefined,
               container: columnElement,
-              editable: editableRef.current,
+              editable,
             }
           );
           const anchors = items.flatMap((item) => {
@@ -497,19 +574,31 @@ function FloatingColumn({
                 ];
           });
 
-          return new Map(
-            computeFloatingDiscussionPositions(anchors, 10, {
-              preserveOrder: true,
-            }).map(({ id, top }) => [id, top])
-          );
-        },
-        write: (next) => {
-          cancelMeasure = null;
-          if (!next) return;
+          const positions = computeFloatingDiscussionPositions(anchors, 10, {
+            minTop: readColumnMinTop(columnElement, editable),
+            preserveOrder: true,
+          });
 
+          return {
+            height: Math.max(
+              0,
+              ...positions.map(
+                ({ id, top }) =>
+                  top + (cardsRef.current.get(id)?.offsetHeight ?? 0) + 24
+              )
+            ),
+            tops: new Map(positions.map(({ id, top }) => [id, top])),
+          };
+        },
+        write: (measured) => {
+          cancelMeasure = null;
+          if (!measured) return;
+
+          const { height, tops: next } = measured;
           const pendingItem = items.find((item) => item.kind === 'pending');
 
           setTops((current) => (sameTops(current, next) ? current : next));
+          setColumnHeight(height);
           if (pendingItem?.kind === 'pending' && next.has(PENDING_ID)) {
             const { pending: nextPlacedPending } = pendingItem;
 
@@ -533,13 +622,32 @@ function FloatingColumn({
   // text that reflows, such as after an image loads, both lay the column out
   // again.
   React.useEffect(() => {
-    const observer = new ResizeObserver(() => layoutRef.current());
+    const editable = editableRef.current;
+    const container = editable?.closest<HTMLElement>(
+      '[data-slot="editor-container"]'
+    );
+    const view = editable?.ownerDocument.defaultView;
+    const layout = () => layoutRef.current();
+    const observer = new ResizeObserver(layout);
+    const zoomObserver = new MutationObserver(layout);
 
     observerRef.current = observer;
-    if (editableRef.current) observer.observe(editableRef.current);
+    if (editable) observer.observe(editable);
+    if (container) {
+      observer.observe(container);
+      zoomObserver.observe(container, {
+        attributeFilter: ['data-editor-zoom'],
+        attributes: true,
+      });
+    }
     for (const element of cardsRef.current.values()) observer.observe(element);
+    view?.addEventListener('resize', layout);
 
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      zoomObserver.disconnect();
+      view?.removeEventListener('resize', layout);
+    };
   }, [editableRef]);
 
   React.useEffect(() => {
@@ -692,7 +800,11 @@ function FloatingColumn({
       }}
       ref={columnRef}
       role="region"
-      style={{ left: column.left, width: column.width }}
+      style={{
+        left: column.left,
+        minHeight: columnHeight,
+        width: column.width,
+      }}
     >
       {hoverRule && <style>{hoverRule}</style>}
       {items.map((item) => (
@@ -820,6 +932,11 @@ const RESERVE_MARGIN = `
   padding-inline-end: max(284px, calc(50% - 350px)) !important;
 }`;
 
+// Narrows the paged shell from the right so the sheet and its page surfaces
+// center together in the space left of the card column.
+const reservePagedMarginRule = (px: number) =>
+  `*:has(> [data-floating-discussion-paged-margin]) [data-editor-pagination-shell="true"][data-editor-paged="true"]:not([data-floating-discussion] *) { width: calc(100% - ${px}px) !important; }`;
+
 /**
  * Right-margin floating discussion column: cards beside the editable when the
  * margin fits, otherwise the discussion popover. On desktop, a page with cards
@@ -835,10 +952,15 @@ function FloatingDiscussion({ editableRef }: EditableSiblingProps) {
   const openThreadIds = useOpenCommentThreadIds();
   const items = useFloatingItems(editor, openThreadIds, suggestions);
   const commentsPanel = useCommentsPanelState(editor);
-  const canReserveMargin = useCanReserveMargin(editor, editableRef);
-  const reserveMargin =
-    !commentsPanel.open && canReserveMargin && items.length > 0;
-  const column = useMarginColumn(editor, editableRef, reserveMargin);
+  const reservation = useMarginReservation(editor, editableRef);
+  const hasCards = !commentsPanel.open && items.length > 0;
+  const reserveMargin = hasCards && reservation.pageless;
+  const reservePagedPx = hasCards ? reservation.pagedPx : 0;
+  const column = useMarginColumn(
+    editor,
+    editableRef,
+    reserveMargin || reservePagedPx
+  );
   const PopoverDiscussion = DiscussionSlots.afterEditable;
   const showColumn = !commentsPanel.open && column !== null;
 
@@ -850,6 +972,12 @@ function FloatingDiscussion({ editableRef }: EditableSiblingProps) {
           <style href="floating-discussion-margin" precedence="default">
             {RESERVE_MARGIN}
           </style>
+        </>
+      )}
+      {reservePagedPx > 0 && (
+        <>
+          <span className="hidden" data-floating-discussion-paged-margin="" />
+          <style>{reservePagedMarginRule(reservePagedPx)}</style>
         </>
       )}
       {!showColumn ? (

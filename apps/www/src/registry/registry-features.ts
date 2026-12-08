@@ -842,6 +842,19 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
+        path: 'components/editor/document-starter-pills.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'document-starter-pills',
+    description:
+      'Starter chips for a blank document that hide on the first typed character and come back when the document is blank again.',
+    title: 'Document Starter Pills',
+    type: 'registry:component',
+  },
+  {
+    files: [
+      {
         path: 'components/editor/copilot.tsx',
         type: 'registry:component',
       },

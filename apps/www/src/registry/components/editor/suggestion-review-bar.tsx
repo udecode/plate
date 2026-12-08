@@ -388,7 +388,13 @@ function ReviewViewToggle({
 const ALL_AUTHORS_VALUE = 'all';
 const AUTHOR_VALUE_PREFIX = 'author:';
 
-function AuthorOption({ authorId }: { authorId: string }) {
+function AuthorOption({
+  authorId,
+  count,
+}: {
+  authorId: string;
+  count: number;
+}) {
   const user = useUser(authorId);
 
   return (
@@ -396,7 +402,7 @@ function AuthorOption({ authorId }: { authorId: string }) {
       {isAIAuthorId(authorId) && (
         <PlateAiIcon className="size-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
       )}
-      {user?.name ?? authorId}
+      {user?.name ?? authorId} ({count})
     </SelectItem>
   );
 }
@@ -535,10 +541,16 @@ function SuggestionReviewBarContent({
   };
 
   const allGroups = useAuthoredGroups();
-  const authors = React.useMemo(
-    () => [...new Set(allGroups.map((group) => group.authorId))],
-    [allGroups]
-  );
+  const authorCounts = React.useMemo(() => {
+    const counts = new Map<string, number>();
+
+    for (const group of allGroups) {
+      counts.set(group.authorId, (counts.get(group.authorId) ?? 0) + 1);
+    }
+
+    return counts;
+  }, [allGroups]);
+  const authors = [...authorCounts.keys()];
   const [selectedAuthor, setSelectedAuthor] = React.useState<string | null>(
     null
   );
@@ -971,7 +983,9 @@ function SuggestionReviewBarContent({
       ref={barRef}
       aria-label="Suggestion review queue"
       className={cn(
-        '@container/bar flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border/80 bg-background/95 px-3 py-1.5 text-xs backdrop-blur-xs supports-[backdrop-filter]:bg-background/85 print:hidden',
+        '@container/bar flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border/80 bg-background/95 px-3 py-1.5 text-xs backdrop-blur-xs supports-[backdrop-filter]:bg-background/85 print:hidden',
+        // Touch targets: 32px controls on coarse pointers, whatever the bar width.
+        'pointer-coarse:py-2 pointer-coarse:[&_[data-slot=button]]:h-8 pointer-coarse:[&_[data-slot=select-trigger]]:h-8',
         className
       )}
       data-editor-keep-selection-visible=""
@@ -1079,11 +1093,13 @@ function SuggestionReviewBarContent({
         >
           <SelectTrigger
             aria-label="Filter suggestions by author"
-            className="h-7 text-xs data-[size=sm]:h-7"
+            className="h-7 max-w-full min-w-0 text-xs data-[size=sm]:h-7 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate"
             size="sm"
           >
             <SelectValue>
-              {filterName ?? `All authors (${allGroups.length})`}
+              {filterName
+                ? `${filterName} (${groups.length})`
+                : `All authors (${allGroups.length})`}
             </SelectValue>
           </SelectTrigger>
           <SelectContent align="end">
@@ -1091,7 +1107,11 @@ function SuggestionReviewBarContent({
               All authors ({allGroups.length})
             </SelectItem>
             {authors.map((authorId) => (
-              <AuthorOption key={authorId} authorId={authorId} />
+              <AuthorOption
+                key={authorId}
+                authorId={authorId}
+                count={authorCounts.get(authorId) ?? 0}
+              />
             ))}
           </SelectContent>
         </Select>
