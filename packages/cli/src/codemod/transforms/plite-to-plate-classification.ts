@@ -246,6 +246,8 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'CommandDispatcher is Plite-only; call editor.update or editor.tf directly in Plate.',
   'plitejs/react#CommandFocusPolicy':
     'CommandFocusPolicy is Plite-only; manage focus explicitly with editor.api.dom.focus() in Plate.',
+  'plitejs/react#EditorDOMSpec':
+    'EditorDOMSpec is Plite-only; declare declarative DOM specs on Plate plugin render.domSpec, Component.domSpec, or wrapNodeChildren.domSpec instead of passing domSpec on EditorContent.',
   'plitejs/react#EditorPlaceholder':
     'EditorPlaceholder is Plite-only; pass placeholder prop to EditorContent or render custom placeholder JSX.',
   'plitejs/react#EditorReadOnlyProvider':

@@ -2474,6 +2474,16 @@ const runPass4 = (
         );
       }
 
+      if (attrName === 'domSpec' && tagName && isContentTag(tagName, walk)) {
+        scheduleTodo(
+          node,
+          walk.ancestors,
+          'scaffold',
+          'render-prop-domSpec',
+          `Migrate domSpec on <${tagName}> to Plate plugin render.domSpec, Component.domSpec, or wrapNodeChildren.domSpec.`
+        );
+      }
+
       if (
         attrName === 'decorations' &&
         tagName &&
