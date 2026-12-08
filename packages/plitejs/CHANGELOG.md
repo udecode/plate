@@ -1,5 +1,44 @@
 # plite
 
+## 54.0.0-beta.34
+
+### Patch Changes
+
+- [`eefa58f`](https://github.com/udecode/plate/commit/eefa58fff6b7b265dd4aba3b02844293d846c325) by [@zbeyens](https://github.com/zbeyens) – Add 2D `GridWindowMap` and `useGridWindow` table/sheet virtualization in `plitejs/react/virtualized`, plus balanced multi-column `PageColumns` (`fill: 'balance' | 'auto'`, column separators, and column-break/span attributes) in `plitejs/pagination` and `plitejs/pagination/react`.
+
+- [`6c5224f`](https://github.com/udecode/plate/commit/6c5224f8d2f143cc17883556a83040da95978ea4) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add paired move suggestions (`move` token on `delete`/`insert` marks, `AuthoredChangeKind` `'move'`, `AuthoredChangePart` `kind: 'move'`, sync grant enforcement for `move_node` and paired moves, and zero stray `held` marks on rejected moves)
+  - Add stored-rectangular table row moves, column moves, and whole-band cell merge/split review classification (`kind: 'grid'` with `action: 'move' | 'merge' | 'split'` and `unit: 'cell'`)
+  - Replace `ComparisonEffect` `kind: 'placement'` with discriminated `kind: 'move'` (`unit: 'block' | 'inline' | 'row'`, `unit: 'column'`, and unambiguous 1:1 `unit: 'text'`)
+
+  **Migration:** Replace `effect.kind === 'placement'` checks with `effect.kind === 'move'`:
+
+  ```ts
+  if (effect.kind === 'move') {
+    if (effect.unit === 'column') {
+      // handle effect.fromIndex -> effect.toIndex
+    } else if (effect.unit === 'text') {
+      // handle effect.beforeText / effect.afterText
+    } else {
+      // handle effect.before / effect.after (block | inline | row)
+    }
+  }
+  ```
+
+  - Add `expand?: 'after' | 'before' | 'both' | 'none'` to `schema.textProperty` and `exclusive` to `EditorSchemaProperty`, wired across live typing, authored suggestions, and three-way `merge()`
+  - Store dropped `unique: true` inline-split values in `CutTag.kept` instead of parking `FormatTag` entries
+
+- [`18964ab`](https://github.com/udecode/plate/commit/18964ab590f603840b0da7b0e4febccfdf5aa051) by [@zbeyens](https://github.com/zbeyens) – Restore the model caret after removing or reordering blocks in native block-flow views
+
+- [`f74b81b`](https://github.com/udecode/plate/commit/f74b81b31ce7bb6196be67cc3ca4d63e67a9439c) by [@zbeyens](https://github.com/zbeyens) – Preserve `GridCellSelection` across model-owned delete, line-break, and text-input commands and strip table selection edge and row attributes from repeated pagination header mirrors
+
+- [`a6e3fcd`](https://github.com/udecode/plate/commit/a6e3fcd9703aa4e114a1ea1b6427ab2c2209d5c3) by [@zbeyens](https://github.com/zbeyens) – Fix document record updates retaining prior document snapshots in memory, scope mark-leaf parent checks to the target root, and preserve caller node references when `replaceChildren` mints or inherits element IDs
+
+- [`1618d6c`](https://github.com/udecode/plate/commit/1618d6cd757911fcbeeed4756eb8e1d8ced00a7d) by [@zbeyens](https://github.com/zbeyens) – Fix whole-root scans during DOM path synchronization on large multi-root documents.
+
+- [`d7ceeca`](https://github.com/udecode/plate/commit/d7ceecaca9247336ab4eacd1e8fed9ad48da310f) by [@zbeyens](https://github.com/zbeyens) – Fix `PaginationSurface` dropping page-break margins and misaligning virtualized spacers on repeated distant scroll jumps in `VirtualizedEditorContent`
+
 ## 54.0.0-beta.33
 
 ## 54.0.0-beta.32

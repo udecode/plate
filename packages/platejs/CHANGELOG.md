@@ -1,5 +1,26 @@
 # platejs
 
+## 54.0.0-beta.34
+
+### Patch Changes
+
+- [`eefa58f`](https://github.com/udecode/plate/commit/eefa58fff6b7b265dd4aba3b02844293d846c325) by [@zbeyens](https://github.com/zbeyens) – Re-export 2D `GridWindowMap` and `useGridWindow` virtualization helpers from `platejs/react/virtualized`, plus balanced `PageColumns` (`PageColumnFill`, `PageLayoutColumn`, `PageLayoutColumnSeparator`) from `platejs/pagination` and `platejs/pagination/react`.
+
+- [`a430d97`](https://github.com/udecode/plate/commit/a430d97bee00a0a52bf5af097d674ad795cc0f7d) by [@zbeyens](https://github.com/zbeyens) – Throw an actionable install error in `platejs/markdown` when optional peer dependencies (`remark-parse`, `remark-stringify`, or `unified`) are missing instead of a raw module resolution error.
+
+- [`6c5224f`](https://github.com/udecode/plate/commit/6c5224f8d2f143cc17883556a83040da95978ea4) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Emit `moveFrom` and `moveTo` tokens alongside `delete` and `insert` in `data-editor-authored-kind` for paired move suggestions
+  - Enable Suggesting-mode table row moves, column moves, and stored-rectangular cell merge and unmerge in `BaseTablePlugin`
+  - Export and import paired move suggestions as native Word `w:moveFrom` and `w:moveTo` ranges with bookmarks in `platejs/docx`
+  - Support `move` and cell-unit `grid` authored change parts in `createEditorAgent`
+
+- [`69408a3`](https://github.com/udecode/plate/commit/69408a3a3a0f13e47fcc529bbca8ad940bc125c6) by [@zbeyens](https://github.com/zbeyens) – Strip Markdown table alignment separators and raw Markdown markers from `evaluateSearchOrAskQuery` hit snippets.
+
+- [`31a30bf`](https://github.com/udecode/plate/commit/31a30bfad5a54d29c3ef19f8836f5c9d0c93ee79) by [@zbeyens](https://github.com/zbeyens) – Expose `PendingComment.id` matching the pending composer's thread ID and refresh `storage: 'crdt'` stored comment anchors across `reverifyLiveMap`, local `value.replace`, and undo edits.
+
+- [`f74b81b`](https://github.com/udecode/plate/commit/f74b81b31ce7bb6196be67cc3ca4d63e67a9439c) by [@zbeyens](https://github.com/zbeyens) – Decorate outer table cell selection edges (`data-table-cell-selection-edges`), full-row selection (`data-table-row-selected`), and selected column handles (`data-table-column-selected`) in `TablePlugin` and `useTableControls`
+
 ## 54.0.0-beta.33
 
 ### Patch Changes
