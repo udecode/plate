@@ -1600,6 +1600,8 @@ export const steps = [
       'packages/plitejs/src/react/editable/selection-void-target.ts',
       'packages/plitejs/src/react/editable/unread-press.ts',
       'packages/plitejs/src/react/editable/visual-viewport-scroll.ts',
+      'packages/plitejs/src/react/hooks/android-input-manager/android-before-input-policy.ts',
+      'packages/plitejs/src/react/hooks/android-input-manager/android-input-manager.ts',
       'tooling/scripts/finding-baseline.mjs'
     ),
     key: [],

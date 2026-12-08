@@ -25,11 +25,7 @@ import {
   recordPliteReactRender,
 } from '../render-profiler';
 import {
-  captureAndroidCrossBlockDOMSnapshot,
-  classifyAndroidBeforeInputEdit,
   isAndroidCompositionInputType,
-  resolveAndroidBeforeInputTarget,
-  restoreAndroidCrossBlockDOMSnapshot,
   settleAndroidCompositionBeforeInput,
 } from './android-composition';
 import { readHiddenEndTarget } from './dom-coverage-selection';
@@ -59,7 +55,6 @@ import {
   type EditableInputController,
   getSelectionChangeOrigin,
   getSelectionSource,
-  replayAsAndroidCommand,
   runTrackedEditableCompositionMutation,
   setEditableSelectionOrigin,
   shouldMergeEditableCompositionHistory,
@@ -75,10 +70,7 @@ import {
   applyModelOwnedNativeHistoryEvent,
   type DeferredMutation,
 } from './model-input-strategy';
-import {
-  applyEditableCommand,
-  getUserTextLanding,
-} from './mutation-controller';
+import { getUserTextLanding } from './mutation-controller';
 import { getNativeBeforeInputDecision } from './native-input-strategy';
 import {
   editorCommands,
@@ -977,98 +969,20 @@ export const useRuntimeBeforeInputEvents = ({
               return;
             }
 
-            const androidManager = androidInputManagerRef.current;
-
-            restoreAndroidCrossBlockDOMSnapshot(editor, inputController, {
-              rebuildSurvivingLines: true,
-            });
-
-            const plan = classifyAndroidBeforeInputEdit({
-              compositionTarget,
-              editor,
-              editorElement: el,
+            const request = androidInputManagerRef.current.handleDOMBeforeInput(
               event,
-              hasPendingChanges: androidManager.hasPendingChanges(),
-              inputController,
-              isComposing: ReactEditor.isComposing(editor),
-              root,
-            });
-
-            if (plan.action === 'cancel-model' && plan.target) {
-              let refreshedTarget = plan.target;
-
-              if (plan.needsPendingFlush) {
-                androidManager.flush();
-                refreshedTarget =
-                  compositionTarget ??
-                  resolveAndroidBeforeInputTarget({
-                    editor,
-                    editorElement: el,
-                    event,
-                    inputController,
-                    root,
-                  })?.target ??
-                  readRuntimeSelectionRange(editor) ??
-                  plan.target;
+              {
+                command: decision.command,
+                compositionTarget,
+                editorElement: el,
+                root,
+                setComposing,
               }
+            );
 
-              // native-override: cancel cross-leaf, leaf-emptying, or pending-flush Android structural edits so Chrome does not remove React-owned elements or diverge from the model
-              event.preventDefault();
-              handledDOMBeforeInputRef.current = true;
-              runtime.cancelSelectionChangeHandlers();
-
-              let request: ReturnType<
-                typeof applyModelOwnedBeforeInputMutation
-              > = null;
-
-              replayAsAndroidCommand(inputController, () => {
-                const currentModelSelection = readRuntimeSelectionRange(editor);
-
-                if (
-                  !currentModelSelection ||
-                  !RangeApi.equals(currentModelSelection, refreshedTarget)
-                ) {
-                  applyEditableCommand({
-                    command: { kind: 'select', selection: refreshedTarget },
-                    editor,
-                  });
-                }
-
-                request = applyModelOwnedBeforeInputMutation({
-                  command: decision.command,
-                  data,
-                  editor,
-                  inputController,
-                  inputType: type,
-                  native: false,
-                  selection: refreshedTarget,
-                  setComposing,
-                });
-              });
-
-              setEditableModelSelectionPreference({
-                inputController,
-                preferModelSelection: true,
-                reason: 'model-command',
-                selectionSource: 'model-owned',
-              });
-              armModelOwnedTextInputGuard({ inputController });
-              if (request) {
-                repair.requestEditableRepair(request);
-              }
-              return;
+            if (request) {
+              repair.requestEditableRepair(request);
             }
-
-            if (plan.action === 'snapshot-native' && plan.target) {
-              captureAndroidCrossBlockDOMSnapshot(
-                editor,
-                inputController,
-                plan.target,
-                { allowSingleBlock: true }
-              );
-            }
-
-            androidManager.handleDOMBeforeInput(event, plan.delegateTarget);
             return;
           }
 

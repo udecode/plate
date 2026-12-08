@@ -13,12 +13,11 @@ import {
   RangeApi,
   TextApi,
 } from '../../..';
-import { readAuthoredView } from '../../../core/authored-runtime';
 import { getEditorCommitValue } from '../../../core/commit';
 import { hasNonWritableAt } from '../../../core/non-writable';
 import { subscribeEditorRefusals } from '../../../core/refusal';
 import { setShownSelectionAsView } from '../../../core/view-carets';
-import { getSelection, isDOMElement, isDOMText } from '../../../dom';
+import { getSelection, isDOMElement } from '../../../dom';
 import {
   applyStringDiff,
   type DOMPhaseScheduler,
@@ -44,7 +43,12 @@ import {
 } from '../../../dom/internal';
 import type { OpenedInput } from '../../../dom/utils/weak-maps';
 import { hasEdgeInReadOnlyInline } from '../../../editor/element-read-only';
-import { hasAndroidComposition } from '../../editable/android-composition';
+import {
+  captureAndroidCrossBlockDOMSnapshot,
+  hasAndroidComposition,
+  isAndroidCompositionInputType,
+  restoreAndroidCrossBlockDOMSnapshot,
+} from '../../editable/android-composition';
 import {
   getInputEventData,
   getInputEventTargetRanges,
@@ -54,9 +58,16 @@ import {
   getEditableCommandFromBeforeInputType,
 } from '../../editable/editing-kernel';
 import {
+  armModelOwnedTextInputGuard,
+  type EditableCompositionStateSetter,
+  type EditableRepairRequest,
+  setEditableModelSelectionPreference,
+} from '../../editable/input-controller';
+import {
   type DOMInputRepairTarget,
   type EditableInputController,
   endNativeMoveHold,
+  endSelectionImport,
   getActiveTextInputRepairEcho,
   getModelSelectionPreference,
   getSelectionChangeOrigin,
@@ -65,6 +76,7 @@ import {
   shouldMergeEditableCompositionHistory,
 } from '../../editable/input-state';
 import { inputTargetLive, openInputTarget } from '../../editable/input-target';
+import { applyModelOwnedBeforeInputMutation } from '../../editable/model-input-strategy';
 import {
   applyEditableCommand,
   applyModelOwnedTextInput,
@@ -88,6 +100,12 @@ import {
   ReactEditor,
   type ReactRuntimeEditor,
 } from '../../plugin/react-editor';
+import {
+  canStoreDOMTextDiffAtRange,
+  classifyAndroidBeforeInputEdit,
+  resolveAndroidBeforeInputTarget,
+  resolveTextHostDOMSyncState,
+} from './android-before-input-policy';
 
 const DOUBLE_NEWLINE_AT_END_RE = /.*\n.*\n$/;
 
@@ -100,6 +118,43 @@ const isDataTransfer = (value: unknown): value is DataTransfer =>
   'constructor' in value &&
   (value as { constructor?: { name?: string } }).constructor?.name ===
     'DataTransfer';
+
+const normalizeAndroidBeforeInputData = (
+  editor: ReactRuntimeEditor,
+  type: string,
+  rawData: DataTransfer | string | undefined
+): DataTransfer | string | undefined => {
+  if (isDataTransfer(rawData) || typeof rawData !== 'string') {
+    return rawData;
+  }
+
+  let text = rawData;
+
+  // COMPAT: If we are writing inside a placeholder, the ime inserts the text inside
+  // the placeholder itself and thus includes the zero-width space inside edit events.
+  if (EDITOR_TO_PENDING_INSERTION_MARKS.get(editor)) {
+    text = text.replace('\uFEFF', '');
+  }
+
+  // Pastes from the Android clipboard will generate `insertText` events.
+  // If the copied text contains any newlines, Android will append an
+  // extra newline to the end of the copied text.
+  if (type === 'insertText' && DOUBLE_NEWLINE_AT_END_RE.test(text)) {
+    text = text.slice(0, -1);
+  }
+
+  return text;
+};
+
+const resolveDOMRoot = (
+  element: HTMLElement | null
+): Document | ShadowRoot | null => {
+  const root = element?.getRootNode();
+
+  return root && ('getSelection' in root || 'ownerDocument' in root)
+    ? (root as Document | ShadowRoot)
+    : null;
+};
 
 const clonePoint = (point: Point): Point => ({
   path: [...point.path],
@@ -160,6 +215,14 @@ export type CreateAndroidInputManagerOptions = {
   onDOMSelectionChange: RuntimeSelectionChangeHandler;
 };
 
+type AndroidBeforeInputContext = Readonly<{
+  command?: EditableCommand | null;
+  compositionTarget?: Range | null;
+  editorElement?: HTMLElement | null;
+  root?: Document | ShadowRoot | null;
+  setComposing?: EditableCompositionStateSetter;
+}>;
+
 export type AndroidInputManager = {
   flush: () => void;
   prepareDOMTeardown: () => void;
@@ -174,8 +237,8 @@ export type AndroidInputManager = {
   handleUserSelect: (range: Range | null) => void;
   handleDOMBeforeInput: (
     event: InputEvent,
-    compositionTarget?: Range | null
-  ) => void;
+    context?: AndroidBeforeInputContext
+  ) => EditableRepairRequest | null;
   handleKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void;
 
   handleDomMutations: (mutations: MutationRecord[]) => void;
@@ -216,6 +279,11 @@ export function createAndroidInputManager({
       inputType,
       mergeHistory: shouldMergeEditableCompositionHistory(inputController),
     });
+
+  const cancelPendingSelectionFlush = () => {
+    cancelSelectionFlush?.();
+    cancelSelectionFlush = null;
+  };
 
   const applyPendingSelection = () => {
     const nextSelection = pendingSelection;
@@ -730,30 +798,6 @@ export function createAndroidInputManager({
     return null;
   };
 
-  const canStoreDOMTextDiffAtRange = (range: Range) => {
-    if (IS_NODE_MAP_DIRTY.get(editor)) {
-      return false;
-    }
-
-    const [start] = RangeApi.edges(range);
-
-    const domPoint = ReactEditor.resolveRawDOMPoint(editor, start);
-
-    if (!domPoint) {
-      return false;
-    }
-
-    const [domNode] = domPoint;
-    const element = isDOMText(domNode)
-      ? domNode.parentElement
-      : isDOMElement(domNode)
-        ? domNode
-        : null;
-    const textHost = element?.closest('[data-editor-node="text"]');
-
-    return textHost?.getAttribute('data-editor-dom-sync') === 'true';
-  };
-
   const caretMarksDifferAt = (range: Range) => {
     const marks = getEditorCurrentMarks(editor);
 
@@ -840,25 +884,155 @@ export function createAndroidInputManager({
 
   const handleDOMBeforeInput = (
     event: InputEvent,
-    compositionTarget: Range | null = null
-  ): void => {
-    cancelSelectionFlush?.();
-    cancelSelectionFlush = null;
-
-    if (IS_NODE_MAP_DIRTY.get(editor)) {
-      return;
-    }
+    context: AndroidBeforeInputContext = {}
+  ): EditableRepairRequest | null => {
+    cancelPendingSelectionFlush();
 
     const { inputType: type } = event;
 
     // The browser owns the draft until the composition ends; the run reads it
     // from the DOM then (android-composition.ts).
+    if (isAndroidCompositionInputType(type)) {
+      return null;
+    }
+
+    const nodeMapDirtyBeforeInput = Boolean(IS_NODE_MAP_DIRTY.get(editor));
+
+    restoreAndroidCrossBlockDOMSnapshot(editor, inputController, {
+      rebuildSurvivingLines: true,
+    });
+
+    const rawData: DataTransfer | string | undefined =
+      getInputEventData(event) ?? undefined;
+    const data = normalizeAndroidBeforeInputData(editor, type, rawData);
+    const compositionTarget = context.compositionTarget ?? null;
+    const hasPendingChangesBeforeInput = hasPendingChanges();
+
     if (
-      type === 'insertCompositionText' ||
-      type === 'deleteCompositionText' ||
-      type === 'insertFromComposition'
+      type === 'insertText' &&
+      typeof data === 'string' &&
+      data.length > 0 &&
+      hasPendingChangesBeforeInput &&
+      !ReactEditor.isComposing(editor) &&
+      (!nodeMapDirtyBeforeInput || compositionTarget !== null)
     ) {
-      return;
+      flush();
+    }
+
+    if (insertPositionHint !== false && type !== 'insertText') {
+      insertPositionHint = false;
+    }
+
+    const editorElement = context.editorElement ?? ReactEditor.editable(editor);
+    const domRoot = context.root ?? resolveDOMRoot(editorElement);
+    const plan = classifyAndroidBeforeInputEdit({
+      compositionTarget,
+      editor,
+      editorElement,
+      event,
+      hasPendingChanges: hasPendingChanges(),
+      inputController,
+      isComposing: ReactEditor.isComposing(editor),
+      root: domRoot,
+    });
+
+    if (plan.action === 'cancel-model' && plan.target) {
+      let refreshedTarget = plan.target;
+
+      if (plan.needsPendingFlush) {
+        flush();
+        refreshedTarget =
+          compositionTarget ??
+          resolveAndroidBeforeInputTarget({
+            editor,
+            editorElement,
+            event,
+            inputController,
+            root: domRoot,
+          })?.target ??
+          readRuntimeSelectionRange(editor) ??
+          plan.target;
+      }
+
+      cancelPendingSelectionFlush();
+      pendingSelection = null;
+      insertPositionHint = false;
+      endNativeMoveHold(inputController);
+      onDOMSelectionChange.cancel();
+      scheduleOnDOMSelectionChange.cancel();
+      endSelectionImport(inputController);
+
+      // native-override: cancel cross-leaf, leaf-emptying, proposing, from-model, unsynced-delete, expanded-replace, or pending-flush Android structural edits so Chrome does not remove React-owned elements or diverge from the model
+      event.preventDefault();
+
+      const pendingMarks = EDITOR_TO_PENDING_INSERTION_MARKS.get(editor);
+
+      if (pendingMarks !== undefined) {
+        EDITOR_TO_PENDING_INSERTION_MARKS.delete(editor);
+      }
+
+      let request: EditableRepairRequest | null = null;
+
+      replayAsAndroidCommand(inputController, () => {
+        const currentModelSelection = readRuntimeSelectionRange(editor);
+
+        if (
+          !currentModelSelection ||
+          !RangeApi.equals(currentModelSelection, refreshedTarget)
+        ) {
+          applyEditableCommand({
+            command: { kind: 'select', selection: refreshedTarget },
+            editor,
+          });
+        }
+
+        const postSelectSelection = readRuntimeSelectionRange(editor);
+
+        if (
+          pendingMarks !== undefined &&
+          (pendingMarks === null ||
+            (postSelectSelection !== null &&
+              RangeApi.isCollapsed(postSelectSelection)))
+        ) {
+          setEditorMarks(editor, pendingMarks);
+        }
+
+        request = applyModelOwnedBeforeInputMutation({
+          command: data === rawData ? context.command : undefined,
+          data,
+          editor,
+          inputController,
+          inputType: type,
+          native: false,
+          selection: refreshedTarget,
+          setComposing: context.setComposing ?? (() => {}),
+        });
+      });
+
+      setEditableModelSelectionPreference({
+        inputController,
+        preferModelSelection: true,
+        reason: 'model-command',
+        selectionSource: 'model-owned',
+      });
+      armModelOwnedTextInputGuard({ inputController });
+
+      return request;
+    }
+
+    if (plan.action === 'snapshot-native' && plan.target) {
+      captureAndroidCrossBlockDOMSnapshot(
+        editor,
+        inputController,
+        plan.target,
+        { allowSingleBlock: true }
+      );
+    }
+
+    const { fromComposition, fromModel, isProposing, resolvedTarget } = plan;
+
+    if (nodeMapDirtyBeforeInput && !fromComposition) {
+      return null;
     }
     const selectionPreference = getModelSelectionPreference(
       inputController.state
@@ -872,25 +1046,8 @@ export function createAndroidInputManager({
       (selectionSource === 'dom-current' &&
         getSelectionChangeOrigin(inputController.state) !== 'native-user');
     let innerTargetRange2: Range | null =
-      compositionTarget ??
+      resolvedTarget ??
       (preferRuntimeSelection ? readRuntimeSelectionRange(editor) : null);
-    const data: DataTransfer | string | undefined =
-      getInputEventData(event) ?? undefined;
-
-    const hasPendingChangesBeforeInput = hasPendingChanges();
-    if (
-      type === 'insertText' &&
-      typeof data === 'string' &&
-      data.length > 0 &&
-      hasPendingChangesBeforeInput &&
-      !ReactEditor.isComposing(editor)
-    ) {
-      flush();
-    }
-
-    if (insertPositionHint !== false && type !== 'insertText') {
-      insertPositionHint = false;
-    }
 
     const preferLiveDOMSelection =
       selectionSource === 'dom-current' && !preferRuntimeSelection;
@@ -904,13 +1061,11 @@ export function createAndroidInputManager({
 
     // COMPAT: SelectionChange event is fired after the action is performed, so we
     // have to manually get the selection here to ensure it's up-to-date.
-    const domRoot = ReactEditor.editable(editor)?.getRootNode();
-    const domSelection =
-      domRoot && ('getSelection' in domRoot || 'ownerDocument' in domRoot)
-        ? getSelection(domRoot as Document | ShadowRoot)
-        : (ReactEditor.resolveWindow(editor)?.getSelection() ?? null);
+    const domSelection = domRoot
+      ? getSelection(domRoot)
+      : (ReactEditor.resolveWindow(editor)?.getSelection() ?? null);
     if (
-      !compositionTarget &&
+      !resolvedTarget &&
       (preferLiveDOMSelection || !innerTargetRange2) &&
       domSelection
     ) {
@@ -922,15 +1077,18 @@ export function createAndroidInputManager({
 
     innerTargetRange2 ??= readRuntimeSelectionRange(editor);
     if (!innerTargetRange2) {
-      return;
+      return null;
     }
+
     // By default, the input manager tries to store text diffs so that we can
     // defer flushing them at a later point in time. We don't want to flush
     // for every input event as this can be expensive. However, there are some
     // scenarios where we cannot safely store the text diff and must instead
     // schedule an action to let Plite normalize the editor state.
-    const isProposing = readAuthoredView(editor)?.intent === 'propose';
-    let canStoreDiff = compositionTarget === null && !isProposing;
+    let canStoreDiff = !fromComposition && !fromModel && !isProposing;
+    const syncState = resolveTextHostDOMSyncState(editor, innerTargetRange2);
+    const nonSyncOrProposingRebuild =
+      isProposing || fromModel || syncState === 'unsynced';
     const commandForTargetRange = () =>
       getEditableCommandFromBeforeInputType({
         data,
@@ -938,7 +1096,11 @@ export function createAndroidInputManager({
         selection: innerTargetRange2,
       });
 
-    if (type.startsWith('delete')) {
+    if (type.startsWith('delete') && type !== 'deleteByDrag') {
+      if (syncState === 'unsynced') {
+        canStoreDiff = false;
+      }
+
       const direction = type.endsWith('Backward') ? 'backward' : 'forward';
       let [start, end] = RangeApi.edges(innerTargetRange2);
       let [leaf, path] = editorLeaf(editor, start.path);
@@ -1011,36 +1173,24 @@ export function createAndroidInputManager({
             end: end.offset,
             start: start.offset,
           });
-          return;
+          return null;
         }
 
         const command = commandForTargetRange();
         if (command) {
           scheduleCommand(command, {
             at: innerTargetRange2,
-            rebuildsLine: isProposing,
+            rebuildsLine: nonSyncOrProposingRebuild,
           });
         }
-        return;
+        return null;
       }
     }
 
     switch (type) {
       case 'deleteByDrag': {
-        return;
+        return null;
       }
-      case 'deleteByComposition':
-      case 'deleteByCut': {
-        const command = commandForTargetRange();
-        if (command) {
-          scheduleCommand(command, {
-            at: innerTargetRange2,
-            rebuildsLine: isProposing,
-          });
-        }
-        return;
-      }
-
       case 'deleteContent':
       case 'deleteContentForward': {
         const { anchor } = innerTargetRange2;
@@ -1053,7 +1203,7 @@ export function createAndroidInputManager({
               start: anchor.offset,
               end: anchor.offset + 1,
             });
-            return;
+            return null;
           }
         }
 
@@ -1061,10 +1211,10 @@ export function createAndroidInputManager({
         if (command) {
           scheduleCommand(command, {
             at: innerTargetRange2,
-            rebuildsLine: isProposing,
+            rebuildsLine: nonSyncOrProposingRebuild,
           });
         }
-        return;
+        return null;
       }
 
       case 'deleteContentBackward': {
@@ -1088,90 +1238,40 @@ export function createAndroidInputManager({
             start: anchor.offset - 1,
             end: anchor.offset,
           });
-          return;
+          return null;
         }
 
         const command = commandForTargetRange();
         if (command) {
           scheduleCommand(command, {
             at: innerTargetRange2,
-            rebuildsLine: isProposing,
+            rebuildsLine: nonSyncOrProposingRebuild,
           });
         }
-        return;
+        return null;
       }
 
-      case 'deleteEntireSoftLine': {
-        const command = commandForTargetRange();
-        if (command) {
-          scheduleCommand(command, { at: innerTargetRange2 });
-        }
-        return;
-      }
-
-      case 'deleteHardLineBackward': {
-        const command = commandForTargetRange();
-        if (command) {
-          scheduleCommand(command, { at: innerTargetRange2 });
-        }
-        return;
-      }
-
-      case 'deleteSoftLineBackward': {
-        const command = commandForTargetRange();
-        if (command) {
-          scheduleCommand(command, { at: innerTargetRange2 });
-        }
-        return;
-      }
-
-      case 'deleteHardLineForward': {
-        const command = commandForTargetRange();
-        if (command) {
-          scheduleCommand(command, { at: innerTargetRange2 });
-        }
-        return;
-      }
-
-      case 'deleteSoftLineForward': {
-        const command = commandForTargetRange();
-        if (command) {
-          scheduleCommand(command, { at: innerTargetRange2 });
-        }
-        return;
-      }
-
-      case 'deleteWordBackward': {
-        const command = commandForTargetRange();
-        if (command) {
-          scheduleCommand(command, { at: innerTargetRange2 });
-        }
-        return;
-      }
-
-      case 'deleteWordForward': {
-        const command = commandForTargetRange();
-        if (command) {
-          scheduleCommand(command, { at: innerTargetRange2 });
-        }
-        return;
-      }
-
-      case 'insertLineBreak': {
-        const command = commandForTargetRange();
-        if (command) {
-          scheduleCommand(command, { at: innerTargetRange2 });
-        }
-        return;
-      }
-
+      case 'deleteByComposition':
+      case 'deleteByCut':
+      case 'deleteEntireSoftLine':
+      case 'deleteHardLineBackward':
+      case 'deleteSoftLineBackward':
+      case 'deleteHardLineForward':
+      case 'deleteSoftLineForward':
+      case 'deleteWordBackward':
+      case 'deleteWordForward':
+      case 'insertLineBreak':
       case 'insertParagraph': {
         const command = commandForTargetRange();
         if (command) {
-          scheduleCommand(command, { at: innerTargetRange2 });
+          scheduleCommand(command, {
+            at: innerTargetRange2,
+            rebuildsLine: nonSyncOrProposingRebuild,
+          });
         }
-        return;
+        return null;
       }
+
       case 'insertFromDrop':
       case 'insertFromPaste':
       case 'insertFromYank':
@@ -1180,31 +1280,25 @@ export function createAndroidInputManager({
         let preventedTextInput = false;
 
         if (isDataTransfer(data)) {
+          let preventedDataTransfer = false;
+
           if (type === 'insertFromPaste' && event.cancelable) {
             // native-override: model owns Android insertFromPaste DataTransfer insertion so Chrome does not duplicate pasted content or mutate read-only inlines
             event.preventDefault();
+            preventedDataTransfer = true;
           }
           scheduleCommand(
             { data, kind: 'insert-data' },
-            { at: innerTargetRange2, paste: type === 'insertFromPaste' }
+            {
+              at: innerTargetRange2,
+              paste: type === 'insertFromPaste',
+              rebuildsLine: !preventedDataTransfer && nonSyncOrProposingRebuild,
+            }
           );
-          return;
+          return null;
         }
 
-        let text = data ?? '';
-
-        // COMPAT: If we are writing inside a placeholder, the ime inserts the text inside
-        // the placeholder itself and thus includes the zero-width space inside edit events.
-        if (EDITOR_TO_PENDING_INSERTION_MARKS.get(editor)) {
-          text = text.replace('\uFEFF', '');
-        }
-
-        // Pastes from the Android clipboard will generate `insertText` events.
-        // If the copied text contains any newlines, Android will append an
-        // extra newline to the end of the copied text.
-        if (type === 'insertText' && DOUBLE_NEWLINE_AT_END_RE.test(text)) {
-          text = text.slice(0, -1);
-        }
+        const text = data ?? '';
 
         if (type === 'insertText' && event.cancelable && text.includes('\n')) {
           const pasted = new DataTransfer();
@@ -1217,7 +1311,7 @@ export function createAndroidInputManager({
           // native-override: cancel multi-line Android insertText clipboard suggestions so model paste owns paragraph splits and read-only refusals
           event.preventDefault();
           flush();
-          return;
+          return null;
         }
 
         const spansLeaves = !PathApi.equals(
@@ -1251,12 +1345,14 @@ export function createAndroidInputManager({
             },
             {
               at: innerTargetRange2,
+              rebuildsLine:
+                !preventedTextInput && (!fromComposition || isProposing),
             }
           );
           if (preventedTextInput) {
             flush();
           }
-          return;
+          return null;
         }
 
         if (!spansLeaves) {
@@ -1265,7 +1361,7 @@ export function createAndroidInputManager({
             innerTargetRange2;
 
           canStoreDiff &&=
-            canStoreDOMTextDiffAtRange(innerTargetRange2) &&
+            canStoreDOMTextDiffAtRange(editor, innerTargetRange2) &&
             !caretMarksDifferAt(innerTargetRange2) &&
             !(
               type === 'insertText' &&
@@ -1357,7 +1453,7 @@ export function createAndroidInputManager({
                 preserveInsertPositionHint: true,
               });
             }
-            return;
+            return null;
           }
         }
 
@@ -1365,18 +1461,23 @@ export function createAndroidInputManager({
           { kind: 'insert-text', text },
           {
             at: cloneRange(
-              compositionTarget ??
+              resolvedTarget ??
                 (canStoreDiff || RangeApi.isExpanded(innerTargetRange2)
                   ? innerTargetRange2
                   : (readRuntimeSelectionRange(editor) ?? innerTargetRange2))
             ),
             inputType: type,
-            rebuildsLine: !preventedTextInput && !compositionTarget,
+            rebuildsLine:
+              !preventedTextInput && (!fromComposition || isProposing),
           }
         );
         if (preventedTextInput) {
           flush();
         }
+        return null;
+      }
+      default: {
+        return null;
       }
     }
   };
