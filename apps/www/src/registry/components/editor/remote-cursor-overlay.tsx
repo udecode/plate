@@ -9,6 +9,7 @@ import {
   useSyncRemoteCursorIds,
 } from 'platejs/sync/react';
 import React from 'react';
+import { createPortal } from 'react-dom';
 
 import { Avatar, AvatarImage } from '@/components/ui/avatar';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
@@ -320,11 +321,78 @@ function RemoteOnlinePill({
   );
 }
 
+const FIXED_CONTAIN_RE = /\b(?:content|layout|paint|strict)\b/;
+const FIXED_WILL_CHANGE_RE =
+  /\b(?:backdrop-filter|filter|perspective|transform)\b/;
+
+const isFixedContainingBlock = (element: HTMLElement): boolean => {
+  const view = element.ownerDocument.defaultView;
+  const computed = view?.getComputedStyle?.(element);
+  const transform = computed?.transform || element.style.transform;
+
+  if (transform && transform !== 'none') return true;
+
+  const perspective = computed?.perspective || element.style.perspective;
+
+  if (perspective && perspective !== 'none') return true;
+
+  const filter = computed?.filter || element.style.filter;
+
+  if (filter && filter !== 'none') return true;
+
+  const backdropFilter =
+    computed?.backdropFilter || element.style.backdropFilter;
+
+  if (backdropFilter && backdropFilter !== 'none') return true;
+
+  const contain = computed?.contain || element.style.contain;
+
+  if (contain && FIXED_CONTAIN_RE.test(contain)) return true;
+
+  const willChange = computed?.willChange || element.style.willChange;
+
+  return Boolean(willChange && FIXED_WILL_CHANGE_RE.test(willChange));
+};
+
+const resolveFixedPortalTarget = (
+  element: HTMLElement | null
+): Element | DocumentFragment | null => {
+  if (!element) return null;
+
+  const doc = element.ownerDocument;
+  const view = doc.defaultView;
+  let hasTrap = false;
+
+  for (
+    let parent = element.parentElement;
+    parent && parent !== doc.body && parent !== doc.documentElement;
+    parent = parent.parentElement
+  ) {
+    if (isFixedContainingBlock(parent)) {
+      hasTrap = true;
+      break;
+    }
+  }
+
+  if (!hasTrap) return null;
+
+  const root = element.getRootNode();
+
+  if (view && root instanceof view.ShadowRoot) {
+    return root;
+  }
+
+  return doc.body ?? null;
+};
+
 export function RemoteCursorOverlay({
   editableRef,
   editor,
 }: EditableSiblingProps & { readonly editor?: CursorEditor }) {
   const peerIds = useSyncRemoteCursorIds(editor);
+  const [portalTarget, setPortalTarget] = React.useState<
+    Element | DocumentFragment | null
+  >(null);
   const [editableRect, setEditableRect] = React.useState<Readonly<{
     left: number;
     top: number;
@@ -335,12 +403,20 @@ export function RemoteCursorOverlay({
     const element = editableRef.current;
 
     if (!element || peerIds.length === 0) {
+      setPortalTarget(null);
       setEditableRect(null);
 
       return undefined;
     }
 
+    const syncPortalTarget = () => {
+      const next = resolveFixedPortalTarget(element);
+
+      setPortalTarget((current) => (current === next ? current : next));
+    };
+
     const measure = () => {
+      syncPortalTarget();
       const rect = element.getBoundingClientRect();
 
       if (rect.width <= 0 || rect.height <= 0) {
@@ -364,17 +440,40 @@ export function RemoteCursorOverlay({
       typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
 
     resizeObserver?.observe(element);
+
+    // Ancestor transforms (such as zoom wrappers) trap `position: fixed` without resizing `element`.
+    const mutationObserver =
+      typeof MutationObserver === 'function'
+        ? new MutationObserver(syncPortalTarget)
+        : null;
+
+    if (mutationObserver) {
+      const doc = element.ownerDocument;
+
+      for (
+        let parent = element.parentElement;
+        parent && parent !== doc.body && parent !== doc.documentElement;
+        parent = parent.parentElement
+      ) {
+        mutationObserver.observe(parent, {
+          attributeFilter: ['class', 'style'],
+          attributes: true,
+        });
+      }
+    }
+
     window.addEventListener('resize', measure);
     window.addEventListener('scroll', measure, true);
 
     return () => {
       resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
       window.removeEventListener('resize', measure);
       window.removeEventListener('scroll', measure, true);
     };
   }, [editableRef, peerIds.length]);
 
-  return (
+  const overlay = (
     <div
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 print:hidden"
@@ -406,4 +505,6 @@ export function RemoteCursorOverlay({
       )}
     </div>
   );
+
+  return portalTarget ? createPortal(overlay, portalTarget) : overlay;
 }

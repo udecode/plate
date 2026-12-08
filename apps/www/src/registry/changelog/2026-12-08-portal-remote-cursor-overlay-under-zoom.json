@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-08-portal-remote-cursor-overlay-under-zoom",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-08-portal-remote-cursor-overlay-under-zoom.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-08",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Portal RemoteCursorOverlay out of transformed ancestors so remote carets align on zoomed canvases",
+  "targets": [
+    {
+      "name": "remote-cursor-overlay",
+      "files": [
+        "apps/www/src/registry/components/editor/remote-cursor-overlay.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-08-remote-cursor-overlay-portal-remotecursoroverlay-out-transformed-82cb947a",
+      "kind": "fix",
+      "summary": "Portal RemoteCursorOverlay out of transformed ancestors so remote carets align on zoomed canvases",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["remote-cursor-overlay"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-08",
+          "entry": "2026-12-08-portal-remote-cursor-overlay-under-zoom",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
