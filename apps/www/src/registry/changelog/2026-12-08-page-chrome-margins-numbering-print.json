@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-08-page-chrome-margins-numbering-print",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-08-page-chrome-margins-numbering-print.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-08",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Added dynamic header/footer margin sizing, Page numbers dialog (startAt, showOnFirstPage, Header/Footer), active header/footer options bar, and browser @media print running headers/footers.",
+  "targets": [
+    {
+      "name": "page-chrome",
+      "files": ["apps/www/src/registry/components/editor/page-chrome.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-chrome-static",
+      "files": [
+        "apps/www/src/registry/components/editor/page-chrome-plugin.ts",
+        "apps/www/src/registry/components/editor/page-chrome-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "field",
+      "files": ["apps/www/src/registry/components/editor/field.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-08-page-chrome-added-dynamic-header-footer-40913baa",
+      "kind": "new",
+      "summary": "Added dynamic header/footer margin sizing, Page numbers dialog (startAt, showOnFirstPage, Header/Footer), active header/footer options bar, and browser @media print running headers/footers.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-chrome", "page-chrome-static", "field"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-08",
+          "entry": "2026-12-08-page-chrome-margins-numbering-print",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -266,16 +266,24 @@ const describeWordField = (instruction: string, keyword: string): string => {
 
 const readEnclosingPageMetrics = (
   node: HTMLElement | null
-): { page?: number; pageCount?: number } => {
+): { page?: number | null; pageCount?: number } => {
   if (!node) return {};
 
   const story = node.closest<HTMLElement>(
     '[data-slot="page-chrome-story-editor"]'
   );
-  const storyPage = Number(story?.dataset.pageNumber);
+  const hiddenOnPage = story?.dataset.pageNumberHidden === 'true';
+  const rawStoryPage = story?.dataset.pageNumber;
+  const storyPage =
+    rawStoryPage !== undefined && rawStoryPage !== ''
+      ? Number(rawStoryPage)
+      : Number.NaN;
   const storyCount = Number(story?.dataset.pageCount);
-  let page =
-    Number.isInteger(storyPage) && storyPage > 0 ? storyPage : undefined;
+  let page: number | null | undefined = hiddenOnPage
+    ? null
+    : Number.isInteger(storyPage) && storyPage >= 0
+      ? storyPage
+      : undefined;
   let pageCount =
     Number.isInteger(storyCount) && storyCount > 0 ? storyCount : undefined;
 
@@ -319,28 +327,55 @@ function WordFieldElement({
   const isPageMetric = keyword === 'PAGE' || keyword === 'NUMPAGES';
   const chipRef = React.useRef<HTMLSpanElement>(null);
   const [metrics, setMetrics] = React.useState<{
-    page?: number;
+    page?: number | null;
     pageCount?: number;
   }>({});
 
   React.useLayoutEffect(() => {
-    if (!isPageMetric) return;
+    if (!isPageMetric) return undefined;
 
-    const next = readEnclosingPageMetrics(chipRef.current);
-    setMetrics((prev) =>
-      prev.page === next.page && prev.pageCount === next.pageCount ? prev : next
+    const sync = () => {
+      const next = readEnclosingPageMetrics(chipRef.current);
+      setMetrics((prev) =>
+        prev.page === next.page && prev.pageCount === next.pageCount
+          ? prev
+          : next
+      );
+    };
+
+    sync();
+
+    const story = chipRef.current?.closest<HTMLElement>(
+      '[data-slot="page-chrome-story-editor"]'
     );
+    if (!story || typeof MutationObserver === 'undefined') return undefined;
+
+    const observer = new MutationObserver(sync);
+    observer.observe(story, {
+      attributeFilter: [
+        'data-page-count',
+        'data-page-number',
+        'data-page-number-hidden',
+      ],
+      attributes: true,
+    });
+
+    return () => observer.disconnect();
   }, [instruction, isPageMetric]);
 
-  const liveValue =
-    keyword === 'PAGE' && metrics.page !== undefined
+  const hiddenFirstPage = keyword === 'PAGE' && metrics.page === null;
+  const liveValue = hiddenFirstPage
+    ? '—'
+    : keyword === 'PAGE' && metrics.page !== undefined
       ? String(metrics.page)
       : keyword === 'NUMPAGES' && metrics.pageCount !== undefined
         ? String(metrics.pageCount)
         : undefined;
   const shown =
     liveValue ?? formatWordFieldFallback(instruction, keyword, element.value);
-  const description = describeWordField(instruction, keyword);
+  const description = hiddenFirstPage
+    ? 'Page number (hidden on first page)'
+    : describeWordField(instruction, keyword);
 
   return (
     <EditorElement

@@ -23,6 +23,7 @@ import {
   PAGE_CHROME_INLINE_CAPTION_TYPE,
   PAGE_CHROME_SECTION_BREAK_TYPE,
   PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE,
+  type PageChromeBrowserPrintCssOptions,
   type PageChromeDocumentIndex,
   type PageChromeNodeLike,
   type PageChromePrintCompileOptions,
@@ -574,4 +575,228 @@ export function compilePageChromeToTypst(
     sections,
     typst,
   };
+}
+
+type CssMarginBoxAlignment = 'center' | 'left' | 'right';
+
+const resolveStoryAlignment = (
+  nodes: readonly PageChromeNodeLike[] | undefined
+): CssMarginBoxAlignment => {
+  const first = nodes?.[0];
+  if (!first || !isRecord(first)) return 'left';
+  const align = first.textAlign ?? first.align;
+  if (align === 'center') return 'center';
+  if (align === 'right' || align === 'end') return 'right';
+  return 'left';
+};
+
+const compileStoryInlinesToCssExpr = (
+  children: readonly PageChromeNodeLike[] | undefined,
+  includePageNumbers: boolean
+): string[] => {
+  if (!Array.isArray(children)) return [];
+  const parts: string[] = [];
+
+  for (const child of children) {
+    if (!isRecord(child)) continue;
+    if (typeof child.text === 'string') {
+      if (child.text.length > 0) {
+        parts.push(`"${escapePageChromeCssString(child.text)}"`);
+      }
+      continue;
+    }
+    if (child.type === 'field' && typeof child.wordInstruction === 'string') {
+      const keyword =
+        child.wordInstruction.trim().split(/\s+/u, 1)[0]?.toUpperCase() ?? '';
+      if (keyword === 'PAGE') {
+        if (includePageNumbers) parts.push('counter(page)');
+        continue;
+      }
+      if (keyword === 'NUMPAGES') {
+        if (includePageNumbers) parts.push('counter(pages)');
+        continue;
+      }
+      const fallback = typeof child.value === 'string' ? child.value : '';
+      if (fallback) parts.push(`"${escapePageChromeCssString(fallback)}"`);
+      continue;
+    }
+    if (Array.isArray(child.children)) {
+      parts.push(
+        ...compileStoryInlinesToCssExpr(child.children, includePageNumbers)
+      );
+    }
+  }
+
+  return parts;
+};
+
+const compileStoryToMarginBoxRule = (
+  area: 'bottom' | 'top',
+  nodes: readonly PageChromeNodeLike[] | undefined,
+  includePageNumbers: boolean
+): string => {
+  if (!Array.isArray(nodes) || nodes.length === 0) return '';
+
+  const blockExprs: string[] = [];
+  for (const block of nodes) {
+    if (!isRecord(block)) continue;
+    const lineParts = compileStoryInlinesToCssExpr(
+      Array.isArray(block.children)
+        ? (block.children as readonly PageChromeNodeLike[])
+        : undefined,
+      includePageNumbers
+    );
+    if (lineParts.length > 0) {
+      blockExprs.push(lineParts.join(' '));
+    }
+  }
+
+  if (blockExprs.length === 0) return '';
+
+  const contentExpr = blockExprs.join(' "\\A " ');
+  const align = resolveStoryAlignment(nodes);
+  const boxName = `@${area}-${align}`;
+  const verticalRule =
+    area === 'top'
+      ? 'vertical-align: bottom; padding-bottom: 12px;'
+      : 'vertical-align: top; padding-top: 12px;';
+
+  return `${boxName} { content: ${contentExpr}; font-size: 9pt; color: #475569; white-space: pre-line; ${verticalRule} }`;
+};
+
+const clearMarginBoxes = (area: 'bottom' | 'top'): string =>
+  `@${area}-left { content: none; } @${area}-center { content: none; } @${area}-right { content: none; }`;
+
+/**
+ * Compiles live `@media print` `@page` rules with running headers, footers,
+ * dynamic CSS `counter(page)` / `counter(pages)` page numbers, `differentFirstPage`,
+ * `differentOddEven`, `startAt`, and `showOnFirstPage` for browser `window.print()`.
+ */
+export function compilePageChromeBrowserPrintCss(
+  options: PageChromeBrowserPrintCssOptions = {}
+): string {
+  const settings = options.pageSettings ?? DEFAULT_PAGE_CHROME_SETTINGS;
+  const roots = options.roots ?? {};
+  const m = normalizeCssMargins(settings.margins);
+  const orientation = settings.orientation ?? 'portrait';
+  const sizeDecl = settings.size
+    ? `${Math.round(settings.size.widthPx)}px ${Math.round(settings.size.heightPx)}px`
+    : `${settings.preset === 'a4' ? 'A4' : 'letter'} ${orientation}`;
+
+  const defaultHeaderKey = settings.headerRoots?.default;
+  const defaultFooterKey = settings.footerRoots?.default;
+  const defaultHeaderNodes =
+    defaultHeaderKey && Object.hasOwn(roots, defaultHeaderKey)
+      ? roots[defaultHeaderKey]
+      : undefined;
+  const defaultFooterNodes =
+    defaultFooterKey && Object.hasOwn(roots, defaultFooterKey)
+      ? roots[defaultFooterKey]
+      : undefined;
+
+  const showOnFirstPage = settings.pageNumbering?.showOnFirstPage ?? true;
+  const startAt = settings.pageNumbering?.startAt ?? 1;
+  const defaultHeaderBox = compileStoryToMarginBoxRule(
+    'top',
+    defaultHeaderNodes,
+    true
+  );
+  const defaultFooterBox = compileStoryToMarginBoxRule(
+    'bottom',
+    defaultFooterNodes,
+    true
+  );
+
+  const rules: string[] = [
+    `@page { size: ${sizeDecl}; margin: ${m.top}px ${m.right}px ${m.bottom}px ${m.left}px;${
+      defaultHeaderBox ? ` ${defaultHeaderBox}` : ''
+    }${defaultFooterBox ? ` ${defaultFooterBox}` : ''} }`,
+  ];
+
+  if (settings.differentFirstPage || !showOnFirstPage) {
+    const firstHeaderKey = settings.differentFirstPage
+      ? settings.headerRoots?.first
+      : defaultHeaderKey;
+    const firstFooterKey = settings.differentFirstPage
+      ? settings.footerRoots?.first
+      : defaultFooterKey;
+    const firstHeaderNodes =
+      firstHeaderKey && Object.hasOwn(roots, firstHeaderKey)
+        ? roots[firstHeaderKey]
+        : undefined;
+    const firstFooterNodes =
+      firstFooterKey && Object.hasOwn(roots, firstFooterKey)
+        ? roots[firstFooterKey]
+        : undefined;
+
+    const firstHeaderBox = compileStoryToMarginBoxRule(
+      'top',
+      firstHeaderNodes,
+      showOnFirstPage
+    );
+    const firstFooterBox = compileStoryToMarginBoxRule(
+      'bottom',
+      firstFooterNodes,
+      showOnFirstPage
+    );
+
+    const firstDecls: string[] = [];
+    if (defaultHeaderBox || firstHeaderBox) {
+      firstDecls.push(clearMarginBoxes('top'));
+      if (firstHeaderBox) firstDecls.push(firstHeaderBox);
+    }
+    if (defaultFooterBox || firstFooterBox) {
+      firstDecls.push(clearMarginBoxes('bottom'));
+      if (firstFooterBox) firstDecls.push(firstFooterBox);
+    }
+
+    if (firstDecls.length > 0) {
+      rules.push(`@page :first { ${firstDecls.join(' ')} }`);
+    }
+  }
+
+  if (settings.differentOddEven) {
+    const evenHeaderKey = settings.headerRoots?.even;
+    const evenFooterKey = settings.footerRoots?.even;
+    const evenHeaderNodes =
+      evenHeaderKey && Object.hasOwn(roots, evenHeaderKey)
+        ? roots[evenHeaderKey]
+        : undefined;
+    const evenFooterNodes =
+      evenFooterKey && Object.hasOwn(roots, evenFooterKey)
+        ? roots[evenFooterKey]
+        : undefined;
+
+    const evenHeaderBox = compileStoryToMarginBoxRule(
+      'top',
+      evenHeaderNodes,
+      true
+    );
+    const evenFooterBox = compileStoryToMarginBoxRule(
+      'bottom',
+      evenFooterNodes,
+      true
+    );
+    const evenDecls: string[] = [];
+    if (evenHeaderKey !== undefined) {
+      evenDecls.push(clearMarginBoxes('top'));
+      if (evenHeaderBox) evenDecls.push(evenHeaderBox);
+    }
+    if (evenFooterKey !== undefined) {
+      evenDecls.push(clearMarginBoxes('bottom'));
+      if (evenFooterBox) evenDecls.push(evenFooterBox);
+    }
+    if (evenDecls.length > 0) {
+      rules.push(`@page :left { ${evenDecls.join(' ')} }`);
+    }
+  }
+
+  const counterOffset = showOnFirstPage ? startAt - 1 : startAt - 2;
+  if (counterOffset !== 0) {
+    rules.push(
+      `body, [data-slot="page-chrome-content"], [data-slot="page-chrome-static"] { counter-reset: page ${counterOffset}; }`
+    );
+  }
+
+  return `@media print {\n${rules.map((rule) => `  ${rule}`).join('\n')}\n}`;
 }

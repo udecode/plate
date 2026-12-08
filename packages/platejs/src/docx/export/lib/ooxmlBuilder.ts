@@ -4282,6 +4282,9 @@ export const buildOoxmlPackage = (
         'w:right': section.margins.right,
         'w:top': section.margins.top,
       }),
+      section.pageNumbering?.startAt !== undefined
+        ? el('w:pgNumType', { 'w:start': section.pageNumbering.startAt })
+        : null,
       section.columns && section.columns.count >= 2
         ? el('w:cols', {
             'w:num': section.columns.count,

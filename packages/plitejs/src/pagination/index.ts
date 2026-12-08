@@ -38,6 +38,16 @@ export type PageSectionBreak =
   | 'nextPage'
   | 'oddPage';
 
+/** Header or footer band placement for dynamic page numbers. */
+export type PageNumberPosition = 'footer' | 'header';
+
+/** Page numbering settings persisted in `layout.page` (position, first-page visibility, starting number). */
+export type PageNumbering = Readonly<{
+  position?: PageNumberPosition;
+  showOnFirstPage?: boolean;
+  startAt?: number;
+}>;
+
 /** Named document roots backing editable header or footer stories for a section. */
 export type PageStoryRoots = Readonly<{
   default?: string;
@@ -66,6 +76,7 @@ export type PageSectionSettings = Readonly<{
   headerRoots?: PageStoryRoots;
   margins?: PageMargins;
   orientation?: PageOrientation;
+  pageNumbering?: PageNumbering;
   preset?: PagePreset;
   size?: PageSizePx;
 }>;
@@ -79,6 +90,7 @@ export type PageSettings = Readonly<{
   headerRoots?: PageStoryRoots;
   margins: PageMargins;
   orientation?: PageOrientation;
+  pageNumbering?: PageNumbering;
   preset: PagePreset;
   sections?: readonly PageSectionSettings[];
   size?: PageSizePx;
@@ -239,6 +251,48 @@ const decodePageColumns = (value: unknown): PageColumns | undefined => {
   };
 };
 
+const decodePageNumbering = (value: unknown): PageNumbering | undefined => {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw new Error('Invalid page numbering.');
+
+  if (
+    value.position !== undefined &&
+    value.position !== 'header' &&
+    value.position !== 'footer'
+  ) {
+    throw new Error('Invalid page numbering position.');
+  }
+  if (
+    value.showOnFirstPage !== undefined &&
+    typeof value.showOnFirstPage !== 'boolean'
+  ) {
+    throw new Error('Invalid page numbering showOnFirstPage.');
+  }
+  if (
+    value.startAt !== undefined &&
+    (typeof value.startAt !== 'number' ||
+      !Number.isSafeInteger(value.startAt) ||
+      value.startAt < 0 ||
+      value.startAt > 99_999)
+  ) {
+    throw new Error('Invalid page numbering startAt.');
+  }
+
+  const out: {
+    position?: PageNumberPosition;
+    showOnFirstPage?: boolean;
+    startAt?: number;
+  } = {};
+
+  if (value.position !== undefined) out.position = value.position;
+  if (value.showOnFirstPage !== undefined) {
+    out.showOnFirstPage = value.showOnFirstPage;
+  }
+  if (value.startAt !== undefined) out.startAt = value.startAt;
+
+  return Object.keys(out).length > 0 ? out : undefined;
+};
+
 const decodePageStoryRoots = (value: unknown): PageStoryRoots | undefined => {
   if (value === undefined) return undefined;
   if (!isRecord(value)) throw new Error('Invalid page story roots.');
@@ -305,6 +359,7 @@ const decodePageSectionSettings = (value: unknown): PageSectionSettings => {
   const margins =
     value.margins !== undefined ? decodePageMargins(value.margins) : undefined;
   const orientation = decodePageOrientation(value.orientation);
+  const pageNumbering = decodePageNumbering(value.pageNumbering);
   const size = decodePageSizePx(value.size);
 
   return {
@@ -320,6 +375,7 @@ const decodePageSectionSettings = (value: unknown): PageSectionSettings => {
     ...(headerRoots !== undefined ? { headerRoots } : {}),
     ...(margins !== undefined ? { margins } : {}),
     ...(orientation !== undefined ? { orientation } : {}),
+    ...(pageNumbering !== undefined ? { pageNumbering } : {}),
     ...(value.preset !== undefined ? { preset: value.preset } : {}),
     ...(size !== undefined ? { size } : {}),
   };
@@ -352,6 +408,7 @@ const decodePageSettings = (value: unknown): PageSettings => {
   const footerRoots = decodePageStoryRoots(value.footerRoots);
   const headerRoots = decodePageStoryRoots(value.headerRoots);
   const orientation = decodePageOrientation(value.orientation);
+  const pageNumbering = decodePageNumbering(value.pageNumbering);
   const sections = Array.isArray(value.sections)
     ? value.sections.map(decodePageSectionSettings)
     : undefined;
@@ -369,6 +426,7 @@ const decodePageSettings = (value: unknown): PageSettings => {
     ...(headerRoots !== undefined ? { headerRoots } : {}),
     margins: decodePageMargins(value.margins),
     ...(orientation !== undefined ? { orientation } : {}),
+    ...(pageNumbering !== undefined ? { pageNumbering } : {}),
     preset: value.preset,
     ...(sections !== undefined && sections.length > 0 ? { sections } : {}),
     ...(size !== undefined ? { size } : {}),

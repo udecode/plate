@@ -20,6 +20,8 @@ import {
   type InlineCaptionKind,
   type PageChromeDocumentIndex,
   type PageChromeNodeLike,
+  type PageChromeNumberPosition,
+  type PageChromeNumbering,
   type PageChromeStoryRoots,
   type PageLineNumbersConfig,
   CROSS_REF_FORMATS,
@@ -38,6 +40,7 @@ import {
   isInlineCaptionKind,
   isValidBookmarkSlug,
   normalizeLineNumbersConfig,
+  normalizePageNumbering,
   parseCaptionSeqCategory,
   parseCaptionSeqInstruction,
   parseCrossRefInstruction,
@@ -97,6 +100,7 @@ export type SectionBreakProps = Readonly<{
   lineNumbers?: PageLineNumbersConfig;
   margins?: PageSettings['margins'];
   orientation?: 'landscape' | 'portrait';
+  pageNumbering?: PageChromeNumbering;
   preset?: 'a4' | 'letter';
 }>;
 
@@ -139,6 +143,9 @@ const isLineNumbersConfig = (value: unknown): value is PageLineNumbersConfig =>
   isIntInRange(value.start, 1, 99_999) &&
   isIntInRange(value.step, 1, 100);
 
+const isPageNumbering = (value: unknown): value is PageChromeNumbering =>
+  normalizePageNumbering(value) !== undefined;
+
 const pickEnum = <const T extends readonly string[]>(
   values: T,
   value: unknown
@@ -164,6 +171,9 @@ export function readSectionBreakProps(raw: unknown): SectionBreakProps {
       : {}),
     ...(isPageMargins(raw.margins) ? { margins: raw.margins } : {}),
     ...(orientation ? { orientation } : {}),
+    ...(normalizePageNumbering(raw.pageNumbering)
+      ? { pageNumbering: normalizePageNumbering(raw.pageNumbering) }
+      : {}),
     ...(preset ? { preset } : {}),
   };
 }
@@ -294,6 +304,10 @@ export const BaseSectionBreakPlugin = definePlugin(
             validationVersion: 1,
           }),
           orientation: property.enum(['landscape', 'portrait']),
+          pageNumbering: property.json({
+            validate: isPageNumbering,
+            validationVersion: 1,
+          }),
           preset: property.enum(['a4', 'letter']),
         },
         void: 'block',
@@ -790,5 +804,349 @@ export function updateSectionBreak(
   applySectionBreakLayout(editor, {
     fallbackPage,
     mutate: (tx) => tx.nodes.set(patch, { at }),
+  });
+}
+
+const isWordFieldKind = (
+  node: PageChromeNodeLike,
+  keyword: 'NUMPAGES' | 'PAGE'
+): boolean =>
+  node.type === 'field' &&
+  typeof node.wordInstruction === 'string' &&
+  node.wordInstruction.trim().split(/\s+/u, 1)[0]?.toUpperCase() === keyword;
+
+/** Returns true when a header or footer story root contains at least one Word `PAGE` field. */
+export function hasPageNumberField(
+  nodes: readonly PageChromeNodeLike[] | undefined
+): boolean {
+  if (!Array.isArray(nodes)) return false;
+  for (const node of nodes) {
+    if (!isRecord(node)) continue;
+    if (isWordFieldKind(node, 'PAGE')) return true;
+    if (Array.isArray(node.children) && hasPageNumberField(node.children)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Creates an inline Word `PAGE` or `NUMPAGES` dynamic field node for header/footer roots. */
+export function createPageChromeFieldNode(
+  instruction: 'NUMPAGES' | 'PAGE',
+  value = '1',
+  idSuffix = 'default'
+) {
+  return {
+    children: [{ text: '' }],
+    fieldId: `f_${instruction.toLowerCase()}_${idSuffix}`,
+    kind: 'text',
+    label: instruction,
+    role: 'word',
+    type: 'field',
+    value,
+    wordInstruction: instruction,
+  } as const;
+}
+
+const stripPageNumberFieldsFromNodes = (
+  nodes: readonly PageChromeNodeLike[]
+): PageChromeNodeLike[] => {
+  const nextBlocks: PageChromeNodeLike[] = [];
+  for (const block of nodes) {
+    if (!isRecord(block)) continue;
+    const rawChildren = Array.isArray(block.children) ? block.children : [];
+    const filtered: PageChromeNodeLike[] = [];
+    for (const child of rawChildren) {
+      if (
+        isRecord(child) &&
+        (isWordFieldKind(child, 'PAGE') || isWordFieldKind(child, 'NUMPAGES'))
+      ) {
+        continue;
+      }
+      filtered.push(child);
+    }
+    const mergedText = filtered
+      .map((child) => (typeof child.text === 'string' ? child.text : ''))
+      .join('')
+      .trim();
+    const hasNonText = filtered.some((child) => typeof child.text !== 'string');
+    if (
+      !hasNonText &&
+      (mergedText === '' || /^(?:page|of|·|-)+$/iu.test(mergedText))
+    ) {
+      continue;
+    }
+    nextBlocks.push({
+      ...block,
+      children: filtered.length > 0 ? filtered : [{ text: '' }],
+    });
+  }
+  return nextBlocks.length > 0
+    ? nextBlocks
+    : [{ children: [{ text: '' }], type: 'paragraph' }];
+};
+
+/**
+ * Configure document page numbering (`position`, `showOnFirstPage`, `startAt`)
+ * and ensure the target header/footer named root carries a live `PAGE` field.
+ */
+export function applyPageNumberSettings(
+  editor: Editor,
+  options: Readonly<{
+    fallbackPage?: PageSettings;
+    position: PageChromeNumberPosition;
+    showOnFirstPage: boolean;
+    startAt: number;
+  }>
+) {
+  const safeStartAt = Math.max(
+    0,
+    Math.min(
+      99_999,
+      Math.round(Number.isFinite(options.startAt) ? options.startAt : 1)
+    )
+  );
+  const { position, showOnFirstPage } = options;
+  const targetArea = position;
+  const oppositeArea: PageChromeNumberPosition =
+    targetArea === 'header' ? 'footer' : 'header';
+  const targetRootKey = `${targetArea}:default` as const;
+  const oppositeRootKey = `${oppositeArea}:default` as const;
+
+  editor.update((tx) => {
+    const current =
+      tx.getField(paginationPageField) ??
+      options.fallbackPage ??
+      DEFAULT_PAGE_CHROME_SETTINGS;
+    const roots = tx.value().roots ?? {};
+    const existingTarget = roots[targetRootKey] as
+      | readonly PageChromeNodeLike[]
+      | undefined;
+
+    if (!existingTarget) {
+      tx.roots.create(targetRootKey, [
+        {
+          children: [
+            { text: '' },
+            createPageChromeFieldNode('PAGE', String(safeStartAt), targetArea),
+            { text: '' },
+          ],
+          textAlign: 'right',
+          type: 'paragraph',
+        },
+      ]);
+    } else if (!hasPageNumberField(existingTarget)) {
+      const firstBlock = existingTarget[0];
+      const existingChildren =
+        firstBlock && Array.isArray(firstBlock.children)
+          ? firstBlock.children
+          : [];
+      const hasVisibleText = existingChildren.some(
+        (child) =>
+          (typeof child.text === 'string' && child.text.trim().length > 0) ||
+          typeof child.text !== 'string'
+      );
+      const nextFirstBlock = {
+        ...(isRecord(firstBlock) ? firstBlock : { type: 'paragraph' }),
+        ...(!hasVisibleText ? { textAlign: 'right' } : {}),
+        children: [
+          ...existingChildren,
+          ...(hasVisibleText ? [{ text: ' ' }] : []),
+          createPageChromeFieldNode('PAGE', String(safeStartAt), targetArea),
+          { text: '' },
+        ],
+      };
+      tx.roots.replace(targetRootKey, [
+        nextFirstBlock as never,
+        ...(existingTarget.slice(1) as never[]),
+      ]);
+    }
+
+    const existingOpposite = roots[oppositeRootKey] as
+      | readonly PageChromeNodeLike[]
+      | undefined;
+    if (existingOpposite && hasPageNumberField(existingOpposite)) {
+      tx.roots.replace(
+        oppositeRootKey,
+        stripPageNumberFieldsFromNodes(existingOpposite) as never
+      );
+    }
+
+    const isEmptyStory = (nodes: readonly PageChromeNodeLike[] | undefined) =>
+      !nodes ||
+      nodes.every((block) =>
+        (Array.isArray(block.children) ? block.children : []).every(
+          (child) =>
+            typeof child.text === 'string' && child.text.trim().length === 0
+        )
+      );
+
+    const firstKey = `${targetArea}:first` as const;
+    let nextHeaderRoots =
+      targetArea === 'header'
+        ? { ...current.headerRoots, default: targetRootKey }
+        : current.headerRoots;
+    let nextFooterRoots =
+      targetArea === 'footer'
+        ? { ...current.footerRoots, default: targetRootKey }
+        : current.footerRoots;
+    let nextDifferentFirstPage = current.differentFirstPage;
+
+    const existingFirst = roots[firstKey] as
+      | readonly PageChromeNodeLike[]
+      | undefined;
+    if (!showOnFirstPage) {
+      if (!existingFirst) {
+        tx.roots.create(firstKey, [
+          { children: [{ text: '' }], type: 'paragraph' },
+        ]);
+      } else if (hasPageNumberField(existingFirst)) {
+        tx.roots.replace(
+          firstKey,
+          stripPageNumberFieldsFromNodes(existingFirst) as never
+        );
+      }
+      nextDifferentFirstPage = true;
+      if (targetArea === 'header') {
+        nextHeaderRoots = { ...nextHeaderRoots, first: firstKey };
+      } else {
+        nextFooterRoots = { ...nextFooterRoots, first: firstKey };
+      }
+    } else if (existingFirst && isEmptyStory(existingFirst)) {
+      if (targetArea === 'header' && nextHeaderRoots?.first === firstKey) {
+        const { first: _drop, ...restHeader } = nextHeaderRoots;
+        nextHeaderRoots =
+          Object.keys(restHeader).length > 0 ? restHeader : undefined;
+      } else if (
+        targetArea === 'footer' &&
+        nextFooterRoots?.first === firstKey
+      ) {
+        const { first: _drop, ...restFooter } = nextFooterRoots;
+        nextFooterRoots =
+          Object.keys(restFooter).length > 0 ? restFooter : undefined;
+      }
+    }
+
+    tx.setField(
+      paginationPageField,
+      pageSettingsCodec.decode({
+        ...current,
+        ...(nextDifferentFirstPage !== undefined
+          ? { differentFirstPage: nextDifferentFirstPage }
+          : {}),
+        ...(nextFooterRoots ? { footerRoots: nextFooterRoots } : {}),
+        ...(nextHeaderRoots ? { headerRoots: nextHeaderRoots } : {}),
+        pageNumbering: {
+          position: targetArea,
+          showOnFirstPage,
+          startAt: safeStartAt,
+        },
+      })
+    );
+  });
+}
+
+/** Remove dynamic `PAGE` / `NUMPAGES` fields from header and footer story roots and reset `pageNumbering`. */
+export function removePageNumbers(editor: Editor, fallbackPage?: PageSettings) {
+  editor.update((tx) => {
+    const current =
+      tx.getField(paginationPageField) ??
+      fallbackPage ??
+      DEFAULT_PAGE_CHROME_SETTINGS;
+    const roots = tx.value().roots ?? {};
+
+    for (const [key, nodes] of Object.entries(roots)) {
+      if (
+        (key.startsWith('header:') || key.startsWith('footer:')) &&
+        hasPageNumberField(nodes)
+      ) {
+        tx.roots.replace(key, stripPageNumberFieldsFromNodes(nodes) as never);
+      }
+    }
+
+    const { pageNumbering: _removed, ...rest } = current;
+    tx.setField(paginationPageField, pageSettingsCodec.decode(rest));
+  });
+}
+
+/** Remove the header or footer story area from `layout.page` and clear its named roots. */
+export function removeStoryArea(
+  editor: Editor,
+  area: 'footer' | 'header',
+  _slot: 'default' | 'even' | 'first',
+  fallbackPage?: PageSettings
+) {
+  editor.update((tx) => {
+    const current =
+      tx.getField(paginationPageField) ??
+      fallbackPage ??
+      DEFAULT_PAGE_CHROME_SETTINGS;
+    const roots = tx.value().roots ?? {};
+    const keysToClear = new Set<string>();
+    const collectMap = (
+      map:
+        | Readonly<Partial<Record<'default' | 'even' | 'first', string>>>
+        | undefined
+    ) => {
+      if (!map) return;
+      for (const value of Object.values(map)) {
+        if (value) keysToClear.add(value);
+      }
+    };
+
+    collectMap(area === 'header' ? current.headerRoots : current.footerRoots);
+    for (const section of current.sections ?? []) {
+      collectMap(area === 'header' ? section.headerRoots : section.footerRoots);
+    }
+    for (const key of Object.keys(roots)) {
+      if (key.startsWith(`${area}:`)) {
+        keysToClear.add(key);
+      }
+    }
+
+    for (const rootKey of keysToClear) {
+      if (roots[rootKey] !== undefined) {
+        tx.roots.replace(rootKey, [
+          { children: [{ text: '' }], type: 'paragraph' },
+        ]);
+      }
+    }
+
+    const nextSections = current.sections?.map((section) => {
+      const {
+        footerRoots: secFooter,
+        headerRoots: secHeader,
+        ...secRest
+      } = section;
+      return area === 'header'
+        ? { ...secRest, ...(secFooter ? { footerRoots: secFooter } : {}) }
+        : { ...secRest, ...(secHeader ? { headerRoots: secHeader } : {}) };
+    });
+
+    const {
+      footerRoots: oldFooter,
+      headerRoots: oldHeader,
+      pageNumbering: oldNumbering,
+      sections: _oldSections,
+      ...rest
+    } = current;
+
+    tx.setField(
+      paginationPageField,
+      pageSettingsCodec.decode({
+        ...rest,
+        ...(area === 'header'
+          ? oldFooter
+            ? { footerRoots: oldFooter }
+            : {}
+          : oldHeader
+            ? { headerRoots: oldHeader }
+            : {}),
+        ...(oldNumbering && oldNumbering.position !== area
+          ? { pageNumbering: oldNumbering }
+          : {}),
+        ...(nextSections ? { sections: nextSections } : {}),
+      })
+    );
   });
 }

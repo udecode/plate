@@ -103,6 +103,16 @@ export type PageChromeMargins =
       top: number;
     }>;
 
+/** Header or footer band placement for dynamic page numbers. */
+export type PageChromeNumberPosition = 'footer' | 'header';
+
+/** Page numbering settings persisted in `layout.page` (position, first-page visibility, starting number). */
+export type PageChromeNumbering = Readonly<{
+  position?: PageChromeNumberPosition;
+  showOnFirstPage?: boolean;
+  startAt?: number;
+}>;
+
 /** Named document root IDs holding default, first-page, and even-page header or footer stories. */
 export type PageChromeStoryRoots = Readonly<{
   default?: string;
@@ -159,6 +169,7 @@ export type PageChromeSectionSettings = Readonly<{
   lineNumbers?: PageLineNumbersConfig;
   margins?: PageChromeMargins;
   orientation?: 'landscape' | 'portrait';
+  pageNumbering?: PageChromeNumbering;
   preset?: 'a4' | 'letter';
   size?: Readonly<{ heightPx: number; widthPx: number }>;
 }>;
@@ -176,6 +187,7 @@ export type PageChromePageSettings = Readonly<{
   headerRoots?: PageChromeStoryRoots;
   margins: PageChromeMargins;
   orientation?: 'landscape' | 'portrait';
+  pageNumbering?: PageChromeNumbering;
   preset: 'a4' | 'letter';
   sections?: readonly PageChromeSectionSettings[];
   size?: Readonly<{ heightPx: number; widthPx: number }>;
@@ -272,6 +284,12 @@ export type StructuralLineNumberSeal = Readonly<{
   lineNumberDigestSha256: string;
   sectionConfigs: readonly PageLineNumbersConfig[];
   totalLines: number;
+}>;
+
+/** Options for compiling browser `@media print` `@page` rules from live page settings and story roots. */
+export type PageChromeBrowserPrintCssOptions = Readonly<{
+  pageSettings?: PageChromePageSettings | null;
+  roots?: Readonly<Record<string, readonly PageChromeNodeLike[]>>;
 }>;
 
 /** Options for compiling print HTML or Typst output, including chrome config and classification banners. */
@@ -514,6 +532,42 @@ export function isSafeCoverImageUrl(
     }
   }
   return false;
+}
+
+/** Sanitizes raw page-numbering settings into a valid `PageChromeNumbering` object, or `undefined` when empty. */
+export function normalizePageNumbering(
+  input: unknown
+): PageChromeNumbering | undefined {
+  if (!isRecord(input)) return undefined;
+  const position: PageChromeNumberPosition | undefined =
+    input.position === 'header' || input.position === 'footer'
+      ? input.position
+      : undefined;
+  const showOnFirstPage =
+    typeof input.showOnFirstPage === 'boolean'
+      ? input.showOnFirstPage
+      : undefined;
+  const startAt =
+    typeof input.startAt === 'number' &&
+    Number.isSafeInteger(input.startAt) &&
+    input.startAt >= 0 &&
+    input.startAt <= 99_999
+      ? input.startAt
+      : undefined;
+
+  if (
+    position === undefined &&
+    showOnFirstPage === undefined &&
+    startAt === undefined
+  ) {
+    return undefined;
+  }
+
+  return {
+    ...(position !== undefined ? { position } : {}),
+    ...(showOnFirstPage !== undefined ? { showOnFirstPage } : {}),
+    ...(startAt !== undefined ? { startAt } : {}),
+  };
 }
 
 /** Sanitizes and bounds raw line-numbering config input into a valid `PageLineNumbersConfig`. */

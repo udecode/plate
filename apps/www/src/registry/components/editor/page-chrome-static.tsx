@@ -7,6 +7,7 @@ import {
   INLINE_CAPTION_LABELS,
   PAGELESS_WIDTH_PX,
   UNRESOLVED_CROSS_REF_LABEL,
+  compilePageChromeBrowserPrintCss,
   formatCrossRefLabel,
   isInlineCaptionKind,
   isSafeCoverImageUrl,
@@ -63,7 +64,7 @@ export function describeSectionBreak(node: unknown): string {
 function renderStoryInlines(
   nodes: readonly PageChromeNodeLike[] | undefined,
   base: string,
-  page: number | undefined,
+  page: number | null | undefined,
   pageCount: number | undefined
 ): React.ReactNode[] {
   return (nodes ?? []).map((node, offset) => {
@@ -83,8 +84,14 @@ function renderStoryInlines(
       );
     }
     if (node.type === 'field' && typeof node.wordInstruction === 'string') {
-      const instruction = node.wordInstruction.trim().split(/\s+/)[0];
+      const instruction = node.wordInstruction
+        .trim()
+        .split(/\s+/)[0]
+        ?.toUpperCase();
       const cached = typeof node.value === 'string' ? node.value : '';
+      if (instruction === 'PAGE' && page === null) {
+        return null;
+      }
       const value =
         instruction === 'PAGE' && page !== undefined
           ? String(page)
@@ -117,19 +124,20 @@ export function StoryPreview({
 }: {
   className?: string;
   nodes: readonly PageChromeNodeLike[];
-  page?: number;
+  page?: number | null;
   pageCount?: number;
 }) {
   return (
     <div className={className} data-slot="page-chrome-story-preview">
       {nodes.map((block, offset) => {
         const path = String(offset);
+        const align = block.textAlign ?? block.align;
         return (
           <p
             className={cn(
               'm-0 min-h-[1lh]',
-              block.align === 'center' && 'text-center',
-              (block.align === 'right' || block.align === 'end') && 'text-end'
+              align === 'center' && 'text-center',
+              (align === 'right' || align === 'end') && 'text-end'
             )}
             key={path}
           >
@@ -320,6 +328,12 @@ export function PageChromeStatic({
     ? watermarkImageSrc(chrome.watermark)
     : null;
   const width = PAGELESS_WIDTH_PX[chrome?.pagelessWidth ?? 'medium'];
+  const printCss = settings
+    ? compilePageChromeBrowserPrintCss({
+        pageSettings: settings,
+        roots: document?.roots,
+      })
+    : '';
 
   return (
     <div
@@ -328,6 +342,9 @@ export function PageChromeStatic({
       style={{ maxWidth: width ?? undefined }}
     >
       <style>{PAGE_CHROME_PRINT_CSS}</style>
+      {printCss && (
+        <style data-slot="page-chrome-print-style">{printCss}</style>
+      )}
       {cover &&
         isSafeCoverImageUrl(cover.url) && (
           // oxlint-disable-next-line nextjs/no-img-element -- Static HTML export renders the vetted cover URL without the Next image loader.

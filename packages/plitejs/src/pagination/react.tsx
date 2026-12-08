@@ -61,6 +61,7 @@ import type {
 import {
   blockFlowFlags,
   buildPageLayoutSnapshot,
+  type ChromeMarginInsets,
   computeIncrementalPageBreaks,
   computePageBreaks,
   computeSparseTableRowSpanGroups,
@@ -83,6 +84,7 @@ import {
   type SlicerBlockInput,
   type TableRowCellSpan,
   totalPagesHeight,
+  withEffectiveChromeMargins,
 } from './page-slicer.internal';
 
 export type {
@@ -93,6 +95,8 @@ export type {
   PageLayoutPage,
   PageLayoutSnapshot,
   PageMargins,
+  PageNumbering,
+  PageNumberPosition,
   PageOrientation,
   PagePreset,
   PageRect,
@@ -2075,6 +2079,182 @@ const clearEditablePaginationAttrs = (editable: HTMLElement) => {
   editable.removeAttribute('data-editor-pagination-measuring');
 };
 
+const attachChromeBandObservers = ({
+  breaksEl,
+  editableRef,
+  editor,
+  mountedHost,
+  setChromeInsets,
+}: {
+  breaksEl: HTMLDivElement;
+  editableRef: React.RefObject<HTMLElement | null>;
+  editor: EditorType;
+  mountedHost: HTMLElement | null;
+  setChromeInsets: React.Dispatch<React.SetStateAction<ChromeMarginInsets>>;
+}): (() => void) => {
+  let disposed = false;
+  let rafId: number | null = null;
+  let measuring = false;
+  const mutationObserverRef: { current: MutationObserver | null } = {
+    current: null,
+  };
+
+  const measureNow = () => {
+    if (disposed || measuring) return;
+    const headerEls = breaksEl.querySelectorAll<HTMLElement>(
+      '[data-editor-page-header]'
+    );
+    const footerEls = breaksEl.querySelectorAll<HTMLElement>(
+      '[data-editor-page-footer]'
+    );
+
+    if (headerEls.length === 0 && footerEls.length === 0) return;
+
+    const host = editableRef.current ?? mountedHost;
+    const zoom = host ? resolveZoom(host) : 1;
+    const saved: Array<readonly [HTMLElement, string, string]> = [];
+
+    measuring = true;
+    for (const el of headerEls) {
+      saved.push([el, el.style.height, el.style.overflow]);
+      el.style.height = 'auto';
+      el.style.overflow = 'visible';
+    }
+    for (const el of footerEls) {
+      saved.push([el, el.style.height, el.style.overflow]);
+      el.style.height = 'auto';
+      el.style.overflow = 'visible';
+    }
+
+    let nextHeader = 0;
+    let nextFooter = 0;
+
+    try {
+      for (const el of headerEls) {
+        const rectH = el.getBoundingClientRect().height / zoom;
+        const intrinsic = Math.max(rectH, el.scrollHeight);
+
+        if (Number.isFinite(intrinsic) && intrinsic > nextHeader) {
+          nextHeader = Math.ceil(intrinsic);
+        }
+      }
+      for (const el of footerEls) {
+        const rectH = el.getBoundingClientRect().height / zoom;
+        const intrinsic = Math.max(rectH, el.scrollHeight);
+
+        if (Number.isFinite(intrinsic) && intrinsic > nextFooter) {
+          nextFooter = Math.ceil(intrinsic);
+        }
+      }
+    } finally {
+      for (const [el, prevHeight, prevOverflow] of saved) {
+        el.style.height = prevHeight;
+        el.style.overflow = prevOverflow;
+      }
+      mutationObserverRef.current?.takeRecords();
+      measuring = false;
+    }
+
+    setChromeInsets((prev) =>
+      Math.abs((prev.headerHeight ?? 0) - nextHeader) < 1 &&
+      Math.abs((prev.footerHeight ?? 0) - nextFooter) < 1
+        ? prev
+        : { footerHeight: nextFooter, headerHeight: nextHeader }
+    );
+  };
+
+  const scheduleMeasure = () => {
+    if (disposed || measuring || rafId !== null) return;
+    const win = breaksEl.ownerDocument.defaultView;
+
+    if (win?.requestAnimationFrame) {
+      rafId = win.requestAnimationFrame(() => {
+        rafId = null;
+        measureNow();
+      });
+    } else {
+      measureNow();
+    }
+  };
+
+  const resizeObserver =
+    typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => {
+          if (!measuring) scheduleMeasure();
+        })
+      : null;
+  const observedBandChildren = new Set<Element>();
+  const syncBandObservers = () => {
+    if (!resizeObserver) return;
+    const nextTargets = new Set<Element>();
+
+    for (const band of breaksEl.querySelectorAll(
+      '[data-editor-page-header], [data-editor-page-footer]'
+    )) {
+      const child = band.firstElementChild;
+
+      if (child) {
+        nextTargets.add(child);
+        if (!observedBandChildren.has(child)) {
+          resizeObserver.observe(child);
+          observedBandChildren.add(child);
+        }
+      }
+    }
+    for (const prev of Array.from(observedBandChildren)) {
+      if (!nextTargets.has(prev)) {
+        resizeObserver.unobserve(prev);
+        observedBandChildren.delete(prev);
+      }
+    }
+  };
+
+  const mutationObserver =
+    typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(() => {
+          if (measuring) return;
+          syncBandObservers();
+          scheduleMeasure();
+        })
+      : null;
+
+  mutationObserverRef.current = mutationObserver;
+  mutationObserver?.observe(breaksEl, {
+    characterData: true,
+    childList: true,
+    subtree: true,
+  });
+
+  const unsubscribeCommit = editor.subscribeCommit(({ changed }) => {
+    if (!changed.has('document')) return;
+    scheduleMeasure();
+  });
+
+  const doc = breaksEl.ownerDocument;
+  const win = doc.defaultView;
+
+  win?.addEventListener('resize', scheduleMeasure);
+  doc.fonts?.addEventListener?.('loadingdone', scheduleMeasure);
+
+  syncBandObservers();
+  measureNow();
+
+  return () => {
+    disposed = true;
+    if (rafId !== null) {
+      win?.cancelAnimationFrame?.(rafId);
+      rafId = null;
+    }
+    unsubscribeCommit();
+    mutationObserver?.disconnect();
+    mutationObserverRef.current = null;
+    resizeObserver?.disconnect();
+    observedBandChildren.clear();
+    win?.removeEventListener('resize', scheduleMeasure);
+    doc.fonts?.removeEventListener?.('loadingdone', scheduleMeasure);
+  };
+};
+
 /**
  * Zero-remount native-DOM pagination surface wrapping an ordinary Plite
  * `<EditorContent ref={editableRef} />`. Keeps `{children}` at a stable React
@@ -2169,6 +2349,9 @@ export function PaginationSurface({
       ...(rawSettings.orientation !== undefined
         ? { orientation: rawSettings.orientation }
         : {}),
+      ...(rawSettings.pageNumbering !== undefined
+        ? { pageNumbering: rawSettings.pageNumbering }
+        : {}),
       preset: rawSettings.preset,
       ...(rawSettings.sections !== undefined && rawSettings.sections.length > 0
         ? { sections: rawSettings.sections }
@@ -2176,9 +2359,22 @@ export function PaginationSurface({
       ...(rawSettings.size !== undefined ? { size: rawSettings.size } : {}),
     };
   }, [rawSettings]);
+  const [chromeInsets, setChromeInsets] = useState<ChromeMarginInsets>({
+    footerHeight: 0,
+    headerHeight: 0,
+  });
+  const breaksRef = useRef<HTMLDivElement | null>(null);
+  const hasChromeBands = Boolean(renderHeader || renderFooter);
+  const layoutSettings = useMemo(
+    () =>
+      enabled && hasChromeBands
+        ? withEffectiveChromeMargins(settings, chromeInsets, pageGap)
+        : settings,
+    [chromeInsets, enabled, hasChromeBands, pageGap, settings]
+  );
   const metrics = useMemo(
-    () => resolveSectionPageMetrics(settings, 0, pageGap),
-    [pageGap, settings]
+    () => resolveSectionPageMetrics(layoutSettings, 0, pageGap),
+    [layoutSettings, pageGap]
   );
 
   const rowBreakStore = useMemo(() => createRowBreakStore(), []);
@@ -2854,7 +3050,7 @@ export function PaginationSurface({
       // measure ONLY dirty blocks and their immediate neighbors instead of all N blocks.
       const canUseSparseIncremental =
         !isChildVirtualized &&
-        !settingsHasMultiColumn(settings) &&
+        !settingsHasMultiColumn(layoutSettings) &&
         mode === 'incremental' &&
         prev !== null &&
         !hasTableRef.current &&
@@ -2997,7 +3193,7 @@ export function PaginationSurface({
           sparseItems,
           dirtyIndices,
           metrics,
-          settings,
+          layoutSettings,
           { trustedPrefix: true }
         );
 
@@ -3079,7 +3275,7 @@ export function PaginationSurface({
         const styleHash = computeStyleHash(
           editable,
           metrics,
-          settings,
+          layoutSettings,
           zoom,
           fontEpochRef.current
         );
@@ -3122,7 +3318,7 @@ export function PaginationSurface({
       const styleHash = computeStyleHash(
         editable,
         metrics,
-        settings,
+        layoutSettings,
         zoom,
         fontEpochRef.current
       );
@@ -3182,9 +3378,19 @@ export function PaginationSurface({
           pendingResidualSync = false;
           virtualConvergenceRef.current = 0;
           applyRootMetrics(metrics.pageHeight);
+          const emptyPages =
+            layoutSettings === settings
+              ? undefined
+              : buildPageLayoutSnapshot(
+                  1,
+                  layoutSettings,
+                  pageGap,
+                  undefined,
+                  true
+                ).pages;
           publish(
             editable,
-            buildPageLayoutSnapshot(1, settings, pageGap, undefined, true)
+            buildPageLayoutSnapshot(1, settings, pageGap, emptyPages, true)
           );
           setPagedPlanVersion((v) => v + 1);
           return;
@@ -3198,7 +3404,7 @@ export function PaginationSurface({
 
         gapSheet.prepareColumnSlots(
           pagedId,
-          settings,
+          layoutSettings,
           pageGap,
           elements,
           (el, domIdx) => {
@@ -3454,17 +3660,17 @@ export function PaginationSurface({
                     slicePrefix,
                     [lastSolvedEnd, tableIndex],
                     metrics,
-                    settings,
+                    layoutSettings,
                     { trustedPrefix: true }
                   )
-                : computePageBreaks(slicePrefix, metrics, settings);
+                : computePageBreaks(slicePrefix, metrics, layoutSettings);
 
             const tPageIdx = probeState.blockPages[tableIndex] ?? 0;
             const prevTablePage =
               tableIndex > 0 ? (probeState.blockPages[tableIndex - 1] ?? 0) : 0;
             const tPage = probeState.pages[tPageIdx];
             const tMetrics = resolveSectionPageMetrics(
-              settings,
+              layoutSettings,
               tPage?.sectionIndex ?? 0,
               pageGap
             );
@@ -3522,10 +3728,10 @@ export function PaginationSurface({
                 items,
                 dirtyIndices,
                 metrics,
-                settings,
+                layoutSettings,
                 { trustedPrefix: true }
               )
-            : computePageBreaks(items, metrics, settings);
+            : computePageBreaks(items, metrics, layoutSettings);
 
         sliceStateRef.current = nextState;
         measuredKeysRef.current = nextMeasuredKeys;
@@ -3549,7 +3755,7 @@ export function PaginationSurface({
         applyRootMetrics(totalPagesHeight(nextState.pages, metrics));
         gapSheet.syncColumnAssignments(
           pagedId,
-          settings,
+          layoutSettings,
           pageGap,
           nextState,
           (key) => blockByKey.get(key)
@@ -3700,9 +3906,19 @@ export function PaginationSurface({
         heightMapRef.current = createHeightMap([], { defaultBlockHeight: 32 });
         measuredKeysRef.current.clear();
         applyRootMetrics(metrics.pageHeight);
+        const emptyPages =
+          layoutSettings === settings
+            ? undefined
+            : buildPageLayoutSnapshot(
+                1,
+                layoutSettings,
+                pageGap,
+                undefined,
+                true
+              ).pages;
         publish(
           editable,
-          buildPageLayoutSnapshot(1, settings, pageGap, undefined, true)
+          buildPageLayoutSnapshot(1, settings, pageGap, emptyPages, true)
         );
         return;
       }
@@ -3711,7 +3927,7 @@ export function PaginationSurface({
 
       hasTableRef.current = hasAnyTable;
 
-      gapSheet.prepareColumnSlots(pagedId, settings, pageGap, elements);
+      gapSheet.prepareColumnSlots(pagedId, layoutSettings, pageGap, elements);
 
       // Single-pass DOM read without toggling `data-editor-pagination-measuring`;
       // natural table height subtracts mounted `[data-editor-page-gap-row]` heights.
@@ -3735,7 +3951,7 @@ export function PaginationSurface({
       const nextMeasuredKeys = new Set<string>();
       const fullPassBreakChecks: PendingBreakMarginCheck[] = [];
       const docView = editable.ownerDocument.defaultView;
-      const isMultiCol = settingsHasMultiColumn(settings);
+      const isMultiCol = settingsHasMultiColumn(layoutSettings);
       let prevComputedMarginBottom = 0;
 
       for (let i = 0; i < elements.length; i += 1) {
@@ -3862,10 +4078,10 @@ export function PaginationSurface({
                   slicePrefix,
                   [lastSolvedEnd, tableIndex],
                   metrics,
-                  settings,
+                  layoutSettings,
                   { trustedPrefix: true }
                 )
-              : computePageBreaks(slicePrefix, metrics, settings);
+              : computePageBreaks(slicePrefix, metrics, layoutSettings);
 
           const tableStartY = probeState.blockTops[tableIndex] ?? 0;
           const tablePageIndex = probeState.blockPages[tableIndex] ?? 0;
@@ -3874,7 +4090,7 @@ export function PaginationSurface({
           const tablePage = probeState.pages[tablePageIndex];
           const tableSectionMetrics = tablePage
             ? resolveSectionPageMetrics(
-                settings,
+                layoutSettings,
                 tablePage.sectionIndex,
                 pageGap
               )
@@ -3962,10 +4178,10 @@ export function PaginationSurface({
               items,
               dirtyIndices,
               metrics,
-              settings,
+              layoutSettings,
               { trustedPrefix: true }
             )
-          : computePageBreaks(items, metrics, settings);
+          : computePageBreaks(items, metrics, layoutSettings);
 
       sliceStateRef.current = nextState;
       measuredKeysRef.current = nextMeasuredKeys;
@@ -3981,7 +4197,7 @@ export function PaginationSurface({
       applyRootMetrics(totalPagesHeight(nextState.pages, metrics));
       gapSheet.syncColumnAssignments(
         pagedId,
-        settings,
+        layoutSettings,
         pageGap,
         nextState,
         (key) => blockByKey.get(key)
@@ -4382,7 +4598,7 @@ export function PaginationSurface({
         const styleHash = computeStyleHash(
           editable,
           metrics,
-          settings,
+          layoutSettings,
           zoom,
           fontEpochRef.current
         );
@@ -4454,6 +4670,7 @@ export function PaginationSurface({
     editor,
     enabled,
     hasVirtualizedChild,
+    layoutSettings,
     metrics,
     mountedHost,
     notifyAnchorListeners,
@@ -4727,6 +4944,32 @@ export function PaginationSurface({
     [pages, visiblePageRange.endIndex, visiblePageRange.startIndex]
   );
 
+  // Measure mounted header/footer chrome bands and feed max intrinsic heights
+  // back into effective top/bottom page margins (clamped in `applyChromeMarginInsets`).
+  useLayoutEffect(() => {
+    if (!enabled || !hasChromeBands) return undefined;
+
+    const breaksEl = breaksRef.current;
+
+    if (!breaksEl) return undefined;
+
+    return attachChromeBandObservers({
+      breaksEl,
+      editableRef,
+      editor,
+      mountedHost,
+      setChromeInsets,
+    });
+  }, [
+    editableRef,
+    editor,
+    enabled,
+    hasChromeBands,
+    mountedHost,
+    settings,
+    visiblePages,
+  ]);
+
   return (
     <TableRowPageBreakContext value={rowBreakStore}>
       <div
@@ -4829,6 +5072,7 @@ export function PaginationSurface({
         {enabled ? (
           <div
             data-editor-page-breaks="true"
+            ref={breaksRef}
             style={{
               height: totalHeight,
               left: `max(0px, calc(50% - ${surfaceWidth / 2}px))`,

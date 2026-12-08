@@ -19,6 +19,7 @@ import {
   MAX_TREE_NODES,
   normalizeBookmarkSlug,
   normalizeLineNumbersConfig,
+  normalizePageNumbering,
   PAGE_CHROME_CROSS_REF_TYPE,
   PAGE_CHROME_INLINE_CAPTION_TYPE,
   PAGE_CHROME_SECTION_BREAK_TYPE,
@@ -27,6 +28,7 @@ import {
   type PageChromeDocumentLike,
   type PageChromeMargins,
   type PageChromeNodeLike,
+  type PageChromeNumberPosition,
   type PageChromePageSettings,
   type PageChromeSectionBreakType,
   type PageChromeSectionSettings,
@@ -107,6 +109,7 @@ const parseSectionSettings = (
   const lineNumbers = isRecord(raw.lineNumbers)
     ? normalizeLineNumbersConfig(raw.lineNumbers)
     : undefined;
+  const pageNumbering = normalizePageNumbering(raw.pageNumbering);
   return {
     ...(afterBlockIndex !== undefined ? { afterBlockIndex } : {}),
     ...(breakType ? { breakType } : {}),
@@ -116,6 +119,7 @@ const parseSectionSettings = (
     ...(lineNumbers ? { lineNumbers } : {}),
     ...(margins !== undefined ? { margins } : {}),
     ...(orientation ? { orientation } : {}),
+    ...(pageNumbering ? { pageNumbering } : {}),
     ...(preset ? { preset } : {}),
   };
 };
@@ -135,6 +139,7 @@ export function decodePageChromeSettings(
       : undefined;
   const headerRoots = parseStoryRoots(raw.headerRoots);
   const footerRoots = parseStoryRoots(raw.footerRoots);
+  const pageNumbering = normalizePageNumbering(raw.pageNumbering);
   const sections = Array.isArray(raw.sections)
     ? raw.sections
         .map(parseSectionSettings)
@@ -151,6 +156,7 @@ export function decodePageChromeSettings(
     ...(headerRoots ? { headerRoots } : {}),
     margins,
     ...(orientation ? { orientation } : {}),
+    ...(pageNumbering ? { pageNumbering } : {}),
     preset,
     ...(sections && sections.length > 0 ? { sections } : {}),
   };
@@ -215,6 +221,9 @@ export function resolveEffectivePageSections(
         headerRoots: effectiveBase.headerRoots,
         margins: effectiveBase.margins,
         orientation: effectiveBase.orientation ?? 'portrait',
+        ...(effectiveBase.pageNumbering
+          ? { pageNumbering: effectiveBase.pageNumbering }
+          : {}),
         preset: effectiveBase.preset,
       },
     ];
@@ -230,6 +239,9 @@ export function resolveEffectivePageSections(
     headerRoots: effectiveBase.headerRoots,
     margins: effectiveBase.margins,
     orientation: effectiveBase.orientation ?? 'portrait',
+    ...(effectiveBase.pageNumbering
+      ? { pageNumbering: effectiveBase.pageNumbering }
+      : {}),
     preset: effectiveBase.preset,
   });
 
@@ -239,6 +251,8 @@ export function resolveEffectivePageSections(
     const next = breakIndices[i + 1];
     const parsed = parseSectionSettings(current.node);
     const isFinal = next === undefined;
+    const sectionPageNumbering =
+      parsed?.pageNumbering ?? effectiveBase.pageNumbering;
     result.push({
       ...(!isFinal ? { afterBlockIndex: next.index } : {}),
       breakType: parsed?.breakType ?? 'nextPage',
@@ -253,6 +267,7 @@ export function resolveEffectivePageSections(
       margins: parsed?.margins ?? effectiveBase.margins,
       orientation:
         parsed?.orientation ?? effectiveBase.orientation ?? 'portrait',
+      ...(sectionPageNumbering ? { pageNumbering: sectionPageNumbering } : {}),
       preset: parsed?.preset ?? effectiveBase.preset,
     });
   }
@@ -336,6 +351,62 @@ export function resolvePageHeaderFooterRoots(
     footerRoot: pick(section?.footerRoots, pageSettings.footerRoots),
     headerRoot: pick(section?.headerRoots, pageSettings.headerRoots),
     slot,
+  };
+}
+
+/** Resolved display number and numbering settings for one rendered page. */
+export type ResolvedPageNumberDisplay = Readonly<{
+  pageCount: number;
+  pageNumber: number | null;
+  position: PageChromeNumberPosition;
+  showOnFirstPage: boolean;
+  startAt: number;
+}>;
+
+/**
+ * Resolves the displayed page number for a rendered page index, honoring
+ * `pageNumbering.startAt` and `pageNumbering.showOnFirstPage` at section or
+ * document scope. Returns `pageNumber: null` when suppressed on the first page.
+ */
+export function resolvePageNumberDisplay(
+  input: Readonly<{
+    pageCount: number;
+    pageIndex: number;
+    pageSettings: PageChromePageSettings;
+    section?: PageChromeSectionSettings;
+    sectionPageIndex: number;
+  }>
+): ResolvedPageNumberDisplay {
+  const { pageCount, pageIndex, pageSettings, section, sectionPageIndex } =
+    input;
+  const docNumbering = pageSettings.pageNumbering;
+  const secNumbering = section?.pageNumbering;
+  const position: PageChromeNumberPosition =
+    secNumbering?.position ?? docNumbering?.position ?? 'footer';
+  const showOnFirstPage =
+    secNumbering?.showOnFirstPage ?? docNumbering?.showOnFirstPage ?? true;
+  const startAt = secNumbering?.startAt ?? docNumbering?.startAt ?? 1;
+
+  if (!showOnFirstPage && sectionPageIndex === 0) {
+    return {
+      pageCount,
+      pageNumber: null,
+      position,
+      showOnFirstPage,
+      startAt,
+    };
+  }
+
+  const baseIndex =
+    secNumbering?.startAt !== undefined ? sectionPageIndex : pageIndex;
+  const offset = showOnFirstPage ? 0 : 1;
+
+  return {
+    pageCount,
+    pageNumber: startAt + Math.max(0, baseIndex - offset),
+    position,
+    showOnFirstPage,
+    startAt,
   };
 }
 

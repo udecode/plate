@@ -2,17 +2,21 @@
 
 import { cn } from 'cn';
 import {
-  HashIcon,
+  ChevronDownIcon,
   FileTextIcon,
+  HashIcon,
+  ListOrderedIcon,
   RefreshCwIcon,
-  ScrollTextIcon,
   ScissorsIcon,
+  ScrollTextIcon,
   SlidersHorizontalIcon,
+  Trash2Icon,
   TriangleAlertIcon,
 } from 'lucide-react';
 import {
   type PageChromeConfig,
   type PageChromeNodeLike,
+  type PageChromeNumberPosition,
   type PageLineNumbersConfig,
   type PagelessWidthPreset,
   type WatermarkLayout,
@@ -23,11 +27,13 @@ import {
   PAGELESS_WIDTH_PRESETS,
   PAGELESS_WIDTH_PX,
   UNRESOLVED_CROSS_REF_LABEL,
+  compilePageChromeBrowserPrintCss,
   formatCrossRefLabel,
   isInlineCaptionKind,
   isSafeCoverImageUrl,
   projectPageSettingsFromNodes,
   resolvePageHeaderFooterRoots,
+  resolvePageNumberDisplay,
 } from 'platejs/page-chrome';
 import {
   type PageMargins,
@@ -63,6 +69,22 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -88,12 +110,17 @@ import {
   BaseTableOfCaptionsPlugin,
   PAGE_CHROME_BOOKMARK_TARGET_PLUGINS,
   PAGE_CHROME_PRINT_CSS,
+  applyPageNumberSettings,
+  createPageChromeFieldNode,
   getCaptionBookmark,
   getCaptionNumber,
+  hasPageNumberField,
   insertSectionBreak,
   readPageChromeIndex,
   readSectionBreakProps,
   refreshPageChrome,
+  removePageNumbers,
+  removeStoryArea,
   transformPageChromeBookmarkProps,
   updateSectionBreak,
 } from './page-chrome-plugin';
@@ -221,13 +248,17 @@ function resolvePagedFitLayout({
 const PageChromeContext = React.createContext<{
   active: ActiveStory | null;
   chrome: ChromeState;
+  pageNumbersOpen: boolean;
   setActive: React.Dispatch<React.SetStateAction<ActiveStory | null>>;
   setChrome: (patch: Partial<ChromeState>) => void;
+  setPageNumbersOpen: React.Dispatch<React.SetStateAction<boolean>>;
 }>({
   active: null,
   chrome: DEFAULT_CHROME,
+  pageNumbersOpen: false,
   setActive: () => {},
   setChrome: () => {},
+  setPageNumbersOpen: () => {},
 });
 
 export const usePageChrome = () => React.use(PageChromeContext);
@@ -247,15 +278,18 @@ export function PageChromeWorkspace({
     watermark: initialChrome?.watermark ?? DEFAULT_WATERMARK_CONFIG,
   }));
   const [active, setActive] = React.useState<ActiveStory | null>(null);
+  const [pageNumbersOpen, setPageNumbersOpen] = React.useState(false);
   const value = React.useMemo(
     () => ({
       active,
       chrome,
+      pageNumbersOpen,
       setActive,
       setChrome: (patch: Partial<ChromeState>) =>
         setChromeState((prev) => ({ ...prev, ...patch })),
+      setPageNumbersOpen,
     }),
-    [active, chrome]
+    [active, chrome, pageNumbersOpen]
   );
 
   return <PageChromeContext value={value}>{children}</PageChromeContext>;
@@ -278,7 +312,7 @@ const usePageSettings = (): PageSettings => {
 };
 
 /** Point a story slot at its root, creating the root on first use. */
-function ensureStoryRoots(
+export function ensureStoryRoots(
   editor: Editor,
   slot: 'default' | 'even' | 'first',
   patch: Partial<PageSettings> = {}
@@ -322,26 +356,72 @@ function sectionLineNumbers(
 
 export function PageChromeStoryEditor({
   area,
+  differentFirstPage = false,
   label,
   pageCount,
   pageIndex,
+  pageNumber,
   rootKey,
+  slot = 'default',
 }: {
   area: StoryArea;
+  differentFirstPage?: boolean;
   label: string;
   pageCount: number;
   pageIndex: number;
+  pageNumber?: number | null;
   rootKey: string;
+  slot?: 'default' | 'even' | 'first';
 }) {
   const editor = useEditor();
   const modelEditor = useModelEditor();
-  const { active, setActive } = usePageChrome();
+  const { active, setActive, setPageNumbersOpen } = usePageChrome();
   const ref = React.useRef<HTMLDivElement>(null);
   const initialPoint =
     active?.area === area && active.pageIndex === pageIndex
       ? active.point
       : undefined;
   const consumedPointRef = React.useRef<StoryActivationPoint | null>(null);
+  const effectivePageNumber =
+    pageNumber === undefined ? pageIndex + 1 : pageNumber;
+
+  const insertPageToken = (instruction: 'NUMPAGES' | 'PAGE') => {
+    const fallbackValue =
+      instruction === 'PAGE'
+        ? String(effectivePageNumber ?? pageIndex + 1)
+        : String(pageCount);
+    const token = createPageChromeFieldNode(
+      instruction,
+      fallbackValue,
+      `${area}_${slot}_${Date.now().toString(36)}`
+    );
+
+    modelEditor.update((tx) => {
+      const selection = tx.selection();
+      if (selection && tx.view.root() === rootKey) {
+        tx.nodes.insert(token as never);
+        return;
+      }
+      const existing = tx.value().roots?.[rootKey];
+      const next = Array.isArray(existing)
+        ? (structuredClone(existing) as Array<Record<string, unknown>>)
+        : [];
+      const last = next.at(-1);
+      if (last && Array.isArray(last.children)) {
+        last.children = [...last.children, token, { text: '' }];
+      } else {
+        next.push({
+          children: [{ text: '' }, token, { text: '' }],
+          type: 'paragraph',
+        });
+      }
+      tx.roots.replace(rootKey, next as never);
+    });
+    const editable =
+      modelEditor.api.dom.editable(rootKey) ??
+      ref.current?.querySelector<HTMLElement>('[data-editor="true"]');
+    editable?.focus({ preventScroll: true });
+  };
 
   React.useLayoutEffect(() => {
     if (!initialPoint || consumedPointRef.current === initialPoint) return;
@@ -411,9 +491,14 @@ export function PageChromeStoryEditor({
 
   return (
     <div
-      className="flex min-w-0 flex-col gap-0.5"
+      className="flex min-w-0 flex-col gap-1"
       data-page-count={pageCount}
-      data-page-number={pageIndex + 1}
+      data-page-number={
+        effectivePageNumber === null ? '' : String(effectivePageNumber)
+      }
+      data-page-number-hidden={
+        effectivePageNumber === null ? 'true' : undefined
+      }
       data-slot="page-chrome-story-editor"
       ref={ref}
       onBlur={(event) => {
@@ -421,18 +506,104 @@ export function PageChromeStoryEditor({
         if (
           next instanceof Element &&
           !event.currentTarget.contains(next) &&
-          !next.closest('[data-slot=page-chrome-setup]')
+          !next.closest(
+            '[data-slot=page-chrome-setup],[data-slot=page-chrome-options],[data-slot=page-numbers-dialog],[role=menu],[role=dialog]'
+          )
         ) {
           setActive(null);
         }
       }}
     >
-      <span
-        className="text-xs leading-4 font-medium text-muted-foreground select-none"
-        data-slot="page-chrome-story-label"
-      >
-        {label} · Esc to return
-      </span>
+      <div className="flex items-center justify-between gap-2">
+        <span
+          className="truncate text-xs leading-4 font-medium text-muted-foreground select-none"
+          data-slot="page-chrome-story-label"
+        >
+          {label} · Esc to return
+        </span>
+        <div
+          aria-label={`${area === 'header' ? 'Header' : 'Footer'} controls`}
+          className="flex shrink-0 items-center gap-2"
+          role="toolbar"
+          tabIndex={-1}
+          onMouseDown={(event) => event.stopPropagation()}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <div className="inline-flex items-center gap-1.5">
+            <Checkbox
+              aria-label="Different first page"
+              checked={differentFirstPage}
+              className="size-3.5"
+              id={`page-chrome-diff-first-${area}-${pageIndex}`}
+              onCheckedChange={(checked) => {
+                const nextOn = checked === true;
+                if (nextOn) {
+                  ensureStoryRoots(editor, 'first', {
+                    differentFirstPage: true,
+                  });
+                } else {
+                  const current = editor.plugin(PaginationPlugin).api.getPage();
+                  editor.plugin(PaginationPlugin).api.setPage({
+                    ...current,
+                    differentFirstPage: false,
+                  });
+                }
+              }}
+            />
+            <Label
+              className="hidden cursor-pointer text-xs leading-4 font-normal text-muted-foreground select-none sm:inline"
+              htmlFor={`page-chrome-diff-first-${area}-${pageIndex}`}
+            >
+              Different first page
+            </Label>
+          </div>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                aria-label={`${area === 'header' ? 'Header' : 'Footer'} options`}
+                className="h-5 gap-0.5 px-1.5 text-xs text-muted-foreground"
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                Options
+                <ChevronDownIcon className="size-3" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="w-44"
+              data-slot="page-chrome-options"
+            >
+              <DropdownMenuItem onSelect={() => setPageNumbersOpen(true)}>
+                <ListOrderedIcon className="size-3.5" />
+                Page numbers
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => insertPageToken('PAGE')}>
+                <HashIcon className="size-3.5" />
+                Insert page number
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => insertPageToken('NUMPAGES')}>
+                <FileTextIcon className="size-3.5" />
+                Insert page count
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() => {
+                  const current = editor.plugin(PaginationPlugin).api.getPage();
+                  removeStoryArea(editor, area, slot, current);
+                  setActive(null);
+                  editor.api.dom.focus();
+                }}
+              >
+                <Trash2Icon className="size-3.5" />
+                Remove {area}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
       <EditorContent
         aria-label={label}
         autoFocus={!initialPoint}
@@ -452,7 +623,7 @@ export function PageChromeStoryEditor({
   );
 }
 
-function StoryBand({
+export function PageChromeStoryBand({
   area,
   props,
 }: {
@@ -465,11 +636,19 @@ function StoryBand({
   const { page, pageCount, settings } = props;
   const sectionIndex = props.sectionIndex ?? 0;
   const section = props.section ?? settings.sections?.[sectionIndex];
+  const sectionPageIndex = props.sectionPageIndex ?? page.index;
   const resolved = resolvePageHeaderFooterRoots({
     pageIndex: page.index,
     pageSettings: settings,
     section,
-    sectionPageIndex: props.sectionPageIndex ?? page.index,
+    sectionPageIndex,
+  });
+  const numbering = resolvePageNumberDisplay({
+    pageCount,
+    pageIndex: page.index,
+    pageSettings: settings,
+    section,
+    sectionPageIndex,
   });
   const rootKey = area === 'header' ? resolved.headerRoot : resolved.footerRoot;
   const nodes = useEditorSelector(
@@ -491,6 +670,19 @@ function StoryBand({
     nodes !== undefined &&
     active?.area === area &&
     active.pageIndex === page.index;
+  const differentFirstPage = Boolean(
+    section?.differentFirstPage ?? settings.differentFirstPage
+  );
+
+  const activateBand = (event?: React.MouseEvent<HTMLElement>) => {
+    if (readOnly) return;
+    if (!rootKey) ensureStoryRoots(editor, resolved.slot);
+    setActive({
+      area,
+      pageIndex: page.index,
+      ...(event ? { point: getStoryActivationPoint(event) } : {}),
+    });
+  };
 
   return (
     <div
@@ -498,23 +690,31 @@ function StoryBand({
         'group/story flex h-full flex-col',
         editing
           ? area === 'header'
-            ? 'justify-end pb-1.5'
-            : 'justify-start pt-1.5'
+            ? 'justify-end pt-2 pb-1.5'
+            : 'justify-start pt-1.5 pb-2'
           : area === 'header'
-            ? 'justify-end pb-4'
-            : 'justify-start pt-4'
+            ? 'justify-end pt-2 pb-4'
+            : 'justify-start pt-4 pb-2'
       )}
       data-slot={`page-chrome-${area}`}
       data-state={editing ? 'editing' : 'idle'}
       style={{ paddingLeft: margins.left, paddingRight: margins.right }}
+      onDoubleClick={(event) => {
+        if (editing || readOnly) return;
+        event.stopPropagation();
+        activateBand();
+      }}
     >
       {editing ? (
         <PageChromeStoryEditor
           area={area}
+          differentFirstPage={differentFirstPage}
           label={label}
           pageCount={pageCount}
           pageIndex={page.index}
+          pageNumber={numbering.pageNumber}
           rootKey={rootKey}
+          slot={resolved.slot}
         />
       ) : (
         <button
@@ -526,23 +726,18 @@ function StoryBand({
           onMouseDown={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            if (!rootKey) ensureStoryRoots(editor, resolved.slot);
-            setActive({
-              area,
-              pageIndex: page.index,
-              point: getStoryActivationPoint(event),
-            });
+            activateBand(event);
           }}
           onPointerDown={(event) => event.stopPropagation()}
         >
           {nodes ? (
             <StoryPreview
               nodes={nodes}
-              page={page.index + 1}
+              page={numbering.pageNumber}
               pageCount={pageCount}
             />
           ) : (
-            <span className="opacity-0 group-hover/story:opacity-100">
+            <span className="opacity-0 transition-opacity group-hover/story:opacity-100">
               Add {label}
             </span>
           )}
@@ -554,7 +749,7 @@ function StoryBand({
 
 function PageSurface(props: ChromeRenderProps) {
   const { chrome } = usePageChrome();
-  const { page, settings } = props;
+  const { page } = props;
   const sectionIndex = props.sectionIndex ?? 0;
   const own = useEditorSelector(
     (e) => sectionLineNumbers(e.read.value().children, sectionIndex),
@@ -568,13 +763,9 @@ function PageSurface(props: ChromeRenderProps) {
     }
   );
   const lineNumbers = own ?? chrome.lineNumbers;
-  const margins = toMargins(
-    (props.section ?? settings.sections?.[sectionIndex])?.margins ??
-      settings.margins
-  );
   const lines = Math.max(
     0,
-    Math.floor((page.height - margins.top - margins.bottom) / LINE_PITCH_PX)
+    Math.floor(page.contentRect.height / LINE_PITCH_PX)
   );
   const pageInRun =
     lineNumbers.restart === 'continuous'
@@ -602,7 +793,10 @@ function PageSurface(props: ChromeRenderProps) {
           aria-hidden="true"
           className="pointer-events-none absolute m-0 w-7 list-none border-e border-border/70 p-0 pe-1.5 text-end font-mono text-[10px] leading-6 text-muted-foreground/70 tabular-nums select-none"
           data-slot="page-chrome-line-numbers"
-          style={{ left: Math.max(margins.left - 40, 4), top: margins.top }}
+          style={{
+            left: Math.max(page.contentRect.left - 40, 4),
+            top: page.contentRect.top,
+          }}
         >
           {Array.from({ length: lines }, (_, line) => first + line).map((n) => (
             <li key={n}>{n % lineNumbers.step === 0 ? n : ' '}</li>
@@ -613,13 +807,226 @@ function PageSurface(props: ChromeRenderProps) {
   );
 }
 
+/** Configures dynamic page numbers: Header/Footer position, first-page visibility, and starting number. */
+export function PageNumbersDialog({
+  onOpenChange,
+  open: openProp,
+}: {
+  onOpenChange?: (open: boolean) => void;
+  open?: boolean;
+} = {}) {
+  const { pageNumbersOpen, setPageNumbersOpen } = usePageChrome();
+  const open = openProp ?? pageNumbersOpen;
+  const setOpen = onOpenChange ?? setPageNumbersOpen;
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      {open ? <PageNumbersDialogBody onClose={() => setOpen(false)} /> : null}
+    </Dialog>
+  );
+}
+
+function PageNumbersDialogBody({ onClose }: { onClose: () => void }) {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const page = usePageSettings();
+
+  const existingRoots = useEditorSelector(
+    (e) => {
+      const { roots } = e.read.value();
+      const hasHeaderNum = hasPageNumberField(
+        roots?.[page.headerRoots?.default ?? 'header:default']
+      );
+      const hasFooterNum = hasPageNumberField(
+        roots?.[page.footerRoots?.default ?? 'footer:default']
+      );
+      return { hasFooterNum, hasHeaderNum };
+    },
+    {
+      dependsOn: 'document',
+      equalityFn: (a, b) =>
+        a.hasHeaderNum === b.hasHeaderNum && a.hasFooterNum === b.hasFooterNum,
+    }
+  );
+
+  const initialPosition: PageChromeNumberPosition =
+    page.pageNumbering?.position ??
+    (existingRoots.hasHeaderNum && !existingRoots.hasFooterNum
+      ? 'header'
+      : 'footer');
+  const initialShowOnFirstPage = page.pageNumbering?.showOnFirstPage ?? true;
+  const initialStartAt = page.pageNumbering?.startAt ?? 1;
+
+  const [position, setPosition] =
+    React.useState<PageChromeNumberPosition>(initialPosition);
+  const [showOnFirstPage, setShowOnFirstPage] = React.useState(
+    initialShowOnFirstPage
+  );
+  const [startAtInput, setStartAtInput] = React.useState(
+    String(initialStartAt)
+  );
+
+  const parsedStartAt = Number.parseInt(startAtInput, 10);
+  const validStartAt =
+    Number.isSafeInteger(parsedStartAt) &&
+    parsedStartAt >= 0 &&
+    parsedStartAt <= 99_999;
+  const previewStart = validStartAt ? parsedStartAt : 1;
+  const firstPreviewLabel = showOnFirstPage ? String(previewStart) : null;
+  const secondPreviewLabel = String(
+    showOnFirstPage ? previewStart + 1 : previewStart
+  );
+  const hasExisting =
+    existingRoots.hasHeaderNum ||
+    existingRoots.hasFooterNum ||
+    page.pageNumbering !== undefined;
+
+  const handleApply = () => {
+    if (!validStartAt || readOnly) return;
+    applyPageNumberSettings(editor, {
+      fallbackPage: page,
+      position,
+      showOnFirstPage,
+      startAt: parsedStartAt,
+    });
+    onClose();
+  };
+
+  return (
+    <DialogContent className="sm:max-w-[380px]" data-slot="page-numbers-dialog">
+      <DialogHeader>
+        <DialogTitle>Page numbers</DialogTitle>
+        <DialogDescription>
+          Choose where page numbers appear and how numbering starts.
+        </DialogDescription>
+      </DialogHeader>
+      <div className="space-y-4 py-1">
+        <div className="space-y-1.5">
+          <Label className="text-xs font-medium">Position</Label>
+          <ToggleGroup
+            className="w-full"
+            size="sm"
+            type="single"
+            value={position}
+            variant="outline"
+            onValueChange={(value) => {
+              if (value === 'header' || value === 'footer') {
+                setPosition(value);
+              }
+            }}
+          >
+            <ToggleGroupItem className="flex-1" value="header">
+              Header
+            </ToggleGroupItem>
+            <ToggleGroupItem className="flex-1" value="footer">
+              Footer
+            </ToggleGroupItem>
+          </ToggleGroup>
+        </div>
+        <Row label="Show on first page">
+          <Switch
+            aria-label="Show on first page"
+            checked={showOnFirstPage}
+            disabled={readOnly}
+            onCheckedChange={setShowOnFirstPage}
+          />
+        </Row>
+        <Row label="Start at">
+          <Input
+            aria-label="Start at"
+            className="h-8 w-24 text-end text-xs tabular-nums"
+            disabled={readOnly}
+            inputMode="numeric"
+            max={99_999}
+            min={0}
+            type="number"
+            value={startAtInput}
+            onChange={(event) => setStartAtInput(event.target.value)}
+          />
+        </Row>
+        {!validStartAt && (
+          <p className="text-xs text-destructive">
+            Enter a whole number between 0 and 99999.
+          </p>
+        )}
+        <div
+          aria-hidden="true"
+          className="grid grid-cols-2 gap-3 rounded-lg border bg-muted/30 p-3"
+        >
+          {[
+            { label: firstPreviewLabel, title: 'Page 1' },
+            { label: secondPreviewLabel, title: 'Page 2' },
+          ].map((item) => (
+            <div
+              className="flex h-20 flex-col justify-between rounded-sm border bg-background p-2 shadow-2xs"
+              key={item.title}
+            >
+              <div className="flex h-3 items-center justify-end text-[10px] font-medium text-foreground tabular-nums">
+                {position === 'header' ? (item.label ?? '') : ''}
+              </div>
+              <div className="space-y-1">
+                <div className="h-1 w-4/5 rounded-full bg-muted-foreground/20" />
+                <div className="h-1 w-3/5 rounded-full bg-muted-foreground/15" />
+              </div>
+              <div className="flex h-3 items-center justify-end text-[10px] font-medium text-foreground tabular-nums">
+                {position === 'footer' ? (item.label ?? '') : ''}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <DialogFooter className="gap-2 sm:justify-between">
+        {hasExisting ? (
+          <Button
+            disabled={readOnly}
+            size="sm"
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              removePageNumbers(editor, page);
+              onClose();
+            }}
+          >
+            Remove
+          </Button>
+        ) : (
+          <span />
+        )}
+        <div className="flex gap-2">
+          <Button size="sm" type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            disabled={readOnly || !validStartAt}
+            size="sm"
+            type="button"
+            onClick={handleApply}
+          >
+            Apply
+          </Button>
+        </div>
+      </DialogFooter>
+    </DialogContent>
+  );
+}
+
 /**
  * `PaginationPlugin` `wrapContent` slot: Paged headers/footers with one
  * editable story at a time, watermark, line numbers, and Pageless width and
  * cover. Sections re-derive from `sectionBreak` blocks on every edit.
  */
 export function PageChromeContent({ children }: WrapContentProps) {
-  const { chrome } = usePageChrome();
+  const currentRoot = useEditorSelector((e) => e.read.view.root() ?? 'main');
+
+  if (currentRoot !== 'main') {
+    return <>{children}</>;
+  }
+
+  return <PageChromeMainContent>{children}</PageChromeMainContent>;
+}
+
+function PageChromeMainContent({ children }: WrapContentProps) {
+  const { active, chrome } = usePageChrome();
   const base = usePageSettings();
   const page = useEditorSelector(
     (e) => projectPageSettingsFromNodes(e.read.value().children, base),
@@ -627,6 +1034,16 @@ export function PageChromeContent({ children }: WrapContentProps) {
       dependsOn: 'document',
       equalityFn: (a, b) => JSON.stringify(a) === JSON.stringify(b),
     }
+  );
+  const printCss = useEditorSelector(
+    (e) =>
+      compilePageChromeBrowserPrintCss({
+        pageSettings: page,
+        roots: e.read.value().roots as
+          | Readonly<Record<string, readonly PageChromeNodeLike[]>>
+          | undefined,
+      }),
+    { dependsOn: 'document' }
   );
   const layout = usePageLayout();
   const paged = layout !== null;
@@ -687,10 +1104,13 @@ export function PageChromeContent({ children }: WrapContentProps) {
       className="relative mx-auto w-full min-w-0"
       data-layout={paged ? 'paged' : 'pageless'}
       data-slot="page-chrome-content"
+      data-story-editing={active ? active.area : undefined}
       ref={containerRef}
       style={paged || width === null ? undefined : { maxWidth: width }}
     >
       <style>{PAGE_CHROME_PRINT_CSS}</style>
+      <style>{`@media screen { [data-slot="page-chrome-content"][data-story-editing] [data-editor-paged="true"] { opacity: 0.72; transition: opacity 150ms ease; } }`}</style>
+      <style data-slot="page-chrome-print-style">{printCss}</style>
       {!paged && cover && isSafeCoverImageUrl(cover.url) ? (
         // oxlint-disable-next-line nextjs/no-img-element -- Copied UI renders the vetted cover URL without the Next image loader.
         <img
@@ -732,14 +1152,19 @@ export function PageChromeContent({ children }: WrapContentProps) {
         >
           <PaginationContent
             page={page}
-            renderFooter={(props) => <StoryBand area="footer" props={props} />}
-            renderHeader={(props) => <StoryBand area="header" props={props} />}
+            renderFooter={(props) => (
+              <PageChromeStoryBand area="footer" props={props} />
+            )}
+            renderHeader={(props) => (
+              <PageChromeStoryBand area="header" props={props} />
+            )}
             renderPage={(props) => <PageSurface {...props} />}
           >
             {children}
           </PaginationContent>
         </div>
       </div>
+      <PageNumbersDialog />
     </div>
   );
 }
@@ -764,7 +1189,7 @@ function Row({
 /** Paged/Pageless, paper, headers, watermark, line numbers and refresh. */
 export function PageSetupPopover({ className }: { className?: string }) {
   const editor = useEditor();
-  const { chrome, setActive, setChrome } = usePageChrome();
+  const { chrome, setActive, setChrome, setPageNumbersOpen } = usePageChrome();
   const page = usePageSettings();
   const paged = usePageLayout() !== null;
   const setPage = (patch: Partial<PageSettings>) =>
@@ -886,6 +1311,18 @@ export function PageSetupPopover({ className }: { className?: string }) {
                   setChrome({ lineNumbers: { ...chrome.lineNumbers, enabled } })
                 }
               />
+            </Row>
+            <Row label="Page numbers">
+              <Button
+                className="h-7 px-2 text-xs"
+                size="sm"
+                type="button"
+                variant="outline"
+                onClick={() => setPageNumbersOpen(true)}
+              >
+                <ListOrderedIcon className="size-3.5" />
+                Configure
+              </Button>
             </Row>
           </>
         ) : (

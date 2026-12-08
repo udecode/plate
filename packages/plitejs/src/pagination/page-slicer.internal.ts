@@ -10,6 +10,7 @@ import type {
   PageLayoutPage,
   PageLayoutSnapshot,
   PageMargins,
+  PageNumbering,
   PagePreset,
   PageSectionSettings,
   PageSettings,
@@ -38,6 +39,81 @@ export type NormalizedPageMargins = Readonly<{
   right: number;
   top: number;
 }>;
+
+export type ChromeMarginInsets = Readonly<{
+  footerHeight?: number;
+  headerHeight?: number;
+}>;
+
+const MAX_CHROME_MARGIN_RATIO = 0.35;
+const MIN_CHROME_CONTENT_HEIGHT = 120;
+
+const applyChromeMarginInsets = (
+  margins: NormalizedPageMargins,
+  pageHeight: number,
+  insets?: ChromeMarginInsets
+): NormalizedPageMargins => {
+  if (!insets) return margins;
+
+  const rawHeader =
+    typeof insets.headerHeight === 'number' &&
+    Number.isFinite(insets.headerHeight) &&
+    insets.headerHeight > 0
+      ? Math.ceil(insets.headerHeight)
+      : 0;
+  const rawFooter =
+    typeof insets.footerHeight === 'number' &&
+    Number.isFinite(insets.footerHeight) &&
+    insets.footerHeight > 0
+      ? Math.ceil(insets.footerHeight)
+      : 0;
+
+  if (rawHeader <= margins.top && rawFooter <= margins.bottom) {
+    return margins;
+  }
+
+  const maxBand = Math.floor(pageHeight * MAX_CHROME_MARGIN_RATIO);
+  const maxTop = Math.max(margins.top, maxBand);
+  const maxBottom = Math.max(margins.bottom, maxBand);
+  let top = Math.min(maxTop, Math.max(margins.top, rawHeader));
+  let bottom = Math.min(maxBottom, Math.max(margins.bottom, rawFooter));
+
+  const minContent = Math.min(
+    MIN_CHROME_CONTENT_HEIGHT,
+    Math.max(1, Math.floor(pageHeight * 0.25))
+  );
+  const maxCombined = Math.max(
+    margins.top + margins.bottom,
+    pageHeight - minContent
+  );
+
+  if (top + bottom > maxCombined) {
+    const extraTop = Math.max(0, top - margins.top);
+    const extraBottom = Math.max(0, bottom - margins.bottom);
+    const allowedExtra = Math.max(
+      0,
+      maxCombined - margins.top - margins.bottom
+    );
+    const totalExtra = extraTop + extraBottom;
+
+    if (totalExtra > 0) {
+      const scale = allowedExtra / totalExtra;
+
+      top = margins.top + Math.floor(extraTop * scale);
+      bottom = margins.bottom + Math.floor(extraBottom * scale);
+    }
+  }
+
+  if (top === margins.top && bottom === margins.bottom) {
+    return margins;
+  }
+
+  return {
+    ...margins,
+    bottom,
+    top,
+  };
+};
 
 export type ResolvedPageMetrics = Readonly<{
   contentHeight: number;
@@ -244,7 +320,8 @@ export const normalizePageMargins = (
 
 export const resolvePageMetrics = (
   settings: PageSettings,
-  pageGap = DEFAULT_PAGE_GAP
+  pageGap = DEFAULT_PAGE_GAP,
+  chromeInsets?: ChromeMarginInsets
 ): ResolvedPageMetrics => {
   const baseSize = settings.size
     ? { height: settings.size.heightPx, width: settings.size.widthPx }
@@ -255,7 +332,11 @@ export const resolvePageMetrics = (
       : settings.orientation === 'portrait' && baseSize.width > baseSize.height
         ? { height: baseSize.width, width: baseSize.height }
         : baseSize;
-  const margins = normalizePageMargins(settings.margins);
+  const margins = applyChromeMarginInsets(
+    normalizePageMargins(settings.margins),
+    size.height,
+    chromeInsets
+  );
   const safeGap =
     Number.isFinite(pageGap) && pageGap >= 0 ? pageGap : DEFAULT_PAGE_GAP;
 
@@ -273,12 +354,13 @@ export const resolvePageMetrics = (
 export const resolveSectionPageMetrics = (
   settings: PageSettings,
   sectionIndex: number,
-  pageGap = DEFAULT_PAGE_GAP
+  pageGap = DEFAULT_PAGE_GAP,
+  chromeInsets?: ChromeMarginInsets
 ): ResolvedPageMetrics => {
   const section = settings.sections?.[sectionIndex];
 
   if (!section) {
-    return resolvePageMetrics(settings, pageGap);
+    return resolvePageMetrics(settings, pageGap, chromeInsets);
   }
 
   const baseSize = section.size
@@ -295,7 +377,11 @@ export const resolveSectionPageMetrics = (
       : orientation === 'portrait' && baseSize.width > baseSize.height
         ? { height: baseSize.width, width: baseSize.height }
         : baseSize;
-  const margins = normalizePageMargins(section.margins ?? settings.margins);
+  const margins = applyChromeMarginInsets(
+    normalizePageMargins(section.margins ?? settings.margins),
+    size.height,
+    chromeInsets
+  );
   const safeGap =
     Number.isFinite(pageGap) && pageGap >= 0 ? pageGap : DEFAULT_PAGE_GAP;
 
@@ -307,6 +393,60 @@ export const resolveSectionPageMetrics = (
     pageHeight: size.height,
     pageStride: size.height + safeGap,
     pageWidth: size.width,
+  };
+};
+
+export const withEffectiveChromeMargins = (
+  settings: PageSettings,
+  chromeInsets?: ChromeMarginInsets,
+  pageGap = DEFAULT_PAGE_GAP
+): PageSettings => {
+  if (
+    !chromeInsets ||
+    ((chromeInsets.headerHeight ?? 0) <= 0 &&
+      (chromeInsets.footerHeight ?? 0) <= 0)
+  ) {
+    return settings;
+  }
+
+  const baseMargins = normalizePageMargins(settings.margins);
+  const topMetrics = resolvePageMetrics(settings, pageGap, chromeInsets);
+  const baseChanged =
+    topMetrics.margins.top !== baseMargins.top ||
+    topMetrics.margins.bottom !== baseMargins.bottom;
+
+  let sectionsChanged = false;
+  const nextSections = settings.sections?.map((section, index) => {
+    const secBase = normalizePageMargins(section.margins ?? settings.margins);
+    const secMetrics = resolveSectionPageMetrics(
+      settings,
+      index,
+      pageGap,
+      chromeInsets
+    );
+
+    if (
+      secMetrics.margins.top === secBase.top &&
+      secMetrics.margins.bottom === secBase.bottom
+    ) {
+      return section;
+    }
+    sectionsChanged = true;
+
+    return {
+      ...section,
+      margins: secMetrics.margins,
+    };
+  });
+
+  if (!baseChanged && !sectionsChanged) {
+    return settings;
+  }
+
+  return {
+    ...settings,
+    ...(baseChanged ? { margins: topMetrics.margins } : {}),
+    ...(sectionsChanged && nextSections ? { sections: nextSections } : {}),
   };
 };
 
@@ -2584,6 +2724,9 @@ const cloneFrozenSettings = (settings: PageSettings): PageSettings =>
     ...(settings.orientation !== undefined
       ? { orientation: settings.orientation }
       : {}),
+    ...(settings.pageNumbering !== undefined
+      ? { pageNumbering: Object.freeze({ ...settings.pageNumbering }) }
+      : {}),
     preset: settings.preset,
     ...(settings.sections !== undefined && settings.sections.length > 0
       ? {
@@ -2603,6 +2746,13 @@ const cloneFrozenSettings = (settings: PageSettings): PageSettings =>
                 ...(section.margins !== undefined &&
                 typeof section.margins !== 'number'
                   ? { margins: Object.freeze({ ...section.margins }) }
+                  : {}),
+                ...(section.pageNumbering !== undefined
+                  ? {
+                      pageNumbering: Object.freeze({
+                        ...section.pageNumbering,
+                      }),
+                    }
                   : {}),
                 ...(section.size !== undefined
                   ? { size: Object.freeze({ ...section.size }) }
@@ -2686,6 +2836,15 @@ const samePageStoryRoots = (
     left?.first === right?.first &&
     left?.even === right?.even);
 
+const samePageNumbering = (
+  left: PageNumbering | undefined,
+  right: PageNumbering | undefined
+): boolean =>
+  left === right ||
+  (left?.position === right?.position &&
+    left?.showOnFirstPage === right?.showOnFirstPage &&
+    left?.startAt === right?.startAt);
+
 const samePageSectionSettings = (
   left: PageSectionSettings,
   right: PageSectionSettings
@@ -2699,6 +2858,7 @@ const samePageSectionSettings = (
     sameNormalizedMargins(left.margins, right.margins) &&
     samePageSize(left.size, right.size) &&
     samePageColumns(left.columns, right.columns) &&
+    samePageNumbering(left.pageNumbering, right.pageNumbering) &&
     samePageStoryRoots(left.headerRoots, right.headerRoots) &&
     samePageStoryRoots(left.footerRoots, right.footerRoots));
 
@@ -2738,6 +2898,7 @@ export const samePageSettings = (
     sameNormalizedMargins(left.margins, right.margins) &&
     samePageSize(left.size, right.size) &&
     samePageColumns(left.columns, right.columns) &&
+    samePageNumbering(left.pageNumbering, right.pageNumbering) &&
     samePageStoryRoots(left.headerRoots, right.headerRoots) &&
     samePageStoryRoots(left.footerRoots, right.footerRoots) &&
     samePageSections(left.sections, right.sections)

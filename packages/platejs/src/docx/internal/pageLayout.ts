@@ -3,6 +3,7 @@ import {
   PAGE_SETTINGS_FIELD_KEY,
   type PageColumns,
   type PageMargins,
+  type PageNumbering,
   type PageOrientation,
   type PagePreset,
   type PageSectionBreak,
@@ -42,6 +43,7 @@ export type ResolvedDocxSection = Readonly<{
   margins: ResolvedDocxMarginsTwips;
   orientation: PageOrientation;
   pageHeight: number;
+  pageNumbering?: PageNumbering;
   pageWidth: number;
 }>;
 
@@ -55,6 +57,7 @@ export type ParsedWordSection = Readonly<{
   headerParts: Readonly<{ default?: string; even?: string; first?: string }>;
   margins: PageMargins;
   orientation: PageOrientation;
+  pageNumbering?: PageNumbering;
   preset: PagePreset;
   size?: PageSizePx;
   unsupportedFeatures: ReadonlyArray<
@@ -249,6 +252,9 @@ export const resolveDocxSectionsFromPageSettings = (
         margins: baseMargins,
         orientation: baseOrientation,
         pageHeight: baseDims.height,
+        ...(settings.pageNumbering
+          ? { pageNumbering: settings.pageNumbering }
+          : {}),
         pageWidth: baseDims.width,
       },
     ];
@@ -272,6 +278,7 @@ export const resolveDocxSectionsFromPageSettings = (
       section.differentFirstPage ?? settings.differentFirstPage;
     const headerRoots = section.headerRoots ?? settings.headerRoots;
     const footerRoots = section.footerRoots ?? settings.footerRoots;
+    const pageNumbering = section.pageNumbering ?? settings.pageNumbering;
     const isLast = index === rawSections.length - 1;
 
     return {
@@ -286,6 +293,7 @@ export const resolveDocxSectionsFromPageSettings = (
       margins,
       orientation,
       pageHeight: dims.height,
+      ...(pageNumbering ? { pageNumbering } : {}),
       pageWidth: dims.width,
     };
   });
@@ -439,17 +447,28 @@ export const parseWordSectionProperties = (
     });
   }
   const pgNumType = findWordChild(sectPr, 'pgNumType');
+  const pgNumStartRaw = wordAttr(pgNumType, 'start');
+  const pgNumStart =
+    pgNumStartRaw !== undefined
+      ? Number.parseInt(pgNumStartRaw, 10)
+      : undefined;
+  const pageNumbering: PageNumbering | undefined =
+    pgNumStart !== undefined &&
+    Number.isSafeInteger(pgNumStart) &&
+    pgNumStart >= 0 &&
+    pgNumStart <= 99_999
+      ? { startAt: pgNumStart }
+      : undefined;
 
   if (
     pgNumType &&
-    (wordAttr(pgNumType, 'start') !== undefined ||
-      (wordAttr(pgNumType, 'fmt') !== undefined &&
-        wordAttr(pgNumType, 'fmt') !== 'decimal'))
+    wordAttr(pgNumType, 'fmt') !== undefined &&
+    wordAttr(pgNumType, 'fmt') !== 'decimal'
   ) {
     unsupportedFeatures.push({
       feature: 'page-numbering',
       lossy: false,
-      message: 'DOCX section page numbering format or start was omitted.',
+      message: 'DOCX section page numbering format was omitted.',
     });
   }
   const vAlign = findWordChild(sectPr, 'vAlign');
@@ -499,6 +518,7 @@ export const parseWordSectionProperties = (
     headerParts,
     margins,
     orientation,
+    ...(pageNumbering ? { pageNumbering } : {}),
     preset,
     ...(size ? { size } : {}),
     unsupportedFeatures,
@@ -545,6 +565,7 @@ export const buildPageSettingsFromWordSections = (
       ...(first.orientation !== 'portrait'
         ? { orientation: first.orientation }
         : {}),
+      ...(first.pageNumbering ? { pageNumbering: first.pageNumbering } : {}),
       preset: first.preset,
       ...(first.size ? { size: first.size } : {}),
     });
@@ -566,6 +587,9 @@ export const buildPageSettingsFromWordSections = (
       ...(headerRoots ? { headerRoots } : {}),
       margins: section.margins,
       orientation: section.orientation,
+      ...(section.pageNumbering
+        ? { pageNumbering: section.pageNumbering }
+        : {}),
       preset: section.preset,
       ...(section.size ? { size: section.size } : {}),
     };
@@ -577,6 +601,7 @@ export const buildPageSettingsFromWordSections = (
     ...(first.orientation !== 'portrait'
       ? { orientation: first.orientation }
       : {}),
+    ...(first.pageNumbering ? { pageNumbering: first.pageNumbering } : {}),
     preset: first.preset,
     sections: mappedSections,
   });
