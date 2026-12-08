@@ -137,38 +137,33 @@ export const classifyRootChangeWithRuntimeCandidates = (
 
     if (inserted === -1) continue;
 
-    const overlappingRanges = (
-      document: DocumentIndex,
-      from: number,
-      to: number
-    ) =>
-      from === to
-        ? []
-        : document
-            .nodeRangesTouching(from, to)
-            .filter((entry) => entry.from < to && from < entry.to);
+    if (fromBefore !== toBefore) {
+      for (const entry of before.nodeRangesTouching(fromBefore, toBefore)) {
+        if (entry.from >= toBefore || fromBefore >= entry.to) continue;
+        const key = pathKey(entry.path);
 
-    const beforeEntries = overlappingRanges(before, fromBefore, toBefore);
-    const afterEntries = overlappingRanges(after, fromAfter, toAfter);
-
-    for (const entry of [...beforeEntries, ...afterEntries]) {
-      paths.set(pathKey(entry.path), Object.freeze([...entry.path]));
+        if (!paths.has(key)) paths.set(key, Object.freeze([...entry.path]));
+      }
     }
-    for (const entry of [
-      ...after.nodeRangesTouching(fromAfter, toAfter),
-      ...after.nodeRangesTouching(fromAfter),
-      ...after.nodeRangesTouching(toAfter),
-    ]) {
-      const key = pathKey(entry.path);
 
-      if (runtimeCandidates.has(key)) continue;
-      runtimeCandidates.set(
-        key,
-        Object.freeze({
-          node: after.node(entry.path),
-          path: Object.freeze([...entry.path]),
-        })
-      );
+    for (const entry of after.nodeRangesTouching(fromAfter, toAfter)) {
+      const key = pathKey(entry.path);
+      const frozenPath = paths.get(key) ?? Object.freeze([...entry.path]);
+
+      if (
+        fromAfter !== toAfter &&
+        entry.from < toAfter &&
+        fromAfter < entry.to &&
+        !paths.has(key)
+      ) {
+        paths.set(key, frozenPath);
+      }
+      if (!runtimeCandidates.has(key)) {
+        runtimeCandidates.set(
+          key,
+          Object.freeze({ node: after.node(entry.path), path: frozenPath })
+        );
+      }
     }
 
     if (inserted === PROPERTY_SECTION_LENGTH) {
@@ -254,14 +249,10 @@ const getDocumentRangePaths = (
 ) => {
   const paths = new Map<string, readonly number[]>();
 
-  for (const entry of [
-    ...document.nodeRangesTouching(from, to),
-    ...document.nodeRangesTouching(from),
-    ...document.nodeRangesTouching(to),
-  ]) {
-    const path = Object.freeze([...entry.path]);
+  for (const entry of document.nodeRangesTouching(from, to)) {
+    const key = pathKey(entry.path);
 
-    paths.set(pathKey(path), path);
+    if (!paths.has(key)) paths.set(key, Object.freeze([...entry.path]));
   }
 
   return Object.freeze([...paths.values()]);

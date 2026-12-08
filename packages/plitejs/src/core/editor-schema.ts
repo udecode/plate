@@ -63,6 +63,7 @@ import { assertRecordMetaSet } from './change/v4/record-steps';
 import { V4_RECORD_META_SET, V4_REGISTER_SET } from './change/v4/types';
 import {
   cloneFrozen,
+  freezeOwnedJsonValue,
   isOwnedJsonValue,
   isStructurallyImmutable,
   rememberDocumentNode,
@@ -2974,6 +2975,30 @@ export const createEditorSchema = <V extends Value = Value>(
     return result;
   };
 
+  const defaultTemplateBySchema = new WeakMap<
+    CompiledEditorSchema,
+    Map<string, Element | null>
+  >();
+
+  const hasOwnKeys = (
+    record: Readonly<Record<string, unknown>> | undefined
+  ) => {
+    if (!record) return false;
+    for (const key in record) {
+      if (Object.hasOwn(record, key)) return true;
+    }
+
+    return false;
+  };
+
+  const hasElementChild = (children: readonly Descendant[]) => {
+    for (const child of children) {
+      if (ElementApi.isElement(child)) return true;
+    }
+
+    return false;
+  };
+
   const createDeclarativeAndFill = (
     schema: CompiledEditorSchema,
     type: string,
@@ -2991,6 +3016,40 @@ export const createEditorSchema = <V extends Value = Value>(
       throw new Error(
         `Recursive default content for editor element "${type}".`
       );
+    }
+
+    const canUseDefaultTemplate =
+      !filled &&
+      creating.size === 0 &&
+      !options.ancestors?.length &&
+      !options.path?.length &&
+      (options.root === undefined || options.root === 'main') &&
+      !hasOwnKeys(properties);
+
+    if (canUseDefaultTemplate) {
+      const cachedTemplate = defaultTemplateBySchema.get(schema)?.get(type);
+
+      if (cachedTemplate) {
+        const reservedId = schema.reservedElementId;
+        const freshChildren = freezeOwnedJsonValue(
+          cachedTemplate.children.map((child) =>
+            freezeOwnedJsonValue({ ...child })
+          )
+        );
+
+        return freezeOwnedJsonValue(
+          reservedId
+            ? {
+                ...cachedTemplate,
+                children: freshChildren,
+                id: generatePropertyValue(reservedId, 'element'),
+              }
+            : {
+                ...cachedTemplate,
+                children: freshChildren,
+              }
+        ) as Element;
+      }
     }
 
     if (properties?.type !== undefined && properties.type !== type) {
@@ -3146,7 +3205,7 @@ export const createEditorSchema = <V extends Value = Value>(
 
     assertEditorJsonValue(element, `Editor element "${type}"`);
 
-    return cloneFrozen(
+    const frozen = cloneFrozen(
       canonicalizeDeclarativeChildren(
         [element],
         schema,
@@ -3155,6 +3214,35 @@ export const createEditorSchema = <V extends Value = Value>(
         false
       )[0] as Element
     );
+
+    if (canUseDefaultTemplate) {
+      let byType = defaultTemplateBySchema.get(schema);
+
+      if (!byType) {
+        byType = new Map();
+        defaultTemplateBySchema.set(schema, byType);
+      }
+
+      if (!byType.has(type)) {
+        let hasGeneratedProp = false;
+
+        for (const propertyId of compiled.construction
+          .materializedPropertyIds) {
+          if (schema.properties.byId.get(propertyId)?.descriptor.generate) {
+            hasGeneratedProp = true;
+            break;
+          }
+        }
+        const canCacheTemplate =
+          !hasGeneratedProp &&
+          getRequiredElementProperties(schema, type).length === 0 &&
+          !hasElementChild(frozen.children);
+
+        byType.set(type, canCacheTemplate ? frozen : null);
+      }
+    }
+
+    return frozen;
   };
 
   const create = ((
@@ -7047,14 +7135,20 @@ export const createEditorSchema = <V extends Value = Value>(
       const validateSubtree = (
         node: Descendant,
         path: readonly number[],
-        ancestors: readonly Element[]
+        ancestors: readonly Element[],
+        jsonVerified = false
       ): void => {
         if (!isStructurallyImmutable(node)) {
           throw new EditorSchemaValidationError(
             `Changed editor node at ${root}:[${path}] must be immutable.`
           );
         }
-        assertEditorJsonValue(node, `Changed editor node at ${root}:[${path}]`);
+        if (!jsonVerified) {
+          assertEditorJsonValue(
+            node,
+            `Changed editor node at ${root}:[${path}]`
+          );
+        }
         if (!schema) return;
         const element = validateDeclarativeNodeProperties(
           node,
@@ -7070,13 +7164,20 @@ export const createEditorSchema = <V extends Value = Value>(
             `Changed editor children at ${root}:[${path}] must be immutable.`
           );
         }
+        const nextAncestors = [node, ...ancestors];
+
         if (element?.content) {
+          const allIndexes = new Set<number>();
+
+          for (let i = 0; i < node.children.length; i += 1) {
+            allIndexes.add(i);
+          }
           validateContentIndexes(
             node.children,
             element.content,
-            new Set(node.children.map((_child, index) => index)),
+            allIndexes,
             `Editor element "${node.type}" at [${path}]`,
-            { ancestors: [node, ...ancestors], root }
+            { ancestors: nextAncestors, root }
           );
         } else {
           assertUndeclaredContentUnmixed(
@@ -7085,12 +7186,17 @@ export const createEditorSchema = <V extends Value = Value>(
             `Editor element "${getElementType(node) ?? 'unknown'}" at [${path}]`,
             root,
             path,
-            () => [node, ...ancestors]
+            () => nextAncestors
           );
         }
-        node.children.forEach((child, index) => {
-          validateSubtree(child, [...path, index], [node, ...ancestors]);
-        });
+        for (let index = 0; index < node.children.length; index += 1) {
+          validateSubtree(
+            node.children[index],
+            [...path, index],
+            nextAncestors,
+            true
+          );
+        }
       };
 
       for (const path of recursive) {

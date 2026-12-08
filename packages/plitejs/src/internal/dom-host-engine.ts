@@ -61,20 +61,25 @@ const WEBKIT_USER_AGENT_RE = /\bAppleWebKit\//i;
 
 const DOM_ROOT_FACTS_BY_REALM = new WeakMap<object, ResolvedDOMRootFacts>();
 
+const throwImmutableFacts = () => {
+  throw new TypeError('DOM root facts are immutable.');
+};
+
 const createReadonlySet = <T>(values: Iterable<T>): ReadonlySet<T> => {
   const set = new Set(values);
-  const readonlySet = new Proxy(set, {
-    get(target, property) {
-      if (property === 'add' || property === 'clear' || property === 'delete') {
-        return () => {
-          throw new TypeError('DOM root facts are immutable.');
-        };
-      }
+  const readonlySet = Object.create(Set.prototype) as Set<T>;
 
-      const value = Reflect.get(target, property, target) as unknown;
-
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
+  Object.defineProperties(readonlySet, {
+    add: { value: throwImmutableFacts },
+    clear: { value: throwImmutableFacts },
+    delete: { value: throwImmutableFacts },
+    entries: { value: set.entries.bind(set) },
+    forEach: { value: set.forEach.bind(set) },
+    has: { value: set.has.bind(set) },
+    keys: { value: set.keys.bind(set) },
+    size: { get: () => set.size },
+    values: { value: set.values.bind(set) },
+    [Symbol.iterator]: { value: set[Symbol.iterator].bind(set) },
   });
 
   return Object.freeze(readonlySet);
@@ -226,6 +231,7 @@ const getDOMRoot = (source: unknown): DOMRootLike | null => {
   };
 
   if (candidate.nodeType === 9) return candidate;
+  if (candidate.ownerDocument) return candidate.ownerDocument;
   if (
     candidate.nodeType === 11 &&
     'host' in (source as Record<PropertyKey, unknown>)
@@ -243,7 +249,6 @@ const getDOMRoot = (source: unknown): DOMRootLike | null => {
       return root;
     }
   }
-  if (candidate.ownerDocument) return candidate.ownerDocument;
   if (candidate.document?.nodeType === 9) return candidate.document;
 
   return null;
