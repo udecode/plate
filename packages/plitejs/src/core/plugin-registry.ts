@@ -137,6 +137,7 @@ type PluginRegistryStore = {
   }> | null;
   configured: PluginRegistry;
   current: PluginRegistry;
+  descriptorAliases: ReadonlyMap<PluginReference, PluginReference> | null;
   publishing: boolean;
   teardown: PluginTeardownState | null;
 };
@@ -742,6 +743,7 @@ const createPluginRegistryStore = (): PluginRegistryStore => {
     candidate: null,
     configured: empty,
     current: empty,
+    descriptorAliases: null,
     publishing: false,
     teardown: null,
   };
@@ -843,6 +845,33 @@ export const getPluginRegistry = <TEditor extends Editor>(
   const store = getPluginRegistryStore(editor);
 
   return (store.candidate?.current ?? store.current) as PluginRegistry<TEditor>;
+};
+
+export const getPluginDescriptorAliases = (
+  editor: Editor
+): ReadonlyMap<PluginReference, PluginReference> | null =>
+  getPluginRegistryStore(editor).descriptorAliases;
+
+export const setPluginDescriptorAliases = (
+  editor: Editor,
+  aliases: ReadonlyMap<PluginReference, PluginReference> | undefined
+) => {
+  getPluginRegistryStore(editor).descriptorAliases =
+    aliases && aliases.size > 0 ? aliases : null;
+};
+
+export const resolvePluginByDescriptor = <TEditor extends Editor>(
+  editor: TEditor,
+  registry: PluginRegistry<TEditor>,
+  plugin: PluginReference
+): RegisteredPlugin | undefined => {
+  const direct = registry.pluginsByDescriptor.get(plugin);
+
+  if (direct) return direct;
+  const canonical =
+    getPluginRegistryStore(editor).descriptorAliases?.get(plugin);
+
+  return canonical ? registry.pluginsByDescriptor.get(canonical) : undefined;
 };
 
 /** Canonical compiled schema for the current editor configuration. */

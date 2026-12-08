@@ -877,7 +877,7 @@ const bindPliteNodeFromState = (
       }
     );
   }
-  editableRuntime?.renderContract.noteBind(nodeKey);
+  editableRuntime?.noteRenderContractBind(nodeKey);
   state.cleanup = () => {
     unsubscribeNodeDecorations?.();
     if (isElementHost) {
@@ -886,7 +886,7 @@ const bindPliteNodeFromState = (
     releaseNativeClaim?.();
     editableRuntime?.restorePrunedLineBeforeUnbind();
     detachNode();
-    editableRuntime?.renderContract.noteBind(nodeKey);
+    editableRuntime?.noteRenderContractBind(nodeKey);
   };
   if (releaseNativeClaim) {
     editableRuntime?.externalText.assertNativeProjection(nodeKey);

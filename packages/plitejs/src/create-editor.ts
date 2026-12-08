@@ -63,6 +63,7 @@ import {
   initializeBasePluginRegistry,
   registerBasePluginRegistryShapeKey,
   registerEffectTypeInRegistry,
+  setPluginDescriptorAliases,
 } from './core/plugin-registry';
 import { MAIN_ROOT_KEY } from './core/public-root';
 import {
@@ -130,6 +131,7 @@ import type {
   EditorKeyApi,
   EditorCommit,
   PluginInput,
+  PluginReference,
   EditorSnapshot,
   EditorStateField,
   EditorStateView,
@@ -635,6 +637,7 @@ export const initializePluginEntries = <TEditor extends AnyEditor>(
   editor: TEditor,
   entries: readonly InternalPluginPublicationEntry[],
   options: Readonly<{
+    descriptorAliases?: ReadonlyMap<PluginReference, PluginReference>;
     initialize?: (
       transaction: EditorTransactionSpecBuilder<
         ValueOf<TEditor>,
@@ -645,6 +648,9 @@ export const initializePluginEntries = <TEditor extends AnyEditor>(
     initialValue?: () => SnapshotInput<ValueOf<TEditor>>;
   }> = {}
 ) => {
+  if (options.descriptorAliases) {
+    setPluginDescriptorAliases(editor, options.descriptorAliases);
+  }
   publishInitialPlugins(
     editor,
     entries,

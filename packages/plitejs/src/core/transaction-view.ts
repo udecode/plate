@@ -176,7 +176,11 @@ import {
   PLUGIN_UPDATE_METHOD,
   PLUGIN_UPDATE_ORIGIN,
 } from './plugin-dispatch';
-import { getPluginRegistry, type PluginRegistry } from './plugin-registry';
+import {
+  getPluginRegistry,
+  type PluginRegistry,
+  resolvePluginByDescriptor,
+} from './plugin-registry';
 import { profileCoreDuration } from './profiling';
 import {
   assertPublicLocationRoot,
@@ -359,6 +363,7 @@ const assertUpdateMethodTreeProtocolKeys = (
 };
 
 const createTransactionPluginSelector = (
+  editor: Editor,
   registry: PluginRegistry,
   groups: Record<string, unknown>,
   directPluginGroup: unknown
@@ -368,7 +373,7 @@ const createTransactionPluginSelector = (
     const installed =
       typeof plugin === 'string'
         ? registry.plugins.get(plugin)
-        : registry.pluginsByDescriptor.get(plugin);
+        : resolvePluginByDescriptor(editor, registry, plugin);
 
     if (!installed) {
       throw new Error(
@@ -521,7 +526,12 @@ export const createEditorViewTransactionState = <T extends object>(
     }
   }
 
-  state.plugin = createTransactionPluginSelector(registry, state, state.plugin);
+  state.plugin = createTransactionPluginSelector(
+    editor,
+    registry,
+    state,
+    state.plugin
+  );
   const frozen = Object.freeze(state) as T;
   LAZY_UPDATE_GROUP_VIEWS.add(frozen);
   UPDATE_VIEW_BINDINGS.set(frozen, {
@@ -1998,7 +2008,7 @@ export const getUpdateView = <
 
           return typeof plugin === 'string'
             ? registry.plugins.has(plugin)
-            : registry.pluginsByDescriptor.has(plugin);
+            : resolvePluginByDescriptor(editor, registry, plugin) !== undefined;
         }),
       reconfigure: (compartment, input, options) => {
         runActive(() => {
@@ -3545,6 +3555,7 @@ export const getUpdateView = <
   }
 
   txPluginRecord.plugin = createTransactionPluginSelector(
+    editor,
     pluginRegistry,
     txPluginRecord,
     txPluginRecord.plugin

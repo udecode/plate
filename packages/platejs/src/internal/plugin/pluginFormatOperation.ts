@@ -25,7 +25,7 @@ import {
   isPluginDescriptorOf,
 } from '../utils/mergePlugins';
 import type { CompiledPlateModel } from './compilePlateModel';
-import { getPluginStore } from './pluginStore';
+import { peekPluginState } from './pluginStore';
 import { registerPlateStateViewEditor } from './stateViewEditor.internal';
 
 const nodeAt = (
@@ -197,8 +197,7 @@ export const createPluginFormatOperationContext = (
         for (const candidate of plugins) {
           pluginStates.set(
             candidate.name,
-            getPluginStore(editor, candidate.name)?.public.get() ??
-              candidate.initialState
+            peekPluginState(editor, candidate.name, candidate.initialState)
           );
         }
         editorOperations.set(operationKey, pluginStates);
@@ -238,9 +237,11 @@ export const createPluginFormatOperationContext = (
       if (operation.pluginStates.has(candidate.name)) {
         rawState = operation.pluginStates.get(candidate.name);
       } else {
-        rawState =
-          getPluginStore(editor, candidate.name)?.public.get() ??
-          candidate.initialState;
+        rawState = peekPluginState(
+          editor,
+          candidate.name,
+          candidate.initialState
+        );
         operation.pluginStates.set(candidate.name, rawState);
       }
 

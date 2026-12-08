@@ -86,7 +86,10 @@ import {
   clearPlateRuntimeCandidate,
   getPlateRuntimeOwner,
 } from '../../internal/plugin/plateRuntime';
-import { getRenderOnlyBasePlugin } from '../../internal/plugin/pluginResolutionCache.internal';
+import {
+  collectRenderOnlyDescriptorAliases,
+  getRenderOnlyBasePlugin,
+} from '../../internal/plugin/pluginResolutionCache.internal';
 import {
   clearPluginStores,
   copyPluginStores,
@@ -656,7 +659,13 @@ const createPlateSchemaPlugins = (
   applicationSchema?: ReturnType<typeof compileEditorApplicationSchema>,
   applicationName?: string,
   cachedBlueprint?: CompiledPlateBlueprintEntry
-): readonly InternalPluginPublicationEntry[] => {
+): Readonly<{
+  descriptorAliases?: ReadonlyMap<
+    RuntimePluginReference,
+    RuntimePluginReference
+  >;
+  entries: readonly InternalPluginPublicationEntry[];
+}> => {
   const hasCompletePluginSchema =
     cachedBlueprint?.hasCompletePluginSchema ??
     containsCompleteEditorSchema(runtimePlugins);
@@ -695,10 +704,7 @@ const createPlateSchemaPlugins = (
 
       if (!needsPerEditorEntries) {
         for (let i = 0; i < pluginList.length; i += 1) {
-          if (
-            cachedEntries[offset + i] === undefined ||
-            getRenderOnlyBasePlugin(pluginList[i]) !== undefined
-          ) {
+          if (cachedEntries[offset + i] === undefined) {
             needsPerEditorEntries = true;
             break;
           }
@@ -721,10 +727,7 @@ const createPlateSchemaPlugins = (
           for (let i = 0; i < pluginList.length; i += 1) {
             const plugin = pluginList[i];
 
-            if (
-              nextEntries[offset + i] !== undefined &&
-              getRenderOnlyBasePlugin(plugin) === undefined
-            ) {
+            if (nextEntries[offset + i] !== undefined) {
               continue;
             }
             const compiled = compilePlateRuntimePluginEntry(
@@ -769,7 +772,13 @@ const createPlateSchemaPlugins = (
         updateMethods,
       });
 
-      return entries;
+      return {
+        descriptorAliases: collectRenderOnlyDescriptorAliases(
+          pluginList,
+          dynamicIndices
+        ),
+        entries,
+      };
     }
   }
 
@@ -848,11 +857,7 @@ const createPlateSchemaPlugins = (
   if (cachedBlueprint) {
     const offset = schemaFoundation ? 1 : 0;
     const dynamicSet = new Set(runtime.dynamicIndices);
-    const hasRetainedPerEditorSlots =
-      dynamicSet.size > 0 ||
-      pluginList.some(
-        (plugin) => getRenderOnlyBasePlugin(plugin) !== undefined
-      );
+    const hasRetainedPerEditorSlots = dynamicSet.size > 0;
     const sanitizedEntries: ReadonlyArray<
       InternalPluginPublicationEntry | undefined
     > = hasRetainedPerEditorSlots
@@ -863,8 +868,7 @@ const createPlateSchemaPlugins = (
             if (
               pluginIndex >= 0 &&
               pluginIndex < pluginList.length &&
-              (dynamicSet.has(pluginIndex) ||
-                getRenderOnlyBasePlugin(pluginList[pluginIndex]) !== undefined)
+              dynamicSet.has(pluginIndex)
             ) {
               return undefined;
             }
@@ -909,7 +913,13 @@ const createPlateSchemaPlugins = (
     cachedBlueprint.cachedStaticUpdateMethods = runtime.updateMethods;
   }
 
-  return result;
+  return {
+    descriptorAliases: collectRenderOnlyDescriptorAliases(
+      pluginList,
+      runtime.dynamicIndices
+    ),
+    entries: result,
+  };
 };
 
 type PendingPlateModelPublication = {
@@ -1100,7 +1110,8 @@ const createPlateConfiguration = (
       blueprint
     );
     return Object.freeze({
-      entries: modelPlugins,
+      descriptorAliases: modelPlugins.descriptorAliases,
+      entries: modelPlugins.entries,
       model,
     });
   });
@@ -1290,6 +1301,7 @@ const installPlateRuntimePlugins = (
         editor,
         configuration.entries,
         {
+          descriptorAliases: configuration.descriptorAliases,
           initialSelection: initialization?.initialSelection,
           initialValue: initialization?.initialValue,
         }

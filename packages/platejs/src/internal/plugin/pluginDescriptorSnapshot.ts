@@ -10,8 +10,11 @@ import {
   isOpaquePluginSlotKey,
 } from '../utils/mergePlugins';
 import type { CompiledPlateModel } from './compilePlateModel';
+import {
+  getRenderOnlyBasePlugin,
+  getRenderOnlyStaticBaseDescriptor,
+} from './pluginResolutionCache.internal';
 import { snapshotPluginState } from './pluginStore';
-import { getRenderOnlyBasePlugin } from './resolvePlugin';
 
 type PluginDescriptorSnapshotContext = Readonly<{
   name: string;
@@ -380,17 +383,82 @@ export const snapshotPlatePluginSources = (
   }
 
   const snapshots = new WeakMap<object, unknown>();
-  const snapshot = (plugin: AnyBasePlugin) => {
+  const trySnapshotRenderOnlyFrozenPlugin = (
+    plugin: AnyBasePlugin,
+    snapshotFn: (item: AnyBasePlugin) => AnyBasePlugin
+  ): AnyBasePlugin | undefined => {
+    const baseDescriptor = getRenderOnlyStaticBaseDescriptor(plugin);
+
+    if (!baseDescriptor) return undefined;
+    const baseSnapshot = snapshotFn(baseDescriptor);
+    const pluginKeys = Reflect.ownKeys(plugin);
+    const baseKeys = Reflect.ownKeys(baseSnapshot);
+
+    if (pluginKeys.length !== baseKeys.length) return undefined;
+
+    const prototype = Object.getPrototypeOf(plugin);
+
+    if (prototype !== Object.prototype && prototype !== null) return undefined;
+
+    const built: Record<PropertyKey, unknown> = Object.create(prototype);
+
+    for (const key of pluginKeys) {
+      const descriptor = Object.getOwnPropertyDescriptor(plugin, key);
+
+      if (!descriptor) continue;
+      if (!Object.hasOwn(descriptor, 'value')) {
+        throw createPluginDescriptorAccessorError({
+          name: plugin.name,
+          path: [key],
+        });
+      }
+
+      const rawValue = descriptor.value;
+      let nextValue: unknown;
+
+      if (key === 'configure' || key === 'extend' || key === 'component') {
+        nextValue = rawValue;
+      } else if (
+        Object.hasOwn(baseDescriptor, key) &&
+        Object.is(rawValue, Reflect.get(baseDescriptor, key))
+      ) {
+        const baseDesc = Object.getOwnPropertyDescriptor(baseSnapshot, key);
+
+        if (!baseDesc || !Object.hasOwn(baseDesc, 'value')) return undefined;
+        nextValue = baseDesc.value;
+      } else {
+        return undefined;
+      }
+
+      if (descriptor.enumerable && key !== '__proto__') {
+        built[key] = nextValue;
+      } else {
+        Object.defineProperty(built, key, {
+          enumerable: descriptor.enumerable,
+          value: nextValue,
+        });
+      }
+    }
+
+    return brandPluginDescriptor(
+      Object.freeze(built),
+      plugin
+    ) as unknown as AnyBasePlugin;
+  };
+  const snapshot = (plugin: AnyBasePlugin): AnyBasePlugin => {
     if (Object.isFrozen(plugin)) {
       const cached = SNAPSHOT_FROZEN_PLUGIN_CACHE.get(plugin);
 
       if (cached) return cached;
-      const built = snapshotPluginDescriptorValue(
-        plugin,
-        new WeakMap(),
-        { name: plugin.name, path: [] },
-        undefined
-      ) as AnyBasePlugin;
+      const fastBuilt = trySnapshotRenderOnlyFrozenPlugin(plugin, snapshot);
+      const built =
+        fastBuilt ??
+        (snapshotPluginDescriptorValue(
+          plugin,
+          new WeakMap(),
+          { name: plugin.name, path: [] },
+          undefined
+        ) as AnyBasePlugin);
 
       SNAPSHOT_FROZEN_PLUGIN_CACHE.set(plugin, built);
 
@@ -439,6 +507,9 @@ type CachedSinglePublishedPlugin = Readonly<{
   propertyKey: string | null | undefined;
   published: AnyBasePlugin;
   referencedEntries: ReadonlyArray<
+    readonly [string, AnyBasePlugin | undefined]
+  >;
+  valueReferencedEntries: ReadonlyArray<
     readonly [string, AnyBasePlugin | undefined]
   >;
 }>;
@@ -577,7 +648,7 @@ export const publishPlatePluginDescriptors = (
         if (
           !candidate.hasSelfRef &&
           candidate.propertyKey === propertyKey &&
-          candidate.referencedEntries.every(
+          candidate.valueReferencedEntries.every(
             ([refName, refPublished]) =>
               (refPublished === undefined && !publishedByName.has(refName)) ||
               (reusedNames.has(refName) &&
@@ -590,6 +661,70 @@ export const publishPlatePluginDescriptors = (
     }
 
     return undefined;
+  };
+
+  const resolveTopologyReferences = (
+    pluginName: string,
+    key: 'conflicts' | 'dependencies',
+    rawValue: unknown,
+    lookup: ReadonlyMap<string, AnyBasePlugin>
+  ) => {
+    const references = Array.isArray(rawValue) ? rawValue : [];
+
+    return Object.freeze(
+      references.flatMap<AnyBasePlugin['dependencies'][number]>(
+        (reference: unknown) => {
+          if (
+            isRuntimePlugin(reference) &&
+            !isNominalPluginDescriptor(reference)
+          ) {
+            return [reference];
+          }
+          if (!isNominalPluginDescriptor(reference)) return [];
+          const installed = lookup.get(reference.name);
+
+          if (installed) return [installed];
+          if (key === 'conflicts') return [reference];
+          throw new Error(
+            `Plate plugin "${pluginName}" lost installed dependency "${reference.name}" during publication.`
+          );
+        }
+      )
+    );
+  };
+
+  const hasOnlyRenderKeyDiff = (
+    plugin: AnyBasePlugin,
+    renderBase: AnyBasePlugin,
+    expectedKeyCount: number
+  ) => {
+    const pluginKeys = Reflect.ownKeys(plugin);
+
+    if (pluginKeys.length !== expectedKeyCount) return false;
+    for (const key of pluginKeys) {
+      if (
+        !RENDER_ONLY_SNAPSHOT_KEYS.has(key) &&
+        (!Object.hasOwn(renderBase, key) ||
+          Reflect.get(plugin, key) !== Reflect.get(renderBase, key))
+      ) {
+        return false;
+      }
+    }
+
+    return true;
+  };
+
+  const assignPublishedProperty = (
+    target: AnyBasePlugin,
+    key: PropertyKey,
+    enumerable: boolean | undefined,
+    value: unknown
+  ) => {
+    if (enumerable && key !== '__proto__') {
+      (target as unknown as Record<PropertyKey, unknown>)[key] = value;
+    } else {
+      Object.defineProperty(target, key, { enumerable, value });
+    }
   };
 
   const snapshots = new WeakMap<object, unknown>();
@@ -608,78 +743,67 @@ export const publishPlatePluginDescriptors = (
       );
 
       if (basePublished) {
-        const pluginKeys = Reflect.ownKeys(plugin);
         const baseKeys = Reflect.ownKeys(basePublished);
 
-        if (pluginKeys.length === baseKeys.length) {
-          let onlyRenderKeysDiffer = true;
+        if (hasOnlyRenderKeyDiff(plugin, renderBase, baseKeys.length)) {
+          for (const key of baseKeys) {
+            const baseDesc = Object.getOwnPropertyDescriptor(
+              basePublished,
+              key
+            );
 
-          for (const key of pluginKeys) {
-            if (
-              !RENDER_ONLY_SNAPSHOT_KEYS.has(key) &&
-              Reflect.get(plugin, key) !== Reflect.get(renderBase, key)
-            ) {
-              onlyRenderKeysDiffer = false;
-              break;
-            }
-          }
+            if (!baseDesc) continue;
+            let nextValue: unknown;
 
-          if (onlyRenderKeysDiffer) {
-            for (const key of baseKeys) {
-              const baseDesc = Object.getOwnPropertyDescriptor(
-                basePublished,
-                key
+            if (key === 'dependencies' || key === 'conflicts') {
+              nextValue = resolveTopologyReferences(
+                plugin.name,
+                key,
+                Reflect.get(plugin, key),
+                publishedByName
               );
+            } else if (
+              RENDER_ONLY_SNAPSHOT_KEYS.has(key) &&
+              (Reflect.get(plugin, key) !== Reflect.get(renderBase, key) ||
+                baseDesc.value === RENDER_ONLY_OMITTED)
+            ) {
+              const rawValue = Reflect.get(plugin, key);
 
-              if (!baseDesc) continue;
-              if (
-                RENDER_ONLY_SNAPSHOT_KEYS.has(key) &&
-                (Reflect.get(plugin, key) !== Reflect.get(renderBase, key) ||
-                  baseDesc.value === RENDER_ONLY_OMITTED)
-              ) {
-                const rawValue = Reflect.get(plugin, key);
-                const nextValue =
-                  key === 'component' ||
-                  !rawValue ||
-                  typeof rawValue !== 'object' ||
-                  isImmutablePluginData(rawValue)
-                    ? rawValue
-                    : snapshotPluginDescriptorValue(
-                        rawValue,
-                        snapshots,
-                        { name: plugin.name, path: [key] },
-                        publishedByName
-                      );
-
-                if (baseDesc.enumerable && key !== '__proto__') {
-                  (published as unknown as Record<PropertyKey, unknown>)[key] =
-                    nextValue;
-                } else {
-                  Object.defineProperty(published, key, {
-                    enumerable: baseDesc.enumerable,
-                    value: nextValue,
-                  });
-                }
-              } else if (baseDesc.enumerable && key !== '__proto__') {
-                (published as unknown as Record<PropertyKey, unknown>)[key] =
-                  baseDesc.value;
-              } else {
-                Object.defineProperty(published, key, {
-                  enumerable: baseDesc.enumerable,
-                  value: baseDesc.value,
-                });
-              }
+              nextValue =
+                key === 'component' ||
+                !rawValue ||
+                typeof rawValue !== 'object' ||
+                isImmutablePluginData(rawValue)
+                  ? rawValue
+                  : snapshotPluginDescriptorValue(
+                      rawValue,
+                      snapshots,
+                      { name: plugin.name, path: [key] },
+                      publishedByName
+                    );
+            } else {
+              nextValue = baseDesc.value;
             }
-            Object.freeze(published);
 
-            return;
+            assignPublishedProperty(
+              published,
+              key,
+              baseDesc.enumerable,
+              nextValue
+            );
           }
+          Object.freeze(published);
+
+          return;
         }
       }
     }
     const trackedRefs = new Map<string, AnyBasePlugin | undefined>();
+    const trackedValueRefs = new Map<string, AnyBasePlugin | undefined>();
     let hasSelfRef = false;
-    const trackingPublishedByName: ReadonlyMap<string, AnyBasePlugin> = {
+    const createTrackingLookup = (
+      recordValueRef: boolean
+    ): ReadonlyMap<string, AnyBasePlugin> => ({
       [Symbol.iterator]: () => publishedByName[Symbol.iterator](),
       entries: () => publishedByName.entries(),
       forEach: (cb, thisArg) => publishedByName.forEach(cb, thisArg),
@@ -688,8 +812,13 @@ export const publishPlatePluginDescriptors = (
 
         if (name === plugin.name) {
           hasSelfRef = true;
-        } else if (!trackedRefs.has(name)) {
-          trackedRefs.set(name, result);
+        } else {
+          if (!trackedRefs.has(name)) {
+            trackedRefs.set(name, result);
+          }
+          if (recordValueRef && !trackedValueRefs.has(name)) {
+            trackedValueRefs.set(name, result);
+          }
         }
 
         return result;
@@ -698,7 +827,9 @@ export const publishPlatePluginDescriptors = (
       keys: () => publishedByName.keys(),
       size: publishedByName.size,
       values: () => publishedByName.values(),
-    };
+    });
+    const trackingTopologyPublishedByName = createTrackingLookup(false);
+    const trackingPublishedByName = createTrackingLookup(true);
 
     for (const key of Reflect.ownKeys(plugin)) {
       const descriptor = Object.getOwnPropertyDescriptor(plugin, key);
@@ -714,29 +845,11 @@ export const publishPlatePluginDescriptors = (
       let value: unknown;
 
       if (key === 'dependencies' || key === 'conflicts') {
-        const references = Array.isArray(descriptor.value)
-          ? descriptor.value
-          : [];
-
-        value = Object.freeze(
-          references.flatMap<AnyBasePlugin['dependencies'][number]>(
-            (reference: unknown) => {
-              if (
-                isRuntimePlugin(reference) &&
-                !isNominalPluginDescriptor(reference)
-              ) {
-                return [reference];
-              }
-              if (!isNominalPluginDescriptor(reference)) return [];
-              const installed = trackingPublishedByName.get(reference.name);
-
-              if (installed) return [installed];
-              if (key === 'conflicts') return [reference];
-              throw new Error(
-                `Plate plugin "${plugin.name}" lost installed dependency "${reference.name}" during publication.`
-              );
-            }
-          )
+        value = resolveTopologyReferences(
+          plugin.name,
+          key,
+          descriptor.value,
+          trackingTopologyPublishedByName
         );
       } else if (key === 'initialState') {
         value = snapshotPluginState(descriptor.value);
@@ -784,14 +897,7 @@ export const publishPlatePluginDescriptors = (
               );
       }
 
-      if (descriptor.enumerable && key !== '__proto__') {
-        (published as unknown as Record<PropertyKey, unknown>)[key] = value;
-      } else {
-        Object.defineProperty(published, key, {
-          enumerable: descriptor.enumerable,
-          value,
-        });
-      }
+      assignPublishedProperty(published, key, descriptor.enumerable, value);
     }
 
     Object.freeze(published);
@@ -801,61 +907,45 @@ export const publishPlatePluginDescriptors = (
       propertyKey: model.byName[plugin.name]?.propertyKey,
       published,
       referencedEntries: Object.freeze([...trackedRefs.entries()]),
+      valueReferencedEntries: Object.freeze([...trackedValueRefs.entries()]),
     });
 
-    if (renderBase) {
-      const pluginKeys = Reflect.ownKeys(plugin);
-      const baseKeys = Reflect.ownKeys(renderBase);
-      let onlyRenderKeysDiffer = pluginKeys.length === baseKeys.length;
+    if (
+      renderBase &&
+      hasOnlyRenderKeyDiff(
+        plugin,
+        renderBase,
+        Reflect.ownKeys(renderBase).length
+      )
+    ) {
+      const template = brandPluginDescriptor({} as AnyBasePlugin, renderBase);
 
-      if (onlyRenderKeysDiffer) {
-        for (const key of pluginKeys) {
-          if (
-            !RENDER_ONLY_SNAPSHOT_KEYS.has(key) &&
-            Reflect.get(plugin, key) !== Reflect.get(renderBase, key)
-          ) {
-            onlyRenderKeysDiffer = false;
-            break;
-          }
-        }
+      for (const key of Reflect.ownKeys(published)) {
+        const desc = Object.getOwnPropertyDescriptor(published, key);
+
+        if (!desc) continue;
+        const value =
+          RENDER_ONLY_SNAPSHOT_KEYS.has(key) &&
+          Reflect.get(plugin, key) !== Reflect.get(renderBase, key)
+            ? RENDER_ONLY_OMITTED
+            : desc.value;
+
+        assignPublishedProperty(template, key, desc.enumerable, value);
       }
+      Object.freeze(template);
+      const templateEntry: CachedSinglePublishedPlugin = Object.freeze({
+        hasSelfRef,
+        propertyKey: model.byName[plugin.name]?.propertyKey,
+        published: template,
+        referencedEntries: entry.referencedEntries,
+        valueReferencedEntries: entry.valueReferencedEntries,
+      });
+      const renderList = PUBLISHED_RENDER_BASE_CACHE.get(renderBase);
 
-      if (onlyRenderKeysDiffer) {
-        const template = brandPluginDescriptor({} as AnyBasePlugin, renderBase);
-
-        for (const key of Reflect.ownKeys(published)) {
-          const desc = Object.getOwnPropertyDescriptor(published, key);
-
-          if (!desc) continue;
-          const value =
-            RENDER_ONLY_SNAPSHOT_KEYS.has(key) &&
-            Reflect.get(plugin, key) !== Reflect.get(renderBase, key)
-              ? RENDER_ONLY_OMITTED
-              : desc.value;
-
-          if (desc.enumerable && key !== '__proto__') {
-            (template as unknown as Record<PropertyKey, unknown>)[key] = value;
-          } else {
-            Object.defineProperty(template, key, {
-              enumerable: desc.enumerable,
-              value,
-            });
-          }
-        }
-        Object.freeze(template);
-        const templateEntry: CachedSinglePublishedPlugin = Object.freeze({
-          hasSelfRef,
-          propertyKey: model.byName[plugin.name]?.propertyKey,
-          published: template,
-          referencedEntries: entry.referencedEntries,
-        });
-        const renderList = PUBLISHED_RENDER_BASE_CACHE.get(renderBase);
-
-        if (renderList) {
-          if (renderList.length < 4) renderList.push(templateEntry);
-        } else {
-          PUBLISHED_RENDER_BASE_CACHE.set(renderBase, [templateEntry]);
-        }
+      if (renderList) {
+        if (renderList.length < 4) renderList.push(templateEntry);
+      } else {
+        PUBLISHED_RENDER_BASE_CACHE.set(renderBase, [templateEntry]);
       }
     }
     const list = PUBLISHED_SINGLE_PLUGIN_CACHE.get(plugin);

@@ -483,10 +483,24 @@ const mergeDuplicateRootOrigins = (
       ? candidateBase
       : undefined;
 
+  const mergedSourceReferences = new Set<
+    (typeof metadata.sourceReferences)[number]
+  >(metadata.sourceReferences);
+
+  for (const origin of orderedOrigins) {
+    const originMeta = getPluginDescriptorMetadata(origin.descriptor);
+
+    for (const ref of originMeta.sourceReferences) {
+      mergedSourceReferences.add(ref);
+    }
+    mergedSourceReferences.add(origin.descriptor);
+  }
+
   setPluginDescriptorMetadata(descriptor, {
     ...metadata,
     ...(sharedStaticBase ? { baseDescriptor: sharedStaticBase } : {}),
     configurationLayers: Object.freeze(mergedConfigurationLayers),
+    sourceReferences: Object.freeze([...mergedSourceReferences]),
   });
 
   if (allOriginsStatic) {

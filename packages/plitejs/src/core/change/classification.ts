@@ -15,6 +15,11 @@ import {
   PROPERTY_SECTION_LENGTH,
 } from './tokens';
 
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+
+const freezeInternal = <T>(value: T): T =>
+  IS_PRODUCTION ? value : Object.freeze(value);
+
 export type DocumentChangeRootClassification = Readonly<{
   paths: ReadonlyArray<readonly number[]>;
   properties: boolean;
@@ -110,16 +115,16 @@ export const classifyRootChangeWithRuntimeCandidates = (
   let text = false;
 
   if (movedNode) {
-    paths.set(pathKey(movedNode.path), Object.freeze([...movedNode.path]));
+    paths.set(pathKey(movedNode.path), freezeInternal([...movedNode.path]));
     paths.set(
       pathKey(movedNode.targetPath),
-      Object.freeze([...movedNode.targetPath])
+      freezeInternal([...movedNode.targetPath])
     );
     runtimeCandidates.set(
       pathKey(movedNode.targetPath),
-      Object.freeze({
+      freezeInternal({
         node: after.node(movedNode.targetPath),
-        path: Object.freeze([...movedNode.targetPath]),
+        path: freezeInternal([...movedNode.targetPath]),
       })
     );
   }
@@ -151,13 +156,13 @@ export const classifyRootChangeWithRuntimeCandidates = (
         if (entry.from >= toBefore || fromBefore >= entry.to) continue;
         const key = pathKey(entry.path);
 
-        if (!paths.has(key)) paths.set(key, Object.freeze([...entry.path]));
+        if (!paths.has(key)) paths.set(key, freezeInternal([...entry.path]));
       }
     }
 
     for (const entry of after.nodeRangesTouching(fromAfter, toAfter)) {
       const key = pathKey(entry.path);
-      const frozenPath = paths.get(key) ?? Object.freeze([...entry.path]);
+      const frozenPath = paths.get(key) ?? freezeInternal([...entry.path]);
 
       if (
         fromAfter !== toAfter &&
@@ -173,13 +178,13 @@ export const classifyRootChangeWithRuntimeCandidates = (
       if (!existingCandidate) {
         runtimeCandidates.set(
           key,
-          Object.freeze({ node: candidateNode, path: frozenPath })
+          freezeInternal({ node: candidateNode, path: frozenPath })
         );
       }
       if (isPropertySection && entry.from === fromAfter) {
         propertyTargetCandidates.set(
           key,
-          Object.freeze({ node: candidateNode, path: frozenPath })
+          freezeInternal({ node: candidateNode, path: frozenPath })
         );
       }
     }
@@ -231,18 +236,18 @@ export const classifyRootChangeWithRuntimeCandidates = (
     }
   }
 
-  return Object.freeze({
-    classification: Object.freeze({
-      paths: Object.freeze([...paths.values()]),
+  return freezeInternal({
+    classification: freezeInternal({
+      paths: freezeInternal([...paths.values()]),
       properties,
       structure,
       text,
     }),
     nonSectionProperties,
-    propertyTargetCandidates: Object.freeze([
+    propertyTargetCandidates: freezeInternal([
       ...propertyTargetCandidates.values(),
     ]),
-    runtimeCandidates: Object.freeze([...runtimeCandidates.values()]),
+    runtimeCandidates: freezeInternal([...runtimeCandidates.values()]),
   });
 };
 
@@ -275,10 +280,10 @@ const getDocumentRangePaths = (
   for (const entry of document.nodeRangesTouching(from, to)) {
     const key = pathKey(entry.path);
 
-    if (!paths.has(key)) paths.set(key, Object.freeze([...entry.path]));
+    if (!paths.has(key)) paths.set(key, freezeInternal([...entry.path]));
   }
 
-  return Object.freeze([...paths.values()]);
+  return freezeInternal([...paths.values()]);
 };
 
 const getTopLevelRange = (
@@ -311,7 +316,7 @@ export const getDocumentChangeAfterPaths = (
     }
   });
 
-  return Object.freeze([...paths.values()]);
+  return freezeInternal([...paths.values()]);
 };
 
 /**

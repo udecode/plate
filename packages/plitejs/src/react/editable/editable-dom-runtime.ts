@@ -568,7 +568,7 @@ type EditableAndroidEngineBridge = Readonly<{
 export class EditableDOMRuntime {
   readonly externalText = new ExternalTextRuntime(this);
   readonly historyStepPage = Symbol('history step page');
-  readonly renderContract = new RenderContractMonitor(this);
+  private renderContractValue: RenderContractMonitor | null = null;
   readonly androidInputManagerRef: MutableCell<
     AndroidInputManager | null | undefined
   > = { current: null };
@@ -618,9 +618,9 @@ export class EditableDOMRuntime {
 
   private readonly editorValue: ReactRuntimeEditor;
 
-  readonly unreadPress: UnreadPress;
+  private unreadPressValue: UnreadPress | null = null;
 
-  readonly pressFence: PressFence;
+  private pressFenceValue: PressFence | null = null;
 
   private integrityRepairHandler: (
     evidence: DOMIntegrityRepairEvidence
@@ -741,7 +741,7 @@ export class EditableDOMRuntime {
       adapter: this,
       afterRootMount: () => {
         this.attachNativeInputListeners();
-        this.renderContract.afterRootMount();
+        this.renderContractValue?.afterRootMount();
       },
       beforeRootTeardown: () => {
         runAllRuntimeSteps([
@@ -879,14 +879,14 @@ export class EditableDOMRuntime {
           () => {
             this.disconnectVerticalGoalOwner();
           },
-          () => this.unreadPress.reset(),
+          () => this.unreadPressValue?.reset(),
           () => endSelectionImport(this.inputController),
           () => {
             this.inputController.state.activeSelectionExport = null;
             this.inputController.state.clearedNodeSelectionState = null;
             this.inputController.state.syncSelectionRepairId += 1;
           },
-          () => this.pressFence.cancel(),
+          () => this.pressFenceValue?.cancel(),
         ]);
       },
       onRepair: (evidence) => {
@@ -928,21 +928,35 @@ export class EditableDOMRuntime {
     this.rootRef = this.rootRuntime.rootRef;
     this.domInputRuntime = this.rootRuntime.domInputRuntime;
     this.domPhaseScheduler = this.rootRuntime.domPhaseScheduler;
-    this.unreadPress = new UnreadPress(
-      editor,
-      () => this.rootRef.current,
-      this.domPhaseScheduler.schedule
-    );
-    this.pressFence = new PressFence(
-      this.domPhaseScheduler.schedule,
-      () => readRuntimeSelection(editor),
-      () => this.publishPointerSelectionEnd()
-    );
     this.inputController = createEditableInputController({
       domInputRuntime: this.domInputRuntime,
       scheduleTask: this.domPhaseScheduler.schedule,
       state: createEditableInputControllerState(this.domInputRuntime),
     });
+  }
+
+  get renderContract(): RenderContractMonitor {
+    return (this.renderContractValue ??= new RenderContractMonitor(this));
+  }
+
+  noteRenderContractBind(nodeKey: NodeKey) {
+    this.renderContractValue?.noteBind(nodeKey);
+  }
+
+  get unreadPress(): UnreadPress {
+    return (this.unreadPressValue ??= new UnreadPress(
+      this.editorValue,
+      () => this.rootRef.current,
+      this.domPhaseScheduler.schedule
+    ));
+  }
+
+  get pressFence(): PressFence {
+    return (this.pressFenceValue ??= new PressFence(
+      this.domPhaseScheduler.schedule,
+      () => readRuntimeSelection(this.editorValue),
+      () => this.publishPointerSelectionEnd()
+    ));
   }
 
   get selectionClaims() {
@@ -1566,10 +1580,12 @@ export class EditableDOMRuntime {
   };
 
   private importUnreadPressCaret() {
+    if (!this.unreadPressValue) return false;
+
     return importUnreadPressCaret({
       editor: this.editorValue,
       inputController: this.inputController,
-      unreadPress: this.unreadPress,
+      unreadPress: this.unreadPressValue,
     });
   }
 
@@ -2546,7 +2562,7 @@ export class EditableDOMRuntime {
     this.pasteResultHandler = update.onPasteResult;
     this.dropResultHandler = update.onDropResult;
     this.pointerSelectionEndHandler = update.onPointerSelectionEnd;
-    if (!update.onPointerSelectionEnd) this.pressFence.cancel();
+    if (!update.onPointerSelectionEnd) this.pressFenceValue?.cancel();
     this.onViewportBackedSelectionChange =
       update.onViewportBackedSelectionChange;
     this.readOnlyValue = update.readOnly;
@@ -2628,7 +2644,7 @@ export class EditableDOMRuntime {
         getEventTargetInRoot(node, event)
       );
 
-      this.pressFence.cancel();
+      this.pressFenceValue?.cancel();
       compositionTookViewCaret = takesViewCaret(kind);
     };
     const handleBeforeInput = (event: InputEvent) => {
@@ -2668,12 +2684,59 @@ export class EditableDOMRuntime {
       this.nativeInputHandlers.input?.(event);
     };
 
+    const ownerWindow = node.ownerDocument.defaultView;
+    let detachWindowPressListeners: (() => void) | null = null;
+    const ensureWindowPressListeners = () => {
+      if (detachWindowPressListeners) return;
+      const detachWindowPointerUp = subscribeSharedTargetEvent(
+        ownerWindow,
+        'pointerup',
+        endPress,
+        true
+      );
+      const detachWindowPointerCancel = subscribeSharedTargetEvent(
+        ownerWindow,
+        'pointercancel',
+        endPress,
+        true
+      );
+      const detachWindowMouseUp = subscribeSharedTargetEvent(
+        ownerWindow,
+        'mouseup',
+        releasePress,
+        true
+      );
+      const detachWindowBlur = subscribeSharedTargetEvent(
+        ownerWindow,
+        'blur',
+        cancelPress,
+        false
+      );
+
+      detachWindowPressListeners = () => {
+        detachWindowPointerUp();
+        detachWindowPointerCancel();
+        detachWindowMouseUp();
+        detachWindowBlur();
+      };
+    };
+
     // Capture on window (or the enclosing closed shadow root) so the press
     // opens before document bubble or editable listeners can prevent mousedown.
     const notePointerPress = (
       event: PointerEvent,
       { inRoot, target }: { inRoot: boolean; target: EventTarget | null }
     ) => {
+      if (
+        !inRoot &&
+        !this.unreadPressValue &&
+        !this.pressFenceValue &&
+        !this.inputController.state.nonMousePress &&
+        this.inputController.state.lastTouchPointerDownTimestamp === null
+      ) {
+        return;
+      }
+
       const { kind } = classifyEditableTarget(node, target);
       const isInteractiveTarget =
         kind === 'external-text' ||
@@ -2681,9 +2744,12 @@ export class EditableDOMRuntime {
         kind === 'control' ||
         kind === 'chrome-ignore';
 
-      this.unreadPress.pointerDown(
-        inRoot && this.readOnlyValue && kind === 'editor'
-      );
+      const readOnlyEditorPress =
+        inRoot && this.readOnlyValue && kind === 'editor';
+
+      if (readOnlyEditorPress || this.unreadPressValue) {
+        this.unreadPress.pointerDown(readOnlyEditorPress);
+      }
       if (inRoot) {
         if (!isInteractiveTarget) {
           recordEditableUserGesture(this.inputController, this.editorValue);
@@ -2702,9 +2768,10 @@ export class EditableDOMRuntime {
         isPrimaryPointerPress &&
         kind === 'editor'
       ) {
+        ensureWindowPressListeners();
         this.pressFence.open();
       } else {
-        this.pressFence.cancel();
+        this.pressFenceValue?.cancel();
       }
       const nonMousePressHeld =
         event.pointerType !== 'mouse' &&
@@ -2712,6 +2779,9 @@ export class EditableDOMRuntime {
         inRoot &&
         !isInteractiveTarget;
 
+      if (nonMousePressHeld) {
+        ensureWindowPressListeners();
+      }
       this.inputController.state.lastTouchPointerDownTimestamp =
         event.pointerType === 'touch' ? event.timeStamp : null;
       this.inputController.state.nonMousePress = nonMousePressHeld
@@ -2739,16 +2809,16 @@ export class EditableDOMRuntime {
       if (wasLongPress) {
         this.scheduleOnDOMSelectionChange?.flush?.();
         this.onDOMSelectionChange?.flush?.();
-        this.pressFence.release();
+        this.pressFenceValue?.release();
       } else if (event.type === 'pointercancel') {
-        this.pressFence.cancel();
+        this.pressFenceValue?.cancel();
       }
     };
     const releasePress = (event: MouseEvent) => {
       if (event.button !== 0) return;
-      this.pressFence.release();
+      this.pressFenceValue?.release();
     };
-    const cancelPress = () => this.pressFence.cancel();
+    const cancelPress = () => this.pressFenceValue?.cancel();
     const cancelPressOnKey = (event: KeyboardEvent) => {
       if (!MODIFIER_KEYS.has(event.key)) cancelPress();
     };
@@ -2776,7 +2846,6 @@ export class EditableDOMRuntime {
         skipScroll: true,
       });
     };
-    const ownerWindow = node.ownerDocument.defaultView;
     const claims = new SelectionClaims(
       this.editorValue,
       node,
@@ -2818,30 +2887,6 @@ export class EditableDOMRuntime {
     node.addEventListener('keyup', clearNodeSelectionDOMRangeOnKeyUp, true);
     node.addEventListener('dragstart', cancelPress, true);
     node.addEventListener('blur', cancelPress);
-    const detachWindowPointerUp = subscribeSharedTargetEvent(
-      ownerWindow,
-      'pointerup',
-      endPress,
-      true
-    );
-    const detachWindowPointerCancel = subscribeSharedTargetEvent(
-      ownerWindow,
-      'pointercancel',
-      endPress,
-      true
-    );
-    const detachWindowMouseUp = subscribeSharedTargetEvent(
-      ownerWindow,
-      'mouseup',
-      releasePress,
-      true
-    );
-    const detachWindowBlur = subscribeSharedTargetEvent(
-      ownerWindow,
-      'blur',
-      cancelPress,
-      false
-    );
     this.nativeInputListenersCleanup = () => {
       detachPointerPress();
       node.removeEventListener('keydown', cancelPressOnKey, true);
@@ -2858,13 +2903,11 @@ export class EditableDOMRuntime {
       node.removeEventListener('compositionstart', handleCompositionStart);
       node.removeEventListener('beforeinput', handleBeforeInput);
       node.removeEventListener('input', handleInput);
-      detachWindowPointerUp();
-      detachWindowPointerCancel();
-      detachWindowMouseUp();
-      detachWindowBlur();
-      this.unreadPress.reset();
+      detachWindowPressListeners?.();
+      detachWindowPressListeners = null;
+      this.unreadPressValue?.reset();
       endSelectionImport(this.inputController);
-      this.pressFence.cancel();
+      this.pressFenceValue?.cancel();
       this.inputController.state.nonMousePress = null;
       this.inputController.state.lastTouchPointerDownTimestamp = null;
     };
@@ -2920,8 +2963,8 @@ export class EditableDOMRuntime {
         this.cancelUserInputFrame();
         this.externalMouseGesture = false;
         this.cancelPressTask?.();
-        this.pressFence.cancel();
-        this.unreadPress.reset();
+        this.pressFenceValue?.cancel();
+        this.unreadPressValue?.reset();
         endSelectionImport(this.inputController);
         this.inputController.state.activeSelectionExport = null;
         this.inputController.state.clearedNodeSelectionState = null;
@@ -2931,7 +2974,7 @@ export class EditableDOMRuntime {
         this.pendingDeferredCompositionWrites.clear();
         this.compositionLease.release({ flushDeferred: false });
       },
-      () => this.renderContract.beforeRootTeardown(),
+      () => this.renderContractValue?.beforeRootTeardown(),
       () => {
         const cancelMicrotask = this.cancelSelectionExportMicrotask;
         const cancelFrame = this.cancelSelectionExportFrameTask;

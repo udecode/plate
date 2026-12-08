@@ -405,8 +405,18 @@ export const peekPreparedTokenSliceTokens = (
   slice: PreparedTokenSlice
 ): readonly JsonToken[] | null => DOCUMENT_SLICE_TOKENS.get(slice) ?? null;
 
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+const EMPTY_TOKENS: readonly JsonToken[] = Object.freeze([]);
+const EMPTY_OFFSETS: readonly number[] = Object.freeze([]);
+
 export class PreparedTokenSlice {
-  static readonly empty = new PreparedTokenSlice([], true);
+  static readonly empty: PreparedTokenSlice = (() => {
+    const slice = new PreparedTokenSlice(EMPTY_TOKENS, true);
+
+    Object.freeze(slice);
+
+    return slice;
+  })();
 
   readonly length: number;
 
@@ -421,8 +431,11 @@ export class PreparedTokenSlice {
     }>,
     runtimeNodeKeys?: ReadonlyMap<number, NodeKey>
   ) {
-    const source = normalized ? Object.freeze(tokens) : normalizeTokens(tokens);
-    const offsets: number[] = [];
+    const source = normalized
+      ? IS_PRODUCTION
+        ? tokens
+        : Object.freeze(tokens)
+      : normalizeTokens(tokens);
     let length = 0;
 
     if (preparedNodes) {
@@ -431,13 +444,21 @@ export class PreparedTokenSlice {
     } else if (deferredView) {
       length = deferredView.to - deferredView.from;
       DOCUMENT_SLICE_DEFERRED_VIEWS.set(this, deferredView);
+    } else if (source.length === 0) {
+      DOCUMENT_SLICE_TOKENS.set(this, EMPTY_TOKENS);
+      DOCUMENT_SLICE_OFFSETS.set(this, EMPTY_OFFSETS);
     } else {
+      const offsets: number[] = [];
+
       for (const token of source) {
         offsets.push(length);
         length += tokenLength(token);
       }
       DOCUMENT_SLICE_TOKENS.set(this, source);
-      DOCUMENT_SLICE_OFFSETS.set(this, Object.freeze(offsets));
+      DOCUMENT_SLICE_OFFSETS.set(
+        this,
+        IS_PRODUCTION ? offsets : Object.freeze(offsets)
+      );
     }
 
     if (runtimeNodeKeys && runtimeNodeKeys.size > 0) {
@@ -445,7 +466,9 @@ export class PreparedTokenSlice {
     }
 
     this.length = length;
-    Object.freeze(this);
+    if (!IS_PRODUCTION) {
+      Object.freeze(this);
+    }
   }
 
   get offsets(): readonly number[] {
@@ -477,14 +500,18 @@ export class PreparedTokenSlice {
         length += tokenLength(token);
       }
       DOCUMENT_SLICE_TOKENS.set(this, tokens);
-      DOCUMENT_SLICE_OFFSETS.set(this, Object.freeze(offsets));
+      DOCUMENT_SLICE_OFFSETS.set(
+        this,
+        IS_PRODUCTION ? offsets : Object.freeze(offsets)
+      );
 
       return tokens;
     }
     const prepared = DOCUMENT_SLICE_PREPARED_NODES.get(this);
 
-    if (!prepared) return Object.freeze([]) as readonly JsonToken[];
-    const tokens = Object.freeze(encodeTrustedNodes(prepared.nodes, true));
+    if (!prepared) return EMPTY_TOKENS;
+    const rawTokens = encodeTrustedNodes(prepared.nodes, true);
+    const tokens = IS_PRODUCTION ? rawTokens : Object.freeze(rawTokens);
     const offsets: number[] = [];
     let length = 0;
 
@@ -493,7 +520,10 @@ export class PreparedTokenSlice {
       length += tokenLength(token);
     }
     DOCUMENT_SLICE_TOKENS.set(this, tokens);
-    DOCUMENT_SLICE_OFFSETS.set(this, Object.freeze(offsets));
+    DOCUMENT_SLICE_OFFSETS.set(
+      this,
+      IS_PRODUCTION ? offsets : Object.freeze(offsets)
+    );
 
     return tokens;
   }

@@ -84,6 +84,7 @@ import {
   getRegisteredPlugin,
   getValidationStateWithoutReplacements,
   isSameInstalledPlugin,
+  resolveAliasedPluginLookup,
   resolveAndValidatePluginGraph,
   resolveLatestPluginEntries,
   resolvePluginOrder,
@@ -110,6 +111,7 @@ import {
   getBasePluginRegistryShapeKey,
   getConfiguredPluginRegistry,
   getPluginContributions,
+  getPluginDescriptorAliases,
   getPluginRegistry,
   getRegistryContributions,
   isPluginPublicationActive,
@@ -1391,7 +1393,11 @@ const prepareRecordPublication = <TEditor extends Editor>(
   };
   const resolvedApis = new Map<string, PluginApiMap>();
   const orderedRecords =
-    preOrderedRecords ?? resolveAndValidatePluginGraph(nextRecords);
+    preOrderedRecords ??
+    resolveAndValidatePluginGraph(
+      nextRecords,
+      getPluginDescriptorAliases(editor)
+    );
 
   runWithPluginPublicationGuard(editor, () => {
     const built = buildConfiguredRegistry(
@@ -1796,9 +1802,13 @@ type InitialScopedRecordTemplate = Readonly<{
 }>;
 
 type InitialScopedEntriesPlan = Readonly<{
+  aliasedDependencies: ReadonlyArray<
+    readonly [PluginReference, PluginReference]
+  >;
   blueprintsByBase: WeakMap<object, InitialRegistryBlueprint>;
   nextOrder: number;
   orderedTemplates: readonly InitialScopedRecordTemplate[];
+  unresolvedConflicts: readonly PluginReference[];
 }>;
 
 const EMPTY_PLUGIN_RECORDS: readonly PluginRecord[] = Object.freeze([]);
@@ -1854,11 +1864,18 @@ const getCompiledEntrySlotKey = (
 
 const matchesStructuralScopedEntriesPlan = (
   plan: InitialScopedEntriesStructuralPlan,
-  compiledEntries: readonly InternalCompiledPluginPublicationEntry[]
+  compiledEntries: readonly InternalCompiledPluginPublicationEntry[],
+  descriptorAliases: ReadonlyMap<PluginReference, PluginReference> | null
 ): boolean => {
   if (plan.entryChecks.length !== compiledEntries.length) return false;
 
   const { allConflictRefs, staticDescriptors } = plan;
+
+  if (allConflictRefs.size > 0 && descriptorAliases) {
+    for (const conflict of allConflictRefs) {
+      if (descriptorAliases.has(conflict)) return false;
+    }
+  }
 
   for (let i = 0; i < compiledEntries.length; i += 1) {
     const check = plan.entryChecks[i];
@@ -1924,6 +1941,7 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
   const state = getPluginState(configurationEditor);
   const previousRegistry = getConfiguredPluginRegistry(configurationEditor);
   const previousRecords = state.records;
+  const descriptorAliases = getPluginDescriptorAliases(configurationEditor);
 
   if (
     previousRecords.size === 0 &&
@@ -1932,7 +1950,19 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
   ) {
     const cachedPlan = INITIAL_SCOPED_ENTRIES_PLAN_CACHE.get(entries);
 
-    if (cachedPlan) {
+    if (
+      cachedPlan &&
+      (cachedPlan.aliasedDependencies.length === 0 ||
+        (descriptorAliases !== null &&
+          cachedPlan.aliasedDependencies.every(
+            ([dep, target]) => descriptorAliases.get(dep) === target
+          ))) &&
+      (cachedPlan.unresolvedConflicts.length === 0 ||
+        descriptorAliases === null ||
+        cachedPlan.unresolvedConflicts.every(
+          (conflict) => !descriptorAliases.has(conflict)
+        ))
+    ) {
       const nextRecords = new Map<string, PluginRecord>();
       const installedRecords = new Array<PluginRecord>(
         cachedPlan.orderedTemplates.length
@@ -2027,7 +2057,11 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
 
     if (
       structuralPlan &&
-      matchesStructuralScopedEntriesPlan(structuralPlan, compiledEntries)
+      matchesStructuralScopedEntriesPlan(
+        structuralPlan,
+        compiledEntries,
+        descriptorAliases
+      )
     ) {
       const nextRecords = new Map<string, PluginRecord>();
       const installedRecords = new Array<PluginRecord>(
@@ -2142,6 +2176,21 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
       entriesByReference.set(reference, entry);
     }
   }
+  if (descriptorAliases) {
+    for (const [alias, canonical] of descriptorAliases) {
+      const targetEntry = entriesByReference.get(canonical);
+
+      if (!targetEntry) continue;
+      const known = entriesByReference.get(alias);
+
+      if (known && known.descriptor !== targetEntry.descriptor) {
+        throw new Error(
+          `Editor plugin source reference "${alias.name}" resolves to multiple descriptors.`
+        );
+      }
+      entriesByReference.set(alias, targetEntry);
+    }
+  }
   const expanded = new Set<PluginReference>();
   const latest = resolveLatestPluginEntries(
     compiledEntries.flatMap((entry) =>
@@ -2200,7 +2249,11 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
     state,
     replacedNames
   );
-  const orderedEntries = resolvePluginOrder(validationState, latest.entries);
+  const orderedEntries = resolvePluginOrder(
+    validationState,
+    latest.entries,
+    descriptorAliases
+  );
   const latestByName = new Map(
     latest.entries.map((entry) => [entry.descriptor.name, entry])
   );
@@ -2292,7 +2345,11 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
 
   for (const record of nextRecords.values()) {
     for (const dependency of record.definition.dependencies ?? []) {
-      const dependencyRecord = nextRecordsByReference.get(dependency);
+      const dependencyRecord = resolveAliasedPluginLookup(
+        nextRecordsByReference,
+        dependency,
+        descriptorAliases
+      );
 
       if (!dependencyRecord) continue;
       const dependencyName = dependencyRecord.descriptor.name;
@@ -2365,7 +2422,7 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
     ((Object.isFrozen(entries) &&
       entries.every((entry) => entry.editor === undefined)) ||
       structuralTrieNode !== undefined)
-      ? resolveAndValidatePluginGraph(nextRecords)
+      ? resolveAndValidatePluginGraph(nextRecords, descriptorAliases)
       : undefined;
 
   let createdBlueprint: InitialRegistryBlueprint | undefined;
@@ -2387,6 +2444,26 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
   );
 
   if (orderedForCache && orderedForCache.length === installedRecords.length) {
+    const aliasedDependencies: Array<
+      readonly [PluginReference, PluginReference]
+    > = [];
+    const unresolvedConflicts: PluginReference[] = [];
+
+    for (const record of orderedForCache) {
+      for (const dependency of record.definition.dependencies ?? []) {
+        if (!nextRecordsByReference.has(dependency) && descriptorAliases) {
+          const target = descriptorAliases.get(dependency);
+
+          if (target) {
+            aliasedDependencies.push(Object.freeze([dependency, target]));
+          }
+        }
+      }
+      for (const conflict of record.definition.conflicts ?? []) {
+        unresolvedConflicts.push(conflict);
+      }
+    }
+
     if (
       Object.isFrozen(entries) &&
       entries.every((entry) => entry.editor === undefined)
@@ -2402,6 +2479,7 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
       INITIAL_SCOPED_ENTRIES_PLAN_CACHE.set(
         entries,
         Object.freeze({
+          aliasedDependencies: Object.freeze(aliasedDependencies),
           blueprintsByBase,
           nextOrder,
           orderedTemplates: Object.freeze(
@@ -2419,11 +2497,12 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
               })
             )
           ),
+          unresolvedConflicts: Object.freeze(unresolvedConflicts),
         })
       );
     }
 
-    if (structuralTrieNode) {
+    if (structuralTrieNode && aliasedDependencies.length === 0) {
       const seenExplicitNames = new Set<string>();
       const indexByDescriptor = new Map<PluginReference, number>();
       let uniqueExplicitNames = true;

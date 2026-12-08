@@ -47,16 +47,21 @@ const resolvePluginStores = (editor: Editor) => {
       }
     }
 
-    setLazyPluginStore(editor, plugin, () => {
-      const base = createZustandStore(
-        snapshotPluginState(plugin.initialState),
-        {
-          name: plugin.name,
-        }
-      );
+    setLazyPluginStore(
+      editor,
+      plugin,
+      () => {
+        const base = createZustandStore(
+          snapshotPluginState(plugin.initialState),
+          {
+            name: plugin.name,
+          }
+        );
 
-      return createPluginStore(editor, plugin, base, plugin.selectors);
-    });
+        return createPluginStore(editor, plugin, base, plugin.selectors);
+      },
+      plugin.initialState
+    );
   });
 };
 

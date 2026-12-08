@@ -1,8 +1,10 @@
+import type { RuntimePluginReference } from '../../facade';
 import type { Editor } from '../../lib/editor';
 import { assertNoPrepareDocument } from '../../lib/plugin/assertNoPrepareDocument.internal';
 import type { AnyBasePlugin } from '../../lib/plugin/BasePlugin';
 import {
   getPluginDescriptorMetadata,
+  getPluginSourceReferences,
   isNominalPluginDescriptor,
   isStaticPluginStage,
   setPluginDescriptorMetadata,
@@ -196,4 +198,35 @@ export const tryResolveRenderOnlyConfiguredPlugin = <P extends AnyBasePlugin>(
   STATIC_RESOLVED_PLUGIN_CACHE.set(descriptor, result);
 
   return result;
+};
+
+export const collectRenderOnlyDescriptorAliases = (
+  pluginList: readonly AnyBasePlugin[],
+  dynamicIndices: readonly number[]
+): ReadonlyMap<RuntimePluginReference, RuntimePluginReference> | undefined => {
+  const dynamicSet =
+    dynamicIndices.length > 0 ? new Set(dynamicIndices) : undefined;
+  let aliases: Map<RuntimePluginReference, RuntimePluginReference> | undefined;
+
+  for (let i = 0; i < pluginList.length; i += 1) {
+    if (dynamicSet?.has(i)) continue;
+    const plugin = pluginList[i];
+    const renderBase = getRenderOnlyBasePlugin(plugin);
+
+    if (!renderBase || plugin.on !== renderBase.on) continue;
+    aliases ??= new Map();
+    const target: RuntimePluginReference = renderBase;
+    const baseRefs = new Set<RuntimePluginReference>(
+      getPluginSourceReferences(renderBase)
+    );
+
+    aliases.set(plugin, target);
+    for (const ref of getPluginSourceReferences(plugin)) {
+      if (ref !== target && !baseRefs.has(ref)) {
+        aliases.set(ref, target);
+      }
+    }
+  }
+
+  return aliases;
 };

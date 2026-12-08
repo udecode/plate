@@ -5,7 +5,7 @@ import {
   type HistoryStateApi,
   type HistoryTxApi,
 } from '../../history/plite-history.internal';
-import { getPluginStore } from '../../internal/plugin/pluginStore';
+import { peekPluginState } from '../../internal/plugin/pluginStore';
 import { definePlugin, type BasePlugin, type DefinitionOf } from '../plugin';
 
 export type HistoryPluginState = {
@@ -44,7 +44,9 @@ const HISTORY_OPTIONS_RESOLVER = Symbol.for('editor.history.optionsResolver');
 const HistoryPluginImplementation = BaseHistoryPlugin.extend(
   history({
     [HISTORY_OPTIONS_RESOLVER]: (editor: object) => {
-      const state = getPluginStore(editor, BaseHistoryPlugin)?.public.get();
+      const state = peekPluginState(editor, BaseHistoryPlugin) as
+        | HistoryPluginState
+        | undefined;
 
       if (!state) return {};
 

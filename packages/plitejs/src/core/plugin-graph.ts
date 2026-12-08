@@ -296,9 +296,23 @@ export const getValidationStateWithoutReplacements = (
   return { ...state, records };
 };
 
+export const resolveAliasedPluginLookup = <T>(
+  map: ReadonlyMap<PluginReference, T>,
+  reference: PluginReference,
+  aliases?: ReadonlyMap<PluginReference, PluginReference> | null
+): T | undefined => {
+  const direct = map.get(reference);
+
+  if (direct !== undefined) return direct;
+  const canonical = aliases?.get(reference);
+
+  return canonical ? map.get(canonical) : undefined;
+};
+
 export const resolvePluginOrder = (
   state: PluginState,
-  entries: readonly PluginEntry[]
+  entries: readonly PluginEntry[],
+  descriptorAliases?: ReadonlyMap<PluginReference, PluginReference> | null
 ) => {
   const pending = new Map<string, PluginEntry>();
   const pendingByReference = new Map<PluginReference, PluginEntry>();
@@ -327,14 +341,22 @@ export const resolvePluginOrder = (
 
   for (const entry of entries) {
     for (const conflict of entry.definition.conflicts ?? []) {
-      const installedConflict = installedByReference.get(conflict);
+      const installedConflict = resolveAliasedPluginLookup(
+        installedByReference,
+        conflict,
+        descriptorAliases
+      );
 
       if (installedConflict) {
         throw new Error(
           `Editor plugin "${entry.descriptor.name}" conflicts with "${installedConflict.descriptor.name}".`
         );
       }
-      const pendingConflict = pendingByReference.get(conflict);
+      const pendingConflict = resolveAliasedPluginLookup(
+        pendingByReference,
+        conflict,
+        descriptorAliases
+      );
 
       if (
         pendingConflict &&
@@ -348,7 +370,11 @@ export const resolvePluginOrder = (
   }
   for (const [installedName, record] of state.records) {
     for (const conflict of record.definition.conflicts ?? []) {
-      const pendingConflict = pendingByReference.get(conflict);
+      const pendingConflict = resolveAliasedPluginLookup(
+        pendingByReference,
+        conflict,
+        descriptorAliases
+      );
 
       if (pendingConflict) {
         throw new Error(
@@ -373,14 +399,22 @@ export const resolvePluginOrder = (
     visiting.add(descriptor.name);
 
     for (const dependency of entry.definition.dependencies ?? []) {
-      const pendingDependency = pendingByReference.get(dependency);
+      const pendingDependency = resolveAliasedPluginLookup(
+        pendingByReference,
+        dependency,
+        descriptorAliases
+      );
 
       if (pendingDependency) {
         visit(pendingDependency);
         continue;
       }
 
-      const installedDependency = installedByReference.get(dependency);
+      const installedDependency = resolveAliasedPluginLookup(
+        installedByReference,
+        dependency,
+        descriptorAliases
+      );
 
       if (!installedDependency) {
         const sameName =
@@ -441,7 +475,8 @@ export const createPluginRecord = (entry: PluginEntry, order: number) =>
   }) satisfies PluginRecord;
 
 export const resolveAndValidatePluginGraph = (
-  records: ReadonlyMap<string, PluginRecord>
+  records: ReadonlyMap<string, PluginRecord>,
+  descriptorAliases?: ReadonlyMap<PluginReference, PluginReference> | null
 ) => {
   const ordered: PluginRecord[] = [];
   const recordsByReference = new Map<PluginReference, PluginRecord>();
@@ -470,7 +505,11 @@ export const resolveAndValidatePluginGraph = (
 
     visiting.add(name);
     for (const dependency of record.definition.dependencies ?? []) {
-      const dependencyRecord = recordsByReference.get(dependency);
+      const dependencyRecord = resolveAliasedPluginLookup(
+        recordsByReference,
+        dependency,
+        descriptorAliases
+      );
 
       if (dependencyRecord) visit(dependencyRecord);
     }
@@ -488,7 +527,11 @@ export const resolveAndValidatePluginGraph = (
     const { definition, descriptor } = record;
 
     for (const dependency of definition.dependencies ?? []) {
-      const installed = recordsByReference.get(dependency);
+      const installed = resolveAliasedPluginLookup(
+        recordsByReference,
+        dependency,
+        descriptorAliases
+      );
 
       if (!installed) {
         const sameName = records.get(dependency.name);
@@ -500,7 +543,13 @@ export const resolveAndValidatePluginGraph = (
       }
     }
     for (const conflict of definition.conflicts ?? []) {
-      if (recordsByReference.has(conflict)) {
+      if (
+        resolveAliasedPluginLookup(
+          recordsByReference,
+          conflict,
+          descriptorAliases
+        ) !== undefined
+      ) {
         throw new Error(
           `Editor plugin "${descriptor.name}" conflicts with "${conflict.name}".`
         );

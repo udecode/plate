@@ -537,30 +537,88 @@ export const schemaSetValuedResolver =
       type: context.type,
     }) === 'set';
 
+const EMPTY_PROPERTY_CANDIDATES: readonly CompiledSchemaProperty[] =
+  Object.freeze([]);
+const RESERVED_ELEMENT_ID_CANDIDATES = new WeakMap<
+  CompiledSchemaProperty,
+  readonly CompiledSchemaProperty[]
+>();
+const PROPERTY_CANDIDATES_CACHE = new WeakMap<
+  CompiledEditorSchema['properties'],
+  Readonly<{
+    element: Map<string, readonly CompiledSchemaProperty[]>;
+    text: Map<string, readonly CompiledSchemaProperty[]>;
+  }>
+>();
+const PROPERTY_CANDIDATES_CACHE_LIMIT = 256;
+
 export const getCompiledPropertyCandidates = (
   schema: Pick<CompiledEditorSchema, 'properties'> & {
     reservedElementId?: CompiledSchemaProperty | null;
   },
   placement: 'element' | 'text',
   key: string
-) => {
+): readonly CompiledSchemaProperty[] => {
   if (placement === 'element' && key === 'id' && schema.reservedElementId) {
-    return [schema.reservedElementId];
+    let reserved = RESERVED_ELEMENT_ID_CANDIDATES.get(schema.reservedElementId);
+
+    if (!reserved) {
+      reserved = Object.freeze([schema.reservedElementId]);
+      RESERVED_ELEMENT_ID_CANDIDATES.set(schema.reservedElementId, reserved);
+    }
+
+    return reserved;
   }
 
+  let cache = PROPERTY_CANDIDATES_CACHE.get(schema.properties);
+
+  if (!cache) {
+    cache = { element: new Map(), text: new Map() };
+    PROPERTY_CANDIDATES_CACHE.set(schema.properties, cache);
+  }
+
+  const placementCache = cache[placement];
+  const cached = placementCache.get(key);
+
+  if (cached !== undefined) return cached;
+
   const lookup = schema.properties.lookup[placement];
-  const ids = [
-    ...(lookup.exact.get(key) ?? []),
-    ...lookup.prefixes.flatMap(({ prefix, propertyIds }) =>
-      key.startsWith(prefix) ? propertyIds : []
-    ),
-  ];
+  const exactIds = lookup.exact.get(key);
+  let candidates: CompiledSchemaProperty[] | undefined;
 
-  return ids.flatMap((id) => {
-    const property = schema.properties.byId.get(id);
+  if (exactIds) {
+    for (const id of exactIds) {
+      const property = schema.properties.byId.get(id);
 
-    return property ? [property] : [];
-  });
+      if (property) {
+        candidates ??= [];
+        candidates.push(property);
+      }
+    }
+  }
+  const { prefixes } = lookup;
+
+  for (const entry of prefixes) {
+    if (!key.startsWith(entry.prefix)) continue;
+    for (const id of entry.propertyIds) {
+      const property = schema.properties.byId.get(id);
+
+      if (property) {
+        candidates ??= [];
+        candidates.push(property);
+      }
+    }
+  }
+
+  const result = candidates
+    ? Object.freeze(candidates)
+    : EMPTY_PROPERTY_CANDIDATES;
+
+  if (placementCache.size < PROPERTY_CANDIDATES_CACHE_LIMIT) {
+    placementCache.set(key, result);
+  }
+
+  return result;
 };
 
 const tracksPlacesBySchema = new WeakMap<object, boolean>();

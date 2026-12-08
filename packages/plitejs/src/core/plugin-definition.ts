@@ -21,7 +21,10 @@ import {
   type InternalCompiledPluginPublicationEntry,
 } from './editor-runtime';
 import { reportEditorLifecycleError } from './lifecycle-error';
-import { getPluginRegistry } from './plugin-registry';
+import {
+  getPluginRegistry,
+  resolvePluginByDescriptor,
+} from './plugin-registry';
 import {
   type EditorSchemaDefinitionInput,
   type NormalizedEditorSchemaInput,
@@ -644,8 +647,11 @@ export const resolveInstalledPlugin = (
   plugin: PluginReference
 ): PluginReference | undefined => {
   if (!CANONICAL_PLUGINS.has(plugin)) return undefined;
-  const installed =
-    getPluginRegistry(editor).pluginsByDescriptor.get(plugin)?.descriptor;
+  const installed = resolvePluginByDescriptor(
+    editor,
+    getPluginRegistry(editor),
+    plugin
+  )?.descriptor;
 
   return installed;
 };

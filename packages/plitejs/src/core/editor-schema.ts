@@ -829,6 +829,65 @@ export const contentProgramsEqual = (
     structurallyEqual(left.prefix, right.prefix) &&
     contentProgramsEqual(left.remainder ?? null, right.remainder ?? null));
 
+const CONFLICTING_TEXT_KEY_INDEX = new WeakMap<
+  CompiledEditorSchema['properties'],
+  Readonly<{
+    exact: ReadonlySet<string>;
+    prefixes: readonly string[];
+  }>
+>();
+
+const getConflictingTextKeyIndex = (
+  properties: CompiledEditorSchema['properties']
+) => {
+  let cached = CONFLICTING_TEXT_KEY_INDEX.get(properties);
+
+  if (cached) return cached;
+
+  const conflictingIds = new Set<string>();
+
+  for (const [id, conflicts] of properties.conflictsByPropertyId) {
+    if (conflicts.size === 0) continue;
+    conflictingIds.add(id);
+    for (const conflictId of conflicts) {
+      conflictingIds.add(conflictId);
+    }
+  }
+
+  const exact = new Set<string>();
+  const prefixes: string[] = [];
+
+  if (conflictingIds.size > 0) {
+    const { exact: exactLookup, prefixes: prefixLookup } =
+      properties.lookup.text;
+
+    for (const [key, ids] of exactLookup) {
+      for (const id of ids) {
+        if (conflictingIds.has(id)) {
+          exact.add(key);
+          break;
+        }
+      }
+    }
+    for (const entry of prefixLookup) {
+      for (const id of entry.propertyIds) {
+        if (conflictingIds.has(id)) {
+          prefixes.push(entry.prefix);
+          break;
+        }
+      }
+    }
+  }
+
+  cached = Object.freeze({
+    exact,
+    prefixes: Object.freeze(prefixes),
+  });
+  CONFLICTING_TEXT_KEY_INDEX.set(properties, cached);
+
+  return cached;
+};
+
 const canonicalizeCompiledExclusiveTextProperties = (
   schema: CompiledEditorSchema,
   source: Readonly<Record<string, unknown>>,
@@ -837,15 +896,32 @@ const canonicalizeCompiledExclusiveTextProperties = (
 ) => {
   if (schema.properties.conflictsByPropertyId.size === 0) return source;
 
-  let nonTextCount = 0;
+  const conflictIndex = getConflictingTextKeyIndex(schema.properties);
+
+  if (conflictIndex.exact.size === 0 && conflictIndex.prefixes.length === 0) {
+    return source;
+  }
+
+  let conflictingKeyCount = 0;
 
   for (const key in source) {
-    if (key !== 'text' && Object.hasOwn(source, key)) {
-      nonTextCount += 1;
-      if (nonTextCount > 1) break;
+    if (key === 'text' || !Object.hasOwn(source, key)) continue;
+    let matchesConflict = conflictIndex.exact.has(key);
+
+    if (!matchesConflict && conflictIndex.prefixes.length > 0) {
+      for (const prefix of conflictIndex.prefixes) {
+        if (key.startsWith(prefix)) {
+          matchesConflict = true;
+          break;
+        }
+      }
+    }
+    if (matchesConflict) {
+      conflictingKeyCount += 1;
+      if (conflictingKeyCount > 1) break;
     }
   }
-  if (nonTextCount <= 1) return source;
+  if (conflictingKeyCount <= 1) return source;
 
   const entries = Object.entries(source).map(([key, value]) => ({
     key,

@@ -75,7 +75,11 @@ import {
   peekOwnerStore,
 } from './owner-store';
 import { getPluginState } from './plugin-definition';
-import { getCompiledEditorSchema, getPluginRegistry } from './plugin-registry';
+import {
+  getCompiledEditorSchema,
+  getPluginRegistry,
+  resolvePluginByDescriptor,
+} from './plugin-registry';
 import { MAIN_ROOT_KEY, toInternalRoot, toPublicRoot } from './public-root';
 import { resolveRecordSetName } from './record-schema';
 import { EMPTY_RECORD_STORE, getValueRecords } from './record-store';
@@ -2204,8 +2208,11 @@ const createTrackedSchemaView = (
         typeof plugin === 'string'
           ? pluginState.records.get(plugin)
           : (() => {
-              const reg =
-                getPluginRegistry(owner).pluginsByDescriptor.get(plugin);
+              const reg = resolvePluginByDescriptor(
+                owner,
+                getPluginRegistry(owner),
+                plugin
+              );
 
               return reg ? pluginState.records.get(reg.name) : undefined;
             })();
@@ -2291,7 +2298,10 @@ const createTrackedSchemaView = (
         return getPluginState(owner).records.has(plugin);
       }
 
-      return getPluginRegistry(owner).pluginsByDescriptor.has(plugin);
+      return (
+        resolvePluginByDescriptor(owner, getPluginRegistry(owner), plugin) !==
+        undefined
+      );
     },
     isIsolating: (...args: Parameters<IndexSchemaView['isIsolating']>) => {
       track();

@@ -272,8 +272,13 @@ export const createPluginStateSnapshot = () => {
   return <T>(value: T): T => snapshotPluginStateValue(value, context) as T;
 };
 
+type LazyPluginStoreRecord = Readonly<{
+  factory: () => InternalPluginStore;
+  initialState: unknown;
+}>;
+
 type PluginStoreEntry = {
-  lazy: Map<string, () => InternalPluginStore>;
+  lazy: Map<string, LazyPluginStoreRecord>;
   plugins: Map<string, unknown>;
   views: WeakMap<ViewPresentation, Map<string, InternalPluginStore>>;
 };
@@ -359,28 +364,66 @@ export function getPluginStore(
 
   if (existing !== undefined) return existing;
 
-  const factory = entry.lazy.get(name);
+  const record = entry.lazy.get(name);
 
-  if (!factory) return undefined;
+  if (!record) return undefined;
 
   entry.lazy.delete(name);
-  const store = factory();
+  const store = record.factory();
 
   entry.plugins.set(name, store);
 
   return store;
 }
 
+/**
+ * Read a plugin's current public state without eagerly allocating a lazy
+ * Zustand store when the store has never been materialized yet.
+ */
+export const peekPluginState = (
+  editor: object,
+  plugin: AnyBasePlugin | PluginReference | string,
+  fallback?: unknown
+): unknown => {
+  const name = typeof plugin === 'string' ? plugin : plugin.name;
+  const entry = PLUGIN_STORES.get(getPlateRuntimeOwner(editor));
+
+  if (!entry) return fallback;
+
+  const existing = entry.plugins.get(name);
+
+  if (existing !== undefined) {
+    return (existing as InternalPluginStore).public.get();
+  }
+
+  const lazy = entry.lazy.get(name);
+
+  if (lazy) return lazy.initialState;
+
+  return fallback;
+};
+
+const UNSET_INITIAL_STATE = Symbol('unsetInitialState');
+
 export const setLazyPluginStore = (
   editor: object,
   plugin: AnyBasePlugin | PluginReference | string,
-  factory: () => InternalPluginStore
+  factory: () => InternalPluginStore,
+  initialState: unknown = UNSET_INITIAL_STATE
 ) => {
   const name = typeof plugin === 'string' ? plugin : plugin.name;
   const entry = getPluginStoreEntry(getPlateRuntimeOwner(editor));
+  const resolvedInitialState =
+    initialState !== UNSET_INITIAL_STATE
+      ? initialState
+      : typeof plugin === 'object' &&
+          plugin !== null &&
+          'initialState' in plugin
+        ? (plugin as { initialState?: unknown }).initialState
+        : undefined;
 
   entry.plugins.delete(name);
-  entry.lazy.set(name, factory);
+  entry.lazy.set(name, { factory, initialState: resolvedInitialState });
 };
 
 const cloneBranchPluginValue = (
@@ -531,15 +574,31 @@ export const copyPluginStores = (source: object, target: object): void => {
     targetStore.base.set('state', snapshotPluginState(cloned, false));
   }
 
-  for (const [name, sourceFactory] of sourceEntry.lazy) {
-    const isolatedSourceFactory = wrapLazyStoreWithBranchClone(sourceFactory);
+  const cloneLazyInitialState = (value: unknown) =>
+    isImmutablePluginData(value)
+      ? value
+      : snapshotPluginState(
+          cloneBranchPluginValue(value, new WeakMap()),
+          false
+        );
 
-    sourceEntry.lazy.set(name, isolatedSourceFactory);
+  for (const [name, sourceRecord] of sourceEntry.lazy) {
+    const isolatedSourceFactory = wrapLazyStoreWithBranchClone(
+      sourceRecord.factory
+    );
 
-    const targetFactory = targetEntry.lazy.get(name);
+    sourceEntry.lazy.set(name, {
+      factory: isolatedSourceFactory,
+      initialState: cloneLazyInitialState(sourceRecord.initialState),
+    });
 
-    if (targetFactory) {
-      targetEntry.lazy.set(name, wrapLazyStoreWithBranchClone(targetFactory));
+    const targetRecord = targetEntry.lazy.get(name);
+
+    if (targetRecord) {
+      targetEntry.lazy.set(name, {
+        factory: wrapLazyStoreWithBranchClone(targetRecord.factory),
+        initialState: cloneLazyInitialState(targetRecord.initialState),
+      });
       continue;
     }
 

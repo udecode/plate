@@ -30,7 +30,7 @@ import {
   schemaModelLocation,
   schemaRepair,
 } from './fit-report';
-import { visitDescendantPaths, type RootFitPathProvenance } from './provenance';
+import type { RootFitPathProvenance } from './provenance';
 import type {
   InternalSliceFitOptions,
   SliceFitRuntimeTargetOptions,
@@ -453,6 +453,18 @@ export const createContentFitter = <V extends Value>(
     );
   };
 
+  const recordSubtreeOrigins = (
+    children: readonly Descendant[],
+    fitOrigins: NonNullable<SliceFitRuntimeTargetOptions['fitOrigins']>
+  ): void => {
+    for (const child of children) {
+      fitOrigins.record(child, child);
+      if (ElementApi.isElement(child) && child.children.length > 0) {
+        recordSubtreeOrigins(child.children, fitOrigins);
+      }
+    }
+  };
+
   const fitClosedNode = (
     innerSchema6: CompiledEditorSchema,
     node: Descendant,
@@ -460,11 +472,12 @@ export const createContentFitter = <V extends Value>(
     coerceDefaultShell = true
   ): Descendant | null => {
     const retainOrigin = (output: Descendant, subtree = false) => {
-      options.fitOrigins?.record(output, node);
-      if (subtree && ElementApi.isElement(node)) {
-        visitDescendantPaths(node.children, (descendant) => {
-          options.fitOrigins?.record(descendant, descendant);
-        });
+      const { fitOrigins } = options;
+
+      if (!fitOrigins) return output;
+      fitOrigins.record(output, node);
+      if (subtree && ElementApi.isElement(node) && node.children.length > 0) {
+        recordSubtreeOrigins(node.children, fitOrigins);
       }
 
       return output;
@@ -505,7 +518,7 @@ export const createContentFitter = <V extends Value>(
       children.length === node.children.length &&
       children.every((child, index) => child === node.children[index])
     ) {
-      return retainOrigin(node, true);
+      return retainOrigin(node);
     }
 
     return retainOrigin({ ...node, children: [...children] });

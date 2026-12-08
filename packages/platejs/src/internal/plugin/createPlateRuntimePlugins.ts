@@ -26,10 +26,7 @@ import {
   withPluginViewStore,
 } from '../../lib/plugin/createPluginContext.internal';
 import { failInvariant } from '../failInvariant';
-import {
-  getPluginSourceReferences,
-  isConfiguredPluginDescriptor,
-} from '../utils/mergePlugins';
+import { getPluginSourceReferences } from '../utils/mergePlugins';
 import { snapshotApiValue } from '../utils/snapshotApiValue';
 import {
   applyBlockInsertion,
@@ -307,39 +304,12 @@ const buildSharedSourceReferences = (
   runtimeOwner: AnyBasePlugin,
   nativeSources: readonly RuntimePluginReference[]
 ): readonly RuntimePluginReference[] => {
-  const pluginSources =
+  const ownerSources =
     runtimeOwner === plugin
       ? getPluginSourceReferences(plugin)
-      : getPluginSourceReferences(plugin).filter(
-          (ref) => !isConfiguredPluginDescriptor(ref)
-        );
+      : getPluginSourceReferences(runtimeOwner);
 
-  return [
-    ...new Set([
-      ...pluginSources,
-      ...getPluginSourceReferences(runtimeOwner),
-      ...nativeSources,
-    ]),
-  ];
-};
-
-const wrapCachedEntryWithConfiguredSources = (
-  plugin: AnyBasePlugin,
-  runtimeOwner: AnyBasePlugin,
-  cached: CachedCompiledRuntimeEntry
-): InternalCompiledPluginPublicationEntry => {
-  if (plugin === runtimeOwner) return cached.entry;
-
-  const configuredSources = getPluginSourceReferences(plugin).filter((ref) =>
-    isConfiguredPluginDescriptor(ref)
-  );
-
-  if (configuredSources.length === 0) return cached.entry;
-
-  return compilePluginInput(runtimeOwner, cached.definition, {
-    createPortal: createPlatePluginPortal,
-    sources: [...new Set([...cached.entry.sources, ...configuredSources])],
-  });
+  return [...new Set([...ownerSources, ...nativeSources])];
 };
 
 const buildPlateRuntimePluginRecord = (
@@ -898,11 +868,7 @@ export const compilePlateRuntimePluginEntry = (
     if (cached) {
       return {
         canCacheEntry: true,
-        entry: wrapCachedEntryWithConfiguredSources(
-          plugin,
-          runtimeOwner,
-          cached
-        ),
+        entry: cached.entry,
         frozenPluginApi: cached.frozenPluginApi,
       };
     }
@@ -939,9 +905,7 @@ export const compilePlateRuntimePluginEntry = (
 
   return {
     canCacheEntry,
-    entry: canCacheEntry
-      ? wrapCachedEntryWithConfiguredSources(plugin, runtimeOwner, cachedRecord)
-      : cachedRecord.entry,
+    entry: cachedRecord.entry,
     frozenPluginApi: cachedRecord.frozenPluginApi,
   };
 };

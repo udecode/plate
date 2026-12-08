@@ -133,7 +133,7 @@ export type RootFitPathProvenance = Readonly<{
 
 const pathKey = (path: readonly number[]) => path.join('/');
 
-export const visitDescendantPaths = (
+const visitDescendantPaths = (
   children: readonly Descendant[],
   visit: (node: Descendant, path: Path) => void,
   parentPath: Path = []

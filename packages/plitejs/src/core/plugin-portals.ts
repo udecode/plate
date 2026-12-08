@@ -26,9 +26,11 @@ import {
 import { createPluginUpdateProxy } from './plugin-dispatch';
 import {
   getConfiguredPluginRegistry,
+  getPluginDescriptorAliases,
   getPluginRegistry,
   getRegistryContributions,
   type PluginRegistry,
+  resolvePluginByDescriptor,
 } from './plugin-registry';
 import { toPublicRoot } from './public-root';
 
@@ -198,10 +200,18 @@ export const setPluginPortalFactory = (
 export const getCandidatePluginApi = (
   editor: Editor,
   plugin: PluginReference
-) =>
-  CANONICAL_PLUGINS.has(plugin)
-    ? CANDIDATE_PLUGIN_APIS.get(getEditorRuntimeOwner(editor))?.get(plugin)
-    : undefined;
+) => {
+  if (!CANONICAL_PLUGINS.has(plugin)) return undefined;
+  const apis = CANDIDATE_PLUGIN_APIS.get(getEditorRuntimeOwner(editor));
+
+  if (!apis) return undefined;
+  const direct = apis.get(plugin);
+
+  if (direct !== undefined) return direct;
+  const canonical = getPluginDescriptorAliases(editor)?.get(plugin);
+
+  return canonical ? apis.get(canonical) : undefined;
+};
 
 /**
  * Read one API group resolved earlier in the active candidate.
@@ -360,8 +370,11 @@ export const createEditorViewPluginApis = <TEditor extends Editor>(
     if (candidatePortal) {
       return candidatePortal(editor, requested);
     }
-    const registered =
-      getPluginRegistry(source).pluginsByDescriptor.get(requested);
+    const registered = resolvePluginByDescriptor(
+      source,
+      getPluginRegistry(source),
+      requested
+    );
     const record = registered
       ? getPluginState(getEditorRuntimeOwner(source)).records.get(
           registered.name
