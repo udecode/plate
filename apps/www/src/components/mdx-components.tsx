@@ -54,6 +54,7 @@ import { FrameworkDocs } from './framework-docs';
 import { Link } from './link';
 import { PackageInfo } from './package-info';
 import { PlateUiChangelog } from './plate-ui-changelog';
+import { TemplateSpotlight } from './template-embed-modal';
 import * as Typography from './typography';
 import {
   AccordionContent,
@@ -158,6 +159,7 @@ export const mdxComponents = {
   Steps: Typography.Steps,
   table: Typography.Table,
   td: Typography.TD,
+  TemplateSpotlight,
   th: Typography.TH,
   tr: Typography.TR,
   TypeTable,

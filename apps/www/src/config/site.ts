@@ -5,7 +5,7 @@ export const siteConfig = {
     discord: 'https://discord.gg/mAZRuBzGM3',
     github: 'https://github.com/udecode/plate',
     // Quick fix: playground crashes on iOS
-    spaceIframe: 'https://space.platejs.org/ai?iframe=true',
+    spaceIframe: 'https://space.platejs.org/templates/product-spec?embed=1',
     spaceTemplate: '/pricing',
     profile: 'https://github.com/zbeyens',
     twitter: 'https://twitter.com/zbeyens',

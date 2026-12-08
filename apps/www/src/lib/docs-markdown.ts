@@ -12,6 +12,7 @@ import {
   renderEditorPricingComparisonMarkdown,
   renderEditorWorkspaceComparisonMarkdown,
 } from './editor-comparison.ts';
+import { getTemplateSpotlight, TEMPLATE_DEMOS } from './template-demos.ts';
 
 export type MarkdownChunk = {
   prose: boolean;
@@ -73,6 +74,7 @@ const EDITOR_COMPARISON_TAG_REGEX =
   /<Editor(ComparisonMatrix|WorkspaceComparison|PricingComparison|MythsComparison)\b([^>]*?)\/>/g;
 const PRO_SLICE_INFO_TAG_REGEX = /<ProSliceInfo\b([^>]*?)\/>/g;
 const BUSINESS_MODULE_INFO_TAG_REGEX = /<BusinessModuleInfo\b([^>]*?)\/>/g;
+const TEMPLATE_SPOTLIGHT_TAG_REGEX = /<TemplateSpotlight\b([^>]*?)\/>/g;
 const EDITOR_COMPARISON_RENDERERS = {
   ComparisonMatrix: renderEditorComparisonMatrixMarkdown,
   MythsComparison: renderEditorMythsComparisonMarkdown,
@@ -346,6 +348,23 @@ function renderBusinessModuleInfoMarkdown(name: string | undefined) {
   ].join('\n');
 }
 
+function renderTemplateSpotlightMarkdown(id: string | undefined) {
+  const item = getTemplateSpotlight(id);
+
+  if (!item) return '';
+
+  const template = TEMPLATE_DEMOS[item.app];
+
+  return [
+    `**${item.title}** (${template.name}, Plate Pro)`,
+    '',
+    item.description,
+    '',
+    `- [Try live demo](${item.demoHref})`,
+    '- [Pro templates](/docs/pro/templates) · [Pricing](/pricing)',
+  ].join('\n');
+}
+
 export function replaceMdxPrimitives(
   markdown: string,
   renderers?: MdxPrimitiveRenderers
@@ -432,6 +451,9 @@ export function replaceMdxPrimitives(
     )
     .replace(BUSINESS_MODULE_INFO_TAG_REGEX, (_match, attributes: string) =>
       renderBusinessModuleInfoMarkdown(readTagAttribute(attributes, 'name'))
+    )
+    .replace(TEMPLATE_SPOTLIGHT_TAG_REGEX, (_match, attributes: string) =>
+      renderTemplateSpotlightMarkdown(readTagAttribute(attributes, 'id'))
     )
     .replace(/\n{3,}/g, '\n\n');
 

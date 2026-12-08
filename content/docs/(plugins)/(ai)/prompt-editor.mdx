@@ -383,4 +383,6 @@ Server-safe helpers in `@/components/editor/prompt-message`. `formatPromptCite` 
 
 ## Pro and Business
 
+<TemplateSpotlight id="prompt-editor" />
+
 Plate Pro ships [`@plate-pro/context-chips`](/docs/pro/slices/context-chips) for multi-source `@`/`#` context registries, server-side `<mention>` XML context expansion with reserved `$` skill partitioning, validated parameterized commands, and a fail-closed Cloudflare Worker + D1 durable Queue & Steer handler (`createComposerWorkerHandler` / `D1ComposerStore`), plus `@plate-pro/playwright-suite` (`defineComposerProofSuite`). Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for fail-closed context-chip ACLs, unified Agent Composer turn admission (`authorizeComposerTurn`) intersecting `$` skill and `/` command tool allowlists, zero-echo full-egress DLP (`scrubComposerIngress`), and WORM-first `pcs1.` steer receipts (`recordComposerSteer`), verified in CI by `plate verify --suite ai-sandbox --config <path>`. See [Pricing](/pricing).

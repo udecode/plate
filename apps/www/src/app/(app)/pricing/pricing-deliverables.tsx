@@ -1104,14 +1104,14 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
             actions={{
               paper: [
                 {
-                  href: 'https://paper.platejs.org',
+                  href: 'https://paper.platejs.org/templates/project-proposal',
                   label: t.paperActions[0],
                 },
                 { href: templatesHref, label: t.paperActions[1] },
               ],
               space: [
                 {
-                  href: 'https://space.platejs.org',
+                  href: 'https://space.platejs.org/templates/product-spec',
                   label: t.spaceActions[0],
                 },
                 { href: templatesHref, label: t.spaceActions[1] },
