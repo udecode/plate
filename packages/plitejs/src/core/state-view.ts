@@ -3887,17 +3887,50 @@ export const getStateView = <
 
     STATE_VIEW_TRANSFORMS.get(owner)?.(stateRecord);
 
+    const LAZY_STATE_GROUP_FACTORY = Symbol.for('editor.plugin.lazyRead');
+
     for (const [groupName, registration] of getPluginRegistry(editor as Editor)
       .stateGroups) {
-      const factoryState = createReadFactoryState<EditorStateView>(stateRecord);
+      if (
+        Reflect.get(registration.factory, LAZY_STATE_GROUP_FACTORY) === true
+      ) {
+        let built: unknown;
+        let initialized = false;
 
-      try {
-        stateRecord[groupName] = freezeReadMethodTree(
-          groupName,
-          registration.factory(factoryState.state, editor as Editor)
-        );
-      } finally {
-        factoryState.finish();
+        Object.defineProperty(stateRecord, groupName, {
+          configurable: false,
+          enumerable: true,
+          get() {
+            if (!initialized) {
+              const factoryState =
+                createReadFactoryState<EditorStateView>(stateRecord);
+
+              try {
+                built = freezeReadMethodTree(
+                  groupName,
+                  registration.factory(factoryState.state, editor as Editor)
+                );
+              } finally {
+                factoryState.finish();
+              }
+              initialized = true;
+            }
+
+            return built;
+          },
+        });
+      } else {
+        const factoryState =
+          createReadFactoryState<EditorStateView>(stateRecord);
+
+        try {
+          stateRecord[groupName] = freezeReadMethodTree(
+            groupName,
+            registration.factory(factoryState.state, editor as Editor)
+          );
+        } finally {
+          factoryState.finish();
+        }
       }
     }
 
@@ -4050,7 +4083,10 @@ export const createEditorViewReadState = <T extends object>(
   core: T,
   presentation: ViewPresentation
 ): T => {
-  const state = { ...core } as Record<string, unknown>;
+  const state = Object.defineProperties(
+    {},
+    Object.getOwnPropertyDescriptors(core)
+  ) as Record<string, unknown>;
   setStatePresentation(state, presentation);
   for (const [name, registration] of getPluginRegistry(editor).stateGroups) {
     let group: unknown;

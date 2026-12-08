@@ -16,6 +16,7 @@ import {
 } from './input-controller';
 import { readRuntimeSelectionRange } from './runtime-selection-state';
 import { shouldSkipSelectionScroll } from './selection-side-effect-policy';
+import { subscribeSharedTargetEvent } from './shared-window-hub.internal';
 
 const VISUAL_VIEWPORT_MARGIN = 4;
 const VISUAL_VIEWPORT_TOLERANCE = 1;
@@ -314,8 +315,16 @@ export const attachEditableVisualViewportResizeListener = ({
       scheduleRevealCheck('selectionchange');
     };
 
-    visualViewport.addEventListener('resize', handleVisualViewportResize);
-    visualViewport.addEventListener('scroll', handleVisualViewportScroll);
+    const detachResize = subscribeSharedTargetEvent(
+      visualViewport,
+      'resize',
+      handleVisualViewportResize
+    );
+    const detachScroll = subscribeSharedTargetEvent(
+      visualViewport,
+      'scroll',
+      handleVisualViewportScroll
+    );
     const detachSelectionChange = subscribeSelectionChange?.(
       handleSelectionChange
     );
@@ -323,8 +332,8 @@ export const attachEditableVisualViewportResizeListener = ({
     return () => {
       pendingCancel?.();
       pendingCancel = null;
-      visualViewport.removeEventListener('resize', handleVisualViewportResize);
-      visualViewport.removeEventListener('scroll', handleVisualViewportScroll);
+      detachResize();
+      detachScroll();
       detachSelectionChange?.();
     };
   };

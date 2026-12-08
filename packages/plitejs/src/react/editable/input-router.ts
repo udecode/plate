@@ -77,6 +77,7 @@ import {
 import { readRuntimeText } from './runtime-live-state';
 import { readRuntimeSelectionRange } from './runtime-selection-state';
 import { armModelOwnedTextInputGuard } from './selection-controller';
+import { subscribeSharedTargetEvent } from './shared-window-hub.internal';
 
 type CancelableCallback = {
   cancel: () => void;
@@ -1358,30 +1359,29 @@ export const useEditableDOMInputHandler = ({
       }
     };
 
-    ownerDocument?.addEventListener('visibilitychange', flushWhenHidden, true);
-    ownerWindow?.addEventListener('blur', flushDeferredTextInputRepairs, true);
-    ownerWindow?.addEventListener(
+    const detachVisibility = subscribeSharedTargetEvent(
+      ownerDocument,
+      'visibilitychange',
+      flushWhenHidden,
+      true
+    );
+    const detachBlur = subscribeSharedTargetEvent(
+      ownerWindow,
+      'blur',
+      flushDeferredTextInputRepairs,
+      true
+    );
+    const detachPageHide = subscribeSharedTargetEvent(
+      ownerWindow,
       'pagehide',
       flushDeferredTextInputRepairs,
       true
     );
 
     return () => {
-      ownerDocument?.removeEventListener(
-        'visibilitychange',
-        flushWhenHidden,
-        true
-      );
-      ownerWindow?.removeEventListener(
-        'blur',
-        flushDeferredTextInputRepairs,
-        true
-      );
-      ownerWindow?.removeEventListener(
-        'pagehide',
-        flushDeferredTextInputRepairs,
-        true
-      );
+      detachVisibility();
+      detachBlur();
+      detachPageHide();
       flushDeferredTextInputRepairs();
     };
   }, [flushDeferredTextInputRepairs, rootRef]);

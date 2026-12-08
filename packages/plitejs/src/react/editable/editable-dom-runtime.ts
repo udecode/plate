@@ -173,6 +173,7 @@ import {
 import { attachEditableSelectionChangeListener } from './selection-change-listener';
 import { SelectionClaims } from './selection-claim';
 import { setEditableModelSelectionPreference } from './selection-controller';
+import { subscribeSharedTargetEvent } from './shared-window-hub.internal';
 import { UnreadPress } from './unread-press';
 import {
   activateViewCaret,
@@ -2622,10 +2623,30 @@ export class EditableDOMRuntime {
     node.addEventListener('keyup', clearNodeSelectionDOMRangeOnKeyUp, true);
     node.addEventListener('dragstart', cancelPress, true);
     node.addEventListener('blur', cancelPress);
-    ownerWindow?.addEventListener('pointerup', endPress, true);
-    ownerWindow?.addEventListener('pointercancel', endPress, true);
-    ownerWindow?.addEventListener('mouseup', releasePress, true);
-    ownerWindow?.addEventListener('blur', cancelPress);
+    const detachWindowPointerUp = subscribeSharedTargetEvent(
+      ownerWindow,
+      'pointerup',
+      endPress,
+      true
+    );
+    const detachWindowPointerCancel = subscribeSharedTargetEvent(
+      ownerWindow,
+      'pointercancel',
+      endPress,
+      true
+    );
+    const detachWindowMouseUp = subscribeSharedTargetEvent(
+      ownerWindow,
+      'mouseup',
+      releasePress,
+      true
+    );
+    const detachWindowBlur = subscribeSharedTargetEvent(
+      ownerWindow,
+      'blur',
+      cancelPress,
+      false
+    );
     this.nativeInputListenersCleanup = () => {
       detachPointerPress();
       node.removeEventListener('keydown', cancelPressOnKey, true);
@@ -2642,10 +2663,10 @@ export class EditableDOMRuntime {
       node.removeEventListener('compositionstart', handleCompositionStart);
       node.removeEventListener('beforeinput', handleBeforeInput);
       node.removeEventListener('input', handleInput);
-      ownerWindow?.removeEventListener('pointerup', endPress, true);
-      ownerWindow?.removeEventListener('pointercancel', endPress, true);
-      ownerWindow?.removeEventListener('mouseup', releasePress, true);
-      ownerWindow?.removeEventListener('blur', cancelPress);
+      detachWindowPointerUp();
+      detachWindowPointerCancel();
+      detachWindowMouseUp();
+      detachWindowBlur();
       this.unreadPress.reset();
       endSelectionImport(this.inputController);
       this.pressFence.cancel();

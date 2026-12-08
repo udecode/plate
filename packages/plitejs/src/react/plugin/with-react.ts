@@ -88,14 +88,27 @@ export type ReactPlugin<TDOMPlugin extends DOMPlugin = DOMPlugin> = ReturnType<
   typeof createReactPlugin<TDOMPlugin>
 >;
 
+const REACT_PLUGINS_BY_DOM = new WeakMap<DOMPlugin, unknown>();
+
 /**
  * Installs the DOM bridge and exposes React focus, read-only, and composition
  * APIs through the editor plugin system.
  */
 export const react = <const TDOMPlugin extends DOMPlugin>({
   dom: domPlugin,
-}: ReactPluginOptions<TDOMPlugin>): ReactPlugin<TDOMPlugin> =>
-  createReactPlugin(domPlugin);
+}: ReactPluginOptions<TDOMPlugin>): ReactPlugin<TDOMPlugin> => {
+  const cached = REACT_PLUGINS_BY_DOM.get(domPlugin);
+
+  if (cached) {
+    return cached as ReactPlugin<TDOMPlugin>;
+  }
+
+  const created = createReactPlugin(domPlugin);
+
+  REACT_PLUGINS_BY_DOM.set(domPlugin, created);
+
+  return created;
+};
 
 type ReactDefaultPlugins<TPlugins extends readonly unknown[]> = readonly [
   ...TPlugins,

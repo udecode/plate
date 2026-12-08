@@ -30,6 +30,7 @@ import {
   flushSharedEditorFocusedState,
   setEditorFocused,
 } from './runtime-editor-api';
+import { subscribeSharedTargetEvent } from './shared-window-hub.internal';
 import { attachEditableVisualViewportResizeListener } from './visual-viewport-scroll';
 
 export const attachEditableOutsideFocusBoundaryListener = ({
@@ -203,11 +204,21 @@ export const attachEditableOutsideFocusBoundaryListener = ({
       handleFocusIn(isEventInsideRoot(rootElement, event));
     };
 
-    targetDocument.addEventListener('mousedown', fallbackMouseDown);
-    targetDocument.addEventListener('focusin', fallbackFocusIn, true);
+    const detachMouseDown = subscribeSharedTargetEvent(
+      targetDocument,
+      'mousedown',
+      (event) => fallbackMouseDown(event as MouseEvent),
+      false
+    );
+    const detachFocusIn = subscribeSharedTargetEvent(
+      targetDocument,
+      'focusin',
+      (event) => fallbackFocusIn(event as FocusEvent),
+      true
+    );
     detachCurrent = () => {
-      targetDocument.removeEventListener('mousedown', fallbackMouseDown);
-      targetDocument.removeEventListener('focusin', fallbackFocusIn, true);
+      detachMouseDown();
+      detachFocusIn();
     };
   };
 

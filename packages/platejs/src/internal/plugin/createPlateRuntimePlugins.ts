@@ -98,6 +98,120 @@ export const isApiRecord = (value: unknown): value is Record<string, unknown> =>
 
 const NO_BINDING_KEY = Object.freeze({});
 
+const BUILTIN_LAZY_API_PLUGIN_NAMES = new Set<string>([
+  'affinity',
+  'ai',
+  'audio',
+  'blockquote',
+  'bold',
+  'callout',
+  'code',
+  'codeBlock',
+  'column',
+  'columnGroup',
+  'comment',
+  'date',
+  'debug',
+  'details',
+  'dnd',
+  'dom',
+  'embed',
+  'emoji',
+  'equation',
+  'file',
+  'footnote',
+  'heading',
+  'highlight',
+  'history',
+  'hr',
+  'html',
+  'image',
+  'indent',
+  'inlineEquation',
+  'inputRules',
+  'italic',
+  'kbd',
+  'link',
+  'list',
+  'math',
+  'media',
+  'mention',
+  'navigation',
+  'override',
+  'paragraph',
+  'react',
+  'slash',
+  'strikethrough',
+  'subscript',
+  'suggestion',
+  'superscript',
+  'table',
+  'tableCell',
+  'tableCellHeader',
+  'tableRow',
+  'toc',
+  'toggle',
+  'transfer',
+  'underline',
+  'video',
+]);
+
+const isPureFunctionApiRecord = (
+  value: Record<PropertyKey, unknown>,
+  depth = 0
+): boolean => {
+  if (depth > 3) return false;
+  const keys = Reflect.ownKeys(value);
+
+  for (const key of keys) {
+    const entry = value[key];
+
+    if (typeof entry === 'function') continue;
+    if (
+      entry &&
+      typeof entry === 'object' &&
+      !Array.isArray(entry) &&
+      (Object.getPrototypeOf(entry) === Object.prototype ||
+        Object.getPrototypeOf(entry) === null) &&
+      isPureFunctionApiRecord(entry as Record<PropertyKey, unknown>, depth + 1)
+    ) {
+      continue;
+    }
+
+    return false;
+  }
+
+  return true;
+};
+
+const LAZY_PLUGIN_API = Symbol.for('editor.plugin.lazyApi');
+const LAZY_PLUGIN_READ = Symbol.for('editor.plugin.lazyRead');
+
+const LAZY_API_PROTO = Object.freeze(
+  Object.defineProperty(Object.create(null), LAZY_PLUGIN_API, {
+    value: true,
+  })
+);
+
+const createLazyPluginApi = (
+  keys: readonly PropertyKey[],
+  materialize: () => Record<PropertyKey, unknown>
+): Record<PropertyKey, unknown> => {
+  let resolved: Record<PropertyKey, unknown> | undefined;
+  const getResolved = () => (resolved ??= materialize());
+  const obj = Object.create(LAZY_API_PROTO) as Record<PropertyKey, unknown>;
+
+  for (const key of keys) {
+    Object.defineProperty(obj, key, {
+      configurable: false,
+      enumerable: true,
+      get: () => getResolved()[key],
+    });
+  }
+
+  return Object.freeze(obj);
+};
+
 const resolvePluginCapability = (
   owner: string,
   kind: 'read' | 'update',
@@ -346,6 +460,127 @@ export const createPlateRuntimePlugins = (
             binding.textPropertyId &&
           property.value.kind === 'boolean'
       );
+    const canLazyBuildApi =
+      canCacheEntry &&
+      apiContributions.length > 0 &&
+      BUILTIN_LAZY_API_PLUGIN_NAMES.has(plugin.name);
+    let lazyApiKeys: readonly PropertyKey[] | null = null;
+    const computePluginApi = (context: { editor: Editor }) => {
+      let resolvedApi: Record<PropertyKey, unknown> = {};
+
+      if (apiContributions.length === 0) {
+        return frozenPluginApi;
+      } else if (apiContributions.length === 1) {
+        const contribution = apiContributions[0];
+        const value =
+          contribution.kind === 'definition'
+            ? context.editor === editor && contribution.value !== undefined
+              ? contribution.value
+              : Reflect.apply(contribution.factory, undefined, [
+                  Object.create(getRuntimePluginContext(context.editor), {
+                    api: { value: Object.freeze({}) },
+                  }),
+                ])
+            : Reflect.apply(contribution.factory, undefined, [context]);
+
+        if (!isApiRecord(value)) {
+          throw new Error(
+            `Plate plugin "${plugin.name}" API factories must return an object.`
+          );
+        }
+
+        return snapshotApiValue(value, apiSnapshots);
+      }
+      for (const contribution of apiContributions) {
+        const value =
+          contribution.kind === 'definition'
+            ? context.editor === editor && contribution.value !== undefined
+              ? contribution.value
+              : Reflect.apply(contribution.factory, undefined, [
+                  Object.create(getRuntimePluginContext(context.editor), {
+                    api: { value: snapshotApiValue(resolvedApi) },
+                  }),
+                ])
+            : Reflect.apply(contribution.factory, undefined, [context]);
+
+        if (!isApiRecord(value)) {
+          throw new Error(
+            `Plate plugin "${plugin.name}" API factories must return an object.`
+          );
+        }
+        resolvedApi = mergePluginCapabilities(
+          { kind: 'api', owner: plugin.name },
+          resolvedApi,
+          value
+        ) as Record<PropertyKey, unknown>;
+      }
+
+      return snapshotApiValue(resolvedApi, apiSnapshots);
+    };
+    const readHandler: RuntimePluginDefinitionInput<Editor>['read'] =
+      markKey ||
+      capabilities.read.length > 0 ||
+      typeof plugin.read === 'function'
+        ? (context) => {
+            const activePluginContext = getRuntimePluginContext(context.editor);
+            const authoredRead =
+              capabilities.read.length > 0
+                ? resolvePluginCapability(
+                    plugin.name,
+                    'read',
+                    activePluginContext,
+                    capabilities.read,
+                    context
+                  )
+                : typeof plugin.read === 'function'
+                  ? Reflect.apply(plugin.read, undefined, [
+                      Object.assign(
+                        Object.create(activePluginContext),
+                        context
+                      ),
+                    ])
+                  : {};
+
+            if (!markKey) {
+              return mergePluginCapabilities(
+                { kind: 'read', owner: plugin.name },
+                authoredRead
+              ) as EditorReadMethodTree;
+            }
+
+            if (!isApiRecord(authoredRead)) {
+              throw new Error(
+                `Plate mark plugin "${plugin.name}" read factories must return an object.`
+              );
+            }
+
+            const defaultRead = {
+              isActive: (expected?: unknown) => {
+                const current = context.state.marks()?.[markKey];
+
+                if (expected !== undefined) return current === expected;
+
+                return markIsBoolean ? current === true : current !== undefined;
+              },
+              value: () => context.state.marks()?.[markKey],
+            };
+
+            return mergePluginCapabilities(
+              { kind: 'read', owner: plugin.name },
+              defaultRead,
+              authoredRead
+            ) as EditorReadMethodTree;
+          }
+        : undefined;
+
+    if (
+      readHandler &&
+      canCacheEntry &&
+      BUILTIN_LAZY_API_PLUGIN_NAMES.has(plugin.name)
+    ) {
+      Object.defineProperty(readHandler, LAZY_PLUGIN_READ, { value: true });
+    }
+
     const definition: RuntimePluginDefinitionInput<Editor> = {
       ...(plugin.enabled === false ? { enabled: false } : {}),
       ...(dependencies.length > 0 ? { dependencies: runtimeDependencies } : {}),
@@ -353,127 +588,22 @@ export const createPlateRuntimePlugins = (
       ...(exposesApi
         ? {
             api: (context) => {
-              let resolvedApi: Record<PropertyKey, unknown> = {};
-
-              if (apiContributions.length === 0) {
-                return frozenPluginApi;
-              } else if (apiContributions.length === 1) {
-                const contribution = apiContributions[0];
-                const value =
-                  contribution.kind === 'definition'
-                    ? context.editor === editor &&
-                      contribution.value !== undefined
-                      ? contribution.value
-                      : Reflect.apply(contribution.factory, undefined, [
-                          Object.create(
-                            getRuntimePluginContext(context.editor as Editor),
-                            {
-                              api: { value: Object.freeze({}) },
-                            }
-                          ),
-                        ])
-                    : Reflect.apply(contribution.factory, undefined, [context]);
-
-                if (!isApiRecord(value)) {
-                  throw new Error(
-                    `Plate plugin "${plugin.name}" API factories must return an object.`
-                  );
-                }
-
-                return snapshotApiValue(value, apiSnapshots);
-              }
-              for (const contribution of apiContributions) {
-                const value =
-                  contribution.kind === 'definition'
-                    ? context.editor === editor &&
-                      contribution.value !== undefined
-                      ? contribution.value
-                      : Reflect.apply(contribution.factory, undefined, [
-                          Object.create(
-                            getRuntimePluginContext(context.editor as Editor),
-                            {
-                              api: { value: snapshotApiValue(resolvedApi) },
-                            }
-                          ),
-                        ])
-                    : Reflect.apply(contribution.factory, undefined, [context]);
-
-                if (!isApiRecord(value)) {
-                  throw new Error(
-                    `Plate plugin "${plugin.name}" API factories must return an object.`
-                  );
-                }
-                resolvedApi = mergePluginCapabilities(
-                  { kind: 'api', owner: plugin.name },
-                  resolvedApi,
-                  value
-                ) as Record<PropertyKey, unknown>;
-              }
-
-              return snapshotApiValue(resolvedApi, apiSnapshots);
-            },
-          }
-        : {}),
-      ...(markKey ||
-      capabilities.read.length > 0 ||
-      typeof plugin.read === 'function'
-        ? {
-            read: (context) => {
-              const activePluginContext = getRuntimePluginContext(
-                context.editor
-              );
-              const authoredRead =
-                capabilities.read.length > 0
-                  ? resolvePluginCapability(
-                      plugin.name,
-                      'read',
-                      activePluginContext,
-                      capabilities.read,
-                      context
-                    )
-                  : typeof plugin.read === 'function'
-                    ? Reflect.apply(plugin.read, undefined, [
-                        Object.assign(
-                          Object.create(activePluginContext),
-                          context
-                        ),
-                      ])
-                    : {};
-
-              if (!markKey) {
-                return mergePluginCapabilities(
-                  { kind: 'read', owner: plugin.name },
-                  authoredRead
-                ) as EditorReadMethodTree;
-              }
-
-              if (!isApiRecord(authoredRead)) {
-                throw new Error(
-                  `Plate mark plugin "${plugin.name}" read factories must return an object.`
+              if (lazyApiKeys !== null) {
+                return createLazyPluginApi(lazyApiKeys, () =>
+                  computePluginApi(context)
                 );
               }
+              const result = computePluginApi(context);
 
-              const defaultRead = {
-                isActive: (expected?: unknown) => {
-                  const current = context.state.marks()?.[markKey];
+              if (canLazyBuildApi && isPureFunctionApiRecord(result)) {
+                lazyApiKeys = Object.freeze(Reflect.ownKeys(result));
+              }
 
-                  if (expected !== undefined) return current === expected;
-
-                  return markIsBoolean
-                    ? current === true
-                    : current !== undefined;
-                },
-                value: () => context.state.marks()?.[markKey],
-              };
-
-              return mergePluginCapabilities(
-                { kind: 'read', owner: plugin.name },
-                defaultRead,
-                authoredRead
-              ) as EditorReadMethodTree;
+              return result;
             },
           }
         : {}),
+      ...(readHandler ? { read: readHandler } : {}),
       ...(elementType ||
       markKey ||
       capabilities.update.length > 0 ||

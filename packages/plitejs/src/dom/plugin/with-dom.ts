@@ -82,8 +82,20 @@ type DOMPluginDefinition = {
 /** Editor plugin installed by `dom()`. */
 export type DOMPlugin = Plugin<DOMPluginDefinition>;
 
+let defaultDomPlugin: DOMPlugin | null = null;
+
 /** Install DOM clipboard, selection, focus, and node-resolution behavior. */
 export function dom(options: DOMEditorOptions = {}): DOMPlugin {
+  if (options.clipboardFormatKey === undefined) {
+    defaultDomPlugin ??= createDomPlugin({});
+
+    return defaultDomPlugin;
+  }
+
+  return createDomPlugin(options);
+}
+
+function createDomPlugin(options: DOMEditorOptions): DOMPlugin {
   const createApi = ({ editor }: PluginApiFactoryContext): DOMPluginApi =>
     Object.freeze(createDOMEditorCapability(editor));
 

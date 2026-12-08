@@ -31,6 +31,7 @@ import {
 import { mountViewPeer } from '../../editor-runtime-view';
 import { supersedeEditableFocusRequests } from '../hooks/focus-plite-editable';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
+import { subscribeSharedTargetEvent } from './shared-window-hub.internal';
 
 export type TreeSelection = DOMSelectionPoints | 'no-ranges' | 'no-selection';
 
@@ -536,20 +537,28 @@ export class SelectionClaims {
     );
     editable.addEventListener('mousedown', this.onPress, true);
     editable.addEventListener('touchstart', this.onPress, true);
-    for (const type of RELEASES) {
-      document.addEventListener(type, this.onRelease, true);
-    }
-    document.addEventListener('visibilitychange', this.onRelease, true);
-    window?.addEventListener('blur', this.onRelease, true);
+    const detachReleases = RELEASES.map((type) =>
+      subscribeSharedTargetEvent(document, type, this.onRelease, true)
+    );
+    const detachVisibility = subscribeSharedTargetEvent(
+      document,
+      'visibilitychange',
+      this.onRelease,
+      true
+    );
+    const detachWindowBlur = subscribeSharedTargetEvent(
+      window,
+      'blur',
+      this.onRelease,
+      true
+    );
     this.detachGestureListeners = () => {
       detachPointerDown();
       editable.removeEventListener('mousedown', this.onPress, true);
       editable.removeEventListener('touchstart', this.onPress, true);
-      for (const type of RELEASES) {
-        document.removeEventListener(type, this.onRelease, true);
-      }
-      document.removeEventListener('visibilitychange', this.onRelease, true);
-      window?.removeEventListener('blur', this.onRelease, true);
+      for (const detach of detachReleases) detach();
+      detachVisibility();
+      detachWindowBlur();
     };
   }
 

@@ -340,12 +340,12 @@ const buildShortcutApiSignature = (
     const keys = Object.keys(shortcuts);
 
     if (keys.length === 0) continue;
-    const api = shortcutApiByPlugin[plugin.name]?.api;
-
     for (const key of keys) {
       const hotkey = shortcuts[key];
 
       if (!hotkey || typeof hotkey !== 'object' || hotkey.handler) continue;
+      const api = shortcutApiByPlugin[plugin.name]?.api;
+
       sig += `${plugin.name}.${key}:${typeof api?.[key] === 'function' ? '1' : '0'}|`;
     }
   }

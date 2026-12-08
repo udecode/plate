@@ -40,6 +40,10 @@ export const CANDIDATE_PLUGIN_APIS = new WeakMap<
   Editor,
   ReadonlyMap<PluginReference, PluginApiMap>
 >();
+export const CANDIDATE_PLUGIN_API_VALUES = new WeakMap<
+  Editor,
+  Map<string, unknown>
+>();
 
 export const createPluginApiFactoryContext = <TEditor extends Editor>(
   editor: TEditor,
@@ -51,6 +55,8 @@ export const createPluginApiFactoryContext = <TEditor extends Editor>(
       getRegistryContributions(registry, point),
     root: toPublicRoot(getEditorRuntimeRoot(editor)),
   }) satisfies PluginApiFactoryContext<TEditor>;
+
+const LAZY_PLUGIN_API = Symbol.for('editor.plugin.lazyApi');
 
 export const resolvePluginApi = <TEditor extends Editor>(
   plugin: PluginRuntimeDefinition,
@@ -76,7 +82,9 @@ export const resolvePluginApi = <TEditor extends Editor>(
   }
 
   return Object.freeze({
-    [plugin.name]: Object.freeze({ ...api }),
+    [plugin.name]: Reflect.get(api, LAZY_PLUGIN_API)
+      ? api
+      : Object.freeze({ ...api }),
   });
 };
 
@@ -192,9 +200,12 @@ export const getCandidateEditorApiValue = (
   editor: Editor,
   name: string
 ): unknown => {
-  const candidateApis = CANDIDATE_PLUGIN_APIS.get(
-    getEditorRuntimeOwner(editor)
-  );
+  const owner = getEditorRuntimeOwner(editor);
+  const indexed = CANDIDATE_PLUGIN_API_VALUES.get(owner);
+
+  if (indexed) return indexed.get(name);
+
+  const candidateApis = CANDIDATE_PLUGIN_APIS.get(owner);
 
   if (!candidateApis) return undefined;
   for (const api of candidateApis.values()) {

@@ -209,7 +209,8 @@ const createStore = <
   Branch extends BranchWithDepth,
   PendingReplay,
 >(
-  editor: Editor<V>
+  editor: Editor<V>,
+  initialSchema?: EditorSchemaIdentity
 ): HistoryStoreBase<V, Branch, PendingReplay> => ({
   crossingDrops: 0,
   evictedDepth: false,
@@ -219,7 +220,7 @@ const createStore = <
   redoFreeze: null,
   redos: null,
   revision: 0,
-  schema: editor.read.schema.identity(),
+  schema: initialSchema ?? editor.read.schema.identity(),
   snapshot: null,
   undos: null,
   unreportedDrops: NO_DROPS,
@@ -230,7 +231,8 @@ export const getStore = <
   Branch extends BranchWithDepth,
   PendingReplay,
 >(
-  editor: Editor<V>
+  editor: Editor<V>,
+  initialSchema?: EditorSchemaIdentity
 ): HistoryStoreBase<V, Branch, PendingReplay> => {
   const owner = getEditorRuntimeOwner(editor);
   const runtime = getHistoryRuntime(owner);
@@ -241,7 +243,7 @@ export const getStore = <
     | undefined;
 
   if (!store) {
-    store = createStore(editor);
+    store = createStore(editor, initialSchema);
     if (draft) draft.state = store;
     else runtime.store = store;
   }

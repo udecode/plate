@@ -97,6 +97,7 @@ import {
 import { getPluginContributionValue } from './plugin-point';
 import {
   CANDIDATE_PLUGIN_APIS,
+  CANDIDATE_PLUGIN_API_VALUES,
   createPluginApiFactoryContext,
   resolvePluginApi,
 } from './plugin-portals';
@@ -370,13 +371,22 @@ const registerPluginSlots = <TEditor extends Editor>(
     }
 
     if (slots.read) {
+      const readSlot = slots.read;
+      const isLazyRead =
+        Reflect.get(readSlot, Symbol.for('editor.plugin.lazyRead')) === true;
+
       cleanups.push(
         registerStateGroupInRegistry(
           registry,
           plugin.name,
           plugin.name,
-          (state, readEditor) =>
-            getDefined(slots.read)({ editor: readEditor, state })
+          isLazyRead
+            ? Object.defineProperty(
+                (state, readEditor) => readSlot({ editor: readEditor, state }),
+                Symbol.for('editor.plugin.lazyRead'),
+                { value: true }
+              )
+            : (state, readEditor) => readSlot({ editor: readEditor, state })
         )
       );
     }
@@ -776,14 +786,24 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
   }
 
   const candidateApis = new Map<PluginReference, PluginApiMap>();
+  const candidateApiValues = new Map<string, unknown>();
+  const ownerForCandidate = getEditorRuntimeOwner(editor);
 
-  CANDIDATE_PLUGIN_APIS.set(getEditorRuntimeOwner(editor), candidateApis);
+  CANDIDATE_PLUGIN_APIS.set(ownerForCandidate, candidateApis);
+  CANDIDATE_PLUGIN_API_VALUES.set(ownerForCandidate, candidateApiValues);
 
   try {
     for (const record of orderedRecords) {
       if (record.definition.api === undefined) {
+        const retainedApi = record.api ?? {};
+
         for (const reference of getPluginLookupReferences(record)) {
-          candidateApis.set(reference, record.api ?? {});
+          candidateApis.set(reference, retainedApi);
+        }
+        for (const key of Object.keys(retainedApi)) {
+          if (!candidateApiValues.has(key)) {
+            candidateApiValues.set(key, retainedApi[key]);
+          }
         }
         continue;
       }
@@ -797,6 +817,11 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
       resolvedApis.set(descriptor.name, api);
       for (const reference of getPluginLookupReferences(record)) {
         candidateApis.set(reference, api);
+      }
+      for (const key of Object.keys(api)) {
+        if (!candidateApiValues.has(key)) {
+          candidateApiValues.set(key, Reflect.get(api, key));
+        }
       }
     }
 
@@ -1012,7 +1037,8 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
       preparedDocument,
     });
   } finally {
-    CANDIDATE_PLUGIN_APIS.delete(getEditorRuntimeOwner(editor));
+    CANDIDATE_PLUGIN_APIS.delete(ownerForCandidate);
+    CANDIDATE_PLUGIN_API_VALUES.delete(ownerForCandidate);
   }
 };
 
@@ -1312,6 +1338,7 @@ const prepareRecordPublication = <TEditor extends Editor>(
   const appliedDraftFieldDisposals: Array<() => void> = [];
   const stagedActivationRecords: PluginRecord[] = [];
   const candidateApis = new Map<PluginReference, PluginApiMap>();
+  const candidateApiValues = new Map<string, unknown>();
 
   for (const record of nextRecords.values()) {
     const api =
@@ -1321,6 +1348,11 @@ const prepareRecordPublication = <TEditor extends Editor>(
 
     for (const reference of getPluginLookupReferences(record)) {
       candidateApis.set(reference, api);
+    }
+    for (const key of Object.keys(api)) {
+      if (!candidateApiValues.has(key)) {
+        candidateApiValues.set(key, api[key]);
+      }
     }
   }
   const rollbackStagedActivations = () => {
@@ -1369,6 +1401,7 @@ const prepareRecordPublication = <TEditor extends Editor>(
       const owner = getEditorRuntimeOwner(editor);
 
       CANDIDATE_PLUGIN_APIS.set(owner, candidateApis);
+      CANDIDATE_PLUGIN_API_VALUES.set(owner, candidateApiValues);
       try {
         runWithCandidatePluginRegistry(
           editor,
@@ -1401,6 +1434,7 @@ const prepareRecordPublication = <TEditor extends Editor>(
         );
       } finally {
         CANDIDATE_PLUGIN_APIS.delete(owner);
+        CANDIDATE_PLUGIN_API_VALUES.delete(owner);
       }
       staged = true;
     } catch (error) {

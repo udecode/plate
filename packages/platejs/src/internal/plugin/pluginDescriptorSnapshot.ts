@@ -550,6 +550,39 @@ export const publishPlatePluginDescriptors = (
     }
   }
 
+  const RENDER_ONLY_SNAPSHOT_KEYS = new Set<PropertyKey>([
+    'component',
+    'decorate',
+    'render',
+    'shortcuts',
+    'slots',
+  ]);
+
+  const findMatchingCachedPublished = (
+    source: AnyBasePlugin,
+    propertyKey: string | null | undefined
+  ): AnyBasePlugin | undefined => {
+    const candidates = PUBLISHED_SINGLE_PLUGIN_CACHE.get(source);
+
+    if (!candidates) return undefined;
+    for (const candidate of candidates) {
+      if (
+        !candidate.hasSelfRef &&
+        candidate.propertyKey === propertyKey &&
+        candidate.referencedEntries.every(
+          ([refName, refPublished]) =>
+            (refPublished === undefined && !publishedByName.has(refName)) ||
+            (reusedNames.has(refName) &&
+              publishedByName.get(refName) === refPublished)
+        )
+      ) {
+        return candidate.published;
+      }
+    }
+
+    return undefined;
+  };
+
   const snapshots = new WeakMap<object, unknown>();
 
   pluginList.forEach((plugin) => {
@@ -557,6 +590,84 @@ export const publishPlatePluginDescriptors = (
     const published =
       publishedByName.get(plugin.name) ??
       failInvariant('Expected value to be defined');
+    const renderBase = getRenderOnlyBasePlugin(plugin);
+
+    if (renderBase) {
+      const basePublished = findMatchingCachedPublished(
+        renderBase,
+        model.byName[plugin.name]?.propertyKey
+      );
+
+      if (basePublished) {
+        const pluginKeys = Reflect.ownKeys(plugin);
+        const baseKeys = Reflect.ownKeys(basePublished);
+
+        if (pluginKeys.length === baseKeys.length) {
+          let onlyRenderKeysDiffer = true;
+
+          for (const key of pluginKeys) {
+            if (
+              !RENDER_ONLY_SNAPSHOT_KEYS.has(key) &&
+              Reflect.get(plugin, key) !== Reflect.get(renderBase, key)
+            ) {
+              onlyRenderKeysDiffer = false;
+              break;
+            }
+          }
+
+          if (onlyRenderKeysDiffer) {
+            for (const key of baseKeys) {
+              const baseDesc = Object.getOwnPropertyDescriptor(
+                basePublished,
+                key
+              );
+
+              if (!baseDesc) continue;
+              if (
+                RENDER_ONLY_SNAPSHOT_KEYS.has(key) &&
+                Reflect.get(plugin, key) !== Reflect.get(renderBase, key)
+              ) {
+                const rawValue = Reflect.get(plugin, key);
+                const nextValue =
+                  key === 'component' ||
+                  !rawValue ||
+                  typeof rawValue !== 'object' ||
+                  isImmutablePluginData(rawValue)
+                    ? rawValue
+                    : snapshotPluginDescriptorValue(
+                        rawValue,
+                        snapshots,
+                        { name: plugin.name, path: [key] },
+                        publishedByName
+                      );
+
+                if (baseDesc.enumerable && key !== '__proto__') {
+                  (published as unknown as Record<PropertyKey, unknown>)[key] =
+                    nextValue;
+                } else {
+                  Object.defineProperty(published, key, {
+                    enumerable: baseDesc.enumerable,
+                    value: nextValue,
+                  });
+                }
+              } else if (baseDesc.enumerable && key !== '__proto__') {
+                (published as unknown as Record<PropertyKey, unknown>)[key] =
+                  baseDesc.value;
+              } else {
+                Object.defineProperty(published, key, {
+                  enumerable: baseDesc.enumerable,
+                  value: baseDesc.value,
+                });
+              }
+            }
+            Object.freeze(published);
+            markRenderOnlyBasePlugin(published, renderBase);
+
+            return;
+          }
+        }
+      }
+    }
     const trackedRefs = new Map<string, AnyBasePlugin | undefined>();
     let hasSelfRef = false;
     const trackingPublishedByName: ReadonlyMap<string, AnyBasePlugin> = {
@@ -675,7 +786,6 @@ export const publishPlatePluginDescriptors = (
     }
 
     Object.freeze(published);
-    const renderBase = getRenderOnlyBasePlugin(plugin);
 
     if (renderBase) {
       markRenderOnlyBasePlugin(published, renderBase);

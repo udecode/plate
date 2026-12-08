@@ -1569,7 +1569,7 @@ export const configureHistoryState = <V extends Value>(
   maxDepth: number,
   schema: EditorSchemaIdentity = editor.read.schema.identity()
 ) => {
-  const store = getStore(editor);
+  const store = readHistoryStore(editor, schema) as HistoryStore<V>;
   const schemaChanged = !areEditorSchemaIdentitiesEqual(store.schema, schema);
 
   if (store.maxDepth === maxDepth && !schemaChanged) return false;

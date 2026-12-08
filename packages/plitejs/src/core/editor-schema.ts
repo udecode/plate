@@ -1520,13 +1520,34 @@ export const holdsImportedRoot = (
   return true;
 };
 
+const EDITOR_SCHEMA_API_CACHE = new WeakMap<
+  Editor,
+  InternalEditorSchemaApi<any>
+>();
+
 export const createEditorSchema = <V extends Value = Value>(
   getEditor: () => Editor<V>,
-  getRegistry: () => PluginRegistry<any> = () => getPluginRegistry(getEditor()),
-  getDocument: () => EditorDocumentValue<V> = () =>
-    getEditorDocumentValue(getEditor()),
+  getRegistryInput?: () => PluginRegistry<any>,
+  getDocumentInput?: () => EditorDocumentValue<V>,
   detached = false
 ): InternalEditorSchemaApi<V> => {
+  const isDefaultLiveSchema =
+    !detached &&
+    getRegistryInput === undefined &&
+    getDocumentInput === undefined;
+
+  const liveEditor = isDefaultLiveSchema ? getEditor() : undefined;
+
+  if (liveEditor) {
+    const cached = EDITOR_SCHEMA_API_CACHE.get(liveEditor);
+
+    if (cached) return cached as InternalEditorSchemaApi<V>;
+  }
+
+  const getRegistry =
+    getRegistryInput ?? (() => getPluginRegistry(getEditor()));
+  const getDocument =
+    getDocumentInput ?? (() => getEditorDocumentValue(getEditor()));
   const withSchemaDocumentScope = <T>(
     root: RootKey | undefined,
     read: (effectiveRoot: RootKey) => T
@@ -7346,6 +7367,9 @@ export const createEditorSchema = <V extends Value = Value>(
   registerCompiledEditorSchemaApi(api, getDeclarativeSchema);
   INTERNAL_BY_API.set(api, api);
   REPRESENTATION_EDITOR_BY_API.set(api, representationEditor);
+  if (liveEditor) {
+    EDITOR_SCHEMA_API_CACHE.set(liveEditor, api);
+  }
 
   return api;
 };

@@ -1087,7 +1087,8 @@ const applyViewGroupTable = <T extends object>(
     source: object,
     groupTable: Record<string, unknown>,
     skipKeys?: ReadonlySet<string>,
-    freezeResult = true
+    freezeResult = true,
+    lazyNested = false
   ): Record<PropertyKey, unknown> => {
     const out: Record<PropertyKey, unknown> = {};
 
@@ -1095,6 +1096,58 @@ const applyViewGroupTable = <T extends object>(
       if (skipKeys?.has(key)) continue;
 
       const policy = groupTable[key];
+
+      if (
+        lazyNested &&
+        (isCallableGroupTable(policy) || isNestedGroupTable(policy))
+      ) {
+        let built: unknown;
+        let initialized = false;
+
+        Object.defineProperty(out, key, {
+          configurable: false,
+          enumerable: true,
+          get() {
+            if (!initialized) {
+              const baseValue = Reflect.get(source, key, source);
+
+              if (isCallableGroupTable(policy)) {
+                const callFn = wrapMethod(baseValue, policy.call) as (
+                  ...args: unknown[]
+                ) => unknown;
+                const members = buildGroup(
+                  baseValue as object,
+                  policy.members,
+                  undefined,
+                  false
+                );
+                const callable = Object.assign(
+                  (...args: unknown[]) => callFn(...args),
+                  members
+                );
+
+                if (
+                  preserveSemanticUpdates &&
+                  typeof baseValue === 'function'
+                ) {
+                  preserveSemanticUpdateMethod(
+                    baseValue as (...args: unknown[]) => unknown,
+                    callable
+                  );
+                }
+                built = Object.freeze(callable);
+              } else {
+                built = buildGroup(baseValue as object, policy);
+              }
+              initialized = true;
+            }
+
+            return built;
+          },
+        });
+        continue;
+      }
+
       const baseValue = Reflect.get(source, key, source);
 
       if (isCallableGroupTable(policy)) {
@@ -1129,7 +1182,7 @@ const applyViewGroupTable = <T extends object>(
     return freezeResult ? Object.freeze(out) : out;
   };
 
-  return buildGroup(base, table, omitKeys, false);
+  return buildGroup(base, table, omitKeys, false, true);
 };
 
 const copyDynamicKeys = (
