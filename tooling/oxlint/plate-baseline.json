@@ -128,10 +128,6 @@
     "packages/platejs/src/lib/plugin/createPluginContext.internal.ts": [
       "accessCache.set(input, access as never);"
     ],
-    "packages/platejs/src/lib/plugins/input-rules/InputRulesPlugin.ts": [
-      ": editor.plugin(reference as never);",
-      "? createPlatePluginPortal(editor, reference as never)"
-    ],
     "packages/plitejs/src/core/anchor.ts": [
       "return view.read.nodes.path(node as never) ?? null;"
     ],
@@ -160,8 +156,6 @@
     ],
     "packages/platejs/src/ai/lib/aiOutputLanding.internal.ts": [
       "schema?: Pick<EditorCoreStateView['schema'], 'property'>,",
-      "schema?: Pick<EditorCoreStateView['schema'], 'property'>;",
-      "state: Pick<EditorCoreStateView, 'nodes' | 'points' | 'schema' | 'view'>,",
       "tx: Pick<EditorUpdateTransaction, 'text'>,"
     ],
     "packages/platejs/src/features/board/lib/boardGeometry.internal.ts": [
@@ -344,9 +338,6 @@
       "schema: Parameters<typeof inkText>[0] &",
       "value: () => Parameters<typeof getValueRecords>[0];"
     ],
-    "packages/platejs/src/features/table/lib/BaseTablePlugin.ts": [
-      "state: Parameters<typeof readTableSelection>[0]"
-    ],
     "packages/platejs/src/internal/plugin/blockInsertion.ts": [
       "editor: Parameters<typeof getPlateModelPublication>[0];"
     ],
@@ -360,9 +351,6 @@
     ],
     "packages/platejs/src/lib/plugin/createPluginContext.internal.ts": [
       "editor as Parameters<typeof resolveInstalledPlugin>[0],"
-    ],
-    "packages/platejs/src/lib/plugins/dom/DOMPlugin.ts": [
-      "getEditorRuntimeOwner(editor as Parameters<typeof getEditorRuntimeOwner>[0]);"
     ],
     "packages/platejs/src/math/lib/BaseEquationPlugin.ts": [
       "| (NonNullable<Parameters<typeof inline>[0]> & { variant: '$' })",
