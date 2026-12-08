@@ -19,6 +19,9 @@ import { failureFile } from './step-failures.mjs';
 import { TEST_SLOW_SHARDS } from './test-slow-shards.mjs';
 
 export const FULL_RUN_HOUR = 4;
+export const PERF_STEP = 'cross-editor-perf-gate';
+export const PERF_MAX_LOAD = 6;
+export const PERF_RUN_HOUR = FULL_RUN_HOUR;
 
 const MD_ONLY_DIRS = ['docs/plans/', 'docs/research/', 'docs/editor-behavior/'];
 const NON_SKIP_MD_DIRS = [
@@ -172,6 +175,49 @@ export const withDirLock = (lockDir, fn, { timeoutMs = 5000 } = {}) => {
 export const isDeployStep = (step) =>
   typeof step === 'string' &&
   (step.startsWith('deploy-') || step.startsWith('sync-template-'));
+
+export const isPerfStep = (step) => step === PERF_STEP;
+
+export const shouldRunQuietPerf = ({
+  cadence = 'on-demand',
+  force = false,
+  hasRedPerf = false,
+  isMain = true,
+  load,
+  maxLoad = PERF_MAX_LOAD,
+  now = new Date(),
+  offNext = false,
+  perfState = null,
+  privateTip = null,
+  tip,
+}) => {
+  if (!isMain && !offNext) return { reason: 'not-main', run: false };
+  if (force) return { reason: 'forced', run: true };
+  if (offNext) return { reason: 'off-next', run: true };
+  const normalizedPrivate = privateTip ?? null;
+  const sameCheckedPair =
+    Boolean(tip) &&
+    (perfState?.status === 'passed' || perfState?.status === 'red') &&
+    perfState.tip === tip &&
+    (perfState.privateTip ?? null) === normalizedPrivate;
+  if (sameCheckedPair) return { reason: 'already-checked', run: false };
+  if (cadence === 'daily' && !hasRedPerf) {
+    const today = now.toISOString().slice(0, 10);
+    if (perfState?.day === today) {
+      return { reason: 'already-ran-today', run: false };
+    }
+    const yesterday = new Date(now.getTime() - 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    if (perfState?.day === yesterday && now.getHours() < PERF_RUN_HOUR) {
+      return { reason: 'before-hour', run: false };
+    }
+  }
+  if (Number.isFinite(load) && load > maxLoad) {
+    return { reason: 'host-load', run: false };
+  }
+  return { reason: hasRedPerf ? 'red-recovery' : 'due', run: true };
+};
 
 const RUN_KINDS = new Set(['red', 'flake', 'passed', 'green', 'broken']);
 export const isRunEvent = (event) => RUN_KINDS.has(event.kind);
@@ -786,10 +832,10 @@ export const activeRedEvents = (state, events, isAncestor) => {
   for (const event of events) {
     if (event.dry || event.offNext || !isRunEvent(event)) continue;
     if (event.kind === 'green') {
-      // A green run checks code, not deploys, so a deploy stays red until its
-      // own passed event.
+      // A green run checks routine code steps, not deploys or the decoupled
+      // quiet perf gate, so those stay red until their own passed event.
       for (const step of active.keys()) {
-        if (!isDeployStep(step)) active.delete(step);
+        if (!isDeployStep(step) && !isPerfStep(step)) active.delete(step);
       }
     } else if (event.kind === 'passed') active.delete(event.step);
     else if (event.kind === 'red' || event.kind === 'flake') {
